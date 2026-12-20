@@ -4,8 +4,8 @@
 //
 // Domain-based flat hierarchy (Linear / Cloudflare style, no 3-level nesting):
 //   primary    – core entrypoints always on top: Overview, Services
-//   network    – Network & Nodes: Nodes, Relay Listeners
-//   security   – Certificates & Security: Public Certs, Internal PKI
+//   network    – public access: Nodes, Public Certificates
+//   security   – advanced network: Relay Listeners, Egress Profiles, Internal PKI
 //   observe    – Observability: Logs, Notifications
 //   plugins    – Plugin management: Installed, Marketplace
 //   pluginApps – Dedicated section for declared external plugin UI pages
@@ -104,13 +104,21 @@ const ITEMS = {
     routeName: 'plugin-marketplace',
     match: ['plugin-marketplace', 'plugin-marketplace-detail', 'plugin-repositories']
   },
+  egress: {
+    key: 'egress',
+    labelKey: 'shell.nav.egressProfiles',
+    to: '/egress-profiles',
+    icon: 'egress',
+    routeName: 'egress-profiles',
+    match: ['egress-profiles']
+  },
   settings: {
     key: 'settings',
     labelKey: 'shell.nav.settings',
     to: '/settings',
     icon: 'settings',
     routeName: 'settings',
-    match: ['settings', 'egress-profiles']
+    match: ['settings']
   }
 }
 
@@ -124,14 +132,7 @@ export const NAV_SECTIONS = Object.freeze([
     labelKey: 'shell.nav.network',
     collapsible: true,
     icon: 'nodes',
-    items: [ITEMS.nodes, ITEMS.relayListeners]
-  },
-  {
-    key: SECURITY_GROUP_KEY,
-    labelKey: 'shell.nav.security',
-    collapsible: true,
-    icon: 'certificates',
-    items: [ITEMS.certificates, ITEMS.pki]
+    items: [ITEMS.nodes, ITEMS.certificates]
   },
   {
     key: OBSERVE_GROUP_KEY,
@@ -146,6 +147,13 @@ export const NAV_SECTIONS = Object.freeze([
     collapsible: true,
     icon: 'plugins',
     items: [ITEMS.plugins, ITEMS.marketplace]
+  },
+  {
+    key: SECURITY_GROUP_KEY,
+    labelKey: 'shell.nav.security',
+    collapsible: true,
+    icon: 'advanced',
+    items: [ITEMS.relayListeners, ITEMS.egress, ITEMS.pki]
   }
 ])
 

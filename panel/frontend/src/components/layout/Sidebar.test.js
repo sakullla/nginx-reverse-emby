@@ -47,8 +47,8 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
   it('organizes Core, Network & Nodes, Certificates & Security, Observe and Plugins cleanly above Settings', () => {
     const sidebar = mountSidebar()
     expect(sectionHrefs(sidebar, 'primary')).toEqual(['/', '/services'])
-    expect(sectionHrefs(sidebar, 'network')).toEqual(['/agents', '/relay-listeners'])
-    expect(sectionHrefs(sidebar, 'security')).toEqual(['/certs', '/pki'])
+    expect(sectionHrefs(sidebar, 'network')).toEqual(['/agents', '/certs'])
+    expect(sectionHrefs(sidebar, 'security')).toEqual(['/relay-listeners', '/egress-profiles', '/pki'])
     expect(sectionHrefs(sidebar, 'observe')).toEqual(['/logs', '/notifications'])
     expect(sectionHrefs(sidebar, 'plugins')).toEqual(['/plugins', '/plugins/marketplace'])
     expect(sidebar.get('.sidebar__footer').find('a').attributes('href')).toBe('/settings')
@@ -57,15 +57,15 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     expect(primaryLabels).toEqual(['概览', '服务'])
   })
 
-  it('renders lightweight collapsible domain headings expanded by default without an Advanced catch-all', () => {
+  it('keeps only advanced networking folded by default', () => {
     const sidebar = mountSidebar()
     const headers = expandedNav(sidebar).findAll('button.nav-section__header')
     expect(headers).toHaveLength(4)
-    expect(headers.map((h) => h.text())).toEqual(['网络与节点', '证书与安全', '观测', '插件'])
-    for (const key of ['network', 'security', 'observe', 'plugins']) {
+    expect(headers.map((h) => h.text())).toEqual(['接入管理', '排查问题', '插件', '高级网络'])
+    for (const key of ['network', 'observe', 'plugins']) {
       expect(groupHeader(sidebar, key).attributes('aria-expanded')).toBe('true')
     }
-    expect(sidebar.find('[data-nav-section="advanced"]').exists()).toBe(false)
+    expect(groupHeader(sidebar, 'security').attributes('aria-expanded')).toBe('false')
   })
 
   it('no longer offers legacy HTTP rules or L4 rules entries', () => {
@@ -181,10 +181,10 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     const iconLinks = collapsedNav.findAll('a.sidebar__nav-icon')
     expect(iconLinks.map((a) => a.attributes('href'))).toEqual([
       '/', '/services',
-      '/agents', '/relay-listeners',
-      '/certs', '/pki',
+      '/agents', '/certs',
       '/logs', '/notifications',
-      '/plugins', '/plugins/marketplace'
+      '/plugins', '/plugins/marketplace',
+      '/relay-listeners', '/egress-profiles', '/pki'
     ])
     expect(collapsedNav.findAll('button[data-nav-group]').map((b) => b.attributes('data-nav-group'))).toEqual(['pluginApps'])
     expect(sidebar.get('.sidebar__footer a.sidebar__nav-icon').attributes('aria-label')).toBe('设置')

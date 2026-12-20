@@ -5,16 +5,15 @@ import { AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE } from '../../api/serviceReferences'
 
 export const SEVERITY_RANK = Object.freeze({ danger: 0, warning: 1, info: 2 })
 
-// Order inside one severity: node outages first (they affect the most), then
-// traffic blocks, sync failures and failing services.
-const KEY_ORDER = ['offline', 'blocked', 'sync', 'services', 'upgrade', 'certs']
+// When impact and severity tie, lead with the actionable service itself.
+const KEY_ORDER = ['services', 'offline', 'blocked', 'sync', 'upgrade', 'certs']
 
 const ATTENTION_SERVICE_STATUS_KEYS = ['failed', 'degraded', 'blocked']
 
 function groupedServiceTarget(byStatus, keys) {
   if (!byStatus || typeof byStatus !== 'object') return '/services'
   const nonZero = keys.filter((key) => Number(byStatus[key]) > 0)
-  return nonZero.length === 1 ? `/services?status=${encodeURIComponent(nonZero[0])}` : '/services'
+  return nonZero.length === 1 ? `/services?status=${encodeURIComponent(nonZero[0])}` : '/services?status=attention'
 }
 
 function agentTarget(group, fallback = '/agents') {
@@ -112,7 +111,8 @@ export function sortAttentionItems(items) {
   return [...items].sort((left, right) => {
     const bySeverity = (SEVERITY_RANK[left.severity] ?? 9) - (SEVERITY_RANK[right.severity] ?? 9)
     if (bySeverity) return bySeverity
-    return KEY_ORDER.indexOf(left.key) - KEY_ORDER.indexOf(right.key)
+    const impact = (row) => row.key === 'services' ? row.count : row.affected
+    return impact(right) - impact(left) || KEY_ORDER.indexOf(left.key) - KEY_ORDER.indexOf(right.key)
   })
 }
 

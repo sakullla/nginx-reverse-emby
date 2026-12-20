@@ -134,7 +134,7 @@
 
   /* Shadows — geometry shared, intensity per scheme. Kept faint: hierarchy
      comes from hairlines and lightness, shadows only lift floating layers. */
-  --shadow-color: 9 9 11;
+  --shadow-color: 24 33 56;
   --shadow-alpha-xs: 0.04;
   --shadow-alpha-sm: 0.05;
   --shadow-alpha-sm-2: 0.03;
@@ -163,8 +163,9 @@
   --shadow-2xl: 0 32px 64px -18px rgb(var(--shadow-color) / var(--shadow-alpha-2xl));
   /* Content surfaces: one hairline, practically flat */
   --shadow-surface:
-    0 0 0 1px var(--color-border-default),
-    0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-xs));
+    0 0 0 1px var(--color-border-subtle),
+    0 2px 3px -1px rgb(var(--shadow-color) / var(--shadow-alpha-xs)),
+    0 8px 20px -10px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
   --shadow-surface-hover:
     0 0 0 1px var(--color-border-strong),
     0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
@@ -202,7 +203,7 @@
   --color-bg-sidebar: var(--color-bg-canvas);
   --color-bg-panel: var(--color-bg-surface);
   --color-bg-elevated: var(--color-bg-surface-raised);
-  --color-bg-atmosphere: var(--color-bg-canvas);
+  --color-bg-atmosphere: color-mix(in srgb, var(--color-bg-canvas) 62%, var(--color-bg-subtle));
   --color-brand-ink: var(--color-on-primary);
   --color-badge-bg: var(--color-bg-active);
   --color-badge-ink: var(--color-text-secondary);
@@ -334,8 +335,8 @@
   --color-primary-300: rgba(37, 99, 235, 0.42);
   --color-border-focus: rgba(37, 99, 235, 0.55);
 
-  --color-bg-chrome: rgba(250, 250, 250, 0.86);
-  --color-bg-atmosphere: var(--color-bg-canvas);
+  --color-bg-chrome: rgba(255, 255, 255, 0.94);
+  --color-bg-atmosphere: color-mix(in srgb, var(--color-bg-canvas) 62%, var(--color-bg-subtle));
   --color-overlay: rgb(9 9 11 / 0.32);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);
@@ -426,8 +427,8 @@
   --color-primary-300: rgba(96, 165, 250, 0.5);
   --color-border-focus: rgba(96, 165, 250, 0.6);
 
-  --color-bg-chrome: rgba(9, 9, 11, 0.84);
-  --color-bg-atmosphere: var(--color-bg-canvas);
+  --color-bg-chrome: rgba(17, 17, 19, 0.94);
+  --color-bg-atmosphere: color-mix(in srgb, var(--color-bg-canvas) 62%, var(--color-bg-subtle));
   --color-overlay: rgb(0 0 0 / 0.62);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);

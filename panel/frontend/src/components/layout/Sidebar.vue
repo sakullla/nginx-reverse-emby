@@ -266,6 +266,7 @@ import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import {
   COLLAPSIBLE_GROUP_KEYS,
+  SECURITY_GROUP_KEY,
   buildNavFooter,
   buildNavSections,
   isNavItemActive,
@@ -283,15 +284,14 @@ const { routes: pluginUIRoutes } = usePluginUIRoutes()
 const sections = computed(() => buildNavSections(t, pluginUIRoutes.value || []))
 const footerItems = computed(() => buildNavFooter(t))
 
-// All domain sections start open by default so every destination is one click
-// away; users can gently collapse any section and preferences persist locally.
+// Only advanced networking starts collapsed. Preserve explicit user choices.
 // Legacy/retired group keys (e.g. 'advanced', 'extend') are ignored safely.
 const COLLAPSED_GROUPS_KEY = 'sidebar_collapsed_groups'
 
 function loadCollapsedGroups() {
   try {
     const raw = localStorage.getItem(COLLAPSED_GROUPS_KEY)
-    if (raw === null) return new Set()
+    if (raw === null) return new Set([SECURITY_GROUP_KEY])
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return new Set()
     return new Set(parsed.filter((key) => COLLAPSIBLE_GROUP_KEYS.includes(key)))
@@ -470,15 +470,15 @@ watch(() => route.path, () => {
 <style scoped>
 .sidebar {
   --nav-hover-bg: color-mix(in srgb, var(--color-text-primary) 5.5%, transparent);
-  --nav-selected-bg: var(--color-nav-selected);
+  --nav-selected-bg: var(--color-primary-subtle);
 
   position: relative;
   z-index: var(--z-sticky);
   width: var(--sidebar-width);
   display: flex;
   flex-direction: column;
-  background: var(--color-bg-sidebar);
-  border-right: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  border-right: 1px solid var(--color-border-subtle);
   flex-shrink: 0;
   overflow: hidden;
   transition: width var(--duration-normal) var(--ease-default);
@@ -583,7 +583,7 @@ watch(() => route.path, () => {
   align-items: center;
   gap: var(--space-1-5);
   width: 100%;
-  min-height: 1.5rem;
+  min-height: 1.875rem;
   padding: 0 var(--space-2-5);
   margin-bottom: 2px;
   border: 0;
@@ -591,10 +591,9 @@ watch(() => route.path, () => {
   background: transparent;
   color: var(--color-text-muted);
   font: inherit;
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.02em;
   text-align: left;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-default);
@@ -701,11 +700,11 @@ watch(() => route.path, () => {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  min-height: 2rem;
-  padding: 0 var(--space-2-5);
-  border-radius: var(--radius-sm);
+  min-height: 2.375rem;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--font-medium);
   text-decoration: none;
   transition:
@@ -740,22 +739,12 @@ watch(() => route.path, () => {
   color: var(--color-text-secondary);
 }
 
-/* Flat selection: neutral fill plus a crisp 2px accent indicator */
+/* Keep selection legible without relying on colour alone. */
 .sidebar__nav-item--active,
 .sidebar__nav-item--active:hover {
   background: var(--nav-selected-bg);
-  color: var(--color-text-primary);
-}
-
-.sidebar__nav-item--active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.375rem;
-  bottom: 0.375rem;
-  width: 2px;
-  border-radius: var(--radius-full);
-  background: var(--color-nav-indicator);
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
 }
 
 .sidebar__nav-item--active :deep(.nav-icon-glyph),

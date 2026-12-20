@@ -15,12 +15,12 @@ export default {
     nav: {
       overview: '概览',
       services: '服务',
-      network: '网络与节点',
+      network: '接入管理',
       nodes: '节点',
-      security: '证书与安全',
+      security: '高级网络',
       certificates: '证书',
       publicCertificates: '公网证书',
-      observe: '观测',
+      observe: '排查问题',
       logs: '日志',
       notifications: '通知',
       extend: '扩展',
@@ -41,7 +41,7 @@ export default {
       title: '全部入口',
       groups: {
         primary: '常用',
-        observe: '观测',
+        observe: '排查问题',
         secondary: '工具',
         system: '系统'
       }

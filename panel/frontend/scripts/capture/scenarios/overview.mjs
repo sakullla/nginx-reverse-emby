@@ -45,8 +45,14 @@ export const steps = [
         await withMockFlags({ emptyServices: true }, async () => {
           // Zero services: the checklist is the first thing on the page.
           await page.locator('[data-testid="onboarding-checklist"]').waitFor({ timeout: 15000 })
-          await page.locator('[data-testid="health-hero"]').waitFor({ timeout: 5000 })
+          await page.locator('[data-testid="onboarding-add-web"]').waitFor({ timeout: 5000 })
           await capture('dashboard-empty')
+
+          const details = page.locator('[data-testid="dashboard-toggle-details"]')
+          await details.click()
+          await page.locator('[data-testid="health-hero"]').waitFor({ timeout: 5000 })
+          await capture('dashboard-empty-details')
+          await details.click()
 
           // Skipping the checklist keeps a publish card on the page.
           await page.locator('[data-testid="onboarding-dismiss"]').click()

@@ -358,11 +358,12 @@ onMounted(() => {
 }
 
 .nav-item.active {
-  color: var(--color-text-primary);
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
 }
 
 .nav-item.active .nav-item__icon {
-  background: var(--color-nav-selected);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
 }
 

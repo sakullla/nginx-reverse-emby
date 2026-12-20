@@ -15,12 +15,12 @@ export default {
     nav: {
       overview: 'Overview',
       services: 'Services',
-      network: 'Network & Nodes',
+      network: 'Access',
       nodes: 'Nodes',
-      security: 'Certificates & Security',
+      security: 'Advanced networking',
       certificates: 'Certificates',
       publicCertificates: 'Public Certs',
-      observe: 'Observe',
+      observe: 'Troubleshooting',
       logs: 'Logs',
       notifications: 'Notifications',
       extend: 'Extend',
@@ -41,7 +41,7 @@ export default {
       title: 'All pages',
       groups: {
         primary: 'Core',
-        observe: 'Observe',
+        observe: 'Troubleshooting',
         secondary: 'Tools',
         system: 'System'
       }

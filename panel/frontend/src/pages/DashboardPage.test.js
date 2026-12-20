@@ -167,7 +167,7 @@ describe('DashboardPage health overview', () => {
 
     expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('有 3 件事需要处理')
     const rows = wrapper.findAll('[data-severity]').map((row) => row.attributes('data-testid'))
-    expect(rows).toEqual(['attention-offline', 'attention-services', 'attention-certs'])
+    expect(rows).toEqual(['attention-services', 'attention-offline', 'attention-certs'])
     expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('data-to')).toBe('/agents?status=offline')
     expect(wrapper.get('[data-testid="attention-action-services"]').attributes('data-to')).toBe('/services/7')
     expect(wrapper.get('[data-testid="dashboard-publish-service"]').attributes('data-to')).toBe('/services/new')
@@ -285,6 +285,38 @@ describe('DashboardPage with zero services', () => {
     setAttention(emptyAttention)
   })
 
+  it.each([
+    [[], '先连接一台机器', '/agents'],
+    [[{ id: 'offline', status: 'offline' }], '先让节点恢复在线', '/agents?status=offline'],
+    [[{ id: 'old', status: 'online', config_blocked: 'needs_upgrade' }], '先升级节点', '/agents'],
+    [[{ id: 'fail', status: 'online', sync_status: 'failed' }], '检查节点是否就绪', '/agents']
+  ])('offers the appropriate recovery path for %j', async (nodes, title, target) => {
+    agentsState.list = nodes
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-testid="onboarding-step-node"]').text()).toContain(title)
+    expect(wrapper.get('[data-testid="onboarding-add-node"]').attributes('data-to')).toBe(target)
+    expect(wrapper.find('[data-testid="onboarding-add-web"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="onboarding-dismiss"]').trigger('click')
+    expect(wrapper.find('[data-testid="dashboard-empty-add-web"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="dashboard-resume"]').trigger('click')
+    expect(wrapper.get('[data-testid="onboarding-step-node"]').text()).toContain(title)
+  })
+
+  it('keeps publishing available if the node awaiting an upgrade is offline', async () => {
+    agentsState.list.push({ id: 'other', status: 'offline', config_blocked: 'needs_upgrade' })
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-testid="onboarding-add-web"]').attributes('data-to')).toContain('/services/new')
+    expect(wrapper.find('[data-testid="onboarding-add-node"]').exists()).toBe(false)
+  })
+
+  it('never converts a failed node lookup into a first-run setup prompt', async () => {
+    agentsState.isError = true
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dashboard-publish-service"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="dashboard-agents-error"]').isVisible()).toBe(true)
+  })
+
   it('puts the onboarding checklist first with publishing as the primary action', async () => {
     const wrapper = await mountPage()
     expect(indexOf(wrapper, 'onboarding-checklist')).toBeGreaterThanOrEqual(0)
@@ -292,7 +324,10 @@ describe('DashboardPage with zero services', () => {
     const addWeb = wrapper.get('[data-testid="onboarding-add-web"]')
     expect(addWeb.attributes('data-to')).toContain('/services/new')
     expect(addWeb.classes()).toContain('btn--primary')
-    expect(wrapper.get('[data-testid="onboarding-step-service"]').classes()).toContain('onboarding__step--current')
+    expect(wrapper.find('[data-testid="dashboard-publish-service"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="health-hero"]').isVisible()).toBe(false)
+    await wrapper.get('[data-testid="dashboard-toggle-details"]').trigger('click')
+    expect(wrapper.get('[data-testid="health-hero"]').isVisible()).toBe(true)
     expect(wrapper.get('[data-testid="health-hero"]').attributes('data-state')).toBe('empty')
     expect(wrapper.find('[data-testid="dashboard-empty-services"]').exists()).toBe(false)
 
@@ -301,7 +336,7 @@ describe('DashboardPage with zero services', () => {
     servicesState.list = [{ id: 5, kind: 'web', name: 'Emby', entry: { frontend_url: 'https://emby.example.com' } }]
     attentionState.ref.value = { ...emptyAttention, services: { total: 1, web: 1, port: 0, by_status: { active: 1 }, attention: [] } }
     await flushPromises()
-    expect(wrapper.find('[data-testid="onboarding-service-done"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="onboarding-step-verify"]').exists()).toBe(true)
     expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
   })
 
@@ -338,7 +373,7 @@ describe('DashboardPage with zero services', () => {
     setLocale('en-US', { persist: false })
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('Overview')
-    expect(wrapper.text()).toContain('Publish Service')
+    expect(wrapper.text()).toContain('Publish your first service')
     expect(wrapper.text()).toContain('No services yet')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

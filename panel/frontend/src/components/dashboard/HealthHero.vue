@@ -209,7 +209,7 @@ const baseStats = computed(() => {
   align-items: center;
   gap: var(--space-6);
   padding: var(--space-6);
-  background: linear-gradient(120deg, var(--hero-tone-soft), transparent 55%);
+  background: var(--color-bg-surface);
 }
 
 .health-hero__status {
@@ -269,6 +269,10 @@ const baseStats = computed(() => {
   min-width: 0;
 }
 
+.health-hero__stat-cell + .health-hero__stat-cell {
+  border-left: 1px solid var(--color-border-subtle);
+}
+
 .health-stat {
   flex: 1;
   display: grid;
@@ -276,7 +280,6 @@ const baseStats = computed(() => {
   min-width: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-container);
-  background: var(--color-bg-subtle);
   color: inherit;
   text-decoration: none;
   transition: background var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);

@@ -66,13 +66,13 @@ describe('mobile bottom navigation', () => {
     expect(dialog.getAttribute('role')).toBe('dialog')
     expect(dialog.getAttribute('aria-modal')).toBe('true')
     const groups = [...dialog.querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
-    expect(groups).toEqual(['primary', 'network', 'security', 'observe', 'plugins', 'system'])
+    expect(groups).toEqual(['primary', 'network', 'observe', 'plugins', 'security', 'system'])
     expect(drawerLinks().map((a) => a.getAttribute('href'))).toEqual([
       '/', '/services',
-      '/agents', '/relay-listeners',
-      '/certs', '/pki',
+      '/agents', '/certs',
       '/logs', '/notifications',
       '/plugins', '/plugins/marketplace',
+      '/relay-listeners', '/egress-profiles', '/pki',
       '/settings'
     ])
     expect(dialog.querySelector('[data-nav-section="network"] .more-sheet__row')).toBeTruthy()
@@ -136,7 +136,7 @@ describe('mobile bottom navigation', () => {
     const trigger = render()
     await openDrawer(trigger)
     const groups = [...drawer().querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
-    expect(groups).toEqual(['primary', 'network', 'security', 'observe', 'plugins', 'pluginApps', 'system'])
+    expect(groups).toEqual(['primary', 'network', 'observe', 'plugins', 'security', 'pluginApps', 'system'])
     const appsGroup = drawer().querySelector('[data-nav-section="pluginApps"]')
     expect(appsGroup.textContent).toContain('插件应用')
     const link = drawerLinks().find((a) => a.getAttribute('href') === '/plugin-ui/preview')

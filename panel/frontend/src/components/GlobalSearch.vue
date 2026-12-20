@@ -111,7 +111,9 @@
           </div>
           <div v-else id="global-search-results" class="global-search-results" role="listbox" :aria-label="t('globalSearch.resultsAria')">
             <div v-for="group in indexedResults" :key="group.key" class="result-group">
+              <div v-if="group.type === 'quick-nav'" class="result-group__title">{{ group.agentName }}</div>
               <button
+                v-else
                 type="button"
                 class="result-group__header"
                 @click="navigateToResult(group)"
@@ -207,6 +209,29 @@ const quickNavItems = computed(() => [
   { id: 'pki', label: t('globalSearch.quickNav.pki'), description: t('globalSearch.quickNav.pkiDesc'), to: '/pki' },
   { id: 'settings', label: t('globalSearch.quickNav.settings'), description: t('globalSearch.quickNav.settingsDesc'), to: '/settings' }
 ])
+
+// Keep command matches local and place them after existing resources so a
+// search for an app can still open the installed service with Enter.
+const taskShortcuts = [
+  ['web', '/services/new?kind=web', 'website https 域名'],
+  ['media', '/services/new?kind=web&template=webEmby', 'emby jellyfin 影音库'],
+  ['port', '/services/new?kind=port', 'tcp udp port forwarding 端口转发'],
+  ['game', '/services/new?kind=port&template=portGameTcp', 'game minecraft 游戏'],
+  ['proxy', '/services/new?kind=port&template=portProxy', 'socks proxy 代理'],
+  ['attention', '/services?status=attention', 'troubleshoot unavailable error 打不开 异常 排查']
+]
+
+function navigationMatches(q) {
+  const tasks = taskShortcuts.map(([id, to, keywords]) => ({
+    id, to, keywords,
+    label: t(`globalSearch.quickNav.${id}`),
+    description: t(`globalSearch.quickNav.${id}Desc`)
+  }))
+  return [...tasks, ...quickNavItems.value]
+    .filter((nav) => nav.label.toLowerCase().includes(q) || nav.keywords?.includes(q))
+    .slice(0, SEARCH_LIMIT)
+    .map((nav) => ({ ...nav, _type: 'quick-nav' }))
+}
 
 const query = ref('')
 const inputRef = ref(null)
@@ -353,6 +378,7 @@ function formatServiceBackend(service) {
 }
 
 function itemPrimaryText(item) {
+  if (item._type === 'quick-nav') return item.label
   if (item._type === 'agent') return item.name || item.id
   if (item._type === 'service') return item.name || serviceEntryLabel(item) || `#${item.id}`
   if (item._type === 'plugin') return item.name || item.manifest?.name || item.plugin_id || item.id
@@ -361,6 +387,7 @@ function itemPrimaryText(item) {
 }
 
 function itemSecondaryText(item) {
+  if (item._type === 'quick-nav') return item.description
   if (item._type === 'plugin-app') return item.href || ''
   if (item._type === 'agent') return item.host || getAgentEndpointLabel(item)
   if (item._type === 'service') {
@@ -437,14 +464,17 @@ watch(() => props.open, (isOpen) => {
 
 watch(query, (val) => {
   clearTimeout(searchDebounceTimer.value)
+  // Drop the previous query immediately so Enter cannot choose a stale result
+  // while the next request is debounced or in flight.
+  searchId.value += 1
+  results.value = []
   activeIndex.value = flatEntries.value.length ? 0 : -1
   if (!val?.trim()) {
-    searchId.value += 1
     isLoading.value = false
     hasFetchFailures.value = false
-    results.value = []
     return
   }
+  isLoading.value = true
   searchDebounceTimer.value = setTimeout(() => {
     doSearch(val)
   }, 250)
@@ -559,6 +589,10 @@ async function doSearch(val, { force = false } = {}) {
       groupResults.push(makeResult('relay', '__relays', null, t('globalSearch.groups.relays'), null,
         relays.map((listener) => ({ ...listener, _type: 'relay' }))))
     }
+    const commands = idQuery ? [] : navigationMatches(q)
+    if (commands.length) {
+      groupResults.push(makeResult('quick-nav', '__nav', null, t('globalSearch.quickNavTitle'), null, commands))
+    }
     results.value = groupResults
   } finally {
     if (currentSearchId === searchId.value) isLoading.value = false
@@ -600,6 +634,7 @@ function navigateToResult(group) {
 }
 
 function navigateToItem(agentId, item) {
+  if (item._type === 'quick-nav') return navigateToQuickNav(item)
   close()
   if (item._type === 'agent') {
     router.push(`/agents/${encodeURIComponent(item.id)}`)
@@ -618,6 +653,7 @@ function navigateToItem(agentId, item) {
 }
 
 function badgeClass(item) {
+  if (item._type === 'quick-nav') return 'result-item__type-badge--nav'
   if (item._type === 'service') {
     if (item.kind === 'port') return 'result-item__type-badge--service-port'
     return 'result-item__type-badge--service-web'
@@ -627,6 +663,7 @@ function badgeClass(item) {
 }
 
 function typeLabel(item) {
+  if (item._type === 'quick-nav') return t('globalSearch.navBadge')
   if (item._type === 'service') {
     if (item.kind === 'web') return t('globalSearch.types.webService')
     if (item.kind === 'port') return t('globalSearch.types.portService')

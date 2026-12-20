@@ -198,7 +198,8 @@ describe('GlobalSearch service-center search (name, domain, port, ID)', () => {
     await flushPromises()
 
     const items = wrapper.findAll('.result-item')
-    expect(items).toHaveLength(2)
+    expect(items).toHaveLength(3)
+    expect(items[2].text()).toContain('发布 Emby')
     expect(items[0].text()).toContain('Emby 影院')
     expect(items[1].text()).toContain('Emby Helper')
 
@@ -257,6 +258,20 @@ describe('GlobalSearch service-center search (name, domain, port, ID)', () => {
 })
 
 describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US zero leak', () => {
+  it.each([
+    ['游戏', '/services/new?kind=port&template=portGameTcp'],
+    ['影音库', '/services/new?kind=web&template=webEmby'],
+    ['打不开', '/services?status=attention'],
+    ['PKI', '/pki']
+  ])('finds a task by %s without a matching resource', async (query, to) => {
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue(query)
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith(to)
+  })
+
   it('provides service-center quick-nav links without legacy HTTP/L4 rule entries', async () => {
     const wrapper = mountSearch()
     const input = wrapper.get('input[name="global-search"]')

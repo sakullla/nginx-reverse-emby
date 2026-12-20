@@ -1,6 +1,6 @@
 <template>
   <header class="topbar" :class="{ 'topbar--compact': compact }">
-    <div class="topbar__left">
+    <div class="topbar__left" :class="{ 'visually-hidden': !compact && !crumbs.ancestors.length }">
       <RouterLink v-if="compact" to="/" class="topbar__brand" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })">
         <span class="topbar__logo"><BrandMark /></span>
         <span class="topbar__name">{{ BRAND_NAME }}</span>
@@ -19,7 +19,7 @@
       </nav>
     </div>
 
-    <div class="topbar__actions">
+    <div class="topbar__actions" :class="{ 'topbar__actions--wide': !compact && !crumbs.ancestors.length }">
       <button
         type="button"
         class="topbar__search"
@@ -190,7 +190,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from '
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { fetchDashboardAttention } from '../../api'
 import { createPanelQueryClient } from '../../api/queryClient'
-import { fleetCountsQueryOptions, onboardingServicesQueryOptions, serviceAccessConfirmed } from '../dashboard/fleetQueries'
+import { onboardingNodeIssue, agentsPageQueryOptions, ATTENTION_NODES_PAGE_SIZE, fleetCountsQueryOptions, onboardingServicesQueryOptions, serviceAccessConfirmed } from '../dashboard/fleetQueries'
 import { logout } from '../../api/access'
 import { useAccessControl } from '../../context/useAccessControl'
 import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../../context/ThemeContext'
@@ -293,8 +293,12 @@ async function loadOnboardingFacts() {
       if (seq !== onboardingLoadSeq) return
       accessConfirmed = (sample?.items || []).some(serviceAccessConfirmed)
     }
+    const upgrades = fleet?.counts?.upgrade > 0
+      ? await queryClient.fetchQuery(agentsPageQueryOptions({ page: 1, pageSize: ATTENTION_NODES_PAGE_SIZE, status: 'upgrade' }))
+      : null
+    if (seq !== onboardingLoadSeq) return
     onboardingFacts.value = {
-      hasOnlineAgent: Number(fleet?.counts?.online) > 0,
+      hasOnlineAgent: !onboardingNodeIssue(fleet?.counts, upgrades?.items),
       hasServices: servicesTotal > 0,
       accessConfirmed
     }
@@ -407,7 +411,7 @@ async function handleLogout() {
   background: var(--color-bg-chrome);
   backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--color-border-subtle);
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
@@ -491,6 +495,14 @@ a.topbar__crumb--muted:hover {
   flex-shrink: 0;
 }
 
+.topbar__actions--wide {
+  flex: 1;
+}
+
+.topbar__actions--wide .topbar__search {
+  margin-right: auto;
+}
+
 .topbar__search {
   display: flex;
   align-items: center;
@@ -500,8 +512,8 @@ a.topbar__crumb--muted:hover {
   padding: 0 var(--space-1-5) 0 var(--space-3);
   margin-right: var(--space-1);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-canvas);
   color: var(--color-text-muted);
   font: inherit;
   cursor: pointer;
@@ -537,8 +549,8 @@ a.topbar__crumb--muted:hover {
   color: var(--color-text-tertiary);
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-pill);
-  padding: 1px var(--space-2);
+  border-radius: var(--radius-xs);
+  padding: 1px var(--space-1-5);
 }
 
 .topbar__icon-btn {

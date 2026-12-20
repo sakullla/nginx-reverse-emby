@@ -2,6 +2,7 @@
 // progress. They replace loading every node and every service: node counts
 // come from one paged /agents request (its counts ignore the status filter),
 // and the onboarding checks look at one short /services page.
+import { getAgentSyncStatus } from '../../utils/syncStatus'
 import * as api from '../../api'
 import { buildAgentListParams } from '../../api/listContracts.js'
 import { SERVICES_QUERY_KEY } from '../../hooks/useServices'
@@ -39,7 +40,25 @@ export function onboardingServicesQueryOptions() {
 }
 
 export function serviceAccessConfirmed(service) {
-  return service?.client_check?.confirmed === true ||
-    service?.state?.client_check?.confirmed === true ||
-    (Array.isArray(service?.checks) && service.checks.some((check) => check?.kind === 'client_check' && check?.status === 'ok'))
+  const clientCheck = service?.client_check ?? service?.state?.client_check
+  if (clientCheck) return clientCheck.confirmed === true && !clientCheck.stale
+  return Array.isArray(service?.checks) && service.checks.some((check) =>
+    check?.kind === 'client_check' && check.status === 'ok' && !check.stale
+  )
+}
+
+// Upgrade is an overlapping count. Only block publishing when the available
+// rows actually establish that every online node is waiting for an upgrade.
+export function onboardingNodeIssue(counts, upgradeAgents = []) {
+  if (!counts?.all) return 'join'
+  const online = Number(counts.online) || 0
+  if (online > 0) {
+    if (online > Number(counts.upgrade || 0)) return ''
+    const blocked = upgradeAgents.filter((node) => getAgentSyncStatus(node) === 'online').length
+    if (blocked >= online || counts.upgrade === counts.all) return 'upgrade'
+    return upgradeAgents.length < counts.upgrade ? 'check' : ''
+  }
+  if (Number(counts.offline) >= counts.all) return 'offline'
+  if (counts.upgrade === counts.all) return 'upgrade'
+  return 'check'
 }

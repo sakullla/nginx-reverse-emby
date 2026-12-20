@@ -8,7 +8,7 @@
       data-testid="detail-services-section"
     >
       <template #actions>
-        <BaseButton variant="secondary" size="sm" to="/services/new" data-testid="detail-services-publish">
+        <BaseButton variant="secondary" size="sm" :to="{ path: '/services/new', query: { agent_id: agentId } }" data-testid="detail-services-publish">
           <span class="i-ph-plus" aria-hidden="true"></span>
           {{ t('agents.detail.services.publishCta') }}
         </BaseButton>

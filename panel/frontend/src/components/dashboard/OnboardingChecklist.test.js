@@ -48,21 +48,21 @@ afterEach(() => {
 })
 
 describe('OnboardingChecklist', () => {
-  it('shows three data-driven steps for a fresh instance with zero services and marks step 1 from real online node', () => {
+  it('skips completed steps and leads with publishing once a node is ready', () => {
     const wrapper = mountChecklist()
 
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="onboarding-step-node"]').classes()).toContain('onboarding__step--done')
-    expect(wrapper.find('[data-testid="onboarding-step-service"]').classes()).not.toContain('onboarding__step--done')
-    expect(wrapper.find('[data-testid="onboarding-step-verify"]').classes()).not.toContain('onboarding__step--done')
+    expect(wrapper.find('[data-testid="onboarding-step-node"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="onboarding-step-service"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="onboarding-step-verify"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="onboarding-progress"]').text()).toContain('1 / 3')
     expect(storedState().started).toBe(true)
   })
 
-  it('keeps step 1 incomplete when no agent is online and links to /agents', () => {
+  it('links offline nodes to the recovery list, never the publish form', () => {
     const wrapper = mountChecklist({ agents: offlineAgentNoServices })
-    expect(wrapper.find('[data-testid="onboarding-step-node"]').classes()).not.toContain('onboarding__step--done')
-    expect(wrapper.findComponent('[data-testid="onboarding-add-node"]').props('to')).toBe('/agents')
+    expect(wrapper.find('[data-testid="onboarding-add-web"]').exists()).toBe(false)
+    expect(wrapper.findComponent('[data-testid="onboarding-add-node"]').props('to')).toBe('/agents?status=offline')
   })
 
   it('routes step 2 CTAs to /services/new for web and port and prevents completing step 2 or 3 without a real service', () => {
@@ -79,7 +79,6 @@ describe('OnboardingChecklist', () => {
     // No manual override button for step 2; step 3 waits until a service exists
     expect(wrapper.find('[data-testid="onboarding-service-done"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="onboarding-verify-done"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="onboarding-verify-waiting"]').exists()).toBe(true)
   })
 
   it('does not auto-start when the instance already has services', () => {
@@ -102,14 +101,25 @@ describe('OnboardingChecklist', () => {
 
     await wrapper.setProps({ agents: onlineAgentWithServices, services: [sampleWebService] })
 
-    expect(wrapper.find('[data-testid="onboarding-step-service"]').classes()).toContain('onboarding__step--done')
-    expect(wrapper.find('[data-testid="onboarding-service-done"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="onboarding-step-service"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="onboarding-step-verify"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="onboarding-open-entry"]').attributes('href')).toBe('https://emby.example.com')
 
     await wrapper.get('[data-testid="onboarding-verify-done"]').trigger('click')
     expect(storedState().verifyDone).toBe(true)
     // All 3 steps done on initial run -> auto collapses
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
+  })
+
+  it('ignores a stale client check and a cached service after removal', async () => {
+    const wrapper = mountChecklist()
+    await wrapper.setProps({
+      servicesTotal: 1,
+      services: [{ ...sampleWebService, client_check: { confirmed: true, stale: true } }]
+    })
+    expect(wrapper.find('[data-testid="onboarding-step-verify"]').exists()).toBe(true)
+    await wrapper.setProps({ servicesTotal: 0 })
+    expect(wrapper.find('[data-testid="onboarding-add-web"]').exists()).toBe(true)
   })
 
   it('marks step 3 complete automatically when a service has client_check.confirmed=true', async () => {
@@ -145,7 +155,7 @@ describe('OnboardingChecklist', () => {
   it('renders cleanly in en-US with zero leaked Chinese', () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountChecklist()
-    expect(wrapper.text()).toContain('Publish your first service in 3 steps')
+    expect(wrapper.text()).toContain('Publish your first service')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

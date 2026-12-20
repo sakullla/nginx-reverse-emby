@@ -50,18 +50,18 @@ describe('buildAttentionItems', () => {
   it('keeps the six sources and their deep links, sorted danger > warning', () => {
     const items = buildAttentionItems(busyAttention, [upgradeAgent])
     expect(items.map((item) => [item.key, item.severity])).toEqual([
+      ['services', 'danger'],
       ['offline', 'danger'],
       ['blocked', 'danger'],
       ['sync', 'danger'],
-      ['services', 'danger'],
-      ['upgrade', 'warning'],
-      ['certs', 'warning']
+      ['certs', 'warning'],
+      ['upgrade', 'warning']
     ])
     const byKey = Object.fromEntries(items.map((item) => [item.key, item]))
     expect(byKey.offline).toMatchObject({ count: 2, affected: 2, to: '/agents?status=offline' })
     expect(byKey.blocked).toMatchObject({ count: 1, to: '/agents/edge-b' })
     expect(byKey.sync).toMatchObject({ count: 2, to: '/agents?status=failed' })
-    expect(byKey.services).toMatchObject({ count: 2, to: '/services' })
+    expect(byKey.services).toMatchObject({ count: 2, to: '/services?status=attention' })
     expect(byKey.upgrade).toMatchObject({ count: 1, to: '/agents/edge-hk' })
     expect(byKey.certs).toMatchObject({ count: 3, affected: 1, to: '/certs?expiring=true' })
   })
@@ -85,7 +85,7 @@ describe('buildAttentionItems', () => {
     expect(target({ active: 2, blocked: 2 })).toBe('/services?status=blocked')
     expect(target({ active: 2, degraded: 2 })).toBe('/services?status=degraded')
     expect(target({ active: 2, failed: 2 })).toBe('/services?status=failed')
-    expect(target({ active: 2, degraded: 1, blocked: 1 })).toBe('/services')
+    expect(target({ active: 2, degraded: 1, blocked: 1 })).toBe('/services?status=attention')
   })
 
   it('returns nothing when healthy and keeps agent upgrade rows without attention data', () => {
@@ -99,7 +99,7 @@ describe('AttentionList', () => {
     const wrapper = mountList({ items: buildAttentionItems(busyAttention, [upgradeAgent]) })
     const rows = wrapper.findAll('[data-testid^="attention-"][data-severity]')
     expect(rows.map((row) => row.attributes('data-testid'))).toEqual([
-      'attention-offline', 'attention-blocked', 'attention-sync', 'attention-services', 'attention-upgrade', 'attention-certs'
+      'attention-services', 'attention-offline', 'attention-blocked', 'attention-sync', 'attention-certs', 'attention-upgrade'
     ])
 
     const offline = wrapper.get('[data-testid="attention-offline"]')
@@ -117,7 +117,7 @@ describe('AttentionList', () => {
     expect(upgrade.get('[data-testid="attention-action-upgrade"]').attributes('href')).toBe('/agents/edge-hk')
 
     expect(wrapper.get('[data-testid="attention-action-certs"]').attributes('href')).toBe('/certs?expiring=true')
-    expect(wrapper.get('[data-testid="attention-action-services"]').attributes('href')).toBe('/services')
+    expect(wrapper.get('[data-testid="attention-action-services"]').attributes('href')).toBe('/services?status=attention')
   })
 
   it('renders nothing for an empty, loaded list', () => {

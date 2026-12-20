@@ -1,7 +1,7 @@
 <template>
   <div class="dashboard">
-    <PageHeader :title="t('overview.title')" :description="t('overview.subtitle')">
-      <template #actions>
+    <PageHeader :title="t('overview.title')">
+      <template v-if="attentionServicesTotal > 0" #actions>
         <BaseButton to="/services/new" data-testid="dashboard-publish-service">
           <span class="i-ph-plus-bold dashboard__btn-icon" aria-hidden="true"></span>
           <span>{{ t('overview.publishService') }}</span>
@@ -14,12 +14,13 @@
       :services="servicesList"
       :services-total="attentionServicesTotal"
       :online-agent-count="onlineCount"
+      :node-issue="nodeIssue"
       :loaded="onboardingLoaded"
     />
 
     <!-- No services and the checklist was skipped: keep publishing one click away -->
     <SectionCard
-      v-if="showEmptyServicesGuide"
+      v-if="showEmptyServicesGuide && !nodeIssue"
       class="dashboard__empty-services"
       data-testid="dashboard-empty-services"
     >
@@ -47,44 +48,71 @@
       </EmptyState>
     </SectionCard>
 
-    <!-- Is everything OK, and what needs me -->
-    <HealthHero
-      :state="heroState"
-      :attention-count="attentionItems.length"
-      :severity="topSeverity(attentionItems)"
-      :services="heroServices"
-      :nodes="heroNodes"
-      :certs="heroCerts"
+    <BaseButton
+      v-else-if="showEmptyServicesGuide"
+      class="dashboard__resume"
+      data-testid="dashboard-resume"
+      @click="reopenOnboardingChecklist()"
     >
-      <AttentionList
-        v-if="showAttentionList"
-        :items="attentionItems"
-        :loading="attentionLoading"
-        :error="attentionFailed"
-        :retrying="attentionRetrying"
-        @retry="refetchAttention?.()"
+      {{ t('overview.onboarding.resume') }}
+    </BaseButton>
+
+    <button
+      v-if="zeroServices && !onboardingState.dismissed && !agentsLoadError"
+      class="dashboard__details"
+      type="button"
+      data-testid="dashboard-toggle-details"
+      aria-controls="dashboard-details"
+      :aria-expanded="showDetails"
+      @click="showDetails = !showDetails"
+    >
+      <span class="i-ph-pulse" aria-hidden="true"></span>
+      {{ t('overview.onboarding.details') }}
+      <span v-if="attentionItems.length" class="dashboard__notice">
+        {{ t('overview.onboarding.notices', { count: attentionItems.length }) }}
+      </span>
+      <span :class="showDetails ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+    </button>
+
+    <div v-show="detailsVisible" id="dashboard-details">
+      <HealthHero
+        :state="heroState"
+        :attention-count="attentionItems.length"
+        :severity="topSeverity(attentionItems)"
+        :services="heroServices"
+        :nodes="heroNodes"
+        :certs="heroCerts"
+      >
+        <AttentionList
+          v-if="showAttentionList"
+          :items="attentionItems"
+          :loading="attentionLoading"
+          :error="attentionFailed"
+          :retrying="attentionRetrying"
+          @retry="refetchAttention?.()"
+        />
+      </HealthHero>
+
+      <!-- Only the nodes that need attention, or a one-line summary -->
+      <NodeHealthPanel
+        :agents="attentionCandidates"
+        :total="nodeTotal"
+        :attention-total="attentionNodeTotal"
+        :loading="agentsLoading"
+        :error="agentsLoadError"
+        :error-message="agentsErrorMessage"
+        :retrying="retryingAgents"
+        @retry="retryAgents"
       />
-    </HealthHero>
 
-    <!-- Only the nodes that need attention, or a one-line summary -->
-    <NodeHealthPanel
-      :agents="attentionCandidates"
-      :total="nodeTotal"
-      :attention-total="attentionNodeTotal"
-      :loading="agentsLoading"
-      :error="agentsLoadError"
-      :error-message="agentsErrorMessage"
-      :retrying="retryingAgents"
-      @retry="retryAgents"
-    />
-
-    <!-- Secondary: traffic trends and TOP -->
-    <DashboardTrafficModule v-if="trafficEnabled" class="dashboard__traffic" />
+      <!-- Secondary: traffic trends and TOP -->
+      <DashboardTrafficModule v-if="trafficEnabled && detailsVisible" class="dashboard__traffic" />
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
 import { useSystemInfo } from '../hooks/useSystemInfo'
@@ -101,9 +129,10 @@ import PageHeader from '../components/base/PageHeader.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import { agentNeedsUpgrade, buildAttentionItems, topSeverity } from '../components/dashboard/attentionItems'
 import { getAgentSyncStatus } from '../utils/syncStatus'
-import { normalizeOnboardingState, useOnboardingPreference } from '../components/dashboard/onboardingState'
+import { normalizeOnboardingState, reopenOnboardingChecklist, useOnboardingPreference } from '../components/dashboard/onboardingState'
 import {
   ATTENTION_NODES_PAGE_SIZE,
+  onboardingNodeIssue,
   agentsPageQueryOptions,
   fleetCountsQueryOptions,
   onboardingServicesQueryOptions
@@ -136,12 +165,18 @@ const upgradeNodes = useQuery({
 })
 
 const agentsLoading = computed(() => Boolean(fleet.isLoading?.value))
-const agentsLoadError = computed(() => Boolean(fleet.isError?.value) && !counts.value)
-const agentsErrorMessage = computed(() => fleet.error?.value?.message || t('overview.agentsErrorFallback'))
-const retryingAgents = computed(() => Boolean(fleet.isFetching?.value))
+const failedPageError = computed(() => counts.value?.failed > 0 && failedNodes.isError.value)
+const upgradePageError = computed(() => counts.value?.upgrade > 0 && upgradeNodes.isError.value)
+const agentsLoadError = computed(() => fleet.isError.value || failedPageError.value || upgradePageError.value)
+const agentsErrorMessage = computed(() =>
+  fleet.error?.value?.message || failedNodes.error?.value?.message || upgradeNodes.error?.value?.message || t('overview.agentsErrorFallback')
+)
+const retryingAgents = computed(() => fleet.isFetching.value || failedNodes.isFetching.value || upgradeNodes.isFetching.value)
 
 function retryAgents() {
-  return fleet.refetch?.()
+  if (failedPageError.value) failedNodes.refetch()
+  if (upgradePageError.value) upgradeNodes.refetch()
+  return fleet.refetch()
 }
 
 const nodeTotal = computed(() => (counts.value ? Number(counts.value.all) || 0 : null))
@@ -187,7 +222,7 @@ const {
   refetch: refetchAttention
 } = useAttention()
 const attention = computed(() => (attentionData.value?.ok ? attentionData.value : null))
-const attentionFailed = computed(() => !attention.value && (Boolean(attentionIsError?.value) || attentionData.value?.ok === false))
+const attentionFailed = computed(() => Boolean(attentionIsError?.value) || attentionData.value?.ok === false)
 const attentionLoading = computed(() => !attention.value && !attentionFailed.value)
 const attentionRetrying = computed(() => Boolean(attentionIsFetching?.value))
 
@@ -206,17 +241,21 @@ const onboardingState = computed(() => normalizeOnboardingState(onboardingPref.v
 // services page, only while the checklist can still show.
 const servicesQuery = useQuery({
   ...onboardingServicesQueryOptions(),
-  enabled: computed(() => authed.value && !onboardingState.value.dismissed && (attentionServicesTotal.value || 0) > 0)
+  enabled: computed(() => authed.value && onboardingState.value.started && !onboardingState.value.dismissed && (attentionServicesTotal.value || 0) > 0)
 })
 const servicesList = computed(() => (Array.isArray(servicesQuery.data?.value?.items) ? servicesQuery.data.value.items : []))
 
 const { data: systemInfo } = useSystemInfo()
 const trafficEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
 
+const nodeIssue = computed(() => onboardingNodeIssue(counts.value, upgradeAgents.value))
 const onboardingLoaded = computed(() => (
-  !agentsLoading.value && !agentsLoadError.value && attentionServicesTotal.value != null
+  counts.value != null && !fleet.isError.value && !attentionFailed.value &&
+  attentionServicesTotal.value != null && !upgradeNodes.isLoading.value
 ))
+const showDetails = ref(false)
 const zeroServices = computed(() => onboardingLoaded.value && attentionServicesTotal.value === 0)
+const detailsVisible = computed(() => !zeroServices.value || onboardingState.value.dismissed || showDetails.value || agentsLoadError.value)
 
 const showEmptyServicesGuide = computed(() =>
   zeroServices.value && onboardingState.value.dismissed
@@ -225,8 +264,8 @@ const showEmptyServicesGuide = computed(() =>
 // ---- Health hero ----
 const heroState = computed(() => {
   if (attentionItems.value.length) return 'attention'
-  if (attentionFailed.value) return 'error'
-  if (attentionLoading.value) return 'loading'
+  if (attentionFailed.value || agentsLoadError.value) return 'error'
+  if (attentionLoading.value || agentsLoading.value) return 'loading'
   if (zeroServices.value) return 'empty'
   return 'clear'
 })
@@ -262,11 +301,30 @@ const heroCerts = computed(() => ({
 </script>
 
 <style scoped>
-.dashboard {
+.dashboard__details {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-control);
+  font: inherit;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.dashboard__details:hover { background: var(--color-bg-hover); }
+.dashboard__details > span:last-child { margin-left: auto; }
+.dashboard__notice { color: var(--color-warning-text); font-size: var(--text-sm); }
+.dashboard__resume { align-self: flex-start; }
+.dashboard,
+#dashboard-details {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  margin: 0 auto;
+  min-width: 0;
 }
 
 .dashboard > :deep(.page-header) {

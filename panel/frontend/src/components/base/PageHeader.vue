@@ -32,7 +32,7 @@ defineProps({
 <style scoped>
 .page-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
   margin-bottom: var(--space-5);
@@ -64,11 +64,9 @@ defineProps({
 .page-header__title {
   margin: 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--color-text-primary);
-  font-size: var(--text-2xl);
+  font-size: clamp(var(--text-2xl), 1.8vw, 1.625rem);
   font-weight: var(--font-semibold);
   letter-spacing: -0.02em;
   line-height: var(--leading-tight);
@@ -100,7 +98,8 @@ defineProps({
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 640px) {
@@ -115,6 +114,8 @@ defineProps({
     font-size: var(--text-xl);
     white-space: normal;
   }
+
+  .page-header__actions:empty { display: none; }
 
   .page-header__actions {
     justify-content: flex-start;

@@ -30,20 +30,20 @@ describe('navigation config', () => {
     expect(NAV_SECTIONS.map((section) => section.key)).toEqual([
       PRIMARY_GROUP_KEY,
       NETWORK_GROUP_KEY,
-      SECURITY_GROUP_KEY,
-      OBSERVE_GROUP_KEY,
-      PLUGINS_GROUP_KEY
-    ])
-    expect(NAV_SECTIONS[0].items.map((item) => item.to)).toEqual(['/', '/services'])
-    expect(NAV_SECTIONS[1].items.map((item) => item.to)).toEqual(['/agents', '/relay-listeners'])
-    expect(NAV_SECTIONS[2].items.map((item) => item.to)).toEqual(['/certs', '/pki'])
-    expect(NAV_SECTIONS[3].items.map((item) => item.to)).toEqual(['/logs', '/notifications'])
-    expect(NAV_SECTIONS[4].items.map((item) => item.to)).toEqual(['/plugins', '/plugins/marketplace'])
-    expect(COLLAPSIBLE_GROUP_KEYS).toEqual([
-      NETWORK_GROUP_KEY,
-      SECURITY_GROUP_KEY,
       OBSERVE_GROUP_KEY,
       PLUGINS_GROUP_KEY,
+      SECURITY_GROUP_KEY
+    ])
+    expect(NAV_SECTIONS[0].items.map((item) => item.to)).toEqual(['/', '/services'])
+    expect(NAV_SECTIONS[1].items.map((item) => item.to)).toEqual(['/agents', '/certs'])
+    expect(NAV_SECTIONS[4].items.map((item) => item.to)).toEqual(['/relay-listeners', '/egress-profiles', '/pki'])
+    expect(NAV_SECTIONS[2].items.map((item) => item.to)).toEqual(['/logs', '/notifications'])
+    expect(NAV_SECTIONS[3].items.map((item) => item.to)).toEqual(['/plugins', '/plugins/marketplace'])
+    expect(COLLAPSIBLE_GROUP_KEYS).toEqual([
+      NETWORK_GROUP_KEY,
+      OBSERVE_GROUP_KEY,
+      PLUGINS_GROUP_KEY,
+      SECURITY_GROUP_KEY,
       PLUGIN_APPS_GROUP_KEY
     ])
     expect(NAV_FOOTER.map((item) => item.to)).toEqual(['/settings'])
@@ -83,17 +83,17 @@ describe('navigation config', () => {
     expect(navBreadcrumbs('services', t)).toEqual([])
     expect(navBreadcrumbs('settings', t)).toEqual([])
     expect(navBreadcrumbs('service-detail', t)).toEqual([{ label: '服务', to: '/services' }])
-    expect(navBreadcrumbs('agents', t)).toEqual([{ label: '网络与节点', to: null }])
+    expect(navBreadcrumbs('agents', t)).toEqual([{ label: '接入管理', to: null }])
     expect(navBreadcrumbs('agent-detail', t)).toEqual([
-      { label: '网络与节点', to: null },
+      { label: '接入管理', to: null },
       { label: '节点', to: '/agents' }
     ])
-    expect(navBreadcrumbs('relay-listeners', t)).toEqual([{ label: '网络与节点', to: null }])
-    expect(navBreadcrumbs('egress-profiles', t)).toEqual([{ label: '设置', to: '/settings' }])
-    expect(navBreadcrumbs('certs', t)).toEqual([{ label: '证书与安全', to: null }])
-    expect(navBreadcrumbs('pki', t)).toEqual([{ label: '证书与安全', to: null }])
-    expect(navBreadcrumbs('logs', t)).toEqual([{ label: '观测', to: null }])
-    expect(navBreadcrumbs('notifications', t)).toEqual([{ label: '观测', to: null }])
+    expect(navBreadcrumbs('relay-listeners', t)).toEqual([{ label: '高级网络', to: null }])
+    expect(navBreadcrumbs('egress-profiles', t)).toEqual([{ label: '高级网络', to: null }])
+    expect(navBreadcrumbs('certs', t)).toEqual([{ label: '接入管理', to: null }])
+    expect(navBreadcrumbs('pki', t)).toEqual([{ label: '高级网络', to: null }])
+    expect(navBreadcrumbs('logs', t)).toEqual([{ label: '排查问题', to: null }])
+    expect(navBreadcrumbs('notifications', t)).toEqual([{ label: '排查问题', to: null }])
     expect(navBreadcrumbs('plugins', t)).toEqual([{ label: '插件', to: null }])
     expect(navBreadcrumbs('plugin-detail', t)).toEqual([
       { label: '插件', to: null },
@@ -108,7 +108,7 @@ describe('navigation config', () => {
 
     // Direct parent helper remains consistent.
     expect(navBreadcrumbSection('plugin-repositories', t)).toEqual({ label: '插件市场', to: '/plugins/marketplace' })
-    expect(navBreadcrumbSection('pki', t)).toEqual({ label: '证书与安全', to: null })
+    expect(navBreadcrumbSection('pki', t)).toEqual({ label: '高级网络', to: null })
     expect(navBreadcrumbSection('dashboard', t)).toBeNull()
   })
 
@@ -121,17 +121,17 @@ describe('navigation config', () => {
     expect(sections.map((section) => section.key)).toEqual([
       PRIMARY_GROUP_KEY,
       NETWORK_GROUP_KEY,
-      SECURITY_GROUP_KEY,
       OBSERVE_GROUP_KEY,
       PLUGINS_GROUP_KEY,
+      SECURITY_GROUP_KEY,
       PLUGIN_APPS_GROUP_KEY
     ])
     const appsSection = sections.find((section) => section.key === PLUGIN_APPS_GROUP_KEY)
     expect(appsSection).toMatchObject({ label: '插件应用', collapsible: true, externalList: true })
     expect(appsSection.items).toHaveLength(1)
     expect(appsSection.items[0]).toMatchObject({ href: '/panel-api/plugins/dns/', label: 'DNS', external: true })
-    expect(sections.find((section) => section.key === NETWORK_GROUP_KEY).label).toBe('网络与节点')
-    expect(sections.find((section) => section.key === SECURITY_GROUP_KEY).label).toBe('证书与安全')
+    expect(sections.find((section) => section.key === NETWORK_GROUP_KEY).label).toBe('接入管理')
+    expect(sections.find((section) => section.key === SECURITY_GROUP_KEY).label).toBe('高级网络')
   })
 
   it('omits the pluginApps section when no plugin declares a UI page', () => {
@@ -139,9 +139,9 @@ describe('navigation config', () => {
     expect(empty.map((section) => section.key)).toEqual([
       PRIMARY_GROUP_KEY,
       NETWORK_GROUP_KEY,
-      SECURITY_GROUP_KEY,
       OBSERVE_GROUP_KEY,
-      PLUGINS_GROUP_KEY
+      PLUGINS_GROUP_KEY,
+      SECURITY_GROUP_KEY
     ])
     expect(buildNavSections(t, undefined).find((section) => section.key === PLUGIN_APPS_GROUP_KEY)).toBeUndefined()
   })

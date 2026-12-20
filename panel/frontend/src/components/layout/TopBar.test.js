@@ -99,16 +99,17 @@ describe('TopBar title and breadcrumb', () => {
   it('renders the primary title segment under its domain section for nested titles', () => {
     setRoute({ name: 'certs', path: '/certs', meta: { title: '证书中心 · 公网证书', titleKey: 'routes.certs' } })
     const wrapper = mountTopBar()
-    expect(wrapper.get('.topbar__crumb--muted').text()).toBe('证书与安全')
+    expect(wrapper.get('.topbar__crumb--muted').text()).toBe('接入管理')
     expect(wrapper.find('[aria-current="page"]').text()).toBe('证书中心')
   })
 
   it.each([
-    ['agents', '/agents', 'routes.agents', '网络与节点', '节点管理'],
-    ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '网络与节点', 'Relay 监听器'],
-    ['pki', '/pki', 'routes.pki', '证书与安全', '内部 PKI'],
-    ['logs', '/logs', 'routes.logs', '观测', '日志中心'],
-    ['notifications', '/notifications', 'routes.notifications', '观测', '通知中心'],
+    ['agents', '/agents', 'routes.agents', '接入管理', '节点管理'],
+    ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '高级网络', 'Relay 监听器'],
+    ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '高级网络', '出口 Profile'],
+    ['pki', '/pki', 'routes.pki', '高级网络', '内部 PKI'],
+    ['logs', '/logs', 'routes.logs', '排查问题', '日志中心'],
+    ['notifications', '/notifications', 'routes.notifications', '排查问题', '通知中心'],
     ['plugins', '/plugins', 'routes.plugins', '插件', '已安装插件'],
     ['plugin-marketplace', '/plugins/marketplace', 'routes.pluginMarketplace', '插件', '插件市场'],
   ])('shows the parent domain section as an unlinked crumb for %s', (name, path, titleKey, section, title) => {
@@ -132,8 +133,7 @@ describe('TopBar title and breadcrumb', () => {
 
   it.each([
     ['service-detail', '/services/12', 'routes.serviceDetail', '服务详情', '服务', '/services', null],
-    ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '出口 Profile', '设置', '/settings', null],
-    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '/agents', '网络与节点'],
+    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '/agents', '接入管理'],
     ['plugin-detail', '/plugins/waf', 'routes.pluginDetail', '插件详情', '已安装', '/plugins', '插件'],
     ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件市场', '/plugins/marketplace', '插件'],
   ])('links the sub-page %s back to its list (with group ancestor when grouped)', (name, path, titleKey, title, section, href, group) => {
