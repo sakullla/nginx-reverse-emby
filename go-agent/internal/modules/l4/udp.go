@@ -53,6 +53,7 @@ type udpSession struct {
 	bytesOut              atomic.Int64
 	startedAt             time.Time
 	metricsStarted        bool
+	replyLoopStarted      bool
 	finishMetricsOnce     sync.Once
 	idleTimeout           time.Duration
 	releaseLimit          func()
@@ -597,6 +598,9 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		}
 	}
 
+	s.udpMu.Lock()
+	session.replyLoopStarted = true
+	s.udpMu.Unlock()
 	s.wg.Add(1)
 	go s.pipeUDPReplies(session)
 	return session, nil
@@ -724,6 +728,7 @@ func udpSessionKey(listener udpListener, peer *net.UDPAddr, target string) strin
 
 func (s *Server) pipeUDPReplies(session *udpSession) {
 	defer s.wg.Done()
+	defer session.finishObservability()
 	defer s.closeUDPSessionIfCurrent(session.key, session)
 	defer session.trafficRecorder.Flush()
 
@@ -924,13 +929,16 @@ func (s *Server) closeUDPSessionIfCurrent(key string, expected *udpSession) {
 	if session != nil && session.ready != nil {
 		failUDPSessionInitializationLocked(session, net.ErrClosed)
 	}
+	finishHere := session != nil && !session.replyLoopStarted
 	s.udpMu.Unlock()
 
 	if session != nil && session.upstream != nil {
 		_ = session.upstream.Close()
 	}
 	if session != nil {
-		session.finishObservability()
+		if finishHere {
+			session.finishObservability()
+		}
 		if session.releaseLimit != nil {
 			session.releaseLimit()
 		}
@@ -943,8 +951,10 @@ func (s *Server) closeUDPSessionIfCurrent(key string, expected *udpSession) {
 func (s *Server) closeUDPSessions() {
 	s.udpMu.Lock()
 	sessions := s.udpSessions
+	finishHere := make(map[*udpSession]bool, len(sessions))
 	for _, session := range sessions {
 		if session != nil {
+			finishHere[session] = !session.replyLoopStarted
 			releaseUDPAssociation(session.listener, session.peer, session.associationTarget)
 		}
 		if session != nil && session.ready != nil {
@@ -959,7 +969,9 @@ func (s *Server) closeUDPSessions() {
 			_ = session.upstream.Close()
 		}
 		if session != nil {
-			session.finishObservability()
+			if finishHere[session] {
+				session.finishObservability()
+			}
 			if session.releaseLimit != nil {
 				session.releaseLimit()
 			}
