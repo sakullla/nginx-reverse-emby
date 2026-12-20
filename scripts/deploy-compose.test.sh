@@ -24,6 +24,7 @@ awk '
     /^create_panel_self_proxy\(\)/ ||
     /^secure_env_file\(\)/ ||
     /^write_env_value\(\)/ ||
+    /^delete_env_value\(\)/ ||
     /^configure_forwarded_headers_trust\(\)/ ||
     /^resolve_domain_ipv4\(\)/ ||
     /^detect_busy_ports\(\)/ ||
@@ -437,4 +438,59 @@ help_output="$(sh "$script" --help 2>&1)"
 assert_contains "help lists --domain" "$help_output" "--domain"
 assert_contains "help lists NRE_DOMAIN" "$help_output" "NRE_DOMAIN"
 
-printf 'deploy-compose deferred apply tests passed\n'
+# Exercise the entrypoint with no Docker daemon or external network.
+(
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    mkdir "$work/bin" "$work/install"
+    cat > "$work/bin/docker" <<'EOF'
+#!/bin/sh
+case "$*" in
+    version|"compose version") exit 0 ;;
+    "compose --env-file "*)
+        [ "$6 $7" = "config -q" ] && [ -s "$3" ] && [ -s "$5" ] && [ "${INVALID:-0}" = 0 ] ;;
+    "compose up -d"*) touch started ;;
+    *) exit 1 ;;
+esac
+EOF
+    cat > "$work/bin/curl" <<'EOF'
+#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then
+        echo "services: {}" > "$2"
+        exit "${DOWNLOAD_EXIT:-0}"
+    fi
+    shift
+done
+echo 192.0.2.2
+EOF
+    chmod +x "$work/bin/docker" "$work/bin/curl"
+    run_deploy() {
+        env -i PATH="$work/bin:$PATH" DOWNLOAD_EXIT="${DOWNLOAD_EXIT:-0}" INVALID="${INVALID:-0}" \
+            sh "$script" --non-interactive --dir "$work/install" "$@" >"$work/log" 2>&1
+    }
+    cd "$work/install"
+    echo NRE_IMAGE=example:stable > .env
+    cp .env "$work/initial"
+    if DOWNLOAD_EXIT=18 run_deploy || INVALID=1 run_deploy || run_deploy --domain invalid; then
+        echo "Invalid deployment succeeded" >&2
+        exit 1
+    fi
+    cmp .env "$work/initial"
+    [ ! -e docker-compose.yaml ] && [ ! -e started ] || exit 1
+    run_deploy --timezone UTC
+    [ -f started ]
+    grep -qx NRE_IMAGE=example:stable .env
+    path="$(grep '^NRE_PANEL_PUBLIC_PATH=/panel-' .env)"
+    token="$(grep '^API_TOKEN=.' .env)"
+    DOWNLOAD_EXIT=18 run_deploy
+    grep -Fxq "$path" .env
+    grep -Fxq "$token" .env
+    grep -qx NRE_TIMEZONE=UTC .env
+    run_deploy --public-url https://panel.example.com
+    run_deploy
+    grep -Fxq NRE_PUBLIC_URL=https://panel.example.com .env
+    grep -Fxq PANEL_BACKEND_HOST=127.0.0.1 .env
+    if grep -q '^NRE_PANEL_PUBLIC_PATH=' .env; then exit 1; fi
+)
+printf 'deploy-compose tests passed\n'

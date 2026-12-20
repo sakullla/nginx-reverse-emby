@@ -5,8 +5,8 @@ umask 077
 # ---- 可配置默认值（环境变量可覆盖，便于自动化 / 非交互部署） ----
 repo_raw_base="${NRE_REPO_RAW_BASE:-https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main}"
 install_dir="${NRE_INSTALL_DIR:-nginx-reverse-emby}"
-image="${NRE_IMAGE:-sakullla/nginx-reverse-emby:latest}"
-timezone="${NRE_TIMEZONE:-Asia/Shanghai}"
+image="${NRE_IMAGE:-}"
+timezone="${NRE_TIMEZONE:-}"
 public_url="${NRE_PUBLIC_URL:-}"
 domain_input="${NRE_DOMAIN:-}"
 trust_forwarded_headers="${NRE_TRUST_FORWARDED_HEADERS:-}"
@@ -36,7 +36,7 @@ nginx-reverse-emby 一键部署脚本：下载 compose、生成 token、按需�
   --public-url URL     已有 HTTPS 面板地址，例如 https://panel.example.com
   --domain DOMAIN      非交互部署的面板域名，例如 panel.example.com（用于预检与面板自代理）
   --cf-token TOKEN     直接提供 Cloudflare API Token（跳过交互输入并在线校验）
-  --non-interactive    关闭所有交互提示，未提供的值回退到默认或环境变量
+  --non-interactive    关闭所有交互提示，重复部署沿用保存的地址、镜像和时区
   --yes                跳过临时 HTTP 部署前的确认
   -h, --help           显示帮助
 
@@ -141,7 +141,7 @@ err() {
 
 # 交互能力判定：优先 /dev/tty，以便 `curl ... | sh`（脚本本身经 stdin 喂入）
 # 仍能在用户的终端上弹出提问。
-if [ -c /dev/tty ] && [ "$opt_noninteractive" -eq 0 ] && [ "${NRE_NONINTERACTIVE:-0}" != "1" ]; then
+if [ "$opt_noninteractive" -eq 0 ] && [ "${NRE_NONINTERACTIVE:-0}" != "1" ] && ( : </dev/tty ) 2>/dev/null; then
     interactive=1
 else
     interactive=0
@@ -222,6 +222,11 @@ run_as_root() {
     exit 1
 }
 
+download_file() {
+    curl -fsSL --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 2 -o "$2" -- "$1" &&
+        [ -s "$2" ]
+}
+
 install_docker_compose() {
     say "检测到 Docker 或 Docker Compose 不完整，准备自动安装 Docker Compose。"
     echo "脚本会安装 Docker Engine 与 Compose 插件，并可能修改系统软件源。" >&2
@@ -236,8 +241,8 @@ install_docker_compose() {
         say "使用官方 Docker 安装脚本安装 Docker 与 Compose 插件"
         ensure_packages curl
         ensure_ca_certificates
-        get_docker_sh="${TMPDIR:-/tmp}/nre-get-docker.$$"
-        if curl -fsSL https://get.docker.com -o "$get_docker_sh" && run_as_root sh "$get_docker_sh"; then
+        get_docker_sh="$(mktemp "${TMPDIR:-/tmp}/nre-get-docker.XXXXXX")"
+        if download_file https://get.docker.com "$get_docker_sh" && run_as_root sh "$get_docker_sh"; then
             rm -f "$get_docker_sh"
         else
             rm -f "$get_docker_sh"
@@ -277,8 +282,7 @@ install_static_docker_client() {
         *) err "暂不支持自动安装当前 CPU 架构的 Docker CLI：$arch"; exit 1 ;;
     esac
 
-    tmp_dir="${TMPDIR:-/tmp}/nre-docker-client.$$"
-    mkdir -p "$tmp_dir"
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nre-docker-client.XXXXXX")"
     _static_tmp="$tmp_dir"
     _cleanup_static_tmp() { rm -rf "$_static_tmp"; }
     # shellcheck disable=SC2064
@@ -288,13 +292,13 @@ install_static_docker_client() {
     compose_url="https://github.com/docker/compose/releases/download/${docker_compose_version}/docker-compose-linux-${compose_arch}"
 
     say "下载 Docker CLI：${cli_url}"
-    curl -fsSL "$cli_url" -o "$tmp_dir/docker.tgz"
+    download_file "$cli_url" "$tmp_dir/docker.tgz"
     tar -xzf "$tmp_dir/docker.tgz" -C "$tmp_dir"
     run_as_root install -m 0755 "$tmp_dir/docker/docker" /usr/local/bin/docker
 
     say "下载 Docker Compose 插件：${compose_url}"
     run_as_root mkdir -p /usr/local/lib/docker/cli-plugins
-    curl -fsSL "$compose_url" -o "$tmp_dir/docker-compose"
+    download_file "$compose_url" "$tmp_dir/docker-compose"
     run_as_root install -m 0755 "$tmp_dir/docker-compose" /usr/local/lib/docker/cli-plugins/docker-compose
 
     trap - EXIT
@@ -306,7 +310,7 @@ install_packages() {
 
     say "自动安装缺失依赖：$*"
     if command -v apt-get >/dev/null 2>&1; then
-        apt_log="${TMPDIR:-/tmp}/nre-apt-install.$$"
+        apt_log="$(mktemp "${TMPDIR:-/tmp}/nre-apt-install.XXXXXX")"
         if run_as_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq >"$apt_log" 2>&1 &&
             run_as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends -o=Dpkg::Use-Pty=0 "$@" >>"$apt_log" 2>&1; then
             rm -f "$apt_log"
@@ -333,7 +337,7 @@ ensure_packages() {
         if ! command -v "$cmd" >/dev/null 2>&1; then
             pkg="$cmd"
             case "$cmd" in
-                mkdir|cut|tr|od|install) pkg="coreutils" ;;
+                mkdir|cut|tr|od|install|mktemp) pkg="coreutils" ;;
             esac
             case " ${missing} " in
                 *" ${pkg} "*) ;;
@@ -385,11 +389,15 @@ compose_cmd() {
 }
 
 ensure_docker_compose() {
-    if ! command -v docker >/dev/null 2>&1 || [ -z "$(compose_cmd)" ]; then
-        install_docker_compose >&2
+    if command -v docker >/dev/null 2>&1 && [ -z "$(docker_cmd)" ]; then
+        err "已安装 Docker，但无法连接守护进程。请先启动 Docker 并检查当前用户权限或 Docker context。"
+        exit 1
     fi
-
     compose="$(compose_cmd)"
+    if [ -z "$compose" ]; then
+        install_docker_compose >&2
+        compose="$(compose_cmd)"
+    fi
     if [ -z "$compose" ]; then
         err "Docker Compose 仍不可用，请检查 Docker 安装状态。"
         exit 1
@@ -426,11 +434,8 @@ write_env_value() {
     key="$1"
     value="$2"
     file="$3"
-    if [ -f "$file" ] && grep -q "^${key}=" "$file"; then
-        tmp="${file}.tmp.$$"
-        grep -v "^${key}=" "$file" > "$tmp" || true
-        mv "$tmp" "$file"
-    fi
+    # An absent key is expected. Filesystem errors abort inside delete_env_value.
+    delete_env_value "$key" "$file" || :
     printf '%s=%s\n' "$key" "$value" >> "$file"
 }
 
@@ -453,9 +458,11 @@ delete_env_value() {
     if [ ! -f "$file" ] || ! grep -q "^${key}=" "$file"; then
         return 1
     fi
-    tmp="${file}.tmp.$$"
-    awk -v key="$key" 'BEGIN { FS="=" } $1 != key { print }' "$file" > "$tmp"
-    mv "$tmp" "$file"
+    env_tmp="$(mktemp "${file}.XXXXXX")" || exit 1
+    if ! awk -v key="$key" 'BEGIN { FS="=" } $1 != key { print }' "$file" > "$env_tmp" || ! mv "$env_tmp" "$file"; then
+        rm -f "$env_tmp"
+        exit 1
+    fi
     return 0
 }
 
@@ -468,8 +475,8 @@ env_value() {
 wait_panel_ready() {
     token="$1"
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-        if curl -fsS -H "X-Panel-Token: ${token}" "$panel_health_url" >/dev/null 2>&1 && \
-            curl -fsS "$panel_root_url" >/dev/null 2>&1; then
+        if curl -fsS --connect-timeout 3 --max-time 5 -H "X-Panel-Token: ${token}" "$panel_health_url" >/dev/null 2>&1 && \
+            curl -fsS --connect-timeout 3 --max-time 5 "$panel_root_url" >/dev/null 2>&1; then
             return 0
         fi
         sleep 5
@@ -1073,32 +1080,47 @@ collect_cf_token() {
     printf ''
 }
 
-ensure_packages mkdir grep sed cut tr curl
+ensure_packages mkdir grep sed cut tr curl mktemp
+ensure_ca_certificates
 
 say "nginx-reverse-emby 一键部署"
-echo "目录 ${install_dir} · 镜像 ${image} · 时区 ${timezone}" >&2
-if [ "$interactive" -eq 0 ]; then
-    echo "非交互模式：未提供的配置使用默认值或环境变量" >&2
-fi
-
 compose="$(ensure_docker_compose)"
 
 mkdir -p "$install_dir"
 cd "$install_dir"
 mkdir -p data
 
-if [ ! -f docker-compose.yaml ]; then
+if ! secure_env_file .env; then
+    err "无法安全创建或收紧 .env，拒绝写入部署密钥。"
+    exit 1
+fi
+
+# 在同一目录准备候选文件，只有 Compose 校验通过后才替换原配置。
+env_file="$(mktemp ./.env.XXXXXX)"
+compose_tmp=""
+cleanup_staging() {
+    [ -z "$compose_tmp" ] || rm -f "$compose_tmp"
+    [ -z "$env_file" ] || rm -f "$env_file"
+}
+trap cleanup_staging EXIT
+trap 'exit 1' HUP INT TERM
+awk '{ sub(/\r$/, ""); print }' .env > "$env_file"
+if [ ! -s docker-compose.yaml ]; then
     say "下载 docker-compose.yaml"
-    curl -fsSL "${repo_raw_base}/docker-compose.yaml" -o docker-compose.yaml
+    compose_tmp="$(mktemp ./docker-compose.yaml.XXXXXX)"
+    download_file "${repo_raw_base}/docker-compose.yaml" "$compose_tmp" || {
+        err "下载 docker-compose.yaml 失败，请检查网络或 NRE_REPO_RAW_BASE。"
+        exit 1
+    }
 else
     say "复用已有 docker-compose.yaml"
 fi
 
-env_file=".env"
-if ! secure_env_file "$env_file"; then
-    err "无法安全创建或收紧 ${env_file}；拒绝写入部署密钥。"
-    exit 1
-fi
+image="${image:-$(env_value NRE_IMAGE "$env_file")}"
+timezone="${timezone:-$(env_value NRE_TIMEZONE "$env_file")}"
+image="${image:-sakullla/nginx-reverse-emby:latest}"
+timezone="${timezone:-Asia/Shanghai}"
+echo "目录 ${install_dir} · 镜像 ${image} · 时区 ${timezone}" >&2
 
 api_token="${API_TOKEN:-$(env_value API_TOKEN "$env_file")}"
 register_token="${MASTER_REGISTER_TOKEN:-$(env_value MASTER_REGISTER_TOKEN "$env_file")}"
@@ -1201,70 +1223,55 @@ setup_domain_self_proxy() {
     fallback_http_self_proxy "$_token" "$_domain" "${_reason}（常见原因：域名/DNS/CF Token/ACME）"
 }
 
+if [ -z "$public_url" ] && [ -z "$domain_input" ]; then
+    public_url="$(env_value NRE_PUBLIC_URL "$env_file")"
+    if [ -n "$public_url" ]; then
+        trust_forwarded_headers="${trust_forwarded_headers:-$(env_value NRE_TRUST_FORWARDED_HEADERS "$env_file")}"
+    fi
+    if [ -z "$public_url" ] && [ "$interactive" -eq 1 ]; then
+        domain_input="$(ask "面板域名（DNS 已指向本机；直接回车=临时 HTTP）" "")"
+    fi
+fi
+
 if [ -n "$public_url" ]; then
+    write_env_value "PANEL_BACKEND_HOST" "127.0.0.1" "$env_file"
     write_env_value "NRE_PUBLIC_URL" "$public_url" "$env_file"
     if delete_env_value "NRE_PANEL_PUBLIC_PATH" "$env_file"; then
         force_recreate=1
     fi
-    say "使用已有面板地址：${public_url}"
+    say "使用面板地址：${public_url}"
     if [ -n "${CF_TOKEN:-}" ]; then
         verify_cf_token "$CF_TOKEN" || warn "CF_TOKEN 校验未通过，仍会写入"
-        write_env_value "ACME_DNS_PROVIDER" "cf" "$env_file"
-        write_env_value "CF_TOKEN" "$CF_TOKEN" "$env_file"
-        cf_enabled=1
+        cf_token="$CF_TOKEN"
     fi
 elif [ -n "$domain_input" ]; then
-    # 非交互（--domain / NRE_DOMAIN）：直接使用给定域名并继续预检。
     domain="$(resolve_cli_domain "$domain_input")"
     if [ -z "$domain" ]; then
-        warn "域名「${domain_input}」看起来无效，将改用临时 HTTP。示例：panel.example.com"
-    else
-        apply_domain_config "$domain"
-        cf_token="$(collect_cf_token)"
-        if [ -n "$cf_token" ]; then
-            write_env_value "ACME_DNS_PROVIDER" "cf" "$env_file"
-            write_env_value "CF_TOKEN" "$cf_token" "$env_file"
-            cf_enabled=1
-        else
-            warn "未配置 Cloudflare Token，将使用 HTTP-01（需 80/443 公网可达）"
-        fi
+        err "域名「${domain_input}」无效，请使用 panel.example.com 这样的域名。"
+        exit 2
     fi
-elif [ "$interactive" -eq 1 ]; then
-    # 一步输入域名：回车 = 临时 HTTP，无需先问「是否有域名」
-    _domain_input="$(ask "面板域名（DNS 已指向本机；直接回车=临时 HTTP）" "")"
-    domain="$(normalize_domain "$_domain_input")"
-    # 去掉明显无效输入（非法字符 / 无点号主机名），避免误当成域名
-    case "$domain" in
-        ""|*[!A-Za-z0-9.-]*|.|*.) domain="" ;;
-        .*) domain="" ;;
-        *.*) ;;
-        *) domain="" ;;
-    esac
-    if [ -n "$_domain_input" ] && [ -z "$domain" ]; then
-        warn "域名「${_domain_input}」看起来无效，将改用临时 HTTP。示例：panel.example.com"
+    apply_domain_config "$domain"
+    cf_token="$(collect_cf_token)"
+    if [ -z "$cf_token" ]; then
+        warn "未配置 Cloudflare Token，将使用 HTTP-01（需 80/443 公网可达）"
     fi
-    if [ -n "$domain" ]; then
-        apply_domain_config "$domain"
-        cf_token="$(collect_cf_token)"
-        if [ -n "$cf_token" ]; then
-            write_env_value "ACME_DNS_PROVIDER" "cf" "$env_file"
-            write_env_value "CF_TOKEN" "$cf_token" "$env_file"
-            cf_enabled=1
-        else
-            warn "未配置 Cloudflare Token，将使用 HTTP-01（需 80/443 公网可达）"
-        fi
-    fi
+fi
+if [ -n "$cf_token" ]; then
+    write_env_value "ACME_DNS_PROVIDER" "cf" "$env_file"
+    write_env_value "CF_TOKEN" "$cf_token" "$env_file"
+    cf_enabled=1
 fi
 
 # 无域名（未提供 public_url 且未输入域名）→ HTTP 随机路径临时部署
 if [ -z "$public_url" ] && [ -z "$domain" ]; then
-    panel_path="/panel-$(random_hex 8)"
+    panel_path="$(env_value NRE_PANEL_PUBLIC_PATH "$env_file")"
+    [ -n "$panel_path" ] || panel_path="/panel-$(random_hex 8)"
     write_env_value "PANEL_BACKEND_HOST" "0.0.0.0" "$env_file"
     write_env_value "NRE_PANEL_PUBLIC_PATH" "$panel_path" "$env_file"
     panel_root_url="http://127.0.0.1:8080${panel_path}"
     public_ip="$(detect_public_ip)"
     warn "临时 HTTP 部署：公网明文有风险，仅建议短期使用"
-    warn "脚本已为面板生成随机访问路径：${panel_path}"
+    warn "面板访问路径：${panel_path}"
 fi
 
 configure_forwarded_headers_trust "$env_file"
@@ -1272,7 +1279,7 @@ configure_forwarded_headers_trust "$env_file"
 # 部署前预检：仅在填写域名（面板自代理）时执行；外部反代与临时 HTTP 路径跳过。
 if [ -n "$domain" ]; then
     if ! preflight_checks "$domain"; then
-        warn "已取消部署。可修复上述问题后重新运行脚本；配置保留在 $(pwd)/${env_file}"
+        warn "已取消部署。可修复上述问题后重新运行脚本；原配置保持不变"
         exit 0
     fi
 fi
@@ -1307,10 +1314,23 @@ EOF
 
 if [ "$interactive" -eq 1 ] && [ "$opt_yes" -eq 0 ] && [ -z "$domain" ] && [ -z "$public_url" ]; then
     if ! ask_yes_no "将以临时公网 HTTP 启动，是否继续" "y"; then
-        warn "已取消。配置保留在 $(pwd)/${env_file}"
+        warn "已取消。原配置保持不变"
         exit 0
     fi
 fi
+
+# shellcheck disable=SC2086
+if ! $compose --env-file "$env_file" -f "${compose_tmp:-docker-compose.yaml}" config -q; then
+    err "Compose 配置校验失败，未替换原配置。"
+    exit 1
+fi
+if [ -n "$compose_tmp" ]; then
+    mv "$compose_tmp" docker-compose.yaml
+    compose_tmp=""
+fi
+mv "$env_file" .env
+env_file=""
+trap - EXIT HUP INT TERM
 
 say "启动容器"
 # shellcheck disable=SC2086
