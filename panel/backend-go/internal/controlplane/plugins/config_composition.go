@@ -17,8 +17,8 @@ func expandConfigSchema(schema map[string]any) (map[string]any, error) {
 	}
 	nodes := 0
 	active := map[string]bool{}
-	var expand func(map[string]any, int, bool) (map[string]any, error)
-	expand = func(node map[string]any, depth int, inAlternative bool) (map[string]any, error) {
+	var expand func(map[string]any, int, string) (map[string]any, error)
+	expand = func(node map[string]any, depth int, ownershipContext string) (map[string]any, error) {
 		nodes++
 		if depth > 32 || nodes > 4096 {
 			return nil, errors.New("config schema exceeds expansion budget")
@@ -38,7 +38,7 @@ func expandConfigSchema(schema map[string]any) (map[string]any, error) {
 			}
 			active[ref] = true
 			defer delete(active, ref)
-			return expand(target, depth+1, inAlternative)
+			return expand(target, depth+1, ownershipContext)
 		}
 		result := make(map[string]any, len(node))
 		for key, value := range node {
@@ -63,19 +63,36 @@ func expandConfigSchema(schema map[string]any) (map[string]any, error) {
 					if !ok {
 						return nil, fmt.Errorf("property %q schema must be an object", name)
 					}
-					expanded, err := expand(child, depth+1, inAlternative)
+					expanded, err := expand(child, depth+1, ownershipContext)
 					if err != nil {
 						return nil, fmt.Errorf("property %q: %w", name, err)
 					}
 					children[name] = expanded
 				}
 				result[key] = children
+			case "additionalProperties":
+				switch typed := value.(type) {
+				case bool:
+					result[key] = typed
+				case map[string]any:
+					nextContext := ownershipContext
+					if nextContext == "" {
+						nextContext = "additionalProperties"
+					}
+					expanded, err := expand(typed, depth+1, nextContext)
+					if err != nil {
+						return nil, fmt.Errorf("additionalProperties: %w", err)
+					}
+					result[key] = expanded
+				default:
+					return nil, errors.New("additionalProperties must be boolean or schema object")
+				}
 			case "items":
 				child, ok := value.(map[string]any)
 				if !ok {
 					return nil, errors.New("items schema must be an object")
 				}
-				expanded, err := expand(child, depth+1, inAlternative)
+				expanded, err := expand(child, depth+1, ownershipContext)
 				if err != nil {
 					return nil, err
 				}
@@ -85,13 +102,17 @@ func expandConfigSchema(schema map[string]any) (map[string]any, error) {
 				if !ok || len(branches) == 0 || len(branches) > 32 {
 					return nil, errors.New("oneOf must contain 1 to 32 schemas")
 				}
+				nextContext := ownershipContext
+				if nextContext == "" {
+					nextContext = "oneOf"
+				}
 				expanded := make([]any, 0, len(branches))
 				for _, raw := range branches {
 					branch, ok := raw.(map[string]any)
 					if !ok {
 						return nil, errors.New("oneOf branches must be schema objects")
 					}
-					child, err := expand(branch, depth+1, true)
+					child, err := expand(branch, depth+1, nextContext)
 					if err != nil {
 						return nil, err
 					}
@@ -100,14 +121,14 @@ func expandConfigSchema(schema map[string]any) (map[string]any, error) {
 				result[key] = expanded
 			default:
 				// Field ownership must be unconditional for the host's config
-				// projection and secret broker, rather than branch-dependent.
-				if inAlternative && (key == "readOnly" || key == "writeOnly" || key == "hostInjected") {
-					return nil, fmt.Errorf("%s must be declared outside oneOf", key)
+				// projection and secret broker, rather than branch- or dynamic-key-dependent.
+				if ownershipContext != "" && (key == "readOnly" || key == "writeOnly" || key == "hostInjected") {
+					return nil, fmt.Errorf("%s must be declared outside %s", key, ownershipContext)
 				}
 				result[key] = value
 			}
 		}
 		return result, nil
 	}
-	return expand(schema, 0, false)
+	return expand(schema, 0, "")
 }
