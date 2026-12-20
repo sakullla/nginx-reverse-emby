@@ -94,6 +94,10 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 
 结束时会打印 **访问地址** 和 **Panel token**，请妥善保存。
 
+在同一安装目录重跑脚本时，默认沿用已保存的地址、镜像、时区和令牌。需要换域名时传入 `--domain panel.example.com`，使用外部反代时传入 `--public-url https://panel.example.com`。脚本会先校验 Compose 配置，下载或校验失败时保留原配置。域名无效会直接退出，留空才会在首次安装时启用临时 HTTP。
+
+控制面镜像使用 Alpine，包含 CA 证书、时区数据和六个平台的压缩 Agent。自编译的进程插件建议使用静态链接。依赖 glibc 的程序需先确认与 Alpine 兼容。
+
 ### 第 2 步：用访问令牌登录
 
 打开脚本输出的地址，输入 **Panel token** 登录。暂时没有公网域名时，可在本地开 SSH 隧道访问 `http://127.0.0.1:8080`：
@@ -191,7 +195,15 @@ Agent 主动出站连接控制面，NAT / 内网环境无需开放入站管理�
 
 若节点在升级控制面后显示 **需升级**（等待支持协议 v2 的 Agent）：
 - **Linux**：运行 `curl -fsSL https://<面板地址>/panel-api/public/join-agent.sh | sudo sh -s -- repair-systemd` 或在面板通过版本策略热升级；
-- **macOS / Windows**：从 `/panel-api/public/agent-assets/` 下载最新平台二进制替换并重启服务。
+- **Windows** 可在原安装账户的 PowerShell 中运行以下命令。原生服务需管理员权限，计划任务安装请追加 `-InstallTask`，自定义目录请追加 `-DataDir 'D:\NRE Agent'`。
+
+  ```powershell
+  & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -Upgrade
+  ```
+
+- **macOS** 从 `/panel-api/public/agent-assets/` 下载对应架构的二进制和清单，核对 SHA-256 后替换并重启服务。
+
+带宽受限时，可从 [Releases](https://github.com/sakullla/nginx-reverse-emby/releases) 选择匹配平台和架构的安装包。Windows 使用 `.zip`，Linux 和 macOS 使用 `.tar.gz`。对照 `SHA256SUMS.txt` 核验后解压，保留脚本、二进制和 `.manifest.json` 在同一目录。使用解压出的脚本并传入面板地址和登记参数即可复用本地二进制。节点登记仍需连接面板。
 
 ### 远程 Agent 后量子自动迁移
 

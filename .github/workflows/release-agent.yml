@@ -85,32 +85,10 @@ jobs:
           mkdir -p "${out_dir}"
 
           ldflags="-s -w -X main.agentVersion=${RELEASE_VERSION} -X main.buildTime=${BUILD_TIME}"
-          targets=(
-            "windows amd64 nre-agent-windows-amd64.exe"
-            "windows arm64 nre-agent-windows-arm64.exe"
-            "linux amd64 nre-agent-linux-amd64"
-            "linux arm64 nre-agent-linux-arm64"
-            "darwin amd64 nre-agent-darwin-amd64"
-            "darwin arm64 nre-agent-darwin-arm64"
-          )
+          cd go-agent
+          sh ../scripts/build-agent-assets.sh "$out_dir" "$ldflags"
 
-          pushd go-agent >/dev/null
-          for target in "${targets[@]}"; do
-            read -r goos goarch filename <<< "${target}"
-            binary="${out_dir}/${filename}"
-            echo "Building ${goos}/${goarch} -> ${filename}"
-            CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
-              go build -trimpath -ldflags "${ldflags}" -o "${binary}" ./cmd/nre-agent
-
-            platform="${goos}-${goarch}"
-            digest="$(sha256sum "${binary}" | awk '{print $1}')"
-            size="$(stat -c %s "${binary}")"
-            printf '{"schema_version":1,"filename":"%s","platform":"%s","sha256":"%s","size":%s}\n' \
-              "${filename}" "${platform}" "${digest}" "${size}" > "${binary}.manifest.json"
-          done
-          popd >/dev/null
-
-      - name: Package Windows zip bundles, join scripts, and SHA256SUMS.txt
+      - name: Package compressed bundles, join scripts, and SHA256SUMS.txt
         shell: bash
         run: |
           set -euo pipefail
@@ -121,15 +99,8 @@ jobs:
           sed -i 's/\r$//' "${out_dir}/join-agent.sh"
           chmod 755 "${out_dir}/join-agent.sh"
 
-          for arch in amd64 arm64; do
-            zip -j "${out_dir}/nre-agent-windows-${arch}.zip" \
-              "${out_dir}/nre-agent-windows-${arch}.exe" \
-              "${out_dir}/nre-agent-windows-${arch}.exe.manifest.json" \
-              "${out_dir}/join-agent.ps1"
-          done
-
           python3 - "${out_dir}" <<'PY'
-          import hashlib, json, os, sys
+          import hashlib, json, os, sys, tarfile, zipfile
 
           out_dir = sys.argv[1]
           expected = [
@@ -153,12 +124,33 @@ jobs:
               assert manifest["platform"] == platform, manifest
               assert manifest["size"] == actual_size, (manifest["size"], actual_size)
               assert manifest["sha256"] == actual_sha, (manifest["sha256"], actual_sha)
-          print("All 6 agent manifests verified successfully.")
+
+              windows = platform.startswith("windows-")
+              script = "join-agent.ps1" if windows else "join-agent.sh"
+              members = [filename, filename + ".manifest.json", script]
+              if windows:
+                  archive = bin_path.removesuffix(".exe") + ".zip"
+                  with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+                      for name in members:
+                          bundle.write(os.path.join(out_dir, name), name)
+                  with zipfile.ZipFile(archive) as bundle:
+                      assert bundle.namelist() == members and bundle.testzip() is None
+              else:
+                  archive = bin_path + ".tar.gz"
+                  with tarfile.open(archive, "w:gz", compresslevel=9) as bundle:
+                      for name in members:
+                          bundle.add(os.path.join(out_dir, name), name)
+                  with tarfile.open(archive) as bundle:
+                      assert bundle.getnames() == members
+                      assert hashlib.sha256(bundle.extractfile(filename).read()).hexdigest() == actual_sha
+              print(f"{platform}: {actual_size} bytes -> {os.path.getsize(archive)} bytes")
+          print("All 6 agent manifests and bundles verified successfully.")
           PY
 
           (
             cd "${out_dir}"
             LC_ALL=C sha256sum \
+              nre-agent-*.tar.gz \
               join-agent.ps1 \
               join-agent.sh \
               nre-agent-darwin-amd64 \
@@ -196,6 +188,7 @@ jobs:
           prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
           generate_release_notes: true
           files: |
+            dist/release/nre-agent-*.tar.gz
             dist/release/nre-agent-windows-amd64.exe
             dist/release/nre-agent-windows-amd64.exe.manifest.json
             dist/release/nre-agent-windows-amd64.zip

@@ -80,7 +80,11 @@ On Linux, the plugin sandbox automatically sets `GOMEMLIMIT` to 75% of each plug
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
 ```
 
-Save the printed **panel URL** and **Panel token**, then sign in. For non-interactive / CI deployments:
+Save the printed **panel URL** and **Panel token**, then sign in. Reruns in the same directory reuse the saved address, image, time zone and tokens. The installer validates Compose configuration before replacing existing files. Invalid domain input stops deployment.
+
+The Alpine runtime includes CA certificates, time zone data and six compressed Agent binaries. Prefer statically linked process plugins. Check Alpine compatibility for custom binaries that require glibc.
+
+For non-interactive deployments, run the following command.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | \
@@ -153,7 +157,10 @@ Open **Nodes → Join Agent** to generate a one-time enrollment token and copy t
 
 When upgrading an existing remote Agent showing **Needs upgrade** (`service_snapshot_v2`):
 * **Linux**: Run `curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- repair-systemd` or push a zero-downtime hot upgrade via Version Policies.
-* **macOS / Windows**: Download the latest platform binary from `/panel-api/public/agent-assets/`, replace the binary, and restart the service.
+* On **Windows**, run `& ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -Upgrade` from the original account. Use elevated PowerShell for a native service. Add `-InstallTask` for a scheduled task or `-DataDir 'D:\NRE Agent'` for a custom directory.
+* On **macOS**, download the binary and manifest from `/panel-api/public/agent-assets/`, verify the SHA-256 digest, replace the binary and restart the service.
+
+For smaller downloads, choose the Windows ZIP or Linux/macOS tar.gz for your architecture from [Releases](https://github.com/sakullla/nginx-reverse-emby/releases). Verify the archive against `SHA256SUMS.txt`, then extract the script, executable and manifest together. Run the bundled script with your panel URL and enrollment options. Registration still requires access to the panel.
 
 ## Official Plugin Ecosystem
 

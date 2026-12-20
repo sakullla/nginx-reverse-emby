@@ -25,3 +25,15 @@ npm-debug.log*
 # Temp
 *.tmp
 .cache
+
+# Local state, secrets and generated verification artifacts
+.env
+**/.env
+.worktrees
+.ai
+.claude
+node_modules
+panel/data
+panel/frontend/docs/verification
+dist
+**/*.exe

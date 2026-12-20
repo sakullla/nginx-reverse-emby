@@ -1,4 +1,5 @@
 node_modules/
+/dist/agent-packages/
 panel/frontend/node_modules/
 panel/frontend/dist/
 panel/frontend/docs/verification/
