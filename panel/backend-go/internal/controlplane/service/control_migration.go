@@ -88,25 +88,27 @@ type ControlMigration struct {
 	fenceOnce         sync.Once
 	strictFloorSynced bool
 
-	mu           sync.Mutex
-	reports      map[string]migrationAgentObservation
-	handshakes   map[string]ControlMigrationHandshake
-	taskStreams  map[string]context.Context
-	probeTargets map[string][]storage.RelayListener
-	setCapacity  func(int)
-	notices      map[string]pkicrypto.SignedControlMigration
-	topologies   map[string]migrationNodeTopology
+	mu            sync.Mutex
+	reports       map[string]migrationAgentObservation
+	handshakes    map[string]ControlMigrationHandshake
+	taskStreams   map[string]context.Context
+	probeTargets  map[string][]storage.RelayListener
+	setCapacity   func(int)
+	notices       map[string]pkicrypto.SignedControlMigration
+	topologies    map[string]migrationNodeTopology
+	channelProofs map[migrationChannelProofKey][]migrationChannelProof
 }
 
 func NewControlMigration(options ControlMigrationOptions, state storage.PKITransportMigrationState) *ControlMigration {
 	legacy, cancel := context.WithCancel(context.Background())
 	m := &ControlMigration{
 		options: options, legacy: legacy, fenceLegacy: cancel,
-		reports:     make(map[string]migrationAgentObservation),
-		handshakes:  make(map[string]ControlMigrationHandshake),
-		taskStreams: make(map[string]context.Context),
-		notices:     make(map[string]pkicrypto.SignedControlMigration),
-		topologies:  make(map[string]migrationNodeTopology),
+		reports:       make(map[string]migrationAgentObservation),
+		handshakes:    make(map[string]ControlMigrationHandshake),
+		taskStreams:   make(map[string]context.Context),
+		notices:       make(map[string]pkicrypto.SignedControlMigration),
+		topologies:    make(map[string]migrationNodeTopology),
+		channelProofs: make(map[migrationChannelProofKey][]migrationChannelProof),
 	}
 	m.publishOperation(state)
 	if options.Policy.Mode() == pkicrypto.TransportStrict {
@@ -390,6 +392,11 @@ func (m *ControlMigration) reconcile(ctx context.Context) error {
 			delete(m.reports, id)
 			delete(m.handshakes, id)
 			delete(m.notices, id)
+		}
+	}
+	for key := range m.channelProofs {
+		if !manifest.containsAgent(key.agentID) {
+			delete(m.channelProofs, key)
 		}
 	}
 	m.mu.Unlock()

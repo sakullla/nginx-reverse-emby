@@ -380,7 +380,7 @@ func (m *ControlMigration) agentBlockers(manifest migrationManifest, pki storage
 			blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "agent", Code: "strict_mode_pending", LastProof: handshake.Server.At})
 			continue
 		}
-		blockers = append(blockers, migrationLinkBlockers(manifest, id, report, certificates, active, now, channels, generations)...)
+		blockers = append(blockers, migrationLinkBlockersWithHistory(manifest, id, report, certificates, active, now, channels, generations, m.channelProofs)...)
 	}
 	if strictRoot {
 		if pki.Settings.UpgradeState != storage.PKIUpgradeStateTunnelMTLSOnly {
@@ -391,7 +391,7 @@ func (m *ControlMigration) agentBlockers(manifest migrationManifest, pki storage
 			if len(endpoints) != 2 || endpoints[0].agent == endpoints[1].agent ||
 				endpoints[0].role == endpoints[1].role || endpoints[0].peer != endpoints[1].agent ||
 				endpoints[1].peer != endpoints[0].agent || endpoints[0].active != endpoints[1].active ||
-				endpoints[0].connection != endpoints[1].connection {
+				!channelConnectionsOverlap(endpoints[0].connections, endpoints[1].connections) {
 				blockers = append(blockers, ControlMigrationBlocker{Kind: "channel", Resource: sessionID, Code: "channel_peer_pending"})
 			}
 		}
@@ -407,11 +407,33 @@ func (m *ControlMigration) agentBlockers(manifest migrationManifest, pki storage
 	return blockers
 }
 
+type migrationChannelProofKey struct {
+	agentID   string
+	sessionID string
+}
+
 type migrationChannelEndpoint struct {
-	agent, peer, role, active, connection string
+	agent, peer, role, active string
+	connections               []string
+}
+
+func channelConnectionsOverlap(left, right []string) bool {
+	for _, a := range left {
+		if a == "" {
+			continue
+		}
+		if slices.Contains(right, a) {
+			return true
+		}
+	}
+	return false
 }
 
 func migrationLinkBlockers(manifest migrationManifest, id string, report AgentControlMigrationReport, certificates migrationCertificates, active storage.PKIAuthorityRow, now time.Time, channels map[string][]migrationChannelEndpoint, generations map[string]string) []ControlMigrationBlocker {
+	return migrationLinkBlockersWithHistory(manifest, id, report, certificates, active, now, channels, generations, nil)
+}
+
+func migrationLinkBlockersWithHistory(manifest migrationManifest, id string, report AgentControlMigrationReport, certificates migrationCertificates, active storage.PKIAuthorityRow, now time.Time, channels map[string][]migrationChannelEndpoint, generations map[string]string, history map[migrationChannelProofKey][]migrationChannelProof) []ControlMigrationBlocker {
 	var blockers []ControlMigrationBlocker
 	relays, relayOK := decodeMigrationProofs[migrationRelayProof](report.Relay)
 	proofs := make(map[migrationRelayEdge]migrationRelayProof, len(relays))
@@ -436,15 +458,48 @@ func migrationLinkBlockers(manifest migrationManifest, id string, report AgentCo
 	if !channelOK {
 		blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "channel", Code: "channel_roster_pending"})
 	}
+	seenSessions := make(map[string]bool, len(channelReports))
 	for _, channel := range channelReports {
+		if channel.SessionID != "" {
+			seenSessions[channel.SessionID] = true
+		}
 		proof := channel.Proof
 		if channel.SessionID == "" || channel.ActiveConnectionID == "" || (channel.Role != "entry" && channel.Role != "exit") || channel.Blocker != "" || proof == nil ||
 			channel.PeerAgentID != proof.PeerAgentID || !validMigrationRelay(*proof, id, report, active, now) ||
 			!certificates.current(certificates.serials[proof.PeerCertificateSerial], proof.PeerAgentID, storage.PKIIdentityKindAgent, active.ID, now) {
+			if history != nil && channel.SessionID != "" {
+				delete(history, migrationChannelProofKey{agentID: id, sessionID: channel.SessionID})
+			}
 			blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "channel", Resource: channel.SessionID, Code: "channel_handshake_pending"})
 			continue
 		}
-		channels[channel.SessionID] = append(channels[channel.SessionID], migrationChannelEndpoint{id, proof.PeerAgentID, channel.Role, channel.ActiveConnectionID, proof.ConnectionID})
+		connections := []string{proof.ConnectionID}
+		if history != nil {
+			key := migrationChannelProofKey{agentID: id, sessionID: channel.SessionID}
+			retained := make([]migrationChannelProof, 0, 2)
+			retained = append(retained, channel)
+			for _, previous := range history[key] {
+				if previous.Proof == nil || previous.Proof.ConnectionID == proof.ConnectionID ||
+					previous.ActiveConnectionID != channel.ActiveConnectionID ||
+					previous.Role != channel.Role || previous.PeerAgentID != channel.PeerAgentID ||
+					!validMigrationRelay(*previous.Proof, id, report, active, now) ||
+					!certificates.current(certificates.serials[previous.Proof.PeerCertificateSerial], previous.Proof.PeerAgentID, storage.PKIIdentityKindAgent, active.ID, now) {
+					continue
+				}
+				retained = append(retained, previous)
+				connections = append(connections, previous.Proof.ConnectionID)
+				break
+			}
+			history[key] = retained
+		}
+		channels[channel.SessionID] = append(channels[channel.SessionID], migrationChannelEndpoint{id, proof.PeerAgentID, channel.Role, channel.ActiveConnectionID, connections})
+	}
+	if history != nil && channelOK {
+		for key := range history {
+			if key.agentID == id && !seenSessions[key.sessionID] {
+				delete(history, key)
+			}
+		}
 	}
 	rpcs, rpcOK := decodeMigrationProofs[ControlMigrationRPCProof](report.RPC)
 	if !rpcOK {

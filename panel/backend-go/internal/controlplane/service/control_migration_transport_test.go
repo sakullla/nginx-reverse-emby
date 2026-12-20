@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -233,5 +234,112 @@ func TestAgentControlMigrationStartupUsesDatabaseFloorBeforeMarker(t *testing.T)
 	}
 	if err := policy.PromoteCommittedStrict(); err == nil || policy.Mode() != pkicrypto.TransportStrict {
 		t.Fatalf("malformed local marker changed the restored floor: %v", err)
+	}
+}
+
+func TestAgentControlMigrationAllowsChannelRenewalHandoverWithoutFlap(t *testing.T) {
+	now := time.Now().UTC()
+	const (
+		domainID  = "pki-domain-1"
+		sessionID = "channel/entry-a/exit-b"
+	)
+	authority := storage.PKIAuthorityRow{
+		ID: "ca-2", PKIDomainID: domainID, Generation: 2,
+	}
+	entryCertID, exitCertID := "cert-entry", "cert-exit"
+	pki := storage.PKICanonicalState{
+		Settings: &storage.PKISettingsRow{
+			PKIDomainID: domainID, PKIEpoch: 1, SecurityRevision: 5,
+			UpgradeState: storage.PKIUpgradeStateTunnelMTLSOnly,
+		},
+		Identities: []storage.PKIIdentityRow{
+			{ID: "id-entry", AgentID: "entry-a", Kind: storage.PKIIdentityKindAgent, State: storage.PKIIdentityStateActive, CurrentCertificateID: &entryCertID},
+			{ID: "id-exit", AgentID: "exit-b", Kind: storage.PKIIdentityKindAgent, State: storage.PKIIdentityStateActive, CurrentCertificateID: &exitCertID},
+		},
+		Certificates: []storage.PKICertificateRow{
+			{ID: entryCertID, AuthorityID: authority.ID, SerialHex: "serial-entry", Status: storage.PKICertificateStatusActive, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)},
+			{ID: exitCertID, AuthorityID: authority.ID, SerialHex: "serial-exit", Status: storage.PKICertificateStatusActive, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)},
+		},
+	}
+	certificates := indexMigrationCertificates(pki)
+	manifest := migrationManifest{
+		agents: []migrationParticipant{
+			{id: "entry-a", desired: 1, applied: 1},
+			{id: "exit-b", desired: 1, applied: 1},
+		},
+	}
+	makeChannelReport := func(localID, localCert, peerID, peerSerial, role, activeConn, proofConn string, observedAt, expiresAt time.Time, blocker string) AgentControlMigrationReport {
+		var proof *migrationRelayProof
+		if proofConn != "" {
+			proof = &migrationRelayProof{
+				Generation: "gen-1", ConnectionID: proofConn, Transport: "tls_tcp",
+				PKIDomainID: domainID, PKIEpoch: 1, SecurityRevision: 5,
+				LocalAgentID: localID, LocalCertificateID: localCert, LocalCAGeneration: 2,
+				PeerAgentID: peerID, PeerCertificateSerial: peerSerial, PeerCAGeneration: 2,
+				TLSVersion: tls.VersionTLS13, TLSGroup: tls.X25519MLKEM768.String(),
+				ObservedAt: observedAt, ExpiresAt: expiresAt,
+			}
+		}
+		raw, err := json.Marshal([]migrationChannelProof{{
+			SessionID: sessionID, ActiveConnectionID: activeConn, Role: role,
+			PeerAgentID: peerID, Proof: proof, Blocker: blocker,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return AgentControlMigrationReport{
+			Version: pkicrypto.ControlMigrationVersion, Carrier: pkicrypto.ControlMigrationCarrierPOST,
+			Mode: pkicrypto.TransportStrict, Adopted: true, Generation: "gen-1",
+			PKIDomainID: domainID, PKIEpoch: 1, SecurityRevision: 5, CAGeneration: 2,
+			CertificateID: localCert, Relay: json.RawMessage("[]"), Channel: raw, RPC: json.RawMessage("[]"),
+		}
+	}
+
+	history := make(map[migrationChannelProofKey][]migrationChannelProof)
+	evaluate := func(entryRep, exitRep AgentControlMigrationReport, at time.Time) []ControlMigrationBlocker {
+		channels := make(map[string][]migrationChannelEndpoint)
+		blockers := migrationLinkBlockersWithHistory(manifest, "entry-a", entryRep, certificates, authority, at, channels, nil, history)
+		blockers = append(blockers, migrationLinkBlockersWithHistory(manifest, "exit-b", exitRep, certificates, authority, at, channels, nil, history)...)
+		for sid, endpoints := range channels {
+			if len(endpoints) != 2 || endpoints[0].agent == endpoints[1].agent ||
+				endpoints[0].role == endpoints[1].role || endpoints[0].peer != endpoints[1].agent ||
+				endpoints[1].peer != endpoints[0].agent || endpoints[0].active != endpoints[1].active ||
+				!channelConnectionsOverlap(endpoints[0].connections, endpoints[1].connections) {
+				blockers = append(blockers, ControlMigrationBlocker{Kind: "channel", Resource: sid, Code: "channel_peer_pending"})
+			}
+		}
+		return blockers
+	}
+
+	// 1. Initial paired proof conn-A on active-1.
+	entryA := makeChannelReport("entry-a", entryCertID, "exit-b", "serial-exit", "entry", "active-1", "conn-A", now, now.Add(5*time.Minute), "")
+	exitA := makeChannelReport("exit-b", exitCertID, "entry-a", "serial-entry", "exit", "active-1", "conn-A", now, now.Add(5*time.Minute), "")
+	if blockers := evaluate(entryA, exitA, now.Add(10*time.Second)); len(blockers) != 0 {
+		t.Fatalf("expected paired conn-A to pass, got %+v", blockers)
+	}
+
+	// 2. Exit renews early to conn-B at T+3m30s while entry still holds unexpired conn-A.
+	tRenew := now.Add(3*time.Minute + 30*time.Second)
+	exitB := makeChannelReport("exit-b", exitCertID, "entry-a", "serial-entry", "exit", "active-1", "conn-B", tRenew, tRenew.Add(5*time.Minute), "")
+	if blockers := evaluate(entryA, exitB, tRenew.Add(2*time.Second)); len(blockers) != 0 {
+		t.Fatalf("expected seamless handover during proactive renewal, got %+v", blockers)
+	}
+
+	// 3. Entry catches up to conn-B; after conn-A expires at T+5m10s both stay valid on conn-B.
+	entryB := makeChannelReport("entry-a", entryCertID, "exit-b", "serial-exit", "entry", "active-1", "conn-B", tRenew, tRenew.Add(5*time.Minute), "")
+	if blockers := evaluate(entryB, exitB, now.Add(5*time.Minute+10*time.Second)); len(blockers) != 0 {
+		t.Fatalf("expected conn-B to remain valid after conn-A expires, got %+v", blockers)
+	}
+
+	// 4. Switching active mux (active-2) MUST NOT match previous history from active-1.
+	exitReconnect := makeChannelReport("exit-b", exitCertID, "entry-a", "serial-entry", "exit", "active-2", "conn-C", tRenew.Add(time.Minute), tRenew.Add(6*time.Minute), "")
+	if blockers := evaluate(entryB, exitReconnect, tRenew.Add(time.Minute+time.Second)); len(blockers) != 1 || blockers[0].Code != "channel_peer_pending" {
+		t.Fatalf("expected active mux mismatch to fail with channel_peer_pending, got %+v", blockers)
+	}
+
+	// 5. A current failure MUST NOT be masked by retained history.
+	exitFailed := makeChannelReport("exit-b", exitCertID, "entry-a", "serial-entry", "exit", "active-1", "", time.Time{}, time.Time{}, "probe failed")
+	if blockers := evaluate(entryB, exitFailed, tRenew.Add(time.Minute+time.Second)); len(blockers) == 0 || blockers[0].Code != "channel_handshake_pending" {
+		t.Fatalf("expected current failure to report channel_handshake_pending, got %+v", blockers)
 	}
 }
