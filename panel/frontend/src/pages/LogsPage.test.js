@@ -1190,6 +1190,21 @@ describe('LogsPage', () => {
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ service_id: '12' }))
   })
 
+  it('identifies the actual denied lookup even when the URL suggests another target', async () => {
+    fetchServiceMock.mockRejectedValueOnce({ response: { status: 404 } })
+    mockRoute.query = { service_id: '12', agent_id: 'local' }
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-target-error"]').text()).toContain('此服务')
+    expect(fetchAgentOptionsMock).not.toHaveBeenCalled()
+
+    fetchAgentOptionsMock.mockRejectedValueOnce({ status: 403 })
+    mockRoute.query = { service_id: '12' }
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-target-error"]').text()).toContain('指定节点')
+    expect(fetchAgentAccessLogsMock).not.toHaveBeenCalled()
+  })
+
   it('ignores a service lookup that completes after the user switched targets', async () => {
     let finish
     fetchServiceMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

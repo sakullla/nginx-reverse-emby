@@ -363,6 +363,7 @@ async function resolveInitialAgent() {
   const request = ++targetRequest
   const serviceId = initialServiceId.value
   const requestedNode = routeAgentId.value
+  let missingTarget = 'logs.missingService'
   const linked = Boolean(route.query?.service_id || requestedNode)
   agentsError.value = ''
   targetError.value = ''
@@ -379,6 +380,7 @@ async function resolveInitialAgent() {
       if (route.query?.service_id && (!service || String(service.id) !== serviceId)) {
         throw new Error(t('logs.missingService'))
       }
+      missingTarget = 'logs.missingNode'
       const id = requestedNode || String(service?.entry_agent_id || '').trim()
       const nodes = id ? await fetchLogNodes(panelApi, [id], nodeLookup) : []
       if (request !== targetRequest) return false
@@ -393,7 +395,7 @@ async function resolveInitialAgent() {
   } catch (err) {
     if (request !== targetRequest) return false
     if (linked) targetError.value = [403, 404].includes(err?.response?.status ?? err?.status)
-      ? t(serviceId && !requestedNode ? 'logs.missingService' : 'logs.missingNode')
+      ? t(missingTarget)
       : agentErrorMessage(err)
     else agentsError.value = agentErrorMessage(err)
     handlePollPause()
