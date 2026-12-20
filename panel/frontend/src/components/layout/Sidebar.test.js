@@ -47,7 +47,7 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
   it('organizes Core, Network & Nodes, Certificates & Security, Observe and Plugins cleanly above Settings', () => {
     const sidebar = mountSidebar()
     expect(sectionHrefs(sidebar, 'primary')).toEqual(['/', '/services'])
-    expect(sectionHrefs(sidebar, 'network')).toEqual(['/agents', '/relay-listeners', '/egress-profiles'])
+    expect(sectionHrefs(sidebar, 'network')).toEqual(['/agents', '/relay-listeners'])
     expect(sectionHrefs(sidebar, 'security')).toEqual(['/certs', '/pki'])
     expect(sectionHrefs(sidebar, 'observe')).toEqual(['/logs', '/notifications'])
     expect(sectionHrefs(sidebar, 'plugins')).toEqual(['/plugins', '/plugins/marketplace'])
@@ -181,7 +181,7 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     const iconLinks = collapsedNav.findAll('a.sidebar__nav-icon')
     expect(iconLinks.map((a) => a.attributes('href'))).toEqual([
       '/', '/services',
-      '/agents', '/relay-listeners', '/egress-profiles',
+      '/agents', '/relay-listeners',
       '/certs', '/pki',
       '/logs', '/notifications',
       '/plugins', '/plugins/marketplace'

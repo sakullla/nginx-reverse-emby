@@ -106,7 +106,6 @@ describe('TopBar title and breadcrumb', () => {
   it.each([
     ['agents', '/agents', 'routes.agents', '网络与节点', '节点管理'],
     ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '网络与节点', 'Relay 监听器'],
-    ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '网络与节点', '出口 Profile'],
     ['pki', '/pki', 'routes.pki', '证书与安全', '内部 PKI'],
     ['logs', '/logs', 'routes.logs', '观测', '日志中心'],
     ['notifications', '/notifications', 'routes.notifications', '观测', '通知中心'],
@@ -133,6 +132,7 @@ describe('TopBar title and breadcrumb', () => {
 
   it.each([
     ['service-detail', '/services/12', 'routes.serviceDetail', '服务详情', '服务', '/services', null],
+    ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '出口 Profile', '设置', '/settings', null],
     ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '/agents', '网络与节点'],
     ['plugin-detail', '/plugins/waf', 'routes.pluginDetail', '插件详情', '已安装', '/plugins', '插件'],
     ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件市场', '/plugins/marketplace', '插件'],

@@ -35,7 +35,7 @@ describe('navigation config', () => {
       PLUGINS_GROUP_KEY
     ])
     expect(NAV_SECTIONS[0].items.map((item) => item.to)).toEqual(['/', '/services'])
-    expect(NAV_SECTIONS[1].items.map((item) => item.to)).toEqual(['/agents', '/relay-listeners', '/egress-profiles'])
+    expect(NAV_SECTIONS[1].items.map((item) => item.to)).toEqual(['/agents', '/relay-listeners'])
     expect(NAV_SECTIONS[2].items.map((item) => item.to)).toEqual(['/certs', '/pki'])
     expect(NAV_SECTIONS[3].items.map((item) => item.to)).toEqual(['/logs', '/notifications'])
     expect(NAV_SECTIONS[4].items.map((item) => item.to)).toEqual(['/plugins', '/plugins/marketplace'])
@@ -89,7 +89,7 @@ describe('navigation config', () => {
       { label: '节点', to: '/agents' }
     ])
     expect(navBreadcrumbs('relay-listeners', t)).toEqual([{ label: '网络与节点', to: null }])
-    expect(navBreadcrumbs('egress-profiles', t)).toEqual([{ label: '网络与节点', to: null }])
+    expect(navBreadcrumbs('egress-profiles', t)).toEqual([{ label: '设置', to: '/settings' }])
     expect(navBreadcrumbs('certs', t)).toEqual([{ label: '证书与安全', to: null }])
     expect(navBreadcrumbs('pki', t)).toEqual([{ label: '证书与安全', to: null }])
     expect(navBreadcrumbs('logs', t)).toEqual([{ label: '观测', to: null }])

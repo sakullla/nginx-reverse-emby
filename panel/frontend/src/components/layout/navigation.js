@@ -4,7 +4,7 @@
 //
 // Domain-based flat hierarchy (Linear / Cloudflare style, no 3-level nesting):
 //   primary    – core entrypoints always on top: Overview, Services
-//   network    – Network & Nodes: Nodes, Relay Listeners, Egress Profiles
+//   network    – Network & Nodes: Nodes, Relay Listeners
 //   security   – Certificates & Security: Public Certs, Internal PKI
 //   observe    – Observability: Logs, Notifications
 //   plugins    – Plugin management: Installed, Marketplace
@@ -53,14 +53,6 @@ const ITEMS = {
     icon: 'relay',
     routeName: 'relay-listeners',
     match: ['relay-listeners']
-  },
-  egressProfiles: {
-    key: 'egressProfiles',
-    labelKey: 'shell.nav.egressProfiles',
-    to: '/egress-profiles',
-    icon: 'egress',
-    routeName: 'egress-profiles',
-    match: ['egress-profiles']
   },
   certificates: {
     key: 'certificates',
@@ -118,7 +110,7 @@ const ITEMS = {
     to: '/settings',
     icon: 'settings',
     routeName: 'settings',
-    match: ['settings']
+    match: ['settings', 'egress-profiles']
   }
 }
 
@@ -132,7 +124,7 @@ export const NAV_SECTIONS = Object.freeze([
     labelKey: 'shell.nav.network',
     collapsible: true,
     icon: 'nodes',
-    items: [ITEMS.nodes, ITEMS.relayListeners, ITEMS.egressProfiles]
+    items: [ITEMS.nodes, ITEMS.relayListeners]
   },
   {
     key: SECURITY_GROUP_KEY,

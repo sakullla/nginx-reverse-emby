@@ -69,7 +69,7 @@ describe('mobile bottom navigation', () => {
     expect(groups).toEqual(['primary', 'network', 'security', 'observe', 'plugins', 'system'])
     expect(drawerLinks().map((a) => a.getAttribute('href'))).toEqual([
       '/', '/services',
-      '/agents', '/relay-listeners', '/egress-profiles',
+      '/agents', '/relay-listeners',
       '/certs', '/pki',
       '/logs', '/notifications',
       '/plugins', '/plugins/marketplace',
