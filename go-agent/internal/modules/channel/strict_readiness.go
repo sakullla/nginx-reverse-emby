@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	strictProbeRetry     = 5 * time.Second
-	channelReadinessALPN = "nre-channel-readiness/1"
+	strictProbeRetry       = 5 * time.Second
+	strictProbeRenewBefore = 90 * time.Second
+	channelReadinessALPN   = "nre-channel-readiness/1"
 )
 
 // StrictSessionReadiness represents the current Channel session, including a
@@ -106,10 +107,27 @@ func (m *Manager) StrictReadiness(ctx context.Context, generation string) ([]Str
 	return reports, ctx.Err()
 }
 
+func channelProofNeedsRenewal(proof *relay.StrictTransportProof, security relay.TunnelSecurityState, local relay.TunnelCredentialMetadata, generation string, now time.Time) bool {
+	if proof == nil {
+		return true
+	}
+	if !proof.Current(security, local, generation, now) {
+		return true
+	}
+	renewBefore := strictProbeRenewBefore
+	if lifetime := proof.ExpiresAt.Sub(proof.ObservedAt); lifetime > 0 {
+		if third := lifetime / 3; third < renewBefore {
+			renewBefore = third
+		}
+	}
+	return !proof.Current(security, local, generation, now.Add(renewBefore))
+}
+
 func currentChannelProof(ctx context.Context, session *session, active *mux, generation string, security relay.TunnelSecurityState, local relay.TunnelCredentialMetadata) (*relay.StrictTransportProof, string) {
 	if security.TransportMode == pkicrypto.TransportStrict && (!active.strict || !active.peerConfirmed.Load()) {
 		return nil, "waiting for the active Channel mux to enforce strict TLS"
 	}
+	now := time.Now()
 	var probe channelProbe
 	switch runtime := session.runtime.(type) {
 	case *entryRuntime:
@@ -120,10 +138,13 @@ func currentChannelProof(ctx context.Context, session *session, active *mux, gen
 		runtime.mu.Lock()
 		probe = runtime.probe
 		runtime.mu.Unlock()
-		if probe.active != active || probe.handshake.generation != generation ||
-			(probe.handshake.proof == nil && !time.Now().Before(probe.retryAt)) ||
-			(probe.handshake.proof != nil && !probe.handshake.proof.Current(security, local, generation, time.Now())) {
-			probe = runtime.probeStrict(ctx, active, generation)
+		stillValid := probe.active == active && probe.handshake.generation == generation &&
+			probe.handshake.proof != nil && probe.handshake.proof.Current(security, local, generation, now)
+		needsProbe := probe.active != active || probe.handshake.generation != generation ||
+			(probe.handshake.proof == nil && !now.Before(probe.retryAt)) ||
+			(probe.handshake.proof != nil && (!stillValid || (!now.Before(probe.retryAt) && channelProofNeedsRenewal(probe.handshake.proof, security, local, generation, now))))
+		if needsProbe {
+			probe = runtime.probeStrict(ctx, active, generation, security, local)
 		}
 	}
 	if proof := probe.handshake.proof; probe.active == active && proof != nil && proof.Current(security, local, generation, time.Now()) {
@@ -200,7 +221,7 @@ func (r *entryRuntime) acceptStrictProbe(ctx context.Context, conn *tls.Conn, ob
 	_, _ = conn.Write(message[:])
 }
 
-func (r *exitRuntime) probeStrict(ctx context.Context, active *mux, generation string) channelProbe {
+func (r *exitRuntime) probeStrict(ctx context.Context, active *mux, generation string, security relay.TunnelSecurityState, local relay.TunnelCredentialMetadata) channelProbe {
 	probe := channelProbe{active: active, handshake: channelHandshake{generation: generation}, retryAt: time.Now().Add(strictProbeRetry)}
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.ConnectTimeout)
 	defer cancel()
@@ -212,7 +233,15 @@ func (r *exitRuntime) probeStrict(ctx context.Context, active *mux, generation s
 	}
 	r.mu.Lock()
 	if r.active == active {
-		r.probe = probe
+		// Preserve an existing unexpired proof on transient proactive-renewal
+		// errors while advancing retryAt so the next refresh retries cleanly.
+		if probe.handshake.proof == nil && r.probe.active == active && r.probe.handshake.generation == generation &&
+			r.probe.handshake.proof != nil && r.probe.handshake.proof.Current(security, local, generation, time.Now()) {
+			r.probe.retryAt = probe.retryAt
+			probe = r.probe
+		} else {
+			r.probe = probe
+		}
 	}
 	r.mu.Unlock()
 	return probe

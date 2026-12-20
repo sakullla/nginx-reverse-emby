@@ -39,6 +39,21 @@ type StrictRPCReadiness struct {
 	retryAt           time.Time
 }
 
+const strictRPCRenewBefore = 90 * time.Second
+
+func rpcProofNeedsRenewal(observed, expires, now time.Time) bool {
+	if !now.Before(expires) {
+		return true
+	}
+	renewBefore := strictRPCRenewBefore
+	if lifetime := expires.Sub(observed); lifetime > 0 {
+		if third := lifetime / 3; third < renewBefore {
+			renewBefore = third
+		}
+	}
+	return !now.Add(renewBefore).Before(expires)
+}
+
 type rpcTLSProof struct {
 	version           uint16
 	group             string
@@ -191,17 +206,24 @@ func (h *Host) probeRPCInstance(ctx context.Context, instance *HostedInstance, g
 		report.Blocker = "plugin RPC is awaiting strict activation"
 		return report
 	}
+	now := time.Now()
 	cached := h.strictProofs[report.InstanceID]
-	if cached.ActiveAttemptID == active.id && cached.Generation == candidate.Generation && cached.RuntimeGeneration == generation &&
-		cached.SecurityRevision == revision && (time.Now().Before(cached.ExpiresAt) || time.Now().Before(cached.retryAt)) {
+	cachedMatches := cached.ActiveAttemptID == active.id && cached.Generation == candidate.Generation && cached.RuntimeGeneration == generation &&
+		cached.SecurityRevision == revision
+	cachedUnexpired := cachedMatches && cached.Blocker == "" && now.Before(cached.ExpiresAt)
+	if cachedMatches && (now.Before(cached.retryAt) || (cachedUnexpired && !rpcProofNeedsRenewal(cached.ObservedAt, cached.ExpiresAt, now))) {
 		return cached
 	}
 	proof, proofAttemptID := active.proof, active.id
 	if active.transport == pkicrypto.TransportStrict {
-		if proof == nil || !time.Now().Before(proof.expires) {
+		if proof == nil || rpcProofNeedsRenewal(proof.observed, proof.expires, now) {
 			var err error
 			proof, err = h.observeActiveRPC(ctx, active)
 			if err != nil {
+				if cachedUnexpired {
+					cached.retryAt = time.Now().Add(30 * time.Second)
+					return cached
+				}
 				report.Blocker = safeHostError(err)
 				report.retryAt = time.Now().Add(30 * time.Second)
 				return report
@@ -213,6 +235,10 @@ func (h *Host) probeRPCInstance(ctx context.Context, instance *HostedInstance, g
 			proof, proofAttemptID = probe.proof, probe.id
 		}
 		if err := errors.Join(err, h.retireStrictRPCAttempt(instance, probe)); err != nil {
+			if cachedUnexpired {
+				cached.retryAt = time.Now().Add(30 * time.Second)
+				return cached
+			}
 			report.Blocker = safeHostError(err)
 			report.retryAt = time.Now().Add(30 * time.Second)
 			return report

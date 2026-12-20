@@ -882,3 +882,43 @@ func TestChannelStatusObservesCallerCancel(t *testing.T) {
 		t.Fatalf("canceled live status error = %v", err)
 	}
 }
+
+func TestChannelProofNeedsRenewalBeforeExpiry(t *testing.T) {
+	now := time.Now().UTC()
+	ca := newTestCAWithProfile(t, "channel-renew.test", pkicrypto.MLDSA65)
+	rig := newChannelTestRig(t, ca, ProtocolTCP, startTCPEcho(t))
+	if got := rig.ensureExit(t); got.State != StateOnline {
+		t.Fatalf("initial Channel status = %+v", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	entry := waitForPairedChannelProof(t, ctx, rig, "gen-1")
+	provider := rig.entry.cfg.Credentials.(*testTunnelPKI)
+	security, err := provider.LoadTunnelSecurity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := provider.LoadTunnelCredential(ctx, relay.AgentTunnelCredentialIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := *entry.Proof
+	// Fresh 5m proof should not renew immediately.
+	if channelProofNeedsRenewal(&proof, security, local, "gen-1", proof.ObservedAt.Add(time.Minute)) {
+		t.Fatalf("fresh proof unexpectedly requested early renewal")
+	}
+	// Within 90s of expiry it must proactively renew before expiring.
+	if !channelProofNeedsRenewal(&proof, security, local, "gen-1", proof.ExpiresAt.Add(-60*time.Second)) {
+		t.Fatalf("proof within 60s of expiry did not request proactive renewal")
+	}
+	// Short-lived proof (60s) caps lead time at lifetime/3 (20s).
+	shortProof := proof
+	shortProof.ObservedAt = now
+	shortProof.ExpiresAt = now.Add(60 * time.Second)
+	if channelProofNeedsRenewal(&shortProof, security, local, "gen-1", now.Add(30*time.Second)) {
+		t.Fatalf("short proof renewed earlier than lifetime/3")
+	}
+	if !channelProofNeedsRenewal(&shortProof, security, local, "gen-1", now.Add(45*time.Second)) {
+		t.Fatalf("short proof did not renew inside lifetime/3")
+	}
+}
