@@ -31,6 +31,7 @@
     @retry="retry"
     @open="open = true"
     @close="open = false"
+    @intent="prefetch"
   >
     <template #option="{ item }">
       <span class="certificate-picker__main">
@@ -50,9 +51,11 @@
 // exact id lookup for the selected chip. Values are certificate ids as
 // strings ('' when nothing is picked).
 import { computed, ref } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import ResourcePicker from './ResourcePicker.vue'
 import { pickerText } from './pickerMessages.js'
-import { useCertificateOptionById, useCertificateOptions } from '../../hooks/useCertificateOptions'
+import { prefetchCertificateOptions, useCertificateOptionById, useCertificateOptions } from '../../hooks/useCertificateOptions'
+import { useAuthState } from '../../context/useAuthState'
 
 const props = defineProps({
   modelValue: { type: [Number, String], default: '' },
@@ -80,6 +83,9 @@ const search = ref('')
 
 const value = computed(() => (props.modelValue === null || props.modelValue === undefined ? '' : String(props.modelValue)))
 
+const queryClient = useQueryClient()
+const { hasToken } = useAuthState()
+
 const source = useCertificateOptions({
   q: search,
   agentId: computed(() => props.agentId),
@@ -87,6 +93,15 @@ const source = useCertificateOptions({
   queryEnabled: open,
   debounceMs: props.debounceMs
 })
+
+function prefetch() {
+  if (!hasToken.value) return
+  prefetchCertificateOptions(queryClient, {
+    q: search.value,
+    agentId: props.agentId,
+    pageSize: props.pageSize
+  })
+}
 const selectedLookup = useCertificateOptionById(value)
 const knownItems = computed(() => (selectedLookup.data.value ? [selectedLookup.data.value] : []))
 

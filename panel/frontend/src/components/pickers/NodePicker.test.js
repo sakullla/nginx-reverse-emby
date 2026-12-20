@@ -268,4 +268,53 @@ describe('NodePicker', () => {
     expect(options().length).toBeLessThanOrEqual(20)
     expect(optionByKey('n-4999')).not.toBeNull()
   })
+
+  it('filters status and search locally with zero extra requests when the full fleet fits in page 1, and reuses cache on pick', async () => {
+    const smallFleet = Array.from({ length: 10 }, (_, index) => node(index))
+    api.fetchAgentOptions.mockImplementation(async (params) => {
+      if (params.ids) return { items: smallFleet.filter((item) => params.ids.includes(item.id)), total: params.ids.length, page: 1, page_size: params.ids.length }
+      return { items: smallFleet, total: smallFleet.length, page: 1, page_size: params.pageSize || 50 }
+    })
+
+    mountPicker({ modelValue: '' })
+    await openPicker()
+    expect(api.fetchAgentOptions).toHaveBeenCalledTimes(1)
+    expect(options()).toHaveLength(10)
+
+    // Switching status chip filters instantly without another network request.
+    document.body.querySelector('[data-filter="status:offline"]').click()
+    await nextTick()
+    expect(api.fetchAgentOptions).toHaveBeenCalledTimes(1)
+    expect(options().map((el) => el.getAttribute('data-key'))).toEqual(['n-1', 'n-6'])
+
+    // Back to all, then search filters immediately (no 250ms debounce, no extra fetch).
+    document.body.querySelector('[data-filter="status:all"]').click()
+    await nextTick()
+    await typeSearch('Node 7')
+    expect(api.fetchAgentOptions).toHaveBeenCalledTimes(1)
+    expect(options().map((el) => el.getAttribute('data-key'))).toEqual(['n-7'])
+
+    // Picking a loaded node reuses the fresh cache with zero ?ids= round-trip.
+    optionByKey('n-7').click()
+    await settle()
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual(['n-7'])
+    expect(wrapper.get('.resource-picker__trigger').text()).toContain('Node 7')
+    expect(api.fetchAgentOptions).toHaveBeenCalledTimes(1)
+  })
+
+  it('prefetches page 1 on pointerenter intent without querying on mount', async () => {
+    mountPicker({ modelValue: '' })
+    await settle()
+    expect(listCalls()).toHaveLength(0)
+
+    await wrapper.get('.resource-picker__control').trigger('pointerenter')
+    await settle()
+    expect(listCalls()).toHaveLength(1)
+    expect(listCalls()[0]).toMatchObject({ page: 1, pageSize: 50 })
+
+    // Opening right after intent reuses the prefetched page without a second request.
+    await openPicker()
+    expect(listCalls()).toHaveLength(1)
+    expect(options().length).toBeGreaterThan(0)
+  })
 })

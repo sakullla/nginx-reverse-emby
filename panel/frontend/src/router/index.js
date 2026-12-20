@@ -264,28 +264,64 @@ function loginRedirect(to) {
   return to.fullPath ? { name: 'login', query: { return: to.fullPath } } : { name: 'login' }
 }
 
-export async function authGuard(to, from) {
-  const setupRequired = await isSetupRequired()
-  if (setupRequired) {
-    if (to.name === 'setup') return true
-    return { name: 'setup' }
+function prefetchRouteComponents(to) {
+  const loaders = [AppShell()]
+  for (const record of Array.isArray(to?.matched) ? to.matched : []) {
+    const loader = record?.components?.default
+    if (typeof loader === 'function') {
+      loaders.push(loader())
+    }
   }
-  if (to.name === 'setup') {
-    return getStoredAuthToken() ? { name: 'dashboard' } : { name: 'login' }
+  if (to?.name === 'dashboard') {
+    loaders.push(DashboardPage())
   }
+  Promise.all(loaders).catch(() => {})
+}
 
-  // Allow login route through
-  if (to.name === 'login') return true
+export async function authGuard(to, from) {
+  const isInitialLoad = !from?.matched?.length
+
+  // Setup and login routes only depend on setup status (no token check).
+  if (to.name === 'setup' || to.name === 'login') {
+    const setupRequired = await isSetupRequired()
+    if (setupRequired) {
+      return to.name === 'setup' ? true : { name: 'setup' }
+    }
+    if (to.name === 'setup') {
+      return getStoredAuthToken() ? { name: 'dashboard' } : { name: 'login' }
+    }
+    return true
+  }
 
   const token = getStoredAuthToken()
   if (!token) {
+    const setupRequired = await isSetupRequired()
+    if (setupRequired) return { name: 'setup' }
     return loginRedirect(to)
   }
 
-  // Fetch the home bundles during verification. The router still waits for
-  // the guard before mounting and handles any import failure on navigation.
-  if (to.name === 'dashboard' && !from?.matched?.length) {
-    Promise.all([AppShell(), DashboardPage()]).catch(() => {})
+  // Overlap shell & target route chunk downloads with auth verification on cold loads.
+  if (isInitialLoad) {
+    prefetchRouteComponents(to)
+  }
+
+  // Drop leftover panel_session so the API client cannot attach Authorization
+  // Bearer and let the backend authenticate the session before X-Panel-Token.
+  clearSessionToken()
+
+  // Run setup status check and token verification in parallel instead of serially,
+  // saving a full network round-trip on every cold page load.
+  const setupPromise = isSetupRequired()
+  const verifyPromise = verifiedToken === token
+    ? Promise.resolve(true)
+    : verifyPanelTokenOnce(token)
+
+  // Avoid unhandled rejections if setup redirects before verify settles.
+  verifyPromise.catch(() => {})
+
+  const setupRequired = await setupPromise
+  if (setupRequired) {
+    return { name: 'setup' }
   }
 
   if (verifiedToken === token) {
@@ -293,10 +329,7 @@ export async function authGuard(to, from) {
   }
 
   try {
-    // Drop leftover panel_session so the API client cannot attach Authorization
-    // Bearer and let the backend authenticate the session before X-Panel-Token.
-    clearSessionToken()
-    const valid = await verifyPanelTokenOnce(token)
+    const valid = await verifyPromise
     if (!valid) {
       clearCredentials()
       return loginRedirect(to)

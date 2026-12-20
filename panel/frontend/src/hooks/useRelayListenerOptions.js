@@ -30,6 +30,27 @@ function filterParams({ q, agentId, enabled, tag, excludeIds, sort } = {}) {
   return params
 }
 
+function getNextOptionsPageParam(lastPage, allPages) {
+  const loaded = allPages.reduce((sum, page) => sum + (page?.items?.length || 0), 0)
+  return loaded < (Number(lastPage?.total) || 0) && (lastPage?.items?.length || 0) > 0 ? allPages.length + 1 : undefined
+}
+
+/** Prefetch page 1 of /relay-listeners/options into the shared infinite cache on picker intent. */
+export function prefetchRelayListenerOptions(queryClient, options = {}) {
+  if (!queryClient || typeof queryClient.prefetchInfiniteQuery !== 'function') return Promise.resolve()
+  const pageSize = Number(unref(options.pageSize)) || OPTIONS_DEFAULT_PAGE_SIZE
+  const params = {
+    ...filterParams({ q: options.q, agentId: options.agentId, enabled: options.enabled, tag: options.tag, excludeIds: options.excludeIds, sort: options.sort }),
+    pageSize
+  }
+  return queryClient.prefetchInfiniteQuery({
+    queryKey: [RELAY_LISTENER_OPTIONS_QUERY_KEY, 'infinite', params],
+    queryFn: ({ pageParam }) => api.fetchRelayListenerOptions({ ...params, page: pageParam }),
+    initialPageParam: 1,
+    getNextPageParam: getNextOptionsPageParam
+  }).catch(() => {})
+}
+
 /**
  * Infinite /relay-listeners/options source for RelayListenerPicker:
  * server-side search (debounced 250ms) over id, name, host, port, node name
@@ -49,10 +70,7 @@ export function useRelayListenerOptions(options = {}) {
     queryKey: computed(() => [RELAY_LISTENER_OPTIONS_QUERY_KEY, 'infinite', params.value]),
     queryFn: ({ pageParam }) => api.fetchRelayListenerOptions({ ...params.value, page: pageParam }),
     initialPageParam: 1,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((sum, page) => sum + (page?.items?.length || 0), 0)
-      return loaded < (Number(lastPage?.total) || 0) && (lastPage?.items?.length || 0) > 0 ? allPages.length + 1 : undefined
-    },
+    getNextPageParam: getNextOptionsPageParam,
     enabled: computed(() => Boolean(hasToken.value) && (options.queryEnabled === undefined || Boolean(unref(options.queryEnabled)))),
     placeholderData: (previous) => previous,
     shallow: true

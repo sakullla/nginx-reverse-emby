@@ -208,6 +208,7 @@ function mountPage() {
 
 async function settle() {
   await flushPromises()
+  await vi.dynamicImportSettled()
   await nextTick()
   await flushPromises()
 }
@@ -1017,6 +1018,19 @@ describe('ServicesListPage', () => {
     await wrapper.get('[data-testid="services-empty-clear-btn"]').trigger('click')
     await settle()
     expect(route.query.q).toBeUndefined()
+  })
+
+  it('preselects the active entry-node list filter when opening the create service drawer', async () => {
+    route.query = { agent_id: 'edge-1' }
+    const wrapper = mountPage()
+    await settle()
+
+    await wrapper.get('[data-testid="services-create"]').trigger('click')
+    await settle()
+
+    const trigger = document.body.querySelector('[data-testid="wizard-entry-agent-select"] .resource-picker__trigger')
+    expect(trigger).not.toBeNull()
+    expect(trigger.textContent).toContain('Edge HK')
   })
 
   it('renders in en-US with zero leaked Chinese across rows, filters, views, cards, drawer, delete modal and starters', async () => {

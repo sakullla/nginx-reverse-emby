@@ -659,6 +659,9 @@ import PortAccessModeCards from '../composer/PortAccessModeCards.vue'
 import { buildHumanReadableChanges, computeServiceDiff } from '../editor/serviceDiff'
 import { shouldHideRoutingOnFirstScreen } from '../list/servicePresenter'
 import { agentsFromServices, mergeAgentLists, useAgentFleet, useAgentLookup } from '../serviceAgents.js'
+import { useQueryClient } from '@tanstack/vue-query'
+import { prefetchAgentOptions } from '../../../hooks/useAgentOptions'
+import { useAuthState } from '../../../context/useAuthState'
 import ServicePathPreviewBar from './ServicePathPreviewBar.vue'
 import ServiceConfirmSaveModal from './ServiceConfirmSaveModal.vue'
 import { useI18n } from '../../../i18n'
@@ -739,6 +742,7 @@ const props = defineProps({
   service: { type: Object, default: null },
   initialKind: { type: String, default: 'web' },
   initialTemplate: { type: String, default: '' },
+  initialEntryAgentId: { type: String, default: '' },
   // Optional known nodes (tests, callers that already hold them). Without
   // it the form looks nodes up through /agents/options.
   agents: { type: Array, default: null },
@@ -776,13 +780,20 @@ const serviceAgentTestId = computed(() => (props.mode === 'edit' ? 'editor-servi
 // ---- Nodes: passed in, or looked up through /agents/options ----
 
 const agentsProvided = computed(() => Array.isArray(props.agents))
+const queryClient = useQueryClient()
+const { hasToken } = useAuthState()
 const fleet = useAgentFleet({ enabled: computed(() => !agentsProvided.value) })
 const lastEntryAgent = readLastEntryAgent()
 const lookupIds = computed(() => [draft.entry_agent_id, draft.service_agent_id, 'local', lastEntryAgent])
 const lookup = useAgentLookup(lookupIds, {
   enabled: computed(() => !agentsProvided.value),
-  upgradeIds: computed(() => [draft.entry_agent_id])
+  upgradeIds: computed(() => [draft.entry_agent_id]),
+  upgradeCheckEnabled: computed(() => !fleet.upgradeKnown.value || fleet.upgradeTotal.value > 0)
 })
+
+if (!agentsProvided.value && hasToken.value) {
+  prefetchAgentOptions(queryClient)
+}
 
 const knownAgents = computed(() => {
   if (agentsProvided.value) return props.agents
@@ -790,7 +801,7 @@ const knownAgents = computed(() => {
 })
 
 const nodesReady = computed(() => (
-  agentsProvided.value || (fleet.loaded.value && Boolean(lookup.lookupQuery.isFetched.value))
+  agentsProvided.value || (fleet.loaded.value && Boolean(lookup.ready.value))
 ))
 
 function replaceDraft(next) {
@@ -821,7 +832,8 @@ function initDraft() {
     }))
   } else {
     const kind = props.initialKind === 'port' ? 'port' : 'web'
-    const preferredAgent = nodesReady.value ? pickDefaultEntryAgent(knownAgents.value) : ''
+    const initialEntry = String(props.initialEntryAgentId || '').trim()
+    const preferredAgent = initialEntry || (nodesReady.value ? pickDefaultEntryAgent(knownAgents.value) : '')
     replaceDraft(createEmptyDraft(kind, { entryAgentId: preferredAgent }))
     if (preferredAgent) entryDefaultApplied.value = true
     if (props.initialTemplate && WIZARD_TEMPLATES.some((item) => item.id === props.initialTemplate)) {
@@ -846,7 +858,7 @@ const serviceConfigKey = computed(() => {
 })
 
 watch(
-  () => [props.mode, serviceConfigKey.value, props.initialKind, props.initialTemplate],
+  () => [props.mode, serviceConfigKey.value, props.initialKind, props.initialTemplate, props.initialEntryAgentId],
   () => {
     initDraft()
   }

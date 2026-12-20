@@ -19,6 +19,7 @@
       :service="activeService"
       :initial-kind="activeInitialKind"
       :initial-template="activeInitialTemplate"
+      :initial-entry-agent-id="activeInitialEntryAgentId"
       :agents="agents"
       :egress-profiles="resolvedEgressProfiles"
       :errors="serverErrors"
@@ -93,6 +94,7 @@ const props = defineProps({
   service: { type: Object, default: null },
   initialKind: { type: String, default: 'web' },
   initialTemplate: { type: String, default: '' },
+  initialEntryAgentId: { type: String, default: '' },
   agents: { type: Array, default: null },
   egressProfiles: { type: Array, default: null }
 })
@@ -141,9 +143,10 @@ const activeMode = computed(() => (overrideCreateAgain.value ? 'create' : props.
 const activeService = computed(() => (overrideCreateAgain.value ? null : props.service))
 const activeInitialKind = computed(() => (overrideCreateAgain.value ? 'web' : props.initialKind))
 const activeInitialTemplate = computed(() => (overrideCreateAgain.value ? '' : props.initialTemplate))
+const activeInitialEntryAgentId = computed(() => String(props.initialEntryAgentId || '').trim())
 
 const sessionKey = computed(() => (
-  `${sessionCounter.value}:${activeMode.value}:${activeService.value?.id || ''}:${activeInitialKind.value}:${activeInitialTemplate.value}`
+  `${sessionCounter.value}:${activeMode.value}:${activeService.value?.id || ''}:${activeInitialKind.value}:${activeInitialTemplate.value}:${activeInitialEntryAgentId.value}`
 ))
 
 const serverErrors = ref({})

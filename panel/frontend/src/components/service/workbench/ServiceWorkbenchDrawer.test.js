@@ -249,6 +249,20 @@ describe('ServiceWorkbenchDrawer', () => {
     await flushPromises()
     expect(document.body.querySelector('[data-testid="workbench-collapse-all"]')).toBeNull()
   })
+
+  it('preselects initialEntryAgentId in create mode instead of falling back to local', async () => {
+    mountDrawer({
+      modelValue: true,
+      mode: 'create',
+      initialKind: 'web',
+      initialEntryAgentId: 'edge-1'
+    })
+    await flushPromises()
+
+    const trigger = document.body.querySelector('[data-testid="wizard-entry-agent-select"] .resource-picker__trigger')
+    expect(trigger).not.toBeNull()
+    expect(trigger.textContent).toContain('Edge HK')
+  })
 })
 
 describe('ServiceWorkbenchDrawer en-US zero-leak', () => {

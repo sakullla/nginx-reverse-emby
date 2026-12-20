@@ -39,6 +39,7 @@
     @retry="retry"
     @open="open = true"
     @close="open = false"
+    @intent="prefetch"
   >
     <template v-if="!agentId" #filters>
       <div class="relay-listener-picker__node-filter" role="group" :aria-label="pickerText('nodeFilter')">
@@ -73,7 +74,7 @@
 // already used by another hop of the same chain stay visible but disabled
 // ("已在第 N 跳使用"), so the user sees why they cannot be picked.
 import { computed, ref } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import * as api from '../../api'
 import ResourcePicker from './ResourcePicker.vue'
 import NodePicker from './NodePicker.vue'
@@ -83,9 +84,11 @@ import { useRecentPicks } from './recentPicks.js'
 import {
   RELAY_LISTENER_OPTIONS_QUERY_KEY,
   fetchAllMatchingRelayListenerIds,
+  prefetchRelayListenerOptions,
   useRelayListenerOptions,
   useRelayListenerOptionsByIds
 } from '../../hooks/useRelayListenerOptions'
+import { useAuthState } from '../../context/useAuthState'
 
 const props = defineProps({
   modelValue: { type: [Number, String, Array], default: null },
@@ -133,6 +136,9 @@ const enabledFilter = computed(() => {
   return undefined
 })
 
+const queryClient = useQueryClient()
+const { hasToken } = useAuthState()
+
 const source = useRelayListenerOptions({
   q: search,
   agentId: scopeAgentId,
@@ -142,6 +148,17 @@ const source = useRelayListenerOptions({
   queryEnabled: open,
   debounceMs: props.debounceMs
 })
+
+function prefetch() {
+  if (!hasToken.value) return
+  prefetchRelayListenerOptions(queryClient, {
+    q: search.value,
+    agentId: scopeAgentId.value,
+    enabled: enabledFilter.value,
+    tag: activeTag.value,
+    pageSize: props.pageSize
+  })
+}
 
 const selectedIds = computed(() => {
   const value = props.modelValue

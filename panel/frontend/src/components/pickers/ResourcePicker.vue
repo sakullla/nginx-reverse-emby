@@ -9,7 +9,7 @@
       'resource-picker--multiple': multiple
     }"
   >
-    <div class="resource-picker__control" @click="onControlClick">
+    <div class="resource-picker__control" @click="onControlClick" @pointerenter="onIntent" @focusin="onIntent">
       <ul
         v-if="multiple && selectedKeys.length"
         class="resource-picker__chips"
@@ -309,7 +309,7 @@ const props = defineProps({
   sheetBreakpoint: { type: Number, default: 640 }
 })
 
-const emit = defineEmits(['update:modelValue', 'update:search', 'update:filters', 'change', 'load-more', 'retry', 'open', 'close'])
+const emit = defineEmits(['update:modelValue', 'update:search', 'update:filters', 'change', 'load-more', 'retry', 'open', 'close', 'intent'])
 
 const uid = useId()
 const triggerId = props.id || `resource-picker-${uid}`
@@ -549,6 +549,10 @@ function close({ focusTrigger = true } = {}) {
   if (query.value) setQuery('')
   emit('close')
   if (focusTrigger) nextTick(() => triggerRef.value?.focus())
+}
+
+function onIntent() {
+  if (!props.disabled && !open.value) emit('intent')
 }
 
 function toggle() {

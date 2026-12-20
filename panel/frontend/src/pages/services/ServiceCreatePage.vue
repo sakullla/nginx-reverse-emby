@@ -16,6 +16,7 @@
         mode="create"
         :initial-kind="initialKind"
         :initial-template="initialTemplate"
+        :initial-entry-agent-id="initialEntryAgentId"
         :egress-profiles="egressProfiles"
         :errors="serverErrors"
         :loading="createLoading"
@@ -80,6 +81,7 @@ const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data?.v
 
 const initialKind = ref(String(route.query?.kind || '').toLowerCase() === 'port' ? 'port' : 'web')
 const initialTemplate = ref(String(route.query?.template || ''))
+const initialEntryAgentId = ref(String(route.query?.agent_id || '').trim())
 const sessionKey = ref(0)
 
 const formRef = ref(null)

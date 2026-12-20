@@ -501,12 +501,13 @@
       :service="workbenchService"
       :initial-kind="workbenchInitialKind"
       :initial-template="workbenchInitialTemplate"
+      :initial-entry-agent-id="workbenchInitialEntryAgentId"
     />
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   BaseButton,
@@ -522,17 +523,16 @@ import {
 } from '../../components/base'
 import BulkActionBar from '../../components/common/BulkActionBar.vue'
 import NodePicker from '../../components/pickers/NodePicker.vue'
-import {
-  ServiceCard,
-  ServiceDeleteModal,
-  ServiceListRow,
-  ServiceSavedViews,
-  serviceDisplayName,
-  viewQueryFromRoute
-} from '../../components/service/list'
-import { ServiceWorkbenchDrawer } from '../../components/service/workbench'
+import ServiceCard from '../../components/service/list/ServiceCard.vue'
+import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal.vue'
+import ServiceListRow from '../../components/service/list/ServiceListRow.vue'
+import ServiceSavedViews from '../../components/service/list/ServiceSavedViews.vue'
+import { serviceDisplayName } from '../../components/service/list/servicePresenter.js'
+import { viewQueryFromRoute } from '../../components/service/list/savedViews.js'
 import { EMPTY_STARTER_CARDS } from '../../components/service/composer/serviceTemplates.js'
 import { agentsFromServices, useAgentFleet, useAgentLookup } from '../../components/service/serviceAgents.js'
+
+const ServiceWorkbenchDrawer = defineAsyncComponent(() => import('../../components/service/workbench/ServiceWorkbenchDrawer.vue'))
 import {
   useBatchServices,
   useDeleteService,
@@ -736,12 +736,14 @@ const workbenchMode = ref('create')
 const workbenchService = ref(null)
 const workbenchInitialKind = ref('web')
 const workbenchInitialTemplate = ref('')
+const workbenchInitialEntryAgentId = ref('')
 
-async function openWorkbench({ mode = 'create', service = null, initialKind = '', initialTemplate = '' } = {}) {
+async function openWorkbench({ mode = 'create', service = null, initialKind = '', initialTemplate = '', initialEntryAgentId = '' } = {}) {
   workbenchMode.value = mode
   workbenchService.value = service
   workbenchInitialKind.value = initialKind || (kind.value === 'all' ? 'web' : kind.value)
   workbenchInitialTemplate.value = initialTemplate || ''
+  workbenchInitialEntryAgentId.value = String(initialEntryAgentId || '').trim()
   if (!workbenchMounted.value) {
     workbenchMounted.value = true
     await nextTick()
@@ -754,7 +756,8 @@ function openCreateWorkbench({ kind: targetKind = '', templateId = '' } = {}) {
     mode: 'create',
     service: null,
     initialKind: targetKind || (kind.value === 'all' ? 'web' : kind.value),
-    initialTemplate: templateId
+    initialTemplate: templateId,
+    initialEntryAgentId: agentFilter.value
   })
 }
 

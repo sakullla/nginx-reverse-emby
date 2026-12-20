@@ -394,6 +394,7 @@ describe('ServiceDetailPage', () => {
 
     // Primary "Edit Configuration" button opens slide-over ServiceWorkbenchDrawer (not switching tabs)
     await wrapper.get('[data-testid="detail-edit-btn"]').trigger('click')
+    await vi.dynamicImportSettled()
     await flushPromises()
     await nextTick()
     expect(route.query.tab).toBeUndefined()

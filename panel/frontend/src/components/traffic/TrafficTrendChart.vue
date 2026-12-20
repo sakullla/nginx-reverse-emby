@@ -84,6 +84,7 @@ const props = defineProps({
 const rootEl = ref(null)
 const canRender = ref(!props.deferUntilVisible || typeof IntersectionObserver !== 'function')
 let visibilityObserver
+let deferRenderHandle = null
 const observedHeight = ref(0)
 let resizeObserver = null
 
@@ -153,8 +154,15 @@ onMounted(() => {
   if (!canRender.value) {
     visibilityObserver = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
-        canRender.value = true
         visibilityObserver.disconnect()
+        if (typeof requestAnimationFrame === 'function') {
+          deferRenderHandle = requestAnimationFrame(() => {
+            deferRenderHandle = null
+            canRender.value = true
+          })
+        } else {
+          canRender.value = true
+        }
       }
     })
     visibilityObserver.observe(rootEl.value)
@@ -171,6 +179,10 @@ onBeforeUnmount(() => {
   themeObserver?.disconnect()
   themeObserver = null
   visibilityObserver?.disconnect()
+  if (deferRenderHandle != null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(deferRenderHandle)
+    deferRenderHandle = null
+  }
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null

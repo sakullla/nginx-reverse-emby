@@ -39,6 +39,7 @@
     @retry="retry"
     @open="open = true"
     @close="open = false"
+    @intent="prefetch"
   >
     <template #option="{ item, reason }">
       <span class="node-picker__dot" :class="`node-picker__dot--${statusOf(item).tone}`" aria-hidden="true" />
@@ -59,12 +60,12 @@
 // status/tag filters, infinite pages of 50, ids lookup for the selected and
 // recent chips, and "select all matching" through ids_only.
 import { computed, ref, watch } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import ResourcePicker from './ResourcePicker.vue'
 import { pickerText } from './pickerMessages.js'
 import { nodeStatus } from './pickerStatus.js'
 import { useRecentPicks } from './recentPicks.js'
-import { agentOptionsQueryOptions, fetchAllMatchingAgentIds, useAgentOptions, useAgentOptionsByIds } from '../../hooks/useAgentOptions'
+import { agentOptionsQueryOptions, fetchAllMatchingAgentIds, prefetchAgentOptions, useAgentOptions, useAgentOptionsByIds } from '../../hooks/useAgentOptions'
 import { useAuthState } from '../../context/useAuthState'
 
 const props = defineProps({
@@ -105,15 +106,28 @@ watch(() => props.status, (value) => {
 })
 
 const activeTag = computed(() => filters.value.tag || props.tag || '')
+const queryClient = useQueryClient()
+const { hasToken } = useAuthState()
 
 const source = useAgentOptions({
   q: search,
   status: computed(() => filters.value.status),
   tag: activeTag,
+  baseTag: computed(() => props.tag || ''),
   pageSize: computed(() => props.pageSize),
   enabled: open,
   debounceMs: props.debounceMs
 })
+
+function prefetch() {
+  if (!hasToken.value) return
+  prefetchAgentOptions(queryClient, {
+    q: search.value,
+    status: filters.value.status,
+    tag: activeTag.value,
+    pageSize: props.pageSize
+  })
+}
 
 const selectedIds = computed(() => {
   const value = props.modelValue
@@ -177,13 +191,13 @@ function inScope(item) {
 // With requireOnline only offline nodes are unpickable; failed or pending
 // nodes are online and stay selectable. Under the "all" chip, select all
 // therefore means "matching minus offline", and its count drops the offline
-// total of the same filters (one 1-row query while the panel is open).
+// total of the same filters (computed locally when the full base page is
+// cached, or via one 1-row query while the panel is open for larger fleets).
 const subtractOffline = computed(() => props.multiple && props.requireOnline && filters.value.status === 'all')
-const { hasToken } = useAuthState()
 const offlineQuery = useQuery({
   queryKey: computed(() => agentOptionsQueryOptions(offlineParams()).queryKey),
   queryFn: () => agentOptionsQueryOptions(offlineParams()).queryFn(),
-  enabled: computed(() => Boolean(hasToken.value) && open.value && subtractOffline.value),
+  enabled: computed(() => Boolean(hasToken.value) && open.value && subtractOffline.value && !source.isLocalFilter.value),
   placeholderData: (previous) => previous,
   shallow: true
 })
@@ -199,12 +213,23 @@ const selectAllCount = computed(() => {
   if (!props.multiple || !props.requireOnline) return null
   if (filters.value.status === 'offline') return 0
   if (!subtractOffline.value) return null
+  if (source.isLocalFilter.value) {
+    return source.items.value.filter((item) => statusOf(item).key !== 'offline').length
+  }
   const offline = Number(offlineQuery.data.value?.total) || 0
   return Math.max(0, source.total.value - offline)
 })
 
 async function fetchAllIds() {
   const status = filters.value.status
+  if (source.isLocalFilter.value) {
+    if (props.requireOnline && status === 'offline') return { ids: [], total: 0, truncated: false }
+    const matched = props.requireOnline
+      ? source.items.value.filter((item) => statusOf(item).key !== 'offline')
+      : source.items.value
+    const ids = matched.map((item) => item.id).filter(Boolean)
+    return { ids, total: ids.length, truncated: false }
+  }
   const base = { q: source.searchQuery.value, tag: activeTag.value }
   if (!props.requireOnline) return fetchAllMatchingAgentIds({ ...base, status })
   if (status === 'offline') return { ids: [], total: 0, truncated: false }

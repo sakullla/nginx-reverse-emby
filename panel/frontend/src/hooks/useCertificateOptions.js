@@ -36,6 +36,28 @@ function uniqueById(items) {
   return out
 }
 
+function getNextOptionsPageParam(lastPage, allPages) {
+  const loaded = allPages.reduce((sum, page) => sum + (page?.items?.length || 0), 0)
+  return loaded < (Number(lastPage?.total) || 0) && (lastPage?.items?.length || 0) > 0 ? allPages.length + 1 : undefined
+}
+
+/** Prefetch page 1 of /certificates into the shared infinite cache on picker intent. */
+export function prefetchCertificateOptions(queryClient, options = {}) {
+  if (!queryClient || typeof queryClient.prefetchInfiniteQuery !== 'function') return Promise.resolve()
+  const pageSize = Math.min(Number(unref(options.pageSize)) || CERTIFICATE_OPTIONS_PAGE_SIZE, CERTIFICATE_OPTIONS_MAX_PAGE_SIZE)
+  const params = { pageSize, sort: 'domain' }
+  const q = text(unref(options.q))
+  if (q) params.q = q
+  const agent = scopeAgent(options.agentId)
+  if (agent) params.agentId = agent
+  return queryClient.prefetchInfiniteQuery({
+    queryKey: [...CERTIFICATE_OPTIONS_QUERY_KEY, 'infinite', params],
+    queryFn: ({ pageParam }) => api.fetchCertificatesPage({ ...params, page: pageParam }),
+    initialPageParam: 1,
+    getNextPageParam: getNextOptionsPageParam
+  }).catch(() => {})
+}
+
 /**
  * Infinite certificate source for CertificatePicker over the paged
  * GET /certificates: server-side search (debounced 250ms; "#id=N" is exact)
@@ -58,10 +80,7 @@ export function useCertificateOptions(options = {}) {
     queryKey: computed(() => [...CERTIFICATE_OPTIONS_QUERY_KEY, 'infinite', params.value]),
     queryFn: ({ pageParam }) => api.fetchCertificatesPage({ ...params.value, page: pageParam }),
     initialPageParam: 1,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((sum, page) => sum + (page?.items?.length || 0), 0)
-      return loaded < (Number(lastPage?.total) || 0) && (lastPage?.items?.length || 0) > 0 ? allPages.length + 1 : undefined
-    },
+    getNextPageParam: getNextOptionsPageParam,
     enabled: computed(() => Boolean(hasToken.value) && (options.queryEnabled === undefined || Boolean(unref(options.queryEnabled)))),
     placeholderData: (previous) => previous,
     shallow: true

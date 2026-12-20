@@ -4,8 +4,8 @@
 // specific nodes from /agents/options?ids=…. Every query shares the options
 // cache with NodePicker and the shell.
 import { computed, unref } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
-import { agentOptionsQueryOptions } from '../../hooks/useAgentOptions'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { agentOptionsQueryOptions, findCachedAgentOptions } from '../../hooks/useAgentOptions'
 import { useAuthState } from '../../context/useAuthState'
 
 function text(value) {
@@ -92,46 +92,77 @@ function useOptionsPage(params, options = {}) {
 
 /**
  * Fleet size for the single-node rules: the total number of nodes and the
- * first online nodes. `{ page: 1, pageSize: 1 }` is the same cache entry the
- * shell's AgentProvider uses. With `withUpgrade`, also the number of nodes
- * that need an agent upgrade (status=upgrade).
+ * first online nodes. Modern /agents/options responses include `counts`
+ * (`all`, `online`, `upgrade`, ...) so a single `status=online` call yields
+ * both the sample online rows and every fleet count; older mocks/backends
+ * without `counts` fall back to the separate 1-row count queries.
  */
 export function useAgentFleet(options = {}) {
-  const allQuery = useOptionsPage({ page: 1, pageSize: 1 }, options)
-  const onlineQuery = useOptionsPage({ status: 'online', page: 1, pageSize: 2 }, options)
-  const upgradeQuery = useOptionsPage({ status: 'upgrade', page: 1, pageSize: 1 }, {
-    enabled: computed(() => Boolean(unref(options.withUpgrade)) && enabledRef(options).value)
+  const enabled = enabledRef(options)
+  const onlineQuery = useOptionsPage({ status: 'online', page: 1, pageSize: 2 }, { enabled })
+  const counts = computed(() => onlineQuery.data.value?.counts || null)
+  const needsFallbackCounts = computed(() => Boolean(onlineQuery.data.value) && !counts.value)
+  const allQuery = useOptionsPage({ page: 1, pageSize: 1 }, {
+    enabled: computed(() => enabled.value && needsFallbackCounts.value)
   })
-  const loaded = computed(() => Boolean(allQuery.data.value) && Boolean(onlineQuery.data.value))
-  const total = computed(() => Number(allQuery.data.value?.total) || 0)
-  const onlineTotal = computed(() => Number(onlineQuery.data.value?.total) || 0)
-  const upgradeTotal = computed(() => Number(upgradeQuery.data.value?.total) || 0)
+  const upgradeQuery = useOptionsPage({ status: 'upgrade', page: 1, pageSize: 1 }, {
+    enabled: computed(() => Boolean(unref(options.withUpgrade)) && enabled.value && needsFallbackCounts.value)
+  })
+  const loaded = computed(() => Boolean(onlineQuery.data.value) && (Boolean(counts.value) || Boolean(allQuery.data.value)))
+  const upgradeKnown = computed(() => Boolean(counts.value) || Boolean(upgradeQuery.data.value))
+  const total = computed(() => Number(counts.value?.all ?? allQuery.data.value?.total) || 0)
+  const onlineTotal = computed(() => Number(counts.value?.online ?? onlineQuery.data.value?.total) || 0)
+  const upgradeTotal = computed(() => Number(counts.value?.upgrade ?? upgradeQuery.data.value?.total) || 0)
   const onlineAgents = computed(() => (onlineQuery.data.value?.items || []).map(agentFromOption).filter(Boolean))
   // A fleet of at most one node; unknown while loading.
   const singleNode = computed(() => (loaded.value ? total.value <= 1 : undefined))
-  return { loaded, total, onlineTotal, upgradeTotal, onlineAgents, singleNode, allQuery, onlineQuery, upgradeQuery }
+  return { loaded, upgradeKnown, total, onlineTotal, upgradeTotal, onlineAgents, singleNode, allQuery, onlineQuery, upgradeQuery }
 }
 
 /**
  * Resolve a few node ids (selected entry/service node, local, last used) to
- * agent-like rows. `upgradeIds` (usually the entry node) are also checked
- * against status=upgrade so needs-upgrade warnings keep working.
+ * agent-like rows, reusing fresh cached /agents/options rows before hitting
+ * the network. `upgradeIds` (usually the entry node) are also checked
+ * against status=upgrade unless `upgradeCheckEnabled` is false (e.g. fleet
+ * counts already report zero agents needing upgrade).
  */
 export function useAgentLookup(ids, options = {}) {
+  const queryClient = useQueryClient()
+  const isEnabled = enabledRef(options)
   const wanted = computed(() => [...new Set((unref(ids) || []).map(text).filter(Boolean))].sort())
-  const lookupQuery = useOptionsPage(computed(() => ({ ids: wanted.value, pageSize: Math.min(Math.max(wanted.value.length, 1), 200) })), {
-    enabled: computed(() => wanted.value.length > 0 && enabledRef(options).value)
+  const cachedMap = computed(() => {
+    if (!isEnabled.value || !wanted.value.length) return new Map()
+    return findCachedAgentOptions(queryClient, wanted.value)
+  })
+  const missingIds = computed(() => wanted.value.filter((id) => !cachedMap.value.has(id)))
+  const lookupQuery = useOptionsPage(computed(() => ({
+    ids: missingIds.value,
+    pageSize: Math.min(Math.max(missingIds.value.length, 1), 200)
+  })), {
+    enabled: computed(() => missingIds.value.length > 0 && isEnabled.value)
   })
   const upgradeWanted = computed(() => [...new Set((unref(options.upgradeIds) || []).map(text).filter(Boolean))].sort())
-  const upgradeQuery = useOptionsPage(computed(() => ({ ids: upgradeWanted.value, status: 'upgrade', pageSize: Math.min(Math.max(upgradeWanted.value.length, 1), 200) })), {
-    enabled: computed(() => upgradeWanted.value.length > 0 && enabledRef(options).value)
+  const upgradeCheckEnabled = computed(() => options.upgradeCheckEnabled === undefined || Boolean(unref(options.upgradeCheckEnabled)))
+  const upgradeQuery = useOptionsPage(computed(() => ({
+    ids: upgradeWanted.value,
+    status: 'upgrade',
+    pageSize: Math.min(Math.max(upgradeWanted.value.length, 1), 200)
+  })), {
+    enabled: computed(() => upgradeWanted.value.length > 0 && isEnabled.value && upgradeCheckEnabled.value)
   })
+  const ready = computed(() => !wanted.value.length || !missingIds.value.length || Boolean(lookupQuery.isFetched.value))
   const agents = computed(() => {
     const blocked = new Set((upgradeQuery.data.value?.items || []).map((item) => text(item?.id)))
-    return (lookupQuery.data.value?.items || [])
+    const fetchedById = new Map()
+    for (const item of lookupQuery.data.value?.items || []) {
+      const id = text(item?.id)
+      if (id) fetchedById.set(id, item)
+    }
+    return wanted.value
+      .map((id) => fetchedById.get(id) || cachedMap.value.get(id))
       .map(agentFromOption)
       .filter(Boolean)
       .map((agent) => (blocked.has(agent.id) ? { ...agent, config_blocked: 'needs_upgrade' } : agent))
   })
-  return { agents, lookupQuery, upgradeQuery }
+  return { agents, ready, lookupQuery, upgradeQuery }
 }

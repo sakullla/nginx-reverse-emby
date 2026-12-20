@@ -253,6 +253,7 @@
 
     <!-- Unified Slide-Over Workbench Drawer for Edit & Clone -->
     <ServiceWorkbenchDrawer
+      v-if="workbenchMounted"
       v-model="workbenchOpen"
       :mode="workbenchMode"
       :service="service"
@@ -283,7 +284,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   BaseButton,
@@ -298,16 +299,17 @@ import {
   SkeletonList
 } from '../../components/base'
 import { ServiceSettingsEditor } from '../../components/service/editor'
-import { ServiceWorkbenchDrawer } from '../../components/service/workbench'
+import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal.vue'
+import ServiceStatusBadge from '../../components/service/list/ServiceStatusBadge.vue'
 import {
-  ServiceDeleteModal,
-  ServiceStatusBadge,
   safeHttpHref,
   serviceCanRetry,
   serviceDisplayName,
   serviceEntrySummary,
   serviceKindLabel
-} from '../../components/service/list'
+} from '../../components/service/list/servicePresenter.js'
+
+const ServiceWorkbenchDrawer = defineAsyncComponent(() => import('../../components/service/workbench/ServiceWorkbenchDrawer.vue'))
 import {
   ServiceDiagnosticsTab,
   ServiceHealthPanel,
@@ -550,17 +552,20 @@ const openHref = computed(() => (service.value?.kind === 'web' ? safeHttpHref(se
 const canRetry = computed(() => serviceCanRetry(service.value))
 
 // Unified Workbench Drawer (edit & clone)
+const workbenchMounted = ref(false)
 const workbenchOpen = ref(false)
 const workbenchMode = ref('edit')
 
 function openEditDrawer() {
   if (!service.value || service.value.status === 'deleting') return
+  workbenchMounted.value = true
   workbenchMode.value = 'edit'
   workbenchOpen.value = true
 }
 
 function openCloneDrawer() {
   if (!service.value || service.value.status === 'deleting') return
+  workbenchMounted.value = true
   workbenchMode.value = 'clone'
   workbenchOpen.value = true
 }
