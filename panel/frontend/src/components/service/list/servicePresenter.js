@@ -27,7 +27,7 @@ export function safeHttpHref(value) {
 export function serviceDisplayName(service = {}, t) {
   const name = text(service?.name)
   if (name) return name
-  const entry = serviceEntryLabel(service)
+  const entry = service?.kind === 'port' ? serviceClientAddress(service, [], t).display : serviceEntryLabel(service)
   if (entry) return entry
   if (service?.id != null && service.id !== '') {
     return t ? t('serviceShell.detail.title', { id: service.id }) : `#${service.id}`
@@ -64,17 +64,48 @@ export function serviceEntrySummary(service = {}) {
   return label
 }
 
-/**
- * Address text displayed next to the port mode badge in dense rows and cards.
- * Drops the leading TCP/UDP prefix when the mode badge already conveys it,
- * avoiding "TCP  TCP 0.0.0.0:25565" duplication while copy/title keep the full summary.
- */
-export function serviceEntryDisplayAddress(service = {}) {
-  const summary = serviceEntrySummary(service)
-  if (service?.kind !== 'port') return summary
-  const mode = text(service?.entry?.listen_mode).toLowerCase() || 'tcp'
-  if (mode === 'proxy') return summary
-  return summary.replace(/^(TCP|UDP)\s+/i, '')
+// Listen addresses belong to configuration. Clients need the entry machine,
+// never the Relay host (which may be on the other end of the tunnel).
+function clientHost(value) {
+  const host = text(value).replace(/^\[(.+)\]$/, '$1')
+  if (!/^[a-z0-9:][a-z0-9.:-]*$/i.test(host)) return ''
+  try {
+    const parsed = new URL(`http://${host.includes(':') ? `[${host}]` : host}`)
+    if (['0.0.0.0', '[::]', '[::1]', 'localhost'].includes(parsed.hostname) || parsed.hostname.startsWith('127.')) return ''
+    return parsed.hostname
+  } catch {
+    return ''
+  }
+}
+
+export function serviceClientAddress(service = {}, agents = [], t) {
+  const entry = service.entry || {}
+  if (service.kind !== 'port') {
+    const address = safeHttpHref(entry.frontend_url)
+    return { display: address, copy: address }
+  }
+  const agent = agents.find((item) => item.id === service.entry_agent_id)
+  const listen = text(entry.listen_host)
+  const wildcard = !listen || /^(?:0\.0\.0\.0|\[?::\]?|(?:0+:){7}0+|\*)$/.test(listen)
+  const host = clientHost(wildcard ? agent?.public_host : listen)
+  const start = Number(entry.listen_port) || 0
+  const end = Number(entry.listen_port_end) || 0
+  const ports = end > start ? `${start}-${end}` : String(start)
+  const copy = host && start ? `${host}:${ports}` : ''
+  const fallback = t ? t('serviceCenter.guide.missingHost', { ports }) : ports
+  const names = entry.listen_mode === 'tls_sni' && Array.isArray(entry.sni_hosts) ? entry.sni_hosts.filter(Boolean) : []
+  const suffix = names.length ? ` (${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''})` : ''
+  return { display: (copy || fallback) + suffix, copy, host }
+}
+
+export function serviceCertificateRoute(service) {
+  const cert = service.certificate || service.state?.certificate
+  const search = cert?.certificate_id ? `#id=${cert.certificate_id}` : cert?.domain
+  return { path: '/certs', query: { service_id: String(service.id), agentId: service.entry_agent_id, search } }
+}
+
+export function serviceAgentRoute(service, id) {
+  return `/agents/${encodeURIComponent(id)}?service_id=${encodeURIComponent(service.id)}`
 }
 
 export function serviceBackendLabels(service = {}, t) {
@@ -189,7 +220,7 @@ export function serviceCertificateInfo(service = {}, t) {
     return { applicable: false, state: 'none', label: '', detail: '', tone: 'neutral', expiry: '' }
   }
   const cert = service?.certificate || service?.state?.certificate || null
-  const state = text(cert?.state).toLowerCase() || 'pending'
+  const state = text(cert?.state).toLowerCase() || 'unknown'
   const expiry = text(cert?.not_after)
   if (state === 'ready') {
     return {
@@ -224,9 +255,9 @@ export function serviceCertificateInfo(service = {}, t) {
   return {
     applicable: true,
     state: 'unknown',
-    label: t('serviceCenter.certificate.notReady'),
+    label: t('serviceCenter.guide.certUnknown'),
     detail: text(cert?.domain),
-    tone: 'warning',
+    tone: 'neutral',
     expiry
   }
 }
@@ -335,8 +366,8 @@ export function formatTrafficDisplay(trafficState, t) {
 }
 
 export function serviceHasNeedsUpgrade(service = {}) {
-  if (service?.status === 'blocked') return true
   const nodes = Array.isArray(service?.nodes) ? service.nodes : []
+  if (service?.status === 'blocked' && !nodes.length) return true
   return nodes.some((node) => node?.state === 'blocked' || node?.blocked === 'needs_upgrade')
 }
 
@@ -353,71 +384,92 @@ export function serviceCanRetry(service = {}) {
   return false
 }
 
-/**
- * Compact single-line plain-language attention notice and recommended inline
- * quick action for non-healthy or transitional services. Returns null for
- * normal active/disabled services so default list rows remain ultra-compact.
- */
+// Configuration, internal probes and client confirmations prove different
+// things. Keep the same evidence order in the result, list and detail.
+export function serviceGuidance(service, t, locale) {
+  const { status, cutover, client_check: client } = service
+  const nodes = Array.isArray(service.nodes) ? service.nodes : []
+  const cert = serviceCertificateInfo(service, t)
+  const guide = (key, tone, values = {}) => ({
+    key,
+    tone,
+    title: t('serviceCenter.guide.' + key + 'Title'),
+    text: t('serviceCenter.guide.' + key + 'Body', values)
+  })
+  if (status === 'deleting' || service.deletion?.pending) return guide('deleting', 'info')
+  if (status === 'disabled' || service.enabled === false) return guide('disabled', 'info')
+  if (serviceHasNeedsUpgrade(service)) return guide('upgrade', 'warning')
+  const offline = nodes.find(n => n.state === 'offline' || n.online === false || n.state === 'missing')
+  if (offline) return guide('offline', 'warning', { node: offline.name || offline.agent_id })
+  if (cutover) {
+    if (cutover.last_error) return guide('cutoverError', 'danger')
+    if (cutover.old_entry_serving) return guide('cutover', 'info')
+    return guide('switching', 'info')
+  }
+  const failed = nodes.find(n => n.state === 'failed')
+  if (failed) return guide('applyError', 'danger', { node: failed.name || failed.agent_id })
+  if (cert.state === 'error' || (cert.state === 'ready' && daysUntil(cert.expiry) < 0)) return guide('certError', 'danger')
+  const waiting = nodes.find(n => n.state === 'pending')
+  if (waiting) return guide('waiting', 'info', { node: waiting.name || waiting.agent_id })
+  if (status === 'failed' || status === 'blocked') return guide('failure', 'danger')
+  if (cert.state === 'pending') return guide('certificate', 'info')
+  if (status === 'pending') return guide('saved', 'info')
+
+  // Ignore obsolete checks and probes from an unused direct route.
+  const dial = service.path?.mode === 'relay' ? service.service_agent_id : service.entry_agent_id
+  const probes = new Map()
+  for (const check of service.checks || []) {
+    if (check.kind !== 'probe' || check.stale || (dial && check.agent_id && check.agent_id !== dial)) continue
+    const prev = probes.get(check.target)
+    if (!prev || !(Date.parse(prev.checked_at) > Date.parse(check.checked_at))) probes.set(check.target, check)
+  }
+  for (const check of probes.values()) {
+    const location = {
+      node: serviceNodeName(service, check.agent_id || dial) || t('serviceCenter.fields.entryNode'),
+      target: check.target || serviceBackendsSummary(service, t)
+    }
+    if (check.status === 'timeout' || /timed?\s*out|deadline exceeded|超时/i.test(check.message || '')) return guide('timeout', 'warning', location)
+    if (['failed', 'error', 'blocked'].includes(check.status)) return guide('probe', 'danger', location)
+  }
+  if (status === 'degraded') return guide('partial', 'warning')
+  if (status !== 'active') return guide('unknown', 'info')
+  if (client?.confirmed && !client.stale) {
+    return guide('confirmed', 'success', { time: formatServiceTimestamp(client.confirmed_at, locale) })
+  }
+  if (client?.stale) return guide('stale', 'info')
+  return guide('unverified', 'info')
+}
+
 export function serviceAttentionSummary(service = {}, t) {
   if (!service) return null
-  if (serviceHasNeedsUpgrade(service)) {
-    return {
-      tone: 'warning',
-      reason: t('serviceCenter.needsUpgrade.cardNotice'),
-      action: { key: 'upgrade', label: t('serviceCenter.needsUpgrade.viewGuide') }
-    }
+  const guide = serviceGuidance(service, t)
+  const notice = (key, label, reason = guide.title) => ({
+    tone: guide.tone, reason, action: key ? { key, label: t(label) } : null
+  })
+  switch (guide.key) {
+    case 'upgrade':
+      return notice('upgrade', 'serviceCenter.needsUpgrade.viewGuide', t('serviceCenter.needsUpgrade.cardNotice'))
+    case 'deleting':
+      return notice(null, null, t('serviceCenter.deleting.cardNotice'))
+    case 'cutover':
+    case 'switching':
+      return service.cutover.mode === 'parallel'
+        ? notice('detail', 'serviceCenter.actions.manageCutover', t('serviceCenter.cutover.cardParallelNotice'))
+        : notice(null, null, t('serviceCenter.cutover.cardReplaceNotice'))
+    case 'cutoverError':
+    case 'applyError':
+    case 'certError':
+    case 'failure':
+      return serviceCanRetry(service) ? notice('retry', 'serviceCenter.actions.retry') : notice('detail', 'serviceWizard.actions.viewService')
+    case 'offline':
+      return notice('detail', 'serviceWizard.actions.viewService', guide.text)
+    case 'timeout':
+    case 'partial':
+    case 'probe':
+      return notice('diagnose', 'serviceCenter.actions.diagnose')
+    default:
+      return null
   }
-  if (service.status === 'deleting' || service.deletion?.pending) {
-    return {
-      tone: 'info',
-      reason: t('serviceCenter.deleting.cardNotice'),
-      action: null
-    }
-  }
-  if (service.cutover) {
-    if (text(service.cutover.last_error)) {
-      return {
-        tone: 'danger',
-        reason: text(service.cutover.last_error),
-        action: { key: 'retry', label: t('serviceCenter.actions.retry') }
-      }
-    }
-    if (service.cutover.mode === 'parallel') {
-      return {
-        tone: 'info',
-        reason: t('serviceCenter.cutover.cardParallelNotice'),
-        action: { key: 'detail', label: t('serviceCenter.actions.manageCutover') }
-      }
-    }
-    return {
-      tone: 'info',
-      reason: t('serviceCenter.cutover.cardReplaceNotice'),
-      action: null
-    }
-  }
-  const cert = service.certificate || service.state?.certificate || null
-  if (text(cert?.state).toLowerCase() === 'error') {
-    return {
-      tone: 'danger',
-      reason: text(cert?.last_error) || t('serviceCenter.certificate.failed'),
-      action: { key: 'retry', label: t('serviceCenter.actions.retry') }
-    }
-  }
-  if (service.status === 'failed') {
-    return {
-      tone: 'danger',
-      reason: text(service.status_reason) || t('serviceCenter.status.attentionFallback'),
-      action: { key: 'retry', label: t('serviceCenter.actions.retry') }
-    }
-  }
-  if (service.status === 'degraded') {
-    return {
-      tone: 'warning',
-      reason: text(service.status_reason) || t('serviceCenter.status.attentionFallback'),
-      action: { key: 'diagnose', label: t('serviceCenter.actions.diagnose') }
-    }
-  }
-  return null
 }
 
 /** True when the environment has at most one registered node. */
@@ -466,17 +518,15 @@ export function serviceConnectivityCommand(service = {}, agents = []) {
   const proto = text(service?.entry?.protocol).toLowerCase() || 'tcp'
   const port = Number(service?.entry?.listen_port) || 0
   if (!port) return ''
-  const entryHost = text(service?.entry?.listen_host)
-  const agent = (Array.isArray(agents) ? agents : []).find((item) => text(item?.id) === text(service?.entry_agent_id))
-  const host = (entryHost && entryHost !== '0.0.0.0' && entryHost !== '::')
-    ? entryHost
-    : (text(agent?.public_host) || text(service?.routing?.relay_public_host) || '<entry-host>')
-  if (proto === 'udp') return `nc -zvu ${host} ${port}`
+  const { host } = serviceClientAddress(service, agents)
+  if (!host) return ''
+  const ncHost = host.replace(/^\[(.+)\]$/, '$1')
+  if (proto === 'udp') return `nc -zvu ${ncHost} ${port}`
   if (service?.entry?.listen_mode === 'tls_sni') {
     const sni = Array.isArray(service.entry.sni_hosts) ? service.entry.sni_hosts[0] : ''
     if (sni) return `openssl s_client -connect ${host}:${port} -servername ${sni}`
   }
-  return `nc -zv ${host} ${port}`
+  return `nc -zv ${ncHost} ${port}`
 }
 
 export function serviceRelayListenerIds(service = {}) {

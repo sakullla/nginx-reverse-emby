@@ -4,7 +4,7 @@
     <div class="svc-strip__tile" data-testid="health-tile-access">
       <span class="svc-strip__label">{{ t('serviceCenter.healthStrip.access') }}</span>
       <div class="svc-strip__value">
-        <ServiceStatusBadge :service="service" size="sm" />
+        {{ accessDetail.title }}
       </div>
       <p
         class="svc-strip__detail"
@@ -50,7 +50,7 @@
 
     <!-- 需要处理 -->
     <div class="svc-strip__tile" data-testid="health-tile-attention">
-      <span class="svc-strip__label">{{ t('serviceCenter.healthStrip.attention') }}</span>
+      <span class="svc-strip__label">{{ t('serviceCenter.guide.next') }}</span>
       <span v-if="!attentionItems.length" class="svc-strip__value svc-strip__ok" data-testid="health-attention-none">
         <span class="i-ph-check-circle" aria-hidden="true"></span>
         {{ t('serviceCenter.healthStrip.allGood') }}
@@ -70,7 +70,7 @@
             type="button"
             class="svc-strip__fix"
             :disabled="item.action === 'retry' && retrying"
-            @click="$emit(item.action === 'retry' ? 'retry' : 'open-tab', item.tab)"
+            @click="runAction(item)"
           >{{ item.actionLabel }}</button>
         </li>
         <li v-if="attentionItems.length > 3" class="svc-strip__more">
@@ -84,11 +84,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import ServiceStatusBadge from '../list/ServiceStatusBadge.vue'
-import { checkKindLabel, serviceReachability } from './serviceHealth.js'
 import {
   resolveServiceTrafficState,
-  serviceCertificateInfo,
+  serviceAgentRoute,
+  serviceCertificateRoute,
+  serviceGuidance,
   serviceNeedsUpgradeNodes
 } from '../list/servicePresenter.js'
 import { useTrafficSummary, useTrafficTrend } from '../../../hooks/useTraffic.js'
@@ -96,7 +96,6 @@ import { formatBytes, normalizeTrafficTrendPoints } from '../../../utils/traffic
 import { useI18n } from '../../../i18n'
 
 const SPARK_DAYS = 14
-const BAD_CHECKS = new Set(['failed', 'error', 'blocked'])
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -104,28 +103,16 @@ const props = defineProps({
   retrying: { type: Boolean, default: false }
 })
 
-defineEmits(['open-tab', 'retry'])
+const emit = defineEmits(['open-tab', 'retry', 'edit', 'check'])
+const { t, locale } = useI18n()
+const accessDetail = computed(() => serviceGuidance(props.service, t, locale.value))
 
-const { t } = useI18n()
-
-// ---- 可访问性: the combined status plus the failing check ----
-
-const accessDetail = computed(() => {
-  const service = props.service || {}
-  const checks = Array.isArray(service.checks) ? service.checks : []
-  const failing = checks.find((check) => BAD_CHECKS.has(String(check?.status || '').toLowerCase()) && !check?.stale)
-  if (failing) {
-    const kind = checkKindLabel(failing.kind, t)
-    return { tone: 'danger', text: failing.message ? `${kind}: ${failing.message}` : kind }
-  }
-  if (service.status_reason && ['failed', 'degraded', 'blocked', 'pending'].includes(service.status)) {
-    return { tone: service.status === 'pending' ? 'neutral' : 'warning', text: service.status_reason }
-  }
-  const reach = serviceReachability(service, t)
-  if (reach) return { tone: reach.tone === 'danger' ? 'danger' : 'neutral', text: t('serviceCenter.healthStrip.probe', { result: reach.label }) }
-  if (service.enabled === false) return { tone: 'neutral', text: t('serviceCenter.healthStrip.disabled') }
-  return { tone: 'neutral', text: t('serviceCenter.healthStrip.noProbe') }
-})
+function runAction(item) {
+  if (item.action === 'open') emit('open-tab', item.tab)
+  else if (item.action === 'check') emit('check')
+  else if (item.action === 'edit') emit('edit')
+  else if (item.action === 'retry') emit('retry')
+}
 
 // ---- 流量: this cycle on the entry node, plus a lazily loaded sparkline ----
 
@@ -171,52 +158,67 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 const attentionItems = computed(() => {
   const service = props.service || {}
   const items = []
+  const { key, tone } = accessDetail.value
+  if (['disabled', 'deleting'].includes(key)) return items
   for (const node of serviceNeedsUpgradeNodes(service)) {
     items.push({
       key: `upgrade-${node.agent_id}`,
       tone: 'warning',
       text: t('serviceCenter.healthStrip.nodeUpgrade', { node: node.name || node.agent_id }),
-      to: `/agents/${encodeURIComponent(node.agent_id)}`,
+      to: serviceAgentRoute(service, node.agent_id),
       actionLabel: t('serviceCenter.needsUpgrade.viewGuide')
     })
   }
   const nodes = Array.isArray(service.nodes) ? service.nodes : []
   for (const node of nodes) {
     if (node?.state === 'blocked' || node?.blocked === 'needs_upgrade') continue
-    if (node?.online === false || node?.state === 'offline') {
+    if (node?.online === false || ['offline', 'missing'].includes(node?.state)) {
       items.push({
         key: `offline-${node.agent_id}`,
         tone: 'warning',
         text: t('serviceCenter.healthStrip.nodeOffline', { node: node.name || node.agent_id }),
-        to: `/agents/${encodeURIComponent(node.agent_id)}`,
+        to: serviceAgentRoute(service, node.agent_id),
         actionLabel: t('serviceCenter.healthStrip.openNode')
       })
     } else if (node?.state === 'failed') {
       items.push({
         key: `failed-${node.agent_id}`,
         tone: 'danger',
-        text: t('serviceCenter.healthStrip.nodeFailed', { node: node.name || node.agent_id, message: node.message || '' }),
+        text: t('serviceCenter.healthStrip.nodeFailed', { node: node.name || node.agent_id, message: '' }),
         action: 'retry',
         actionLabel: t('serviceCenter.actions.retry')
       })
     }
   }
-  const cert = serviceCertificateInfo(service, t)
-  if (cert.applicable && cert.state === 'error') {
-    items.push({ key: 'certificate', tone: 'danger', text: cert.detail || cert.label, action: 'retry', actionLabel: t('serviceCenter.actions.retry') })
+  if (key === 'certificate' || key === 'certError') {
+    items.push({
+      key: 'certificate', tone, text: t('serviceCenter.fields.certificate'),
+      to: serviceCertificateRoute(service), actionLabel: t('serviceCenter.guide.viewCert')
+    })
   }
   if (service.cutover) {
     items.push({
-      key: 'cutover',
-      tone: service.cutover.last_error ? 'danger' : 'info',
-      text: service.cutover.last_error || t('serviceCenter.healthStrip.cutover'),
-      action: 'open',
-      tab: 'overview',
-      actionLabel: t('serviceCenter.actions.manageCutover')
+      key: 'cutover', tone, text: t('serviceCenter.healthStrip.cutover'),
+      action: 'open', tab: 'overview', actionLabel: t('serviceCenter.actions.manageCutover')
     })
   }
-  if (service.status === 'degraded' && !items.length) {
-    items.push({ key: 'degraded', tone: 'warning', text: service.status_reason || t('serviceCenter.status.attentionFallback'), action: 'open', tab: 'diagnostics', actionLabel: t('serviceCenter.actions.diagnose') })
+  if (key === 'probe') {
+    items.push({
+      key, tone, text: t('serviceCenter.fields.backends'),
+      action: 'edit', actionLabel: t('serviceCenter.guide.editTarget')
+    })
+  }
+  if (['probe', 'timeout', 'unknown', 'failure', 'partial', 'waiting', 'saved'].includes(key)) {
+    items.push({
+      key: 'diagnostics', tone, text: t('serviceCenter.detail.tabs.diagnostics'),
+      action: 'check', actionLabel: t('serviceCenter.guide.checkAgain')
+    })
+  }
+  if (key === 'unverified') {
+    items.push({
+      key: 'verify', tone, text: t('serviceCenter.guide.manual'),
+      action: 'open', tab: 'diagnostics', actionLabel: t('serviceCenter.guide.verify')
+    })
   }
   if (service.client_check?.stale) {
     items.push({ key: 'client-check', tone: 'info', text: t('serviceCenter.clientCheck.stale'), action: 'open', tab: 'diagnostics', actionLabel: t('serviceCenter.healthStrip.recheck') })
@@ -228,7 +230,7 @@ const attentionItems = computed(() => {
 <style scoped>
 .svc-strip {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 1fr);
   min-width: 0;
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
@@ -239,7 +241,7 @@ const attentionItems = computed(() => {
 .svc-strip__tile {
   position: relative;
   display: grid;
-  align-content: start;
+  align-content: center;
   gap: var(--space-1-5);
   min-width: 0;
   min-height: 6.25rem;
@@ -324,14 +326,10 @@ const attentionItems = computed(() => {
 .svc-strip__detail {
   margin: 0;
   min-width: 0;
-  overflow: hidden;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
 .svc-strip__detail--danger {
@@ -400,15 +398,15 @@ const attentionItems = computed(() => {
 .svc-strip__item-text {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
   color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .svc-strip__fix {
   flex-shrink: 0;
-  padding: 0;
+  max-width: 55%;
+  line-height: 1.6;
+  padding: var(--space-1) 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -449,6 +447,19 @@ const attentionItems = computed(() => {
   .svc-strip__tile + .svc-strip__tile {
     border-left: 0;
     border-top: 1px solid var(--color-border-subtle);
+  }
+
+  .svc-strip__tile--action {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    order: 3;
+    border-top: 1px solid var(--color-border-subtle);
+  }
+
+  .svc-strip__trend-cue,
+  .svc-strip__spark {
+    display: none;
   }
 
   .svc-strip__tile {

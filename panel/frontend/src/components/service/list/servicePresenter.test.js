@@ -6,7 +6,11 @@ import {
   isSingleNodeCluster,
   serviceCertificateDisplay,
   serviceCycleTraffic,
-  serviceEntryDisplayAddress,
+  serviceClientAddress,
+  serviceConnectivityCommand,
+  serviceGuidance,
+  serviceCertificateRoute,
+  serviceHasNeedsUpgrade,
   serviceNodeName,
   servicePathBadge,
   serviceRelayHopCount,
@@ -147,9 +151,9 @@ describe('servicePresenter attention & single-node helpers', () => {
       tone: 'warning',
       action: { key: 'upgrade' }
     })
-    expect(serviceAttentionSummary({ status: 'failed', status_reason: 'port in use' }, t)).toMatchObject({
+    expect(serviceAttentionSummary({ status: 'failed', status_reason: 'serviceCenter.guide.failureTitle' }, t)).toMatchObject({
       tone: 'danger',
-      reason: 'port in use',
+      reason: 'serviceCenter.guide.failureTitle',
       action: { key: 'retry' }
     })
     expect(serviceAttentionSummary({ status: 'degraded', status_reason: 'cert error' }, t)).toMatchObject({
@@ -253,17 +257,59 @@ describe('servicePresenter dense row helpers', () => {
     expect(daysUntil('', now)).toBeNull()
   })
 
-  it('deduplicates leading protocol prefixes in port display addresses while preserving web and proxy labels', () => {
-    expect(serviceEntryDisplayAddress({ kind: 'web', entry: { frontend_url: 'https://emby.example.com' } }))
-      .toBe('https://emby.example.com')
-    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' } }))
-      .toBe('0.0.0.0:25565')
-    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'udp', listen_host: '0.0.0.0', listen_port: 30000, listen_port_end: 30100, listen_mode: 'tcp' } }))
-      .toBe('0.0.0.0:30000-30100')
-    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 8443, listen_mode: 'tls_sni', sni_hosts: ['stream.example.com'] } }))
-      .toBe('0.0.0.0:8443 (stream.example.com)')
-    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 1080, listen_mode: 'proxy' } }))
-      .toBe('TCP 0.0.0.0:1080')
+  it('uses a client address from the entry machine and never a wildcard or relay host', () => {
+    const port = {
+      kind: 'port', entry_agent_id: 'edge',
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25600 },
+      routing: { relay_public_host: 'relay.example.net' }
+    }
+    const hosts = [{ id: 'edge', public_host: 'entry.example.net' }]
+    expect(serviceClientAddress(port, hosts).copy).toBe('entry.example.net:25600')
+    expect(serviceConnectivityCommand(port, hosts)).toBe('nc -zv entry.example.net 25600')
+    for (const public_host of ['0.0.0.0', '::', '::1', '[::]', 'localhost', '127.0.0.1', '']) {
+      const agents = [{ id: 'edge', public_host }]
+      expect(serviceClientAddress(port, agents).copy).toBe('')
+      expect(serviceConnectivityCommand(port, agents)).toBe('')
+    }
+    port.entry = { ...port.entry, listen_host: '::', listen_port_end: 25610, protocol: 'udp' }
+    const v6 = [{ id: 'edge', public_host: '2001:db8::42' }]
+    expect(serviceClientAddress(port, v6).copy).toBe('[2001:db8::42]:25600-25610')
+    expect(serviceConnectivityCommand(port, v6)).toBe('nc -zvu 2001:db8::42 25600')
+    port.entry = { listen_mode: 'tls_sni', sni_hosts: ['stream.example.com'], listen_port: 8443 }
+    expect(serviceClientAddress(port, hosts)).toMatchObject({
+      copy: 'entry.example.net:8443', display: 'entry.example.net:8443 (stream.example.com)'
+    })
+  })
+
+  it('keeps confirmation, config, certificate and offline states separate', () => {
+    const svc = { kind: 'web', status: 'active', entry: { frontend_url: 'https://test.example.org' } }
+    expect(serviceGuidance(svc, t).key).toBe('unverified')
+    svc.client_check = { confirmed: true }
+    expect(serviceGuidance(svc, t).key).toBe('confirmed')
+    svc.client_check.stale = true
+    expect(serviceGuidance(svc, t).key).toBe('stale')
+    svc.certificate = { state: 'issuing', domain: 'test.example.org', certificate_id: 12 }
+    expect(serviceGuidance(svc, t).key).toBe('certificate')
+    expect(serviceCertificateRoute({ ...svc, id: 5, entry_agent_id: 'edge' }).query)
+      .toEqual({ service_id: '5', agentId: 'edge', search: '#id=12' })
+    svc.certificate.state = 'error'
+    expect(serviceGuidance(svc, t).key).toBe('certError')
+    svc.status = 'blocked'
+    svc.nodes = [{ state: 'offline', online: false }]
+    expect(serviceHasNeedsUpgrade(svc)).toBe(false)
+    expect(serviceGuidance(svc, t).key).toBe('offline')
+  })
+
+  it('distinguishes a probe timeout from a refusal, and ignores obsolete and bypassed probes', () => {
+    const probe = { kind: 'probe', agent_id: 'home', target: 'app', status: 'failed', message: 'connection refused' }
+    const svc = { status: 'active', path: { mode: 'relay' }, service_agent_id: 'home', checks: [probe] }
+    expect(serviceGuidance(svc, t).key).toBe('probe')
+    probe.message = 'i/o timeout'
+    expect(serviceGuidance(svc, t).key).toBe('timeout')
+    svc.checks.push({ ...probe, status: 'ok', message: '' })
+    expect(serviceGuidance(svc, t).key).toBe('unverified')
+    svc.checks = [{ ...probe, stale: true }, { ...probe, agent_id: 'edge' }]
+    expect(serviceGuidance(svc, t).key).toBe('unverified')
   })
 
   it('computes unified certificate display tone and expiry hints for healthy, expiring-soon, and expired certs', () => {

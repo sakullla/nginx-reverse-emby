@@ -374,6 +374,13 @@ export const steps = [
         }
         console.log(`services density @${width}: ${density.visible}/${density.total} rows visible, first=(${density.firstTop}..${density.firstBottom}), backendVisible=${density.backendVisible}`)
         await capture('services-list')
+        if (width <= 390) {
+          const facts = page.locator('[data-testid="service-row-1"] [data-testid="service-row-more"]')
+          await facts.click()
+          await page.locator('[data-testid="service-row-1"] [data-testid="service-row-backend"]').waitFor({ timeout: 5000 })
+          await capture('services-list-expanded')
+          await facts.click()
+        }
         await checkPopovers('services-list-tools', TOOLBAR_TOOLS)
 
         // Page explanation InfoTip (bottom placement next to the title).
@@ -397,7 +404,7 @@ export const steps = [
         // 1c. Slide-Over Workbench Drawer: Create
         await page.locator('[data-testid="services-create"]').click()
         await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
-        await page.locator('[data-testid="service-path-preview-bar"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 5000 })
         await capture('services-workbench-create')
         await closeWorkbenchDrawer()
 

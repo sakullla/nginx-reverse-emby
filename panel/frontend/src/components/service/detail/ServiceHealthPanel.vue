@@ -35,7 +35,7 @@
             >
               <div class="svc-health__row-main">
                 <div class="svc-health__row-title">
-                  <RouterLink class="svc-health__link" :to="`/agents/${encodeURIComponent(node.agent_id)}`">
+                  <RouterLink class="svc-health__link" :to="serviceAgentRoute(service, node.agent_id)">
                     {{ node.name || findAgentName(node.agent_id, agents) }}
                   </RouterLink>
                   <BaseBadge v-for="role in node.roles" :key="role" tone="neutral" size="sm">
@@ -156,6 +156,7 @@ import { RouterLink } from 'vue-router'
 import { BaseBadge, BaseButton, StatusPill, WorkbenchSection } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
+  serviceAgentRoute,
   findAgentName,
   formatServiceTimestamp,
   serviceCheckTone
@@ -224,14 +225,7 @@ const clientCheckTone = computed(() => clientCheckView.value.tone)
 const clientCheckStatusLabel = computed(() => clientCheckView.value.label)
 
 const clientCheckNeedsAttention = computed(() => (
-  Boolean(clientCheck.value?.stale)
-  || (
-    !clientCheck.value?.confirmed
-    && (
-      ['failed', 'degraded', 'blocked', 'pending'].includes(props.service?.status)
-      || Boolean(props.service?.cutover)
-    )
-  )
+  Boolean(clientCheck.value?.stale) || !clientCheck.value?.confirmed
 ))
 
 const userToggledSync = ref(false)

@@ -55,7 +55,7 @@
         >+{{ hiddenTags.length }}</span>
       </div>
       <div class="svc-row__address">
-        <span v-if="portModeLabel" class="svc-row__mode">{{ portModeLabel }}</span><template v-if="portModeLabel && displayAddress">{{ ' ' }}</template><span class="svc-row__address-text" :title="entryAddress">{{ displayAddress || '—' }}</span>
+        <span v-if="portModeLabel" class="svc-row__mode">{{ portModeLabel }}</span><template v-if="portModeLabel && displayAddress">{{ ' ' }}</template><span class="svc-row__address-text" :title="displayAddress">{{ displayAddress || '—' }}</span>
         <span v-if="entryAddress || openHref" class="svc-row__address-actions">
           <button
             v-if="entryAddress"
@@ -113,7 +113,18 @@
       </span>
     </div>
 
-    <div class="svc-row__facts">
+    <div class="svc-row__facts" :class="{ 'svc-row__facts--open': factsOpen }">
+      <button
+        type="button"
+        class="svc-row__more"
+        :aria-expanded="factsOpen"
+        :aria-label="t('serviceCenter.guide.toggleFacts', { name: displayName })"
+        data-testid="service-row-more"
+        @click="factsOpen = !factsOpen"
+      >
+        {{ t('serviceCenter.guide.facts') }}
+        <span :class="factsOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+      </button>
     <!-- Backend -->
     <span
       class="svc-row__cell svc-row__backend"
@@ -213,14 +224,14 @@ import { useI18n } from '../../../i18n'
 import {
   formatShortDate,
   safeHttpHref,
+  serviceAgentRoute,
   serviceAttentionSummary,
   serviceBackendsSummary,
   serviceCanRetry,
   serviceCertificateDisplay,
   serviceCycleTraffic,
   serviceDisplayName,
-  serviceEntryDisplayAddress,
-  serviceEntrySummary,
+  serviceClientAddress,
   serviceKindLabel,
   serviceNeedsUpgradeNodes,
   serviceNodeName,
@@ -232,6 +243,7 @@ const MAX_TAGS = 2
 
 const props = defineProps({
   service: { type: Object, required: true },
+  entryAgents: { type: Array, default: () => [] },
   singleNode: { type: Boolean, default: false },
   trafficStatsEnabled: { type: Boolean, default: true },
   selectable: { type: Boolean, default: false },
@@ -253,13 +265,15 @@ const emit = defineEmits([
 ])
 
 const { t } = useI18n()
+const factsOpen = ref(false)
 
 const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
 const displayName = computed(() => serviceDisplayName(props.service, t))
 const kindLabel = computed(() => serviceKindLabel(props.service, t))
 const portModeLabel = computed(() => servicePortModeLabel(props.service, t))
-const entryAddress = computed(() => serviceEntrySummary(props.service))
-const displayAddress = computed(() => serviceEntryDisplayAddress(props.service))
+const access = computed(() => serviceClientAddress(props.service, props.entryAgents, t))
+const entryAddress = computed(() => access.value.copy)
+const displayAddress = computed(() => access.value.display)
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
 const pathBadge = computed(() => servicePathBadge(props.service, t))
 const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
@@ -287,7 +301,7 @@ const nodesText = computed(() => {
 const upgradeNodeLink = computed(() => {
   const nodes = serviceNeedsUpgradeNodes(props.service)
   const targetId = nodes[0]?.agent_id || props.service?.entry_agent_id
-  return targetId ? `/agents/${encodeURIComponent(targetId)}` : '/agents'
+  return targetId ? serviceAgentRoute(props.service, targetId) : '/agents'
 })
 
 const tags = computed(() => (Array.isArray(props.service?.tags) ? props.service.tags.filter(Boolean) : []))
@@ -379,30 +393,11 @@ function handleMenuSelect(item) {
 }
 
 .svc-row--danger {
-  background: color-mix(in srgb, var(--color-danger-50) 58%, transparent);
-  box-shadow: inset 3px 0 0 var(--color-danger-solid);
+  box-shadow: inset 2px 0 0 var(--color-danger-solid);
 }
 
 .svc-row--warning {
-  background: color-mix(in srgb, var(--color-warning-50) 55%, transparent);
-  box-shadow: inset 3px 0 0 var(--color-warning-solid);
-}
-
-.svc-row--info {
-  background: color-mix(in srgb, var(--color-info-50) 45%, transparent);
-  box-shadow: inset 3px 0 0 var(--color-info-solid);
-}
-
-.svc-row--danger:hover {
-  background: color-mix(in srgb, var(--color-danger-50) 85%, var(--color-bg-hover));
-}
-
-.svc-row--warning:hover {
-  background: color-mix(in srgb, var(--color-warning-50) 85%, var(--color-bg-hover));
-}
-
-.svc-row--info:hover {
-  background: color-mix(in srgb, var(--color-info-50) 80%, var(--color-bg-hover));
+  box-shadow: inset 2px 0 0 var(--color-warning-solid);
 }
 
 .svc-row--muted .svc-row__name,
@@ -547,7 +542,7 @@ button.svc-row__tag:hover {
   align-items: center;
   gap: 1px;
   flex-shrink: 0;
-  opacity: 0.3;
+  opacity: 0.78;
   transition: opacity var(--duration-fast) var(--ease-default);
 }
 
@@ -805,6 +800,10 @@ button.svc-row__tag:hover {
 
 /* Wide: the facts wrapper does not exist for layout; its cells are grid
    columns. */
+.svc-row__more {
+  display: none;
+}
+
 .svc-row__facts {
   display: contents;
 }
@@ -917,6 +916,62 @@ button.svc-row__tag:hover {
     grid-template-areas:
       "select main main actions"
       ". status facts facts";
+  }
+
+  .svc-row__title-line {
+    flex: 1 0 100%;
+  }
+
+  .svc-row__tag {
+    max-width: 27%;
+    border: 0;
+    padding: 0;
+  }
+
+  .svc-row__icon-btn {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .svc-row__more {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 1.75rem;
+    border: 0;
+    padding: 0 var(--space-1);
+    background: transparent;
+    color: var(--color-primary);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
+  .svc-row__more:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+  }
+
+  .svc-row__facts:not(.svc-row__facts--open) .svc-row__cell {
+    display: none;
+  }
+
+  .svc-row__facts--open .svc-row__cell:not(.svc-row__cert-cell--na) {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+
+  .svc-row__facts--open .svc-row__cell-label {
+    display: inline;
+  }
+
+  .svc-row__status {
+    padding-top: 3px;
+  }
+
+  .svc-row__notice-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .svc-row__select,

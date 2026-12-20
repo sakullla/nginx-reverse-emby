@@ -91,7 +91,7 @@
 
     <div class="svc-card__entry-row" data-testid="service-card-entry">
       <div class="svc-card__entry-box">
-        <span v-if="portModeLabel" class="svc-card__mode">{{ portModeLabel }}</span><template v-if="portModeLabel && displayAddress">{{ ' ' }}</template><span class="svc-card__entry-text" :title="entryAddress">{{ displayAddress || '—' }}</span>
+        <span v-if="portModeLabel" class="svc-card__mode">{{ portModeLabel }}</span><template v-if="portModeLabel && displayAddress">{{ ' ' }}</template><span class="svc-card__entry-text" :title="displayAddress">{{ displayAddress || '—' }}</span>
         <button
           v-if="entryAddress"
           type="button"
@@ -220,13 +220,13 @@ import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import { useI18n } from '../../../i18n'
 import {
   safeHttpHref,
+  serviceAgentRoute,
   serviceAttentionSummary,
   serviceBackendsSummary,
   serviceCanRetry,
   serviceCertificateDisplay,
   serviceDisplayName,
-  serviceEntryDisplayAddress,
-  serviceEntrySummary,
+  serviceClientAddress,
   serviceHasNeedsUpgrade,
   serviceKindLabel,
   serviceNeedsAttention,
@@ -239,6 +239,7 @@ import {
 
 const props = defineProps({
   service: { type: Object, required: true },
+  entryAgents: { type: Array, default: () => [] },
   singleNode: { type: Boolean, default: false },
   trafficStatsEnabled: { type: Boolean, default: true },
   selectable: { type: Boolean, default: false },
@@ -265,8 +266,9 @@ const detailRoute = computed(() => ({ name: 'service-detail', params: { id: Stri
 const displayName = computed(() => serviceDisplayName(props.service, t))
 const kindLabel = computed(() => serviceKindLabel(props.service, t))
 const portModeLabel = computed(() => servicePortModeLabel(props.service, t))
-const entryAddress = computed(() => serviceEntrySummary(props.service))
-const displayAddress = computed(() => serviceEntryDisplayAddress(props.service))
+const access = computed(() => serviceClientAddress(props.service, props.entryAgents, t))
+const entryAddress = computed(() => access.value.copy)
+const displayAddress = computed(() => access.value.display)
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
 const entryAgentLabel = computed(() => serviceNodeName(props.service, props.service?.entry_agent_id) || '—')
 const serviceAgentLabel = computed(() => {
@@ -312,7 +314,7 @@ const showRouteInfo = computed(() => !(props.singleNode && isSimpleDirect.value)
 const upgradeNodeLink = computed(() => {
   const nodes = serviceNeedsUpgradeNodes(props.service)
   const targetId = nodes[0]?.agent_id || props.service?.entry_agent_id
-  return targetId ? `/agents/${encodeURIComponent(targetId)}` : '/agents'
+  return targetId ? serviceAgentRoute(props.service, targetId) : '/agents'
 })
 
 const menuItems = computed(() => {

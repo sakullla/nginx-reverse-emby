@@ -17,9 +17,9 @@
           {{ t('serviceCenter.topology.client') }}
         </span>
         <strong class="svc-topo__label">{{ service.kind === 'web' ? t('serviceCenter.topology.browser') : t('serviceCenter.topology.tcpUdpClient') }}</strong>
-        <div v-if="interactiveEntry && entryAddress" class="svc-topo__entry-row">
+        <div v-if="interactiveEntry && access.copy" class="svc-topo__entry-row">
           <CopyField
-            :value="entryAddress"
+            :value="access.copy"
             :label="t('serviceCenter.fields.entryAddress')"
             inline
             mono
@@ -38,7 +38,7 @@
             <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
           </a>
         </div>
-        <code v-else class="svc-topo__sub">{{ entryAddress || '—' }}</code>
+        <code v-else class="svc-topo__sub">{{ access.display || '—' }}</code>
       </div>
 
       <div class="svc-topo__connector" aria-hidden="true">
@@ -60,7 +60,7 @@
           <RouterLink
             v-if="entryAgentId"
             class="svc-topo__label svc-topo__node-link"
-            :to="`/agents/${encodeURIComponent(entryAgentId)}`"
+            :to="serviceAgentRoute(service, entryAgentId)"
           >
             {{ entryNodeLabel }}
           </RouterLink>
@@ -79,7 +79,7 @@
           <RouterLink
             v-if="cutoverOldAgentId"
             class="svc-topo__label svc-topo__node-link"
-            :to="`/agents/${encodeURIComponent(cutoverOldAgentId)}`"
+            :to="serviceAgentRoute(service, cutoverOldAgentId)"
           >
             {{ cutoverOldNodeLabel }}
           </RouterLink>
@@ -111,7 +111,7 @@
           <RouterLink
             v-if="serviceNode?.agent_id"
             class="svc-topo__label svc-topo__node-link"
-            :to="`/agents/${encodeURIComponent(serviceNode.agent_id)}`"
+            :to="serviceAgentRoute(service, serviceNode.agent_id)"
           >
             {{ relayStageLabel }}
           </RouterLink>
@@ -168,7 +168,8 @@ import {
   findAgentName,
   safeHttpHref,
   serviceBackendLabels,
-  serviceEntrySummary,
+  serviceAgentRoute,
+  serviceClientAddress,
   servicePathInfo,
   serviceRelayListenerIds
 } from '../list/servicePresenter.js'
@@ -184,7 +185,7 @@ const props = defineProps({
 const { t } = useI18n()
 
 const pathInfo = computed(() => servicePathInfo(props.service, t))
-const entryAddress = computed(() => serviceEntrySummary(props.service))
+const access = computed(() => serviceClientAddress(props.service, props.agents, t))
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
 const entryProtocolTag = computed(() => {
   if (props.service?.kind === 'web') {

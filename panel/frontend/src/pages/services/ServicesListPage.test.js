@@ -366,7 +366,8 @@ describe('ServicesListPage', () => {
     expect(row.text()).toContain('+1')
     expect(row.find('[data-testid="service-row-attention"]').exists()).toBe(false)
     const portRow = wrapper.get('[data-testid="service-row-2"]')
-    expect(portRow.text()).toContain('TCP 0.0.0.0:25565')
+    expect(portRow.text()).toContain('TCP hk.example.com:25565')
+    expect(portRow.text()).not.toContain('0.0.0.0')
     expect(portRow.text()).not.toContain('TCP TCP')
   })
 
@@ -681,10 +682,11 @@ describe('ServicesListPage', () => {
 
     const blockedNotice = wrapper.get('[data-testid="service-row-3"] [data-testid="service-row-attention"]')
     expect(blockedNotice.text()).toContain('入口节点需升级')
-    expect(blockedNotice.get('[data-testid="service-row-attention-action"]').attributes('href')).toBe('/agents/edge-old')
+    expect(blockedNotice.get('[data-testid="service-row-attention-action"]').attributes('href')).toBe('/agents/edge-old?service_id=3')
 
     const certNotice = wrapper.get('[data-testid="service-row-4"] [data-testid="service-row-attention"]')
-    expect(certNotice.text()).toContain('ACME DNS challenge failed')
+    expect(certNotice.text()).toContain('HTTPS 证书不可用')
+    expect(certNotice.text()).not.toContain('ACME DNS challenge failed')
     await certNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
     await settle()
     expect(mocks.retryService).toHaveBeenCalledWith(4, expect.any(Object))

@@ -66,9 +66,10 @@
                 {{ service.cutover.new_entry_ready ? t('serviceCenter.cutover.newReady') : t('serviceCenter.cutover.newPreparing') }}
               </BaseBadge>
             </p>
-            <p v-if="service.cutover.last_error" class="svc-overview__error-line">
+            <details v-if="service.cutover.last_error" class="svc-overview__error-line">
+              <summary>{{ t('serviceCenter.guide.techReason') }}</summary>
               {{ service.cutover.last_error }}
-            </p>
+            </details>
             <p v-else class="svc-overview__callout-body">
               {{ isParallelCutover ? t('serviceCenter.cutover.parallelHelp') : t('serviceCenter.cutover.replaceHelp') }}
             </p>
@@ -115,7 +116,10 @@
             :title="failureBannerTitle"
             data-testid="overview-status-banner"
           >
-            <p v-if="service.status_reason" class="svc-overview__callout-body">{{ service.status_reason }}</p>
+            <details v-if="service.status_reason" class="svc-overview__callout-body">
+              <summary>{{ t('serviceCenter.guide.techReason') }}</summary>
+              <p>{{ service.status_reason }}</p>
+            </details>
             <div v-if="troubleshootingGuide" class="svc-overview__guide" data-testid="overview-troubleshooting-guide">
               <div class="svc-overview__guide-title">{{ troubleshootingGuide.title }}</div>
               <ol class="svc-overview__guide-steps">
@@ -204,10 +208,9 @@
         <div v-if="certInfo.applicable" class="svc-overview__signal" data-testid="overview-cert-status">
           <span class="svc-overview__label">{{ t('serviceCenter.fields.certificate') }}</span>
           <BaseBadge :tone="certInfo.tone" size="sm">{{ certInfo.label }}</BaseBadge>
-          <span v-if="certInfo.state === 'error' && certInfo.detail" class="svc-overview__error-line">
-            {{ certInfo.detail }}
-          </span>
-          <code v-else-if="certInfo.detail" class="svc-overview__mono svc-overview__muted">{{ certInfo.detail }}</code>
+          <RouterLink class="svc-overview__disclosure" :to="serviceCertificateRoute(service)" data-testid="overview-open-certificate">
+            {{ t('serviceCenter.guide.viewCert') }}
+          </RouterLink>
         </div>
 
         <div v-if="reachability" class="svc-overview__signal" data-testid="overview-reachability">
@@ -336,10 +339,13 @@ import { serviceReachability } from './serviceHealth.js'
 import { useI18n } from '../../../i18n'
 import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import {
+  serviceAgentRoute,
   findAgentName,
   formatServiceTimestamp,
   serviceCanRetry,
   serviceCertificateInfo,
+  serviceCertificateRoute,
+  serviceGuidance,
   serviceConnectivityCommand,
   serviceHasNeedsUpgrade,
   serviceKindLabel,
@@ -377,7 +383,7 @@ const upgradeNodeNames = computed(() => (
 ))
 const upgradeGuideRoute = computed(() => {
   const targetId = upgradeNodes.value[0]?.agent_id || props.service?.entry_agent_id
-  return targetId ? `/agents/${encodeURIComponent(targetId)}` : '/agents'
+  return targetId ? serviceAgentRoute(props.service, targetId) : '/agents'
 })
 
 const isParallelCutover = computed(() => props.service?.cutover?.mode === 'parallel')
@@ -436,6 +442,8 @@ const isPathHealthy = computed(() => (
   && issues.value.length === 0
   && (!certInfo.value.applicable || certInfo.value.state === 'ready')
   && !hasUnhealthyNode.value
+  && ['confirmed', 'unverified', 'stale'].includes(serviceGuidance(props.service, t).key)
+  && !reachability.value?.stale
   && reachability.value?.tone !== 'danger'
 ))
 

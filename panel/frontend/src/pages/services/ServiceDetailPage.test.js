@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { nextTick, reactive, ref } from 'vue'
 import ServiceDetailPage from './ServiceDetailPage.vue'
+import ComposerResult from '../../components/service/composer/ComposerResult.vue'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     }
   }),
   routerPush: vi.fn(),
+  routerBack: vi.fn(),
   routerBeforeEach: vi.fn((guard) => {
     routerGuards.push(guard)
     return () => {
@@ -74,6 +76,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({
     replace: mocks.routerReplace,
     push: mocks.routerPush,
+    back: mocks.routerBack,
     beforeEach: mocks.routerBeforeEach,
     resolve: (to) => ({ href: formatRouterTo(to) || '/services' })
   }),
@@ -498,8 +501,8 @@ describe('ServiceDetailPage', () => {
 
     // Health strip above the tabs: reachable? traffic? needs attention?
     const strip = wrapper.get('[data-testid="service-health-strip"]')
-    expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('待生效')
-    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('entry cutover in progress')
+    expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('正在切换入口')
+    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('旧入口仍在服务')
     expect(strip.get('[data-testid="health-traffic-total"]').text()).toContain('10.0 KiB')
     expect(strip.find('[data-testid="health-attention-cutover"]').exists()).toBe(true)
     expect(strip.find('[data-testid="health-attention-client-check"]').exists()).toBe(true)
@@ -602,6 +605,71 @@ describe('ServiceDetailPage', () => {
     await failedWrapper.get('[data-testid="overview-retry-btn"]').trigger('click')
     await flushPromises()
     expect(mocks.retryService).toHaveBeenCalledWith(1, expect.any(Object))
+  })
+
+  it('keeps verification commands secondary and updates the next action when the node applies', async () => {
+    const initial = { ...baseWebService, cutover: null, nodes: [{ agent_id: 'edge-1', name: 'Edge HK', state: 'pending' }] }
+    const result = mount(ComposerResult, { attachTo: document.body, props: { result: { service: initial } } })
+    mounted.push(result)
+    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('Edge HK')
+    expect(result.get('[data-testid="result-details-panel"]').isVisible()).toBe(false)
+    expect(result.find('[data-testid="wizard-open-entry"]').exists()).toBe(false)
+    await result.setProps({ liveService: { ...healthyWebService, id: initial.id, client_check: null } })
+    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('外部访问尚未验证')
+    expect(result.get('[data-testid="wizard-open-entry"]').attributes('href')).toBe('https://emby.example.com')
+    await result.get('[data-testid="wizard-view-service"]').trigger('click')
+    expect(result.emitted('view-service')).toEqual([[initial.id]])
+    await result.setProps({ liveService: { ...healthyWebService, id: initial.id } })
+    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('客户端确认')
+    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('2026')
+  })
+
+  it('keeps a missing entry address non-copyable and avoids an invented verification command', async () => {
+    const service = { id: 41, kind: 'port', status: 'active', entry_agent_id: 'edge-1', entry: { listen_port: 25600, listen_host: '0.0.0.0' } }
+    const result = mount(ComposerResult, { attachTo: document.body, props: { result: { service } } })
+    mounted.push(result)
+    expect(result.text()).toContain('端口 25600')
+    expect(result.text()).not.toContain('0.0.0.0')
+    expect(result.find('[data-testid="wizard-verify-command"]').exists()).toBe(false)
+    expect(result.find('.copy-field').exists()).toBe(false)
+    await result.setProps({ agents: [{ id: 'edge-1', public_host: 'game.example.com' }] })
+    expect(result.text()).toContain('game.example.com:25600')
+    expect(result.get('[data-testid="wizard-verify-command"]').text()).toContain('nc -zv game.example.com 25600')
+  })
+
+  it('keeps the filtered list destination and returns through history', async () => {
+    const previous = window.history.state
+    try {
+      window.history.replaceState({ back: '/services?agent_id=edge-1&sort=name&page=3' }, '')
+      const wrapper = mountPage()
+      await flushPromises()
+      const link = wrapper.get('[data-testid="service-detail-back"]')
+      expect(link.attributes('href')).toBe('/services?agent_id=edge-1&sort=name&page=3')
+      await link.trigger('click')
+      expect(mocks.routerBack).toHaveBeenCalledOnce()
+    } finally {
+      window.history.replaceState(previous, '')
+    }
+  })
+
+  it('identifies the affected app, opens its original settings, and links the matching certificate', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...baseWebService, status: 'degraded', cutover: null, client_check: null,
+      checks: [{ kind: 'probe', agent_id: 'local', target: 'http://192.168.10.24:8096', status: 'failed', message: 'connection refused' }]
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    const access = wrapper.get('[data-testid="health-access-detail"]').text()
+    expect(access).toContain('Local Master')
+    expect(access).toContain('http://192.168.10.24:8096')
+    const href = wrapper.get('[data-testid="overview-open-certificate"]').attributes('href')
+    expect(href).toContain('agentId=edge-1')
+    expect(href).toContain('service_id=1')
+    expect(href).toContain('search=jf.example.com')
+    await wrapper.get('[data-testid="health-attention-probe"] button').trigger('click')
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="service-workbench-drawer"]')).not.toBeNull()
   })
 
   it('embeds unified ServiceSettingsEditor in ?tab=settings and uses one-click PATCH for metadata-only renames', async () => {

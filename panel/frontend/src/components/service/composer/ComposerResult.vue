@@ -24,22 +24,21 @@
     </BaseCallout>
 
     <template v-else-if="createdService">
-      <div class="composer-result__hero" :class="`composer-result__hero--${bannerTone}`" data-testid="wizard-submit-result">
+      <div class="composer-result__hero" :class="`composer-result__hero--${bannerTone}`" role="status" data-testid="wizard-submit-result">
         <span class="composer-result__hero-icon" :class="heroIcon" aria-hidden="true"></span>
         <div class="composer-result__hero-text">
-          <h2 class="composer-result__title">{{ bannerTitle }}</h2>
-          <p v-if="createdService.status_reason" class="composer-result__desc">{{ createdService.status_reason }}</p>
-          <p v-else-if="settling" class="composer-result__desc">{{ t('serviceWizard.progressStep.pollingHint') }}</p>
+          <h2 class="composer-result__title">{{ guide.title }}</h2>
+          <p class="composer-result__desc" data-testid="wizard-next-steps">{{ guide.text }}</p>
         </div>
-        <StatusPill :status="createdService.status || 'pending'" :label="statusLabel" />
       </div>
 
       <div class="composer-result__access-card">
-        <span class="composer-result__label">{{ t('serviceWizard.progressStep.accessUrlLabel') }}</span>
+        <span class="composer-result__label">{{ addressLabel }}</span>
         <div class="composer-result__access">
-          <CopyField :value="accessTarget" :label="t('serviceWizard.progressStep.accessUrlLabel')" inline />
+          <CopyField v-if="access.copy" :value="access.copy" :label="addressLabel" inline />
+          <span v-else>{{ access.display }}</span>
           <a
-            v-if="openHref"
+            v-if="openHref && ready"
             class="composer-result__open"
             :href="openHref"
             target="_blank"
@@ -52,36 +51,9 @@
         </div>
       </div>
 
-      <div class="composer-result__block" data-testid="wizard-next-steps">
-        <h3 class="composer-result__subtitle">{{ t('serviceWizard.progressStep.nextStepsTitle') }}</h3>
-        <div v-if="verifyCommand" class="composer-result__verify">
-          <span class="composer-result__label">{{ t('serviceWizard.progressStep.verifyCommandLabel') }}</span>
-          <CopyField
-            :value="verifyCommand"
-            :label="t('serviceWizard.progressStep.verifyCommandLabel')"
-            mono
-            data-testid="wizard-verify-command"
-          />
-        </div>
-        <p
-          v-if="createdService.kind === 'port'"
-          class="composer-result__tip"
-          data-testid="wizard-port-verify-tip"
-        >
-          <span class="i-ph-shield-check" aria-hidden="true"></span>
-          {{ t('serviceWizard.progressStep.portVerifyBody', { target: accessTarget }) }}
-        </p>
-        <template v-else>
-          <p class="composer-result__tip" data-testid="wizard-firewall-tip">
-            <span class="i-ph-shield-check" aria-hidden="true"></span>
-            {{ t('serviceWizard.progressStep.firewallWebBody') }}
-          </p>
-          <p v-if="isHttpsEntry" class="composer-result__tip" data-testid="wizard-cert-tip">
-            <span class="i-ph-lock-simple" aria-hidden="true"></span>
-            {{ t('serviceWizard.progressStep.certHintBody') }}
-          </p>
-        </template>
-      </div>
+      <p v-if="createdService.kind === 'port' && (!access.copy || ready)" class="composer-result__tip" data-testid="wizard-port-verify-tip">
+        {{ access.copy ? t('serviceCenter.guide.portHint') : t('serviceCenter.guide.hostHint') }}
+      </p>
 
       <!-- Engineering dispatch details collapsed by default -->
       <div class="composer-result__details">
@@ -92,7 +64,7 @@
           data-testid="result-details-toggle"
           @click="detailsOpen = !detailsOpen"
         >
-          <span>{{ detailsOpen ? t('serviceWizard.workbench.result.detailsHide') : t('serviceWizard.workbench.result.detailsToggle') }}</span>
+          <span>{{ detailsOpen ? t('serviceCenter.guide.detailsLess') : t('serviceCenter.guide.details') }}</span>
           <span
             class="composer-result__details-chevron"
             :class="{ 'composer-result__details-chevron--open': detailsOpen }"
@@ -105,6 +77,22 @@
         </button>
 
         <div v-show="detailsOpen" class="composer-result__details-body" data-testid="result-details-panel">
+          <p v-if="createdService.status_reason" class="composer-result__desc">{{ createdService.status_reason }}</p>
+          <div v-if="verifyCommand" class="composer-result__verify">
+            <span class="composer-result__label">{{ t('serviceWizard.progressStep.verifyCommandLabel') }}</span>
+            <CopyField
+              :value="verifyCommand"
+              :label="t('serviceWizard.progressStep.verifyCommandLabel')"
+              mono
+              data-testid="wizard-verify-command"
+            />
+          </div>
+          <p v-if="createdService.kind === 'web'" class="composer-result__tip" data-testid="wizard-firewall-tip">
+            {{ t('serviceWizard.progressStep.firewallWebBody') }}
+          </p>
+          <p v-if="isHttpsEntry" class="composer-result__tip" data-testid="wizard-cert-tip">
+            {{ t('serviceWizard.progressStep.certHintBody') }}
+          </p>
           <dl class="composer-result__facts">
             <div class="composer-result__fact">
               <dt>{{ t('serviceWizard.progressStep.serviceIdLabel') }}</dt>
@@ -135,7 +123,7 @@
           data-testid="wizard-view-service"
           @click="$emit('view-service', createdService.id)"
         >
-          {{ t('serviceWizard.actions.viewService') }}
+          {{ nextLabel }}
         </BaseButton>
         <BaseButton variant="secondary" data-testid="wizard-create-another" @click="$emit('create-another')">
           {{ t('serviceWizard.actions.createAnother') }}
@@ -162,10 +150,9 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
-import { serviceEntryLabel } from '../../../api/serviceModel'
-import { safeHttpHref, serviceConnectivityCommand } from '../list/servicePresenter.js'
+import { safeHttpHref, serviceClientAddress, serviceConnectivityCommand, serviceGuidance } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -179,61 +166,37 @@ const props = defineProps({
 
 defineEmits(['view-service', 'create-another', 'back-to-list', 'back-to-confirm', 'done'])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const createdService = computed(() => props.liveService || props.result?.service || null)
 const detailsOpen = ref(false)
 
-watch(
-  () => createdService.value?.status,
-  (status) => {
-    if (status === 'failed' || status === 'blocked') {
-      detailsOpen.value = true
-    }
-  },
-  { immediate: true }
-)
-
-const accessTarget = computed(() => serviceEntryLabel(createdService.value || {}))
+const guide = computed(() => serviceGuidance(createdService.value || {}, t, locale.value))
+const ready = computed(() => ['confirmed', 'unverified', 'stale'].includes(guide.value.key))
+const nextLabel = computed(() => {
+  if (ready.value) return t('serviceWizard.actions.viewService')
+  return guide.value.tone === 'info' ? t('serviceCenter.guide.progress') : t('serviceCenter.guide.troubleshoot')
+})
+const access = computed(() => serviceClientAddress(createdService.value || {}, props.agents, t))
+const addressLabel = computed(() => createdService.value?.kind === 'port'
+  ? t('serviceCenter.guide.portLabel', { protocol: (createdService.value.entry?.protocol || 'TCP').toUpperCase() })
+  : t('serviceWizard.progressStep.accessUrlLabel'))
 const openHref = computed(() => (createdService.value?.kind === 'web' ? safeHttpHref(createdService.value?.entry?.frontend_url) : ''))
 const verifyCommand = computed(() => serviceConnectivityCommand(createdService.value || {}, props.agents))
 const operationId = computed(() => props.result?.service_operation?.id || props.result?.operation?.id || '')
-const settling = computed(() => ['pending', 'deleting'].includes(createdService.value?.status || 'pending'))
 
 const isHttpsEntry = computed(() => (
   createdService.value?.kind === 'web' &&
   String(createdService.value?.entry?.frontend_url || '').toLowerCase().startsWith('https://')
 ))
 
-const bannerTone = computed(() => {
-  const status = createdService.value?.status
-  if (status === 'active') return 'success'
-  if (status === 'blocked' || status === 'degraded') return 'warning'
-  if (status === 'failed') return 'danger'
-  return 'info'
-})
+const bannerTone = computed(() => guide.value.tone)
 
 const heroIcon = computed(() => {
-  if (bannerTone.value === 'success') return 'i-ph-check-circle-fill'
+  if (ready.value || bannerTone.value === 'success') return 'i-ph-check-circle-fill'
   if (bannerTone.value === 'danger') return 'i-ph-x-circle-fill'
   if (bannerTone.value === 'warning') return 'i-ph-warning-circle-fill'
   return 'i-ph-hourglass-medium'
-})
-
-const bannerTitle = computed(() => {
-  const status = createdService.value?.status
-  if (status === 'active') return t('serviceWizard.progressStep.activeTitle')
-  if (status === 'blocked') return t('serviceWizard.progressStep.blockedTitle')
-  if (status === 'degraded') return t('serviceWizard.progressStep.degradedTitle')
-  if (status === 'failed') return t('serviceWizard.progressStep.failedTitle')
-  return t('serviceWizard.progressStep.acceptedTitle')
-})
-
-const statusLabel = computed(() => {
-  const status = createdService.value?.status || 'pending'
-  const key = `serviceCenter.status.${status}`
-  const translated = t(key)
-  return translated === key ? status : translated
 })
 
 function roleLabel(role) {
@@ -261,12 +224,15 @@ function nodeStateLabel(state) {
 
 <style scoped>
 .composer-result {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   display: grid;
   gap: var(--space-4);
   min-width: 0;
 }
 
 .composer-result__hero {
+  line-height: 1.55;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -323,6 +289,7 @@ function nodeStateLabel(state) {
 }
 
 .composer-result__access-card {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--space-1-5);
   padding: var(--space-3-5);
@@ -388,13 +355,6 @@ function nodeStateLabel(state) {
   min-width: 0;
 }
 
-.composer-result__subtitle {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-}
-
 .composer-result__sublabel {
   margin: 0;
   color: var(--color-text-secondary);
@@ -403,6 +363,7 @@ function nodeStateLabel(state) {
 }
 
 .composer-result__details {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--space-2-5);
   padding: var(--space-2-5) var(--space-3);
@@ -411,6 +372,7 @@ function nodeStateLabel(state) {
 }
 
 .composer-result__details-toggle {
+  min-height: 2rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -440,6 +402,7 @@ function nodeStateLabel(state) {
 }
 
 .composer-result__details-body {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--space-3);
   padding-top: var(--space-2-5);

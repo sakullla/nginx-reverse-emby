@@ -22,7 +22,7 @@
 import { computed } from 'vue'
 import { BaseBadge, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
-import { serviceHasNeedsUpgrade } from './servicePresenter.js'
+import { serviceGuidance, serviceHasNeedsUpgrade } from './servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -34,7 +34,7 @@ const props = defineProps({
   showCutover: { type: Boolean, default: true }
 })
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const status = computed(() => String(props.service?.status || 'unknown').toLowerCase())
 const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
@@ -45,20 +45,13 @@ const pillStatus = computed(() => {
 })
 
 const label = computed(() => {
-  if (pillStatus.value === 'blocked') return t('serviceCenter.status.blocked')
+  if (pillStatus.value === 'blocked') return needsUpgrade.value ? t('serviceCenter.status.blocked') : t('serviceCenter.guide.offlineTitle')
   const key = `serviceCenter.status.${pillStatus.value}`
   const translated = t(key)
   return translated === key ? pillStatus.value : translated
 })
 
-const reasonTitle = computed(() => (
-  String(
-    props.service?.status_reason ||
-    props.service?.certificate?.last_error ||
-    props.service?.state?.certificate?.last_error ||
-    ''
-  ).trim()
-))
+const reasonTitle = computed(() => serviceGuidance(props.service, t, locale.value).text)
 
 const showCutoverBadge = computed(() => props.showCutover && Boolean(props.service?.cutover) && status.value !== 'deleting')
 

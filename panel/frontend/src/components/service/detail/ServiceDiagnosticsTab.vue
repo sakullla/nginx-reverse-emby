@@ -86,6 +86,11 @@
         </ul>
       </BaseCallout>
 
+      <details v-if="task?.error" class="svc-diag__callout-text">
+        <summary>{{ t('serviceCenter.guide.techReason') }}</summary>
+        {{ task.error }}
+      </details>
+
       <BaseCallout
         v-if="troubleshootingGuide && conclusion.tone === 'danger'"
         tone="warning"
@@ -251,7 +256,7 @@ import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import { copyText } from '../../../utils/clipboard.js'
 import { messageStore } from '../../../stores/messages.js'
 import { useI18n } from '../../../i18n'
-import { findAgentName, serviceDisplayName, serviceEntrySummary } from '../list/servicePresenter.js'
+import { findAgentName, serviceDisplayName, serviceClientAddress } from '../list/servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -279,7 +284,7 @@ const isUdpService = computed(() => props.service?.kind === 'port' && String(pro
 const diagnosticKind = computed(() => (isHttp.value ? 'http' : 'l4_tcp'))
 const kindTitle = computed(() => (isHttp.value ? t('serviceCenter.diagnostics.httpKind') : t('serviceCenter.diagnostics.tcpKind')))
 const serviceName = computed(() => serviceDisplayName(props.service, t))
-const entryAddress = computed(() => serviceEntrySummary(props.service))
+const entryAddress = computed(() => serviceClientAddress(props.service, props.agents, t).display)
 const entryAgentLabel = computed(() => findAgentName(props.service?.entry_agent_id, props.agents) || '—')
 
 const hasStarted = computed(() => Boolean(activeTaskId.value || initialTask.value))
@@ -305,12 +310,22 @@ const pathStats = computed(() => {
   return { total, success, failed: total - success }
 })
 
-const conclusion = computed(() => buildDiagnosticConclusion({
-  kind: diagnosticKind.value,
-  state: taskState.value,
-  error: task.value?.error,
-  result: task.value?.result
-}))
+const conclusion = computed(() => {
+  if (/timed?\s*out|deadline exceeded|超时/i.test(task.value?.error || '')) {
+    return {
+      tone: 'warning',
+      headline: t('serviceCenter.guide.timeoutTitle'),
+      detail: t('serviceCenter.guide.recheckTimeout'),
+      suggestions: []
+    }
+  }
+  return buildDiagnosticConclusion({
+    kind: diagnosticKind.value,
+    state: taskState.value,
+    error: task.value?.error,
+    result: task.value?.result
+  })
+})
 
 const conclusionTone = computed(() => {
   if (conclusion.value?.tone === 'success') return 'success'
@@ -327,15 +342,18 @@ const troubleshootingGuide = computed(() => {
 })
 
 async function runDiagnostics() {
-  if (isUdpService.value || !props.service?.id) return
+  if (isUdpService.value || !props.service?.id || busy.value || starting.value) return
+  const serviceId = props.service.id
   startError.value = ''
   summaryCopied.value = false
   try {
-    const res = await diagnoseMutation.mutateAsync(props.service.id)
+    const res = await diagnoseMutation.mutateAsync(serviceId)
+    if (props.service.id !== serviceId) return
     activeTaskId.value = res.task_id || res.task?.id || ''
     activeAgentId.value = res.agent_id || props.service.entry_agent_id || ''
     initialTask.value = res.task || { id: activeTaskId.value, agent_id: activeAgentId.value, state: 'pending' }
   } catch (err) {
+    if (props.service.id !== serviceId) return
     startError.value = err?.message || t('serviceCenter.diagnostics.startFailed')
   }
 }

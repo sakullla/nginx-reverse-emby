@@ -2,7 +2,7 @@
   <div class="service-detail-page" data-testid="service-detail-page">
     <PageHeader :title="pageTitle" compact>
       <template #eyebrow>
-        <RouterLink class="service-detail-page__back" :to="{ name: 'services' }" data-testid="service-detail-back">
+        <RouterLink class="service-detail-page__back" :to="listLocation" data-testid="service-detail-back" @click.capture="returnToList">
           <span class="i-ph-arrow-left" aria-hidden="true"></span>
           {{ t('serviceShell.backToList') }}
         </RouterLink>
@@ -25,12 +25,14 @@
       <template v-if="service" #meta>
         <span class="service-detail-page__address">
           <CopyField
-            :value="entryAddress"
+            v-if="access.copy"
+            :value="access.copy"
             :label="t('serviceCenter.fields.entryAddress')"
             inline
             mono
             data-testid="detail-entry-copy"
           />
+          <span v-else-if="service.kind === 'port'">{{ access.display }} · {{ t('serviceCenter.guide.hostHint') }}</span>
           <a
             v-if="openHref"
             class="service-detail-page__open"
@@ -90,7 +92,7 @@
         <BaseButton
           variant="secondary"
           size="sm"
-          :to="{ name: 'services' }"
+          :to="listLocation"
           data-testid="detail-error-back-btn"
         >
           {{ t('serviceShell.backToList') }}
@@ -115,6 +117,8 @@
         :retrying="retryMutation.isPending.value"
         @open-tab="setTab"
         @retry="handleRetry"
+        @edit="openEditDrawer"
+        @check="runDiagnosticsFromMenu"
       />
 
       <BaseTabs
@@ -226,6 +230,7 @@
           <div v-else-if="activeTab === 'diagnostics'" class="service-detail-page__stack" data-testid="service-diagnostics-panel">
             <SectionCard padding="md">
               <ServiceDiagnosticsTab
+                ref="diagnosticsRef"
                 :service="service"
                 :agents="agents"
                 :auto-run="autoRunDiagnostics"
@@ -305,7 +310,7 @@ import {
   safeHttpHref,
   serviceCanRetry,
   serviceDisplayName,
-  serviceEntrySummary,
+  serviceClientAddress,
   serviceKindLabel
 } from '../../components/service/list/servicePresenter.js'
 
@@ -341,6 +346,18 @@ const LEGACY_TABS = { traffic: 'activity', logs: 'activity', resources: 'diagnos
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+
+// Only use history for a same-panel list entry. A bookmark or a dashboard
+// visit always has a safe fallback without sending the user off the panel.
+const previous = window.history.state?.back
+const fromList = typeof previous === 'string' && /^\/services(?:\?|$)/.test(previous)
+const listLocation = fromList ? previous : { name: 'services' }
+
+function returnToList(event) {
+  if (!fromList || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0) return
+  event.preventDefault()
+  router.back()
+}
 
 const serviceId = computed(() => String(route.params?.id || '').trim())
 
@@ -547,7 +564,7 @@ watch(
 const pageTitle = computed(() => (
   service.value ? serviceDisplayName(service.value, t) : t('serviceShell.detail.title', { id: serviceId.value })
 ))
-const entryAddress = computed(() => (service.value ? serviceEntrySummary(service.value) : ''))
+const access = computed(() => serviceClientAddress(service.value || {}, agents.value, t))
 const openHref = computed(() => (service.value?.kind === 'web' ? safeHttpHref(service.value?.entry?.frontend_url) : ''))
 const canRetry = computed(() => serviceCanRetry(service.value))
 
@@ -601,7 +618,13 @@ function handleMoreSelect(item) {
   else if (id === 'delete') openDeleteModal()
 }
 
+const diagnosticsRef = ref(null)
+
 async function runDiagnosticsFromMenu() {
+  if (activeTab.value === 'diagnostics' && diagnosticsRef.value) {
+    await diagnosticsRef.value.runDiagnostics()
+    return
+  }
   if (activeTab.value === 'settings') {
     const allowed = await confirmLeaveSettings()
     if (!allowed) return
@@ -743,6 +766,7 @@ async function confirmDelete() {
 }
 
 .service-detail-page__address {
+  overflow-wrap: anywhere;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;

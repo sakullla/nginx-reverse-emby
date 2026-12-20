@@ -390,6 +390,7 @@
             v-for="service in items"
             :key="service.id"
             :service="service"
+            :entry-agents="entryAgents"
             :single-node="singleNode"
             :traffic-stats-enabled="trafficStatsEnabled"
             :selectable="bulkMode"
@@ -419,6 +420,7 @@
           v-for="service in items"
           :key="service.id"
           :service="service"
+          :entry-agents="entryAgents"
           :single-node="singleNode"
           :traffic-stats-enabled="trafficStatsEnabled"
           :selectable="bulkMode"
@@ -662,6 +664,12 @@ const filterNodes = useAgentLookup(computed(() => [agentFilter.value, viaAgentFi
 
 const listData = computed(() => servicesQuery.data.value || { items: [], total: 0, page: 1, page_size: DEFAULT_PAGE_SIZE, counts: { all: 0, web: 0, port: 0, attention: 0 } })
 const items = computed(() => listData.value.items || [])
+// Resolve port hosts with one page-scoped lookup. Never request all agents
+// or issue one request per service.
+const portNodes = useAgentLookup(computed(() => items.value
+  .filter(item => item.kind === 'port')
+  .map(item => item.entry_agent_id)))
+const entryAgents = portNodes.agents
 const total = computed(() => Number(listData.value.total) || 0)
 const counts = computed(() => listData.value.counts || { all: 0, web: 0, port: 0, attention: 0 })
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
@@ -1695,6 +1703,18 @@ async function confirmDelete() {
 }
 
 @media (max-width: 640px) {
+  .services-list-page :deep(.page-header) {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .services-list-page :deep(.page-header__actions) {
+    width: auto;
+    margin-left: auto;
+    gap: var(--space-1);
+  }
+
   /* Longer labels (en-US) wrap the tools instead of pushing them off-screen. */
   .services-list-page :deep(.filter-toolbar__bar > .filter-toolbar__tools) {
     flex-wrap: wrap;

@@ -27,7 +27,7 @@
           <div class="svc-resources__list">
             <div v-for="node in nodeItems" :key="node.agent_id" class="svc-resources__row">
               <div class="svc-resources__row-main">
-                <RouterLink class="svc-resources__link" :to="`/agents/${encodeURIComponent(node.agent_id)}`">
+                <RouterLink class="svc-resources__link" :to="serviceAgentRoute(service, node.agent_id)">
                   {{ node.name }}
                 </RouterLink>
                 <div class="svc-resources__badges">
@@ -48,7 +48,7 @@
         <section v-if="certInfo.applicable" class="svc-resources__group" data-testid="resources-cert-section">
           <div class="svc-resources__head">
             <h4 class="svc-resources__title">{{ t('serviceCenter.resources.certificateTitle') }}</h4>
-            <RouterLink class="svc-resources__manage-link" to="/certs">
+            <RouterLink class="svc-resources__manage-link" :to="serviceCertificateRoute(service)">
               {{ t('serviceCenter.resources.openCertsPage') }}
             </RouterLink>
           </div>
@@ -176,8 +176,10 @@ import { RouterLink } from 'vue-router'
 import { BaseBadge, BaseButton, StatusPill, WorkbenchSection } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
+  serviceAgentRoute,
   findAgentName,
   findListenerReferencingServices,
+  serviceCertificateRoute,
   serviceCertificateInfo,
   serviceRelayListenerIds
 } from '../list/servicePresenter.js'
