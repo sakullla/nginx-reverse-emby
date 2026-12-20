@@ -197,6 +197,30 @@ func (r *Recorder) Observe(ctx context.Context, event Event) {
 	if outcome == "noop" || logger == nil {
 		return
 	}
+	// High-frequency benign per-request policy evaluations and normal guest
+	// metric increments stay in Prometheus counters/histograms and emit at
+	// Debug level so busy proxies do not saturate CPU, stdout, or the in-memory
+	// process log ring buffer.
+	if (name == PolicyEvaluation && (outcome == "allowed" || outcome == "checked")) ||
+		(name == PolicyHostMetric && !metricOverflow) {
+		if !logger.Enabled(ctx, slog.LevelDebug) {
+			return
+		}
+		logger.DebugContext(ctx, "agent lifecycle event",
+			"event", name, "outcome", outcome,
+			"operation_id", clean(event.OperationID), "agent_id", clean(event.AgentID),
+			"revision", event.Revision, "generation_id", clean(event.GenerationID),
+			"attempt", event.Attempt, "duration_ms", event.Duration.Milliseconds(),
+			"plugin_id", clean(event.PluginID), "instance_id", clean(event.InstanceID),
+			"policy_id", clean(event.PolicyID), "policy_stage", clean(event.PolicyStage),
+			"reason", clean(event.Reason), "request_id", clean(event.RequestID),
+			"source", clean(event.Source), "source_kind", clean(event.SourceKind),
+			"node_local", event.NodeLocal, "guest_metric", clean(event.GuestMetric), "metric_delta", event.MetricDelta,
+			"metric_overflow", metricOverflow, "security_code", clean(event.SecurityCode),
+			"security_action", clean(event.SecurityAction), "security_template", clean(event.SecurityTemplate),
+		)
+		return
+	}
 	logger.InfoContext(ctx, "agent lifecycle event",
 		"event", name, "outcome", outcome,
 		"operation_id", clean(event.OperationID), "agent_id", clean(event.AgentID),
