@@ -266,14 +266,14 @@
     <SkeletonList v-else-if="isLoading && !items.length" :rows="8" />
 
     <ErrorState
-      v-else-if="trulyEmpty && fleetError"
+      v-else-if="trulyEmpty && failedFleetQueries.length"
       :title="t('overview.onboarding.checkTitle')"
       :message="t('overview.onboarding.checkHint')"
       :retry-label="t('common.retry')"
       data-testid="services-fleet-error"
       @retry="retryFleet"
     />
-    <SkeletonList v-else-if="trulyEmpty && (!fleet.loaded.value || starterUpgrades.isLoading.value)" :rows="3" />
+    <SkeletonList v-else-if="trulyEmpty && (!fleet.loaded.value || !fleet.upgradeKnown.value || starterUpgrades.isLoading.value)" :rows="3" />
     <EmptyState
       v-else-if="trulyEmpty && nodeIssue"
       illustration="nodes"
@@ -710,13 +710,6 @@ const singleNode = computed(() => fleet.singleNode.value === true)
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
 const upgradeCount = computed(() => fleet.upgradeTotal.value)
 
-const fleetError = computed(() => fleet.onlineQuery.isError.value || fleet.allQuery.isError.value)
-function retryFleet() {
-  for (const query of [fleet.onlineQuery, fleet.allQuery]) {
-    if (query.isError.value) query.refetch()
-  }
-}
-
 const nodeLabels = computed(() => {
   const labels = {}
   for (const agent of [...agentsFromServices(items.value), ...filterNodes.agents.value]) {
@@ -840,12 +833,25 @@ const trulyEmpty = computed(() => (
 
 // Upgrade overlaps the other statuses. Only fetch a bounded sample when
 // the counts alone cannot tell us whether a first service can be published.
+const needsUpgradeSample = computed(() => trulyEmpty.value && fleet.loaded.value &&
+  fleet.onlineTotal.value > 0 && fleet.onlineTotal.value <= upgradeCount.value &&
+  upgradeCount.value < fleet.total.value)
 const starterUpgrades = useQuery({
   ...agentOptionsQueryOptions({ status: 'upgrade', page: 1, pageSize: ATTENTION_NODES_PAGE_SIZE }),
-  enabled: computed(() => trulyEmpty.value && fleet.loaded.value &&
-    fleet.onlineTotal.value > 0 && fleet.onlineTotal.value <= upgradeCount.value &&
-    upgradeCount.value < fleet.total.value)
+  enabled: needsUpgradeSample
 })
+const failedFleetQueries = computed(() => {
+  const queries = [fleet.onlineQuery]
+  if (fleet.onlineQuery.data.value && !fleet.onlineQuery.data.value.counts) {
+    queries.push(fleet.allQuery, fleet.upgradeQuery)
+  }
+  if (needsUpgradeSample.value) queries.push(starterUpgrades)
+  return queries.filter(query => query.isError.value)
+})
+function retryFleet() {
+  for (const query of failedFleetQueries.value) query.refetch()
+}
+
 const nodeIssue = computed(() => onboardingNodeIssue({
   all: fleet.total.value,
   online: fleet.onlineTotal.value,

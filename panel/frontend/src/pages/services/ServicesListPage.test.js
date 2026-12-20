@@ -1033,6 +1033,25 @@ describe('ServicesListPage', () => {
     expect(wrapper.find('[data-testid="services-example-web"]').exists()).toBe(!title)
   })
 
+  it('retries a failed upgrade sample and restores the first service starters', async () => {
+    mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, counts: { all: 0 } })
+    const counts = { all: 2, online: 1, offline: 1, upgrade: 1 }
+    let attempts = 0
+    mocks.fetchAgentOptions.mockImplementation(async params => {
+      if (params.status !== 'upgrade') return { items: [], counts, total: 1 }
+      if (++attempts === 1) throw new Error('temporarily unavailable')
+      return { items: [{ id: 'old', status: 'offline' }], counts, total: 1 }
+    })
+    const wrapper = mountPage()
+    await settle()
+    expect(wrapper.find('[data-testid="services-example-web"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="services-fleet-error"] button').trigger('click')
+    await settle()
+    expect(attempts).toBe(2)
+    expect(wrapper.find('[data-testid="services-fleet-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="services-example-web"]').exists()).toBe(true)
+  })
+
   it('renders the true empty state with starters, and a filtered empty state with a clear action', async () => {
     mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50, counts: { all: 0, web: 0, port: 0, attention: 0 } })
 
