@@ -557,7 +557,7 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		}
 	}
 	mux.Handle("/", resolved.staticHandler())
-	handler := resolved.withMutationContext(mux)
+	handler := withResponseCompression(resolved.withMutationContext(mux))
 
 	if resolved.cleanup != nil {
 		return closeableHandler{Handler: handler, close: resolved.cleanup}, nil

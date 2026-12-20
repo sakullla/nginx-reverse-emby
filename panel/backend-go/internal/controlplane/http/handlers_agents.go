@@ -209,6 +209,7 @@ func (d Dependencies) handleAgentOptions(w http.ResponseWriter, r *http.Request)
 		"total":     page.Total,
 		"page":      page.Page,
 		"page_size": page.PageSize,
+		"counts":    page.Counts,
 	})
 }
 

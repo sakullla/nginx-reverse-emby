@@ -89,8 +89,8 @@ func TestNewStoreEnablesSQLiteWALForDefaultDSN(t *testing.T) {
 	if err := store.db.Raw("PRAGMA cache_size").Scan(&cacheSize).Error; err != nil {
 		t.Fatalf("PRAGMA cache_size error = %v", err)
 	}
-	if cacheSize != -65536 {
-		t.Fatalf("cache_size = %d, want -65536", cacheSize)
+	if cacheSize != -16384 {
+		t.Fatalf("cache_size = %d, want -16384", cacheSize)
 	}
 	var tempStore int
 	if err := store.db.Raw("PRAGMA temp_store").Scan(&tempStore).Error; err != nil {

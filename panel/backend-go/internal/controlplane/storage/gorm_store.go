@@ -186,6 +186,7 @@ func (s *GormStore) ensureSQLiteWriteDB() error {
 	if sqlDB, err := writeDB.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(1)
 		sqlDB.SetMaxIdleConns(1)
+		sqlDB.SetConnMaxIdleTime(2 * time.Minute)
 	}
 	s.writeDB = writeDB
 	return nil
@@ -264,6 +265,15 @@ func NewStore(cfg StoreConfig) (*GormStore, error) {
 				_ = sqlDB.Close()
 			}
 			return nil, err
+		}
+		if !isSQLiteInMemoryDSN(sqliteDSN) {
+			if sqlDB, dbErr := db.DB(); dbErr == nil {
+				// Bound SQLite reader connections because pure-Go modernc.org/sqlite
+				// allocates each connection's page cache on the Go heap.
+				sqlDB.SetMaxOpenConns(4)
+				sqlDB.SetMaxIdleConns(2)
+				sqlDB.SetConnMaxIdleTime(2 * time.Minute)
+			}
 		}
 		sqliteDSN = withSQLiteLockPragmas(sqliteDSN)
 		writeDSN = withSQLiteWriterOptions(sqliteDSN)
@@ -375,7 +385,9 @@ func withSQLiteLockPragmas(dsn string) string {
 		pragmas = append(pragmas, "_pragma=synchronous(NORMAL)")
 	}
 	if !hasCacheSize && !isSQLiteReadOnlyDSN(dsn) {
-		pragmas = append(pragmas, "_pragma=cache_size(-65536)")
+		// 16 MiB per connection keeps hot pages resident without inflating pure-Go
+		// heap usage across reader and writer pools on memory-constrained hosts.
+		pragmas = append(pragmas, "_pragma=cache_size(-16384)")
 	}
 	if !hasTempStore && !isSQLiteReadOnlyDSN(dsn) {
 		// VACUUM rebuilds the database in temporary storage, which can outgrow RAM.

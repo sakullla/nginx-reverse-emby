@@ -82,6 +82,7 @@ func runMain(args []string) error {
 }
 
 var runControlPlaneFromEnv = func() error {
+	configureRuntimeMemoryTuning()
 	goagentembedded.InstallProcessLogCapture()
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
