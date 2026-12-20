@@ -9,49 +9,59 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	maxInspectTargets   = 64
-	maxHealthLogEntries = 5
-	maxHealthLogOutput  = 256
+	maxInspectTargets        = 64
+	maxHealthLogEntries      = 5
+	maxHealthLogOutput       = 256
+	maxStateErrorBytes       = 256
+	maxInspectMapEntries     = 64
+	maxInspectKeyBytes       = 128
+	maxInspectValBytes       = 256
+	maxInspectPathBytes      = 512
+	maxInspectOptionValBytes = 512
+	inspectRedactedValue     = "[REDACTED]"
 )
 
 // ScrubbedContainer is the host-mediated, secret-free container inspection
 // projection returned by `container inspect-safe`. Raw Config.Env values are
 // never serialized; only variable names are exposed via EnvKeys.
 type ScrubbedContainer struct {
-	ID            string                     `json:"id"`
-	Name          string                     `json:"name"`
-	Image         string                     `json:"image,omitempty"`
-	ImageID       string                     `json:"image_id,omitempty"`
-	Created       string                     `json:"created,omitempty"`
-	StartedAt     string                     `json:"started_at,omitempty"`
-	FinishedAt    string                     `json:"finished_at,omitempty"`
-	State         string                     `json:"state,omitempty"`
-	Status        string                     `json:"status,omitempty"`
-	Health        string                     `json:"health,omitempty"`
-	HealthLog     []ScrubbedHealthLogEntry   `json:"health_log,omitempty"`
-	RestartCount  int                        `json:"restart_count,omitempty"`
-	OOMKilled     bool                       `json:"oom_killed,omitempty"`
-	ExitCode      int                        `json:"exit_code,omitempty"`
-	Platform      string                     `json:"platform,omitempty"`
-	RestartPolicy string                     `json:"restart_policy,omitempty"`
-	Entrypoint    []string                   `json:"entrypoint,omitempty"`
-	Cmd           []string                   `json:"cmd,omitempty"`
-	WorkingDir    string                     `json:"working_dir,omitempty"`
-	User          string                     `json:"user,omitempty"`
-	EnvKeys       []string                   `json:"env_keys,omitempty"`
-	Ports         []ScrubbedContainerPort    `json:"ports,omitempty"`
-	Mounts        []ScrubbedContainerMount   `json:"mounts,omitempty"`
-	Networks      []ScrubbedContainerNetwork `json:"networks,omitempty"`
-	Labels        map[string]string          `json:"labels,omitempty"`
-	MemoryLimit   int64                      `json:"memory_limit,omitempty"`
-	NanoCPUs      int64                      `json:"nano_cpus,omitempty"`
-	Privileged    bool                       `json:"privileged,omitempty"`
-	CapAdd        []string                   `json:"cap_add,omitempty"`
-	NetworkMode   string                     `json:"network_mode,omitempty"`
+	ID                  string                     `json:"id"`
+	Name                string                     `json:"name"`
+	Image               string                     `json:"image,omitempty"`
+	ImageID             string                     `json:"image_id,omitempty"`
+	Created             string                     `json:"created,omitempty"`
+	StartedAt           string                     `json:"started_at,omitempty"`
+	FinishedAt          string                     `json:"finished_at,omitempty"`
+	State               string                     `json:"state,omitempty"`
+	Status              string                     `json:"status,omitempty"`
+	StateError          string                     `json:"state_error,omitempty"`
+	Health              string                     `json:"health,omitempty"`
+	HealthFailingStreak int                        `json:"health_failing_streak,omitempty"`
+	HealthLog           []ScrubbedHealthLogEntry   `json:"health_log,omitempty"`
+	RestartCount        int                        `json:"restart_count,omitempty"`
+	OOMKilled           bool                       `json:"oom_killed,omitempty"`
+	ExitCode            int                        `json:"exit_code,omitempty"`
+	Platform            string                     `json:"platform,omitempty"`
+	RestartPolicy       string                     `json:"restart_policy,omitempty"`
+	Entrypoint          []string                   `json:"entrypoint,omitempty"`
+	Cmd                 []string                   `json:"cmd,omitempty"`
+	WorkingDir          string                     `json:"working_dir,omitempty"`
+	User                string                     `json:"user,omitempty"`
+	EnvKeys             []string                   `json:"env_keys,omitempty"`
+	Ports               []ScrubbedContainerPort    `json:"ports,omitempty"`
+	Mounts              []ScrubbedContainerMount   `json:"mounts,omitempty"`
+	Networks            []ScrubbedContainerNetwork `json:"networks,omitempty"`
+	Labels              map[string]string          `json:"labels,omitempty"`
+	MemoryLimit         int64                      `json:"memory_limit,omitempty"`
+	NanoCPUs            int64                      `json:"nano_cpus,omitempty"`
+	Privileged          bool                       `json:"privileged,omitempty"`
+	CapAdd              []string                   `json:"cap_add,omitempty"`
+	NetworkMode         string                     `json:"network_mode,omitempty"`
 }
 
 // ScrubbedHealthLogEntry is a bounded health check probe record.
@@ -89,6 +99,90 @@ type ScrubbedContainerNetwork struct {
 	MacAddress string   `json:"mac_address,omitempty"`
 }
 
+// ScrubbedVolume is the host-mediated, read-only volume inspection projection
+// returned by `volume inspect-safe`. Sensitive label/option values are redacted.
+type ScrubbedVolume struct {
+	Name       string            `json:"name"`
+	Driver     string            `json:"driver,omitempty"`
+	Scope      string            `json:"scope,omitempty"`
+	Mountpoint string            `json:"mountpoint,omitempty"`
+	CreatedAt  string            `json:"created_at,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	Options    map[string]string `json:"options,omitempty"`
+}
+
+// ScrubbedNetwork is the host-mediated, read-only network inspection projection
+// returned by `network inspect-safe`. Only whitelisted metadata, IPAM subnets,
+// and attached container summaries are exported.
+type ScrubbedNetwork struct {
+	ID         string                     `json:"id"`
+	Name       string                     `json:"name"`
+	Driver     string                     `json:"driver,omitempty"`
+	Scope      string                     `json:"scope,omitempty"`
+	Created    string                     `json:"created,omitempty"`
+	Internal   bool                       `json:"internal,omitempty"`
+	Attachable bool                       `json:"attachable,omitempty"`
+	Ingress    bool                       `json:"ingress,omitempty"`
+	EnableIPv6 bool                       `json:"enable_ipv6,omitempty"`
+	Subnets    []ScrubbedNetworkSubnet    `json:"subnets,omitempty"`
+	Containers []ScrubbedNetworkContainer `json:"containers,omitempty"`
+}
+
+// ScrubbedNetworkSubnet describes one IPAM subnet/gateway entry on a network.
+type ScrubbedNetworkSubnet struct {
+	Subnet  string `json:"subnet,omitempty"`
+	Gateway string `json:"gateway,omitempty"`
+}
+
+// ScrubbedNetworkContainer describes one container attached to a network.
+type ScrubbedNetworkContainer struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	IPv4Address string `json:"ipv4_address,omitempty"`
+	IPv6Address string `json:"ipv6_address,omitempty"`
+	MacAddress  string `json:"mac_address,omitempty"`
+}
+
+type rawVolumeInspect struct {
+	Name       string            `json:"Name"`
+	Driver     string            `json:"Driver"`
+	Scope      string            `json:"Scope"`
+	Mountpoint string            `json:"Mountpoint"`
+	CreatedAt  string            `json:"CreatedAt"`
+	Labels     map[string]string `json:"Labels"`
+	Options    map[string]string `json:"Options"`
+}
+
+type rawNetworkInspect struct {
+	ID         string                         `json:"Id"`
+	Name       string                         `json:"Name"`
+	Driver     string                         `json:"Driver"`
+	Scope      string                         `json:"Scope"`
+	Created    string                         `json:"Created"`
+	Internal   bool                           `json:"Internal"`
+	Attachable bool                           `json:"Attachable"`
+	Ingress    bool                           `json:"Ingress"`
+	EnableIPv6 bool                           `json:"EnableIPv6"`
+	IPAM       rawNetworkIPAM                 `json:"IPAM"`
+	Containers map[string]rawNetworkContainer `json:"Containers"`
+}
+
+type rawNetworkIPAM struct {
+	Config []rawNetworkIPAMConfig `json:"Config"`
+}
+
+type rawNetworkIPAMConfig struct {
+	Subnet  string `json:"Subnet"`
+	Gateway string `json:"Gateway"`
+}
+
+type rawNetworkContainer struct {
+	Name        string `json:"Name"`
+	IPv4Address string `json:"IPv4Address"`
+	IPv6Address string `json:"IPv6Address"`
+	MacAddress  string `json:"MacAddress"`
+}
+
 type rawContainerInspect struct {
 	ID              string                   `json:"Id"`
 	Created         string                   `json:"Created"`
@@ -107,14 +201,16 @@ type rawContainerState struct {
 	Status     string                   `json:"Status"`
 	OOMKilled  bool                     `json:"OOMKilled"`
 	ExitCode   int                      `json:"ExitCode"`
+	Error      string                   `json:"Error"`
 	StartedAt  string                   `json:"StartedAt"`
 	FinishedAt string                   `json:"FinishedAt"`
 	Health     *rawContainerHealthState `json:"Health"`
 }
 
 type rawContainerHealthState struct {
-	Status string                   `json:"Status"`
-	Log    []rawContainerHealthItem `json:"Log"`
+	Status        string                   `json:"Status"`
+	FailingStreak int                      `json:"FailingStreak"`
+	Log           []rawContainerHealthItem `json:"Log"`
 }
 
 type rawContainerHealthItem struct {
@@ -179,7 +275,19 @@ func containerInspectSafeRequest(args []string) bool {
 	return len(args) >= 3 && len(args) <= maxInspectTargets+2 && args[0] == "container" && args[1] == "inspect-safe"
 }
 
-func validContainerTarget(value string) bool {
+func volumeInspectSafeRequest(args []string) bool {
+	return len(args) >= 3 && len(args) <= maxInspectTargets+2 && args[0] == "volume" && args[1] == "inspect-safe"
+}
+
+func networkInspectSafeRequest(args []string) bool {
+	return len(args) >= 3 && len(args) <= maxInspectTargets+2 && args[0] == "network" && args[1] == "inspect-safe"
+}
+
+func inspectSafeRequest(args []string) bool {
+	return containerInspectSafeRequest(args) || volumeInspectSafeRequest(args) || networkInspectSafeRequest(args)
+}
+
+func validInspectTarget(value string) bool {
 	if !validIdentity(value) {
 		return false
 	}
@@ -187,16 +295,24 @@ func validContainerTarget(value string) bool {
 	return (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= '0' && first <= '9')
 }
 
-func validContainerTargets(targets []string) bool {
+func validInspectTargets(targets []string) bool {
 	if len(targets) == 0 || len(targets) > maxInspectTargets {
 		return false
 	}
 	for _, target := range targets {
-		if !validContainerTarget(target) {
+		if !validInspectTarget(target) {
 			return false
 		}
 	}
 	return true
+}
+
+func validContainerTarget(value string) bool {
+	return validInspectTarget(value)
+}
+
+func validContainerTargets(targets []string) bool {
+	return validInspectTargets(targets)
 }
 
 func validContainerID(value string) bool {
@@ -246,6 +362,70 @@ func (handler *handler) inspectSafeOp(ctx context.Context, input Request) (Respo
 	return Response{Output: encoded}, nil
 }
 
+// volumeInspectSafeOp runs `docker volume inspect <names...>` on the host and
+// returns a scrubbed, whitelisted JSON projection with sensitive label/option
+// values redacted. Raw stdout is never returned on error.
+func (handler *handler) volumeInspectSafeOp(ctx context.Context, input Request) (Response, error) {
+	if err := validateArgs(input.Args); err != nil {
+		return Response{}, err
+	}
+	if !volumeInspectSafeRequest(input.Args) {
+		return Response{}, errors.New("Docker command is not allowed")
+	}
+	if input.AppID != "" || input.Compose != "" || input.Env != "" {
+		return Response{}, errors.New("Docker non-compose command included workspace data")
+	}
+	args := append([]string{"volume", "inspect"}, input.Args[2:]...)
+	rawOutput, runErr := handler.runner.Run(ctx, "", args...)
+	if runErr != nil {
+		return Response{ExitCode: 1, Error: boundedError(runErr)}, nil
+	}
+	scrubbed, err := scrubDockerVolumeInspectJSON(rawOutput)
+	if err != nil {
+		return Response{ExitCode: 1, Error: "Docker volume inspect output is invalid"}, nil
+	}
+	encoded, err := json.Marshal(scrubbed)
+	if err != nil {
+		return Response{ExitCode: 1, Error: "Docker volume inspect output could not be encoded"}, nil
+	}
+	if len(encoded) > maxOutputBytes {
+		return Response{ExitCode: 1, Error: "Docker command output exceeds the limit"}, nil
+	}
+	return Response{Output: encoded}, nil
+}
+
+// networkInspectSafeOp runs `docker network inspect <names...>` on the host and
+// returns a scrubbed, whitelisted JSON projection. Raw stdout is never returned
+// on error.
+func (handler *handler) networkInspectSafeOp(ctx context.Context, input Request) (Response, error) {
+	if err := validateArgs(input.Args); err != nil {
+		return Response{}, err
+	}
+	if !networkInspectSafeRequest(input.Args) {
+		return Response{}, errors.New("Docker command is not allowed")
+	}
+	if input.AppID != "" || input.Compose != "" || input.Env != "" {
+		return Response{}, errors.New("Docker non-compose command included workspace data")
+	}
+	args := append([]string{"network", "inspect"}, input.Args[2:]...)
+	rawOutput, runErr := handler.runner.Run(ctx, "", args...)
+	if runErr != nil {
+		return Response{ExitCode: 1, Error: boundedError(runErr)}, nil
+	}
+	scrubbed, err := scrubDockerNetworkInspectJSON(rawOutput)
+	if err != nil {
+		return Response{ExitCode: 1, Error: "Docker network inspect output is invalid"}, nil
+	}
+	encoded, err := json.Marshal(scrubbed)
+	if err != nil {
+		return Response{ExitCode: 1, Error: "Docker network inspect output could not be encoded"}, nil
+	}
+	if len(encoded) > maxOutputBytes {
+		return Response{ExitCode: 1, Error: "Docker command output exceeds the limit"}, nil
+	}
+	return Response{Output: encoded}, nil
+}
+
 func scrubDockerInspectJSON(raw []byte) ([]ScrubbedContainer, error) {
 	var parsed []rawContainerInspect
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -267,6 +447,7 @@ func scrubDockerInspectJSON(raw []byte) ([]ScrubbedContainer, error) {
 			FinishedAt:    normalizeInspectTimestamp(item.State.FinishedAt),
 			State:         item.State.Status,
 			Status:        item.State.Status,
+			StateError:    scrubSingleLineText(item.State.Error, maxStateErrorBytes),
 			RestartCount:  item.RestartCount,
 			OOMKilled:     item.State.OOMKilled,
 			ExitCode:      item.State.ExitCode,
@@ -291,6 +472,9 @@ func scrubDockerInspectJSON(raw []byte) ([]ScrubbedContainer, error) {
 		}
 		if item.State.Health != nil {
 			entry.Health = item.State.Health.Status
+			if item.State.Health.FailingStreak > 0 {
+				entry.HealthFailingStreak = item.State.Health.FailingStreak
+			}
 			entry.HealthLog = scrubHealthLog(item.State.Health.Log)
 		}
 		result = append(result, entry)
@@ -465,4 +649,268 @@ func scrubContainerNetworks(networks map[string]rawContainerEndpoint) []Scrubbed
 		})
 	}
 	return result
+}
+
+func scrubDockerVolumeInspectJSON(raw []byte) ([]ScrubbedVolume, error) {
+	var parsed []rawVolumeInspect
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	result := make([]ScrubbedVolume, 0, len(parsed))
+	for _, item := range parsed {
+		result = append(result, ScrubbedVolume{
+			Name:       scrubSingleLineText(item.Name, maxInspectKeyBytes),
+			Driver:     scrubSingleLineText(item.Driver, maxInspectKeyBytes),
+			Scope:      scrubSingleLineText(item.Scope, maxInspectKeyBytes),
+			Mountpoint: scrubSingleLineText(item.Mountpoint, maxInspectPathBytes),
+			CreatedAt:  normalizeInspectTimestamp(item.CreatedAt),
+			Labels:     scrubInspectMap(item.Labels, false),
+			Options:    scrubInspectMap(item.Options, true),
+		})
+	}
+	return result, nil
+}
+
+func scrubDockerNetworkInspectJSON(raw []byte) ([]ScrubbedNetwork, error) {
+	var parsed []rawNetworkInspect
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	result := make([]ScrubbedNetwork, 0, len(parsed))
+	for _, item := range parsed {
+		entry := ScrubbedNetwork{
+			ID:         scrubSingleLineText(item.ID, maxInspectKeyBytes),
+			Name:       scrubSingleLineText(strings.TrimPrefix(item.Name, "/"), maxInspectKeyBytes),
+			Driver:     scrubSingleLineText(item.Driver, maxInspectKeyBytes),
+			Scope:      scrubSingleLineText(item.Scope, maxInspectKeyBytes),
+			Created:    normalizeInspectTimestamp(item.Created),
+			Internal:   item.Internal,
+			Attachable: item.Attachable,
+			Ingress:    item.Ingress,
+			EnableIPv6: item.EnableIPv6,
+			Subnets:    scrubNetworkSubnets(item.IPAM.Config),
+			Containers: scrubNetworkContainers(item.Containers),
+		}
+		result = append(result, entry)
+	}
+	return result, nil
+}
+
+func scrubNetworkSubnets(configs []rawNetworkIPAMConfig) []ScrubbedNetworkSubnet {
+	if len(configs) == 0 {
+		return nil
+	}
+	result := make([]ScrubbedNetworkSubnet, 0, len(configs))
+	for _, cfg := range configs {
+		subnet := scrubSingleLineText(cfg.Subnet, maxInspectKeyBytes)
+		gateway := scrubSingleLineText(cfg.Gateway, maxInspectKeyBytes)
+		if subnet == "" && gateway == "" {
+			continue
+		}
+		result = append(result, ScrubbedNetworkSubnet{
+			Subnet:  subnet,
+			Gateway: gateway,
+		})
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+func scrubNetworkContainers(containers map[string]rawNetworkContainer) []ScrubbedNetworkContainer {
+	if len(containers) == 0 {
+		return nil
+	}
+	result := make([]ScrubbedNetworkContainer, 0, len(containers))
+	for id, item := range containers {
+		result = append(result, ScrubbedNetworkContainer{
+			ID:          scrubSingleLineText(id, maxInspectKeyBytes),
+			Name:        scrubSingleLineText(strings.TrimPrefix(item.Name, "/"), maxInspectKeyBytes),
+			IPv4Address: scrubSingleLineText(item.IPv4Address, maxInspectKeyBytes),
+			IPv6Address: scrubSingleLineText(item.IPv6Address, maxInspectKeyBytes),
+			MacAddress:  scrubSingleLineText(item.MacAddress, maxInspectKeyBytes),
+		})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Name != result[j].Name {
+			return result[i].Name < result[j].Name
+		}
+		return result[i].ID < result[j].ID
+	})
+	return result
+}
+
+func scrubSingleLineText(value string, limit int) string {
+	if value == "" || limit <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(min(len(value), limit))
+	prevSpace := false
+	for _, r := range value {
+		if r == '\n' || r == '\r' || r == '\t' || r == ' ' {
+			if b.Len() > 0 && !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+		prevSpace = false
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if len(cleaned) <= limit {
+		return cleaned
+	}
+	return strings.TrimRight(truncateUTF8Bytes(cleaned, limit), " ")
+}
+
+func scrubInspectMap(values map[string]string, isMountOptions bool) map[string]string {
+	if len(values) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	if len(keys) > maxInspectMapEntries {
+		keys = keys[:maxInspectMapEntries]
+	}
+	result := make(map[string]string, len(keys))
+	for _, rawKey := range keys {
+		cleanKey := scrubSingleLineText(rawKey, maxInspectKeyBytes)
+		if cleanKey == "" {
+			continue
+		}
+		rawVal := values[rawKey]
+		switch {
+		case isSensitiveInspectKey(cleanKey):
+			result[cleanKey] = inspectRedactedValue
+		case isMountOptions && strings.EqualFold(cleanKey, "o"):
+			result[cleanKey] = scrubMountOptionsValue(rawVal)
+		default:
+			valLimit := maxInspectValBytes
+			if isMountOptions {
+				valLimit = maxInspectOptionValBytes
+			}
+			result[cleanKey] = scrubSingleLineText(scrubURLUserinfo(rawVal), valLimit)
+		}
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+func scrubMountOptionsValue(raw string) string {
+	cleaned := scrubSingleLineText(raw, 4096)
+	if cleaned == "" {
+		return ""
+	}
+	segments := strings.Split(cleaned, ",")
+	out := make([]string, 0, len(segments))
+	for _, segment := range segments {
+		part := strings.TrimSpace(segment)
+		if part == "" {
+			continue
+		}
+		if key, val, hasEq := strings.Cut(part, "="); hasEq {
+			key = strings.TrimSpace(key)
+			val = strings.TrimSpace(val)
+			if key == "" {
+				if val != "" {
+					out = append(out, inspectRedactedValue)
+				}
+				continue
+			}
+			if isSensitiveInspectKey(key) || ((strings.EqualFold(key, "user") || strings.EqualFold(key, "username")) && strings.Contains(val, ":")) {
+				out = append(out, key+"="+inspectRedactedValue)
+			} else {
+				out = append(out, key+"="+scrubURLUserinfo(val))
+			}
+			continue
+		}
+		if isSensitiveInspectKey(part) {
+			out = append(out, inspectRedactedValue)
+		} else {
+			out = append(out, scrubURLUserinfo(part))
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	joined := strings.Join(out, ",")
+	if len(joined) <= maxInspectOptionValBytes {
+		return joined
+	}
+	return strings.TrimRight(truncateUTF8Bytes(joined, maxInspectOptionValBytes), " ")
+}
+
+func isSensitiveInspectKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"password",
+		"passwd",
+		"secret",
+		"token",
+		"credential",
+		"apikey",
+		"privatekey",
+		"accesskey",
+		"authorization",
+		"bearer",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	tokens := strings.FieldsFunc(lower, func(r rune) bool {
+		return r == '.' || r == '_' || r == '-' || r == '/' || r == ':' || r == ' '
+	})
+	for _, tok := range tokens {
+		switch tok {
+		case "pass", "pwd", "auth", "cred", "creds", "key", "keys", "cookie", "session", "sig", "signature":
+			return true
+		}
+	}
+	return false
+}
+
+func scrubURLUserinfo(value string) string {
+	if !strings.Contains(value, "://") || !strings.Contains(value, "@") {
+		return value
+	}
+	var out strings.Builder
+	remaining := value
+	for {
+		schemeIdx := strings.Index(remaining, "://")
+		if schemeIdx < 0 {
+			out.WriteString(remaining)
+			break
+		}
+		authStart := schemeIdx + 3
+		out.WriteString(remaining[:authStart])
+		rest := remaining[authStart:]
+		authEnd := strings.IndexAny(rest, "/?# \t\r\n,")
+		if authEnd < 0 {
+			authEnd = len(rest)
+		}
+		authority := rest[:authEnd]
+		if atIdx := strings.LastIndexByte(authority, '@'); atIdx >= 0 {
+			out.WriteString(inspectRedactedValue)
+			out.WriteString(authority[atIdx:])
+		} else {
+			out.WriteString(authority)
+		}
+		remaining = rest[authEnd:]
+	}
+	return out.String()
 }

@@ -76,6 +76,7 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"ps", "--all", "--format", "{{json .}}"},
 		{"stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"},
 		{"compose", "up", "-d"},
+		{"compose", "config", "--quiet"},
 		{"compose", "start", "web"},
 		{"compose", "stop", "web", "worker"},
 		{"compose", "restart", "web"},
@@ -91,7 +92,11 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"image", "rm", "ghcr.io/org/app:1.2.3"},
 		{"image", "pull", "example/web@sha256:" + strings.Repeat("a", 64)},
 		{"volume", "ls", "--format", "{{json .}}"},
+		{"volume", "inspect-safe", "media_data"},
+		{"volume", "inspect-safe", "vol_1", "vol-2.data"},
 		{"network", "ls", "--format", "{{json .}}"},
+		{"network", "inspect-safe", "media_default"},
+		{"network", "inspect-safe", "0123456789abcdef", "bridge"},
 		{"container", "stop", "0123456789ab"},
 		{"container", "stop", strings.Repeat("a", 64)},
 		{"container", "inspect-safe", "0123456789ab"},
@@ -103,6 +108,9 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"compose", "logs", "--timestamps", "--tail", "500", "--since", "15m", "web"},
 		{"compose", "logs", "--no-color", "--timestamps", "--tail", "1", "--since", "2026-12-17T12:00:00Z"},
 		{"compose", "logs", "--tail", "5000", "--since", "2026-12-17T12:00:00.123456+08:00", "web"},
+		{"compose", "logs", "--until", "10m"},
+		{"compose", "logs", "--timestamps", "--since", "1h", "--until", "10m", "web"},
+		{"compose", "logs", "--no-color", "--timestamps", "--tail", "200", "--since", "2026-12-20T00:00:00Z", "--until", "2026-12-20T01:00:00.5+08:00", "web"},
 		{"workspace", "remove"},
 		{"system", "df"},
 		{"image", "inspect", "--format", "{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}", "nginx:latest"},
@@ -138,6 +146,13 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"compose", "stop", "-t", "0", "web"},
 		{"compose", "restart", "../escape"},
 		{"compose", "down", "web"},
+		{"compose", "config"},
+		{"compose", "config", "-q"},
+		{"compose", "config", "--quiet", "web"},
+		{"compose", "config", "--quiet", "--format", "json"},
+		{"compose", "config", "--services"},
+		{"compose", "config", "--volumes"},
+		{"compose", "config", "--no-interpolate"},
 		{"compose", "up", "-d", "--no-deps", "--wait", "--pull=never"},
 		{"compose", "up", "-d", "--no-deps", "--wait", "--remove-orphans", "web"},
 		{"compose", "up", "-d", "--no-deps", "--force-recreate"},
@@ -165,6 +180,17 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"compose", "logs", "--timestamps", "--timestamps"},
 		{"compose", "logs", "--tail", "10", "--tail", "20"},
 		{"compose", "logs", "--since", "5m", "--since", "10m"},
+		{"compose", "logs", "--until"},
+		{"compose", "logs", "--until=10m"},
+		{"compose", "logs", "--until=10m", "web"},
+		{"compose", "logs", "--until", "10000s"},
+		{"compose", "logs", "--until", "-10m"},
+		{"compose", "logs", "--until", "10M"},
+		{"compose", "logs", "--until", "1700000000"},
+		{"compose", "logs", "--until", "2026-12-20"},
+		{"compose", "logs", "--until", "2026-12-20T00:00:00Z;id"},
+		{"compose", "logs", "--until", "5m", "--until", "10m"},
+		{"compose", "logs", "web", "--until", "10m"},
 		{"compose", "logs", "web", "--no-color"},
 		{"compose", "logs", "web", "worker"},
 		{"compose", "ps", "--all", "--format=json", "../web"},
@@ -197,6 +223,11 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"builder", "prune", "-f", "--keep-storage", "2B"},
 		{"volume", "ls"},
 		{"volume", "ls", "-q"},
+		{"volume", "inspect", "media_data"},
+		{"volume", "inspect-safe"},
+		{"volume", "inspect-safe", "--format", "{{json .}}", "media_data"},
+		{"volume", "inspect-safe", "../escape"},
+		{"volume", "inspect-safe", ".hidden"},
 		{"volume", "create", "data"},
 		{"volume", "rm", "data"},
 		{"volume", "prune", "-f"},
@@ -208,6 +239,13 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"network", "connect", "bridge", "0123456789ab"},
 		{"network", "disconnect", "bridge", "0123456789ab"},
 		{"network", "inspect", "bridge"},
+		{"network", "inspect-safe"},
+		{"network", "inspect-safe", "--format", "{{json .}}", "bridge"},
+		{"network", "inspect-safe", "../escape"},
+		{"network", "inspect-safe", "/bridge"},
+		{"load"},
+		{"image", "load"},
+		{"image", "load", "-i", "image.tar"},
 		{"container", "stop"},
 		{"container", "stop", "0123456789a"},
 		{"container", "stop", strings.Repeat("a", 65)},
@@ -710,6 +748,21 @@ func TestHandlerComposeLogsNormalizationAndTruncation(t *testing.T) {
 			args: []string{"compose", "logs", "--tail", "5000"},
 			want: []string{"compose", "logs", "--tail", "5000"},
 		},
+		{
+			name: "until without service appends default tail",
+			args: []string{"compose", "logs", "--since", "1h", "--until", "10m"},
+			want: []string{"compose", "logs", "--since", "1h", "--until", "10m", "--tail", "200"},
+		},
+		{
+			name: "until with RFC3339 and service injects default tail before service",
+			args: []string{"compose", "logs", "--timestamps", "--until", "2026-12-20T12:00:00Z", "web"},
+			want: []string{"compose", "logs", "--timestamps", "--until", "2026-12-20T12:00:00Z", "--tail", "200", "web"},
+		},
+		{
+			name: "until with explicit tail and service is preserved",
+			args: []string{"compose", "logs", "--tail", "100", "--since", "2h", "--until", "1h", "web"},
+			want: []string{"compose", "logs", "--tail", "100", "--since", "2h", "--until", "1h", "web"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -889,6 +942,120 @@ func TestRunCLIAttachesAppIDOnlyForWorkspaceComposeAndVolumeArchiveRestore(t *te
 	if len(captured) != 2 || captured[1].AppID != "app1" {
 		t.Fatalf("volume archive captured=%+v want AppID=app1", captured)
 	}
+
+	runner.output = []byte(`[{"Name":"vol1","Driver":"local"}]`)
+	stdout.Reset()
+	stderr.Reset()
+	code = RunCLI(t.Context(), []string{"volume", "inspect-safe", "vol1"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("RunCLI(volume inspect-safe) code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	if len(captured) != 3 || captured[2].AppID != "" {
+		t.Fatalf("volume inspect-safe captured=%+v want empty AppID", captured)
+	}
+
+	runner.output = []byte(`[{"Id":"net1","Name":"bridge","Driver":"bridge"}]`)
+	stdout.Reset()
+	stderr.Reset()
+	code = RunCLI(t.Context(), []string{"network", "inspect-safe", "bridge"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("RunCLI(network inspect-safe) code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	if len(captured) != 4 || captured[3].AppID != "" {
+		t.Fatalf("network inspect-safe captured=%+v want empty AppID", captured)
+	}
+}
+
+func TestHandlerComposeConfigQuietAndZeroStdoutLeakage(t *testing.T) {
+	t.Run("success suppresses stdout even if runner emits unexpected output", func(t *testing.T) {
+		runner := &recordingRunner{output: []byte("services:\n  web:\n    environment:\n      SECRET: SHOULD_NEVER_BE_RETURNED\n")}
+		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+		payload, _ := json.Marshal(Request{
+			Args:    []string{"compose", "config", "--quiet"},
+			AppID:   "media",
+			Compose: "services:\n  web:\n    image: nginx:1.27\n",
+			Env:     "SECRET=SHOULD_NEVER_BE_RETURNED\n",
+		})
+		req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		req.Header.Set(credentialHeader, "secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "SHOULD_NEVER_BE_RETURNED") {
+			t.Fatalf("compose config --quiet leaked stdout on success: %s", rec.Body.String())
+		}
+		if wantArgs := []string{"compose", "config", "--quiet"}; !reflect.DeepEqual(runner.args, wantArgs) {
+			t.Fatalf("runner args=%q want %q", runner.args, wantArgs)
+		}
+		var resp Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.ExitCode != 0 || resp.Error != "" || len(resp.Output) != 0 {
+			t.Fatalf("unexpected success resp: %+v", resp)
+		}
+	})
+
+	t.Run("failure returns bounded diagnostic output", func(t *testing.T) {
+		hugeErr := []byte("validating compose.yaml: " + strings.Repeat("无效配置", 2000))
+		runner := &recordingRunner{output: hugeErr, err: errors.New("exit status 15")}
+		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+		payload, _ := json.Marshal(Request{
+			Args:    []string{"compose", "config", "--quiet"},
+			AppID:   "media",
+			Compose: "services:\n  web:\n    ports: invalid\n",
+		})
+		req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		req.Header.Set(credentialHeader, "secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var resp Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.ExitCode != 1 || resp.Error == "" {
+			t.Fatalf("expected exit 1 with error, got %+v", resp)
+		}
+		if len(resp.Output) == 0 || len(resp.Output) > maxComposeConfigErrorBytes {
+			t.Fatalf("diagnostic output len=%d want 1..%d", len(resp.Output), maxComposeConfigErrorBytes)
+		}
+		if !strings.HasPrefix(string(resp.Output), "validating compose.yaml:") {
+			t.Fatalf("diagnostic output = %q", string(resp.Output))
+		}
+	})
+
+	t.Run("non-quiet compose config is rejected without invoking runner", func(t *testing.T) {
+		runner := &recordingRunner{output: []byte("SECRET=LEAK")}
+		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+		for _, args := range [][]string{
+			{"compose", "config"},
+			{"compose", "config", "-q"},
+			{"compose", "config", "--quiet", "--format", "json"},
+		} {
+			payload, _ := json.Marshal(Request{
+				Args:    args,
+				AppID:   "media",
+				Compose: "services:\n  web:\n    image: nginx:1.27\n",
+			})
+			req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+			req.Header.Set(credentialHeader, "secret")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("denied %q status=%d body=%s", args, rec.Code, rec.Body.String())
+			}
+			if runner.args != nil {
+				t.Fatalf("denied %q invoked runner with %q", args, runner.args)
+			}
+		}
+	})
 }
 
 type nopReadCloser struct {

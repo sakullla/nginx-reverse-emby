@@ -29,28 +29,29 @@ import (
 )
 
 const (
-	RequiredGrant            = "service.revocable-resource-handle"
-	RequiredResourceKind     = "docker-compose"
-	RequiredResourceID       = "managed"
-	EndpointEnv              = "NRE_PLUGIN_DOCKER_PROXY_ENDPOINT"
-	CLIEnv                   = "NRE_PLUGIN_DOCKER_CLI"
-	CookieFileEnv            = "NRE_PLUGIN_COOKIE_FILE"
-	WorkDirEnv               = "NRE_PLUGIN_APP_WORKDIR"
-	guestCLIPath             = "/run/nre-plugin/docker"
-	guestEndpointPath        = "/run/nre-plugin/docker-proxy.sock"
-	proxyPath                = "/v1/exec"
-	credentialHeader         = "X-NRE-Docker-Proxy-Credential"
-	maxPayloadBytes          = 3 << 20
-	maxOutputBytes           = 1 << 20
-	maxStreamChunkBytes      = 32 << 10
-	maxStreamBodyBytes       = 4 << 20
-	maxLogSnapshotBytes      = 256 << 10
-	streamContentType        = "application/x-ndjson"
-	defaultComposeLogTail    = "200"
-	minComposeLogTail        = 1
-	maxComposeLogTail        = 5000
-	maxComposeLogSinceLen    = 64
-	workspaceTombstonePrefix = "-workspace-gc-"
+	RequiredGrant              = "service.revocable-resource-handle"
+	RequiredResourceKind       = "docker-compose"
+	RequiredResourceID         = "managed"
+	EndpointEnv                = "NRE_PLUGIN_DOCKER_PROXY_ENDPOINT"
+	CLIEnv                     = "NRE_PLUGIN_DOCKER_CLI"
+	CookieFileEnv              = "NRE_PLUGIN_COOKIE_FILE"
+	WorkDirEnv                 = "NRE_PLUGIN_APP_WORKDIR"
+	guestCLIPath               = "/run/nre-plugin/docker"
+	guestEndpointPath          = "/run/nre-plugin/docker-proxy.sock"
+	proxyPath                  = "/v1/exec"
+	credentialHeader           = "X-NRE-Docker-Proxy-Credential"
+	maxPayloadBytes            = 3 << 20
+	maxOutputBytes             = 1 << 20
+	maxStreamChunkBytes        = 32 << 10
+	maxStreamBodyBytes         = 4 << 20
+	maxLogSnapshotBytes        = 256 << 10
+	maxComposeConfigErrorBytes = 4 << 10
+	streamContentType          = "application/x-ndjson"
+	defaultComposeLogTail      = "200"
+	minComposeLogTail          = 1
+	maxComposeLogTail          = 5000
+	maxComposeLogSinceLen      = 64
+	workspaceTombstonePrefix   = "-workspace-gc-"
 )
 
 // Request and Response alias the SDK wire contract: the SDK projection is the
@@ -391,6 +392,24 @@ func (handler *handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		writeResponse(writer, http.StatusOK, response)
 		return
 	}
+	if volumeInspectSafeRequest(input.Args) {
+		response, err := handler.volumeInspectSafeOp(request.Context(), input)
+		if err != nil {
+			writeResponse(writer, http.StatusBadRequest, Response{Error: err.Error()})
+			return
+		}
+		writeResponse(writer, http.StatusOK, response)
+		return
+	}
+	if networkInspectSafeRequest(input.Args) {
+		response, err := handler.networkInspectSafeOp(request.Context(), input)
+		if err != nil {
+			writeResponse(writer, http.StatusBadRequest, Response{Error: err.Error()})
+			return
+		}
+		writeResponse(writer, http.StatusOK, response)
+		return
+	}
 	dir, err := handler.prepare(input)
 	if err != nil {
 		writeResponse(writer, http.StatusBadRequest, Response{Error: err.Error()})
@@ -424,6 +443,14 @@ func (handler *handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	output, runErr := handler.runner.Run(request.Context(), dir, args...)
+	if composeConfigQuietRequest(args) {
+		// Never return rendered compose YAML or interpolated .env output on success.
+		if runErr == nil {
+			output = nil
+		} else if len(output) > maxComposeConfigErrorBytes {
+			output = []byte(truncateUTF8Bytes(string(output), maxComposeConfigErrorBytes))
+		}
+	}
 	if logs && len(output) > maxLogSnapshotBytes {
 		output = output[len(output)-maxLogSnapshotBytes:]
 		for len(output) > 0 && !utf8.RuneStart(output[0]) {
@@ -638,7 +665,7 @@ func validateArgs(args []string) error {
 	maxArgs := 8
 	if len(args) > 0 && args[0] == "compose" {
 		maxArgs = 134
-	} else if containerInspectSafeRequest(args) {
+	} else if inspectSafeRequest(args) {
 		maxArgs = maxInspectTargets + 2
 	}
 	if len(args) == 0 || len(args) > maxArgs {
@@ -676,7 +703,7 @@ func validateArgs(args []string) error {
 				return nil
 			}
 		}
-		if len(args) == 3 && (args[1] == "up" && args[2] == "-d" || args[1] == "rm" && args[2] == "-f") {
+		if len(args) == 3 && (args[1] == "up" && args[2] == "-d" || args[1] == "rm" && args[2] == "-f" || composeConfigQuietRequest(args)) {
 			return nil
 		}
 		if len(args) >= 2 && args[1] == "logs" {
@@ -718,10 +745,16 @@ func validateArgs(args []string) error {
 		if volumeRequest(args) && validIdentity(args[2]) {
 			return nil
 		}
+		if volumeInspectSafeRequest(args) && validInspectTargets(args[2:]) {
+			return nil
+		}
 		if len(args) == 4 && args[1] == "ls" && args[2] == "--format" && args[3] == "{{json .}}" {
 			return nil
 		}
 	case "network":
+		if networkInspectSafeRequest(args) && validInspectTargets(args[2:]) {
+			return nil
+		}
 		if len(args) == 4 && args[1] == "ls" && args[2] == "--format" && args[3] == "{{json .}}" {
 			return nil
 		}
@@ -795,6 +828,10 @@ func validateArgs(args []string) error {
 	return errors.New("Docker command is not allowed")
 }
 
+func composeConfigQuietRequest(args []string) bool {
+	return len(args) == 3 && args[0] == "compose" && args[1] == "config" && args[2] == "--quiet"
+}
+
 func composeImageQuery(args []string) bool {
 	return len(args) == 4 && args[1] == "images" && args[2] == "--format=json" ||
 		len(args) == 5 && args[1] == "ps" && args[2] == "--all" && args[3] == "--format=json"
@@ -805,6 +842,7 @@ type composeLogsSpec struct {
 	hasTimestamps bool
 	hasTail       bool
 	hasSince      bool
+	hasUntil      bool
 	hasService    bool
 }
 
@@ -843,6 +881,15 @@ func parseComposeLogsArgs(args []string) (composeLogsSpec, bool) {
 				return composeLogsSpec{}, false
 			}
 			spec.hasSince = true
+		case "--until":
+			if spec.hasUntil || i+1 >= len(args) {
+				return composeLogsSpec{}, false
+			}
+			i++
+			if !validLogSince(args[i]) {
+				return composeLogsSpec{}, false
+			}
+			spec.hasUntil = true
 		default:
 			if i != len(args)-1 || !validIdentity(args[i]) {
 				return composeLogsSpec{}, false
