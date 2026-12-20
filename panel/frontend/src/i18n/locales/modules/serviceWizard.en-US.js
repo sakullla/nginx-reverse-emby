@@ -2,17 +2,47 @@
 export default {
   serviceWizard: {
     pageTitle: 'Publish Service',
-    pageDescription: 'Enter the public address and backend target to publish; the path bar updates live.',
+    pageDescription: 'Choose how people will connect, then review the addresses.',
     backToServices: 'Back to Services',
     exitConfirmTitle: 'Discard what you entered?',
     exitConfirmBody: 'No service is created if you leave now, and your inputs will not be saved.',
     exitStay: 'Keep Editing',
     exitLeave: 'Leave',
+    guide: {
+      appAddress: 'How do you open this app now?',
+      domain: 'Which domain should visitors use?',
+      domainQuestion: 'Need a domain or help with DNS?',
+      domainHelp: 'Use a domain you control. In your DNS provider’s settings, point its A or AAAA record to the public IP of {node}, or use a CNAME record for a hostname. Check the server console for its public address. Keep this page open and return when ready. Your entries will stay here.',
+      dnsTarget: 'Entry host · verify the public address before using it',
+      httpWarning: 'HTTP sends content and credentials without encryption. Use HTTPS to protect visitors.',
+      appPort: 'App host and port',
+      host: 'Target host',
+      port: 'App port',
+      entryMachine: 'Which machine do visitors connect to?',
+      appMachine: 'Which machine can reach the app?',
+      localTarget: 'Make sure {node} can reach this address. Both localhost and 127.0.0.1 refer to that machine.',
+      unknownMachine: 'Could not verify the selected machine. Check the connection or choose another.',
+      options: 'More settings',
+      webOptions: 'Name, extra addresses, plugin sources, HTTPS and advanced options',
+      portOptions: 'Name, extra targets, bind address and advanced options',
+      otherModes: 'Forward a range, route by domain or create a proxy',
+      confirmLabel: 'After publishing',
+      confirmWeb: 'Visitors to {access} will reach {target}.',
+      confirmPort: 'Clients connect to {access}. Traffic goes to {target}.',
+      autoHttps: 'Reuse a valid certificate or request one automatically. HTTPS needs a valid certificate.',
+      listenScope: 'Listening on',
+      allInterfaces: 'All IPv4 addresses on the entry machine. Check access in your firewall.',
+      auth: 'Proxy authentication',
+      password: 'Username and password required',
+      noAuth: 'No authentication. Anyone who can connect to this port can use the proxy.',
+      timeout: 'Publication status is unknown. Check the service list for this address before trying again.',
+      checkList: 'Check services in a new tab'
+    },
     actions: {
       confirmPublish: 'Publish',
       cancel: 'Cancel',
       refreshPreview: 'Recalculate',
-      createService: 'Publish',
+      createService: 'Review & publish',
       creating: 'Publishing…',
       viewService: 'View Service',
       createAnother: 'Publish Another',
@@ -21,14 +51,14 @@ export default {
     typeStep: {
       kindAria: 'Service type',
       webTitle: 'Website',
-      webDescription: 'Reached by domain, automatic HTTPS',
+      webDescription: 'Open an app by domain',
       portTitle: 'Port Forwarding',
-      portDescription: 'Forward TCP / UDP ports directly',
+      portDescription: 'Connect a game or SSH',
       templatesHeading: 'Templates',
       templates: {
         webEmby: {
           title: 'Emby / Jellyfin Media Server',
-          desc: 'Defaults to port 8096 with HTTPS redirect and playback acceleration enabled.'
+          desc: 'Enables HTTPS redirect and playback acceleration.'
         },
         webNas: {
           title: 'NAS / Internal Web Panel',
@@ -131,11 +161,11 @@ export default {
       compactReady: 'Ready: {address}',
       missing: {
         entryNode: 'Entry node',
-        backendUrl: 'Backend address',
+        backendUrl: 'App address',
         pluginProvider: 'Plugin instance and provider',
         frontendUrl: 'Domain',
         listenPort: 'Public port',
-        portBackend: 'Backend host and port',
+        portBackend: 'App host and port',
         sniHosts: 'SNI hostnames (or default fallback)',
         listenPortEnd: 'End port'
       },
@@ -226,7 +256,7 @@ export default {
       cloneNameSuffix: ' (Copy)',
       discardTitle: 'Discard unsaved changes?',
       discardBody: 'Your current edits will be lost if you close now.',
-      presetLabel: 'Quick presets',
+      presetLabel: 'Optional presets',
       presetApplied: 'Applied "{name}" preset: {summary}',
       presetReset: 'Clear preset',
       presetHighlights: {
@@ -240,8 +270,8 @@ export default {
         game: 'Game (25565)',
         database: 'Database (3306)'
       },
-      crossNodeToggle: 'Backend is on another node (cross-node forwarding)',
-      crossNodeHint: 'Enable to select the node reaching your backend; relay routing is configured automatically.',
+      crossNodeToggle: 'Use another machine to reach the app',
+      crossNodeHint: 'Choose a machine that can reach the app. Routing is automatic.',
       httpsAutoNotice: 'Reuses a matching certificate when available, or issues one automatically; never silently falls back to HTTP.',
       previewBar: {
         aria: 'Live traffic path preview',

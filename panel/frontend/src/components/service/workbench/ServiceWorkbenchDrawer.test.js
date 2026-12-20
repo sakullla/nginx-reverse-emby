@@ -1,3 +1,4 @@
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -74,10 +75,14 @@ const queryClients = []
 function mountDrawer(props) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queryClients.push(queryClient)
+  const router = createRouter({
+    history: createMemoryHistory('/control/'),
+    routes: [{ path: '/services', alias: '/', name: 'services', component: { template: '<div />' } }]
+  })
   const wrapper = mount(ServiceWorkbenchDrawer, {
     attachTo: document.body,
     props,
-    global: { plugins: [[VueQueryPlugin, { queryClient }]] }
+    global: { plugins: [router, [VueQueryPlugin, { queryClient }]] }
   })
   mounted.push(wrapper)
   return wrapper
@@ -229,6 +234,33 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(document.body.textContent).not.toContain('Backend URL rejected by control plane')
   })
 
+  it('keeps incomplete examples out of the payload and treats a timed out publication as unknown', async () => {
+    mockCreateMutateAsync.mockRejectedValue({ code: 'ETIMEDOUT' })
+    mountDrawer({ modelValue: true, mode: 'create', initialTemplate: 'webEmby' })
+    await flushPromises()
+    const input = (testId, value) => {
+      const field = document.body.querySelector('[data-testid="' + testId + '"] input')
+      field.value = value
+      field.dispatchEvent(new Event('input'))
+    }
+    const submit = document.body.querySelector('[data-testid="wizard-submit-btn"]')
+    input('frontend-host-input', 'https://media.example.com')
+    await flushPromises()
+    expect(submit.disabled).toBe(true)
+    input('web-backend-url-0', 'http://192.168.1.20:8096')
+    await flushPromises()
+    for (let i = 0; i < 2; i++) {
+      submit.click()
+      await flushPromises()
+      document.body.querySelector('[data-testid="confirm-save-btn"]').click()
+      await flushPromises()
+      const link = document.body.querySelector('[data-testid="workbench-submit-error"] a')
+      expect(link.getAttribute('target')).toBe('_blank')
+      expect(link.getAttribute('href')).toBe('/control/services')
+    }
+    expect(mockCreateMutateAsync.mock.calls[0][0].idempotencyKey).toBe(mockCreateMutateAsync.mock.calls[1][0].idempotencyKey)
+  })
+
   it('offers collapse-all when multiple advanced groups are expanded', async () => {
     mountDrawer({
       modelValue: true,
@@ -237,6 +269,8 @@ describe('ServiceWorkbenchDrawer', () => {
     })
     await flushPromises()
 
+    document.body.querySelector('[data-testid="workbench-advanced-toggle"]').click()
+    await flushPromises()
     expect(document.body.querySelector('[data-testid="workbench-collapse-all"]')).toBeNull()
     document.body.querySelector('[data-testid="workbench-nav-accessSecurity"]').click()
     await flushPromises()

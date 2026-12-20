@@ -232,7 +232,7 @@ describe('serviceFormModel', () => {
     expect(draft.listen_port).toBe('40000')
     expect(draft.port_range_enabled).toBe(true)
     expect(draft.listen_port_end).toBe('40050')
-    expect(draft.port_backends).toEqual([{ host: '127.0.0.1', port: '30000' }])
+    expect(draft.port_backends).toEqual([{ host: '', port: '30000' }])
 
     draft.proxy_entry_auth.username = 'ops'
     applyWizardTemplate(draft, 'portProxy', { previousTemplateId: 'portRange' })
@@ -423,7 +423,7 @@ describe('serviceFormModel', () => {
     const draft = createEmptyDraft('port', { entryAgentId: 'local' })
     applyPortQuickPreset(draft, 'portSsh')
     expect(draft.listen_port).toBe('2222')
-    expect(draft.port_backends).toEqual([{ host: '127.0.0.1', port: '22' }])
+    expect(draft.port_backends).toEqual([{ host: '', port: '22' }])
     expect(draft.tags_text).toBe('ssh')
 
     // Does not clobber already-entered port/backend

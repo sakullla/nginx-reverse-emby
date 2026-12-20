@@ -64,6 +64,7 @@
 </template>
 
 <script setup>
+import { isUncertainPublish } from './publishError'
 import { computed, getCurrentInstance, inject, onBeforeUnmount, ref, watch } from 'vue'
 import * as VueRouter from 'vue-router'
 import { BaseDrawer, ConfirmDialog } from '../../base'
@@ -242,7 +243,7 @@ function scheduleNonBlockingPreview(input, ready) {
   if (activeMode.value === 'edit' || phase.value !== 'form') return
   const key = JSON.stringify(input)
   if (key === lastPreviewInputKey && ready) return
-  lastPreviewInputKey = key
+  lastPreviewInputKey = ready ? key : ''
   clearPreviewTimer()
   previewSeq += 1
   previewData.value = null
@@ -305,7 +306,9 @@ async function handleCreateSubmit({ input }) {
       serverErrors.value = { ...error.fieldErrors }
       idempotencyKey.value = newServiceIdempotencyKey()
     } else {
-      submitError.value = error?.message || String(error)
+      submitError.value = isUncertainPublish(error)
+        ? t('serviceWizard.guide.timeout')
+        : error?.message || String(error)
     }
   } finally {
     saving.value = false

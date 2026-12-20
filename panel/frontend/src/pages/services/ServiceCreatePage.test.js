@@ -197,17 +197,18 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     const { wrapper } = await mountPage()
 
-    // Live path preview bar at top; optional name & HTTPS redirect visible on first screen
-    expect(wrapper.find('[data-testid="service-path-preview-bar"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="wizard-service-name-input"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="redirect-http-switch"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="web-https-auto-notice"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="service-path-preview-bar"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="workbench-advanced-toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('[data-testid="wizard-service-name-input"]').isVisible()).toBe(false)
+    expect(wrapper.find('[data-testid="redirect-http-switch"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="web-backend-mode"]').exists()).toBe(false)
     expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
 
-    // Apply streamlined Emby preset -> banner with reset, fills backend without needing preview to enable submit
+    // A preset changes options but never publishes the example address.
     await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
     expect(wrapper.find('[data-testid="workbench-preset-banner"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('http://127.0.0.1:8096')
+    expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
 
     // Non-blocking: publish button is IMMEDIATELY enabled before 600ms preview debounce!
@@ -261,6 +262,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     const single = await mountPage()
     expect(single.wrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(false)
     expect(single.wrapper.find('[data-testid="wizard-entry-agent-select"]').exists()).toBe(false)
+    await single.wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
     expect(single.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('直连本机')
     single.wrapper.unmount()
     mounted.pop()
@@ -272,12 +274,56 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(multi.wrapper.find('[data-testid="wizard-service-agent-select"]').exists()).toBe(false)
     // Default entry node: the online local node, resolved through /agents/options.
     expect(multi.wrapper.get('[data-testid="wizard-entry-agent-select"]').text()).toContain('Local Node')
+    await multi.wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await multi.wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
     await pickNode(multi.wrapper, 'wizard-entry-agent-select', 'edge-1')
+    expect(multi.wrapper.get('[data-testid="workbench-local-address"]').text()).toContain('Edge HK')
     await multi.wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
     expect(multi.wrapper.find('[data-testid="wizard-service-agent-select"]').exists()).toBe(true)
     await pickNode(multi.wrapper, 'wizard-service-agent-select', 'local')
+    expect(multi.wrapper.get('[data-testid="workbench-local-address"]').text()).toContain('Local Node')
     expect(multi.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('Edge HK')
     expect(multi.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('Local Node')
+  })
+
+  it('retains pasted addresses across DNS help and task switches, and warns on HTTP', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('http://media.example.com')
+    expect(wrapper.get('[data-testid="web-http-warning"]').text()).toContain('HTTP')
+    await wrapper.get('[data-testid="domain-help"] summary').trigger('click')
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-kind-web"]').trigger('click')
+    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('media.example.com')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    const summary = document.body.querySelector('[data-testid="confirm-create-summary"]')
+    expect(summary.textContent).toContain('访问 http://media.example.com 将转到 http://192.168.1.20:8096')
+    expect(summary.textContent).not.toContain('http://http://')
+  })
+
+  it('retains an unavailable entry from a link until the user explicitly selects a replacement', async () => {
+    agentRows = [DEFAULT_AGENTS[0]]
+    const { wrapper } = await mountPage('/services/new?agent_id=gone')
+    expect(wrapper.text()).toContain('无法确认原来选中的机器')
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
+    await publish(wrapper)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    await pickNode(wrapper, 'wizard-entry-agent-select', DEFAULT_AGENTS[0].id)
+    expect(wrapper.text()).not.toContain('无法确认原来选中的机器')
+    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('media.example.com')
+  })
+
+  it('retains the same idempotency key after a timeout', async () => {
+    const { wrapper } = await mountPage()
+    mockCreateMutateAsync.mockRejectedValue(new Error('timeout'))
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
+    await publish(wrapper)
+    expect(wrapper.get('[data-testid="workbench-submit-error"]').text()).toContain('暂时无法确认')
+    await publish(wrapper)
+    expect(mockCreateMutateAsync.mock.calls[0][0].idempotencyKey).toBe(mockCreateMutateAsync.mock.calls[1][0].idempotencyKey)
   })
 
   it('deduplicates port modes using 4 access cards + quick-fill chips, hides 0.0.0.0 listen_host into advanced, and supports all 4 port modes', async () => {
@@ -297,7 +343,14 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(wrapper.get('[data-testid="port-listen-port-input"] input').element.value).toBe('2222')
     expect(wrapper.get('[data-testid="port-backend-port-0"] input').element.value).toBe('22')
 
+    // Undo preset values, retaining the user's host.
+    await wrapper.get('[data-testid="port-backend-host-0"] input').setValue('10.0.0.1')
+    await wrapper.get('[data-testid="quick-port-portSsh"]').trigger('click')
+    expect(wrapper.get('[data-testid="port-backend-host-0"] input').element.value).toBe('10.0.0.1')
+    expect(wrapper.get('[data-testid="port-listen-port-input"] input').element.value).toBe('')
+
     // Switch to Port Range
+    await wrapper.get('[data-testid="wizard-port-modes-toggle"]').trigger('click')
     await wrapper.get('[data-testid="wizard-port-mode-range"]').trigger('click')
     expect(wrapper.find('[data-testid="workbench-quick-ports"]').exists()).toBe(false)
     await wrapper.get('[data-testid="port-listen-port-input"] input').setValue('30000')
@@ -330,7 +383,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     mockCreateMutateAsync.mockRejectedValueOnce(conflictError)
 
     const { wrapper } = await mountPage('/services/new?template=webEmby')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
     await wrapper.get('[data-testid="wizard-service-name-input"] input').setValue('My Emby')
 
     // Enter invalid JSON in collapsed Access Security section, then collapse it
@@ -340,6 +395,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.waf:default')
     await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{bad json')
     await wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
     expect(wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
 
     // Click Publish -> auto-expands accessSecurity and does NOT submit!
@@ -347,6 +403,8 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await flushPromises()
     expect(mockCreateMutateAsync).not.toHaveBeenCalled()
     expect(wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+
+    expect(wrapper.get('[data-testid="workbench-advanced-toggle"]').attributes('aria-expanded')).toBe('true')
 
     // Fix JSON and submit -> hits server conflict -> keeps inputs and rotates idempotency key
     await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
@@ -369,6 +427,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     const { wrapper, router } = await mountPage()
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://10.0.0.5:8096')
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
     await wrapper.get('[data-testid="wizard-service-name-input"] input').setValue('My Emby')
 
     // Apply preset -> user backend & domain are NOT clobbered
@@ -401,6 +460,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     })
 
     const { wrapper } = await mountPage('/services/new?template=webEmby')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('dup.example.com')
     await settlePreview()
 
@@ -437,6 +497,8 @@ describe('ServiceCreatePage en-US zero-leak', () => {
 
     await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
     for (const trigger of wrapper.findAll('.workbench-section__trigger')) {
       await trigger.trigger('click')
     }

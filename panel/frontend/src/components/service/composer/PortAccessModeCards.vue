@@ -1,28 +1,33 @@
 <template>
-  <BaseField
-    :label="t('serviceWizard.entryStep.portModeLabel')"
-    :error="error"
-  >
-    <div class="wiz-port-modes" role="radiogroup" :aria-label="t('serviceWizard.entryStep.portModeLabel')">
-      <button
-        v-for="mode in portModeCards"
-        :key="mode.id"
-        type="button"
-        role="radio"
-        class="wiz-mode-card"
-        :class="{ 'wiz-mode-card--active': activePortMode === mode.id }"
-        :aria-checked="activePortMode === mode.id ? 'true' : 'false'"
-        :data-testid="`wizard-port-mode-${mode.id}`"
-        @click="selectPortMode(mode.id)"
-      >
-        <span class="wiz-mode-card__head">
-          <span class="wiz-mode-card__dot" aria-hidden="true"></span>
-          <span class="wiz-mode-card__title">{{ mode.title }}</span>
-        </span>
-        <span class="wiz-mode-card__desc">{{ mode.desc }}</span>
-      </button>
-    </div>
-  </BaseField>
+  <details class="wiz-modes" :open="Boolean(error) || activePortMode !== 'single'">
+    <summary data-testid="wizard-port-modes-toggle">
+      {{ activePortMode === 'single' ? t('serviceWizard.guide.otherModes') : t('serviceWizard.entryStep.portModes.' + activePortMode) }}
+    </summary>
+    <BaseField
+      :label="t('serviceWizard.entryStep.portModeLabel')"
+      :error="error"
+    >
+      <div class="wiz-port-modes" role="radiogroup" :aria-label="t('serviceWizard.entryStep.portModeLabel')">
+        <button
+          v-for="mode in portModeCards"
+          :key="mode.id"
+          type="button"
+          role="radio"
+          class="wiz-mode-card"
+          :class="{ 'wiz-mode-card--active': activePortMode === mode.id }"
+          :aria-checked="activePortMode === mode.id ? 'true' : 'false'"
+          :data-testid="`wizard-port-mode-${mode.id}`"
+          @click="selectPortMode(mode.id)"
+        >
+          <span class="wiz-mode-card__head">
+            <span class="wiz-mode-card__dot" aria-hidden="true"></span>
+            <span class="wiz-mode-card__title">{{ mode.title }}</span>
+          </span>
+          <span class="wiz-mode-card__desc">{{ mode.desc }}</span>
+        </button>
+      </div>
+    </BaseField>
+  </details>
 </template>
 
 <script setup>
@@ -88,6 +93,22 @@ function selectPortMode(id) {
 </script>
 
 <style scoped>
+.wiz-modes summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+}
+
+.wiz-modes[open] summary {
+  margin-bottom: var(--space-3);
+}
+
+.wiz-modes summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .wiz-port-modes {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -170,9 +191,4 @@ function selectPortMode(id) {
   }
 }
 
-@media (max-width: 420px) {
-  .wiz-mode-card__desc {
-    display: none;
-  }
-}
 </style>

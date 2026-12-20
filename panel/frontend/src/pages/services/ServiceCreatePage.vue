@@ -58,6 +58,7 @@
 </template>
 
 <script setup>
+import { isUncertainPublish } from '../../components/service/workbench/publishError'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
@@ -130,7 +131,7 @@ function scheduleNonBlockingPreview(input, ready) {
   if (phase.value !== 'compose') return
   const key = JSON.stringify(input)
   if (key === lastPreviewKey && ready) return
-  lastPreviewKey = key
+  lastPreviewKey = ready ? key : ''
   clearPreviewTimer()
   previewSeq += 1
   previewData.value = null
@@ -186,7 +187,9 @@ async function handleSubmit({ input }) {
       const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
       if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
-      createError.value = error?.message || String(error)
+      createError.value = isUncertainPublish(error)
+        ? t('serviceWizard.guide.timeout')
+        : error?.message || String(error)
     }
   } finally {
     createLoading.value = false

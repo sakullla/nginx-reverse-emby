@@ -2,17 +2,47 @@
 export default {
   serviceWizard: {
     pageTitle: '发布服务',
-    pageDescription: '填好访问地址和后端目标即可发布，顶部实时预览流量路径。',
+    pageDescription: '选择访问方式，核对地址后再发布。',
     backToServices: '返回服务列表',
     exitConfirmTitle: '放弃当前填写的内容？',
     exitConfirmBody: '离开后不会创建任何服务，已填写的内容不会保存。',
     exitStay: '继续填写',
     exitLeave: '确认离开',
+    guide: {
+      appAddress: '现在用什么地址打开应用？',
+      domain: '以后想用哪个域名访问？',
+      domainQuestion: '还没有域名，或不知道怎么设置解析？',
+      domainHelp: '先准备一个自己管理的域名。到域名服务商的 DNS 设置，为上面填写的域名添加 A 或 AAAA 记录，指向「{node}」的公网 IP。若使用主机名，添加 CNAME 记录。可在服务器控制台查询地址。设置好后回到这里继续，已填写的内容会保留。',
+      dnsTarget: '入口主机地址，请先核对公网解析目标',
+      httpWarning: 'HTTP 不加密，访问内容和登录信息可能被他人读取。建议使用 HTTPS。',
+      appPort: '应用所在的主机和端口',
+      host: '目标主机',
+      port: '应用端口',
+      entryMachine: '访客先连接哪台机器？',
+      appMachine: '哪台机器能访问应用？',
+      localTarget: '请确认「{node}」能打开这个地址。localhost 和 127.0.0.1 指这台机器自身。',
+      unknownMachine: '无法确认原来选中的机器。请检查连接或重新选择。',
+      options: '更多设置',
+      webOptions: '名称、多地址、插件来源、HTTPS 与高级选项',
+      portOptions: '名称、多个目标、监听地址与高级选项',
+      otherModes: '转发多个端口、按域名分流或创建代理入口',
+      confirmLabel: '发布后',
+      confirmWeb: '访问 {access} 将转到 {target}。',
+      confirmPort: '客户端连接 {access}，请求将转到 {target}。',
+      autoHttps: '优先复用有效证书，否则自动申请。申请成功后才能使用 HTTPS。',
+      listenScope: '监听范围',
+      allInterfaces: '入口机器的全部 IPv4 地址，请核对防火墙的放行范围。',
+      auth: '代理认证',
+      password: '需要账号和密码',
+      noAuth: '未启用认证。任何能连接此端口的人都能使用代理。',
+      timeout: '暂时无法确认是否已发布。请先在服务列表中查找该地址，避免重复创建。',
+      checkList: '在新标签页核对服务'
+    },
     actions: {
       confirmPublish: '确认发布',
       cancel: '取消',
       refreshPreview: '重新计算',
-      createService: '发布',
+      createService: '核对并发布',
       creating: '正在发布…',
       viewService: '查看服务',
       createAnother: '再发布一个',
@@ -21,14 +51,14 @@ export default {
     typeStep: {
       kindAria: '服务类型',
       webTitle: '网站',
-      webDescription: '用域名访问，自动 HTTPS',
+      webDescription: '用域名打开应用',
       portTitle: '端口转发',
-      portDescription: 'TCP / UDP 端口直接转发',
+      portDescription: '连接游戏或 SSH',
       templatesHeading: '常用模板',
       templates: {
         webEmby: {
           title: 'Emby / Jellyfin 媒体库',
-          desc: '默认指向 8096 端口，开启 HTTPS 自动跳转与播放加速。'
+          desc: '开启 HTTPS 自动跳转与播放加速。'
         },
         webNas: {
           title: 'NAS / 内网 Web 后台',
@@ -131,11 +161,11 @@ export default {
       compactReady: '可以发布：{address}',
       missing: {
         entryNode: '选择入口节点',
-        backendUrl: '后端地址',
+        backendUrl: '应用地址',
         pluginProvider: '插件实例与提供方',
         frontendUrl: '访问域名',
         listenPort: '对外端口',
-        portBackend: '后端主机和端口',
+        portBackend: '应用主机和端口',
         sniHosts: 'SNI 域名（或开启兜底）',
         listenPortEnd: '结束端口'
       },
@@ -226,7 +256,7 @@ export default {
       cloneNameSuffix: '（副本）',
       discardTitle: '放弃未保存的更改？',
       discardBody: '关闭后当前修改不会保存。',
-      presetLabel: '常用场景预设',
+      presetLabel: '常用设置（可选）',
       presetApplied: '已应用「{name}」预设：{summary}',
       presetReset: '取消预设',
       presetHighlights: {
@@ -240,8 +270,8 @@ export default {
         game: '游戏 (25565)',
         database: '数据库 (3306)'
       },
-      crossNodeToggle: '后端在另一台节点上（跨节点转发）',
-      crossNodeHint: '开启后可指定后端所在节点，系统会自动选择或建立中转路径。',
+      crossNodeToggle: '另一台机器才能访问应用',
+      crossNodeHint: '选择能访问应用的机器，系统会自动安排中转。',
       httpsAutoNotice: '将优先复用匹配证书，否则自动签发 HTTPS 证书；签发失败不会悄悄降级为 HTTP。',
       previewBar: {
         aria: '实时流量路径预览',

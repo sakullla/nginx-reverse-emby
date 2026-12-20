@@ -56,6 +56,7 @@
       >
         <BaseInput
           v-model="draft.listen_port"
+          :aria-label="t('serviceFields.portEntry.listenPortLabel')"
           input-type="number"
           inputmode="numeric"
           mono

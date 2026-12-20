@@ -16,7 +16,7 @@
 
       <ServiceField
         v-if="showList && draft.web_backend_mode !== 'plugin_provider'"
-        :label="t('serviceFields.backends.titleWeb')"
+        :label="simple ? t('serviceWizard.guide.appAddress') : t('serviceFields.backends.titleWeb')"
         :description="t('serviceFields.backends.descWeb')"
         :error="backendsError"
         :learn-more-href="SERVICE_DOC_LINKS.web"
@@ -34,7 +34,8 @@
               class="svc-list-row__grow"
               input-type="url"
               mono
-              :placeholder="t('serviceFields.backends.urlPlaceholder')"
+              :placeholder="placeholder || t('serviceFields.backends.urlPlaceholder')"
+              :aria-label="simple ? t('serviceWizard.guide.appAddress') : t('serviceFields.backends.titleWeb')"
               :invalid="Boolean(fieldError(`backends[${index}].url`) || backendsError)"
               :data-testid="`web-backend-url-${index}`"
             />
@@ -178,7 +179,7 @@
 
     <template v-else-if="showList">
       <ServiceField
-        :label="t('serviceFields.backends.titlePort')"
+        :label="simple ? t('serviceWizard.guide.appPort') : t('serviceFields.backends.titlePort')"
         :description="t('serviceFields.backends.descPort')"
         :error="backendsError"
         :learn-more-href="SERVICE_DOC_LINKS.port"
@@ -194,6 +195,7 @@
             <span v-if="draft.port_backends.length > 1" class="svc-list-row__idx" aria-hidden="true">#{{ index + 1 }}</span>
             <BaseInput
               v-model="backend.host"
+              :aria-label="t('serviceWizard.guide.host')"
               class="svc-port-backend-row__host"
               mono
               :placeholder="t('serviceFields.backends.hostPlaceholder')"
@@ -202,6 +204,7 @@
             />
             <BaseInput
               v-model="backend.port"
+              :aria-label="t('serviceWizard.guide.port')"
               class="svc-port-backend-row__port"
               input-type="number"
               inputmode="numeric"
@@ -281,6 +284,8 @@ const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
   entryAgentId: { type: String, default: '' },
+  simple: { type: Boolean, default: false },
+  placeholder: { type: String, default: '' },
   allowMultiple: { type: Boolean, default: true },
   showModeSwitch: { type: Boolean, default: false },
   showLoadBalancing: { type: Boolean, default: false },

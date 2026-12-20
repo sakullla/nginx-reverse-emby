@@ -146,12 +146,13 @@ export const steps = [
 
       await open('/services/new', L('发布服务', 'Publish Service'))
       await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 5000 })
-      await page.locator('[data-testid="service-path-preview-bar"]').waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="web-backend-url-0"] input').waitFor({ timeout: 5000 })
       await capture('services-composer-empty')
 
       // Scene preset + domain: submit unlocks immediately and non-blocking preview adds cert hint.
       await page.locator('[data-testid="wizard-template-webEmby"]').click()
       await page.locator('[data-testid="workbench-preset-banner"]').waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:8096')
       await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
       await waitSubmitReady()
       await page.locator('[data-testid="preview-bar-cert"]').waitFor({ timeout: 8000 })
@@ -163,6 +164,7 @@ export const steps = [
         await crossNodeBtn.click()
         await page.locator('[data-testid="wizard-service-agent-select"]').waitFor({ timeout: 4000 })
       }
+      await page.locator('[data-testid="workbench-advanced-toggle"]').click()
       const routingTrigger = page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger')
       await routingTrigger.click()
       await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
@@ -264,7 +266,7 @@ export const steps = [
 
       // Port forwarding: deduplicated 4 access mode cards + quick ports + hidden 0.0.0.0 listen host
       await open('/services/new?kind=port', L('发布服务', 'Publish Service'))
-      await page.locator('[data-testid="wizard-port-mode-range"]').waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="wizard-port-modes-toggle"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="workbench-quick-ports"]').waitFor({ timeout: 5000 })
       if (await page.locator('[data-testid="port-listen-host-input"]').isVisible().catch(() => false)) {
         throw new Error('port first screen: 0.0.0.0 listen_host should be hidden in advanced section by default')
@@ -275,6 +277,7 @@ export const steps = [
       await waitSubmitReady()
       await capture('services-composer-port')
 
+      await page.locator('[data-testid="wizard-port-modes-toggle"]').click()
       await page.locator('[data-testid="wizard-port-mode-range"]').click()
       await page.locator('[data-testid="port-listen-port-input"] input').fill('30000')
       await page.locator('[data-testid="port-listen-port-end-input"] input').fill('31500')
@@ -314,6 +317,8 @@ export const steps = [
           throw new Error('single node: the entry node choice should be hidden on first screen')
         }
         await page.locator('[data-testid="wizard-template-webNas"]').click()
+        await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:5000')
+        await page.locator('[data-testid="workbench-advanced-toggle"]').click()
         await page.locator('[data-testid="frontend-host-input"] input').fill('nas.example.com')
         await waitSubmitReady()
         await page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').click()

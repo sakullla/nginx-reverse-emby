@@ -25,7 +25,6 @@ export const WIZARD_TEMPLATES = Object.freeze([
       rillight_acceleration: true,
       proxy_redirect: true,
       pass_proxy_headers: false,
-      web_backends: [{ url: 'http://127.0.0.1:8096' }],
       tags_text: 'media'
     }
   },
@@ -38,7 +37,6 @@ export const WIZARD_TEMPLATES = Object.freeze([
       redirect_http_status: 301,
       rillight_acceleration: false,
       pass_proxy_headers: false,
-      web_backends: [{ url: 'http://127.0.0.1:5000' }],
       tags_text: 'nas'
     }
   },
@@ -51,7 +49,6 @@ export const WIZARD_TEMPLATES = Object.freeze([
       redirect_http_status: 301,
       rillight_acceleration: false,
       pass_proxy_headers: false,
-      web_backends: [{ url: 'http://127.0.0.1:8080' }],
       tags_text: 'web'
     }
   },
@@ -78,7 +75,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       listen_port: '2222',
       port_range_enabled: false,
       listen_port_end: '',
-      port_backends: [{ host: '127.0.0.1', port: '22' }],
+      port_backends: [{ host: '', port: '22' }],
       tags_text: 'ssh'
     }
   },
@@ -92,7 +89,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       listen_port: '25565',
       port_range_enabled: false,
       listen_port_end: '',
-      port_backends: [{ host: '127.0.0.1', port: '25565' }],
+      port_backends: [{ host: '', port: '25565' }],
       tags_text: 'game'
     }
   },
@@ -107,7 +104,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       port_range_enabled: true,
       listen_port_end: '30050',
       backend_port_mode: 'offset',
-      port_backends: [{ host: '127.0.0.1', port: '30000' }],
+      port_backends: [{ host: '', port: '30000' }],
       tags_text: 'range'
     }
   },
@@ -121,7 +118,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       listen_port: '3306',
       port_range_enabled: false,
       listen_port_end: '',
-      port_backends: [{ host: '127.0.0.1', port: '3306' }],
+      port_backends: [{ host: '', port: '3306' }],
       tags_text: 'database'
     }
   },
@@ -135,9 +132,9 @@ export const WIZARD_TEMPLATES = Object.freeze([
       listen_port: '443',
       port_range_enabled: false,
       listen_port_end: '',
-      sni_hosts_text: 'stream.example.com',
+      sni_hosts_text: '',
       sni_default: false,
-      port_backends: [{ host: '127.0.0.1', port: '8443' }],
+      port_backends: [{ host: '', port: '8443' }],
       tags_text: 'tls-sni'
     }
   },
@@ -230,12 +227,11 @@ export function applyPortQuickPreset(draft, presetId) {
   draft.protocol = 'tcp'
   draft.listen_mode = 'tcp'
   draft.port_range_enabled = false
-  draft.listen_port_end = ''
   if (!String(draft.listen_port ?? '').trim()) draft.listen_port = preset.listen_port
   const firstBackend = Array.isArray(draft.port_backends) && draft.port_backends[0]
     ? draft.port_backends[0]
     : { host: '', port: '' }
-  const nextHost = String(firstBackend.host || '').trim() || '127.0.0.1'
+  const nextHost = String(firstBackend.host || '').trim()
   const nextPort = String(firstBackend.port ?? '').trim() || preset.backend_port
   if (!Array.isArray(draft.port_backends) || draft.port_backends.length === 0) {
     draft.port_backends = [{ host: nextHost, port: nextPort }]
@@ -255,10 +251,10 @@ export function findWizardTemplate(templateId) {
  * leaving a template (another template or another type) does not carry its
  * presets along. Values the user edited stay.
  */
-export function revertWizardTemplate(draft, templateId) {
+export function revertWizardTemplate(draft, templateId, before = null) {
   const template = findWizardTemplate(templateId)
   if (!template || !draft) return false
-  const defaults = createEmptyDraft(template.kind)
+  const defaults = before || createEmptyDraft(template.kind)
   for (const [key, value] of Object.entries(template.patch)) {
     if (sameValue(draft[key], value)) draft[key] = cloneValue(defaults[key])
   }
@@ -449,7 +445,7 @@ export function pickDefaultEntryAgent(agents = [], lastId = readLastEntryAgent()
   if (!list.length) return ''
   const local = list.find((agent) => agent.id === 'local' && agent.status === 'online')
   if (local) return local.id
-  const last = lastId ? list.find((agent) => agent.id === lastId) : null
+  const last = lastId ? list.find((agent) => agent.id === lastId && agent.status === 'online') : null
   if (last) return last.id
   const online = list.find((agent) => agent.status === 'online')
   return (online || list[0]).id

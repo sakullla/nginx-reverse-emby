@@ -2,7 +2,7 @@
   <div class="svc-field-stack" data-testid="service-web-entry-field">
     <ServiceField
       v-if="showFrontendUrl"
-      :label="t('serviceFields.webEntry.frontendUrl')"
+      :label="simple ? t('serviceWizard.guide.domain') : t('serviceFields.webEntry.frontendUrl')"
       :description="t('serviceFields.webEntry.frontendUrlDesc')"
       :error="errors['entry.frontend_url']"
       :learn-more-href="SERVICE_DOC_LINKS.web"
@@ -23,7 +23,7 @@
             v-model="draft.frontend_host"
             class="svc-url-group__host"
             mono
-            :placeholder="t('serviceFields.webEntry.frontendUrlPlaceholder')"
+            :placeholder="simple ? 'media.example.com' : t('serviceFields.webEntry.frontendUrlPlaceholder')"
             :invalid="invalid"
             :aria-describedby="describedBy"
             data-testid="frontend-host-input"
@@ -32,6 +32,10 @@
         </div>
       </template>
     </ServiceField>
+
+    <p v-if="simple && !isHttps" class="svc-http-warning" role="status" data-testid="web-http-warning">
+      {{ t('serviceWizard.guide.httpWarning') }}
+    </p>
 
     <template v-if="showHttpsOptions && isHttps">
       <div v-if="showRedirect" class="svc-https-inline">
@@ -95,6 +99,7 @@ import { useI18n } from '../../../i18n'
 const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
+  simple: { type: Boolean, default: false },
   showFrontendUrl: { type: Boolean, default: true },
   showHttpsOptions: { type: Boolean, default: true },
   showRedirect: { type: Boolean, default: true },
@@ -124,7 +129,7 @@ const http3Options = computed(() => [
 ])
 
 function handleHostInput(raw) {
-  const value = String(raw || '')
+  const value = String(raw || '').trim()
   if (/^https:\/\//i.test(value)) {
     props.draft.frontend_protocol = 'https://'
     props.draft.frontend_host = value.slice(8)
@@ -147,6 +152,13 @@ function handleHostInput(raw) {
   grid-template-columns: 7.25rem minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
+}
+
+.svc-http-warning {
+  color: var(--color-warning-text);
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
 }
 
 .svc-https-inline {
@@ -184,7 +196,10 @@ function handleHostInput(raw) {
 }
 
 @media (max-width: 640px) {
-  .svc-url-group,
+  .svc-url-group {
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+  }
+
   .svc-grid-2 {
     grid-template-columns: minmax(0, 1fr);
   }
