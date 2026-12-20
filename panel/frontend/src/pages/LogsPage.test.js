@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import LogsPage from './LogsPage.vue'
 import { setLocale } from '../i18n'
@@ -75,7 +75,7 @@ function trackMount(options = {}) {
   const wrapper = mount(LogsPage, {
     attachTo: document.body,
     ...options,
-    global: { ...(options.global || {}), stubs: { NodePicker: NodePickerStub, ...(options.global?.stubs || {}) } }
+    global: { ...(options.global || {}), stubs: { RouterLink: RouterLinkStub, NodePicker: NodePickerStub, ...(options.global?.stubs || {}) } }
   })
   mountedWrappers.push(wrapper)
   return wrapper
@@ -1170,6 +1170,39 @@ describe('LogsPage', () => {
       'local',
       expect.objectContaining({ service_id: '', limit: 200 })
     )
+  })
+
+  it('does not fetch unrelated logs when a linked node or service is missing', async () => {
+    mockRoute.query = { service_id: '99' }
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-target-error"]').text()).toContain('服务')
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'service-detail', params: { id: '99' } })
+    expect(fetchServiceMock).toHaveBeenCalledTimes(1)
+    expect(fetchAgentAccessLogsMock).not.toHaveBeenCalled()
+
+    mockRoute.query = { agent_id: 'deleted' }
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-target-error"]').text()).toContain('节点')
+    expect(fetchAgentAccessLogsMock).not.toHaveBeenCalled()
+    mockRoute.query = { service_id: '12' }
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ service_id: '12' }))
+  })
+
+  it('ignores a service lookup that completes after the user switched targets', async () => {
+    let finish
+    fetchServiceMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    mockRoute.query = { service_id: '78' }
+    const wrapper = trackMount()
+    await flushPromises()
+    mockRoute.query = { service_id: '12' }
+    await flushPromises()
+    finish(null)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-target-error"]').exists()).toBe(false)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(1)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ service_id: '12' }))
   })
 
   it('targets remote entry_agent_id on initial /logs?service_id=18 mount', async () => {

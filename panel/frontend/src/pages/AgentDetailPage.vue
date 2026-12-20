@@ -1,4 +1,5 @@
 <template>
+  <ServiceReturnLink />
   <div v-if="agent" class="agent-detail">
     <AgentDetailHeader
       :agent="agent"
@@ -167,6 +168,7 @@
 </template>
 
 <script setup>
+import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'

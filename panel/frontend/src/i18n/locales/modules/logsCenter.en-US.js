@@ -1,5 +1,7 @@
 export default {
   logs: {
+    missingService: 'This service is missing or unavailable to you. Check the services list and try again.',
+    missingNode: 'This node is missing or unavailable to you. Check the node and try again.',
     desc: 'Browse node access logs, runtime logs and panel audit events.',
     filtersTitle: 'Filter logs',
     filterChip: '{label}: {value}',

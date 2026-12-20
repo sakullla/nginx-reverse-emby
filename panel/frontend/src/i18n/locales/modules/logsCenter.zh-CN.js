@@ -1,5 +1,7 @@
 export default {
   logs: {
+    missingService: '无法找到此服务或没有查看权限。请返回服务列表核对后重试。',
+    missingNode: '无法找到指定节点或没有查看权限。请核对节点后重试。',
     desc: '查看节点的访问日志、运行日志和面板操作审计。',
     filtersTitle: '筛选日志',
     filterChip: '{label}：{value}',

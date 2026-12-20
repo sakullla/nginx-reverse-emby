@@ -1,5 +1,6 @@
 <template>
   <div class="notifications-page" data-testid="notifications-page">
+    <ServiceReturnLink />
     <SettingsAlerts
       :embedded="false"
       :initial-service-id="initialServiceId"
@@ -9,6 +10,7 @@
 </template>
 
 <script setup>
+import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'

@@ -1,5 +1,6 @@
 <template>
   <div class="logs-page">
+    <ServiceReturnLink />
     <PageHeader :title="t('logs.title')" :description="t('logs.desc')">
       <template #actions>
         <button
@@ -44,8 +45,16 @@
     </div>
 
     <!-- Active Panel -->
+    <ErrorState
+      v-if="targetError && activeTab !== 'audit'"
+      data-testid="logs-target-error"
+      :title="targetError"
+      :retry-label="t('common.retry')"
+      @retry="handleRetryAgents"
+    />
     <AccessLogsPanel
-      v-if="activeTab === 'access'"
+      v-else-if="activeTab === 'access'"
+      :key="JSON.stringify([routeAgentId, initialServiceId])"
       ref="accessPanelRef"
       :agents="agents"
       :agents-error="agentsError"
@@ -63,6 +72,7 @@
 
     <RuntimeLogsPanel
       v-else-if="activeTab === 'runtime'"
+      :key="routeAgentId"
       ref="runtimePanelRef"
       :agents="agents"
       :agents-error="agentsError"
@@ -99,6 +109,8 @@
 import { computed, inject, onBeforeUpdate, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
+import ErrorState from '../components/base/ErrorState.vue'
+import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import {
   AccessLogsPanel,
   AuditLogsPanel,
@@ -106,7 +118,6 @@ import {
   RuntimeLogsPanel,
   buildServiceLookupMap,
   fetchLogNodes,
-  positiveIntString,
   resolvePreferredLogNode,
   safeApiFn
 } from '../components/logs'
@@ -130,8 +141,8 @@ function normalizeTab(raw) {
 
 const activeTab = ref(normalizeTab(route.query?.tab))
 const initialServiceId = computed(() => {
-  const raw = Array.isArray(route.query?.service_id) ? route.query.service_id[0] : route.query?.service_id
-  return positiveIntString(raw)
+  const raw = route.query?.service_id
+  return typeof raw === 'string' && /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? raw : ''
 })
 const routeAgentId = computed(() => {
   const raw = Array.isArray(route.query?.agent_id) ? route.query.agent_id[0] : route.query?.agent_id
@@ -344,84 +355,66 @@ watch(selectedAgentId, (id) => {
   loadNodeServices(id)
 })
 
-async function loadDeepLinkedService(serviceId) {
-  const fetchService = safeApiFn(panelApi, 'fetchService')
-  if (!serviceId || !fetchService) {
-    deepLinkedService.value = null
-    return null
-  }
-  try {
-    const service = await fetchService(serviceId)
-    deepLinkedService.value = service || null
-    return service || null
-  } catch {
-    deepLinkedService.value = null
-    return null
-  }
-}
-
-// Opening node: ?agent_id, else the deep-linked service's entry node, else
-// the local / first online / first node.
+// Never substitute the default node for a requested resource. Keep the
+// previous node out of the child panels while a new target resolves.
+const targetError = ref('')
+let targetRequest = 0
 async function resolveInitialAgent() {
+  const request = ++targetRequest
+  const serviceId = initialServiceId.value
+  const requestedNode = routeAgentId.value
+  const linked = Boolean(route.query?.service_id || requestedNode)
   agentsError.value = ''
+  targetError.value = ''
+  deepLinkedService.value = null
+  detailOpen.value = false
+  if (linked) {
+    selectAgent('')
+    nodeServices.value = []
+  }
   try {
-    if (routeAgentId.value) {
-      const [found] = await fetchLogNodes(panelApi, [routeAgentId.value], nodeLookup)
-      if (found) return selectAgent(found.id, found)
-    }
-    if (initialServiceId.value) {
-      const service = deepLinkedService.value || await loadDeepLinkedService(initialServiceId.value)
-      const entryId = String(service?.entry_agent_id || '').trim()
-      if (entryId) {
-        const [found] = await fetchLogNodes(panelApi, [entryId], nodeLookup)
-        if (found) return selectAgent(found.id, found)
+    if (linked) {
+      const service = serviceId ? await panelApi.fetchService(serviceId) : null
+      if (request !== targetRequest) return false
+      if (route.query?.service_id && (!service || String(service.id) !== serviceId)) {
+        throw new Error(t('logs.missingService'))
       }
+      const id = requestedNode || String(service?.entry_agent_id || '').trim()
+      const nodes = id ? await fetchLogNodes(panelApi, [id], nodeLookup) : []
+      if (request !== targetRequest) return false
+      const found = nodes.find(node => node.id === id)
+      if (!found) throw new Error(t('logs.missingNode'))
+      deepLinkedService.value = service
+      return selectAgent(found.id, found)
     }
     const preferred = await resolvePreferredLogNode(panelApi, nodeLookup)
+    if (request !== targetRequest) return false
     return selectAgent(preferred?.id || '', preferred)
   } catch (err) {
-    agentsError.value = agentErrorMessage(err)
+    if (request !== targetRequest) return false
+    if (linked) targetError.value = [403, 404].includes(err?.response?.status ?? err?.status)
+      ? t(serviceId && !requestedNode ? 'logs.missingService' : 'logs.missingNode')
+      : agentErrorMessage(err)
+    else agentsError.value = agentErrorMessage(err)
     handlePollPause()
     return false
   }
 }
 
-watch(
-  () => [routeAgentId.value, initialServiceId.value],
-  async ([nextRouteAgent, nextServiceId], [prevRouteAgent, prevServiceId]) => {
-    if (nextRouteAgent && nextRouteAgent !== prevRouteAgent) {
-      try {
-        const [found] = await fetchLogNodes(panelApi, [nextRouteAgent], nodeLookup)
-        if (found) {
-          selectAgent(found.id, found)
-          return
-        }
-      } catch {
-        // Keep the current node.
-      }
-    }
-    if (nextServiceId && nextServiceId !== prevServiceId) {
-      const service = await loadDeepLinkedService(nextServiceId)
-      const entryId = String(service?.entry_agent_id || '').trim()
-      if (entryId && !nextRouteAgent) selectAgent(entryId)
-    }
-  }
-)
+watch([routeAgentId, () => route.query?.service_id], resolveInitialAgent)
 
 async function handleRetryAgents() {
   const prevId = selectedAgentId.value
   const ok = await resolveInitialAgent()
-  if (ok && selectedAgentId.value && selectedAgentId.value === prevId) {
+  if (ok && !initialServiceId.value && !routeAgentId.value && selectedAgentId.value && selectedAgentId.value === prevId) {
     activePanelRef()?.refresh?.()
   }
 }
 
-onMounted(async () => {
-  if (initialServiceId.value) await loadDeepLinkedService(initialServiceId.value)
-  await resolveInitialAgent()
-})
+onMounted(resolveInitialAgent)
 
 onUnmounted(() => {
+  targetRequest++
   clearAutoRefreshTimer()
 })
 </script>

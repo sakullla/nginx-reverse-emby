@@ -1,5 +1,6 @@
 <template>
   <div class="certs-page" :class="{ 'certs-page--bulk-active': bulkBarVisible }">
+    <ServiceReturnLink />
     <CertificateCenterChrome
       domain="public"
       :title="t('infra.certs.title')"
@@ -223,6 +224,7 @@
 </template>
 
 <script setup>
+import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'

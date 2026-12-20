@@ -182,7 +182,32 @@ const contentScrollPositions = new Map()
 
 function storeContentScroll(route) {
   const el = document.querySelector(CONTENT_SELECTOR)
-  if (el) contentScrollPositions.set(route.fullPath, el.scrollTop)
+  if (!el) return
+  contentScrollPositions.delete(route.fullPath)
+  contentScrollPositions.set(route.fullPath, el.scrollTop)
+  if (contentScrollPositions.size > 100) contentScrollPositions.delete(contentScrollPositions.keys().next().value)
+}
+
+// Vue Router's { el, top } scrolls the window, not the nested panel.
+// A returning list may need one more render before it can scroll that far.
+let stopRestoring
+function restoreContentScroll(el, top) {
+  el.scrollTop = top
+  if (el.scrollTop >= top || !el.firstElementChild || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(() => {
+    el.scrollTop = top
+    if (el.scrollTop >= top) stop()
+  })
+  const timer = setTimeout(stop, 3000)
+  function stop() {
+    observer.disconnect()
+    clearTimeout(timer)
+    for (const event of ['wheel', 'touchstart', 'keydown', 'pointerdown']) el.removeEventListener(event, stop)
+    if (stopRestoring === stop) stopRestoring = null
+  }
+  stopRestoring = stop
+  for (const event of ['wheel', 'touchstart', 'keydown', 'pointerdown']) el.addEventListener(event, stop, { passive: true })
+  observer.observe(el.firstElementChild)
 }
 
 const router = createRouter({
@@ -191,11 +216,16 @@ const router = createRouter({
   scrollBehavior(to, from, savedPosition) {
     // The login/setup pages render outside AppShell — no .content container to scroll.
     if (to.name === 'login' || to.name === 'setup') return false
+    const content = document.querySelector(CONTENT_SELECTOR)
+    if (!content) return false
     if (savedPosition) {
-      return { el: CONTENT_SELECTOR, top: contentScrollPositions.get(to.fullPath) ?? 0 }
+      restoreContentScroll(content, contentScrollPositions.get(to.fullPath) ?? 0)
+    } else if (to.hash) {
+      document.getElementById(to.hash.slice(1))?.scrollIntoView({ behavior: 'smooth' })
+    } else if (to.path !== from.path) {
+      content.scrollTop = 0
     }
-    if (to.hash) return { el: to.hash, behavior: 'smooth' }
-    return { el: CONTENT_SELECTOR, top: 0 }
+    return false
   }
 })
 
@@ -350,6 +380,7 @@ export async function authGuard(to, from) {
 }
 
 router.beforeEach((to, from) => {
+  stopRestoring?.()
   storeContentScroll(from)
 })
 
