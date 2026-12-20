@@ -112,6 +112,7 @@ func trafficScopes(t *testing.T, db *gorm.DB) map[string]uint64 {
 }
 
 func TestServiceCenterMigrationConvertsLegacyDataset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	store := newMigrationStore(t, root)
@@ -258,6 +259,7 @@ func assertSameJSON(t *testing.T, label string, want, got any) {
 }
 
 func TestServiceCenterMigrationRunsOnceAndAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	store := newMigrationStore(t, root)
@@ -406,6 +408,7 @@ func TestServiceCenterMigrationFailureKeepsPreMigrationState(t *testing.T) {
 }
 
 func TestServiceCenterMigrationRefusesToRunWithoutBackup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	store := newMigrationStore(t, root)
@@ -430,6 +433,7 @@ func TestServiceCenterMigrationRefusesToRunWithoutBackup(t *testing.T) {
 }
 
 func TestServiceCenterMigrationOfEmptyDatabaseNeedsNoBackup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	store := newMigrationStore(t, root)
@@ -446,6 +450,7 @@ func TestServiceCenterMigrationOfEmptyDatabaseNeedsNoBackup(t *testing.T) {
 }
 
 func TestMigrateStorageCopiesServicesAndListenerOwnership(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sourceRoot := t.TempDir()
 	source := newMigrationStore(t, sourceRoot)
@@ -488,6 +493,7 @@ func TestMigrateStorageCopiesServicesAndListenerOwnership(t *testing.T) {
 }
 
 func TestMigrateStorageOfUnmigratedSourceKeepsAccessServicesForTargetMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	source := newMigrationStore(t, t.TempDir())
 	data := seedLegacyDataset(t, source)
@@ -551,6 +557,7 @@ func assertServicesProjectRules(t *testing.T, services []storage.Service, data l
 // B3b stops creating the rule-era tables: migrate-storage must still deliver
 // the rows instead of skipping them.
 func TestServiceCenterMigrationConvertsLegacyRowsCopiedIntoMarkedTarget(t *testing.T) {
+	t.Parallel()
 	for _, dropTargetLegacyTables := range []bool{false, true} {
 		name := "legacy tables present"
 		if dropTargetLegacyTables {
@@ -812,6 +819,7 @@ func TestServiceCenterMigrationAcceptsConcurrentlyCommittedMigration(t *testing.
 // HTTP frontend binding, overlapping L4 port) are converted inside the
 // guarded increment and reported as warnings.
 func TestServiceCenterMigrationIncrementReportsEntryConflicts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	store := newMigrationStore(t, root)
@@ -912,6 +920,7 @@ func TestServiceCenterMigrationDropToleratesConcurrentlyDroppedTables(t *testing
 // on the same agent. The moved rule's traffic history, resource binding and
 // quota allocation follow it to its new ID; the kept rule keeps its own.
 func TestServiceCenterMigrationFirstConversionMovesReassignedOwnership(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	store := newMigrationStore(t, root)

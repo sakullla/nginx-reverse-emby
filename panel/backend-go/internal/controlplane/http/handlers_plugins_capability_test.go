@@ -373,7 +373,7 @@ func (stubCapabilityMarketplaceAPI) AuditSourceFailure(context.Context, string, 
 func TestHandlePluginCapabilitiesStatusMarketplaceUnavailableAndFallback(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +465,7 @@ func TestHandlePluginCapabilitiesStatusMarketplaceUnavailableAndFallback(t *test
 func TestHandlePluginCapabilitiesStatusStatesPoliciesAndFiltering(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +626,7 @@ func TestHandlePluginCapabilitiesStatusStatesPoliciesAndFiltering(t *testing.T) 
 func TestHandlePluginCapabilitiesStatusValidationAndAuthErrors(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +689,7 @@ func TestHandlePluginCapabilitiesStatusValidationAndAuthErrors(t *testing.T) {
 func TestHandlePluginCapabilitiesStatusExtensionPointAndRBAC(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +807,7 @@ func TestHandlePluginCapabilitiesStatusExtensionPointAndRBAC(t *testing.T) {
 func TestHandlePluginCapabilitiesStatusRejectsCustomSourceFallback(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -854,7 +854,7 @@ func TestHandlePluginCapabilitiesStatusRejectsCustomSourceFallback(t *testing.T)
 func TestHandlePluginCapabilitiesStatusDegradedAndApplyingStates(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}

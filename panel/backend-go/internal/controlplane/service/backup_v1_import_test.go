@@ -75,14 +75,11 @@ func newBackupTestConfig(t *testing.T) config.Config {
 
 func newBackupTestStore(t *testing.T, cfg config.Config) *storage.GormStore {
 	t.Helper()
-	store, err := storage.NewSQLiteStore(cfg.DataDir, cfg.LocalAgentID)
+	store, err := newServiceSQLiteStore(t, cfg.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.EnsureServicesSchema(context.Background()); err != nil {
-		t.Fatalf("EnsureServicesSchema() error = %v", err)
-	}
 	return store
 }
 
@@ -239,6 +236,7 @@ func canonicalBackupJSON(t *testing.T, content []byte) string {
 // the rule-era exporter (ExportLegacyV1Backup) writes for the legacytest
 // dataset. Set NRE_UPDATE_BACKUP_V1_FIXTURE=1 to regenerate it.
 func TestBackupV1FixtureIsRuleEraExport(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	cfg := newBackupTestConfig(t)
 	store := newBackupTestStore(t, cfg)
@@ -362,6 +360,7 @@ var backupV1UnconvertibleRules = map[int]string{
 }
 
 func TestBackupV1ImportConvertsRulesLikeMigration(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	archive := loadBackupV1Fixture(t)
 	dataset := backupLegacyDataset()
@@ -498,6 +497,7 @@ func TestBackupV1ImportConvertsRulesLikeMigration(t *testing.T) {
 }
 
 func TestBackupV1ImportRemapsIDsAndAgents(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	archive := loadBackupV1Fixture(t)
 	cfg := newBackupTestConfig(t)

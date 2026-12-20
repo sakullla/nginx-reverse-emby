@@ -46,7 +46,7 @@ func (s *stubRemoteLogSession) Close() error { return nil }
 func newT7TestRouter(t *testing.T, metricsToken string, configureVault func(*secrets.Vault)) (http.Handler, *storage.SQLiteStore, *service.TaskService) {
 	t.Helper()
 	dataDir := newWritableTestDataDir(t)
-	store, err := storage.NewSQLiteStore(dataDir, "local")
+	store, err := newHTTPTestSQLiteStore(t, dataDir)
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)
 	}

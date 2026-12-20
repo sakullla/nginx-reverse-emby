@@ -18,9 +18,14 @@ var serviceSQLiteFixture struct {
 }
 
 // Service scenarios need independent durable stores, but do not test schema
-// migration. Bootstrap once, then copy the closed database for each fixture.
-// Keep the normal SQLite settings so persistence and lifecycle assertions still
-// exercise the production store. Migration coverage remains in storage tests.
+// migration or filesystem fsync durability. Bootstrap once with fast test
+// pragmas, then copy the closed database for each fixture. Schema migration
+// and WAL durability coverage remain in storage tests.
+func serviceSQLiteTestDSN(root string) string {
+	return filepath.Join(root, "panel.db") +
+		"?_pragma=journal_mode(MEMORY)&_pragma=synchronous(OFF)&_pragma=busy_timeout(5000)&_pragma=cache_size(-16384)&_pragma=temp_store(MEMORY)"
+}
+
 func newServiceSQLiteStore(t *testing.T, root string) (*storage.GormStore, error) {
 	t.Helper()
 	serviceSQLiteFixture.once.Do(func() {
@@ -30,7 +35,13 @@ func newServiceSQLiteStore(t *testing.T, root string) (*storage.GormStore, error
 			return
 		}
 		defer os.RemoveAll(templateRoot)
-		store, err := storage.NewSQLiteStore(templateRoot, "local")
+		store, err := storage.NewStore(storage.StoreConfig{
+			Driver:              "sqlite",
+			DSN:                 serviceSQLiteTestDSN(templateRoot),
+			DataRoot:            templateRoot,
+			LocalAgentID:        "local",
+			TrafficStatsEnabled: true,
+		})
 		if err != nil {
 			serviceSQLiteFixture.err = err
 			return
@@ -51,7 +62,7 @@ func newServiceSQLiteStore(t *testing.T, root string) (*storage.GormStore, error
 		return nil, err
 	}
 	return storage.NewStore(storage.StoreConfig{
-		Driver: "sqlite", DataRoot: root, LocalAgentID: "local",
+		Driver: "sqlite", DSN: serviceSQLiteTestDSN(root), DataRoot: root, LocalAgentID: "local",
 		TrafficStatsEnabled: true, SkipBootstrapSchema: true,
 	})
 }

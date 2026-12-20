@@ -161,7 +161,8 @@ func TestAgentListSnapshotOnSQLite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite agent list scenario runs in the full test tier")
 	}
-	sqlite, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	t.Parallel()
+	sqlite, err := newServiceSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

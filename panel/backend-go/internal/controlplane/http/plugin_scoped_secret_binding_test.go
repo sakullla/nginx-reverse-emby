@@ -7,14 +7,13 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 func TestRouterBindsResolvedProductionSecretService(t *testing.T) {
 	var bound AgentPluginSecretService
 	called := 0
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -76,9 +76,7 @@ func datasetHostRuntimeClient(t *testing.T, manager *PluginCapabilityManager, ca
 	if err := os.WriteFile(cookie, []byte("dataset-test-credential"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(sdk.EnvPluginHostEndpoint, "unix:"+socket)
-	t.Setenv("NRE_PLUGIN_COOKIE_FILE", cookie)
-	client, err := sdk.NewHostRuntimeClientFromEnvironment()
+	client, err := sdk.NewHostRuntimeClient("unix:"+socket, cookie)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +84,7 @@ func datasetHostRuntimeClient(t *testing.T, manager *PluginCapabilityManager, ca
 }
 
 func TestDatasetServiceRefreshIntegrityAndMissingClassPreserveActiveVersion(t *testing.T) {
+	t.Parallel()
 	service, auth := datasetServiceFixture(t)
 	good := datasetServiceCIDR("cn-44")
 	var bad atomic.Bool
@@ -166,6 +165,7 @@ func TestDatasetServiceRefreshIntegrityAndMissingClassPreserveActiveVersion(t *t
 }
 
 func TestDatasetServicePrivateSourceAndRegisteredHostOperationsRequireAuthority(t *testing.T) {
+	t.Parallel()
 	service, auth := datasetServiceFixture(t)
 	data := datasetServiceCIDR("cn-44")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(data) }))
@@ -236,6 +236,7 @@ func TestDatasetServicePrivateSourceAndRegisteredHostOperationsRequireAuthority(
 }
 
 func TestDatasetFetchRejectsUnapprovedRedirectAndChecksum(t *testing.T) {
+	t.Parallel()
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("payload")) }))
 	defer target.Close()
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -254,6 +255,7 @@ func TestDatasetFetchRejectsUnapprovedRedirectAndChecksum(t *testing.T) {
 }
 
 func TestDatasetSDKControlAcknowledgementAndDurableReplayKeepOperationID(t *testing.T) {
+	t.Parallel()
 	service, administrator := datasetServiceFixture(t)
 	manager := &PluginCapabilityManager{store: service.store, datasets: service, operationLocks: make(map[string]*pluginCapabilityOperationLock)}
 	caller := pluginhost.Candidate{InstanceID: "controller", ResourceGroupID: "default", Identity: pluginhost.Identity{PluginID: "dataset-controller", Generation: "generation-1", Scopes: []string{string(sdk.CapabilityDatasetManage)}}, Grants: []string{string(sdk.CapabilityDatasetManage)}}

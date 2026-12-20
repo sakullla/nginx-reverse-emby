@@ -938,7 +938,8 @@ func TestServiceCenterRevisionCommitterOnSQLite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite-backed service center persistence runs in the full test tier")
 	}
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	t.Parallel()
+	store, err := newServiceSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1015,7 +1016,8 @@ func TestServiceCenterPortRangeQuotaOnSQLite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite-backed quota accounting runs in the full test tier")
 	}
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	t.Parallel()
+	store, err := newServiceSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

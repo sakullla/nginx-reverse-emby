@@ -38,6 +38,7 @@ func storeDatasetFixture(t *testing.T, store *GormStore, revision, prefix string
 }
 
 func TestDatasetRevisionArtifactsBindIssuedSnapshotAndProtectOfflineLastGood(t *testing.T) {
+	t.Parallel()
 	store, err := newStorageTestSQLiteStore(t, t.TempDir(), "local", true)
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +123,7 @@ func TestDatasetRevisionArtifactsBindIssuedSnapshotAndProtectOfflineLastGood(t *
 }
 
 func TestDatasetNodeStatusFollowsEffectiveTargetExpansion(t *testing.T) {
+	t.Parallel()
 	for _, policyFace := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new RPC target", true: "new policy node"}[policyFace], func(t *testing.T) {
 			store := newTrafficTestStore(t, true)
@@ -176,6 +178,7 @@ func TestDatasetNodeStatusFollowsEffectiveTargetExpansion(t *testing.T) {
 }
 
 func TestDatasetVersionHistoryRetentionAndImmutableMetadata(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store, err := newStorageTestSQLiteStore(t, root, "local", true)
 	if err != nil {
@@ -215,6 +218,7 @@ func TestDatasetVersionHistoryRetentionAndImmutableMetadata(t *testing.T) {
 }
 
 func TestDatasetSourceWriteRechecksOwnerAfterConcurrentAbsenceReads(t *testing.T) {
+	t.Parallel()
 	store, err := newStorageTestSQLiteStore(t, t.TempDir(), "local", true)
 	if err != nil {
 		t.Fatal(err)
@@ -255,6 +259,7 @@ func TestDatasetSourceWriteRechecksOwnerAfterConcurrentAbsenceReads(t *testing.T
 }
 
 func TestDatasetFinalUnbindReportsPendingRemovalUntilAcknowledged(t *testing.T) {
+	t.Parallel()
 	for _, agentID := range []string{"local", "online-edge"} {
 		t.Run(agentID, func(t *testing.T) {
 			store, err := newStorageTestSQLiteStore(t, t.TempDir(), "local", true)

@@ -12,7 +12,7 @@ import (
 
 func newL4PluginFixture(t *testing.T, agentCaps string) (*PluginCapabilityManager, *ServiceL4RuleAPI, pluginhost.Candidate) {
 	t.Helper()
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	store, err := newServiceSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

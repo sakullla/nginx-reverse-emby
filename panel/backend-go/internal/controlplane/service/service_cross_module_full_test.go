@@ -18,7 +18,8 @@ func newCrossModuleStore(t *testing.T) (*storage.GormStore, context.Context) {
 	if testing.Short() {
 		t.Skip("SQLite-backed cross-module scenarios run in the full test tier")
 	}
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	t.Parallel()
+	store, err := newServiceSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

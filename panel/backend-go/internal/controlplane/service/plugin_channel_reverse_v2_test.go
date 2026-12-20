@@ -38,7 +38,7 @@ func (f *fakeV2ChannelDispatcher) DispatchAgentTask(_ context.Context, agentID, 
 
 func newV2ChannelFixture(t *testing.T, entryCaps, exitCaps string) (*PluginCapabilityManager, *fakeV2ChannelDispatcher, pluginhost.Candidate) {
 	t.Helper()
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	store, err := newServiceSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

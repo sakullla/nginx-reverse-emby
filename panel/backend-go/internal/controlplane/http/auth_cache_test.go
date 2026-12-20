@@ -77,7 +77,7 @@ func newAuthCacheHarness(t *testing.T) authCacheHarness {
 		t.Skip("SQLite-backed authentication scenarios run in the full test tier")
 	}
 	ctx := t.Context()
-	base, err := storage.NewSQLiteStore(newWritableTestDataDir(t), "local")
+	base, err := newHTTPTestSQLiteStore(t, newWritableTestDataDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

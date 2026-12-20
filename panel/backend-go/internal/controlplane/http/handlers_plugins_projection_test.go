@@ -310,7 +310,7 @@ func pluginBackendJSON(t *testing.T, instanceID string) string {
 func TestHandlePluginsProjectsPublishedEntriesAndRBACFiltering(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newHTTPTestSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}

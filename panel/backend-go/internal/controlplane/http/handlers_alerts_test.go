@@ -15,7 +15,8 @@ import (
 )
 
 func TestAlertHandlersCRUDTestDeliveryAndRedaction(t *testing.T) {
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	t.Parallel()
+	store, err := newHTTPTestSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewSQLiteStore failed: %v", err)
 	}
@@ -145,7 +146,8 @@ func TestAlertHandlersCRUDTestDeliveryAndRedaction(t *testing.T) {
 }
 
 func TestAlertHandlersClearDeliveriesAndAuditClassification(t *testing.T) {
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	t.Parallel()
+	store, err := newHTTPTestSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewSQLiteStore failed: %v", err)
 	}

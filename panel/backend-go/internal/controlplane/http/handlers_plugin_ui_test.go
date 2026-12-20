@@ -13,7 +13,6 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 func pluginDeclaration() pluginhost.Declaration {
@@ -338,7 +337,7 @@ func TestPluginUIMountAcceptsPanelTokenCookie(t *testing.T) {
 
 func TestPluginUIMountProjectsRealCanWriteAndStripsForgedHeader(t *testing.T) {
 	ctx := t.Context()
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	store, err := newHTTPTestSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

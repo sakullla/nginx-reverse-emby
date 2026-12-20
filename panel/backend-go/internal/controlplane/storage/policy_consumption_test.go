@@ -26,6 +26,7 @@ import (
 )
 
 func TestPolicyConsumptionCopyDefaultMigrationRows(t *testing.T) {
+	t.Parallel()
 	for _, populated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "populated"}[populated], func(t *testing.T) {
 			source, target := newTrafficTestStore(t, true), newTrafficTestStore(t, true)
@@ -92,6 +93,7 @@ func TestPolicyConsumptionCopyDefaultMigrationRows(t *testing.T) {
 }
 
 func TestPolicyConsumptionEmptyTargetsProtectVersionUntilUnbind(t *testing.T) {
+	t.Parallel()
 	store := newTrafficTestStore(t, true)
 	consumptionWritableCache(t, store)
 	instance := consumptionStoreInstance(t, store, "rpc-probe", false, `[]`)
@@ -145,6 +147,7 @@ func TestPolicyConsumptionEmptyTargetsProtectVersionUntilUnbind(t *testing.T) {
 }
 
 func TestPolicyConsumptionTargetExpansionFollowsExecutionFace(t *testing.T) {
+	t.Parallel()
 	for _, policyFace := range []bool{false, true} {
 		t.Run(map[bool]string{false: "Agent RPC", true: "control-plane RPC and Agent policy"}[policyFace], func(t *testing.T) {
 			store := newTrafficTestStore(t, true)
@@ -209,6 +212,7 @@ func TestPolicyConsumptionTargetExpansionFollowsExecutionFace(t *testing.T) {
 }
 
 func TestPolicyConsumptionManagedEntryCleanupAndInstanceIncarnation(t *testing.T) {
+	t.Parallel()
 	store := newTrafficTestStore(t, true)
 	consumptionWritableCache(t, store)
 	if err := store.SaveAgent(t.Context(), AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {

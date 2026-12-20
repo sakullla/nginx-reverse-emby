@@ -342,7 +342,7 @@ func TestPKITransportMigrationRestoreRollsBackIfFenceExpiresBeforeCommit(t *test
 	store, fence, _, now := newPKITransportMigrationStore(t, pkicrypto.P256)
 	ctx := t.Context()
 	stagePath := stagePKITransportMigrationBackup(t, store)
-	setTransportMigrationLeaseDeadline(t, store, &fence, time.Now().UTC().Add(2*time.Second))
+	setTransportMigrationLeaseDeadline(t, store, &fence, time.Now().UTC().Add(250*time.Millisecond))
 	reachedSwap := false
 	rolledBack := false
 	err := store.ActivatePKISQLiteRestoreBundle(ctx, PKISQLiteRestoreBundle{
@@ -375,8 +375,7 @@ func setTransportMigrationLeaseDeadline(t *testing.T, store *GormStore, fence *P
 
 func newPKITransportMigrationStore(t *testing.T, profile string) (*GormStore, PKILeaseFence, PKIAuthorityRow, time.Time) {
 	t.Helper()
-	root := t.TempDir()
-	store := openPKITransportMigrationStore(t, StoreConfig{DSN: filepath.Join(root, "panel.db"), DataRoot: root})
+	store := newStorageMigrationTestStore(t, "local")
 	fence, authority, now := seedPKITransportMigrationStore(t, store, profile)
 	return store, fence, authority, now
 }

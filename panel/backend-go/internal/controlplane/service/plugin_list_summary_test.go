@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -327,11 +327,25 @@ func seedCustomMarketplaceSourceWithSnapshot(t *testing.T, root string, store *s
 func TestPluginListForActorSummaryProjectionAndRBAC(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newServiceSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
+
+	// Write-path PluginSummary / PluginDetail omit nil projection fields.
+	emptySummary := pluginSummary(storage.InstalledPluginRow{
+		PluginID:            "demo",
+		ActivePackageDigest: strings.Repeat("a", 64),
+		DesiredLifecycle:    "enabled",
+		CurrentLifecycle:    "enabled",
+	})
+	if raw, err := json.Marshal(emptySummary); err != nil || strings.Contains(string(raw), `"summary"`) {
+		t.Fatalf("write-path PluginSummary must omit nil summary: %s (%v)", raw, err)
+	}
+	if raw, err := json.Marshal(PluginDetail{Plugin: emptySummary}); err != nil || strings.Contains(string(raw), `"available_update"`) {
+		t.Fatalf("PluginDetail must omit nil available_update: %s (%v)", raw, err)
+	}
 
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-a", Name: "Edge A"}); err != nil {
 		t.Fatal(err)
@@ -527,7 +541,7 @@ func TestPluginListForActorSummaryProjectionAndRBAC(t *testing.T) {
 func TestPluginAvailableUpdateFromCachedSnapshotsAndFaultTolerance(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	store, err := storage.NewSQLiteStore(root, "local")
+	store, err := newServiceSQLiteStore(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -988,45 +1002,31 @@ func TestPluginAgentStatusAbnormalPrefersRuntimeStateOverSharedInstanceState(t *
 	}
 }
 
-func TestPluginSummaryWriteContractOmitsListSummary(t *testing.T) {
-	t.Parallel()
-	summary := pluginSummary(storage.InstalledPluginRow{
-		PluginID:            "demo",
-		ActivePackageDigest: strings.Repeat("a", 64),
-		DesiredLifecycle:    "enabled",
-		CurrentLifecycle:    "enabled",
-	})
-	encodedSummary, err := json.Marshal(summary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(encodedSummary), `"summary"`) {
-		t.Fatalf("write-path PluginSummary must omit nil summary, got %s", encodedSummary)
-	}
-
-	detail := PluginDetail{Plugin: summary}
-	encodedDetail, err := json.Marshal(detail)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(encodedDetail), `"available_update"`) {
-		t.Fatalf("PluginDetail must omit nil available_update, got %s", encodedDetail)
-	}
+var testELFArtifactCache struct {
+	once sync.Once
+	data []byte
+	err  error
 }
-
-// Keep unused context import check clean when future subtests use context directly.
-var _ context.Context
 
 func readTestELFArtifact(t *testing.T) ([]byte, error) {
 	t.Helper()
-	for _, candidate := range []string{"/bin/true", "/usr/bin/true"} {
-		if data, err := os.ReadFile(candidate); err == nil && len(data) > 0 {
-			return data, nil
+	testELFArtifactCache.once.Do(func() {
+		candidates := []string{"/bin/true", "/usr/bin/true"}
+		if runtime.GOOS == "windows" {
+			candidates = []string{filepath.Join(os.Getenv("SystemRoot"), "System32", "where.exe")}
 		}
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	return os.ReadFile(exe)
+		for _, candidate := range candidates {
+			if data, err := os.ReadFile(candidate); err == nil && len(data) > 0 {
+				testELFArtifactCache.data = data
+				return
+			}
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			testELFArtifactCache.err = err
+			return
+		}
+		testELFArtifactCache.data, testELFArtifactCache.err = os.ReadFile(exe)
+	})
+	return testELFArtifactCache.data, testELFArtifactCache.err
 }

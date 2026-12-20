@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,74 @@ import (
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"go.yaml.in/yaml/v4"
 )
+
+var policyConsumptionStaticAssets struct {
+	once     sync.Once
+	wasm     []byte
+	rpc      []byte
+	rpcPath  string
+	key      *mldsa.PrivateKey
+	lock     marketplace.OfficialMarketLock
+	lockData []byte
+	err      error
+}
+
+const policyConsumptionSignerID = "official-policy-consumption-fixture"
+
+func loadPolicyConsumptionStaticAssets(t *testing.T) (wasm, rpc []byte, rpcPath string, key *mldsa.PrivateKey, lock marketplace.OfficialMarketLock, lockData []byte) {
+	t.Helper()
+	policyConsumptionStaticAssets.once.Do(func() {
+		wasmHex, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "plugin-sdk", "policy", "v1", "testdata", "compatible_guest.wasm.hex"))
+		if err != nil {
+			policyConsumptionStaticAssets.err = err
+			return
+		}
+		wasmBytes, err := hex.DecodeString(strings.TrimSpace(string(wasmHex)))
+		if err != nil {
+			policyConsumptionStaticAssets.err = err
+			return
+		}
+		nativePath := "/bin/true"
+		pluginName := "plugin"
+		if runtime.GOOS == "windows" {
+			nativePath = filepath.Join(os.Getenv("SystemRoot"), "System32", "where.exe")
+			pluginName += ".exe"
+		}
+		rpcBytes, err := os.ReadFile(nativePath)
+		if err != nil {
+			policyConsumptionStaticAssets.err = err
+			return
+		}
+		k, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			policyConsumptionStaticAssets.err = err
+			return
+		}
+		source := marketplace.OfficialSource()
+		l := marketplace.OfficialMarketLock{
+			SchemaVersion: 1, Repository: source.URL, RefKind: source.RefKind, RefName: source.RefName,
+			SDKABIs: []string{pluginsdk.PolicyABIV1, pluginsdk.RPCABIV1}, SignatureKeyID: plugins.OfficialSignatureKeyID,
+			PostQuantumSigner: &marketplace.OfficialMarketSigner{
+				KeyID: policyConsumptionSignerID, PublicKey: base64.StdEncoding.EncodeToString(k.Public().(*mldsa.PublicKey).Bytes()),
+			},
+		}
+		ld, err := yaml.Marshal(l)
+		if err != nil {
+			policyConsumptionStaticAssets.err = err
+			return
+		}
+		policyConsumptionStaticAssets.wasm = wasmBytes
+		policyConsumptionStaticAssets.rpc = rpcBytes
+		policyConsumptionStaticAssets.rpcPath = "artifacts/" + runtime.GOOS + "-" + runtime.GOARCH + "/" + pluginName
+		policyConsumptionStaticAssets.key = k
+		policyConsumptionStaticAssets.lock = l
+		policyConsumptionStaticAssets.lockData = ld
+	})
+	if policyConsumptionStaticAssets.err != nil {
+		t.Fatal(policyConsumptionStaticAssets.err)
+	}
+	return policyConsumptionStaticAssets.wasm, policyConsumptionStaticAssets.rpc, policyConsumptionStaticAssets.rpcPath, policyConsumptionStaticAssets.key, policyConsumptionStaticAssets.lock, policyConsumptionStaticAssets.lockData
+}
 
 func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabilityManager, pluginhost.Candidate) {
 	t.Helper()
@@ -55,27 +124,9 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 		instanceID = "routing-default"
 	}
 	cacheRoot := filepath.Join(root, "plugins", "packages")
-	wasmHex, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "plugin-sdk", "policy", "v1", "testdata", "compatible_guest.wasm.hex"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wasm, err := hex.DecodeString(strings.TrimSpace(string(wasmHex)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	wasm, rpc, rpcPath, key, lock, lockData := loadPolicyConsumptionStaticAssets(t)
 	wasmDigest := sha256.Sum256(wasm)
-	nativePath := "/bin/true"
-	pluginName := "plugin"
-	if runtime.GOOS == "windows" {
-		nativePath = filepath.Join(os.Getenv("SystemRoot"), "System32", "where.exe")
-		pluginName += ".exe"
-	}
-	rpc, err := os.ReadFile(nativePath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	rpcDigest := sha256.Sum256(rpc)
-	rpcPath := "artifacts/" + runtime.GOOS + "-" + runtime.GOARCH + "/" + pluginName
 	artifacts := []plugins.Artifact{
 		{Path: rpcPath, SHA256: hex.EncodeToString(rpcDigest[:]), Size: int64(len(rpc)), Mode: "executable", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH},
 		{Path: "artifacts/policy.wasm", SHA256: hex.EncodeToString(wasmDigest[:]), Size: int64(len(wasm)), Mode: "wasm"},
@@ -112,7 +163,7 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 		manifest.Artifacts = manifest.Artifacts[:1]
 		manifest.ExtensionPoints = []string{pluginsdk.ExtensionUIRoute}
 	}
-	projected, projectedArtifacts := signedPolicyConsumptionPackage(t, store, root, cacheRoot, manifest, rpcPath, rpc, wasm, now)
+	projected, projectedArtifacts := signedPolicyConsumptionPackage(t, store, root, cacheRoot, manifest, rpcPath, rpc, wasm, key, lock, lockData, now)
 	digest, identity := projected.Digest, projected.Identity
 
 	installOp := storage.PluginOperationRow{
@@ -183,25 +234,10 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 	return &PluginCapabilityManager{store: store, plugins: service, datasets: datasets}, candidate
 }
 
-func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root, cacheRoot string, manifest plugins.Manifest, rpcPath string, rpc, wasm []byte, now time.Time) (storage.PluginPackageRow, []storage.PluginArtifactRow) {
+func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root, cacheRoot string, manifest plugins.Manifest, rpcPath string, rpc, wasm []byte, key *mldsa.PrivateKey, lock marketplace.OfficialMarketLock, lockData []byte, now time.Time) (storage.PluginPackageRow, []storage.PluginArtifactRow) {
 	t.Helper()
 	source := marketplace.OfficialSource()
-	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
-	}
-	const signer = "official-policy-consumption-fixture"
-	lock := marketplace.OfficialMarketLock{
-		SchemaVersion: 1, Repository: source.URL, RefKind: source.RefKind, RefName: source.RefName,
-		SDKABIs: []string{pluginsdk.PolicyABIV1, pluginsdk.RPCABIV1}, SignatureKeyID: plugins.OfficialSignatureKeyID,
-		PostQuantumSigner: &marketplace.OfficialMarketSigner{
-			KeyID: signer, PublicKey: base64.StdEncoding.EncodeToString(key.Public().(*mldsa.PublicKey).Bytes()),
-		},
-	}
-	lockData, err := yaml.Marshal(lock)
-	if err != nil {
-		t.Fatal(err)
-	}
+	const signer = policyConsumptionSignerID
 	lockPath := filepath.Join(root, marketplace.OfficialMarketLockFile)
 	writeOfficialFixture(t, lockPath, lockData)
 	t.Setenv(marketplace.OfficialMarketLockPathEnv, lockPath)
@@ -545,126 +581,75 @@ func TestPolicyControlFloorCASAndEntryProjection(t *testing.T) {
 	if err != nil || replay.Desired.Version != enforced.Desired.Version {
 		t.Fatal("policy historical replay resolved latest state", replay, err)
 	}
-}
 
-func TestPolicyControlRejectsStaleEntryTokenAfterReplacement(t *testing.T) {
-	manager, candidate := newPolicyConsumptionFixture(t)
-	store := manager.datasets.store
-	if err := store.SeedHTTPRuleServices(t.Context(), "local", []storage.HTTPRuleRow{testHTTPWAFRuleRow(7, "local", "")}); err != nil {
+	// Verify entry token invalidation & stale replay rejection after deleting and recreating an HTTP entry on the same ID.
+	if _, err := mutate(pluginsdk.PolicyControlReplaceInstance, pluginsdk.PolicyModeObserve, "default-observe-for-token", nil, current.Desired.Version); err != nil {
 		t.Fatal(err)
 	}
-	client := datasetHostRuntimeClient(t, manager, &candidate)
-	stage := pluginsdk.PolicyStageIdentity{Kind: "ip", PolicyID: candidate.InstanceID}
-	list := func() pluginsdk.PolicyControlResponse {
+	listEntries := func() pluginsdk.PolicyControlResponse {
 		response, err := client.ControlPolicy(t.Context(), pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlListEntries, InstanceID: candidate.InstanceID, Stage: stage})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return response
 	}
-	first := list()
-	if len(first.Entries) != 1 {
-		t.Fatalf("entry token missing: %+v", first)
-	}
-	var entry pluginsdk.PolicyEntryTarget
-	for _, snapshot := range first.Entries {
+	beforeReplace := listEntries()
+	var httpEntry pluginsdk.PolicyEntryTarget
+	for _, snapshot := range beforeReplace.Entries {
 		if snapshot.Entry.Kind == pluginsdk.PolicyEntryHTTP {
-			entry = snapshot.Entry
+			httpEntry = snapshot.Entry
 		}
 	}
-	if entry.Token == "" {
-		t.Fatalf("HTTP entry token missing: %+v", first)
+	if httpEntry.Token == "" {
+		t.Fatalf("HTTP entry token missing: %+v", beforeReplace)
 	}
-	request := pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlReplaceEntry, OperationID: "token-overlay", InstanceID: candidate.InstanceID, Stage: stage, Entry: &entry, Mode: pluginsdk.PolicyModeObserve, ExpectedRevision: &first.Desired.Version.Revision, ExpectedInstanceVersion: &first.Desired.Version.InstanceVersion, Overlay: json.RawMessage(`{"rules":["198.51.100.0/24"]}`)}
-	written, err := client.ControlPolicy(t.Context(), request)
-	if err != nil || string(written.Overlay) != string(request.Overlay) {
+	tokenReq := pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlReplaceEntry, OperationID: "token-overlay", InstanceID: candidate.InstanceID, Stage: stage, Entry: &httpEntry, Mode: pluginsdk.PolicyModeObserve, ExpectedRevision: &beforeReplace.Desired.Version.Revision, ExpectedInstanceVersion: &beforeReplace.Desired.Version.InstanceVersion, Overlay: json.RawMessage(`{"rules":["198.51.100.0/24"]}`)}
+	written, err := client.ControlPolicy(t.Context(), tokenReq)
+	if err != nil || string(written.Overlay) != string(tokenReq.Overlay) {
 		t.Fatalf("entry overlay write failed: %+v %v", written, err)
 	}
-	inspected, err := client.ControlPolicy(t.Context(), pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlInspect, InstanceID: candidate.InstanceID, Stage: stage, Entry: &entry})
-	if err != nil || string(inspected.Overlay) != string(request.Overlay) {
+	inspected, err := client.ControlPolicy(t.Context(), pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlInspect, InstanceID: candidate.InstanceID, Stage: stage, Entry: &httpEntry})
+	if err != nil || string(inspected.Overlay) != string(tokenReq.Overlay) {
 		t.Fatalf("inspect did not return exact overlay: %+v %v", inspected, err)
 	}
 	applyConsumptionRevision(t, store, "local")
-	inspected, err = client.ControlPolicy(t.Context(), pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlInspect, InstanceID: candidate.InstanceID, Stage: stage, Entry: &entry})
+	inspected, err = client.ControlPolicy(t.Context(), pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlInspect, InstanceID: candidate.InstanceID, Stage: stage, Entry: &httpEntry})
 	if err != nil || inspected.Node == nil || inspected.Node.Phase != "applied" {
 		t.Fatalf("applied entry status unavailable: %+v %v", inspected, err)
 	}
 	if err := store.SeedHTTPRuleServices(t.Context(), "local", nil); err != nil {
 		t.Fatal(err)
 	}
-	recreatedRow := testHTTPWAFRuleRow(7, "local", "")
+	recreatedRow := testHTTPWAFRuleRow(1, "local", "")
 	recreatedRow.Revision = 2
 	if err := store.SeedHTTPRuleServices(t.Context(), "local", []storage.HTTPRuleRow{recreatedRow}); err != nil {
 		t.Fatal(err)
 	}
-	second := list()
+	afterReplace := listEntries()
 	var recreated pluginsdk.PolicyEntrySnapshot
-	for _, snapshot := range second.Entries {
+	for _, snapshot := range afterReplace.Entries {
 		if snapshot.Entry.Kind == pluginsdk.PolicyEntryHTTP {
 			recreated = snapshot
 		}
 	}
-	if len(second.Entries) != 1 || recreated.Entry.Token == "" || recreated.Entry.Token == entry.Token || len(recreated.Overlay) != 0 || recreated.Desired.Settings.EntryMode != nil {
-		t.Fatalf("recreated entry inherited old state: old=%q next=%+v", entry.Token, second)
+	if recreated.Entry.Token == "" || recreated.Entry.Token == httpEntry.Token || len(recreated.Overlay) != 0 || recreated.Desired.Settings.EntryMode != nil {
+		t.Fatalf("recreated entry inherited old state: old=%q next=%+v", httpEntry.Token, afterReplace)
 	}
 	if recreated.Node == nil || recreated.Node.Phase != "unavailable" || recreated.Node.Applied != nil {
 		t.Fatalf("recreated numeric ID inherited applied status: %+v", recreated.Node)
 	}
-	if _, err := client.ControlPolicy(t.Context(), pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlInspect, InstanceID: candidate.InstanceID, Stage: stage, Entry: &entry}); err == nil {
+	if _, err := client.ControlPolicy(t.Context(), pluginsdk.PolicyControlRequest{Action: pluginsdk.PolicyControlInspect, InstanceID: candidate.InstanceID, Stage: stage, Entry: &httpEntry}); err == nil {
 		t.Fatal("stale entry token was accepted")
 	}
 	beforeInstance, _, _ := store.GetPluginInstance(t.Context(), candidate.InstanceID)
 	beforeSettings, _ := store.GetPluginPolicySettings(t.Context(), candidate.InstanceID)
-	if _, err := client.ControlPolicy(t.Context(), request); err == nil {
+	if _, err := client.ControlPolicy(t.Context(), tokenReq); err == nil {
 		t.Fatal("historical operation replay ignored current token")
 	}
 	afterInstance, _, _ := store.GetPluginInstance(t.Context(), candidate.InstanceID)
 	afterSettings, _ := store.GetPluginPolicySettings(t.Context(), candidate.InstanceID)
 	if afterInstance.StateVersion != beforeInstance.StateVersion || afterSettings.Revision != beforeSettings.Revision {
 		t.Fatalf("rejected stale replay advanced CAS: instance %d->%d settings %d->%d", beforeInstance.StateVersion, afterInstance.StateVersion, beforeSettings.Revision, afterSettings.Revision)
-	}
-}
-
-func TestManagedEntryAppliedBindingChangesAcrossRecreatedIncarnation(t *testing.T) {
-	manager, candidate := newPolicyConsumptionFixture(t)
-	store := manager.datasets.store
-	instance, found, err := store.GetPluginInstance(t.Context(), candidate.InstanceID)
-	if err != nil || !found {
-		t.Fatal("current managed incarnation unavailable", err)
-	}
-	entry := pluginsdk.PolicyEntryTarget{NodeID: "local", Kind: pluginsdk.PolicyEntryManagedTCP, ID: instance.ID, Token: storage.ManagedPolicyEntryToken(instance.IncarnationID, "local", pluginsdk.PolicyEntryManagedTCP)}
-	stage := pluginsdk.PolicyStageIdentity{Kind: "ip", PolicyID: instance.ID}
-	desired, err := store.PolicySettingsSnapshot(t.Context(), instance, pluginsdk.PolicyModeHandlingRaw, &entry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ref := &storage.PolicyRef{ID: "effective-policy", StageModes: []storage.PolicyModeBinding{{Stage: stage, Snapshot: desired}}}
-	snapshot := func(revision int64, generationID string) storage.Snapshot {
-		return storage.Snapshot{Revision: revision, PluginGenerations: []storage.PluginGeneration{{
-			ID: generationID, InstanceID: entry.ID, ConfigVersion: 1,
-			ManagedNetworkPolicies: map[string]*storage.PolicyRef{"tcp": ref},
-		}}}
-	}
-	oldArtifact := policyStatusSnapshotArtifact(t, snapshot(1, strings.Repeat("a", 64)))
-	recreatedArtifact := policyStatusSnapshotArtifact(t, snapshot(2, strings.Repeat("b", 64)))
-	now := time.Date(2026, 9, 6, 15, 0, 0, 0, time.UTC)
-	if err := store.CreateRevisionLedger(t.Context(), storage.RevisionLedgerWrite{
-		Operation: storage.OperationRow{ID: "managed-incarnation-status", Kind: "plugin.configure", Status: storage.OperationStatusPending, PrimaryAgentID: "local", CreatedAt: now, UpdatedAt: now},
-		Revisions: []storage.AgentRevisionRow{
-			{AgentID: "local", Revision: 1, State: storage.AgentRevisionStateApplied, SnapshotArtifactID: oldArtifact.ID, SnapshotDigest: oldArtifact.SHA256, RuntimeGenerationID: strings.Repeat("c", 64), CreatedAt: now, UpdatedAt: now},
-			{AgentID: "local", Revision: 2, State: storage.AgentRevisionStatePending, SnapshotArtifactID: recreatedArtifact.ID, SnapshotDigest: recreatedArtifact.SHA256, CreatedAt: now, UpdatedAt: now},
-		},
-		Pointers:  []storage.AgentRevisionPointerRow{{AgentID: "local", DesiredRevision: 2, AppliedRevision: 1, LastKnownGoodRevision: 1, UpdatedAt: now}},
-		Artifacts: []storage.GenerationArtifactRow{oldArtifact, recreatedArtifact},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	node, err := policyEntryNodeStatus(t.Context(), store, entry, stage, desired)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if node.Phase != "unavailable" || node.Applied != nil {
-		t.Fatalf("same managed ID/config version inherited old incarnation status: %+v", node)
 	}
 }
 
@@ -774,9 +759,45 @@ func TestConsumptionReplayDoesNotCrossDeletedInstanceIncarnation(t *testing.T) {
 	if err != nil || binding.Revision != 1 || binding.RecordJSON == "" {
 		t.Fatalf("new dataset operation replayed old ACK without mutation: %+v %v", binding, err)
 	}
+
+	// Verify a recreated managed entry on the same ID/config version does not inherit applied status from an earlier incarnation's snapshot.
+	managedEntry := pluginsdk.PolicyEntryTarget{NodeID: "local", Kind: pluginsdk.PolicyEntryManagedTCP, ID: recreated.ID, Token: storage.ManagedPolicyEntryToken(recreated.IncarnationID, "local", pluginsdk.PolicyEntryManagedTCP)}
+	managedDesired, err := store.PolicySettingsSnapshot(t.Context(), recreated, pluginsdk.PolicyModeHandlingRaw, &managedEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedRef := &storage.PolicyRef{ID: "effective-policy", StageModes: []storage.PolicyModeBinding{{Stage: stage, Snapshot: managedDesired}}}
+	makeSnap := func(revision int64, generationID string) storage.Snapshot {
+		return storage.Snapshot{Revision: revision, PluginGenerations: []storage.PluginGeneration{{
+			ID: generationID, InstanceID: managedEntry.ID, ConfigVersion: 1,
+			ManagedNetworkPolicies: map[string]*storage.PolicyRef{"tcp": managedRef},
+		}}}
+	}
+	oldArtifact := policyStatusSnapshotArtifact(t, makeSnap(101, strings.Repeat("a", 64)))
+	recreatedArtifact := policyStatusSnapshotArtifact(t, makeSnap(102, strings.Repeat("b", 64)))
+	ledgerNow := time.Date(2026, 9, 6, 15, 0, 0, 0, time.UTC)
+	if err := store.CreateRevisionLedger(t.Context(), storage.RevisionLedgerWrite{
+		Operation: storage.OperationRow{ID: "managed-incarnation-status", Kind: "plugin.configure", Status: storage.OperationStatusPending, PrimaryAgentID: "local", CreatedAt: ledgerNow, UpdatedAt: ledgerNow},
+		Revisions: []storage.AgentRevisionRow{
+			{AgentID: "local", Revision: 101, State: storage.AgentRevisionStateApplied, SnapshotArtifactID: oldArtifact.ID, SnapshotDigest: oldArtifact.SHA256, RuntimeGenerationID: strings.Repeat("c", 64), CreatedAt: ledgerNow, UpdatedAt: ledgerNow},
+			{AgentID: "local", Revision: 102, State: storage.AgentRevisionStatePending, SnapshotArtifactID: recreatedArtifact.ID, SnapshotDigest: recreatedArtifact.SHA256, CreatedAt: ledgerNow, UpdatedAt: ledgerNow},
+		},
+		Pointers:  []storage.AgentRevisionPointerRow{{AgentID: "local", DesiredRevision: 102, AppliedRevision: 101, LastKnownGoodRevision: 101, UpdatedAt: ledgerNow}},
+		Artifacts: []storage.GenerationArtifactRow{oldArtifact, recreatedArtifact},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	managedNode, err := policyEntryNodeStatus(t.Context(), store, managedEntry, stage, managedDesired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if managedNode.Phase != "unavailable" || managedNode.Applied != nil {
+		t.Fatalf("same managed ID/config version inherited old incarnation status: %+v", managedNode)
+	}
 }
 
 func TestConsumptionOperationKeyPreservesLegacyReplayAndScopesNewIncarnations(t *testing.T) {
+	t.Parallel()
 	base := pluginhost.Candidate{InstanceID: "instance", Identity: pluginhost.Identity{PluginID: "plugin"}}
 	legacy := base
 	legacy.IncarnationID = "legacy-0123456789abcdef0123456789abcdef"
@@ -889,6 +910,7 @@ func applyConsumptionRevision(t *testing.T, store *storage.GormStore, agent stri
 }
 
 func TestComposedRuleReferenceUsesExplicitOverlayFormat(t *testing.T) {
+	t.Parallel()
 	trusted := &storage.PolicyRef{ID: "waf-chain", OverlayFormat: pluginsdk.PolicyOverlayFormatEnvelopeV1, Overlay: json.RawMessage(`{"schema":"nre.policy-overlay/v1","stages":[{"kind":"waf","policy_id":"waf","payload":{"mode":"deny"}}]}`)}
 	ref, err := normalizeRulePolicyRef(nil, trusted)
 	if err != nil {

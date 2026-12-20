@@ -123,6 +123,7 @@ func assertBackupStoreStateUnchanged(t *testing.T, before, after string) {
 }
 
 func TestBackupV2ExportImportRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	srcCfg := newBackupTestConfig(t)
 	srcStore := newBackupTestStore(t, srcCfg)
@@ -292,6 +293,7 @@ func TestBackupV2ExportImportRoundTrip(t *testing.T) {
 }
 
 func TestBackupExportSelectiveServices(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	cfg := newBackupTestConfig(t)
 	store := newBackupTestStore(t, cfg)
@@ -353,6 +355,7 @@ func TestBackupExportSelectiveServices(t *testing.T) {
 }
 
 func TestBackupRejectsCorruptOrUnknownPackagesWithoutChanges(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	cfg := newBackupTestConfig(t)
 	store := newBackupTestStore(t, cfg)
@@ -411,6 +414,7 @@ func (s *failingServiceSaveStore) SaveServices(ctx context.Context, services []s
 }
 
 func TestBackupImportRestoresEverythingWhenServiceWriteFails(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	cfg := newBackupTestConfig(t)
 	store := newBackupTestStore(t, cfg)
@@ -469,6 +473,7 @@ func execBackupTestSQL(t *testing.T, cfg config.Config, statements ...string) {
 // after services, listeners and certificates were written inside the
 // transaction leaves the store exactly as before.
 func TestBackupImportRollsBackGormTransactionWhenWriteFails(t *testing.T) {
+	t.Parallel()
 	ctx := backupTestContext()
 	cfg := newBackupTestConfig(t)
 	store := newBackupTestStore(t, cfg)

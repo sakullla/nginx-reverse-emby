@@ -23,7 +23,7 @@ import (
 
 func newTestAlertStoreAndVault(t *testing.T) (*storage.SQLiteStore, *secrets.Vault) {
 	t.Helper()
-	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	store, err := newServiceSQLiteStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewSQLiteStore failed: %v", err)
 	}

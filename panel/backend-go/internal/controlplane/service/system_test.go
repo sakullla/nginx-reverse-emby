@@ -121,7 +121,7 @@ func TestSystemServiceInfoExposesServiceCenterMigrationRecord(t *testing.T) {
 
 	t.Run("real SQLiteStore satisfies migration record interface", func(t *testing.T) {
 		t.Parallel()
-		store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+		store, err := newServiceSQLiteStore(t, t.TempDir())
 		if err != nil {
 			t.Fatalf("NewSQLiteStore: %v", err)
 		}
