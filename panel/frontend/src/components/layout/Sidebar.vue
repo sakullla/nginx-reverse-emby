@@ -10,15 +10,9 @@
       </RouterLink>
     </div>
 
-    <!-- Expanded navigation -->
+    <!-- Expanded navigation: flat domain sections with lightweight collapsible headings -->
     <nav v-show="!collapsed" class="sidebar__nav" :aria-label="t('nav.mainNavAria')">
-      <template v-for="(section, idx) in sections" :key="section.key">
-        <div
-          v-if="showDividerBefore(section, idx)"
-          class="sidebar__divider"
-          role="separator"
-        ></div>
-
+      <template v-for="section in sections" :key="section.key">
         <div v-if="!section.collapsible" class="sidebar__section" :data-nav-section="section.key">
           <RouterLink
             v-for="item in section.items"
@@ -35,81 +29,63 @@
           </RouterLink>
         </div>
 
-        <div v-else class="nav-group" :data-nav-section="section.key">
+        <div v-else class="nav-section" :data-nav-section="section.key">
           <button
             type="button"
-            class="nav-group__header"
+            class="nav-section__header"
             :class="{
-              'nav-group__header--active': isSectionActive(section),
-              'nav-group__header--active-collapsed': isSectionActive(section) && !isGroupOpen(section.key)
+              'nav-section__header--active': isSectionActive(section),
+              'nav-section__header--active-collapsed': isSectionActive(section) && !isGroupOpen(section.key)
             }"
             :aria-expanded="isGroupOpen(section.key) ? 'true' : 'false'"
             :aria-controls="`sidebar-group-${section.key}`"
             :data-nav-group-toggle="section.key"
             @click="toggleGroup(section.key)"
           >
-            <NavIcon :name="section.icon" />
-            <span class="nav-group__label">{{ section.label }}</span>
+            <span class="nav-section__label">{{ section.label }}</span>
             <span
-              v-if="section.pluginApps?.length"
-              class="nav-group__badge"
+              v-if="section.externalList && section.items.length"
+              class="nav-section__badge"
               :data-testid="`nav-group-count-${section.key}`"
               aria-hidden="true"
-            >{{ section.pluginApps.length }}</span>
+            >{{ section.items.length }}</span>
             <span
               v-if="isSectionActive(section) && !isGroupOpen(section.key)"
-              class="nav-group__active-dot"
+              class="nav-section__active-dot"
               aria-hidden="true"
             ></span>
             <span
-              class="nav-group__chevron i-ph-caret-down"
-              :class="{ 'nav-group__chevron--open': isGroupOpen(section.key) }"
+              class="nav-section__chevron i-ph-caret-down"
+              :class="{ 'nav-section__chevron--open': isGroupOpen(section.key) }"
               aria-hidden="true"
             ></span>
           </button>
 
           <div
             :id="`sidebar-group-${section.key}`"
-            class="nav-group__collapse"
-            :class="{ 'nav-group__collapse--open': isGroupOpen(section.key) }"
+            class="nav-section__collapse"
+            :class="{ 'nav-section__collapse--open': isGroupOpen(section.key) }"
             :aria-hidden="isGroupOpen(section.key) ? 'false' : 'true'"
           >
-            <div class="nav-group__collapse-inner">
-              <div class="nav-group__children">
-                <RouterLink
-                  v-for="item in section.items"
-                  :key="item.key"
-                  :to="item.to"
-                  class="sidebar__nav-item sidebar__nav-item--child"
-                  :class="{ 'sidebar__nav-item--active': isActive(item) }"
-                  :title="item.title || undefined"
-                  :aria-label="ariaLabel(item)"
-                  :aria-current="isActive(item) ? 'page' : undefined"
-                  :tabindex="isGroupOpen(section.key) ? undefined : -1"
-                >
-                  <span class="sidebar__nav-label">{{ item.label }}</span>
-                </RouterLink>
-
-                <template v-if="section.pluginApps?.length">
-                  <div class="nav-group__subdivider" role="separator"></div>
-                  <div class="nav-group__sublabel" data-nav-subsection="pluginApps">
-                    <span>{{ t('shell.nav.pluginApps') }}</span>
-                  </div>
+            <div class="nav-section__collapse-inner">
+              <div class="nav-section__items">
+                <template v-if="section.externalList">
                   <a
-                    v-for="app in visiblePluginApps(section.pluginApps)"
+                    v-for="app in visiblePluginApps(section.items)"
                     :key="app.key"
                     :href="app.href"
-                    class="sidebar__nav-item sidebar__nav-item--child sidebar__nav-item--app"
+                    class="sidebar__nav-item sidebar__nav-item--app"
                     :title="app.title || app.label"
                     :tabindex="isGroupOpen(section.key) ? undefined : -1"
                   >
+                    <NavIcon :name="app.icon" />
                     <span class="sidebar__nav-label">{{ app.label }}</span>
                     <span class="sidebar__nav-ext i-ph-arrow-up-right" aria-hidden="true"></span>
                   </a>
                   <button
-                    v-if="section.pluginApps.length > MAX_INLINE_PLUGIN_APPS"
+                    v-if="section.items.length > MAX_INLINE_PLUGIN_APPS"
                     type="button"
-                    class="nav-group__more-btn"
+                    class="nav-section__more-btn"
                     data-testid="plugin-apps-toggle"
                     :aria-expanded="showAllPluginApps ? 'true' : 'false'"
                     :tabindex="isGroupOpen(section.key) ? undefined : -1"
@@ -118,9 +94,25 @@
                     <span>
                       {{ showAllPluginApps
                         ? t('shell.nav.showLessApps')
-                        : t('shell.nav.showMoreApps', { count: section.pluginApps.length - MAX_INLINE_PLUGIN_APPS }) }}
+                        : t('shell.nav.showMoreApps', { count: section.items.length - MAX_INLINE_PLUGIN_APPS }) }}
                     </span>
                   </button>
+                </template>
+                <template v-else>
+                  <RouterLink
+                    v-for="item in section.items"
+                    :key="item.key"
+                    :to="item.to"
+                    class="sidebar__nav-item"
+                    :class="{ 'sidebar__nav-item--active': isActive(item) }"
+                    :title="item.title || undefined"
+                    :aria-label="ariaLabel(item)"
+                    :aria-current="isActive(item) ? 'page' : undefined"
+                    :tabindex="isGroupOpen(section.key) ? undefined : -1"
+                  >
+                    <NavIcon :name="item.icon" />
+                    <span class="sidebar__nav-label">{{ item.label }}</span>
+                  </RouterLink>
                 </template>
               </div>
             </div>
@@ -129,7 +121,7 @@
       </template>
     </nav>
 
-    <!-- Collapsed navigation: scrollable icon rail with teleported tooltips & flyouts -->
+    <!-- Collapsed navigation: direct icon rail for in-app pages + flyout for plugin apps -->
     <nav
       v-show="collapsed"
       class="sidebar__nav sidebar__nav--collapsed"
@@ -138,12 +130,16 @@
     >
       <template v-for="(section, idx) in sections" :key="section.key">
         <div
-          v-if="showDividerBefore(section, idx)"
+          v-if="idx > 0"
           class="sidebar__rail-divider"
           role="separator"
         ></div>
 
-        <div v-if="!section.collapsible" class="sidebar__section sidebar__section--icons" :data-nav-section="section.key">
+        <div
+          v-if="!section.externalList"
+          class="sidebar__section sidebar__section--icons"
+          :data-nav-section="section.key"
+        >
           <RouterLink
             v-for="item in section.items"
             :key="item.key"
@@ -170,7 +166,6 @@
             :ref="(el) => setPinTrigger(section.key, el)"
             type="button"
             class="sidebar__nav-icon"
-            :class="{ 'sidebar__nav-icon--active': isSectionActive(section) }"
             :aria-label="section.label"
             aria-haspopup="menu"
             :aria-expanded="openFlyoutKey === section.key ? 'true' : 'false'"
@@ -183,7 +178,8 @@
             @keydown.arrow-right.prevent="openAndFocusFlyout(section.key, 'first')"
             @keydown.escape.prevent="closeFlyout(true)"
           >
-            <NavIcon :name="section.icon || 'advanced'" />
+            <NavIcon :name="section.icon || 'pluginApps'" />
+            <span class="sidebar__nav-icon-badge" aria-hidden="true">{{ section.items.length }}</span>
           </button>
         </div>
       </template>
@@ -269,9 +265,7 @@ import { usePluginUIRoutes } from '../../hooks/usePluginUIRoutes'
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import {
-  ADVANCED_GROUP_KEY,
   COLLAPSIBLE_GROUP_KEYS,
-  PLUGINS_GROUP_KEY,
   buildNavFooter,
   buildNavSections,
   isNavItemActive,
@@ -289,21 +283,20 @@ const { routes: pluginUIRoutes } = usePluginUIRoutes()
 const sections = computed(() => buildNavSections(t, pluginUIRoutes.value || []))
 const footerItems = computed(() => buildNavFooter(t))
 
-// Collapsible groups: Plugins and Advanced. Both start collapsed on a first
-// visit so the sidebar stays calm regardless of installed plugin count; manual
-// toggles persist in localStorage. Unknown/legacy keys are ignored.
+// All domain sections start open by default so every destination is one click
+// away; users can gently collapse any section and preferences persist locally.
+// Legacy/retired group keys (e.g. 'advanced', 'extend') are ignored safely.
 const COLLAPSED_GROUPS_KEY = 'sidebar_collapsed_groups'
-const DEFAULT_COLLAPSED = [PLUGINS_GROUP_KEY, ADVANCED_GROUP_KEY]
 
 function loadCollapsedGroups() {
   try {
     const raw = localStorage.getItem(COLLAPSED_GROUPS_KEY)
-    if (raw === null) return new Set(DEFAULT_COLLAPSED)
+    if (raw === null) return new Set()
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return new Set(DEFAULT_COLLAPSED)
+    if (!Array.isArray(parsed)) return new Set()
     return new Set(parsed.filter((key) => COLLAPSIBLE_GROUP_KEYS.includes(key)))
   } catch {
-    return new Set(DEFAULT_COLLAPSED)
+    return new Set()
   }
 }
 
@@ -320,7 +313,7 @@ let hoverCloseTimer = null
 const openFlyoutKey = computed(() => pinnedGroup.value || hoveredGroup.value)
 const activeFlyoutSection = computed(() => {
   if (!openFlyoutKey.value) return null
-  return sections.value.find((section) => section.collapsible && section.key === openFlyoutKey.value) || null
+  return sections.value.find((section) => section.externalList && section.key === openFlyoutKey.value) || null
 })
 const activeFlyoutAnchor = computed(() => {
   if (!openFlyoutKey.value) return null
@@ -330,14 +323,6 @@ const activeFlyoutAnchor = computed(() => {
 function setPinTrigger(key, el) {
   if (el) pinTriggers.set(key, el)
   else pinTriggers.delete(key)
-}
-
-function showDividerBefore(section, idx) {
-  if (idx === 0) return false
-  const prev = sections.value[idx - 1]
-  // Separate primary -> observe -> collapsible groups; keep collapsible groups together.
-  if (section.collapsible && prev?.collapsible) return false
-  return true
 }
 
 function visiblePluginApps(apps) {
@@ -454,7 +439,7 @@ function toggleCollapse() {
   localStorage.setItem('sidebar_collapsed', String(collapsed.value))
 }
 
-// The group holding the current page is shown expanded (not persisted).
+// The domain section holding the current page opens automatically (not persisted).
 function openActiveGroups() {
   const next = new Set(collapsedGroups.value)
   let changed = false
@@ -486,7 +471,6 @@ watch(() => route.path, () => {
 .sidebar {
   --nav-hover-bg: color-mix(in srgb, var(--color-text-primary) 5.5%, transparent);
   --nav-selected-bg: var(--color-nav-selected);
-  --nav-rail-line: var(--color-border-default);
 
   position: relative;
   z-index: var(--z-sticky);
@@ -570,7 +554,7 @@ watch(() => route.path, () => {
   white-space: nowrap;
 }
 
-/* ---------- Expanded nav ---------- */
+/* ---------- Expanded nav (Linear / Cloudflare flat domain sections) ---------- */
 .sidebar__nav {
   flex: 1;
   min-height: 0;
@@ -582,14 +566,131 @@ watch(() => route.path, () => {
   gap: 2px;
 }
 
-.sidebar__divider {
-  height: 1px;
-  margin: var(--space-2) var(--space-2);
-  background: var(--color-border-subtle);
+.sidebar__section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-section {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-3-5);
+}
+
+.nav-section__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  min-height: 1.5rem;
+  padding: 0 var(--space-2-5);
+  margin-bottom: 2px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default);
+}
+
+.nav-section__header:hover {
+  color: var(--color-text-secondary);
+}
+
+.nav-section__header:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.nav-section__header--active-collapsed {
+  color: var(--color-text-primary);
+}
+
+.nav-section__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-section__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125rem;
+  height: 1rem;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--nav-hover-bg);
+  color: var(--color-text-muted);
+  font-size: 0.65rem;
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
   flex-shrink: 0;
 }
 
-.sidebar__section {
+.nav-section__active-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.nav-section__chevron {
+  width: 0.75rem;
+  height: 0.75rem;
+  color: var(--color-text-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+  transition:
+    transform var(--duration-normal) var(--ease-default),
+    opacity var(--duration-fast) var(--ease-default);
+}
+
+.nav-section__header:hover .nav-section__chevron,
+.nav-section__header:focus-visible .nav-section__chevron {
+  opacity: 0.9;
+}
+
+.nav-section__chevron--open {
+  transform: rotate(0deg);
+}
+
+/* Smooth grid collapse; hidden state removes links from visual & tab flow */
+.nav-section__collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--duration-normal) var(--ease-default),
+    opacity var(--duration-fast) var(--ease-default),
+    visibility var(--duration-normal) var(--ease-default);
+}
+
+.nav-section__collapse--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+}
+
+.nav-section__collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.nav-section__items {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -600,7 +701,7 @@ watch(() => route.path, () => {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  min-height: 2.125rem;
+  min-height: 2rem;
   padding: 0 var(--space-2-5);
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
@@ -650,8 +751,8 @@ watch(() => route.path, () => {
   content: '';
   position: absolute;
   left: 0;
-  top: 0.4375rem;
-  bottom: 0.4375rem;
+  top: 0.375rem;
+  bottom: 0.375rem;
   width: 2px;
   border-radius: var(--radius-full);
   background: var(--color-nav-indicator);
@@ -662,195 +763,8 @@ watch(() => route.path, () => {
   color: var(--color-primary);
 }
 
-/* ---------- Collapsible L1 groups & indented L2 tree ---------- */
-.nav-group {
-  display: flex;
-  flex-direction: column;
-}
-
-.nav-group__header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  width: 100%;
-  min-height: 2.125rem;
-  padding: 0 var(--space-2-5);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  text-align: left;
-  transition:
-    background var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.nav-group__header :deep(.nav-icon-glyph) {
-  color: var(--color-text-tertiary);
-  transition: color var(--duration-fast) var(--ease-default);
-}
-
-.nav-group__header:hover {
-  background: var(--nav-hover-bg);
-  color: var(--color-text-primary);
-}
-
-.nav-group__header:hover :deep(.nav-icon-glyph) {
-  color: var(--color-text-secondary);
-}
-
-.nav-group__header:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.nav-group__header--active {
-  color: var(--color-text-primary);
-}
-
-.nav-group__header--active :deep(.nav-icon-glyph) {
-  color: var(--color-primary);
-}
-
-.nav-group__header--active-collapsed,
-.nav-group__header--active-collapsed:hover {
-  background: var(--nav-selected-bg);
-  color: var(--color-text-primary);
-}
-
-.nav-group__header--active-collapsed::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.4375rem;
-  bottom: 0.4375rem;
-  width: 2px;
-  border-radius: var(--radius-full);
-  background: var(--color-nav-indicator);
-}
-
-.nav-group__label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nav-group__badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.25rem;
-  height: 1.125rem;
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: var(--nav-hover-bg);
-  color: var(--color-text-muted);
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.nav-group__active-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  background: var(--color-primary);
-  flex-shrink: 0;
-}
-
-.nav-group__chevron {
-  width: 0.875rem;
-  height: 0.875rem;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-  transform: rotate(-90deg);
-  transition: transform var(--duration-normal) var(--ease-default);
-}
-
-.nav-group__chevron--open {
-  transform: rotate(0deg);
-}
-
-/* Smooth grid collapse; hidden state removes links from visual & tab flow */
-.nav-group__collapse {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    grid-template-rows var(--duration-normal) var(--ease-default),
-    opacity var(--duration-fast) var(--ease-default),
-    visibility var(--duration-normal) var(--ease-default);
-}
-
-.nav-group__collapse--open {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  visibility: visible;
-}
-
-.nav-group__collapse-inner {
-  overflow: hidden;
-  min-height: 0;
-}
-
-/* Tree guide rail dropped directly from the parent icon's horizontal center (10px + 9px = 19px) */
-.nav-group__children {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 2px 0 var(--space-1-5) calc(var(--space-2-5) + 0.5625rem);
-  padding-left: var(--space-2-5);
-  border-left: 1px solid var(--nav-rail-line);
-}
-
-.sidebar__nav-item--child {
-  min-height: 1.875rem;
-  padding: 0 var(--space-2-5);
-  font-size: var(--text-sm);
-  font-weight: var(--font-normal);
-  color: var(--color-text-secondary);
-}
-
-.sidebar__nav-item--child.sidebar__nav-item--active {
-  font-weight: var(--font-medium);
-}
-
-/* Active L2 indicator lights up right on the vertical tree rail */
-.sidebar__nav-item--child.sidebar__nav-item--active::before {
-  left: calc(-1 * var(--space-2-5) - 1.5px);
-  top: 0.375rem;
-  bottom: 0.375rem;
-}
-
-.nav-group__subdivider {
-  height: 1px;
-  margin: var(--space-1-5) var(--space-2) var(--space-1);
-  background: var(--color-border-subtle);
-}
-
-.nav-group__sublabel {
-  display: flex;
-  align-items: center;
-  padding: var(--space-0-5) var(--space-2-5);
-  color: var(--color-text-muted);
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  letter-spacing: 0.01em;
-}
-
-.sidebar__nav-item--app {
-  min-height: 1.75rem;
-  gap: var(--space-1-5);
-  color: var(--color-text-secondary);
+.sidebar__nav-item--app :deep(.nav-icon-glyph) {
+  opacity: 0.72;
 }
 
 .sidebar__nav-ext {
@@ -872,12 +786,12 @@ watch(() => route.path, () => {
   transform: translate(1px, -1px);
 }
 
-.nav-group__more-btn {
+.nav-section__more-btn {
   display: flex;
   align-items: center;
   width: 100%;
   min-height: 1.75rem;
-  padding: 0 var(--space-2-5);
+  padding: 0 var(--space-2-5) 0 calc(var(--space-2-5) + 1.125rem + var(--space-2-5));
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -892,12 +806,12 @@ watch(() => route.path, () => {
     color var(--duration-fast) var(--ease-default);
 }
 
-.nav-group__more-btn:hover {
+.nav-section__more-btn:hover {
   background: var(--nav-hover-bg);
   color: var(--color-text-primary);
 }
 
-.nav-group__more-btn:focus-visible {
+.nav-section__more-btn:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -912,16 +826,16 @@ watch(() => route.path, () => {
 }
 
 .sidebar__rail-divider {
-  width: 1.5rem;
+  width: 1.25rem;
   height: 1px;
-  margin: var(--space-1-5) 0;
+  margin: var(--space-1) 0;
   background: var(--color-border-subtle);
   flex-shrink: 0;
 }
 
 .sidebar__section--icons {
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
 }
 
 .sidebar__nav-icon-wrap {
@@ -971,6 +885,23 @@ watch(() => route.path, () => {
   width: 2px;
   border-radius: var(--radius-full);
   background: var(--color-nav-indicator);
+}
+
+.sidebar__nav-icon-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 0.875rem;
+  height: 0.875rem;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-size: 0.6rem;
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 0.875rem;
+  text-align: center;
 }
 
 /* ---------- Footer ---------- */

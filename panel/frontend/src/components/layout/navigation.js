@@ -2,18 +2,23 @@
 // its "More" drawer) and the TopBar breadcrumb all read this file, so a route
 // gets its entry, active state and breadcrumb hierarchy in one place.
 //
-// Structure:
-//   primary  – everyday core tasks, always on top: Overview, Services, Nodes, Certs
-//   observe  – operational observability: Logs, Notifications
-//   plugins  – collapsible Plugins group: Installed, Marketplace, plus any
-//              declared external plugin UI pages as a quiet sub-list
-//   advanced – collapsible Advanced network & trust group: Relay, Egress, PKI
-//   footer   – Settings (the sidebar adds the collapse button next to it)
+// Domain-based flat hierarchy (Linear / Cloudflare style, no 3-level nesting):
+//   primary    – core entrypoints always on top: Overview, Services
+//   network    – Network & Nodes: Nodes, Relay Listeners, Egress Profiles
+//   security   – Certificates & Security: Public Certs, Internal PKI
+//   observe    – Observability: Logs, Notifications
+//   plugins    – Plugin management: Installed, Marketplace
+//   pluginApps – Dedicated section for declared external plugin UI pages
+//                (shown only when at least one plugin exposes a UI page)
+//   footer     – Settings (the sidebar adds the collapse button next to it)
 //
 // `icon` values are names resolved by NavIcon.vue (Phosphor icons).
 
+export const PRIMARY_GROUP_KEY = 'primary'
+export const NETWORK_GROUP_KEY = 'network'
+export const SECURITY_GROUP_KEY = 'security'
+export const OBSERVE_GROUP_KEY = 'observe'
 export const PLUGINS_GROUP_KEY = 'plugins'
-export const ADVANCED_GROUP_KEY = 'advanced'
 export const PLUGIN_APPS_GROUP_KEY = 'pluginApps'
 
 const ITEMS = {
@@ -41,13 +46,37 @@ const ITEMS = {
     routeName: 'agents',
     match: ['agents', 'agent-detail']
   },
+  relayListeners: {
+    key: 'relayListeners',
+    labelKey: 'shell.nav.relayListeners',
+    to: '/relay-listeners',
+    icon: 'relay',
+    routeName: 'relay-listeners',
+    match: ['relay-listeners']
+  },
+  egressProfiles: {
+    key: 'egressProfiles',
+    labelKey: 'shell.nav.egressProfiles',
+    to: '/egress-profiles',
+    icon: 'egress',
+    routeName: 'egress-profiles',
+    match: ['egress-profiles']
+  },
   certificates: {
     key: 'certificates',
-    labelKey: 'shell.nav.certificates',
+    labelKey: 'shell.nav.publicCertificates',
     to: '/certs',
     icon: 'certificates',
     routeName: 'certs',
     match: ['certs']
+  },
+  pki: {
+    key: 'pki',
+    labelKey: 'shell.nav.pki',
+    to: '/pki',
+    icon: 'pki',
+    routeName: 'pki',
+    match: ['pki']
   },
   logs: {
     key: 'logs',
@@ -83,30 +112,6 @@ const ITEMS = {
     routeName: 'plugin-marketplace',
     match: ['plugin-marketplace', 'plugin-marketplace-detail', 'plugin-repositories']
   },
-  relayListeners: {
-    key: 'relayListeners',
-    labelKey: 'shell.nav.relayListeners',
-    to: '/relay-listeners',
-    icon: 'relay',
-    routeName: 'relay-listeners',
-    match: ['relay-listeners']
-  },
-  egressProfiles: {
-    key: 'egressProfiles',
-    labelKey: 'shell.nav.egressProfiles',
-    to: '/egress-profiles',
-    icon: 'egress',
-    routeName: 'egress-profiles',
-    match: ['egress-profiles']
-  },
-  pki: {
-    key: 'pki',
-    labelKey: 'shell.nav.pki',
-    to: '/pki',
-    icon: 'pki',
-    routeName: 'pki',
-    match: ['pki']
-  },
   settings: {
     key: 'settings',
     labelKey: 'shell.nav.settings',
@@ -118,31 +123,47 @@ const ITEMS = {
 }
 
 export const NAV_SECTIONS = Object.freeze([
-  { key: 'primary', items: [ITEMS.overview, ITEMS.services, ITEMS.nodes, ITEMS.certificates] },
-  { key: 'observe', items: [ITEMS.logs, ITEMS.notifications] },
+  {
+    key: PRIMARY_GROUP_KEY,
+    items: [ITEMS.overview, ITEMS.services]
+  },
+  {
+    key: NETWORK_GROUP_KEY,
+    labelKey: 'shell.nav.network',
+    collapsible: true,
+    icon: 'nodes',
+    items: [ITEMS.nodes, ITEMS.relayListeners, ITEMS.egressProfiles]
+  },
+  {
+    key: SECURITY_GROUP_KEY,
+    labelKey: 'shell.nav.security',
+    collapsible: true,
+    icon: 'certificates',
+    items: [ITEMS.certificates, ITEMS.pki]
+  },
+  {
+    key: OBSERVE_GROUP_KEY,
+    labelKey: 'shell.nav.observe',
+    collapsible: true,
+    icon: 'logs',
+    items: [ITEMS.logs, ITEMS.notifications]
+  },
   {
     key: PLUGINS_GROUP_KEY,
     labelKey: 'shell.nav.plugins',
     collapsible: true,
     icon: 'plugins',
-    pluginRoutes: true,
     items: [ITEMS.plugins, ITEMS.marketplace]
-  },
-  {
-    key: ADVANCED_GROUP_KEY,
-    labelKey: 'shell.nav.advanced',
-    collapsible: true,
-    icon: 'advanced',
-    items: [ITEMS.relayListeners, ITEMS.egressProfiles, ITEMS.pki]
   }
 ])
 
 export const NAV_FOOTER = Object.freeze([ITEMS.settings])
 
-// Collapsible groups, in sidebar order.
-export const COLLAPSIBLE_GROUP_KEYS = Object.freeze(
-  NAV_SECTIONS.filter((section) => section.collapsible).map((section) => section.key)
-)
+// Collapsible domain groups, in sidebar order (including the dynamic pluginApps section).
+export const COLLAPSIBLE_GROUP_KEYS = Object.freeze([
+  ...NAV_SECTIONS.filter((section) => section.collapsible).map((section) => section.key),
+  PLUGIN_APPS_GROUP_KEY
+])
 
 // The bottom bar keeps these destinations; everything else lives in "More".
 export const BOTTOM_NAV_KEYS = Object.freeze(['overview', 'services', 'nodes'])
@@ -160,7 +181,7 @@ function pluginRouteItem(pluginRoute) {
     label: String(pluginRoute.label || pluginRoute.id || '').trim(),
     title: String(pluginRoute.label || pluginRoute.id || '').trim(),
     href: pluginRoute.href,
-    icon: 'pluginPage',
+    icon: 'pluginApps',
     external: true,
     match: []
   }
@@ -182,22 +203,32 @@ export function normalizePluginAppItems(pluginRoutes = []) {
 
 /**
  * Resolve the navigation sections with translated labels. Declared plugin UI
- * pages (external hrefs) attach to the Plugins group's `pluginApps` sub-list.
+ * pages (external hrefs) appear as their own top-level `pluginApps` section
+ * when at least one plugin exposes a UI page.
  */
 export function buildNavSections(t, pluginRoutes = []) {
+  const sections = NAV_SECTIONS.map((section) => ({
+    key: section.key,
+    label: section.labelKey ? t(section.labelKey) : '',
+    collapsible: Boolean(section.collapsible),
+    icon: section.icon || '',
+    externalList: false,
+    items: section.items.map((item) => resolveItem(item, t))
+  })).filter((section) => section.items.length > 0)
+
   const normalizedApps = normalizePluginAppItems(pluginRoutes)
-  return NAV_SECTIONS.map((section) => {
-    const items = section.items.map((item) => resolveItem(item, t))
-    const pluginApps = section.pluginRoutes ? normalizedApps : []
-    return {
-      key: section.key,
-      label: section.labelKey ? t(section.labelKey) : '',
-      collapsible: Boolean(section.collapsible),
-      icon: section.icon || '',
-      items,
-      pluginApps
-    }
-  }).filter((section) => section.items.length > 0 || section.pluginApps.length > 0)
+  if (normalizedApps.length > 0) {
+    sections.push({
+      key: PLUGIN_APPS_GROUP_KEY,
+      label: t('shell.nav.pluginApps'),
+      collapsible: true,
+      icon: 'pluginApps',
+      externalList: true,
+      items: normalizedApps
+    })
+  }
+
+  return sections
 }
 
 export function buildNavFooter(t) {
@@ -225,10 +256,10 @@ export function isNavSectionActive(section, route) {
 
 /**
  * Ordered ancestor breadcrumbs for a route, derived from the nav config:
- * - top-level pages in unlabelled areas (Primary, Observe, Settings) -> []
+ * - top-level pages in unlabelled areas (Primary, Settings) -> []
  * - sub-pages in unlabelled areas -> [{ label: item, to: item.to }]
- * - top-level pages inside a collapsible group -> [{ label: group, to: null }]
- * - sub-pages inside a collapsible group -> [{ label: group, to: null }, { label: item, to: item.to }]
+ * - top-level pages inside a labelled domain section -> [{ label: section, to: null }]
+ * - sub-pages inside a labelled domain section -> [{ label: section, to: null }, { label: item, to: item.to }]
  */
 export function navBreadcrumbs(routeName, t) {
   const name = String(routeName || '')

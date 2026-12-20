@@ -18,50 +18,41 @@
         <div class="sidebar-flyout__header">
           <span class="sidebar-flyout__title">{{ section.label }}</span>
           <span
-            v-if="section.pluginApps?.length"
+            v-if="section.externalList && section.items?.length"
             class="sidebar-flyout__count"
             aria-hidden="true"
-          >{{ section.pluginApps.length }}</span>
+          >{{ section.items.length }}</span>
         </div>
 
-        <div class="sidebar-flyout__list">
-          <RouterLink
-            v-for="item in section.items"
-            :key="item.key"
-            :to="item.to"
-            class="sidebar-flyout__item"
-            :class="{ 'sidebar-flyout__item--active': isItemActive(item) }"
-            role="menuitem"
-            :title="item.title || undefined"
-            :aria-current="isItemActive(item) ? 'page' : undefined"
-            @click="$emit('close', false)"
-          >
-            <NavIcon :name="item.icon" class="sidebar-flyout__item-icon" />
-            <span class="sidebar-flyout__item-label">{{ item.label }}</span>
-          </RouterLink>
-        </div>
-
-        <template v-if="section.pluginApps?.length">
-          <div class="sidebar-flyout__sep" role="separator"></div>
-          <div class="sidebar-flyout__subhead">
-            <span>{{ t('shell.nav.pluginApps') }}</span>
-            <span class="sidebar-flyout__subcount">{{ section.pluginApps.length }}</span>
-          </div>
-          <div class="sidebar-flyout__list sidebar-flyout__list--apps">
+        <div class="sidebar-flyout__list" :class="{ 'sidebar-flyout__list--apps': section.externalList }">
+          <template v-for="item in section.items" :key="item.key">
             <a
-              v-for="app in section.pluginApps"
-              :key="app.key"
-              :href="app.href"
+              v-if="item.external || item.href"
+              :href="item.href"
               class="sidebar-flyout__item sidebar-flyout__item--app"
               role="menuitem"
-              :title="app.title || app.label"
+              :title="item.title || item.label"
               @click="$emit('close', false)"
             >
-              <span class="sidebar-flyout__item-label">{{ app.label }}</span>
+              <NavIcon :name="item.icon || 'pluginApps'" class="sidebar-flyout__item-icon" />
+              <span class="sidebar-flyout__item-label">{{ item.label }}</span>
               <span class="sidebar-flyout__ext i-ph-arrow-up-right" aria-hidden="true"></span>
             </a>
-          </div>
-        </template>
+            <RouterLink
+              v-else
+              :to="item.to"
+              class="sidebar-flyout__item"
+              :class="{ 'sidebar-flyout__item--active': isItemActive(item) }"
+              role="menuitem"
+              :title="item.title || undefined"
+              :aria-current="isItemActive(item) ? 'page' : undefined"
+              @click="$emit('close', false)"
+            >
+              <NavIcon :name="item.icon" class="sidebar-flyout__item-icon" />
+              <span class="sidebar-flyout__item-label">{{ item.label }}</span>
+            </RouterLink>
+          </template>
+        </div>
       </div>
     </Transition>
   </Teleport>

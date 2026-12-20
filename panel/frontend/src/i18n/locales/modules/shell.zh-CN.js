@@ -15,8 +15,11 @@ export default {
     nav: {
       overview: '概览',
       services: '服务',
+      network: '网络与节点',
       nodes: '节点',
+      security: '证书与安全',
       certificates: '证书',
+      publicCertificates: '公网证书',
       observe: '观测',
       logs: '日志',
       notifications: '通知',

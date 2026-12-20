@@ -65,8 +65,8 @@
             >
               <div class="more-sheet__group-head">
                 <h3 :id="`more-group-${group.key}`" class="more-sheet__group-title">{{ group.label }}</h3>
-                <span v-if="group.pluginApps?.length" class="more-sheet__group-count" aria-hidden="true">
-                  {{ group.pluginApps.length }}
+                <span v-if="group.externalList && group.items?.length" class="more-sheet__group-count" aria-hidden="true">
+                  {{ group.items.length }}
                 </span>
               </div>
 
@@ -102,11 +102,23 @@
                 </li>
               </ul>
 
-              <!-- Full-width readable list rows for Plugins, Advanced & System -->
+              <!-- Full-width readable list rows for domain groups, Plugin Apps & System -->
               <div v-else class="more-sheet__card">
-                <ul class="more-sheet__list">
+                <ul class="more-sheet__list" :class="{ 'more-sheet__list--apps': group.externalList }">
                   <li v-for="item in group.items" :key="item.key">
+                    <a
+                      v-if="item.external || item.href"
+                      :href="item.href"
+                      class="more-sheet__item more-sheet__row more-sheet__row--app"
+                      :title="item.title || item.label"
+                      @click="closeMore()"
+                    >
+                      <span class="more-sheet__item-icon"><NavIcon :name="item.icon || 'pluginApps'" /></span>
+                      <span class="more-sheet__row-label">{{ item.label }}</span>
+                      <span class="more-sheet__row-trail i-ph-arrow-up-right" aria-hidden="true"></span>
+                    </a>
                     <RouterLink
+                      v-else
                       :to="item.to"
                       class="more-sheet__item more-sheet__row"
                       :class="{ 'more-sheet__item--active': isActive(item) }"
@@ -119,25 +131,6 @@
                     </RouterLink>
                   </li>
                 </ul>
-
-                <template v-if="group.pluginApps?.length">
-                  <div class="more-sheet__subhead" data-nav-subsection="pluginApps">
-                    <span>{{ t('shell.nav.pluginApps') }}</span>
-                  </div>
-                  <ul class="more-sheet__list more-sheet__list--apps">
-                    <li v-for="app in group.pluginApps" :key="app.key">
-                      <a
-                        :href="app.href"
-                        class="more-sheet__item more-sheet__row more-sheet__row--app"
-                        :title="app.title || app.label"
-                        @click="closeMore()"
-                      >
-                        <span class="more-sheet__row-label">{{ app.label }}</span>
-                        <span class="more-sheet__row-trail i-ph-arrow-up-right" aria-hidden="true"></span>
-                      </a>
-                    </li>
-                  </ul>
-                </template>
               </div>
             </section>
           </nav>
@@ -178,38 +171,38 @@ const barItems = computed(() => {
   return BOTTOM_NAV_KEYS.map((key) => all.find((item) => item.key === key)).filter(Boolean)
 })
 
-// Mirror the sidebar grouping: compact tiles for short primary labels,
-// horizontal pills for observe, and full-width list rows for Plugins, Advanced
-// and System so long names never wrap mid-word.
+// Mirror the domain-grouped sidebar: 2-column pills for compact two-item groups
+// (primary, observe) and full-width readable list rows for Network, Security,
+// Plugins, Plugin Apps and System so longer labels never wrap awkwardly.
 const drawerGroups = computed(() => {
   const groupLabels = {
     primary: t('shell.more.groups.primary'),
+    network: t('shell.nav.network'),
+    security: t('shell.nav.security'),
     observe: t('shell.more.groups.observe'),
     plugins: t('shell.nav.plugins'),
-    advanced: t('shell.nav.advanced')
+    pluginApps: t('shell.nav.pluginApps')
   }
   const groupLayouts = {
-    primary: 'tiles',
-    observe: 'compact',
-    plugins: 'list',
-    advanced: 'list'
+    primary: 'compact',
+    observe: 'compact'
   }
   return [
     ...sections.value.map((section) => ({
       key: section.key,
       label: groupLabels[section.key] || section.label,
       layout: groupLayouts[section.key] || 'list',
-      items: section.items,
-      pluginApps: section.pluginApps || []
+      externalList: Boolean(section.externalList),
+      items: section.items
     })),
     {
       key: 'system',
       label: t('shell.more.groups.system'),
       layout: 'list',
-      items: footerItems.value,
-      pluginApps: []
+      externalList: false,
+      items: footerItems.value
     }
-  ].filter((group) => group.items.length || group.pluginApps.length)
+  ].filter((group) => group.items.length)
 })
 
 function isActive(item) {

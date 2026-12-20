@@ -15,8 +15,11 @@ export default {
     nav: {
       overview: 'Overview',
       services: 'Services',
+      network: 'Network & Nodes',
       nodes: 'Nodes',
+      security: 'Certificates & Security',
       certificates: 'Certificates',
+      publicCertificates: 'Public Certs',
       observe: 'Observe',
       logs: 'Logs',
       notifications: 'Notifications',

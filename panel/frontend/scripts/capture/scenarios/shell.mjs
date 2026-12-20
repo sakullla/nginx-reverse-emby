@@ -42,25 +42,19 @@ export const steps = [
         await closeDialog()
 
         if (desktop) {
-          // Expanded secondary trees: Plugins (with 5 apps) + Advanced.
-          const pluginsToggle = page.locator('[data-nav-group-toggle="plugins"]')
-          const advancedToggle = page.locator('[data-nav-group-toggle="advanced"]')
-          if ((await pluginsToggle.getAttribute('aria-expanded')) !== 'true') await pluginsToggle.click()
-          if ((await advancedToggle.getAttribute('aria-expanded')) !== 'true') await advancedToggle.click()
-          await page.locator('#sidebar-group-plugins.nav-group__collapse--open').waitFor()
-          await page.locator('#sidebar-group-advanced.nav-group__collapse--open').waitFor()
+          // Expanded domain-grouped sidebar with 5 plugin apps in their own section.
+          await page.locator('#sidebar-group-network.nav-section__collapse--open').waitFor()
+          await page.locator('#sidebar-group-pluginApps.nav-section__collapse--open').waitFor()
           await capture('sidebar-advanced')
-          await advancedToggle.click()
-          await pluginsToggle.click()
 
-          // Collapsed rail with the Plugins flyout pinned open.
+          // Collapsed icon rail with the Plugin Apps flyout pinned open.
           await page.locator('.sidebar__collapse-btn').click()
           await page.locator('.sidebar--collapsed').waitFor()
-          await page.locator('button[data-nav-group="plugins"]').click()
-          await page.locator('#sidebar-popup-plugins').waitFor()
+          await page.locator('button[data-nav-group="pluginApps"]').click()
+          await page.locator('#sidebar-popup-pluginApps').waitFor()
           await capture('sidebar-collapsed')
           await page.keyboard.press('Escape')
-          await page.locator('#sidebar-popup-plugins').waitFor({ state: 'hidden', timeout: 3000 })
+          await page.locator('#sidebar-popup-pluginApps').waitFor({ state: 'hidden', timeout: 3000 })
           await page.locator('.sidebar__collapse-btn').click()
           await page.locator('.sidebar:not(.sidebar--collapsed)').waitFor()
         } else {
