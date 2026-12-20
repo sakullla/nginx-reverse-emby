@@ -1718,7 +1718,7 @@ func rejectReadOnlyConfigValue(schema map[string]any, value any, pointer string)
 }
 
 func validateSchemaNode(schema map[string]any, root, namedObjectProperty bool) error {
-	allowed := map[string]bool{"$schema": true, "type": true, "enum": true, "const": true, "oneOf": true, "title": true, "description": true, "default": true, "properties": true, "required": true, "additionalProperties": true, "items": true, "minItems": true, "maxItems": true, "uniqueItems": true, "minLength": true, "maxLength": true, "pattern": true, "minimum": true, "maximum": true, "multipleOf": true, "readOnly": true, "writeOnly": true, "hostInjected": true}
+	allowed := map[string]bool{"$schema": true, "type": true, "enum": true, "const": true, "oneOf": true, "title": true, "description": true, "default": true, "properties": true, "required": true, "additionalProperties": true, "minProperties": true, "maxProperties": true, "items": true, "minItems": true, "maxItems": true, "uniqueItems": true, "minLength": true, "maxLength": true, "pattern": true, "minimum": true, "maximum": true, "multipleOf": true, "readOnly": true, "writeOnly": true, "hostInjected": true}
 	for keyword := range schema {
 		if !allowed[keyword] {
 			return fmt.Errorf("unsupported JSON Schema keyword %q", keyword)
@@ -1825,8 +1825,17 @@ func validateSchemaNode(schema map[string]any, root, namedObjectProperty bool) e
 		}
 	}
 	if additional, ok := schema["additionalProperties"]; ok {
-		if _, valid := additional.(bool); !valid || !hasType || typeName != "object" {
-			return errors.New("additionalProperties must be boolean")
+		if !hasType || typeName != "object" {
+			return errors.New("additionalProperties requires an object schema")
+		}
+		switch typed := additional.(type) {
+		case bool:
+		case map[string]any:
+			if err := validateSchemaNode(typed, false, false); err != nil {
+				return fmt.Errorf("additionalProperties: %w", err)
+			}
+		default:
+			return errors.New("additionalProperties must be boolean or schema object")
 		}
 	}
 	if additional, ok := schema["additionalProperties"].(bool); ok && !additional {
@@ -1922,10 +1931,12 @@ func validateSchemaNode(schema map[string]any, root, namedObjectProperty bool) e
 			return fmt.Errorf("items: %w", err)
 		}
 	}
-	bounds := make(map[string]int, 4)
-	for _, bound := range []string{"minItems", "maxItems", "minLength", "maxLength"} {
+	bounds := make(map[string]int, 6)
+	for _, bound := range []string{"minItems", "maxItems", "minLength", "maxLength", "minProperties", "maxProperties"} {
 		if value, ok := schema[bound]; ok {
-			if (strings.HasSuffix(bound, "Items") && typeName != "array") || (strings.HasSuffix(bound, "Length") && typeName != "string") {
+			if (strings.HasSuffix(bound, "Items") && typeName != "array") ||
+				(strings.HasSuffix(bound, "Length") && typeName != "string") ||
+				(strings.HasSuffix(bound, "Properties") && typeName != "object") {
 				return fmt.Errorf("%s is not valid for schema type %q", bound, typeName)
 			}
 			parsed, valid := nonNegativeIntegerBound(value)
@@ -1935,7 +1946,7 @@ func validateSchemaNode(schema map[string]any, root, namedObjectProperty bool) e
 			bounds[bound] = parsed
 		}
 	}
-	for _, pair := range [][2]string{{"minItems", "maxItems"}, {"minLength", "maxLength"}} {
+	for _, pair := range [][2]string{{"minItems", "maxItems"}, {"minLength", "maxLength"}, {"minProperties", "maxProperties"}} {
 		minimum, hasMinimum := bounds[pair[0]]
 		maximum, hasMaximum := bounds[pair[1]]
 		if hasMinimum && hasMaximum && minimum > maximum {

@@ -110,13 +110,25 @@ func validateSchemaValue(schema map[string]any, value any, location string) erro
 		if !ok {
 			return fmt.Errorf("%s must be an object", location)
 		}
+		if minimum, ok := nonNegativeIntegerBound(schema["minProperties"]); ok && len(object) < minimum {
+			return fmt.Errorf("%s has too few properties", location)
+		}
+		if maximum, ok := nonNegativeIntegerBound(schema["maxProperties"]); ok && len(object) > maximum {
+			return fmt.Errorf("%s has too many properties", location)
+		}
 		properties, _ := schema["properties"].(map[string]any)
-		additional, hasAdditional := schema["additionalProperties"].(bool)
+		additionalBool, hasAdditionalBool := schema["additionalProperties"].(bool)
+		additionalSchema, hasAdditionalSchema := schema["additionalProperties"].(map[string]any)
 		for name, child := range object {
 			childSchema, exists := properties[name].(map[string]any)
 			if !exists {
-				if hasAdditional && !additional {
+				if hasAdditionalBool && !additionalBool {
 					return fmt.Errorf("%s.%s is not allowed", location, name)
+				}
+				if hasAdditionalSchema {
+					if err := validateSchemaValue(additionalSchema, child, location+"."+name); err != nil {
+						return err
+					}
 				}
 				continue
 			}

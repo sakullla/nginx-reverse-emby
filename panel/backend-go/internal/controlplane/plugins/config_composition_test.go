@@ -103,3 +103,89 @@ func TestConfigLocalReferencePreservesReadOnlyProjection(t *testing.T) {
 		t.Fatal("read projection lost referenced annotation")
 	}
 }
+
+func TestConfigObjectBoundsAndTypedAdditionalProperties(t *testing.T) {
+	t.Parallel()
+	const raw = `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"hosts": {
+				"type": "object",
+				"minProperties": 1,
+				"maxProperties": 2,
+				"additionalProperties": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 2,
+					"items": {"type": "string", "minLength": 1, "maxLength": 64}
+				}
+			},
+			"rewrites": {
+				"type": "object",
+				"maxProperties": 2,
+				"additionalProperties": {"$ref": "#/$defs/target"}
+			}
+		},
+		"$defs": {
+			"target": {"type": "string", "minLength": 1, "maxLength": 253}
+		}
+	}`
+	root := newSignedWASMPackage(t, "")
+	writeOwnerFile(t, root, ConfigSchemaFile, raw)
+	refreshOwnerPackage(t, root)
+	validated, err := newOwnerValidator().ValidatePackage(root, PackageExpectation{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, valid := range []string{
+		`{}`,
+		`{"hosts":{"a.example":["192.0.2.1"]},"rewrites":{"b.example":"c.example"}}`,
+		`{"hosts":{"a.example":["192.0.2.1","2001:db8::1"],"b.example":["192.0.2.2"]},"rewrites":{}}`,
+	} {
+		if err := ValidateConfig(validated.ConfigSchema, json.RawMessage(valid)); err != nil {
+			t.Fatalf("valid config %s: %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{
+		`{"hosts":{}}`,
+		`{"hosts":{"a":["1.1.1.1"],"b":["2.2.2.2"],"c":["3.3.3.3"]}}`,
+		`{"hosts":{"a":[]}}`,
+		`{"hosts":{"a":["1.1.1.1","2.2.2.2","3.3.3.3"]}}`,
+		`{"hosts":{"a":"1.1.1.1"}}`,
+		`{"rewrites":{"a":""}}`,
+		`{"rewrites":{"a":"x","b":"y","c":"z"}}`,
+		`{"rewrites":{"a":123}}`,
+	} {
+		if err := ValidateConfig(validated.ConfigSchema, json.RawMessage(invalid)); err == nil {
+			t.Fatalf("accepted invalid config %s", invalid)
+		}
+	}
+}
+
+func TestConfigObjectBoundsAndAdditionalPropertiesRejectInvalidSchemas(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		`{"type":"object","minProperties":3,"maxProperties":2}`,
+		`{"type":"object","maxProperties":-1}`,
+		`{"type":"object","minProperties":1.5}`,
+		`{"type":"object","properties":{"x":{"type":"string","maxProperties":1}}}`,
+		`{"type":"object","properties":{"x":{"type":"array","minProperties":1}}}`,
+		`{"type":"object","additionalProperties":"invalid"}`,
+		`{"type":"object","properties":{"x":{"type":"string","additionalProperties":{"type":"string"}}}}`,
+		`{"type":"object","additionalProperties":{"type":"string","writeOnly":true}}`,
+		`{"type":"object","additionalProperties":{"type":"object","properties":{"secret":{"type":"string","writeOnly":true}}}}`,
+		`{"type":"object","additionalProperties":{"type":"object","properties":{"id":{"type":"string","readOnly":true}}}}`,
+		`{"type":"object","additionalProperties":{"type":"object","properties":{"gen":{"type":"string","hostInjected":true}}}}`,
+		`{"type":"object","additionalProperties":{"$ref":"#/$defs/secret"},"$defs":{"secret":{"type":"string","writeOnly":true}}}`,
+	} {
+		schema, err := DecodeConfigSchema([]byte(raw))
+		if err == nil {
+			err = validateJSONSchema(schema)
+		}
+		if err == nil {
+			t.Fatalf("accepted invalid schema %s", raw)
+		}
+	}
+}
