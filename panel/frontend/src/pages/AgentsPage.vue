@@ -36,10 +36,6 @@
           <span class="i-ph-book-open" aria-hidden="true"></span>
           <span class="agents-page__btn-text">{{ t('agents.page.docs') }}</span>
         </BaseButton>
-        <BaseButton v-if="selectedAgentId" variant="secondary" :disabled="applying" data-testid="agents-push-config" @click="handleApply">
-          <span class="i-ph-cloud-arrow-up" aria-hidden="true"></span>
-          {{ applying ? t('agents.page.pushing') : t('agents.page.pushConfig') }}
-        </BaseButton>
         <BaseButton variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
           <span class="i-ph-plus" aria-hidden="true"></span>
           {{ t('agents.page.addNode') }}
@@ -248,7 +244,7 @@
 </template>
 
 <script setup>
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
 import { useDeleteAgent } from '../hooks/useAgents'
@@ -278,14 +274,12 @@ import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
-import { applyConfig, deleteAgent as apiDeleteAgent } from '../api'
-import { useAgent } from '../context/AgentContext'
+import { deleteAgent as apiDeleteAgent } from '../api'
 import { messageStore } from '../stores/messages'
 import { DOC_LINKS } from '../constants/docLinks'
 
 const router = useRouter()
 const { t } = useI18n()
-const { selectedAgentId } = useAgent()
 
 // Filters, sort and view live in the URL; the server filters, sorts and
 // pages (GET /agents in paged mode). Only the visible page polls.
@@ -419,7 +413,6 @@ const bulkProgress = ref(null)
 const bulkDeleteOpen = ref(false)
 const bulkDeleteError = ref('')
 const bulkActions = computed(() => [
-  { id: 'apply', label: t('agents.page.bulkApplyAction'), variant: 'secondary' },
   { id: 'delete', label: t('agents.page.bulkDeleteAction'), variant: 'danger-soft' },
 ])
 const pageAgentIds = computed(() => pagedAgents.value.map((agent) => String(agent.id)))
@@ -484,18 +477,7 @@ async function executeBulk(items, task) {
 }
 
 function onBulkAction(actionId) {
-  if (actionId === 'apply') runBulkApply()
-  else if (actionId === 'delete') openBulkDelete()
-}
-
-async function runBulkApply() {
-  const targets = selectedAgentsList()
-  if (!targets.length || bulkBusy.value) return
-  const result = await executeBulk(targets, (agent) => applyConfig(agent.id))
-  bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, t('agents.page.bulkApplyAction'))
-  if (result.failed.length) messageStore.error(summary, t('agents.page.bulkApplyPartialError'))
-  else messageStore.success(summary)
+  if (actionId === 'delete') openBulkDelete()
 }
 
 function openBulkDelete() {
@@ -546,32 +528,15 @@ const subtitleText = computed(() => {
   return base
 })
 
-// ---- Join / edit / delete / push ----
+// ---- Join / edit / delete ----
 const showJoinModal = ref(false)
 const editingAgent = ref(null)
 const deletingAgent = ref(null)
-const applying = ref(false)
-let disposed = false
-
-onScopeDispose(() => {
-  disposed = true
-})
-
 const joinModalMounted = ref(false)
 
 function openJoinModal() {
   joinModalMounted.value = true
   showJoinModal.value = true
-}
-
-async function handleApply() {
-  if (!selectedAgentId.value || applying.value) return
-  applying.value = true
-  try {
-    await applyConfig(selectedAgentId.value)
-  } finally {
-    if (!disposed) applying.value = false
-  }
 }
 
 function startEdit(agent) {

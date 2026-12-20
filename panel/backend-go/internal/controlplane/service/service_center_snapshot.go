@@ -214,19 +214,71 @@ func serviceViewAgents(view ServiceView) []string {
 }
 
 // serviceSearchText is the lowercase text the q filter searches: name, ID,
-// frontend URL, entry and service node, listen port, SNI hosts, tags and
-// backends (the values serviceMatchesQuery compared one by one).
+// frontend URL, entry/service node IDs and display names, protocol, listen
+// mode/host/port/range, SNI hosts, tags, and backends (URL, host, port,
+// host:port, and plugin provider IDs).
 func serviceSearchText(view ServiceView) string {
-	values := []string{view.Name, strconv.Itoa(view.ID), view.Entry.FrontendURL, view.EntryAgentID, view.ServiceAgentID}
-	if view.Entry.ListenPort > 0 {
-		values = append(values, strconv.Itoa(view.Entry.ListenPort))
+	values := make([]string, 0, 16)
+	add := func(value string) {
+		trimmed := strings.TrimSpace(value)
+		if trimmed != "" {
+			values = append(values, trimmed)
+		}
 	}
-	values = append(values, view.Entry.SNIHosts...)
-	values = append(values, view.Tags...)
+	add(view.Name)
+	add(strconv.Itoa(view.ID))
+	add(view.Entry.FrontendURL)
+	add(view.EntryAgentID)
+	add(view.ServiceAgentID)
+	for _, node := range view.Nodes {
+		add(node.Name)
+		add(node.AgentID)
+	}
+	add(view.Entry.Protocol)
+	add(view.Entry.ListenMode)
+	add(view.Entry.ListenHost)
+	if view.Entry.ListenPort > 0 {
+		add(strconv.Itoa(view.Entry.ListenPort))
+	}
+	if view.Entry.ListenPortEnd > 0 {
+		add(strconv.Itoa(view.Entry.ListenPortEnd))
+		if view.Entry.ListenPort > 0 && view.Entry.ListenPortEnd > view.Entry.ListenPort {
+			add(strconv.Itoa(view.Entry.ListenPort) + "-" + strconv.Itoa(view.Entry.ListenPortEnd))
+		}
+	}
+	for _, host := range view.Entry.SNIHosts {
+		add(host)
+	}
+	for _, tag := range view.Tags {
+		add(tag)
+	}
 	for _, backend := range view.Backends {
-		values = append(values, backend.URL, backend.Host)
+		add(backend.URL)
+		host := strings.TrimSpace(backend.Host)
+		add(host)
+		if backend.Port > 0 {
+			portText := strconv.Itoa(backend.Port)
+			add(portText)
+			if host != "" {
+				add(host + ":" + portText)
+			}
+		}
+		if backend.PluginProvider != nil {
+			add(backend.PluginProvider.ProviderID)
+			add(backend.PluginProvider.InstanceID)
+		}
 	}
 	return strings.ToLower(strings.Join(values, "\x00"))
+}
+
+// matchesSearchTokens reports whether haystack contains every token (AND).
+func matchesSearchTokens(haystack string, tokens []string) bool {
+	for _, token := range tokens {
+		if !strings.Contains(haystack, token) {
+			return false
+		}
+	}
+	return true
 }
 
 // listPage filters, counts, facets, sorts and pages a snapshot.
@@ -243,7 +295,7 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 	viaAgent := strings.TrimSpace(query.ViaAgentID)
 	status := strings.TrimSpace(query.Status)
 	tag := strings.TrimSpace(query.Tag)
-	q := strings.ToLower(strings.TrimSpace(query.Q))
+	qTokens := strings.Fields(strings.ToLower(strings.TrimSpace(query.Q)))
 	wantTagFacet := false
 	for _, facet := range query.Facets {
 		if strings.EqualFold(strings.TrimSpace(facet), ServiceFacetTags) {
@@ -303,7 +355,7 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 		if len(listenerFilter) > 0 && !usesAnyListener(serviceListenerIDs(view.Service), listenerFilter) {
 			continue
 		}
-		if q != "" && !strings.Contains(snap.search[index], q) {
+		if len(qTokens) > 0 && !matchesSearchTokens(snap.search[index], qTokens) {
 			continue
 		}
 		if query.Visible != nil {

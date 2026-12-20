@@ -1,7 +1,18 @@
 <template>
-  <details class="wiz-modes" :open="Boolean(error) || activePortMode !== 'single'">
-    <summary data-testid="wizard-port-modes-toggle">
-      {{ activePortMode === 'single' ? t('serviceWizard.guide.otherModes') : t('serviceWizard.entryStep.portModes.' + activePortMode) }}
+  <details
+    class="wiz-modes"
+    :class="{ 'wiz-modes--custom': activePortMode !== 'single' }"
+    :open="Boolean(error) || activePortMode !== 'single'"
+  >
+    <summary class="wiz-modes__summary" data-testid="wizard-port-modes-toggle">
+      <span class="wiz-modes__icon i-ph-arrows-split" aria-hidden="true" />
+      <span class="wiz-modes__label">
+        {{ activePortMode === 'single' ? t('serviceWizard.guide.otherModes') : t('serviceWizard.entryStep.portModeLabel') }}
+      </span>
+      <span v-if="activePortMode !== 'single'" class="wiz-modes__badge" data-testid="wizard-port-mode-active-badge">
+        {{ t('serviceWizard.entryStep.portModes.' + activePortMode) }}
+      </span>
+      <span class="wiz-modes__chevron i-ph-caret-down" aria-hidden="true" />
     </summary>
     <BaseField
       :label="t('serviceWizard.entryStep.portModeLabel')"
@@ -93,20 +104,89 @@ function selectPortMode(id) {
 </script>
 
 <style scoped>
-.wiz-modes summary {
-  cursor: pointer;
-  width: fit-content;
-  color: var(--color-primary);
-  font-size: var(--text-sm);
+.wiz-modes {
+  min-width: 0;
 }
 
-.wiz-modes[open] summary {
+.wiz-modes__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  max-width: 100%;
+  padding: 0.3125rem var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  line-height: 1.4;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.wiz-modes__summary::-webkit-details-marker {
+  display: none;
+}
+
+.wiz-modes__summary:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.wiz-modes--custom .wiz-modes__summary,
+.wiz-modes[open] .wiz-modes__summary {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border-default));
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.wiz-modes[open] .wiz-modes__summary {
   margin-bottom: var(--space-3);
 }
 
-.wiz-modes summary:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+.wiz-modes__summary:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.wiz-modes__icon,
+.wiz-modes__chevron {
+  flex-shrink: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.wiz-modes__icon {
+  opacity: 0.8;
+}
+
+.wiz-modes__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wiz-modes__badge {
+  flex-shrink: 0;
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+}
+
+.wiz-modes__chevron {
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.wiz-modes[open] .wiz-modes__chevron {
+  transform: rotate(180deg);
 }
 
 .wiz-port-modes {

@@ -69,6 +69,8 @@ export default {
       deleteNamed: '删除视图「{name}」',
       empty: '还没有保存的视图。',
       saveLabel: '把当前筛选保存为视图',
+      noFiltersHint: '当前未设置筛选条件，保存后将记录“全部服务”视图。可先搜索或筛选后再保存。',
+      currentConditions: '将保存：{summary}',
       namePlaceholder: '视图名称',
       save: '保存',
       allServices: '全部服务'
@@ -186,10 +188,11 @@ export default {
       viewModeAria: '切换列表视图'
     },
     filters: {
-      searchPlaceholder: '搜索服务名、域名、端口、后端或 ID…',
+      searchPlaceholder: '搜索服务名、域名、端口、后端、节点或 ID…',
       searchAria: '搜索服务',
       allNodes: '全部节点',
       nodeAria: '按入口节点筛选',
+      filterByNode: '按入口节点 {node} 筛选',
       allStatuses: '全部状态',
       statusAria: '按状态筛选',
       attentionPill: '需关注 ({count})',
@@ -222,6 +225,11 @@ export default {
       tableAria: '服务列表',
       filteredEmptyTitle: '没有匹配的服务',
       filteredEmptyDesc: '调整筛选条件或关键字，或者直接发布一个新服务。',
+      filteredEmptyQueryTitle: '未找到与 “{query}” 匹配的服务',
+      filteredEmptyQueryDesc: '试试按服务名、域名、端口、后端地址或节点名称搜索，或清除当前条件。',
+      filteredEmptyConditionsDesc: '当前条件：{conditions}。请清除筛选条件或调整关键词后重试。',
+      matchedCount: '匹配 {count} 个服务',
+      matchedCountWithQuery: '匹配 {count} 个服务 · 关键词 “{query}”',
       summaryCount: '共 {total} 个服务 · 第 {page}/{totalPages} 页',
       pageSizeAria: '每页条数',
       prevPage: '上一页',

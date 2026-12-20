@@ -55,6 +55,12 @@
 
       <form class="svc-views__save" @submit.prevent="save">
         <label class="svc-views__save-label" :for="inputId">{{ t('serviceCenter.views.saveLabel') }}</label>
+        <p v-if="!hasActiveQuery" class="svc-views__hint" data-testid="services-view-no-filters-hint">
+          {{ t('serviceCenter.views.noFiltersHint') }}
+        </p>
+        <p v-else class="svc-views__current-summary" :title="currentSummary" data-testid="services-view-current-summary">
+          {{ t('serviceCenter.views.currentConditions', { summary: currentSummary }) }}
+        </p>
         <div class="svc-views__save-row">
           <input
             :id="inputId"
@@ -113,6 +119,8 @@ const draftName = ref('')
 const views = ref(readSavedViews())
 
 const activeView = computed(() => views.value.find((view) => sameViewQuery(view.query, props.query)) || null)
+const hasActiveQuery = computed(() => Object.values(props.query || {}).some((value) => String(value || '').trim() !== ''))
+const currentSummary = computed(() => summarize(props.query))
 
 function summarize(query = {}) {
   const parts = []
@@ -356,14 +364,33 @@ onBeforeUnmount(() => {
 
 .svc-views__save {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   padding: var(--space-2) var(--space-1) var(--space-1);
   border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-views__save-label {
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.svc-views__hint,
+.svc-views__current-summary {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.svc-views__hint {
+  color: var(--color-text-muted);
+}
+
+.svc-views__current-summary {
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .svc-views__save-row {

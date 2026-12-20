@@ -9,6 +9,7 @@ import { collectLeakedChinese } from '../test/zeroLeak'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
+  copyText: vi.fn(),
   services: [],
   agents: [],
   certs: [],
@@ -20,6 +21,10 @@ const mocks = vi.hoisted(() => ({
   fetchRelayListenerOptions: vi.fn(),
   fetchPlugins: vi.fn(),
   fetchPluginUIRoutes: vi.fn()
+}))
+
+vi.mock('../utils/clipboard.js', () => ({
+  copyText: mocks.copyText
 }))
 
 vi.mock('vue-router', () => ({
@@ -91,21 +96,24 @@ const sampleServices = [
 beforeEach(() => {
   vi.useFakeTimers()
   resetModalStack()
+  localStorage.removeItem('nre_global_search_recent')
   setLocale('zh-CN', { persist: false })
   mocks.push.mockReset()
+  mocks.copyText.mockReset().mockResolvedValue({ ok: true })
   mocks.services = []
   mocks.agents = [{ id: 'edge-1', name: 'edge-1', status: 'online', host: 'edge.example.net' }]
   mocks.certs = []
   mocks.relays = []
   mocks.fetchServicesPage.mockReset().mockImplementation(serverSearch(() => mocks.services, (svc) => [
-    svc.id, svc.name, svc.entry?.frontend_url, svc.entry?.listen_port, ...(svc.tags || [])
+    svc.id, svc.name, svc.entry?.frontend_url, svc.entry?.listen_port, ...(svc.tags || []),
+    ...(svc.nodes || []).map((n) => n.name)
   ]))
   mocks.fetchService.mockReset().mockImplementation(async (id) => {
     const found = mocks.services.find((svc) => String(svc.id) === String(id))
     if (!found) throw Object.assign(new Error('not found'), { response: { status: 404 } })
     return found
   })
-  mocks.fetchAgentOptions.mockReset().mockImplementation(serverSearch(() => mocks.agents, (agent) => [agent.id, agent.name, agent.host]))
+  mocks.fetchAgentOptions.mockReset().mockImplementation(serverSearch(() => mocks.agents, (agent) => [agent.id, agent.name, agent.host, agent.ddns_domain]))
   mocks.fetchCertificatesPage.mockReset().mockImplementation(serverSearch(() => mocks.certs, (cert) => [cert.domain, ...(cert.tags || [])]))
   mocks.fetchRelayListenerOptions.mockReset().mockImplementation(serverSearch(() => mocks.relays, (relay) => [relay.name, relay.host, relay.port]))
   mocks.fetchPlugins.mockReset().mockResolvedValue([])
@@ -115,6 +123,7 @@ beforeEach(() => {
 afterEach(() => {
   activeWrapper?.unmount()
   activeWrapper = null
+  localStorage.removeItem('nre_global_search_recent')
   setLocale('zh-CN', { persist: false })
   resetModalStack()
   vi.clearAllTimers()
@@ -409,11 +418,242 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
   it('uses semantic --color-success for online dots, preserves 80vh/80dvh max-height, and drops legacy rule APIs', () => {
     expect(globalSearchSource).toContain('.result-group__dot--online { background: var(--color-success); }')
     expect(globalSearchSource).toContain('max-height: 80vh; max-height: 80dvh;')
+    expect(globalSearchSource).not.toContain('v-html')
     expect(globalSearchSource).not.toContain('fetchAccessServices')
     expect(globalSearchSource).not.toContain('fetchAllAgentsRules')
     expect(globalSearchSource).not.toContain('fetchAllAgentsL4Rules')
     expect(globalSearchSource).not.toContain('fetchAllAgentsCertificates')
     expect(globalSearchSource).not.toContain('fetchAllAgentsRelayListeners')
     expect(globalSearchSource).not.toContain('fetchAllServices')
+  })
+})
+
+describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick actions, recents, shortcut)', () => {
+  it('resolves human node names instead of raw 32-char hex UUIDs, avoids duplicate domain subtitles, formats ddns_domain, and shows status dots', async () => {
+    const rawUuid = '5c2b3da7c826794ad6d1b6742fc80926'
+    const unknownUuid = 'abcdef0123456789abcdef0123456789'
+    mocks.services = [
+      {
+        id: 301,
+        kind: 'web',
+        name: 'cpa.953699.xyz',
+        status: 'active',
+        entry_agent_id: rawUuid,
+        entry: { frontend_url: 'https://cpa.953699.xyz' },
+        backends: [{ url: 'http://127.0.0.1:8317' }],
+        nodes: [{ agent_id: rawUuid, name: 'dmit-us' }]
+      },
+      {
+        id: 302,
+        kind: 'web',
+        name: 'cpa-relay',
+        status: 'degraded',
+        entry_agent_id: rawUuid,
+        service_agent_id: 'local',
+        entry: { frontend_url: 'https://relay-cpa.example.com' },
+        backends: [{ url: 'http://127.0.0.1:9000' }],
+        nodes: [
+          { agent_id: rawUuid, name: 'dmit-us' },
+          { agent_id: 'local', name: 'local' }
+        ]
+      },
+      {
+        id: 303,
+        kind: 'web',
+        name: 'cpa-orphan',
+        status: 'failed',
+        entry_agent_id: unknownUuid,
+        entry: { frontend_url: 'https://orphan-cpa.example.com' },
+        backends: [{ url: 'http://127.0.0.1:9001' }]
+      }
+    ]
+    mocks.agents = [
+      { id: rawUuid, name: 'dmit-us', status: 'online', ddns_domain: '*.dmit.953699.xyz,cpa.953699.xyz' },
+      { id: 'multi-1', name: 'cpa-multi', status: 'offline', ddns_domain: 'a.example.com,b.example.com,cpa.multi.example.com' }
+    ]
+
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue('cpa')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    // Raw 32-char hex UUIDs never leak anywhere in rendered text
+    expect(wrapper.text()).not.toContain(rawUuid)
+    expect(wrapper.text()).not.toContain(unknownUuid)
+
+    const items = wrapper.findAll('.result-item')
+    expect(items).toHaveLength(5)
+
+    // Service 1: human node pill "dmit-us", no duplicated domain in subtitle, green status dot
+    expect(items[0].get('[data-testid="gs-node-pill"]').text()).toBe('dmit-us')
+    expect(items[0].get('.result-item__backend').text()).toBe('HTTPS → http://127.0.0.1:8317')
+    expect(items[0].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--ok')
+
+    // Service 2: entry -> service node pill "dmit-us → local", warn status dot
+    expect(items[1].get('[data-testid="gs-node-pill"]').text()).toBe('dmit-us → local')
+    expect(items[1].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--warn')
+
+    // Service 3: unknown UUID suppressed cleanly, danger status dot
+    expect(items[2].find('[data-testid="gs-node-pill"]').exists()).toBe(false)
+    expect(items[2].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--danger')
+
+    // Agent 1: 2 ddns domains formatted with comma-space + online dot
+    expect(items[3].get('.result-item__backend').text()).toBe('*.dmit.953699.xyz, cpa.953699.xyz')
+    expect(items[3].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--ok')
+
+    // Agent 2: 3+ ddns domains formatted as matched primary +N with full comma-space tooltip + offline dot
+    expect(items[4].get('.result-item__backend').text()).toBe('cpa.multi.example.com +2')
+    expect(items[4].get('.result-item__backend').attributes('title')).toBe('a.example.com, b.example.com, cpa.multi.example.com')
+    expect(items[4].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--muted')
+  })
+
+  it('highlights matched tokens safely using <mark> without v-html injection', async () => {
+    mocks.services = [
+      {
+        id: 401,
+        kind: 'web',
+        name: '<img src=x> cpa',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://cpa.example.com' },
+        backends: [{ url: 'http://127.0.0.1:8317' }]
+      }
+    ]
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue('<img')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    expect(wrapper.find('img').exists()).toBe(false)
+    const marks = wrapper.findAll('mark.gs-mark')
+    expect(marks.length).toBeGreaterThan(0)
+    expect(marks[0].text()).toBe('<img')
+  })
+
+  it('filters fetched groups client-side via scope pills without extra API calls', async () => {
+    mocks.services = [{ id: 1, kind: 'web', name: 'edge-web', entry_agent_id: 'edge-1', entry: { frontend_url: 'https://edge.example.com' } }]
+    mocks.certs = [{ id: 2, domain: 'edge.example.com', agent_id: 'edge-1', status: 'active' }]
+    const wrapper = mountSearch()
+
+    await wrapper.get('input[name="global-search"]').setValue('edge')
+    // While loading, scope bar must stay hidden (preserving Tab trap contract)
+    expect(wrapper.find('[data-testid="global-search-scopes"]').exists()).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="global-search-scopes"]').exists()).toBe(true)
+    expect(wrapper.findAll('.result-item')).toHaveLength(3)
+
+    const callsBefore = mocks.fetchServicesPage.mock.calls.length
+    await wrapper.get('[data-testid="gs-scope-agent"]').trigger('click')
+    expect(wrapper.findAll('.result-item')).toHaveLength(1)
+    expect(wrapper.get('.result-item').text()).toContain('edge-1')
+    expect(mocks.fetchServicesPage).toHaveBeenCalledTimes(callsBefore)
+
+    await wrapper.get('[data-testid="gs-scope-all"]').trigger('click')
+    expect(wrapper.findAll('.result-item')).toHaveLength(3)
+  })
+
+  it('supports inline copy and open quick actions on service rows without triggering row navigation', async () => {
+    mocks.services = sampleServices
+    const wrapper = mountSearch()
+
+    await wrapper.get('input[name="global-search"]').setValue('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    const copyBtn = wrapper.get('[data-testid="gs-action-copy"]')
+    await copyBtn.trigger('click')
+    await flushPromises()
+    expect(mocks.copyText).toHaveBeenCalledWith('https://emby.example.com')
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    const openLink = wrapper.get('[data-testid="gs-action-open"]')
+    expect(openLink.attributes('href')).toBe('https://emby.example.com')
+    expect(openLink.attributes('target')).toBe('_blank')
+    await openLink.trigger('click')
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    // Port service has copy action but no external web open link
+    await wrapper.get('input[name="global-search"]').setValue('25565')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="gs-action-copy"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gs-action-open"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="gs-action-copy"]').trigger('click')
+    await flushPromises()
+    expect(mocks.copyText).toHaveBeenLastCalledWith('TCP 0.0.0.0:25565')
+  })
+
+  it('navigates to /services?q=... from the Services group filter button while keeping header click -> /services', async () => {
+    mocks.services = [sampleServices[0]]
+    const wrapper = mountSearch()
+
+    await wrapper.get('input[name="global-search"]').setValue('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    await wrapper.get('[data-testid="gs-filter-in-services"]').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith({ path: '/services', query: { q: 'emby' } })
+    expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
+  })
+
+  it('persists up to 4 recent searches without altering the 14 quick-nav options or ArrowDown+Enter contract', async () => {
+    mocks.services = sampleServices
+    const wrapper = mountSearch()
+
+    // Perform a search and open a result -> records recent search
+    await wrapper.get('input[name="global-search"]').setValue('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    await wrapper.findAll('.result-item')[0].trigger('click')
+
+    // Reopen with empty query
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    const recentSection = wrapper.get('[data-testid="global-search-recent"]')
+    expect(recentSection.text()).toContain('emby')
+    // 14 quick-nav contract stays completely intact
+    expect(wrapper.findAll('.result-item--quick-nav')).toHaveLength(14)
+
+    mocks.push.mockReset()
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'ArrowDown' })
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith('/services')
+
+    // Clicking a recent chip restores query and triggers search
+    await wrapper.setProps({ open: true })
+    await wrapper.get('[data-testid="global-search-recent-chip"]').trigger('click')
+    expect(wrapper.get('input[name="global-search"]').element.value).toBe('emby')
+
+    // Clearing recent searches removes the section
+    await wrapper.get('button.clear-btn').trigger('click')
+    await wrapper.get('[data-testid="global-search-recent-clear"]').trigger('click')
+    expect(wrapper.find('[data-testid="global-search-recent"]').exists()).toBe(false)
+  })
+
+  it('shows helpful empty-state hints in both locales and respects e.defaultPrevented on / shortcut', async () => {
+    const wrapper = mountSearch({ open: false })
+
+    // A "/" event already handled by a page (e.g., /services local search) must not open GlobalSearch
+    const preventedEvent = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    preventedEvent.preventDefault()
+    document.dispatchEvent(preventedEvent)
+    expect(wrapper.emitted('update:open')).toBeUndefined()
+
+    // Unhandled "/" opens GlobalSearch
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(wrapper.emitted('update:open')).toEqual([[true]])
+
+    // Empty state renders search hints cleanly in en-US with zero Chinese leaks
+    setLocale('en-US', { persist: false })
+    await wrapper.setProps({ open: true })
+    await wrapper.get('input[name="global-search"]').setValue('no-such-match-xyz')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="global-search-empty"]').text()).toContain('#id=')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

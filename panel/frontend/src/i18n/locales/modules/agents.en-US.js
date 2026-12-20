@@ -13,8 +13,6 @@ export default {
       bulk: 'Bulk',
       exitBulk: 'Exit bulk',
       bulkTitle: 'Bulk actions',
-      pushConfig: 'Push config',
-      pushing: 'Pushing…',
       addNode: 'Add Node',
       loadErrorTitle: 'Failed to load nodes',
       loadErrorMessage: 'Check your control plane connection and try again.',
@@ -31,9 +29,7 @@ export default {
       deleteConfirm: 'Delete',
       bulkDeleteTitle: 'Delete selected nodes',
       bulkDeleteMessage: 'Delete {count} selected nodes? The local master node will be skipped; all other nodes will go offline immediately.',
-      bulkApplyAction: 'Push config',
       bulkDeleteAction: 'Delete',
-      bulkApplyPartialError: 'Some config pushes failed',
       localNodeCannotDelete: 'The local master node cannot be deleted',
       unnamed: 'Unnamed node'
     },
@@ -141,7 +137,7 @@ export default {
       commandLabel: 'Upgrade command',
       manualHintLinux: 'Reads the existing /var/lib/nre-agent/agent.env, downloads and verifies the latest binary from /panel-api/public/agent-assets/, and restarts nre-agent.service without re-registering.',
       manualHintMacos: 'Downloads the matching binary from /panel-api/public/agent-assets/ and reloads the launchd service. To reinstall with manifest verification, re-run join-agent.sh --register-token <TOKEN> --install-launchd with a valid token from Add Node.',
-      manualHintWindows: 'Run in an Administrator PowerShell to replace nre-agent.exe from /panel-api/public/agent-assets/ and restart the task or service. Alternatively, re-run {scriptUrl} with -RegisterToken <TOKEN> -InstallService using a valid token from Add Node.',
+      manualHintWindows: 'Run in an Administrator PowerShell. Reads existing agent.env, downloads and SHA-256 verifies the latest nre-agent.exe from /panel-api/public/agent-assets/, and updates and restarts the native Windows Service without re-registering. To re-enroll instead, run {scriptUrl} with -RegisterToken <TOKEN> -InstallService using a valid token from Add Node.',
       afterUpgradeNote: 'Once the upgraded agent reconnects and reports service_snapshot_v2, the gate lifts automatically and pending revisions sync immediately.'
     },
     join: {
@@ -183,8 +179,8 @@ export default {
         ],
         windows: [
           'Open PowerShell as Administrator on the target host and run the command',
-          'The script downloads the matching nre-agent.exe and verifies its SHA256',
-          'Registers the node, writes config, and installs the startup service',
+          'The script downloads the matching nre-agent.exe and automatically verifies its SHA-256 checksum',
+          'Registers the node, writes config, and installs the native Windows Service with automatic recovery',
           'The node appears in the list once online'
         ]
       }
@@ -219,10 +215,6 @@ export default {
       loadErrorMessage: 'Check your control plane connection and try again.',
       refreshTitle: 'Refresh node data',
       refreshingTitle: 'Refreshing…',
-      applyTitle: 'Push config',
-      applyingTitle: 'Pushing…',
-      applySuccess: 'Config push triggered',
-      applyError: 'Failed to push config',
       editAction: 'Edit node',
       editShort: 'Edit',
       deleteAction: 'Delete node',

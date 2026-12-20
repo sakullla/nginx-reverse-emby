@@ -26,6 +26,8 @@ export default {
       frontendUrlDesc: 'The full URL clients open in their browser, e.g. https://media.example.com.',
       frontendUrlPlaceholder: 'https://media.example.com',
       protocolAria: 'Frontend protocol',
+      quickDomainLabel: 'Node domains',
+      quickDomainHint: 'Click to fill a domain using {domain}',
       redirectLabel: 'Redirect HTTP to HTTPS',
       redirectDesc: 'Automatically redirect http:// traffic to https:// (HTTPS entries not on port 80 only).',
       redirectStatusLabel: 'Redirect Status Code',

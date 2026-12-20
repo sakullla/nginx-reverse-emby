@@ -297,12 +297,44 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(trigger).not.toBeNull()
     expect(trigger.textContent).toContain('Edge HK')
   })
+
+  it('keeps entry before backend across create, clone, and edit drawer modes', async () => {
+    for (const props of [
+      { modelValue: true, mode: 'create', initialKind: 'web' },
+      { modelValue: true, mode: 'clone', service: EXISTING_WEB_SERVICE },
+      { modelValue: true, mode: 'edit', service: EXISTING_WEB_SERVICE }
+    ]) {
+      const wrapper = mountDrawer(props)
+      await flushPromises()
+      const entryEl = document.body.querySelector('[data-testid="service-web-entry-field"]')
+      const backendEl = document.body.querySelector('[data-testid="service-backends-field"]')
+      expect(entryEl, `${props.mode} entry field`).toBeTruthy()
+      expect(backendEl, `${props.mode} backend field`).toBeTruthy()
+      expect(entryEl.compareDocumentPosition(backendEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      wrapper.unmount()
+      mounted.pop()
+      document.body.innerHTML = ''
+    }
+  })
 })
 
 describe('ServiceWorkbenchDrawer en-US zero-leak', () => {
   useEnglishLocale()
 
   it('renders create and clone drawer modes without leaked Chinese', async () => {
+    const createWrapper = mountDrawer({
+      modelValue: true,
+      mode: 'create',
+      initialKind: 'web',
+      initialEntryAgentId: 'edge-1'
+    })
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="frontend-domain-suggestions"]')).toBeTruthy()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    createWrapper.unmount()
+    mounted.pop()
+    document.body.innerHTML = ''
+
     mountDrawer({
       modelValue: true,
       mode: 'clone',

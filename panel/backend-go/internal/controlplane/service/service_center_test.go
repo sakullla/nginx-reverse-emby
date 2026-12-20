@@ -13,6 +13,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
 // ---- harness -------------------------------------------------------------
@@ -930,6 +931,107 @@ func TestServiceCenterNotFound(t *testing.T) {
 	if _, err := h.svc.Delete(context.Background(), 42); !errors.Is(err, ErrServiceNotFound) {
 		t.Fatalf("delete missing = %v", err)
 	}
+}
+
+func TestServiceCenterSearchIndexingAndMultiToken(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	const dmitID = "5c2b3da7c826794ad6d1b6742fc80926"
+	h.agents.agents[dmitID] = AgentSummary{
+		ID:           dmitID,
+		Name:         "dmit-us",
+		Status:       "online",
+		Capabilities: []string{serviceSnapshotV2Capability},
+		LastSeenIPv4: "203.0.113.88",
+	}
+
+	webSvc := webInput(dmitID, "", "https://cpa.example.com", "http://127.0.0.1:8317")
+	webSvc.Name = "Emby Cinema"
+	webSvc.Tags = []string{"media"}
+	webCreated := h.create(webSvc)
+
+	portRangeSvc := portInput(dmitID, "", 30000, "192.168.1.20", 25565)
+	portRangeSvc.Name = "Voice Range"
+	portRangeSvc.Entry.Protocol = "udp"
+	portRangeSvc.Entry.ListenPortEnd = 30100
+	portRangeSvc.Entry.ListenMode = "tcp"
+	portRangeCreated := h.create(portRangeSvc)
+
+	sniSvc := portInput("edge-a", "", 8443, "10.0.0.5", 9443)
+	sniSvc.Name = "SNI Stream"
+	sniSvc.Entry.Protocol = "tcp"
+	sniSvc.Entry.ListenMode = "tls_sni"
+	sniSvc.Entry.SNIHosts = []string{"stream.example.com"}
+	sniCreated := h.create(sniSvc)
+
+	// Store a plugin-provider-backed web service directly so we test search indexing
+	// without needing plugin runtime admission fixtures.
+	pluginSvcID := 999
+	h.store.services[pluginSvcID] = storage.Service{
+		ID:           pluginSvcID,
+		Kind:         storage.ServiceKindWeb,
+		Name:         "Docker Web App",
+		EntryAgentID: "edge-b",
+		Enabled:      true,
+		Entry:        storage.ServiceEntryPoint{FrontendURL: "https://app.example.com"},
+		Backends: []storage.ServiceBackend{{
+			Kind: pluginsdk.HTTPBackendKindPluginProvider,
+			PluginProvider: &pluginsdk.HTTPPluginProviderRef{
+				InstanceID: "docker-inst-42",
+				ProviderID: "container-gateway",
+			},
+		}},
+	}
+	h.svc.invalidate()
+
+	queryIDs := func(q string) []int {
+		t.Helper()
+		page, err := h.svc.ListPage(context.Background(), ServiceListQuery{Q: q, Page: 1, PageSize: 20})
+		if err != nil {
+			t.Fatalf("ListPage(%q): %v", q, err)
+		}
+		ids := make([]int, 0, len(page.Items))
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+		}
+		sort.Ints(ids)
+		return ids
+	}
+
+	assertMatch := func(q string, want ...int) {
+		t.Helper()
+		sort.Ints(want)
+		got := queryIDs(q)
+		if len(got) != len(want) {
+			t.Fatalf("query %q: got IDs %v, want %v", q, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("query %q: got IDs %v, want %v", q, got, want)
+			}
+		}
+	}
+
+	// Node display name (not just raw UUID)
+	assertMatch("dmit-us", webCreated.Service.ID, portRangeCreated.Service.ID)
+	// Multi-token AND search: node name + service name
+	assertMatch("dmit emby", webCreated.Service.ID)
+	assertMatch("DMIT  8317", webCreated.Service.ID)
+	assertMatch("dmit nonexistent")
+	// Backend port & host:port
+	assertMatch("25565", portRangeCreated.Service.ID)
+	assertMatch("192.168.1.20:25565", portRangeCreated.Service.ID)
+	assertMatch("dmit 192.168.1.20:25565", portRangeCreated.Service.ID)
+	// ListenPortEnd, range, and protocol
+	assertMatch("30100", portRangeCreated.Service.ID)
+	assertMatch("30000-30100", portRangeCreated.Service.ID)
+	assertMatch("udp 30100", portRangeCreated.Service.ID)
+	// ListenMode
+	assertMatch("tls_sni", sniCreated.Service.ID)
+	assertMatch("edge-a tls_sni 9443", sniCreated.Service.ID)
+	// PluginProvider IDs
+	assertMatch("container-gateway", pluginSvcID)
+	assertMatch("docker-inst-42", pluginSvcID)
+	assertMatch("edge-b container-gateway", pluginSvcID)
 }
 
 // ---- full tier: real revision executor -------------------------------------

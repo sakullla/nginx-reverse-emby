@@ -62,8 +62,9 @@
             role="tab"
             class="upgrade-guide__platform"
             :class="{ 'upgrade-guide__platform--active': selectedPlatform === item.id }"
-            :aria-selected="selectedPlatform === item.id"
-            @click="selectedPlatform = item.id"
+            :aria-selected="selectedPlatform === item.id ? 'true' : 'false'"
+            :data-testid="`agent-upgrade-guide-platform-${item.id}`"
+            @click="selectPlatform(item.id)"
           >
             {{ item.label }}
           </button>
@@ -99,8 +100,25 @@
   </BaseModal>
 </template>
 
+<script>
+const TLS12_PREFIX = '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; '
+
+export function powershellArgument(value) {
+  return "'" + String(value).replaceAll("'", "''") + "'"
+}
+
+export function buildWindowsUpgradeCommand(origin) {
+  const normalizedOrigin = String(origin || '').replace(/\/+$/, '')
+  const apiBase = `${normalizedOrigin}/panel-api/public`
+  const psUrl = `${apiBase}/join-agent.ps1`
+  const assetBaseUrl = `${apiBase}/agent-assets`
+  const prefix = /^https:\/\//i.test(psUrl) ? TLS12_PREFIX : ''
+  return `${prefix}& ([scriptblock]::Create((irm ${powershellArgument(psUrl)}))) -Upgrade -MasterUrl ${powershellArgument(normalizedOrigin)} -AssetBaseUrl ${powershellArgument(assetBaseUrl)}`
+}
+</script>
+
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
@@ -125,16 +143,52 @@ function onViewNode(item) {
   emit('view-node', item)
 }
 
+function normalizePlatformTab(raw) {
+  const value = String(raw || '').trim().toLowerCase()
+  if (!value) return ''
+  if (value.startsWith('windows') || value === 'win' || value === 'win32') return 'windows'
+  if (value.startsWith('darwin') || value.startsWith('macos') || value === 'mac' || value === 'osx') return 'macos'
+  if (value.startsWith('linux')) return 'linux'
+  return ''
+}
+
+function defaultPlatformForAgents(list) {
+  for (const item of list) {
+    const detected = normalizePlatformTab(item?.runtime_package_platform || item?.platform)
+    if (detected) return detected
+  }
+  return 'linux'
+}
+
 const platforms = [
   { id: 'linux', label: 'Linux' },
   { id: 'macos', label: 'macOS' },
   { id: 'windows', label: 'Windows' }
 ]
 const selectedPlatform = ref('linux')
+let userPickedPlatform = false
+
+function selectPlatform(id) {
+  userPickedPlatform = true
+  selectedPlatform.value = id
+}
 
 const targetAgents = computed(() => {
   if (props.agent) return [props.agent]
   return Array.isArray(props.agents) ? props.agents : []
+})
+
+watch(() => props.modelValue, (open) => {
+  if (open) {
+    userPickedPlatform = false
+    selectedPlatform.value = defaultPlatformForAgents(targetAgents.value)
+  }
+}, { immediate: true })
+
+watch(targetAgents, (list) => {
+  if (props.modelValue && !userPickedPlatform) {
+    selectedPlatform.value = defaultPlatformForAgents(list)
+  }
 })
 
 const panelOrigin = computed(() => {
@@ -151,7 +205,7 @@ const publicApiBase = computed(() => `${panelOrigin.value}/panel-api/public`)
 const manualCommand = computed(() => {
   const apiBase = publicApiBase.value
   if (selectedPlatform.value === 'windows') {
-    return `$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }; $dir = if (Test-Path "$env:ProgramData\\nre-agent\\bin") { "$env:ProgramData\\nre-agent" } else { "$env:LOCALAPPDATA\\nre-agent" }; $bin = "$dir\\bin\\nre-agent.exe"; Invoke-WebRequest -Uri "${apiBase}/agent-assets/nre-agent-windows-$arch.exe" -OutFile "$bin.new" -UseBasicParsing; Stop-ScheduledTask -TaskName 'NRE-Agent' -ErrorAction SilentlyContinue; Stop-Service -Name 'nre-agent' -Force -ErrorAction SilentlyContinue; Stop-Process -Name 'nre-agent' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; Move-Item -LiteralPath "$bin.new" -Destination $bin -Force; if (Get-Service -Name 'nre-agent' -ErrorAction SilentlyContinue) { Start-Service -Name 'nre-agent' } else { Start-ScheduledTask -TaskName 'NRE-Agent' }`
+    return buildWindowsUpgradeCommand(panelOrigin.value)
   }
   if (selectedPlatform.value === 'macos') {
     return `ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') && curl -fsSL "${apiBase}/agent-assets/nre-agent-darwin-$ARCH" -o "$HOME/.nre-agent/bin/nre-agent.new" && chmod 755 "$HOME/.nre-agent/bin/nre-agent.new" && mv "$HOME/.nre-agent/bin/nre-agent.new" "$HOME/.nre-agent/bin/nre-agent" && (launchctl unload "$HOME/Library/LaunchAgents/com.nginx-reverse-emby.agent.plist" 2>/dev/null || true) && launchctl load -w "$HOME/Library/LaunchAgents/com.nginx-reverse-emby.agent.plist"`

@@ -537,12 +537,48 @@ function serviceUsesAgent(view, agentId) {
   return false
 }
 
-function serviceMatchesQuery(view, q) {
-  const values = [view.name, String(view.id), view.entry?.frontend_url, view.entry_agent_id, view.service_agent_id]
-  if (view.entry?.listen_port) values.push(String(view.entry.listen_port))
+function serviceSearchText(view) {
+  const values = [
+    view.name,
+    String(view.id),
+    view.entry?.frontend_url,
+    view.entry_agent_id,
+    view.service_agent_id,
+    view.entry?.protocol,
+    view.entry?.listen_mode,
+    view.entry?.listen_host
+  ]
+  for (const node of view.nodes || []) {
+    if (node?.name) values.push(node.name)
+    if (node?.agent_id) values.push(node.agent_id)
+  }
+  const listenPort = Number(view.entry?.listen_port) || 0
+  const listenPortEnd = Number(view.entry?.listen_port_end) || 0
+  if (listenPort > 0) values.push(String(listenPort))
+  if (listenPortEnd > 0) {
+    values.push(String(listenPortEnd))
+    if (listenPort > 0 && listenPortEnd > listenPort) values.push(`${listenPort}-${listenPortEnd}`)
+  }
   values.push(...(view.entry?.sni_hosts || []), ...(view.tags || []))
-  for (const backend of view.backends || []) values.push(backend.url, backend.host)
-  return values.some((value) => text(value).toLowerCase().includes(q))
+  for (const backend of view.backends || []) {
+    values.push(backend.url, backend.host)
+    const port = Number(backend.port) || 0
+    if (port > 0) {
+      values.push(String(port))
+      if (text(backend.host)) values.push(`${text(backend.host)}:${port}`)
+    }
+    if (backend.plugin_provider) {
+      values.push(backend.plugin_provider.provider_id, backend.plugin_provider.instance_id)
+    }
+  }
+  return values.map((value) => text(value)).filter(Boolean).join('\0').toLowerCase()
+}
+
+function serviceMatchesQuery(view, q) {
+  const tokens = text(q).toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return true
+  const haystack = serviceSearchText(view)
+  return tokens.every((token) => haystack.includes(token))
 }
 
 function sortViews(views, order) {

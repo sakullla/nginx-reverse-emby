@@ -225,7 +225,7 @@ export default {
   },
   globalSearch: {
     dialogAria: 'Global Search',
-    placeholder: 'Search services by name, domain, port, ID, or search nodes, certs, plugins…',
+    placeholder: 'Search services, domains, ports, node names, #id=…',
     clearAria: 'Clear search',
     partialWarning: 'Some resources failed to load; results may be incomplete',
     retry: 'Retry',
@@ -234,8 +234,39 @@ export default {
     quickNavTitle: 'Quick Navigation',
     navBadge: 'Nav',
     empty: 'No matching results',
+    emptyHint: 'Try a domain, port, node name, #id=number, or space-separated keywords',
     resultsAria: 'Search Results',
     countSuffix: '{count}',
+    filterInServices: 'Filter in Services',
+    recentTitle: 'Recent',
+    recentClear: 'Clear',
+    scopesAria: 'Filter results by type',
+    scopes: {
+      all: 'All',
+      service: 'Services',
+      agent: 'Nodes',
+      cert: 'Certificates',
+      plugin: 'Plugins',
+      relay: 'Relay'
+    },
+    actions: {
+      copyAddress: 'Copy access address',
+      copied: 'Copied',
+      openUrl: 'Open in new tab'
+    },
+    serviceStatus: {
+      active: 'Active',
+      pending: 'Pending',
+      degraded: 'Degraded',
+      failed: 'Failed',
+      disabled: 'Disabled',
+      blocked: 'Blocked',
+      deleting: 'Deleting'
+    },
+    agentStatus: {
+      online: 'Online',
+      offline: 'Offline'
+    },
     hintSelect: 'Select',
     hintOpen: 'Open',
     hintClose: 'Close',
@@ -262,7 +293,7 @@ export default {
     },
     quickNav: {
       web: 'Publish a website',
-      webDesc: 'Enter the app address and domain',
+      webDesc: 'Enter the domain, then the app address',
       media: 'Publish Emby or Jellyfin',
       mediaDesc: 'Access your media library with a domain',
       port: 'Forward a port',

@@ -1,7 +1,8 @@
+// @vitest-environment-options { "url": "https://panel.example.com/" }
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import AgentUpgradeGuideModal from './AgentUpgradeGuideModal.vue'
+import AgentUpgradeGuideModal, { buildWindowsUpgradeCommand } from './AgentUpgradeGuideModal.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const BaseModalStub = {
@@ -70,22 +71,57 @@ describe('AgentUpgradeGuideModal', () => {
     expect(macCmd).not.toContain('--upgrade')
     expect(wrapper.get('[data-testid="agent-upgrade-guide-hint"]').text()).toContain('--register-token')
 
-    // Windows: downloads windows binary from /panel-api/public/agent-assets/, restarts service/task,
-    // and hint uses /panel-api/public/join-agent.ps1 (works behind custom PanelPublicPath)
+    // Windows: verified join-agent.ps1 -Upgrade one-liner (with TLS 1.2 prefix on HTTPS,
+    // works behind custom PanelPublicPath)
     const winTab = tabs.find((tab) => tab.text() === 'Windows')
     await winTab.trigger('click')
     await nextTick()
     const winCmd = wrapper.get('[data-testid="agent-upgrade-guide-command"] .copy-field__value').text()
-    expect(winCmd).toContain(`${origin}/panel-api/public/agent-assets/nre-agent-windows-$arch.exe`)
-    expect(winCmd).toContain("Stop-ScheduledTask -TaskName 'NRE-Agent'")
-    expect(winCmd).toContain("Stop-Service -Name 'nre-agent'")
-    expect(winCmd).not.toContain('-Upgrade')
-    expect(winCmd).not.toMatch(/\/join-agent\.ps1/)
+    expect(winCmd).toBe(
+      `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; & ([scriptblock]::Create((irm '${origin}/panel-api/public/join-agent.ps1'))) -Upgrade -MasterUrl '${origin}' -AssetBaseUrl '${origin}/panel-api/public/agent-assets'`
+    )
+    expect(winCmd).not.toContain('Stop-ScheduledTask')
     const winHint = wrapper.get('[data-testid="agent-upgrade-guide-hint"]').text()
     expect(winHint).toContain(`${origin}/panel-api/public/join-agent.ps1`)
+    expect(winHint).toContain('SHA-256')
+    expect(winHint).toContain('原生 Windows 服务')
     expect(winHint).toContain('-RegisterToken')
     expect(winHint).toContain('-InstallService')
 
+    wrapper.unmount()
+  })
+
+  it('omits the TLS 1.2 prefix for HTTP origins while adding it for HTTPS origins', () => {
+    expect(buildWindowsUpgradeCommand('http://192.168.1.10:8080')).toBe(
+      `& ([scriptblock]::Create((irm 'http://192.168.1.10:8080/panel-api/public/join-agent.ps1'))) -Upgrade -MasterUrl 'http://192.168.1.10:8080' -AssetBaseUrl 'http://192.168.1.10:8080/panel-api/public/agent-assets'`
+    )
+    expect(buildWindowsUpgradeCommand('https://panel.example.com/')).toBe(
+      `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; & ([scriptblock]::Create((irm 'https://panel.example.com/panel-api/public/join-agent.ps1'))) -Upgrade -MasterUrl 'https://panel.example.com' -AssetBaseUrl 'https://panel.example.com/panel-api/public/agent-assets'`
+    )
+  })
+
+  it.each([
+    ['windows-amd64', 'windows'],
+    ['windows', 'windows'],
+    ['darwin-arm64', 'macos'],
+    ['macos', 'macos'],
+    ['linux-arm64', 'linux'],
+    ['', 'linux']
+  ])('auto-selects the matching platform tab on open for %s -> %s', async (platform, expectedTab) => {
+    const wrapper = mountModal({
+      modelValue: false,
+      agents: [],
+      agent: {
+        id: 'node-1',
+        name: 'Target Node',
+        version: '0.9.4',
+        runtime_package_platform: platform
+      }
+    })
+    await wrapper.setProps({ modelValue: true })
+    await nextTick()
+
+    expect(wrapper.get(`[data-testid="agent-upgrade-guide-platform-${expectedTab}"]`).attributes('aria-selected')).toBe('true')
     wrapper.unmount()
   })
 

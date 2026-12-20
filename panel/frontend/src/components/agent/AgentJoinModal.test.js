@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import AgentJoinModal from './AgentJoinModal.vue'
+import AgentJoinModal, { powershellRemoteInvoke } from './AgentJoinModal.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const createPkiEnrollmentToken = vi.fn()
@@ -131,10 +131,16 @@ describe('AgentJoinModal', () => {
 
     if (localInstall) {
       expect(command).toMatch(/^\.\\join-agent\.ps1 /)
+      expect(command).not.toContain('SecurityProtocol')
     } else {
-      expect(command).toContain(`& ([scriptblock]::Create((irm '${master}/join-agent.ps1')))`)
+      expect(command).toMatch(/^\[Net\.ServicePointManager\]::SecurityProtocol = \[Net\.SecurityProtocolType\]::Tls12; & \(\[scriptblock\]::Create\(\(irm 'https:\/\/panel\.example\/edge\/join-agent\.ps1'\)\)\)/)
       expect(command).toContain(`-AssetBaseUrl '${master}/panel-api/public/agent-assets'`)
     }
+
+    const stepsText = wrapper.findAll('.join-steps li').map((li) => li.text()).join('\n')
+    expect(stepsText).toContain('管理员身份')
+    expect(stepsText).toContain('SHA-256')
+    expect(stepsText).toContain('原生 Windows 服务')
   })
 
   it('uses launchd on the macOS tab', async () => {
@@ -166,6 +172,19 @@ describe('AgentJoinModal', () => {
     expect(command).toContain("-RegisterToken 'fixed-token'")
     expect(command).toContain('-FixedRegisterToken')
     expect(command).toContain('-InstallService')
+  })
+
+  it('prefixes remote PowerShell commands with TLS 1.2 only on HTTPS URLs', () => {
+    expect(
+      powershellRemoteInvoke('https://panel.example.com/join-agent.ps1', "-RegisterToken 'fixed-token' -InstallService")
+    ).toBe(
+      `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'fixed-token' -InstallService`
+    )
+    expect(
+      powershellRemoteInvoke('http://192.168.1.10:8080/join-agent.ps1', "-RegisterToken 'fixed-token' -InstallService")
+    ).toBe(
+      `& ([scriptblock]::Create((irm 'http://192.168.1.10:8080/join-agent.ps1'))) -RegisterToken 'fixed-token' -InstallService`
+    )
   })
 
   it('shows token errors and regenerates on demand', async () => {

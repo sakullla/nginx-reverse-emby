@@ -225,7 +225,7 @@ export default {
   },
   globalSearch: {
     dialogAria: '全局搜索',
-    placeholder: '搜索服务名 / 域名 / 端口 / ID / 节点 / 证书 / 插件…',
+    placeholder: '搜索服务名 / 域名 / 端口 / 节点名 / #id=…',
     clearAria: '清除搜索',
     partialWarning: '部分资源请求失败，结果可能不完整',
     retry: '重试',
@@ -234,8 +234,39 @@ export default {
     quickNavTitle: '快捷导航',
     navBadge: '导航',
     empty: '未找到匹配结果',
+    emptyHint: '试试搜索域名、端口、节点名、#id=数字，或用空格组合多个关键词',
     resultsAria: '搜索结果',
     countSuffix: '{count} 条',
+    filterInServices: '在服务页筛选',
+    recentTitle: '最近搜索',
+    recentClear: '清空',
+    scopesAria: '按类型筛选结果',
+    scopes: {
+      all: '全部',
+      service: '服务',
+      agent: '节点',
+      cert: '证书',
+      plugin: '插件',
+      relay: 'Relay'
+    },
+    actions: {
+      copyAddress: '复制访问地址',
+      copied: '已复制',
+      openUrl: '在新标签页打开'
+    },
+    serviceStatus: {
+      active: '运行中',
+      pending: '待同步',
+      degraded: '部分异常',
+      failed: '失败',
+      disabled: '已停用',
+      blocked: '已阻断',
+      deleting: '删除中'
+    },
+    agentStatus: {
+      online: '在线',
+      offline: '离线'
+    },
     hintSelect: '选择',
     hintOpen: '打开',
     hintClose: '关闭',
@@ -262,7 +293,7 @@ export default {
     },
     quickNav: {
       web: '用域名访问网站',
-      webDesc: '输入应用地址和域名',
+      webDesc: '先填访问域名，再填应用地址',
       media: '发布 Emby 或 Jellyfin',
       mediaDesc: '用域名访问影音库',
       port: '转发端口',

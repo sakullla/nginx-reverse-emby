@@ -20,15 +20,38 @@
           />
           <BaseInput
             :id="id"
+            ref="hostInputRef"
             v-model="draft.frontend_host"
             class="svc-url-group__host"
             mono
-            :placeholder="simple ? 'media.example.com' : t('serviceFields.webEntry.frontendUrlPlaceholder')"
+            :placeholder="resolvedPlaceholder"
             :invalid="invalid"
             :aria-describedby="describedBy"
             data-testid="frontend-host-input"
             @update:model-value="handleHostInput"
+            @blur="handleHostBlur"
           />
+        </div>
+        <div
+          v-if="domainSuggestions.length > 0"
+          class="svc-domain-suggestions"
+          data-testid="frontend-domain-suggestions"
+        >
+          <span class="svc-domain-suggestions__label">{{ t('serviceFields.webEntry.quickDomainLabel') }}</span>
+          <div class="svc-domain-suggestions__chips">
+            <button
+              v-for="item in domainSuggestions"
+              :key="item.raw"
+              type="button"
+              class="svc-domain-chip"
+              :title="t('serviceFields.webEntry.quickDomainHint', { domain: item.label })"
+              data-testid="frontend-domain-suggestion"
+              @click="applyDomainSuggestion(item)"
+            >
+              <span class="svc-domain-chip__icon" :class="item.isWildcard ? 'i-ph-sparkle' : 'i-ph-globe-simple'" aria-hidden="true" />
+              <span>{{ item.label }}</span>
+            </button>
+          </div>
         </div>
       </template>
     </ServiceField>
@@ -89,7 +112,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { BaseInput, BaseSegmented, BaseSelect } from '../../base'
 import ServiceField from './ServiceField.vue'
 import ServiceSwitch from './ServiceSwitch.vue'
@@ -100,6 +123,9 @@ const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
   simple: { type: Boolean, default: false },
+  placeholder: { type: String, default: '' },
+  domainSuggestions: { type: Array, default: () => [] },
+  defaultSubdomain: { type: String, default: 'app' },
   showFrontendUrl: { type: Boolean, default: true },
   showHttpsOptions: { type: Boolean, default: true },
   showRedirect: { type: Boolean, default: true },
@@ -109,8 +135,14 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+const hostInputRef = ref(null)
 
 const isHttps = computed(() => props.draft.frontend_protocol === 'https://')
+
+const resolvedPlaceholder = computed(() => {
+  if (props.placeholder) return props.placeholder
+  return props.simple ? 'media.example.com' : t('serviceFields.webEntry.frontendUrlPlaceholder')
+})
 
 const protocolOptions = [
   { value: 'https://', label: 'https://' },
@@ -128,15 +160,69 @@ const http3Options = computed(() => [
   { value: 'off', label: t('serviceFields.common.disabled') }
 ])
 
+function stripTrailingRootSlash(hostPath) {
+  return /^[^/]+\/$/.test(hostPath) ? hostPath.slice(0, -1) : hostPath
+}
+
 function handleHostInput(raw) {
-  const value = String(raw || '').trim()
-  if (/^https:\/\//i.test(value)) {
+  const str = String(raw ?? '')
+  const trimmed = str.trim()
+  if (/^https:\/\//i.test(trimmed)) {
     props.draft.frontend_protocol = 'https://'
-    props.draft.frontend_host = value.slice(8)
-  } else if (/^http:\/\//i.test(value)) {
+    props.draft.frontend_host = stripTrailingRootSlash(trimmed.slice(8))
+  } else if (/^http:\/\//i.test(trimmed)) {
     props.draft.frontend_protocol = 'http://'
-    props.draft.frontend_host = value.slice(7)
+    props.draft.frontend_host = stripTrailingRootSlash(trimmed.slice(7))
+  } else if (trimmed !== str) {
+    props.draft.frontend_host = trimmed
   }
+}
+
+function handleHostBlur() {
+  const str = String(props.draft.frontend_host ?? '')
+  const trimmed = str.trim()
+  let next = trimmed
+  if (/^https:\/\//i.test(next)) {
+    props.draft.frontend_protocol = 'https://'
+    next = next.slice(8)
+  } else if (/^http:\/\//i.test(next)) {
+    props.draft.frontend_protocol = 'http://'
+    next = next.slice(7)
+  }
+  next = stripTrailingRootSlash(next)
+  if (next !== str) {
+    props.draft.frontend_host = next
+  }
+}
+
+function applyDomainSuggestion(item) {
+  if (!item?.raw) return
+  let selectPrefixLen = 0
+  if (item.isWildcard && item.suffix) {
+    const current = String(props.draft.frontend_host || '').trim().replace(/^https?:\/\//i, '')
+    const suffixWithDot = `.${item.suffix}`
+    if (!current) {
+      const sub = props.defaultSubdomain || 'app'
+      props.draft.frontend_host = `${sub}${suffixWithDot}`
+      selectPrefixLen = sub.length
+    } else if (!current.includes('.') && !current.includes('/')) {
+      props.draft.frontend_host = `${current}${suffixWithDot}`
+    } else if (!current.toLowerCase().endsWith(suffixWithDot.toLowerCase())) {
+      const firstLabel = current.split(/[./]/)[0] || props.defaultSubdomain || 'app'
+      props.draft.frontend_host = `${firstLabel}${suffixWithDot}`
+    }
+  } else {
+    props.draft.frontend_host = item.raw
+  }
+  nextTick(() => {
+    const el = hostInputRef.value?.$el?.querySelector?.('input')
+    if (el) {
+      el.focus()
+      if (selectPrefixLen > 0 && typeof el.setSelectionRange === 'function') {
+        el.setSelectionRange(0, selectPrefixLen)
+      }
+    }
+  })
 }
 </script>
 
@@ -154,6 +240,63 @@ function handleHostInput(raw) {
   min-width: 0;
 }
 
+.svc-domain-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  margin-top: var(--space-1-5);
+  min-width: 0;
+}
+
+.svc-domain-suggestions__label {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  flex-shrink: 0;
+}
+
+.svc-domain-suggestions__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.svc-domain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.svc-domain-chip:hover {
+  border-color: var(--color-primary-300, var(--color-primary));
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.svc-domain-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.svc-domain-chip__icon {
+  flex-shrink: 0;
+  width: 0.75rem;
+  height: 0.75rem;
+  opacity: 0.75;
+}
+
 .svc-http-warning {
   color: var(--color-warning-text);
   margin: 0;
@@ -165,6 +308,7 @@ function handleHostInput(raw) {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   min-width: 0;

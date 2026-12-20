@@ -189,7 +189,7 @@ const drawerTitle = computed(() => {
 })
 
 const drawerSubtitle = computed(() => {
-  if (activeMode.value === 'edit' && activeService.value) {
+  if ((activeMode.value === 'edit' || activeMode.value === 'clone') && activeService.value) {
     const name = serviceDisplayName(activeService.value, t)
     const entry = serviceEntrySummary(activeService.value)
     return entry && entry !== name ? `${name} · ${entry}` : name

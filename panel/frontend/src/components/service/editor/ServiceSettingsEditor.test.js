@@ -727,6 +727,20 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
+  it('renders entry before backend in edit mode for both web and port services', () => {
+    const web = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS })
+    const webEntryEl = web.get('[data-testid="service-web-entry-field"]').element
+    const webBackendEl = web.get('[data-testid="service-backends-field"]').element
+    expect(webEntryEl.compareDocumentPosition(webBackendEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    web.unmount()
+
+    const port = mountEditor({ mode: 'edit', service: BASE_PORT_SERVICE, agents: AGENTS })
+    const portEntryEl = port.get('[data-testid="service-port-entry-field"]').element
+    const portBackendEl = port.get('[data-testid="service-backends-field"]').element
+    expect(portEntryEl.compareDocumentPosition(portBackendEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    port.unmount()
+  })
+
   it('uses inline switch buttons (no hidden checkboxes) without scroll jumps', async () => {
     const scrollContainer = document.createElement('div')
     scrollContainer.style.overflowY = 'auto'

@@ -271,6 +271,7 @@ const portGridClass = computed(() => {
   display: grid;
   gap: var(--space-3);
   padding: var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   min-width: 0;

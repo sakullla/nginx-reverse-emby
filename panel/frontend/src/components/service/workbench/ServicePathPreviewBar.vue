@@ -9,6 +9,7 @@
       <div
         class="path-preview__node path-preview__node--entry"
         :class="{ 'path-preview__node--empty': !hasEntry }"
+        :title="entryDisplay"
         data-testid="preview-bar-entry"
       >
         <span class="path-preview__icon" :class="draft.kind === 'web' ? 'i-ph-globe' : 'i-ph-plugs-connected'" aria-hidden="true" />
@@ -47,6 +48,7 @@
       <div
         class="path-preview__node path-preview__node--backend"
         :class="{ 'path-preview__node--empty': !hasBackend }"
+        :title="backendDisplay"
         data-testid="preview-bar-backend"
       >
         <span class="path-preview__icon i-ph-cube" aria-hidden="true" />
@@ -293,13 +295,17 @@ const hasHints = computed(() => (
   gap: var(--space-1-5);
   max-width: 100%;
   padding: 0.25rem var(--space-2-5);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   min-width: 0;
+}
+
+.path-preview__node--entry:not(.path-preview__node--empty) {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
 }
 
 .path-preview__node--route {
@@ -310,6 +316,7 @@ const hasHints = computed(() => (
 }
 
 .path-preview__node--empty {
+  border-style: dashed;
   color: var(--color-text-muted);
 }
 
@@ -423,6 +430,16 @@ const hasHints = computed(() => (
 
 @keyframes path-preview-spin {
   to { transform: rotate(360deg); }
+}
+
+@media (max-width: 640px) {
+  .path-preview {
+    padding: var(--space-2-5) var(--space-3);
+  }
+
+  .path-preview__flow {
+    gap: var(--space-1-5);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

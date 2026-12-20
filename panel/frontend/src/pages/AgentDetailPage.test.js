@@ -29,7 +29,6 @@ const refetchAgentsMock = vi.fn()
 const mountedPages = new Map()
 const apiCalls = {
   deleteAgent: vi.fn(),
-  applyConfig: vi.fn(),
   fetchTrafficPolicy: vi.fn(),
   fetchTrafficSummary: vi.fn(),
   fetchTrafficTrend: vi.fn(),
@@ -86,8 +85,7 @@ vi.mock('../api', () => ({
   fetchTrafficTrend: (...args) => apiCalls.fetchTrafficTrend(...args),
   calibrateTraffic: (...args) => apiCalls.calibrateTraffic(...args),
   cleanupTraffic: (...args) => apiCalls.cleanupTraffic(...args),
-  deleteAgent: (...args) => apiCalls.deleteAgent(...args),
-  applyConfig: (...args) => apiCalls.applyConfig(...args)
+  deleteAgent: (...args) => apiCalls.deleteAgent(...args)
 }))
 
 // The page reads one node (GET /agents/{id}); agentsListOverride stands for
@@ -302,7 +300,6 @@ beforeEach(() => {
   apiCalls.cleanupTraffic.mockResolvedValue({})
   apiCalls.deleteAgent.mockResolvedValue({})
   apiCalls.updateAgent.mockResolvedValue({})
-  apiCalls.applyConfig.mockResolvedValue({})
 })
 
 afterEach(() => {
@@ -1085,7 +1082,7 @@ describe('AgentDetailPage', () => {
     expect(routerReplace).toHaveBeenLastCalledWith({ query: {} })
     // Header actions and the More menu stay available on every tab.
     expect(wrapper.find('[data-testid="detail-action-refresh"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="detail-action-apply"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-action-apply"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-action-edit"]').exists()).toBe(true)
     expect(headerMenuIds(wrapper)).toEqual(['ddns', 'delete'])
   })
@@ -1207,15 +1204,10 @@ describe('AgentDetailPage', () => {
     expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(true)
   })
 
-  it('offers a push-config action for the current agent from the detail page', async () => {
-    const successSpy = vi.spyOn(messageStore, 'success')
+  it('does not render a manual push-config action in the detail header', async () => {
     const wrapper = await mountPage()
 
-    await wrapper.find('[data-testid="detail-action-apply"]').trigger('click')
-    await flushPromises()
-
-    expect(apiCalls.applyConfig).toHaveBeenCalledWith('edge-1')
-    expect(successSpy).toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="detail-action-apply"]').exists()).toBe(false)
   })
 
   it('refreshes agents and metrics via the header refresh action', async () => {

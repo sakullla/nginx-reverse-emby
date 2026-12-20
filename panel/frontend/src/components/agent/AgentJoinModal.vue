@@ -102,6 +102,19 @@
   </BaseModal>
 </template>
 
+<script>
+const TLS12_PREFIX = '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; '
+
+export function powershellArgument(value) {
+  return "'" + String(value).replaceAll("'", "''") + "'"
+}
+
+export function powershellRemoteInvoke(url, args) {
+  const prefix = /^https:\/\//i.test(String(url)) ? TLS12_PREFIX : ''
+  return `${prefix}& ([scriptblock]::Create((irm ${powershellArgument(url)}))) ${args}`
+}
+</script>
+
 <script setup>
 import { computed, inject, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from '../../i18n/index.js'
@@ -194,10 +207,6 @@ function shellArgument(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
 }
 
-function powershellArgument(value) {
-  return "'" + String(value).replaceAll("'", "''") + "'"
-}
-
 const installFlag = computed(() => {
   if (selectedPlatform.value === 'macos') return '--install-launchd'
   if (selectedPlatform.value === 'linux') return '--install-systemd'
@@ -217,7 +226,7 @@ const displayCommand = computed(() => {
     const modeFlag = useOneTimeToken.value ? '' : ` -FixedRegisterToken -MasterUrl ${powershellArgument(origin())}`
     const flags = `-RegisterToken ${powershellArgument(activeToken.value)}${modeFlag} -InstallService`
     if (!caFingerprint.value) {
-      return `& ([scriptblock]::Create((irm ${powershellArgument(powerShellScriptUrl.value)}))) ${flags}`
+      return powershellRemoteInvoke(powerShellScriptUrl.value, flags)
     }
     const master = masterUrl.value.replace(/\/+$/, '')
     const trustedFlags = `-MasterUrl ${powershellArgument(master)} -ControlCaSha256 ${powershellArgument(caFingerprint.value)} ${flags}`
@@ -225,7 +234,7 @@ const displayCommand = computed(() => {
     const hasPanelBase = typeof window !== 'undefined' && Boolean(window.__NRE_PANEL_BASE__)
     const psUrl = hasPanelBase ? `${master}/panel-api/public/join-agent.ps1` : `${master}/join-agent.ps1`
     const assetBaseUrl = `${master}/panel-api/public/agent-assets`
-    return `& ([scriptblock]::Create((irm ${powershellArgument(psUrl)}))) ${trustedFlags} -AssetBaseUrl ${powershellArgument(assetBaseUrl)}`
+    return powershellRemoteInvoke(psUrl, `${trustedFlags} -AssetBaseUrl ${powershellArgument(assetBaseUrl)}`)
   }
   const modeFlag = useOneTimeToken.value ? '' : ` --fixed-register-token --master-url ${shellArgument(origin())}`
   const flags = `--register-token ${shellArgument(activeToken.value)}${modeFlag} ${installFlag.value}`

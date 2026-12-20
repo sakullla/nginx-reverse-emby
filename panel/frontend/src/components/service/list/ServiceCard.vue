@@ -129,8 +129,18 @@
         <span class="svc-card__backend-text">{{ backendsSummary }}</span>
       </span>
       <span v-if="showRouteInfo" class="svc-card__route">
-        <span class="svc-card__nodes" :title="t('serviceCenter.fields.entryNode')" data-testid="service-card-nodes">
-          {{ entryAgentLabel }}<template v-if="serviceAgentLabel"> → {{ serviceAgentLabel }}</template>
+        <button
+          v-if="service.entry_agent_id"
+          type="button"
+          class="svc-card__nodes svc-card__nodes-btn"
+          :title="nodesTitle"
+          data-testid="service-card-nodes"
+          @click="$emit('select-node', service.entry_agent_id)"
+        >
+          {{ nodesText }}
+        </button>
+        <span v-else class="svc-card__nodes" :title="nodesTitle" data-testid="service-card-nodes">
+          {{ nodesText }}
         </span>
         <span class="svc-card__path" :class="`svc-card__path--${pathBadge.tone}`">{{ pathBadge.label }}</span>
       </span>
@@ -233,6 +243,7 @@ import {
   serviceCycleTraffic,
   serviceNeedsUpgradeNodes,
   serviceNodeName,
+  serviceNodesRouteText,
   servicePathBadge,
   servicePortModeLabel
 } from './servicePresenter.js'
@@ -257,6 +268,7 @@ const emit = defineEmits([
   'retry',
   'delete',
   'select-tag',
+  'select-node',
   'open-traffic'
 ])
 
@@ -271,11 +283,12 @@ const entryAddress = computed(() => access.value.copy)
 const displayAddress = computed(() => access.value.display)
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
 const entryAgentLabel = computed(() => serviceNodeName(props.service, props.service?.entry_agent_id) || '—')
-const serviceAgentLabel = computed(() => {
-  const sid = props.service?.service_agent_id
-  if (!sid || sid === props.service?.entry_agent_id) return ''
-  return serviceNodeName(props.service, sid)
-})
+const nodesText = computed(() => serviceNodesRouteText(props.service))
+const nodesTitle = computed(() => (
+  props.service?.entry_agent_id
+    ? `${nodesText.value} · ${t('serviceCenter.filters.filterByNode', { node: entryAgentLabel.value })}`
+    : t('serviceCenter.fields.entryNode')
+))
 const pathBadge = computed(() => servicePathBadge(props.service, t))
 const traffic = computed(() => serviceCycleTraffic(props.service))
 const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
@@ -348,36 +361,56 @@ function handleMenuSelect(item) {
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3) var(--space-3-5);
+  padding: var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
-  transition: box-shadow var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
 .svc-card:hover {
+  border-color: var(--color-border-default);
   box-shadow: var(--shadow-surface-hover);
+  transform: translateY(-1px);
 }
 
 .svc-card--selected {
+  border-color: var(--color-primary);
   background: var(--color-primary-50);
-  box-shadow: inset 0 0 0 1.5px var(--color-primary), var(--shadow-surface);
+  box-shadow: inset 0 0 0 1px var(--color-primary), var(--shadow-surface);
 }
 
 .svc-card--selected:hover {
-  box-shadow: inset 0 0 0 1.5px var(--color-primary), var(--shadow-surface-hover);
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary), var(--shadow-surface-hover);
 }
 
 .svc-card--danger:not(.svc-card--selected) {
   box-shadow: inset 3px 0 0 var(--color-danger-solid), var(--shadow-surface);
 }
 
+.svc-card--danger:not(.svc-card--selected):hover {
+  box-shadow: inset 3px 0 0 var(--color-danger-solid), var(--shadow-surface-hover);
+}
+
 .svc-card--warning:not(.svc-card--selected) {
   box-shadow: inset 3px 0 0 var(--color-warning-solid), var(--shadow-surface);
 }
 
+.svc-card--warning:not(.svc-card--selected):hover {
+  box-shadow: inset 3px 0 0 var(--color-warning-solid), var(--shadow-surface-hover);
+}
+
 .svc-card--info:not(.svc-card--selected) {
   box-shadow: inset 3px 0 0 var(--color-info-solid), var(--shadow-surface);
+}
+
+.svc-card--info:not(.svc-card--selected):hover {
+  box-shadow: inset 3px 0 0 var(--color-info-solid), var(--shadow-surface-hover);
 }
 
 .svc-card--disabled .svc-card__name,
@@ -444,6 +477,12 @@ function handleMenuSelect(item) {
   color: var(--color-primary);
 }
 
+.svc-card__name:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  border-radius: var(--radius-xs);
+}
+
 .svc-card__head-actions {
   display: inline-flex;
   align-items: center;
@@ -463,7 +502,7 @@ function handleMenuSelect(item) {
   background: transparent;
   color: var(--color-text-tertiary);
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.6;
   transition:
     opacity var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default),
@@ -476,7 +515,9 @@ function handleMenuSelect(item) {
 }
 
 .svc-card:hover .svc-card__quick-edit,
-.svc-card:focus-within .svc-card__quick-edit {
+.svc-card:focus-within .svc-card__quick-edit,
+.svc-card__quick-edit:hover,
+.svc-card__quick-edit:focus-visible {
   opacity: 1;
 }
 
@@ -486,7 +527,9 @@ function handleMenuSelect(item) {
 }
 
 .svc-card__quick-edit:focus-visible,
-.svc-card__icon-btn:focus-visible {
+.svc-card__icon-btn:focus-visible,
+.svc-card__open-link:focus-visible,
+.svc-card__nodes-btn:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -498,7 +541,7 @@ function handleMenuSelect(item) {
 
 @media (hover: none) {
   .svc-card__quick-edit {
-    display: none;
+    opacity: 1;
   }
 }
 
@@ -545,6 +588,7 @@ function handleMenuSelect(item) {
   flex: 1 1 auto;
   min-width: 0;
   padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
 }
@@ -584,6 +628,9 @@ function handleMenuSelect(item) {
   background: transparent;
   color: var(--color-text-muted);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
 .svc-card__icon-btn:hover {
@@ -601,14 +648,20 @@ function handleMenuSelect(item) {
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
+  padding: 2px var(--space-1-5);
+  border-radius: var(--radius-sm);
   color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   text-decoration: none;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
 .svc-card__open-link:hover {
-  text-decoration: underline;
+  background: var(--color-primary-50);
+  text-decoration: none;
 }
 
 .svc-card__meta {
@@ -635,6 +688,24 @@ function handleMenuSelect(item) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.svc-card__nodes-btn {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default);
+}
+
+.svc-card__nodes-btn:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .svc-card__path {
@@ -775,8 +846,17 @@ function handleMenuSelect(item) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .svc-card {
+  .svc-card,
+  .svc-card__quick-edit,
+  .svc-card__icon-btn,
+  .svc-card__open-link,
+  .svc-card__tag,
+  .svc-card__nodes-btn {
     transition: none;
+  }
+
+  .svc-card:hover {
+    transform: none;
   }
 }
 

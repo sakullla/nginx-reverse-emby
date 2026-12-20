@@ -10,12 +10,21 @@
           type="search"
           :value="search"
           :placeholder="searchPlaceholder || t('ui.filter.searchPlaceholder')"
+          :aria-keyshortcuts="searchShortcut || undefined"
           autocomplete="off"
           spellcheck="false"
           data-testid="filter-toolbar-search"
           @input="emit('update:search', $event.target.value)"
+          @focus="searchFocused = true"
+          @blur="searchFocused = false"
           @keydown.escape="onSearchEscape"
         />
+        <kbd
+          v-if="searchShortcut && !search && !searchFocused"
+          class="filter-toolbar__search-kbd"
+          aria-hidden="true"
+          data-testid="filter-toolbar-search-shortcut"
+        >{{ searchShortcut }}</kbd>
         <button
           v-if="search"
           type="button"
@@ -144,6 +153,7 @@ const props = defineProps({
   showSearch: { type: Boolean, default: true },
   searchPlaceholder: { type: String, default: '' },
   searchLabel: { type: String, default: '' },
+  searchShortcut: { type: String, default: '' },
   segment: { type: [String, Number], default: '' },
   segments: { type: Array, default: () => [] },
   segmentLabel: { type: String, default: '' },
@@ -176,6 +186,7 @@ const triggerRef = ref(null)
 const panelRef = ref(null)
 const popoverAnchorRef = ref(null)
 const searchRef = ref(null)
+const searchFocused = ref(false)
 const narrow = ref(false)
 let media = null
 
@@ -311,6 +322,33 @@ defineExpose({ open: openPanel, close, isOpen: open })
 .filter-toolbar__search-input::-webkit-search-cancel-button,
 .filter-toolbar__search-input::-webkit-search-decoration {
   appearance: none;
+}
+
+.filter-toolbar__search-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 1.375rem;
+  height: 1.375rem;
+  margin-right: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border-default);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (hover: none) {
+  .filter-toolbar__search-kbd {
+    display: none;
+  }
 }
 
 .filter-toolbar__search-clear,

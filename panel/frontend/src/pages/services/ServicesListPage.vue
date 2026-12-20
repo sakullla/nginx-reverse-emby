@@ -1,5 +1,5 @@
 <template>
-  <div class="services-list-page" data-testid="services-list-page" :aria-busy="isLoading ? 'true' : undefined">
+  <div ref="pageRef" class="services-list-page" data-testid="services-list-page" :aria-busy="isLoading ? 'true' : undefined">
     <!-- One-line header: the page explanation sits behind an InfoTip so the
          list starts higher. -->
     <PageHeader :title="t('serviceShell.list.title')" compact>
@@ -60,6 +60,7 @@
         :search="searchText"
         :search-placeholder="t('serviceCenter.filters.searchPlaceholder')"
         :search-label="t('serviceCenter.filters.searchAria')"
+        search-shortcut="/"
         :segment="kind"
         :segments="kindOptions"
         :segment-label="t('serviceShell.list.kindAria')"
@@ -142,6 +143,25 @@
           </div>
         </template>
       </FilterToolbar>
+
+      <div
+        v-if="showFilterSummary && !isLoading && !isError"
+        class="services-list-page__summary"
+        role="status"
+        aria-live="polite"
+        data-testid="services-search-summary"
+      >
+        <span class="services-list-page__summary-text">{{ filterSummaryText }}</span>
+        <button
+          type="button"
+          class="services-list-page__summary-reset"
+          data-testid="services-summary-reset"
+          @click="clearAllConditions"
+        >
+          <span class="i-ph-arrow-counter-clockwise" aria-hidden="true"></span>
+          {{ t('serviceCenter.actions.resetFilters') }}
+        </button>
+      </div>
 
       <!-- Filters: server-side; shown when the 筛选 toggle is open -->
       <div
@@ -324,8 +344,8 @@
       v-else-if="!items.length"
       compact
       illustration="search"
-      :title="t('serviceCenter.list.filteredEmptyTitle')"
-      :description="t('serviceCenter.list.filteredEmptyDesc')"
+      :title="filteredEmptyTitle"
+      :description="filteredEmptyDesc"
       data-testid="services-filtered-empty"
     >
       <template #action>
@@ -429,6 +449,7 @@
             @retry="handleRetryService"
             @delete="openSingleDelete"
             @select-tag="setQueryFilter('tag', $event)"
+            @select-node="setQueryFilter('agent_id', $event)"
             @open-traffic="goToTraffic"
           />
         </ResourceList>
@@ -459,6 +480,7 @@
           @retry="handleRetryService"
           @delete="openSingleDelete"
           @select-tag="setQueryFilter('tag', $event)"
+          @select-node="setQueryFilter('agent_id', $event)"
           @open-traffic="goToTraffic"
         />
       </div>
@@ -571,6 +593,7 @@ import {
 } from '../../hooks/useServices.js'
 import { useDebouncedRef } from '../../hooks/useDebouncedRef.js'
 import { useSystemInfo } from '../../hooks/useSystemInfo.js'
+import { hasOpenModal } from '../../composables/useModalStack.js'
 import { SERVICE_ATTENTION_STATUS, SERVICE_STATUSES } from '../../api/serviceModel.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
@@ -606,6 +629,7 @@ const STARTER_META = Object.freeze({
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const pageRef = ref(null)
 
 function queryString(key) {
   const raw = route.query?.[key]
@@ -822,6 +846,37 @@ const hasActiveFilters = computed(() => Boolean(
   agentFilter.value || viaAgentFilter.value || statusFilter.value || tagFilter.value || qParam.value
 ))
 
+const showFilterSummary = computed(() => hasActiveFilters.value || kind.value !== 'all')
+
+const filterSummaryText = computed(() => (
+  qParam.value
+    ? t('serviceCenter.list.matchedCountWithQuery', { count: total.value, query: qParam.value })
+    : t('serviceCenter.list.matchedCount', { count: total.value })
+))
+
+const filteredEmptyTitle = computed(() => (
+  qParam.value
+    ? t('serviceCenter.list.filteredEmptyQueryTitle', { query: qParam.value })
+    : t('serviceCenter.list.filteredEmptyTitle')
+))
+
+const filteredEmptyDesc = computed(() => {
+  const conditions = []
+  if (kind.value !== 'all') {
+    conditions.push(`${t('serviceCenter.fields.kind')}: ${t(`serviceShell.kinds.${kind.value}`)}`)
+  }
+  for (const chip of activeChips.value) {
+    conditions.push(chip.label)
+  }
+  if (conditions.length > 0) {
+    return t('serviceCenter.list.filteredEmptyConditionsDesc', { conditions: conditions.join(' · ') })
+  }
+  if (qParam.value) {
+    return t('serviceCenter.list.filteredEmptyQueryDesc')
+  }
+  return t('serviceCenter.list.filteredEmptyDesc')
+})
+
 // No services at all (not just none matching the current filters).
 const trulyEmpty = computed(() => (
   !isLoading.value &&
@@ -984,7 +1039,7 @@ function clearFilters() {
 
 function clearAllConditions() {
   searchText.value = ''
-  updateQuery({ agent_id: '', via_agent_id: '', status: '', tag: '', q: '', kind: '' })
+  updateQuery({ agent_id: '', via_agent_id: '', status: '', tag: '', q: '', kind: '', sort: '' })
 }
 
 function applySavedView(viewQuery) {
@@ -1082,15 +1137,24 @@ function retryFailedBatch() {
 }
 
 function onGlobalKeydown(event) {
-  if (workbenchOpen.value || Boolean(deleteTargets.value)) return
+  if (workbenchOpen.value || Boolean(deleteTargets.value) || hasOpenModal()) return
   const target = event.target
   const tag = target?.tagName?.toLowerCase()
-  const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable)
+  const isEditable = tag === 'input'
+    || tag === 'textarea'
+    || tag === 'select'
+    || Boolean(target?.isContentEditable)
+    || Boolean(target?.closest?.('[contenteditable="true"], [role="textbox"]'))
   if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditable) {
-    const searchEl = document.querySelector('[data-testid="services-filters"] [data-testid="filter-toolbar-search"]')
+    const searchEl = pageRef.value?.querySelector('[data-testid="services-filters"] [data-testid="filter-toolbar-search"]')
+      || document.querySelector('[data-testid="services-filters"] [data-testid="filter-toolbar-search"]')
     if (searchEl) {
       event.preventDefault()
+      event.stopPropagation()
       searchEl.focus()
+      if (typeof searchEl.select === 'function' && searchEl.value) {
+        searchEl.select()
+      }
     }
     return
   }
@@ -1100,11 +1164,11 @@ function onGlobalKeydown(event) {
 }
 
 onMounted(() => {
-  if (typeof window !== 'undefined') window.addEventListener('keydown', onGlobalKeydown)
+  if (typeof window !== 'undefined') window.addEventListener('keydown', onGlobalKeydown, true)
 })
 
 onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') window.removeEventListener('keydown', onGlobalKeydown)
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onGlobalKeydown, true)
 })
 
 function toggleSelectId(id) {
@@ -1278,6 +1342,48 @@ async function confirmDelete() {
   box-shadow: var(--shadow-focus);
 }
 
+.services-list-page__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-0-5);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.services-list-page__summary-text {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.services-list-page__summary-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.services-list-page__summary-reset:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.services-list-page__summary-reset:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 /* Filter row (behind the toggle): crisp flat panel separating filters from the table. */
 .services-list-page__filters.services-list-page__filters--collapsed {
   display: none;
@@ -1295,8 +1401,8 @@ async function confirmDelete() {
 
 .services-list-page__filters-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-2-5) var(--space-3);
   min-width: 0;
 }
 
@@ -1738,13 +1844,8 @@ async function confirmDelete() {
   gap: var(--space-2);
 }
 
-/* Tablets: the opened filter row uses three columns. */
+/* Keep search, kind segments and the tools on one line down to tablets. */
 @media (max-width: 1100px) {
-  .services-list-page__filters-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  /* Keep search, kind segments and the tools on one line down to tablets. */
   .services-list-page :deep(.filter-toolbar__bar > .filter-toolbar__search) {
     flex-basis: 10rem;
   }
@@ -1775,10 +1876,6 @@ async function confirmDelete() {
     flex-wrap: wrap;
     justify-content: flex-end;
     min-width: 0;
-  }
-
-  .services-list-page__filters-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   /* Phones: icon-only filter and saved-view triggers (they keep their

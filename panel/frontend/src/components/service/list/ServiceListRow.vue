@@ -138,7 +138,15 @@
     <!-- Entry node + path badge -->
     <span class="svc-row__cell svc-row__node" data-testid="service-row-route">
       <span class="svc-row__cell-label">{{ t('serviceCenter.fields.entryNode') }}</span>
-      <span v-if="showNode" class="svc-row__node-name" :title="nodesText">{{ nodesText }}</span>
+      <button
+        v-if="showNode && service.entry_agent_id"
+        type="button"
+        class="svc-row__node-name svc-row__node-btn"
+        :title="nodesTitle"
+        data-testid="service-row-node-filter"
+        @click="$emit('select-node', service.entry_agent_id)"
+      >{{ nodesText }}</button>
+      <span v-else-if="showNode" class="svc-row__node-name" :title="nodesText">{{ nodesText }}</span>
       <span
         v-if="showPathBadge"
         class="svc-row__path"
@@ -235,6 +243,7 @@ import {
   serviceKindLabel,
   serviceNeedsUpgradeNodes,
   serviceNodeName,
+  serviceNodesRouteText,
   servicePathBadge,
   servicePortModeLabel
 } from './servicePresenter.js'
@@ -261,6 +270,7 @@ const emit = defineEmits([
   'retry',
   'delete',
   'select-tag',
+  'select-node',
   'open-traffic'
 ])
 
@@ -291,12 +301,13 @@ const isSimpleDirect = computed(() => {
 const showNode = computed(() => !(props.singleNode && isSimpleDirect.value))
 const showPathBadge = computed(() => !(props.singleNode && isSimpleDirect.value))
 
-const nodesText = computed(() => {
-  const entry = serviceNodeName(props.service, props.service?.entry_agent_id) || '—'
-  const sid = props.service?.service_agent_id
-  if (!sid || sid === props.service?.entry_agent_id) return entry
-  return `${entry} → ${serviceNodeName(props.service, sid)}`
-})
+const entryAgentLabel = computed(() => serviceNodeName(props.service, props.service?.entry_agent_id) || '—')
+const nodesText = computed(() => serviceNodesRouteText(props.service))
+const nodesTitle = computed(() => (
+  props.service?.entry_agent_id
+    ? `${nodesText.value} · ${t('serviceCenter.filters.filterByNode', { node: entryAgentLabel.value })}`
+    : nodesText.value
+))
 
 const upgradeNodeLink = computed(() => {
   const nodes = serviceNeedsUpgradeNodes(props.service)
@@ -400,6 +411,10 @@ function handleMenuSelect(item) {
   box-shadow: inset 2px 0 0 var(--color-warning-solid);
 }
 
+.svc-row--info {
+  box-shadow: inset 2px 0 0 var(--color-info-solid);
+}
+
 .svc-row--muted .svc-row__name,
 .svc-row--muted .svc-row__address-text {
   color: var(--color-text-tertiary);
@@ -469,7 +484,8 @@ function handleMenuSelect(item) {
 .svc-row__icon-btn:focus-visible,
 .svc-row__quick-edit:focus-visible,
 .svc-row__notice-action:focus-visible,
-.svc-row__traffic-btn:focus-visible {
+.svc-row__traffic-btn:focus-visible,
+.svc-row__node-btn:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
   border-radius: var(--radius-sm);
@@ -670,6 +686,23 @@ button.svc-row__tag:hover {
   white-space: nowrap;
 }
 
+.svc-row__node-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default);
+}
+
+.svc-row__node-btn:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .svc-row__path {
   flex-shrink: 0;
   padding: 0 var(--space-1-5);
@@ -763,7 +796,7 @@ button.svc-row__tag:hover {
   background: transparent;
   color: var(--color-text-tertiary);
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.6;
   transition:
     opacity var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default),
@@ -776,7 +809,9 @@ button.svc-row__tag:hover {
 }
 
 .svc-row:hover .svc-row__quick-edit,
-.svc-row:focus-within .svc-row__quick-edit {
+.svc-row:focus-within .svc-row__quick-edit,
+.svc-row__quick-edit:hover,
+.svc-row__quick-edit:focus-visible {
   opacity: 1;
 }
 
@@ -794,7 +829,7 @@ button.svc-row__tag:hover {
 
 @media (hover: none) {
   .svc-row__quick-edit {
-    display: none;
+    opacity: 1;
   }
 }
 
@@ -879,7 +914,7 @@ button.svc-row__tag:hover {
   }
 
   .svc-row__quick-edit {
-    display: none;
+    opacity: 0.72;
   }
 
   .svc-row__toggle-slot {
@@ -977,6 +1012,17 @@ button.svc-row__tag:hover {
   .svc-row__select,
   .svc-row__status {
     align-self: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-row,
+  .svc-row__tag,
+  .svc-row__address-actions,
+  .svc-row__icon-btn,
+  .svc-row__quick-edit,
+  .svc-row__node-btn {
+    transition: none;
   }
 }
 </style>

@@ -12,6 +12,7 @@ import {
   serviceCertificateRoute,
   serviceHasNeedsUpgrade,
   serviceNodeName,
+  serviceNodesRouteText,
   servicePathBadge,
   serviceRelayHopCount,
   serviceAttentionSummary,
@@ -233,6 +234,20 @@ describe('servicePresenter dense row helpers', () => {
     expect(serviceNodeName(service, 'edge-1')).toBe('Edge HK')
     expect(serviceNodeName(service, 'local', [{ id: 'local', name: 'Local Master' }])).toBe('Local Master')
     expect(serviceNodeName(service, '')).toBe('')
+    expect(serviceNodesRouteText({
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'edge-1',
+      nodes: [{ agent_id: 'edge-1', name: 'Edge HK' }]
+    })).toBe('Edge HK')
+    expect(serviceNodesRouteText({
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'local',
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK' },
+        { agent_id: 'local', name: 'Local Master' }
+      ]
+    })).toBe('Edge HK → Local Master')
+    expect(serviceNodesRouteText({})).toBe('—')
   })
 
   it('counts relay hops and builds the path badge (直连 / Relay ×N / automatic)', () => {

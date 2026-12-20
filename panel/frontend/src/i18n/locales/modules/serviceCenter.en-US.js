@@ -69,6 +69,8 @@ export default {
       deleteNamed: 'Delete view {name}',
       empty: 'No saved views yet.',
       saveLabel: 'Save the current filters as a view',
+      noFiltersHint: 'No filters active — saving will store “All services”. Apply search or filters first to save a filtered view.',
+      currentConditions: 'Will save: {summary}',
       namePlaceholder: 'View name',
       save: 'Save',
       allServices: 'All services'
@@ -186,10 +188,11 @@ export default {
       viewModeAria: 'Switch list layout'
     },
     filters: {
-      searchPlaceholder: 'Search by name, domain, port, backend, or ID…',
+      searchPlaceholder: 'Search by name, domain, port, backend, node, or ID…',
       searchAria: 'Search services',
       allNodes: 'All Nodes',
       nodeAria: 'Filter by entry node',
+      filterByNode: 'Filter by entry node {node}',
       allStatuses: 'All Statuses',
       statusAria: 'Filter by status',
       attentionPill: 'Needs attention ({count})',
@@ -222,6 +225,11 @@ export default {
       tableAria: 'Services list',
       filteredEmptyTitle: 'No matching services',
       filteredEmptyDesc: 'Try adjusting your filters or search keyword, or publish a new service.',
+      filteredEmptyQueryTitle: 'No services matching “{query}”',
+      filteredEmptyQueryDesc: 'Try searching by service name, domain, port, backend, or node name, or clear the search.',
+      filteredEmptyConditionsDesc: 'Active filters: {conditions}. Try clearing filters or adjusting your search.',
+      matchedCount: '{count} matching service(s)',
+      matchedCountWithQuery: '{count} matching service(s) for “{query}”',
       summaryCount: '{total} services · Page {page} of {totalPages}',
       pageSizeAria: 'Items per page',
       prevPage: 'Previous',

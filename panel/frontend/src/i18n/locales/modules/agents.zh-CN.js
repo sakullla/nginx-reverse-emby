@@ -13,8 +13,6 @@ export default {
       bulk: '批量',
       exitBulk: '退出批量',
       bulkTitle: '批量操作',
-      pushConfig: '推送配置',
-      pushing: '推送中…',
       addNode: '加入节点',
       loadErrorTitle: '节点列表加载失败',
       loadErrorMessage: '请检查控制面连接后重试',
@@ -31,9 +29,7 @@ export default {
       deleteConfirm: '确认删除',
       bulkDeleteTitle: '批量删除节点',
       bulkDeleteMessage: '确认删除已选的 {count} 个节点？本地主控节点不会被删除，其余节点删除后将立即下线。',
-      bulkApplyAction: '推送配置',
       bulkDeleteAction: '删除',
-      bulkApplyPartialError: '批量推送配置未全部成功',
       localNodeCannotDelete: '本地主控节点不能删除',
       unnamed: '未命名节点'
     },
@@ -141,7 +137,7 @@ export default {
       commandLabel: '升级命令',
       manualHintLinux: '将读取现有 /var/lib/nre-agent/agent.env，自动从 /panel-api/public/agent-assets/ 下载并校验最新二进制后重启 nre-agent.service，无需重新注册。',
       manualHintMacos: '将从 /panel-api/public/agent-assets/ 下载对应架构的二进制并重载 launchd 服务；如需校验清单并重装，也可使用「加入节点」中的有效令牌执行 join-agent.sh --register-token <TOKEN> --install-launchd。',
-      manualHintWindows: '请以管理员身份在 PowerShell 执行，从 /panel-api/public/agent-assets/ 替换 nre-agent.exe 并重启任务/服务；也可使用「加入节点」中的有效令牌执行 {scriptUrl}（-RegisterToken <TOKEN> -InstallService）。',
+      manualHintWindows: '请以管理员身份在 PowerShell 执行。将读取现有 agent.env，自动从 /panel-api/public/agent-assets/ 下载并校验 SHA-256 后的最新 nre-agent.exe，升级并重启原生 Windows 服务，无需重新注册；如需重新注册，可使用「加入节点」中的有效令牌执行 {scriptUrl}（-RegisterToken <TOKEN> -InstallService）。',
       afterUpgradeNote: '升级并重启完成后，节点重新上报能力，门控会自动解除并立即同步最新配置。'
     },
     join: {
@@ -183,8 +179,8 @@ export default {
         ],
         windows: [
           '在目标主机以管理员身份打开 PowerShell 并执行命令',
-          '脚本会自动下载对应架构的 nre-agent.exe 并校验 SHA256',
-          '自动完成节点注册、写入配置并注册开机自启任务/服务',
+          '脚本会自动下载对应架构的 nre-agent.exe 并自动校验 SHA-256',
+          '自动完成节点注册、写入配置并注册原生 Windows 服务（自动故障重启）',
           '节点上线后会出现在列表中'
         ]
       }
@@ -219,10 +215,6 @@ export default {
       loadErrorMessage: '请检查控制面连接后重试',
       refreshTitle: '刷新节点数据',
       refreshingTitle: '刷新中…',
-      applyTitle: '推送配置',
-      applyingTitle: '推送中…',
-      applySuccess: '配置推送已发起',
-      applyError: '推送配置失败',
       editAction: '编辑节点',
       editShort: '编辑',
       deleteAction: '删除节点',

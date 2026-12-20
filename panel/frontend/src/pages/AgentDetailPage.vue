@@ -11,9 +11,7 @@
       :version="runningPackageVersion"
       :ddns-badge="ddnsBadge"
       :refreshing="refreshing"
-      :applying="applyingConfig"
       @refresh="refreshDetail"
-      @apply="handleApplyConfig"
       @edit="editingAgent = agent"
       @ddns="openDdns"
       @delete="deleteOpen = true"
@@ -198,7 +196,7 @@ import { useAgentDetail } from '../components/agent/useAgentDetail'
 import { useAllServices } from '../hooks/useServices'
 import { useCertificates } from '../hooks/useCertificates'
 import { useRelayListeners } from '../hooks/useRelayListeners'
-import { applyConfig, fetchAgentStats, fetchSystemInfo } from '../api'
+import { fetchAgentStats, fetchSystemInfo } from '../api'
 import { messageStore } from '../stores/messages'
 import { getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
 
@@ -392,20 +390,6 @@ async function refreshDetail() {
     await Promise.allSettled([refetchAgents?.(), refetchAgentStats()])
   } finally {
     refreshing.value = false
-  }
-}
-
-const applyingConfig = ref(false)
-async function handleApplyConfig() {
-  if (!agent.value || applyingConfig.value) return
-  applyingConfig.value = true
-  try {
-    await applyConfig(agent.value.id)
-    messageStore.success(t('agents.detail.applySuccess'))
-  } catch (error) {
-    messageStore.error(error, t('agents.detail.applyError'))
-  } finally {
-    applyingConfig.value = false
   }
 }
 

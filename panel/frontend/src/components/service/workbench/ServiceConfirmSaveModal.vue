@@ -256,16 +256,21 @@ const humanChanges = computed(() => (
 .svc-confirm__summary {
   display: grid;
   margin: 0;
+  padding: var(--space-1) var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   min-width: 0;
 }
 
 .svc-confirm__summary-row {
   display: grid;
-  grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr);
+  grid-template-columns: minmax(6rem, 8.5rem) minmax(0, 1fr);
   gap: var(--space-3);
-  padding: var(--space-2) 0;
+  padding: var(--space-2-5) 0;
   border-bottom: 1px solid var(--color-border-subtle);
   font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
 .svc-confirm__summary-row:last-child {
@@ -274,6 +279,8 @@ const humanChanges = computed(() => (
 
 .svc-confirm__summary-row dt {
   color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  padding-top: 1px;
 }
 
 .svc-confirm__summary-row dd {
@@ -281,6 +288,10 @@ const humanChanges = computed(() => (
   color: var(--color-text-primary);
   font-weight: var(--font-medium);
   word-break: break-word;
+}
+
+.svc-confirm__summary-row[data-summary-key='mapping'] dd {
+  font-weight: var(--font-semibold);
 }
 
 .svc-confirm__mono {
@@ -320,12 +331,14 @@ const humanChanges = computed(() => (
   display: grid;
   gap: var(--space-1);
   padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   min-width: 0;
 }
 
 .svc-confirm__row--high-risk {
+  border-color: color-mix(in srgb, var(--color-warning) 35%, var(--color-border-subtle));
   background: color-mix(in srgb, var(--color-warning-50) 65%, var(--color-bg-subtle));
 }
 
@@ -365,6 +378,15 @@ const humanChanges = computed(() => (
 @media (max-width: 640px) {
   .svc-cutover-options {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .svc-confirm__summary {
+    padding: var(--space-1) var(--space-3);
+  }
+
+  .svc-confirm__summary-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 }
 </style>

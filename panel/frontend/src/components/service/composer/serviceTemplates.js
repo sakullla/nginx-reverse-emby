@@ -360,9 +360,15 @@ export function validateComposerDraft(draft, t) {
   if (!draft) return { errors, missing }
   const need = (field, key) => missing.push({ field, label: t(`serviceWizard.composer.missing.${key}`) })
 
-  if (!String(draft.entry_agent_id || '').trim()) need('entry_agent_id', 'entryNode')
-
   if (draft.kind === 'web') {
+    const host = String(draft.frontend_host || '').trim().replace(/^https?:\/\//i, '')
+    if (!host) {
+      need('entry.frontend_url', 'frontendUrl')
+    } else {
+      const url = `${draft.frontend_protocol === 'http://' ? 'http://' : 'https://'}${host}`
+      if (!isValidHttpUrl(url) || /\s/.test(host)) errors['entry.frontend_url'] = t('serviceWizard.validation.frontendUrlRequired')
+    }
+
     if (draft.web_backend_mode === 'plugin_provider') {
       if (!String(draft.plugin_provider?.instance_id || '').trim() || !String(draft.plugin_provider?.provider_id || '').trim()) {
         need('backends', 'pluginProvider')
@@ -376,28 +382,11 @@ export function validateComposerDraft(draft, t) {
         if (url && !isValidHttpUrl(url)) errors[`backends[${index}].url`] = t('serviceWizard.validation.backendUrlRequired')
       })
     }
-    const host = String(draft.frontend_host || '').trim().replace(/^https?:\/\//i, '')
-    if (!host) {
-      need('entry.frontend_url', 'frontendUrl')
-    } else {
-      const url = `${draft.frontend_protocol === 'http://' ? 'http://' : 'https://'}${host}`
-      if (!isValidHttpUrl(url) || /\s/.test(host)) errors['entry.frontend_url'] = t('serviceWizard.validation.frontendUrlRequired')
-    }
   } else {
     const rawPort = String(draft.listen_port ?? '').trim()
     if (!rawPort) need('entry.listen_port', 'listenPort')
     else if (!isValidPort(rawPort)) errors['entry.listen_port'] = t('serviceWizard.validation.portRequired')
 
-    if (draft.listen_mode !== 'proxy') {
-      if (!hasValidPortBackend(draft)) {
-        if (hasAnyPortBackendInput(draft)) errors.backends = t('serviceWizard.validation.portBackendRequired')
-        else need('backends', 'portBackend')
-      }
-    }
-    if (draft.listen_mode === 'tls_sni') {
-      if (draft.protocol !== 'tcp') errors['entry.listen_mode'] = t('serviceWizard.validation.udpSniUnsupported')
-      if (!splitListText(draft.sni_hosts_text).length && !draft.sni_default) need('entry.sni_hosts', 'sniHosts')
-    }
     if (draft.listen_mode === 'tcp' && draft.port_range_enabled) {
       const rawEnd = String(draft.listen_port_end ?? '').trim()
       if (!rawEnd) {
@@ -410,10 +399,25 @@ export function validateComposerDraft(draft, t) {
         }
       }
     }
+
+    if (draft.listen_mode === 'tls_sni') {
+      if (draft.protocol !== 'tcp') errors['entry.listen_mode'] = t('serviceWizard.validation.udpSniUnsupported')
+      if (!splitListText(draft.sni_hosts_text).length && !draft.sni_default) need('entry.sni_hosts', 'sniHosts')
+    }
+
     if (draft.listen_mode === 'proxy' && draft.proxy_entry_auth?.enabled && !String(draft.proxy_entry_auth.username || '').trim()) {
       errors['entry.proxy_entry_auth.username'] = t('serviceWizard.validation.proxyAuthUsernameRequired')
     }
+
+    if (draft.listen_mode !== 'proxy') {
+      if (!hasValidPortBackend(draft)) {
+        if (hasAnyPortBackendInput(draft)) errors.backends = t('serviceWizard.validation.portBackendRequired')
+        else need('backends', 'portBackend')
+      }
+    }
   }
+
+  if (!String(draft.entry_agent_id || '').trim()) need('entry_agent_id', 'entryNode')
 
   if (hasInvalidPolicyOverlay(draft)) {
     errors.policy_ref = t('serviceFields.policyLogging.policyOverlayInvalid')

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { setLocale } from '../../../i18n'
+import { collectLeakedChinese } from '../../../test/zeroLeak'
 import ServiceSavedViews from './ServiceSavedViews.vue'
 
 // The panel is right-anchored to the trigger. On phones the trigger becomes
@@ -28,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+  setLocale('zh-CN', { persist: false })
 })
 
 async function openPanel() {
@@ -62,5 +65,31 @@ describe('ServiceSavedViews panel placement', () => {
     await wrapper.get('[data-testid="services-saved-views-trigger"]').trigger('click')
     expect(wrapper.find('[data-testid="services-saved-views-panel"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('shows a helpful hint when no filters are active and previews active filters when present', async () => {
+    stubPanelRect(30)
+    const emptyWrapper = await openPanel()
+    expect(emptyWrapper.find('[data-testid="services-view-no-filters-hint"]').exists()).toBe(true)
+    expect(emptyWrapper.find('[data-testid="services-view-current-summary"]').exists()).toBe(false)
+    expect(emptyWrapper.find('[data-testid="services-view-name"]').exists()).toBe(true)
+    expect(emptyWrapper.find('[data-testid="services-view-save"]').exists()).toBe(true)
+    emptyWrapper.unmount()
+
+    const filteredWrapper = mount(ServiceSavedViews, {
+      props: { query: { kind: 'web', q: 'emby' }, labels: {} },
+      attachTo: document.body
+    })
+    await filteredWrapper.get('[data-testid="services-saved-views-trigger"]').trigger('click')
+    await flushPromises()
+    expect(filteredWrapper.find('[data-testid="services-view-no-filters-hint"]').exists()).toBe(false)
+    expect(filteredWrapper.get('[data-testid="services-view-current-summary"]').text()).toContain('emby')
+    filteredWrapper.unmount()
+
+    setLocale('en-US', { persist: false })
+    const enWrapper = await openPanel()
+    expect(enWrapper.get('[data-testid="services-view-no-filters-hint"]').text()).toContain('No filters active')
+    expect(collectLeakedChinese(enWrapper.element)).toEqual([])
+    enWrapper.unmount()
   })
 })

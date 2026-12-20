@@ -7,7 +7,6 @@ import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 const createPkiEnrollmentToken = vi.fn()
 const updateAgentMutateAsync = vi.fn()
-const apiApplyConfig = vi.fn()
 const apiDeleteAgent = vi.fn()
 let agentsData
 let agentsError
@@ -109,16 +108,11 @@ vi.mock('../hooks/useAgentFilters', async (importOriginal) => {
 
 vi.mock('../api', () => ({
   fetchSystemInfo: vi.fn().mockResolvedValue({ master_register_token: 'fixed-token' }),
-  applyConfig: (...args) => apiApplyConfig(...args),
   deleteAgent: (...args) => apiDeleteAgent(...args)
 }))
 
 vi.mock('../api/pki', () => ({
   createPkiEnrollmentToken: (...args) => createPkiEnrollmentToken(...args)
-}))
-
-vi.mock('../context/AgentContext', () => ({
-  useAgent: () => ({ selectedAgentId: ref('') })
 }))
 
 vi.mock('../stores/messages', () => ({
@@ -636,7 +630,6 @@ describe('AgentsPage bulk actions', () => {
     localStorage.clear()
     routeQuery = { view: 'list' }
     refetchAgents.mockClear()
-    apiApplyConfig.mockReset().mockResolvedValue({ ok: true })
     apiDeleteAgent.mockReset().mockResolvedValue({ ok: true })
     agentsError = ref(false)
     monitorData = ref([])
@@ -669,11 +662,7 @@ describe('AgentsPage bulk actions', () => {
     ])
   })
 
-  it('supports bulk config push and bulk delete with local-node guard and partial failure summary', async () => {
-    apiApplyConfig
-      .mockResolvedValueOnce({ ok: true })
-      .mockResolvedValueOnce({ ok: true })
-      .mockRejectedValueOnce(new Error('节点离线'))
+  it('omits manual push-config controls and supports bulk delete with local-node guard and partial failure summary', async () => {
     apiDeleteAgent.mockResolvedValue({ ok: true })
 
     const wrapper = mount(AgentsPage, {
@@ -696,25 +685,21 @@ describe('AgentsPage bulk actions', () => {
     })
     await flushPromises()
 
+    expect(wrapper.find('[data-testid="agents-push-config"]').exists()).toBe(false)
+
     await wrapper.get('[data-testid="agents-bulk-toggle"]').trigger('click')
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 3 项')
+    expect(wrapper.find('[data-bulk-action="apply"]').exists()).toBe(false)
 
-    // Bulk apply: 2 succeed, 1 fails
-    await wrapper.get('[data-bulk-action="apply"]').trigger('click')
-    await flushPromises()
-    expect(apiApplyConfig).toHaveBeenCalledTimes(3)
-    expect(refetchAgents).toHaveBeenCalled()
-    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
-
-    // Select all again and run bulk delete: local node is guarded and reported as failure
-    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    // Run bulk delete: local node is guarded and reported as failure
     await wrapper.get('[data-bulk-action="delete"]').trigger('click')
     await wrapper.get('.delete-stub__confirm').trigger('click')
     await flushPromises()
 
     expect(apiDeleteAgent).toHaveBeenCalledTimes(2)
     expect(apiDeleteAgent).not.toHaveBeenCalledWith('local')
+    expect(refetchAgents).toHaveBeenCalled()
     expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 2 项，失败 1 项：本地主控节点不能删除')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
   })

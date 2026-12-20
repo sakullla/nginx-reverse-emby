@@ -50,17 +50,6 @@
           <span class="i-ph-arrow-clockwise" :class="{ 'agent-detail-header__spin': refreshing }" aria-hidden="true" />
         </BaseIconButton>
         <BaseButton
-          variant="secondary"
-          size="sm"
-          data-testid="detail-action-apply"
-          :title="applying ? t('agents.detail.applyingTitle') : t('agents.detail.applyTitle')"
-          :disabled="applying"
-          @click="$emit('apply')"
-        >
-          <span class="i-ph-cloud-arrow-up" aria-hidden="true" />
-          <span class="agent-detail-header__label">{{ applying ? t('agents.detail.applyingTitle') : t('agents.detail.applyTitle') }}</span>
-        </BaseButton>
-        <BaseButton
           v-if="!agent.is_local"
           variant="secondary"
           size="sm"
@@ -94,8 +83,8 @@ import BaseMenu from '../../base/BaseMenu.vue'
 import StatusPill from '../../base/StatusPill.vue'
 
 // Node detail page header: name, status/upgrade/sync badges, a one-line meta
-// summary and the node actions (refresh, push config, edit, More: DDNS and
-// delete — delete is disabled for the local node).
+// summary and the node actions (refresh, edit, More: DDNS and delete — delete
+// is disabled for the local node).
 const props = defineProps({
   agent: { type: Object, required: true },
   needsUpgrade: { type: Boolean, default: false },
@@ -106,10 +95,9 @@ const props = defineProps({
   version: { type: String, default: '—' },
   ddnsBadge: { type: Object, default: () => ({ tone: 'neutral', label: '—' }) },
   refreshing: { type: Boolean, default: false },
-  applying: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['refresh', 'apply', 'edit', 'ddns', 'delete'])
+const emit = defineEmits(['refresh', 'edit', 'ddns', 'delete'])
 
 const { t } = useI18n()
 

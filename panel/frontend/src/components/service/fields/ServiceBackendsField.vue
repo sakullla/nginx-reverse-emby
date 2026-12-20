@@ -38,6 +38,7 @@
               :aria-label="simple ? t('serviceWizard.guide.appAddress') : t('serviceFields.backends.titleWeb')"
               :invalid="Boolean(fieldError(`backends[${index}].url`) || backendsError)"
               :data-testid="`web-backend-url-${index}`"
+              @blur="handleWebBackendBlur(index)"
             />
             <div v-if="allowMultiple && draft.web_backends.length > 1" class="svc-list-row__actions">
               <BaseIconButton
@@ -201,6 +202,8 @@
               :placeholder="t('serviceFields.backends.hostPlaceholder')"
               :invalid="Boolean(fieldError(`backends[${index}].host`) || backendsError)"
               :data-testid="`port-backend-host-${index}`"
+              @paste="handlePortHostPaste(index, $event)"
+              @blur="handlePortHostBlur(index)"
             />
             <BaseInput
               v-model="backend.port"
@@ -420,6 +423,97 @@ const lbOptions = computed(() => [
   { value: 'round_robin', label: t('serviceFields.backends.lbRoundRobin') },
   { value: 'random', label: t('serviceFields.backends.lbRandom') }
 ])
+
+const SCHEME_WORDS = /^(https?|ftp|ws|wss|mailto|tcp|udp)$/i
+
+function normalizeWebBackendUrl(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed || /\s/.test(trimmed)) return trimmed
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed
+
+  const ipv6WithPort = /^\[([0-9a-fA-F:]+)\]:(\d{1,5})(\/.*)?$/.exec(trimmed)
+  if (ipv6WithPort) {
+    const port = Number(ipv6WithPort[2])
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+      return `http://${trimmed}`
+    }
+  }
+
+  const hostWithPort = /^([a-zA-Z0-9.-]+):(\d{1,5})(\/.*)?$/.exec(trimmed)
+  if (hostWithPort && !SCHEME_WORDS.test(hostWithPort[1])) {
+    const port = Number(hostWithPort[2])
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+      return `http://${trimmed}`
+    }
+  }
+
+  return trimmed
+}
+
+function handleWebBackendBlur(index) {
+  const backend = props.draft.web_backends?.[index]
+  if (!backend) return
+  const next = normalizeWebBackendUrl(backend.url)
+  if (next !== backend.url) {
+    backend.url = next
+  }
+}
+
+function parseHostPort(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed || /\s/.test(trimmed)) return null
+  const ipv6 = /^\[([0-9a-fA-F:]+)\]:(\d{1,5})$/.exec(trimmed)
+  if (ipv6) {
+    const port = Number(ipv6[2])
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+      return { host: ipv6[1], port: String(port) }
+    }
+    return null
+  }
+  const standard = /^([^:\s/]+):(\d{1,5})$/.exec(trimmed)
+  if (standard && !SCHEME_WORDS.test(standard[1])) {
+    const port = Number(standard[2])
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+      return { host: standard[1], port: String(port) }
+    }
+  }
+  return null
+}
+
+function handlePortHostPaste(index, event) {
+  const backend = props.draft.port_backends?.[index]
+  if (!backend) return
+  const pasted = event?.clipboardData?.getData?.('text') ?? ''
+  const parsed = parseHostPort(pasted)
+  if (!parsed) return
+  const input = event?.target
+  const hasExisting = Boolean(input && typeof input.value === 'string' && input.value.trim())
+  const replacesAll = !hasExisting || (
+    typeof input.selectionStart === 'number' &&
+    typeof input.selectionEnd === 'number' &&
+    input.selectionStart === 0 &&
+    input.selectionEnd === input.value.length
+  )
+  if (!replacesAll) return
+  event.preventDefault()
+  backend.host = parsed.host
+  backend.port = parsed.port
+}
+
+function handlePortHostBlur(index) {
+  const backend = props.draft.port_backends?.[index]
+  if (!backend) return
+  const parsed = parseHostPort(backend.host)
+  if (parsed) {
+    backend.host = parsed.host
+    backend.port = parsed.port
+    return
+  }
+  const trimmed = String(backend.host ?? '').trim()
+  if (trimmed !== backend.host) {
+    backend.host = trimmed
+  }
+}
 
 function addWebBackend() {
   props.draft.web_backends.push({ url: '' })

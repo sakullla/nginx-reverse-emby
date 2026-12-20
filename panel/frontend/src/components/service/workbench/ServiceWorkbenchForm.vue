@@ -79,39 +79,6 @@
 
       <!-- WEB -->
       <template v-if="draft.kind === 'web'">
-        <ServiceBackendsField
-          :draft="draft"
-          :errors="mergedErrors"
-          :entry-agent-id="draft.entry_agent_id"
-          :allow-multiple="showExtras"
-          :simple="mode === 'create'"
-          :placeholder="mode === 'create' ? backendExample : ''"
-          :show-mode-switch="showExtras || draft.web_backend_mode === 'plugin_provider'"
-          :show-load-balancing="false"
-          :show-list="true"
-        />
-
-        <ServiceWebEntryField
-          :draft="draft"
-          :errors="mergedErrors"
-          :show-frontend-url="true"
-          :show-https-options="mode !== 'create'"
-          :simple="mode === 'create'"
-          :show-redirect="true"
-          :show-redirect-status="true"
-          :show-https-notice="true"
-          :show-http3="false"
-        />
-
-        <details v-if="mode === 'create'" class="svc-wb__help" data-testid="domain-help">
-          <summary>{{ t('serviceWizard.guide.domainQuestion') }}</summary>
-          <p>{{ t('serviceWizard.guide.domainHelp', { node: agentLabel(draft.entry_agent_id) || t('serviceWizard.backendStep.entryNodeLabel') }) }}</p>
-          <div v-if="dnsTarget" class="svc-wb__dns">
-            <span>{{ t('serviceWizard.guide.dnsTarget') }}</span>
-            <CopyField :value="dnsTarget" :label="t('serviceWizard.guide.dnsTarget')" inline />
-          </div>
-        </details>
-
         <div v-if="mode === 'create'" class="svc-wb__presets" data-testid="workbench-web-presets">
           <div class="svc-wb__presets-row">
             <span class="svc-wb__presets-label">{{ t('serviceWizard.workbench.presetLabel') }}</span>
@@ -149,6 +116,64 @@
           </div>
         </div>
 
+        <div class="svc-wb__flow" :class="{ 'svc-wb__flow--guided': mode !== 'edit' }">
+          <div class="svc-wb__flow-step">
+            <div v-if="mode !== 'edit'" class="svc-wb__step-rail" aria-hidden="true">
+              <span class="svc-wb__step-num">1</span>
+              <span class="svc-wb__step-line" />
+              <span class="svc-wb__step-arrow i-ph-arrow-down" />
+            </div>
+            <div class="svc-wb__step-body">
+              <ServiceWebEntryField
+                :draft="draft"
+                :errors="mergedErrors"
+                :show-frontend-url="true"
+                :show-https-options="mode !== 'create'"
+                :simple="mode === 'create'"
+                :placeholder="mode === 'create' ? domainExample : ''"
+                :domain-suggestions="mode !== 'edit' ? domainSuggestions : []"
+                :default-subdomain="presetSubdomain"
+                :show-redirect="true"
+                :show-redirect-status="true"
+                :show-https-notice="true"
+                :show-http3="false"
+              />
+
+              <details v-if="mode === 'create'" class="svc-wb__help" data-testid="domain-help">
+                <summary class="svc-wb__help-summary">
+                  <span class="svc-wb__help-chevron i-ph-caret-right" aria-hidden="true" />
+                  <span>{{ t('serviceWizard.guide.domainQuestion') }}</span>
+                </summary>
+                <div class="svc-wb__help-body">
+                  <p>{{ t('serviceWizard.guide.domainHelp', { node: agentLabel(draft.entry_agent_id) || t('serviceWizard.backendStep.entryNodeLabel') }) }}</p>
+                  <div v-if="dnsTarget" class="svc-wb__dns">
+                    <span>{{ t('serviceWizard.guide.dnsTarget') }}</span>
+                    <CopyField :value="dnsTarget" :label="t('serviceWizard.guide.dnsTarget')" inline />
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <div class="svc-wb__flow-step">
+            <div v-if="mode !== 'edit'" class="svc-wb__step-rail" aria-hidden="true">
+              <span class="svc-wb__step-num">2</span>
+            </div>
+            <div class="svc-wb__step-body">
+              <ServiceBackendsField
+                :draft="draft"
+                :errors="mergedErrors"
+                :entry-agent-id="draft.entry_agent_id"
+                :allow-multiple="showExtras"
+                :simple="mode === 'create'"
+                :placeholder="mode === 'create' ? backendExample : ''"
+                :show-mode-switch="showExtras || draft.web_backend_mode === 'plugin_provider'"
+                :show-load-balancing="false"
+                :show-list="true"
+              />
+            </div>
+          </div>
+        </div>
       </template>
 
       <!-- PORT -->
@@ -184,34 +209,52 @@
           </BaseButton>
         </div>
 
-        <ServicePortEntryField
-          :draft="draft"
-          :errors="mergedErrors"
-          :show-listen-mode="false"
-          :show-range-toggle="false"
-          :show-listen-host="false"
-          :is-edit="mode === 'edit'"
-        />
+        <div class="svc-wb__flow" :class="{ 'svc-wb__flow--guided': mode !== 'edit' && draft.listen_mode !== 'proxy' }">
+          <div class="svc-wb__flow-step">
+            <div v-if="mode !== 'edit' && draft.listen_mode !== 'proxy'" class="svc-wb__step-rail" aria-hidden="true">
+              <span class="svc-wb__step-num">1</span>
+              <span class="svc-wb__step-line" />
+              <span class="svc-wb__step-arrow i-ph-arrow-down" />
+            </div>
+            <div class="svc-wb__step-body">
+              <ServicePortEntryField
+                :draft="draft"
+                :errors="mergedErrors"
+                :show-listen-mode="false"
+                :show-range-toggle="false"
+                :show-listen-host="false"
+                :is-edit="mode === 'edit'"
+              />
+            </div>
+          </div>
 
-        <BaseCallout
-          v-if="draft.listen_mode === 'proxy'"
-          tone="info"
-          compact
-          :title="t('serviceWizard.backendStep.proxyNoBackendTitle')"
-          data-testid="wizard-proxy-no-backend"
-        >
-          {{ t('serviceWizard.backendStep.proxyNoBackendBody') }}
-        </BaseCallout>
+          <div class="svc-wb__flow-step">
+            <div v-if="mode !== 'edit' && draft.listen_mode !== 'proxy'" class="svc-wb__step-rail" aria-hidden="true">
+              <span class="svc-wb__step-num">2</span>
+            </div>
+            <div class="svc-wb__step-body">
+              <BaseCallout
+                v-if="draft.listen_mode === 'proxy'"
+                tone="info"
+                compact
+                :title="t('serviceWizard.backendStep.proxyNoBackendTitle')"
+                data-testid="wizard-proxy-no-backend"
+              >
+                {{ t('serviceWizard.backendStep.proxyNoBackendBody') }}
+              </BaseCallout>
 
-        <ServiceBackendsField
-          v-else
-          :draft="draft"
-          :errors="mergedErrors"
-          :allow-multiple="showExtras"
-          :simple="mode === 'create'"
-          :show-load-balancing="false"
-          :show-list="true"
-        />
+              <ServiceBackendsField
+                v-else
+                :draft="draft"
+                :errors="mergedErrors"
+                :allow-multiple="showExtras"
+                :simple="mode === 'create'"
+                :show-load-balancing="false"
+                :show-list="true"
+              />
+            </div>
+          </div>
+        </div>
       </template>
 
       <!-- Entry node (preselected and hidden in single-node setups) -->
@@ -826,6 +869,15 @@ const extrasOpen = ref(false)
 const extraId = useId()
 const showExtras = computed(() => props.mode !== 'create' || extrasOpen.value)
 const hasAddress = computed(() => draft.kind === 'web' ? draft.frontend_host.trim() : draft.listen_port)
+const domainExample = computed(() => ({
+  webNas: 'nas.example.com',
+  webSite: 'app.example.com'
+}[selectedTemplate.value] || 'media.example.com'))
+const presetSubdomain = computed(() => ({
+  webEmby: 'emby',
+  webNas: 'nas',
+  webSite: 'app'
+}[selectedTemplate.value] || 'app'))
 const backendExample = computed(() => ({
   webNas: 'http://192.168.1.20:5000',
   webSite: 'http://192.168.1.20:8080'
@@ -982,9 +1034,56 @@ onBeforeUnmount(() => {
 // route across nodes show it at once.
 const entryMachine = computed(() => knownAgents.value.find(agent => agent.id === draft.entry_agent_id))
 const missingMachine = computed(() => Boolean(props.mode === 'create' && nodesReady.value && draft.entry_agent_id && !entryMachine.value))
+
+function isIpLiteral(host) {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')
+}
+
+function splitAgentHostCandidates(agent) {
+  if (!agent) return []
+  const sources = [agent.ddns_domain, agent.public_host, agent.host]
+  const seen = new Set()
+  const result = []
+  for (const raw of sources) {
+    const tokens = String(raw || '').split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean)
+    for (const token of tokens) {
+      const cleaned = token.replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
+      const key = cleaned.toLowerCase()
+      if (!cleaned || seen.has(key)) continue
+      seen.add(key)
+      result.push(cleaned)
+    }
+  }
+  return result
+}
+
+const domainSuggestions = computed(() => {
+  const candidates = splitAgentHostCandidates(entryMachine.value)
+  const items = []
+  for (const raw of candidates) {
+    const withoutPort = raw.replace(/:\d+$/, '')
+    const isWildcard = withoutPort.startsWith('*.')
+    const base = isWildcard ? withoutPort.slice(2) : withoutPort
+    if (!base || !base.includes('.') || base.includes('*') || isIpLiteral(base) || isLocalAddress(base) || base === '0.0.0.0') {
+      continue
+    }
+    items.push({
+      raw: withoutPort,
+      label: withoutPort,
+      isWildcard,
+      suffix: base
+    })
+  }
+  items.sort((a, b) => Number(b.isWildcard) - Number(a.isWildcard))
+  return items.slice(0, 3)
+})
+
 const dnsTarget = computed(() => {
-  const host = String(entryMachine.value?.public_host || '').trim()
-  return host && !isLocalAddress(host) && host !== '0.0.0.0' && host.includes('.') ? host : ''
+  const candidates = splitAgentHostCandidates(entryMachine.value)
+  const concrete = candidates.find((host) => (
+    !host.includes('*') && !isLocalAddress(host) && host !== '0.0.0.0' && host.includes('.')
+  ))
+  return concrete || ''
 })
 
 function isLocalAddress(host) {
@@ -1503,6 +1602,77 @@ defineExpose({
   min-width: 0;
 }
 
+.svc-wb__flow {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.svc-wb__flow-step {
+  min-width: 0;
+}
+
+.svc-wb__flow--guided {
+  gap: 0;
+}
+
+.svc-wb__flow--guided .svc-wb__flow-step {
+  display: grid;
+  grid-template-columns: 1.375rem minmax(0, 1fr);
+  gap: var(--space-2-5);
+  align-items: stretch;
+}
+
+.svc-wb__flow--guided .svc-wb__flow-step:first-child .svc-wb__step-body {
+  padding-bottom: var(--space-4);
+}
+
+.svc-wb__step-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 0.125rem;
+}
+
+.svc-wb__step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--color-border-subtle));
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.svc-wb__step-line {
+  width: 1px;
+  flex: 1 1 auto;
+  min-height: var(--space-3);
+  margin-top: var(--space-1);
+  background: var(--color-border-subtle);
+}
+
+.svc-wb__step-arrow {
+  flex-shrink: 0;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-muted);
+}
+
+.svc-wb__step-body {
+  display: grid;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
 .svc-wb__help,
 .svc-wb__context {
   font-size: var(--text-xs);
@@ -1512,18 +1682,50 @@ defineExpose({
   margin: 0;
 }
 
-.svc-wb__help {
-  margin-top: calc(-1 * var(--space-2));
-}
-
-.svc-wb__help summary {
+.svc-wb__help-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--color-primary);
   cursor: pointer;
   width: fit-content;
+  list-style: none;
+  user-select: none;
+}
+
+.svc-wb__help-summary::-webkit-details-marker {
+  display: none;
+}
+
+.svc-wb__help-summary:hover {
+  text-decoration: underline;
+}
+
+.svc-wb__help-chevron {
+  flex-shrink: 0;
+  width: 0.8rem;
+  height: 0.8rem;
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.svc-wb__help[open] .svc-wb__help-chevron {
+  transform: rotate(90deg);
+}
+
+.svc-wb__help-body {
+  margin-top: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
 }
 
 .svc-wb__help p {
-  margin: var(--space-2) 0;
+  margin: 0 0 var(--space-2);
+}
+
+.svc-wb__help p:last-child {
+  margin-bottom: 0;
 }
 
 .svc-wb__dns,
@@ -1570,10 +1772,11 @@ defineExpose({
 }
 
 .svc-wb__more:focus-visible,
-.svc-wb__help summary:focus-visible,
+.svc-wb__help-summary:focus-visible,
 .svc-wb__missing-chip:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .svc-wb__section-heading {
@@ -1623,6 +1826,7 @@ defineExpose({
 .svc-wb__kind-card--active:hover {
   border-color: var(--color-primary);
   background: var(--color-primary-50);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 .svc-wb__kind-card:focus-visible {
@@ -1747,6 +1951,8 @@ defineExpose({
 .svc-wb__nodes {
   display: grid;
   gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
   min-width: 0;
 }
 

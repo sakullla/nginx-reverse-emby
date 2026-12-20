@@ -26,6 +26,8 @@ export default {
       frontendUrlDesc: '外部浏览器访问该网站的完整地址，如 https://media.example.com。',
       frontendUrlPlaceholder: 'https://media.example.com',
       protocolAria: '访问协议',
+      quickDomainLabel: '节点域名快填',
+      quickDomainHint: '点击快速填入基于「{domain}」的访问域名',
       redirectLabel: '自动将 HTTP 跳转到 HTTPS',
       redirectDesc: '用户访问 http:// 时自动重定向到 https://（仅 HTTPS 入口且非 80 端口可用）。',
       redirectStatusLabel: '重定向状态码',

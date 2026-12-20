@@ -154,6 +154,15 @@ export function serviceNodeName(service = {}, agentId, agents = []) {
   return findAgentName(id, agents)
 }
 
+/** Human-readable entry → service node path label for list rows and cards. */
+export function serviceNodesRouteText(service = {}, agents = []) {
+  const entry = serviceNodeName(service, service?.entry_agent_id, agents) || '—'
+  const sid = text(service?.service_agent_id)
+  if (!sid || sid === text(service?.entry_agent_id)) return entry
+  const target = serviceNodeName(service, sid, agents)
+  return target ? `${entry} → ${target}` : entry
+}
+
 /** Number of relay hops on the service path (custom layers, or 1 for automatic relay). */
 export function serviceRelayHopCount(service = {}) {
   const layers = Array.isArray(service?.routing?.relay_layers) ? service.routing.relay_layers : []

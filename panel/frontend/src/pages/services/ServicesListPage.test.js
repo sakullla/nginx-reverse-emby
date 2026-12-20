@@ -8,6 +8,7 @@ import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 import { resetPickerStack } from '../../components/pickers/pickerStack.js'
 import { resetRecentPicksCache } from '../../components/pickers/recentPicks.js'
+import { pushModal, resetModalStack } from '../../composables/useModalStack.js'
 import { SAVED_VIEWS_KEY } from '../../components/service/list/savedViews.js'
 
 vi.mock('../../context/useAuthState', () => ({
@@ -232,6 +233,7 @@ beforeEach(() => {
   sessionStorage.clear()
   resetPickerStack()
   resetRecentPicksCache()
+  resetModalStack()
   setLocale('zh-CN', { persist: false })
   route.query = {}
   vi.clearAllMocks()
@@ -284,6 +286,7 @@ afterEach(() => {
   while (queryClients.length) queryClients.pop().clear()
   document.body.innerHTML = ''
   localStorage.clear()
+  resetModalStack()
   vi.useRealTimers()
   setLocale('zh-CN', { persist: false })
 })
@@ -1079,6 +1082,83 @@ describe('ServicesListPage', () => {
     await wrapper.get('[data-testid="services-empty-clear-btn"]').trigger('click')
     await settle()
     expect(route.query.q).toBeUndefined()
+  })
+
+  it('captures / on window before document listeners to focus list search, respecting open modals and showing the shortcut hint', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    expect(wrapper.get('[data-testid="filter-toolbar-search-shortcut"]').text()).toBe('/')
+
+    const documentSpy = vi.fn()
+    document.addEventListener('keydown', documentSpy)
+    try {
+      const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+      document.body.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(documentSpy).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(wrapper.get('[data-testid="filter-toolbar-search"]').element)
+
+      // While another modal is open, / passes through to document listeners instead of stealing focus.
+      wrapper.get('[data-testid="filter-toolbar-search"]').element.blur()
+      pushModal('test-global-search')
+      const modalEvent = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+      document.body.dispatchEvent(modalEvent)
+      expect(modalEvent.defaultPrevented).toBe(false)
+      expect(documentSpy).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).not.toBe(wrapper.get('[data-testid="filter-toolbar-search"]').element)
+    } finally {
+      document.removeEventListener('keydown', documentSpy)
+    }
+  })
+
+  it('shows a live matched result summary when searching or filtering and allows one-click reset and node click filtering', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    expect(wrapper.find('[data-testid="services-search-summary"]').exists()).toBe(false)
+
+    // Clicking entry node name in row filters by entry node
+    await wrapper.get('[data-testid="service-row-2"] [data-testid="service-row-node-filter"]').trigger('click')
+    await settle()
+    expect(route.query.agent_id).toBe('edge-1')
+    expect(wrapper.get('[data-testid="services-search-summary"]').text()).toContain('匹配 5 个服务')
+
+    // Active search shows keyword in summary
+    route.query = { q: 'emby' }
+    await settle()
+    expect(wrapper.get('[data-testid="services-search-summary"]').text()).toContain('匹配 5 个服务')
+    expect(wrapper.get('[data-testid="services-search-summary"]').text()).toContain('emby')
+
+    // One-click reset clears active search & filters
+    await wrapper.get('[data-testid="services-summary-reset"]').trigger('click')
+    await settle()
+    expect(route.query.q).toBeUndefined()
+    expect(wrapper.find('[data-testid="services-search-summary"]').exists()).toBe(false)
+
+    // Clicking entry node name in card view also filters by entry node
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="service-card-2"] [data-testid="service-card-nodes"]').trigger('click')
+    await settle()
+    expect(route.query.agent_id).toBe('edge-1')
+  })
+
+  it('summarizes active search and filters in the filtered empty state', async () => {
+    mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50, counts: { all: 5, web: 3, port: 2, attention: 0 } })
+    route.query = { q: 'missing-app', kind: 'web', status: 'failed' }
+    const wrapper = mountPage()
+    await settle()
+
+    const empty = wrapper.get('[data-testid="services-filtered-empty"]')
+    expect(empty.text()).toContain('未找到与 “missing-app” 匹配的服务')
+    expect(empty.text()).toContain('网站')
+    expect(empty.text()).toContain('失败')
+    await wrapper.get('[data-testid="services-empty-clear-btn"]').trigger('click')
+    await settle()
+    expect(route.query.q).toBeUndefined()
+    expect(route.query.kind).toBeUndefined()
+    expect(route.query.status).toBeUndefined()
   })
 
   it('preselects the active entry-node list filter when opening the create service drawer', async () => {

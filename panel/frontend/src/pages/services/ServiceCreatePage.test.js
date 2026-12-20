@@ -477,6 +477,131 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(wrapper.get('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-entry-agent-select"] .resource-picker__trigger').element)
   })
+
+  it('renders entry-first order (presets -> entry -> backend) and emits entry-first missing chips in web and port modes', async () => {
+    const { wrapper } = await mountPage()
+
+    const presetsEl = wrapper.get('[data-testid="workbench-web-presets"]').element
+    const webEntryEl = wrapper.get('[data-testid="service-web-entry-field"]').element
+    const backendsEl = wrapper.get('[data-testid="service-backends-field"]').element
+
+    expect(presetsEl.compareDocumentPosition(webEntryEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(webEntryEl.compareDocumentPosition(backendsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const webMissingIds = wrapper.findAll('[data-testid^="composer-missing-"]').map((n) => n.attributes('data-testid'))
+    expect(webMissingIds).toEqual([
+      'composer-missing-entry.frontend_url',
+      'composer-missing-backends'
+    ])
+
+    // Switch to Port mode -> port entry precedes backends, and missing chips follow entry-first order
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    const portEntryEl = wrapper.get('[data-testid="service-port-entry-field"]').element
+    const portBackendsEl = wrapper.get('[data-testid="service-backends-field"]').element
+    expect(portEntryEl.compareDocumentPosition(portBackendsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const portMissingIds = wrapper.findAll('[data-testid^="composer-missing-"]').map((n) => n.attributes('data-testid'))
+    expect(portMissingIds).toEqual([
+      'composer-missing-entry.listen_port',
+      'composer-missing-backends'
+    ])
+
+    // Port range mode puts listen_port_end before backends
+    await wrapper.get('[data-testid="wizard-port-modes-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-port-mode-range"]').trigger('click')
+    expect(wrapper.findAll('[data-testid^="composer-missing-"]').map((n) => n.attributes('data-testid'))).toEqual([
+      'composer-missing-entry.listen_port',
+      'composer-missing-entry.listen_port_end',
+      'composer-missing-backends'
+    ])
+
+    // TLS SNI mode puts sni_hosts before backends
+    await wrapper.get('[data-testid="wizard-port-mode-tlsSni"]').trigger('click')
+    expect(wrapper.findAll('[data-testid^="composer-missing-"]').map((n) => n.attributes('data-testid'))).toEqual([
+      'composer-missing-entry.sni_hosts',
+      'composer-missing-backends'
+    ])
+  })
+
+  it('auto-prepends http:// on bare host:port blur, splits pasted port host:port, and offers node wildcard domain quick-fill', async () => {
+    agentRows = [
+      { id: 'local', name: 'Local Node', status: 'online', config_blocked: '', host: '*.dmit.example.com,cpa.example.com' },
+      { id: 'edge-1', name: 'Edge HK', status: 'online', config_blocked: '', host: 'hk.example.com' }
+    ]
+    mockFetchAgentOptions.mockImplementation(async (params = {}) => {
+      let rows = agentRows
+      if (params.ids) rows = rows.filter((agent) => params.ids.includes(agent.id))
+      if (params.status === 'online') rows = rows.filter((agent) => agent.status === 'online')
+      if (params.status === 'upgrade') rows = []
+      const size = params.pageSize || 50
+      return {
+        items: rows.slice(0, size).map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          status: agent.status,
+          online: agent.status === 'online',
+          host: agent.host,
+          tags: []
+        })),
+        total: rows.length,
+        page: 1,
+        page_size: size
+      }
+    })
+
+    const { wrapper } = await mountPage()
+
+    // Wildcard domain quick-fill pill from entry node
+    await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
+    const domainPills = wrapper.findAll('[data-testid="frontend-domain-suggestion"]')
+    expect(domainPills.length).toBeGreaterThanOrEqual(1)
+    expect(domainPills[0].text()).toBe('*.dmit.example.com')
+    await domainPills[0].trigger('click')
+    const hostInput = wrapper.get('[data-testid="frontend-host-input"] input')
+    expect(hostInput.element.value).toBe('emby.dmit.example.com')
+
+    // Trimming whitespace and trailing root slash on web entry
+    await hostInput.setValue('  https://media.example.com/  ')
+    await hostInput.trigger('blur')
+    expect(hostInput.element.value).toBe('media.example.com')
+
+    // Web backend bare host:port auto-prepends http:// on blur
+    const webBackendInput = wrapper.get('[data-testid="web-backend-url-0"] input')
+    await webBackendInput.setValue('192.168.1.20:8096')
+    await webBackendInput.trigger('blur')
+    expect(webBackendInput.element.value).toBe('http://192.168.1.20:8096')
+
+    await webBackendInput.setValue('localhost:8096')
+    await webBackendInput.trigger('blur')
+    expect(webBackendInput.element.value).toBe('http://localhost:8096')
+
+    // Existing https:// stays intact
+    await webBackendInput.setValue('https://192.168.1.20:8443')
+    await webBackendInput.trigger('blur')
+    expect(webBackendInput.element.value).toBe('https://192.168.1.20:8443')
+
+    // Port mode: pasting host:port into host input auto-splits into host + port
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    const portHostInput = wrapper.get('[data-testid="port-backend-host-0"] input')
+    const portNumInput = wrapper.get('[data-testid="port-backend-port-0"] input')
+
+    await portHostInput.trigger('paste', {
+      clipboardData: { getData: () => '192.168.1.20:25565' }
+    })
+    expect(portHostInput.element.value).toBe('192.168.1.20')
+    expect(portNumInput.element.value).toBe('25565')
+
+    // Bracketed IPv6 host:port splits cleanly on blur, while raw IPv6 stays intact
+    await portHostInput.setValue('[::1]:3306')
+    await portHostInput.trigger('blur')
+    expect(portHostInput.element.value).toBe('::1')
+    expect(portNumInput.element.value).toBe('3306')
+
+    await portHostInput.setValue('2001:db8::1')
+    await portHostInput.trigger('blur')
+    expect(portHostInput.element.value).toBe('2001:db8::1')
+    expect(portNumInput.element.value).toBe('3306')
+  })
 })
 
 describe('ServiceCreatePage en-US zero-leak', () => {

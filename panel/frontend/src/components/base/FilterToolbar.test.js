@@ -141,6 +141,26 @@ describe('FilterToolbar', () => {
     expect(document.body.querySelector('[data-testid="filter-toolbar-drawer"]')).not.toBeNull()
   })
 
+  it('renders an optional searchShortcut kbd hint that auto-hides when focused or non-empty', async () => {
+    mountToolbar({ search: '' })
+    expect(wrapper.find('[data-testid="filter-toolbar-search-shortcut"]').exists()).toBe(false)
+    wrapper.unmount()
+
+    mountToolbar({ search: '', searchShortcut: '/' })
+    const input = wrapper.get('[data-testid="filter-toolbar-search"]')
+    expect(input.attributes('aria-keyshortcuts')).toBe('/')
+    expect(wrapper.get('[data-testid="filter-toolbar-search-shortcut"]').text()).toBe('/')
+
+    await input.trigger('focus')
+    expect(wrapper.find('[data-testid="filter-toolbar-search-shortcut"]').exists()).toBe(false)
+
+    await input.trigger('blur')
+    expect(wrapper.find('[data-testid="filter-toolbar-search-shortcut"]').exists()).toBe(true)
+
+    await wrapper.setProps({ search: 'emby' })
+    expect(wrapper.find('[data-testid="filter-toolbar-search-shortcut"]').exists()).toBe(false)
+  })
+
   it('hides the filter button without #filters content and renders zero leaked Chinese in English', async () => {
     setLocale('en-US', { persist: false })
     wrapper = mount(FilterToolbar, {
