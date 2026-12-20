@@ -8,6 +8,7 @@ afterEach(() => {
   wrapper?.unmount()
   wrapper = null
   document.body.innerHTML = ''
+  vi.restoreAllMocks()
   vi.useRealTimers()
   setLocale('zh-CN', { persist: false })
 })
@@ -112,5 +113,61 @@ describe('InfoTip', () => {
     await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="info-tip-bubble"]').exists()).toBe(false)
+  })
+
+  it('clamps the bubble inside its enclosing main surface to stay clear of the sidebar and top bar', async () => {
+    const main = document.createElement('main')
+    main.getBoundingClientRect = () => ({
+      left: 220,
+      top: 56,
+      right: 1440,
+      bottom: 900,
+      width: 1220,
+      height: 844,
+    })
+    document.body.appendChild(main)
+
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1440)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(900)
+
+    wrapper = mount(InfoTip, {
+      attachTo: main,
+      props: { content: '把网站与端口安全发布到公网，证书与中继由系统自动打理。', placement: 'top' },
+    })
+
+    const trigger = wrapper.get('[data-testid="info-tip-trigger"]')
+    trigger.element.getBoundingClientRect = () => ({
+      left: 290,
+      top: 82,
+      right: 312,
+      bottom: 104,
+      width: 22,
+      height: 22,
+    })
+
+    // Simulate the rendered bubble at its initial fixed style so transform
+    // offset compensation measures dx = 0, height = 64.
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      if (this.dataset?.testid === 'info-tip-bubble') {
+        const left = parseFloat(this.style.left) || 0
+        const top = parseFloat(this.style.top) || 0
+        const width = parseFloat(this.style.width) || 288
+        return { left, top, right: left + width, bottom: top + 64, width, height: 64 }
+      }
+      return originalRect.call(this)
+    })
+
+    try {
+      await trigger.trigger('click')
+      await flushPromises()
+
+      const bubble = wrapper.get('[data-testid="info-tip-bubble"]')
+      expect(parseFloat(bubble.element.style.left)).toBe(228)
+      expect(bubble.classes()).toContain('info-tip__bubble--bottom')
+      expect(parseFloat(bubble.element.style.top)).toBe(112)
+    } finally {
+      rectSpy.mockRestore()
+    }
   })
 })

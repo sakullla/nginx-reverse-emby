@@ -87,6 +87,31 @@ const BUBBLE_MAX_WIDTH = 288
 const VIEWPORT_MARGIN = 8
 const GAP = 8
 
+function resolveBounds(trigger) {
+  const viewportWidth = window.innerWidth || 0
+  const viewportHeight = window.innerHeight || 0
+  let left = 0
+  let top = 0
+  let right = viewportWidth
+  let bottom = viewportHeight
+
+  // Clamp inside the enclosing layout surface (<main>, drawer, modal) so the
+  // fixed bubble stays clear of higher-z-index chrome (sidebar, top bar) and
+  // modal backdrops when that surface establishes its own stacking context.
+  const container = trigger.closest?.('main, [role="dialog"], [role="alertdialog"]')
+  if (container && typeof container.getBoundingClientRect === 'function') {
+    const cr = container.getBoundingClientRect()
+    if (cr.width > 0 && cr.height > 0) {
+      left = Math.max(left, cr.left)
+      top = Math.max(top, cr.top)
+      right = viewportWidth ? Math.min(right, cr.right) : cr.right
+      bottom = viewportHeight ? Math.min(bottom, cr.bottom) : cr.bottom
+    }
+  }
+
+  return { left, top, right, bottom }
+}
+
 // Fixed coordinates are applied first, then corrected by the measured
 // offset: an ancestor with a transform (dialogs, drawers) becomes the
 // containing block of a fixed element, which would otherwise shift it.
@@ -94,30 +119,48 @@ async function position() {
   const trigger = triggerRef.value
   if (!trigger || typeof trigger.getBoundingClientRect !== 'function') return
   const rect = trigger.getBoundingClientRect()
-  const viewportWidth = window.innerWidth || 0
-  const viewportHeight = window.innerHeight || 0
-  const width = viewportWidth ? Math.min(BUBBLE_MAX_WIDTH, viewportWidth - VIEWPORT_MARGIN * 2) : BUBBLE_MAX_WIDTH
+  const bounds = resolveBounds(trigger)
+  const hasHorizontalBounds = bounds.right > bounds.left
+  const hasVerticalBounds = bounds.bottom > bounds.top
+  const minLeft = bounds.left + VIEWPORT_MARGIN
+  const maxRight = bounds.right - VIEWPORT_MARGIN
+  const availableWidth = hasHorizontalBounds ? Math.max(0, maxRight - minLeft) : BUBBLE_MAX_WIDTH
+  const width = availableWidth > 0 ? Math.min(BUBBLE_MAX_WIDTH, availableWidth) : BUBBLE_MAX_WIDTH
   let left = rect.left + rect.width / 2 - width / 2
-  if (viewportWidth) left = Math.min(Math.max(VIEWPORT_MARGIN, left), viewportWidth - width - VIEWPORT_MARGIN)
-  bubbleStyle.value = { position: 'fixed', left: `${Math.round(left)}px`, top: `${Math.round(rect.bottom + GAP)}px`, width: `${Math.round(width)}px` }
+  if (hasHorizontalBounds) {
+    left = Math.min(Math.max(minLeft, left), Math.max(minLeft, maxRight - width))
+  }
+  const initialLeft = Math.round(left)
+  const initialTop = Math.round(rect.bottom + GAP)
+  bubbleStyle.value = {
+    position: 'fixed',
+    left: `${initialLeft}px`,
+    top: `${initialTop}px`,
+    width: `${Math.round(width)}px`,
+  }
   resolvedPlacement.value = props.placement
   await nextTick()
   const bubble = bubbleRef.value
   if (!bubble || typeof bubble.getBoundingClientRect !== 'function') return
   const box = bubble.getBoundingClientRect()
-  const roomAbove = rect.top - GAP - VIEWPORT_MARGIN
-  const roomBelow = viewportHeight - rect.bottom - GAP - VIEWPORT_MARGIN
+  const minTop = bounds.top + VIEWPORT_MARGIN
+  const maxBottom = bounds.bottom - VIEWPORT_MARGIN
+  const roomAbove = rect.top - GAP - minTop
+  const roomBelow = hasVerticalBounds ? maxBottom - rect.bottom - GAP : Infinity
   let placement = props.placement
   if (placement === 'top' && box.height > roomAbove && roomBelow > roomAbove) placement = 'bottom'
-  if (placement === 'bottom' && viewportHeight && box.height > roomBelow && roomAbove > roomBelow) placement = 'top'
+  if (placement === 'bottom' && hasVerticalBounds && box.height > roomBelow && roomAbove > roomBelow) placement = 'top'
   resolvedPlacement.value = placement
-  const intendedTop = placement === 'top' ? rect.top - GAP - box.height : rect.bottom + GAP
+  let intendedTop = placement === 'top' ? rect.top - GAP - box.height : rect.bottom + GAP
+  if (hasVerticalBounds) {
+    intendedTop = Math.min(Math.max(minTop, intendedTop), Math.max(minTop, maxBottom - box.height))
+  }
   const dx = left - box.left
   const dy = intendedTop - box.top
   bubbleStyle.value = {
     ...bubbleStyle.value,
-    left: `${Math.round(left + dx)}px`,
-    top: `${Math.round(rect.bottom + GAP + dy)}px`,
+    left: `${Math.round(initialLeft + dx)}px`,
+    top: `${Math.round(initialTop + dy)}px`,
   }
 }
 
@@ -127,6 +170,7 @@ function show() {
   if (!open.value) {
     open.value = true
     document.addEventListener('pointerdown', onDocumentPointerDown, true)
+    window.addEventListener('resize', position)
   }
   position()
 }
@@ -137,6 +181,7 @@ function hide() {
   if (!open.value) return
   open.value = false
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  window.removeEventListener('resize', position)
 }
 
 function toggle() {
@@ -194,6 +239,7 @@ function onDocumentPointerDown(event) {
 onBeforeUnmount(() => {
   clearTimeout(hoverTimer)
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  window.removeEventListener('resize', position)
 })
 
 defineExpose({ show, hide, open })
