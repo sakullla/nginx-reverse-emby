@@ -28,6 +28,28 @@ const copyBufferSize = 64 * 1024
 var ErrTrafficBlocked = errors.New("traffic blocked")
 
 var tcpZeroCopyCalls atomic.Int64
+var onDirectTCPReadFromForTest func(dst, src *net.TCPConn)
+
+func spliceIdleSliceDuration(idleTimeout time.Duration) time.Duration {
+	if idleTimeout <= 0 {
+		return 0
+	}
+	slice := idleTimeout / 4
+	const (
+		minSlice = 50 * time.Millisecond
+		maxSlice = time.Second
+	)
+	if slice < minSlice {
+		slice = minSlice
+	}
+	if slice > maxSlice {
+		slice = maxSlice
+	}
+	if slice > idleTimeout {
+		slice = idleTimeout
+	}
+	return slice
+}
 
 var copyBufferPool = sync.Pool{
 	New: func() any {
@@ -85,7 +107,15 @@ func CopyTCPZeroCopyWithIdleTimeout(
 }
 
 func CopyPreferReaderFrom(dst io.Writer, src io.Reader) (int64, error) {
-	if _, trafficWriter := dst.(*TrafficWriter); trafficWriter {
+	if trafficWriter, ok := dst.(*TrafficWriter); ok {
+		// Since Go 1.22, *net.TCPConn implements io.WriterTo. Calling
+		// srcTCP.WriteTo(trafficWriter) detours through net.genericWriteTo and
+		// wraps srcTCP in unexported net.tcpConnWithoutWriteTo, hiding the
+		// native *net.TCPConn from TrafficWriter.ReadFrom. Dispatch native TCP
+		// pairs directly to TrafficWriter.ReadFrom so Linux splice(2) is reached.
+		if isDirectTCPTrafficPair(trafficWriter, src) {
+			return trafficWriter.ReadFrom(readerWithoutWriterTo{Reader: src})
+		}
 		if wt, ok := src.(io.WriterTo); ok {
 			return wt.WriteTo(dst)
 		}
@@ -94,6 +124,17 @@ func CopyPreferReaderFrom(dst io.Writer, src io.Reader) (int64, error) {
 		return rf.ReadFrom(readerWithoutWriterTo{Reader: src})
 	}
 	return io.Copy(dst, src)
+}
+
+func isDirectTCPTrafficPair(w *TrafficWriter, src io.Reader) bool {
+	if w == nil {
+		return false
+	}
+	if _, ok := w.dst.(*net.TCPConn); !ok {
+		return false
+	}
+	_, ok := unwrapTCPConnReader(src)
+	return ok
 }
 
 func CopyGeneric(dst io.Writer, src io.Reader) (int64, error) {
@@ -202,10 +243,15 @@ func (w *TrafficWriter) Write(p []byte) (int, error) {
 
 func (w *TrafficWriter) ReadFrom(r io.Reader) (int64, error) {
 	if dstTCP, ok := w.dst.(*net.TCPConn); ok {
-		if srcTCP, ok := unwrapTCPConnReader(r); ok && tcpZeroCopySupported() {
-			n, err := copyTCPZeroCopy(dstTCP, srcTCP, w.recordCopied, w.shouldAbort)
-			w.FlushTraffic()
-			return n, err
+		if srcTCP, ok := unwrapTCPConnReader(r); ok {
+			if hook := onDirectTCPReadFromForTest; hook != nil {
+				hook(dstTCP, srcTCP)
+			}
+			if tcpZeroCopySupported() {
+				n, err := copyTCPZeroCopy(dstTCP, srcTCP, w.recordCopied, w.shouldAbort)
+				w.FlushTraffic()
+				return n, err
+			}
 		}
 		n, err := copyGenericWithAbort(w, r, w.shouldAbort)
 		w.FlushTraffic()

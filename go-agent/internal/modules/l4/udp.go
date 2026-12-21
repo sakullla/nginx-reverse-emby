@@ -520,11 +520,18 @@ func (s *Server) handleReceivedUDPPacket(
 				return
 			}
 			if existing.readyFlag.Load() && existing.initErr == nil {
-				existing.touchLastActive(s.currentTime())
-				s.udpMu.RUnlock()
-				s.admissionMu.RUnlock()
-				s.forwardEstablishedUDPPacket(existing, payload)
-				return
+				// Only run inline synchronous writes on udpReadLoop for
+				// non-blocking direct UDP sockets. Stream-backed relayed or
+				// egress UDP sessions fall through to the bounded async worker
+				// pool so one stalled relay stream cannot head-of-line block
+				// other clients on the same UDP listener.
+				if _, isDirect := existing.upstream.(*directUDPUpstream); isDirect {
+					existing.touchLastActive(s.currentTime())
+					s.udpMu.RUnlock()
+					s.admissionMu.RUnlock()
+					s.forwardEstablishedUDPPacket(existing, payload)
+					return
+				}
 			}
 		}
 		s.udpMu.RUnlock()
@@ -987,11 +994,30 @@ func (s *Server) pipeUDPReplies(session *udpSession) {
 			nextDeadline.UnixNano() < curNano ||
 			curNano-now.UnixNano() <= remaining.Nanoseconds()/2 {
 			session.readDeadlineMu.Lock()
-			if err := session.upstream.SetReadDeadline(nextDeadline); err != nil {
+			// Re-compute inside readDeadlineMu so a stale idleTimeout computed
+			// before markUDPSessionWrite can never overwrite a tightened replyTimeout.
+			nextDeadline, failed, expired = s.nextUDPReadDeadline(session)
+			if failed {
+				session.readDeadlineMu.Unlock()
+				recordTimeoutFailure()
+				return
+			}
+			if expired || s.ctx.Err() != nil {
 				session.readDeadlineMu.Unlock()
 				return
 			}
-			session.readDeadlineUnixNano.Store(nextDeadline.UnixNano())
+			now = s.currentTime()
+			curNano = session.readDeadlineUnixNano.Load()
+			remaining = nextDeadline.Sub(now)
+			if curNano == 0 ||
+				nextDeadline.UnixNano() < curNano ||
+				curNano-now.UnixNano() <= remaining.Nanoseconds()/2 {
+				if err := session.upstream.SetReadDeadline(nextDeadline); err != nil {
+					session.readDeadlineMu.Unlock()
+					return
+				}
+				session.readDeadlineUnixNano.Store(nextDeadline.UnixNano())
+			}
 			session.readDeadlineMu.Unlock()
 		}
 		reply, err := session.upstream.ReadPacket()
@@ -1125,9 +1151,9 @@ func (s *Server) markUDPSessionWrite(expected *udpSession) {
 		})
 		wantDeadline := now.Add(replyTimeout)
 		wantNano := wantDeadline.UnixNano()
-		if curNano := session.readDeadlineUnixNano.Load(); curNano > wantNano {
+		if curNano := session.readDeadlineUnixNano.Load(); curNano == 0 || curNano > wantNano {
 			session.readDeadlineMu.Lock()
-			if session.readDeadlineUnixNano.Load() > wantNano {
+			if cur := session.readDeadlineUnixNano.Load(); cur == 0 || cur > wantNano {
 				if err := session.upstream.SetReadDeadline(wantDeadline); err == nil {
 					session.readDeadlineUnixNano.Store(wantNano)
 				}

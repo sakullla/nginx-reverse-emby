@@ -55,6 +55,7 @@ func copyTCPZeroCopyWithIdleTimeout(
 	shouldAbort func() bool,
 ) (int64, error) {
 	tcpZeroCopyCalls.Add(1)
+	slice := spliceIdleSliceDuration(idleTimeout)
 	var total int64
 	lr := io.LimitedReader{R: src}
 	for {
@@ -62,12 +63,28 @@ func copyTCPZeroCopyWithIdleTimeout(
 			return total, ErrTrafficBlocked
 		}
 		now := time.Now()
-		deadline := time.Unix(0, lastActivity.Load()).Add(idleTimeout)
-		if !deadline.After(now) {
-			deadline = now.Add(time.Millisecond)
+		idleDeadline := time.Unix(0, lastActivity.Load()).Add(idleTimeout)
+		if !idleDeadline.After(now) {
+			idleDeadline = now.Add(time.Millisecond)
 		}
-		_ = src.SetReadDeadline(deadline)
-		_ = dst.SetWriteDeadline(deadline)
+		// Bound each splice read slice to a fraction of idleTimeout so active
+		// low-bitrate/unidirectional streams refresh lastActivity and flush
+		// counters before the reverse direction's idleTimeout fires, and silent
+		// connections expire promptly without doubling idleTimeout.
+		readDeadline := idleDeadline
+		if sliceDeadline := now.Add(slice); slice > 0 && sliceDeadline.Before(readDeadline) {
+			readDeadline = sliceDeadline
+		}
+		// Keep dst's write deadline strictly after readDeadline so a read slice
+		// timeout always fires in spliceDrain (where the kernel pipe is empty)
+		// and never races with splicePump, while a truly stalled dst still
+		// aborts once writeDeadline elapses.
+		writeDeadline := idleDeadline.Add(slice)
+		if !writeDeadline.After(readDeadline) {
+			writeDeadline = readDeadline.Add(50 * time.Millisecond)
+		}
+		_ = src.SetReadDeadline(readDeadline)
+		_ = dst.SetWriteDeadline(writeDeadline)
 
 		lr.N = tcpSpliceChunkBytes
 		n, err := dst.ReadFrom(&lr)
@@ -81,7 +98,12 @@ func copyTCPZeroCopyWithIdleTimeout(
 		if err != nil {
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
-				if time.Since(time.Unix(0, lastActivity.Load())) < idleTimeout {
+				checkNow := time.Now()
+				// Only retry when the timeout fired before dst's writeDeadline
+				// (proving spliceDrain timed out with an empty pipe) and
+				// idleTimeout has not elapsed.
+				if checkNow.Before(writeDeadline) &&
+					checkNow.Sub(time.Unix(0, lastActivity.Load())) < idleTimeout {
 					continue
 				}
 			}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -274,18 +275,214 @@ func TestL4TCPDirectMidStreamTrafficBlockAborts(t *testing.T) {
 		t.Fatalf("initial echo failed: %v", err)
 	}
 
-	// Block traffic mid-stream and send data: proxy must abort the connection.
+	// Block traffic mid-stream WITHOUT writing any more bytes: active tracked
+	// TCP connections must be aborted immediately (even if blocked in Linux splice).
 	srv.SetTrafficBlockState(TrafficBlockState{Blocked: true, Reason: "quota exceeded"})
-	_, _ = conn.Write(bytes.Repeat([]byte("Z"), 8192))
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	for {
 		_, err := conn.Read(buf)
 		if err != nil {
 			// Connection aborted/closed as expected (must not be a read timeout).
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				t.Fatalf("expected connection abort on mid-stream traffic block, got timeout")
+				t.Fatalf("expected immediate connection abort on mid-stream traffic block, got timeout")
 			}
 			return
+		}
+	}
+}
+
+func TestL4UDPStartupDropExpiresAtReplyTimeoutNotIdleTimeout(t *testing.T) {
+	// Regression test for P1 Finding 3: on a brand-new UDP session (where
+	// pipeUDPReplies starts with readDeadlineUnixNano == 0 concurrently with the
+	// first packet's markUDPSessionWrite), a dropped first packet must expire at
+	// replyTimeout (60ms), never hang waiting for idleTimeout (30s).
+	backend, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP backend: %v", err)
+	}
+	defer backend.Close()
+	// Blackhole backend: never replies.
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv, err := NewServer(ctx, []model.L4Rule{{
+		ID:         7704,
+		Protocol:   "udp",
+		ListenHost: "127.0.0.1",
+		ListenPort: 0,
+		Backends:   []model.L4Backend{{Host: "127.0.0.1", Port: backend.LocalAddr().(*net.UDPAddr).Port}},
+		Enabled:    true,
+	}}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+	srv.setUDPTimeoutsForTest(60*time.Millisecond, 30*time.Second)
+
+	// Run multiple independent sessions to exercise startup scheduling interleavings.
+	for i := 0; i < 5; i++ {
+		client, err := net.DialUDP("udp", nil, srv.udpConns[0].LocalAddr().(*net.UDPAddr))
+		if err != nil {
+			t.Fatalf("DialUDP[%d]: %v", i, err)
+		}
+		started := time.Now()
+		if _, err := client.Write([]byte("blackholed-first-packet")); err != nil {
+			_ = client.Close()
+			t.Fatalf("Write[%d]: %v", i, err)
+		}
+		deadline := time.Now().Add(1500 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if srv.udpSessionCount() == 0 && time.Since(started) >= 40*time.Millisecond {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		_ = client.Close()
+		if srv.udpSessionCount() != 0 {
+			t.Fatalf("iteration %d: session failed to expire at replyTimeout (likely stuck on 30s idleTimeout)", i)
+		}
+	}
+}
+
+type blockingWriteUDPUpstream struct {
+	writeEntered chan struct{}
+	releaseWrite chan struct{}
+	closed       chan struct{}
+	enterOnce    sync.Once
+	closeOnce    sync.Once
+	writeCount   atomic.Int32
+}
+
+func (u *blockingWriteUDPUpstream) Close() error {
+	u.closeOnce.Do(func() { close(u.closed) })
+	return nil
+}
+func (*blockingWriteUDPUpstream) SetReadDeadline(time.Time) error  { return nil }
+func (*blockingWriteUDPUpstream) SetWriteDeadline(time.Time) error { return nil }
+func (u *blockingWriteUDPUpstream) ReadPacket() (udpUpstreamPacket, error) {
+	<-u.closed
+	return udpUpstreamPacket{}, net.ErrClosed
+}
+func (u *blockingWriteUDPUpstream) WritePacket(payload []byte) error {
+	if u.writeCount.Add(1) == 1 {
+		// Allow warmup packet to succeed so the session becomes established/ready.
+		return nil
+	}
+	u.enterOnce.Do(func() { close(u.writeEntered) })
+	select {
+	case <-u.releaseWrite:
+		return nil
+	case <-u.closed:
+		return net.ErrClosed
+	}
+}
+
+func TestL4UDPStalledRelaySessionDoesNotHeadOfLineBlockOtherClients(t *testing.T) {
+	// Regression test for P1 Finding 4: an established non-direct UDP session
+	// (e.g., stream-backed relay/egress) whose WritePacket blocks must NOT stall
+	// udpReadLoop for other direct UDP clients sharing the same listener.
+	fastBackend, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP fastBackend: %v", err)
+	}
+	defer fastBackend.Close()
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, peer, err := fastBackend.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			_, _ = fastBackend.WriteToUDP(buf[:n], peer)
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv, err := NewServer(ctx, []model.L4Rule{{
+		ID:         7705,
+		Protocol:   "udp",
+		ListenHost: "127.0.0.1",
+		ListenPort: 0,
+		Backends:   []model.L4Backend{{Host: "127.0.0.1", Port: fastBackend.LocalAddr().(*net.UDPAddr).Port}},
+		Enabled:    true,
+	}}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	stalledUpstream := &blockingWriteUDPUpstream{
+		writeEntered: make(chan struct{}),
+		releaseWrite: make(chan struct{}),
+		closed:       make(chan struct{}),
+	}
+	defer close(stalledUpstream.releaseWrite)
+
+	var dialSeq atomic.Int32
+	srv.udpDialer = func(_ model.L4Rule, _ string) (udpUpstream, l4Candidate, error) {
+		if dialSeq.Add(1) == 1 {
+			// First client gets a non-direct (stream-like) upstream that blocks on packet #2.
+			return stalledUpstream, l4Candidate{address: "stalled-relay:9000", directUDPPath: false}, nil
+		}
+		// Second client gets a real directUDPUpstream to fastBackend.
+		up, err := net.DialUDP("udp", nil, fastBackend.LocalAddr().(*net.UDPAddr))
+		if err != nil {
+			return nil, l4Candidate{}, err
+		}
+		return &directUDPUpstream{conn: up}, l4Candidate{address: fastBackend.LocalAddr().String(), directUDPPath: true}, nil
+	}
+
+	listenAddr := srv.udpConns[0].LocalAddr().(*net.UDPAddr)
+	stalledClient, err := net.DialUDP("udp", nil, listenAddr)
+	if err != nil {
+		t.Fatalf("DialUDP stalledClient: %v", err)
+	}
+	defer stalledClient.Close()
+
+	// Warm up stalledClient so its session is established/ready.
+	if _, err := stalledClient.Write([]byte("warmup-stalled")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && stalledUpstream.writeCount.Load() < 1 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if stalledUpstream.writeCount.Load() < 1 {
+		t.Fatal("stalledClient warmup packet did not reach upstream")
+	}
+
+	// Send packet #2 from stalledClient -> blocks inside stalledUpstream.WritePacket.
+	if _, err := stalledClient.Write([]byte("stall-now")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stalledUpstream.writeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("stalledUpstream.WritePacket did not block as expected")
+	}
+
+	// While stalledClient's established non-direct session is blocked in WritePacket,
+	// fastClient MUST still be served promptly over the same UDP listener.
+	fastClient, err := net.DialUDP("udp", nil, listenAddr)
+	if err != nil {
+		t.Fatalf("DialUDP fastClient: %v", err)
+	}
+	defer fastClient.Close()
+
+	reply := make([]byte, 64)
+	for i := 0; i < 10; i++ {
+		msg := []byte(fmt.Sprintf("fast-ping-%d", i))
+		if _, err := fastClient.Write(msg); err != nil {
+			t.Fatalf("fastClient write %d: %v", i, err)
+		}
+		_ = fastClient.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		n, err := fastClient.Read(reply)
+		if err != nil {
+			t.Fatalf("fastClient read %d blocked by stalled relay session: %v", i, err)
+		}
+		if !bytes.Equal(reply[:n], msg) {
+			t.Fatalf("fastClient reply %d = %q, want %q", i, reply[:n], msg)
 		}
 	}
 }

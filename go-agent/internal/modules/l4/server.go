@@ -273,7 +273,28 @@ func (s *Server) SetTrafficBlockState(state TrafficBlockState) {
 	if s == nil {
 		return
 	}
-	s.trafficBlockState.Store(state)
+	normalized := state.Normalized()
+	s.trafficBlockState.Store(normalized)
+	if normalized.Blocked {
+		s.abortActiveTCPConns()
+	}
+}
+
+func (s *Server) abortActiveTCPConns() {
+	s.tcpMu.Lock()
+	if len(s.tcpConns) == 0 {
+		s.tcpMu.Unlock()
+		return
+	}
+	conns := make([]net.Conn, 0, len(s.tcpConns))
+	for conn := range s.tcpConns {
+		conns = append(conns, conn)
+	}
+	s.tcpMu.Unlock()
+
+	for _, conn := range conns {
+		relay.AbortTCP(conn)
+	}
 }
 
 func (s *Server) BindingKeys() []string {
