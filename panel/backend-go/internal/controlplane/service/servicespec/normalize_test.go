@@ -56,11 +56,17 @@ func TestNormalizePortConstraints(t *testing.T) {
 		{"port range end before start", func(s *storage.Service) { s.Entry.ListenPort, s.Entry.ListenPortEnd = 2000, 1999 }, "entry.listen_port_end", "greater than or equal"},
 		{"missing listen port", func(s *storage.Service) { s.Entry.ListenPort = 0 }, "entry.listen_port", "valid port"},
 		{"listen port above 65535", func(s *storage.Service) { s.Entry.ListenPort = 70000 }, "entry.listen_port", "valid port"},
-		{"bad protocol", func(s *storage.Service) { s.Entry.Protocol = "sctp" }, "entry.protocol", "tcp or udp"},
+		{"bad protocol", func(s *storage.Service) { s.Entry.Protocol = "sctp" }, "entry.protocol", "tcp, udp, or tcp_udp"},
 		{"bad listen mode", func(s *storage.Service) { s.Entry.ListenMode = "http" }, "entry.listen_mode", "tcp, proxy, or tls_sni"},
 		{"tls_sni only on tcp", func(s *storage.Service) {
 			s.Entry.Protocol, s.Entry.ListenMode, s.Entry.SNIHosts = "udp", "tls_sni", []string{"a.example.com"}
 		}, "entry.listen_mode", "requires protocol tcp"},
+		{"tls_sni rejects tcp_udp", func(s *storage.Service) {
+			s.Entry.Protocol, s.Entry.ListenMode, s.Entry.SNIHosts = "tcp_udp", "tls_sni", []string{"a.example.com"}
+		}, "entry.listen_mode", "requires protocol tcp"},
+		{"proxy rejects tcp_udp", func(s *storage.Service) {
+			s.Entry.Protocol, s.Entry.ListenMode = "tcp_udp", "proxy"
+		}, "entry.protocol", "proxy does not support protocol tcp_udp"},
 		{"tls_sni requires a route", func(s *storage.Service) { s.Entry.ListenMode = "tls_sni" }, "entry.sni_hosts", "at least one"},
 		{"tls_sni rejects IP hosts", func(s *storage.Service) {
 			s.Entry.ListenMode, s.Entry.SNIHosts = "tls_sni", []string{"10.0.0.1"}
@@ -134,6 +140,18 @@ func TestNormalizePortCanonicalizes(t *testing.T) {
 	same.Entry.BackendPortMode = "fixed"
 	if normalized, err = Normalize(same, nil); err != nil || normalized.Entry.ListenPortEnd != 0 || normalized.Entry.BackendPortMode != "" {
 		t.Fatalf("single port = %+v err=%v", normalized.Entry, err)
+	}
+
+	dual := portService()
+	dual.Entry.Protocol = "TCP_UDP"
+	dual.Entry.ListenPort = 8000
+	dual.Entry.ListenPortEnd = 8010
+	dualNormalized, err := Normalize(dual, nil)
+	if err != nil {
+		t.Fatalf("Normalize(tcp_udp) error = %v", err)
+	}
+	if dualNormalized.Entry.Protocol != storage.ServiceProtocolTCPUDP || dualNormalized.Name != "TCP+UDP 8000-8010" || dualNormalized.Entry.BackendPortMode != "offset" {
+		t.Fatalf("dual normalized = %+v", dualNormalized)
 	}
 }
 

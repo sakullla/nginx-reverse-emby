@@ -275,6 +275,7 @@ type ServiceServiceDeps struct {
 	Certificates serviceCertificatePlanner
 	AllocateID   func(context.Context) (int, error)
 	Now          func() time.Time
+	DNSResolver  serviceDNSResolver
 	// DNSTokenProviderReady and DNSCredential mirror the rule service
 	// certificate issuer selection.
 	DNSTokenProviderReady func() bool
@@ -304,16 +305,17 @@ type serviceCertificateIssuer interface {
 // is serialized globally by writeMu. Reads never wait for a write: a
 // service whose lock is taken is shown as stored and advanced later.
 type ServiceService struct {
-	cfg        config.Config
-	store      serviceCenterStore
-	agents     serviceCenterAgentAPI
-	relays     serviceCenterRelayAPI
-	certs      serviceCenterCertAPI
-	probes     serviceProbeRunner
-	committer  serviceCommitter
-	certPlans  serviceCertificatePlanner
-	allocateID func(context.Context) (int, error)
-	now        func() time.Time
+	cfg         config.Config
+	store       serviceCenterStore
+	agents      serviceCenterAgentAPI
+	relays      serviceCenterRelayAPI
+	certs       serviceCenterCertAPI
+	probes      serviceProbeRunner
+	committer   serviceCommitter
+	certPlans   serviceCertificatePlanner
+	allocateID  func(context.Context) (int, error)
+	now         func() time.Time
+	dnsResolver serviceDNSResolver
 
 	writeMu  sync.Mutex
 	locksMu  sync.Mutex
@@ -333,11 +335,14 @@ func NewServiceService(cfg config.Config, deps ServiceServiceDeps) *ServiceServi
 	s := &ServiceService{
 		cfg: cfg, store: deps.Store, agents: deps.Agents, relays: deps.Relays, certs: deps.Certs,
 		probes: deps.Probes, committer: deps.Committer, certPlans: deps.Certificates,
-		allocateID: deps.AllocateID, now: deps.Now,
+		allocateID: deps.AllocateID, now: deps.Now, dnsResolver: deps.DNSResolver,
 		bus: deps.Invalidation, snapshotTTL: deps.SnapshotTTL, snapshotClock: time.Now,
 	}
 	if s.now == nil {
 		s.now = time.Now
+	}
+	if s.dnsResolver == nil {
+		s.dnsResolver = defaultServiceDNSResolver{}
 	}
 	if s.bus == nil {
 		s.bus = DefaultInvalidationBus()
@@ -675,6 +680,15 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
+	secondaryID := 0
+	if serviceInputNeedsSecondaryID(input) {
+		var releaseSecondary func()
+		secondaryID, releaseSecondary, err = s.reserveServiceID(ctx)
+		defer releaseSecondary()
+		if err != nil {
+			return ServiceMutationResult{}, err
+		}
+	}
 	unlock := s.lockService(id)
 	defer unlock()
 	facts, err := s.loadFacts(ctx)
@@ -684,7 +698,7 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 	if _, exists := facts.service(id); exists || id <= 0 {
 		return ServiceMutationResult{}, newConflictError("service id %d is not available", id)
 	}
-	plan, err := s.plan(ctx, facts, planRequest{input: input, id: id})
+	plan, err := s.plan(ctx, facts, planRequest{input: input, id: id, secondaryID: secondaryID})
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
@@ -704,11 +718,29 @@ func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput)
 	if serviceIsDeleting(previous) {
 		return ServiceMutationResult{}, newConflictError("service %d is being deleted", id)
 	}
-	plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id})
+	secondaryID := 0
+	if serviceInputNeedsSecondaryID(input) {
+		if previous.State.SecondaryEntryID > 0 && previous.State.SecondaryEntryID != id {
+			secondaryID = previous.State.SecondaryEntryID
+		} else {
+			var releaseSecondary func()
+			secondaryID, releaseSecondary, err = s.reserveServiceID(ctx)
+			defer releaseSecondary()
+			if err != nil {
+				return ServiceMutationResult{}, err
+			}
+		}
+	}
+	plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id, secondaryID: secondaryID})
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
 	return s.persistPlan(ctx, facts, plan, "service.update", input, &previous)
+}
+
+func serviceInputNeedsSecondaryID(input ServiceInput) bool {
+	return strings.EqualFold(strings.TrimSpace(input.Kind), storage.ServiceKindPort) &&
+		strings.EqualFold(strings.TrimSpace(input.Entry.Protocol), storage.ServiceProtocolTCPUDP)
 }
 
 // Patch changes name, tags, enabled or the client check.

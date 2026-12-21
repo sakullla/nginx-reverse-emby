@@ -67,9 +67,11 @@ func (d Dependencies) handleInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	payload := map[string]any{
-		"ok":                              true,
-		"role":                            info.Role,
-		"local_apply_runtime":             info.LocalApplyRuntime,
+		"ok":                               true,
+		"role":                             info.Role,
+		"platform":                         info.Platform,
+		"process_plugin_sandbox_available": info.ProcessPluginSandboxAvailable,
+		"local_apply_runtime":              info.LocalApplyRuntime,
 		"default_agent_id":                visibleDefault,
 		"local_agent_enabled":             info.LocalAgentEnabled,
 		"proxy_headers_globally_disabled": info.ProxyHeadersGloballyDisabled,

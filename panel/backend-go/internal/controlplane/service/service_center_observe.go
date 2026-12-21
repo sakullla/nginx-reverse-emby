@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -47,41 +48,89 @@ const (
 	ServiceCheckUntested = "untested"
 )
 
+const (
+	// serviceHighLatencyThresholdMs marks observed RTT above which weak-network
+	// guidance is surfaced to operators.
+	serviceHighLatencyThresholdMs int64 = 150
+)
+
 // ServiceView is a service with its observed state: overall status, per-node
 // application, checks (each with location and time) and the cutover,
 // deletion and client check progress.
 type ServiceView struct {
 	storage.Service
-	Status       string                           `json:"status"`
-	StatusReason string                           `json:"status_reason,omitempty"`
-	Path         ServicePathView                  `json:"path"`
-	Nodes        []ServiceNodeState               `json:"nodes"`
-	Checks       []ServiceCheck                   `json:"checks"`
-	Certificate  *storage.ServiceCertificateState `json:"certificate,omitempty"`
-	Cutover      *ServiceCutoverView              `json:"cutover,omitempty"`
-	Deletion     *storage.ServiceDeletion         `json:"deletion,omitempty"`
-	ClientCheck  *ServiceClientCheckView          `json:"client_check,omitempty"`
+	Status             string                           `json:"status"`
+	StatusReason       string                           `json:"status_reason,omitempty"`
+	EntryAgentPlatform string                           `json:"entry_agent_platform,omitempty"`
+	ObservedRTTMs      *int64                           `json:"observed_rtt_ms,omitempty"`
+	PerformanceHint    *ServicePerformanceHint          `json:"performance_hint,omitempty"`
+	ListenError        *ServiceListenError              `json:"listen_error,omitempty"`
+	Remediations       []ServiceRemediation             `json:"remediations,omitempty"`
+	Path               ServicePathView                  `json:"path"`
+	Nodes              []ServiceNodeState               `json:"nodes"`
+	Checks             []ServiceCheck                   `json:"checks"`
+	Certificate        *storage.ServiceCertificateState `json:"certificate,omitempty"`
+	Cutover            *ServiceCutoverView              `json:"cutover,omitempty"`
+	Deletion           *storage.ServiceDeletion         `json:"deletion,omitempty"`
+	ClientCheck        *ServiceClientCheckView          `json:"client_check,omitempty"`
 }
 
 type ServicePathView struct {
-	Requested  string `json:"requested"`
-	Mode       string `json:"mode"`
+	Requested         string                  `json:"requested"`
+	Mode              string                  `json:"mode"`
+	TransportMode     string                  `json:"transport_mode,omitempty"`
+	RelayAcceleration bool                    `json:"relay_acceleration,omitempty"`
+	ObservedRTTMs     *int64                  `json:"observed_rtt_ms,omitempty"`
+	PerformanceHint   *ServicePerformanceHint `json:"performance_hint,omitempty"`
+	Summary           string                  `json:"summary"`
+	Determined        bool                    `json:"determined"`
+	Reason            string                  `json:"reason,omitempty"`
+}
+
+type ServicePerformanceHint struct {
+	Code            string `json:"code"`
+	Severity        string `json:"severity"`
+	ObservedRTTMs   int64  `json:"observed_rtt_ms,omitempty"`
+	RecommendedMode string `json:"recommended_mode,omitempty"`
+	ListenerID      int    `json:"listener_id,omitempty"`
+	ListenerAgentID string `json:"listener_agent_id,omitempty"`
+	Message         string `json:"message"`
+}
+
+type ServiceListenError struct {
+	Code       string `json:"code"`
+	Platform   string `json:"platform,omitempty"`
+	Port       int    `json:"port,omitempty"`
+	AgentID    string `json:"agent_id,omitempty"`
+	RawMessage string `json:"raw_message,omitempty"`
 	Summary    string `json:"summary"`
-	Determined bool   `json:"determined"`
-	Reason     string `json:"reason,omitempty"`
+	Command    string `json:"command,omitempty"`
+}
+
+type ServiceRemediation struct {
+	ID          string         `json:"id"`
+	Action      string         `json:"action"`
+	Priority    string         `json:"priority"`
+	Title       string         `json:"title"`
+	Description string         `json:"description,omitempty"`
+	Command     string         `json:"command,omitempty"`
+	TargetField string         `json:"target_field,omitempty"`
+	Params      map[string]any `json:"params,omitempty"`
 }
 
 // ServiceNodeState is the application state of the service on one node.
 type ServiceNodeState struct {
-	AgentID          string   `json:"agent_id"`
-	Name             string   `json:"name,omitempty"`
-	Roles            []string `json:"roles"`
-	RequiredRevision int      `json:"required_revision"`
-	AppliedRevision  int      `json:"applied_revision"`
-	State            string   `json:"state"`
-	Online           bool     `json:"online"`
-	Blocked          string   `json:"blocked,omitempty"`
-	Message          string   `json:"message,omitempty"`
+	AgentID          string              `json:"agent_id"`
+	Name             string              `json:"name,omitempty"`
+	Platform         string              `json:"platform,omitempty"`
+	Roles            []string            `json:"roles"`
+	RequiredRevision int                 `json:"required_revision"`
+	AppliedRevision  int                 `json:"applied_revision"`
+	State            string              `json:"state"`
+	Online           bool                `json:"online"`
+	Blocked          string              `json:"blocked,omitempty"`
+	Message          string              `json:"message,omitempty"`
+	ListenError      *ServiceListenError `json:"listen_error,omitempty"`
 }
 
 // ServiceCheck is one observed fact. Stale marks results that no longer
@@ -288,6 +337,7 @@ func serviceNode(facts *serviceFacts, agentID string, required int) ServiceNodeS
 		return node
 	}
 	node.Name = agent.Name
+	node.Platform = strings.TrimSpace(agent.Platform)
 	node.AppliedRevision = agent.LastApplyRevision
 	node.Online = !serviceAgentOffline(agent)
 	node.Blocked = serviceAgentBlockReason(agent)
@@ -398,9 +448,17 @@ func serviceRequiredNodes(service storage.Service, facts *serviceFacts) []Servic
 	}
 	sort.Strings(agentIDs)
 	nodes := make([]ServiceNodeState, 0, len(agentIDs))
+	entryPort := servicePrimaryListenPort(service)
 	for _, agentID := range agentIDs {
 		node := serviceNode(facts, agentID, required[agentID].revision)
 		node.Roles = required[agentID].roles
+		if node.State == ServiceNodeFailed && node.Message != "" {
+			port := 0
+			if containsString(node.Roles, ServiceNodeRoleEntry) {
+				port = entryPort
+			}
+			node.ListenError = ClassifyServiceListenError(node.AgentID, node.Platform, node.Message, port)
+		}
 		nodes = append(nodes, node)
 	}
 	return nodes
@@ -448,6 +506,12 @@ func serviceObservedPath(service storage.Service, facts *serviceFacts) ServicePa
 	if view.Summary == "" {
 		view.Summary = (&ServiceService{}).pathSummary(facts, service, mode)
 	}
+	transportMode, relayAcceleration, primaryListener := servicePathTransportMeta(service, facts, mode)
+	view.TransportMode = transportMode
+	view.RelayAcceleration = relayAcceleration
+	observedRTT := serviceObservedRTTMs(service)
+	view.ObservedRTTMs = observedRTT
+	view.PerformanceHint = servicePerformanceHintFor(mode, transportMode, relayAcceleration, observedRTT, primaryListener)
 	if service.Routing.PathMode != storage.ServicePathAuto {
 		return view
 	}
@@ -478,6 +542,102 @@ func serviceObservedPath(service storage.Service, facts *serviceFacts) ServicePa
 	return view
 }
 
+func servicePathTransportMeta(service storage.Service, facts *serviceFacts, mode string) (string, bool, *storage.RelayListenerRow) {
+	if mode == storage.ServicePathDirect {
+		return "direct", false, nil
+	}
+	seenModes := map[string]struct{}{}
+	accelerated := false
+	var primary *storage.RelayListenerRow
+	if facts != nil {
+		for _, layer := range storage.ServiceRelayLayers(service) {
+			for _, id := range layer {
+				row, ok := facts.listener(id)
+				if !ok {
+					continue
+				}
+				if primary == nil {
+					copied := row
+					primary = &copied
+				}
+				tm := strings.ToLower(strings.TrimSpace(row.TransportMode))
+				if tm == "" {
+					tm = "tls_tcp"
+				}
+				seenModes[tm] = struct{}{}
+				if row.RelayAcceleration {
+					accelerated = true
+				}
+			}
+		}
+	}
+	switch len(seenModes) {
+	case 0:
+		return "tls_tcp", accelerated, primary
+	case 1:
+		for tm := range seenModes {
+			return tm, accelerated, primary
+		}
+	}
+	return "mixed", accelerated, primary
+}
+
+func serviceObservedRTTMs(service storage.Service) *int64 {
+	var bestFresh *int64
+	var bestAny *int64
+	for index := range service.State.Probes {
+		probe := service.State.Probes[index]
+		if probe.LatencyMs <= 0 || !serviceProbeReachable(probe.Status) {
+			continue
+		}
+		latency := probe.LatencyMs
+		bestAny = &latency
+		if probe.PublishedRevision == 0 || probe.PublishedRevision == service.Revision {
+			bestFresh = &latency
+		}
+	}
+	if bestFresh != nil {
+		return bestFresh
+	}
+	return bestAny
+}
+
+func servicePerformanceHintFor(mode, transportMode string, relayAcceleration bool, observedRTT *int64, primaryListener *storage.RelayListenerRow) *ServicePerformanceHint {
+	if observedRTT == nil || *observedRTT < serviceHighLatencyThresholdMs {
+		return nil
+	}
+	rtt := *observedRTT
+	hint := &ServicePerformanceHint{ObservedRTTMs: rtt}
+	if primaryListener != nil {
+		hint.ListenerID = primaryListener.ID
+		hint.ListenerAgentID = strings.TrimSpace(primaryListener.AgentID)
+	}
+	if mode == storage.ServicePathRelay || mode == storage.ServicePathCustom {
+		if transportMode == "tls_tcp" && !relayAcceleration {
+			hint.Code = "relay_tcp_weak_network"
+			hint.Severity = "warning"
+			hint.RecommendedMode = "quic"
+			hint.Message = fmt.Sprintf("High latency (%dms) observed over TLS-TCP relay; switching the relay listener to QUIC or enabling multi-channel relay acceleration can improve weak-network stability.", rtt)
+			return hint
+		}
+		if !relayAcceleration {
+			hint.Code = "high_latency_relay"
+			hint.Severity = "info"
+			hint.RecommendedMode = "relay_acceleration"
+			hint.Message = fmt.Sprintf("High latency (%dms) observed on relay path; enabling multi-channel relay acceleration can improve throughput under packet loss.", rtt)
+			return hint
+		}
+		hint.Code = "high_latency_relay"
+		hint.Severity = "info"
+		hint.Message = fmt.Sprintf("High latency (%dms) observed on relay path.", rtt)
+		return hint
+	}
+	hint.Code = "high_latency_direct"
+	hint.Severity = "info"
+	hint.Message = fmt.Sprintf("High backend latency (%dms) observed on direct path.", rtt)
+	return hint
+}
+
 func latestServiceProbe(probes []storage.ServiceProbe, agentID string) *storage.ServiceProbe {
 	var found *storage.ServiceProbe
 	for index := range probes {
@@ -491,8 +651,23 @@ func latestServiceProbe(probes []storage.ServiceProbe, agentID string) *storage.
 // present builds the observed view of a service.
 func (s *ServiceService) present(service storage.Service, facts *serviceFacts) ServiceView {
 	view := ServiceView{Service: redactService(service), Checks: []ServiceCheck{}}
+	if facts != nil {
+		if entryAgent, ok := facts.agent(service.EntryAgentID); ok {
+			view.EntryAgentPlatform = strings.TrimSpace(entryAgent.Platform)
+		}
+	}
 	view.Path = serviceObservedPath(service, facts)
+	view.ObservedRTTMs = view.Path.ObservedRTTMs
+	view.PerformanceHint = view.Path.PerformanceHint
 	view.Nodes = serviceRequiredNodes(service, facts)
+	for _, node := range view.Nodes {
+		if node.ListenError != nil {
+			if view.ListenError == nil || containsString(node.Roles, ServiceNodeRoleEntry) {
+				copied := *node.ListenError
+				view.ListenError = &copied
+			}
+		}
+	}
 	view.Certificate = serviceCertificateState(service, facts)
 	if serviceIsDeleting(service) {
 		deletion := *service.State.Deletion
@@ -582,6 +757,7 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 		view.Checks = append(view.Checks, ServiceCheck{Kind: ServiceCheckClient, Status: status, CheckedAt: check.ConfirmedAt, Message: check.Note, Stale: cc.Stale})
 	}
 	view.Status, view.StatusReason = s.serviceStatus(service, view, facts)
+	view.Remediations = BuildServiceRemediations(view)
 	return view
 }
 
@@ -684,4 +860,360 @@ func redactServiceSecrets(service *storage.Service) {
 
 func serviceHostIsIP(host string) bool {
 	return net.ParseIP(strings.Trim(strings.TrimSpace(host), "[]")) != nil
+}
+
+func isWindowsPlatform(platform string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(platform)), "windows")
+}
+
+func servicePrimaryListenPort(service storage.Service) int {
+	if service.Kind == storage.ServiceKindPort {
+		return service.Entry.ListenPort
+	}
+	parsed, err := url.Parse(strings.TrimSpace(service.Entry.FrontendURL))
+	if err != nil || parsed == nil {
+		return 0
+	}
+	if p := parsed.Port(); p != "" {
+		if port, convErr := strconv.Atoi(p); convErr == nil && port > 0 {
+			return port
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(parsed.Scheme)) {
+	case "https":
+		return 443
+	case "http":
+		return 80
+	default:
+		return 0
+	}
+}
+
+// ClassifyServiceListenError maps raw or neterr-wrapped listener errors to a
+// structured diagnostic category with platform-specific troubleshooting steps.
+func ClassifyServiceListenError(agentID, platform, rawMessage string, port int) *ServiceListenError {
+	msg := strings.TrimSpace(rawMessage)
+	if msg == "" {
+		return nil
+	}
+	lower := strings.ToLower(msg)
+	isWin := isWindowsPlatform(platform) ||
+		strings.Contains(lower, "wsaeacces") ||
+		strings.Contains(lower, "wsaeaddrinuse") ||
+		strings.Contains(lower, "win_port_") ||
+		strings.Contains(lower, "forbidden by its access permissions") ||
+		strings.Contains(lower, "only one usage of each socket address")
+
+	// Extract port from message if caller didn't supply one.
+	if port <= 0 {
+		for _, candidate := range []int{80, 443} {
+			token := ":" + strconv.Itoa(candidate)
+			if strings.Contains(lower, token) {
+				port = candidate
+				break
+			}
+		}
+	}
+
+	if isWin {
+		if strings.Contains(lower, "win_port_reserved_or_denied") ||
+			strings.Contains(lower, "wsaeacces") ||
+			strings.Contains(lower, "10013") ||
+			strings.Contains(lower, "forbidden by its access permissions") {
+			return &ServiceListenError{
+				Code:       "windows_port_reserved_or_denied",
+				Platform:   platform,
+				Port:       port,
+				AgentID:    agentID,
+				RawMessage: msg,
+				Summary:    "Windows blocked listening on this port (WSAEACCES): the port may fall inside a Hyper-V/WinNAT excluded port range or require Administrator privileges.",
+				Command:    "netsh interface ipv4 show excludedportrange protocol=tcp",
+			}
+		}
+		if strings.Contains(lower, "win_port_in_use_http_sys") ||
+			((port == 80 || port == 443 || strings.Contains(lower, "http.sys") || strings.Contains(lower, "pid 4")) &&
+				(strings.Contains(lower, "win_port_in_use") ||
+					strings.Contains(lower, "wsaeaddrinuse") ||
+					strings.Contains(lower, "10048") ||
+					strings.Contains(lower, "only one usage of each socket address") ||
+					strings.Contains(lower, "address already in use"))) {
+			checkPort := port
+			if checkPort <= 0 {
+				checkPort = 80
+			}
+			return &ServiceListenError{
+				Code:       "windows_port_in_use_http_sys",
+				Platform:   platform,
+				Port:       checkPort,
+				AgentID:    agentID,
+				RawMessage: msg,
+				Summary:    fmt.Sprintf("Port %d is already in use on Windows (often held by HTTP.sys / System PID 4, IIS, or another web server). Stop the conflicting service or choose another port.", checkPort),
+				Command:    fmt.Sprintf("netstat -ano | findstr :%d", checkPort),
+			}
+		}
+		if strings.Contains(lower, "win_port_in_use") ||
+			strings.Contains(lower, "wsaeaddrinuse") ||
+			strings.Contains(lower, "10048") ||
+			strings.Contains(lower, "only one usage of each socket address") ||
+			strings.Contains(lower, "address already in use") {
+			cmd := "netstat -ano"
+			if port > 0 {
+				cmd = fmt.Sprintf("netstat -ano | findstr :%d", port)
+			}
+			return &ServiceListenError{
+				Code:       "windows_port_in_use",
+				Platform:   platform,
+				Port:       port,
+				AgentID:    agentID,
+				RawMessage: msg,
+				Summary:    "The port is already occupied by another process on Windows. Check the owning PID or switch to a free port.",
+				Command:    cmd,
+			}
+		}
+	}
+
+	if strings.Contains(lower, "address already in use") {
+		cmd := "ss -tulpn"
+		if port > 0 {
+			cmd = fmt.Sprintf("ss -tulpn | grep :%d", port)
+		}
+		return &ServiceListenError{
+			Code:       "port_in_use",
+			Platform:   platform,
+			Port:       port,
+			AgentID:    agentID,
+			RawMessage: msg,
+			Summary:    "The listen port is already in use by another process on the node.",
+			Command:    cmd,
+		}
+	}
+	if strings.Contains(lower, "permission denied") && (strings.Contains(lower, "bind") || strings.Contains(lower, "listen")) {
+		return &ServiceListenError{
+			Code:       "permission_denied",
+			Platform:   platform,
+			Port:       port,
+			AgentID:    agentID,
+			RawMessage: msg,
+			Summary:    "The node lacks permission to bind the requested listen port.",
+		}
+	}
+	return nil
+}
+
+// BuildServiceFirewallCommand returns a copyable firewall allow command tailored
+// to the entry node OS (PowerShell New-NetFirewallRule for Windows, ufw for Linux).
+func BuildServiceFirewallCommand(view ServiceView) string {
+	type portSpec struct {
+		proto string
+		ports string
+	}
+	specs := []portSpec{}
+	if view.Kind == storage.ServiceKindWeb {
+		port := servicePrimaryListenPort(view.Service)
+		if port > 0 {
+			specs = append(specs, portSpec{proto: "TCP", ports: strconv.Itoa(port)})
+			if view.Entry.HTTP3Enabled != nil && *view.Entry.HTTP3Enabled {
+				specs = append(specs, portSpec{proto: "UDP", ports: strconv.Itoa(port)})
+			}
+		}
+		if view.Entry.RedirectHTTPToHTTPS && port != 80 {
+			specs = append(specs, portSpec{proto: "TCP", ports: "80"})
+		}
+	} else if view.Kind == storage.ServiceKindPort && view.Entry.ListenPort > 0 {
+		portExpr := strconv.Itoa(view.Entry.ListenPort)
+		if view.Entry.ListenPortEnd > view.Entry.ListenPort {
+			portExpr = fmt.Sprintf("%d-%d", view.Entry.ListenPort, view.Entry.ListenPortEnd)
+		}
+		switch strings.ToLower(strings.TrimSpace(view.Entry.Protocol)) {
+		case storage.ServiceProtocolUDP:
+			specs = append(specs, portSpec{proto: "UDP", ports: portExpr})
+		case storage.ServiceProtocolTCPUDP:
+			specs = append(specs,
+				portSpec{proto: "TCP", ports: portExpr},
+				portSpec{proto: "UDP", ports: portExpr},
+			)
+		default:
+			specs = append(specs, portSpec{proto: "TCP", ports: portExpr})
+		}
+	}
+	if len(specs) == 0 {
+		return ""
+	}
+	if isWindowsPlatform(view.EntryAgentPlatform) {
+		cmds := make([]string, 0, len(specs))
+		for _, spec := range specs {
+			ruleName := fmt.Sprintf("NRE-Service-%d-%s-%s", view.ID, spec.proto, spec.ports)
+			cmds = append(cmds, fmt.Sprintf(`New-NetFirewallRule -DisplayName "%s" -Direction Inbound -Protocol %s -LocalPort %s -Action Allow`, ruleName, spec.proto, spec.ports))
+		}
+		return strings.Join(cmds, "; ")
+	}
+	cmds := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		ufwPorts := strings.ReplaceAll(spec.ports, "-", ":")
+		cmds = append(cmds, fmt.Sprintf("sudo ufw allow %s/%s", ufwPorts, strings.ToLower(spec.proto)))
+	}
+	return strings.Join(cmds, " && ")
+}
+
+// BuildServiceRemediations builds structured one-click remediation actions
+// derived from the observed service view (zero extra DB/network calls).
+func BuildServiceRemediations(view ServiceView) []ServiceRemediation {
+	remediations := []ServiceRemediation{}
+	added := map[string]struct{}{}
+	add := func(item ServiceRemediation) {
+		if _, dup := added[item.ID]; dup {
+			return
+		}
+		added[item.ID] = struct{}{}
+		remediations = append(remediations, item)
+	}
+
+	if view.Certificate != nil && strings.EqualFold(view.Certificate.State, "error") {
+		add(ServiceRemediation{
+			ID:          "retry_certificate",
+			Action:      "retry_certificate",
+			Priority:    "primary",
+			Title:       "Retry certificate issuance",
+			Description: "Re-run certificate issuance after verifying DNS and port 80/DNS credentials.",
+			Params: map[string]any{
+				"service_id":     view.ID,
+				"certificate_id": view.Certificate.CertificateID,
+			},
+		})
+	}
+
+	if view.ListenError != nil {
+		if view.ListenError.Command != "" {
+			add(ServiceRemediation{
+				ID:          "inspect_listen_port",
+				Action:      "copy_command",
+				Priority:    "primary",
+				Title:       "Inspect port conflict",
+				Description: view.ListenError.Summary,
+				Command:     view.ListenError.Command,
+			})
+		}
+		targetField := "entry.listen_port"
+		if view.Kind == storage.ServiceKindWeb {
+			targetField = "entry.frontend_url"
+		}
+		add(ServiceRemediation{
+			ID:          "edit_listen_port",
+			Action:      "edit_service",
+			Priority:    "secondary",
+			Title:       "Change listen port",
+			Description: "Edit the service entry port to avoid the occupied or reserved port.",
+			TargetField: targetField,
+			Params:      map[string]any{"service_id": view.ID},
+		})
+	}
+
+	hasFailedNode := false
+	for _, node := range view.Nodes {
+		if node.State == ServiceNodeFailed {
+			hasFailedNode = true
+			break
+		}
+	}
+	if hasFailedNode {
+		add(ServiceRemediation{
+			ID:          "retry_apply",
+			Action:      "retry_apply",
+			Priority:    "primary",
+			Title:       "Retry configuration push",
+			Description: "Re-push the service configuration to affected nodes.",
+			Params:      map[string]any{"service_id": view.ID},
+		})
+	}
+
+	for _, check := range view.Checks {
+		if check.Kind == ServiceCheckProbe && check.Status == ServiceCheckFailed && !check.Stale {
+			add(ServiceRemediation{
+				ID:          "edit_backends",
+				Action:      "edit_service",
+				Priority:    "primary",
+				Title:       "Check backend address",
+				Description: "Verify that the backend service is running and reachable from the target node.",
+				TargetField: "backends",
+				Params:      map[string]any{"service_id": view.ID},
+			})
+			add(ServiceRemediation{
+				ID:          "retry_apply",
+				Action:      "retry_apply",
+				Priority:    "secondary",
+				Title:       "Re-probe and retry",
+				Description: "Re-run reachability probe and re-publish the service.",
+				Params:      map[string]any{"service_id": view.ID},
+			})
+			break
+		}
+	}
+
+	if hint := view.PerformanceHint; hint != nil && hint.RecommendedMode != "" {
+		params := map[string]any{"service_id": view.ID}
+		if hint.ListenerID > 0 {
+			params["listener_id"] = hint.ListenerID
+		}
+		if hint.ListenerAgentID != "" {
+			params["agent_id"] = hint.ListenerAgentID
+		}
+		switch hint.RecommendedMode {
+		case "quic":
+			params["transport_mode"] = "quic"
+			add(ServiceRemediation{
+				ID:          "switch_relay_quic",
+				Action:      "switch_relay_transport",
+				Priority:    "secondary",
+				Title:       "Switch relay to QUIC",
+				Description: hint.Message,
+				Params:      params,
+			})
+			accelParams := map[string]any{"service_id": view.ID, "relay_acceleration": true}
+			if hint.ListenerID > 0 {
+				accelParams["listener_id"] = hint.ListenerID
+			}
+			if hint.ListenerAgentID != "" {
+				accelParams["agent_id"] = hint.ListenerAgentID
+			}
+			add(ServiceRemediation{
+				ID:          "enable_relay_acceleration",
+				Action:      "enable_relay_acceleration",
+				Priority:    "secondary",
+				Title:       "Enable multi-channel relay acceleration",
+				Description: "Enable bonded multi-channel acceleration for high-latency or lossy links.",
+				Params:      accelParams,
+			})
+		case "relay_acceleration":
+			params["relay_acceleration"] = true
+			add(ServiceRemediation{
+				ID:          "enable_relay_acceleration",
+				Action:      "enable_relay_acceleration",
+				Priority:    "secondary",
+				Title:       "Enable multi-channel relay acceleration",
+				Description: hint.Message,
+				Params:      params,
+			})
+		}
+	}
+
+	if fwCmd := BuildServiceFirewallCommand(view); fwCmd != "" && view.Enabled && view.Status != ServiceStatusDeleting {
+		priority := "secondary"
+		if isWindowsPlatform(view.EntryAgentPlatform) && (view.ClientCheck != nil && !view.ClientCheck.Confirmed) {
+			priority = "primary"
+		}
+		title := "Copy firewall allow command"
+		if isWindowsPlatform(view.EntryAgentPlatform) {
+			title = "Copy Windows Defender Firewall command"
+		}
+		add(ServiceRemediation{
+			ID:          "copy_firewall_command",
+			Action:      "copy_command",
+			Priority:    priority,
+			Title:       title,
+			Description: "Allow inbound traffic on the entry node firewall.",
+			Command:     fwCmd,
+		})
+	}
+
+	return remediations
 }

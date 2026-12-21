@@ -40,7 +40,31 @@ func (e agentRegistrationError) Is(target error) bool {
 	return target == ErrInvalidArgument
 }
 
-var defaultLocalCapabilities = []string{"http_rules", "local_acme", "cert_install", managedCertificateReportsCapability, "l4", "l4.rule.acl.v1", "channel.reverse.v2", "relay_quic", "egress_profiles", packageManifestCapability, storage.PluginGenerationCapability, storage.ServiceSnapshotCapability}
+func currentRuntimePlatform() string {
+	return runtime.GOOS + "-" + runtime.GOARCH
+}
+
+func defaultLocalCapabilitiesForOS(goos string) []string {
+	caps := []string{
+		"http_rules",
+		"local_acme",
+		"cert_install",
+		managedCertificateReportsCapability,
+		"l4",
+		"l4.rule.acl.v1",
+		"channel.reverse.v2",
+		"relay_quic",
+		"egress_profiles",
+		packageManifestCapability,
+	}
+	if !strings.EqualFold(strings.TrimSpace(goos), "windows") {
+		caps = append(caps, storage.PluginGenerationCapability)
+	}
+	caps = append(caps, storage.ServiceSnapshotCapability)
+	return caps
+}
+
+var defaultLocalCapabilities = defaultLocalCapabilitiesForOS(runtime.GOOS)
 
 const (
 	packageManifestCapability           = "package_manifest_v1"
@@ -1482,6 +1506,7 @@ func localAgentSettingsRow(cfg config.Config, state storage.LocalAgentStateRow) 
 	return storage.AgentRow{
 		ID: cfg.LocalAgentID, Name: cfg.LocalAgentName,
 		Version:        version,
+		Platform:       currentRuntimePlatform(),
 		DesiredVersion: state.DesiredVersion, DesiredRevision: state.DesiredRevision,
 		CurrentRevision: state.CurrentRevision, LastApplyRevision: state.LastApplyRevision,
 		LastApplyStatus: state.LastApplyStatus, LastApplyMessage: state.LastApplyMessage,
@@ -2268,11 +2293,15 @@ func (s *agentService) localSummaryFromRows(ctx context.Context, agentRows []sto
 	if ddnsConfig != nil {
 		ddnsDomain = strings.TrimSpace(ddnsConfig.Domain)
 	}
+	platform := strings.TrimSpace(settings.Platform)
+	if platform == "" {
+		platform = currentRuntimePlatform()
+	}
 	return AgentSummary{
 		ID:                   s.cfg.LocalAgentID,
 		Name:                 s.cfg.LocalAgentName,
 		Version:              version,
-		Platform:             settings.Platform,
+		Platform:             platform,
 		DesiredVersion:       desiredVersion,
 		OutboundProxyURL:     strings.TrimSpace(settings.OutboundProxyURL),
 		TrafficStatsInterval: strings.TrimSpace(settings.TrafficStatsInterval),
@@ -2961,6 +2990,7 @@ type AgentListPage struct {
 type AgentOption struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
+	Platform string   `json:"platform,omitempty"`
 	Status   string   `json:"status"`
 	Online   bool     `json:"online"`
 	Mode     string   `json:"mode"`
@@ -3042,7 +3072,7 @@ func AgentOptionOf(agent AgentSummary) AgentOption {
 		tags = []string{}
 	}
 	return AgentOption{
-		ID: agent.ID, Name: agent.Name, Status: AgentListStatus(agent),
+		ID: agent.ID, Name: agent.Name, Platform: strings.TrimSpace(agent.Platform), Status: AgentListStatus(agent),
 		Online: !strings.EqualFold(strings.TrimSpace(agent.Status), "offline"),
 		Mode:   agent.Mode, Tags: tags, Host: AgentHostLabel(agent), LastSeen: agent.LastSeenAt,
 	}

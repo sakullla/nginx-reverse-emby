@@ -150,8 +150,8 @@ func (d Dependencies) handleAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAgentOptions serves GET /agents/options, the lightweight picker
-// source: {items:[{id,name,status,online,mode,tags,host,last_seen}], total,
-// page, page_size}. ids=a,b resolves selected agents; ids_only=1 returns
+// source: {items:[{id,name,platform,status,online,mode,tags,host,last_seen}],
+// total, page, page_size}. ids=a,b resolves selected agents; ids_only=1 returns
 // {ids, total} of every match (capped at 10000) for select-all. It is served
 // from the agent snapshot with the visibility rules of /agents.
 func (d Dependencies) handleAgentOptions(w http.ResponseWriter, r *http.Request) {

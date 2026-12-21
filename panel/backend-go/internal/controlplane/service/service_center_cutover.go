@@ -61,6 +61,7 @@ func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMuta
 	restored.CreatedAt = service.CreatedAt
 	restored.UpdatedAt = s.timestamp()
 	restored.State = cloneService(service).State
+	restored.State.SecondaryEntryID = previous.SecondaryEntryID
 	restored.State.Cutover = nil
 	restored.State.LastError = ""
 	restored.State.Probes = []storage.ServiceProbe{}

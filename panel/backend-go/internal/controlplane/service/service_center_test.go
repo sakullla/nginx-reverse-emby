@@ -1175,3 +1175,151 @@ func TestServiceCenterPortRangeQuotaOnSQLite(t *testing.T) {
 		t.Fatalf("deleted service still accounts %d ports", got)
 	}
 }
+
+func TestServiceCenterTCPUDPLifecycleAndReclaim(t *testing.T) {
+	h := newServiceCenterHarness(t)
+
+	// 1. Preview tcp_udp service (single port).
+	input := portInput("edge-a", "", 7777, "10.0.0.8", 7777)
+	input.Entry.Protocol = storage.ServiceProtocolTCPUDP
+	preview, err := h.svc.Preview(context.Background(), nil, input)
+	if err != nil {
+		t.Fatalf("Preview(tcp_udp) error = %v", err)
+	}
+	if !preview.Valid {
+		t.Fatalf("Preview(tcp_udp) invalid: %+v", preview.Errors)
+	}
+
+	// 2. Create allocates distinct SecondaryEntryID and compiles TCP + UDP L4 rules.
+	created := h.create(input)
+	stored := h.stored(created.Service.ID)
+	if stored.State.SecondaryEntryID <= 0 || stored.State.SecondaryEntryID == stored.ID {
+		t.Fatalf("expected distinct positive secondary_entry_id, got id=%d secondary=%d", stored.ID, stored.State.SecondaryEntryID)
+	}
+	rows, err := storage.CompileServiceRows(stored)
+	if err != nil {
+		t.Fatalf("CompileServiceRows() error = %v", err)
+	}
+	if len(rows.L4Rules) != 2 || rows.L4Rules[0].Protocol != "tcp" || rows.L4Rules[1].Protocol != "udp" {
+		t.Fatalf("compiled tcp_udp rows = %+v", rows.L4Rules)
+	}
+
+	// 3. Another service colliding on TCP OR UDP port 7777 must be rejected.
+	udpConflict := portInput("edge-a", "", 7777, "10.0.0.9", 7777)
+	udpConflict.Entry.Protocol = "udp"
+	if _, err := h.svc.Create(context.Background(), udpConflict); !errors.Is(err, servicespec.ErrConflict) {
+		t.Fatalf("expected conflict for UDP on occupied tcp_udp port, got %v", err)
+	}
+	tcpConflict := portInput("edge-a", "", 7777, "10.0.0.9", 7777)
+	tcpConflict.Entry.Protocol = "tcp"
+	if _, err := h.svc.Create(context.Background(), tcpConflict); !errors.Is(err, servicespec.ErrConflict) {
+		t.Fatalf("expected conflict for TCP on occupied tcp_udp port, got %v", err)
+	}
+
+	// 4. Switching back to TCP reclaims SecondaryEntryID and frees UDP port 7777.
+	downgrade := serviceInputFromService(stored)
+	downgrade.Entry.Protocol = "tcp"
+	if _, err := h.svc.Update(context.Background(), stored.ID, downgrade); err != nil {
+		t.Fatalf("Update(tcp_udp -> tcp) error = %v", err)
+	}
+	afterDowngrade := h.stored(stored.ID)
+	if afterDowngrade.State.SecondaryEntryID != 0 {
+		t.Fatalf("SecondaryEntryID was not reclaimed: %d", afterDowngrade.State.SecondaryEntryID)
+	}
+	if _, err := h.svc.Create(context.Background(), udpConflict); err != nil {
+		t.Fatalf("UDP port 7777 should be free after switching primary service to TCP: %v", err)
+	}
+}
+
+func TestServiceCenterObservabilityTransportHintAndWindowsListenError(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.agents.agents["edge-a"] = AgentSummary{
+		ID:           "edge-a",
+		Name:         "Win Edge",
+		Platform:     "windows-amd64",
+		Status:       "online",
+		LastSeenIPv4: "203.0.113.50",
+		Capabilities: []string{serviceSnapshotV2Capability},
+	}
+	h.store.listeners = append(h.store.listeners, storage.RelayListenerRow{
+		ID:                42,
+		AgentID:           "home",
+		Name:              "home-relay",
+		ListenHost:        "0.0.0.0",
+		ListenPort:        9443,
+		PublicHost:        "203.0.113.60",
+		PublicPort:        9443,
+		Enabled:           true,
+		TLSMode:           "pki_mtls",
+		TransportMode:     "tls_tcp",
+		RelayAcceleration: false,
+		Revision:          1,
+	})
+
+	input := webInput("edge-a", "home", "https://app.example.com", "http://127.0.0.1:8096")
+	input.Routing = storage.ServiceRouting{PathMode: storage.ServicePathRelay, RelayLayers: [][]int{{42}}}
+	created := h.create(input)
+
+	// Record high-latency probe on the stored service.
+	svc := h.stored(created.Service.ID)
+	svc.State.Probes = []storage.ServiceProbe{{
+		AgentID:           "home",
+		Target:            "http://127.0.0.1:8096",
+		Mode:              "http",
+		Purpose:           serviceProbePurposeBackend,
+		Status:            "http_status",
+		HTTPStatusCode:    200,
+		LatencyMs:         240,
+		PublishedRevision: svc.Revision,
+	}}
+	h.store.services[svc.ID] = svc
+
+	// Simulate Windows WSAEACCES listen failure on edge-a.
+	h.fail("edge-a", "listen tcp 0.0.0.0:443: bind: An attempt was made to access a socket in a way forbidden by its access permissions. (WSAEACCES)")
+
+	view := h.get(created.Service.ID)
+	if view.EntryAgentPlatform != "windows-amd64" {
+		t.Fatalf("EntryAgentPlatform = %q, want windows-amd64", view.EntryAgentPlatform)
+	}
+	if view.Path.TransportMode != "tls_tcp" || view.Path.RelayAcceleration {
+		t.Fatalf("path transport = %+v", view.Path)
+	}
+	if view.ObservedRTTMs == nil || *view.ObservedRTTMs != 240 {
+		t.Fatalf("ObservedRTTMs = %v, want 240", view.ObservedRTTMs)
+	}
+	if view.PerformanceHint == nil || view.PerformanceHint.Code != "relay_tcp_weak_network" || view.PerformanceHint.RecommendedMode != "quic" || view.PerformanceHint.ListenerID != 42 {
+		t.Fatalf("PerformanceHint = %+v", view.PerformanceHint)
+	}
+	if view.ListenError == nil || view.ListenError.Code != "windows_port_reserved_or_denied" || !strings.Contains(view.ListenError.Command, "excludedportrange") {
+		t.Fatalf("ListenError = %+v", view.ListenError)
+	}
+
+	hasAction := func(action string) bool {
+		for _, r := range view.Remediations {
+			if r.Action == action {
+				return true
+			}
+		}
+		return false
+	}
+	for _, wantAction := range []string{"copy_command", "retry_apply", "switch_relay_transport", "enable_relay_acceleration"} {
+		if !hasAction(wantAction) {
+			t.Fatalf("missing remediation action %q in %+v", wantAction, view.Remediations)
+		}
+	}
+
+	// Verify Windows HTTP.sys port 80/443 classification.
+	httpSysErr := ClassifyServiceListenError("edge-a", "windows-amd64", "listen tcp 0.0.0.0:443: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.", 443)
+	if httpSysErr == nil || httpSysErr.Code != "windows_port_in_use_http_sys" || !strings.Contains(httpSysErr.Command, "netstat -ano") {
+		t.Fatalf("httpSysErr = %+v", httpSysErr)
+	}
+
+	// Switch listener to QUIC + acceleration and verify view reflects it.
+	h.store.listeners[0].TransportMode = "quic"
+	h.store.listeners[0].RelayAcceleration = true
+	h.applyAll()
+	updatedView := h.get(created.Service.ID)
+	if updatedView.Path.TransportMode != "quic" || !updatedView.Path.RelayAcceleration {
+		t.Fatalf("updated path transport = %+v, want quic + relay_acceleration", updatedView.Path)
+	}
+}

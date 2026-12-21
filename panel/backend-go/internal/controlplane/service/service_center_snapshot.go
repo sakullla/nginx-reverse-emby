@@ -235,6 +235,12 @@ func serviceSearchText(view ServiceView) string {
 		add(node.AgentID)
 	}
 	add(view.Entry.Protocol)
+	if strings.EqualFold(view.Entry.Protocol, storage.ServiceProtocolTCPUDP) {
+		add("tcp")
+		add("udp")
+		add("tcp+udp")
+	}
+	add(view.Path.TransportMode)
 	add(view.Entry.ListenMode)
 	add(view.Entry.ListenHost)
 	if view.Entry.ListenPort > 0 {

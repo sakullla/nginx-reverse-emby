@@ -415,9 +415,33 @@ type PluginService struct {
 	revisionNumbers     map[string]int64
 	secretVault         *secrets.Vault
 	postCommitActions   *[]func()
-	controlPlaneRuntime PluginControlPlaneRuntime
-	scopedSecretManager *PluginCapabilityManager
-	integrityCache      *pluginIntegrityCache
+	controlPlaneRuntime  PluginControlPlaneRuntime
+	controlPlanePlatform string
+	scopedSecretManager  *PluginCapabilityManager
+	integrityCache       *pluginIntegrityCache
+}
+
+// SetControlPlanePlatform overrides the detected control-plane platform
+// (runtime.GOOS + "-" + runtime.GOARCH), primarily for platform-specific tests.
+func (s *PluginService) SetControlPlanePlatform(platform string) {
+	if s != nil {
+		s.controlPlanePlatform = strings.TrimSpace(platform)
+	}
+}
+
+func (s *PluginService) effectiveControlPlanePlatform() string {
+	if s != nil && strings.TrimSpace(s.controlPlanePlatform) != "" {
+		return strings.TrimSpace(s.controlPlanePlatform)
+	}
+	return currentRuntimePlatform()
+}
+
+func platformSupportsControlPlaneProcessSandbox(platform string) bool {
+	parts := strings.SplitN(strings.TrimSpace(platform), "-", 2)
+	if len(parts) < 2 {
+		return false
+	}
+	return processPluginSandboxAvailableForPlatform(parts[0], parts[1])
 }
 
 type pluginIntegrityCacheKey struct {
@@ -4803,6 +4827,12 @@ func (s *PluginService) validatePluginTargets(ctx context.Context, manifest plug
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
+	isRPCService := strings.EqualFold(strings.TrimSpace(manifest.Runtime.Kind), pluginsdk.RuntimeRPCService)
+	if isRPCService && pluginsdk.RuntimeDeclaresHostScope(manifest.Runtime, pluginsdk.HostScopeControlPlane) {
+		if !platformSupportsControlPlaneProcessSandbox(s.effectiveControlPlanePlatform()) {
+			return fmt.Errorf("%w: plugin %s requires a process plugin sandbox which is unavailable on control-plane platform %s (only Linux amd64/arm64 supports process plugin sandboxes; wasm-policy plugins remain supported)", ErrPluginTargetIneligible, manifest.ID, s.effectiveControlPlanePlatform())
+		}
+	}
 	if !pluginHasAgentExecutionFace(manifest.Runtime) {
 		if len(targetIDs) == 0 {
 			targetIDs = []string{defaultTargetID}
@@ -4818,13 +4848,21 @@ func (s *PluginService) validatePluginTargets(ctx context.Context, manifest plug
 		}
 		return fmt.Errorf("%w: plugin %s requires at least one Agent target", ErrPluginTargetIneligible, manifest.ID)
 	}
-	if err := s.validateAgentTargets(ctx, manifest.Compatibility.Agent, raw); err != nil {
+	if err := s.validateAgentTargetsForRuntime(ctx, manifest, raw); err != nil {
+		if errors.Is(err, ErrPluginTargetIneligible) {
+			return err
+		}
 		return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
 	return nil
 }
 
 func (s *PluginService) validateAgentTargets(ctx context.Context, constraint string, raw json.RawMessage) error {
+	return s.validateAgentTargetsForRuntime(ctx, plugins.Manifest{Compatibility: plugins.Compatibility{Agent: constraint}}, raw)
+}
+
+func (s *PluginService) validateAgentTargetsForRuntime(ctx context.Context, manifest plugins.Manifest, raw json.RawMessage) error {
+	constraint := manifest.Compatibility.Agent
 	defaultTargetID, err := s.defaultPluginTargetID(ctx)
 	if err != nil {
 		return err
@@ -4837,6 +4875,7 @@ func (s *PluginService) validateAgentTargets(ctx context.Context, constraint str
 	if err != nil {
 		return err
 	}
+	requiresAgentProcessSandbox := pluginsdk.RuntimeProjectsAgentRPC(manifest.Runtime)
 	seen := map[string]struct{}{}
 	for _, targetID := range targetIDs {
 		targetID = strings.TrimSpace(targetID)
@@ -4850,6 +4889,15 @@ func (s *PluginService) validateAgentTargets(ctx context.Context, constraint str
 		agent, ok := byID[targetID]
 		if !ok {
 			return fmt.Errorf("plugin target agent %s is unavailable", targetID)
+		}
+		if requiresAgentProcessSandbox {
+			targetPlatform := strings.TrimSpace(agent.Platform)
+			if targetPlatform == "" && agent.IsLocal {
+				targetPlatform = s.effectiveControlPlanePlatform()
+			}
+			if isWindowsPlatform(targetPlatform) {
+				return fmt.Errorf("%w: plugin %s requires a process plugin sandbox which is unsupported on Windows target %s (wasm-policy plugins remain supported)", ErrPluginTargetIneligible, manifest.ID, targetID)
+			}
 		}
 		// Development and legacy agents may report a non-SemVer build label.
 		// Their advertised capability is the compatibility contract; retain the
@@ -4905,6 +4953,9 @@ func (s *PluginService) authoritativePluginAgents(ctx context.Context) (map[stri
 	}
 	local := byID[localID]
 	local.ID = localID
+	if strings.TrimSpace(local.Platform) == "" {
+		local.Platform = s.effectiveControlPlanePlatform()
+	}
 	if buildVersion := strings.TrimSpace(version); buildVersion != "" {
 		local.Version = buildVersion
 	}

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
@@ -9,22 +11,36 @@ import (
 )
 
 type SystemInfo struct {
-	Role                         string
-	LocalApplyRuntime            string
-	DefaultAgentID               string
-	LocalAgentEnabled            bool
-	ProxyHeadersGloballyDisabled bool
-	AppVersion                   string
-	BuildTime                    string
-	GoVersion                    string
-	ProjectURL                   string
-	DataDir                      string
-	StartedAt                    time.Time
-	OnlineAgents                 int
-	TotalAgents                  int
-	TrafficStatsEnabled          bool
-	Timezone                     string
-	ServiceCenterMigration       *storage.ServiceCenterMigrationRecord
+	Role                          string
+	Platform                      string
+	ProcessPluginSandboxAvailable bool
+	LocalApplyRuntime             string
+	DefaultAgentID                string
+	LocalAgentEnabled             bool
+	ProxyHeadersGloballyDisabled  bool
+	AppVersion                    string
+	BuildTime                     string
+	GoVersion                     string
+	ProjectURL                    string
+	DataDir                       string
+	StartedAt                     time.Time
+	OnlineAgents                  int
+	TotalAgents                   int
+	TrafficStatsEnabled           bool
+	Timezone                      string
+	ServiceCenterMigration        *storage.ServiceCenterMigrationRecord
+}
+
+func processPluginSandboxAvailableForPlatform(goos, goarch string) bool {
+	if !strings.EqualFold(strings.TrimSpace(goos), "linux") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(goarch)) {
+	case "amd64", "arm64":
+		return true
+	default:
+		return false
+	}
 }
 
 type systemStore interface {
@@ -59,19 +75,21 @@ func (s systemService) Info(ctx context.Context) SystemInfo {
 	}
 
 	info := SystemInfo{
-		Role:                         "master",
-		LocalApplyRuntime:            "go-agent",
-		DefaultAgentID:               defaultAgentID,
-		LocalAgentEnabled:            s.cfg.EnableLocalAgent,
-		ProxyHeadersGloballyDisabled: false,
-		AppVersion:                   s.cfg.AppVersion,
-		BuildTime:                    s.cfg.BuildTime,
-		GoVersion:                    s.cfg.GoVersion,
-		ProjectURL:                   s.cfg.ProjectURL,
-		DataDir:                      s.cfg.DataDir,
-		StartedAt:                    s.startedAt,
-		TrafficStatsEnabled:          s.cfg.TrafficStatsEnabled,
-		Timezone:                     s.cfg.Timezone,
+		Role:                          "master",
+		Platform:                      runtime.GOOS + "-" + runtime.GOARCH,
+		ProcessPluginSandboxAvailable: processPluginSandboxAvailableForPlatform(runtime.GOOS, runtime.GOARCH),
+		LocalApplyRuntime:             "go-agent",
+		DefaultAgentID:                defaultAgentID,
+		LocalAgentEnabled:             s.cfg.EnableLocalAgent,
+		ProxyHeadersGloballyDisabled:  false,
+		AppVersion:                    s.cfg.AppVersion,
+		BuildTime:                     s.cfg.BuildTime,
+		GoVersion:                     s.cfg.GoVersion,
+		ProjectURL:                    s.cfg.ProjectURL,
+		DataDir:                       s.cfg.DataDir,
+		StartedAt:                     s.startedAt,
+		TrafficStatsEnabled:           s.cfg.TrafficStatsEnabled,
+		Timezone:                      s.cfg.Timezone,
 	}
 
 	if s.store != nil {

@@ -21,6 +21,7 @@ type ServiceCenterAPI interface {
 	ListPage(context.Context, service.ServiceListQuery) (service.ServiceListPage, error)
 	Get(context.Context, int) (service.ServiceView, error)
 	Preview(context.Context, *int, service.ServiceInput) (service.ServicePreview, error)
+	Preflight(context.Context, service.ServicePreflightInput) (service.ServicePreflightResult, error)
 	Create(context.Context, service.ServiceInput) (service.ServiceMutationResult, error)
 	Update(context.Context, int, service.ServiceInput) (service.ServiceMutationResult, error)
 	Patch(context.Context, int, service.ServicePatch) (service.ServiceMutationResult, error)
@@ -242,6 +243,27 @@ func (d Dependencies) handleServicePreview(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preview": preview})
 }
 
+func (d Dependencies) handleServicePreflight(w http.ResponseWriter, r *http.Request) {
+	if d.serviceCenterUnavailable(w) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+		return
+	}
+	var input service.ServicePreflightInput
+	if !readServiceJSON(w, r, &input) {
+		return
+	}
+	result, err := d.ServiceService.Preflight(r.Context(), input)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preflight": result})
+}
+
 func (d Dependencies) handleService(w http.ResponseWriter, r *http.Request) {
 	if d.serviceCenterUnavailable(w) {
 		return
@@ -413,7 +435,23 @@ func (d Dependencies) handleServiceDiagnose(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, status, body)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "task_id": task.ID, "task": task})
+	remediations := service.BuildServiceRemediations(view)
+	payload := map[string]any{
+		"ok":           true,
+		"task_id":      task.ID,
+		"task":         task,
+		"remediations": remediations,
+	}
+	if view.ListenError != nil {
+		payload["listen_error"] = view.ListenError
+	}
+	if view.Kind == storage.ServiceKindPort {
+		payload["protocol"] = view.Entry.Protocol
+		if strings.EqualFold(strings.TrimSpace(view.Entry.Protocol), storage.ServiceProtocolTCPUDP) {
+			payload["udp_note"] = "TCP side is actively probed; UDP is connectionless so only configuration sync and listener state are checked."
+		}
+	}
+	writeJSON(w, http.StatusAccepted, payload)
 }
 
 func serviceDiagnoseTask(view service.ServiceView) (service.TaskCreateRequest, error) {
@@ -437,8 +475,9 @@ func serviceDiagnoseTask(view service.ServiceView) (service.TaskCreateRequest, e
 			TTL:     diagnosticTaskTTL(service.TaskTypeDiagnoseHTTPRule, backendCount*pathCount),
 		}, nil
 	case storage.ServiceKindPort:
-		if !strings.EqualFold(strings.TrimSpace(view.Entry.Protocol), "tcp") {
-			return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("only tcp port services support diagnostics"))
+		protocol := strings.ToLower(strings.TrimSpace(view.Entry.Protocol))
+		if protocol != storage.ServiceProtocolTCP && protocol != storage.ServiceProtocolTCPUDP {
+			return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("only tcp and tcp_udp port services support active diagnostics"))
 		}
 		return service.TaskCreateRequest{
 			AgentID: view.EntryAgentID,

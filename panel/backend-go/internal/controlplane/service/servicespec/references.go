@@ -81,7 +81,7 @@ func ValidateReferences(service storage.Service, catalog Catalog) error {
 			errs.add("egress_profile_id", "egress profile %d is disabled", profile.ID)
 		case profileType != "direct" && profileType != "socks" && profileType != "http":
 			errs.add("egress_profile_id", "egress profile %d does not support %s services", profile.ID, kindLabel(service.Kind))
-		case service.Kind == storage.ServiceKindPort && strings.EqualFold(service.Entry.Protocol, "udp") && profileType == "http":
+		case service.Kind == storage.ServiceKindPort && (strings.EqualFold(service.Entry.Protocol, storage.ServiceProtocolUDP) || strings.EqualFold(service.Entry.Protocol, storage.ServiceProtocolTCPUDP)) && profileType == "http":
 			errs.add("egress_profile_id", "UDP services cannot use HTTP egress profiles")
 		}
 	}

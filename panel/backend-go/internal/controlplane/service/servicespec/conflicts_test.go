@@ -152,6 +152,11 @@ func TestValidateReferences(t *testing.T) {
 			s.Entry.Protocol = "udp"
 			s.EgressProfileID = intPtr(2)
 		}, "egress_profile_id", "UDP services cannot use HTTP"},
+		{"tcp_udp with http egress", func(s *storage.Service) {
+			*s = portService()
+			s.Entry.Protocol = storage.ServiceProtocolTCPUDP
+			s.EgressProfileID = intPtr(2)
+		}, "egress_profile_id", "UDP services cannot use HTTP"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -166,5 +171,44 @@ func TestValidateReferences(t *testing.T) {
 	service.EgressProfileID = intPtr(2)
 	if err := ValidateReferences(service, catalog); err != nil {
 		t.Fatalf("valid references: %v", err)
+	}
+}
+
+func TestCheckConflictsTCPUDPBidirectional(t *testing.T) {
+	existingTCP := port(1, "edge-a", "tcp", "tcp", 5000)
+	existingUDP := port(2, "edge-a", "udp", "tcp", 6000)
+	existingDual := port(3, "edge-a", storage.ServiceProtocolTCPUDP, "tcp", 7000)
+	existingDual.Entry.ListenPortEnd = 7010
+	existingDual.State.SecondaryEntryID = 4
+
+	others := []storage.Service{existingTCP, existingUDP, existingDual}
+
+	// Candidate tcp_udp colliding with existing TCP port.
+	candTCP := port(10, "edge-a", storage.ServiceProtocolTCPUDP, "tcp", 5000)
+	expectConflict(t, CheckConflicts(candTCP, others, nil), "tcp:0.0.0.0:5000")
+
+	// Candidate tcp_udp colliding with existing UDP port.
+	candUDP := port(11, "edge-a", storage.ServiceProtocolTCPUDP, "tcp", 6000)
+	expectConflict(t, CheckConflicts(candUDP, others, nil), "udp:0.0.0.0:6000")
+
+	// Existing tcp_udp blocks new TCP in its range.
+	newTCP := port(12, "edge-a", "tcp", "tcp", 7005)
+	expectConflict(t, CheckConflicts(newTCP, others, nil), "conflicts with service #3")
+
+	// Existing tcp_udp blocks new UDP in its range.
+	newUDP := port(13, "edge-a", "udp", "tcp", 7005)
+	expectConflict(t, CheckConflicts(newUDP, others, nil), "conflicts with service #3")
+
+	// Candidate tcp_udp on port 8443 collides with QUIC (UDP) relay listener.
+	quicListener := storage.RelayListenerRow{
+		ID: 99, AgentID: "edge-a", Enabled: true, ListenHost: "0.0.0.0", ListenPort: 8443, TransportMode: "quic",
+	}
+	candQuic := port(14, "edge-a", storage.ServiceProtocolTCPUDP, "tcp", 8443)
+	expectConflict(t, CheckConflicts(candQuic, others, []storage.RelayListenerRow{quicListener}), "relay listener 99")
+
+	// Non-overlapping tcp_udp succeeds.
+	okDual := port(15, "edge-a", storage.ServiceProtocolTCPUDP, "tcp", 9000)
+	if err := CheckConflicts(okDual, others, []storage.RelayListenerRow{quicListener}); err != nil {
+		t.Fatalf("non-overlapping tcp_udp failed conflict check: %v", err)
 	}
 }

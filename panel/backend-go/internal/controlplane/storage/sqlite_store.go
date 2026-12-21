@@ -226,8 +226,17 @@ func (s *GormStore) SetLocalAgentBuild(ctx context.Context, version string, pres
 		s.localAgentPresent.Store(false)
 		return nil
 	}
+	platform := runtime.GOOS + "-" + runtime.GOARCH
 	if err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&LocalAgentStateRow{}).Where("id = ?", 1).Update("version", strings.TrimSpace(version)).Error
+		if err := tx.Model(&LocalAgentStateRow{}).Where("id = ?", 1).Update("version", strings.TrimSpace(version)).Error; err != nil {
+			return err
+		}
+		if localID := strings.TrimSpace(s.localAgentID); localID != "" {
+			if err := tx.Model(&AgentRow{}).Where("id = ? AND (platform = '' OR platform IS NULL)", localID).Update("platform", platform).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return err
 	}

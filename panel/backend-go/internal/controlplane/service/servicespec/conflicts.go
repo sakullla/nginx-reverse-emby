@@ -27,15 +27,30 @@ import (
 //
 // others may include the stored version of candidate; it is ignored by ID.
 func CheckConflicts(candidate storage.Service, others []storage.Service, listeners []storage.RelayListenerRow) error {
-	candidateRows, err := storage.CompileServiceRows(candidate)
-	if err != nil {
-		return &ValidationError{Fields: []FieldError{{Field: "service", Message: err.Error()}}}
+	maxID := candidate.ID
+	for _, id := range storage.ServiceRuntimeEntryIDs(candidate) {
+		if id > maxID {
+			maxID = id
+		}
 	}
 	remaining := make([]storage.Service, 0, len(others))
 	for _, service := range others {
 		if service.ID != candidate.ID {
+			for _, id := range storage.ServiceRuntimeEntryIDs(service) {
+				if id > maxID {
+					maxID = id
+				}
+			}
 			remaining = append(remaining, service)
 		}
+	}
+	candidate = ensureSyntheticSecondaryID(candidate, &maxID)
+	for index := range remaining {
+		remaining[index] = ensureSyntheticSecondaryID(remaining[index], &maxID)
+	}
+	candidateRows, err := storage.CompileServiceRows(candidate)
+	if err != nil {
+		return &ValidationError{Fields: []FieldError{{Field: "service", Message: err.Error()}}}
 	}
 	otherRows, err := storage.CompileServicesRows(remaining)
 	if err != nil {
@@ -438,4 +453,28 @@ func parseStrings(raw string) []string {
 		return nil
 	}
 	return values
+}
+
+// ensureSyntheticSecondaryID assigns a temporary non-colliding secondary slot
+// ID to an unallocated tcp_udp service (for example during dry-run conflict
+// checks) so CompileServiceRows emits both TCP and UDP entries.
+func ensureSyntheticSecondaryID(service storage.Service, maxID *int) storage.Service {
+	if service.Kind == storage.ServiceKindPort &&
+		strings.EqualFold(strings.TrimSpace(service.Entry.Protocol), storage.ServiceProtocolTCPUDP) &&
+		service.State.SecondaryEntryID <= 0 {
+		*maxID++
+		service.State.SecondaryEntryID = *maxID
+	}
+	if cutover := service.State.Cutover; cutover != nil && cutover.Previous != nil &&
+		cutover.Previous.Config.Kind == storage.ServiceKindPort &&
+		strings.EqualFold(strings.TrimSpace(cutover.Previous.Config.Entry.Protocol), storage.ServiceProtocolTCPUDP) &&
+		cutover.Previous.SecondaryEntryID <= 0 {
+		copied := *cutover
+		prev := *cutover.Previous
+		*maxID++
+		prev.SecondaryEntryID = *maxID
+		copied.Previous = &prev
+		service.State.Cutover = &copied
+	}
+	return service
 }

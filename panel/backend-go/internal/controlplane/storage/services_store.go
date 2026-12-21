@@ -121,10 +121,19 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 				service.EntryToken = previous.EntryToken
 				previousNode, previousKind := servicePolicyEntry(previous)
 				node, kind := servicePolicyEntry(service)
-				if previousNode != node || previousKind != kind {
+				rotated := previousNode != node || previousKind != kind
+				if rotated {
 					service.EntryToken = ""
-					if err := deletePluginPolicyEntryModesTx(tx, previousNode, previousKind, []string{strconv.Itoa(service.ID)}); err != nil {
-						return err
+				}
+				currentEntries := map[servicePolicyEntryKey]struct{}{}
+				for _, entry := range servicePolicyEntries(service) {
+					currentEntries[entry] = struct{}{}
+				}
+				for _, prevEntry := range servicePolicyEntries(previous) {
+					if _, kept := currentEntries[prevEntry]; rotated || !kept {
+						if err := deletePluginPolicyEntryModesTx(tx, prevEntry.node, prevEntry.kind, []string{prevEntry.entryID}); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -135,9 +144,10 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 				}
 				service.EntryToken = token
 			}
-			node, kind := servicePolicyEntry(service)
-			if err := tx.Model(&PluginPolicyEntryModeRow{}).Where("node_id = ? AND kind = ? AND entry_id = ? AND entry_token = ''", node, kind, strconv.Itoa(service.ID)).Update("entry_token", service.EntryToken).Error; err != nil {
-				return err
+			for _, entry := range servicePolicyEntries(service) {
+				if err := tx.Model(&PluginPolicyEntryModeRow{}).Where("node_id = ? AND kind = ? AND entry_id = ? AND entry_token = ''", entry.node, entry.kind, entry.entryID).Update("entry_token", service.EntryToken).Error; err != nil {
+					return err
+				}
 			}
 			row, err := EncodeServiceRow(service)
 			if err != nil {
@@ -162,9 +172,10 @@ func (s *GormStore) DeleteService(ctx context.Context, id int) error {
 		}
 		service, decodeErr := DecodeServiceRow(row)
 		if decodeErr == nil {
-			node, kind := servicePolicyEntry(service)
-			if err := deletePluginPolicyEntryModesTx(tx, node, kind, []string{strconv.Itoa(id)}); err != nil {
-				return err
+			for _, entry := range servicePolicyEntries(service) {
+				if err := deletePluginPolicyEntryModesTx(tx, entry.node, entry.kind, []string{entry.entryID}); err != nil {
+					return err
+				}
 			}
 		} else {
 			service = Service{ID: id}
@@ -187,15 +198,50 @@ func deleteServiceTrafficTx(tx *gorm.DB, service Service) error {
 			return err
 		}
 	}
-	if previous := servicePreviousEntry(service); previous != nil && previous.EntryID > 0 && previous.EntryID != service.ID {
+	if service.State.SecondaryEntryID > 0 && service.State.SecondaryEntryID != service.ID {
+		if _, err := deleteTrafficRows(tx, models, "scope_type = ? AND scope_id = ?", ServiceTrafficScopeType, strconv.Itoa(service.State.SecondaryEntryID)); err != nil {
+			return err
+		}
+	}
+	if previous := servicePreviousEntry(service); previous != nil {
 		agentID := strings.TrimSpace(previous.Config.EntryAgentID)
 		if agentID != "" {
-			if _, err := deleteTrafficRows(tx, models, "agent_id = ? AND scope_type = ? AND scope_id = ?", agentID, ServiceTrafficScopeType, strconv.Itoa(previous.EntryID)); err != nil {
-				return err
+			if previous.EntryID > 0 && previous.EntryID != service.ID {
+				if _, err := deleteTrafficRows(tx, models, "agent_id = ? AND scope_type = ? AND scope_id = ?", agentID, ServiceTrafficScopeType, strconv.Itoa(previous.EntryID)); err != nil {
+					return err
+				}
+			}
+			if previous.SecondaryEntryID > 0 && previous.SecondaryEntryID != service.ID && previous.SecondaryEntryID != service.State.SecondaryEntryID {
+				if _, err := deleteTrafficRows(tx, models, "agent_id = ? AND scope_type = ? AND scope_id = ?", agentID, ServiceTrafficScopeType, strconv.Itoa(previous.SecondaryEntryID)); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+type servicePolicyEntryKey struct {
+	node    string
+	kind    string
+	entryID string
+}
+
+// servicePolicyEntries returns every plugin policy entry (node, kind, entryID)
+// a service compiles to (one for web/tcp/udp, two for tcp_udp).
+func servicePolicyEntries(service Service) []servicePolicyEntryKey {
+	node, primaryKind := servicePolicyEntry(service)
+	entries := []servicePolicyEntryKey{{node: node, kind: primaryKind, entryID: strconv.Itoa(service.ID)}}
+	if service.Kind == ServiceKindPort &&
+		strings.EqualFold(strings.TrimSpace(service.Entry.Protocol), ServiceProtocolTCPUDP) &&
+		service.State.SecondaryEntryID > 0 && service.State.SecondaryEntryID != service.ID {
+		entries = append(entries, servicePolicyEntryKey{
+			node:    node,
+			kind:    pluginsdk.PolicyEntryUDP,
+			entryID: strconv.Itoa(service.State.SecondaryEntryID),
+		})
+	}
+	return entries
 }
 
 // servicePolicyEntry is the plugin policy entry (node and kind) a service
@@ -394,6 +440,7 @@ func ServicesAfterAgentDeletion(services []Service, agentID string, now string) 
 			restored.CreatedAt = service.CreatedAt
 			restored.UpdatedAt = now
 			restored.State = service.State
+			restored.State.SecondaryEntryID = previous.SecondaryEntryID
 			restored.State.Cutover = nil
 			restored.State.Probes = nil
 			restored.State.LastError = "entry node " + agentID + " was deleted; the entry cutover was cancelled"

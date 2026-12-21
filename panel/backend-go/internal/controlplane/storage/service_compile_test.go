@@ -117,3 +117,98 @@ func TestServiceCompileCutoverDeletionAndSlots(t *testing.T) {
 		t.Fatalf("slot collision must fail")
 	}
 }
+
+func TestServiceCompileTCPUDPDualSlotsAndCutover(t *testing.T) {
+	service := Service{
+		ID:           10,
+		Kind:         ServiceKindPort,
+		Name:         "game-dual",
+		EntryAgentID: "edge-b",
+		Enabled:      true,
+		EntryToken:   "tok-dual",
+		Revision:     5,
+		Entry: ServiceEntryPoint{
+			Protocol:        ServiceProtocolTCPUDP,
+			ListenHost:      "0.0.0.0",
+			ListenPort:      7000,
+			ListenPortEnd:   7005,
+			ListenMode:      "tcp",
+			BackendPortMode: "offset",
+		},
+		Backends: []ServiceBackend{{Host: "10.0.0.9", Port: 7000}},
+		Routing:  ServiceRouting{PathMode: ServicePathCustom, RelayLayers: [][]int{{12}}, RelayObfs: true},
+		Options: ServiceOptions{
+			Tuning: &L4Tuning{
+				ProxyProtocol: L4ProxyProtocolTuning{Decode: true, Send: true},
+				Limits:        &L4Limits{MaxConnections: 500, IdleTimeoutSeconds: 60},
+			},
+		},
+		State: ServiceState{SecondaryEntryID: 11},
+	}
+
+	rows, err := CompileServiceRows(service)
+	if err != nil {
+		t.Fatalf("CompileServiceRows(tcp_udp) error = %v", err)
+	}
+	if len(rows.HTTPRules) != 0 || len(rows.L4Rules) != 2 {
+		t.Fatalf("compiled rows = http:%d l4:%d, want 0 and 2", len(rows.HTTPRules), len(rows.L4Rules))
+	}
+	tcpRow, udpRow := rows.L4Rules[0], rows.L4Rules[1]
+	if tcpRow.ID != 10 || tcpRow.Protocol != "tcp" || !tcpRow.RelayObfs || tcpRow.ListenPort != 7000 || tcpRow.ListenPortEnd != 7005 {
+		t.Fatalf("tcp row = %+v", tcpRow)
+	}
+	if udpRow.ID != 11 || udpRow.Protocol != "udp" || udpRow.RelayObfs || udpRow.ListenPort != 7000 || udpRow.ListenPortEnd != 7005 {
+		t.Fatalf("udp row = %+v", udpRow)
+	}
+	var tcpTuning, udpTuning L4Tuning
+	if err := json.Unmarshal([]byte(tcpRow.TuningJSON), &tcpTuning); err != nil {
+		t.Fatalf("unmarshal tcp tuning: %v", err)
+	}
+	if err := json.Unmarshal([]byte(udpRow.TuningJSON), &udpTuning); err != nil {
+		t.Fatalf("unmarshal udp tuning: %v", err)
+	}
+	if !tcpTuning.ProxyProtocol.Decode || !tcpTuning.ProxyProtocol.Send {
+		t.Fatalf("tcp row lost proxy_protocol tuning: %+v", tcpTuning)
+	}
+	if udpTuning.ProxyProtocol.Decode || udpTuning.ProxyProtocol.Send {
+		t.Fatalf("udp row must strip proxy_protocol tuning: %+v", udpTuning)
+	}
+	if udpTuning.Limits == nil || udpTuning.Limits.MaxConnections != 500 {
+		t.Fatalf("udp row lost limits tuning: %+v", udpTuning)
+	}
+	if got := ServiceRuntimeEntryIDs(service); !reflect.DeepEqual(got, []int{10, 11}) {
+		t.Fatalf("ServiceRuntimeEntryIDs = %v, want [10 11]", got)
+	}
+
+	// Missing secondary entry ID must fail compilation.
+	missingSecondary := service
+	missingSecondary.State.SecondaryEntryID = 0
+	if _, err := CompileServiceRows(missingSecondary); err == nil {
+		t.Fatalf("tcp_udp without secondary_entry_id must fail")
+	}
+
+	// Cross-node cutover emits both old and new dual slots cleanly.
+	oldCfg := service
+	oldCfg.EntryAgentID = "edge-a"
+	oldCfg.State = ServiceState{}
+	service.State.Cutover = &ServiceCutover{
+		Mode: ServiceCutoverParallel,
+		Previous: &ServiceCutoverEntry{
+			EntryID:          8,
+			SecondaryEntryID: 9,
+			EntryToken:       "tok-old",
+			Revision:         2,
+			Config:           oldCfg,
+		},
+	}
+	cutoverRows, err := CompileServiceRows(service)
+	if err != nil {
+		t.Fatalf("CompileServiceRows(cutover tcp_udp) error = %v", err)
+	}
+	if len(cutoverRows.L4Rules) != 4 {
+		t.Fatalf("cutover L4Rules len = %d, want 4", len(cutoverRows.L4Rules))
+	}
+	if got := ServiceRuntimeEntryIDs(service); !reflect.DeepEqual(got, []int{10, 11, 8, 9}) {
+		t.Fatalf("cutover ServiceRuntimeEntryIDs = %v, want [10 11 8 9]", got)
+	}
+}

@@ -14,6 +14,14 @@ const (
 	ServiceKindPort = "port"
 )
 
+// Port service transport protocols. tcp_udp compiles into a primary TCP L4
+// rule (service.ID) and a secondary UDP L4 rule (service.State.SecondaryEntryID).
+const (
+	ServiceProtocolTCP    = "tcp"
+	ServiceProtocolUDP    = "udp"
+	ServiceProtocolTCPUDP = "tcp_udp"
+)
+
 // Runtime entry kinds produced by the service compiler.
 const (
 	ServiceEntryKindHTTP = "http"
@@ -167,14 +175,15 @@ type ServiceOptions struct {
 // ServiceState is the observed and orchestration state of a service. It is
 // owned by the control plane, not by user input.
 type ServiceState struct {
-	PathSummary string                   `json:"path_summary,omitempty"`
-	Probes      []ServiceProbe           `json:"probes,omitempty"`
-	Certificate *ServiceCertificateState `json:"certificate,omitempty"`
-	LastError   string                   `json:"last_error,omitempty"`
-	Cutover     *ServiceCutover          `json:"cutover,omitempty"`
-	Deletion    *ServiceDeletion         `json:"deletion,omitempty"`
-	ClientCheck *ServiceClientCheck      `json:"client_check,omitempty"`
-	Legacy      *ServiceLegacyOrigin     `json:"legacy,omitempty"`
+	SecondaryEntryID int                      `json:"secondary_entry_id,omitempty"`
+	PathSummary      string                   `json:"path_summary,omitempty"`
+	Probes           []ServiceProbe           `json:"probes,omitempty"`
+	Certificate      *ServiceCertificateState `json:"certificate,omitempty"`
+	LastError        string                   `json:"last_error,omitempty"`
+	Cutover          *ServiceCutover          `json:"cutover,omitempty"`
+	Deletion         *ServiceDeletion         `json:"deletion,omitempty"`
+	ClientCheck      *ServiceClientCheck      `json:"client_check,omitempty"`
+	Legacy           *ServiceLegacyOrigin     `json:"legacy,omitempty"`
 }
 
 // ServiceProbe is one recorded reachability check with its location and time.
@@ -220,10 +229,11 @@ type ServiceCutover struct {
 // rule ID of the old entry. Config is the full old configuration; its ID and
 // State are ignored.
 type ServiceCutoverEntry struct {
-	EntryID    int     `json:"entry_id,omitempty"`
-	EntryToken string  `json:"entry_token,omitempty"`
-	Revision   int     `json:"revision,omitempty"`
-	Config     Service `json:"config"`
+	EntryID          int     `json:"entry_id,omitempty"`
+	SecondaryEntryID int     `json:"secondary_entry_id,omitempty"`
+	EntryToken       string  `json:"entry_token,omitempty"`
+	Revision         int     `json:"revision,omitempty"`
+	Config           Service `json:"config"`
 }
 
 type ServiceDeletion struct {

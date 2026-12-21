@@ -240,19 +240,23 @@ func normalizePort(service *storage.Service, previous *storage.ServiceEntryPoint
 	entry := service.Entry
 	protocol := strings.ToLower(strings.TrimSpace(entry.Protocol))
 	if protocol == "" {
-		protocol = "tcp"
+		protocol = storage.ServiceProtocolTCP
 	}
-	if protocol != "tcp" && protocol != "udp" {
-		errs.add("entry.protocol", "protocol must be tcp or udp")
+	if protocol != storage.ServiceProtocolTCP && protocol != storage.ServiceProtocolUDP && protocol != storage.ServiceProtocolTCPUDP {
+		errs.add("entry.protocol", "protocol must be tcp, udp, or tcp_udp")
 	}
 	listenMode := strings.ToLower(strings.TrimSpace(entry.ListenMode))
 	if listenMode == "" {
 		listenMode = "tcp"
 	}
 	switch listenMode {
-	case "tcp", "proxy":
+	case "tcp":
+	case "proxy":
+		if protocol == storage.ServiceProtocolTCPUDP {
+			errs.add("entry.protocol", "listen_mode=proxy does not support protocol tcp_udp")
+		}
 	case "tls_sni":
-		if protocol != "tcp" {
+		if protocol != storage.ServiceProtocolTCP {
 			errs.add("entry.listen_mode", "listen_mode=tls_sni requires protocol tcp")
 		}
 	default:
@@ -476,7 +480,7 @@ func normalizeRouting(service *storage.Service, errs *fieldErrors) {
 	if len(storage.ServiceRelayLayers(*service)) == 0 {
 		service.Routing.RelayObfs = false
 	}
-	if service.Kind == storage.ServiceKindPort && service.Entry.Protocol != "tcp" {
+	if service.Kind == storage.ServiceKindPort && service.Entry.Protocol == storage.ServiceProtocolUDP {
 		service.Routing.RelayObfs = false
 	}
 }
@@ -1009,6 +1013,9 @@ func isValidHTTPURL(raw string) bool {
 
 func defaultPortServiceName(entry storage.ServiceEntryPoint) string {
 	protocol := strings.ToUpper(entry.Protocol)
+	if strings.EqualFold(entry.Protocol, storage.ServiceProtocolTCPUDP) {
+		protocol = "TCP+UDP"
+	}
 	if entry.ListenPortEnd > entry.ListenPort {
 		return fmt.Sprintf("%s %d-%d", protocol, entry.ListenPort, entry.ListenPortEnd)
 	}

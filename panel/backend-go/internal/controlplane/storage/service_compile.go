@@ -89,7 +89,7 @@ func CompileServiceRows(service Service) (ServiceRuntimeRows, error) {
 	if serviceDeleting(service) {
 		return result, nil
 	}
-	if err := appendCompiledServiceEntry(&result, service, service.ID, service.EntryToken, service.Revision); err != nil {
+	if err := appendCompiledServiceEntry(&result, service, service.ID, service.State.SecondaryEntryID, service.EntryToken, service.Revision); err != nil {
 		return ServiceRuntimeRows{}, err
 	}
 	if previous := servicePreviousEntry(service); previous != nil {
@@ -105,17 +105,20 @@ func CompileServiceRows(service Service) (ServiceRuntimeRows, error) {
 		if entryID <= 0 {
 			entryID = service.ID
 		}
-		if strings.TrimSpace(config.EntryAgentID) == strings.TrimSpace(service.EntryAgentID) && entryID == service.ID {
+		if strings.TrimSpace(config.EntryAgentID) == strings.TrimSpace(service.EntryAgentID) &&
+			(entryID == service.ID ||
+				(service.State.SecondaryEntryID > 0 && entryID == service.State.SecondaryEntryID) ||
+				(previous.SecondaryEntryID > 0 && (previous.SecondaryEntryID == service.ID || previous.SecondaryEntryID == service.State.SecondaryEntryID))) {
 			return ServiceRuntimeRows{}, fmt.Errorf("service %d previous entry reuses the current entry slot on agent %q", service.ID, service.EntryAgentID)
 		}
-		if err := appendCompiledServiceEntry(&result, config, entryID, previous.EntryToken, previous.Revision); err != nil {
+		if err := appendCompiledServiceEntry(&result, config, entryID, previous.SecondaryEntryID, previous.EntryToken, previous.Revision); err != nil {
 			return ServiceRuntimeRows{}, fmt.Errorf("service %d previous entry: %w", service.ID, err)
 		}
 	}
 	return result, nil
 }
 
-func appendCompiledServiceEntry(result *ServiceRuntimeRows, config Service, entryID int, entryToken string, revision int) error {
+func appendCompiledServiceEntry(result *ServiceRuntimeRows, config Service, entryID int, secondaryEntryID int, entryToken string, revision int) error {
 	if entryID <= 0 {
 		return fmt.Errorf("service entry id must be positive")
 	}
@@ -126,7 +129,17 @@ func appendCompiledServiceEntry(result *ServiceRuntimeRows, config Service, entr
 	case ServiceKindWeb:
 		result.HTTPRules = append(result.HTTPRules, compileServiceHTTPRuleRow(config, entryID, entryToken, revision))
 	case ServiceKindPort:
-		result.L4Rules = append(result.L4Rules, compileServiceL4RuleRow(config, entryID, entryToken, revision))
+		if strings.EqualFold(strings.TrimSpace(config.Entry.Protocol), ServiceProtocolTCPUDP) {
+			if secondaryEntryID <= 0 || secondaryEntryID == entryID {
+				return fmt.Errorf("service %d tcp_udp entry requires a distinct positive secondary_entry_id", entryID)
+			}
+			result.L4Rules = append(result.L4Rules,
+				compileServiceL4RuleRowWithProtocol(config, entryID, entryToken, revision, ServiceProtocolTCP),
+				compileServiceL4RuleRowWithProtocol(config, secondaryEntryID, entryToken, revision, ServiceProtocolUDP),
+			)
+			return nil
+		}
+		result.L4Rules = append(result.L4Rules, compileServiceL4RuleRowWithProtocol(config, entryID, entryToken, revision, ""))
 	default:
 		return fmt.Errorf("service %d has unsupported kind %q", entryID, config.Kind)
 	}
@@ -179,14 +192,26 @@ func ServiceEntryAgentIDs(service Service) []string {
 }
 
 // ServiceRuntimeEntryIDs lists every ID a service occupies in the shared
-// rule/service ID pool: the service ID and a distinct previous entry ID.
+// rule/service ID pool: the service ID, its secondary entry ID (for tcp_udp),
+// and distinct previous cutover entry IDs.
 func ServiceRuntimeEntryIDs(service Service) []int {
 	ids := []int{}
-	if service.ID > 0 {
-		ids = append(ids, service.ID)
+	seen := map[int]struct{}{}
+	add := func(id int) {
+		if id <= 0 {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
 	}
-	if previous := servicePreviousEntry(service); previous != nil && previous.EntryID > 0 && previous.EntryID != service.ID {
-		ids = append(ids, previous.EntryID)
+	add(service.ID)
+	add(service.State.SecondaryEntryID)
+	if previous := servicePreviousEntry(service); previous != nil {
+		add(previous.EntryID)
+		add(previous.SecondaryEntryID)
 	}
 	return ids
 }
@@ -232,7 +257,15 @@ func compileServiceHTTPRuleRow(service Service, entryID int, entryToken string, 
 }
 
 func compileServiceL4RuleRow(service Service, entryID int, entryToken string, revision int) L4RuleRow {
+	return compileServiceL4RuleRowWithProtocol(service, entryID, entryToken, revision, "")
+}
+
+func compileServiceL4RuleRowWithProtocol(service Service, entryID int, entryToken string, revision int, protocolOverride string) L4RuleRow {
 	entry := service.Entry
+	protocol := strings.TrimSpace(entry.Protocol)
+	if protocolOverride != "" {
+		protocol = protocolOverride
+	}
 	backends := make([]L4Backend, 0, len(service.Backends))
 	for _, backend := range service.Backends {
 		backends = append(backends, L4Backend{Host: backend.Host, Port: backend.Port})
@@ -240,6 +273,11 @@ func compileServiceL4RuleRow(service Service, entryID int, entryToken string, re
 	tuning := L4Tuning{}
 	if service.Options.Tuning != nil {
 		tuning = *service.Options.Tuning
+	}
+	relayObfs := service.Routing.RelayObfs
+	if strings.EqualFold(protocol, ServiceProtocolUDP) {
+		tuning.ProxyProtocol = L4ProxyProtocolTuning{}
+		relayObfs = false
 	}
 	auth := L4ProxyEntryAuth{}
 	if entry.ProxyEntryAuth != nil {
@@ -250,7 +288,7 @@ func compileServiceL4RuleRow(service Service, entryID int, entryToken string, re
 		AgentID:            strings.TrimSpace(service.EntryAgentID),
 		EntryToken:         entryToken,
 		Name:               service.Name,
-		Protocol:           entry.Protocol,
+		Protocol:           protocol,
 		ListenHost:         entry.ListenHost,
 		ListenPort:         entry.ListenPort,
 		ListenPortEnd:      entry.ListenPortEnd,
@@ -260,7 +298,7 @@ func compileServiceL4RuleRow(service Service, entryID int, entryToken string, re
 		TuningJSON:         marshalServiceJSON(tuning, "{}"),
 		RelayChainJSON:     "[]",
 		RelayLayersJSON:    marshalServiceJSON(ServiceRelayLayers(service), "[]"),
-		RelayObfs:          service.Routing.RelayObfs,
+		RelayObfs:          relayObfs,
 		ListenMode:         entry.ListenMode,
 		SNIHostsJSON:       marshalServiceJSON(nonNilStrings(entry.SNIHosts), "[]"),
 		SNIDefault:         entry.SNIDefault,

@@ -112,11 +112,12 @@ type ServiceCutoverPlan struct {
 }
 
 type planRequest struct {
-	input    ServiceInput
-	previous *storage.Service
-	id       int
-	dryRun   bool
-	retry    bool
+	input       ServiceInput
+	previous    *storage.Service
+	id          int
+	secondaryID int
+	dryRun      bool
+	retry       bool
 }
 
 type servicePlan struct {
@@ -164,6 +165,22 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 	}
 	normalized.ID = req.id
 	normalized.State = candidate.State
+	if normalized.Kind == storage.ServiceKindPort && strings.EqualFold(normalized.Entry.Protocol, storage.ServiceProtocolTCPUDP) {
+		switch {
+		case req.secondaryID > 0 && req.secondaryID != normalized.ID:
+			normalized.State.SecondaryEntryID = req.secondaryID
+		case req.previous != nil && req.previous.State.SecondaryEntryID > 0 && req.previous.State.SecondaryEntryID != normalized.ID:
+			normalized.State.SecondaryEntryID = req.previous.State.SecondaryEntryID
+		case req.dryRun:
+			maxID := facts.maxRuntimeID()
+			if normalized.ID > maxID {
+				maxID = normalized.ID
+			}
+			normalized.State.SecondaryEntryID = maxID + 1
+		}
+	} else {
+		normalized.State.SecondaryEntryID = 0
+	}
 	normalized.EntryToken = candidate.EntryToken
 	normalized.Revision = candidate.Revision
 	normalized.CreatedAt = candidate.CreatedAt
@@ -369,7 +386,13 @@ func (s *ServiceService) planCutover(facts *serviceFacts, req planRequest, servi
 	old.State = storage.ServiceState{}
 	service.State.Cutover = &storage.ServiceCutover{
 		Mode: mode, Phase: storage.ServiceCutoverPhaseWaiting, StartedAt: s.timestamp(),
-		Previous: &storage.ServiceCutoverEntry{EntryID: previous.ID, EntryToken: previous.EntryToken, Revision: previous.Revision, Config: old},
+		Previous: &storage.ServiceCutoverEntry{
+			EntryID:          previous.ID,
+			SecondaryEntryID: previous.State.SecondaryEntryID,
+			EntryToken:       previous.EntryToken,
+			Revision:         previous.Revision,
+			Config:           old,
+		},
 	}
 	return nil
 }
