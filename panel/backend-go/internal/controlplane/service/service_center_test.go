@@ -1583,6 +1583,81 @@ func TestTCPUDPTrafficSummingTopRulesAndSummary(t *testing.T) {
 	if len(summary.Services) != 1 || summary.Services[0].ScopeID != "10" || summary.Services[0].AccountedBytes != 550 {
 		t.Fatalf("Summary.Services = %+v, want single merged entry for scope 10 with 550 bytes", summary.Services)
 	}
+
+	// 6. Per-service Trend merges TCP+UDP overlapping buckets and includes UDP-only buckets
+	// sorted by BucketStart under canonical ScopeID, whether queried by service ID or legacy SecondaryEntryID.
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "11", dec(10, 7), 60, 15)
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "11", dec(10, 9), 70, 25)
+	trendFrom := dec(10, 0).Format(time.RFC3339)
+	trendTo := dec(11, 0).Format(time.RFC3339)
+
+	for _, tc := range []struct {
+		name      string
+		scopeType string
+		scopeID   string
+	}{
+		{name: "primary service id", scopeType: storage.ServiceTrafficScopeType, scopeID: "10"},
+		{name: "secondary entry id", scopeType: storage.ServiceTrafficScopeType, scopeID: "11"},
+		{name: "legacy l4_rule secondary id", scopeType: "l4_rule", scopeID: "11"},
+	} {
+		points, err := f.svc.Trend(ctx, TrafficTrendQuery{
+			AgentID:     "edge-a",
+			ScopeType:   tc.scopeType,
+			ScopeID:     tc.scopeID,
+			Granularity: "hour",
+			From:        trendFrom,
+			To:          trendTo,
+		})
+		if err != nil {
+			t.Fatalf("Trend(%s) error = %v", tc.name, err)
+		}
+		if len(points) != 3 {
+			t.Fatalf("Trend(%s) len = %d, want 3: %+v", tc.name, len(points), points)
+		}
+		want := []struct {
+			bucketStart string
+			rx          uint64
+			tx          uint64
+			accounted   uint64
+		}{
+			{bucketStart: dec(10, 7).Format(time.RFC3339), rx: 60, tx: 15, accounted: 75},
+			{bucketStart: dec(10, 8).Format(time.RFC3339), rx: 500, tx: 50, accounted: 550},
+			{bucketStart: dec(10, 9).Format(time.RFC3339), rx: 70, tx: 25, accounted: 95},
+		}
+		for i, w := range want {
+			p := points[i]
+			if p.ScopeType != storage.ServiceTrafficScopeType || p.ScopeID != "10" ||
+				p.BucketStart != w.bucketStart || p.RXBytes != w.rx || p.TXBytes != w.tx || p.AccountedBytes != w.accounted {
+				t.Fatalf("Trend(%s)[%d] = %+v, want ScopeType=%q ScopeID=10 BucketStart=%s RX=%d TX=%d Accounted=%d",
+					tc.name, i, p, storage.ServiceTrafficScopeType, w.bucketStart, w.rx, w.tx, w.accounted)
+			}
+		}
+	}
+
+	// 7. Recompute AccountedBytes consistently with accounting direction after merging RX/TX.
+	if err := f.store.SaveTrafficPolicy(ctx, storage.AgentTrafficPolicyRow{
+		AgentID:       "edge-a",
+		Direction:     "max",
+		CycleStartDay: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "10", dec(10, 10), 300, 30)
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "11", dec(10, 10), 20, 400)
+	maxPoints, err := f.svc.Trend(ctx, TrafficTrendQuery{
+		AgentID:     "edge-a",
+		ScopeType:   storage.ServiceTrafficScopeType,
+		ScopeID:     "10",
+		Granularity: "hour",
+		From:        dec(10, 10).Format(time.RFC3339),
+		To:          dec(10, 11).Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("Trend(direction=max) error = %v", err)
+	}
+	if len(maxPoints) != 1 || maxPoints[0].ScopeID != "10" || maxPoints[0].RXBytes != 320 || maxPoints[0].TXBytes != 430 || maxPoints[0].AccountedBytes != 430 {
+		t.Fatalf("Trend(direction=max) = %+v, want single merged point RX=320 TX=430 Accounted=430", maxPoints)
+	}
 }
 
 func TestClassifyServiceListenErrorPrefersExplicitPort(t *testing.T) {

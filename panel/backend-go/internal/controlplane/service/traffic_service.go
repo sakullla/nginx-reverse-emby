@@ -816,10 +816,12 @@ func (s *trafficService) Trend(ctx context.Context, query TrafficTrendQuery) ([]
 		to = s.trendFilterTimeInPanelTimezone(granularity, to, true)
 		from, to = s.defaultTrafficTrendWindow(granularity, from, to)
 	}
-	rows, err := s.store.ListTrafficTrend(ctx, storage.TrafficTrendQuery{
+	scopeType := defaultString(normalizeTrafficQueryScopeType(query.ScopeType), s.defaultTotalScopeType(ctx, query.AgentID, granularity, from, to))
+	scopeID := strings.TrimSpace(query.ScopeID)
+	rows, err := s.listTrafficTrendRows(ctx, storage.TrafficTrendQuery{
 		AgentID:     query.AgentID,
-		ScopeType:   defaultString(normalizeTrafficQueryScopeType(query.ScopeType), s.defaultTotalScopeType(ctx, query.AgentID, granularity, from, to)),
-		ScopeID:     strings.TrimSpace(query.ScopeID),
+		ScopeType:   scopeType,
+		ScopeID:     scopeID,
 		Granularity: granularity,
 		From:        from,
 		To:          to,
@@ -841,6 +843,105 @@ func (s *trafficService) Trend(ctx context.Context, query TrafficTrendQuery) ([]
 		})
 	}
 	return points, nil
+}
+
+func (s *trafficService) listTrafficTrendRows(ctx context.Context, query storage.TrafficTrendQuery) ([]storage.TrafficBucketRow, error) {
+	if query.ScopeType != storage.ServiceTrafficScopeType || query.ScopeID == "" {
+		return s.store.ListTrafficTrend(ctx, query)
+	}
+	canonicalScopeID, entryScopeIDs := s.serviceTrendScopeIDs(ctx, query.ScopeID)
+	if len(entryScopeIDs) <= 1 {
+		if len(entryScopeIDs) == 1 {
+			query.ScopeID = entryScopeIDs[0]
+		}
+		rows, err := s.store.ListTrafficTrend(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if canonicalScopeID != "" {
+			for i := range rows {
+				rows[i].ScopeID = canonicalScopeID
+			}
+		}
+		return rows, nil
+	}
+	byBucket := make(map[string]storage.TrafficBucketRow)
+	for _, entryScopeID := range entryScopeIDs {
+		entryQuery := query
+		entryQuery.ScopeID = entryScopeID
+		entryRows, err := s.store.ListTrafficTrend(ctx, entryQuery)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range entryRows {
+			bucketStart := row.BucketStart.UTC()
+			key := bucketStart.Format(time.RFC3339)
+			merged, ok := byBucket[key]
+			if !ok {
+				merged = storage.TrafficBucketRow{
+					AgentID:     defaultString(row.AgentID, query.AgentID),
+					ScopeType:   defaultString(row.ScopeType, query.ScopeType),
+					ScopeID:     canonicalScopeID,
+					BucketStart: bucketStart,
+				}
+			}
+			merged.RXBytes += row.RXBytes
+			merged.TXBytes += row.TXBytes
+			byBucket[key] = merged
+		}
+	}
+	mergedRows := make([]storage.TrafficBucketRow, 0, len(byBucket))
+	for _, row := range byBucket {
+		mergedRows = append(mergedRows, row)
+	}
+	slices.SortFunc(mergedRows, func(a, b storage.TrafficBucketRow) int {
+		if a.BucketStart.Before(b.BucketStart) {
+			return -1
+		}
+		if a.BucketStart.After(b.BucketStart) {
+			return 1
+		}
+		return 0
+	})
+	return mergedRows, nil
+}
+
+func (s *trafficService) serviceTrendScopeIDs(ctx context.Context, scopeID string) (string, []string) {
+	scopeID = strings.TrimSpace(scopeID)
+	if scopeID == "" {
+		return "", nil
+	}
+	targetID, err := strconv.Atoi(scopeID)
+	if err != nil || targetID <= 0 {
+		return scopeID, []string{scopeID}
+	}
+	lister, ok := s.store.(trafficServiceLister)
+	if !ok {
+		return scopeID, []string{scopeID}
+	}
+	services, err := lister.ListServices(ctx)
+	if err != nil {
+		return scopeID, []string{scopeID}
+	}
+	for _, svc := range services {
+		entryIDs := storage.ServiceRuntimeEntryIDs(svc)
+		if !slices.Contains(entryIDs, targetID) {
+			continue
+		}
+		canonicalScopeID := scopeID
+		if svc.ID > 0 {
+			canonicalScopeID = strconv.Itoa(svc.ID)
+		}
+		scopeIDs := make([]string, 0, len(entryIDs))
+		for _, entryID := range entryIDs {
+			scopeIDs = append(scopeIDs, strconv.Itoa(entryID))
+		}
+		if len(scopeIDs) == 0 {
+			return canonicalScopeID, []string{canonicalScopeID}
+		}
+		return canonicalScopeID, scopeIDs
+	}
+	return scopeID, []string{scopeID}
 }
 
 func (s *trafficService) defaultTrafficTrendWindow(granularity string, from, to time.Time) (time.Time, time.Time) {
