@@ -190,3 +190,76 @@ func TestRunDiagnoseCommandPassAndFail(t *testing.T) {
 		t.Fatalf("expected config fail check in %+v", failReport.Checks)
 	}
 }
+
+func TestAutoEnvFileRespectsNRELogFileInStatusAndLogs(t *testing.T) {
+	clearAgentEnvForTest(t)
+
+	dataDir := t.TempDir()
+	customLogPath := filepath.Join(t.TempDir(), "custom-agent.log")
+	if err := os.WriteFile(customLogPath, []byte("alpha\nbeta\ngamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	envContent := "NRE_MASTER_URL=http://127.0.0.1:8080\n" +
+		"NRE_AGENT_TOKEN=tok-env-log\n" +
+		"NRE_LOG_FILE=" + customLogPath + "\n"
+	if err := os.WriteFile(filepath.Join(dataDir, "agent.env"), []byte(envContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var statusBuf bytes.Buffer
+	if err := runStatusCommand(&statusBuf, cliOptions{}, []string{"--data-dir", dataDir, "--skip-network", "--json"}); err != nil {
+		t.Fatalf("runStatusCommand error = %v", err)
+	}
+	var report agentStatusReport
+	if err := json.Unmarshal(statusBuf.Bytes(), &report); err != nil {
+		t.Fatalf("decode status json: %v", err)
+	}
+	if report.LogPath != customLogPath {
+		t.Fatalf("status LogPath = %q, want %q", report.LogPath, customLogPath)
+	}
+	// Ensure temporary env loading does not leak NRE_LOG_FILE into the current process.
+	if got := os.Getenv("NRE_LOG_FILE"); got != "" {
+		t.Fatalf("NRE_LOG_FILE leaked into process env: %q", got)
+	}
+
+	var logsBuf bytes.Buffer
+	if err := runLogsCommand(&logsBuf, cliOptions{}, []string{"--data-dir", dataDir, "--lines", "2"}); err != nil {
+		t.Fatalf("runLogsCommand error = %v", err)
+	}
+	out := logsBuf.String()
+	if !strings.Contains(out, customLogPath) || strings.Contains(out, "alpha") || !strings.Contains(out, "beta") || !strings.Contains(out, "gamma") {
+		t.Fatalf("unexpected logs output from auto-discovered NRE_LOG_FILE:\n%s", out)
+	}
+}
+
+func TestResolveControlHostPortHandlesPortlessIPv6(t *testing.T) {
+	cases := []struct {
+		target  string
+		want    string
+		wantErr bool
+	}{
+		{target: "https://[2001:db8::1]", want: "[2001:db8::1]:443"},
+		{target: "http://[::1]", want: "[::1]:80"},
+		{target: "https://[::1]:8443/panel", want: "[::1]:8443"},
+		{target: "https://panel.example.com", want: "panel.example.com:443"},
+		{target: "http://127.0.0.1:8080", want: "127.0.0.1:8080"},
+		{target: "not-a-url", wantErr: true},
+	}
+
+	for _, tc := range cases {
+		_, got, err := resolveControlHostPort(tc.target)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("resolveControlHostPort(%q) error = nil, want error", tc.target)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("resolveControlHostPort(%q) unexpected error: %v", tc.target, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("resolveControlHostPort(%q) = %q, want %q", tc.target, got, tc.want)
+		}
+	}
+}

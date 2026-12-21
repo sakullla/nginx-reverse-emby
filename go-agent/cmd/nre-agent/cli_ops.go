@@ -92,8 +92,7 @@ func runStatusCommand(out io.Writer, opts cliOptions, args []string) error {
 		return err
 	}
 
-	cfg, envFileUsed, cfgErr := loadEffectiveAgentConfig(opts, dataDirOverride)
-	logPath := defaultAgentLogPath(cfg.DataDir)
+	cfg, envFileUsed, logPath, cfgErr := loadEffectiveAgentConfig(opts, dataDirOverride)
 	snap := readSnapshotSummary(cfg.DataDir)
 
 	var controlProbe controlProbeResult
@@ -196,8 +195,8 @@ func runLogsCommand(out io.Writer, opts cliOptions, args []string) error {
 
 	logPath := strings.TrimSpace(fileOverride)
 	if logPath == "" {
-		cfg, _, _ := loadEffectiveAgentConfig(opts, dataDirOverride)
-		logPath = defaultAgentLogPath(cfg.DataDir)
+		_, _, resolvedLogPath, _ := loadEffectiveAgentConfig(opts, dataDirOverride)
+		logPath = resolvedLogPath
 	}
 
 	tailed, err := tailFileLines(logPath, lines)
@@ -240,7 +239,7 @@ func runDiagnoseCommand(out io.Writer, opts cliOptions, args []string) error {
 	}
 
 	// 1. Config check
-	cfg, envFileUsed, cfgErr := loadEffectiveAgentConfig(opts, dataDirOverride)
+	cfg, envFileUsed, _, cfgErr := loadEffectiveAgentConfig(opts, dataDirOverride)
 	if cfgErr != nil {
 		hint := "Pass --env-file <path\\to\\agent.env> or set NRE_MASTER_URL and NRE_AGENT_TOKEN."
 		if envFileUsed != "" {
@@ -347,7 +346,7 @@ func runDiagnoseCommand(out io.Writer, opts cliOptions, args []string) error {
 	return nil
 }
 
-func loadEffectiveAgentConfig(opts cliOptions, dataDirOverride string) (model.Config, string, error) {
+func loadEffectiveAgentConfig(opts cliOptions, dataDirOverride string) (model.Config, string, string, error) {
 	restoreEnv := make([]func(), 0, 8)
 	defer func() {
 		for i := len(restoreEnv) - 1; i >= 0; i-- {
@@ -421,9 +420,9 @@ func loadEffectiveAgentConfig(opts cliOptions, dataDirOverride string) (model.Co
 		if v := strings.TrimSpace(os.Getenv("NRE_AGENT_CONTROL_URL")); v != "" {
 			fallback.AgentControlURL = strings.TrimRight(v, "/")
 		}
-		return fallback, envFileUsed, err
+		return fallback, envFileUsed, defaultAgentLogPath(fallback.DataDir), err
 	}
-	return cfg, envFileUsed, nil
+	return cfg, envFileUsed, defaultAgentLogPath(cfg.DataDir), nil
 }
 
 func effectiveControlTarget(cfg model.Config) string {
@@ -465,23 +464,31 @@ func readSnapshotSummary(dataDir string) snapshotSummary {
 	}
 }
 
+func resolveControlHostPort(rawTarget string) (*url.URL, string, error) {
+	parsed, err := url.Parse(rawTarget)
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return nil, "", fmt.Errorf("invalid control URL %q", rawTarget)
+	}
+	port := parsed.Port()
+	if port == "" {
+		if strings.EqualFold(parsed.Scheme, "https") {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return parsed, net.JoinHostPort(parsed.Hostname(), port), nil
+}
+
 func probeControlEndpoint(rawTarget string, timeout time.Duration) controlProbeResult {
 	res := controlProbeResult{
 		Target:  rawTarget,
 		Checked: true,
 	}
-	parsed, err := url.Parse(rawTarget)
-	if err != nil || parsed.Host == "" {
-		res.Error = fmt.Sprintf("invalid control URL %q", rawTarget)
+	parsed, hostPort, err := resolveControlHostPort(rawTarget)
+	if err != nil {
+		res.Error = err.Error()
 		return res
-	}
-	hostPort := parsed.Host
-	if _, _, splitErr := net.SplitHostPort(hostPort); splitErr != nil {
-		if strings.EqualFold(parsed.Scheme, "https") {
-			hostPort = net.JoinHostPort(hostPort, "443")
-		} else {
-			hostPort = net.JoinHostPort(hostPort, "80")
-		}
 	}
 
 	// Verify TCP reachability first so self-signed / mTLS HTTPS endpoints report
