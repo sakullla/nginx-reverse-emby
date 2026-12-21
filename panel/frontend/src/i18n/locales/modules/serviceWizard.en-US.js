@@ -229,7 +229,30 @@ export default {
       portVerifyBody: 'Allow the port in the entry node firewall / security group, then verify from a client (e.g. nc / ssh / game client to {target}).',
       firewallWebBody: 'Point the domain to the entry node and allow ports 80 / 443 in its firewall or security group.',
       certHintBody: 'New certificates need DNS pointing to the entry node and a reachable validation port. Track issuance or retry from Service Details.',
-      backToConfirm: 'Back to the form'
+      backToConfirm: 'Back to the form',
+      timeline: {
+        aria: 'Live publish progress',
+        saved: 'Configuration saved',
+        savedDesc: 'Saved to the control plane and queued for delivery',
+        nodes: 'Applied on nodes',
+        nodesDone: 'All required nodes have applied the latest configuration',
+        nodesWaiting: 'Waiting for entry and relay nodes to apply…',
+        nodesBlocked: 'A node is offline or needs an upgrade; delivery will resume automatically',
+        nodesFailed: 'Node apply failed — check the error below',
+        cert: 'HTTPS certificate ready',
+        certDone: 'HTTPS certificate is active and ready',
+        certSkipped: 'No HTTPS certificate required for this entry',
+        certWaiting: 'Preparing or issuing HTTPS certificate…',
+        certFailed: 'Certificate issuance failed — verify DNS and validation ports, then retry',
+        ready: 'Ready for access',
+        readyDone: 'Configuration and entry are ready — try opening or connecting now',
+        readyWaiting: 'Available once the previous steps complete',
+        readyBlocked: 'Blocked by an earlier step — resolve it to finish publishing',
+        retrying: 'Retrying…',
+        retryAction: 'Retry now',
+        copyFirewall: 'Copy firewall command',
+        editService: 'Edit configuration'
+      }
     },
     validation: {
       frontendUrlRequired: 'Enter a valid http:// or https:// address',
@@ -237,6 +260,7 @@ export default {
       portRequired: 'Enter a port between 1 and 65535',
       portRangeInvalid: 'End port must be >= start port and span at most 1,000 ports',
       udpSniUnsupported: 'TLS SNI routing is only supported for TCP',
+      proxyTcpUdpUnsupported: 'Proxy entry does not support TCP + UDP together; choose TCP or UDP instead',
       portBackendRequired: 'Add at least one valid backend host and port (1-65535)',
       proxyAuthUsernameRequired: 'Username is required when proxy authentication is enabled'
     },
@@ -293,6 +317,36 @@ export default {
         detailsToggle: 'Show dispatch details',
         detailsHide: 'Hide dispatch details',
         done: 'Done'
+      },
+      portModeSwitch: {
+        incompatibleNotice: '"{mode}" does not support TCP + UDP together; your port settings were kept and protocol was switched to TCP.',
+        tcpUdpHint: 'Listens and forwards both TCP and UDP together without creating duplicate services.'
+      },
+      preflight: {
+        title: 'Live preflight checks (optional, never blocks saving)',
+        testBackend: 'Test backend',
+        testingBackend: 'Testing backend…',
+        checkDns: 'Check domain DNS',
+        checkingDns: 'Checking DNS…',
+        runAll: 'Run preflight',
+        staleHint: 'Inputs changed since the last check. Run again to refresh.',
+        nonBlockingNote: 'You can still save and publish even if preflight fails (for example, if the backend starts later or DNS is still propagating).',
+        backendReachable: 'Backend reachable ({node} · {latency}ms{http})',
+        backendUnreachable: 'Backend unreachable ({node}): {reason}',
+        backendUnsupported: 'Backend note ({node}): {reason}',
+        backendUntested: 'Backend check inconclusive ({node}): {reason}',
+        dnsMatched: 'Domain {domain} resolves to the entry node',
+        dnsMismatch: 'Domain {domain} resolves to {resolved}, which does not match entry node {expected}',
+        dnsUnresolved: 'Domain {domain} does not resolve yet',
+        dnsEntryIpUnknown: 'Domain {domain} resolves to {resolved}; entry node reported no public IP to compare against',
+        dnsIpLiteral: 'Direct IP address entry — no DNS record required',
+        dnsTimeout: 'DNS lookup timed out. Retry or save without waiting.',
+        dnsSuggestedRecord: 'Suggested {type} record target',
+        dnsNoExpectedIp: 'The entry node has not reported a public IP; check your server public IP and add an A/AAAA record.',
+        firewallTitleWindows: 'Windows Defender Firewall reminder (Windows entry node)',
+        firewallTitleLinux: 'Linux firewall reminder',
+        firewallDesc: 'If external clients cannot connect, allow the inbound port on the entry node:',
+        requestFailed: 'Preflight request failed. You can retry or continue saving.'
       }
     }
   }

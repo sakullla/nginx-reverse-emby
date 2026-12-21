@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
+import ComposerResult from './ComposerResult.vue'
+import PortAccessModeCards from './PortAccessModeCards.vue'
+import ServicePortEntryField from '../fields/ServicePortEntryField.vue'
+import { createEmptyDraft, draftToServiceInput } from '../fields/serviceFormModel'
+import { setLocale } from '../../../i18n'
+import { collectLeakedChinese } from '../../../test/zeroLeak'
+
+const retryService = vi.fn()
+
+vi.mock('../../../api', () => ({
+  retryService: (...args) => retryService(...args)
+}))
+
+vi.mock('../../../stores/messages', () => ({
+  messageStore: { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
+}))
+
+const mounted = []
+
+beforeEach(() => {
+  setLocale('zh-CN', { persist: false })
+  retryService.mockReset().mockResolvedValue({ service: { id: 10 } })
+})
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+  setLocale('zh-CN', { persist: false })
+})
+
+describe('ComposerResult live progress timeline & inline remediation', () => {
+  it('progresses from pending to active and surfaces inline retry + listen error when blocked', async () => {
+    const wrapper = mount(ComposerResult, {
+      props: {
+        result: {
+          service: {
+            id: 10,
+            kind: 'web',
+            name: 'Media',
+            entry_agent_id: 'win-1',
+            entry: { frontend_url: 'https://media.example.com' },
+            status: 'pending',
+            nodes: [{ agent_id: 'win-1', name: 'Win Node', roles: ['entry'], state: 'pending', online: true }],
+            certificate: { state: 'pending', domain: 'media.example.com' },
+            remediations: [
+              { id: 'copy_firewall_command', action: 'copy_command', command: 'New-NetFirewallRule -LocalPort 443' }
+            ]
+          }
+        }
+      }
+    })
+    mounted.push(wrapper)
+
+    expect(wrapper.get('[data-testid="composer-step-saved"]').attributes('data-step-state')).toBe('done')
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('active')
+    expect(wrapper.get('[data-testid="composer-step-cert"]').attributes('data-step-state')).toBe('active')
+    expect(wrapper.get('[data-testid="composer-step-ready"]').attributes('data-step-state')).toBe('pending')
+
+    // Simulate node failure with Windows listen error
+    await wrapper.setProps({
+      liveService: {
+        id: 10,
+        kind: 'web',
+        name: 'Media',
+        entry_agent_id: 'win-1',
+        entry: { frontend_url: 'https://media.example.com' },
+        status: 'failed',
+        listen_error: {
+          code: 'windows_port_in_use_http_sys',
+          summary: 'Port 443 is already in use on Windows by HTTP.sys.',
+          command: 'netstat -ano | findstr :443'
+        },
+        nodes: [{ agent_id: 'win-1', name: 'Win Node', roles: ['entry'], state: 'failed', online: true, message: 'WSAEADDRINUSE' }],
+        certificate: { state: 'pending', domain: 'media.example.com' },
+        remediations: [
+          { id: 'copy_firewall_command', action: 'copy_command', command: 'New-NetFirewallRule -LocalPort 443' }
+        ]
+      }
+    })
+    await nextTick()
+
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('failed')
+    expect(wrapper.get('[data-testid="composer-result-listen-error"]').text()).toContain('HTTP.sys')
+    expect(wrapper.get('[data-testid="composer-result-firewall"]').text()).toContain('New-NetFirewallRule')
+
+    await wrapper.get('[data-testid="composer-result-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(retryService).toHaveBeenCalledWith(10)
+
+    // Simulate live recovery to active + ready certificate
+    await wrapper.setProps({
+      liveService: {
+        id: 10,
+        kind: 'web',
+        name: 'Media',
+        entry_agent_id: 'win-1',
+        entry: { frontend_url: 'https://media.example.com' },
+        status: 'active',
+        nodes: [{ agent_id: 'win-1', name: 'Win Node', roles: ['entry'], state: 'applied', online: true }],
+        certificate: { state: 'ready', domain: 'media.example.com' }
+      }
+    })
+    await nextTick()
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('done')
+    expect(wrapper.get('[data-testid="composer-step-cert"]').attributes('data-step-state')).toBe('done')
+    expect(wrapper.get('[data-testid="composer-step-ready"]').attributes('data-step-state')).toBe('done')
+  })
+
+  it('renders ComposerResult timeline cleanly in en-US without leaked Chinese', () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mount(ComposerResult, {
+      props: {
+        result: {
+          service: {
+            id: 12,
+            kind: 'port',
+            name: 'Game',
+            entry_agent_id: 'local',
+            entry: { protocol: 'tcp_udp', listen_port: 25565 },
+            status: 'active',
+            nodes: [{ agent_id: 'local', name: 'Local', roles: ['entry'], state: 'applied', online: true }]
+          }
+        }
+      }
+    })
+    mounted.push(wrapper)
+
+    expect(wrapper.get('[data-testid="composer-step-cert"]').attributes('data-step-state')).toBe('skipped')
+    expect(wrapper.text()).toContain('TCP+UDP')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+})
+
+describe('Port TCP+UDP support and incompatible mode switch notice', () => {
+  it('supports tcp_udp for single port & range, and shows explicit notice before switching to tls_sni or proxy', async () => {
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.protocol = 'tcp_udp'
+    draft.listen_port = '25565'
+    draft.port_backends = [{ host: '127.0.0.1', port: '25565' }]
+
+    const input = draftToServiceInput(draft)
+    expect(input.entry.protocol).toBe('tcp_udp')
+
+    const entryWrapper = mount(ServicePortEntryField, { props: { draft } })
+    mounted.push(entryWrapper)
+    expect(entryWrapper.text()).toContain('TCP + UDP')
+
+    const modesWrapper = mount(PortAccessModeCards, { props: { draft } })
+    mounted.push(modesWrapper)
+    await modesWrapper.get('[data-testid="wizard-port-modes-toggle"]').trigger('click')
+    await modesWrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
+    await nextTick()
+
+    expect(draft.listen_mode).toBe('proxy')
+    expect(draft.protocol).toBe('tcp')
+    expect(draft.listen_port).toBe('25565')
+    expect(modesWrapper.get('[data-testid="port-mode-switch-notice"]').text()).toContain('TCP + UDP')
+  })
+})

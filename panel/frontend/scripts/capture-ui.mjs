@@ -33,6 +33,117 @@ const recordRequests = ['1', 'true', 'yes'].includes(String(process.env.NRE_CAPT
 
 const scenarioDir = fileURLToPath(new URL('./capture/scenarios/', import.meta.url))
 
+// Additional T5 visual/interactive verification scenarios & API fixtures
+// (preflight, tcp_udp + no-footer-occlusion check, one-click diagnostics
+// remediation, enrollment token fixture for AgentJoinModal, and setup wizard).
+const t5UpgradeScenario = {
+  name: 't5-upgrades',
+  handleApi({ route, request, pathname, method, json, L }) {
+    if (pathname === '/pki/enrollment-tokens' && method === 'POST') {
+      return json(route, {
+        ok: true,
+        enrollment_token: {
+          token: 'nre-enroll-capture-token-2026',
+          control_ca_sha256: 'a'.repeat(64),
+          control_master_url: 'https://panel.example.com',
+          expires_at: '2030-01-01T00:00:00Z'
+        }
+      })
+    }
+    if (pathname === '/services/preflight' && method === 'POST') {
+      let body = {}
+      try { body = request.postDataJSON() || {} } catch { body = {} }
+      const kind = String(body.kind || 'web').toLowerCase()
+      const entryAgentId = String(body.entry_agent_id || 'local')
+      const isWin = entryAgentId.includes('win')
+      const port = Number(body.entry?.listen_port) || 443
+      const proto = String(body.entry?.protocol || 'tcp').toLowerCase()
+      const fwCmd = kind === 'port'
+        ? (isWin
+            ? `New-NetFirewallRule -DisplayName "NRE-Service-TCP-${port}" -Direction Inbound -Protocol TCP -LocalPort ${port} -Action Allow`
+            : (proto === 'tcp_udp'
+                ? `sudo ufw allow ${port}/tcp && sudo ufw allow ${port}/udp`
+                : `sudo ufw allow ${port}/${proto}`))
+        : 'sudo ufw allow 443/tcp && sudo ufw allow 80/tcp'
+      return json(route, {
+        ok: true,
+        preflight: {
+          entry_agent_id: entryAgentId,
+          entry_agent_name: L('本机 Agent', 'Local Agent'),
+          entry_agent_platform: isWin ? 'windows/amd64' : 'linux/amd64',
+          service_agent_id: body.service_agent_id || entryAgentId,
+          service_agent_name: L('本机 Agent', 'Local Agent'),
+          firewall_command: fwCmd,
+          backend: body.check_backend
+            ? {
+                checked: true,
+                agent_id: entryAgentId,
+                agent_name: L('本机 Agent', 'Local Agent'),
+                mode: kind === 'port' ? 'tcp' : 'http',
+                target: kind === 'port' ? '127.0.0.1:25565' : 'http://192.168.1.20:8096',
+                reachable: true,
+                status: 'reachable',
+                http_status_code: kind === 'web' ? 200 : 0,
+                latency_ms: 9,
+                message: kind === 'web' ? 'Backend responded with HTTP 200 in 9ms.' : 'Backend accepted connection in 9ms.'
+              }
+            : null,
+          dns: body.check_dns
+            ? {
+                checked: true,
+                domain: 'cinema.example.com',
+                status: 'mismatch',
+                resolved_ips: ['203.0.113.55'],
+                expected_ips: ['198.51.100.10'],
+                suggested_type: 'A',
+                suggested_value: '198.51.100.10',
+                message: 'Domain cinema.example.com currently resolves to 203.0.113.55, which does not match 198.51.100.10.'
+              }
+            : null,
+          blocking: false,
+          checked_at: '2026-12-21T08:00:00Z'
+        }
+      })
+    }
+    return undefined
+  },
+  steps: [
+    {
+      name: 'services-t5-upgrades',
+      order: 315,
+      async run({ page, L, capture, open }) {
+        // 1. Web preflight (backend probe + DNS check) + footer non-occlusion check.
+        await open('/services/new', L('发布服务', 'Publish Service'))
+        await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
+        await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:8096')
+        await page.locator('[data-testid="preflight-test-backend-btn"]').click()
+        await page.locator('[data-testid="preflight-backend-result"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="preflight-check-dns-btn"]').click()
+        await page.locator('[data-testid="preflight-dns-result"]').waitFor({ timeout: 5000 })
+        await capture('services-composer-preflight')
+
+        // 2. Port TCP+UDP + assert "更多设置" is never occluded by footer.
+        await open('/services/new?kind=port', L('发布服务', 'Publish Service'))
+        await page.locator('[data-testid="port-protocol-segmented"] [data-value="tcp_udp"]').click()
+        await page.locator('[data-testid="port-listen-port-input"] input').fill('25565')
+        await page.locator('[data-testid="port-backend-host-0"] input').fill('127.0.0.1')
+        await page.locator('[data-testid="port-backend-port-0"] input').fill('25565')
+        await page.locator('[data-testid="preflight-firewall-hint"]').waitFor({ timeout: 5000 })
+        const overlap = await page.evaluate(() => {
+          const more = document.querySelector('[data-testid="workbench-advanced-toggle"]')?.getBoundingClientRect()
+          const footer = document.querySelector('[data-testid="editor-footer"]')?.getBoundingClientRect()
+          if (!more || !footer) return false
+          return more.bottom > footer.top + 1
+        })
+        if (overlap) {
+          throw new Error('workbench footer overlaps workbench-advanced-toggle ("More settings")')
+        }
+        await capture('services-composer-port-tcp-udp')
+      }
+    }
+  ]
+}
+
 async function loadScenarios() {
   const files = fs.readdirSync(scenarioDir).filter((file) => file.endsWith('.mjs')).sort()
   const modules = []
@@ -40,6 +151,7 @@ async function loadScenarios() {
     const module = await import(pathToFileURL(path.join(scenarioDir, file)).href)
     modules.push({ ...module, name: path.basename(file, '.mjs') })
   }
+  modules.push(t5UpgradeScenario)
   return modules
 }
 

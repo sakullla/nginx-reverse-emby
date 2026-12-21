@@ -141,7 +141,21 @@ export default {
       stepVerifyOpen: 'Open entry URL',
       stepVerifyInspect: 'View Service Details',
       stepVerifyConfirm: 'Confirm reachable',
-      stepVerifyConfirmed: 'Client access confirmed'
+      stepVerifyConfirmed: 'Client access confirmed',
+      stepLabels: {
+        node: 'Node ready',
+        service: 'Publish service',
+        verify: 'Verify access'
+      },
+      quickStartTitle: 'Common ways to start',
+      quickStartDesc: 'Jump straight into a common setup or enroll another machine.',
+      quickWebTitle: 'Publish Emby, NAS, or a website',
+      quickWebDesc: 'Automatic HTTPS certificates, streaming presets, and cross-node relay.',
+      quickPortTitle: 'Forward game, SSH, or database ports',
+      quickPortDesc: 'Supports single ports, port ranges, and simultaneous TCP+UDP forwarding.',
+      quickNodeTitle: 'Connect a server or Windows PC',
+      quickNodeDesc: 'One-command enrollment for Linux, macOS, and Windows nodes.',
+      quickNodeAction: 'Manage or Add Nodes'
     },
     traffic: {
       loading: 'Loading traffic statistics',

@@ -3,6 +3,7 @@
 // Shared by the runtime client (services.js) and the DEV mocks.
 
 export const SERVICE_KINDS = Object.freeze(['web', 'port'])
+export const SERVICE_PROTOCOLS = Object.freeze(['tcp', 'udp', 'tcp_udp'])
 export const SERVICE_STATUSES = Object.freeze(['active', 'pending', 'degraded', 'failed', 'disabled', 'blocked', 'deleting'])
 export const SERVICE_ATTENTION_STATUS = 'attention'
 export const SERVICE_BATCH_ACTIONS = Object.freeze(['enable', 'disable', 'delete'])
@@ -124,12 +125,21 @@ export function buildServiceListParams({
 export function normalizeServiceView(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const id = positiveInteger(raw.id)
-  return {
+  const rawPath = raw.path && typeof raw.path === 'object' ? { ...raw.path } : { requested: '', mode: '', summary: '', determined: false }
+  const observedRtt = raw.observed_rtt_ms ?? rawPath.observed_rtt_ms
+  const numericRtt = observedRtt != null && Number.isFinite(Number(observedRtt)) ? Number(observedRtt) : undefined
+  const perfHint = raw.performance_hint && typeof raw.performance_hint === 'object'
+    ? { ...raw.performance_hint }
+    : (rawPath.performance_hint && typeof rawPath.performance_hint === 'object' ? { ...rawPath.performance_hint } : undefined)
+  if (numericRtt !== undefined) rawPath.observed_rtt_ms = numericRtt
+  if (perfHint) rawPath.performance_hint = perfHint
+  const view = {
     ...raw,
     id: id || raw.id,
     kind: text(raw.kind).toLowerCase(),
     name: text(raw.name),
     entry_agent_id: text(raw.entry_agent_id),
+    entry_agent_platform: text(raw.entry_agent_platform),
     service_agent_id: text(raw.service_agent_id),
     enabled: raw.enabled === true,
     status: text(raw.status).toLowerCase(),
@@ -140,10 +150,18 @@ export function normalizeServiceView(raw) {
     load_balancing: raw.load_balancing && typeof raw.load_balancing === 'object' ? { ...raw.load_balancing } : {},
     routing: raw.routing && typeof raw.routing === 'object' ? { ...raw.routing } : {},
     options: raw.options && typeof raw.options === 'object' ? { ...raw.options } : {},
-    path: raw.path && typeof raw.path === 'object' ? { ...raw.path } : { requested: '', mode: '', summary: '', determined: false },
+    path: rawPath,
     nodes: arrayOf(raw.nodes).map((node) => ({ ...node, roles: arrayOf(node?.roles) })),
-    checks: arrayOf(raw.checks).map((check) => ({ ...check, stale: check?.stale === true }))
+    checks: arrayOf(raw.checks).map((check) => ({ ...check, stale: check?.stale === true })),
+    remediations: arrayOf(raw.remediations).map((item) => ({ ...item }))
   }
+  if (numericRtt !== undefined) view.observed_rtt_ms = numericRtt
+  else delete view.observed_rtt_ms
+  if (perfHint) view.performance_hint = perfHint
+  else delete view.performance_hint
+  if (raw.listen_error && typeof raw.listen_error === 'object') view.listen_error = { ...raw.listen_error }
+  else delete view.listen_error
+  return view
 }
 
 function normalizeServiceTraffic(raw) {
@@ -216,6 +234,55 @@ export function normalizeServicePreview(data = {}) {
     valid: preview?.valid === true,
     errors: arrayOf(preview?.errors).map((item) => ({ field: text(item?.field), message: text(item?.message) })),
     plan: preview?.plan && typeof preview.plan === 'object' ? preview.plan : null
+  }
+}
+
+/** Normalize POST /services/preflight response (non-blocking backend & DNS checks + OS firewall command). */
+export function normalizeServicePreflight(data = {}) {
+  const raw = data?.preflight && typeof data.preflight === 'object' ? data.preflight : data
+  const backend = raw?.backend && typeof raw.backend === 'object'
+    ? {
+        checked: raw.backend.checked === true,
+        agent_id: text(raw.backend.agent_id),
+        agent_name: text(raw.backend.agent_name),
+        mode: text(raw.backend.mode).toLowerCase(),
+        target: text(raw.backend.target),
+        reachable: raw.backend.reachable === true,
+        status: text(raw.backend.status).toLowerCase(),
+        reason_code: text(raw.backend.reason_code),
+        http_status_code: Number(raw.backend.http_status_code) || 0,
+        latency_ms: Number(raw.backend.latency_ms) || 0,
+        tls_warning: text(raw.backend.tls_warning),
+        error: text(raw.backend.error),
+        message: text(raw.backend.message)
+      }
+    : null
+  const dns = raw?.dns && typeof raw.dns === 'object'
+    ? {
+        checked: raw.dns.checked === true,
+        domain: text(raw.dns.domain),
+        status: text(raw.dns.status).toLowerCase(),
+        resolved_ips: arrayOf(raw.dns.resolved_ips).map(text).filter(Boolean),
+        cname: text(raw.dns.cname),
+        expected_ips: arrayOf(raw.dns.expected_ips).map(text).filter(Boolean),
+        expected_host: text(raw.dns.expected_host),
+        suggested_type: text(raw.dns.suggested_type),
+        suggested_value: text(raw.dns.suggested_value),
+        message: text(raw.dns.message),
+        error: text(raw.dns.error)
+      }
+    : null
+  return {
+    entry_agent_id: text(raw?.entry_agent_id),
+    entry_agent_name: text(raw?.entry_agent_name),
+    entry_agent_platform: text(raw?.entry_agent_platform),
+    service_agent_id: text(raw?.service_agent_id),
+    service_agent_name: text(raw?.service_agent_name),
+    firewall_command: text(raw?.firewall_command),
+    backend,
+    dns,
+    blocking: raw?.blocking === true,
+    checked_at: text(raw?.checked_at)
   }
 }
 
@@ -346,6 +413,14 @@ export function serviceNeedsAttention(view = {}) {
   return false
 }
 
+/** Format a port protocol string cleanly (tcp -> TCP, udp -> UDP, tcp_udp -> TCP+UDP). */
+export function formatServiceProtocol(protocol) {
+  const value = text(protocol).toLowerCase()
+  if (value === 'tcp_udp') return 'TCP+UDP'
+  if (value === 'udp') return 'UDP'
+  return 'TCP'
+}
+
 /** Human readable entry: frontend URL (web) or protocol host:port[-end] (port). */
 export function serviceEntryLabel(view = {}) {
   const entry = view.entry || {}
@@ -353,7 +428,7 @@ export function serviceEntryLabel(view = {}) {
   const host = text(entry.listen_host) || '0.0.0.0'
   const port = Number(entry.listen_port) || 0
   const end = Number(entry.listen_port_end) || 0
-  const protocol = text(entry.protocol).toUpperCase() || 'TCP'
+  const protocol = formatServiceProtocol(entry.protocol)
   if (!port) return protocol
   return `${protocol} ${host}:${port}${end > port ? `-${end}` : ''}`
 }

@@ -38,12 +38,21 @@
         </button>
       </div>
     </BaseField>
+    <BaseCallout
+      v-if="modeSwitchNotice"
+      tone="warning"
+      compact
+      class="wiz-modes__notice"
+      data-testid="port-mode-switch-notice"
+    >
+      {{ modeSwitchNotice }}
+    </BaseCallout>
   </details>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { BaseField } from '../../base'
+import { computed, ref } from 'vue'
+import { BaseCallout, BaseField } from '../../base'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -52,6 +61,7 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+const modeSwitchNotice = ref('')
 
 const activePortMode = computed(() => {
   if (props.draft.listen_mode === 'tls_sni') return 'tlsSni'
@@ -84,6 +94,7 @@ const portModeCards = computed(() => [
 ])
 
 function selectPortMode(id) {
+  modeSwitchNotice.value = ''
   if (id === 'single') {
     props.draft.listen_mode = 'tcp'
     props.draft.port_range_enabled = false
@@ -91,11 +102,22 @@ function selectPortMode(id) {
     props.draft.listen_mode = 'tcp'
     props.draft.port_range_enabled = true
   } else if (id === 'tlsSni') {
+    if (props.draft.protocol === 'tcp_udp' || props.draft.protocol === 'udp') {
+      modeSwitchNotice.value = t('serviceWizard.workbench.portModeSwitch.incompatibleNotice', {
+        mode: t('serviceWizard.entryStep.portModes.tlsSni')
+      })
+    }
     props.draft.protocol = 'tcp'
     props.draft.listen_mode = 'tls_sni'
     props.draft.port_range_enabled = false
     if (!props.draft.listen_port) props.draft.listen_port = '443'
   } else if (id === 'proxy') {
+    if (props.draft.protocol === 'tcp_udp') {
+      modeSwitchNotice.value = t('serviceWizard.workbench.portModeSwitch.incompatibleNotice', {
+        mode: t('serviceWizard.entryStep.portModes.proxy')
+      })
+      props.draft.protocol = 'tcp'
+    }
     props.draft.listen_mode = 'proxy'
     props.draft.port_range_enabled = false
     if (!props.draft.listen_port) props.draft.listen_port = '1080'
@@ -106,6 +128,10 @@ function selectPortMode(id) {
 <style scoped>
 .wiz-modes {
   min-width: 0;
+}
+
+.wiz-modes__notice {
+  margin-top: var(--space-2-5);
 }
 
 .wiz-modes__summary {

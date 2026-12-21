@@ -201,10 +201,10 @@
       </BaseButton>
     </div>
 
-    <div v-if="service.tags?.length" class="svc-card__footer">
+    <div v-if="cardTags.length" class="svc-card__footer">
       <div class="svc-card__tags">
         <button
-          v-for="tag in service.tags.slice(0, 4)"
+          v-for="tag in cardTags.slice(0, 3)"
           :key="tag"
           type="button"
           class="svc-card__tag"
@@ -214,7 +214,7 @@
         >
           #{{ tag }}
         </button>
-        <span v-if="service.tags.length > 4" class="svc-card__tag svc-card__tag--more">+{{ service.tags.length - 4 }}</span>
+        <span v-if="cardTags.length > 3" class="svc-card__tag svc-card__tag--more">+{{ cardTags.length - 3 }}</span>
       </div>
     </div>
   </article>
@@ -236,6 +236,7 @@ import {
   serviceCanRetry,
   serviceCertificateDisplay,
   serviceDisplayName,
+  serviceDisplayTags,
   serviceClientAddress,
   serviceHasNeedsUpgrade,
   serviceKindLabel,
@@ -297,6 +298,7 @@ const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
 const canRetry = computed(() => serviceCanRetry(props.service))
 const attention = computed(() => serviceAttentionSummary(props.service, t))
 const hasAttention = computed(() => serviceNeedsAttention(props.service) || needsUpgrade.value)
+const cardTags = computed(() => serviceDisplayTags(props.service, 3).all)
 
 const copied = ref(false)
 let copiedTimer = null

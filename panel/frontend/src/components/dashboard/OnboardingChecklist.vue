@@ -7,10 +7,25 @@
   >
     <header class="onboarding__header">
       <div class="onboarding__progress" data-testid="onboarding-progress">
-        <span class="onboarding__track" aria-hidden="true">
-          <span v-for="step in 3" :key="step" :class="{ filled: step <= completedSteps }"></span>
-        </span>
-        {{ t('overview.onboarding.progress', { done: completedSteps, total: 3 }) }}
+        <ol class="onboarding__steps" :aria-label="t('overview.onboarding.ariaLabel')">
+          <li
+            v-for="item in stepItems"
+            :key="item.step"
+            class="onboarding__step-pill"
+            :class="{
+              'onboarding__step-pill--done': item.done,
+              'onboarding__step-pill--current': item.current
+            }"
+            :data-testid="`onboarding-step-label-${item.step}`"
+          >
+            <span class="onboarding__step-num" aria-hidden="true">
+              <span v-if="item.done" class="i-ph-check-bold"></span>
+              <template v-else>{{ item.step }}</template>
+            </span>
+            <span>{{ item.label }}</span>
+          </li>
+        </ol>
+        <span class="onboarding__count">{{ t('overview.onboarding.progress', { done: completedSteps, total: 3 }) }}</span>
       </div>
       <BaseButton variant="ghost" size="sm" data-testid="onboarding-dismiss" @click="dismiss">
         {{ allDone ? t('overview.onboarding.close') : t('overview.onboarding.skip') }}
@@ -174,6 +189,12 @@ const completedSteps = computed(() =>
 
 const allDone = computed(() => completedSteps.value === 3)
 
+const stepItems = computed(() => [
+  { step: 1, label: t('overview.onboarding.stepLabels.node'), done: hasOnlineAgent.value, current: currentStep.value === 1 },
+  { step: 2, label: t('overview.onboarding.stepLabels.service'), done: hasServices.value, current: currentStep.value === 2 },
+  { step: 3, label: t('overview.onboarding.stepLabels.verify'), done: verifyCompleted.value, current: currentStep.value === 3 }
+])
+
 // The first unfinished step is highlighted and carries the primary action.
 const currentStep = computed(() => {
   if (!hasOnlineAgent.value) return 1
@@ -237,20 +258,66 @@ function markVerifyDone() {
 }
 
 .onboarding__progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.onboarding__track { gap: var(--space-1); }
-.onboarding__track span {
-  width: 2rem;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--color-border-default);
+.onboarding__steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.onboarding__track .filled { background: var(--color-primary); }
+
+.onboarding__step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 2px var(--space-2-5) 2px 3px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.onboarding__step-pill--current {
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border-subtle));
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.onboarding__step-pill--done {
+  border-color: var(--color-success-border);
+  background: var(--color-success-50);
+  color: var(--color-success-text);
+}
+
+.onboarding__step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+}
+
+.onboarding__count {
+  color: var(--color-text-tertiary);
+}
 .onboarding__stage { margin-top: var(--space-5); }
 .onboarding__stage h2 {
   margin: 0;

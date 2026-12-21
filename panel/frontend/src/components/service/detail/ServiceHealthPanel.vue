@@ -17,13 +17,10 @@
       </template>
 
       <div class="svc-health__blocks">
-        <!-- Node apply progress (with config revisions) -->
+        <!-- Node apply progress (clean primary view; revision numbers live in Technical Details) -->
         <section class="svc-health__block" data-testid="overview-nodes-card">
           <div class="svc-health__block-head">
             <h4 class="svc-health__block-title">{{ t('serviceCenter.overview.nodesTitle') }}</h4>
-            <span class="svc-health__mono svc-health__muted">
-              {{ t('serviceCenter.overview.revisionLabel', { rev: service.revision || 1 }) }}
-            </span>
           </div>
 
           <ul v-if="nodes.length" class="svc-health__list">
@@ -42,12 +39,10 @@
                     {{ roleLabel(role) }}
                   </BaseBadge>
                 </div>
-                <span v-if="node.message" class="svc-health__error">{{ node.message }}</span>
+                <span v-if="node.listen_error?.summary" class="svc-health__error">{{ node.listen_error.summary }}</span>
+                <span v-else-if="node.message" class="svc-health__error">{{ node.message }}</span>
               </div>
               <div class="svc-health__row-side">
-                <span class="svc-health__mono svc-health__muted">
-                  r{{ node.applied_revision ?? 0 }} / r{{ node.required_revision ?? 0 }}
-                </span>
                 <StatusPill :status="nodePillStatus(node)" :label="nodeStateLabel(node)" size="sm" />
               </div>
             </li>
@@ -55,7 +50,7 @@
           <p v-else class="svc-health__muted">{{ t('serviceCenter.overview.noNodes') }}</p>
         </section>
 
-        <!-- System checks -->
+        <!-- System checks (raw probe tokens like "reachable" hidden from main view) -->
         <section class="svc-health__block" data-testid="overview-checks-card">
           <div class="svc-health__block-head">
             <h4 class="svc-health__block-title">{{ t('serviceCenter.checks.title') }}</h4>
@@ -78,10 +73,10 @@
                 </div>
                 <div class="svc-health__meta">
                   <span v-if="check.agent_id">{{ t('serviceCenter.checks.location') }}: {{ findAgentName(check.agent_id, agents) }}</span>
-                  <code v-if="check.target" class="svc-health__mono">{{ check.target }}</code>
+                  <code v-if="check.target && !isRawRevisionTarget(check.target)" class="svc-health__mono">{{ check.target }}</code>
                   <span v-if="check.checked_at">{{ formatServiceTimestamp(check.checked_at, locale) }}</span>
                 </div>
-                <p v-if="check.message" class="svc-health__message">{{ check.message }}</p>
+                <p v-if="visibleCheckMessage(check)" class="svc-health__message">{{ visibleCheckMessage(check) }}</p>
               </div>
               <div class="svc-health__row-side">
                 <BaseBadge :tone="serviceCheckTone(check)" size="sm">{{ checkStatusLabel(check) }}</BaseBadge>
@@ -90,6 +85,28 @@
           </ul>
           <p v-else class="svc-health__muted">{{ t('serviceCenter.checks.empty') }}</p>
         </section>
+
+        <!-- Collapsible technical details (internal revision rN/rN & raw probe messages) -->
+        <details v-if="nodes.length || rawCheckEntries.length" class="svc-health__tech" data-testid="diagnostics-tech-details">
+          <summary class="svc-health__tech-summary">
+            {{ t('serviceCenter.diagnostics.techDetailsToggle') }}
+          </summary>
+          <div class="svc-health__tech-body">
+            <div class="svc-health__mono svc-health__muted">
+              {{ t('serviceCenter.overview.revisionLabel', { rev: service.revision || 1 }) }}
+            </div>
+            <ul v-if="nodes.length" class="svc-health__tech-list">
+              <li v-for="node in nodes" :key="`tech-${node.agent_id}`" class="svc-health__mono">
+                {{ node.name || node.agent_id }}: r{{ node.applied_revision ?? 0 }} / r{{ node.required_revision ?? 0 }} ({{ node.state }})
+              </li>
+            </ul>
+            <ul v-if="rawCheckEntries.length" class="svc-health__tech-list">
+              <li v-for="(entry, idx) in rawCheckEntries" :key="`raw-${idx}`" class="svc-health__mono">
+                {{ entry }}
+              </li>
+            </ul>
+          </div>
+        </details>
       </div>
     </WorkbenchSection>
 
@@ -207,10 +224,27 @@ const hasSyncAlert = computed(() => (
 ))
 
 const syncSummary = computed(() => {
-  const rev = t('serviceCenter.overview.revisionLabel', { rev: props.service?.revision || 1 })
-  if (!nodes.value.length) return rev
-  return `${t('serviceCenter.diagnostics.syncSectionSummary', { applied: appliedNodeCount.value, total: nodes.value.length })} · ${rev}`
+  if (!nodes.value.length) return t('serviceCenter.overview.noNodes')
+  return t('serviceCenter.diagnostics.syncSectionSummary', { applied: appliedNodeCount.value, total: nodes.value.length })
 })
+
+function isRawRevisionTarget(target) {
+  return /^revision\s+\d+$/i.test(String(target || '').trim())
+}
+
+function isRawProbeToken(message) {
+  return /^(reachable|ok|connected|ready)$/i.test(String(message || '').trim())
+}
+
+function visibleCheckMessage(check) {
+  const msg = String(check?.message || '').trim()
+  if (!msg || isRawProbeToken(msg)) return ''
+  return msg
+}
+
+const rawCheckEntries = computed(() => checks.value
+  .filter((check) => check?.message || isRawRevisionTarget(check?.target))
+  .map((check) => `${check.kind}${check.agent_id ? `@${check.agent_id}` : ''}: ${[check.target, check.message].filter(Boolean).join(' · ')}`))
 
 const syncAlertText = computed(() => {
   if (syncIssueCount.value > 0) {
@@ -408,6 +442,35 @@ const checkStatusLabel = (check) => statusLabel(check, t)
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.svc-health__tech {
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--color-border-subtle);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.svc-health__tech-summary {
+  cursor: pointer;
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+
+.svc-health__tech-body {
+  display: grid;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.svc-health__tech-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: var(--space-4);
 }
 
 @media (max-width: 520px) {

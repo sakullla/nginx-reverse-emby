@@ -366,7 +366,22 @@ export default {
       verifyCollapse: 'External Client Verification',
       pathHealthy: 'Node settings applied',
       failedTitle: 'Service apply failed',
-      degradedTitle: 'Service partially active or dependency degraded'
+      degradedTitle: 'Service partially active or dependency degraded',
+      transportLabel: 'Transport',
+      rttLabel: 'Observed RTT',
+      transportModes: {
+        direct: 'Direct',
+        tls_tcp: 'Relay TLS-TCP',
+        quic: 'Relay QUIC',
+        mixed: 'Mixed Relay',
+        accelerated: 'Multi-Channel Accel'
+      },
+      performanceHintTitle: 'Weak-network tuning suggestion',
+      switchToQuic: 'Switch to QUIC',
+      enableAccel: 'Enable acceleration',
+      relayUpdatedToast: 'Relay listener updated; syncing to node',
+      relayUpdateFailedToast: 'Failed to update relay listener; check Relay Listeners page',
+      certNotConfigured: 'Not issued yet'
     },
     clientCheck: {
       title: 'Client Access Confirmation',
@@ -494,6 +509,22 @@ export default {
       resourcesSectionTitle: 'Related Infrastructure',
       resourcesSectionSummary: 'Nodes, certificates, listeners, egress & security policy',
       clientCheckSectionTitle: 'Client Access Confirmation',
+      remediationsTitle: 'Recommended one-click fixes',
+      udpNoteTitle: 'TCP + UDP diagnostics note',
+      udpNoteBody: 'The TCP side is actively probed; UDP is connectionless so only configuration sync and listener state are checked.',
+      listenErrorTitle: 'Port listener error analysis',
+      techDetailsToggle: 'Show technical details (revisions & raw fields)',
+      techDetailsHide: 'Hide technical details',
+      actionRunning: 'Running…',
+      commandCopied: 'Command copied to clipboard',
+      actions: {
+        retryCertificate: 'Retry certificate',
+        retryApply: 'Re-push configuration',
+        editService: 'Edit configuration',
+        copyCommand: 'Copy command',
+        switchQuic: 'Switch relay to QUIC',
+        enableAccel: 'Enable acceleration'
+      },
       quality: {
         excellent: 'Excellent',
         good: 'Good',

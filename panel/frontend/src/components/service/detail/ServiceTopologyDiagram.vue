@@ -95,7 +95,7 @@
       <!-- Relay / Service Side Node when distinct or relay mode -->
       <template v-if="showRelayStage">
         <div class="svc-topo__connector" aria-hidden="true">
-          <span class="svc-topo__connector-tag">Relay</span>
+          <span class="svc-topo__connector-tag" data-testid="topology-relay-transport">{{ relayConnectorTag }}</span>
           <span class="svc-topo__connector-arrow i-ph-arrow-right"></span>
         </div>
         <div
@@ -164,6 +164,7 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseBadge, CopyField, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
+import { formatServiceProtocol } from '../../../api/serviceModel'
 import {
   findAgentName,
   safeHttpHref,
@@ -171,7 +172,8 @@ import {
   serviceAgentRoute,
   serviceClientAddress,
   servicePathInfo,
-  serviceRelayListenerIds
+  serviceRelayListenerIds,
+  serviceTransportInfo
 } from '../list/servicePresenter.js'
 import { nodePillStatus as pillStatus, nodeStateLabel as stateLabel } from './serviceHealth.js'
 
@@ -185,6 +187,12 @@ const props = defineProps({
 const { t } = useI18n()
 
 const pathInfo = computed(() => servicePathInfo(props.service, t))
+const transportInfo = computed(() => serviceTransportInfo(props.service, t))
+const relayConnectorTag = computed(() => {
+  const tm = String(transportInfo.value.mode || '').toLowerCase()
+  const base = tm === 'quic' ? 'QUIC' : (tm === 'tls_tcp' ? 'TLS-TCP' : 'Relay')
+  return transportInfo.value.accelerated ? `${base} · 2x` : base
+})
 const access = computed(() => serviceClientAddress(props.service, props.agents, t))
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
 const entryProtocolTag = computed(() => {
@@ -195,7 +203,7 @@ const entryProtocolTag = computed(() => {
     return ''
   }
   if (props.service?.entry?.listen_mode === 'tls_sni') return 'TLS SNI'
-  return String(props.service?.entry?.protocol || 'TCP').toUpperCase()
+  return formatServiceProtocol(props.service?.entry?.protocol)
 })
 const backendLabels = computed(() => serviceBackendLabels(props.service, t))
 const isProxyEntry = computed(() => props.service?.kind === 'port' && props.service?.entry?.listen_mode === 'proxy')
@@ -306,7 +314,7 @@ function nodeCardClass(node) {
 
 .svc-topo__flow {
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: var(--space-2);
   overflow-x: auto;
   padding-bottom: 2px;
@@ -317,20 +325,26 @@ function nodeCardClass(node) {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  flex: 1 1 0;
-  min-width: 10.5rem;
+  flex: 1 1 10.5rem;
+  min-width: 10rem;
 }
 
 .svc-topo__node {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  flex: 1 1 0;
-  min-width: 10.5rem;
-  padding: var(--space-3);
+  flex: 1 1 10.5rem;
+  min-width: 10rem;
+  padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
+}
+
+.svc-topo__node--client,
+.svc-topo__node--backend {
+  flex: 1.3 1 13rem;
+  min-width: 11.5rem;
 }
 
 .svc-topo__node--client {
@@ -457,6 +471,7 @@ function nodeCardClass(node) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  align-self: center;
   gap: 2px;
   min-width: 1.5rem;
   color: var(--color-text-muted);

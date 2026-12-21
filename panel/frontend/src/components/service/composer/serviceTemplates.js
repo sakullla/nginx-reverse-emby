@@ -405,8 +405,11 @@ export function validateComposerDraft(draft, t) {
       if (!splitListText(draft.sni_hosts_text).length && !draft.sni_default) need('entry.sni_hosts', 'sniHosts')
     }
 
-    if (draft.listen_mode === 'proxy' && draft.proxy_entry_auth?.enabled && !String(draft.proxy_entry_auth.username || '').trim()) {
-      errors['entry.proxy_entry_auth.username'] = t('serviceWizard.validation.proxyAuthUsernameRequired')
+    if (draft.listen_mode === 'proxy') {
+      if (draft.protocol === 'tcp_udp') errors['entry.protocol'] = t('serviceWizard.validation.proxyTcpUdpUnsupported')
+      if (draft.proxy_entry_auth?.enabled && !String(draft.proxy_entry_auth.username || '').trim()) {
+        errors['entry.proxy_entry_auth.username'] = t('serviceWizard.validation.proxyAuthUsernameRequired')
+      }
     }
 
     if (draft.listen_mode !== 'proxy') {

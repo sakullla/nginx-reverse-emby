@@ -113,6 +113,7 @@
       <ServiceHealthStrip
         v-if="service"
         :service="service"
+        :active-tab="activeTab"
         :traffic-stats-enabled="trafficStatsEnabled"
         :retrying="retryMutation.isPending.value"
         @open-tab="setTab"
@@ -146,6 +147,7 @@
             @complete-cutover="handleCompleteCutover"
             @cancel-cutover="handleCancelCutover"
             @open-tab="setTab"
+            @refresh="serviceQuery.refetch()"
           />
 
           <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
@@ -235,6 +237,8 @@
                 :service="service"
                 :agents="agents"
                 :auto-run="autoRunDiagnostics"
+                @edit-service="openEditDrawer"
+                @refresh="serviceQuery.refetch()"
               />
             </SectionCard>
             <ServiceHealthPanel

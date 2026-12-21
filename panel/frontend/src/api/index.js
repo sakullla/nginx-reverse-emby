@@ -80,6 +80,7 @@ export const fetchServicesPage = (...args) => loadImplementation().then((m) => m
 export const fetchAllServices = (...args) => loadImplementation().then((m) => m.fetchAllServices(...args))
 export const fetchService = (...args) => loadImplementation().then((m) => m.fetchService(...args))
 export const previewService = (...args) => loadImplementation().then((m) => m.previewService(...args))
+export const preflightService = (...args) => loadImplementation().then((m) => m.preflightService(...args))
 export const createService = (...args) => loadImplementation().then((m) => m.createService(...args))
 export const updateService = (...args) => loadImplementation().then((m) => m.updateService(...args))
 export const patchService = (...args) => loadImplementation().then((m) => m.patchService(...args))

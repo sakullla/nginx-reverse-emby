@@ -53,6 +53,37 @@
       </div>
     </SectionCard>
 
+    <SectionCard :title="t('agents.detail.capabilities.title')" heading-tag="h2" data-testid="detail-system-capabilities">
+      <BaseCallout
+        v-if="isWindowsNode"
+        tone="warning"
+        compact
+        :title="t('agents.detail.capabilities.windowsSandboxTitle')"
+        class="agent-system__cap-callout"
+        data-testid="detail-windows-sandbox-notice"
+      >
+        {{ t('agents.detail.capabilities.windowsSandboxDesc') }}
+      </BaseCallout>
+      <dl class="agent-system__kv agent-system__kv--single">
+        <div class="agent-system__kv-row">
+          <dt>{{ t('agents.detail.capabilities.coreForwarding') }}</dt>
+          <dd><BaseBadge tone="success" size="sm">{{ t('agents.detail.capabilities.supported') }}</BaseBadge></dd>
+        </div>
+        <div class="agent-system__kv-row">
+          <dt>{{ t('agents.detail.capabilities.wasmPolicy') }}</dt>
+          <dd><BaseBadge tone="success" size="sm">{{ t('agents.detail.capabilities.supported') }}</BaseBadge></dd>
+        </div>
+        <div class="agent-system__kv-row">
+          <dt>{{ t('agents.detail.capabilities.processPlugin') }}</dt>
+          <dd>
+            <BaseBadge :tone="isWindowsNode ? 'warning' : 'success'" size="sm">
+              {{ isWindowsNode ? t('agents.detail.capabilities.linuxOnly') : t('agents.detail.capabilities.supported') }}
+            </BaseBadge>
+          </dd>
+        </div>
+      </dl>
+    </SectionCard>
+
     <SectionCard :title="t('agents.detail.sections.syncEvents')" heading-tag="h2" data-testid="detail-sync-events">
       <template #actions>
         <BaseBadge :tone="syncTone" size="sm">{{ syncLabel }}</BaseBadge>
@@ -153,6 +184,11 @@ const packageStatusLabel = computed(() => {
   return '—'
 })
 
+const isWindowsNode = computed(() => {
+  const raw = String(props.agent?.platform || props.agent?.runtime_package_platform || '').trim().toLowerCase()
+  return raw.startsWith('windows')
+})
+
 function formatDateTime(value) {
   return value ? new Date(value).toLocaleString(locale.value) : '—'
 }
@@ -240,6 +276,10 @@ function levelTone(value) {
 .agent-system {
   display: grid;
   gap: var(--space-4);
+}
+
+.agent-system__cap-callout {
+  margin-bottom: var(--space-3);
 }
 
 .agent-system__groups {
@@ -376,7 +416,11 @@ function levelTone(value) {
 }
 
 @media (max-width: 1023px) {
-  .agent-system__groups {
+  .agent-system__cap-callout {
+  margin-bottom: var(--space-3);
+}
+
+.agent-system__groups {
     grid-template-columns: minmax(0, 1fr);
   }
 }

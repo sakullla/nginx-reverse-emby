@@ -18,8 +18,8 @@
     <section v-if="!completedTokens" class="setup-card" data-testid="setup-form-card">
       <div class="setup-card__header">
         <span class="setup-card__eyebrow">
-          <span class="i-ph-terminal" aria-hidden="true"></span>
-          <code>BOOTSTRAP</code>
+          <span class="i-ph-shield-check" aria-hidden="true"></span>
+          <span>{{ t('setup.badgeLabel') }}</span>
         </span>
         <h1 class="setup-card__title">{{ t('setup.title') }}</h1>
         <p class="setup-card__subtitle">{{ t('setup.subtitle') }}</p>

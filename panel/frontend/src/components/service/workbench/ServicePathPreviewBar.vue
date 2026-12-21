@@ -102,6 +102,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { formatServiceProtocol } from '../../../api/serviceModel'
 import { composeFrontendUrl, isHttpsUrl } from '../fields/serviceFormModel'
 import { useI18n } from '../../../i18n'
 
@@ -141,7 +142,7 @@ const entryDisplay = computed(() => {
   }
   const port = String(props.draft.listen_port ?? '').trim()
   if (!port) return t('serviceWizard.workbench.previewBar.entryPlaceholderPort')
-  const proto = String(props.draft.protocol || 'tcp').toUpperCase()
+  const proto = formatServiceProtocol(props.draft.protocol)
   const end = String(props.draft.listen_port_end ?? '').trim()
   if (props.draft.listen_mode === 'tls_sni') return `TLS SNI :${port}`
   if (props.draft.listen_mode === 'proxy') return `${t('serviceCenter.portModes.proxy')} :${port}`

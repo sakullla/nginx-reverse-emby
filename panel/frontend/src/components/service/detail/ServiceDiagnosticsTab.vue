@@ -49,7 +49,65 @@
     </BaseCallout>
 
     <BaseCallout
-      v-else-if="startError"
+      v-else-if="isTcpUdpService"
+      tone="info"
+      compact
+      :title="t('serviceCenter.diagnostics.udpNoteTitle')"
+      data-testid="diagnostic-tcp-udp-note"
+    >
+      {{ diagnoseUdpNote || t('serviceCenter.diagnostics.udpNoteBody') }}
+    </BaseCallout>
+
+    <BaseCallout
+      v-if="activeListenError"
+      tone="danger"
+      :title="t('serviceCenter.diagnostics.listenErrorTitle')"
+      data-testid="diagnostic-listen-error"
+    >
+      <p class="svc-diag__callout-text">{{ activeListenError.summary }}</p>
+      <CopyField
+        v-if="activeListenError.command"
+        :value="activeListenError.command"
+        :label="t('serviceCenter.diagnostics.actions.copyCommand')"
+        mono
+      />
+    </BaseCallout>
+
+    <!-- One-click structured remediations (cert retry, re-push, edit field, copy firewall cmd, switch QUIC/accel) -->
+    <section
+      v-if="remediations.length"
+      class="svc-diag__remediations"
+      data-testid="diagnostics-remediations"
+    >
+      <h5 class="svc-diag__section-title">{{ t('serviceCenter.diagnostics.remediationsTitle') }}</h5>
+      <div class="svc-diag__remediation-list">
+        <div
+          v-for="item in remediations"
+          :key="item.id"
+          class="svc-diag__remediation-item"
+          :data-testid="`diagnostic-remediation-${item.id}`"
+        >
+          <div class="svc-diag__remediation-copy">
+            <strong>{{ remediationLabel(item) }}</strong>
+            <span v-if="item.description" class="svc-diag__remediation-desc">{{ item.description }}</span>
+            <code v-if="item.command" class="svc-diag__mono svc-diag__remediation-cmd">{{ item.command }}</code>
+          </div>
+          <BaseButton
+            :variant="item.priority === 'primary' ? 'primary' : 'secondary'"
+            size="sm"
+            :loading="runningRemediationId === item.id"
+            :disabled="Boolean(runningRemediationId)"
+            :data-testid="`diagnostic-remediation-btn-${item.id}`"
+            @click="executeRemediation(item)"
+          >
+            {{ runningRemediationId === item.id ? t('serviceCenter.diagnostics.actionRunning') : remediationActionText(item) }}
+          </BaseButton>
+        </div>
+      </div>
+    </section>
+
+    <BaseCallout
+      v-if="!isUdpService && startError"
       tone="danger"
       live
       data-testid="diagnostic-start-error"
@@ -245,12 +303,14 @@
 
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, EmptyState, StatusPill } from '../../base'
+import { BaseBadge, BaseButton, BaseCallout, CopyField, EmptyState, StatusPill } from '../../base'
 import {
   diagnosticStateLabel,
   useDiagnoseService,
   useDiagnosticTask
 } from '../../../hooks/useDiagnostics.js'
+import { useRetryService } from '../../../hooks/useServices.js'
+import { issueCertificate, updateRelayListener } from '../../../api'
 import { buildDiagnosticConclusion } from '../../../utils/diagnosticConclusion.js'
 import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import { copyText } from '../../../utils/clipboard.js'
@@ -264,12 +324,19 @@ const props = defineProps({
   autoRun: { type: Boolean, default: false }
 })
 
+const emit = defineEmits(['edit-service', 'refresh'])
+
 const { locale, t } = useI18n()
 
 const diagnoseMutation = useDiagnoseService({ notify: false })
+const retryMutation = useRetryService()
 const activeTaskId = ref('')
 const activeAgentId = ref('')
 const initialTask = ref(null)
+const diagnoseRemediations = ref([])
+const diagnoseListenError = ref(null)
+const diagnoseUdpNote = ref('')
+const runningRemediationId = ref('')
 const startError = ref('')
 const showBackends = ref(true)
 const showSamples = ref(false)
@@ -280,7 +347,14 @@ const taskQuery = useDiagnosticTask(activeAgentId, activeTaskId)
 const task = computed(() => taskQuery.data.value?.task || initialTask.value)
 
 const isHttp = computed(() => props.service?.kind === 'web')
-const isUdpService = computed(() => props.service?.kind === 'port' && String(props.service?.entry?.protocol || '').toLowerCase() === 'udp')
+const portProtocol = computed(() => String(props.service?.entry?.protocol || '').toLowerCase())
+const isUdpService = computed(() => props.service?.kind === 'port' && portProtocol.value === 'udp')
+const isTcpUdpService = computed(() => props.service?.kind === 'port' && portProtocol.value === 'tcp_udp')
+const activeListenError = computed(() => diagnoseListenError.value || props.service?.listen_error || null)
+const remediations = computed(() => {
+  const source = diagnoseRemediations.value.length ? diagnoseRemediations.value : (props.service?.remediations || [])
+  return Array.isArray(source) ? source : []
+})
 const diagnosticKind = computed(() => (isHttp.value ? 'http' : 'l4_tcp'))
 const kindTitle = computed(() => (isHttp.value ? t('serviceCenter.diagnostics.httpKind') : t('serviceCenter.diagnostics.tcpKind')))
 const serviceName = computed(() => serviceDisplayName(props.service, t))
@@ -352,9 +426,84 @@ async function runDiagnostics() {
     activeTaskId.value = res.task_id || res.task?.id || ''
     activeAgentId.value = res.agent_id || props.service.entry_agent_id || ''
     initialTask.value = res.task || { id: activeTaskId.value, agent_id: activeAgentId.value, state: 'pending' }
+    diagnoseRemediations.value = Array.isArray(res.remediations) ? res.remediations : []
+    diagnoseListenError.value = res.listen_error || null
+    diagnoseUdpNote.value = res.udp_note || ''
   } catch (err) {
     if (props.service.id !== serviceId) return
     startError.value = err?.message || t('serviceCenter.diagnostics.startFailed')
+  }
+}
+
+function remediationActionText(item) {
+  switch (item?.action) {
+    case 'retry_certificate':
+      return t('serviceCenter.diagnostics.actions.retryCertificate')
+    case 'retry_apply':
+      return t('serviceCenter.diagnostics.actions.retryApply')
+    case 'edit_service':
+      return t('serviceCenter.diagnostics.actions.editService')
+    case 'copy_command':
+      return t('serviceCenter.diagnostics.actions.copyCommand')
+    case 'switch_relay_transport':
+      return t('serviceCenter.diagnostics.actions.switchQuic')
+    case 'enable_relay_acceleration':
+      return t('serviceCenter.diagnostics.actions.enableAccel')
+    default:
+      return item?.title || t('common.retry')
+  }
+}
+
+function remediationLabel(item) {
+  if (locale.value !== 'en-US') {
+    const localized = remediationActionText(item)
+    if (localized) return localized
+  }
+  return item?.title || remediationActionText(item)
+}
+
+async function executeRemediation(item) {
+  if (!item || runningRemediationId.value) return
+  if (item.action === 'copy_command' && item.command) {
+    const res = await copyText(item.command)
+    if (res?.ok) messageStore.success(t('serviceCenter.diagnostics.commandCopied'))
+    else messageStore.error(t('common.copyFailed'))
+    return
+  }
+  if (item.action === 'edit_service') {
+    emit('edit-service', { field: item.target_field || '' })
+    return
+  }
+  runningRemediationId.value = item.id
+  try {
+    if (item.action === 'retry_certificate') {
+      const certId = Number(item.params?.certificate_id || props.service?.certificate?.certificate_id)
+      if (certId > 0 && props.service?.entry_agent_id) {
+        await issueCertificate(props.service.entry_agent_id, certId)
+        messageStore.success(t('serviceCenter.diagnostics.actions.retryCertificate'))
+      } else if (props.service?.id) {
+        await retryMutation.mutateAsync(props.service.id)
+      }
+      emit('refresh')
+    } else if (item.action === 'retry_apply' && props.service?.id) {
+      await retryMutation.mutateAsync(props.service.id)
+      emit('refresh')
+    } else if (item.action === 'switch_relay_transport' || item.action === 'enable_relay_acceleration') {
+      const listenerId = Number(item.params?.listener_id)
+      const agentId = String(item.params?.agent_id || '').trim()
+      if (listenerId > 0 && agentId) {
+        const patch = item.action === 'switch_relay_transport'
+          ? { transport_mode: String(item.params?.transport_mode || 'quic') }
+          : { relay_acceleration: true }
+        await updateRelayListener(agentId, listenerId, patch)
+        messageStore.success(t('serviceCenter.overview.relayUpdatedToast'))
+        emit('refresh')
+      }
+    }
+  } catch (err) {
+    messageStore.error(err?.message || t('serviceCenter.overview.relayUpdateFailedToast'))
+  } finally {
+    runningRemediationId.value = ''
   }
 }
 
@@ -364,6 +513,9 @@ watch(
     activeTaskId.value = ''
     activeAgentId.value = ''
     initialTask.value = null
+    diagnoseRemediations.value = []
+    diagnoseListenError.value = null
+    diagnoseUdpNote.value = ''
     startError.value = ''
   }
 )
@@ -725,6 +877,51 @@ defineExpose({ runDiagnostics })
   margin: 0;
   font-size: var(--text-xs);
   color: var(--color-danger);
+}
+
+.svc-diag__remediations {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.svc-diag__remediation-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.svc-diag__remediation-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.svc-diag__remediation-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 14rem;
+  font-size: var(--text-xs);
+  color: var(--color-text-primary);
+}
+
+.svc-diag__remediation-desc {
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.svc-diag__remediation-cmd {
+  color: var(--color-text-tertiary);
 }
 
 @media (max-width: 760px) {

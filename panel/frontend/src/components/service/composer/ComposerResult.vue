@@ -32,6 +32,87 @@
         </div>
       </div>
 
+      <!-- Step-by-step live progress timeline: Saved -> Nodes -> Certificate -> Ready -->
+      <ol
+        class="composer-timeline"
+        :aria-label="t('serviceWizard.progressStep.timeline.aria')"
+        data-testid="composer-progress-timeline"
+      >
+        <li
+          v-for="step in timelineSteps"
+          :key="step.key"
+          class="composer-timeline__step"
+          :class="`composer-timeline__step--${step.state}`"
+          :data-testid="`composer-step-${step.key}`"
+          :data-step-state="step.state"
+        >
+          <span class="composer-timeline__indicator" aria-hidden="true">
+            <span v-if="step.state === 'done'" class="i-ph-check-bold"></span>
+            <span v-else-if="step.state === 'failed'" class="i-ph-x-bold"></span>
+            <span v-else-if="step.state === 'blocked'" class="i-ph-warning-bold"></span>
+            <span v-else-if="step.state === 'active'" class="composer-timeline__dot-spinner"></span>
+            <span v-else class="i-ph-minus"></span>
+          </span>
+          <div class="composer-timeline__body">
+            <span class="composer-timeline__title">{{ step.title }}</span>
+            <span class="composer-timeline__desc">{{ step.desc }}</span>
+          </div>
+        </li>
+      </ol>
+
+      <!-- In-place remediation when any step is blocked/failed or firewall command is available -->
+      <div
+        v-if="hasBlockedStep || firewallCommand || createdService.listen_error"
+        class="composer-result__fix"
+        data-testid="composer-result-remediations"
+      >
+        <BaseCallout
+          v-if="createdService.listen_error"
+          tone="danger"
+          compact
+          :title="t('serviceCenter.diagnostics.listenErrorTitle')"
+          data-testid="composer-result-listen-error"
+        >
+          <p class="composer-result__desc">{{ createdService.listen_error.summary }}</p>
+          <CopyField
+            v-if="createdService.listen_error.command"
+            :value="createdService.listen_error.command"
+            :label="t('serviceCenter.diagnostics.actions.copyCommand')"
+            mono
+          />
+        </BaseCallout>
+
+        <div v-if="hasBlockedStep" class="composer-result__fix-actions">
+          <BaseButton
+            v-if="canRetryNow"
+            variant="secondary"
+            size="sm"
+            :loading="retryingNow"
+            data-testid="composer-result-retry-btn"
+            @click="handleRetry"
+          >
+            {{ retryingNow ? t('serviceWizard.progressStep.timeline.retrying') : t('serviceWizard.progressStep.timeline.retryAction') }}
+          </BaseButton>
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            data-testid="composer-result-edit-btn"
+            @click="$emit('view-service', createdService.id)"
+          >
+            {{ t('serviceWizard.progressStep.timeline.editService') }}
+          </BaseButton>
+        </div>
+
+        <div v-if="firewallCommand" class="composer-result__firewall" data-testid="composer-result-firewall">
+          <span class="composer-result__label">{{ t('serviceWizard.progressStep.timeline.copyFirewall') }}</span>
+          <CopyField
+            :value="firewallCommand"
+            :label="t('serviceWizard.progressStep.timeline.copyFirewall')"
+            mono
+          />
+        </div>
+      </div>
+
       <div class="composer-result__access-card">
         <span class="composer-result__label">{{ addressLabel }}</span>
         <div class="composer-result__access">
@@ -150,9 +231,12 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
-import { safeHttpHref, serviceClientAddress, serviceConnectivityCommand, serviceGuidance } from '../list/servicePresenter.js'
+import { formatServiceProtocol } from '../../../api/serviceModel'
+import * as panelApi from '../../../api'
+import { messageStore } from '../../../stores/messages'
+import { safeHttpHref, serviceCanRetry, serviceClientAddress, serviceConnectivityCommand, serviceGuidance } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -167,6 +251,8 @@ const props = defineProps({
 defineEmits(['view-service', 'create-another', 'back-to-list', 'back-to-confirm', 'done'])
 
 const { t, locale } = useI18n()
+const queryClient = inject('VUE_QUERY_CLIENT', null)
+const retryingNow = ref(false)
 
 const createdService = computed(() => props.liveService || props.result?.service || null)
 const detailsOpen = ref(false)
@@ -179,7 +265,7 @@ const nextLabel = computed(() => {
 })
 const access = computed(() => serviceClientAddress(createdService.value || {}, props.agents, t))
 const addressLabel = computed(() => createdService.value?.kind === 'port'
-  ? t('serviceCenter.guide.portLabel', { protocol: (createdService.value.entry?.protocol || 'TCP').toUpperCase() })
+  ? t('serviceCenter.guide.portLabel', { protocol: formatServiceProtocol(createdService.value.entry?.protocol) })
   : t('serviceWizard.progressStep.accessUrlLabel'))
 const openHref = computed(() => (createdService.value?.kind === 'web' ? safeHttpHref(createdService.value?.entry?.frontend_url) : ''))
 const verifyCommand = computed(() => serviceConnectivityCommand(createdService.value || {}, props.agents))
@@ -198,6 +284,87 @@ const heroIcon = computed(() => {
   if (bannerTone.value === 'warning') return 'i-ph-warning-circle-fill'
   return 'i-ph-hourglass-medium'
 })
+
+const timelineSteps = computed(() => {
+  const svc = createdService.value || {}
+  const nodes = Array.isArray(svc.nodes) ? svc.nodes : []
+  const hasFailedNode = nodes.some((n) => n?.state === 'failed' || n?.state === 'missing')
+  const hasBlockedNode = nodes.some((n) => n?.state === 'offline' || n?.state === 'blocked' || n?.blocked === 'needs_upgrade')
+  const allApplied = svc.status === 'active' || (nodes.length > 0 && nodes.every((n) => n?.state === 'applied'))
+
+  let nodesState = 'active'
+  let nodesDesc = t('serviceWizard.progressStep.timeline.nodesWaiting')
+  if (hasFailedNode) {
+    nodesState = 'failed'
+    nodesDesc = svc.listen_error?.summary || nodes.find((n) => n?.state === 'failed')?.message || t('serviceWizard.progressStep.timeline.nodesFailed')
+  } else if (hasBlockedNode) {
+    nodesState = 'blocked'
+    nodesDesc = t('serviceWizard.progressStep.timeline.nodesBlocked')
+  } else if (allApplied) {
+    nodesState = 'done'
+    nodesDesc = t('serviceWizard.progressStep.timeline.nodesDone')
+  }
+
+  let certState = 'skipped'
+  let certDesc = t('serviceWizard.progressStep.timeline.certSkipped')
+  if (isHttpsEntry.value) {
+    const cs = String(svc.certificate?.state || svc.state?.certificate?.state || '').toLowerCase()
+    if (cs === 'ready') {
+      certState = 'done'
+      certDesc = t('serviceWizard.progressStep.timeline.certDone')
+    } else if (cs === 'error' || cs === 'failed') {
+      certState = 'failed'
+      certDesc = svc.certificate?.last_error || t('serviceWizard.progressStep.timeline.certFailed')
+    } else if (nodesState === 'failed' || nodesState === 'blocked') {
+      certState = 'pending'
+      certDesc = t('serviceWizard.progressStep.timeline.certWaiting')
+    } else {
+      certState = 'active'
+      certDesc = t('serviceWizard.progressStep.timeline.certWaiting')
+    }
+  }
+
+  let readyState = 'pending'
+  let readyDesc = t('serviceWizard.progressStep.timeline.readyWaiting')
+  if (ready.value) {
+    readyState = 'done'
+    readyDesc = t('serviceWizard.progressStep.timeline.readyDone')
+  } else if (nodesState === 'failed' || nodesState === 'blocked' || certState === 'failed' || svc.status === 'failed' || svc.status === 'degraded') {
+    readyState = 'blocked'
+    readyDesc = t('serviceWizard.progressStep.timeline.readyBlocked')
+  }
+
+  return [
+    { key: 'saved', state: 'done', title: t('serviceWizard.progressStep.timeline.saved'), desc: t('serviceWizard.progressStep.timeline.savedDesc') },
+    { key: 'nodes', state: nodesState, title: t('serviceWizard.progressStep.timeline.nodes'), desc: nodesDesc },
+    { key: 'cert', state: certState, title: t('serviceWizard.progressStep.timeline.cert'), desc: certDesc },
+    { key: 'ready', state: readyState, title: t('serviceWizard.progressStep.timeline.ready'), desc: readyDesc }
+  ]
+})
+
+const hasBlockedStep = computed(() => timelineSteps.value.some((step) => step.state === 'failed' || step.state === 'blocked'))
+const canRetryNow = computed(() => serviceCanRetry(createdService.value))
+const firewallCommand = computed(() => {
+  const rem = (createdService.value?.remediations || []).find((item) => item?.id === 'copy_firewall_command' && item?.command)
+  return rem?.command || ''
+})
+
+async function handleRetry() {
+  if (!createdService.value?.id || retryingNow.value) return
+  const retryFn = typeof panelApi.retryService === 'function' ? panelApi.retryService : null
+  if (!retryFn) return
+  retryingNow.value = true
+  try {
+    await retryFn(createdService.value.id)
+    queryClient?.invalidateQueries?.({ queryKey: ['service', String(createdService.value.id)] })
+    queryClient?.invalidateQueries?.({ queryKey: ['services'] })
+    messageStore.success(t('serviceCenter.actions.retry'))
+  } catch (err) {
+    messageStore.error(err?.message || t('common.retry'))
+  } finally {
+    retryingNow.value = false
+  }
+}
 
 function roleLabel(role) {
   const key = `serviceCenter.nodeRoles.${role}`
@@ -286,6 +453,117 @@ function nodeStateLabel(state) {
   border-top-color: var(--color-primary);
   border-radius: var(--radius-full);
   animation: composer-result-spin 0.8s linear infinite;
+}
+
+.composer-timeline {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: var(--space-3-5);
+  list-style: none;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.composer-timeline__step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.composer-timeline__indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+  font-size: 0.72rem;
+  margin-top: 1px;
+}
+
+.composer-timeline__step--done .composer-timeline__indicator {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft, var(--color-success-50));
+  color: var(--color-success-text);
+}
+
+.composer-timeline__step--active .composer-timeline__indicator {
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.composer-timeline__step--blocked .composer-timeline__indicator {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-50);
+  color: var(--color-warning-text);
+}
+
+.composer-timeline__step--failed .composer-timeline__indicator {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-50);
+  color: var(--color-danger-text);
+}
+
+.composer-timeline__dot-spinner {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 2px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+  border-top-color: var(--color-primary);
+  border-radius: var(--radius-full);
+  animation: composer-result-spin 0.8s linear infinite;
+}
+
+.composer-timeline__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.composer-timeline__title {
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+
+.composer-timeline__step--skipped .composer-timeline__title,
+.composer-timeline__step--pending .composer-timeline__title {
+  color: var(--color-text-secondary);
+}
+
+.composer-timeline__desc {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.composer-result__fix {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.composer-result__fix-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.composer-result__firewall {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .composer-result__access-card {
@@ -474,12 +752,23 @@ function nodeStateLabel(state) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-result__spinner {
+  .composer-result__spinner,
+  .composer-timeline__dot-spinner {
     animation: none;
   }
 }
 
+@media (max-width: 760px) {
+  .composer-timeline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 640px) {
+  .composer-timeline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .composer-result__facts {
     grid-template-columns: minmax(0, 1fr);
   }

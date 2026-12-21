@@ -26,6 +26,53 @@
         </button>
       </div>
 
+      <!-- Online detection success handoff -->
+      <BaseCallout
+        v-if="joinedNode"
+        tone="success"
+        live
+        :title="t('agents.join.onlineSuccessTitle', { name: joinedNode.name || joinedNode.id })"
+        data-testid="agents-join-online-success"
+      >
+        <p class="join-callout-text">{{ t('agents.join.onlineSuccessDesc', { name: joinedNode.name || joinedNode.id }) }}</p>
+        <template #actions>
+          <BaseButton
+            variant="primary"
+            size="sm"
+            data-testid="agents-join-publish-btn"
+            @click="publishWithJoinedNode"
+          >
+            {{ t('agents.join.publishWithNode') }}
+          </BaseButton>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            data-testid="agents-join-view-node-btn"
+            @click="viewJoinedNode"
+          >
+            {{ t('agents.join.viewNodeDetail') }}
+          </BaseButton>
+        </template>
+      </BaseCallout>
+
+      <!-- Live waiting banner after command is copied -->
+      <div
+        v-else-if="waitingForNode"
+        class="join-waiting"
+        role="status"
+        aria-live="polite"
+        data-testid="agents-join-waiting"
+      >
+        <span class="join-waiting__spinner" aria-hidden="true"></span>
+        <div class="join-waiting__copy">
+          <strong>{{ t('agents.join.waitingTitle') }}</strong>
+          <span>{{ t('agents.join.waitingDesc') }}</span>
+        </div>
+        <BaseButton variant="ghost" size="sm" data-testid="agents-join-stop-waiting" @click="stopWaiting">
+          {{ t('agents.join.stopWaiting') }}
+        </BaseButton>
+      </div>
+
       <section class="join-section">
         <div class="join-section__head">
           <h3 class="join-section__label">{{ t('agents.join.commandLabel') }}</h3>
@@ -50,6 +97,23 @@
           <code class="join-command-line" data-testid="agents-join-command">{{ displayCommand }}</code>
         </div>
         <p v-if="localBootstrap" class="join-section__hint">{{ t('agents.join.localBootstrapHint') }}</p>
+
+        <!-- Windows Firewall flag option -->
+        <label
+          v-if="selectedPlatform === 'windows'"
+          class="join-firewall-toggle"
+          data-testid="agents-join-windows-firewall"
+        >
+          <input
+            v-model="windowsConfigureFirewall"
+            type="checkbox"
+            class="join-token-card__checkbox"
+            data-testid="agents-join-windows-firewall-checkbox"
+          >
+          <span>
+            {{ windowsConfigureFirewall ? t('agents.join.firewallOptionAuto') : t('agents.join.firewallOptionSkip') }}
+          </span>
+        </label>
       </section>
 
       <section class="join-section join-token" :class="{ 'join-token--active': useOneTimeToken }">
@@ -98,6 +162,29 @@
           </li>
         </ol>
       </section>
+
+      <!-- Windows Service vs Scheduled Task guidance -->
+      <BaseCallout
+        v-if="selectedPlatform === 'windows'"
+        tone="info"
+        compact
+        :title="t('agents.join.windowsModeCompareTitle')"
+        data-testid="agents-join-windows-modes"
+      >
+        <ul class="join-mode-list">
+          <li>{{ t('agents.join.windowsModeService') }}</li>
+          <li>{{ t('agents.join.windowsModeTask') }}</li>
+        </ul>
+      </BaseCallout>
+
+      <!-- Slow-network / air-gapped offline package guidance -->
+      <details class="join-offline" data-testid="agents-join-offline-guide">
+        <summary class="join-offline__summary">
+          <span class="i-ph-cloud-arrow-down" aria-hidden="true"></span>
+          <span>{{ t('agents.join.offlineGuideToggle') }}</span>
+        </summary>
+        <p class="join-offline__body">{{ t('agents.join.offlineGuideBody') }}</p>
+      </details>
     </div>
   </BaseModal>
 </template>
@@ -116,35 +203,64 @@ export function powershellRemoteInvoke(url, args) {
 </script>
 
 <script setup>
-import { computed, inject, onScopeDispose, ref, watch } from 'vue'
+import { computed, getCurrentInstance, inject, onScopeDispose, ref, watch } from 'vue'
+import * as VueRouter from 'vue-router'
 import { useI18n } from '../../i18n/index.js'
-import { fetchSystemInfo } from '../../api'
+import * as panelApi from '../../api'
 import { systemInfoQuery } from '../../hooks/useSystemInfo'
 import { createPkiEnrollmentToken } from '../../api/pki'
 import { messageStore } from '../../stores/messages'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
+import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import InfoTip from '../base/InfoTip.vue'
 
-// Join-node modal: platform tabs (Linux / macOS / Windows), the ready-to-copy
-// install command, the one-time enrollment token toggle (regenerate on demand)
-// and the per-platform steps. Opening the modal issues a fresh one-time token.
+const POLL_NEW_NODE_MS = 3000
+
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'node-joined'])
 
 const { t, locale } = useI18n()
 
+function resolveOptionalRouter() {
+  try {
+    if (VueRouter && Object.prototype.hasOwnProperty.call(VueRouter, 'routerKey') && VueRouter.routerKey) {
+      const injected = inject(VueRouter.routerKey, null)
+      if (injected) return injected
+      return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
+    }
+    if (typeof VueRouter?.useRouter === 'function') {
+      const resolved = VueRouter.useRouter()
+      if (resolved) return resolved
+    }
+  } catch {
+    // Ignore outside Vue Router
+  }
+  return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
+}
+
+const router = resolveOptionalRouter()
+
 const selectedPlatform = ref('linux')
+const windowsConfigureFirewall = ref(true)
 const copied = ref(false)
 const useOneTimeToken = ref(true)
 const enrollmentToken = ref(null)
 const tokenBusy = ref(false)
 const tokenError = ref('')
 const systemInfo = ref(null)
+
+// Live new-node online detection state
+const baselineAgentIds = ref(null)
+const waitingForNode = ref(false)
+const joinedNode = ref(null)
+let pollTimer = null
+let pollInFlight = false
+
 let tokenRequest = 0
 let copyTimeout = null
 let disposed = false
@@ -152,12 +268,21 @@ let disposed = false
 onScopeDispose(() => {
   disposed = true
   clearCopyTimeout()
+  stopWaiting()
 })
 
 function clearCopyTimeout() {
   if (copyTimeout) {
     clearTimeout(copyTimeout)
     copyTimeout = null
+  }
+}
+
+function stopWaiting() {
+  waitingForNode.value = false
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
   }
 }
 
@@ -169,20 +294,86 @@ let systemInfoRequested = false
 function loadSystemInfo() {
   if (systemInfoRequested) return
   systemInfoRequested = true
-  const request = queryClient ? queryClient.fetchQuery(systemInfoQuery) : fetchSystemInfo()
+  const fetchFn = typeof panelApi.fetchSystemInfo === 'function' ? panelApi.fetchSystemInfo : null
+  if (!fetchFn) return
+  const request = queryClient ? queryClient.fetchQuery(systemInfoQuery) : fetchFn()
   Promise.resolve(request).then((info) => {
     if (!disposed) systemInfo.value = info
   }).catch(() => {
     systemInfoRequested = false
   })
 }
+
+async function listCurrentNodes() {
+  try {
+    if (typeof panelApi.fetchAgentOptions === 'function') {
+      const page = await panelApi.fetchAgentOptions({ page: 1, pageSize: 200, sort: '-last_seen_at' })
+      return Array.isArray(page?.items) ? page.items : []
+    }
+    if (typeof panelApi.fetchAgentsPage === 'function') {
+      const page = await panelApi.fetchAgentsPage({ page: 1, pageSize: 100, sort: '-last_seen_at' })
+      return Array.isArray(page?.items) ? page.items : []
+    }
+  } catch {
+    // Non-fatal: polling simply skips failed ticks.
+  }
+  return null
+}
+
+async function captureBaselineNodes() {
+  const items = await listCurrentNodes()
+  if (!disposed && Array.isArray(items)) {
+    baselineAgentIds.value = new Set(items.map((item) => String(item?.id || '')).filter(Boolean))
+  }
+}
+
+async function pollForNewOnlineNode() {
+  if (disposed || !waitingForNode.value || pollInFlight || joinedNode.value) return
+  pollInFlight = true
+  try {
+    const items = await listCurrentNodes()
+    if (disposed || !waitingForNode.value || !Array.isArray(items)) return
+    if (!baselineAgentIds.value) {
+      baselineAgentIds.value = new Set(items.map((item) => String(item?.id || '')).filter(Boolean))
+      return
+    }
+    const newcomer = items.find((item) => {
+      const id = String(item?.id || '')
+      if (!id || baselineAgentIds.value.has(id)) return false
+      return item?.online === true || String(item?.status || '').toLowerCase() === 'online'
+    })
+    if (newcomer) {
+      joinedNode.value = newcomer
+      stopWaiting()
+      queryClient?.invalidateQueries?.({ queryKey: ['agents'] })
+      queryClient?.invalidateQueries?.({ queryKey: ['agent-options'] })
+      emit('node-joined', newcomer)
+    }
+  } finally {
+    pollInFlight = false
+  }
+}
+
+function startWaitingForNode() {
+  if (joinedNode.value || waitingForNode.value) return
+  const hasFetcher = typeof panelApi.fetchAgentOptions === 'function' || typeof panelApi.fetchAgentsPage === 'function'
+  if (!hasFetcher) return
+  waitingForNode.value = true
+  if (!baselineAgentIds.value) {
+    void captureBaselineNodes()
+  }
+  pollTimer = setInterval(() => {
+    void pollForNewOnlineNode()
+  }, POLL_NEW_NODE_MS)
+}
+
 watch(() => props.modelValue, (open) => {
   if (open) loadSystemInfo()
 }, { immediate: true })
 
 const activeToken = computed(() => (useOneTimeToken.value
-  ? enrollmentToken.value?.token || ''
-  : systemInfo.value?.master_register_token || ''))
+  ? String(enrollmentToken.value?.token || '').trim()
+  : String(systemInfo.value?.master_register_token || '').trim()))
 
 const origin = () => (typeof window !== 'undefined' ? window.location.origin : '')
 
@@ -224,7 +415,8 @@ const displayCommand = computed(() => {
   if (!activeToken.value) return t('agents.join.tokenNotReady')
   if (selectedPlatform.value === 'windows') {
     const modeFlag = useOneTimeToken.value ? '' : ` -FixedRegisterToken -MasterUrl ${powershellArgument(origin())}`
-    const flags = `-RegisterToken ${powershellArgument(activeToken.value)}${modeFlag} -InstallService`
+    const fwFlag = windowsConfigureFirewall.value ? ' -ConfigureFirewall' : ' -SkipFirewall'
+    const flags = `-RegisterToken ${powershellArgument(activeToken.value)}${modeFlag} -InstallService${fwFlag}`
     if (!caFingerprint.value) {
       return powershellRemoteInvoke(powerShellScriptUrl.value, flags)
     }
@@ -252,7 +444,7 @@ const canCopy = computed(() => Boolean(activeToken.value))
 const statusTone = computed(() => {
   if (useOneTimeToken.value) {
     if (tokenBusy.value) return 'loading'
-    if (tokenError.value || !enrollmentToken.value) return 'error'
+    if (tokenError.value || !activeToken.value) return 'error'
     return 'ok'
   }
   return activeToken.value ? 'ok' : 'error'
@@ -262,8 +454,10 @@ const statusText = computed(() => {
   if (useOneTimeToken.value) {
     if (tokenBusy.value) return t('agents.join.statusCreating')
     if (tokenError.value) return tokenError.value
-    if (enrollmentToken.value) {
-      const expires = new Date(enrollmentToken.value.expires_at).toLocaleString(locale.value)
+    if (activeToken.value) {
+      const rawExp = enrollmentToken.value?.expires_at
+      const date = rawExp ? new Date(rawExp) : null
+      const expires = date && !Number.isNaN(date.getTime()) ? date.toLocaleString(locale.value) : '—'
       return t('agents.join.statusReady', { expires })
     }
     return t('agents.join.statusMissing')
@@ -287,7 +481,12 @@ async function createEnrollmentToken() {
   try {
     const token = await createPkiEnrollmentToken({ scope: 'new_agent' })
     if (request === tokenRequest && props.modelValue && useOneTimeToken.value) {
-      enrollmentToken.value = token
+      if (!token || !String(token.token || '').trim()) {
+        enrollmentToken.value = null
+        tokenError.value = t('agents.join.tokenEmptyError')
+      } else {
+        enrollmentToken.value = token
+      }
     }
   } catch (error) {
     if (request === tokenRequest) tokenError.value = readableTokenError(error)
@@ -307,8 +506,15 @@ watch(() => props.modelValue, (open) => {
   if (open) {
     useOneTimeToken.value = true
     copied.value = false
+    joinedNode.value = null
+    baselineAgentIds.value = null
+    stopWaiting()
     createEnrollmentToken()
+    void captureBaselineNodes()
   } else {
+    stopWaiting()
+    joinedNode.value = null
+    baselineAgentIds.value = null
     resetToken()
   }
 }, { immediate: true })
@@ -325,7 +531,7 @@ function onOneTimeToggle(checked) {
     return
   }
   useOneTimeToken.value = true
-  if (!enrollmentToken.value) createEnrollmentToken()
+  if (!activeToken.value) createEnrollmentToken()
 }
 
 function selectPlatform(id) {
@@ -340,6 +546,22 @@ const platforms = computed(() => [
 ])
 
 const currentSteps = computed(() => platforms.value.find((p) => p.id === selectedPlatform.value)?.steps || [])
+
+function publishWithJoinedNode() {
+  const id = joinedNode.value?.id
+  emit('update:modelValue', false)
+  if (id && router?.push) {
+    router.push({ path: '/services/new', query: { entry_agent_id: id } }).catch(() => {})
+  }
+}
+
+function viewJoinedNode() {
+  const id = joinedNode.value?.id
+  emit('update:modelValue', false)
+  if (id && router?.push) {
+    router.push(`/agents/${encodeURIComponent(id)}`).catch(() => {})
+  }
+}
 
 async function copyCommand() {
   if (!activeToken.value) {
@@ -363,6 +585,7 @@ async function copyCommand() {
     }
     messageStore.success(t('agents.join.copiedToast'))
     copied.value = true
+    startWaitingForNode()
     clearCopyTimeout()
     copyTimeout = setTimeout(() => {
       copyTimeout = null
@@ -378,7 +601,7 @@ async function copyCommand() {
 <style scoped>
 .join-modal {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-4);
 }
 
 .join-platforms {
@@ -421,6 +644,45 @@ async function copyCommand() {
   background: var(--color-bg-surface);
   color: var(--color-primary);
   box-shadow: var(--shadow-xs);
+}
+
+.join-callout-text {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.join-waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border-subtle));
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-50);
+}
+
+.join-waiting__spinner {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+  border-top-color: var(--color-primary);
+  border-radius: var(--radius-full);
+  animation: join-spin 0.8s linear infinite;
+}
+
+.join-waiting__copy {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.join-waiting__copy strong {
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
 }
 
 .join-section {
@@ -472,6 +734,16 @@ async function copyCommand() {
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.join-firewall-toggle {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  cursor: pointer;
 }
 
 .join-token {
@@ -581,6 +853,48 @@ async function copyCommand() {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.45;
+}
+
+.join-mode-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.join-offline {
+  padding: var(--space-2-5) var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.join-offline__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-primary);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.join-offline__body {
+  margin: var(--space-2) 0 0;
+  line-height: 1.55;
+}
+
+@keyframes join-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .join-waiting__spinner {
+    animation: none;
+  }
 }
 
 @media (max-width: 640px) {

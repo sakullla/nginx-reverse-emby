@@ -161,10 +161,26 @@ export default {
       retryGenerate: 'Retry',
       regenerate: 'Regenerate',
       tokenErrorFallback: 'Failed to create one-time enrollment token. Check internal PKI availability and try again.',
+      tokenEmptyError: 'The control plane returned an empty enrollment token. Check internal PKI status and retry.',
       stepsLabel: 'Steps',
       commandNotReadyToast: 'Command is not ready yet',
       copiedToast: 'Copied to clipboard',
       copyFailedToast: 'Copy failed, please select and copy manually',
+      firewallOptionLabel: 'Windows Firewall rule option',
+      firewallOptionAuto: 'Configure inbound Windows Firewall rule (-ConfigureFirewall, requires Administrator, removed on uninstall)',
+      firewallOptionSkip: 'Skip firewall configuration (-SkipFirewall)',
+      windowsModeCompareTitle: 'Administrator Windows Service vs Standard User Scheduled Task',
+      windowsModeService: 'Administrator (Recommended): registers a native Windows Service that starts at boot, recovers automatically on failure, and can configure Windows Firewall rules.',
+      windowsModeTask: 'Non-Administrator: falls back to a user-logon Scheduled Task that runs only while signed in and cannot configure firewall rules or bind restricted ports like 80/443.',
+      offlineGuideToggle: 'Slow network or air-gapped host? View GitHub Releases & offline install guide',
+      offlineGuideBody: 'If the target host has slow access to the control plane or GitHub, download the matching nre-agent binary and SHA256SUMS.txt from GitHub Releases on another machine, place them beside the installer script, and run locally to verify SHA-256 without remote downloads.',
+      waitingTitle: 'Waiting for new node to come online…',
+      waitingDesc: 'Checking every 3 seconds for newly enrolled nodes. Once you run the command on the target host, it will appear here automatically.',
+      stopWaiting: 'Stop waiting',
+      onlineSuccessTitle: 'New node online: {name}',
+      onlineSuccessDesc: 'Node "{name}" is now connected to the control plane and ready to publish services.',
+      publishWithNode: 'Publish a service on this node',
+      viewNodeDetail: 'View node details',
       steps: {
         linux: [
           'Run the command on the target host',
@@ -341,6 +357,16 @@ export default {
         errorFallback: 'Failed to fetch runtime logs',
         emptyLoaded: 'No matching runtime logs',
         emptyIdle: 'Click "Fetch runtime logs" to inspect recent node logs over the task channel.'
+      },
+      capabilities: {
+        title: 'Platform capabilities & boundaries',
+        windowsSandboxTitle: 'Process plugin sandbox is not supported on Windows nodes',
+        windowsSandboxDesc: 'This Windows node natively supports HTTP/HTTPS reverse proxy, L4 TCP/UDP forwarding, Relay tunnels, and WASM policy plugins. Process-sandboxed rpc-service plugins require Linux isolation and can only be deployed to Linux nodes.',
+        coreForwarding: 'HTTP/HTTPS & L4 TCP/UDP forwarding',
+        wasmPolicy: 'WASM policy plugins',
+        processPlugin: 'Process-sandboxed plugins (rpc-service)',
+        supported: 'Supported',
+        linuxOnly: 'Linux only'
       },
       traffic: {
         summaryTitle: 'Usage summary',

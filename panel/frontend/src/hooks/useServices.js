@@ -194,10 +194,18 @@ export function useService(id, options = {}) {
   })
 }
 
-/** Dry run (POST /services/preview). Variables: { input, id? }. Never toasts. */
+/** Dry run (POST /services/preview). Variables: { input, id?, signal? }. Never toasts. */
 export function useServicePreview() {
   return useMutation({
-    mutationFn: ({ input, id } = {}) => api.previewService(input, { id }),
+    mutationFn: ({ input, id, signal } = {}) => api.previewService(input, { id, signal }),
+    onError: (error) => formatServiceMutationError(error)
+  })
+}
+
+/** On-demand form preflight (POST /services/preflight). Variables: { input, signal? }. Never toasts. */
+export function useServicePreflight() {
+  return useMutation({
+    mutationFn: ({ input, signal } = {}) => api.preflightService(input, { signal }),
     onError: (error) => formatServiceMutationError(error)
   })
 }

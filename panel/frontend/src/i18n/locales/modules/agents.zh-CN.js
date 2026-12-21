@@ -161,10 +161,26 @@ export default {
       retryGenerate: '重试生成',
       regenerate: '重新生成',
       tokenErrorFallback: '一次性登记令牌创建失败，请检查内部 PKI 是否可用后重试',
+      tokenEmptyError: '控制面返回了空的登记令牌，请检查内部 PKI 状态后点击重试生成',
       stepsLabel: '执行步骤',
       commandNotReadyToast: '命令尚未就绪',
       copiedToast: '已复制到剪贴板',
       copyFailedToast: '复制失败，请手动选择复制',
+      firewallOptionLabel: 'Windows 防火墙规则选项',
+      firewallOptionAuto: '安装时自动放行入站规则（-ConfigureFirewall，需管理员权限，卸载自动清理）',
+      firewallOptionSkip: '跳过防火墙配置（-SkipFirewall）',
+      windowsModeCompareTitle: '管理员原生服务 vs 普通用户计划任务',
+      windowsModeService: '管理员运行（推荐）：注册为原生 Windows 服务，开机自动在后台常驻、异常自动重启，并支持配置 Windows 防火墙规则。',
+      windowsModeTask: '非管理员运行：自动回退为用户登录计划任务，仅在当前用户登录后运行，无法自动配置防火墙或绑定 80/443 等受限端口。',
+      offlineGuideToggle: '网络较慢或离线环境？查看安装包下载与离线指引',
+      offlineGuideBody: '如果目标主机访问控制面或 GitHub 较慢，可先在可联网设备从 GitHub Releases 下载对应平台的 nre-agent 二进制与 SHA256SUMS.txt，放到与安装脚本相同目录，再通过本地路径运行即可自动校验并跳过远程下载。',
+      waitingTitle: '正在等待新节点上线…',
+      waitingDesc: '已在后台每 3 秒检查新接入的节点，你在目标主机执行命令后这里会自动识别。',
+      stopWaiting: '停止等待',
+      onlineSuccessTitle: '新节点已上线：{name}',
+      onlineSuccessDesc: '节点「{name}」已成功连接到控制面，现在可以直接用它发布服务。',
+      publishWithNode: '立即用此节点发布服务',
+      viewNodeDetail: '查看节点详情',
       steps: {
         linux: [
           '在目标主机上执行命令',
@@ -341,6 +357,16 @@ export default {
         errorFallback: '拉取节点运行日志失败',
         emptyLoaded: '暂无匹配的节点运行日志',
         emptyIdle: '点击“拉取运行日志”通过任务通道实时查看节点最近运行与错误日志'
+      },
+      capabilities: {
+        title: '平台能力与边界',
+        windowsSandboxTitle: 'Windows 节点暂不支持进程插件沙箱',
+        windowsSandboxDesc: '该节点运行在 Windows 平台，原生支持 HTTP/HTTPS 反向代理、L4 TCP/UDP 转发、Relay 中继与 WASM 策略插件；需 Linux 进程隔离沙箱的 rpc-service 扩展插件仅支持部署到 Linux 节点。',
+        coreForwarding: 'HTTP/HTTPS 与 L4 TCP/UDP 转发',
+        wasmPolicy: 'WASM 策略插件',
+        processPlugin: '进程沙箱插件（rpc-service）',
+        supported: '原生支持',
+        linuxOnly: '仅支持 Linux'
       },
       traffic: {
         summaryTitle: '用量概况',

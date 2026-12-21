@@ -239,6 +239,7 @@ import {
   serviceCertificateDisplay,
   serviceCycleTraffic,
   serviceDisplayName,
+  serviceDisplayTags,
   serviceClientAddress,
   serviceKindLabel,
   serviceNeedsUpgradeNodes,
@@ -248,7 +249,7 @@ import {
   servicePortModeLabel
 } from './servicePresenter.js'
 
-const MAX_TAGS = 2
+const MAX_TAGS = 1
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -315,9 +316,9 @@ const upgradeNodeLink = computed(() => {
   return targetId ? serviceAgentRoute(props.service, targetId) : '/agents'
 })
 
-const tags = computed(() => (Array.isArray(props.service?.tags) ? props.service.tags.filter(Boolean) : []))
-const visibleTags = computed(() => tags.value.slice(0, MAX_TAGS))
-const hiddenTags = computed(() => tags.value.slice(MAX_TAGS))
+const displayTags = computed(() => serviceDisplayTags(props.service, MAX_TAGS))
+const visibleTags = computed(() => displayTags.value.visible)
+const hiddenTags = computed(() => displayTags.value.hidden)
 
 const trafficTitle = computed(() => {
   const range = [formatShortDate(traffic.value?.cycleStart), formatShortDate(traffic.value?.cycleEnd)].filter(Boolean).join(' – ')
@@ -464,6 +465,7 @@ function handleMenuSelect(item) {
 }
 
 .svc-row__name {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-primary);
@@ -493,8 +495,8 @@ function handleMenuSelect(item) {
 
 /* Quiet tag styling so the service title remains unmistakably primary. */
 .svc-row__tag {
-  flex-shrink: 0;
-  max-width: 6.5rem;
+  flex-shrink: 1;
+  max-width: 5.5rem;
   padding: 0 0.35rem;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-pill);

@@ -3,7 +3,7 @@
     <div :class="showListenMode ? 'svc-grid-2' : 'svc-grid-1'">
       <ServiceField
         :label="t('serviceFields.portEntry.protocolLabel')"
-        :description="t('serviceFields.portEntry.protocolDesc')"
+        :description="draft.protocol === 'tcp_udp' ? t('serviceWizard.workbench.portModeSwitch.tcpUdpHint') : t('serviceFields.portEntry.protocolDesc')"
         :error="errors['entry.protocol']"
         required
       >
@@ -203,15 +203,20 @@ const props = defineProps({
 
 const { t } = useI18n()
 
-const protocolOptions = [
+const protocolOptions = computed(() => [
   { value: 'tcp', label: 'TCP' },
-  { value: 'udp', label: 'UDP' }
-]
+  { value: 'udp', label: 'UDP' },
+  {
+    value: 'tcp_udp',
+    label: 'TCP + UDP',
+    disabled: props.draft.listen_mode === 'tls_sni' || props.draft.listen_mode === 'proxy'
+  }
+])
 
 const listenModeOptions = computed(() => [
   { value: 'tcp', label: t('serviceFields.portEntry.listenModeTcp') },
-  { value: 'tls_sni', label: t('serviceFields.portEntry.listenModeTlsSni'), disabled: props.draft.protocol === 'udp' },
-  { value: 'proxy', label: t('serviceFields.portEntry.listenModeProxy') }
+  { value: 'tls_sni', label: t('serviceFields.portEntry.listenModeTlsSni'), disabled: props.draft.protocol !== 'tcp' },
+  { value: 'proxy', label: t('serviceFields.portEntry.listenModeProxy'), disabled: props.draft.protocol === 'tcp_udp' }
 ])
 
 const backendPortModeOptions = computed(() => [

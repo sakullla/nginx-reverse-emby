@@ -181,6 +181,7 @@ export function normalizeAgentOption(raw) {
   return {
     id,
     name: text(raw.name) || id,
+    platform: text(raw.platform),
     status,
     online: raw.online === undefined ? status !== 'offline' : raw.online === true,
     mode: text(raw.mode),

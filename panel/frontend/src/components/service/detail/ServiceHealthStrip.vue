@@ -1,8 +1,14 @@
 <template>
   <section class="svc-strip" :aria-label="t('serviceCenter.healthStrip.aria')" data-testid="service-health-strip">
-    <!-- 可访问性 -->
+    <!-- 可访问性 + 传输路径摘要 -->
     <div class="svc-strip__tile" data-testid="health-tile-access">
-      <span class="svc-strip__label">{{ t('serviceCenter.healthStrip.access') }}</span>
+      <div class="svc-strip__label-row">
+        <span class="svc-strip__label">{{ t('serviceCenter.healthStrip.access') }}</span>
+        <span v-if="transportInfo.label || transportInfo.rttMs" class="svc-strip__transport" data-testid="health-strip-transport">
+          <span v-if="transportInfo.label">{{ transportInfo.label }}</span>
+          <span v-if="transportInfo.rttMs" class="svc-strip__rtt">{{ transportInfo.rttMs }} ms</span>
+        </span>
+      </div>
       <div class="svc-strip__value">
         {{ accessDetail.title }}
       </div>
@@ -89,7 +95,8 @@ import {
   serviceAgentRoute,
   serviceCertificateRoute,
   serviceGuidance,
-  serviceNeedsUpgradeNodes
+  serviceNeedsUpgradeNodes,
+  serviceTransportInfo
 } from '../list/servicePresenter.js'
 import { useTrafficSummary, useTrafficTrend } from '../../../hooks/useTraffic.js'
 import { formatBytes, normalizeTrafficTrendPoints } from '../../../utils/trafficStats.js'
@@ -99,6 +106,7 @@ const SPARK_DAYS = 14
 
 const props = defineProps({
   service: { type: Object, required: true },
+  activeTab: { type: String, default: 'overview' },
   trafficStatsEnabled: { type: Boolean, default: true },
   retrying: { type: Boolean, default: false }
 })
@@ -106,6 +114,7 @@ const props = defineProps({
 const emit = defineEmits(['open-tab', 'retry', 'edit', 'check'])
 const { t, locale } = useI18n()
 const accessDetail = computed(() => serviceGuidance(props.service, t, locale.value))
+const transportInfo = computed(() => serviceTransportInfo(props.service, t))
 
 function runAction(item) {
   if (item.action === 'open') emit('open-tab', item.tab)
@@ -196,7 +205,7 @@ const attentionItems = computed(() => {
       to: serviceCertificateRoute(service), actionLabel: t('serviceCenter.guide.viewCert')
     })
   }
-  if (service.cutover) {
+  if (service.cutover && props.activeTab !== 'overview') {
     items.push({
       key: 'cutover', tone, text: t('serviceCenter.healthStrip.cutover'),
       action: 'open', tab: 'overview',
@@ -288,6 +297,21 @@ const attentionItems = computed(() => {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
+}
+
+.svc-strip__transport {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
+.svc-strip__rtt {
+  font-family: var(--font-mono);
+  color: var(--color-text-tertiary);
 }
 
 .svc-strip__trend-cue {

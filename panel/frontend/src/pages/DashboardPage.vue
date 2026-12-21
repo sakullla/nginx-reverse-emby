@@ -18,6 +18,50 @@
       :loaded="onboardingLoaded"
     />
 
+    <!-- Quick-start scenario grid shown in zero-service empty state to eliminate lower-page blank space -->
+    <section
+      v-if="zeroServices && !onboardingState.dismissed && !agentsLoadError"
+      class="dashboard__quickstart"
+      :aria-label="t('overview.onboarding.quickStartTitle')"
+      data-testid="dashboard-quick-start"
+    >
+      <div class="dashboard__quickstart-head">
+        <h3 class="dashboard__quickstart-title">{{ t('overview.onboarding.quickStartTitle') }}</h3>
+        <p class="dashboard__quickstart-desc">{{ t('overview.onboarding.quickStartDesc') }}</p>
+      </div>
+      <div class="dashboard__quickstart-grid">
+        <RouterLink class="dashboard__quickstart-card" :to="{ path: '/services/new', query: { kind: 'web' } }" data-testid="dashboard-quick-web">
+          <span class="dashboard__quickstart-icon i-ph-globe" aria-hidden="true"></span>
+          <strong class="dashboard__quickstart-card-title">{{ t('overview.onboarding.quickWebTitle') }}</strong>
+          <p class="dashboard__quickstart-card-desc">{{ t('overview.onboarding.quickWebDesc') }}</p>
+          <span class="dashboard__quickstart-cta">
+            {{ t('overview.emptyServicesWeb') }}
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </span>
+        </RouterLink>
+
+        <RouterLink class="dashboard__quickstart-card" :to="{ path: '/services/new', query: { kind: 'port' } }" data-testid="dashboard-quick-port">
+          <span class="dashboard__quickstart-icon i-ph-plugs-connected" aria-hidden="true"></span>
+          <strong class="dashboard__quickstart-card-title">{{ t('overview.onboarding.quickPortTitle') }}</strong>
+          <p class="dashboard__quickstart-card-desc">{{ t('overview.onboarding.quickPortDesc') }}</p>
+          <span class="dashboard__quickstart-cta">
+            {{ t('overview.emptyServicesPort') }}
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </span>
+        </RouterLink>
+
+        <RouterLink class="dashboard__quickstart-card" to="/agents" data-testid="dashboard-quick-nodes">
+          <span class="dashboard__quickstart-icon i-ph-hard-drives" aria-hidden="true"></span>
+          <strong class="dashboard__quickstart-card-title">{{ t('overview.onboarding.quickNodeTitle') }}</strong>
+          <p class="dashboard__quickstart-card-desc">{{ t('overview.onboarding.quickNodeDesc') }}</p>
+          <span class="dashboard__quickstart-cta">
+            {{ t('overview.onboarding.quickNodeAction') }}
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </span>
+        </RouterLink>
+      </div>
+    </section>
+
     <!-- No services and the checklist was skipped: keep publishing one click away -->
     <SectionCard
       v-if="showEmptyServicesGuide && !nodeIssue"
@@ -113,6 +157,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
 import { useSystemInfo } from '../hooks/useSystemInfo'
@@ -334,6 +379,99 @@ const heroCerts = computed(() => ({
 .dashboard__btn-icon {
   width: 1rem;
   height: 1rem;
+}
+
+.dashboard__quickstart {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.dashboard__quickstart-head {
+  display: grid;
+  gap: 2px;
+}
+
+.dashboard__quickstart-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.dashboard__quickstart-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.dashboard__quickstart-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3-5);
+  min-width: 0;
+}
+
+.dashboard__quickstart-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
+}
+
+.dashboard__quickstart-card:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
+  transform: translateY(-1px);
+}
+
+.dashboard__quickstart-card:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.dashboard__quickstart-icon {
+  width: 1.375rem;
+  height: 1.375rem;
+  color: var(--color-primary);
+}
+
+.dashboard__quickstart-card-title {
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.dashboard__quickstart-card-desc {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+
+.dashboard__quickstart-cta {
+  margin-top: auto;
+  padding-top: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-primary);
+}
+
+@media (max-width: 900px) {
+  .dashboard__quickstart-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 640px) {

@@ -89,8 +89,11 @@ export async function fetchSystemInfo() {
   if (isDev) {
     await sleep()
     const flags = readDevMockFlags()
+    const isWindowsPanel = flags.windowsPanel === true
     return {
       role: 'master',
+      platform: isWindowsPanel ? 'windows/amd64' : 'linux/amd64',
+      process_plugin_sandbox_available: !isWindowsPanel,
       local_apply_runtime: 'go-agent',
       default_agent_id: 'local',
       local_agent_enabled: true,

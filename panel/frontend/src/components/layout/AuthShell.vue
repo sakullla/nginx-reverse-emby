@@ -24,41 +24,30 @@
             <div class="auth-schematic__bar">
               <span class="auth-schematic__status">
                 <span class="auth-schematic__pulse"></span>
-                <span>{{ variant === 'setup' ? 'CONTROL PLANE · BOOTSTRAP' : 'EDGE ROUTING · HTTP / L4' }}</span>
+                <span>{{ variant === 'setup' ? t('setup.diagramTitle') : 'EDGE ROUTING · HTTP / L4' }}</span>
               </span>
-              <span class="auth-schematic__chip">{{ variant === 'setup' ? '0600 VAULT' : 'TLS 1.3' }}</span>
+              <span class="auth-schematic__chip">{{ variant === 'setup' ? t('setup.diagramBadge') : 'TLS 1.3' }}</span>
             </div>
 
-            <svg
-              v-if="variant === 'setup'"
-              class="auth-schematic__svg"
-              viewBox="0 0 460 132"
-              fill="none"
-              focusable="false"
-            >
-              <line class="schematic-guide" x1="132" y1="66" x2="172" y2="66" />
-              <line class="schematic-guide schematic-guide--active" x1="288" y1="66" x2="328" y2="66" />
-              <polygon class="schematic-arrow" points="168,62 174,66 168,70" />
-              <polygon class="schematic-arrow schematic-arrow--active" points="324,62 330,66 324,70" />
-
-              <rect class="schematic-node" x="16" y="30" width="116" height="72" rx="10" />
-              <path class="schematic-glyph" d="M32 54l6 5-6 5M42 66h12" />
-              <text class="schematic-label" x="32" y="84">SETUP CODE</text>
-              <text class="schematic-meta" x="32" y="95">32-HEX · ONCE</text>
-
-              <rect class="schematic-core" x="172" y="24" width="116" height="84" rx="12" />
-              <rect class="schematic-core-badge" x="186" y="38" width="28" height="28" rx="7" />
-              <path class="schematic-core-glyph" d="M193 52h5c1.5 0 2.2-.7 3-2l.8-1.5c.7-1.2 1.4-1.9 3-1.9h1.2M198 52c1.5 0 2.2.7 3 2l.8 1.5c.7 1.2 1.4 1.9 3 1.9h1.2M198 52h8" />
-              <circle class="schematic-core-dot" cx="193" cy="52" r="1.7" />
-              <text class="schematic-label schematic-label--core" x="186" y="84">SECRET VAULT</text>
-              <text class="schematic-meta" x="186" y="96">256-BIT KEYS</text>
-
-              <rect class="schematic-node" x="328" y="30" width="116" height="72" rx="10" />
-              <circle class="schematic-ok-ring" cx="350" cy="57" r="10" />
-              <path class="schematic-ok-check" d="M346 57l2.8 2.8 5.4-5.6" />
-              <text class="schematic-label" x="344" y="84">CONTROL PLANE</text>
-              <text class="schematic-meta" x="344" y="95">LOCKED · READY</text>
-            </svg>
+            <div v-if="variant === 'setup'" class="auth-setup-flow">
+              <div class="auth-setup-flow__node">
+                <span class="auth-setup-flow__icon i-ph-key" aria-hidden="true"></span>
+                <strong class="auth-setup-flow__title">{{ t('setup.diagramStep1') }}</strong>
+                <span class="auth-setup-flow__sub">{{ t('setup.diagramStep1Sub') }}</span>
+              </div>
+              <span class="auth-setup-flow__arrow i-ph-arrow-right" aria-hidden="true"></span>
+              <div class="auth-setup-flow__node auth-setup-flow__node--accent">
+                <span class="auth-setup-flow__icon i-ph-shield-check" aria-hidden="true"></span>
+                <strong class="auth-setup-flow__title">{{ t('setup.diagramStep2') }}</strong>
+                <span class="auth-setup-flow__sub">{{ t('setup.diagramStep2Sub') }}</span>
+              </div>
+              <span class="auth-setup-flow__arrow i-ph-arrow-right" aria-hidden="true"></span>
+              <div class="auth-setup-flow__node">
+                <span class="auth-setup-flow__icon i-ph-check-circle" aria-hidden="true"></span>
+                <strong class="auth-setup-flow__title">{{ t('setup.diagramStep3') }}</strong>
+                <span class="auth-setup-flow__sub">{{ t('setup.diagramStep3Sub') }}</span>
+              </div>
+            </div>
 
             <svg
               v-else
@@ -208,17 +197,11 @@ const { t } = useI18n()
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background:
-    radial-gradient(
-      circle at 14% 12%,
-      color-mix(in srgb, var(--color-primary) 12%, transparent) 0%,
-      transparent 52%
-    ),
-    linear-gradient(
-      180deg,
-      transparent 0%,
-      color-mix(in srgb, var(--color-bg-sunken) 45%, transparent) 100%
-    );
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-bg-sunken) 35%, transparent) 100%
+  );
 }
 
 .auth-showcase__inner {
@@ -364,6 +347,58 @@ const { t } = useI18n()
   height: auto;
   padding: var(--space-2) var(--space-2) var(--space-2-5);
   box-sizing: border-box;
+}
+
+.auth-setup-flow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3-5);
+}
+
+.auth-setup-flow__node {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.auth-setup-flow__node--accent {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
+  background: var(--color-primary-50);
+}
+
+.auth-setup-flow__icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--color-text-secondary);
+  margin-bottom: 2px;
+}
+
+.auth-setup-flow__node--accent .auth-setup-flow__icon {
+  color: var(--color-primary);
+}
+
+.auth-setup-flow__title {
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+
+.auth-setup-flow__sub {
+  color: var(--color-text-tertiary);
+  font-size: 0.6875rem;
+}
+
+.auth-setup-flow__arrow {
+  flex-shrink: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--color-text-muted);
 }
 
 .schematic-node {

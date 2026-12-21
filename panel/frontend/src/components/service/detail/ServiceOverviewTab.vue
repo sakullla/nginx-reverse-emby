@@ -121,6 +121,15 @@
             :title="failureBannerTitle"
             data-testid="overview-status-banner"
           >
+            <p v-if="service.listen_error?.summary" class="svc-overview__callout-body" data-testid="overview-listen-error">
+              {{ service.listen_error.summary }}
+            </p>
+            <CopyField
+              v-if="service.listen_error?.command"
+              :value="service.listen_error.command"
+              :label="t('serviceCenter.diagnostics.actions.copyCommand')"
+              mono
+            />
             <details v-if="service.status_reason" class="svc-overview__callout-body">
               <summary>{{ t('serviceCenter.guide.techReason') }}</summary>
               <p>{{ service.status_reason }}</p>
@@ -183,6 +192,23 @@
             {{ pathInfo.label }}
           </BaseBadge>
           <BaseBadge
+            v-if="transportInfo.label"
+            :tone="transportInfo.tone"
+            size="sm"
+            data-testid="overview-transport-badge"
+          >
+            {{ transportInfo.label }}
+          </BaseBadge>
+          <BaseBadge
+            v-if="transportInfo.rttMs"
+            :tone="transportInfo.rttMs >= 150 ? 'warning' : 'neutral'"
+            size="sm"
+            mono
+            data-testid="overview-rtt-badge"
+          >
+            {{ transportInfo.rttMs }} ms
+          </BaseBadge>
+          <BaseBadge
             v-if="isPathHealthy"
             tone="success"
             size="sm"
@@ -204,13 +230,48 @@
 
       <ServiceTopologyDiagram :service="service" :agents="agents" embedded />
 
+      <!-- Weak-network performance hint with one-click relay transport tuning -->
+      <BaseCallout
+        v-if="performanceHint"
+        :tone="performanceHint.severity === 'warning' ? 'warning' : 'info'"
+        compact
+        :title="t('serviceCenter.overview.performanceHintTitle')"
+        data-testid="overview-performance-hint"
+      >
+        <p class="svc-overview__callout-body">{{ performanceHint.message }}</p>
+        <template v-if="canTuneRelayListener" #actions>
+          <BaseButton
+            v-if="performanceHint.recommended_mode === 'quic'"
+            variant="secondary"
+            size="sm"
+            :loading="tuningRelay === 'quic'"
+            :disabled="Boolean(tuningRelay)"
+            data-testid="overview-switch-quic-btn"
+            @click="applyRelayTuning({ transport_mode: 'quic' }, 'quic')"
+          >
+            {{ t('serviceCenter.overview.switchToQuic') }}
+          </BaseButton>
+          <BaseButton
+            v-if="performanceHint.recommended_mode === 'quic' || performanceHint.recommended_mode === 'relay_acceleration'"
+            variant="secondary"
+            size="sm"
+            :loading="tuningRelay === 'accel'"
+            :disabled="Boolean(tuningRelay)"
+            data-testid="overview-enable-accel-btn"
+            @click="applyRelayTuning({ relay_acceleration: true }, 'accel')"
+          >
+            {{ t('serviceCenter.overview.enableAccel') }}
+          </BaseButton>
+        </template>
+      </BaseCallout>
+
       <!-- Health signals strip: Certificate + Backend reachability -->
       <div
-        v-if="certInfo.applicable || reachability"
+        v-if="showCertSignal || reachability"
         class="svc-overview__signals"
         data-testid="overview-health-signals"
       >
-        <div v-if="certInfo.applicable" class="svc-overview__signal" data-testid="overview-cert-status">
+        <div v-if="showCertSignal" class="svc-overview__signal" data-testid="overview-cert-status">
           <span class="svc-overview__label">{{ t('serviceCenter.fields.certificate') }}</span>
           <BaseBadge :tone="certInfo.tone" size="sm">{{ certInfo.label }}</BaseBadge>
           <RouterLink class="svc-overview__disclosure" :to="serviceCertificateRoute(service)" data-testid="overview-open-certificate">
@@ -341,6 +402,8 @@ import { BaseBadge, BaseButton, BaseCallout, CopyField, SectionCard } from '../.
 import ServiceTopologyDiagram from './ServiceTopologyDiagram.vue'
 import { serviceReachability } from './serviceHealth.js'
 import { useI18n } from '../../../i18n'
+import { updateRelayListener } from '../../../api'
+import { messageStore } from '../../../stores/messages.js'
 import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import {
   serviceAgentRoute,
@@ -355,7 +418,8 @@ import {
   serviceKindLabel,
   serviceNeedsUpgradeNodes,
   servicePathInfo,
-  servicePortModeLabel
+  servicePortModeLabel,
+  serviceTransportInfo
 } from '../list/servicePresenter.js'
 
 const props = defineProps({
@@ -366,7 +430,7 @@ const props = defineProps({
   cancellingCutover: { type: Boolean, default: false }
 })
 
-defineEmits(['retry', 'complete-cutover', 'cancel-cutover', 'open-tab'])
+const emit = defineEmits(['retry', 'complete-cutover', 'cancel-cutover', 'open-tab', 'refresh'])
 
 const slots = useSlots()
 const { locale, t } = useI18n()
@@ -374,6 +438,7 @@ const { locale, t } = useI18n()
 const verifyOpen = ref(false)
 const verifyPanelId = `svc-overview-verify-${useId()}`
 const showAllIssues = ref(false)
+const tuningRelay = ref('')
 
 const hasTrafficSlot = computed(() => Boolean(slots.traffic))
 const verifyCommand = computed(() => serviceConnectivityCommand(props.service, props.agents))
@@ -432,7 +497,25 @@ const troubleshootingGuide = computed(() => {
 })
 
 const pathInfo = computed(() => servicePathInfo(props.service, t))
+const transportInfo = computed(() => serviceTransportInfo(props.service, t))
+const performanceHint = computed(() => props.service?.performance_hint || props.service?.path?.performance_hint || null)
+const canTuneRelayListener = computed(() => Boolean(performanceHint.value?.listener_id && performanceHint.value?.listener_agent_id))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
+const showCertSignal = computed(() => certInfo.value.applicable && certInfo.value.state !== 'unknown')
+
+async function applyRelayTuning(patch, key) {
+  if (!canTuneRelayListener.value || tuningRelay.value) return
+  tuningRelay.value = key
+  try {
+    await updateRelayListener(performanceHint.value.listener_agent_id, performanceHint.value.listener_id, patch)
+    messageStore.success(t('serviceCenter.overview.relayUpdatedToast'))
+    emit('refresh')
+  } catch {
+    messageStore.error(t('serviceCenter.overview.relayUpdateFailedToast'))
+  } finally {
+    tuningRelay.value = ''
+  }
+}
 
 const hasUnhealthyNode = computed(() => {
   const nodes = Array.isArray(props.service?.nodes) ? props.service.nodes : []

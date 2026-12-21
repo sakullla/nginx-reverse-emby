@@ -141,7 +141,21 @@ export default {
       stepVerifyOpen: '打开访问地址',
       stepVerifyInspect: '查看服务详情',
       stepVerifyConfirm: '我已确认可访问',
-      stepVerifyConfirmed: '已确认客户端访问'
+      stepVerifyConfirmed: '已确认客户端访问',
+      stepLabels: {
+        node: '节点就绪',
+        service: '发布服务',
+        verify: '外部验证'
+      },
+      quickStartTitle: '常用起步场景',
+      quickStartDesc: '选一个常见场景直接进入配置，或先接入更多机器。',
+      quickWebTitle: '用域名访问 Emby / NAS / 网站',
+      quickWebDesc: '自动准备 HTTPS 证书，支持媒体流加速与内网穿透。',
+      quickPortTitle: '转发游戏 / SSH / 数据库端口',
+      quickPortDesc: '支持单端口、端口段与 TCP+UDP 同步转发。',
+      quickNodeTitle: '接入远程服务器或家庭电脑',
+      quickNodeDesc: '支持 Linux、macOS 与 Windows 一键加入节点。',
+      quickNodeAction: '管理或加入节点'
     },
     traffic: {
       loading: '流量统计加载中',

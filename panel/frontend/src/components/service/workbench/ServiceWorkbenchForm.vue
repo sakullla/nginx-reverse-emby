@@ -346,6 +346,13 @@
       @jump-field="jumpToField"
     />
 
+    <!-- On-demand preflight: backend reachability, DNS check & OS-aware firewall reminder -->
+    <ServicePreflightPanel
+      :draft="draft"
+      :input="candidateInput"
+      :entry-agent="entryMachine"
+    />
+
     <button
       v-if="mode === 'create'"
       type="button"
@@ -756,7 +763,9 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { prefetchAgentOptions } from '../../../hooks/useAgentOptions'
 import { useAuthState } from '../../../context/useAuthState'
 import ServicePathPreviewBar from './ServicePathPreviewBar.vue'
+import ServicePreflightPanel from './ServicePreflightPanel.vue'
 import ServiceConfirmSaveModal from './ServiceConfirmSaveModal.vue'
+import { formatServiceProtocol } from '../../../api/serviceModel'
 import { useI18n } from '../../../i18n'
 
 const GROUP_SECTION_IDS = Object.freeze({
@@ -1374,7 +1383,7 @@ const createSummary = computed(() => {
   const rangeEnd = draft.port_range_enabled && draft.listen_port_end ? '-' + draft.listen_port_end : ''
   const access = isWeb
     ? composeFrontendUrl(draft.frontend_protocol, draft.frontend_host)
-    : [String(draft.protocol || 'tcp').toUpperCase(), String(draft.listen_port || '') + rangeEnd].join(' ')
+    : [formatServiceProtocol(draft.protocol), String(draft.listen_port || '') + rangeEnd].join(' ')
   const backends = candidateInput.value.backends || []
   const first = backends[0]
   if (first) {
@@ -2108,12 +2117,18 @@ defineExpose({
 }
 
 .svc-wb__footer-wrap {
+  position: static;
+  display: grid;
+  margin-top: var(--space-2);
+  background: var(--wb-surface);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.svc-wb--in-drawer .svc-wb__footer-wrap {
   position: sticky;
   bottom: 0;
   z-index: 2;
-  display: grid;
-  background: var(--wb-surface);
-  border-top: 1px solid var(--color-border-subtle);
+  margin: var(--space-3) calc(-1 * var(--space-5)) 0;
   box-shadow: 0 -6px 16px -8px rgb(var(--shadow-color) / var(--shadow-alpha-md));
 }
 
@@ -2278,10 +2293,7 @@ defineExpose({
 .svc-wb--in-drawer {
   --wb-surface: var(--color-bg-surface-raised);
   padding: var(--space-5) var(--space-5) 0;
-}
-
-.svc-wb--in-drawer .svc-wb__footer-wrap {
-  margin: 0 calc(-1 * var(--space-5));
+  scroll-padding-bottom: 5.5rem;
 }
 
 .svc-wb--in-drawer .svc-wb__changes-panel {

@@ -6,9 +6,16 @@ import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const createPkiEnrollmentToken = vi.fn()
 const fetchSystemInfo = vi.fn()
+const fetchAgentOptions = vi.fn()
+const routerPush = vi.fn().mockResolvedValue()
 
 vi.mock('../../api', () => ({
-  fetchSystemInfo: (...args) => fetchSystemInfo(...args)
+  fetchSystemInfo: (...args) => fetchSystemInfo(...args),
+  fetchAgentOptions: (...args) => fetchAgentOptions(...args)
+}))
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: routerPush })
 }))
 
 vi.mock('../../api/pki', () => ({
@@ -51,6 +58,9 @@ beforeEach(() => {
   createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   fetchSystemInfo.mockReset()
   fetchSystemInfo.mockResolvedValue({ master_register_token: 'fixed-token' })
+  fetchAgentOptions.mockReset()
+  fetchAgentOptions.mockResolvedValue({ items: [{ id: 'local', name: 'Local', online: true, status: 'online' }], total: 1 })
+  routerPush.mockReset().mockResolvedValue()
 })
 
 afterEach(() => {
@@ -200,6 +210,68 @@ describe('AgentJoinModal', () => {
     await flushPromises()
     expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(2)
     expect(wrapper.get('.join-command-line').text()).toContain("--register-token 'retry-token'")
+  })
+
+  it('reports an explicit error when enrollment API returns an empty token object', async () => {
+    createPkiEnrollmentToken.mockResolvedValueOnce({ token: '' })
+    const wrapper = mountModal()
+    await open(wrapper)
+
+    expect(wrapper.get('[data-testid="agents-join-status"]').classes()).toContain('join-status--error')
+    expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('空的登记令牌')
+    expect(wrapper.get('[data-testid="agents-join-copy"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="agents-join-regenerate"]').text()).toContain('重试')
+  })
+
+  it('toggles Windows firewall flag, shows Service vs Task comparison & offline guide, and detects a new online node after copy', async () => {
+    vi.useFakeTimers()
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: vi.fn().mockResolvedValue() }
+      })
+      Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
+
+      createPkiEnrollmentToken.mockResolvedValue({
+        token: 'win-tok-123',
+        expires_at: '2030-01-01T00:00:00Z'
+      })
+      fetchAgentOptions
+        .mockResolvedValueOnce({ items: [{ id: 'local', name: 'Local', online: true, status: 'online' }], total: 1 })
+        .mockResolvedValueOnce({
+          items: [
+            { id: 'local', name: 'Local', online: true, status: 'online' },
+            { id: 'win-home-01', name: '家庭 Windows 主机', online: true, status: 'online' }
+          ],
+          total: 2
+        })
+
+      const wrapper = mountModal()
+      await open(wrapper)
+      await platformTab(wrapper, 'Windows').trigger('click')
+      await nextTick()
+
+      expect(wrapper.get('.join-command-line').text()).toContain('-ConfigureFirewall')
+      expect(wrapper.find('[data-testid="agents-join-windows-modes"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agents-join-offline-guide"]').exists()).toBe(true)
+
+      await wrapper.get('[data-testid="agents-join-windows-firewall-checkbox"]').setValue(false)
+      await nextTick()
+      expect(wrapper.get('.join-command-line').text()).toContain('-SkipFirewall')
+
+      await wrapper.get('[data-testid="agents-join-copy"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="agents-join-waiting"]').exists()).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(3100)
+      await flushPromises()
+
+      expect(wrapper.get('[data-testid="agents-join-online-success"]').text()).toContain('家庭 Windows 主机')
+      await wrapper.get('[data-testid="agents-join-publish-btn"]').trigger('click')
+      expect(routerPush).toHaveBeenCalledWith({ path: '/services/new', query: { entry_agent_id: 'win-home-01' } })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

@@ -118,7 +118,7 @@ describe('api facade', () => {
     const devRuntime = await vi.importActual('./devRuntime.js')
     const runtime = await vi.importActual('./runtime.js')
     const serviceFunctions = [
-      'fetchServicesPage', 'fetchAllServices', 'fetchService', 'previewService', 'createService', 'updateService',
+      'fetchServicesPage', 'fetchAllServices', 'fetchService', 'previewService', 'preflightService', 'createService', 'updateService',
       'patchService', 'deleteService', 'retryService', 'diagnoseService', 'completeServiceCutover',
       'cancelServiceCutover', 'batchServices'
     ]

@@ -31,6 +31,7 @@ export {
   fetchAllServices,
   fetchService,
   previewService,
+  preflightService,
   createService,
   updateService,
   patchService,

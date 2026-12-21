@@ -135,7 +135,7 @@ describe('dev mock agents list contract', () => {
     const offline = await mocks.fetchAgentsPage({ status: 'offline', page: 1, pageSize: 100 })
 
     expect(first.items).toHaveLength(5)
-    expect(Object.keys(first.items[0]).sort()).toEqual(['host', 'id', 'last_seen', 'mode', 'name', 'online', 'status', 'tags'])
+    expect(Object.keys(first.items[0]).sort()).toEqual(['host', 'id', 'last_seen', 'mode', 'name', 'online', 'platform', 'status', 'tags'])
     expect(second.items[0].id).not.toBe(first.items[0].id)
     expect(first.total).toBe(second.total)
     expect(byIds.items.map((item) => item.id).sort()).toEqual(['edge-2', 'local'])

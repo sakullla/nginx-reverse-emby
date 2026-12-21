@@ -16,6 +16,7 @@ import {
   buildServiceBatchInput,
   buildServiceListParams,
   normalizeServiceError,
+  normalizeServicePreflight,
   normalizeServiceView,
   serviceNeedsAttention
 } from '../../serviceModel.js'
@@ -125,7 +126,9 @@ function webSeed(index, agent, id) {
     routing: { path_mode: 'auto' },
     options: { proxy_redirect: true, pass_proxy_headers: true },
     revision: 1,
-    state: {},
+    state: https
+      ? { certificate: { state: 'ready', domain: host, not_after: '2027-06-01', checked_at: SEED_TIME } }
+      : {},
     created_at: SEED_TIME,
     updated_at: SEED_TIME
   }
@@ -430,6 +433,55 @@ function deriveStatus(service, nodes) {
   return { status: 'active', reason: '' }
 }
 
+function agentPlatform(agent) {
+  if (!agent) return ''
+  if (agent.platform) return String(agent.platform)
+  if (agent.runtime_package_platform) return `${agent.runtime_package_platform}/${agent.runtime_package_arch || 'amd64'}`
+  return ''
+}
+
+function isWindowsPlatform(platform) {
+  return String(platform || '').toLowerCase().startsWith('windows')
+}
+
+function buildMockFirewallCommand(service, platform) {
+  const specs = []
+  if (service.kind === 'web') {
+    const raw = text(service.entry?.frontend_url)
+    let port = 0
+    try {
+      const parsed = new URL(raw)
+      port = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80)
+    } catch {
+      port = 0
+    }
+    if (port > 0) {
+      specs.push({ proto: 'TCP', ports: String(port) })
+      if (service.entry?.http3_enabled) specs.push({ proto: 'UDP', ports: String(port) })
+      if (service.entry?.redirect_http_to_https && port !== 80) specs.push({ proto: 'TCP', ports: '80' })
+    }
+  } else if (service.kind === 'port' && Number(service.entry?.listen_port) > 0) {
+    const start = Number(service.entry.listen_port)
+    const end = Number(service.entry.listen_port_end) || 0
+    const ports = end > start ? `${start}-${end}` : String(start)
+    const proto = text(service.entry?.protocol).toLowerCase() || 'tcp'
+    if (proto === 'udp') specs.push({ proto: 'UDP', ports })
+    else if (proto === 'tcp_udp') {
+      specs.push({ proto: 'TCP', ports })
+      specs.push({ proto: 'UDP', ports })
+    } else specs.push({ proto: 'TCP', ports })
+  }
+  if (!specs.length) return ''
+  if (isWindowsPlatform(platform)) {
+    return specs
+      .map((s) => `New-NetFirewallRule -DisplayName "NRE-Service-${service.id || 0}-${s.proto}-${s.ports}" -Direction Inbound -Protocol ${s.proto} -LocalPort ${s.ports} -Action Allow`)
+      .join('; ')
+  }
+  return specs
+    .map((s) => `sudo ufw allow ${s.ports.replace('-', ':')}/${s.proto.toLowerCase()}`)
+    .join(' && ')
+}
+
 function pathView(service) {
   const requested = service.routing?.path_mode || 'auto'
   const relay = Array.isArray(service.routing?.relay_layers) && service.routing.relay_layers.length > 0
@@ -438,13 +490,98 @@ function pathView(service) {
   const summary = mode === 'relay'
     ? `${service.entry_agent_id} → relay → ${service.service_agent_id || service.entry_agent_id}`
     : `${service.entry_agent_id} → backend`
+  let transportMode = mode === 'direct' ? 'direct' : 'tls_tcp'
+  let relayAcceleration = false
+  let primaryListener = null
+  if (mode === 'relay' || mode === 'custom') {
+    for (const layer of service.routing?.relay_layers || []) {
+      for (const id of layer) {
+        const row = mockRelayListenerById(id)
+        if (!row) continue
+        if (!primaryListener) primaryListener = row
+        if (row.transport_mode) transportMode = String(row.transport_mode).toLowerCase()
+        if (row.relay_acceleration) relayAcceleration = true
+      }
+    }
+  }
+  const observedRtt = Number(service.state?.observed_rtt_ms) || (mode === 'relay' ? 185 : 14)
+  let performanceHint = null
+  if (observedRtt >= 150 && (mode === 'relay' || mode === 'custom') && transportMode === 'tls_tcp' && !relayAcceleration) {
+    performanceHint = {
+      code: 'relay_tcp_weak_network',
+      severity: 'warning',
+      observed_rtt_ms: observedRtt,
+      recommended_mode: 'quic',
+      listener_id: primaryListener?.id || 0,
+      listener_agent_id: primaryListener?.agent_id || '',
+      message: `High latency (${observedRtt}ms) observed over TLS-TCP relay; switching the relay listener to QUIC or enabling multi-channel relay acceleration can improve weak-network stability.`
+    }
+  }
   return {
     requested,
     mode,
+    transport_mode: transportMode,
+    relay_acceleration: relayAcceleration,
+    observed_rtt_ms: observedRtt,
+    ...(performanceHint ? { performance_hint: performanceHint } : {}),
     summary,
     determined: !(requested === 'auto' && udp),
     reason: requested === 'auto' && udp ? 'UDP reachability cannot be probed; direct path is used' : ''
   }
+}
+
+function buildMockRemediations(view) {
+  const list = []
+  if (view.certificate?.state === 'error') {
+    list.push({
+      id: 'retry_certificate',
+      action: 'retry_certificate',
+      priority: 'primary',
+      title: 'Retry certificate issuance',
+      description: 'Re-run certificate issuance after verifying DNS and port 80/DNS credentials.',
+      params: { service_id: view.id, certificate_id: view.certificate.certificate_id || 0 }
+    })
+  }
+  if (view.nodes?.some((n) => n.state === 'failed')) {
+    list.push({
+      id: 'retry_apply',
+      action: 'retry_apply',
+      priority: 'primary',
+      title: 'Retry configuration push',
+      description: 'Re-push the service configuration to affected nodes.',
+      params: { service_id: view.id }
+    })
+  }
+  if (view.performance_hint?.recommended_mode === 'quic') {
+    list.push({
+      id: 'switch_relay_quic',
+      action: 'switch_relay_transport',
+      priority: 'secondary',
+      title: 'Switch relay to QUIC',
+      description: view.performance_hint.message,
+      params: { service_id: view.id, listener_id: view.performance_hint.listener_id, agent_id: view.performance_hint.listener_agent_id, transport_mode: 'quic' }
+    })
+    list.push({
+      id: 'enable_relay_acceleration',
+      action: 'enable_relay_acceleration',
+      priority: 'secondary',
+      title: 'Enable multi-channel relay acceleration',
+      description: 'Enable bonded multi-channel acceleration for high-latency or lossy links.',
+      params: { service_id: view.id, listener_id: view.performance_hint.listener_id, agent_id: view.performance_hint.listener_agent_id, relay_acceleration: true }
+    })
+  }
+  const fwCmd = buildMockFirewallCommand(view, view.entry_agent_platform)
+  if (fwCmd && view.enabled && view.status !== 'deleting') {
+    list.push({
+      id: 'copy_firewall_command',
+      action: 'copy_command',
+      priority: 'secondary',
+      title: isWindowsPlatform(view.entry_agent_platform) ? 'Copy Windows Defender Firewall command' : 'Copy firewall allow command',
+      description: 'Allow inbound traffic on the entry node firewall.',
+      command: fwCmd
+    })
+  }
+  return list
 }
 
 function present(service) {
@@ -491,12 +628,18 @@ function present(service) {
     })
   }
   const cutover = service.state?.cutover
+  const entryAgent = agentById(service.entry_agent_id)
+  const entryPlatform = agentPlatform(entryAgent)
+  const path = pathView(service)
   const view = {
     ...clone(service),
+    entry_agent_platform: entryPlatform,
+    observed_rtt_ms: path.observed_rtt_ms,
+    ...(path.performance_hint ? { performance_hint: path.performance_hint } : {}),
     status,
     status_reason: reason,
-    path: pathView(service),
-    nodes,
+    path,
+    nodes: nodes.map((n) => ({ ...n, platform: agentPlatform(agentById(n.agent_id)) })),
     checks
   }
   delete view.state?.mock_pending
@@ -517,6 +660,7 @@ function present(service) {
       started_at: cutover.started_at || ''
     }
   }
+  view.remediations = buildMockRemediations(view)
   return normalizeServiceView(view)
 }
 
@@ -718,14 +862,20 @@ function validateInput(input = {}, excludeId = null) {
     const protocol = text(entry.protocol).toLowerCase()
     const mode = text(entry.listen_mode).toLowerCase() || 'tcp'
     const [start, end] = portRange(entry)
-    if (!['tcp', 'udp'].includes(protocol)) errors.push({ field: 'entry.protocol', message: 'protocol must be tcp or udp' })
+    if (!['tcp', 'udp', 'tcp_udp'].includes(protocol)) errors.push({ field: 'entry.protocol', message: 'protocol must be tcp, udp or tcp_udp' })
     if (!(start >= 1 && start <= 65535)) errors.push({ field: 'entry.listen_port', message: 'listen port must be 1-65535' })
     if (end - start + 1 > PORT_RANGE_LIMIT) errors.push({ field: 'entry.listen_port_end', message: `a port range covers at most ${PORT_RANGE_LIMIT} ports` })
     if (mode === 'tls_sni' && protocol !== 'tcp') errors.push({ field: 'entry.listen_mode', message: 'tls_sni requires tcp' })
+    if (mode === 'proxy' && protocol === 'tcp_udp') errors.push({ field: 'entry.protocol', message: 'proxy mode does not support tcp_udp' })
     if (mode === 'tls_sni' && !(entry.sni_hosts || []).length && !entry.sni_default) errors.push({ field: 'entry.sni_hosts', message: 'tls_sni needs at least one SNI host' })
     if (mode !== 'proxy' && backends.length === 0) errors.push({ field: 'backends', message: 'at least one backend is required' })
+    const protocolsOverlap = (a, b) => {
+      const setA = a === 'tcp_udp' ? ['tcp', 'udp'] : [a]
+      const setB = b === 'tcp_udp' ? ['tcp', 'udp'] : [b]
+      return setA.some((p) => setB.includes(p))
+    }
     const overlapping = others.find((service) => {
-      if (text(service.entry?.protocol) !== protocol) return false
+      if (!protocolsOverlap(text(service.entry?.protocol).toLowerCase(), protocol)) return false
       const [otherStart, otherEnd] = portRange(service.entry)
       if (otherEnd < start || otherStart > end) return false
       // tls_sni entries share a port when their hosts differ.
@@ -900,6 +1050,146 @@ export async function previewService(input = {}, options = {}) {
   return { valid: true, errors: [], plan: buildPlan(input, previous) }
 }
 
+export async function preflightService(input = {}, options = {}) {
+  if (options?.signal?.aborted) {
+    const err = new Error('aborted')
+    err.name = 'AbortError'
+    throw err
+  }
+  await mockLatency(350)
+  if (options?.signal?.aborted) {
+    const err = new Error('aborted')
+    err.name = 'AbortError'
+    throw err
+  }
+  const kind = text(input.kind).toLowerCase() || 'web'
+  const entryAgentId = text(input.entry_agent_id) || 'local'
+  const entryAgent = agentById(entryAgentId)
+  const serviceAgentId = text(input.service_agent_id) || entryAgentId
+  const serviceAgent = agentById(serviceAgentId) || entryAgent
+  const platform = agentPlatform(entryAgent)
+  const checkBackend = input.check_backend !== false
+  const checkDns = input.check_dns === true || (input.check_dns !== false && kind === 'web' && Boolean(text(input.entry?.frontend_url)))
+
+  let backend = null
+  if (checkBackend) {
+    const probeAgent = text(input.routing?.path_mode).toLowerCase() === 'direct' ? entryAgent : serviceAgent
+    const probeAgentId = probeAgent?.id || entryAgentId
+    if (kind === 'port') {
+      const mode = text(input.entry?.listen_mode).toLowerCase() || 'tcp'
+      const proto = text(input.entry?.protocol).toLowerCase() || 'tcp'
+      const first = (input.backends || [])[0]
+      const target = first?.host && first?.port ? `${text(first.host)}:${first.port}` : ''
+      if (mode === 'proxy') {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'proxy', reachable: false, status: 'unsupported', reason_code: 'proxy_mode', message: 'Proxy entry forwards dynamically to client-requested destinations and has no fixed backend to probe.' }
+      } else if (!target) {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: proto, reachable: false, status: 'untested', reason_code: 'invalid_target', message: 'Provide a valid backend host and port before running a reachability test.' }
+      } else if (proto === 'udp') {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'udp', target, reachable: false, status: 'unsupported', reason_code: 'udp_connectionless', message: 'UDP is connectionless and cannot verify application liveness with a handshake; target host and port format are valid.' }
+      } else if (String(first.host).includes('refused') || Number(first.port) === 1) {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'tcp', target, reachable: false, status: 'unreachable', reason_code: 'connection_refused', error: 'dial tcp: connection refused', message: 'Connection refused by backend host/port; confirm the backend service is listening.' }
+      } else if (String(first.host).includes('timeout')) {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'tcp', target, reachable: false, status: 'unreachable', reason_code: 'timeout', error: 'i/o timeout', message: 'Probe timed out waiting for the backend to respond.' }
+      } else {
+        backend = {
+          checked: true,
+          agent_id: probeAgentId,
+          agent_name: probeAgent?.name || probeAgentId,
+          mode: 'tcp',
+          target,
+          reachable: true,
+          status: 'reachable',
+          latency_ms: 8,
+          message: proto === 'tcp_udp'
+            ? 'Backend accepted connection in 8ms. (TCP side probed; UDP is connectionless.)'
+            : 'Backend accepted connection in 8ms.'
+        }
+      }
+    } else {
+      const first = (input.backends || []).find((b) => text(b?.url))
+      const target = text(first?.url)
+      if (!target) {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', reachable: false, status: 'untested', reason_code: 'invalid_target', message: 'Provide a valid http:// or https:// backend URL before running a reachability test.' }
+      } else if (target.includes('refused')) {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', target, reachable: false, status: 'unreachable', reason_code: 'connection_refused', error: 'connection refused', message: 'Connection refused by backend host/port; confirm the backend service is listening.' }
+      } else if (target.includes('timeout')) {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', target, reachable: false, status: 'unreachable', reason_code: 'timeout', error: 'context deadline exceeded', message: 'Probe timed out waiting for the backend to respond.' }
+      } else {
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', target, reachable: true, status: 'reachable', http_status_code: 200, latency_ms: 12, message: 'Backend responded with HTTP 200 in 12ms.' }
+      }
+    }
+  }
+
+  let dns = null
+  if (checkDns) {
+    const rawUrl = text(input.entry?.frontend_url)
+    const domain = frontendHost(rawUrl).replace(/:\d+$/, '')
+    const expectedIp = entryAgent?.last_seen_ip || ''
+    if (!domain) {
+      dns = { checked: true, status: 'invalid_domain', resolved_ips: [], expected_ips: [], message: 'Enter a valid website URL or domain name before checking DNS.' }
+    } else if (/^\d{1,3}(\.\d{1,3}){3}$/.test(domain) || domain.includes(':')) {
+      dns = { checked: true, domain, status: 'ip_literal', resolved_ips: [domain], expected_ips: [], message: 'Frontend address is an IP literal; DNS resolution is not required.' }
+    } else if (domain.includes('unresolved') || domain.includes('unconfigured')) {
+      dns = {
+        checked: true,
+        domain,
+        status: 'unresolved',
+        resolved_ips: [],
+        expected_ips: expectedIp ? [expectedIp] : [],
+        suggested_type: expectedIp ? 'A' : '',
+        suggested_value: expectedIp,
+        message: expectedIp
+          ? `Domain ${domain} does not resolve yet; point an A record to ${expectedIp}.`
+          : `Domain ${domain} does not resolve yet, and the entry node has no reported public IP.`
+      }
+    } else if (domain.includes('mismatch')) {
+      dns = {
+        checked: true,
+        domain,
+        status: 'mismatch',
+        resolved_ips: ['203.0.113.99'],
+        expected_ips: expectedIp ? [expectedIp] : ['198.51.100.10'],
+        suggested_type: 'A',
+        suggested_value: expectedIp || '198.51.100.10',
+        message: `Domain ${domain} currently resolves to 203.0.113.99, which does not match entry node address ${expectedIp || '198.51.100.10'}.`
+      }
+    } else if (!expectedIp) {
+      dns = {
+        checked: true,
+        domain,
+        status: 'entry_ip_unknown',
+        resolved_ips: ['198.51.100.10'],
+        expected_ips: [],
+        message: `Domain ${domain} resolves to 198.51.100.10, but the entry node has no reported address to compare against.`
+      }
+    } else {
+      dns = {
+        checked: true,
+        domain,
+        status: 'matched',
+        resolved_ips: [expectedIp],
+        expected_ips: [expectedIp],
+        message: `Domain ${domain} resolves to the entry node address.`
+      }
+    }
+  }
+
+  return normalizeServicePreflight({
+    preflight: {
+      entry_agent_id: entryAgentId,
+      entry_agent_name: entryAgent?.name || entryAgentId,
+      entry_agent_platform: platform,
+      service_agent_id: serviceAgentId,
+      service_agent_name: serviceAgent?.name || serviceAgentId,
+      firewall_command: buildMockFirewallCommand({ kind, entry: input.entry || {} }, platform),
+      backend,
+      dns,
+      blocking: false,
+      checked_at: nowISO()
+    }
+  })
+}
+
 export async function createService(input = {}, options = {}) {
   await mockLatency(600)
   return withIdempotency(options, () => {
@@ -1041,15 +1331,28 @@ export async function diagnoseService(id) {
   await mockLatency(250)
   const stored = findStored(id)
   if (!stored.enabled) throw mockHttpError(400, 'invalid_argument', 'service is disabled')
-  if (stored.kind === 'port' && text(stored.entry?.protocol) !== 'tcp') {
-    throw mockHttpError(400, 'invalid_argument', 'only tcp port services support diagnostics')
+  const proto = text(stored.entry?.protocol).toLowerCase()
+  if (stored.kind === 'port' && proto !== 'tcp' && proto !== 'tcp_udp') {
+    throw mockHttpError(400, 'invalid_argument', 'only tcp and tcp_udp port services support diagnostics')
   }
+  const view = present(stored)
   const task = buildMockDiagnosticResult(stored.kind === 'web' ? 'http' : 'l4_tcp', Number(stored.id))
   task.agent_id = stored.entry_agent_id
   task.state = 'running'
   task.payload = { ...task.payload, service_id: stored.id, kind: stored.kind === 'web' ? 'http' : 'l4' }
   queueMockDiagnosticCompletion(stored.entry_agent_id, task)
-  return { ok: true, task_id: task.id, agent_id: stored.entry_agent_id, task }
+  return {
+    ok: true,
+    task_id: task.id,
+    agent_id: stored.entry_agent_id,
+    task,
+    remediations: view.remediations || [],
+    listen_error: view.listen_error || null,
+    protocol: stored.kind === 'port' ? proto : '',
+    udp_note: stored.kind === 'port' && proto === 'tcp_udp'
+      ? 'TCP side is actively probed; UDP is connectionless so only configuration sync and listener state are checked.'
+      : ''
+  }
 }
 
 export async function batchServices(action, ids, options = {}) {

@@ -229,7 +229,30 @@ export default {
       portVerifyBody: '请在入口节点的防火墙或云安全组放行对应端口，再从外部客户端验证连通性（例如用 nc / ssh / 游戏客户端连接 {target}）。',
       firewallWebBody: '请把域名解析到入口节点，并在防火墙或云安全组放行 80 / 443 端口。',
       certHintBody: '新签发证书需要域名已解析到入口节点且验证端口可用，可在服务详情查看签发进度或重试。',
-      backToConfirm: '返回修改'
+      backToConfirm: '返回修改',
+      timeline: {
+        aria: '服务发布实时进度',
+        saved: '配置已保存',
+        savedDesc: '已写入控制面并分配下发任务',
+        nodes: '节点同步生效',
+        nodesDone: '全部关联节点已应用最新配置',
+        nodesWaiting: '正在等待入口及中继节点应用配置…',
+        nodesBlocked: '节点离线或需升级，等待恢复后自动下发',
+        nodesFailed: '节点应用配置失败，请检查下方原因',
+        cert: 'HTTPS 证书就绪',
+        certDone: 'HTTPS 证书已就绪',
+        certSkipped: '当前入口无需 HTTPS 证书',
+        certWaiting: '正在自动签发或准备证书…',
+        certFailed: '证书签发失败，请检查域名解析与验证端口后重试',
+        ready: '外部访问就绪',
+        readyDone: '入口与配置均已就绪，现在可以试着访问或连接',
+        readyWaiting: '完成前面步骤后即可对外提供访问',
+        readyBlocked: '存在受阻步骤，修复后即可正常访问',
+        retrying: '正在重试…',
+        retryAction: '原地重试',
+        copyFirewall: '复制防火墙放行命令',
+        editService: '前往修改配置'
+      }
     },
     validation: {
       frontendUrlRequired: '请输入有效的 http:// 或 https:// 访问地址',
@@ -237,6 +260,7 @@ export default {
       portRequired: '请输入 1-65535 之间的端口',
       portRangeInvalid: '结束端口必须大于等于起始端口，且范围不超过 1000 个端口',
       udpSniUnsupported: 'UDP 不支持 TLS 按域名分流，请改用 TCP',
+      proxyTcpUdpUnsupported: '代理入口暂不支持 TCP + UDP 同步发布，请改选 TCP 或 UDP',
       portBackendRequired: '请至少填写一个有效的后端主机和端口（1-65535）',
       proxyAuthUsernameRequired: '启用代理认证时必须填写用户名'
     },
@@ -293,6 +317,36 @@ export default {
         detailsToggle: '查看下发详情',
         detailsHide: '收起下发详情',
         done: '完成'
+      },
+      portModeSwitch: {
+        incompatibleNotice: '切换到「{mode}」不支持 TCP + UDP 组合，已自动保留端口与配置并将协议切换为 TCP。',
+        tcpUdpHint: '将同时监听并转发 TCP 与 UDP 流量（无需重复创建两条服务）。'
+      },
+      preflight: {
+        title: '发布前即时预检（可选，不阻断保存）',
+        testBackend: '测试后端连通性',
+        testingBackend: '正在测试后端…',
+        checkDns: '核对域名 DNS',
+        checkingDns: '正在查询 DNS…',
+        runAll: '一键预检',
+        staleHint: '配置已变更，可重新点击测试以获取最新结果。',
+        nonBlockingNote: '预检未通过仍可手动保存发布（例如后端稍后启动或 DNS 尚未生效）。',
+        backendReachable: '后端可达（{node} · {latency}ms{http}）',
+        backendUnreachable: '后端不可达（{node}）：{reason}',
+        backendUnsupported: '后端说明（{node}）：{reason}',
+        backendUntested: '后端未完成探测（{node}）：{reason}',
+        dnsMatched: '域名 {domain} 已解析到入口节点',
+        dnsMismatch: '域名 {domain} 当前解析为 {resolved}，与入口节点 {expected} 不符',
+        dnsUnresolved: '域名 {domain} 尚未解析',
+        dnsEntryIpUnknown: '域名 {domain} 解析为 {resolved}；入口节点未上报公网 IP，请自行核对是否一致',
+        dnsIpLiteral: '当前使用 IP 地址直连，无需配置 DNS 记录',
+        dnsTimeout: 'DNS 查询超时，可稍后重试或直接保存',
+        dnsSuggestedRecord: '建议添加 {type} 记录指向',
+        dnsNoExpectedIp: '入口节点未上报公网 IP，请在服务器公网信息中确认 IP 后添加 A/AAAA 记录。',
+        firewallTitleWindows: 'Windows 防火墙放行提醒（入口节点为 Windows）',
+        firewallTitleLinux: 'Linux 防火墙放行提醒',
+        firewallDesc: '若外部客户端无法访问，请在入口节点放行对应入站端口：',
+        requestFailed: '预检请求失败，请稍后重试（不影响手动保存）。'
       }
     }
   }

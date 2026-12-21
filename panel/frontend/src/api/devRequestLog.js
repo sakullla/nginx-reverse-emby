@@ -76,6 +76,7 @@ export const DEV_REQUEST_DESCRIPTORS = Object.freeze({
   fetchAllServices: ([params]) => [get('/services', buildServiceListParams({ ...(params || {}), all: true }))],
   fetchService: ([id]) => [get(`/services/${enc(id)}`)],
   previewService: ([, options]) => [record('POST', '/services/preview', options?.id ? { id: String(options.id) } : {})],
+  preflightService: () => [record('POST', '/services/preflight')],
   createService: () => [record('POST', '/services')],
   updateService: ([id]) => [record('PUT', `/services/${enc(id)}`)],
   patchService: ([id]) => [record('PATCH', `/services/${enc(id)}`)],

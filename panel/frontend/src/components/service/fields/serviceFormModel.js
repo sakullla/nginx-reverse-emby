@@ -241,7 +241,8 @@ export function draftFromServiceView(view = {}) {
         : [{ url: '' }]
     }
   } else {
-    draft.protocol = text(entry.protocol).toLowerCase() === 'udp' ? 'udp' : 'tcp'
+    const rawProto = text(entry.protocol).toLowerCase()
+    draft.protocol = rawProto === 'udp' || rawProto === 'tcp_udp' ? rawProto : 'tcp'
     draft.listen_mode = ['tcp', 'tls_sni', 'proxy'].includes(text(entry.listen_mode).toLowerCase())
       ? text(entry.listen_mode).toLowerCase()
       : 'tcp'
@@ -427,7 +428,7 @@ export function hasInvalidPolicyOverlay(draft) {
 
 export function canUseRelayObfs(draft) {
   if (!draft) return false
-  if (draft.kind === 'port' && draft.protocol === 'udp') return false
+  if (draft.kind === 'port' && (draft.protocol === 'udp' || draft.protocol === 'tcp_udp')) return false
   if (draft.path_mode === 'relay') return true
   if (draft.path_mode === 'custom') {
     return (draft.relay_layers || []).some((layer) => Array.isArray(layer) && layer.some((id) => Number(id) > 0))
@@ -579,7 +580,7 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
     }
     input.options = options
   } else {
-    const protocol = draft.protocol === 'udp' ? 'udp' : 'tcp'
+    const protocol = draft.protocol === 'udp' || draft.protocol === 'tcp_udp' ? draft.protocol : 'tcp'
     const listenMode = ['tcp', 'tls_sni', 'proxy'].includes(draft.listen_mode) ? draft.listen_mode : 'tcp'
     const listenPort = parseOptionalInt(draft.listen_port)
     const entry = {

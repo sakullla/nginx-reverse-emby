@@ -73,7 +73,7 @@ describe('runtime list contract (02 ADR-3/4/5)', () => {
     const all = await runtime.fetchAgentOptions({ q: 'hk', idsOnly: true, page: 4 })
 
     expect(requests.get.mock.calls[0]).toEqual(['/agents/options', { params: { page: 1, page_size: 200, q: 'hk', status: 'offline', ids: 'b,a' } }])
-    expect(page.items[0]).toEqual({ id: 'hk-01', name: 'HK', status: 'offline', online: false, mode: '', tags: ['hk'], host: '1.2.3.4', last_seen: 't' })
+    expect(page.items[0]).toEqual({ id: 'hk-01', name: 'HK', platform: '', status: 'offline', online: false, mode: '', tags: ['hk'], host: '1.2.3.4', last_seen: 't' })
     expect(requests.get.mock.calls[1]).toEqual(['/agents/options', { params: { q: 'hk', ids_only: 1 } }])
     expect(all).toEqual({ ids: ['a', 'b'], total: 12000, truncated: true })
   })

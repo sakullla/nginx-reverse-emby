@@ -12,6 +12,7 @@ import {
   normalizeServiceBatchResult,
   normalizeServiceError,
   normalizeServiceListResponse,
+  normalizeServicePreflight,
   normalizeServicePreview,
   normalizeServiceView
 } from './serviceModel.js'
@@ -102,9 +103,22 @@ export async function previewService(input, options = {}) {
   const config = { ...longRunningRequest }
   const id = positiveInteger(options.id)
   if (id) config.params = { id }
+  if (options.signal) config.signal = options.signal
   try {
     const { data } = await api.post('/services/preview', input || {}, config)
     return normalizeServicePreview(data)
+  } catch (error) {
+    return rethrowServiceError(error)
+  }
+}
+
+/** POST /services/preflight: non-blocking backend reachability + DNS lookup + OS firewall command. */
+export async function preflightService(input, options = {}) {
+  const config = { ...longRunningRequest }
+  if (options.signal) config.signal = options.signal
+  try {
+    const { data } = await api.post('/services/preflight', input || {}, config)
+    return normalizeServicePreflight(data)
   } catch (error) {
     return rethrowServiceError(error)
   }
@@ -175,9 +189,9 @@ export async function cancelServiceCutover(id, options = {}) {
 }
 
 /**
- * POST /services/{id}/diagnose. Returns { task_id, task, agent_id } where
- * agent_id is the entry node that runs the diagnose task (poll it with
- * fetchAgentTask).
+ * POST /services/{id}/diagnose. Returns { task_id, task, agent_id, remediations,
+ * listen_error, protocol, udp_note } where agent_id is the entry node that runs
+ * the diagnose task (poll it with fetchAgentTask).
  */
 export async function diagnoseService(id) {
   try {
@@ -187,7 +201,11 @@ export async function diagnoseService(id) {
       ok: data?.ok !== false,
       task_id: text(data?.task_id || task?.id),
       agent_id: text(task?.agent_id),
-      task
+      task,
+      remediations: arrayOf(data?.remediations).map((item) => ({ ...item })),
+      listen_error: data?.listen_error && typeof data.listen_error === 'object' ? { ...data.listen_error } : null,
+      protocol: text(data?.protocol),
+      udp_note: text(data?.udp_note)
     }
   } catch (error) {
     return rethrowServiceError(error)

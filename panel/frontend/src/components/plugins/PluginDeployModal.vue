@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue'
 import { configurePlugin, enablePlugin, publishPlugin, waitForPluginOperation } from '../../api/plugins'
 import { sanitizePluginText, stripReadOnlyConfigValues } from '../../api/pluginSecurity'
 import { pickDefaultResourceGroupID, resourceGroupDisplayName } from '../../context/useAccessControl'
@@ -7,6 +7,7 @@ import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedG
 import { useI18n } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
+import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
@@ -93,6 +94,20 @@ const hasHTTPBackend = computed(() => {
   if (props.declaresHTTPBackend === false) return false
   return packageDeclaresHTTPBackend(props.packageDetail)
 })
+const runtimeKind = computed(() => String(
+  props.packageDetail?.runtime?.kind
+  || props.packageDetail?.runtime_kind
+  || ''
+).trim().toLowerCase())
+const isProcessSandboxPlugin = computed(() => runtimeKind.value === 'rpc-service')
+const queryClient = inject('VUE_QUERY_CLIENT', null)
+const panelProcessSandboxUnavailable = computed(() => {
+  const info = queryClient?.getQueryData?.(['system-info'])
+  return info?.process_plugin_sandbox_available === false
+})
+function isWindowsNodePlatform(platform) {
+  return String(platform || '').trim().toLowerCase().startsWith('windows')
+}
 const usesCanonicalLocalTarget = computed(() => props.targetEligibility?.agent_targets_allowed === false)
 const canonicalLocalTargetID = computed(() => String(props.targetEligibility?.canonical_local_target_id || '').trim())
 const hasLocalManagementFace = computed(() => props.faces.some((face) => face?.face_id === 'local-management'))
@@ -141,6 +156,7 @@ function targetUnavailableReason(item) {
   const id = String(item?.id || '').trim()
   if (dualFaceRuntime.value && id && id === canonicalLocalTargetID.value) return t('plugins.deploy.localFaceReason')
   if (mode.value === 'publish' && !installedTargets.value.has(id)) return t('plugins.deploy.notInstalledReason')
+  if (isProcessSandboxPlugin.value && isWindowsNodePlatform(item?.platform)) return t('plugins.deploy.windowsSandboxReason')
   return ''
 }
 const singleAgent = computed(() => hasHTTPBackend.value)
@@ -244,6 +260,9 @@ const showBoundServicesPicker = computed(() => (
 const persistentBlocker = computed(() => {
   if (!props.resourceGroups.length) return t('plugins.deploy.blockers.noResourceGroups')
   if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
+  if (isProcessSandboxPlugin.value && panelProcessSandboxUnavailable.value && (usesCanonicalLocalTarget.value || (dualFaceRuntime.value && !showingAgentExecutionFace.value))) {
+    return t('plugins.deploy.windowsLocalSandboxBlocker')
+  }
   if (showingAgentExecutionFace.value && !usesCanonicalLocalTarget.value && noSelectableNodes.value) return t('plugins.deploy.blockers.noAgents')
   if (needsServiceOptions.value && !servicesLoading.value && documentHasEmptyServiceSelect(submitDocument.value)) {
     return t('plugins.deploy.blockers.noServices')
@@ -723,6 +742,14 @@ async function deploy(payload) {
           {{ t('plugins.deploy.dualFaceNote') }}
         </p>
         <p v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__agent-hint">{{ singleAgent ? t('plugins.deploy.singleNodeHint') : t('plugins.deploy.multiNodeHint') }}</p>
+        <BaseCallout
+          v-if="isProcessSandboxPlugin && !usesCanonicalLocalTarget"
+          tone="info"
+          compact
+          data-test="plugin-windows-sandbox-notice"
+        >
+          {{ t('plugins.deploy.windowsSandboxNotice') }}
+        </BaseCallout>
         <div v-if="!usesCanonicalLocalTarget && lockedScope && selectedAgent" class="plugin-deployment__picker">
           <div class="plugin-deployment__locked-agent">
             <span

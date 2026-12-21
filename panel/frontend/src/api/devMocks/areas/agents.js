@@ -121,9 +121,11 @@ export async function fetchAgentsPage(params = {}) {
 }
 
 function agentOption(agent) {
+  const platform = agent.platform || (agent.runtime_package_platform ? `${agent.runtime_package_platform}/${agent.runtime_package_arch || 'amd64'}` : '')
   return {
     id: agent.id,
     name: agent.name || agent.id,
+    platform,
     status: mockAgentListStatus(agent),
     online: String(agent.status || '').toLowerCase() !== 'offline',
     mode: agent.mode || '',

@@ -1,7 +1,7 @@
 // Pure presentation helpers for the Service Center list and detail views.
 // Keeps formatting, traffic no-data rules, delete-impact computation and
 // connectivity hints deterministic and testable without Vue or transport.
-import { serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
+import { formatServiceProtocol, serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import { serviceProbe } from '../detail/serviceHealth.js'
 
@@ -45,13 +45,62 @@ export function serviceKindLabel(service = {}, t) {
 export function servicePortModeLabel(service = {}, t) {
   if (service?.kind !== 'port') return ''
   const mode = text(service?.entry?.listen_mode).toLowerCase() || 'tcp'
-  const proto = text(service?.entry?.protocol).toUpperCase() || 'TCP'
+  const proto = formatServiceProtocol(service?.entry?.protocol)
   if (mode === 'tls_sni') return t('serviceCenter.portModes.tlsSni')
   if (mode === 'proxy') return t('serviceCenter.portModes.proxy')
   const start = Number(service?.entry?.listen_port) || 0
   const end = Number(service?.entry?.listen_port_end) || 0
   if (end > start) return t('serviceCenter.portModes.range', { proto })
   return proto
+}
+
+const REDUNDANT_SERVICE_TAGS = new Set([
+  'tcp', 'udp', 'tcp_udp', 'tcp+udp', 'http', 'https', 'tls-sni', 'tls_sni', 'proxy', 'range'
+])
+
+/**
+ * Filter out redundant protocol/mode tags (and tags that merely repeat the
+ * service name) so compact rows keep service names readable.
+ */
+export function serviceDisplayTags(service = {}, max = 1) {
+  const raw = Array.isArray(service?.tags) ? service.tags.map(text).filter(Boolean) : []
+  const lowerName = text(service?.name).toLowerCase()
+  const filtered = raw.filter((tag) => {
+    const lower = tag.toLowerCase()
+    if (REDUNDANT_SERVICE_TAGS.has(lower)) return false
+    if (lowerName && lower === lowerName) return false
+    return true
+  })
+  return {
+    visible: filtered.slice(0, max),
+    hidden: filtered.slice(max),
+    all: filtered
+  }
+}
+
+/**
+ * Present forwarding transport mode and observed RTT from ServiceView.path.
+ */
+export function serviceTransportInfo(service = {}, t) {
+  const path = service?.path || {}
+  const mode = text(path.transport_mode || (path.mode === 'direct' ? 'direct' : '')).toLowerCase()
+  const accelerated = path.relay_acceleration === true
+  const rawRtt = service?.observed_rtt_ms ?? path.observed_rtt_ms
+  const rttMs = rawRtt != null && Number.isFinite(Number(rawRtt)) && Number(rawRtt) > 0 ? Math.round(Number(rawRtt)) : null
+  const labelKey = mode ? `serviceCenter.overview.transportModes.${mode}` : ''
+  const baseLabel = labelKey ? t(labelKey) : ''
+  const resolvedBase = baseLabel && baseLabel !== labelKey ? baseLabel : ''
+  const label = resolvedBase
+    ? (accelerated ? `${resolvedBase} · ${t('serviceCenter.overview.transportModes.accelerated')}` : resolvedBase)
+    : ''
+  const tone = mode === 'quic' || accelerated ? 'success' : (mode === 'tls_tcp' || mode === 'mixed' ? 'primary' : 'neutral')
+  return {
+    mode,
+    accelerated,
+    rttMs,
+    label,
+    tone
+  }
 }
 
 export function serviceEntrySummary(service = {}) {
@@ -280,8 +329,8 @@ const CERT_EXPIRING_SOON_DAYS = 14
  */
 export function serviceCertificateDisplay(service = {}, t, now = Date.now()) {
   const info = serviceCertificateInfo(service, t)
-  if (!info.applicable) {
-    return { ...info, tone: 'neutral', text: '', title: '', days: null }
+  if (!info.applicable || info.state === 'unknown') {
+    return { ...info, applicable: false, tone: 'neutral', text: '', title: '', days: null }
   }
   const days = info.state === 'ready' ? daysUntil(info.expiry, now) : null
   let tone = info.tone

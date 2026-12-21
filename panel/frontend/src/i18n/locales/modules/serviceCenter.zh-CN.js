@@ -366,7 +366,22 @@ export default {
       verifyCollapse: '外部客户端验证命令',
       pathHealthy: '节点配置正常',
       failedTitle: '服务配置应用失败',
-      degradedTitle: '服务部分生效或依赖异常'
+      degradedTitle: '服务部分生效或依赖异常',
+      transportLabel: '传输模式',
+      rttLabel: '观测延迟',
+      transportModes: {
+        direct: '直连转发',
+        tls_tcp: 'Relay TLS-TCP',
+        quic: 'Relay QUIC',
+        mixed: '混合 Relay',
+        accelerated: '多通道加速'
+      },
+      performanceHintTitle: '弱网性能优化建议',
+      switchToQuic: '一键切换 QUIC',
+      enableAccel: '开启多通道加速',
+      relayUpdatedToast: '已更新 Relay 监听器传输配置，正在同步生效',
+      relayUpdateFailedToast: '更新 Relay 监听器失败，请前往 Relay 监听器页面检查',
+      certNotConfigured: '尚未签发'
     },
     clientCheck: {
       title: '客户端访问确认',
@@ -494,6 +509,22 @@ export default {
       resourcesSectionTitle: '关联底层资源',
       resourcesSectionSummary: '节点、证书、监听器、出口与安全策略',
       clientCheckSectionTitle: '客户端访问确认',
+      remediationsTitle: '建议的一键修复动作',
+      udpNoteTitle: 'TCP + UDP 诊断说明',
+      udpNoteBody: '已对 TCP 通道执行主动连通性探测；UDP 为无连接协议，仅核对配置下发与监听状态。',
+      listenErrorTitle: '端口监听异常诊断',
+      techDetailsToggle: '查看技术详情（修订版本与原始字段）',
+      techDetailsHide: '收起技术详情',
+      actionRunning: '执行中…',
+      commandCopied: '命令已复制到剪贴板',
+      actions: {
+        retryCertificate: '重试签发证书',
+        retryApply: '重新下发配置',
+        editService: '跳转修改配置',
+        copyCommand: '复制排障/放行命令',
+        switchQuic: '切换中继为 QUIC',
+        enableAccel: '开启多通道加速'
+      },
       quality: {
         excellent: '极佳',
         good: '良好',

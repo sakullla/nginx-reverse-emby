@@ -505,7 +505,8 @@ describe('ServiceDetailPage', () => {
     expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('正在切换入口')
     expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('旧入口仍在服务')
     expect(strip.get('[data-testid="health-traffic-total"]').text()).toContain('10.0 KiB')
-    expect(strip.find('[data-testid="health-attention-cutover"]').exists()).toBe(true)
+    // Cutover banner is already shown on the Overview tab, so the top strip does not duplicate it.
+    expect(strip.find('[data-testid="health-attention-cutover"]').exists()).toBe(false)
     expect(strip.find('[data-testid="health-attention-client-check"]').exists()).toBe(true)
     // The 14-day sparkline loads after the first paint.
     expect(mocks.fetchTrafficTrend).not.toHaveBeenCalled()
@@ -544,10 +545,11 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
     expect(wrapper.get('[data-testid="diagnostics-client-check-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
 
-    // Clicking a section trigger expands it on demand
+    // Clicking a section trigger expands it on demand; raw revisions live in technical details.
     await wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').trigger('click')
     expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
-    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('r3 / r3')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).not.toContain('r3 / r3')
+    expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('r3 / r3')
   })
 
   it('shows one prioritized notice at a time: needs upgrade first, deleting with retry, and failure troubleshooting', async () => {
@@ -780,7 +782,9 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('Local Master')
     expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('路径判定')
     expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('入口切换')
-    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('r4 / r4')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).not.toContain('r4 / r4')
+    expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('r4 / r4')
+    expect(wrapper.get('[data-testid="overview-check-probe"]').text()).not.toContain('reachable')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay 中继')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('旧入口')
 
