@@ -225,16 +225,16 @@ func (s *Server) policyCheckedUDPSession(
 	unlock := s.lockUDPPolicyFlow(flowKey)
 	defer unlock()
 
-	s.udpMu.Lock()
+	s.udpMu.RLock()
 	existing := s.existingUDPSessionLocked(listener, peer, strings.TrimSpace(target))
 	if existing != nil {
 		blocked := s.currentTrafficBlockState().Blocked
 		ready := existing.ready
 		if ready == nil {
-			existing.lastActive = s.currentTime()
+			existing.touchLastActive(s.currentTime())
 		}
 		key := existing.key
-		s.udpMu.Unlock()
+		s.udpMu.RUnlock()
 		if blocked {
 			s.closeUDPSessionIfCurrent(key, existing)
 			return nil, nil
@@ -247,7 +247,7 @@ func (s *Server) policyCheckedUDPSession(
 		}
 		return existing, nil
 	}
-	s.udpMu.Unlock()
+	s.udpMu.RUnlock()
 
 	if !s.allowUDPPolicy(rule, peer, target, payload, true) {
 		return nil, nil

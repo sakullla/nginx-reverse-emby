@@ -124,8 +124,9 @@ type UDPPacketPeer interface {
 type udpPacketPeer = UDPPacketPeer
 
 type udpStreamPeer struct {
-	conn   net.Conn
-	reader UOTReader
+	conn     net.Conn
+	reader   UOTReader
+	writeBuf []byte
 }
 
 func newUDPStreamPeer(conn net.Conn) udpPacketPeer {
@@ -149,7 +150,9 @@ func (p *udpStreamPeer) ReadPacket() ([]byte, error) {
 }
 
 func (p *udpStreamPeer) WritePacket(payload []byte) error {
-	return writeUOTPacket(p.conn, payload)
+	var err error
+	p.writeBuf, err = writeUOTPacketInto(p.conn, p.writeBuf, payload)
+	return err
 }
 
 type udpSocketPeer struct {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,10 +16,16 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
 
-const relayQUICALPN = "nre-relay-quic/1"
+const (
+	relayQUICALPN                           = "nre-relay-quic/1"
+	relayQUICInitialStreamReceiveWindow     = 4 << 20  // 4 MiB
+	relayQUICMaxStreamReceiveWindow         = 16 << 20 // 16 MiB
+	relayQUICInitialConnectionReceiveWindow = 8 << 20  // 8 MiB
+	relayQUICMaxConnectionReceiveWindow     = 32 << 20 // 32 MiB
+)
 
 var (
-	quicDialAddr   = quic.DialAddr
+	quicDialAddr   = dialQUICAddrTuned
 	quicListenAddr = quic.ListenAddr
 )
 
@@ -534,11 +541,68 @@ func dialQUICRelayHop(ctx context.Context, address string, tlsConfig *tls.Config
 	return nil, fmt.Errorf("no healthy relay hop candidates for %s", address)
 }
 
+func dialQUICAddrTuned(ctx context.Context, addr string, tlsConf *tls.Config, conf *quic.Config) (*quic.Conn, error) {
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port <= 0 || port > 65535 {
+		return nil, fmt.Errorf("invalid quic target port in %q", addr)
+	}
+
+	var udpAddr *net.UDPAddr
+	if ip := net.ParseIP(host); ip != nil {
+		udpAddr = &net.UDPAddr{IP: ip, Port: port}
+	} else {
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, &net.DNSError{Err: "no such host", Name: host}
+		}
+		udpAddr = &net.UDPAddr{IP: ips[0].IP, Port: port, Zone: ips[0].Zone}
+	}
+
+	network := "udp"
+	if udpAddr.IP != nil {
+		if udpAddr.IP.To4() != nil {
+			network = "udp4"
+		} else {
+			network = "udp6"
+		}
+	}
+	packetConn, err := net.ListenUDP(network, nil)
+	if err != nil {
+		return nil, err
+	}
+	model.TuneUDPBuffers(packetConn)
+
+	transport := &quic.Transport{Conn: packetConn}
+	conn, err := transport.Dial(ctx, udpAddr, tlsConf, conf)
+	if err != nil {
+		_ = transport.Close()
+		_ = packetConn.Close()
+		return nil, err
+	}
+	go func() {
+		<-conn.Context().Done()
+		_ = transport.Close()
+		_ = packetConn.Close()
+	}()
+	return conn, nil
+}
+
 func newRelayQUICConfig() *quic.Config {
 	idleTimeout := getRelayIdleTimeout()
 	config := &quic.Config{
-		HandshakeIdleTimeout: getRelayHandshakeTimeout(),
-		MaxIdleTimeout:       idleTimeout,
+		HandshakeIdleTimeout:           getRelayHandshakeTimeout(),
+		MaxIdleTimeout:                 idleTimeout,
+		InitialStreamReceiveWindow:     relayQUICInitialStreamReceiveWindow,
+		MaxStreamReceiveWindow:         relayQUICMaxStreamReceiveWindow,
+		InitialConnectionReceiveWindow: relayQUICInitialConnectionReceiveWindow,
+		MaxConnectionReceiveWindow:     relayQUICMaxConnectionReceiveWindow,
 	}
 	if idleTimeout > 0 {
 		config.KeepAlivePeriod = idleTimeout / 3

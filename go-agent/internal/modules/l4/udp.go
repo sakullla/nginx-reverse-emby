@@ -3,6 +3,7 @@ package l4
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,20 +17,71 @@ import (
 
 const udpPacketBufferSize = 64 * 1024
 
+var udpPacketBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, udpPacketBufferSize)
+		return &buf
+	},
+}
+
+func getUDPPacketBuf() *[]byte {
+	return udpPacketBufPool.Get().(*[]byte)
+}
+
+func putUDPPacketBuf(bufPtr *[]byte) {
+	if bufPtr == nil || cap(*bufPtr) < udpPacketBufferSize {
+		return
+	}
+	*bufPtr = (*bufPtr)[:udpPacketBufferSize]
+	udpPacketBufPool.Put(bufPtr)
+}
+
+type udpFastKey struct {
+	listenerAddr netip.AddrPort
+	peerAddr     netip.AddrPort
+}
+
+func addrToAddrPort(addr net.Addr) (netip.AddrPort, bool) {
+	if addr == nil {
+		return netip.AddrPort{}, false
+	}
+	if udpAddr, ok := addr.(*net.UDPAddr); ok {
+		return udpAddrToAddrPort(udpAddr)
+	}
+	ap, err := netip.ParseAddrPort(strings.TrimSpace(addr.String()))
+	if err != nil {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), true
+}
+
+func udpAddrToAddrPort(addr *net.UDPAddr) (netip.AddrPort, bool) {
+	if addr == nil || addr.IP == nil || addr.Port < 0 || addr.Port > 65535 {
+		return netip.AddrPort{}, false
+	}
+	ip, ok := netip.AddrFromSlice(addr.IP)
+	if !ok {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(ip.Unmap(), uint16(addr.Port)), true
+}
+
 // udpMaxConcurrentPackets bounds how many per-packet goroutines the UDP read
-// loops may run concurrently. Beyond this, incoming packets are dropped and
-// counted rather than spawning another goroutine, so a packet flood cannot grow
-// the goroutine population without limit (R6). The cap is a generous constant so
-// normal bursty UDP traffic is not throttled while still preventing unbounded
-// memory/goroutine growth.
+// loops may run concurrently on the slow path (cold dial / policy / proxy).
+// Beyond this, incoming slow-path packets are dropped and counted rather than
+// spawning another goroutine, so a packet flood cannot grow the goroutine
+// population without limit (R6).
 const udpMaxConcurrentPackets = 1024
 
 type udpSession struct {
 	key                   string
+	fastKey               udpFastKey
+	hasFastKey            bool
 	peer                  *net.UDPAddr
 	listener              udpListener
 	upstream              udpUpstream
-	lastActive            time.Time
+	lastActiveUnixNano    atomic.Int64
+	readyFlag             atomic.Bool
 	targetAddr            string
 	directUDPPath         bool
 	backoffKey            string
@@ -40,12 +92,17 @@ type udpSession struct {
 	associationTarget     string
 	ruleID                int
 	sessionHandle         *l4TrackedSession
+	stateMu               sync.Mutex
 	pendingReplies        int
 	awaitingSince         time.Time
 	pendingReplyTimes     []time.Time
+	pendingReplyInline    [8]time.Time
 	ready                 chan struct{}
 	initErr               error
 	writeMu               sync.Mutex
+	writeDeadlineUnixNano int64
+	readDeadlineMu        sync.Mutex
+	readDeadlineUnixNano  atomic.Int64
 	trafficRecorder       *traffic.Recorder
 	listenAddr            string
 	accessLogEnabled      *bool
@@ -57,6 +114,20 @@ type udpSession struct {
 	finishMetricsOnce     sync.Once
 	idleTimeout           time.Duration
 	releaseLimit          func()
+}
+
+func (u *udpSession) touchLastActive(now time.Time) {
+	if u == nil {
+		return
+	}
+	u.lastActiveUnixNano.Store(now.UnixNano())
+}
+
+func (u *udpSession) lastActiveTime() time.Time {
+	if u == nil {
+		return time.Time{}
+	}
+	return time.Unix(0, u.lastActiveUnixNano.Load())
 }
 
 func (u *udpSession) finishObservability() {
@@ -351,37 +422,156 @@ func (s *Server) releaseUDPPacketSlot() {
 
 func (s *Server) udpReadLoop(conn udpListener, rule model.L4Rule) {
 	defer s.wg.Done()
-	buf := make([]byte, udpPacketBufferSize)
-
-	for {
-		if err := conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
-			return
+	loopDone := make(chan struct{})
+	defer close(loopDone)
+	go func() {
+		select {
+		case <-s.ctx.Done():
+			_ = conn.Close()
+		case <-loopDone:
 		}
-		n, peer, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+	}()
+	s.runUDPReadLoop(conn, rule)
+}
+
+func (s *Server) runUDPSingleReadLoop(conn udpListener, rule model.L4Rule) {
+	bufPtr := getUDPPacketBuf()
+	defer putUDPPacketBuf(bufPtr)
+	buf := *bufPtr
+	listenerAddr, hasListenerAddr := addrToAddrPort(conn.LocalAddr())
+
+	if udpConn, ok := conn.(*net.UDPConn); ok {
+		for {
+			n, peerAP, err := udpConn.ReadFromUDPAddrPort(buf)
+			if err != nil {
 				if s.ctx.Err() != nil {
 					return
 				}
+				if isTemporaryAcceptError(err) {
+					continue
+				}
+				return
+			}
+			peerAP = netip.AddrPortFrom(peerAP.Addr().Unmap(), peerAP.Port())
+			s.handleReceivedUDPPacket(conn, rule, listenerAddr, hasListenerAddr, nil, peerAP, buf[:n], false)
+		}
+	}
+
+	for {
+		n, peer, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			if s.ctx.Err() != nil {
+				return
+			}
+			if isTemporaryAcceptError(err) {
 				continue
 			}
 			return
 		}
-
-		// Acquire the concurrency slot before copying the datagram so packets
-		// dropped because the cap is reached do not allocate a fresh buffer (up
-		// to 64 KiB each) and add GC pressure under packet floods.
-		if !s.tryAcquireUDPPacketSlot() {
-			continue
-		}
-		packet := append([]byte(nil), buf[:n]...)
-		s.wg.Add(1)
-		go func(payload []byte, peerAddr *net.UDPAddr) {
-			defer s.wg.Done()
-			defer s.releaseUDPPacketSlot()
-			s.proxyUDPPacket(conn, rule, payload, peerAddr)
-		}(packet, peer)
+		peerAP, _ := udpAddrToAddrPort(peer)
+		s.handleReceivedUDPPacket(conn, rule, listenerAddr, hasListenerAddr, peer, peerAP, buf[:n], false)
 	}
+}
+
+func (s *Server) handleReceivedUDPPacket(
+	conn udpListener,
+	rule model.L4Rule,
+	listenerAddr netip.AddrPort,
+	hasListenerAddr bool,
+	peer *net.UDPAddr,
+	peerAP netip.AddrPort,
+	payload []byte,
+	peerMustClone bool,
+) {
+	// Fast path for ordinary, established UDP sessions without external policy plugins:
+	// zero extra goroutine, zero payload copy, RLock lookup, atomic lastActive.
+	if !isProxyEntryRule(rule) && rule.PolicyRef == nil {
+		if rule.Tuning.IPACL != nil {
+			if peerAP.IsValid() {
+				if !s.allowClientIPAddrPort(rule, peerAP) {
+					return
+				}
+			} else if !s.allowClientIP(rule, peer, nil) {
+				return
+			}
+		}
+
+		blocked := s.currentTrafficBlockState().Blocked
+		s.admissionMu.RLock()
+		admitted := s.ruleAdmissionAllowedLocked(rule.ID)
+		if !admitted {
+			s.admissionMu.RUnlock()
+			return
+		}
+		s.udpMu.RLock()
+		var existing *udpSession
+		if hasListenerAddr && peerAP.IsValid() && s.udpFastSessions != nil {
+			existing = s.udpFastSessions[udpFastKey{listenerAddr: listenerAddr, peerAddr: peerAP}]
+		}
+		if existing == nil && peer != nil {
+			existing = s.existingUDPSessionLocked(conn, peer, "")
+		}
+		if existing != nil {
+			if blocked {
+				key := existing.key
+				s.udpMu.RUnlock()
+				s.admissionMu.RUnlock()
+				s.closeUDPSessionIfCurrent(key, existing)
+				return
+			}
+			if existing.readyFlag.Load() && existing.initErr == nil {
+				existing.touchLastActive(s.currentTime())
+				s.udpMu.RUnlock()
+				s.admissionMu.RUnlock()
+				s.forwardEstablishedUDPPacket(existing, payload)
+				return
+			}
+		}
+		s.udpMu.RUnlock()
+		s.admissionMu.RUnlock()
+		if blocked {
+			return
+		}
+	}
+
+	// Slow path: cold session creation, initializing session wait, SOCKS5 UDP entry,
+	// or external policy evaluation. Bounded by udpPacketSem (1024) + pooled buffers.
+	if !s.tryAcquireUDPPacketSlot() {
+		return
+	}
+	bufPtr := getUDPPacketBuf()
+	pkt := (*bufPtr)[:len(payload)]
+	copy(pkt, payload)
+	peerCopy := peer
+	if peerCopy == nil {
+		peerCopy = net.UDPAddrFromAddrPort(peerAP)
+	} else if peerMustClone {
+		peerCopy = cloneUDPAddr(peerCopy)
+	}
+	s.wg.Add(1)
+	go func(poolBuf *[]byte, data []byte, peerAddr *net.UDPAddr) {
+		defer s.wg.Done()
+		defer s.releaseUDPPacketSlot()
+		defer putUDPPacketBuf(poolBuf)
+		s.proxyUDPPacket(conn, rule, data, peerAddr)
+	}(bufPtr, pkt, peerCopy)
+}
+
+func (s *Server) forwardEstablishedUDPPacket(session *udpSession, payload []byte) {
+	if err := s.writeUDPSessionPacket(session, payload); err != nil {
+		s.observeCandidateFailure(l4Candidate{
+			address:               session.targetAddr,
+			backoffKey:            session.backoffKey,
+			markBackoffOnFailure:  session.markBackoffOnFailure,
+			backendObservationKey: session.backendObservationKey,
+		})
+		s.closeUDPSessionIfCurrent(session.key, session)
+		return
+	}
+	session.trafficRecorder.Add(int64(len(payload)), 0)
+	session.trafficRecorder.FlushIfPendingBelow(32 * 1024)
+	session.bytesIn.Add(int64(len(payload)))
+	s.markUDPSessionWrite(session)
 }
 
 func (s *Server) proxyUDPPacket(listener udpListener, rule model.L4Rule, payload []byte, peer *net.UDPAddr) {
@@ -443,10 +633,22 @@ func (s *Server) proxySOCKS5UDPPacket(listener udpListener, rule model.L4Rule, p
 func (s *Server) writeUDPSessionPacket(session *udpSession, payload []byte) error {
 	session.writeMu.Lock()
 	defer session.writeMu.Unlock()
-	_ = session.upstream.SetWriteDeadline(s.currentTime().Add(s.udpReplyTimeoutForCandidate(l4Candidate{
+	timeout := s.udpReplyTimeoutForCandidate(l4Candidate{
 		address:       session.targetAddr,
 		directUDPPath: session.directUDPPath,
-	})))
+	})
+	if timeout > 0 {
+		now := s.currentTime()
+		refreshMargin := timeout / 2
+		if refreshMargin <= 0 {
+			refreshMargin = timeout
+		}
+		if session.writeDeadlineUnixNano == 0 || now.UnixNano()+refreshMargin.Nanoseconds() >= session.writeDeadlineUnixNano {
+			deadline := now.Add(timeout)
+			_ = session.upstream.SetWriteDeadline(deadline)
+			session.writeDeadlineUnixNano = deadline.UnixNano()
+		}
+	}
 	return session.upstream.WritePacket(payload)
 }
 
@@ -474,7 +676,7 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		}
 		ready := existing.ready
 		if ready == nil {
-			existing.lastActive = s.currentTime()
+			existing.touchLastActive(s.currentTime())
 			s.udpMu.Unlock()
 			s.admissionMu.RUnlock()
 			return existing, nil
@@ -504,7 +706,6 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		key:               reservationKey,
 		peer:              cloneUDPAddr(peer),
 		listener:          listener,
-		lastActive:        s.currentTime(),
 		ready:             make(chan struct{}),
 		trafficRecorder:   traffic.NewL4RuleRecorder(rule.ID),
 		proxyUDPEntry:     isProxyEntryRule(rule) && strings.EqualFold(rule.Protocol, "udp"),
@@ -513,7 +714,23 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		idleTimeout:       l4RuleIdleTimeout(rule),
 		releaseLimit:      releaseLimit,
 	}
+	session.touchLastActive(s.currentTime())
+	session.pendingReplyTimes = session.pendingReplyInline[:0]
+	if target == "" {
+		if lAP, ok1 := addrToAddrPort(listener.LocalAddr()); ok1 {
+			if pAP, ok2 := udpAddrToAddrPort(peer); ok2 {
+				session.fastKey = udpFastKey{listenerAddr: lAP, peerAddr: pAP}
+				session.hasFastKey = true
+			}
+		}
+	}
 	s.udpSessions[reservationKey] = session
+	if session.hasFastKey {
+		if s.udpFastSessions == nil {
+			s.udpFastSessions = make(map[udpFastKey]*udpSession)
+		}
+		s.udpFastSessions[session.fastKey] = session
+	}
 	s.udpMu.Unlock()
 	s.admissionMu.RUnlock()
 
@@ -522,6 +739,9 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		s.udpMu.Lock()
 		if s.udpSessions[reservationKey] == session {
 			delete(s.udpSessions, reservationKey)
+		}
+		if session.hasFastKey && s.udpFastSessions[session.fastKey] == session {
+			delete(s.udpFastSessions, session.fastKey)
 		}
 		failUDPSessionInitializationLocked(session, err)
 		s.udpMu.Unlock()
@@ -541,6 +761,9 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 	if !s.ruleAdmissionAllowedLocked(rule.ID) || s.udpSessions[reservationKey] != session || session.initErr != nil {
 		if s.udpSessions[reservationKey] == session {
 			delete(s.udpSessions, reservationKey)
+		}
+		if session.hasFastKey && s.udpFastSessions[session.fastKey] == session {
+			delete(s.udpFastSessions, session.fastKey)
 		}
 		installErr := session.initErr
 		if installErr == nil {
@@ -565,8 +788,6 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 	if hasTransparentTarget {
 		session.replySource = candidate.address
 	}
-	close(session.ready)
-	session.ready = nil
 	session.listenAddr = l4ListenAddress(rule)
 	if rule.AccessLogEnabled != nil {
 		v := *rule.AccessLogEnabled
@@ -577,6 +798,9 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 	if rule.ID > 0 {
 		observability.DefaultBusinessMetrics().ObserveL4Start(rule.ID, "udp")
 	}
+	session.readyFlag.Store(true)
+	close(session.ready)
+	session.ready = nil
 	s.udpSessions[key] = session
 	s.udpMu.Unlock()
 	s.admissionMu.RUnlock()
@@ -732,26 +956,52 @@ func (s *Server) pipeUDPReplies(session *udpSession) {
 	defer s.closeUDPSessionIfCurrent(session.key, session)
 	defer session.trafficRecorder.Flush()
 
+	recordTimeoutFailure := func() {
+		if _, ok := session.upstream.(directUDPScoreUpstream); ok && s.upstreamScore != nil {
+			s.upstreamScore.ObserveFailure(
+				model.PathKey{Family: model.PathFamilyDirectUDP, Address: session.targetAddr},
+				model.FailureTimeout,
+			)
+		}
+		s.observeCandidateFailure(l4Candidate{
+			address:               session.targetAddr,
+			backoffKey:            session.backoffKey,
+			markBackoffOnFailure:  session.markBackoffOnFailure,
+			backendObservationKey: session.backendObservationKey,
+		})
+	}
+
 	for {
-		if err := session.upstream.SetReadDeadline(s.currentTime().Add(250 * time.Millisecond)); err != nil {
+		nextDeadline, failed, expired := s.nextUDPReadDeadline(session)
+		if failed {
+			recordTimeoutFailure()
 			return
+		}
+		if expired || s.ctx.Err() != nil {
+			return
+		}
+		now := s.currentTime()
+		curNano := session.readDeadlineUnixNano.Load()
+		remaining := nextDeadline.Sub(now)
+		if curNano == 0 ||
+			nextDeadline.UnixNano() < curNano ||
+			curNano-now.UnixNano() <= remaining.Nanoseconds()/2 {
+			session.readDeadlineMu.Lock()
+			if err := session.upstream.SetReadDeadline(nextDeadline); err != nil {
+				session.readDeadlineMu.Unlock()
+				return
+			}
+			session.readDeadlineUnixNano.Store(nextDeadline.UnixNano())
+			session.readDeadlineMu.Unlock()
 		}
 		reply, err := session.upstream.ReadPacket()
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				session.readDeadlineMu.Lock()
+				session.readDeadlineUnixNano.Store(0)
+				session.readDeadlineMu.Unlock()
 				if s.shouldFailUDPSession(session) {
-					if _, ok := session.upstream.(directUDPScoreUpstream); ok && s.upstreamScore != nil {
-						s.upstreamScore.ObserveFailure(
-							model.PathKey{Family: model.PathFamilyDirectUDP, Address: session.targetAddr},
-							model.FailureTimeout,
-						)
-					}
-					s.observeCandidateFailure(l4Candidate{
-						address:               session.targetAddr,
-						backoffKey:            session.backoffKey,
-						markBackoffOnFailure:  session.markBackoffOnFailure,
-						backendObservationKey: session.backendObservationKey,
-					})
+					recordTimeoutFailure()
 					return
 				}
 				if s.shouldExpireUDPSession(session) {
@@ -814,26 +1064,93 @@ func (s *Server) pipeUDPReplies(session *udpSession) {
 	}
 }
 
+func (s *Server) nextUDPReadDeadline(expected *udpSession) (time.Time, bool, bool) {
+	s.udpMu.RLock()
+	session := s.udpSessions[expected.key]
+	if session != expected {
+		s.udpMu.RUnlock()
+		return time.Time{}, false, true
+	}
+	now := s.currentTime()
+	session.stateMu.Lock()
+	pending := session.pendingReplies
+	awaitingSince := session.awaitingSince
+	session.stateMu.Unlock()
+	s.udpMu.RUnlock()
+
+	if pending > 0 && !awaitingSince.IsZero() {
+		replyTimeout := s.udpReplyTimeoutForCandidate(l4Candidate{
+			address:       session.targetAddr,
+			directUDPPath: session.directUDPPath,
+		})
+		failAt := awaitingSince.Add(replyTimeout)
+		if !failAt.After(now) {
+			return time.Time{}, true, false
+		}
+		return failAt, false, false
+	}
+
+	_, idleTimeout := s.currentUDPTimeouts()
+	if session.idleTimeout > 0 {
+		idleTimeout = session.idleTimeout
+	}
+	expireAt := session.lastActiveTime().Add(idleTimeout)
+	if !expireAt.After(now) {
+		return time.Time{}, false, true
+	}
+	return expireAt, false, false
+}
+
 func (s *Server) markUDPSessionWrite(expected *udpSession) {
-	s.udpMu.Lock()
-	defer s.udpMu.Unlock()
-	if session := s.udpSessions[expected.key]; session == expected {
-		now := s.currentTime()
-		session.lastActive = now
-		session.pendingReplyTimes = append(session.pendingReplyTimes, now)
-		session.pendingReplies = len(session.pendingReplyTimes)
-		session.awaitingSince = session.pendingReplyTimes[0]
+	s.udpMu.RLock()
+	session := s.udpSessions[expected.key]
+	if session != expected {
+		s.udpMu.RUnlock()
+		return
+	}
+	now := s.currentTime()
+	session.touchLastActive(now)
+	session.stateMu.Lock()
+	wasIdle := session.pendingReplies == 0
+	session.pendingReplyTimes = append(session.pendingReplyTimes, now)
+	session.pendingReplies = len(session.pendingReplyTimes)
+	session.awaitingSince = session.pendingReplyTimes[0]
+	session.stateMu.Unlock()
+	s.udpMu.RUnlock()
+
+	if wasIdle && session.upstream != nil {
+		replyTimeout := s.udpReplyTimeoutForCandidate(l4Candidate{
+			address:       session.targetAddr,
+			directUDPPath: session.directUDPPath,
+		})
+		wantDeadline := now.Add(replyTimeout)
+		wantNano := wantDeadline.UnixNano()
+		if curNano := session.readDeadlineUnixNano.Load(); curNano > wantNano {
+			session.readDeadlineMu.Lock()
+			if session.readDeadlineUnixNano.Load() > wantNano {
+				if err := session.upstream.SetReadDeadline(wantDeadline); err == nil {
+					session.readDeadlineUnixNano.Store(wantNano)
+				}
+			}
+			session.readDeadlineMu.Unlock()
+		}
 	}
 }
 
 func (s *Server) markUDPSessionReply(expected *udpSession) {
-	s.udpMu.Lock()
-	defer s.udpMu.Unlock()
+	s.udpMu.RLock()
+	defer s.udpMu.RUnlock()
 	if session := s.udpSessions[expected.key]; session == expected {
 		now := s.currentTime()
-		session.lastActive = now
+		session.touchLastActive(now)
+		session.stateMu.Lock()
 		if len(session.pendingReplyTimes) > 0 {
-			session.pendingReplyTimes = session.pendingReplyTimes[1:]
+			if len(session.pendingReplyTimes) == 1 {
+				session.pendingReplyTimes = session.pendingReplyInline[:0]
+			} else {
+				copy(session.pendingReplyTimes, session.pendingReplyTimes[1:])
+				session.pendingReplyTimes = session.pendingReplyTimes[:len(session.pendingReplyTimes)-1]
+			}
 		}
 		session.pendingReplies = len(session.pendingReplyTimes)
 		if session.pendingReplies > 0 {
@@ -841,30 +1158,46 @@ func (s *Server) markUDPSessionReply(expected *udpSession) {
 		} else {
 			session.awaitingSince = time.Time{}
 		}
+		session.stateMu.Unlock()
 	}
 }
 
 func (s *Server) shouldFailUDPSession(expected *udpSession) bool {
-	s.udpMu.Lock()
-	defer s.udpMu.Unlock()
+	s.udpMu.RLock()
 	session := s.udpSessions[expected.key]
-	if session != expected || session.pendingReplies == 0 || session.awaitingSince.IsZero() {
+	if session != expected {
+		s.udpMu.RUnlock()
 		return false
 	}
-	return s.currentTime().Sub(session.awaitingSince) >= s.udpReplyTimeoutForCandidate(l4Candidate{
+	session.stateMu.Lock()
+	pending := session.pendingReplies
+	awaitingSince := session.awaitingSince
+	session.stateMu.Unlock()
+	s.udpMu.RUnlock()
+	if pending == 0 || awaitingSince.IsZero() {
+		return false
+	}
+	return s.currentTime().Sub(awaitingSince) >= s.udpReplyTimeoutForCandidate(l4Candidate{
 		address:       session.targetAddr,
 		directUDPPath: session.directUDPPath,
 	})
 }
 
 func (s *Server) udpReplyDuration(expected *udpSession) time.Duration {
-	s.udpMu.Lock()
-	defer s.udpMu.Unlock()
+	s.udpMu.RLock()
 	session := s.udpSessions[expected.key]
-	if session != expected || session.awaitingSince.IsZero() {
+	if session != expected {
+		s.udpMu.RUnlock()
 		return 0
 	}
-	return s.currentTime().Sub(session.awaitingSince)
+	session.stateMu.Lock()
+	awaitingSince := session.awaitingSince
+	session.stateMu.Unlock()
+	s.udpMu.RUnlock()
+	if awaitingSince.IsZero() {
+		return 0
+	}
+	return s.currentTime().Sub(awaitingSince)
 }
 
 func (s *Server) udpReplyTimeoutForCandidate(candidate l4Candidate) time.Duration {
@@ -893,17 +1226,24 @@ func (s *Server) udpReplyTimeoutForCandidate(candidate l4Candidate) time.Duratio
 }
 
 func (s *Server) shouldExpireUDPSession(expected *udpSession) bool {
-	s.udpMu.Lock()
-	defer s.udpMu.Unlock()
+	s.udpMu.RLock()
 	session := s.udpSessions[expected.key]
-	if session != expected || session.pendingReplies > 0 {
+	if session != expected {
+		s.udpMu.RUnlock()
+		return false
+	}
+	session.stateMu.Lock()
+	pending := session.pendingReplies
+	session.stateMu.Unlock()
+	s.udpMu.RUnlock()
+	if pending > 0 {
 		return false
 	}
 	_, idleTimeout := s.currentUDPTimeouts()
 	if session.idleTimeout > 0 {
 		idleTimeout = session.idleTimeout
 	}
-	return s.currentTime().Sub(session.lastActive) >= idleTimeout
+	return s.currentTime().Sub(session.lastActiveTime()) >= idleTimeout
 }
 
 func (s *Server) closeUDPSession(key string) {
@@ -924,6 +1264,9 @@ func (s *Server) closeUDPSessionIfCurrent(key string, expected *udpSession) {
 		// Closing an upstream may block; a packet arriving during that close
 		// must already select the currently active generation.
 		releaseUDPAssociation(session.listener, session.peer, session.associationTarget)
+		if session.hasFastKey && s.udpFastSessions[session.fastKey] == session {
+			delete(s.udpFastSessions, session.fastKey)
+		}
 	}
 	delete(s.udpSessions, key)
 	if session != nil && session.ready != nil {
@@ -962,6 +1305,7 @@ func (s *Server) closeUDPSessions() {
 		}
 	}
 	s.udpSessions = make(map[string]*udpSession)
+	s.udpFastSessions = make(map[udpFastKey]*udpSession)
 	s.udpMu.Unlock()
 
 	for _, session := range sessions {

@@ -38,7 +38,9 @@ func (s *Server) listenTCP(rule model.L4Rule, addr string) (net.Listener, error)
 }
 
 func (s *Server) listenTCPWithMode(singleTCP bool, addr string) (net.Listener, error) {
-	var config net.ListenConfig
+	config := net.ListenConfig{
+		KeepAlive: model.DefaultTCPKeepAlivePeriod,
+	}
 	if singleTCP {
 		// Preserve reset versus FIN on the business socket of an accelerated rule.
 		config.SetMultipathTCP(false)
@@ -90,6 +92,7 @@ func isTemporaryAcceptError(err error) bool {
 }
 
 func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
+	tuneL4TCPConn(client)
 	startedAt := time.Now()
 	protocol := "tcp"
 	if isProxyEntryRule(rule) {
@@ -185,7 +188,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 		recorder.Add(int64(len(initialPayload)), 0)
 		recorder.FlushIfPendingBelow(32 * 1024)
 	}
-	inBytes, outBytes := copyBidirectionalTCPFromWithIdleTimeout(client, downstreamSource, upstream, recorder, l4RuleIdleTimeout(rule))
+	inBytes, outBytes := copyBidirectionalTCPFromWithIdleTimeoutAndAbort(client, downstreamSource, upstream, recorder, l4RuleIdleTimeout(rule), s.isTrafficBlocked)
 	return "ok", candidate.address, "", int64(len(initialPayload)) + inBytes, outBytes
 }
 
@@ -260,7 +263,7 @@ func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, 
 		recorder.FlushIfPendingBelow(32 * 1024)
 	}
 
-	inBytes, outBytes := copyBidirectionalTCPFromWithIdleTimeout(client, client, upstream, recorder, l4RuleIdleTimeout(rule))
+	inBytes, outBytes := copyBidirectionalTCPFromWithIdleTimeoutAndAbort(client, client, upstream, recorder, l4RuleIdleTimeout(rule), s.isTrafficBlocked)
 	return "ok", req.Target, "", int64(len(req.InitialPayload)) + inBytes, outBytes
 }
 
@@ -276,11 +279,15 @@ func copyBidirectionalTCP(a net.Conn, b net.Conn, recorder *traffic.Recorder) (i
 }
 
 func copyBidirectionalTCPFrom(client net.Conn, clientSource io.Reader, upstream net.Conn, recorder *traffic.Recorder) (int64, int64) {
+	return copyBidirectionalTCPFromWithAbort(client, clientSource, upstream, recorder, nil)
+}
+
+func copyBidirectionalTCPFromWithAbort(client net.Conn, clientSource io.Reader, upstream net.Conn, recorder *traffic.Recorder, shouldAbort func() bool) (int64, int64) {
 	recorder = l4RecorderOrAggregate(recorder)
 	done := make(chan struct{})
 	var bytesIn, bytesOut int64
 	copySide := func(dst, src net.Conn, reader io.Reader, inbound bool) int64 {
-		n, err := copyL4TCP(dst, reader, inbound, recorder)
+		n, err := copyL4TCPWithAbort(dst, reader, inbound, recorder, shouldAbort)
 		if err == nil {
 			err = closeTCPWrite(dst)
 		}
@@ -302,6 +309,10 @@ func copyBidirectionalTCPFrom(client net.Conn, clientSource io.Reader, upstream 
 	return bytesIn, bytesOut
 }
 
+func (s *Server) isTrafficBlocked() bool {
+	return s != nil && s.currentTrafficBlockState().Blocked
+}
+
 func l4RecorderOrAggregate(recorder *traffic.Recorder) *traffic.Recorder {
 	if recorder != nil {
 		return recorder
@@ -310,11 +321,18 @@ func l4RecorderOrAggregate(recorder *traffic.Recorder) *traffic.Recorder {
 }
 
 func copyL4TCP(dst io.Writer, src io.Reader, rxDirection bool, recorder *traffic.Recorder) (int64, error) {
+	return copyL4TCPWithAbort(dst, src, rxDirection, recorder, nil)
+}
+
+func copyL4TCPWithAbort(dst io.Writer, src io.Reader, rxDirection bool, recorder *traffic.Recorder, shouldAbort func() bool) (int64, error) {
 	direction := traffic.DirectionTX
 	if rxDirection {
 		direction = traffic.DirectionRX
 	}
 	wrapped := traffic.NewTrafficWriterFlushBelow(dst, direction, l4RecorderOrAggregate(recorder), 32*1024)
+	if shouldAbort != nil {
+		wrapped.SetShouldAbort(shouldAbort)
+	}
 	return traffic.CopyPreferReaderFrom(wrapped, src)
 }
 

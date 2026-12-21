@@ -19,11 +19,11 @@ var (
 	relayTimeoutOverrides        []relayTimeoutOverride
 	relayDialTimeout             = 5 * time.Second
 	relayHandshakeTimeout        = 5 * time.Second
-	relayFrameTimeout            = 5 * time.Second
+	relayFrameTimeout            = 15 * time.Second
 	relayIdleTimeout             = 2 * time.Minute
 	defaultRelayDialTimeout      = 5 * time.Second
 	defaultRelayHandshakeTimeout = 5 * time.Second
-	defaultRelayFrameTimeout     = 5 * time.Second
+	defaultRelayFrameTimeout     = 15 * time.Second
 	defaultRelayIdleTimeout      = 2 * time.Minute
 )
 

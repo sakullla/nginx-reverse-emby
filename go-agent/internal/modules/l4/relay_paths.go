@@ -83,19 +83,34 @@ func (s *Server) dialTCPUpstreamCandidates(rule model.L4Rule, dialOptions relay.
 func (s *Server) dialTCPDirect(target string) (net.Conn, error) {
 	dialer := s.currentTCPDialer()
 	if dialer == nil {
-		dialer = (&net.Dialer{}).DialContext
+		dialer = (&net.Dialer{KeepAlive: model.DefaultTCPKeepAlivePeriod}).DialContext
 	}
-	return dialer(s.ctx, "tcp", target)
+	conn, err := dialer(s.ctx, "tcp", target)
+	if err != nil {
+		return nil, err
+	}
+	tuneL4TCPConn(conn)
+	return conn, nil
 }
 
 func (s *Server) dialTCPLocalEgress(rule model.L4Rule, target string) (net.Conn, error) {
 	if rule.EgressProfileID == nil || *rule.EgressProfileID <= 0 {
 		return s.dialTCPDirect(target)
 	}
+	var (
+		conn net.Conn
+		err  error
+	)
 	if s.finalHopDialer != nil {
-		return s.finalHopDialer.DialTCP(s.ctx, target, rule.EgressProfileID)
+		conn, err = s.finalHopDialer.DialTCP(s.ctx, target, rule.EgressProfileID)
+	} else {
+		conn, err = s.egressDialer.DialTCP(s.ctx, target, rule.EgressProfileID)
 	}
-	return s.egressDialer.DialTCP(s.ctx, target, rule.EgressProfileID)
+	if err != nil {
+		return nil, err
+	}
+	tuneL4TCPConn(conn)
+	return conn, nil
 }
 
 func (s *Server) validateLocalEgressProfile(rule model.L4Rule) error {

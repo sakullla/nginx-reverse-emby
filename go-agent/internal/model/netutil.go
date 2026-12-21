@@ -3,11 +3,18 @@ package model
 import (
 	"net"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
-const DefaultUDPSocketBufferBytes = 4 << 20
+const (
+	DefaultUDPSocketBufferBytes        = 4 << 20
+	DefaultTCPKeepAlivePeriod          = 30 * time.Second
+	DefaultWindowsTCPSocketBufferBytes = 1 << 20
+	DefaultDarwinTCPSocketBufferBytes  = 512 << 10
+)
 
 type UDPBufferTuner interface {
 	SetReadBuffer(bytes int) error
@@ -20,6 +27,47 @@ func TuneUDPBuffers(conn UDPBufferTuner) {
 	}
 	_ = conn.SetReadBuffer(DefaultUDPSocketBufferBytes)
 	_ = conn.SetWriteBuffer(DefaultUDPSocketBufferBytes)
+}
+
+// DefaultTCPSocketBufferBytesForOS returns the recommended explicit TCP socket
+// buffer size for the target operating system. Linux returns 0 so the kernel's
+// dynamic TCP autotuning (tcp_rmem/tcp_wmem) remains active.
+func DefaultTCPSocketBufferBytesForOS(goos string) int {
+	switch goos {
+	case "windows":
+		return DefaultWindowsTCPSocketBufferBytes
+	case "darwin":
+		return DefaultDarwinTCPSocketBufferBytes
+	default:
+		return 0
+	}
+}
+
+// TuneTCPConn applies consistent TCP_NODELAY, KeepAlive, and platform-appropriate
+// socket buffer tuning to direct TCP connections.
+func TuneTCPConn(conn net.Conn) {
+	tuneTCPConnForOS(conn, runtime.GOOS)
+}
+
+func tuneTCPConnForOS(conn net.Conn, goos string) {
+	if conn == nil {
+		return
+	}
+	if noDelay, ok := conn.(interface{ SetNoDelay(bool) error }); ok {
+		_ = noDelay.SetNoDelay(true)
+	}
+	if keepAlive, ok := conn.(interface{ SetKeepAlive(bool) error }); ok {
+		_ = keepAlive.SetKeepAlive(true)
+	}
+	if keepAlivePeriod, ok := conn.(interface{ SetKeepAlivePeriod(time.Duration) error }); ok && DefaultTCPKeepAlivePeriod > 0 {
+		_ = keepAlivePeriod.SetKeepAlivePeriod(DefaultTCPKeepAlivePeriod)
+	}
+	if bufBytes := DefaultTCPSocketBufferBytesForOS(goos); bufBytes > 0 {
+		if tuner, ok := conn.(UDPBufferTuner); ok {
+			_ = tuner.SetReadBuffer(bufBytes)
+			_ = tuner.SetWriteBuffer(bufBytes)
+		}
+	}
 }
 
 func NormalizeHost(value string) string {

@@ -54,8 +54,9 @@ type Server struct {
 	tcpListeners          []net.Listener
 	udpConns              []udpListener
 	bindingKeys           []string
-	udpMu                 sync.Mutex
+	udpMu                 sync.RWMutex
 	udpSessions           map[string]*udpSession
+	udpFastSessions       map[udpFastKey]*udpSession
 	udpAssociations       map[string]udpProxyAssociation
 	udpPolicyLocksMu      sync.Mutex
 	udpPolicyLocks        map[string]*udpPolicyFlowLock
@@ -159,6 +160,7 @@ func newServerWithOptions(
 		tcpConns:              make(map[net.Conn]int),
 		udpConns:              nil,
 		udpSessions:           make(map[string]*udpSession),
+		udpFastSessions:       make(map[udpFastKey]*udpSession),
 		udpAssociations:       make(map[string]udpProxyAssociation),
 		udpPolicyLocks:        make(map[string]*udpPolicyFlowLock),
 		udpReplyTimeout:       defaultUDPReplyTimeout,
@@ -171,7 +173,7 @@ func newServerWithOptions(
 		relayPathDialer:       relayPathDialer{provider: relayProvider},
 		finalHopDialer:        options.finalHopDialer,
 		egressDialer:          moduleegress.Dialer{Resolver: options.egressResolver},
-		tcpDialer:             (&net.Dialer{}).DialContext,
+		tcpDialer:             (&net.Dialer{KeepAlive: model.DefaultTCPKeepAlivePeriod}).DialContext,
 		generationID:          options.generationID,
 		policyEvaluator:       options.policyEvaluator,
 		revokedRules:          make(map[int]struct{}),
@@ -399,8 +401,8 @@ func (s *Server) setUDPTimeoutsForTest(replyTimeout, idleTimeout time.Duration) 
 }
 
 func (s *Server) udpSessionCount() int {
-	s.udpMu.Lock()
-	defer s.udpMu.Unlock()
+	s.udpMu.RLock()
+	defer s.udpMu.RUnlock()
 	return len(s.udpSessions)
 }
 

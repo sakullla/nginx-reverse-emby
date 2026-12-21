@@ -4,8 +4,10 @@ package diagnostics
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,5 +154,52 @@ func TestRelayPathHopReportsMarksFinalHopFailedWhenTargetConnectFails(t *testing
 	}
 	if reports[2].State != relayHopStateFailed || reports[2].Success {
 		t.Fatalf("final hop = %+v, want failed", reports[2])
+	}
+}
+
+func TestRelayPathHopReportsPreservesTransportModeAndAcceleration(t *testing.T) {
+	t.Parallel()
+	hops := []relay.Hop{
+		{
+			Address: "relay-quic.example.invalid:12202",
+			Listener: model.RelayListener{
+				ID:                11,
+				Name:              "Relay QUIC",
+				TransportMode:     " QUIC ",
+				RelayAcceleration: true,
+			},
+		},
+		{
+			Address: "relay-tls.example.invalid:12202",
+			Listener: model.RelayListener{
+				ID:                12,
+				Name:              "Relay TLS",
+				TransportMode:     "tls_tcp",
+				RelayAcceleration: false,
+			},
+		},
+	}
+
+	reports := relayPathHopReports(hops, "emby.example.com:443", true, 32.1, nil, nil)
+	if len(reports) != 3 {
+		t.Fatalf("reports = %+v, want 3 hops", reports)
+	}
+	if reports[0].TransportMode != "quic" || !reports[0].RelayAcceleration {
+		t.Fatalf("hop 0 = %+v, want transport_mode=quic relay_acceleration=true", reports[0])
+	}
+	if reports[1].TransportMode != "tls_tcp" || reports[1].RelayAcceleration {
+		t.Fatalf("hop 1 = %+v, want transport_mode=tls_tcp relay_acceleration=false", reports[1])
+	}
+	if reports[2].TransportMode != "" || reports[2].RelayAcceleration {
+		t.Fatalf("final hop = %+v, want empty transport metadata", reports[2])
+	}
+
+	raw, err := json.Marshal(reports[0])
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, `"transport_mode":"quic"`) || !strings.Contains(text, `"relay_acceleration":true`) {
+		t.Fatalf("marshaled hop 0 = %s, want transport_mode and relay_acceleration fields", text)
 	}
 }

@@ -124,6 +124,39 @@ func extractNetIPAddr(addr net.Addr) (netip.Addr, bool) {
 	}
 }
 
+func (s *Server) allowClientIPAddrPort(rule model.L4Rule, peer netip.AddrPort) bool {
+	acl := rule.Tuning.IPACL
+	if acl == nil || (len(acl.AllowCIDRs) == 0 && len(acl.DenyCIDRs) == 0) {
+		return true
+	}
+	if !peer.IsValid() {
+		return false
+	}
+	clientIP := peer.Addr().Unmap()
+	for _, raw := range acl.DenyCIDRs {
+		prefix, err := parseL4CIDRPrefix(raw)
+		if err != nil {
+			return false
+		}
+		if prefix.Contains(clientIP) {
+			return false
+		}
+	}
+	if len(acl.AllowCIDRs) == 0 {
+		return true
+	}
+	for _, raw := range acl.AllowCIDRs {
+		prefix, err := parseL4CIDRPrefix(raw)
+		if err != nil {
+			return false
+		}
+		if prefix.Contains(clientIP) {
+			return true
+		}
+	}
+	return false
+}
+
 // allowClientIP evaluates inline IP ACL rules. Deny rules take precedence over
 // Allow rules. When ProxyProtocol decode is enabled and the physical peer is in
 // TrustedPeers, the decoded source IP is evaluated; otherwise the physical peer
@@ -226,15 +259,19 @@ func l4RuleIdleTimeout(rule model.L4Rule) time.Duration {
 }
 
 func copyBidirectionalTCPFromWithIdleTimeout(client net.Conn, clientSource io.Reader, upstream net.Conn, recorder *traffic.Recorder, idleTimeout time.Duration) (int64, int64) {
+	return copyBidirectionalTCPFromWithIdleTimeoutAndAbort(client, clientSource, upstream, recorder, idleTimeout, nil)
+}
+
+func copyBidirectionalTCPFromWithIdleTimeoutAndAbort(client net.Conn, clientSource io.Reader, upstream net.Conn, recorder *traffic.Recorder, idleTimeout time.Duration, shouldAbort func() bool) (int64, int64) {
 	if idleTimeout <= 0 {
-		return copyBidirectionalTCPFrom(client, clientSource, upstream, recorder)
+		return copyBidirectionalTCPFromWithAbort(client, clientSource, upstream, recorder, shouldAbort)
 	}
 	recorder = l4RecorderOrAggregate(recorder)
 	var lastActivity atomic.Int64
 	lastActivity.Store(time.Now().UnixNano())
 
 	copySide := func(dst, src net.Conn, reader io.Reader, inbound bool) int64 {
-		n, err := copyL4TCPWithIdleTimeout(dst, src, reader, inbound, recorder, idleTimeout, &lastActivity)
+		n, err := copyL4TCPWithIdleTimeoutAndAbort(dst, src, reader, inbound, recorder, idleTimeout, &lastActivity, shouldAbort)
 		if err == nil {
 			err = closeTCPWrite(dst)
 		}
@@ -268,14 +305,40 @@ func copyL4TCPWithIdleTimeout(
 	idleTimeout time.Duration,
 	lastActivity *atomic.Int64,
 ) (int64, error) {
+	return copyL4TCPWithIdleTimeoutAndAbort(dst, src, reader, rxDirection, recorder, idleTimeout, lastActivity, nil)
+}
+
+func copyL4TCPWithIdleTimeoutAndAbort(
+	dst net.Conn,
+	src net.Conn,
+	reader io.Reader,
+	rxDirection bool,
+	recorder *traffic.Recorder,
+	idleTimeout time.Duration,
+	lastActivity *atomic.Int64,
+	shouldAbort func() bool,
+) (int64, error) {
 	direction := traffic.DirectionTX
 	if rxDirection {
 		direction = traffic.DirectionRX
 	}
 	wrapped := traffic.NewTrafficWriterFlushBelow(dst, direction, l4RecorderOrAggregate(recorder), 32*1024)
-	buf := make([]byte, 32*1024)
+	if reader == src && traffic.TCPZeroCopySupported() {
+		if dstTCP, ok := dst.(*net.TCPConn); ok {
+			if srcTCP, ok := src.(*net.TCPConn); ok {
+				return traffic.CopyTCPZeroCopyWithIdleTimeout(dstTCP, srcTCP, idleTimeout, lastActivity, wrapped, shouldAbort)
+			}
+		}
+	}
+
+	bufPtr := traffic.GetCopyBuffer()
+	defer traffic.PutCopyBuffer(bufPtr)
+	buf := *bufPtr
 	var total int64
 	for {
+		if shouldAbort != nil && shouldAbort() {
+			return total, traffic.ErrTrafficBlocked
+		}
 		last := time.Unix(0, lastActivity.Load())
 		deadline := last.Add(idleTimeout)
 		if !deadline.After(time.Now()) {
@@ -284,6 +347,9 @@ func copyL4TCPWithIdleTimeout(
 		_ = src.SetReadDeadline(deadline)
 		n, readErr := reader.Read(buf)
 		if n > 0 {
+			if shouldAbort != nil && shouldAbort() {
+				return total, traffic.ErrTrafficBlocked
+			}
 			lastActivity.Store(time.Now().UnixNano())
 			_ = dst.SetWriteDeadline(time.Now().Add(idleTimeout))
 			written, writeErr := wrapped.Write(buf[:n])
@@ -300,6 +366,7 @@ func copyL4TCPWithIdleTimeout(
 			if errors.Is(readErr, io.EOF) {
 				_ = src.SetReadDeadline(time.Time{})
 				_ = dst.SetWriteDeadline(time.Time{})
+				wrapped.FlushTraffic()
 				return total, nil
 			}
 			var netErr net.Error
@@ -308,6 +375,7 @@ func copyL4TCPWithIdleTimeout(
 					continue
 				}
 			}
+			wrapped.FlushTraffic()
 			return total, readErr
 		}
 	}

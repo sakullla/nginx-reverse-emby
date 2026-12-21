@@ -240,11 +240,13 @@ func relayPathHopReports(hops []relay.Hop, target string, success bool, latencyM
 	for i, hop := range hops {
 		state := relayHopStateForIndex(i, len(hops), success, failedIndex)
 		report := RelayHopReport{
-			Success:        success,
-			State:          state,
-			ToListenerID:   hop.Listener.ID,
-			ToListenerName: hop.Listener.Name,
-			ToAgentName:    relayListenerNodeName(hop.Listener),
+			Success:           success,
+			State:             state,
+			ToListenerID:      hop.Listener.ID,
+			ToListenerName:    hop.Listener.Name,
+			ToAgentName:       relayListenerNodeName(hop.Listener),
+			TransportMode:     strings.ToLower(strings.TrimSpace(hop.Listener.TransportMode)),
+			RelayAcceleration: hop.Listener.RelayAcceleration,
 		}
 		report.Success = state == relayHopStateSuccess
 		if i == 0 {

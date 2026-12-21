@@ -6,7 +6,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 )
+
+const obfsCopyBufferSize = 64 * 1024
+
+var obfsCopyBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, obfsCopyBufferSize)
+		return &buf
+	},
+}
 
 var errInvalidRelayObfsFrame = errors.New("invalid relay obfs frame")
 
@@ -53,7 +63,9 @@ func (c *obfsConn) CloseRead() error {
 }
 
 func (c *obfsConn) WriteTo(w io.Writer) (int64, error) {
-	buf := make([]byte, 32*1024)
+	bufPtr := obfsCopyBufferPool.Get().(*[]byte)
+	defer obfsCopyBufferPool.Put(bufPtr)
+	buf := *bufPtr
 	var total int64
 	for {
 		n, err := c.Read(buf)
@@ -77,7 +89,9 @@ func (c *obfsConn) WriteTo(w io.Writer) (int64, error) {
 }
 
 func (c *obfsConn) ReadFrom(r io.Reader) (int64, error) {
-	buf := make([]byte, 32*1024)
+	bufPtr := obfsCopyBufferPool.Get().(*[]byte)
+	defer obfsCopyBufferPool.Put(bufPtr)
+	buf := *bufPtr
 	var total int64
 	for {
 		n, err := r.Read(buf)

@@ -398,6 +398,7 @@ func (s *Server) sniTCPAcceptLoop(ln net.Listener, router *sniRouter) {
 }
 
 func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
+	tuneL4TCPConn(client)
 	defer s.untrackTCPConn(client)
 	defer client.Close()
 

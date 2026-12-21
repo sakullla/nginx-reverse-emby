@@ -10,10 +10,21 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
+
+var httpBulkCopyBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, httpResponseBulkTrafficFlushThreshold)
+		return &buf
+	},
+}
+
+type httpResponseWriterOnly struct{ io.Writer }
+type httpReaderOnly struct{ io.Reader }
 
 func copyResponse(w http.ResponseWriter, resp *http.Response, recorder *traffic.Recorder) (int64, error) {
 	return copyResponseWithHeaders(w, resp, recorder, nil)
@@ -404,10 +415,16 @@ type httpStreamingResponseWriter struct {
 	lastWriteErr error
 }
 
-// ReadFrom reuses the shared copy buffer for network response bodies. Keep
+// ReadFrom reuses pooled copy buffers for network response bodies. Keep
 // copying through Write so streaming flushes and traffic accounting still run.
-// io.Copy continues to prefer a response body's WriterTo when one is available.
+// Bulk media/file downloads use a 256 KiB pooled buffer matching the bulk flush
+// threshold; standard and immediate-flush streams use the 64 KiB shared pool.
 func (w *httpStreamingResponseWriter) ReadFrom(r io.Reader) (int64, error) {
+	if w.threshold >= httpResponseBulkTrafficFlushThreshold {
+		bufPtr := httpBulkCopyBufferPool.Get().(*[]byte)
+		defer httpBulkCopyBufferPool.Put(bufPtr)
+		return io.CopyBuffer(httpResponseWriterOnly{Writer: w}, httpReaderOnly{Reader: r}, *bufPtr)
+	}
 	return traffic.CopyGeneric(w, r)
 }
 
