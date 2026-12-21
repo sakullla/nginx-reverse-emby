@@ -105,8 +105,9 @@ func TestRotatingLogWriterRotatesAndCleanupRemovesOldBinaries(t *testing.T) {
 func TestStatusLogsAndDiagnoseSubcommands(t *testing.T) {
 	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"ok":true}`))
+			_, _ = w.Write([]byte(`{"ok":true,"role":"master"}`))
 			return
 		}
 		http.NotFound(w, r)
@@ -197,5 +198,71 @@ func TestDiagnoseDetectsOccupiedPortAndClassifyListenErrorHints(t *testing.T) {
 	code, hint = classifyListenErrorByMessage("0.0.0.0:443", "listen tcp 0.0.0.0:443: bind: Only one usage of each socket address is normally permitted.")
 	if code == "" || !strings.Contains(hint, "HTTP.sys") {
 		t.Fatalf("unexpected port 443 in-use classification: code=%q hint=%q", code, hint)
+	}
+}
+
+func TestDiagnoseFailsWhenNonNREHTTPServerOccupiesPort(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "404 from IIS/HTTP.sys or other web server", status: http.StatusNotFound, body: "404 page not found"},
+		{name: "200 from unrelated service", status: http.StatusOK, body: `{"status":"up"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			foreignSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer foreignSrv.Close()
+
+			dataDir := filepath.Join(t.TempDir(), "nre-panel")
+			if err := config.EnsurePrivateDataDir(dataDir); err != nil {
+				t.Fatal(err)
+			}
+			listenAddr := strings.TrimPrefix(foreignSrv.URL, "http://")
+			t.Setenv("NRE_CONTROL_PLANE_ADDR", listenAddr)
+			t.Setenv("NRE_CONTROL_PLANE_DATA_DIR", dataDir)
+			t.Setenv("NRE_PANEL_TOKEN", "")
+			t.Setenv("NRE_REGISTER_TOKEN", "")
+
+			var statusOut bytes.Buffer
+			if err := runStatusCommand(&statusOut, cliOptions{}, []string{"--json"}); err != nil {
+				t.Fatalf("runStatusCommand error = %v", err)
+			}
+			var sr statusReport
+			if err := json.Unmarshal(statusOut.Bytes(), &sr); err != nil {
+				t.Fatalf("decode status json: %v", err)
+			}
+			if sr.Health.Reachable {
+				t.Fatalf("non-NRE server must not be reported healthy: %+v", sr.Health)
+			}
+
+			var diagOut bytes.Buffer
+			err := runDiagnoseCommand(&diagOut, cliOptions{}, []string{"--data-dir", dataDir, "--json"})
+			if err == nil {
+				t.Fatalf("expected diagnose to fail when port is occupied by non-NRE HTTP server, got:\n%s", diagOut.String())
+			}
+			var dr diagnoseReport
+			if err := json.Unmarshal(diagOut.Bytes(), &dr); err != nil {
+				t.Fatalf("decode diagnose json: %v\n%s", err, diagOut.String())
+			}
+			var listenCheck *diagnoseCheck
+			for i := range dr.Checks {
+				if dr.Checks[i].Name == "listen_endpoint" {
+					listenCheck = &dr.Checks[i]
+					break
+				}
+			}
+			if listenCheck == nil || listenCheck.Status != "fail" {
+				t.Fatalf("expected listen_endpoint fail check, got %+v", dr.Checks)
+			}
+			if !strings.Contains(strings.ToLower(listenCheck.Hint), "already in use") {
+				t.Fatalf("expected port-in-use hint, got %q", listenCheck.Hint)
+			}
+		})
 	}
 }

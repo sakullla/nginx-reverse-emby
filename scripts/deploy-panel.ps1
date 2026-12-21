@@ -434,7 +434,8 @@ function Copy-OrDownloadPanelBinary {
         [string]$CustomBinaryUrl = '',
         [string]$CustomManifestUrl = '',
         [string]$LocalSourcePath = '',
-        [string]$LocalScriptDir = ''
+        [string]$LocalScriptDir = '',
+        [bool]$AllowSiblingBinary = $true
     )
     $destManifest = "$DestPath.manifest.json"
     $extractTempDir = $null
@@ -463,7 +464,7 @@ function Copy-OrDownloadPanelBinary {
                 [System.IO.File]::Copy($fullLocal, $DestPath, $true)
                 [System.IO.File]::Copy($localManifest, $destManifest, $true)
             }
-        } elseif ([string]::IsNullOrWhiteSpace($CustomBinaryUrl) -and -not [string]::IsNullOrWhiteSpace($LocalScriptDir) -and (Test-Path -LiteralPath (Join-Path $LocalScriptDir $AssetName) -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $LocalScriptDir "$AssetName.manifest.json") -PathType Leaf)) {
+        } elseif ($AllowSiblingBinary -and [string]::IsNullOrWhiteSpace($CustomBinaryUrl) -and -not [string]::IsNullOrWhiteSpace($LocalScriptDir) -and (Test-Path -LiteralPath (Join-Path $LocalScriptDir $AssetName) -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $LocalScriptDir "$AssetName.manifest.json") -PathType Leaf)) {
             [System.IO.File]::Copy((Join-Path $LocalScriptDir $AssetName), $DestPath, $true)
             [System.IO.File]::Copy((Join-Path $LocalScriptDir "$AssetName.manifest.json"), $destManifest, $true)
         } else {
@@ -845,6 +846,24 @@ function Extract-SetupCodeFromLog {
     return ''
 }
 
+function Test-ValidNreHealthResponse {
+    param(
+        [int]$StatusCode,
+        [AllowEmptyString()][string]$Body
+    )
+    if ($StatusCode -ne 200 -or [string]::IsNullOrWhiteSpace($Body)) {
+        return $false
+    }
+    try {
+        $parsed = $Body | ConvertFrom-Json
+        $okVal = Get-JsonPropertyValue -Object $parsed -Name 'ok'
+        $roleVal = [string](Get-JsonPropertyValue -Object $parsed -Name 'role')
+        return (($okVal -eq $true) -and ($roleVal.Trim() -ieq 'master'))
+    } catch {
+        return $false
+    }
+}
+
 function Wait-PanelHealthAndSetupCode {
     param(
         [Parameter(Mandatory = $true)][string]$ListenAddrValue,
@@ -857,7 +876,7 @@ function Wait-PanelHealthAndSetupCode {
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
             $resp = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2
-            if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 500) {
+            if (Test-ValidNreHealthResponse -StatusCode ([int]$resp.StatusCode) -Body ([string]$resp.Content)) {
                 $healthy = $true
                 break
             }
@@ -874,19 +893,24 @@ function Wait-PanelHealthAndSetupCode {
 }
 
 function Resolve-ExistingPanelDataDir {
-    param([string]$ExplicitDataDir)
+    param(
+        [string]$ExplicitDataDir,
+        [bool]$IsAdmin = (Test-IsAdministrator)
+    )
     if (-not [string]::IsNullOrWhiteSpace($ExplicitDataDir)) {
         return [System.IO.Path]::GetFullPath($ExplicitDataDir)
     }
-    $sysDir = Get-DefaultPanelDataDir -PreferSystemScope:$true
-    if (Test-Path -LiteralPath $sysDir -PathType Container) {
-        return $sysDir
+    $primaryDir = Get-DefaultPanelDataDir -PreferSystemScope:$IsAdmin
+    if (Test-Path -LiteralPath $primaryDir -PathType Container) {
+        return $primaryDir
     }
-    $usrDir = Get-DefaultPanelDataDir -PreferSystemScope:$false
-    if (Test-Path -LiteralPath $usrDir -PathType Container) {
-        return $usrDir
+    if ($IsAdmin) {
+        $fallbackDir = Get-DefaultPanelDataDir -PreferSystemScope:$false
+        if (Test-Path -LiteralPath $fallbackDir -PathType Container) {
+            return $fallbackDir
+        }
     }
-    return $usrDir
+    return $primaryDir
 }
 
 function Resolve-AssetBaseUrl {
@@ -916,11 +940,12 @@ function Invoke-UpgradePanel {
         [string]$LocalSourcePath,
         [string]$LocalScriptDir,
         [string]$TargetServiceName,
+        [bool]$AllowSiblingBinary = $false,
         [switch]$PreferInstallService,
         [switch]$PreferInstallTask,
         [switch]$SkipStart
     )
-    $resolvedDir = Resolve-ExistingPanelDataDir -ExplicitDataDir $ExplicitDataDir
+    $resolvedDir = Resolve-ExistingPanelDataDir -ExplicitDataDir $ExplicitDataDir -IsAdmin:$IsAdmin
     $binDir = Join-Path $resolvedDir 'bin'
     $binPath = Join-Path $binDir 'nre-control-plane.exe'
     $envPath = Join-Path $resolvedDir 'panel.env'
@@ -939,9 +964,10 @@ function Invoke-UpgradePanel {
         -CustomBinaryUrl $CustomBinaryUrl `
         -CustomManifestUrl $CustomManifestUrl `
         -LocalSourcePath $LocalSourcePath `
-        -LocalScriptDir $LocalScriptDir
+        -LocalScriptDir $LocalScriptDir `
+        -AllowSiblingBinary:$AllowSiblingBinary
 
-    $hadService = $null -ne (Get-Service -Name $TargetServiceName -ErrorAction SilentlyContinue)
+    $hadService = $IsAdmin -and ($null -ne (Get-Service -Name $TargetServiceName -ErrorAction SilentlyContinue))
     if ($hadService) {
         Stop-PanelServiceAndWait -TargetServiceName $TargetServiceName
     }
@@ -984,11 +1010,18 @@ function Invoke-UninstallPanel {
         [bool]$IsAdmin = (Test-IsAdministrator),
         [switch]$PurgeAllData
     )
-    $resolvedDir = Resolve-ExistingPanelDataDir -ExplicitDataDir $ExplicitDataDir
+    $resolvedDir = Resolve-ExistingPanelDataDir -ExplicitDataDir $ExplicitDataDir -IsAdmin:$IsAdmin
     $binDir = Join-Path $resolvedDir 'bin'
     $binPath = Join-Path $binDir 'nre-control-plane.exe'
 
-    Remove-ExistingPanelService -TargetServiceName $TargetServiceName
+    if ($IsAdmin) {
+        Remove-ExistingPanelService -TargetServiceName $TargetServiceName
+    } else {
+        $existingSvc = Get-Service -Name $TargetServiceName -ErrorAction SilentlyContinue
+        if ($null -ne $existingSvc) {
+            Write-Warning "[SERVICE] Windows Service '$TargetServiceName' exists but requires Administrator privileges to stop/remove; skipping system service removal during non-admin uninstall."
+        }
+    }
     Remove-PanelScheduledTask
     Stop-ExistingPanelProcesses -TargetBinPath $binPath
     [void](Remove-PanelFirewallRules -IsAdmin:$IsAdmin)
@@ -1045,8 +1078,10 @@ $platform = "windows-$arch"
 $assetName = "nre-control-plane-$platform.exe"
 $scriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { '' }
 $resolvedAssetBaseUrl = Resolve-AssetBaseUrl -ExplicitBaseUrl $AssetBaseUrl -TagVersion $Version
+$explicitRemoteSource = (-not [string]::IsNullOrWhiteSpace($Version)) -or (-not [string]::IsNullOrWhiteSpace($AssetBaseUrl)) -or (-not [string]::IsNullOrWhiteSpace($BinaryUrl))
 
 if ($Upgrade -or $Repair) {
+    $allowRepairSibling = (-not $Upgrade) -and (-not $explicitRemoteSource)
     Invoke-UpgradePanel `
         -IsAdmin:$isAdmin `
         -Arch $arch `
@@ -1059,6 +1094,7 @@ if ($Upgrade -or $Repair) {
         -LocalSourcePath $LocalBinaryPath `
         -LocalScriptDir $scriptDir `
         -TargetServiceName $ServiceName `
+        -AllowSiblingBinary:$allowRepairSibling `
         -PreferInstallService:$InstallService `
         -PreferInstallTask:$InstallTask `
         -SkipStart:$NoStart
@@ -1091,9 +1127,10 @@ Copy-OrDownloadPanelBinary `
     -CustomBinaryUrl $BinaryUrl `
     -CustomManifestUrl $ManifestUrl `
     -LocalSourcePath $LocalBinaryPath `
-    -LocalScriptDir $scriptDir
+    -LocalScriptDir $scriptDir `
+    -AllowSiblingBinary:(-not $explicitRemoteSource)
 
-if ($null -ne (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+if ($isAdmin -and ($null -ne (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue))) {
     Stop-PanelServiceAndWait -TargetServiceName $ServiceName
 }
 Stop-ExistingPanelProcesses -TargetBinPath $binPath

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,23 @@ func clearSetupTokenEnv(t *testing.T) {
 		"PANEL_VAULT_PREVIOUS_KEY_ID",
 	} {
 		t.Setenv(key, "")
+	}
+}
+
+func assertBootstrapFileRestricted(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if err := config.VerifyPrivatePath(path, false); err != nil {
+			t.Fatalf("VerifyPrivatePath(%s) error = %v", path, err)
+		}
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("%s permissions = %o, want 0600", path, perm)
 	}
 }
 
@@ -67,13 +85,7 @@ func TestConfigLoadFromEnvSetupModeAndBootstrapPersistence(t *testing.T) {
 		t.Fatalf("WriteBootstrapConfig() error = %v", err)
 	}
 
-	info, err := os.Stat(config.BootstrapFilePath(dataDir))
-	if err != nil {
-		t.Fatalf("stat bootstrap.json: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("bootstrap.json permissions = %o, want 0600", perm)
-	}
+	assertBootstrapFileRestricted(t, config.BootstrapFilePath(dataDir))
 
 	// Reload without env tokens -> loads bootstrap.json and exits SetupMode
 	reloaded, err := config.LoadFromEnv()
@@ -273,15 +285,9 @@ func TestSetupModeLifecycleSecurityAndHotInitialization(t *testing.T) {
 		t.Fatalf("generated panel and register tokens must be distinct")
 	}
 
-	// Verify bootstrap.json exists with 0600 perms and matches returned tokens
+	// Verify bootstrap.json exists with restricted permissions and matches returned tokens
 	bootstrapPath := config.BootstrapFilePath(dataDir)
-	stat, err := os.Stat(bootstrapPath)
-	if err != nil {
-		t.Fatalf("stat bootstrap.json: %v", err)
-	}
-	if stat.Mode().Perm() != 0o600 {
-		t.Fatalf("bootstrap.json perm = %o, want 0600", stat.Mode().Perm())
-	}
+	assertBootstrapFileRestricted(t, bootstrapPath)
 	persisted, exists, err := config.LoadBootstrapConfig(dataDir)
 	if err != nil || !exists {
 		t.Fatalf("LoadBootstrapConfig() exists=%v err=%v", exists, err)

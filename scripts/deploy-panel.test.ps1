@@ -285,6 +285,103 @@ try {
     Invoke-UninstallPanel -ExplicitDataDir $dataDir -TargetServiceName 'nre-panel' -IsAdmin:$true -PurgeAllData
     if (Test-Path -LiteralPath $dataDir) { throw 'DataDir should be completely deleted with -PurgeData' }
 
+    # 12. Health payload validation (rejects 404 and non-NRE 200 responses)
+    Assert-Equal (Test-ValidNreHealthResponse -StatusCode 200 -Body '{"ok":true,"role":"master"}') $true 'Valid NRE master health'
+    Assert-Equal (Test-ValidNreHealthResponse -StatusCode 200 -Body '{"ok":true,"role":"master","setup_required":true}') $true 'Valid NRE setup health'
+    Assert-Equal (Test-ValidNreHealthResponse -StatusCode 404 -Body '404 Not Found') $false '404 must not be treated as healthy'
+    Assert-Equal (Test-ValidNreHealthResponse -StatusCode 200 -Body '{"status":"ok"}') $false 'Unrelated 200 JSON must not be treated as healthy'
+    Assert-Equal (Test-ValidNreHealthResponse -StatusCode 200 -Body '{"ok":true,"role":"agent"}') $false 'Non-master role must not be treated as healthy'
+    Assert-Equal (Test-ValidNreHealthResponse -StatusCode 500 -Body '{"ok":true,"role":"master"}') $false '500 must not be treated as healthy'
+
+    # 13. Stale sibling binary in $LocalScriptDir is NOT reused during -Upgrade or explicit remote source
+    $siblingDir = Join-Path $testDir 'extracted-zip'
+    [void][System.IO.Directory]::CreateDirectory($siblingDir)
+    $staleBin = Join-Path $siblingDir $asset
+    [System.IO.File]::WriteAllText($staleBin, 'MZ-stale-v1')
+    $staleManifest = @{
+        schema_version = 1
+        platform       = 'windows-amd64'
+        filename       = $asset
+        size           = (Get-Item -LiteralPath $staleBin).Length
+        sha256         = Get-Sha256HexBytes -Bytes ([System.IO.File]::ReadAllBytes($staleBin))
+    }
+    [System.IO.File]::WriteAllText("$staleBin.manifest.json", ($staleManifest | ConvertTo-Json))
+
+    $remoteBinBytes = [System.Text.Encoding]::UTF8.GetBytes('MZ-fresh-remote-v2')
+    $remoteManifestJson = (@{
+        schema_version = 1
+        platform       = 'windows-amd64'
+        filename       = $asset
+        size           = $remoteBinBytes.Length
+        sha256         = Get-Sha256HexBytes -Bytes $remoteBinBytes
+    } | ConvertTo-Json)
+
+    $script:downloadedUris = New-Object System.Collections.Generic.List[string]
+    function Invoke-WebRequest {
+        param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec)
+        $script:downloadedUris.Add([string]$Uri)
+        if ([string]$Uri -like '*.manifest.json') {
+            [System.IO.File]::WriteAllText($OutFile, $remoteManifestJson)
+        } else {
+            [System.IO.File]::WriteAllBytes($OutFile, $remoteBinBytes)
+        }
+    }
+
+    # Initial install without explicit remote source still allows sibling binary
+    $stageSibling = Join-Path $testDir 'stage-sibling.exe'
+    Copy-OrDownloadPanelBinary -AssetName $asset -ExpectedPlatform 'windows-amd64' -DestPath $stageSibling -ResolvedAssetBaseUrl 'https://releases.example.invalid/v2.0.0' -LocalScriptDir $siblingDir -AllowSiblingBinary:$true
+    Assert-Equal ([System.IO.File]::ReadAllText($stageSibling)) 'MZ-stale-v1' 'Initial install uses sibling binary when allowed'
+    Assert-Equal $script:downloadedUris.Count 0 'Sibling install should not hit network'
+    Remove-FileBestEffort -Path $stageSibling
+    Remove-FileBestEffort -Path "$stageSibling.manifest.json"
+
+    # Explicit remote source (-Version / -AssetBaseUrl) or -Upgrade MUST download remotely instead of reusing stale sibling
+    $stageRemote = Join-Path $testDir 'stage-remote.exe'
+    Copy-OrDownloadPanelBinary -AssetName $asset -ExpectedPlatform 'windows-amd64' -DestPath $stageRemote -ResolvedAssetBaseUrl (Resolve-AssetBaseUrl -ExplicitBaseUrl '' -TagVersion 'v2.0.0') -LocalScriptDir $siblingDir -AllowSiblingBinary:$false
+    Assert-Equal ([System.IO.File]::ReadAllText($stageRemote)) 'MZ-fresh-remote-v2' 'Upgrade/explicit remote downloads fresh binary'
+    if ($script:downloadedUris.Count -ne 2 -or ($script:downloadedUris[0] -notmatch '/releases/download/v2\.0\.0/')) {
+        throw "Expected remote download from v2.0.0 tag, got: $($script:downloadedUris -join ', ')"
+    }
+    Remove-FileBestEffort -Path $stageRemote
+    Remove-FileBestEffort -Path "$stageRemote.manifest.json"
+
+    # Invoke-UpgradePanel defaults AllowSiblingBinary to $false even when sibling exists in $LocalScriptDir
+    $script:downloadedUris.Clear()
+    $upgradeDir = Join-Path $testDir 'upgrade-remote-check'
+    Invoke-UpgradePanel `
+        -IsAdmin:$false `
+        -Arch 'amd64' `
+        -Platform 'windows-amd64' `
+        -AssetName $asset `
+        -ExplicitDataDir $upgradeDir `
+        -ResolvedAssetBaseUrl 'https://mirror.example.invalid/releases/v2.1.0' `
+        -LocalScriptDir $siblingDir `
+        -TargetServiceName 'nre-panel' `
+        -SkipStart
+    Assert-Equal ([System.IO.File]::ReadAllText((Join-Path (Join-Path $upgradeDir 'bin') 'nre-control-plane.exe'))) 'MZ-fresh-remote-v2' 'Invoke-UpgradePanel fetched remote binary instead of stale sibling'
+    if ($script:downloadedUris.Count -ne 2) { throw 'Invoke-UpgradePanel did not download remote release' }
+
+    # 14. P3: Resolve-ExistingPanelDataDir respects IsAdmin, and non-admin uninstall gates service removal
+    $dualSysRoot = Join-Path $testDir 'progdata'
+    $dualUsrRoot = Join-Path $testDir 'localappdata'
+    $dualSysPanel = Join-Path $dualSysRoot 'nre-panel'
+    $dualUsrPanel = Join-Path $dualUsrRoot 'nre-panel'
+    [void][System.IO.Directory]::CreateDirectory($dualSysPanel)
+    [void][System.IO.Directory]::CreateDirectory($dualUsrPanel)
+    $env:ProgramData = $dualSysRoot
+    $env:LOCALAPPDATA = $dualUsrRoot
+    Assert-Equal (Resolve-ExistingPanelDataDir -ExplicitDataDir '' -IsAdmin:$false) $dualUsrPanel 'Non-admin resolves LOCALAPPDATA before ProgramData'
+    Assert-Equal (Resolve-ExistingPanelDataDir -ExplicitDataDir '' -IsAdmin:$true) $dualSysPanel 'Admin resolves ProgramData before LOCALAPPDATA'
+
+    $script:scCalled = $false
+    function Get-Service { param($Name, $ErrorAction) return [pscustomobject]@{ Name = $Name; Status = 'Running' } }
+    function Invoke-ScCommand { param($Arguments, [switch]$IgnoreError) $script:scCalled = $true; throw 'sc.exe must not be called by non-admin uninstall' }
+    [void][System.IO.Directory]::CreateDirectory((Join-Path $dualUsrPanel 'bin'))
+    Invoke-UninstallPanel -ExplicitDataDir '' -TargetServiceName 'nre-panel' -IsAdmin:$false 3>$null
+    Assert-Equal $script:scCalled $false 'Non-admin uninstall must not call sc.exe to remove system service'
+    if (Test-Path -LiteralPath (Join-Path $dualUsrPanel 'bin')) { throw 'Non-admin uninstall should remove user bin dir' }
+    if (-not (Test-Path -LiteralPath $dualSysPanel)) { throw 'Non-admin uninstall must not touch ProgramData dir' }
+
     Write-Host 'Windows deploy-panel.ps1 tests passed'
 } finally {
     $env:PROCESSOR_ARCHITEW6432 = $originalArch

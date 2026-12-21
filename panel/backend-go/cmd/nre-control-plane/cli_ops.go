@@ -379,10 +379,30 @@ func probeLocalHealth(listenAddr string, timeout time.Duration) healthProbeResul
 		return healthProbeResult{URL: url, Reachable: false, Error: err.Error()}
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusOK {
+		return healthProbeResult{
+			URL:        url,
+			Reachable:  false,
+			StatusCode: resp.StatusCode,
+			Error:      fmt.Sprintf("HTTP %d from %s (not a healthy NRE Control Plane)", resp.StatusCode, url),
+		}
+	}
+	var payload struct {
+		OK   bool   `json:"ok"`
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || !payload.OK || !strings.EqualFold(strings.TrimSpace(payload.Role), "master") {
+		return healthProbeResult{
+			URL:        url,
+			Reachable:  false,
+			StatusCode: resp.StatusCode,
+			Error:      fmt.Sprintf("HTTP 200 from %s did not return valid NRE master health payload", url),
+		}
+	}
 	return healthProbeResult{
 		URL:        url,
-		Reachable:  resp.StatusCode >= 200 && resp.StatusCode < 500,
+		Reachable:  true,
 		StatusCode: resp.StatusCode,
 	}
 }
