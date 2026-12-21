@@ -1850,26 +1850,39 @@ func (s *trafficService) aggregateCategoryTrend(ctx context.Context, overviewRes
 
 func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult TrafficOverviewResult, agentFilter string, granularity string, agentNameByID map[string]string) ([]TrafficAggregateRule, error) {
 	ruleMap := make(map[string]*TrafficAggregateRule)
-	serviceNames := s.trafficServiceNames(ctx)
+	serviceIdentities := s.trafficServiceIdentities(ctx)
 	addRule := func(agentID string, row TrafficSummaryBreakdown) {
-		if row.AccountedBytes == 0 || !trafficServiceScopeVisible(ctx, row.ScopeType, row.ScopeID) {
+		if row.AccountedBytes == 0 {
+			return
+		}
+		scopeID := strings.TrimSpace(row.ScopeID)
+		serviceName := ""
+		if row.ScopeType == storage.ServiceTrafficScopeType {
+			if identity, ok := serviceIdentities[scopeID]; ok {
+				if identity.ServiceID > 0 {
+					scopeID = strconv.Itoa(identity.ServiceID)
+				}
+				serviceName = identity.Name
+			}
+		}
+		if !trafficServiceScopeVisible(ctx, row.ScopeType, row.ScopeID) && !trafficServiceScopeVisible(ctx, row.ScopeType, scopeID) {
 			return
 		}
 		agentName := agentID
 		if n, ok := agentNameByID[agentID]; ok && n != "" {
 			agentName = n
 		}
-		key := fmt.Sprintf("%s:%s:%s", agentID, row.ScopeType, row.ScopeID)
+		key := fmt.Sprintf("%s:%s:%s", agentID, row.ScopeType, scopeID)
 		if existing, ok := ruleMap[key]; ok {
 			existing.AccountedBytes += row.AccountedBytes
 			existing.RXBytes += row.RXBytes
 			existing.TXBytes += row.TXBytes
 			return
 		}
-		label := fmt.Sprintf("%s #%s", scopeTypeLabel(row.ScopeType), row.ScopeID)
+		label := fmt.Sprintf("%s #%s", scopeTypeLabel(row.ScopeType), scopeID)
 		if row.ScopeType == storage.ServiceTrafficScopeType {
-			if name := serviceNames[row.ScopeID]; name != "" {
-				label = fmt.Sprintf("%s (#%s)", name, row.ScopeID)
+			if serviceName != "" {
+				label = fmt.Sprintf("%s (#%s)", serviceName, scopeID)
 			}
 		}
 		if agentFilter == "" {
@@ -1879,7 +1892,7 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 			Key:            key,
 			AgentID:        agentID,
 			ScopeType:      row.ScopeType,
-			ScopeID:        row.ScopeID,
+			ScopeID:        scopeID,
 			Label:          label,
 			AccountedBytes: row.AccountedBytes,
 			RXBytes:        row.RXBytes,
@@ -2394,7 +2407,7 @@ func (s *trafficService) summaryBreakdowns(ctx context.Context, agentID string, 
 		}
 		switch scopeType {
 		case storage.ServiceTrafficScopeType:
-			out.services = summarizeTrafficBreakdownRows(policy.Direction, rows)
+			out.services = summarizeTrafficBreakdownRows(policy.Direction, s.normalizeServiceTrafficRows(ctx, rows))
 		case "relay_listener":
 			out.relayListeners = summarizeTrafficBreakdownRows(policy.Direction, rows)
 		case "host_interface":
@@ -2402,6 +2415,24 @@ func (s *trafficService) summaryBreakdowns(ctx context.Context, agentID string, 
 		}
 	}
 	return out, nil
+}
+
+func (s *trafficService) normalizeServiceTrafficRows(ctx context.Context, rows []storage.TrafficBucketRow) []storage.TrafficBucketRow {
+	if len(rows) == 0 {
+		return rows
+	}
+	identities := s.trafficServiceIdentities(ctx)
+	if len(identities) == 0 {
+		return rows
+	}
+	normalized := make([]storage.TrafficBucketRow, len(rows))
+	for i, row := range rows {
+		if identity, ok := identities[strings.TrimSpace(row.ScopeID)]; ok && identity.ServiceID > 0 {
+			row.ScopeID = strconv.Itoa(identity.ServiceID)
+		}
+		normalized[i] = row
+	}
+	return normalized
 }
 
 func summarizeTrafficBreakdownRows(direction string, rows []storage.TrafficBucketRow) []TrafficSummaryBreakdown {

@@ -1323,3 +1323,302 @@ func TestServiceCenterObservabilityTransportHintAndWindowsListenError(t *testing
 		t.Fatalf("updated path transport = %+v, want quic + relay_acceleration", updatedView.Path)
 	}
 }
+
+func TestBackupRestoreRoundTripTCPUDPServices(t *testing.T) {
+	ctx := backupTestContext()
+	srcCfg := newBackupTestConfig(t)
+	srcStore := newBackupTestStore(t, srcCfg)
+	if err := srcStore.SaveAgent(ctx, storage.AgentRow{
+		ID: "edge-a", Name: "edge-a", AgentToken: "token-edge-a", Platform: "linux-amd64",
+		Version: "2.0.0", TagsJSON: `[]`, CapabilitiesJSON: backupTestCapabilities(),
+	}); err != nil {
+		t.Fatalf("SaveAgent() error = %v", err)
+	}
+	if err := srcStore.SaveEgressProfiles(ctx, []storage.EgressProfileRow{{
+		ID: 5, Name: "socks-out", Type: "socks", ProxyURL: "socks5://127.0.0.1:1080", Enabled: true, Revision: 1,
+	}}); err != nil {
+		t.Fatalf("SaveEgressProfiles() error = %v", err)
+	}
+	egressID := 5
+	srcServices := []storage.Service{
+		{
+			ID:           10,
+			Kind:         storage.ServiceKindPort,
+			Name:         "Game Direct Dual",
+			EntryAgentID: "edge-a",
+			Enabled:      true,
+			Entry: storage.ServiceEntryPoint{
+				Protocol:        storage.ServiceProtocolTCPUDP,
+				ListenHost:      "0.0.0.0",
+				ListenPort:      7000,
+				ListenPortEnd:   7001,
+				BackendPortMode: "offset",
+			},
+			Backends: []storage.ServiceBackend{{Host: "10.0.0.10", Port: 7000}},
+			Routing:  storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+			Revision: 1,
+			State:    storage.ServiceState{SecondaryEntryID: 11},
+		},
+		{
+			ID:              20,
+			Kind:            storage.ServiceKindPort,
+			Name:            "Game Egress Dual",
+			EntryAgentID:    "edge-a",
+			Enabled:         true,
+			EgressProfileID: &egressID,
+			Entry: storage.ServiceEntryPoint{
+				Protocol:   storage.ServiceProtocolTCPUDP,
+				ListenHost: "0.0.0.0",
+				ListenPort: 7100,
+			},
+			Backends: []storage.ServiceBackend{{Host: "10.0.0.20", Port: 7100}},
+			Routing:  storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+			Revision: 2,
+			State:    storage.ServiceState{SecondaryEntryID: 21},
+		},
+	}
+	if err := srcStore.SaveServices(ctx, srcServices); err != nil {
+		t.Fatalf("SaveServices() error = %v", err)
+	}
+
+	archive, _, err := newBackupTestService(srcCfg, srcStore).Export(ctx)
+	if err != nil {
+		t.Fatalf("Export() error = %v", err)
+	}
+
+	// Restore into an empty target store and into a store where ID 11 is already occupied.
+	for _, tc := range []struct {
+		name           string
+		occupyID       int
+		wantDistinctOf int
+	}{
+		{name: "empty target preserves distinct secondary ids"},
+		{name: "occupied secondary id reallocates cleanly", occupyID: 11, wantDistinctOf: 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dstCfg := newBackupTestConfig(t)
+			dstStore := newBackupTestStore(t, dstCfg)
+			if tc.occupyID > 0 {
+				if err := dstStore.SaveAgent(ctx, storage.AgentRow{
+					ID: "edge-a", Name: "edge-a", AgentToken: "token-edge-a", Platform: "linux-amd64",
+					Version: "2.0.0", TagsJSON: `[]`, CapabilitiesJSON: backupTestCapabilities(),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := dstStore.SaveServices(ctx, []storage.Service{{
+					ID:           tc.occupyID,
+					Kind:         storage.ServiceKindPort,
+					Name:         "Existing TCP",
+					EntryAgentID: "edge-a",
+					Enabled:      true,
+					Entry: storage.ServiceEntryPoint{
+						Protocol:   storage.ServiceProtocolTCP,
+						ListenHost: "0.0.0.0",
+						ListenPort: 9999,
+					},
+					Backends: []storage.ServiceBackend{{Host: "10.0.0.99", Port: 9999}},
+					Routing:  storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+					Revision: 1,
+				}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			dstBackup := newBackupTestService(dstCfg, dstStore)
+			preview, err := dstBackup.Preview(ctx, archive)
+			if err != nil {
+				t.Fatalf("Preview() error = %v", err)
+			}
+			if preview.Summary.Imported.Services != 2 || preview.Summary.SkippedInvalid.Services != 0 || preview.Summary.SkippedConflict.Services != 0 {
+				t.Fatalf("Preview() unexpected summary: %+v", preview)
+			}
+
+			res, err := dstBackup.Import(ctx, archive)
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if res.Summary.Imported.Services != 2 || res.Summary.SkippedInvalid.Services != 0 || res.Summary.SkippedConflict.Services != 0 {
+				t.Fatalf("Import() unexpected summary: %+v", res)
+			}
+
+			restored, err := dstStore.ListServices(ctx)
+			if err != nil {
+				t.Fatalf("ListServices() error = %v", err)
+			}
+			foundDual := 0
+			usedIDs := map[int]bool{}
+			for _, svc := range restored {
+				if usedIDs[svc.ID] {
+					t.Fatalf("duplicate service id %d", svc.ID)
+				}
+				usedIDs[svc.ID] = true
+				if svc.Entry.Protocol == storage.ServiceProtocolTCPUDP {
+					foundDual++
+					if svc.State.SecondaryEntryID <= 0 || svc.State.SecondaryEntryID == svc.ID {
+						t.Fatalf("restored tcp_udp service %q invalid secondary_entry_id: id=%d secondary=%d", svc.Name, svc.ID, svc.State.SecondaryEntryID)
+					}
+					if tc.wantDistinctOf > 0 && svc.State.SecondaryEntryID == tc.wantDistinctOf {
+						t.Fatalf("restored tcp_udp service %q reused occupied id %d", svc.Name, tc.wantDistinctOf)
+					}
+					if usedIDs[svc.State.SecondaryEntryID] {
+						t.Fatalf("duplicate secondary_entry_id %d", svc.State.SecondaryEntryID)
+					}
+					usedIDs[svc.State.SecondaryEntryID] = true
+					compiled, err := storage.CompileServiceRows(svc)
+					if err != nil {
+						t.Fatalf("CompileServiceRows(%q) error = %v", svc.Name, err)
+					}
+					if len(compiled.L4Rules) != 2 || compiled.L4Rules[0].Protocol != "tcp" || compiled.L4Rules[1].Protocol != "udp" {
+						t.Fatalf("compiled L4 rules for %q = %+v", svc.Name, compiled.L4Rules)
+					}
+					if svc.Name == "Game Egress Dual" && (svc.EgressProfileID == nil || *svc.EgressProfileID <= 0) {
+						t.Fatalf("Game Egress Dual lost egress_profile_id: %+v", svc)
+					}
+				}
+			}
+			if foundDual != 2 {
+				t.Fatalf("restored tcp_udp service count = %d, want 2 (all=%+v)", foundDual, restored)
+			}
+			// Subsequent ListL4Rules compilation must succeed cleanly with all rules present.
+			l4Rows, err := dstStore.ListL4Rules(ctx, "edge-a")
+			if err != nil {
+				t.Fatalf("ListL4Rules() failed after restore: %v", err)
+			}
+			wantL4 := 4
+			if tc.occupyID > 0 {
+				wantL4 = 5
+			}
+			if len(l4Rows) != wantL4 {
+				t.Fatalf("ListL4Rules() count = %d, want %d", len(l4Rows), wantL4)
+			}
+		})
+	}
+}
+
+func TestTCPUDPTrafficSummingTopRulesAndSummary(t *testing.T) {
+	f := newTrafficBatchFixture(t)
+	ctx := context.Background()
+	if err := f.store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a", Name: "Edge A", AgentToken: "tok-a"}); err != nil {
+		t.Fatal(err)
+	}
+	dual := storage.Service{
+		ID:           10,
+		Kind:         storage.ServiceKindPort,
+		Name:         "Game Server",
+		EntryAgentID: "edge-a",
+		Enabled:      true,
+		Entry:        storage.ServiceEntryPoint{Protocol: storage.ServiceProtocolTCPUDP, ListenHost: "0.0.0.0", ListenPort: 7777},
+		Backends:     []storage.ServiceBackend{{Host: "10.0.0.1", Port: 7777}},
+		Routing:      storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+		Revision:     1,
+		State:        storage.ServiceState{SecondaryEntryID: 11},
+	}
+	other := storage.Service{
+		ID:           20,
+		Kind:         storage.ServiceKindPort,
+		Name:         "Hidden Dual",
+		EntryAgentID: "edge-a",
+		Enabled:      true,
+		Entry:        storage.ServiceEntryPoint{Protocol: storage.ServiceProtocolTCPUDP, ListenHost: "0.0.0.0", ListenPort: 8888},
+		Backends:     []storage.ServiceBackend{{Host: "10.0.0.2", Port: 8888}},
+		Routing:      storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+		Revision:     2,
+		State:        storage.ServiceState{SecondaryEntryID: 21},
+	}
+	if err := f.store.SaveServices(ctx, []storage.Service{dual, other}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Primary TCP (10): 300 RX + 30 TX = 330; Secondary UDP (11): 200 RX + 20 TX = 220; Total = 550.
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "10", dec(10, 8), 300, 30)
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "11", dec(10, 8), 200, 20)
+	// Hidden dual (20 + 21): 100 + 50 = 150.
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "20", dec(10, 8), 80, 20)
+	f.bucket(t, "edge-a", storage.ServiceTrafficScopeType, "21", dec(10, 8), 40, 10)
+
+	// 1. ServiceTraffic sums primary + secondary without double-counting ServiceID.
+	gotTraffic, err := f.svc.ServiceTraffic(ctx, []ServiceTrafficRef{
+		{ServiceID: 10, EntryAgentID: "edge-a", EntryIDs: storage.ServiceRuntimeEntryIDs(dual)},
+	})
+	if err != nil {
+		t.Fatalf("ServiceTraffic() error = %v", err)
+	}
+	if gotTraffic[10].UsedBytes != 550 {
+		t.Fatalf("ServiceTraffic[10].UsedBytes = %d, want 550", gotTraffic[10].UsedBytes)
+	}
+
+	// 2. trafficServiceNames maps both 10 and 11 to "Game Server".
+	names := f.svc.trafficServiceNames(ctx)
+	if names["10"] != "Game Server" || names["11"] != "Game Server" {
+		t.Fatalf("trafficServiceNames = %+v, want both 10 and 11 mapped to Game Server", names)
+	}
+
+	// 3. Aggregate top rules merges TCP (10) + UDP (11) into one rule under service ID 10 with no orphan #11.
+	agg, err := f.svc.Aggregate(ctx, "edge-a", "day", map[string]string{"edge-a": "Edge A"})
+	if err != nil {
+		t.Fatalf("Aggregate() error = %v", err)
+	}
+	if len(agg.TopRules) != 2 {
+		t.Fatalf("TopRules len = %d, want 2 (merged dual services): %+v", len(agg.TopRules), agg.TopRules)
+	}
+	if agg.TopRules[0].ScopeID != "10" || agg.TopRules[0].Label != "Game Server (#10)" || agg.TopRules[0].AccountedBytes != 550 {
+		t.Fatalf("TopRules[0] = %+v, want ScopeID=10 Label='Game Server (#10)' AccountedBytes=550", agg.TopRules[0])
+	}
+
+	// 4. Restricted caller seeing only service 10 sees merged 550 bytes and never sees hidden service 20/21.
+	restrictedCtx := WithVisibleTrafficServices(ctx, []int{10, 11})
+	restrictedAgg, err := f.svc.Aggregate(restrictedCtx, "edge-a", "day", map[string]string{"edge-a": "Edge A"})
+	if err != nil {
+		t.Fatalf("restricted Aggregate() error = %v", err)
+	}
+	if len(restrictedAgg.TopRules) != 1 || restrictedAgg.TopRules[0].ScopeID != "10" || restrictedAgg.TopRules[0].AccountedBytes != 550 {
+		t.Fatalf("restricted TopRules = %+v", restrictedAgg.TopRules)
+	}
+
+	// 5. Per-agent Summary merges SecondaryEntryID into owning service.ID in Summary.Services.
+	summary, err := f.svc.Summary(restrictedCtx, "edge-a")
+	if err != nil {
+		t.Fatalf("Summary() error = %v", err)
+	}
+	if len(summary.Services) != 1 || summary.Services[0].ScopeID != "10" || summary.Services[0].AccountedBytes != 550 {
+		t.Fatalf("Summary.Services = %+v, want single merged entry for scope 10 with 550 bytes", summary.Services)
+	}
+}
+
+func TestClassifyServiceListenErrorPrefersExplicitPort(t *testing.T) {
+	t.Run("prefers explicit port 80 over caller fallback 443 on Windows HTTPS redirect", func(t *testing.T) {
+		got := ClassifyServiceListenError(
+			"win-edge",
+			"windows-amd64",
+			"listen tcp 0.0.0.0:80: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.",
+			443,
+		)
+		if got == nil || got.Code != "windows_port_in_use_http_sys" || got.Port != 80 || got.Command != "netstat -ano | findstr :80" {
+			t.Fatalf("got = %+v, want port 80 windows_port_in_use_http_sys", got)
+		}
+	})
+
+	t.Run("prefers explicit mid-range IPv6 port over range start fallback on Linux", func(t *testing.T) {
+		got := ClassifyServiceListenError(
+			"edge-a",
+			"linux-amd64",
+			"listen tcp [::]:7005: bind: address already in use",
+			7000,
+		)
+		if got == nil || got.Code != "port_in_use" || got.Port != 7005 || got.Command != "ss -tulpn | grep :7005" {
+			t.Fatalf("got = %+v, want port 7005 port_in_use", got)
+		}
+	})
+
+	t.Run("ignores timestamps and non-address colons and keeps caller fallback port", func(t *testing.T) {
+		got := ClassifyServiceListenError(
+			"win-edge",
+			"windows-amd64",
+			"2026-12-21T16:40:14Z WSAEADDRINUSE:10048 Only one usage of each socket address is normally permitted",
+			8443,
+		)
+		if got == nil || got.Code != "windows_port_in_use" || got.Port != 8443 || got.Command != "netstat -ano | findstr :8443" {
+			t.Fatalf("got = %+v, want fallback port 8443 windows_port_in_use", got)
+		}
+	})
+}

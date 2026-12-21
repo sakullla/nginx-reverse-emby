@@ -3600,6 +3600,9 @@ func (s *backupService) planBackupV2Services(ctx context.Context, bundle BackupB
 			}
 		}
 		normalized.ID = in.allocator.AllocateServiceID(item.ID)
+		if normalized.Kind == storage.ServiceKindPort && strings.EqualFold(strings.TrimSpace(normalized.Entry.Protocol), storage.ServiceProtocolTCPUDP) {
+			normalized.State.SecondaryEntryID = in.allocator.AllocateServiceID(item.State.SecondaryEntryID)
+		}
 		if normalized.Kind == storage.ServiceKindPort && normalized.EgressProfileID != nil {
 			rows, err := storage.CompileServiceRows(normalized)
 			if err != nil {

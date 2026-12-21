@@ -252,7 +252,10 @@ func (s *ServiceService) preflightBackend(
 				break
 			}
 		}
-		if host == "" || port < 1 || port > 65535 || strings.ContainsAny(host, " \t\r\n/") {
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = strings.TrimSpace(host[1 : len(host)-1])
+		}
+		if host == "" || port < 1 || port > 65535 || strings.ContainsAny(host, " \t\r\n/[]") {
 			res.Mode = protocol
 			res.Status = "untested"
 			res.ReasonCode = "invalid_target"

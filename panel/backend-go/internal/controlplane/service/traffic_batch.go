@@ -47,10 +47,13 @@ type TrafficSummaryBatch struct {
 }
 
 // ServiceTrafficRef names a service and the entry agent whose cycle its
-// traffic is reported in.
+// traffic is reported in. EntryIDs optionally lists all runtime entry IDs
+// belonging to the service (such as the UDP secondary entry ID of a tcp_udp
+// service); ServiceID is always included.
 type ServiceTrafficRef struct {
 	ServiceID    int
 	EntryAgentID string
+	EntryIDs     []int
 }
 
 // ServiceTraffic is the current-cycle traffic of one service on its entry
@@ -734,7 +737,24 @@ func (s *trafficService) ServiceTraffic(ctx context.Context, refs []ServiceTraff
 		if !ok {
 			continue
 		}
-		used := usages[agentID][strconv.Itoa(ref.ServiceID)]
+		var used usage
+		seen := make(map[int]struct{}, 1+len(ref.EntryIDs))
+		addEntry := func(id int) {
+			if id <= 0 {
+				return
+			}
+			if _, dup := seen[id]; dup {
+				return
+			}
+			seen[id] = struct{}{}
+			entryUsage := usages[agentID][strconv.Itoa(id)]
+			used.rx += entryUsage.rx
+			used.tx += entryUsage.tx
+		}
+		addEntry(ref.ServiceID)
+		for _, id := range ref.EntryIDs {
+			addEntry(id)
+		}
 		out[ref.ServiceID] = ServiceTraffic{
 			UsedBytes:  accountedBytes(policies[agentID].Direction, used.rx, used.tx),
 			CycleStart: w.start.UTC().Format(time.RFC3339),

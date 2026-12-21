@@ -308,3 +308,45 @@ func TestServiceCenterPreflightDNSChecks(t *testing.T) {
 		}
 	})
 }
+
+func TestServiceCenterPreflightBackendTrimsIPv6Brackets(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.probes.script["edge-a|tcp"] = map[string]any{
+		"status":     "connected",
+		"latency_ms": 7,
+	}
+
+	t.Run("bracketed IPv6 literal joins cleanly as [::1]:8080", func(t *testing.T) {
+		res, err := h.svc.Preflight(context.Background(), ServicePreflightInput{
+			Kind:         storage.ServiceKindPort,
+			EntryAgentID: "edge-a",
+			Entry:        storage.ServiceEntryPoint{Protocol: storage.ServiceProtocolTCP, ListenPort: 8080},
+			Backends:     []storage.ServiceBackend{{Host: "[::1]", Port: 8080}},
+			CheckBackend: boolPtr(true),
+			CheckDNS:     boolPtr(false),
+		})
+		if err != nil {
+			t.Fatalf("Preflight() error = %v", err)
+		}
+		if res.Backend == nil || res.Backend.Target != "[::1]:8080" || !res.Backend.Reachable || res.Backend.Status != "reachable" {
+			t.Fatalf("backend = %+v, want reachable target [::1]:8080", res.Backend)
+		}
+	})
+
+	t.Run("malformed IPv6 brackets rejected as invalid_target", func(t *testing.T) {
+		res, err := h.svc.Preflight(context.Background(), ServicePreflightInput{
+			Kind:         storage.ServiceKindPort,
+			EntryAgentID: "edge-a",
+			Entry:        storage.ServiceEntryPoint{Protocol: storage.ServiceProtocolTCP, ListenPort: 8080},
+			Backends:     []storage.ServiceBackend{{Host: "[::1", Port: 8080}},
+			CheckBackend: boolPtr(true),
+			CheckDNS:     boolPtr(false),
+		})
+		if err != nil {
+			t.Fatalf("Preflight() error = %v", err)
+		}
+		if res.Backend == nil || res.Backend.ReasonCode != "invalid_target" {
+			t.Fatalf("backend = %+v, want invalid_target", res.Backend)
+		}
+	})
+}

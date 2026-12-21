@@ -235,9 +235,10 @@ func (d Dependencies) filterServiceReferences(ctx context.Context, refs []servic
 	return access.serviceReferences(refs)
 }
 
-// visibleServiceIDSet returns the IDs of the services the caller may see.
-// restricted is false when no filtering applies (unrestricted caller or no
-// service center); the set is then nil.
+// visibleServiceIDSet returns the IDs of the services the caller may see,
+// including secondary runtime entry IDs (such as the UDP rule ID of a tcp_udp
+// service). restricted is false when no filtering applies (unrestricted caller
+// or no service center); the set is then nil.
 func (d Dependencies) visibleServiceIDSet(ctx context.Context) (map[int]struct{}, bool, error) {
 	if !d.accessFilteringActive(ctx) || d.ServiceService == nil {
 		return nil, false, nil
@@ -248,7 +249,9 @@ func (d Dependencies) visibleServiceIDSet(ctx context.Context) (map[int]struct{}
 	}
 	visible := make(map[int]struct{}, len(services))
 	for _, view := range services {
-		visible[view.ID] = struct{}{}
+		for _, id := range storage.ServiceRuntimeEntryIDs(view.Service) {
+			visible[id] = struct{}{}
+		}
 	}
 	return visible, true, nil
 }

@@ -410,14 +410,14 @@ func sanitizeAuditValue(key string, value any) any {
 }
 
 // classifyServiceAuditRoute names service center audit actions:
-// service.create/update/delete/retry/diagnose/cutover/batch. Preview is a
-// dry run and is not audited.
+// service.create/update/delete/retry/diagnose/cutover/batch. Preview and
+// preflight are read-only checks and are not audited.
 func classifyServiceAuditRoute(verb string, parts []string) (string, string, string, bool) {
 	if len(parts) == 1 {
 		return "service." + verb, "service", "", true
 	}
 	switch parts[1] {
-	case "preview":
+	case "preview", "preflight":
 		return "", "", "", false
 	case "batch":
 		return "service.batch", "service", "batch", true

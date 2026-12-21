@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
@@ -38,6 +42,29 @@ func (s *stubServiceCenterForHandlers) Get(_ context.Context, id int) (service.S
 		return view, nil
 	}
 	return service.ServiceView{}, service.ErrServiceNotFound
+}
+
+func (s *stubServiceCenterForHandlers) ListPage(_ context.Context, query service.ServiceListQuery) (service.ServiceListPage, error) {
+	items := make([]service.ServiceView, 0, len(s.views))
+	for _, view := range s.views {
+		if query.Visible != nil {
+			ok, err := query.Visible(view)
+			if err != nil {
+				return service.ServiceListPage{}, err
+			}
+			if !ok {
+				continue
+			}
+		}
+		items = append(items, view)
+	}
+	return service.ServiceListPage{Items: items, Total: len(items), Page: 1, PageSize: len(items)}, nil
+}
+
+func (s *stubServiceCenterForHandlers) Create(_ context.Context, _ service.ServiceInput) (service.ServiceMutationResult, error) {
+	return service.ServiceMutationResult{
+		Service: service.ServiceView{Service: storage.Service{ID: 1, Kind: storage.ServiceKindWeb, Name: "created"}},
+	}, nil
 }
 
 type stubAgentServiceForOptions struct {
@@ -268,6 +295,379 @@ func TestHandleInfoAndAgentOptionsIncludePlatformFields(t *testing.T) {
 		}
 		if !foundWin {
 			t.Fatalf("win-1 missing platform in options: %+v", payload.Items)
+		}
+	})
+}
+
+type recordingAuditStore struct {
+	events []storage.AuditEventRow
+}
+
+func (r *recordingAuditStore) AppendAuditEvent(_ context.Context, row storage.AuditEventRow) error {
+	r.events = append(r.events, row)
+	return nil
+}
+
+func (r *recordingAuditStore) QueryAuditEvents(_ context.Context, _ storage.AuditEventFilter) (storage.AuditEventPage, error) {
+	return storage.AuditEventPage{Events: r.events, Total: int64(len(r.events))}, nil
+}
+
+func TestPreflightAuditExemption(t *testing.T) {
+	if action, kind, id, ok := classifyServiceAuditRoute("create", []string{"services", "preflight"}); ok || action != "" || kind != "" || id != "" {
+		t.Fatalf("classifyServiceAuditRoute(preflight) = (%q,%q,%q,%v), want exempted", action, kind, id, ok)
+	}
+
+	auditStore := &recordingAuditStore{}
+	center := &stubServiceCenterForHandlers{
+		preflightResult: service.ServicePreflightResult{EntryAgentID: "local"},
+	}
+	deps := Dependencies{
+		ServiceService: center,
+		AuditStore:     auditStore,
+	}
+
+	preflightHandler := deps.withCRUDMutationAudit(http.HandlerFunc(deps.handleServicePreflight))
+	req := httptest.NewRequest(http.MethodPost, "/panel-api/services/preflight", strings.NewReader(`{"kind":"web","entry_agent_id":"local","entry":{"frontend_url":"https://app.example.com"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	preflightHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preflight status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if len(auditStore.events) != 0 {
+		t.Fatalf("expected 0 audit events for read-only preflight, got %+v", auditStore.events)
+	}
+
+	// Positive control: POST /panel-api/services still records service.create.
+	createHandler := deps.withCRUDMutationAudit(http.HandlerFunc(deps.handleServices))
+	createReq := httptest.NewRequest(http.MethodPost, "/panel-api/services", strings.NewReader(`{"kind":"web","entry_agent_id":"local","entry":{"frontend_url":"https://app.example.com"}}`))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	createHandler.ServeHTTP(createRec, createReq)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", createRec.Code, createRec.Body.String())
+	}
+	if len(auditStore.events) != 1 || auditStore.events[0].Action != "service.create" {
+		t.Fatalf("expected 1 service.create audit event, got %+v", auditStore.events)
+	}
+}
+
+type stubServiceTrafficForHandlers struct {
+	TrafficService
+	lastRefs []service.ServiceTrafficRef
+	results  map[int]service.ServiceTraffic
+}
+
+func (s *stubServiceTrafficForHandlers) ServiceTraffic(_ context.Context, refs []service.ServiceTrafficRef) (map[int]service.ServiceTraffic, error) {
+	s.lastRefs = append([]service.ServiceTrafficRef(nil), refs...)
+	return s.results, nil
+}
+
+func TestServicePageTrafficIncludesTCPUDPSecondaryEntryID(t *testing.T) {
+	dualView := service.ServiceView{
+		Service: storage.Service{
+			ID:           10,
+			Kind:         storage.ServiceKindPort,
+			Name:         "Dual Game",
+			EntryAgentID: "edge-a",
+			Enabled:      true,
+			Entry:        storage.ServiceEntryPoint{Protocol: storage.ServiceProtocolTCPUDP, ListenPort: 7777},
+			State:        storage.ServiceState{SecondaryEntryID: 11},
+		},
+	}
+	trafficStub := &stubServiceTrafficForHandlers{
+		results: map[int]service.ServiceTraffic{
+			10: {UsedBytes: 550, CycleStart: "2026-12-01T00:00:00Z", CycleEnd: "2027-01-01T00:00:00Z"},
+		},
+	}
+	deps := Dependencies{
+		Config:         config.Config{TrafficStatsEnabled: true},
+		ServiceService: &stubServiceCenterForHandlers{views: map[int]service.ServiceView{10: dualView}},
+		TrafficService: trafficStub,
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/panel-api/services", nil)
+	rec := httptest.NewRecorder()
+	deps.handleServices(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if len(trafficStub.lastRefs) != 1 {
+		t.Fatalf("lastRefs = %+v, want 1", trafficStub.lastRefs)
+	}
+	ref := trafficStub.lastRefs[0]
+	if ref.ServiceID != 10 || len(ref.EntryIDs) != 2 || ref.EntryIDs[0] != 10 || ref.EntryIDs[1] != 11 {
+		t.Fatalf("ServiceTrafficRef = %+v, want ServiceID=10 EntryIDs=[10 11]", ref)
+	}
+	var payload struct {
+		OK       bool `json:"ok"`
+		Services []struct {
+			ID      int                     `json:"id"`
+			Traffic *service.ServiceTraffic `json:"traffic"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.OK || len(payload.Services) != 1 || payload.Services[0].Traffic == nil || payload.Services[0].Traffic.UsedBytes != 550 {
+		t.Fatalf("response payload = %+v", payload)
+	}
+}
+
+type stubAccessLogTaskService struct {
+	TaskService
+	dispatched []service.TaskCreateRequest
+	responder  func(service.TaskCreateRequest) service.TaskRecord
+	records    map[string]service.TaskRecord
+}
+
+func (s *stubAccessLogTaskService) CreateAndDispatchContext(_ context.Context, req service.TaskCreateRequest) (service.TaskRecord, error) {
+	s.dispatched = append(s.dispatched, req)
+	rec := s.responder(req)
+	if rec.ID == "" {
+		rec.ID = fmt.Sprintf("task-%d", len(s.dispatched))
+	}
+	if s.records == nil {
+		s.records = map[string]service.TaskRecord{}
+	}
+	s.records[rec.ID] = rec
+	return rec, nil
+}
+
+func (s *stubAccessLogTaskService) WaitForTask(_ context.Context, taskID string) (service.TaskRecord, error) {
+	return s.records[taskID], nil
+}
+
+func TestTCPUDPVisibilityAndAccessLogExpansionNormalization(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.NewSQLiteStore(t.TempDir(), filepath.Join(t.TempDir(), "local-state.json"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	manager := authz.NewManager(store, authz.Options{})
+	if err := manager.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admin := authz.BootstrapActor()
+	visibleGroup, err := manager.CreateResourceGroup(ctx, "visible-grp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hiddenGroup, err := manager.CreateResourceGroup(ctx, "hidden-grp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := manager.CreateRole(ctx, "scoped-viewer", "", []string{authz.PermissionResourceRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := manager.CreateUser(ctx, "scoped-viewer-user", "", "correct-horse-battery", []string{role.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.GrantResourceGroup(ctx, admin, "user", user.ID, visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a", Name: "Edge A", AgentToken: "tok-a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, admin, "agent", "edge-a", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BindResource(ctx, storage.ResourceBindingRow{
+		ID: "bind-vis-10", ResourceKind: "l4_rule", ResourceID: "edge-a:10", ResourceGroupID: visibleGroup.ID, UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BindResource(ctx, storage.ResourceBindingRow{
+		ID: "bind-hid-20", ResourceKind: "l4_rule", ResourceID: "edge-a:20", ResourceGroupID: hiddenGroup.ID, UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	login, err := manager.Login(ctx, user.Username, "correct-horse-battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedActor, err := manager.AuthenticateSession(ctx, login.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	visibleDual := service.ServiceView{
+		Service: storage.Service{
+			ID:           10,
+			Kind:         storage.ServiceKindPort,
+			Name:         "Visible Dual",
+			EntryAgentID: "edge-a",
+			Enabled:      true,
+			Entry:        storage.ServiceEntryPoint{Protocol: storage.ServiceProtocolTCPUDP, ListenPort: 7777},
+			State:        storage.ServiceState{SecondaryEntryID: 11},
+		},
+	}
+	hiddenDual := service.ServiceView{
+		Service: storage.Service{
+			ID:           20,
+			Kind:         storage.ServiceKindPort,
+			Name:         "Hidden Dual",
+			EntryAgentID: "edge-a",
+			Enabled:      true,
+			Entry:        storage.ServiceEntryPoint{Protocol: storage.ServiceProtocolTCPUDP, ListenPort: 8888},
+			State:        storage.ServiceState{SecondaryEntryID: 21},
+		},
+	}
+
+	taskStub := &stubAccessLogTaskService{}
+	deps := Dependencies{
+		AccessManager:  manager,
+		ServiceService: &stubServiceCenterForHandlers{views: map[int]service.ServiceView{10: visibleDual, 20: hiddenDual}},
+		TaskService:    taskStub,
+	}
+
+	scopedCtx := context.WithValue(ctx, actorContextKey{}, scopedActor)
+
+	t.Run("visibleServiceIDSet includes SecondaryEntryID for visible tcp_udp service only", func(t *testing.T) {
+		visible, restricted, err := deps.visibleServiceIDSet(scopedCtx)
+		if err != nil {
+			t.Fatalf("visibleServiceIDSet() error = %v", err)
+		}
+		if !restricted {
+			t.Fatalf("expected restricted=true")
+		}
+		if _, ok := visible[10]; !ok {
+			t.Fatalf("missing primary id 10 in visible=%v", visible)
+		}
+		if _, ok := visible[11]; !ok {
+			t.Fatalf("missing secondary id 11 in visible=%v", visible)
+		}
+		if _, ok := visible[20]; ok {
+			t.Fatalf("hidden primary id 20 should not be visible: %v", visible)
+		}
+		if _, ok := visible[21]; ok {
+			t.Fatalf("hidden secondary id 21 should not be visible: %v", visible)
+		}
+	})
+
+	t.Run("filtered query expands tcp_udp service_id to primary+secondary and normalizes UDP entries to owning service.ID", func(t *testing.T) {
+		taskStub.dispatched = nil
+		taskStub.responder = func(req service.TaskCreateRequest) service.TaskRecord {
+			switch req.Payload["service_id"] {
+			case 10:
+				return service.TaskRecord{
+					State: "completed",
+					Result: map[string]any{
+						"enabled": true,
+						"total":   float64(1),
+						"entries": []any{
+							map[string]any{"timestamp": "2026-12-21T10:00:01Z", "protocol": "tcp", "rule_id": float64(10)},
+						},
+					},
+				}
+			case 11:
+				return service.TaskRecord{
+					State: "completed",
+					Result: map[string]any{
+						"enabled": true,
+						"total":   float64(1),
+						"entries": []any{
+							map[string]any{"timestamp": "2026-12-21T10:00:02Z", "protocol": "udp", "service_id": float64(11), "rule_id": float64(11)},
+						},
+					},
+				}
+			default:
+				t.Fatalf("unexpected service_id query payload: %+v", req.Payload)
+				return service.TaskRecord{}
+			}
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/panel-api/agents/edge-a/access-logs?service_id=10", nil).WithContext(scopedCtx)
+		req.SetPathValue("agentID", "edge-a")
+		rec := httptest.NewRecorder()
+		deps.handleAgentAccessLogs(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if len(taskStub.dispatched) != 2 {
+			t.Fatalf("expected 2 dispatched tasks for tcp_udp query, got %d (%+v)", len(taskStub.dispatched), taskStub.dispatched)
+		}
+		var payload struct {
+			OK      bool             `json:"ok"`
+			Total   int              `json:"total"`
+			Entries []map[string]any `json:"entries"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if !payload.OK || payload.Total != 2 || len(payload.Entries) != 2 {
+			t.Fatalf("payload = %+v", payload)
+		}
+		// Newest-first merge: UDP entry (10:00:02Z) first, normalized to service_id=10.
+		if payload.Entries[0]["protocol"] != "udp" || payload.Entries[0]["service_id"] != float64(10) {
+			t.Fatalf("entries[0] = %+v, want udp normalized to service_id=10", payload.Entries[0])
+		}
+		if payload.Entries[1]["protocol"] != "tcp" || payload.Entries[1]["service_id"] != float64(10) {
+			t.Fatalf("entries[1] = %+v, want tcp service_id=10", payload.Entries[1])
+		}
+	})
+
+	t.Run("unfiltered query normalizes SecondaryEntryID and filters hidden tcp_udp entries", func(t *testing.T) {
+		taskStub.dispatched = nil
+		taskStub.responder = func(req service.TaskCreateRequest) service.TaskRecord {
+			return service.TaskRecord{
+				State: "completed",
+				Result: map[string]any{
+					"enabled": true,
+					"total":   float64(4),
+					"entries": []any{
+						map[string]any{"timestamp": "2026-12-21T10:00:04Z", "protocol": "udp", "rule_id": float64(11)},
+						map[string]any{"timestamp": "2026-12-21T10:00:03Z", "protocol": "tcp", "rule_id": float64(10)},
+						map[string]any{"timestamp": "2026-12-21T10:00:02Z", "protocol": "udp", "service_id": float64(21)},
+						map[string]any{"timestamp": "2026-12-21T10:00:01Z", "protocol": "tcp", "service_id": float64(20)},
+					},
+				},
+			}
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/panel-api/agents/edge-a/access-logs", nil).WithContext(scopedCtx)
+		req.SetPathValue("agentID", "edge-a")
+		rec := httptest.NewRecorder()
+		deps.handleAgentAccessLogs(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if len(taskStub.dispatched) != 1 {
+			t.Fatalf("expected 1 task for unfiltered query, got %d", len(taskStub.dispatched))
+		}
+		var payload struct {
+			OK      bool             `json:"ok"`
+			Total   int              `json:"total"`
+			Entries []map[string]any `json:"entries"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if !payload.OK || payload.Total != 2 || len(payload.Entries) != 2 {
+			t.Fatalf("payload = %+v, want 2 visible entries", payload)
+		}
+		for i, entry := range payload.Entries {
+			if entry["service_id"] != float64(10) {
+				t.Fatalf("entries[%d] = %+v, want service_id=10", i, entry)
+			}
+		}
+	})
+
+	t.Run("restricted caller cannot query hidden SecondaryEntryID", func(t *testing.T) {
+		taskStub.dispatched = nil
+		req := httptest.NewRequest(http.MethodGet, "/panel-api/agents/edge-a/access-logs?service_id=21", nil).WithContext(scopedCtx)
+		req.SetPathValue("agentID", "edge-a")
+		rec := httptest.NewRecorder()
+		deps.handleAgentAccessLogs(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if len(taskStub.dispatched) != 0 {
+			t.Fatalf("expected 0 dispatched tasks for forbidden query, got %d", len(taskStub.dispatched))
 		}
 	})
 }

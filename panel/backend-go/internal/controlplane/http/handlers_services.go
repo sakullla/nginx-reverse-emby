@@ -160,7 +160,11 @@ func (d Dependencies) servicePageTraffic(ctx context.Context, items []service.Se
 	}
 	refs := make([]service.ServiceTrafficRef, 0, len(items))
 	for _, item := range items {
-		refs = append(refs, service.ServiceTrafficRef{ServiceID: item.ID, EntryAgentID: item.EntryAgentID})
+		refs = append(refs, service.ServiceTrafficRef{
+			ServiceID:    item.ID,
+			EntryAgentID: item.EntryAgentID,
+			EntryIDs:     storage.ServiceRuntimeEntryIDs(item.Service),
+		})
 	}
 	traffic, err := source.ServiceTraffic(ctx, refs)
 	if err != nil {

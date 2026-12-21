@@ -904,15 +904,11 @@ func ClassifyServiceListenError(agentID, platform, rawMessage string, port int) 
 		strings.Contains(lower, "forbidden by its access permissions") ||
 		strings.Contains(lower, "only one usage of each socket address")
 
-	// Extract port from message if caller didn't supply one.
-	if port <= 0 {
-		for _, candidate := range []int{80, 443} {
-			token := ":" + strconv.Itoa(candidate)
-			if strings.Contains(lower, token) {
-				port = candidate
-				break
-			}
-		}
+	// Prefer an explicit bind/listen :port parsed from the raw error message
+	// over the caller-supplied fallback port (for example, HTTPS+redirect port
+	// 80 failures or mid-range port-range conflicts).
+	if parsedPort := extractListenErrorPort(msg); parsedPort > 0 {
+		port = parsedPort
 	}
 
 	if isWin {
@@ -998,6 +994,39 @@ func ClassifyServiceListenError(agentID, platform, rawMessage string, port int) 
 		}
 	}
 	return nil
+}
+
+// extractListenErrorPort parses an explicit bind/listen address port (such as
+// 0.0.0.0:80, [::]:7005, or :443) from a raw listener error message, avoiding
+// false positives like timestamps or error codes.
+func extractListenErrorPort(msg string) int {
+	for _, field := range strings.Fields(msg) {
+		token := strings.TrimLeft(field, `("'`)
+		token = strings.TrimRight(token, `):,;"'.`)
+		if token == "" || !strings.Contains(token, ":") {
+			continue
+		}
+		for _, scheme := range []string{"tcp://", "udp://", "http://", "https://"} {
+			if len(token) > len(scheme) && strings.EqualFold(token[:len(scheme)], scheme) {
+				token = token[len(scheme):]
+				break
+			}
+		}
+		host, portStr, err := net.SplitHostPort(token)
+		if err != nil {
+			continue
+		}
+		baseHost, _, _ := strings.Cut(host, "%")
+		if baseHost != "" && baseHost != "*" && !strings.EqualFold(baseHost, "localhost") && net.ParseIP(baseHost) == nil {
+			continue
+		}
+		parsed, err := strconv.Atoi(portStr)
+		if err != nil || parsed < 1 || parsed > 65535 {
+			continue
+		}
+		return parsed
+	}
+	return 0
 }
 
 // BuildServiceFirewallCommand returns a copyable firewall allow command tailored
