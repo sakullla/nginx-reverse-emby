@@ -55,7 +55,7 @@
       :title="t('serviceCenter.diagnostics.udpNoteTitle')"
       data-testid="diagnostic-tcp-udp-note"
     >
-      {{ diagnoseUdpNote || t('serviceCenter.diagnostics.udpNoteBody') }}
+      {{ t('serviceCenter.diagnostics.udpNoteBody') }}
     </BaseCallout>
 
     <BaseCallout
@@ -64,7 +64,7 @@
       :title="t('serviceCenter.diagnostics.listenErrorTitle')"
       data-testid="diagnostic-listen-error"
     >
-      <p class="svc-diag__callout-text">{{ activeListenError.summary }}</p>
+      <p class="svc-diag__callout-text">{{ activeListenErrorText }}</p>
       <CopyField
         v-if="activeListenError.command"
         :value="activeListenError.command"
@@ -89,7 +89,7 @@
         >
           <div class="svc-diag__remediation-copy">
             <strong>{{ remediationLabel(item) }}</strong>
-            <span v-if="item.description" class="svc-diag__remediation-desc">{{ item.description }}</span>
+            <span v-if="remediationDesc(item)" class="svc-diag__remediation-desc">{{ remediationDesc(item) }}</span>
             <code v-if="item.command" class="svc-diag__mono svc-diag__remediation-cmd">{{ item.command }}</code>
           </div>
           <BaseButton
@@ -316,6 +316,11 @@ import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import { copyText } from '../../../utils/clipboard.js'
 import { messageStore } from '../../../stores/messages.js'
 import { useI18n } from '../../../i18n'
+import {
+  formatListenErrorSummary,
+  formatRemediationDescription,
+  formatRemediationTitle
+} from '../serviceBackendMessages.js'
 import { findAgentName, serviceDisplayName, serviceClientAddress } from '../list/servicePresenter.js'
 
 const props = defineProps({
@@ -335,7 +340,6 @@ const activeAgentId = ref('')
 const initialTask = ref(null)
 const diagnoseRemediations = ref([])
 const diagnoseListenError = ref(null)
-const diagnoseUdpNote = ref('')
 const runningRemediationId = ref('')
 const startError = ref('')
 const showBackends = ref(true)
@@ -351,6 +355,8 @@ const portProtocol = computed(() => String(props.service?.entry?.protocol || '')
 const isUdpService = computed(() => props.service?.kind === 'port' && portProtocol.value === 'udp')
 const isTcpUdpService = computed(() => props.service?.kind === 'port' && portProtocol.value === 'tcp_udp')
 const activeListenError = computed(() => diagnoseListenError.value || props.service?.listen_error || null)
+const activeListenErrorText = computed(() => formatListenErrorSummary(activeListenError.value, t))
+const activePerformanceHint = computed(() => props.service?.performance_hint || props.service?.path?.performance_hint || null)
 const remediations = computed(() => {
   const source = diagnoseRemediations.value.length ? diagnoseRemediations.value : (props.service?.remediations || [])
   return Array.isArray(source) ? source : []
@@ -428,7 +434,6 @@ async function runDiagnostics() {
     initialTask.value = res.task || { id: activeTaskId.value, agent_id: activeAgentId.value, state: 'pending' }
     diagnoseRemediations.value = Array.isArray(res.remediations) ? res.remediations : []
     diagnoseListenError.value = res.listen_error || null
-    diagnoseUdpNote.value = res.udp_note || ''
   } catch (err) {
     if (props.service.id !== serviceId) return
     startError.value = err?.message || t('serviceCenter.diagnostics.startFailed')
@@ -455,11 +460,15 @@ function remediationActionText(item) {
 }
 
 function remediationLabel(item) {
-  if (locale.value !== 'en-US') {
-    const localized = remediationActionText(item)
-    if (localized) return localized
-  }
-  return item?.title || remediationActionText(item)
+  return formatRemediationTitle(item, { service: props.service, t }) || remediationActionText(item)
+}
+
+function remediationDesc(item) {
+  return formatRemediationDescription(item, {
+    listenError: activeListenError.value,
+    performanceHint: activePerformanceHint.value,
+    t
+  })
 }
 
 async function executeRemediation(item) {
@@ -515,7 +524,6 @@ watch(
     initialTask.value = null
     diagnoseRemediations.value = []
     diagnoseListenError.value = null
-    diagnoseUdpNote.value = ''
     startError.value = ''
   }
 )

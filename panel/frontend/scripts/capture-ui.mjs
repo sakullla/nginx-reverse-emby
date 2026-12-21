@@ -151,7 +151,7 @@ async function loadScenarios() {
     const module = await import(pathToFileURL(path.join(scenarioDir, file)).href)
     modules.push({ ...module, name: path.basename(file, '.mjs') })
   }
-  modules.push(t5UpgradeScenario)
+  modules.unshift(t5UpgradeScenario)
   return modules
 }
 

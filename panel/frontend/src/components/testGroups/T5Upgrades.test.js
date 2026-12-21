@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentDetailSystemTab from '../agent/detail/AgentDetailSystemTab.vue'
 import PluginDeployModal from '../plugins/PluginDeployModal.vue'
+import PluginInstanceConfigModal from '../plugins/PluginInstanceConfigModal.vue'
 import ServiceOverviewTab from '../service/detail/ServiceOverviewTab.vue'
 import ServiceDiagnosticsTab from '../service/detail/ServiceDiagnosticsTab.vue'
+import ServiceHealthPanel from '../service/detail/ServiceHealthPanel.vue'
 import OnboardingChecklist from '../dashboard/OnboardingChecklist.vue'
 import SetupWizardPage from '../../pages/SetupWizardPage.vue'
 import { createNodePickerStub, serveAgentOptions } from '../../test/nodePickerStub.js'
@@ -16,6 +19,7 @@ const NodePickerStub = createNodePickerStub(() => fleet)
 
 const mocks = vi.hoisted(() => ({
   fetchAgentOptions: vi.fn(),
+  fetchSystemInfo: vi.fn(),
   updateRelayListener: vi.fn(),
   issueCertificate: vi.fn(),
   diagnoseService: vi.fn(),
@@ -27,6 +31,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../api', () => ({
   fetchAgentOptions: (...args) => mocks.fetchAgentOptions(...args),
+  fetchSystemInfo: (...args) => mocks.fetchSystemInfo(...args),
   fetchServicesPage: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
   updateRelayListener: (...args) => mocks.updateRelayListener(...args),
   issueCertificate: (...args) => mocks.issueCertificate(...args),
@@ -98,6 +103,7 @@ beforeEach(() => {
   setLocale('zh-CN', { persist: false })
   vi.clearAllMocks()
   mocks.fetchSetupStatus.mockResolvedValue({ ok: true, setup_required: true, completed: false })
+  mocks.fetchSystemInfo.mockResolvedValue({ platform: 'linux/amd64', process_plugin_sandbox_available: true })
   mocks.updateRelayListener.mockResolvedValue({ ok: true })
   mocks.issueCertificate.mockResolvedValue({ ok: true })
   mocks.retryService.mockResolvedValue({ service: { id: 1 } })
@@ -180,6 +186,85 @@ describe('Windows capability boundaries & plugin sandbox gating', () => {
     const wasmInputs = wasmModal.findAll('[data-test="deployment-agent"]')
     expect(wasmInputs[1].attributes('disabled')).toBeUndefined()
   })
+
+  it('reactively blocks rpc-service control-plane plugins after async system-info resolves on Windows across both faces', async () => {
+    let resolveInfo
+    mocks.fetchSystemInfo.mockReturnValueOnce(new Promise((resolve) => { resolveInfo = resolve }))
+    fleet = [{ id: 'linux-1', name: 'Linux Edge', platform: 'linux/amd64', status: 'online', online: true }]
+    mocks.fetchAgentOptions.mockImplementation(serveAgentOptions(() => fleet))
+    const qc = makeQueryClient()
+
+    const wrapper = mount(PluginDeployModal, {
+      props: {
+        modelValue: false,
+        pluginId: 'official.dual-rpc',
+        document: { schema_version: 1, components: [] },
+        formEmpty: true,
+        resourceGroups: [{ id: 'default', name: 'Default' }],
+        faces: [{ face_id: 'local-management' }, { face_id: 'agent-execution' }],
+        initialFace: 'agent-execution',
+        targetEligibility: { canonical_local_target_id: 'local', agent_targets_allowed: true },
+        packageDetail: {
+          manifest: {
+            runtime: { kind: 'rpc-service', host_scope: 'control-plane', host_scopes: ['control-plane', 'agent'] }
+          }
+        },
+        currentLifecycle: 'active'
+      },
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient: qc }]],
+        stubs: { BaseModal: BaseModalStub, NodePicker: NodePickerStub, PluginDeclarativeUI: true }
+      }
+    })
+    mounted.push(wrapper)
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+
+    // Before system-info resolves, not blocked yet by Windows control plane
+    expect(wrapper.text()).not.toContain('当前控制面运行在 Windows')
+
+    // Async system-info resolves indicating Windows control plane without process sandbox
+    resolveInfo({ platform: 'windows/amd64', process_plugin_sandbox_available: false })
+    await flushPromises()
+    await nextTick()
+
+    // Must block on agent-execution face as well because manifest declares control-plane host_scope
+    expect(wrapper.get('[data-test="plugin-deploy-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="plugin-deploy-disabled-reason"]').text()).toContain('Windows')
+
+    // Also blocks on local-management face
+    await wrapper.get('[data-test="plugin-deployment-face-local"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-test="plugin-deploy-submit"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('disables Windows nodes in PluginInstanceConfigModal when editing execution targets of an rpc-service plugin', async () => {
+    fleet = [
+      { id: 'linux-1', name: 'Linux Edge', platform: 'linux/amd64', status: 'online', online: true },
+      { id: 'win-1', name: 'Windows Home', platform: 'windows/amd64', status: 'online', online: true }
+    ]
+
+    const rpcCfg = mount(PluginInstanceConfigModal, {
+      props: {
+        modelValue: true,
+        pluginId: 'official.rpc',
+        instance: { id: 'official.rpc-default', resource_group_id: 'default', targets: ['linux-1'], policy_chains: [], bindings: [] },
+        document: { schema_version: 1, components: [] },
+        packageDetail: { manifest: { runtime: { kind: 'rpc-service', host_scope: 'agent' } } },
+        agents: fleet,
+        canWrite: true,
+        targetEligibility: { canonical_local_target_id: 'local', agent_targets_allowed: true }
+      },
+      global: { stubs: { BaseModal: BaseModalStub, NodePicker: NodePickerStub, PluginDeclarativeUI: true } }
+    })
+    mounted.push(rpcCfg)
+    await flushPromises()
+
+    expect(rpcCfg.find('[data-test="plugin-config-windows-sandbox-notice"]').exists()).toBe(true)
+    const cfgInputs = rpcCfg.findAll('[data-test="plugin-config-agent-target"]')
+    expect(cfgInputs[0].attributes('disabled')).toBeUndefined()
+    expect(cfgInputs[1].attributes('disabled')).toBeDefined()
+  })
 })
 
 describe('Service overview transport/RTT/weak-network hint & diagnostics one-click remediations', () => {
@@ -225,6 +310,10 @@ describe('Service overview transport/RTT/weak-network hint & diagnostics one-cli
 
     expect(wrapper.get('[data-testid="overview-transport-badge"]').text()).toContain('TLS-TCP')
     expect(wrapper.get('[data-testid="overview-rtt-badge"]').text()).toContain('240 ms')
+    // Localized Chinese performance hint (not raw English backend message)
+    expect(wrapper.get('[data-testid="overview-performance-hint"]').text()).toContain('240ms')
+    expect(wrapper.get('[data-testid="overview-performance-hint"]').text()).toContain('QUIC')
+    expect(wrapper.get('[data-testid="overview-performance-hint"]').text()).not.toContain('High latency observed')
     // No certificate object -> do NOT show misleading "证书状态未知"
     expect(wrapper.find('[data-testid="overview-cert-status"]').exists()).toBe(false)
 
@@ -234,29 +323,62 @@ describe('Service overview transport/RTT/weak-network hint & diagnostics one-cli
     expect(wrapper.emitted('refresh')).toBeTruthy()
   })
 
-  it('renders structured remediations, Windows listen error, and TCP+UDP diagnostics note', async () => {
+  it('renders localized remediations, Windows listen error, health panel listen error, and keeps Chinese TCP+UDP note after diagnostics run', async () => {
+    mocks.diagnoseService.mockResolvedValueOnce({
+      task_id: 'task-8',
+      task: { id: 'task-8', agent_id: 'win-1', state: 'completed', result: { summary: { sent: 1, succeeded: 1, failed: 0, avg_latency_ms: 5 } } },
+      udp_note: 'TCP side is actively probed; UDP is connectionless so only configuration sync and listener state are checked.',
+      listen_error: {
+        code: 'windows_port_reserved_or_denied',
+        port: 25565,
+        summary: 'Windows blocked listening on this port (WSAEACCES).',
+        command: 'netsh interface ipv4 show excludedportrange protocol=tcp'
+      },
+      remediations: [
+        { id: 'copy_firewall_command', action: 'copy_command', priority: 'primary', title: 'Copy firewall', description: 'Allow inbound traffic on the entry node firewall.', command: 'New-NetFirewallRule -LocalPort 25565' },
+        { id: 'edit_listen_port', action: 'edit_service', priority: 'secondary', title: 'Change port', description: 'Edit the service entry port to avoid the occupied or reserved port.', target_field: 'entry.listen_port' }
+      ]
+    })
+    mocks.fetchAgentTask.mockResolvedValue({
+      task: { id: 'task-8', agent_id: 'win-1', state: 'completed', result: { summary: { sent: 1, succeeded: 1, failed: 0, avg_latency_ms: 5 } } }
+    })
+
     const qc = makeQueryClient()
+    const svc = {
+      id: 8,
+      kind: 'port',
+      name: 'Game Dual',
+      entry_agent_id: 'win-1',
+      entry_agent_platform: 'windows/amd64',
+      status: 'failed',
+      enabled: true,
+      entry: { protocol: 'tcp_udp', listen_port: 25565 },
+      listen_error: {
+        code: 'windows_port_reserved_or_denied',
+        port: 25565,
+        summary: 'Windows blocked listening on this port (WSAEACCES).',
+        command: 'netsh interface ipv4 show excludedportrange protocol=tcp'
+      },
+      remediations: [
+        { id: 'copy_firewall_command', action: 'copy_command', priority: 'primary', title: 'Copy firewall', description: 'Allow inbound traffic on the entry node firewall.', command: 'New-NetFirewallRule -LocalPort 25565' },
+        { id: 'edit_listen_port', action: 'edit_service', priority: 'secondary', title: 'Change port', description: 'Edit the service entry port to avoid the occupied or reserved port.', target_field: 'entry.listen_port' }
+      ],
+      nodes: [{
+        agent_id: 'win-1',
+        name: 'Win Home',
+        roles: ['entry'],
+        state: 'failed',
+        online: true,
+        listen_error: {
+          code: 'windows_port_reserved_or_denied',
+          port: 25565,
+          summary: 'Windows blocked listening on this port (WSAEACCES).'
+        }
+      }]
+    }
     const wrapper = mount(ServiceDiagnosticsTab, {
       props: {
-        service: {
-          id: 8,
-          kind: 'port',
-          name: 'Game Dual',
-          entry_agent_id: 'win-1',
-          status: 'failed',
-          enabled: true,
-          entry: { protocol: 'tcp_udp', listen_port: 25565 },
-          listen_error: {
-            code: 'windows_port_reserved_or_denied',
-            summary: 'Windows blocked listening on this port (WSAEACCES).',
-            command: 'netsh interface ipv4 show excludedportrange protocol=tcp'
-          },
-          remediations: [
-            { id: 'copy_firewall_command', action: 'copy_command', priority: 'primary', title: 'Copy firewall', command: 'New-NetFirewallRule -LocalPort 25565' },
-            { id: 'edit_listen_port', action: 'edit_service', priority: 'secondary', title: 'Change port', target_field: 'entry.listen_port' }
-          ],
-          nodes: [{ agent_id: 'win-1', name: 'Win Home', roles: ['entry'], state: 'failed', online: true }]
-        },
+        service: svc,
         agents: [{ id: 'win-1', name: 'Win Home', status: 'online' }]
       },
       global: { plugins: [[VueQueryPlugin, { queryClient: qc }]] }
@@ -266,7 +388,19 @@ describe('Service overview transport/RTT/weak-network hint & diagnostics one-cli
     expect(wrapper.find('[data-testid="diagnostic-udp-notice"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="diagnostic-tcp-udp-note"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="diagnostic-run-btn"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.get('[data-testid="diagnostic-listen-error"]').text()).toContain('WSAEACCES')
+    // Localized Chinese listen error & remediation description (not raw English)
+    expect(wrapper.get('[data-testid="diagnostic-listen-error"]').text()).toContain('Hyper-V / WinNAT')
+    expect(wrapper.get('[data-testid="diagnostic-listen-error"]').text()).toContain('25565')
+    expect(wrapper.get('[data-testid="diagnostic-listen-error"]').text()).not.toContain('Windows blocked listening')
+    expect(wrapper.get('[data-testid="diagnostic-remediation-edit_listen_port"]').text()).not.toContain('Edit the service entry port')
+    expect(wrapper.get('[data-testid="diagnostic-remediation-copy_firewall_command"]').text()).not.toContain('Allow inbound traffic')
+
+    // Running diagnostics must NOT overwrite localized zh-CN TCP+UDP note with backend English udp_note
+    await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.get('[data-testid="diagnostic-tcp-udp-note"]').text()).toContain('无连接协议')
+    expect(wrapper.get('[data-testid="diagnostic-tcp-udp-note"]').text()).not.toContain('actively probed')
 
     await wrapper.get('[data-testid="diagnostic-remediation-btn-copy_firewall_command"]').trigger('click')
     await flushPromises()
@@ -274,6 +408,17 @@ describe('Service overview transport/RTT/weak-network hint & diagnostics one-cli
 
     await wrapper.get('[data-testid="diagnostic-remediation-btn-edit_listen_port"]').trigger('click')
     expect(wrapper.emitted('edit-service')?.[0]).toEqual([{ field: 'entry.listen_port' }])
+
+    // Health panel also localizes node.listen_error
+    const health = mount(ServiceHealthPanel, {
+      props: {
+        service: svc,
+        agents: [{ id: 'win-1', name: 'Win Home', status: 'online' }]
+      }
+    })
+    mounted.push(health)
+    expect(health.get('[data-testid="overview-node-win-1"]').text()).toContain('Hyper-V / WinNAT')
+    expect(health.get('[data-testid="overview-node-win-1"]').text()).not.toContain('Windows blocked listening')
   })
 })
 

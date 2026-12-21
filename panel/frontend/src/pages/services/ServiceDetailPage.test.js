@@ -1151,4 +1151,39 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     expect(offlineNodeWrapper.find('[data-testid="overview-healthy-badge"]').exists()).toBe(false)
   })
+
+  it('forwards diagnostic remediation target_field into ServiceWorkbenchDrawer and focuses the field', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 14,
+      status: 'degraded',
+      remediations: [
+        {
+          id: 'edit_backends',
+          action: 'edit_service',
+          priority: 'primary',
+          title: 'Check backend address',
+          description: 'Verify that the backend service is running.',
+          target_field: 'backends'
+        }
+      ]
+    })
+    route.params = { id: '14' }
+    route.query = { tab: 'diagnostics' }
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    await wrapper.get('[data-testid="diagnostic-remediation-btn-edit_backends"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+    await flushPromises()
+    await nextTick()
+
+    expect(document.body.querySelector('[data-testid="service-workbench-drawer"]')).not.toBeNull()
+    const backendInput = document.body.querySelector('[data-testid="web-backend-url-0"] input')
+    expect(backendInput).not.toBeNull()
+    expect(document.activeElement).toBe(backendInput)
+  })
 })

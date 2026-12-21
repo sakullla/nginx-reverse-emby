@@ -54,7 +54,10 @@
       <span :class="backendIcon" class="preflight__icon" aria-hidden="true"></span>
       <div class="preflight__body">
         <span class="preflight__text">{{ backendHeadline }}</span>
-        <span v-if="backendResult.tls_warning" class="preflight__sub">{{ backendResult.tls_warning }}</span>
+        <details v-if="backendResult.tls_warning" class="preflight__tls-details" data-testid="preflight-tls-details">
+          <summary class="preflight__sub">{{ t('serviceWizard.workbench.preflight.tlsDetailToggle') }}</summary>
+          <span class="preflight__sub">{{ backendResult.tls_warning }}</span>
+        </details>
       </div>
     </div>
 
@@ -129,6 +132,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseButton, CopyField } from '../../base'
 import * as panelApi from '../../../api'
+import { formatPreflightBackendReason } from '../serviceBackendMessages.js'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -353,10 +357,13 @@ const backendHeadline = computed(() => {
   if (!r) return ''
   const node = r.agent_name || r.agent_id || props.draft.entry_agent_id
   if (r.status === 'reachable') {
+    if (props.draft.kind === 'port' && String(props.draft.protocol || '').toLowerCase() === 'tcp_udp') {
+      return t('serviceWizard.workbench.preflight.backendReachableTcpUdp', { node, latency: r.latency_ms || 0 })
+    }
     const http = r.http_status_code > 0 ? ` · HTTP ${r.http_status_code}` : ''
     return t('serviceWizard.workbench.preflight.backendReachable', { node, latency: r.latency_ms || 0, http })
   }
-  const reason = r.message || r.error || r.reason_code || ''
+  const reason = formatPreflightBackendReason(r, t)
   if (r.status === 'unreachable') return t('serviceWizard.workbench.preflight.backendUnreachable', { node, reason })
   if (r.status === 'unsupported') return t('serviceWizard.workbench.preflight.backendUnsupported', { node, reason })
   return t('serviceWizard.workbench.preflight.backendUntested', { node, reason })
@@ -393,6 +400,8 @@ const dnsHeadline = computed(() => {
       return t('serviceWizard.workbench.preflight.dnsIpLiteral')
     case 'timeout':
       return t('serviceWizard.workbench.preflight.dnsTimeout')
+    case 'invalid_domain':
+      return t('serviceWizard.workbench.preflight.dnsInvalidDomain')
     default:
       return r.message || r.error || ''
   }

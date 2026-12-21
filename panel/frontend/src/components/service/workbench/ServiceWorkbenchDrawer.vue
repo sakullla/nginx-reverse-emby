@@ -65,7 +65,7 @@
 
 <script setup>
 import { isUncertainPublish } from './publishError'
-import { computed, getCurrentInstance, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import * as VueRouter from 'vue-router'
 import { BaseDrawer, ConfirmDialog } from '../../base'
 import ServiceWorkbenchForm from './ServiceWorkbenchForm.vue'
@@ -96,6 +96,7 @@ const props = defineProps({
   initialKind: { type: String, default: 'web' },
   initialTemplate: { type: String, default: '' },
   initialEntryAgentId: { type: String, default: '' },
+  focusField: { type: String, default: '' },
   agents: { type: Array, default: null },
   egressProfiles: { type: Array, default: null }
 })
@@ -237,6 +238,25 @@ watch(
       resolveDiscard(false)
     }
   }
+)
+
+let appliedFocusKey = ''
+watch(
+  [() => props.modelValue, () => props.focusField, formRef, sessionCounter],
+  async ([open, field, form, session]) => {
+    if (!open || phase.value !== 'form') {
+      appliedFocusKey = ''
+      return
+    }
+    const target = String(field || '').trim()
+    if (!target || !form || typeof form.jumpToField !== 'function') return
+    const key = `${session}:${target}`
+    if (appliedFocusKey === key) return
+    appliedFocusKey = key
+    await nextTick()
+    formRef.value?.jumpToField?.(target)
+  },
+  { immediate: true, flush: 'post' }
 )
 
 function scheduleNonBlockingPreview(input, ready) {

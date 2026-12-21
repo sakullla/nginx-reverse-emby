@@ -377,6 +377,16 @@ export default {
         accelerated: '多通道加速'
       },
       performanceHintTitle: '弱网性能优化建议',
+      performanceHints: {
+        relayTcpWeakNetwork: '检测到 Relay TLS-TCP 链路延迟较高（{rtt}ms）；将 Relay 监听器切换为 QUIC 或开启多通道加速可提升弱网稳定性。',
+        relayTcpWeakNetworkNoRtt: '检测到 Relay TLS-TCP 链路延迟较高；将 Relay 监听器切换为 QUIC 或开启多通道加速可提升弱网稳定性。',
+        highLatencyRelayAccel: '检测到 Relay 链路延迟较高（{rtt}ms）；开启多通道加速可改善丢包环境下的吞吐表现。',
+        highLatencyRelayAccelNoRtt: '检测到 Relay 链路延迟较高；开启多通道加速可改善丢包环境下的吞吐表现。',
+        highLatencyRelay: '检测到 Relay 链路延迟较高（{rtt}ms）。',
+        highLatencyRelayNoRtt: '检测到 Relay 链路延迟较高。',
+        highLatencyDirect: '检测到直连后端延迟较高（{rtt}ms）。',
+        highLatencyDirectNoRtt: '检测到直连后端延迟较高。'
+      },
       switchToQuic: '一键切换 QUIC',
       enableAccel: '开启多通道加速',
       relayUpdatedToast: '已更新 Relay 监听器传输配置，正在同步生效',
@@ -513,6 +523,40 @@ export default {
       udpNoteTitle: 'TCP + UDP 诊断说明',
       udpNoteBody: '已对 TCP 通道执行主动连通性探测；UDP 为无连接协议，仅核对配置下发与监听状态。',
       listenErrorTitle: '端口监听异常诊断',
+      listenErrors: {
+        windows_port_reserved_or_denied: 'Windows 拒绝监听该端口：端口可能位于 Hyper-V / WinNAT 保留端口段内，或需要以管理员权限运行。',
+        windows_port_reserved_or_deniedPort: 'Windows 拒绝监听端口 {port}：该端口可能位于 Hyper-V / WinNAT 保留端口段内，或需要以管理员权限运行。',
+        windows_port_in_use_http_sys: '该端口在 Windows 上已被占用（常见原因：系统 HTTP.sys / PID 4、IIS 或其他 Web 服务占用）。请停用冲突服务或改用其他端口。',
+        windows_port_in_use_http_sysPort: 'Windows 端口 {port} 已被占用（常见原因：系统 HTTP.sys / PID 4、IIS 或其他 Web 服务占用）。请停用冲突服务或改用其他端口。',
+        windows_port_in_use: '该端口已被 Windows 上的其他进程占用。请排查占用该端口的进程 PID，或改用空闲端口。',
+        windows_port_in_usePort: 'Windows 端口 {port} 已被其他进程占用。请排查占用该端口的进程 PID，或改用空闲端口。',
+        port_in_use: '节点上的监听端口已被其他进程占用。请释放该端口或更换监听端口。',
+        port_in_usePort: '节点上的监听端口 {port} 已被其他进程占用。请释放该端口或更换监听端口。',
+        permission_denied: '节点缺少监听该端口所需的系统权限。请提权运行或改用 1024 以上端口。',
+        permission_deniedPort: '节点缺少监听端口 {port} 所需的系统权限。请提权运行或改用 1024 以上端口。'
+      },
+      remediationTitles: {
+        retryCertificate: '重试签发证书',
+        inspectListenPort: '排查端口占用或保留限制',
+        editListenPort: '修改监听端口',
+        retryApply: '重新下发配置',
+        editBackends: '检查并修改后端地址',
+        switchRelayQuic: '切换中继为 QUIC',
+        enableRelayAcceleration: '开启多通道加速',
+        copyFirewall: '复制防火墙放行命令',
+        copyFirewallWindows: '复制 Windows Defender 防火墙命令'
+      },
+      remediationDescs: {
+        retryCertificate: '核对域名解析及 80 端口或 DNS 凭据后，重新触发证书签发。',
+        inspectListenPort: '在入口节点执行排障命令，确认端口占用进程或 Windows 保留端口段。',
+        editListenPort: '编辑服务入口端口，避开已被占用或系统保留的端口。',
+        retryApply: '向受影响节点重新下发服务配置并刷新探测状态。',
+        editBackends: '确认后端服务已启动，且目标节点可以访问该地址与端口。',
+        editService: '打开编辑抽屉修改对应的服务配置项。',
+        switchRelayQuic: '将 Relay 监听器传输模式切换为 QUIC，降低高延迟弱网抖动。',
+        enableRelayAcceleration: '为高延迟或丢包链路启用多通道并发加速，提升稳定性与吞吐。',
+        copyFirewall: '在入口节点放行对应入站端口，避免外部连接被系统防火墙拦截。'
+      },
       techDetailsToggle: '查看技术详情（修订版本与原始字段）',
       techDetailsHide: '收起技术详情',
       actionRunning: '执行中…',

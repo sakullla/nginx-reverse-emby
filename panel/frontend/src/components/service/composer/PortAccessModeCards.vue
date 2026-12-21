@@ -39,20 +39,60 @@
       </div>
     </BaseField>
     <BaseCallout
-      v-if="modeSwitchNotice"
+      v-if="pendingSwitch"
       tone="warning"
+      compact
+      class="wiz-modes__notice"
+      data-testid="port-mode-switch-confirm"
+    >
+      {{ t('serviceWizard.workbench.portModeSwitch.confirmPrompt', { mode: pendingSwitch.modeTitle, protocol: pendingSwitch.protocolLabel }) }}
+      <template #actions>
+        <BaseButton
+          type="button"
+          variant="primary"
+          size="sm"
+          data-testid="port-mode-switch-confirm-btn"
+          @click="confirmModeSwitch"
+        >
+          {{ t('serviceWizard.workbench.portModeSwitch.confirmAction') }}
+        </BaseButton>
+        <BaseButton
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="port-mode-switch-cancel-btn"
+          @click="cancelModeSwitch"
+        >
+          {{ t('serviceWizard.workbench.portModeSwitch.cancelAction') }}
+        </BaseButton>
+      </template>
+    </BaseCallout>
+    <BaseCallout
+      v-else-if="modeSwitchNotice"
+      tone="info"
       compact
       class="wiz-modes__notice"
       data-testid="port-mode-switch-notice"
     >
       {{ modeSwitchNotice }}
+      <template v-if="lastSwitchSnapshot" #actions>
+        <BaseButton
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="port-mode-switch-undo-btn"
+          @click="undoModeSwitch"
+        >
+          {{ t('serviceWizard.workbench.portModeSwitch.undoAction') }}
+        </BaseButton>
+      </template>
     </BaseCallout>
   </details>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { BaseCallout, BaseField } from '../../base'
+import { BaseButton, BaseCallout, BaseField } from '../../base'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -61,7 +101,9 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+const pendingSwitch = ref(null)
 const modeSwitchNotice = ref('')
+const lastSwitchSnapshot = ref(null)
 
 const activePortMode = computed(() => {
   if (props.draft.listen_mode === 'tls_sni') return 'tlsSni'
@@ -93,8 +135,14 @@ const portModeCards = computed(() => [
   }
 ])
 
-function selectPortMode(id) {
-  modeSwitchNotice.value = ''
+function protocolDisplayLabel(protocol) {
+  const normalized = String(protocol || '').trim().toLowerCase()
+  if (normalized === 'tcp_udp') return 'TCP + UDP'
+  if (normalized === 'udp') return 'UDP'
+  return 'TCP'
+}
+
+function applyPortMode(id) {
   if (id === 'single') {
     props.draft.listen_mode = 'tcp'
     props.draft.port_range_enabled = false
@@ -102,26 +150,72 @@ function selectPortMode(id) {
     props.draft.listen_mode = 'tcp'
     props.draft.port_range_enabled = true
   } else if (id === 'tlsSni') {
-    if (props.draft.protocol === 'tcp_udp' || props.draft.protocol === 'udp') {
-      modeSwitchNotice.value = t('serviceWizard.workbench.portModeSwitch.incompatibleNotice', {
-        mode: t('serviceWizard.entryStep.portModes.tlsSni')
-      })
-    }
     props.draft.protocol = 'tcp'
     props.draft.listen_mode = 'tls_sni'
     props.draft.port_range_enabled = false
     if (!props.draft.listen_port) props.draft.listen_port = '443'
   } else if (id === 'proxy') {
     if (props.draft.protocol === 'tcp_udp') {
-      modeSwitchNotice.value = t('serviceWizard.workbench.portModeSwitch.incompatibleNotice', {
-        mode: t('serviceWizard.entryStep.portModes.proxy')
-      })
       props.draft.protocol = 'tcp'
     }
     props.draft.listen_mode = 'proxy'
     props.draft.port_range_enabled = false
     if (!props.draft.listen_port) props.draft.listen_port = '1080'
   }
+}
+
+function selectPortMode(id) {
+  pendingSwitch.value = null
+  modeSwitchNotice.value = ''
+  lastSwitchSnapshot.value = null
+
+  const currentProtocol = String(props.draft.protocol || 'tcp').toLowerCase()
+  const incompatibleTlsSni = id === 'tlsSni' && (currentProtocol === 'tcp_udp' || currentProtocol === 'udp')
+  const incompatibleProxy = id === 'proxy' && currentProtocol === 'tcp_udp'
+
+  if (incompatibleTlsSni || incompatibleProxy) {
+    pendingSwitch.value = {
+      id,
+      modeTitle: t(`serviceWizard.entryStep.portModes.${id}`),
+      protocolLabel: protocolDisplayLabel(currentProtocol),
+      snapshot: {
+        protocol: props.draft.protocol,
+        listen_mode: props.draft.listen_mode,
+        port_range_enabled: props.draft.port_range_enabled,
+        listen_port: props.draft.listen_port
+      }
+    }
+    return
+  }
+
+  applyPortMode(id)
+}
+
+function confirmModeSwitch() {
+  const pending = pendingSwitch.value
+  if (!pending) return
+  applyPortMode(pending.id)
+  lastSwitchSnapshot.value = pending.snapshot
+  modeSwitchNotice.value = t('serviceWizard.workbench.portModeSwitch.incompatibleNotice', {
+    mode: pending.modeTitle,
+    protocol: pending.protocolLabel
+  })
+  pendingSwitch.value = null
+}
+
+function cancelModeSwitch() {
+  pendingSwitch.value = null
+}
+
+function undoModeSwitch() {
+  const snap = lastSwitchSnapshot.value
+  if (!snap) return
+  props.draft.protocol = snap.protocol
+  props.draft.listen_mode = snap.listen_mode
+  props.draft.port_range_enabled = snap.port_range_enabled
+  props.draft.listen_port = snap.listen_port
+  lastSwitchSnapshot.value = null
+  modeSwitchNotice.value = ''
 }
 </script>
 

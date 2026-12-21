@@ -121,8 +121,8 @@
             :title="failureBannerTitle"
             data-testid="overview-status-banner"
           >
-            <p v-if="service.listen_error?.summary" class="svc-overview__callout-body" data-testid="overview-listen-error">
-              {{ service.listen_error.summary }}
+            <p v-if="listenErrorText" class="svc-overview__callout-body" data-testid="overview-listen-error">
+              {{ listenErrorText }}
             </p>
             <CopyField
               v-if="service.listen_error?.command"
@@ -238,7 +238,7 @@
         :title="t('serviceCenter.overview.performanceHintTitle')"
         data-testid="overview-performance-hint"
       >
-        <p class="svc-overview__callout-body">{{ performanceHint.message }}</p>
+        <p class="svc-overview__callout-body">{{ performanceHintText }}</p>
         <template v-if="canTuneRelayListener" #actions>
           <BaseButton
             v-if="performanceHint.recommended_mode === 'quic'"
@@ -405,6 +405,7 @@ import { useI18n } from '../../../i18n'
 import { updateRelayListener } from '../../../api'
 import { messageStore } from '../../../stores/messages.js'
 import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
+import { formatListenErrorSummary, formatPerformanceHintMessage } from '../serviceBackendMessages.js'
 import {
   serviceAgentRoute,
   findAgentName,
@@ -498,7 +499,9 @@ const troubleshootingGuide = computed(() => {
 
 const pathInfo = computed(() => servicePathInfo(props.service, t))
 const transportInfo = computed(() => serviceTransportInfo(props.service, t))
+const listenErrorText = computed(() => formatListenErrorSummary(props.service?.listen_error, t))
 const performanceHint = computed(() => props.service?.performance_hint || props.service?.path?.performance_hint || null)
+const performanceHintText = computed(() => formatPerformanceHintMessage(performanceHint.value, t))
 const canTuneRelayListener = computed(() => Boolean(performanceHint.value?.listener_id && performanceHint.value?.listener_agent_id))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 const showCertSignal = computed(() => certInfo.value.applicable && certInfo.value.state !== 'unknown')

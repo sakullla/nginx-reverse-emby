@@ -268,6 +268,7 @@
       :mode="workbenchMode"
       :service="service"
       :egress-profiles="egressProfiles"
+      :focus-field="workbenchFocusField"
     />
 
     <ServiceDeleteModal
@@ -577,11 +578,17 @@ const canRetry = computed(() => serviceCanRetry(service.value))
 const workbenchMounted = ref(false)
 const workbenchOpen = ref(false)
 const workbenchMode = ref('edit')
+const workbenchFocusField = ref('')
 
-function openEditDrawer() {
+watch(workbenchOpen, (open) => {
+  if (!open) workbenchFocusField.value = ''
+})
+
+function openEditDrawer(payload = null) {
   if (!service.value || service.value.status === 'deleting') return
   workbenchMounted.value = true
   workbenchMode.value = 'edit'
+  workbenchFocusField.value = typeof payload?.field === 'string' ? payload.field.trim() : ''
   workbenchOpen.value = true
 }
 
@@ -589,6 +596,7 @@ function openCloneDrawer() {
   if (!service.value || service.value.status === 'deleting') return
   workbenchMounted.value = true
   workbenchMode.value = 'clone'
+  workbenchFocusField.value = ''
   workbenchOpen.value = true
 }
 

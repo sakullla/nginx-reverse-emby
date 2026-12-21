@@ -39,7 +39,7 @@
                     {{ roleLabel(role) }}
                   </BaseBadge>
                 </div>
-                <span v-if="node.listen_error?.summary" class="svc-health__error">{{ node.listen_error.summary }}</span>
+                <span v-if="nodeListenErrorText(node)" class="svc-health__error">{{ nodeListenErrorText(node) }}</span>
                 <span v-else-if="node.message" class="svc-health__error">{{ node.message }}</span>
               </div>
               <div class="svc-health__row-side">
@@ -172,6 +172,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseBadge, BaseButton, StatusPill, WorkbenchSection } from '../../base'
 import { useI18n } from '../../../i18n'
+import { formatListenErrorSummary } from '../serviceBackendMessages.js'
 import {
   serviceAgentRoute,
   findAgentName,
@@ -298,6 +299,7 @@ watch(clientCheckNeedsAttention, (next) => {
 const roleLabel = (role) => nodeRoleLabel(role, t)
 const nodePillStatus = (node) => pillStatus(node)
 const nodeStateLabel = (node) => stateLabel(node, t)
+const nodeListenErrorText = (node) => formatListenErrorSummary(node?.listen_error, t)
 const checkKindLabel = (kind) => kindLabel(kind, t)
 const checkStatusLabel = (check) => statusLabel(check, t)
 </script>

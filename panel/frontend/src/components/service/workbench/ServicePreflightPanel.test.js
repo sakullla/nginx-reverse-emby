@@ -177,4 +177,61 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.find('[data-testid="preflight-nonblocking-note"]').exists()).toBe(true)
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
+
+  it('localizes backend reason_code in zh-CN instead of rendering raw English backend message', async () => {
+    preflightService
+      .mockResolvedValueOnce({
+        entry_agent_id: 'local',
+        entry_agent_platform: 'linux/amd64',
+        backend: {
+          checked: true,
+          agent_id: 'local',
+          agent_name: '本机节点',
+          mode: 'tcp',
+          target: '127.0.0.1:8080',
+          reachable: false,
+          status: 'unreachable',
+          reason_code: 'connection_refused',
+          message: 'Connection refused by backend host/port; confirm the backend service is listening.'
+        },
+        dns: null,
+        blocking: false
+      })
+      .mockResolvedValueOnce({
+        entry_agent_id: 'local',
+        entry_agent_platform: 'linux/amd64',
+        backend: {
+          checked: true,
+          agent_id: 'local',
+          agent_name: '本机节点',
+          mode: 'udp',
+          target: '127.0.0.1:51820',
+          reachable: false,
+          status: 'unsupported',
+          reason_code: 'udp_connectionless',
+          message: 'UDP is connectionless and cannot verify application liveness with a handshake.'
+        },
+        dns: null,
+        blocking: false
+      })
+
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.listen_port = '8080'
+    draft.port_backends = [{ host: '127.0.0.1', port: '8080' }]
+
+    const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    await flushPromises()
+    const refusedText = wrapper.get('[data-testid="preflight-backend-result"]').text()
+    expect(refusedText).toContain('拒绝连接')
+    expect(refusedText).not.toContain('Connection refused by backend')
+
+    draft.protocol = 'udp'
+    await nextTick()
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    await flushPromises()
+    const udpText = wrapper.get('[data-testid="preflight-backend-result"]').text()
+    expect(udpText).toContain('无连接协议')
+    expect(udpText).not.toContain('cannot verify application liveness')
+  })
 })

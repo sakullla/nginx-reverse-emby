@@ -2,7 +2,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import ServiceWorkbenchDrawer from './ServiceWorkbenchDrawer.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
 import { resetPickerStack } from '../../pickers/pickerStack.js'
@@ -296,6 +296,22 @@ describe('ServiceWorkbenchDrawer', () => {
     const trigger = document.body.querySelector('[data-testid="wizard-entry-agent-select"] .resource-picker__trigger')
     expect(trigger).not.toBeNull()
     expect(trigger.textContent).toContain('Edge HK')
+  })
+
+  it('focuses the requested target field when opened in edit mode with focusField', async () => {
+    mountDrawer({
+      modelValue: true,
+      mode: 'edit',
+      service: EXISTING_WEB_SERVICE,
+      focusField: 'backends'
+    })
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+
+    const backendInput = document.body.querySelector('[data-testid="web-backend-url-0"] input')
+    expect(backendInput).not.toBeNull()
+    expect(document.activeElement).toBe(backendInput)
   })
 
   it('keeps entry before backend across create, clone, and edit drawer modes', async () => {

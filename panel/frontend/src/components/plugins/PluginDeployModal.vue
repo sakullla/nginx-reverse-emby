@@ -1,9 +1,10 @@
 <script setup>
-import { computed, inject, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue'
 import { configurePlugin, enablePlugin, publishPlugin, waitForPluginOperation } from '../../api/plugins'
 import { sanitizePluginText, stripReadOnlyConfigValues } from '../../api/pluginSecurity'
 import { pickDefaultResourceGroupID, resourceGroupDisplayName } from '../../context/useAccessControl'
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import { useOptionalSystemInfo } from '../../hooks/useSystemInfo'
 import { useI18n } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
@@ -21,8 +22,10 @@ import {
   documentNeedsServiceOptions,
   fetchVisibleServices,
   filterAndNormalizeBindings,
+  packageRuntime,
   packageSupportedBindingKinds,
   packageSupportsAgentRPCBindings,
+  runtimeDeclaresHostScope,
   serviceEntrySummary,
   serviceToBinding,
   PLUGIN_SERVICE_PICKER_KEY,
@@ -94,19 +97,29 @@ const hasHTTPBackend = computed(() => {
   if (props.declaresHTTPBackend === false) return false
   return packageDeclaresHTTPBackend(props.packageDetail)
 })
+const resolvedRuntime = computed(() => packageRuntime(props.packageDetail))
 const runtimeKind = computed(() => String(
-  props.packageDetail?.runtime?.kind
+  resolvedRuntime.value?.kind
   || props.packageDetail?.runtime_kind
   || ''
 ).trim().toLowerCase())
 const isProcessSandboxPlugin = computed(() => runtimeKind.value === 'rpc-service')
-const queryClient = inject('VUE_QUERY_CLIENT', null)
-const panelProcessSandboxUnavailable = computed(() => {
-  const info = queryClient?.getQueryData?.(['system-info'])
-  return info?.process_plugin_sandbox_available === false
-})
+const systemInfoQuery = useOptionalSystemInfo()
+const panelPlatform = computed(() => String(systemInfoQuery?.data?.value?.platform || '').trim())
+const panelProcessSandboxUnavailable = computed(() => (
+  systemInfoQuery?.data?.value?.process_plugin_sandbox_available === false
+))
 function isWindowsNodePlatform(platform) {
   return String(platform || '').trim().toLowerCase().startsWith('windows')
+}
+function isWindowsTargetItem(item) {
+  const platform = String(item?.platform || '').trim()
+  if (platform) return isWindowsNodePlatform(platform)
+  const id = String(item?.id || '').trim()
+  if (item?.is_local || (id && id === canonicalLocalTargetID.value)) {
+    return panelProcessSandboxUnavailable.value || isWindowsNodePlatform(panelPlatform.value)
+  }
+  return false
 }
 const usesCanonicalLocalTarget = computed(() => props.targetEligibility?.agent_targets_allowed === false)
 const canonicalLocalTargetID = computed(() => String(props.targetEligibility?.canonical_local_target_id || '').trim())
@@ -114,6 +127,11 @@ const hasLocalManagementFace = computed(() => props.faces.some((face) => face?.f
 const hasAgentExecutionFace = computed(() => props.faces.some((face) => face?.face_id === 'agent-execution'))
 const dualFaceRuntime = computed(() => hasLocalManagementFace.value && hasAgentExecutionFace.value)
 const showingAgentExecutionFace = computed(() => !dualFaceRuntime.value || activeFace.value === 'agent-execution')
+const declaresControlPlaneHostScope = computed(() => (
+  runtimeDeclaresHostScope(resolvedRuntime.value, 'control-plane')
+  || usesCanonicalLocalTarget.value
+  || hasLocalManagementFace.value
+))
 const deploymentTargetLegend = computed(() => {
   if (usesCanonicalLocalTarget.value) return t('plugins.deploy.legendLocal')
   if (dualFaceRuntime.value) return t('plugins.deploy.legendAgentFace')
@@ -156,7 +174,7 @@ function targetUnavailableReason(item) {
   const id = String(item?.id || '').trim()
   if (dualFaceRuntime.value && id && id === canonicalLocalTargetID.value) return t('plugins.deploy.localFaceReason')
   if (mode.value === 'publish' && !installedTargets.value.has(id)) return t('plugins.deploy.notInstalledReason')
-  if (isProcessSandboxPlugin.value && isWindowsNodePlatform(item?.platform)) return t('plugins.deploy.windowsSandboxReason')
+  if (isProcessSandboxPlugin.value && isWindowsTargetItem(item)) return t('plugins.deploy.windowsSandboxReason')
   return ''
 }
 const singleAgent = computed(() => hasHTTPBackend.value)
@@ -260,7 +278,7 @@ const showBoundServicesPicker = computed(() => (
 const persistentBlocker = computed(() => {
   if (!props.resourceGroups.length) return t('plugins.deploy.blockers.noResourceGroups')
   if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
-  if (isProcessSandboxPlugin.value && panelProcessSandboxUnavailable.value && (usesCanonicalLocalTarget.value || (dualFaceRuntime.value && !showingAgentExecutionFace.value))) {
+  if (isProcessSandboxPlugin.value && panelProcessSandboxUnavailable.value && declaresControlPlaneHostScope.value) {
     return t('plugins.deploy.windowsLocalSandboxBlocker')
   }
   if (showingAgentExecutionFace.value && !usesCanonicalLocalTarget.value && noSelectableNodes.value) return t('plugins.deploy.blockers.noAgents')

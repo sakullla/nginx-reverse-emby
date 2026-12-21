@@ -83,6 +83,8 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
 
     expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('failed')
     expect(wrapper.get('[data-testid="composer-result-listen-error"]').text()).toContain('HTTP.sys')
+    expect(wrapper.get('[data-testid="composer-result-listen-error"]').text()).not.toContain('already in use on Windows')
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').text()).not.toContain('already in use on Windows')
     expect(wrapper.get('[data-testid="composer-result-firewall"]').text()).toContain('New-NetFirewallRule')
 
     await wrapper.get('[data-testid="composer-result-retry-btn"]').trigger('click')
@@ -133,8 +135,8 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
   })
 })
 
-describe('Port TCP+UDP support and incompatible mode switch notice', () => {
-  it('supports tcp_udp for single port & range, and shows explicit notice before switching to tls_sni or proxy', async () => {
+describe('Port TCP+UDP support and incompatible mode switch confirmation', () => {
+  it('supports tcp_udp for single port & range, prompts before switching to proxy, supports undo, and labels UDP accurately for tls_sni', async () => {
     const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
     draft.protocol = 'tcp_udp'
     draft.listen_port = '25565'
@@ -153,9 +155,41 @@ describe('Port TCP+UDP support and incompatible mode switch notice', () => {
     await modesWrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
     await nextTick()
 
+    // Prompt appears BEFORE mutating protocol or listen_mode
+    expect(draft.listen_mode).toBe('tcp')
+    expect(draft.protocol).toBe('tcp_udp')
+    expect(modesWrapper.get('[data-testid="port-mode-switch-confirm"]').text()).toContain('TCP + UDP')
+
+    // Cancel preserves tcp_udp
+    await modesWrapper.get('[data-testid="port-mode-switch-cancel-btn"]').trigger('click')
+    await nextTick()
+    expect(draft.protocol).toBe('tcp_udp')
+    expect(modesWrapper.find('[data-testid="port-mode-switch-confirm"]').exists()).toBe(false)
+
+    // Re-click proxy and confirm -> mutates to proxy + tcp while keeping port
+    await modesWrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
+    await nextTick()
+    await modesWrapper.get('[data-testid="port-mode-switch-confirm-btn"]').trigger('click')
+    await nextTick()
+
     expect(draft.listen_mode).toBe('proxy')
     expect(draft.protocol).toBe('tcp')
     expect(draft.listen_port).toBe('25565')
     expect(modesWrapper.get('[data-testid="port-mode-switch-notice"]').text()).toContain('TCP + UDP')
+
+    // Undo restores previous tcp_udp + single mode
+    await modesWrapper.get('[data-testid="port-mode-switch-undo-btn"]').trigger('click')
+    await nextTick()
+    expect(draft.listen_mode).toBe('tcp')
+    expect(draft.protocol).toBe('tcp_udp')
+
+    // Switching from UDP (not TCP+UDP) to TLS SNI labels UDP accurately
+    draft.protocol = 'udp'
+    await modesWrapper.get('[data-testid="wizard-port-mode-tlsSni"]').trigger('click')
+    await nextTick()
+    expect(draft.protocol).toBe('udp')
+    const udpPrompt = modesWrapper.get('[data-testid="port-mode-switch-confirm"]').text()
+    expect(udpPrompt).toContain('UDP')
+    expect(udpPrompt).not.toContain('TCP + UDP')
   })
 })

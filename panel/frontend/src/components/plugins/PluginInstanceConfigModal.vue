@@ -5,9 +5,11 @@ import { sanitizePluginText, stripReadOnlyConfigValues } from '../../api/pluginS
 import { buildFrontendURL, parseFrontendURL } from '../../utils/frontendURL'
 import { messageStore } from '../../stores/messages'
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import { useOptionalSystemInfo } from '../../hooks/useSystemInfo'
 import { useI18n } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
+import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import BaseTabs from '../base/BaseTabs.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
@@ -22,8 +24,10 @@ import {
   filterAndNormalizeBindings,
   hasMissingRequiredService,
   packageExtensionPoints,
+  packageRuntime,
   packageSupportedBindingKinds,
   packageSupportsAgentRPCBindings,
+  runtimeDeclaresHostScope,
   serviceEntrySummary,
   serviceToBinding,
   PLUGIN_SERVICE_PICKER_KEY,
@@ -83,6 +87,30 @@ const httpBackendDeclared = computed(() => {
   if (props.hasHTTPBackend) return true
   return packageDeclaresHTTPBackend(props.packageDetail)
 })
+const resolvedRuntime = computed(() => packageRuntime(props.packageDetail))
+const runtimeKind = computed(() => String(
+  resolvedRuntime.value?.kind
+  || props.packageDetail?.runtime_kind
+  || ''
+).trim().toLowerCase())
+const isProcessSandboxPlugin = computed(() => runtimeKind.value === 'rpc-service')
+const systemInfoQuery = useOptionalSystemInfo()
+const panelPlatform = computed(() => String(systemInfoQuery?.data?.value?.platform || '').trim())
+const panelProcessSandboxUnavailable = computed(() => (
+  systemInfoQuery?.data?.value?.process_plugin_sandbox_available === false
+))
+function isWindowsNodePlatform(platform) {
+  return String(platform || '').trim().toLowerCase().startsWith('windows')
+}
+function isWindowsTargetItem(item) {
+  const platform = String(item?.platform || '').trim()
+  if (platform) return isWindowsNodePlatform(platform)
+  const id = String(item?.id || '').trim()
+  if (item?.is_local || (id && id === canonicalLocalTargetID.value)) {
+    return panelProcessSandboxUnavailable.value || isWindowsNodePlatform(panelPlatform.value)
+  }
+  return false
+}
 const usesCanonicalLocalTarget = computed(() => props.targetEligibility?.agent_targets_allowed === false)
 const usesAgentExecutionTargets = computed(() => props.targetEligibility?.agent_targets_allowed === true)
 const canonicalLocalTargetID = computed(() => String(props.targetEligibility?.canonical_local_target_id || '').trim())
@@ -91,15 +119,24 @@ const hasAgentExecutionFace = computed(() => props.faces.some((face) => face?.fa
 const dualFaceRuntime = computed(() => hasLocalManagementFace.value && hasAgentExecutionFace.value)
 const canEditExecutionTargets = computed(() => usesAgentExecutionTargets.value && !httpBackendDeclared.value)
 const showingAgentExecutionFace = computed(() => !dualFaceRuntime.value || activeFace.value === 'agent-execution')
+const declaresControlPlaneHostScope = computed(() => (
+  runtimeDeclaresHostScope(resolvedRuntime.value, 'control-plane')
+  || usesCanonicalLocalTarget.value
+  || hasLocalManagementFace.value
+))
 // Execution targets are searched server-side (NodePicker); the canonical
 // local target of a dual-face plugin is fixed and not offered here.
 function executionTargetReason(item) {
   const id = String(item?.id || '').trim()
   if (dualFaceRuntime.value && id && id === canonicalLocalTargetID.value) return t('plugins.deploy.localFaceReason')
+  if (isProcessSandboxPlugin.value && isWindowsTargetItem(item)) return t('plugins.deploy.windowsSandboxReason')
   return ''
 }
 const targetAuthorityBlocker = computed(() => {
   if (usesCanonicalLocalTarget.value && !canonicalLocalTargetID.value) return t('plugins.deploy.blockers.localTargetMissing')
+  if (isProcessSandboxPlugin.value && panelProcessSandboxUnavailable.value && declaresControlPlaneHostScope.value) {
+    return t('plugins.deploy.windowsLocalSandboxBlocker')
+  }
   return ''
 })
 const instanceTargets = computed(() => {
@@ -684,6 +721,14 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           {{ t('plugins.deploy.dualFaceNote') }}
         </p>
         <p v-else class="plugin-execution-targets__hint">{{ t('plugins.instanceConfig.executionTargetsHint') }}</p>
+        <BaseCallout
+          v-if="isProcessSandboxPlugin"
+          tone="info"
+          compact
+          data-test="plugin-config-windows-sandbox-notice"
+        >
+          {{ t('plugins.deploy.windowsSandboxNotice') }}
+        </BaseCallout>
         <NodePicker
           v-model="editableTargets"
           kind="plugin_target"

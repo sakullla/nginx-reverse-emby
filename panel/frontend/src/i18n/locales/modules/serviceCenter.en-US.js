@@ -377,6 +377,16 @@ export default {
         accelerated: 'Multi-Channel Accel'
       },
       performanceHintTitle: 'Weak-network tuning suggestion',
+      performanceHints: {
+        relayTcpWeakNetwork: 'High latency ({rtt}ms) observed over TLS-TCP relay; switching the relay listener to QUIC or enabling multi-channel relay acceleration can improve weak-network stability.',
+        relayTcpWeakNetworkNoRtt: 'High latency observed over TLS-TCP relay; switching the relay listener to QUIC or enabling multi-channel relay acceleration can improve weak-network stability.',
+        highLatencyRelayAccel: 'High latency ({rtt}ms) observed on relay path; enabling multi-channel relay acceleration can improve throughput under packet loss.',
+        highLatencyRelayAccelNoRtt: 'High latency observed on relay path; enabling multi-channel relay acceleration can improve throughput under packet loss.',
+        highLatencyRelay: 'High latency ({rtt}ms) observed on relay path.',
+        highLatencyRelayNoRtt: 'High latency observed on relay path.',
+        highLatencyDirect: 'High backend latency ({rtt}ms) observed on direct path.',
+        highLatencyDirectNoRtt: 'High backend latency observed on direct path.'
+      },
       switchToQuic: 'Switch to QUIC',
       enableAccel: 'Enable acceleration',
       relayUpdatedToast: 'Relay listener updated; syncing to node',
@@ -513,6 +523,40 @@ export default {
       udpNoteTitle: 'TCP + UDP diagnostics note',
       udpNoteBody: 'The TCP side is actively probed; UDP is connectionless so only configuration sync and listener state are checked.',
       listenErrorTitle: 'Port listener error analysis',
+      listenErrors: {
+        windows_port_reserved_or_denied: 'Windows blocked listening on this port: it may fall inside a Hyper-V / WinNAT excluded port range or require Administrator privileges.',
+        windows_port_reserved_or_deniedPort: 'Windows blocked listening on port {port}: it may fall inside a Hyper-V / WinNAT excluded port range or require Administrator privileges.',
+        windows_port_in_use_http_sys: 'This port is already in use on Windows (often held by HTTP.sys / System PID 4, IIS, or another web server). Stop the conflicting service or choose another port.',
+        windows_port_in_use_http_sysPort: 'Port {port} is already in use on Windows (often held by HTTP.sys / System PID 4, IIS, or another web server). Stop the conflicting service or choose another port.',
+        windows_port_in_use: 'This port is already occupied by another process on Windows. Check the owning PID or switch to a free port.',
+        windows_port_in_usePort: 'Port {port} is already occupied by another process on Windows. Check the owning PID or switch to a free port.',
+        port_in_use: 'The listen port is already in use by another process on the node. Stop the conflicting process or choose another port.',
+        port_in_usePort: 'Listen port {port} is already in use by another process on the node. Stop the conflicting process or choose another port.',
+        permission_denied: 'The node lacks permission to bind the requested listen port. Grant bind privileges or choose a port above 1024.',
+        permission_deniedPort: 'The node lacks permission to bind port {port}. Grant bind privileges or choose a port above 1024.'
+      },
+      remediationTitles: {
+        retryCertificate: 'Retry certificate issuance',
+        inspectListenPort: 'Inspect port conflict',
+        editListenPort: 'Change listen port',
+        retryApply: 'Re-push configuration',
+        editBackends: 'Check backend address',
+        switchRelayQuic: 'Switch relay to QUIC',
+        enableRelayAcceleration: 'Enable multi-channel acceleration',
+        copyFirewall: 'Copy firewall allow command',
+        copyFirewallWindows: 'Copy Windows Defender Firewall command'
+      },
+      remediationDescs: {
+        retryCertificate: 'Re-run certificate issuance after verifying DNS and port 80 / DNS credentials.',
+        inspectListenPort: 'Run the inspection command on the entry node to find the owning process or Windows reserved port range.',
+        editListenPort: 'Edit the service entry port to avoid the occupied or reserved port.',
+        retryApply: 'Re-push the service configuration to affected nodes and refresh probe status.',
+        editBackends: 'Verify that the backend service is running and reachable from the target node.',
+        editService: 'Open the edit drawer to adjust the failing service setting.',
+        switchRelayQuic: 'Switch the relay listener transport mode to QUIC to improve stability on high-latency links.',
+        enableRelayAcceleration: 'Enable bonded multi-channel acceleration for high-latency or lossy links.',
+        copyFirewall: 'Allow inbound traffic on the entry node firewall.'
+      },
       techDetailsToggle: 'Show technical details (revisions & raw fields)',
       techDetailsHide: 'Hide technical details',
       actionRunning: 'Running…',

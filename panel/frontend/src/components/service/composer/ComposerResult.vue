@@ -73,7 +73,7 @@
           :title="t('serviceCenter.diagnostics.listenErrorTitle')"
           data-testid="composer-result-listen-error"
         >
-          <p class="composer-result__desc">{{ createdService.listen_error.summary }}</p>
+          <p class="composer-result__desc">{{ listenErrorText }}</p>
           <CopyField
             v-if="createdService.listen_error.command"
             :value="createdService.listen_error.command"
@@ -236,6 +236,7 @@ import { BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
 import { formatServiceProtocol } from '../../../api/serviceModel'
 import * as panelApi from '../../../api'
 import { messageStore } from '../../../stores/messages'
+import { formatListenErrorSummary } from '../serviceBackendMessages.js'
 import { safeHttpHref, serviceCanRetry, serviceClientAddress, serviceConnectivityCommand, serviceGuidance } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
 
@@ -255,6 +256,7 @@ const queryClient = inject('VUE_QUERY_CLIENT', null)
 const retryingNow = ref(false)
 
 const createdService = computed(() => props.liveService || props.result?.service || null)
+const listenErrorText = computed(() => formatListenErrorSummary(createdService.value?.listen_error, t))
 const detailsOpen = ref(false)
 
 const guide = computed(() => serviceGuidance(createdService.value || {}, t, locale.value))
@@ -296,7 +298,7 @@ const timelineSteps = computed(() => {
   let nodesDesc = t('serviceWizard.progressStep.timeline.nodesWaiting')
   if (hasFailedNode) {
     nodesState = 'failed'
-    nodesDesc = svc.listen_error?.summary || nodes.find((n) => n?.state === 'failed')?.message || t('serviceWizard.progressStep.timeline.nodesFailed')
+    nodesDesc = listenErrorText.value || nodes.find((n) => n?.state === 'failed')?.message || t('serviceWizard.progressStep.timeline.nodesFailed')
   } else if (hasBlockedNode) {
     nodesState = 'blocked'
     nodesDesc = t('serviceWizard.progressStep.timeline.nodesBlocked')
