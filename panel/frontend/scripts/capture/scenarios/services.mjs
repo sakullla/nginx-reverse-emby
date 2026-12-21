@@ -477,7 +477,7 @@ export const steps = [
         await capture('services-port')
 
         // 5. Filtered Empty State
-        await open('/services?q=nonexistent-service-xyz', L('没有匹配的服务', 'No matching services'))
+        await open('/services?q=nonexistent-service-xyz', L('未找到与 “nonexistent-service-xyz” 匹配的服务', 'No services matching “nonexistent-service-xyz”'))
         await capture('services-filtered-empty')
 
         // 6. Legacy /rules redirect check

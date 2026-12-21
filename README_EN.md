@@ -10,20 +10,28 @@
 
 **Service-centered pure Go reverse proxy & TCP/UDP port forwarding control plane (zero Nginx dependency) — publish websites (HTTP/HTTPS) and ports (TCP/UDP) from a single modern Web panel with automatic direct/Relay path planning, automatic HTTPS, multi-node Agents, official plugins, Multi-DNS, alerts, and observability.**
 
-* **Unified Service Center (Web + Port)** → Start from "Publish a Website" or "Forward a Port" with guided wizards and live dry-run plan previews; automatic direct vs. single-hop encrypted Relay and ACME TLS; collapsible advanced settings with zero capability loss.
+* **Unified Service Center (Web + Port)** → Start from "Publish a Website" or "Forward a Port" with guided wizards, pre-publish backend reachability & DNS preflight checks, and live rollout progress; automatic direct vs. single-hop encrypted Relay and ACME TLS; collapsible advanced settings with zero capability loss.
 * **Full-Featured Web Services (HTTP / HTTPS)** → Automatic HTTPS certificates (never silently downgrades to HTTP), HTTP-to-HTTPS redirects (`301`/`308`, enabled by default), per-service HTTP/3 (QUIC), bcrypt Basic Auth, custom request/response headers, security presets, CORS preflight, upstream TLS/SNI/timeouts, Rillight playback acceleration, and stream resume.
-* **Full-Featured Port Services (TCP / UDP)** → Single ports or bounded port ranges (`offset`/`fixed`, up to 1,000 ports per service), shared-443 TCP TLS SNI passthrough, SOCKS/HTTP proxy entry with auth, PROXY Protocol (`decode`/`send`/`trusted_peers`), multi-backend load balancing, and multi-hop encrypted Relay.
-* **Zero-Friction Onboarding & Cross-Platform Agents** → One-line Host installer or Bridge Compose (`docker-compose.bridge.yaml`) + one-time `setup_code` Web Setup Wizard; embedded `local` Agent plus outbound-only remote Agents for Linux, macOS, and Windows (`/join-agent.ps1`).
+* **Full-Featured Port Services (TCP / UDP / TCP+UDP)** → Single ports or bounded port ranges (`offset`/`fixed`, up to 1,000 ports per service) with **simultaneous TCP + UDP publishing**, shared-443 TCP TLS SNI passthrough, SOCKS/HTTP proxy entry with auth, PROXY Protocol (`decode`/`send`/`trusted_peers`), multi-backend load balancing, and multi-hop encrypted Relay.
+* **Zero-Friction Onboarding & Native Cross-Platform** → One-line Linux Host installer, Bridge Compose (`docker-compose.bridge.yaml`), or **Native Windows Control Plane without Docker** (zero CGO, embedded Web UI + `local` Agent, PowerShell Windows Service installer) + one-time `setup_code` Web Setup Wizard; outbound-only remote Agents for Linux, macOS, and Windows (`/join-agent.ps1`).
 * **Official Plugin Ecosystem, Alerting & Observability** → 10 signed official plugins (`waf`, `ip-policy`, `rate-limit`, `cloudflare-dns` Multi-DNS, `docker-app`, `reverse-l4`, `shadowsocks-server`, `webdav`, `doh`, `accelerator-sources`), Secret Vault-backed Alert Center, `service_id`-scoped Access/Runtime/Audit Logs, and Prometheus business metrics (`NRE_METRICS_TOKEN`).
 
 *Media servers like Emby / Jellyfin are just one common use case — the Service model works for any HTTP/HTTPS web application and TCP/UDP port.*
 
 > ⚠️ **Upgrading from a previous release?** This release performs an automatic one-time migration from the legacy rule tables to the unified Service Center (with mandatory pre-migration backups and equivalence self-checks) and upgrades the Agent sync protocol to v2. Read the [**Service Center Upgrade & Migration Guide**](https://sakullla.github.io/nginx-reverse-emby/en/operations/upgrade-service-center) first.
 
-### One-Line Install (Linux VPS)
+### One-Line Install
+
+**Linux VPS (Docker):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
+```
+
+**Native Windows (No Docker, PowerShell):**
+
+```powershell
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -InstallService -ConfigureFirewall
 ```
 
 📖 [English Docs](https://sakullla.github.io/nginx-reverse-emby/en/) · 🇨🇳 [中文文档](https://sakullla.github.io/nginx-reverse-emby/) · 🚀 [Quick Start](https://sakullla.github.io/nginx-reverse-emby/en/getting-started/quickstart) · 🔄 [Upgrade Guide](https://sakullla.github.io/nginx-reverse-emby/en/operations/upgrade-service-center) · 🐳 [Docker Hub](https://hub.docker.com/r/sakullla/nginx-reverse-emby) · ⭐ [Star on GitHub](https://github.com/sakullla/nginx-reverse-emby)
@@ -35,6 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 * [Screenshots](#screenshots)
 * [Core Capabilities](#core-capabilities)
 * [5-Minute Quick Start](#5-minute-quick-start)
+* [Native Windows Deployment (No Docker)](#native-windows-deployment-no-docker)
 * [Manual Deployment & Web Setup Wizard](#manual-deployment--web-setup-wizard)
 * [Joining & Upgrading Remote Agents](#joining--upgrading-remote-agents)
 * [Official Plugin Ecosystem](#official-plugin-ecosystem)
@@ -124,6 +133,61 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 sh check-proxy.sh --upstream https://origin.example.net --frontend https://app.example.com
 ```
 
+## Native Windows Deployment (No Docker)
+
+The control plane (`nre-control-plane.exe`) runs natively on **Windows (`amd64` / `arm64`)** with zero Docker and zero CGO dependencies. Release binaries embed the production Web UI and built-in `local` Agent, use pure-Go SQLite storage, and apply restricted Windows NTFS ACLs to the data directory and `bootstrap.json`.
+
+### One-Line Install, Upgrade & Uninstall
+
+Run in an **elevated (Administrator) PowerShell** to download with SHA-256 verification, register a native Windows Service (no NSSM required), and optionally configure Windows Defender Firewall rules:
+
+```powershell
+# 1) Recommended: install as a native Windows Service and open the panel port in Windows Firewall
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -InstallService -ConfigureFirewall
+
+# 2) Loopback-only / skip automatic Windows Firewall rules
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -ListenAddr '127.0.0.1:8080' -SkipFirewall
+
+# 3) Upgrade in place (preserves panel.db, bootstrap.json, and panel.env)
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -Upgrade
+
+# 4) Uninstall (preserves database/bootstrap by default; pass -PurgeData to delete the data directory)
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -Uninstall
+```
+
+After installation, the script prints the local **Web UI URL** (default `http://127.0.0.1:8080`) and one-time **Setup Code** — no manual `.env` authoring required. Open the URL in your browser to finish setup and immediately publish services via the embedded `local` Agent.
+
+> **Offline / slow-network install**: Download `nre-control-plane-windows-{amd64|arm64}.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/sakullla/nginx-reverse-emby/releases), verify the checksum, extract, and run `.\deploy-panel.ps1 -LocalBinaryPath .\nre-control-plane-windows-amd64.zip -InstallService` (or place `deploy-panel.ps1` alongside the extracted `.exe` and `.manifest.json`).
+
+### Runtime Modes & Data Directories
+
+| Mode | Default Data Dir | Background Persistence | Firewall & Privileged Ports |
+| --- | --- | --- | --- |
+| **Administrator Native Windows Service** (`-InstallService`) | `%ProgramData%\nre-panel` | Runs at system boot via Windows SCM | Supports `-ConfigureFirewall` (`NRE-Panel-*` rules, cleaned on uninstall) and ports `80`/`443` |
+| **Standard User Scheduled Task** (non-admin fallback or `-InstallTask`) | `%LOCALAPPDATA%\nre-panel` | Starts at user logon | Cannot modify Windows Firewall automatically; binding `80`/`443` may require elevation |
+
+### Windows Firewall, Local Ops CLI & Troubleshooting
+
+* **Local Ops CLI subcommands** (built into both Control Plane and Agent):
+  ```powershell
+  # Control Plane
+  & "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" status
+  & "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" logs --lines 100
+  & "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" diagnose
+
+  # Windows Remote Agent
+  & "$env:ProgramData\nre-agent\bin\nre-agent.exe" --env-file "$env:ProgramData\nre-agent\agent.env" status
+  & "$env:ProgramData\nre-agent\bin\nre-agent.exe" --env-file "$env:ProgramData\nre-agent\agent.env" logs --lines 100
+  & "$env:ProgramData\nre-agent\bin\nre-agent.exe" --env-file "$env:ProgramData\nre-agent\agent.env" diagnose
+  ```
+* **Audited Firewall Rules**: Installer scripts only manage prefixed inbound rules (`NRE-Panel-*` / `NRE-Agent-*`) and remove only those rules on `-Uninstall`. When publishing services on a Windows node, the panel preflight and service detail views provide copy-ready PowerShell commands, e.g.:
+  ```powershell
+  New-NetFirewallRule -DisplayName "NRE-Service-TCP-25565" -Direction Inbound -Protocol TCP -LocalPort 25565 -Action Allow
+  ```
+* **Port `80` / `443` Already in Use (`WSAEADDRINUSE`)**: On Windows this is commonly caused by `HTTP.sys` (PID 4), IIS, or SQL Server Reporting Services. Inspect with `netstat -ano | findstr :80` (or `:443`) and `netsh http show servicestate`, then stop the conflicting service or choose an alternate listen port.
+* **Port Access Denied (`WSAEACCES`)**: Besides elevation requirements, Windows Hyper-V / WSL2 / WinNAT reserves dynamic excluded port ranges. Inspect excluded ranges with `netsh interface ipv4 show excludedportrange protocol=tcp` and select an unreserved port.
+* **Windows Platform Boundary**: Core HTTP/HTTPS/TCP/UDP/Relay forwarding and `wasm-policy` plugins run natively on Windows. Process-sandboxed `rpc-service` plugins require Linux nodes and are proactively blocked with a clear explanation before deployment.
+
 ## Manual Deployment & Web Setup Wizard
 
 ```bash
@@ -150,9 +214,9 @@ Open **Nodes → Join Agent** to generate a one-time enrollment token and copy t
     --register-token '<TOKEN>' \
     --install-launchd
   ```
-* **Windows (PowerShell)** — `amd64` / `arm64`:
+* **Windows (PowerShell)** — `amd64` / `arm64` (add `-ConfigureFirewall` as Administrator to create `NRE-Agent-*` inbound rules, or `-SkipFirewall` to skip; non-admin automatically falls back to a per-user Scheduled Task):
   ```powershell
-  & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
+  & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService -ConfigureFirewall
   ```
 
 When upgrading an existing remote Agent showing **Needs upgrade** (`service_snapshot_v2`):

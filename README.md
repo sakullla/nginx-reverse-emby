@@ -10,10 +10,10 @@
 
 **以服务中心为核心的纯 Go 反向代理与端口转发控制面板（不依赖 Nginx）——一台 VPS + 一个面板，按场景发布网站（HTTP/HTTPS）与端口（TCP/UDP）服务，自动处理直连/Relay 路径与 HTTPS 证书，同时保留完整高级能力、多节点、官方插件生态、多 DNS、告警与可观测性。**
 
-* **统一服务中心（网站 + 端口）** → 从「发布网站」或「转发端口」出发，向导式一键发布并实时干跑预览计划；自动规划直连或单跳加密 Relay、自动复用/签发 ACME 证书；全部高级选项在同一服务内渐进展开且能力零丢失
+* **统一服务中心（网站 + 端口）** → 从「发布网站」或「转发端口」出发，向导式一键发布并支持发布前后端测通、域名 DNS 预检与实时进度流；自动规划直连或单跳加密 Relay、自动复用/签发 ACME 证书；全部高级选项在同一服务内渐进展开且能力零丢失
 * **全功能网站服务（HTTP / HTTPS）** → 自动 HTTPS 与 HTTP→HTTPS 跳转（默认开启）、单服务 HTTP/3 (QUIC)、bcrypt Basic Auth、自定义请求/响应头、安全头预设、CORS 预检、上游 TLS/SNI/超时、Rillight 媒体加速与流式恢复
-* **全功能端口服务（TCP / UDP）** → 单端口与连续端口段（`offset`/`fixed`，单服务最多 1000 端口）、TCP TLS SNI 共享 443 透传、SOCKS/HTTP 代理入口与鉴权、PROXY Protocol（含 `trusted_peers`）、多后端负载均衡与多跳加密 Relay
-* **开箱即用与跨平台节点** → 一键 Host 脚本或 Bridge Compose（`docker-compose.bridge.yaml`）+ 一次性安装码 Web 初始化向导；内置 `local` 节点，支持 Linux / macOS / Windows 远程节点主动接入（NAT 后无需公网 IP）
+* **全功能端口服务（TCP / UDP / TCP+UDP）** → 单端口与连续端口段（`offset`/`fixed`，单服务最多 1000 端口），支持 **TCP + UDP 同步发布**、TCP TLS SNI 共享 443 透传、SOCKS/HTTP 代理入口与鉴权、PROXY Protocol（含 `trusted_peers`）、多后端负载均衡与多跳加密 Relay
+* **开箱即用与全原生跨平台** → Linux 一键 Host 脚本 / Bridge Compose（`docker-compose.bridge.yaml`），以及 **Windows 原生免 Docker 控制面**（零 CGO、内置前端与 `local` 节点、PowerShell 一键注册 Windows 服务）+ 一次性安装码 Web 初始化向导；支持 Linux / macOS / Windows 远程节点主动接入（NAT 后无需公网 IP）
 * **官方插件生态与可观测性** → 10 款签名官方插件（WAF、IP 策略、速率限制、多 DNS 凭证中心、Docker 应用、四层反向穿透、Shadowsocks 服务、文件共享、DoH、资源加速），策略直接绑定服务；配套 Secret Vault 告警中心、按 `service_id` 检索的访问/运行/审计日志与 Prometheus 业务指标（只读 `NRE_METRICS_TOKEN`）
 
 *Emby / Jellyfin 等媒体服务只是示例场景之一，服务中心模型对任意 HTTP/HTTPS Web 应用与 TCP/UDP 端口通用。*
@@ -22,8 +22,16 @@
 
 ### 一键安装
 
+**Linux VPS（Docker）：**
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
+```
+
+**Windows 原生（免 Docker，PowerShell）：**
+
+```powershell
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -InstallService -ConfigureFirewall
 ```
 
 📖 [中文文档](https://sakullla.github.io/nginx-reverse-emby/) · 🌐 [English Docs](https://sakullla.github.io/nginx-reverse-emby/en/) · 🚀 [快速开始](https://sakullla.github.io/nginx-reverse-emby/getting-started/quickstart) · 🔄 [升级指南](https://sakullla.github.io/nginx-reverse-emby/operations/upgrade-service-center) · 🐳 [Docker Hub](https://hub.docker.com/r/sakullla/nginx-reverse-emby) · ⭐ 觉得有用请 [给仓库点个 Star](https://github.com/sakullla/nginx-reverse-emby)
@@ -35,6 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 * [界面预览](#界面预览)
 * [它能做什么](#它能做什么)
 * [5 分钟上手](#5-分钟上手)
+* [Windows 原生部署（免 Docker）](#windows-原生部署免-docker)
 * [手动部署与首次启动向导](#手动部署与首次启动向导)
 * [加入与升级更多节点](#加入与升级更多节点)
 * [安全须知](#安全须知)
@@ -131,6 +140,61 @@ sh check-proxy.sh --upstream https://origin.example.net --frontend https://app.e
 
 媒体服务请继续完成 [Emby / Jellyfin 播放验收](https://sakullla.github.io/nginx-reverse-emby/guides/emby-jellyfin)；更多排障见 [排障指南](https://sakullla.github.io/nginx-reverse-emby/operations/troubleshooting)。
 
+## Windows 原生部署（免 Docker）
+
+控制面（`nre-control-plane.exe`）支持在 **Windows（`amd64` / `arm64`）** 脱离 Docker 独立运行：纯 Go 无 CGO、内嵌生产前端与内置 `local` Agent，并使用纯 Go SQLite 存储，自动对数据目录与 `bootstrap.json` 施加受限 NTFS ACL 保护。
+
+### 一键安装、升级与卸载
+
+在 **管理员 PowerShell** 中运行（自动校验 SHA-256、注册开机自启原生 Windows 服务并可选放行面板防火墙端口）：
+
+```powershell
+# 1) 推荐：管理员安装为原生 Windows 服务并放行面板端口
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -InstallService -ConfigureFirewall
+
+# 2) 仅本机访问 / 跳过自动防火墙配置
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -ListenAddr '127.0.0.1:8080' -SkipFirewall
+
+# 3) 升级（保留数据与配置）
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -Upgrade
+
+# 4) 卸载（默认保留数据库与 bootstrap.json，追加 -PurgeData 可彻底清理数据目录）
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1'))) -Uninstall
+```
+
+安装完成后终端会输出 **Web UI 访问地址**（默认 `http://127.0.0.1:8080`）与一次性 **Setup Code**，无需手写 `.env`；打开浏览器完成初始化即可直接用内置 `local` 节点发布服务。
+
+> **离线 / 慢网安装**：从 [Releases](https://github.com/sakullla/nginx-reverse-emby/releases) 下载对应架构的 `nre-control-plane-windows-{amd64|arm64}.zip` 并对照 `SHA256SUMS.txt` 校验，解压后执行 `.\deploy-panel.ps1 -LocalBinaryPath .\nre-control-plane-windows-amd64.zip -InstallService`（或将脚本与解压出的 `.exe` / `.manifest.json` 置于同目录直接运行）。
+
+### 运行模式与数据目录说明
+
+| 模式 | 默认数据目录 | 开机常驻 | 防火墙与特权端口 |
+| --- | --- | --- | --- |
+| **管理员原生 Windows 服务**（`-InstallService`） | `%ProgramData%\nre-panel` | 系统开机即后台运行（SCM 管理，无需 NSSM） | 支持 `-ConfigureFirewall` 自动创建/卸载清理 `NRE-Panel-*` 规则，可绑定 `80`/`443` |
+| **普通用户计划任务**（非管理员自动回退或 `-InstallTask`） | `%LOCALAPPDATA%\nre-panel` | 当前用户登录后启动 | 无法自动修改 Windows 防火墙，绑定 `80`/`443` 可能受权限限制 |
+
+### Windows 防火墙、本地运维命令与常见排障
+
+* **本地运维子命令**（控制面与 Agent 均内置）：
+  ```powershell
+  # 控制面（默认位于数据目录 bin\nre-control-plane.exe）
+  & "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" status
+  & "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" logs --lines 100
+  & "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" diagnose
+
+  # Windows 远程 Agent
+  & "$env:ProgramData\nre-agent\bin\nre-agent.exe" --env-file "$env:ProgramData\nre-agent\agent.env" status
+  & "$env:ProgramData\nre-agent\bin\nre-agent.exe" --env-file "$env:ProgramData\nre-agent\agent.env" logs --lines 100
+  & "$env:ProgramData\nre-agent\bin\nre-agent.exe" --env-file "$env:ProgramData\nre-agent\agent.env" diagnose
+  ```
+* **防火墙规则管理**：安装脚本仅管理固定前缀的入站规则（控制面 `NRE-Panel-*`、Agent `NRE-Agent-*`），卸载时精准清理，不触碰其他已有规则。发布业务服务后，可在发布表单预检区或服务详情页一键复制针对 Windows 的放行命令，例如：
+  ```powershell
+  New-NetFirewallRule -DisplayName "NRE-Service-TCP-25565" -Direction Inbound -Protocol TCP -LocalPort 25565 -Action Allow
+  ```
+* **80 / 443 端口被占用（`WSAEADDRINUSE`）**：Windows 常见原因是 `HTTP.sys`（PID 4）、IIS 或 SQL Server Reporting Services 占用了 80/443。可执行 `netstat -ano | findstr :80`（或 `:443`）与 `netsh http show servicestate` 排查，停止占用服务或改用其他监听端口。
+* **端口访问被拒绝（`WSAEACCES`）**：除权限不足外，常见原因是端口落入 Hyper-V / WSL2 / WinNAT 保留端口段。可执行 `netsh interface ipv4 show excludedportrange protocol=tcp` 查看排除段，更换业务端口或在面板诊断页查看提示。
+* **Windows 插件能力边界**：核心 HTTP/HTTPS/TCP/UDP/Relay 转发与 `wasm-policy` 插件在 Windows 原生可用；依赖 Linux 进程沙箱的 `rpc-service` 插件仅支持 Linux 节点，面板会在部署前自动拦截并提示原因。
+
 ## 手动部署与首次启动向导
 
 ### 方式 A：Bridge 端口映射 + Web 初始化向导（推荐给不适合 host 网络的环境）
@@ -187,10 +251,10 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 1. 打开左侧导航 **节点 → 加入节点**
 2. 选择 **Linux / macOS / Windows**，复制附带一次性登记令牌的命令到目标机执行
 
-Agent 主动出站连接控制面，NAT / 内网环境无需开放入站管理端口。Windows 节点支持 PowerShell 一键加入：
+Agent 主动出站连接控制面，NAT / 内网环境无需开放入站管理端口。Windows 节点支持 PowerShell 一键加入（管理员可追加 `-ConfigureFirewall` 自动创建 `NRE-Agent-*` 入站规则，或 `-SkipFirewall` 跳过；非管理员会自动回退当前用户计划任务）：
 
 ```powershell
-& ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
+& ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService -ConfigureFirewall
 ```
 
 若节点在升级控制面后显示 **需升级**（等待支持协议 v2 的 Agent）：
