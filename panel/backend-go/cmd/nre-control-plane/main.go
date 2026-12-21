@@ -71,19 +71,50 @@ func main() {
 }
 
 func runMain(args []string) error {
-	migrateCommand, err := parseMigrateStorageCommand(args)
+	opts, positional, err := parseCLIArgs(args)
 	if err != nil {
 		return err
 	}
-	if migrateCommand != nil {
-		return runMigrateStorageCommand(context.Background(), *migrateCommand)
+	if len(positional) == 0 && isWindowsService() {
+		cleanupStaleOldBinary()
+		return runWindowsService(opts)
 	}
+	if opts.envFile != "" {
+		if err := loadEnvFile(opts.envFile); err != nil {
+			return err
+		}
+	}
+	if len(positional) > 0 {
+		switch positional[0] {
+		case "migrate-storage":
+			migrateCommand, err := parseMigrateStorageCommand(positional)
+			if err != nil {
+				return err
+			}
+			return runMigrateStorageCommand(context.Background(), *migrateCommand)
+		case "status":
+			return runStatusCommand(os.Stdout, opts, positional[1:])
+		case "logs":
+			return runLogsCommand(os.Stdout, opts, positional[1:])
+		case "diagnose":
+			return runDiagnoseCommand(os.Stdout, opts, positional[1:])
+		default:
+			return fmt.Errorf("unknown command %q", positional[0])
+		}
+	}
+	cleanupStaleOldBinary()
 	return runControlPlaneFromEnv()
 }
 
 var runControlPlaneFromEnv = func() error {
 	configureRuntimeMemoryTuning()
 	goagentembedded.InstallProcessLogCapture()
+
+	if explicitLogFile := strings.TrimSpace(os.Getenv("NRE_LOG_FILE")); explicitLogFile != "" {
+		_, closeLog := attachRotatingLogOutput(explicitLogFile)
+		defer closeLog()
+	}
+
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
 		return err
@@ -91,17 +122,30 @@ var runControlPlaneFromEnv = func() error {
 	cfg.AppVersion = appVersion
 	cfg.BuildTime = buildTime
 	cfg.GoVersion = runtime.Version()
-	logPanelTokenWarning(log.Default(), cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if cfg.SetupMode {
-		if err := runControlPlaneInSetupMode(ctx, cfg, log.Default()); err != nil {
+	return runControlPlaneWithContext(ctx, cfg, log.Default())
+}
+
+func runControlPlaneWithContext(ctx context.Context, cfg config.Config, logger *log.Logger) error {
+	if logger == nil {
+		logger = log.Default()
+	}
+	if strings.TrimSpace(cfg.DataDir) != "" {
+		if err := config.EnsurePrivateDataDir(cfg.DataDir); err != nil {
 			return err
 		}
+	}
+	logPanelTokenWarning(logger, cfg)
+
+	if cfg.SetupMode {
+		if err := runControlPlaneInSetupMode(ctx, cfg, logger); err != nil {
+			return formatListenErrorHint(cfg.ListenAddr, err)
+		}
 		if !service.ManagedCertificateDispatcher().WaitWithTimeout(managedCertificateIssuanceShutdownTimeout) {
-			log.Println("[cert] shutdown: timed out waiting for in-flight certificate issuance to finish")
+			logger.Println("[cert] shutdown: timed out waiting for in-flight certificate issuance to finish")
 		}
 		return nil
 	}
@@ -110,33 +154,33 @@ var runControlPlaneFromEnv = func() error {
 		return err
 	}
 	service.ManagedCertificateDispatcher().SetBaseContext(ctx)
-	startTrafficCleanupLoop(ctx, cfg, nil)
-	startRevisionRetentionLoop(ctx, cfg, nil)
+	startTrafficCleanupLoop(ctx, cfg, logger)
+	startRevisionRetentionLoop(ctx, cfg, logger)
 
 	var dnsTokenResolver *service.PluginDNSTokenResolver
-	application, err := newControlPlaneApp(cfg, nil, func(resolver *service.PluginDNSTokenResolver) {
+	application, err := newControlPlaneApp(cfg, logger, func(resolver *service.PluginDNSTokenResolver) {
 		dnsTokenResolver = resolver
 	})
 	if err != nil {
 		return err
 	}
-	startManagedCertificateAutoRenewLoop(ctx, cfg, nil, dnsTokenResolver)
+	startManagedCertificateAutoRenewLoop(ctx, cfg, logger, dnsTokenResolver)
 	// Wire the background signer before startup recovery so re-dispatched "issuing" certificates
 	// have a real sign function (otherwise Submit is a safe no-op). Each issuance opens a fresh
 	// store, decoupled from the HTTP request or renewal-loop store lifecycles.
 	service.ManagedCertificateDispatcher().SetSignFunc(service.ManagedCertificateBackgroundSignerWithDNSProvider(cfg, func() (storage.Store, error) {
 		return openRuntimeStore(cfg)
 	}, nil, dnsTokenResolver))
-	startManagedCertificateIssuanceRecovery(ctx, cfg, nil, dnsTokenResolver != nil)
+	startManagedCertificateIssuanceRecovery(ctx, cfg, logger, dnsTokenResolver != nil)
 	if err := application.Run(ctx); err != nil {
-		return err
+		return formatListenErrorHint(cfg.ListenAddr, err)
 	}
 	// Graceful shutdown: application.Run returns once the shutdown context is cancelled,
 	// but background issuance goroutines may still be finishing. Give them a bounded window
 	// to observe cancellation and persist their outcome instead of leaving them to race
 	// process exit; log if any are still outstanding when the window closes.
 	if !service.ManagedCertificateDispatcher().WaitWithTimeout(managedCertificateIssuanceShutdownTimeout) {
-		log.Println("[cert] shutdown: timed out waiting for in-flight certificate issuance to finish")
+		logger.Println("[cert] shutdown: timed out waiting for in-flight certificate issuance to finish")
 	}
 	return nil
 }

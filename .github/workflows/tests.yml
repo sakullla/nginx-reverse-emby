@@ -29,7 +29,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
       - name: Check shell syntax
-        run: sh -n scripts/check-proxy.sh
+        run: |
+          sh -n scripts/check-proxy.sh
+          sh -n scripts/build-panel-assets.sh
       - name: Test local HTTP responses and failure diagnostics
         run: python3 scripts/check-proxy.test.py
 
@@ -54,7 +56,7 @@ jobs:
           - module: panel/backend-go
             fast_packages: >-
               ./cmd/nre-control-plane ./cmd/nre-plugin-validator ./internal/controlplane/config ./internal/controlplane/dependency
-              ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace
+              ./internal/controlplane/embeddedassets ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace
               ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins
               ./internal/controlplane/service ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
     steps:
@@ -158,6 +160,94 @@ jobs:
           ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/rpc
           ./pkg/acmeflow ./pkg/acmeflow/cloudflare
 
+  panel-windows-cross:
+    if: github.event_name != 'schedule'
+    name: Windows Cross-Build & Vet (panel/backend-go)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: panel/backend-go/go.mod
+          cache-dependency-path: |
+            plugin-sdk/go.sum
+            go-agent/go.sum
+            panel/backend-go/go.sum
+      - name: Cross-compile and vet windows/amd64
+        working-directory: panel/backend-go
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          go build ./cmd/nre-control-plane
+          go vet ./...
+      - name: Cross-compile and vet windows/arm64
+        working-directory: panel/backend-go
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: arm64
+        run: |
+          go build ./cmd/nre-control-plane
+          go vet ./...
+
+  panel-windows-fast:
+    if: github.event_name != 'schedule'
+    name: Fast Go Windows (panel/backend-go)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Validate deploy-panel.ps1 PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/deploy-panel.ps1').Path,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          & '.\scripts\deploy-panel.ps1' -Help | Out-Null
+      - name: Test panel installer on PowerShell 7
+        shell: pwsh
+        run: ./scripts/deploy-panel.test.ps1
+      - name: Test panel installer on Windows PowerShell 5.1
+        shell: powershell
+        run: ./scripts/deploy-panel.test.ps1
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: panel/backend-go/go.mod
+          cache-dependency-path: |
+            plugin-sdk/go.sum
+            go-agent/go.sum
+            panel/backend-go/go.sum
+      - name: Build native Windows control plane (CGO_ENABLED=0) and vet
+        working-directory: panel/backend-go
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build ./cmd/nre-control-plane
+          go vet ./...
+      - name: Run fast Windows tests (panel/backend-go)
+        timeout-minutes: 10
+        working-directory: panel/backend-go
+        run: >-
+          go test -p=16 -tags=fast -short -count=1 -timeout=90s
+          ./cmd/nre-control-plane ./internal/controlplane/config ./internal/controlplane/dependency
+          ./internal/controlplane/embeddedassets ./internal/controlplane/http ./internal/controlplane/localagent
+          ./internal/controlplane/marketplace ./internal/controlplane/observability ./internal/controlplane/pluginhost
+          ./internal/controlplane/plugins ./internal/controlplane/service ./internal/controlplane/service/legacy
+          ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
+
   frontend-fast:
     if: github.event_name != 'schedule'
     name: Fast Frontend
@@ -218,7 +308,7 @@ jobs:
             full_packages: >-
               ./cmd/nre-control-plane ./cmd/nre-plugin-validator ./internal/controlplane/authz
               ./internal/controlplane/config ./internal/controlplane/coordinator ./internal/controlplane/dependency
-              ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace
+              ./internal/controlplane/embeddedassets ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace
               ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins
               ./internal/controlplane/revision ./internal/controlplane/service ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
             integration_packages: >-

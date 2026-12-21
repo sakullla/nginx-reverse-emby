@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/embeddedassets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"go.yaml.in/yaml/v4"
@@ -23,6 +24,13 @@ const (
 	OfficialMarketLockFile         = "official-market.lock"
 	OfficialMarketLockPathEnv      = "PANEL_OFFICIAL_MARKET_LOCK_FILE"
 	packagedOfficialMarketLockPath = "/opt/nginx-reverse-emby/official-market.lock"
+	EmbeddedOfficialMarketLockPath = "embedded://official-market.lock"
+)
+
+var (
+	officialLockExecutableDir = embeddedassets.ExecutableDir
+	officialLockPackagedPath  = packagedOfficialMarketLockPath
+	officialLockWorkingDir    = os.Getwd
 )
 
 type OfficialMarketLock struct {
@@ -40,38 +48,53 @@ type OfficialMarketSigner struct {
 	PublicKey string `yaml:"public_key" json:"public_key"`
 }
 
-// ResolveOfficialMarketLockPath resolves either an explicit absolute path, the
-// packaged container location, or a repository root identified by its Go
-// module marker. It never treats the process working directory itself as the
-// lock owner.
+// ResolveOfficialMarketLockPath resolves an explicit absolute path, the
+// packaged container location, a lock file placed alongside the running
+// executable, a repository root identified by its Go module marker, or the
+// built-in embedded official-market.lock fallback. It never treats the process
+// working directory itself as the lock owner.
 func ResolveOfficialMarketLockPath(configured string) (string, error) {
 	configured = strings.TrimSpace(configured)
 	if configured != "" {
+		if configured == EmbeddedOfficialMarketLockPath {
+			if _, err := embeddedassets.ReadOfficialMarketLock(); err != nil {
+				return "", fmt.Errorf("embedded official market lock is unavailable: %w", err)
+			}
+			return EmbeddedOfficialMarketLockPath, nil
+		}
 		if !filepath.IsAbs(configured) {
 			return "", errors.New("configured official market lock path must be absolute")
 		}
 		return verifiedOfficialMarketLockFile(configured)
 	}
-	if candidate, err := verifiedOfficialMarketLockFile(packagedOfficialMarketLockPath); err == nil {
-		return candidate, nil
+	if officialLockPackagedPath != "" {
+		if candidate, err := verifiedOfficialMarketLockFile(officialLockPackagedPath); err == nil {
+			return candidate, nil
+		}
 	}
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("resolve official market lock working directory: %w", err)
+	if exeDir := strings.TrimSpace(officialLockExecutableDir()); exeDir != "" {
+		if candidate, err := verifiedOfficialMarketLockFile(filepath.Join(exeDir, OfficialMarketLockFile)); err == nil {
+			return candidate, nil
+		}
 	}
-	for directory := filepath.Clean(workingDirectory); ; directory = filepath.Dir(directory) {
-		moduleMarker := filepath.Join(directory, "panel", "backend-go", "go.mod")
-		if info, markerErr := os.Lstat(moduleMarker); markerErr == nil && info.Mode().IsRegular() {
-			if candidate, candidateErr := verifiedOfficialMarketLockFile(filepath.Join(directory, OfficialMarketLockFile)); candidateErr == nil {
-				return candidate, nil
+	if workingDirectory, err := officialLockWorkingDir(); err == nil && strings.TrimSpace(workingDirectory) != "" {
+		for directory := filepath.Clean(workingDirectory); ; directory = filepath.Dir(directory) {
+			moduleMarker := filepath.Join(directory, "panel", "backend-go", "go.mod")
+			if info, markerErr := os.Lstat(moduleMarker); markerErr == nil && info.Mode().IsRegular() {
+				if candidate, candidateErr := verifiedOfficialMarketLockFile(filepath.Join(directory, OfficialMarketLockFile)); candidateErr == nil {
+					return candidate, nil
+				}
+			}
+			parent := filepath.Dir(directory)
+			if parent == directory {
+				break
 			}
 		}
-		parent := filepath.Dir(directory)
-		if parent == directory {
-			break
-		}
 	}
-	return "", errors.New("official market lock was not found at the configured, packaged, or repository location")
+	if _, err := embeddedassets.ReadOfficialMarketLock(); err == nil {
+		return EmbeddedOfficialMarketLockPath, nil
+	}
+	return "", errors.New("official market lock was not found at the configured, packaged, executable, repository, or embedded location")
 }
 
 func verifiedOfficialMarketLockFile(name string) (string, error) {
@@ -90,7 +113,15 @@ func verifiedOfficialMarketLockFile(name string) (string, error) {
 }
 
 func ReadOfficialMarketLock(name string) (OfficialMarketLock, error) {
-	data, err := os.ReadFile(name)
+	var (
+		data []byte
+		err  error
+	)
+	if strings.TrimSpace(name) == EmbeddedOfficialMarketLockPath {
+		data, err = embeddedassets.ReadOfficialMarketLock()
+	} else {
+		data, err = os.ReadFile(name)
+	}
 	if err != nil {
 		return OfficialMarketLock{}, err
 	}

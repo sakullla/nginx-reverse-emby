@@ -154,11 +154,12 @@ type RevisionAgentTimeoutOverride struct {
 }
 
 func Default() Config {
+	dataDir := defaultDataDirForOS()
 	return Config{
 		ListenAddr:                    defaultListenAddr,
-		DataDir:                       defaultDataDir,
-		FrontendDistDir:               defaultFrontendDistDir,
-		PublicAgentAssetsDir:          defaultPublicAssetsDir,
+		DataDir:                       dataDir,
+		FrontendDistDir:               defaultFrontendDistDirForOS(dataDir),
+		PublicAgentAssetsDir:          defaultPublicAssetsDirForOS(dataDir),
 		DatabaseDriver:                defaultDatabaseDriver,
 		TrafficStatsEnabled:           true,
 		Timezone:                      "UTC",
@@ -224,6 +225,8 @@ func LoadFromEnv() (Config, error) {
 	}
 	if val := strings.TrimSpace(firstEnv("NRE_CONTROL_PLANE_DATA_DIR", "PANEL_DATA_ROOT")); val != "" {
 		cfg.DataDir = val
+		cfg.FrontendDistDir = defaultFrontendDistDirForOS(cfg.DataDir)
+		cfg.PublicAgentAssetsDir = defaultPublicAssetsDirForOS(cfg.DataDir)
 	}
 	if val := strings.TrimSpace(os.Getenv("NRE_PKI_MASTER_KEY_FILE")); val != "" {
 		cfg.PKIMasterKeyFile = val
@@ -768,7 +771,7 @@ func WriteBootstrapConfig(dataDir string, cfg BootstrapConfig) error {
 		cfg.CompletedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := EnsurePrivateDataDir(dir); err != nil {
 		return fmt.Errorf("create bootstrap directory: %w", err)
 	}
 	payload, err := json.MarshalIndent(cfg, "", "  ")
@@ -803,10 +806,16 @@ func WriteBootstrapConfig(dataDir string, cfg BootstrapConfig) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp bootstrap file: %w", err)
 	}
+	if err := RestrictPrivateFile(tmpPath); err != nil {
+		return fmt.Errorf("restrict temp bootstrap file: %w", err)
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("rename bootstrap file: %w", err)
 	}
 	cleanupTmp = false
+	if err := RestrictPrivateFile(path); err != nil {
+		return fmt.Errorf("restrict bootstrap file: %w", err)
+	}
 	return nil
 }
 

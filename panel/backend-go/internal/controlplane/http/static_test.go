@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/embeddedassets"
 )
 
 func TestStaticHandlerProtectsDatabasePaths(t *testing.T) {
@@ -260,4 +262,128 @@ func TestBundledAgentDownloadNegotiatesEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("GET", "gzip", "", "override")
+}
+
+func TestStaticHandlerFrontendPriorityDiskOverSiblingOverEmbedded(t *testing.T) {
+	mockBundle := fstest.MapFS{
+		"frontend/index.html":                &fstest.MapFile{Data: []byte("<html><head></head><body>embedded-index</body></html>")},
+		"frontend/assets/app-12345678.js":    &fstest.MapFile{Data: []byte("embedded-js")},
+		"frontend/assets/app-12345678.js.gz": &fstest.MapFile{Data: []byte("embedded-js-gz")},
+		"frontend/.gitkeep":                  &fstest.MapFile{Data: []byte("hidden")},
+	}
+	restoreBundle := embeddedassets.WithBundleForTest(mockBundle)
+	defer restoreBundle()
+
+	origExeDir := staticExecutableDir
+	t.Cleanup(func() { staticExecutableDir = origExeDir })
+
+	emptyExeDir := t.TempDir()
+	staticExecutableDir = func() string { return emptyExeDir }
+
+	missingDisk := filepath.Join(t.TempDir(), "does-not-exist")
+	deps := Dependencies{Config: config.Config{
+		FrontendDistDir: missingDisk,
+		PanelPublicPath: "/panel",
+	}}
+
+	// 1) Embedded fallback serves index (with panel base injection), SPA routes, and gzipped Vite assets.
+	rec := httptest.NewRecorder()
+	deps.staticHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/panel/services", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "embedded-index") || !strings.Contains(rec.Body.String(), `window.__NRE_PANEL_BASE__="/panel/";`) {
+		t.Fatalf("embedded SPA fallback = %d %q", rec.Code, rec.Body.String())
+	}
+
+	assetReq := httptest.NewRequest(http.MethodGet, "/assets/app-12345678.js", nil)
+	assetReq.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	deps.staticHandler().ServeHTTP(rec, assetReq)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" || rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || rec.Body.String() != "embedded-js-gz" {
+		t.Fatalf("embedded gzip asset = %d headers=%v body=%q", rec.Code, rec.Header(), rec.Body.String())
+	}
+
+	// Hidden dotfiles and private db paths must never be served from embedded FS.
+	for _, blocked := range []string{"/panel/.gitkeep", "/panel/db", "/panel/panel.db-wal"} {
+		rec = httptest.NewRecorder()
+		deps.staticHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, blocked, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("blocked embedded path %s = %d, want 404", blocked, rec.Code)
+		}
+	}
+
+	// 2) Executable sibling dist overrides embedded fallback.
+	siblingDist := filepath.Join(emptyExeDir, "frontend", "dist")
+	if err := os.MkdirAll(siblingDist, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingDist, "index.html"), []byte("<html><head></head><body>sibling-index</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	deps.staticHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/panel/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "sibling-index") {
+		t.Fatalf("sibling dist = %d %q, want sibling-index", rec.Code, rec.Body.String())
+	}
+
+	// 3) Configured FrontendDistDir on disk overrides executable sibling and embedded.
+	configuredDist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(configuredDist, "index.html"), []byte("<html><head></head><body>disk-index</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps.Config.FrontendDistDir = configuredDist
+	rec = httptest.NewRecorder()
+	deps.staticHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/panel/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "disk-index") {
+		t.Fatalf("configured disk dist = %d %q, want disk-index", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStaticHandlerJoinScriptsFallbackToEmbeddedAndPreferDiskSibling(t *testing.T) {
+	mockBundle := fstest.MapFS{
+		"scripts/join-agent.ps1": &fstest.MapFile{Data: []byte("$DefaultMasterUrl = '__DEFAULT_MASTER_URL__'\n# embedded-ps1")},
+		"scripts/join-agent.sh":  &fstest.MapFile{Data: []byte("MASTER=\"__DEFAULT_MASTER_URL__\"\n# embedded-sh")},
+	}
+	restoreBundle := embeddedassets.WithBundleForTest(mockBundle)
+	defer restoreBundle()
+
+	origExeDir := staticExecutableDir
+	origPackaged := staticPackagedScriptDirs
+	origRepo := staticRepoScriptPath
+	t.Cleanup(func() {
+		staticExecutableDir = origExeDir
+		staticPackagedScriptDirs = origPackaged
+		staticRepoScriptPath = origRepo
+	})
+
+	exeDir := t.TempDir()
+	staticExecutableDir = func() string { return exeDir }
+	staticPackagedScriptDirs = func() []string { return nil }
+	staticRepoScriptPath = func(string) (string, bool) { return "", false }
+
+	deps := Dependencies{Config: config.Config{
+		PublicURL:       "https://win-panel.example.com",
+		FrontendDistDir: filepath.Join(t.TempDir(), "missing-dist"),
+	}}
+
+	// Embedded fallback when no disk scripts exist.
+	ps1, err := deps.buildJoinAgentPowerShellScript(httptest.NewRequest(http.MethodGet, "/join-agent.ps1", nil))
+	if err != nil || !strings.Contains(ps1, "# embedded-ps1") || !strings.Contains(ps1, "'https://win-panel.example.com'") {
+		t.Fatalf("embedded ps1 = %q err=%v", ps1, err)
+	}
+	sh, err := deps.buildJoinAgentScript(httptest.NewRequest(http.MethodGet, "/join-agent.sh", nil))
+	if err != nil || !strings.Contains(sh, "# embedded-sh") || !strings.Contains(sh, `"https://win-panel.example.com"`) {
+		t.Fatalf("embedded sh = %q err=%v", sh, err)
+	}
+
+	// Executable sibling overrides embedded script.
+	siblingScripts := filepath.Join(exeDir, "scripts")
+	if err := os.MkdirAll(siblingScripts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingScripts, "join-agent.ps1"), []byte("$DefaultMasterUrl = '__DEFAULT_MASTER_URL__'\n# sibling-ps1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ps1, err = deps.buildJoinAgentPowerShellScript(httptest.NewRequest(http.MethodGet, "/join-agent.ps1", nil))
+	if err != nil || !strings.Contains(ps1, "# sibling-ps1") {
+		t.Fatalf("sibling ps1 = %q err=%v", ps1, err)
+	}
 }

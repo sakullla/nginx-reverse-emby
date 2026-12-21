@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	urlpath "path"
@@ -11,6 +12,16 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/embeddedassets"
+)
+
+var (
+	staticExecutableDir      = embeddedassets.ExecutableDir
+	staticPackagedScriptDirs = func() []string {
+		return []string{"scripts", "/opt/nginx-reverse-emby/scripts"}
+	}
+	staticRepoScriptPath = defaultRepoScriptPath
 )
 
 func (d Dependencies) staticHandler() http.Handler {
@@ -50,12 +61,6 @@ func (d Dependencies) staticHandler() http.Handler {
 			return
 		}
 
-		distRoot := filepath.Clean(d.Config.FrontendDistDir)
-		if distRoot == "" {
-			http.NotFound(w, r)
-			return
-		}
-
 		if strings.ContainsRune(path, '\\') {
 			http.NotFound(w, r)
 			return
@@ -69,34 +74,126 @@ func (d Dependencies) staticHandler() http.Handler {
 			relativePath = "index.html"
 		}
 
-		requestedFile := filepath.Join(distRoot, filepath.FromSlash(relativePath))
-		if !isWithinRoot(distRoot, requestedFile) {
-			writeJSON(w, http.StatusForbidden, errorPayload("forbidden"))
+		if distRoot, ok := d.resolveFrontendDiskRoot(); ok {
+			d.serveDiskFrontend(w, r, distRoot, relativePath)
 			return
 		}
 
-		if info, err := os.Stat(requestedFile); err == nil && !info.IsDir() {
-			if relativePath == "index.html" {
-				d.serveIndexFile(w, r, requestedFile)
-				return
-			}
-			serveFrontendAsset(w, r, relativePath, requestedFile)
+		if embeddedFS, ok := embeddedassets.FrontendFS(); ok {
+			d.serveEmbeddedFrontend(w, r, embeddedFS, relativePath)
 			return
 		}
 
-		if filepath.Ext(relativePath) != "" {
-			http.NotFound(w, r)
-			return
-		}
-
-		indexFile := filepath.Join(distRoot, "index.html")
-		if _, err := os.Stat(indexFile); err != nil {
-			http.NotFound(w, r)
-			return
-		}
-
-		d.serveIndexFile(w, r, indexFile)
+		http.NotFound(w, r)
 	})
+}
+
+func (d Dependencies) resolveFrontendDiskRoot() (string, bool) {
+	if raw := strings.TrimSpace(d.Config.FrontendDistDir); raw != "" {
+		cleaned := filepath.Clean(raw)
+		if info, err := os.Stat(cleaned); err == nil && info.IsDir() {
+			return cleaned, true
+		}
+	}
+	if exeDir := strings.TrimSpace(staticExecutableDir()); exeDir != "" {
+		for _, rel := range []string{filepath.Join("frontend", "dist"), "dist"} {
+			candidate := filepath.Clean(filepath.Join(exeDir, rel))
+			if info, err := os.Stat(filepath.Join(candidate, "index.html")); err == nil && !info.IsDir() {
+				return candidate, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (d Dependencies) serveDiskFrontend(w http.ResponseWriter, r *http.Request, distRoot, relativePath string) {
+	requestedFile := filepath.Join(distRoot, filepath.FromSlash(relativePath))
+	if !isWithinRoot(distRoot, requestedFile) {
+		writeJSON(w, http.StatusForbidden, errorPayload("forbidden"))
+		return
+	}
+
+	if info, err := os.Stat(requestedFile); err == nil && !info.IsDir() {
+		if relativePath == "index.html" {
+			d.serveIndexFile(w, r, requestedFile)
+			return
+		}
+		serveFrontendAsset(w, r, relativePath, requestedFile)
+		return
+	}
+
+	if filepath.Ext(relativePath) != "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	indexFile := filepath.Join(distRoot, "index.html")
+	if _, err := os.Stat(indexFile); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	d.serveIndexFile(w, r, indexFile)
+}
+
+func (d Dependencies) serveEmbeddedFrontend(w http.ResponseWriter, r *http.Request, fsys fs.FS, relativePath string) {
+	if embeddedassets.HasDotSegment(relativePath) {
+		http.NotFound(w, r)
+		return
+	}
+
+	if info, err := fs.Stat(fsys, relativePath); err == nil && !info.IsDir() {
+		if relativePath == "index.html" {
+			d.serveEmbeddedIndex(w, r, fsys)
+			return
+		}
+		serveEmbeddedFrontendAsset(w, r, fsys, relativePath)
+		return
+	}
+
+	if filepath.Ext(relativePath) != "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	d.serveEmbeddedIndex(w, r, fsys)
+}
+
+func (d Dependencies) serveEmbeddedIndex(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
+	body, err := fs.ReadFile(fsys, "index.html")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	body = d.injectPanelBase(body)
+	w.Header().Set("Cache-Control", "no-store")
+	writeBody(w, r, http.StatusOK, body, "text/html; charset=utf-8")
+}
+
+func serveEmbeddedFrontendAsset(w http.ResponseWriter, r *http.Request, fsys fs.FS, relativePath string) {
+	contentType := staticContentType(relativePath)
+	cache := "public, max-age=300"
+	assetPath := relativePath
+	if viteAssetName.MatchString(relativePath) {
+		cache = "public, max-age=31536000, immutable"
+		if filepath.Ext(relativePath) != ".woff2" {
+			w.Header().Add("Vary", "Accept-Encoding")
+			if acceptsStaticGzip(r.Header.Values("Accept-Encoding")) {
+				if info, err := fs.Stat(fsys, relativePath+".gz"); err == nil && info.Mode().IsRegular() {
+					w.Header().Set("Content-Encoding", "gzip")
+					assetPath = relativePath + ".gz"
+				}
+			}
+		}
+	}
+	body, err := fs.ReadFile(fsys, assetPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", cache)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	writeBody(w, r, http.StatusOK, body, contentType)
 }
 
 // Vite appends an eight-character content hash to generated asset names.
@@ -189,12 +286,7 @@ func (d Dependencies) injectPanelBase(body []byte) []byte {
 }
 
 func (d Dependencies) buildJoinAgentScript(r *http.Request) (string, error) {
-	scriptPath, err := d.joinAgentScriptPath()
-	if err != nil {
-		return "", err
-	}
-
-	content, err := os.ReadFile(scriptPath)
+	content, err := d.readNamedScript("join-agent.sh")
 	if err != nil {
 		return "", err
 	}
@@ -220,12 +312,7 @@ func (d Dependencies) handleJoinAgentPowerShellScript(w http.ResponseWriter, r *
 }
 
 func (d Dependencies) buildJoinAgentPowerShellScript(r *http.Request) (string, error) {
-	scriptPath, err := d.namedScriptPath("join-agent.ps1")
-	if err != nil {
-		return "", err
-	}
-
-	content, err := os.ReadFile(scriptPath)
+	content, err := d.readNamedScript("join-agent.ps1")
 	if err != nil {
 		return "", err
 	}
@@ -239,23 +326,43 @@ func (d Dependencies) buildJoinAgentPowerShellScript(r *http.Request) (string, e
 	return replacer.Replace(string(content)), nil
 }
 
+func (d Dependencies) readNamedScript(filename string) ([]byte, error) {
+	if scriptPath, err := d.namedScriptPath(filename); err == nil {
+		return os.ReadFile(scriptPath)
+	}
+	return embeddedassets.ReadScript(filename)
+}
+
 func (d Dependencies) joinAgentScriptPath() (string, error) {
 	return d.namedScriptPath("join-agent.sh")
 }
 
+func defaultRepoScriptPath(filename string) (string, bool) {
+	if _, filePath, _, ok := runtime.Caller(0); ok {
+		repoRoot := filepath.Clean(filepath.Join(filepath.Dir(filePath), "..", "..", "..", "..", ".."))
+		return filepath.Join(repoRoot, "scripts", filename), true
+	}
+	return "", false
+}
+
 func (d Dependencies) namedScriptPath(filename string) (string, error) {
-	candidates := make([]string, 0, 4)
+	candidates := make([]string, 0, 8)
 	if strings.TrimSpace(d.Config.FrontendDistDir) != "" {
 		candidates = append(candidates, filepath.Join(d.Config.FrontendDistDir, "..", "..", "..", "scripts", filename))
 	}
-	candidates = append(candidates,
-		filepath.Join("scripts", filename),
-		filepath.Join("/opt/nginx-reverse-emby/scripts", filename),
-	)
-
-	if _, filePath, _, ok := runtime.Caller(0); ok {
-		repoRoot := filepath.Clean(filepath.Join(filepath.Dir(filePath), "..", "..", "..", "..", ".."))
-		candidates = append(candidates, filepath.Join(repoRoot, "scripts", filename))
+	if exeDir := strings.TrimSpace(staticExecutableDir()); exeDir != "" {
+		candidates = append(candidates,
+			filepath.Join(exeDir, "scripts", filename),
+			filepath.Join(exeDir, filename),
+		)
+	}
+	for _, dir := range staticPackagedScriptDirs() {
+		if strings.TrimSpace(dir) != "" {
+			candidates = append(candidates, filepath.Join(dir, filename))
+		}
+	}
+	if repoCandidate, ok := staticRepoScriptPath(filename); ok {
+		candidates = append(candidates, repoCandidate)
 	}
 
 	for _, candidate := range candidates {

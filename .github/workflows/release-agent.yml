@@ -39,6 +39,20 @@ jobs:
           cache-dependency-path: |
             plugin-sdk/go.sum
             go-agent/go.sum
+            panel/backend-go/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: panel/frontend/package-lock.json
+
+      - name: Build panel frontend assets
+        working-directory: panel/frontend
+        run: |
+          npm ci
+          npm run build
 
       - name: Resolve release metadata
         id: meta
@@ -88,6 +102,19 @@ jobs:
           cd go-agent
           sh ../scripts/build-agent-assets.sh "$out_dir" "$ldflags"
 
+      - name: Cross-compile nre-control-plane Windows binaries with embedded assets
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.release_tag }}
+          BUILD_TIME: ${{ steps.meta.outputs.build_time }}
+        run: |
+          set -euo pipefail
+          out_dir="${GITHUB_WORKSPACE}/dist/release"
+          mkdir -p "${out_dir}"
+
+          panel_ldflags="-s -w -X main.appVersion=${RELEASE_VERSION} -X main.buildTime=${BUILD_TIME}"
+          sh scripts/build-panel-assets.sh "$out_dir" "$panel_ldflags" "${GITHUB_WORKSPACE}/panel/frontend/dist"
+
       - name: Package compressed bundles, join scripts, and SHA256SUMS.txt
         shell: bash
         run: |
@@ -96,6 +123,7 @@ jobs:
 
           cp scripts/join-agent.ps1 "${out_dir}/join-agent.ps1"
           cp scripts/join-agent.sh "${out_dir}/join-agent.sh"
+          cp scripts/deploy-panel.ps1 "${out_dir}/deploy-panel.ps1"
           sed -i 's/\r$//' "${out_dir}/join-agent.sh"
           chmod 755 "${out_dir}/join-agent.sh"
 
@@ -103,7 +131,7 @@ jobs:
           import hashlib, json, os, sys, tarfile, zipfile
 
           out_dir = sys.argv[1]
-          expected = [
+          expected_agents = [
               ("nre-agent-windows-amd64.exe", "windows-amd64"),
               ("nre-agent-windows-arm64.exe", "windows-arm64"),
               ("nre-agent-linux-amd64", "linux-amd64"),
@@ -111,7 +139,12 @@ jobs:
               ("nre-agent-darwin-amd64", "darwin-amd64"),
               ("nre-agent-darwin-arm64", "darwin-arm64"),
           ]
-          for filename, platform in expected:
+          expected_panels = [
+              ("nre-control-plane-windows-amd64.exe", "windows-amd64"),
+              ("nre-control-plane-windows-arm64.exe", "windows-arm64"),
+          ]
+
+          def verify_manifest(filename, platform):
               bin_path = os.path.join(out_dir, filename)
               manifest_path = bin_path + ".manifest.json"
               with open(manifest_path, "r", encoding="utf-8") as f:
@@ -124,7 +157,10 @@ jobs:
               assert manifest["platform"] == platform, manifest
               assert manifest["size"] == actual_size, (manifest["size"], actual_size)
               assert manifest["sha256"] == actual_sha, (manifest["sha256"], actual_sha)
+              return bin_path, actual_size, actual_sha
 
+          for filename, platform in expected_agents:
+              bin_path, actual_size, actual_sha = verify_manifest(filename, platform)
               windows = platform.startswith("windows-")
               script = "join-agent.ps1" if windows else "join-agent.sh"
               members = [filename, filename + ".manifest.json", script]
@@ -143,14 +179,27 @@ jobs:
                   with tarfile.open(archive) as bundle:
                       assert bundle.getnames() == members
                       assert hashlib.sha256(bundle.extractfile(filename).read()).hexdigest() == actual_sha
-              print(f"{platform}: {actual_size} bytes -> {os.path.getsize(archive)} bytes")
-          print("All 6 agent manifests and bundles verified successfully.")
+              print(f"agent {platform}: {actual_size} bytes -> {os.path.getsize(archive)} bytes")
+
+          for filename, platform in expected_panels:
+              bin_path, actual_size, _ = verify_manifest(filename, platform)
+              members = [filename, filename + ".manifest.json", "deploy-panel.ps1"]
+              archive = bin_path.removesuffix(".exe") + ".zip"
+              with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+                  for name in members:
+                      bundle.write(os.path.join(out_dir, name), name)
+              with zipfile.ZipFile(archive) as bundle:
+                  assert bundle.namelist() == members and bundle.testzip() is None
+              print(f"panel {platform}: {actual_size} bytes -> {os.path.getsize(archive)} bytes")
+
+          print("All 6 agent and 2 Windows control-plane manifests and bundles verified successfully.")
           PY
 
           (
             cd "${out_dir}"
             LC_ALL=C sha256sum \
               nre-agent-*.tar.gz \
+              deploy-panel.ps1 \
               join-agent.ps1 \
               join-agent.sh \
               nre-agent-darwin-amd64 \
@@ -167,6 +216,12 @@ jobs:
               nre-agent-windows-arm64.exe \
               nre-agent-windows-arm64.exe.manifest.json \
               nre-agent-windows-arm64.zip \
+              nre-control-plane-windows-amd64.exe \
+              nre-control-plane-windows-amd64.exe.manifest.json \
+              nre-control-plane-windows-amd64.zip \
+              nre-control-plane-windows-arm64.exe \
+              nre-control-plane-windows-arm64.exe.manifest.json \
+              nre-control-plane-windows-arm64.zip \
               > SHA256SUMS.txt
           )
           ls -lh "${out_dir}"
@@ -203,6 +258,13 @@ jobs:
             dist/release/nre-agent-darwin-amd64.manifest.json
             dist/release/nre-agent-darwin-arm64
             dist/release/nre-agent-darwin-arm64.manifest.json
+            dist/release/nre-control-plane-windows-amd64.exe
+            dist/release/nre-control-plane-windows-amd64.exe.manifest.json
+            dist/release/nre-control-plane-windows-amd64.zip
+            dist/release/nre-control-plane-windows-arm64.exe
+            dist/release/nre-control-plane-windows-arm64.exe.manifest.json
+            dist/release/nre-control-plane-windows-arm64.zip
+            dist/release/deploy-panel.ps1
             dist/release/join-agent.ps1
             dist/release/join-agent.sh
             dist/release/SHA256SUMS.txt
