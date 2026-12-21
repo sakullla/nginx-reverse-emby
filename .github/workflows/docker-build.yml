@@ -63,16 +63,16 @@ jobs:
         run: |
           go -C plugin-sdk test -count=1 ./...
           go -C go-agent test -exec 'sudo -n -E --' -p=16 -count=1 -timeout=90s \
-            ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module \
+            ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module \
             ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics \
             ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4 \
-            ./internal/modules/pki ./internal/modules/relay ./internal/observability ./internal/plugins/dockerproxy \
+            ./internal/modules/pki ./internal/modules/relay ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy \
             ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/process ./internal/plugins/rpc \
             ./internal/plugins/wasm ./pkg/acmeflow ./pkg/acmeflow/cloudflare
           go -C panel/backend-go test -exec 'sudo -n -E --' -p=16 -count=1 -timeout=90s \
             ./cmd/nre-control-plane ./cmd/nre-plugin-validator ./internal/controlplane/authz \
             ./internal/controlplane/config ./internal/controlplane/coordinator ./internal/controlplane/dependency \
-            ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace \
+            ./internal/controlplane/embeddedassets ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace \
             ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins \
             ./internal/controlplane/revision ./internal/controlplane/service \
             ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec \

@@ -47,10 +47,10 @@ jobs:
             fast_packages: ./...
           - module: go-agent
             fast_packages: >-
-              ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module
+              ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module
               ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics
               ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4
-              ./internal/modules/relay ./internal/observability ./internal/plugins/dockerproxy ./internal/plugins/hostapi ./internal/plugins/network
+              ./internal/modules/relay ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy ./internal/plugins/hostapi ./internal/plugins/network
               ./internal/plugins/policy ./internal/plugins/process ./internal/plugins/rpc ./internal/plugins/wasm
               ./pkg/acmeflow ./pkg/acmeflow/cloudflare
           - module: panel/backend-go
@@ -156,7 +156,7 @@ jobs:
           ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module
           ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics
           ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4
-          ./internal/modules/relay ./internal/modules/traffic/... ./internal/observability ./internal/plugins/dockerproxy
+          ./internal/modules/relay ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy
           ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/rpc
           ./pkg/acmeflow ./pkg/acmeflow/cloudflare
 
@@ -284,10 +284,10 @@ jobs:
         include:
           - module: go-agent
             full_packages: >-
-              ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module
+              ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module
               ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics
               ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4
-              ./internal/modules/pki ./internal/modules/relay ./internal/observability ./internal/plugins/dockerproxy
+              ./internal/modules/pki ./internal/modules/relay ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy
               ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/process ./internal/plugins/rpc
               ./internal/plugins/wasm ./pkg/acmeflow ./pkg/acmeflow/cloudflare
             integration_packages: >-
