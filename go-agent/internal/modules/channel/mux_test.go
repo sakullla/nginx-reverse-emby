@@ -260,3 +260,19 @@ func TestChannelKeepaliveIntervalHasCPUSafetyFloor(t *testing.T) {
 		t.Fatalf("keepalive interval = %s, want safety floor %s", cfg.KeepaliveInterval, minimumKeepaliveInterval)
 	}
 }
+
+func TestMuxTelemetrySubMillisecondRTTFloor(t *testing.T) {
+	m := &mux{}
+	m.rttNS.Store(-1)
+	if _, _, _, rttMS, _ := m.telemetry(); rttMS != 0 {
+		t.Fatalf("unmeasured rttMS = %d, want 0", rttMS)
+	}
+	m.rttNS.Store(0)
+	if _, _, _, rttMS, _ := m.telemetry(); rttMS != 1 {
+		t.Fatalf("sub-tick 0ns measured rttMS = %d, want 1", rttMS)
+	}
+	m.rttNS.Store(int64(2500 * time.Microsecond))
+	if _, _, _, rttMS, _ := m.telemetry(); rttMS != 2 {
+		t.Fatalf("2.5ms measured rttMS = %d, want 2", rttMS)
+	}
+}

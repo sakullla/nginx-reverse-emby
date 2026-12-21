@@ -459,7 +459,7 @@ func (m *mux) telemetry() (active int64, bytesIn int64, bytesOut int64, rttMS in
 	bytesOut = m.bytesOut.Load()
 	if rttNS := m.rttNS.Load(); rttNS >= 0 {
 		rttMS = rttNS / int64(time.Millisecond)
-		if rttNS > 0 && rttMS == 0 {
+		if rttMS == 0 {
 			rttMS = 1
 		}
 	}

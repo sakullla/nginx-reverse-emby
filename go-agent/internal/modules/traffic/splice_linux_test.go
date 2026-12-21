@@ -101,6 +101,7 @@ func TestLinuxTCPZeroCopySegmentedSplicePathAndIdleTimeout(t *testing.T) {
 	go func() {
 		revWriter := NewTrafficWriterFlushBelow(uniA2, DirectionTX, NewL4RuleRecorder(712), 32*1024)
 		_, err := CopyTCPZeroCopyWithIdleTimeout(uniA2, uniB1, idleTimeout, &sharedActivity, revWriter, nil)
+		_ = uniA2.CloseWrite()
 		revErrCh <- err
 	}()
 
@@ -108,6 +109,7 @@ func TestLinuxTCPZeroCopySegmentedSplicePathAndIdleTimeout(t *testing.T) {
 	go func() {
 		fwdWriter := NewTrafficWriterFlushBelow(uniB1, DirectionRX, NewL4RuleRecorder(712), 32*1024)
 		_, err := CopyTCPZeroCopyWithIdleTimeout(uniB1, uniA2, idleTimeout, &sharedActivity, fwdWriter, nil)
+		_ = uniB1.CloseWrite()
 		fwdErrCh <- err
 	}()
 
