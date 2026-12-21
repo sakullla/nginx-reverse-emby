@@ -40,17 +40,35 @@ func main() {
 		}
 	}
 
-	if len(positionalArgs) > 0 && positionalArgs[0] == "enroll-control" {
-		replacePending := len(positionalArgs) == 2 && positionalArgs[1] == "--reenroll"
-		if len(positionalArgs) != 1 && !replacePending {
-			log.Fatal("usage: nre-agent enroll-control [--reenroll]")
+	if len(positionalArgs) > 0 {
+		switch positionalArgs[0] {
+		case "status":
+			if err := runStatusCommand(os.Stdout, opts, positionalArgs[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "logs":
+			if err := runLogsCommand(os.Stdout, opts, positionalArgs[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "diagnose":
+			if err := runDiagnoseCommand(os.Stdout, opts, positionalArgs[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "enroll-control":
+			replacePending := len(positionalArgs) == 2 && positionalArgs[1] == "--reenroll"
+			if len(positionalArgs) != 1 && !replacePending {
+				log.Fatal("usage: nre-agent enroll-control [--reenroll]")
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			if err := app.EnrollAgentControl(ctx, os.Stdin, os.Stdout, replacePending); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		defer stop()
-		if err := app.EnrollAgentControl(ctx, os.Stdin, os.Stdout, replacePending); err != nil {
-			log.Fatal(err)
-		}
-		return
 	}
 	cfg, err := model.LoadFromEnv()
 	if err != nil {

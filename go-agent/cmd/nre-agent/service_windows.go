@@ -4,13 +4,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/app"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
@@ -36,14 +37,19 @@ func cleanupStaleOldBinary() {
 	cleanupStaleOldFilesForExecutable(exePath)
 }
 
-func runWindowsService(opts cliOptions) error {
-	serviceName := strings.TrimSpace(opts.serviceName)
+func resolveServiceName(explicit string) string {
+	serviceName := strings.TrimSpace(explicit)
 	if serviceName == "" {
 		serviceName = strings.TrimSpace(os.Getenv("NRE_WINDOWS_SERVICE_NAME"))
 	}
 	if serviceName == "" {
 		serviceName = defaultWindowsServiceName
 	}
+	return serviceName
+}
+
+func runWindowsService(opts cliOptions) error {
+	serviceName := resolveServiceName(opts.serviceName)
 	return svc.Run(serviceName, &windowsServiceHandler{
 		serviceName: serviceName,
 		opts:        opts,
@@ -150,10 +156,82 @@ func openWindowsServiceLog() *rotatingLogWriter {
 	if dataDir == "" {
 		dataDir = model.Default().DataDir
 	}
-	logPath := filepath.Join(dataDir, "logs", "agent.log")
+	logPath := defaultAgentLogPath(dataDir)
 	writer, err := openRotatingLogWriter(logPath, defaultServiceLogMaxBytes)
 	if err != nil {
 		return nil
 	}
 	return writer
+}
+
+type localServiceStatus struct {
+	Supported  bool   `json:"supported"`
+	Name       string `json:"name"`
+	Installed  bool   `json:"installed"`
+	State      string `json:"state"`
+	StartType  string `json:"start_type,omitempty"`
+	BinaryPath string `json:"binary_path,omitempty"`
+	Note       string `json:"note,omitempty"`
+}
+
+func queryLocalServiceStatus(serviceName string) localServiceStatus {
+	name := resolveServiceName(serviceName)
+	status := localServiceStatus{
+		Supported: true,
+		Name:      name,
+		State:     "unknown",
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		status.State = "unavailable"
+		status.Note = fmt.Sprintf("unable to query Windows Service Control Manager (run as Administrator for full service status): %v", err)
+		return status
+	}
+	defer m.Disconnect()
+
+	s, err := m.OpenService(name)
+	if err != nil {
+		status.Installed = false
+		status.State = "not_installed"
+		return status
+	}
+	defer s.Close()
+
+	status.Installed = true
+	if st, err := s.Query(); err == nil {
+		status.State = windowsServiceStateName(st.State)
+	}
+	if cfg, err := s.Config(); err == nil {
+		status.BinaryPath = cfg.BinaryPathName
+		switch cfg.StartType {
+		case mgr.StartAutomatic:
+			status.StartType = "automatic"
+		case mgr.StartManual:
+			status.StartType = "manual"
+		case mgr.StartDisabled:
+			status.StartType = "disabled"
+		}
+	}
+	return status
+}
+
+func windowsServiceStateName(state svc.State) string {
+	switch state {
+	case svc.Stopped:
+		return "stopped"
+	case svc.StartPending:
+		return "start_pending"
+	case svc.StopPending:
+		return "stop_pending"
+	case svc.Running:
+		return "running"
+	case svc.ContinuePending:
+		return "continue_pending"
+	case svc.PausePending:
+		return "pause_pending"
+	case svc.Paused:
+		return "paused"
+	default:
+		return fmt.Sprintf("state(%d)", state)
+	}
 }

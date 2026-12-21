@@ -25,6 +25,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 )
 
 const httpIngressBacklog = 256
@@ -173,7 +174,7 @@ func (m *httpIngressManager) acquire(ctx context.Context, generationID string, s
 		}
 		if err != nil {
 			m.mu.Unlock()
-			return nil, err
+			return nil, neterr.WrapListenError("tcp", spec.address, err)
 		}
 		binding = &httpIngressBinding{
 			key:    bindingKey,
@@ -195,7 +196,7 @@ func (m *httpIngressManager) acquire(ctx context.Context, generationID string, s
 		listenPacket := func(context.Context) (net.PacketConn, error) {
 			packet, err := http3ListenPacket("udp", spec.address)
 			if err != nil {
-				return nil, err
+				return nil, neterr.WrapListenError("udp", spec.address, err)
 			}
 			if tuner, ok := packet.(model.UDPBufferTuner); ok {
 				model.TuneUDPBuffers(tuner)

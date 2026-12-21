@@ -20,6 +20,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 )
 
 type Runtime struct {
@@ -164,7 +165,7 @@ func StartWithResourcesAndOptions(
 			handle, err := startHTTP3Server(ctx, servers[idx], spec, providers.TLS)
 			if err != nil {
 				servers[idx].disableAltSvc()
-				log.Printf("[proxy] http3 startup failed on %s: %v", spec.bindingKey, err)
+				log.Printf("[proxy] http3 startup failed on %s: %v", spec.bindingKey, neterr.WrapListenError("udp", spec.address, err))
 				continue
 			}
 			runtime.http3Servers = append(runtime.http3Servers, handle)
@@ -414,7 +415,11 @@ func buildRuntimeListenerSpecs(ctx context.Context, rules []model.HTTPRule, rela
 }
 
 func listenRuntimeSpecTCP(_ context.Context, spec runtimeListenerSpec, _ Providers) (net.Listener, error) {
-	return net.Listen("tcp", spec.address)
+	ln, err := net.Listen("tcp", spec.address)
+	if err != nil {
+		return nil, neterr.WrapListenError("tcp", spec.address, err)
+	}
+	return ln, nil
 }
 
 func validateRelayChain(rule model.HTTPRule, relayListeners []model.RelayListener, provider RelayMaterialProvider) error {

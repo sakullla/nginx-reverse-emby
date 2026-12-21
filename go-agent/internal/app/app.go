@@ -650,6 +650,13 @@ type appCapabilitySource struct {
 }
 
 func (s appCapabilitySource) Capabilities(snapshot agentmodule.SnapshotView) []agentmodule.Capability {
+	platform, arch := s.platform, s.arch
+	if platform == "" {
+		platform = stdruntime.GOOS
+	}
+	if arch == "" {
+		arch = stdruntime.GOARCH
+	}
 	capabilities := []agentmodule.Capability{
 		{Name: "http_rules", Enabled: true},
 		{Name: "cert_install", Enabled: true},
@@ -662,18 +669,17 @@ func (s appCapabilitySource) Capabilities(snapshot agentmodule.SnapshotView) []a
 		// Decodes services[] snapshots (protocol v2). Without it the control
 		// plane withholds configuration until the agent upgrades.
 		{Name: model.ServiceSnapshotCapability, Enabled: true},
-		{Name: pluginrpc.GenerationCapability, Enabled: true, Metadata: map[string]string{"abi": model.PluginRPCABIV1}},
+	}
+	if !strings.EqualFold(strings.TrimSpace(platform), "windows") {
+		capabilities = append(capabilities, agentmodule.Capability{
+			Name:     pluginrpc.GenerationCapability,
+			Enabled:  true,
+			Metadata: map[string]string{"abi": model.PluginRPCABIV1},
+		})
 	}
 	capabilities = append(capabilities, agentmodule.Capability{Name: "egress_profiles", Enabled: true})
 	if s.cfg.HTTP3Enabled {
 		capabilities = append(capabilities, agentmodule.Capability{Name: "http3_ingress", Enabled: true})
-	}
-	platform, arch := s.platform, s.arch
-	if platform == "" {
-		platform = stdruntime.GOOS
-	}
-	if arch == "" {
-		arch = stdruntime.GOARCH
 	}
 	for _, name := range core.HotUpgradeCapabilityNames(platform, arch, s.hotUpgradeReady) {
 		capabilities = append(capabilities, agentmodule.Capability{Name: name, Enabled: true})

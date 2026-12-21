@@ -12,6 +12,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
@@ -391,7 +392,7 @@ func (s *Server) listenUDP(rule model.L4Rule, addrStr string) (udpListener, erro
 	}
 	conn, err := net.ListenUDP("udp", addr)
 	if err != nil {
-		return nil, err
+		return nil, neterr.WrapListenError("udp", addrStr, err)
 	}
 	model.TuneUDPBuffers(conn)
 	return conn, nil

@@ -17,6 +17,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 )
 
 const l4IngressBacklog = 256
@@ -780,7 +781,11 @@ func (m *l4IngressManager) acquireWithSingleTCP(ctx context.Context, generationI
 			}
 		}
 		if err != nil {
-			return nil, err
+			proto := "udp"
+			if l4RuleIsTCP(rule) {
+				proto = "tcp"
+			}
+			return nil, neterr.WrapListenError(proto, l4ListenAddress(rule), err)
 		}
 		if binding.stream != nil {
 			bindingKey := key

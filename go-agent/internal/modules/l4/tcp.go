@@ -13,6 +13,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
@@ -45,7 +46,11 @@ func (s *Server) listenTCPWithMode(singleTCP bool, addr string) (net.Listener, e
 		// Preserve reset versus FIN on the business socket of an accelerated rule.
 		config.SetMultipathTCP(false)
 	}
-	return config.Listen(s.ctx, "tcp", addr)
+	ln, err := config.Listen(s.ctx, "tcp", addr)
+	if err != nil {
+		return nil, neterr.WrapListenError("tcp", addr, err)
+	}
+	return ln, nil
 }
 
 func (s *Server) requiresSingleTCP(rule model.L4Rule) bool {

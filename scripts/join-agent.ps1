@@ -49,6 +49,8 @@ param(
     [switch]$ForcePkiReenroll,
     [switch]$InstallService,
     [switch]$InstallTask,
+    [switch]$ConfigureFirewall,
+    [switch]$SkipFirewall,
     [switch]$Upgrade,
     [switch]$Repair,
     [switch]$Uninstall,
@@ -73,6 +75,7 @@ $ServiceName = 'nre-agent'
 $ServiceDisplayName = 'NRE Go Agent'
 $ServiceDescription = 'NRE (Nginx Reverse Emby) Go Agent'
 $ScheduledTaskName = 'NRE-Agent'
+$FirewallRulePrefix = 'NRE-Agent-'
 $script:UseSystemScopeAcl = $false
 
 function Show-Usage {
@@ -110,6 +113,8 @@ Optional:
   -ForcePkiReenroll            Re-enroll tunnel certificate
   -InstallService              Install and start native Windows Service (Administrator; Scheduled Task fallback for non-admin)
   -InstallTask                 Install and start native Windows Scheduled Task
+  -ConfigureFirewall           Create inbound Windows Defender Firewall rule (prefix NRE-Agent-*) for nre-agent.exe (requires Administrator)
+  -SkipFirewall                Skip Windows Defender Firewall rule configuration
   -Help                        Show this help message
 
 Examples:
@@ -1761,6 +1766,149 @@ function Install-NativeWindowsService {
     Write-Host "[SERVICE] Manage:  Get-Service $ServiceName | Restart-Service $ServiceName"
 }
 
+function Get-AgentFirewallCopyCommand {
+    param([Parameter(Mandatory = $true)][string]$BinPath)
+    return "New-NetFirewallRule -DisplayName '${FirewallRulePrefix}Binary' -Direction Inbound -Program `"$BinPath`" -Action Allow -Profile Any"
+}
+
+function Remove-AgentFirewallRules {
+    param(
+        [bool]$IsAdmin,
+        [switch]$Quiet
+    )
+    if (-not $IsAdmin) {
+        if (-not $Quiet) {
+            Write-Warning "[FIREWALL] Non-administrator mode cannot remove Windows Defender Firewall rules; if '${FirewallRulePrefix}*' rules exist, remove them from an elevated PowerShell: Get-NetFirewallRule | Where-Object { `$_.DisplayName -like '${FirewallRulePrefix}*' } | Remove-NetFirewallRule"
+        }
+        return @()
+    }
+    if (-not (Get-Command Get-NetFirewallRule -ErrorAction SilentlyContinue)) {
+        return @()
+    }
+    $removed = New-Object System.Collections.Generic.List[string]
+    $existing = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {
+        $_.DisplayName -like "${FirewallRulePrefix}*"
+    })
+    foreach ($rule in $existing) {
+        Remove-NetFirewallRule -Name $rule.Name -ErrorAction SilentlyContinue
+        $removed.Add([string]$rule.DisplayName)
+    }
+    if (-not $Quiet -and $removed.Count -gt 0) {
+        Write-Host "[FIREWALL] Removed NRE-Agent managed firewall rules: $($removed -join ', ')"
+    }
+    return $removed.ToArray()
+}
+
+function Set-AgentFirewallRules {
+    param(
+        [Parameter(Mandatory = $true)][string]$BinPath,
+        [bool]$IsAdmin
+    )
+    if (-not $IsAdmin) {
+        Write-Warning "[FIREWALL] Skipping automatic Windows Defender Firewall configuration (Administrator privileges required)."
+        Write-Host "[FIREWALL] Run in an elevated PowerShell to allow inbound traffic to nre-agent:"
+        Write-Host "           $(Get-AgentFirewallCopyCommand -BinPath $BinPath)"
+        return $false
+    }
+    if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) {
+        Write-Warning "[FIREWALL] NetSecurity module (New-NetFirewallRule) is unavailable on this host."
+        return $false
+    }
+
+    # Replace only NRE-Agent-* rules; never touch user-managed or other NRE rules.
+    [void](Remove-AgentFirewallRules -IsAdmin:$true -Quiet)
+
+    $binRuleName = "${FirewallRulePrefix}Binary"
+    New-NetFirewallRule `
+        -DisplayName $binRuleName `
+        -Direction Inbound `
+        -Program $BinPath `
+        -Action Allow `
+        -Profile Any `
+        -Description 'Allow NRE Go Agent inbound traffic (managed by join-agent.ps1)' | Out-Null
+
+    Write-Host "[FIREWALL] Configured Windows Defender Firewall rule: $binRuleName (program: $BinPath)"
+    return $true
+}
+
+function Invoke-AgentFirewallStep {
+    param(
+        [Parameter(Mandatory = $true)][string]$BinPath,
+        [bool]$IsAdmin,
+        [bool]$Configure,
+        [bool]$Skip
+    )
+    if ($Configure -and $Skip) {
+        throw 'Choose only one of -ConfigureFirewall and -SkipFirewall'
+    }
+    if ($Configure) {
+        return (Set-AgentFirewallRules -BinPath $BinPath -IsAdmin:$IsAdmin)
+    }
+    if ($Skip) {
+        Write-Host "[FIREWALL] Skipped Windows Defender Firewall configuration (-SkipFirewall)."
+        return $false
+    }
+    Write-Host "[FIREWALL] No firewall rule was added automatically. Pass -ConfigureFirewall in an Administrator PowerShell or run:"
+    Write-Host "           $(Get-AgentFirewallCopyCommand -BinPath $BinPath)"
+    return $false
+}
+
+function Get-RuntimeModeGuidanceLines {
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('service', 'task-admin', 'task-user-fallback', 'task-user', 'foreground')][string]$Mode,
+        [Parameter(Mandatory = $true)][string]$BinPath,
+        [Parameter(Mandatory = $true)][string]$EnvPath,
+        [bool]$FirewallConfigured,
+        [bool]$FirewallSkipped
+    )
+    $lines = New-Object System.Collections.Generic.List[string]
+    switch ($Mode) {
+        'service' {
+            $lines.Add("[MODE] Running as native Windows Service ($ServiceName, LocalSystem): starts automatically at system boot before user sign-in.")
+        }
+        'task-admin' {
+            $lines.Add("[MODE] Running as elevated Scheduled Task ($ScheduledTaskName, SYSTEM AtStartup): starts at boot with Administrator privileges.")
+        }
+        'task-user-fallback' {
+            $lines.Add("[MODE] Fell back from native Windows Service to user-scope Scheduled Task ($ScheduledTaskName) because PowerShell is not running as Administrator.")
+            $lines.Add("[MODE] Differences vs Administrator Windows Service:")
+            $lines.Add("       - Startup / persistence: starts only after the current user logs on (AtLogOn), not at system boot before sign-in.")
+            $lines.Add("       - Privileges: runs with standard (Limited) privileges; binding ports 80/443 or managing SCM services requires Administrator PowerShell.")
+            $lines.Add("       - Firewall: standard user sessions cannot add Windows Defender Firewall rules automatically; re-run as Administrator with -InstallService -ConfigureFirewall or run: $(Get-AgentFirewallCopyCommand -BinPath $BinPath)")
+        }
+        'task-user' {
+            $lines.Add("[MODE] Running as user-scope Scheduled Task ($ScheduledTaskName, AtLogOn, Limited privileges).")
+            $lines.Add("[MODE] Note: starts only after user sign-in, cannot bind privileged ports or modify Windows Defender Firewall automatically. For boot-time background service and firewall management, re-run as Administrator with -InstallService -ConfigureFirewall.")
+        }
+        'foreground' {
+            $lines.Add("[MODE] Installed without background service registration (manual foreground launch).")
+        }
+    }
+    if ($FirewallConfigured) {
+        $lines.Add("[FIREWALL] Inbound traffic allowed via NRE-Agent-* rule (cleaned up automatically on -Uninstall).")
+    } elseif ($FirewallSkipped) {
+        $lines.Add("[FIREWALL] Firewall configuration was skipped (-SkipFirewall); ensure required service ports are allowed if clients connect remotely.")
+    }
+    $lines.Add("[OPS] Local diagnostics:")
+    $lines.Add("      & `"$BinPath`" --env-file `"$EnvPath`" status")
+    $lines.Add("      & `"$BinPath`" --env-file `"$EnvPath`" logs --lines 100")
+    $lines.Add("      & `"$BinPath`" --env-file `"$EnvPath`" diagnose")
+    return $lines.ToArray()
+}
+
+function Write-RuntimeModeGuidance {
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('service', 'task-admin', 'task-user-fallback', 'task-user', 'foreground')][string]$Mode,
+        [Parameter(Mandatory = $true)][string]$BinPath,
+        [Parameter(Mandatory = $true)][string]$EnvPath,
+        [bool]$FirewallConfigured,
+        [bool]$FirewallSkipped
+    )
+    foreach ($line in (Get-RuntimeModeGuidanceLines -Mode $Mode -BinPath $BinPath -EnvPath $EnvPath -FirewallConfigured:$FirewallConfigured -FirewallSkipped:$FirewallSkipped)) {
+        Write-Host $line
+    }
+}
+
 function Resolve-ExistingInstallDir {
     param(
         [string]$ExplicitDataDir,
@@ -1797,7 +1945,9 @@ function Invoke-UpgradeAgent {
         [string]$CustomManifestUrl,
         [string]$LocalScriptDir,
         [bool]$PreferInstallService,
-        [bool]$PreferInstallTask
+        [bool]$PreferInstallTask,
+        [bool]$EnableFirewall,
+        [bool]$DisableFirewall
     )
     $resolvedDataDir = Resolve-ExistingInstallDir -ExplicitDataDir $ExplicitDataDir -IsAdmin:$IsAdmin
     $envPath = Join-Path $resolvedDataDir 'agent.env'
@@ -1868,25 +2018,41 @@ function Invoke-UpgradeAgent {
     Write-Host "[UPGRADE] Agent binary: $binPath"
     Write-Host "[UPGRADE] Agent env:    $envPath"
 
+    $fwConfigured = $false
+    if ($EnableFirewall -or $DisableFirewall) {
+        $fwConfigured = Invoke-AgentFirewallStep -BinPath $binPath -IsAdmin:$IsAdmin -Configure:$EnableFirewall -Skip:$DisableFirewall
+    }
+
+    $runtimeMode = 'service'
     if ($PreferInstallTask) {
         if ($IsAdmin) {
             Remove-ExistingWindowsService
         }
         Install-ScheduledTaskRuntime -LauncherPath $launcherPath -WorkingDir $resolvedDataDir -IsAdmin:$IsAdmin
+        $runtimeMode = if ($IsAdmin) { 'task-admin' } else { 'task-user' }
     } elseif ($IsAdmin) {
         Install-NativeWindowsService -BinPath $binPath -EnvPath $envPath -RootDataDir $resolvedDataDir
+        $runtimeMode = 'service'
     } else {
         if ($PreferInstallService) {
             Write-Warning '[UPGRADE] Native Windows Service requires Administrator PowerShell; falling back to user-scope Scheduled Task.'
+            $runtimeMode = 'task-user-fallback'
+        } else {
+            $runtimeMode = 'task-user'
         }
         Install-ScheduledTaskRuntime -LauncherPath $launcherPath -WorkingDir $resolvedDataDir -IsAdmin:$false
     }
 
+    Write-RuntimeModeGuidance -Mode $runtimeMode -BinPath $binPath -EnvPath $envPath -FirewallConfigured:$fwConfigured -FirewallSkipped:$DisableFirewall
     Write-Host "[UPGRADE] Completed verified Windows Agent upgrade ($Platform)."
 }
 
 function Invoke-UninstallAgent {
-    param([string]$TargetDataDir)
+    param(
+        [string]$TargetDataDir,
+        [Nullable[bool]]$IsAdmin = $null
+    )
+    $effectiveAdmin = if ($null -ne $IsAdmin) { [bool]$IsAdmin } else { Test-IsAdministrator }
     $resolvedDir = if (-not [string]::IsNullOrWhiteSpace($TargetDataDir)) {
         [System.IO.Path]::GetFullPath($TargetDataDir)
     } else {
@@ -1905,6 +2071,7 @@ function Invoke-UninstallAgent {
     Stop-ExistingWindowsAgent -TargetBinPath $binPath
     Remove-LegacyScheduledTask
     Remove-ExistingWindowsService
+    [void](Remove-AgentFirewallRules -IsAdmin:$effectiveAdmin)
 
     if (Test-Path -LiteralPath $resolvedDir) {
         Get-ChildItem -LiteralPath $resolvedDir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
@@ -1919,10 +2086,13 @@ if ($Help) {
     Show-Usage
     return
 }
+if ($ConfigureFirewall -and $SkipFirewall) {
+    throw 'Choose only one of -ConfigureFirewall and -SkipFirewall'
+}
 if ($InstallService -and $InstallTask) {
     throw 'Choose only one of -InstallService and -InstallTask'
 }
-if ($Uninstall -and ($Upgrade -or $Repair -or $InstallService -or $InstallTask)) {
+if ($Uninstall -and ($Upgrade -or $Repair -or $InstallService -or $InstallTask -or $ConfigureFirewall -or $SkipFirewall)) {
     throw '-Uninstall cannot be combined with installation or upgrade options'
 }
 if ($Uninstall) {
@@ -1958,7 +2128,9 @@ if ($Upgrade -or $Repair) {
         -CustomManifestUrl $ManifestUrl `
         -LocalScriptDir $scriptDir `
         -PreferInstallService:$InstallService `
-        -PreferInstallTask:$InstallTask
+        -PreferInstallTask:$InstallTask `
+        -EnableFirewall:$ConfigureFirewall `
+        -DisableFirewall:$SkipFirewall
     return
 }
 
@@ -2280,20 +2452,28 @@ Install-VerifiedBinary -SourcePath $BinTmpPath -DestPath $BinPath
 Write-Host "[JOIN] Agent binary: $BinPath"
 Write-Host "[JOIN] Agent env:    $EnvFile"
 
+$firewallConfigured = Invoke-AgentFirewallStep -BinPath $BinPath -IsAdmin:$isAdmin -Configure:$ConfigureFirewall -Skip:$SkipFirewall
+
+$runtimeMode = 'foreground'
 if ($InstallTask) {
     if ($isAdmin) {
         Remove-ExistingWindowsService
     }
     Install-ScheduledTaskRuntime -LauncherPath $LauncherPath -WorkingDir $DataDir -IsAdmin:$isAdmin
+    $runtimeMode = if ($isAdmin) { 'task-admin' } else { 'task-user' }
 } elseif ($InstallService) {
     if ($isAdmin) {
         Install-NativeWindowsService -BinPath $BinPath -EnvPath $EnvFile -RootDataDir $DataDir
+        $runtimeMode = 'service'
     } else {
         Write-Warning '[JOIN] Native Windows Service requires Administrator PowerShell; falling back to user-scope Scheduled Task.'
         Install-ScheduledTaskRuntime -LauncherPath $LauncherPath -WorkingDir $DataDir -IsAdmin:$false
+        $runtimeMode = 'task-user-fallback'
     }
 } else {
     Write-Host "[JOIN] Start command:"
     Write-Host "  & `"$BinPath`" --env-file `"$EnvFile`""
     Write-Host "  (or: powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$LauncherPath`")"
 }
+
+Write-RuntimeModeGuidance -Mode $runtimeMode -BinPath $BinPath -EnvPath $EnvFile -FirewallConfigured:$firewallConfigured -FirewallSkipped:$SkipFirewall

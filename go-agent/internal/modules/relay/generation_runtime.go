@@ -17,6 +17,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
@@ -140,7 +141,7 @@ func (m *relayIngressManager) acquire(ctx context.Context, generationID string, 
 			listenPacket := func(ctx context.Context) (net.PacketConn, error) {
 				packet, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", address)
 				if err != nil {
-					return nil, err
+					return nil, neterr.WrapListenError("udp", address, err)
 				}
 				if tuner, ok := packet.(model.UDPBufferTuner); ok {
 					model.TuneUDPBuffers(tuner)
@@ -174,16 +175,20 @@ func (m *relayIngressManager) acquire(ctx context.Context, generationID string, 
 				var err error
 				binding.stream, err = m.processStreams.NewBroker(ctx, "relay:"+key, func(ctx context.Context) (net.Listener, error) {
 					listenConfig := newRelayTCPListenConfig()
-					return listenConfig.Listen(ctx, "tcp", address)
+					ln, listenErr := listenConfig.Listen(ctx, "tcp", address)
+					if listenErr != nil {
+						return nil, neterr.WrapListenError("tcp", address, listenErr)
+					}
+					return ln, nil
 				}, relayInheritedStreamDescriptorAliases(key)...)
 				if err != nil {
-					return nil, err
+					return nil, neterr.WrapListenError("tcp", address, err)
 				}
 			} else {
 				listenConfig := newRelayTCPListenConfig()
 				physical, err := listenConfig.Listen(ctx, "tcp", address)
 				if err != nil {
-					return nil, err
+					return nil, neterr.WrapListenError("tcp", address, err)
 				}
 				binding.stream = ingress.NewStreamBroker(physical)
 			}

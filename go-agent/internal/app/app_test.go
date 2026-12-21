@@ -8,6 +8,7 @@ import (
 
 	"errors"
 	"fmt"
+	"net"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/core"
 
@@ -16,7 +17,10 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	agentmodule "github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
 
+	modulehttp "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/http"
+	modulel4 "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/l4"
 	modulerelay "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 
 	pluginrpc "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/rpc"
 
@@ -669,9 +673,117 @@ var _ pluginrpc.SecretRedeemer = (*control.SyncClient)(nil)
 
 func TestAgentCapabilitiesAdvertiseServiceSnapshotV2(t *testing.T) {
 	names := core.CapabilityNames(appCapabilitySource{platform: "linux", arch: "amd64"})
-	for _, want := range []string{model.ServiceSnapshotCapability, "channel.reverse.v2", "l4.rule.acl.v1"} {
+	for _, want := range []string{model.ServiceSnapshotCapability, "channel.reverse.v2", "l4.rule.acl.v1", pluginrpc.GenerationCapability} {
 		if !slices.Contains(names, want) {
 			t.Fatalf("agent capabilities %v lack %q", names, want)
 		}
 	}
+}
+
+func TestAgentCapabilitiesOmitPluginRPCGenerationOnWindows(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run("windows-"+arch, func(t *testing.T) {
+			names := core.CapabilityNames(appCapabilitySource{platform: "windows", arch: arch})
+			if slices.Contains(names, pluginrpc.GenerationCapability) {
+				t.Fatalf("windows agent capabilities %v must not advertise %q", names, pluginrpc.GenerationCapability)
+			}
+			for _, want := range []string{
+				"http_rules",
+				"cert_install",
+				"local_acme",
+				"l4",
+				"l4.rule.acl.v1",
+				"channel.reverse.v2",
+				"relay_quic",
+				"egress_profiles",
+				model.ServiceSnapshotCapability,
+				core.PackageManifestCapability,
+			} {
+				if !slices.Contains(names, want) {
+					t.Fatalf("windows agent capabilities %v lack native capability %q", names, want)
+				}
+			}
+		})
+	}
+}
+
+func TestModuleListenErrorsAreClassifiedWithNeterr(t *testing.T) {
+	t.Run("http tcp conflict", func(t *testing.T) {
+		occupied, err := net.Listen("tcp", "0.0.0.0:0")
+		if err != nil {
+			t.Fatalf("listen tcp: %v", err)
+		}
+		defer occupied.Close()
+		port := occupied.Addr().(*net.TCPAddr).Port
+
+		_, err = modulehttp.Start(t.Context(), []model.HTTPRule{{
+			ID:          1,
+			FrontendURL: fmt.Sprintf("http://conflict.example.test:%d", port),
+			Backends:    []model.HTTPBackend{{URL: "http://127.0.0.1:8080"}},
+		}}, nil, modulehttp.Providers{})
+		if err == nil {
+			t.Skip("OS allowed duplicate wildcard TCP bind; skipping")
+		}
+		var listenErr *neterr.ListenError
+		if !errors.As(err, &listenErr) {
+			t.Fatalf("HTTP Start error %T (%v) was not wrapped as *neterr.ListenError", err, err)
+		}
+		if listenErr.Port != port {
+			t.Fatalf("HTTP ListenError.Port = %d, want %d", listenErr.Port, port)
+		}
+	})
+
+	t.Run("l4 tcp conflict", func(t *testing.T) {
+		occupied, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen tcp: %v", err)
+		}
+		defer occupied.Close()
+		port := occupied.Addr().(*net.TCPAddr).Port
+
+		_, err = modulel4.NewServer(t.Context(), []model.L4Rule{{
+			ID:         10,
+			Protocol:   "tcp",
+			ListenHost: "127.0.0.1",
+			ListenPort: port,
+			Backends:   []model.L4Backend{{Host: "127.0.0.1", Port: 19999}},
+		}}, nil, nil)
+		if err == nil {
+			t.Skip("OS allowed duplicate loopback TCP bind; skipping")
+		}
+		var listenErr *neterr.ListenError
+		if !errors.As(err, &listenErr) {
+			t.Fatalf("L4 TCP NewServer error %T (%v) was not wrapped as *neterr.ListenError", err, err)
+		}
+		if listenErr.Port != port {
+			t.Fatalf("L4 TCP ListenError.Port = %d, want %d", listenErr.Port, port)
+		}
+	})
+
+	t.Run("l4 udp conflict", func(t *testing.T) {
+		occupied, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen udp: %v", err)
+		}
+		defer occupied.Close()
+		port := occupied.LocalAddr().(*net.UDPAddr).Port
+
+		_, err = modulel4.NewServer(t.Context(), []model.L4Rule{{
+			ID:         11,
+			Protocol:   "udp",
+			ListenHost: "127.0.0.1",
+			ListenPort: port,
+			Backends:   []model.L4Backend{{Host: "127.0.0.1", Port: 19999}},
+		}}, nil, nil)
+		if err == nil {
+			t.Skip("OS allowed duplicate loopback UDP bind; skipping")
+		}
+		var listenErr *neterr.ListenError
+		if !errors.As(err, &listenErr) {
+			t.Fatalf("L4 UDP NewServer error %T (%v) was not wrapped as *neterr.ListenError", err, err)
+		}
+		if listenErr.Port != port {
+			t.Fatalf("L4 UDP ListenError.Port = %d, want %d", listenErr.Port, port)
+		}
+	})
 }
