@@ -296,6 +296,15 @@ func (t *l4GenerationTransaction) FinalizeCommitSuccess() {
 		return
 	}
 	t.finalizedSuccess = true
+	if t.previousServer != nil {
+		if t.server != nil {
+			t.server.health.Start(&t.previousServer.health)
+		} else {
+			t.previousServer.health.Stop()
+		}
+	} else if t.server != nil {
+		t.server.health.Start(nil)
+	}
 	t.retireInactiveIngressBindings()
 	if t.previousServer != nil {
 		t.previousServer.revokeRules(t.revokedEntities)

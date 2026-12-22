@@ -21,9 +21,11 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
 type Runtime struct {
+	health            observability.HealthGroup
 	mu                sync.Mutex
 	bindings          []string
 	servers           []*http.Server
@@ -123,6 +125,11 @@ func StartWithResourcesAndOptions(
 	runtime := &Runtime{
 		bindings: make([]string, 0, len(specs)),
 	}
+	for _, srv := range servers {
+		if err := runtime.registerHealth(srv); err != nil {
+			return nil, err
+		}
+	}
 	for idx, spec := range specs {
 		baseListener, err := listenRuntimeSpecTCP(ctx, spec, providers)
 		if err != nil {
@@ -172,6 +179,7 @@ func StartWithResourcesAndOptions(
 		}
 	}
 
+	runtime.health.Start(nil)
 	return runtime, nil
 }
 
@@ -180,6 +188,7 @@ func (r *Runtime) Close() error {
 		return nil
 	}
 	r.closeOnce.Do(func() {
+		r.health.Stop()
 		if r.ingress != nil {
 			_ = r.ingress.currentRuntime()
 			if !r.published.Load() {

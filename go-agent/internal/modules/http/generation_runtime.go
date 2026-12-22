@@ -790,6 +790,10 @@ func prepareGenerationRuntime(
 			_ = runtime.Close()
 			return nil, err
 		}
+		if err := runtime.registerHealth(proxy); err != nil {
+			_ = runtime.Close()
+			return nil, err
+		}
 		handler := &generationHTTPHandler{
 			server: proxy, tracker: runtime.tracker, ingress: ingressManager, bindingKey: spec.bindingKey,
 		}
@@ -1579,6 +1583,15 @@ func (t *httpGenerationTransaction) FinalizeCommitSuccess() {
 		return
 	}
 	t.finalizedSuccess = true
+	if t.previousRuntime != nil {
+		if t.runtime != nil {
+			t.runtime.health.Start(&t.previousRuntime.health)
+		} else {
+			t.previousRuntime.health.Stop()
+		}
+	} else if t.runtime != nil {
+		t.runtime.health.Start(nil)
+	}
 	t.retireInactiveIngressBindings()
 	if t.previousRuntime != nil {
 		t.previousRuntime.revokeRules(t.revokedEntities)

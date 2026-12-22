@@ -65,6 +65,8 @@ type LoadBalancing struct {
 }
 
 type HTTPRule struct {
+	HealthCheck *HealthCheck `json:"health_check,omitempty"`
+
 	ID          int    `json:"id,omitempty"`
 	AgentID     string `json:"agent_id,omitempty"`
 	FrontendURL string `json:"frontend_url"`

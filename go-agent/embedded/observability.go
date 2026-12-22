@@ -8,6 +8,11 @@ import (
 )
 
 type AgentBusinessMetricsReport = model.AgentBusinessMetricsReport
+type HealthCheck = model.HealthCheck
+type HealthObservation = model.HealthObservation
+
+const HealthCheckCapability = model.HealthCheckCapability
+
 type HTTPRuleMetricsReport = model.HTTPRuleMetricsReport
 type L4RuleMetricsReport = model.L4RuleMetricsReport
 

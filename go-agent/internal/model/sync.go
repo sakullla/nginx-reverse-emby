@@ -113,6 +113,7 @@ func (r *L4RuleMetricsReport) UnmarshalJSON(data []byte) error {
 // AgentBusinessMetricsReport is the bounded per-agent business metrics snapshot
 // exported locally and reported by remote agents on heartbeat.
 type AgentBusinessMetricsReport struct {
+	Health      []HealthObservation     `json:"health,omitempty"`
 	AgentID     string                  `json:"agent_id,omitempty"`
 	CollectedAt time.Time               `json:"collected_at,omitempty"`
 	Buckets     []float64               `json:"buckets,omitempty"`
@@ -125,6 +126,7 @@ func CloneAgentBusinessMetricsReport(report *AgentBusinessMetricsReport) *AgentB
 		return nil
 	}
 	out := &AgentBusinessMetricsReport{
+		Health:      append([]HealthObservation(nil), report.Health...),
 		AgentID:     report.AgentID,
 		CollectedAt: report.CollectedAt,
 		Buckets:     append([]float64(nil), report.Buckets...),

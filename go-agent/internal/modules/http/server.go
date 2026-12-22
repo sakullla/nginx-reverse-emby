@@ -53,6 +53,7 @@ type Providers struct {
 }
 
 type routeEntry struct {
+	health                     *observability.HealthGroup
 	server                     *Server
 	redirect                   *synthesizedRedirectRoute
 	altSvc                     string

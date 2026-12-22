@@ -23,6 +23,8 @@ const (
 
 // ServiceEntry is one runtime entry of a service in a v2 snapshot.
 type ServiceEntry struct {
+	HealthCheck *HealthCheck `json:"health_check,omitempty"`
+
 	ID       int              `json:"id"`
 	Kind     string           `json:"kind"`
 	AgentID  string           `json:"agent_id,omitempty"`
@@ -110,7 +112,7 @@ func ProjectServiceEntries(entries []ServiceEntry) ([]HTTPRule, []L4Rule, error)
 			}
 			spec := entry.HTTP
 			rules = append(rules, HTTPRule{
-				ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision, Enabled: entry.Enabled, Tags: tags,
+				HealthCheck: entry.HealthCheck, ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision, Enabled: entry.Enabled, Tags: tags,
 				FrontendURL: spec.FrontendURL, Backends: spec.Backends, LoadBalancing: spec.LoadBalancing,
 				ProxyRedirect: spec.ProxyRedirect, RillightAcceleration: spec.RillightAcceleration,
 				PassProxyHeaders: spec.PassProxyHeaders, UserAgent: spec.UserAgent, CustomHeaders: spec.CustomHeaders,
@@ -127,7 +129,7 @@ func ProjectServiceEntries(entries []ServiceEntry) ([]HTTPRule, []L4Rule, error)
 			}
 			spec := entry.L4
 			l4Rules = append(l4Rules, L4Rule{
-				ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision, Enabled: entry.Enabled, Tags: tags,
+				HealthCheck: entry.HealthCheck, ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision, Enabled: entry.Enabled, Tags: tags,
 				Name: spec.Name, Protocol: spec.Protocol, ListenHost: spec.ListenHost, ListenPort: spec.ListenPort,
 				ListenPortEnd: spec.ListenPortEnd, BackendPortMode: spec.BackendPortMode, Backends: spec.Backends,
 				LoadBalancing: spec.LoadBalancing, Tuning: spec.Tuning, RelayLayers: spec.RelayLayers,
@@ -149,7 +151,7 @@ func ServiceEntriesFromRules(rules []HTTPRule, l4Rules []L4Rule) []ServiceEntry 
 	entries := make([]ServiceEntry, 0, len(rules)+len(l4Rules))
 	for _, rule := range rules {
 		entries = append(entries, ServiceEntry{
-			ID: rule.ID, Kind: ServiceEntryKindHTTP, AgentID: rule.AgentID, Revision: rule.Revision,
+			HealthCheck: rule.HealthCheck, ID: rule.ID, Kind: ServiceEntryKindHTTP, AgentID: rule.AgentID, Revision: rule.Revision,
 			Enabled: rule.Enabled, Tags: append([]string(nil), rule.Tags...),
 			HTTP: &HTTPServiceSpec{
 				FrontendURL: rule.FrontendURL, Backends: rule.Backends, LoadBalancing: rule.LoadBalancing,
@@ -166,7 +168,7 @@ func ServiceEntriesFromRules(rules []HTTPRule, l4Rules []L4Rule) []ServiceEntry 
 	}
 	for _, rule := range l4Rules {
 		entries = append(entries, ServiceEntry{
-			ID: rule.ID, Kind: ServiceEntryKindL4, AgentID: rule.AgentID, Revision: rule.Revision,
+			HealthCheck: rule.HealthCheck, ID: rule.ID, Kind: ServiceEntryKindL4, AgentID: rule.AgentID, Revision: rule.Revision,
 			Enabled: rule.Enabled, Tags: append([]string(nil), rule.Tags...),
 			L4: &L4ServiceSpec{
 				Name: rule.Name, Protocol: rule.Protocol, ListenHost: rule.ListenHost, ListenPort: rule.ListenPort,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 	"net"
 	"strconv"
 	"strings"
@@ -20,6 +21,9 @@ type l4Candidate struct {
 }
 
 func l4Candidates(ctx context.Context, cache *model.Cache, rule model.L4Rule) ([]l4Candidate, error) {
+	return eligibleCandidates(ctx, cache, rule, nil)
+}
+func eligibleCandidates(ctx context.Context, cache *model.Cache, rule model.L4Rule, health *observability.HealthGroup) ([]l4Candidate, error) {
 	if cache == nil {
 		return nil, fmt.Errorf("backend cache is required")
 	}
@@ -49,6 +53,9 @@ func l4Candidates(ctx context.Context, cache *model.Cache, rule model.L4Rule) ([
 		}
 		backendIndex := indexes[0]
 		indexesByID[ordered.Address] = indexes[1:]
+		if health != nil && health.Isolated(rule.ID, backendIndex) {
+			continue
+		}
 		backend := rawBackends[backendIndex]
 		backendID := model.StableBackendID(net.JoinHostPort(backend.Host, strconv.Itoa(backend.Port)))
 		if ruleUsesRelay(rule) {

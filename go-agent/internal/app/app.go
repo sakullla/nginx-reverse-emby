@@ -669,6 +669,7 @@ func (s appCapabilitySource) Capabilities(snapshot agentmodule.SnapshotView) []a
 		// Decodes services[] snapshots (protocol v2). Without it the control
 		// plane withholds configuration until the agent upgrades.
 		{Name: model.ServiceSnapshotCapability, Enabled: true},
+		{Name: model.HealthCheckCapability, Enabled: true},
 	}
 	if !strings.EqualFold(strings.TrimSpace(platform), "windows") {
 		capabilities = append(capabilities, agentmodule.Capability{

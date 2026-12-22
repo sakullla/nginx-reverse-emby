@@ -48,6 +48,10 @@ func CloneHTTPRules(rules []model.HTTPRule) []model.HTTPRule {
 	cloned := slices.Clone(rules)
 	for i, rule := range rules {
 		cloned[i].AgentID = strings.TrimSpace(rule.AgentID)
+		if rule.HealthCheck != nil {
+			check := *rule.HealthCheck
+			cloned[i].HealthCheck = &check
+		}
 		cloned[i].Backends = slices.Clone(rule.Backends)
 		cloned[i].CustomHeaders = slices.Clone(rule.CustomHeaders)
 		cloneRuleSharedFields(&cloned[i].RelayChain, &cloned[i].RelayLayers, &cloned[i].Tags, &cloned[i].EgressProfileID, rule.RelayChain, rule.RelayLayers, rule.Tags, rule.EgressProfileID)
@@ -61,6 +65,10 @@ func CloneL4Rules(rules []model.L4Rule) []model.L4Rule {
 	}
 	cloned := slices.Clone(rules)
 	for i, rule := range rules {
+		if rule.HealthCheck != nil {
+			check := *rule.HealthCheck
+			cloned[i].HealthCheck = &check
+		}
 		cloned[i].Backends = slices.Clone(rule.Backends)
 		cloneRuleSharedFields(&cloned[i].RelayChain, &cloned[i].RelayLayers, &cloned[i].Tags, &cloned[i].EgressProfileID, rule.RelayChain, rule.RelayLayers, rule.Tags, rule.EgressProfileID)
 	}

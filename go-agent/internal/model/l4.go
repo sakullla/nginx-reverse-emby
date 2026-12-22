@@ -36,6 +36,8 @@ type L4Tuning struct {
 }
 
 type L4Rule struct {
+	HealthCheck *HealthCheck `json:"health_check,omitempty"`
+
 	ID              int    `json:"id,omitempty"`
 	AgentID         string `json:"agent_id,omitempty"`
 	Name            string `json:"name,omitempty"`
@@ -52,19 +54,19 @@ type L4Rule struct {
 	LoadBalancing LoadBalancing `json:"load_balancing,omitempty"`
 	Tuning        L4Tuning      `json:"tuning,omitempty"`
 	// RelayChain is retained only to ignore legacy payloads; runtime uses RelayLayers.
-	RelayChain      []int            `json:"relay_chain,omitempty"`
-	RelayLayers     [][]int          `json:"relay_layers,omitempty"`
-	RelayObfs       bool             `json:"relay_obfs,omitempty"`
-	ListenMode      string           `json:"listen_mode,omitempty"`
-	SNIHosts        []string         `json:"sni_hosts,omitempty"`
-	SNIDefault      bool             `json:"sni_default,omitempty"`
-	EgressProfileID *int             `json:"egress_profile_id,omitempty"`
+	RelayChain       []int            `json:"relay_chain,omitempty"`
+	RelayLayers      [][]int          `json:"relay_layers,omitempty"`
+	RelayObfs        bool             `json:"relay_obfs,omitempty"`
+	ListenMode       string           `json:"listen_mode,omitempty"`
+	SNIHosts         []string         `json:"sni_hosts,omitempty"`
+	SNIDefault       bool             `json:"sni_default,omitempty"`
+	EgressProfileID  *int             `json:"egress_profile_id,omitempty"`
 	ProxyEntryAuth   L4ProxyEntryAuth `json:"proxy_entry_auth,omitempty"`
 	PolicyRef        *PolicyRef       `json:"policy_ref,omitempty"`
 	AccessLogEnabled *bool            `json:"access_log_enabled,omitempty"`
 	Enabled          bool             `json:"enabled"`
-	Tags            []string         `json:"tags,omitempty"`
-	Revision        int64            `json:"revision,omitempty"`
+	Tags             []string         `json:"tags,omitempty"`
+	Revision         int64            `json:"revision,omitempty"`
 }
 
 func (r *L4Rule) UnmarshalJSON(data []byte) error {

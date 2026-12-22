@@ -38,10 +38,12 @@ type l4RuleMetricState struct {
 // BusinessMetrics collects per-rule HTTP request counts, status classes,
 // latency histograms, active requests, and L4 active connections/totals.
 type BusinessMetrics struct {
-	mu      sync.Mutex
-	buckets []float64
-	http    map[int]*httpRuleMetricState
-	l4      map[l4RuleMetricKey]*l4RuleMetricState
+	healthMu sync.Mutex
+	health   map[*HealthGroup]struct{}
+	mu       sync.Mutex
+	buckets  []float64
+	http     map[int]*httpRuleMetricState
+	l4       map[l4RuleMetricKey]*l4RuleMetricState
 }
 
 var defaultBusinessMetrics = NewBusinessMetrics()
@@ -179,6 +181,7 @@ func (m *BusinessMetrics) Snapshot(agentID string) model.AgentBusinessMetricsRep
 	defer m.mu.Unlock()
 
 	report := model.AgentBusinessMetricsReport{
+		Health:      m.healthSnapshot(agentID),
 		AgentID:     strings.TrimSpace(agentID),
 		CollectedAt: time.Now().UTC(),
 		Buckets:     append([]float64(nil), m.buckets...),

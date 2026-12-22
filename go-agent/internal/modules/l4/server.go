@@ -7,6 +7,7 @@ import (
 	moduleegress "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/egress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/relayplan"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 	"net"
 	"strconv"
@@ -42,6 +43,7 @@ type serverOptions struct {
 }
 
 type Server struct {
+	health observability.HealthGroup
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -198,6 +200,10 @@ func newServerWithOptions(
 		return nil, err
 	}
 
+	if err := s.registerHealth(rules); err != nil {
+		s.Close()
+		return nil, err
+	}
 	sniGroupOrder := make([]string, 0)
 	sniGroups := make(map[string][]model.L4Rule)
 	for _, rule := range rules {
@@ -259,6 +265,9 @@ func newServerWithOptions(
 		}
 		s.bindingKeys = append(s.bindingKeys, router.key)
 	}
+	if options.ingress == nil {
+		s.health.Start(nil)
+	}
 	return s, nil
 }
 
@@ -309,6 +318,7 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.closeOnce.Do(func() {
+		s.health.Stop()
 		s.admissionMu.Lock()
 		s.admissionClosed = true
 		s.admissionMu.Unlock()

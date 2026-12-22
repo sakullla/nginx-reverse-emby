@@ -138,6 +138,7 @@ type backendSelection struct {
 }
 
 type configuredHTTPBackend struct {
+	index           int
 	candidate       httpCandidate
 	endpoint        model.Endpoint
 	relayBackoffKey string
@@ -148,9 +149,9 @@ func newBackendSelection(targets []httpBackend, rule model.HTTPRule, scope strin
 		order: make([]model.Candidate, 0, len(targets)),
 		byID:  make(map[string][]configuredHTTPBackend, len(targets)),
 	}
-	for _, target := range targets {
+	for index, target := range targets {
 		id := target.providerKey
-		backend := configuredHTTPBackend{candidate: httpCandidate{
+		backend := configuredHTTPBackend{index: index, candidate: httpCandidate{
 			target: target.target, backendHost: target.backendHost,
 			provider: target.provider, providerKey: target.providerKey,
 			backendObservationKey: target.providerKey,
@@ -201,6 +202,9 @@ func (e *routeEntry) candidates(ctx context.Context) ([]httpCandidate, error) {
 		if len(group) > 1 {
 			backend = &group[used[id.Address]]
 			used[id.Address]++
+		}
+		if e.health != nil && e.health.Isolated(e.rule.ID, backend.index) {
+			continue
 		}
 		switch {
 		case backend.candidate.provider != nil:

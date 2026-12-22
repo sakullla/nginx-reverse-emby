@@ -120,7 +120,13 @@ func (m *Module) Apply(ctx context.Context, req module.ApplyRequest) error {
 	if tx == nil {
 		return nil
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if f, ok := tx.(interface{ FinalizeCommitSuccess() }); ok {
+		f.FinalizeCommitSuccess()
+	}
+	return nil
 }
 
 func (m *Module) Prepare(ctx context.Context, req module.ApplyRequest) (module.ModuleTransaction, error) {

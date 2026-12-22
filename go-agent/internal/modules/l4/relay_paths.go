@@ -15,6 +15,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/relayplan"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/relayroute"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
 type relayPathDialer struct {
@@ -38,7 +39,11 @@ func (s *Server) dialTCPUpstreamForClient(rule model.L4Rule, _ net.Conn, dialOpt
 }
 
 func (s *Server) dialTCPUpstreamCandidates(rule model.L4Rule, dialOptions relay.DialOptions) (net.Conn, l4Candidate, time.Duration, error) {
-	candidates, err := l4Candidates(s.ctx, s.cache, rule)
+	var health *observability.HealthGroup
+	if rule.HealthCheck != nil && rule.HealthCheck.Isolate {
+		health = &s.health
+	}
+	candidates, err := eligibleCandidates(s.ctx, s.cache, rule, health)
 	if err != nil {
 		return nil, l4Candidate{}, 0, err
 	}
@@ -81,11 +86,14 @@ func (s *Server) dialTCPUpstreamCandidates(rule model.L4Rule, dialOptions relay.
 }
 
 func (s *Server) dialTCPDirect(target string) (net.Conn, error) {
+	return s.dialTCPDirectContext(s.ctx, target)
+}
+func (s *Server) dialTCPDirectContext(ctx context.Context, target string) (net.Conn, error) {
 	dialer := s.currentTCPDialer()
 	if dialer == nil {
 		dialer = (&net.Dialer{KeepAlive: model.DefaultTCPKeepAlivePeriod}).DialContext
 	}
-	conn, err := dialer(s.ctx, "tcp", target)
+	conn, err := dialer(ctx, "tcp", target)
 	if err != nil {
 		return nil, err
 	}
@@ -94,17 +102,20 @@ func (s *Server) dialTCPDirect(target string) (net.Conn, error) {
 }
 
 func (s *Server) dialTCPLocalEgress(rule model.L4Rule, target string) (net.Conn, error) {
+	return s.dialTCPLocalEgressContext(s.ctx, rule, target)
+}
+func (s *Server) dialTCPLocalEgressContext(ctx context.Context, rule model.L4Rule, target string) (net.Conn, error) {
 	if rule.EgressProfileID == nil || *rule.EgressProfileID <= 0 {
-		return s.dialTCPDirect(target)
+		return s.dialTCPDirectContext(ctx, target)
 	}
 	var (
 		conn net.Conn
 		err  error
 	)
 	if s.finalHopDialer != nil {
-		conn, err = s.finalHopDialer.DialTCP(s.ctx, target, rule.EgressProfileID)
+		conn, err = s.finalHopDialer.DialTCP(ctx, target, rule.EgressProfileID)
 	} else {
-		conn, err = s.egressDialer.DialTCP(s.ctx, target, rule.EgressProfileID)
+		conn, err = s.egressDialer.DialTCP(ctx, target, rule.EgressProfileID)
 	}
 	if err != nil {
 		return nil, err
@@ -126,6 +137,9 @@ func (s *Server) validateLocalEgressProfile(rule model.L4Rule) error {
 }
 
 func (s *Server) dialRelayPath(network, target string, rule model.L4Rule, dialOptions relay.DialOptions) (net.Conn, error) {
+	return s.dialRelayPathContext(s.ctx, network, target, rule, dialOptions)
+}
+func (s *Server) dialRelayPathContext(ctx context.Context, network, target string, rule model.L4Rule, dialOptions relay.DialOptions) (net.Conn, error) {
 	if dialOptions.EgressProfileID == nil {
 		dialOptions.EgressProfileID = rule.EgressProfileID
 	}
@@ -142,7 +156,7 @@ func (s *Server) dialRelayPath(network, target string, rule model.L4Rule, dialOp
 		dialer = relayPathDialer{provider: s.relayProvider}
 	}
 	racer := relayplan.Racer{Dialer: dialer, Cache: s.cache, Concurrency: 3, MaxPaths: 32}
-	result, err := racer.Race(s.ctx, relayplan.Request{
+	result, err := racer.Race(ctx, relayplan.Request{
 		Network: network,
 		Target:  target,
 		Paths:   requestPaths,
