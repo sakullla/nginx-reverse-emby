@@ -78,7 +78,7 @@ var allowedFields = func() map[string]bool {
 		agents selected active cutover phase previous_entry old_entry_serving from_agent_id to_agent_id
 		backend last_success last_failure changed_at status_code reason isolated event_id timeline retiring_entry
  used_bytes cycle_start cycle_end not_after connection_impact certificate_action revision new_entry_ready awaiting_completion
- plan no_op replayed pending failed confirmed summary next_step`)
+ plan_token sent succeeded avg_latency_ms samples loss_rate plan no_op replayed pending failed confirmed summary next_step`)
 	out := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		out[k] = true

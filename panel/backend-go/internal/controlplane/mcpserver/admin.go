@@ -97,7 +97,7 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 		return s.Issue(ctx, actor, grant)
 	case path == "clients" && method == http.MethodGet:
 		var rows []clientRow
-		if err := db.Order("created_at desc, id").Find(&rows).Error; err != nil {
+		if err := db.Where("issuer_id = ?", actor).Order("created_at desc, id").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		items := make([]Client, 0, len(rows))
@@ -135,6 +135,7 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 			return s.change(ctx, actor, id, "restrict", grant)
 		}
 	case path == "audit" && method == http.MethodGet:
+		db = db.Where("actor_id = ?", actor)
 		q := r.URL.Query()
 		for _, key := range []string{"client_id", "status", "action", "receipt_id"} {
 			if v := q.Get(key); v != "" {

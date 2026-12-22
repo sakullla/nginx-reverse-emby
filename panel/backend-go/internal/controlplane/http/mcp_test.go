@@ -3,11 +3,13 @@ package http
 import (
 	"database/sql"
 	"encoding/json"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +92,9 @@ func TestMCPAuditAndRecoveryFailure(t *testing.T) {
 	}
 	grant := m.Grant{Name: "fixture", Actions: []string{m.Read, m.Create, m.Update}, ResourceGroups: []string{"default"}, AgentIDs: []string{"edge"}, Domains: []string{"fault.example.com"}, Destinations: []string{"127.0.0.1:8096"}}
 	c, _ := connectMCP(t, h, grant)
+	limited := grant
+	limited.Actions = []string{m.Create}
+	writer, _ := connectMCP(t, h, limited)
 	args := map[string]any{"request_id": "mutation", "config": map[string]any{"kind": "web", "resource_group_id": "default", "name": "original", "entry_agent_id": "edge", "frontend_url": "http://fault.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}}
 	db, err := sql.Open("sqlite", root+"/panel.db?_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -103,13 +108,13 @@ func TestMCPAuditAndRecoveryFailure(t *testing.T) {
 		}
 	}
 	exec("CREATE TRIGGER simulate_disconnect BEFORE UPDATE ON mcp_receipts BEGIN SELECT RAISE(ABORT,'lost response'); END")
-	callMCP(t, c, "service_create", args, "result_unknown")
+	callMCP(t, writer, "service_create", args, "result_unknown")
 	exec("DROP TRIGGER simulate_disconnect")
-	result := callMCP(t, c, "operation_get", map[string]any{"request_id": "mutation"}, "")
+	result := callMCP(t, writer, "operation_get", map[string]any{"request_id": "mutation"}, "")
 	if result.ServiceID <= 0 || result.OperationID == "" || result.Version == "" {
 		t.Fatal("missing committed operation", result)
 	}
-	if replay := callMCP(t, c, "service_create", args, ""); !replay.Replayed || replay.ServiceID != result.ServiceID {
+	if replay := callMCP(t, writer, "service_create", args, ""); !replay.Replayed || replay.ServiceID != result.ServiceID {
 		t.Fatal("duplicate")
 	}
 	update := map[string]any{"service_id": result.ServiceID, "version": result.Version, "request_id": "edit", "config": map[string]any{"name": "blocked"}}
@@ -125,6 +130,25 @@ func TestMCPAuditAndRecoveryFailure(t *testing.T) {
 	current, found, err := store.GetService(t.Context(), result.ServiceID)
 	if err != nil || !found || current.Name != "original" || current.ConfigVersion != result.Version {
 		t.Fatal("mutation persisted without recovery")
+	}
+}
+
+func TestMCPScopeInvariants(t *testing.T) {
+	c := m.Client{Grant: m.Grant{AgentIDs: []string{"node"}, Ports: []string{"1234"}, ServiceIDs: []int{1}}, Generations: map[int]string{1: "previous"}}
+	proxy := storage.Service{ID: 1, EntryAgentID: "node", Kind: "port", Entry: storage.ServiceEntryPoint{ListenMode: "proxy", ListenPort: 1234}}
+	if allowedServiceTargets(c, proxy) {
+		t.Fatal("dynamic proxy accepted without fixed targets")
+	}
+	b := new(mcpBackend)
+	ok, err := b.visible(t.Context(), authz.BootstrapActor(), c, service.ServiceView{Service: proxy, Version: "new.1"})
+	if err != nil || ok {
+		t.Fatal("reused service ID retained access")
+	}
+	counts := map[string]any{"sent": 5, "failed": 5, "succeeded": 0}
+	report, _ := diagnosticEvidence(service.TaskRecord{State: "completed", Result: map[string]any{"summary": counts, "backends": []any{map[string]any{"summary": counts, "backend": "private-value"}}}})
+	data, _ := json.Marshal(report)
+	if report["health"] != "degraded" || !strings.Contains(string(data), "target_index") || strings.Contains(string(data), "private-value") {
+		t.Fatal("incorrect diagnostic projection")
 	}
 }
 
@@ -145,16 +169,28 @@ func TestMCPServiceLifecycle(t *testing.T) {
 	}
 	grant := m.Grant{Name: "scoped", ResourceGroups: []string{group.ResourceGroupID}, AgentIDs: []string{"edge-v"}, Destinations: []string{"127.0.0.1:8096-8097"}, Domains: []string{"a.example.com"}, Ports: []string{"19820-19830"}, Actions: []string{m.Read, m.Diagnose, m.Preview, m.Create, m.Update, m.Enable, m.Disable, m.Restore, m.Retry}}
 	c, _ := connectMCP(t, h, grant)
+	agent, _, err := h.store.GetAgent(t.Context(), "edge-v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.CapabilitiesJSON = `["http_rules","l4","service_snapshot_v2","scoped_diagnosis_v1"]`
+	if err := h.store.SaveAgent(t.Context(), agent); err != nil {
+		t.Fatal(err)
+	}
 	session := &recordingTaskSession{tasks: h.tasks, agentID: "edge-v"}
 	if err := h.tasks.RegisterSession(service.TaskSessionRegistration{AgentID: "edge-v", SessionID: "real", Session: session}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := map[string]any{"kind": "web", "resource_group_id": group.ResourceGroupID, "name": "Shared", "entry_agent_id": "edge-v", "frontend_url": "http://a.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}
-	callMCP(t, c, "service_preview", map[string]any{"config": cfg}, "")
+	preview := callMCP(t, c, "service_preview", map[string]any{"config": cfg}, "")
+	if preview.Data["plan_token"] == nil {
+		t.Fatal("missing preview binding")
+	}
+	callMCP(t, c, "service_create", map[string]any{"config": cfg, "plan_token": "stale", "request_id": "old"}, "conflict")
 	if len(session.sent()) != 0 {
 		t.Fatal("preview probed")
 	}
-	args := map[string]any{"config": cfg, "request_id": "create-a"}
+	args := map[string]any{"config": cfg, "request_id": "create-a", "plan_token": preview.Data["plan_token"]}
 	created := callMCP(t, c, "service_create", args, "")
 	if created.ServiceID <= 0 || created.Version == "" || created.OperationID == "" {
 		t.Fatalf("missing change %+v", created)
@@ -182,7 +218,11 @@ func TestMCPServiceLifecycle(t *testing.T) {
 	if restored.Version == changed.Version {
 		t.Fatal("no new version on restore")
 	}
-	disabled := callMCP(t, c, "service_disable", map[string]any{"service_id": id, "version": restored.Version, "request_id": "disable-a"}, "")
+	check := callMCP(t, c, "service_preview", map[string]any{"action": "disable", "service_id": id, "version": restored.Version}, "")
+	if check.Data["connection_impact"] != true {
+		t.Fatal("missing impact")
+	}
+	disabled := callMCP(t, c, "service_disable", map[string]any{"service_id": id, "version": restored.Version, "request_id": "disable-a", "plan_token": check.Data["plan_token"]}, "")
 	callMCP(t, c, "service_enable", map[string]any{"service_id": id, "version": disabled.Version, "request_id": "enable-a"}, "")
 	task := callMCP(t, c, "service_diagnose", map[string]any{"service_id": id}, "")
 	callMCP(t, c, "diagnosis_get", map[string]any{"service_id": id, "task_id": task.TaskID}, "")

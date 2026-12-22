@@ -147,7 +147,14 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 	var plan service.ServicePreview
 	var err error
 	var apply func(context.Context) (service.ServiceMutationResult, error)
-	switch call.Tool {
+	tool := call.Tool
+	if tool == "service_preview" && call.PreviewAction != "" {
+		tool = "service_" + call.PreviewAction
+		if strings.HasPrefix(call.PreviewAction, "cutover_") {
+			tool = call.PreviewAction
+		}
+	}
+	switch tool {
 	case "service_create", "service_update", "service_preview", "service_migrate":
 		if call.Config == nil {
 			return m.Result{}, m.ErrInvalid
@@ -176,7 +183,7 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 			return api.Restore(ctx, id, call.HistoryID)
 		}
 	case "service_enable", "service_disable", "service_retry", "cutover_complete", "cutover_cancel":
-		action := strings.Replace(strings.TrimPrefix(call.Tool, "service_"), "_", "/", 1)
+		action := strings.Replace(strings.TrimPrefix(tool, "service_"), "_", "/", 1)
 		plan, err = api.PreviewAction(ctx, id, action, service.ServicePatch{})
 		apply = func(ctx context.Context) (service.ServiceMutationResult, error) {
 			switch action {
@@ -216,7 +223,7 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 		}
 	}
 	if existing != nil {
-		ok, err := b.visible(ctx, a, c, service.ServiceView{Service: candidate})
+		ok, err := b.visible(ctx, a, c, service.ServiceView{Service: candidate, Version: v.Version})
 		if err != nil || !ok {
 			return m.Result{}, m.ErrForbidden
 		}
@@ -228,7 +235,11 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 			data["retiring_entry"] = mcpConfig(*retiring)
 		}
 	}
+	if call.PlanToken != "" && call.PlanToken != plan.PlanToken {
+		return m.Result{}, m.ErrConflict
+	}
 	if call.Action == m.Preview {
+		data["plan_token"] = plan.PlanToken
 		return m.Result{Status: "valid", Summary: "Offline plan. Reachability remains unverified.", Version: plan.Version, Data: data}, nil
 	}
 	if err := call.Check(ctx); err != nil {

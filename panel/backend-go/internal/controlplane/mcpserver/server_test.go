@@ -5,6 +5,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -143,6 +144,21 @@ func invoke(t *testing.T, c *mcp.ClientSession, tool string, params map[string]a
 		t.Fatalf("bad envelope %s", data)
 	}
 	return reply
+}
+
+func TestMCPIssuerBoundary(t *testing.T) {
+	s := testServer(t, ":memory:", new(testBackend))
+	issued := issue(t, s, Read)
+	for _, action := range []string{"rotate", "revoke", "restrict"} {
+		if _, err := s.change(t.Context(), "other-admin", issued.Client.ID, action, issued.Client.Grant); !errors.Is(err, ErrForbidden) {
+			t.Fatal("cross-issuer", action, err)
+		}
+	}
+	next := issued.Client.Grant
+	next.AgentIDs = nil
+	if next.narrows(issued.Client.Grant) {
+		t.Fatal("removing node restriction broadens access")
+	}
 }
 
 func TestMCPAuthenticationAndLiveRevocation(t *testing.T) {

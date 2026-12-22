@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +43,10 @@ func (d *Dependencies) mountMCP(mux *http.ServeMux) {
 func (d Dependencies) handleMCPAdmin(w http.ResponseWriter, r *http.Request) {
 	actor, ok := actorFromRequest(r)
 	if !ok || !actor.Has(authz.PermissionSystemAdmin) {
+		writeAccessError(w, authz.ErrForbidden)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/settings") && r.Method != http.MethodGet && !actor.Has(authz.PermissionAll) {
 		writeAccessError(w, authz.ErrForbidden)
 		return
 	}
@@ -95,7 +100,62 @@ func (b *mcpBackend) group(ctx context.Context, a authz.Actor, c m.Client, kind,
 	return g, nil
 }
 
+// Pin explicit selections to the creation generation. Group grants remain dynamic.
+func (b *mcpBackend) BindGrant(ctx context.Context, issuer string, g m.Grant) (map[int]string, error) {
+	c := m.Client{IssuerID: issuer, Grant: g}
+	a, err := b.actor(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	allowed, err := b.AllowedActions(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	for _, action := range g.Actions {
+		if !slices.Contains(allowed, action) {
+			return nil, m.ErrForbidden
+		}
+	}
+	for _, group := range g.ResourceGroups {
+		if !a.CanAccessGroup(group) {
+			return nil, m.ErrForbidden
+		}
+	}
+	for _, agent := range g.AgentIDs {
+		if _, err := b.group(ctx, a, c, "agent", agent); err != nil {
+			return nil, err
+		}
+	}
+	c.Generations = map[int]string{}
+	for _, id := range g.ServiceIDs {
+		v, err := b.d.ServiceService.Get(ctx, id)
+		if err != nil {
+			return nil, m.ErrForbidden
+		}
+		gen, _, ok := strings.Cut(v.Version, ".")
+		if !ok || gen == "" {
+			return nil, m.ErrForbidden
+		}
+		c.Generations[id] = gen
+		ok, err = b.visible(ctx, a, c, v)
+		if err != nil || !ok {
+			return nil, m.ErrForbidden
+		}
+	}
+	return c.Generations, nil
+}
+
 func (b *mcpBackend) visible(ctx context.Context, a authz.Actor, c m.Client, v service.ServiceView) (bool, error) {
+	if len(c.ServiceIDs) > 0 {
+		version := v.Version
+		if version == "" {
+			version = v.ConfigVersion
+		}
+		gen, _, ok := strings.Cut(version, ".")
+		if !ok || gen == "" || gen != c.Generations[v.ID] {
+			return false, nil
+		}
+	}
 	kind := "http_rule"
 	if v.Kind == storage.ServiceKindPort {
 		kind = "l4_rule"
@@ -162,12 +222,15 @@ func (b *mcpBackend) Authorize(ctx context.Context, c m.Client, call m.Call) err
 	if !c.Allows(call.Action) || !a.Has(authz.PermissionSystemAdmin) {
 		return m.ErrForbidden
 	}
+	if call.ReceiptAction == m.Create {
+		c.ServiceIDs = nil
+	}
 	if call.ServiceID > 0 {
 		v, err := b.view(ctx, a, c, call.ServiceID)
 		if err != nil {
 			return err
 		}
-		if call.Action != m.Read && call.Action != m.Logs && call.Action != m.Preview {
+		if call.Tool != "operation_get" && call.Action != m.Read && call.Action != m.Logs && call.Action != m.Preview {
 			if !allowedServiceTargets(c, v.Service) {
 				return m.ErrForbidden
 			}
@@ -206,7 +269,7 @@ func allowedServiceTargets(c m.Client, s storage.Service) bool {
 	} else if !c.AllowsPorts(s.Entry.ListenPort, s.Entry.ListenPortEnd) {
 		return false
 	}
-	if s.Entry.ProxyEntryAuth != nil || s.EgressProfileID != nil {
+	if len(s.Backends) == 0 || strings.EqualFold(s.Entry.ListenMode, "proxy") || s.Entry.ProxyEntryAuth != nil || s.EgressProfileID != nil {
 		return false
 	}
 	for _, t := range s.Backends {

@@ -165,6 +165,18 @@ func (d Dependencies) handleAlertDeliveries(w http.ResponseWriter, r *http.Reque
 			writeAccessError(w, err)
 			return
 		}
+		// A backend delivery's target and summary identify its service even
+		// when all of its references have been filtered out.
+		if d.accessFilteringActive(r.Context()) {
+			visible := make([]service.AlertDelivery, 0, len(deliveries))
+			for _, item := range deliveries {
+				if (item.EventType == service.AlertEventBackendUnhealthy || item.EventType == service.AlertEventBackendRecovered) && len(item.AffectedServices) == 0 {
+					continue
+				}
+				visible = append(visible, item)
+			}
+			deliveries = visible
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":         true,
 			"deliveries": deliveries,

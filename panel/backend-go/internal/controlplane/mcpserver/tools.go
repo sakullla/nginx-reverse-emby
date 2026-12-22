@@ -44,7 +44,7 @@ func toolCatalog() map[string]toolSpec {
 	config["minProperties"] = 1
 	entry := object(schema{"entry_agent_id": id, "cutover_mode": config["properties"].(schema)["cutover_mode"]}, "entry_agent_id", "cutover_mode")
 	properties := schema{
-		"query": text, "kind": kind, "status": id, "tag": text, "from": text, "to": text,
+		"plan_token": text, "action": schema{"type": "string", "enum": []string{"enable", "disable", "retry", "cutover_complete", "cutover_cancel", "restore"}}, "query": text, "kind": kind, "status": id, "tag": text, "from": text, "to": text,
 		"service_id": schema{"type": "integer", "minimum": 1},
 		"version":    text, "request_id": id, "operation_id": id, "task_id": id, "history_id": id,
 		"config": config, "page": schema{"type": "integer", "minimum": 1, "maximum": 1000000},
@@ -53,6 +53,7 @@ func toolCatalog() map[string]toolSpec {
 	specs := map[string]toolSpec{}
 	add := func(name, action, description, required, optional string, write bool) {
 		if write {
+			optional += " plan_token"
 			required += " request_id"
 			if action != Create {
 				required += " version"
@@ -94,7 +95,7 @@ func toolCatalog() map[string]toolSpec {
 	add("service_logs", Logs, "Read bounded, sanitized evidence. Times use RFC3339.", "service_id from to", "page page_size", false)
 	add("service_diagnose", Diagnose, "Diagnose the configured service targets.", "service_id", "", false)
 	add("diagnosis_get", Diagnose, "Read diagnostic status for this service.", "service_id task_id", "", false)
-	add("service_preview", Preview, "Preview differences offline. Omit service_id to preview creation.", "config", "service_id version", false)
+	add("service_preview", Preview, "Offline preview. Supply config for publish/update, or action and service_id for lifecycle actions. Return plan_token to bind the write to this plan.", "", "config service_id version action history_id", false)
 	add("service_create", Create, "Publish web or port. Include kind, resource_group_id, entry_agent_id, backends and frontend_url or protocol/listen_port.", "config", "", true)
 	add("service_update", Update, "Update supplied fields only. Use service_migrate to move the entry.", "service_id config", "", true)
 	add("service_enable", Enable, "Enable an existing service.", "service_id", "", true)
@@ -127,6 +128,11 @@ func (spec toolSpec) parse(raw json.RawMessage) (Call, error) {
 	}
 	call.Tool = spec.tool.Name
 	call.Action = spec.action
+	if call.Tool == "service_preview" {
+		if (call.Config == nil) == (call.PreviewAction == "") || call.PreviewAction != "" && call.ServiceID == 0 || (call.PreviewAction == "restore") != (call.HistoryID != "") {
+			return Call{}, ErrInvalid
+		}
+	}
 	if call.Tool == "operation_get" && (call.RequestID == "") == (call.OperationID == "") {
 		return Call{}, ErrInvalid
 	}

@@ -215,9 +215,24 @@ func (c Client) AllowsTarget(t Target) bool {
 
 // Validate the requested subset before the backend reads or probes anything.
 // Authorize must separately check existing and derived fields of the service.
+func (c Client) permitsTool(tool, action string) bool {
+	if c.Allows(action) {
+		return true
+	}
+	if tool == "operation_get" {
+		for _, a := range c.Actions {
+			switch a {
+			case Create, Update, Enable, Disable, Retry, Cutover, Restore:
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c Client) permitInput(call Call) error {
-	if !c.Allows(call.Action) ||
-		call.ServiceID > 0 && len(c.ServiceIDs) > 0 && !slices.Contains(c.ServiceIDs, call.ServiceID) {
+	if !c.permitsTool(call.Tool, call.Action) ||
+		call.ReceiptAction != Create && call.ServiceID > 0 && len(c.ServiceIDs) > 0 && !slices.Contains(c.ServiceIDs, call.ServiceID) {
 		return ErrForbidden
 	}
 	cfg := call.Config

@@ -26,19 +26,25 @@ type settingRow struct {
 func (settingRow) TableName() string { return "mcp_settings" }
 
 type clientRow struct {
-	ID         string `gorm:"primaryKey;size:48"`
-	IssuerID   string `gorm:"size:128;index"`
-	Digest     string `gorm:"size:64;uniqueIndex"`
-	Scope      string `gorm:"type:text;not null"`
-	CreatedAt  time.Time
-	LastUsedAt *time.Time
-	RevokedAt  *time.Time
+	ID          string `gorm:"primaryKey;size:48"`
+	IssuerID    string `gorm:"size:128;index"`
+	Digest      string `gorm:"size:64;uniqueIndex"`
+	Generations string `gorm:"type:text"`
+	Scope       string `gorm:"type:text;not null"`
+	CreatedAt   time.Time
+	LastUsedAt  *time.Time
+	RevokedAt   *time.Time
 }
 
 func (clientRow) TableName() string { return "mcp_clients" }
 
 func (row clientRow) client() (Client, error) {
 	c := Client{ID: row.ID, IssuerID: row.IssuerID, CreatedAt: row.CreatedAt, LastUsedAt: row.LastUsedAt, RevokedAt: row.RevokedAt}
+	if row.Generations != "" {
+		if err := json.Unmarshal([]byte(row.Generations), &c.Generations); err != nil {
+			return Client{}, err
+		}
+	}
 	err := json.Unmarshal([]byte(row.Scope), &c.Grant)
 	return c, err
 }
@@ -151,6 +157,20 @@ type Issued struct {
 	Token  string `json:"token,omitempty"`
 }
 
+func (s *Server) bindGrant(ctx context.Context, actor string, g Grant) (string, error) {
+	if binder, ok := s.backend.(interface {
+		BindGrant(context.Context, string, Grant) (map[int]string, error)
+	}); ok {
+		pins, err := binder.BindGrant(ctx, actor, g)
+		if err != nil {
+			return "", err
+		}
+		data, err := json.Marshal(pins)
+		return string(data), err
+	}
+	return "", nil
+}
+
 func (s *Server) Issue(ctx context.Context, actor string, grant Grant) (Issued, error) {
 	if actor == "" {
 		return Issued{}, ErrForbidden
@@ -158,12 +178,16 @@ func (s *Server) Issue(ctx context.Context, actor string, grant Grant) (Issued, 
 	if err := grant.normalize(time.Now()); err != nil {
 		return Issued{}, err
 	}
+	pins, err := s.bindGrant(ctx, actor, grant)
+	if err != nil {
+		return Issued{}, err
+	}
 	scope, err := json.Marshal(grant)
 	if err != nil {
 		return Issued{}, err
 	}
 	secret := token()
-	row := clientRow{ID: newID("cli_"), IssuerID: actor, Digest: digest(secret), Scope: string(scope)}
+	row := clientRow{Generations: pins, ID: newID("cli_"), IssuerID: actor, Digest: digest(secret), Scope: string(scope)}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
 			return err
@@ -181,11 +205,22 @@ func (s *Server) change(ctx context.Context, actor, id, action string, next Gran
 	if actor == "" {
 		return Issued{}, ErrForbidden
 	}
+	var pins string
+	if action == "restrict" {
+		if err := next.normalize(time.Now()); err != nil {
+			return Issued{}, err
+		}
+		var err error
+		pins, err = s.bindGrant(ctx, actor, next)
+		if err != nil {
+			return Issued{}, err
+		}
+	}
 	var result Issued
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row clientRow
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&row).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) || row.RevokedAt != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) || row.RevokedAt != nil || err == nil && row.IssuerID != actor {
 			return ErrForbidden
 		}
 		if err != nil {
@@ -217,6 +252,18 @@ func (s *Server) change(ctx context.Context, actor, id, action string, next Gran
 			buf, err := json.Marshal(next)
 			if err != nil {
 				return err
+			}
+			if pins != "" {
+				var nextPins map[int]string
+				if json.Unmarshal([]byte(pins), &nextPins) != nil {
+					return ErrUnavailable
+				}
+				for id, pin := range nextPins {
+					if len(c.ServiceIDs) > 0 && c.Generations[id] != pin {
+						return ErrForbidden
+					}
+				}
+				updates["generations"] = pins
 			}
 			updates["scope"] = string(buf)
 			c.Grant = next
