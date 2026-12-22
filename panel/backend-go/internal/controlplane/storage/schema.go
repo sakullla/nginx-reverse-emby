@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -169,6 +170,17 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 	}
 	if err := backfillSecurityResourceOwnershipAndQuota(ctx, db); err != nil {
 		return err
+	}
+	for _, model := range []any{&RelayListenerRow{}, &EgressProfileRow{}} {
+		var ids []int
+		if err := tx.Model(model).Where("service_identity = ?", "").Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := tx.Model(model).Where("id = ? AND service_identity = ?", id, "").Update("service_identity", rand.Text()).Error; err != nil {
+				return err
+			}
+		}
 	}
 	if err := backfillServiceHistory(tx); err != nil {
 		return err

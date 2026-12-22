@@ -218,4 +218,87 @@ func TestServiceHistoryRefusesChangedCredentialsAndStaleBatch(t *testing.T) {
 	if err != nil || len(repeated.Items) != 2 || repeated.Items[0].OK || !repeated.Items[1].OK || result.Items[1].Operation.ID != repeated.Items[1].Operation.ID {
 		t.Fatalf("repeated batch: %v %+v", err, repeated)
 	}
+	for _, ids := range [][]int{{a.Service.ID}, {b.Service.ID, a.Service.ID}} {
+		changed := ServiceBatchInput{IDs: ids, Action: "disable", Versions: map[int]string{a.Service.ID: newer.Service.Version, b.Service.ID: b.Service.Version}}
+		if _, err := svc.Batch(batchCtx, changed); !errors.Is(err, ErrConflict) {
+			t.Fatalf("changed batch: %v", err)
+		}
+	}
+	if after, _, err := store.GetService(ctx, a.Service.ID); err != nil || !after.Enabled || after.ConfigVersion != newer.Service.Version {
+		t.Fatal("changed batch partially executed")
+	}
+}
+
+func TestServiceHistoryRejectsRecreatedDependencyAndNoopRestore(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite service history")
+	}
+	t.Parallel()
+	db, err := newServiceSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := WithSystemMutationPrincipal(context.Background(), "operator")
+	svc := NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{Store: db, Agents: &scAgents{agents: map[string]AgentSummary{"local": {ID: "local", Status: "online", IsLocal: true}}}})
+	id := 1
+	profile := []storage.EgressProfileRow{{ID: id, Name: "original", Type: "direct", Enabled: true}}
+	if err := db.SaveEgressProfiles(ctx, profile); err != nil {
+		t.Fatal(err)
+	}
+	input := webInput("local", "", "http://restore.example", "http://127.0.0.1:9000")
+	input.EgressProfileID = &id
+	initial, err := svc.Create(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := initial.Service.ID
+	checked, err := svc.Patch(WithServiceVersion(ctx, initial.Service.Version), sid, ServicePatch{ClientCheck: &ServiceClientCheckInput{Confirmed: true, Note: "private-note"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject := func(version, reason string) {
+		t.Helper()
+		history, err := svc.History(ctx, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(history)
+		if strings.Contains(string(raw), "private-note") {
+			t.Fatal("client note leaked")
+		}
+		item := history.Items[len(history.Items)-1]
+		if item.Restorable || item.Reason != reason {
+			t.Fatalf("incorrect reason: %+v", item)
+		}
+		write := WithServiceVersion(ctx, version)
+		if _, err := svc.PreviewRestore(write, sid, item.Version); !errors.Is(err, ErrConflict) {
+			t.Fatalf("preview: %v", err)
+		}
+		if _, err := svc.Restore(write, sid, item.Version); !errors.Is(err, ErrConflict) {
+			t.Fatalf("restore: %v", err)
+		}
+		if after, _, err := db.GetService(ctx, sid); err != nil || after.ConfigVersion != version {
+			t.Fatal("rejected restore mutated service")
+		}
+	}
+	reject(checked.Service.Version, "no_restorable_changes")
+	input.EgressProfileID = nil
+	direct, err := svc.Update(WithServiceVersion(ctx, checked.Service.Version), sid, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveEgressProfiles(ctx, profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PreviewRestore(WithServiceVersion(ctx, direct.Service.Version), sid, initial.Service.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveEgressProfiles(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveEgressProfiles(ctx, profile); err != nil {
+		t.Fatal(err)
+	}
+	reject(direct.Service.Version, "dependency_changed")
 }

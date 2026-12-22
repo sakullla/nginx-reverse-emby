@@ -235,11 +235,28 @@ func (d Dependencies) handleServicePreview(w http.ResponseWriter, r *http.Reques
 		}
 		id = &parsed
 	}
-	var input service.ServiceInput
-	if !readServiceJSON(w, r, &input) {
-		return
+	var preview service.ServicePreview
+	var err error
+	if action := strings.TrimSpace(r.URL.Query().Get("action")); action != "" {
+		api, ok := d.ServiceService.(interface {
+			PreviewAction(context.Context, int, string, service.ServicePatch) (service.ServicePreview, error)
+		})
+		if !ok || id == nil {
+			writeJSON(w, http.StatusBadRequest, errorPayload("action preview requires a service id"))
+			return
+		}
+		var patch service.ServicePatch
+		if !readServiceJSON(w, r, &patch) {
+			return
+		}
+		preview, err = api.PreviewAction(serviceChangeContext(r, true), *id, action, patch)
+	} else {
+		var input service.ServiceInput
+		if !readServiceJSON(w, r, &input) {
+			return
+		}
+		preview, err = d.ServiceService.Preview(serviceChangeContext(r, false), id, input)
 	}
-	preview, err := d.ServiceService.Preview(serviceChangeContext(r, false), id, input)
 	if err != nil {
 		writeServiceError(w, err)
 		return

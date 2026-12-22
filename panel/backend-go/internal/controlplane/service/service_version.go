@@ -128,7 +128,89 @@ func servicePlanToken(plan *servicePlan, facts *serviceFacts) string {
 		provisional.Name = ""
 		listener = &provisional
 	}
-	return serviceDigest([]any{before, plan.inputDigest, impact, plan.path.Mode, plan.path.Determined, listener, plan.certificate, plan.cutover, listeners, profiles})
+	dependencies, _ := storage.ServiceDependencyDigest(plan.service, listeners, profiles)
+	// A full edit preview and a PATCH of the same metadata or enabled flag
+	// describe the same mutation. Bind client notes without exposing them.
+	input := plan.inputDigest
+	if plan.previous != nil && plan.action == "" {
+		simple := true
+		for _, field := range impact.ChangedFields {
+			switch field {
+			case "name", "tags", "enabled", "client_check":
+			default:
+				simple = false
+			}
+		}
+		if simple {
+			input = ""
+			if check := plan.service.State.ClientCheck; check != nil {
+				input = serviceDigest([]any{check.Confirmed, check.Note})
+			}
+		}
+	}
+	return serviceDigest([]any{before, plan.action, input, impact, plan.path.Mode, plan.path.Determined, listener, plan.certificate, plan.cutover, listeners, profiles, dependencies})
+}
+
+func serviceActionPlan(facts *serviceFacts, previous, next storage.Service, action string) *servicePlan {
+	path := serviceObservedPath(next, facts)
+	plan := &servicePlan{
+		previous: &previous, service: next, action: action,
+		path: ServicePathPlan{Mode: path.Mode, Requested: path.Requested, Determined: path.Determined, Summary: path.Summary,
+			Reason: path.Reason, EntryAgentID: next.EntryAgentID, ServiceAgentID: next.ServiceAgentID, DialAgentID: next.EntryAgentID},
+	}
+	if path.Mode == storage.ServicePathRelay {
+		plan.path.DialAgentID = next.ServiceAgentID
+	}
+	if action == "patch" {
+		plan.action = ""
+	}
+	if cutover := previous.State.Cutover; cutover != nil && cutover.Previous != nil {
+		plan.cutover = &ServiceCutoverPlan{Mode: cutover.Mode, FromAgentID: cutover.Previous.Config.EntryAgentID, ToAgentID: previous.EntryAgentID}
+	}
+	return plan
+}
+
+func (s *ServiceService) validateServiceAction(ctx context.Context, plan *servicePlan, facts *serviceFacts) error {
+	token, _ := ctx.Value(servicePlanKey{}).(string)
+	if token == "" {
+		return nil
+	}
+	fresh, err := s.loadFacts(ctx)
+	if err != nil {
+		return err
+	}
+	return validatePlannedChange(ctx, plan, facts, fresh)
+}
+
+// PreviewAction uses the same candidate as the corresponding partial write.
+// It never replaces unspecified fields or converts a PATCH into a PUT.
+func (s *ServiceService) PreviewAction(ctx context.Context, id int, action string, patch ServicePatch) (ServicePreview, error) {
+	previous, facts, err := s.loadService(ctx, id)
+	if err != nil {
+		return ServicePreview{}, err
+	}
+	if serviceIsDeleting(previous) {
+		return ServicePreview{}, newConflictError("service %d is being deleted", id)
+	}
+	var plan *servicePlan
+	switch action {
+	case "patch", "enable", "disable":
+		if action != "patch" {
+			enabled := action == "enable"
+			patch = ServicePatch{Enabled: &enabled}
+		}
+		plan, err = s.patchPlan(ctx, facts, previous, patch, true)
+	case "retry":
+		plan, err = s.plan(ctx, facts, planRequest{input: serviceInputFromService(previous), previous: &previous, id: id, retry: true, dryRun: true})
+	case "cutover/complete", "cutover/cancel":
+		plan, err = s.cutoverActionPlan(facts, previous, action)
+	default:
+		return ServicePreview{}, ErrInvalidArgument
+	}
+	if err != nil {
+		return ServicePreview{}, err
+	}
+	return buildServicePreview(plan, facts), nil
 }
 
 func buildServicePreview(plan *servicePlan, facts *serviceFacts) ServicePreview {

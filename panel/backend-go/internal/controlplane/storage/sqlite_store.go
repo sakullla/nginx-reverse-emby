@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1674,11 +1675,13 @@ func (s *GormStore) SaveRelayListeners(ctx context.Context, agentID string, list
 
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing []RelayListenerRow
-		if err := tx.Select("id", "managed_by_service_id").Where("agent_id = ? AND managed_by_service_id IS NOT NULL", agentID).Find(&existing).Error; err != nil {
+		if err := tx.Select("id", "managed_by_service_id", "service_identity").Where("agent_id = ?", agentID).Find(&existing).Error; err != nil {
 			return err
 		}
+		identities := make(map[int]string, len(existing))
 		managedBy := make(map[int]*int, len(existing))
 		for _, row := range existing {
+			identities[row.ID] = row.ServiceIdentity
 			if row.ManagedByServiceID != nil && *row.ManagedByServiceID > 0 {
 				owner := *row.ManagedByServiceID
 				managedBy[row.ID] = &owner
@@ -1695,6 +1698,10 @@ func (s *GormStore) SaveRelayListeners(ctx context.Context, agentID string, list
 		rows := make([]RelayListenerRow, 0, len(listeners))
 		for _, row := range listeners {
 			row.AgentID = agentID
+			row.ServiceIdentity = identities[row.ID]
+			if row.ServiceIdentity == "" {
+				row.ServiceIdentity = rand.Text()
+			}
 			// Service ownership is managed by SetRelayListenerManagedBy. A caller
 			// rewriting the agent's listeners keeps the stored owner unless it
 			// names one explicitly.
@@ -1710,6 +1717,14 @@ func (s *GormStore) SaveRelayListeners(ctx context.Context, agentID string, list
 
 func (s *GormStore) SaveEgressProfiles(ctx context.Context, profiles []EgressProfileRow) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing []EgressProfileRow
+		if err := tx.Select("id", "service_identity").Find(&existing).Error; err != nil {
+			return err
+		}
+		identities := make(map[int]string, len(existing))
+		for _, row := range existing {
+			identities[row.ID] = row.ServiceIdentity
+		}
 		if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&EgressProfileRow{}).Error; err != nil {
 			return err
 		}
@@ -1720,6 +1735,10 @@ func (s *GormStore) SaveEgressProfiles(ctx context.Context, profiles []EgressPro
 
 		rows := make([]map[string]any, 0, len(profiles))
 		for _, row := range profiles {
+			row.ServiceIdentity = identities[row.ID]
+			if row.ServiceIdentity == "" {
+				row.ServiceIdentity = rand.Text()
+			}
 			rows = append(rows, egressProfileRowPayload(row))
 		}
 		return tx.Model(&EgressProfileRow{}).Create(&rows).Error
@@ -2200,13 +2219,14 @@ func normalizeEgressProfileRow(row *EgressProfileRow) {
 func egressProfileRowPayload(row EgressProfileRow) map[string]any {
 	normalizeEgressProfileRow(&row)
 	return map[string]any{
-		"id":          row.ID,
-		"name":        row.Name,
-		"type":        row.Type,
-		"proxy_url":   row.ProxyURL,
-		"enabled":     row.Enabled,
-		"description": row.Description,
-		"revision":    row.Revision,
+		"service_identity": row.ServiceIdentity,
+		"id":               row.ID,
+		"name":             row.Name,
+		"type":             row.Type,
+		"proxy_url":        row.ProxyURL,
+		"enabled":          row.Enabled,
+		"description":      row.Description,
+		"revision":         row.Revision,
 	}
 }
 

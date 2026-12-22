@@ -60,6 +60,7 @@ type VersionPolicyRow struct {
 }
 
 type RelayListenerRow struct {
+	ServiceIdentity         string `gorm:"size:64;not null;default:''" json:"-"`
 	ID                      int    `gorm:"column:id;primaryKey"`
 	AgentID                 string `gorm:"column:agent_id;index:idx_relay_listeners_agent"`
 	Name                    string `gorm:"column:name"`
@@ -87,13 +88,14 @@ type RelayListenerRow struct {
 }
 
 type EgressProfileRow struct {
-	ID          int    `gorm:"column:id;primaryKey;not null"`
-	Name        string `gorm:"column:name;not null"`
-	Type        string `gorm:"column:type;not null"`
-	ProxyURL    string `gorm:"column:proxy_url;not null;default:''"`
-	Enabled     bool   `gorm:"column:enabled;not null;default:1"`
-	Description string `gorm:"column:description;not null;default:''"`
-	Revision    int64  `gorm:"column:revision;not null;default:0"`
+	ServiceIdentity string `gorm:"size:64;not null;default:''" json:"-"`
+	ID              int    `gorm:"column:id;primaryKey;not null"`
+	Name            string `gorm:"column:name;not null"`
+	Type            string `gorm:"column:type;not null"`
+	ProxyURL        string `gorm:"column:proxy_url;not null;default:''"`
+	Enabled         bool   `gorm:"column:enabled;not null;default:1"`
+	Description     string `gorm:"column:description;not null;default:''"`
+	Revision        int64  `gorm:"column:revision;not null;default:0"`
 }
 
 type ManagedCertificateRow struct {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ServiceHistoryRow stores only a sanitized business snapshot. No historical
@@ -32,6 +33,7 @@ type ServiceHistoryRow struct {
 	CreatedAt         time.Time
 	ConfigJSON        string `gorm:"type:text;not null" json:"-"`
 	ProtectedDigest   string `gorm:"size:64" json:"-"`
+	DependencyDigest  string `gorm:"size:64" json:"-"`
 	ChangedFieldsJSON string `gorm:"type:text"`
 }
 
@@ -51,6 +53,18 @@ type ServiceChangeReceipt struct {
 type ServiceChange struct {
 	Action, Source, Actor, OperationID string
 	KeyHash, Fingerprint               string
+	RestoreVersion                     string
+}
+
+// BindServiceBatch reserves the original key before any item can run. The
+// batch receipt (service ID zero) survives deletion of individual members.
+func (s *GormStore) BindServiceBatch(ctx context.Context, key, fingerprint string) (bool, error) {
+	record := ServiceChangeReceipt{KeyHash: key, Fingerprint: fingerprint, OperationID: "batch"}
+	if err := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error; err != nil {
+		return false, err
+	}
+	stored, found, err := s.ServiceChangeReceipt(ctx, key)
+	return found && stored.OperationID == "batch" && stored.Fingerprint == fingerprint, err
 }
 
 var ErrServiceHistoryUnavailable = errors.New("service history unavailable")
@@ -176,7 +190,57 @@ func serviceVersionParts(version string) (string, int64, error) {
 	return gen, n, nil
 }
 
-func historySnapshot(s Service, change ServiceChange, fields []string) (ServiceHistoryRow, error) {
+// Shared dependencies are referenced by a lifetime identity. Rewriting the
+// same row set preserves it, whereas deleting and recreating an ID rotates it.
+// Service-owned relays are replanned from the business input on restore.
+func serviceSharedListeners(s Service) []int {
+	var ids []int
+	for _, layer := range ServiceRelayLayers(s) {
+		for _, id := range layer {
+			if id != s.Routing.ManagedListenerID {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+func ServiceDependencyDigest(s Service, listeners []RelayListenerRow, profiles []EgressProfileRow) (string, bool) {
+	hash := sha256.New()
+	if s.EgressProfileID != nil {
+		identity := ""
+		for _, profile := range profiles {
+			if profile.ID == *s.EgressProfileID {
+				identity = profile.ServiceIdentity
+				break
+			}
+		}
+		if identity == "" {
+			return "", false
+		}
+		fmt.Fprintf(hash, "egress:%d:%s\n", *s.EgressProfileID, identity)
+	}
+	ids := serviceSharedListeners(s)
+	for _, id := range ids {
+		identity := ""
+		for _, listener := range listeners {
+			if listener.ID == id {
+				identity = listener.ServiceIdentity
+				break
+			}
+		}
+		if identity == "" {
+			return "", false
+		}
+		fmt.Fprintf(hash, "relay:%d:%s\n", id, identity)
+	}
+	if len(ids) == 0 && s.EgressProfileID == nil {
+		return "", true
+	}
+	return hex.EncodeToString(hash.Sum(nil)), true
+}
+
+func historySnapshot(tx *gorm.DB, s Service, change ServiceChange, fields []string) (ServiceHistoryRow, error) {
 	gen, seq, err := serviceVersionParts(s.ConfigVersion)
 	if err != nil {
 		return ServiceHistoryRow{}, err
@@ -190,8 +254,28 @@ func historySnapshot(s Service, change ServiceChange, fields []string) (ServiceH
 		return ServiceHistoryRow{}, err
 	}
 	names, _ := json.Marshal(fields)
+	var listeners []RelayListenerRow
+	var profiles []EgressProfileRow
+	if ids := serviceSharedListeners(s); len(ids) > 0 {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "service_identity").Where("id IN ?", ids).Find(&listeners).Error; err != nil {
+			return ServiceHistoryRow{}, err
+		}
+	}
+	if s.EgressProfileID != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "service_identity").Where("id = ?", *s.EgressProfileID).Find(&profiles).Error; err != nil {
+			return ServiceHistoryRow{}, err
+		}
+	}
+	dependencies, valid := ServiceDependencyDigest(s, listeners, profiles)
+	if change.RestoreVersion != "" {
+		var target ServiceHistoryRow
+		if err := tx.Where("version = ? AND service_id = ? AND generation = ?", change.RestoreVersion, s.ID, gen).Take(&target).Error; err != nil || !valid || target.DependencyDigest != dependencies {
+			return ServiceHistoryRow{}, ErrServiceChanged
+		}
+	}
 	return ServiceHistoryRow{
-		Version: s.ConfigVersion, ServiceID: s.ID, Generation: gen, Sequence: seq,
+		DependencyDigest: dependencies,
+		Version:          s.ConfigVersion, ServiceID: s.ID, Generation: gen, Sequence: seq,
 		Action: change.Action, Source: change.Source, Actor: change.Actor, OperationID: change.OperationID,
 		ConfigJSON: string(data), ProtectedDigest: digest, ChangedFieldsJSON: string(names), CreatedAt: time.Now().UTC(),
 	}, nil
@@ -216,7 +300,7 @@ func backfillServiceHistory(db *gorm.DB) error {
 				if result.RowsAffected == 0 {
 					continue
 				}
-				snapshot, err := historySnapshot(current, ServiceChange{Source: "system", Action: "service.baseline"}, []string{})
+				snapshot, err := historySnapshot(tx, current, ServiceChange{Source: "system", Action: "service.baseline"}, []string{})
 				if err != nil {
 					return err
 				}
@@ -281,7 +365,7 @@ func recordServiceChange(tx *gorm.DB, previous Service, next *Service, change Se
 	fields := ServiceHistoryFields(previous, *next)
 	if previous.ID == 0 || len(fields) > 0 {
 		next.ConfigVersion = gen + "." + strconv.FormatInt(seq+1, 10)
-		snapshot, err := historySnapshot(*next, change, fields)
+		snapshot, err := historySnapshot(tx, *next, change, fields)
 		if err != nil {
 			return err
 		}

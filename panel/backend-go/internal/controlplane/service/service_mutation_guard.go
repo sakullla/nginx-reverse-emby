@@ -13,6 +13,23 @@ import (
 type serviceChangeKey struct{}
 type serviceRestoreKey struct{}
 
+func (s *ServiceService) bindServiceBatch(ctx context.Context, batch ServiceBatchInput) error {
+	scope, key, requested := revision.MutationIdempotencyFromContext(ctx)
+	db, ok := s.store.(*storage.GormStore)
+	if !requested || !ok {
+		return nil
+	}
+	fingerprint := serviceDigest([]any{"service.batch", batch, revision.MutationHTTPRequestFingerprintFromContext(ctx)})
+	bound, err := db.BindServiceBatch(ctx, serviceDigest([]string{scope, key}), fingerprint)
+	if err != nil {
+		return err
+	}
+	if !bound {
+		return newConflictError("idempotency key was already used with a different request")
+	}
+	return nil
+}
+
 func serviceBatchItemContext(ctx context.Context, id int) context.Context {
 	scope, key, ok := revision.MutationIdempotencyFromContext(ctx)
 	if !ok {
@@ -39,8 +56,11 @@ func serviceChange(ctx context.Context, action string, runtime bool) storage.Ser
 		}
 	}
 	change.Action = action
-	if _, ok := ctx.Value(serviceRestoreKey{}).(string); ok {
+	if version, ok := ctx.Value(serviceRestoreKey{}).(string); ok {
 		change.Action = "service.restore"
+		if version != ServiceUnpublishedVersion {
+			change.RestoreVersion = version
+		}
 	}
 	if runtime {
 		change.OperationID = "op-" + rand.Text()

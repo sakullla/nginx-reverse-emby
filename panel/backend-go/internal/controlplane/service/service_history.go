@@ -44,7 +44,7 @@ const (
 
 var ErrServiceHistoryUnavailable = storage.ErrServiceHistoryUnavailable
 
-func serviceRestoreBlock(current storage.Service, currentDigest string, row storage.ServiceHistoryRow) string {
+func serviceRestoreBlock(current storage.Service, currentDigest string, row storage.ServiceHistoryRow, target storage.Service, facts *serviceFacts) string {
 	switch {
 	case row.Version == current.ConfigVersion:
 		return "current_version"
@@ -57,7 +57,38 @@ func serviceRestoreBlock(current storage.Service, currentDigest string, row stor
 	case row.Action == "service.delete":
 		return "deletion"
 	}
+	dependencies, valid := storage.ServiceDependencyDigest(target, facts.listenerRows, facts.egressProfiles)
+	if !valid || dependencies != row.DependencyDigest {
+		return "dependency_changed"
+	}
+	if !serviceRestorableChange(current, target) {
+		return "no_restorable_changes"
+	}
 	return ""
+}
+
+func serviceRestorableChange(current, target storage.Service) bool {
+	business := func(s storage.Service) storage.Service {
+		config, _ := storage.ServiceHistoryConfig(s)
+		if config.Routing.ManagedListenerID > 0 || config.Routing.PathMode == storage.ServicePathAuto {
+			config.Routing.ManagedListenerID = 0
+			config.Routing.RelayLayers = nil
+		}
+		return config
+	}
+	return len(storage.ServiceHistoryFields(business(current), business(target))) != 0
+}
+
+func (s *ServiceService) historyDependencies(ctx context.Context) (*serviceFacts, error) {
+	listeners, err := s.store.ListRelayListeners(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := s.store.ListEgressProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &serviceFacts{listenerRows: listeners, egressProfiles: profiles}, nil
 }
 
 func (s *ServiceService) History(ctx context.Context, id int) (ServiceHistory, error) {
@@ -99,6 +130,10 @@ func (s *ServiceService) History(ctx context.Context, id int) (ServiceHistory, e
 	}
 	history := ServiceHistory{CurrentVersion: current.ConfigVersion, EarliestVersion: rows[len(rows)-1].Version, Retention: "until_service_deleted", Items: make([]ServiceHistoryItem, 0, len(rows))}
 	_, digest := storage.ServiceHistoryConfig(current)
+	facts, err := s.historyDependencies(ctx)
+	if err != nil {
+		return ServiceHistory{}, err
+	}
 	for _, row := range rows {
 		item := ServiceHistoryItem{Version: row.Version, Action: row.Action, Source: row.Source, Actor: row.Actor, CreatedAt: row.CreatedAt, OperationID: row.OperationID, Status: "saved", Nodes: []ServiceHistoryNode{}}
 		if status := statuses[row.OperationID]; status != "" {
@@ -114,7 +149,7 @@ func (s *ServiceService) History(ctx context.Context, id int) (ServiceHistory, e
 			return ServiceHistory{}, ErrServiceHistoryUnavailable
 		}
 		item.Config, _ = storage.ServiceHistoryConfig(item.Config)
-		item.Reason = serviceRestoreBlock(current, digest, row)
+		item.Reason = serviceRestoreBlock(current, digest, row, item.Config, facts)
 		item.Restorable = item.Reason == ""
 		history.Items = append(history.Items, item)
 	}
@@ -146,6 +181,9 @@ func (s *ServiceService) restoreInput(ctx context.Context, id int, version strin
 		return ServiceInput{}, newConflictError("complete or cancel the entry cutover or wait for deletion before restoring")
 	}
 	if version == ServiceUnpublishedVersion {
+		if !current.Enabled {
+			return ServiceInput{}, newConflictError("service is already unpublished (no_restorable_changes)")
+		}
 		current.Enabled = false
 		return serviceInputFromService(current), nil
 	}
@@ -157,14 +195,18 @@ func (s *ServiceService) restoreInput(ctx context.Context, id int, version strin
 		return ServiceInput{}, ErrServiceNotFound
 	}
 	safe, digest := storage.ServiceHistoryConfig(current)
-	if reason := serviceRestoreBlock(current, digest, row); reason != "" {
-		return ServiceInput{}, newConflictError("cannot restore this version (%s); review the current settings and supply any required credentials", reason)
-	}
 	var target storage.Service
 	if err := json.Unmarshal([]byte(row.ConfigJSON), &target); err != nil || target.ID != current.ID || target.Kind != current.Kind {
 		return ServiceInput{}, ErrServiceHistoryUnavailable
 	}
 	target, _ = storage.ServiceHistoryConfig(target)
+	facts, err := s.historyDependencies(ctx)
+	if err != nil {
+		return ServiceInput{}, err
+	}
+	if reason := serviceRestoreBlock(current, digest, row, target, facts); reason != "" {
+		return ServiceInput{}, newConflictError("cannot restore this version (%s); review the current configuration, referenced resources and credentials", reason)
+	}
 	// Protected inputs may only come from the live version and may not be
 	// redirected to a different backend carrying old credentials.
 	if current.Entry.FrontendURL != safe.Entry.FrontendURL {

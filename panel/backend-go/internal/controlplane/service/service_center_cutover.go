@@ -24,15 +24,12 @@ func (s *ServiceService) CompleteCutover(ctx context.Context, id int) (ServiceMu
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	if service.State.Cutover == nil || service.State.Cutover.Previous == nil {
-		return ServiceMutationResult{}, newConflictError("service %d has no entry cutover to complete", id)
+	plan, err := s.cutoverActionPlan(facts, service, "cutover/complete")
+	if err != nil {
+		return ServiceMutationResult{}, err
 	}
-	ready, failure := s.newEntryReady(service, facts)
-	if failure != "" {
-		return ServiceMutationResult{}, newConflictError("the old entry keeps serving because %s", failure)
-	}
-	if !ready {
-		return ServiceMutationResult{}, newConflictError("the new entry is not live yet; the old entry keeps serving")
+	if err := s.validateServiceAction(ctx, plan, facts); err != nil {
+		return ServiceMutationResult{}, err
 	}
 	retired, operation, err := s.retirePrevious(ctx, facts, service, "service.cutover.complete")
 	if err != nil {
@@ -57,9 +54,30 @@ func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMuta
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
+	plan, err := s.cutoverActionPlan(facts, service, "cutover/cancel")
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if err := s.validateServiceAction(ctx, plan, facts); err != nil {
+		return ServiceMutationResult{}, err
+	}
+	return s.cancelCutover(ctx, facts, service, plan.service)
+}
+
+func (s *ServiceService) cutoverActionPlan(facts *serviceFacts, service storage.Service, action string) (*servicePlan, error) {
 	cutover := service.State.Cutover
 	if cutover == nil || cutover.Previous == nil {
-		return ServiceMutationResult{}, newConflictError("service %d has no entry cutover to cancel", id)
+		return nil, newConflictError("service %d has no entry cutover", service.ID)
+	}
+	if action == "cutover/complete" {
+		ready, failure := s.newEntryReady(service, facts)
+		if failure != "" {
+			return nil, newConflictError("the old entry keeps serving because %s", failure)
+		}
+		if !ready {
+			return nil, newConflictError("the new entry is not live yet; the old entry keeps serving")
+		}
+		return serviceActionPlan(facts, service, s.retiringEntry(service), action), nil
 	}
 	previous := cutover.Previous
 	restored := cloneService(previous.Config)
@@ -86,6 +104,11 @@ func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMuta
 		restored.Revision = 0
 	}
 
+	return serviceActionPlan(facts, service, restored, action), nil
+}
+
+func (s *ServiceService) cancelCutover(ctx context.Context, facts *serviceFacts, service, restored storage.Service) (ServiceMutationResult, error) {
+	id := service.ID
 	targets := serviceChangedTargets(&service, restored, facts)
 	if len(targets) == 0 {
 		targets = []string{service.EntryAgentID}
@@ -120,15 +143,21 @@ func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMuta
 	return ServiceMutationResult{Service: s.present(saved, refreshed), Operation: &operation}, nil
 }
 
-// retirePrevious removes the old entry of a cutover in its own revision and
-// tracks that revision until the old node applied it (phase retiring).
-func (s *ServiceService) retirePrevious(ctx context.Context, facts *serviceFacts, service storage.Service, kind string) (storage.Service, *ServiceOperation, error) {
+func (s *ServiceService) retiringEntry(service storage.Service) storage.Service {
 	cutover := service.State.Cutover
 	next := cloneService(service)
 	next.State.Cutover = &storage.ServiceCutover{
 		Mode: cutover.Mode, Phase: storage.ServiceCutoverPhaseRetiring, StartedAt: cutover.StartedAt,
 	}
 	next.UpdatedAt = s.timestamp()
+	return next
+}
+
+// retirePrevious removes the old entry of a cutover in its own revision and
+// tracks that revision until the old node applied it (phase retiring).
+func (s *ServiceService) retirePrevious(ctx context.Context, facts *serviceFacts, service storage.Service, kind string) (storage.Service, *ServiceOperation, error) {
+	cutover := service.State.Cutover
+	next := s.retiringEntry(service)
 	targets := serviceChangedTargets(&service, next, facts)
 	if len(targets) == 0 {
 		next.State.Cutover = nil

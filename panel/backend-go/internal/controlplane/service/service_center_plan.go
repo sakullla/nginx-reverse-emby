@@ -124,6 +124,7 @@ type planRequest struct {
 }
 
 type servicePlan struct {
+	action      string
 	inputDigest string
 	service     storage.Service
 	previous    *storage.Service
@@ -202,6 +203,9 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 	// Bind the original credentials, including values omitted from the public
 	// impact. Passwords may generate a different salted hash at commit time.
 	plan := &servicePlan{previous: previous, recheck: true, inputDigest: serviceDigest(req.input)}
+	if req.retry {
+		plan.action = "retry"
+	}
 
 	// The caller must be allowed to use the nodes before any node is asked to
 	// do anything for this request: path planning dispatches probe tasks to

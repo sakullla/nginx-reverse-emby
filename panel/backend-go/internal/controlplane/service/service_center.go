@@ -797,8 +797,26 @@ func (s *ServiceService) Patch(ctx context.Context, id int, patch ServicePatch) 
 }
 
 func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previous storage.Service, patch ServicePatch) (ServiceMutationResult, error) {
+	plan, err := s.patchPlan(ctx, facts, previous, patch, false)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if previous.Enabled == plan.service.Enabled {
+		if err := s.validateServiceAction(ctx, plan, facts); err != nil {
+			return ServiceMutationResult{}, err
+		}
+		return s.saveServiceMetadata(ctx, facts, plan.service, previous)
+	}
+	kind := "service.disable"
+	if plan.service.Enabled {
+		kind = "service.enable"
+	}
+	return s.persistPlan(ctx, facts, plan, kind, patch, &previous)
+}
+
+func (s *ServiceService) patchPlan(ctx context.Context, facts *serviceFacts, previous storage.Service, patch ServicePatch, preview bool) (*servicePlan, error) {
 	if serviceIsDeleting(previous) {
-		return ServiceMutationResult{}, newConflictError("service %d is being deleted", previous.ID)
+		return nil, newConflictError("service %d is being deleted", previous.ID)
 	}
 	next := cloneService(previous)
 	if patch.Name != nil {
@@ -819,7 +837,7 @@ func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previou
 	}
 	normalized, err := servicespec.Normalize(next, &previous)
 	if err != nil {
-		return ServiceMutationResult{}, err
+		return nil, err
 	}
 	normalized.State = next.State
 	normalized.EntryToken = previous.EntryToken
@@ -827,23 +845,28 @@ func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previou
 	normalized.Revision = previous.Revision
 	normalized.CreatedAt = previous.CreatedAt
 	normalized.UpdatedAt = s.timestamp()
-	if previous.Enabled == normalized.Enabled {
-		return s.saveServiceMetadata(ctx, facts, normalized, previous)
-	}
-	others := facts.servicesExcept(normalized.ID)
-	if !normalized.Enabled {
+	if previous.Enabled && !normalized.Enabled {
+		others := facts.servicesExcept(normalized.ID)
 		if err := servicespec.ValidateUDPProxyPairs(append(others, normalized)); err != nil {
-			return ServiceMutationResult{}, err
+			return nil, err
 		}
 	}
-	kind := "service.disable"
-	if normalized.Enabled {
-		kind = "service.enable"
+	plan := serviceActionPlan(facts, previous, normalized, "patch")
+	plan.recheck = normalized.Enabled && !previous.Enabled
+	if plan.recheck {
+		if err := servicespec.ValidateReferences(normalized, servicespec.Catalog{AgentIDs: facts.agentIDs, RelayListeners: facts.listenerRows, EgressProfiles: facts.egressProfiles}); err != nil {
+			return nil, err
+		}
+		if err := servicespec.CheckConflicts(normalized, facts.services, facts.listenerRows); err != nil {
+			return nil, err
+		}
 	}
-	// Enabling claims the entry again: conflicts are checked against fresh
-	// facts in the commit phase.
-	plan := &servicePlan{service: normalized, previous: &previous, recheck: normalized.Enabled}
-	return s.persistPlan(ctx, facts, plan, kind, patch, &previous)
+	if token, _ := ctx.Value(servicePlanKey{}).(string); preview || token != "" || plan.recheck {
+		if err := s.planCertificate(ctx, &normalized, plan); err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
 }
 
 // Retry re-probes, re-plans and re-publishes the current configuration. On a
@@ -922,6 +945,9 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 	}
 	if len(input.IDs) == 0 {
 		return ServiceBatchResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "ids", Message: "ids must not be empty"}}}
+	}
+	if err := s.bindServiceBatch(ctx, input); err != nil {
+		return ServiceBatchResult{}, err
 	}
 	result := ServiceBatchResult{Action: action, Items: make([]ServiceBatchItem, 0, len(input.IDs))}
 	ids := make([]int, 0, len(input.IDs))
@@ -1026,9 +1052,14 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 			return ServiceMutationResult{}, err
 		}
 		facts = fresh
+	} else if err := s.validateServiceAction(ctx, plan, facts); err != nil {
+		return ServiceMutationResult{}, err
 	}
 	now := s.timestamp()
 	service := plan.service
+	if _, restoring := ctx.Value(serviceRestoreKey{}).(string); restoring && previous != nil && !serviceRestorableChange(*previous, service) {
+		return ServiceMutationResult{}, newConflictError("no_restorable_changes")
+	}
 	service.UpdatedAt = now
 	if service.CreatedAt == "" {
 		service.CreatedAt = now

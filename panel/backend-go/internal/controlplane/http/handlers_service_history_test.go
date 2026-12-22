@@ -63,3 +63,58 @@ func TestServiceHistoryHTTPConditionalRestore(t *testing.T) {
 		t.Fatalf("restore: %d %v", code, body)
 	}
 }
+
+func TestServiceHistoryHTTPActionPreviewAndBatchIdentity(t *testing.T) {
+	h := newServiceRouterHarness(t)
+	create := func(name string) (int, string) {
+		t.Helper()
+		code, body := h.do(http.MethodPost, "/panel-api/services", webServiceBody(name, "edge-v", "http://"+name+".example.com"), nil)
+		if code != http.StatusAccepted {
+			t.Fatalf("create: %d %v", code, body)
+		}
+		row := body["service"].(map[string]any)
+		return int(row["id"].(float64)), row["version"].(string)
+	}
+	a, va := create("first")
+	b, vb := create("second")
+	path := "/panel-api/services/batch"
+	headers := map[string]string{"Idempotency-Key": "batch-whole-request"}
+	versions := map[int]string{a: va, b: vb}
+	batch := func(ids []int, status int) {
+		t.Helper()
+		code, body := h.do(http.MethodPost, path, map[string]any{"action": "disable", "ids": ids, "versions": versions}, headers)
+		if code != status {
+			t.Fatalf("batch %v: %d %v", ids, code, body)
+		}
+		if code == http.StatusOK {
+			items := body["batch"].(map[string]any)["items"].([]any)
+			if len(items) != 1 || items[0].(map[string]any)["ok"] != true {
+				t.Fatalf("batch failed: %v", items)
+			}
+		}
+	}
+	batch([]int{a}, http.StatusOK)
+	batch([]int{b}, http.StatusConflict)
+	batch([]int{a, b}, http.StatusConflict)
+	batch([]int{a}, http.StatusOK)
+	current, _, err := h.store.GetService(t.Context(), b)
+	if err != nil || !current.Enabled || current.ConfigVersion != vb {
+		t.Fatal("batch extension changed B")
+	}
+	headers = map[string]string{"If-Match": vb}
+	code, body := h.do(http.MethodPost, "/panel-api/services/preview?id="+strconv.Itoa(b)+"&action=disable", map[string]any{}, headers)
+	if code != http.StatusOK {
+		t.Fatalf("action preview: %d %v", code, body)
+	}
+	token := body["preview"].(map[string]any)["plan_token"].(string)
+	for _, trial := range []struct {
+		token  string
+		status int
+	}{{"wrong", http.StatusConflict}, {token, http.StatusAccepted}} {
+		headers["If-Service-Plan"] = trial.token
+		code, body = h.do(http.MethodPatch, "/panel-api/services/"+strconv.Itoa(b), map[string]any{"enabled": false}, headers)
+		if code != trial.status {
+			t.Fatalf("conditional action: %d %v", code, body)
+		}
+	}
+}
