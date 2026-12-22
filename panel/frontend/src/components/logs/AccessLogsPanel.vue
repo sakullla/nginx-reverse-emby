@@ -488,6 +488,7 @@
 </template>
 
 <script setup>
+import { localLogTime, serviceTimeContext } from '../service/detail/serviceContext.js'
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseBadge from '../base/BaseBadge.vue'
@@ -557,6 +558,7 @@ const props = defineProps({
   // When true, manages its own LogDetailDrawer; LogsPage passes false to share one drawer.
   manageDrawer: { type: Boolean, default: true },
   // Allow parent to pass an initial service_id filter (e.g. from URL query).
+  initialTime: { type: Object, default: () => ({}) },
   initialServiceId: { type: [String, Number], default: '' }
 })
 
@@ -667,12 +669,13 @@ const effectiveServiceMap = computed(() => {
 })
 
 // Access Logs state
+const initialWindow = serviceTimeContext(props.initialTime)
 const accessFilter = reactive({
   protocol: '',
   statusClass: '',
-  timeRange: '',
-  since: '',
-  until: '',
+  timeRange: initialWindow.since ? 'custom' : '',
+  since: localLogTime(initialWindow.since),
+  until: localLogTime(initialWindow.until),
   serviceId: normalizedInitialServiceId.value,
   q: ''
 })

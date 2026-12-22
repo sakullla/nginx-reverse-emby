@@ -234,4 +234,40 @@ describe('ServicePreflightPanel', () => {
     expect(udpText).toContain('无连接协议')
     expect(udpText).not.toContain('cannot verify application liveness')
   })
+
+  it('keeps all target results while retrying one and invalidates on expected status and path changes', async () => {
+    const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
+    draft.web_backends = [{ url: 'https://ok' }, { url: 'https://fail' }, { url: 'https://slow' }]
+    const row = { mode: 'http', reachable: true, status: 'reachable', agent_id: 'local', latency_ms: 2 }
+    preflightService.mockResolvedValueOnce({
+      backends: [
+        { ...row, index: 0, http_status_code: 200, healthy: true },
+        { ...row, index: 1, http_status_code: 503, healthy: false },
+        { index: 2, status: 'unreachable', reason_code: 'timeout' }
+      ]
+    }).mockResolvedValueOnce({
+      backends: [{ ...row, index: 1, http_status_code: 401, healthy: false }]
+    })
+    const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-expected"]').setValue('200')
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    await flushPromises()
+    expect(preflightService.mock.calls[0][0].expected_http_status).toBe(200)
+    expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('有响应 2 · 超时 1')
+    expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('符合预期 1')
+    expect(wrapper.text()).toContain('HTTP 503')
+    await wrapper.get('[data-testid="preflight-locate-1"]').trigger('click')
+    expect(wrapper.getComponent(ServicePreflightPanel).emitted('locate')).toEqual([['backends[1].url']])
+    await wrapper.get('[data-testid="preflight-test-1"]').trigger('click')
+    await flushPromises()
+    expect(preflightService.mock.calls[1][0].backend_index).toBe(1)
+    expect(wrapper.text()).toContain('需要认证')
+    expect(wrapper.text()).not.toContain('HTTP 503')
+    expect(wrapper.text()).toContain('HTTP 200')
+    draft.path_mode = 'direct'
+    await nextTick()
+    expect(wrapper.text()).not.toContain('HTTP 200')
+    await wrapper.get('[data-testid="preflight-expected"]').setValue('700')
+    expect(wrapper.get('[data-testid="preflight-test-backend-btn"]').attributes('disabled')).toBeDefined()
+  })
 })

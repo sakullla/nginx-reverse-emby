@@ -105,6 +105,7 @@ import { useI18n } from '../../../i18n'
 const SPARK_DAYS = 14
 
 const props = defineProps({
+  timeContext: { type: Object, default: () => ({}) },
   service: { type: Object, required: true },
   activeTab: { type: String, default: 'overview' },
   trafficStatsEnabled: { type: Boolean, default: true },
@@ -202,7 +203,7 @@ const attentionItems = computed(() => {
   if (key === 'certificate' || key === 'certError') {
     items.push({
       key: 'certificate', tone, text: t('serviceCenter.fields.certificate'),
-      to: serviceCertificateRoute(service), actionLabel: t('serviceCenter.guide.viewCert')
+      to: serviceCertificateRoute(service, props.timeContext), actionLabel: t('serviceCenter.guide.viewCert')
     })
   }
   if (service.cutover && props.activeTab !== 'overview') {

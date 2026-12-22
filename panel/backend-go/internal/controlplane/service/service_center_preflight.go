@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
@@ -15,9 +16,10 @@ import (
 )
 
 const (
-	servicePreflightDNSTimeout     = 3 * time.Second
-	servicePreflightMinTimeoutMs   = 1000
-	servicePreflightMaxTimeoutMs   = 15000
+	servicePreflightParallelism  = 4
+	servicePreflightDNSTimeout   = 3 * time.Second
+	servicePreflightMinTimeoutMs = 1000
+	servicePreflightMaxTimeoutMs = 15000
 )
 
 type serviceDNSResolver interface {
@@ -39,34 +41,41 @@ func (defaultServiceDNSResolver) LookupCNAME(ctx context.Context, host string) (
 // reachability probe and/or domain DNS resolution verification). Preflight
 // never writes state and never blocks saving.
 type ServicePreflightInput struct {
-	Kind           string                    `json:"kind"`
-	EntryAgentID   string                    `json:"entry_agent_id"`
-	ServiceAgentID string                    `json:"service_agent_id,omitempty"`
-	Entry          storage.ServiceEntryPoint `json:"entry"`
-	Backends       []storage.ServiceBackend  `json:"backends"`
-	Routing        storage.ServiceRouting    `json:"routing"`
-	CheckBackend   *bool                     `json:"check_backend,omitempty"`
-	CheckDNS       *bool                     `json:"check_dns,omitempty"`
-	TimeoutMs      int                       `json:"timeout_ms,omitempty"`
+	Kind               string                    `json:"kind"`
+	EntryAgentID       string                    `json:"entry_agent_id"`
+	ServiceAgentID     string                    `json:"service_agent_id,omitempty"`
+	Entry              storage.ServiceEntryPoint `json:"entry"`
+	Backends           []storage.ServiceBackend  `json:"backends"`
+	Routing            storage.ServiceRouting    `json:"routing"`
+	CheckBackend       *bool                     `json:"check_backend,omitempty"`
+	CheckDNS           *bool                     `json:"check_dns,omitempty"`
+	TimeoutMs          int                       `json:"timeout_ms,omitempty"`
+	BackendIndex       *int                      `json:"backend_index,omitempty"`
+	ExpectedHTTPStatus int                       `json:"expected_http_status,omitempty"`
 }
 
 // ServicePreflightResult summarizes non-blocking preflight check outcomes.
 type ServicePreflightResult struct {
-	EntryAgentID       string                         `json:"entry_agent_id"`
-	EntryAgentName     string                         `json:"entry_agent_name,omitempty"`
-	EntryAgentPlatform string                         `json:"entry_agent_platform,omitempty"`
-	ServiceAgentID     string                         `json:"service_agent_id,omitempty"`
-	ServiceAgentName   string                         `json:"service_agent_name,omitempty"`
-	FirewallCommand    string                         `json:"firewall_command,omitempty"`
-	Backend            *ServicePreflightBackendResult `json:"backend,omitempty"`
-	DNS                *ServicePreflightDNSResult     `json:"dns,omitempty"`
-	Blocking           bool                           `json:"blocking"`
-	CheckedAt          string                         `json:"checked_at"`
+	EntryAgentID       string                          `json:"entry_agent_id"`
+	EntryAgentName     string                          `json:"entry_agent_name,omitempty"`
+	EntryAgentPlatform string                          `json:"entry_agent_platform,omitempty"`
+	ServiceAgentID     string                          `json:"service_agent_id,omitempty"`
+	ServiceAgentName   string                          `json:"service_agent_name,omitempty"`
+	FirewallCommand    string                          `json:"firewall_command,omitempty"`
+	Backends           []ServicePreflightBackendResult `json:"backends,omitempty"`
+	Backend            *ServicePreflightBackendResult  `json:"backend,omitempty"`
+	DNS                *ServicePreflightDNSResult      `json:"dns,omitempty"`
+	Blocking           bool                            `json:"blocking"`
+	CheckedAt          string                          `json:"checked_at"`
 }
 
 // ServicePreflightBackendResult reports immediate backend reachability from
 // the target agent node.
 type ServicePreflightBackendResult struct {
+	ElapsedMs      int64  `json:"elapsed_ms,omitempty"`
+	Index          int    `json:"index"`
+	CheckedAt      string `json:"checked_at"`
+	Healthy        *bool  `json:"healthy,omitempty"`
 	Checked        bool   `json:"checked"`
 	AgentID        string `json:"agent_id"`
 	AgentName      string `json:"agent_name,omitempty"`
@@ -190,9 +199,21 @@ func (s *ServiceService) Preflight(ctx context.Context, input ServicePreflightIn
 	}
 
 	if checkBackend {
+		if input.BackendIndex != nil && (*input.BackendIndex < 0 || *input.BackendIndex >= len(input.Backends)) {
+			return ServicePreflightResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{
+				{Field: "backend_index", Message: "backend index is outside the draft"},
+			}}
+		}
+		if n := input.ExpectedHTTPStatus; n != 0 && (kind != storage.ServiceKindWeb || n < 100 || n > 599) {
+			return ServicePreflightResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{
+				{Field: "expected_http_status", Message: "expected HTTP status must be between 100 and 599 for a web backend"},
+			}}
+		}
 		probeCtx, cancel := context.WithTimeout(ctx, timeout)
-		result.Backend = s.preflightBackend(probeCtx, facts, kind, entryAgentID, serviceAgentID, input)
+		result.Backends = s.preflightBackends(probeCtx, facts, kind, entryAgentID, serviceAgentID, input)
 		cancel()
+		// Preserve the original single-result contract for older clients.
+		result.Backend = &result.Backends[0]
 	}
 	if checkDNS {
 		dnsTimeout := servicePreflightDNSTimeout
@@ -207,6 +228,44 @@ func (s *ServiceService) Preflight(ctx context.Context, input ServicePreflightIn
 	return result, nil
 }
 
+// A single request shares a deadline across the worker pool. Workers write
+// only their own slots. Single retries retain the original draft index.
+func (s *ServiceService) preflightBackends(ctx context.Context, facts *serviceFacts, kind, entryAgentID, serviceAgentID string, input ServicePreflightInput) []ServicePreflightBackendResult {
+	start, count := 0, max(1, len(input.Backends))
+	if input.BackendIndex != nil {
+		start, count = *input.BackendIndex, 1
+	}
+	if kind == storage.ServiceKindPort && strings.EqualFold(strings.TrimSpace(input.Entry.ListenMode), "proxy") {
+		count = 1
+	}
+	results := make([]ServicePreflightBackendResult, count)
+	var workers sync.WaitGroup
+	parallel := min(count, servicePreflightParallelism)
+	for slot := range parallel {
+		workers.Go(func() {
+			for i := slot; i < count; i += parallel {
+				index := start + i
+				var backend storage.ServiceBackend
+				if index < len(input.Backends) {
+					backend = input.Backends[index]
+				}
+				r := s.preflightBackend(ctx, facts, kind, entryAgentID, serviceAgentID, input, backend)
+				r.Index = index
+				if r.CheckedAt == "" {
+					r.CheckedAt = s.now().UTC().Format(time.RFC3339Nano)
+				}
+				if r.Reachable && r.HTTPStatusCode > 0 && input.ExpectedHTTPStatus != 0 {
+					healthy := r.HTTPStatusCode == input.ExpectedHTTPStatus
+					r.Healthy = &healthy
+				}
+				results[i] = *r
+			}
+		})
+	}
+	workers.Wait()
+	return results
+}
+
 func (s *ServiceService) preflightBackend(
 	ctx context.Context,
 	facts *serviceFacts,
@@ -214,6 +273,7 @@ func (s *ServiceService) preflightBackend(
 	entryAgentID string,
 	serviceAgentID string,
 	input ServicePreflightInput,
+	backend storage.ServiceBackend,
 ) *ServicePreflightBackendResult {
 	probeAgentID := serviceAgentID
 	if strings.EqualFold(strings.TrimSpace(input.Routing.PathMode), storage.ServicePathDirect) {
@@ -243,15 +303,7 @@ func (s *ServiceService) preflightBackend(
 		if protocol == "" {
 			protocol = storage.ServiceProtocolTCP
 		}
-		var host string
-		var port int
-		for _, backend := range input.Backends {
-			if strings.TrimSpace(backend.Host) != "" || backend.Port != 0 {
-				host = strings.TrimSpace(backend.Host)
-				port = backend.Port
-				break
-			}
-		}
+		host, port := strings.TrimSpace(backend.Host), backend.Port
 		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 			host = strings.TrimSpace(host[1 : len(host)-1])
 		}
@@ -272,8 +324,7 @@ func (s *ServiceService) preflightBackend(
 			return res
 		}
 		res.Mode = "tcp"
-		probe := s.runProbe(ctx, facts, probeAgentID, serviceProbeTarget{target: target, mode: "tcp"})
-		fillPreflightBackendFromProbe(res, probe, probeAgent)
+		s.probePreflightTarget(ctx, facts, res, probeAgent)
 		if protocol == storage.ServiceProtocolTCPUDP {
 			if res.Message != "" {
 				res.Message += " (TCP side probed; UDP is connectionless.)"
@@ -285,30 +336,12 @@ func (s *ServiceService) preflightBackend(
 	}
 
 	// Web service backend probe.
-	var backendURL string
-	hasPlugin := false
-	for _, backend := range input.Backends {
-		if backend.PluginProvider != nil || strings.EqualFold(strings.TrimSpace(backend.Kind), "plugin_provider") {
-			hasPlugin = true
-			continue
-		}
-		if u := strings.TrimSpace(backend.URL); u != "" {
-			backendURL = u
-			break
-		}
-	}
-	if backendURL == "" {
-		if hasPlugin {
-			res.Mode = "plugin"
-			res.Status = "unsupported"
-			res.ReasonCode = "plugin_backend"
-			res.Message = "Plugin provider backend runs inside the agent plugin runtime and does not require a network probe."
-			return res
-		}
-		res.Mode = "http"
-		res.Status = "untested"
-		res.ReasonCode = "invalid_target"
-		res.Message = "Provide a valid http:// or https:// backend URL before running a reachability test."
+	backendURL := strings.TrimSpace(backend.URL)
+	if backend.PluginProvider != nil || strings.EqualFold(strings.TrimSpace(backend.Kind), "plugin_provider") {
+		res.Mode = "plugin"
+		res.Status = "unsupported"
+		res.ReasonCode = "plugin_backend"
+		res.Message = "Plugin provider backend runs inside the agent plugin runtime and does not require a network probe."
 		return res
 	}
 	parsed, err := url.Parse(backendURL)
@@ -322,9 +355,32 @@ func (s *ServiceService) preflightBackend(
 	}
 	res.Mode = "http"
 	res.Target = backendURL
-	probe := s.runProbe(ctx, facts, probeAgentID, serviceProbeTarget{target: backendURL, mode: "http"})
-	fillPreflightBackendFromProbe(res, probe, probeAgent)
+	s.probePreflightTarget(ctx, facts, res, probeAgent)
 	return res
+}
+
+func (s *ServiceService) probePreflightTarget(ctx context.Context, facts *serviceFacts, res *ServicePreflightBackendResult, agent AgentSummary) {
+	var probe storage.ServiceProbe
+	if ctx.Err() == nil {
+		start := time.Now()
+		probe = s.runProbe(ctx, facts, res.AgentID, serviceProbeTarget{target: res.Target, mode: res.Mode})
+		// HTTP checks on older agents lack network latency. Record the whole
+		// task duration separately so it is not treated as a routing signal.
+		res.ElapsedMs = time.Since(start).Milliseconds()
+		res.CheckedAt = probe.CheckedAt
+	}
+	// A task may complete after the caller cancelled or the shared deadline.
+	if err := ctx.Err(); err != nil {
+		res.Status, res.ReasonCode = "untested", "cancelled"
+		if errors.Is(err, context.DeadlineExceeded) {
+			res.ReasonCode = "timeout"
+		}
+		return
+	}
+	if probe.Status == "http_status" && (probe.HTTPStatusCode < 100 || probe.HTTPStatusCode > 599) {
+		probe.Status, probe.HTTPStatusCode = "untested", 0
+	}
+	fillPreflightBackendFromProbe(res, probe, agent)
 }
 
 func fillPreflightBackendFromProbe(res *ServicePreflightBackendResult, probe storage.ServiceProbe, agent AgentSummary) {

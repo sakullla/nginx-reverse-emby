@@ -5,7 +5,7 @@
     size="sm"
     class="service-return"
     data-testid="service-return"
-    :to="{ name: 'service-detail', params: { id } }"
+    :to="destination"
   >
     <span class="i-ph-arrow-left" aria-hidden="true"></span>
     {{ t('routes.serviceDetail') }} #{{ id }}
@@ -13,6 +13,7 @@
 </template>
 
 <script setup>
+import { serviceTimeContext } from '../service/detail/serviceContext.js'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from '../../i18n'
@@ -23,6 +24,10 @@ const { t } = useI18n()
 const id = computed(() => {
   const value = route?.query?.service_id
   return typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? value : ''
+})
+const destination = computed(() => {
+  const query = serviceTimeContext(route.query)
+  return { name: 'service-detail', params: { id: id.value }, ...(query.since ? { query } : {}) }
 })
 </script>
 

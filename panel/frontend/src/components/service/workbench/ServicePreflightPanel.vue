@@ -13,12 +13,12 @@
           variant="secondary"
           size="sm"
           :loading="backendLoading"
-          :disabled="backendLoading || !hasBackendInput"
+          :disabled="backendLoading || !hasBackendInput || !validExpected"
           data-testid="preflight-test-backend-btn"
           @click="runPreflight({ checkBackend: true, checkDns: false })"
         >
           <span class="i-ph-plugs-connected" aria-hidden="true"></span>
-          {{ backendLoading ? t('serviceWizard.workbench.preflight.testingBackend') : t('serviceWizard.workbench.preflight.testBackend') }}
+          {{ backendLoading ? t('serviceWizard.workbench.preflight.testingBackend') : label(targets.length > 1 ? 'testAll' : 'testBackend') }}
         </BaseButton>
 
         <BaseButton
@@ -43,23 +43,72 @@
       <span>{{ requestError }}</span>
     </div>
 
-    <!-- Backend reachability result -->
-    <div
-      v-if="backendResult"
-      class="preflight__item"
-      :class="`preflight__item--${backendTone}`"
-      role="status"
-      data-testid="preflight-backend-result"
-    >
-      <span :class="backendIcon" class="preflight__icon" aria-hidden="true"></span>
-      <div class="preflight__body">
-        <span class="preflight__text">{{ backendHeadline }}</span>
-        <details v-if="backendResult.tls_warning" class="preflight__tls-details" data-testid="preflight-tls-details">
-          <summary class="preflight__sub">{{ t('serviceWizard.workbench.preflight.tlsDetailToggle') }}</summary>
-          <span class="preflight__sub">{{ backendResult.tls_warning }}</span>
-        </details>
+    <p v-if="!canTestBackend" class="preflight__sub">
+      {{ label(draft.kind === 'web' ? 'reasons.plugin_backend' : 'reasons.proxy_mode') }}
+    </p>
+    <template v-else-if="targets.length">
+      <label v-if="draft.kind === 'web'" class="preflight__expected">
+        {{ label('expected') }}
+        <input
+          v-model.trim="expected"
+          inputmode="numeric"
+          maxlength="3"
+          placeholder="200"
+          :aria-invalid="!validExpected"
+          data-testid="preflight-expected"
+          @keydown.enter.prevent
+        />
+        <span :class="{ 'preflight__invalid': !validExpected }">
+          {{ label(!validExpected ? 'invalidExpected' : expected ? 'expectedHint' : 'networkOnly') }}
+        </span>
+      </label>
+      <div v-if="targets.length > 1 || results.length" class="preflight__results" role="status">
+        <p v-if="targets.length > 1" class="preflight__sub" data-testid="preflight-coverage">
+          {{ label('coverage', coverage) }}
+          <span v-if="expected && draft.kind === 'web'">{{ label('healthyCount', coverage) }}</span>
+        </p>
+        <div
+          v-for="(target, index) in targets"
+          :key="index"
+          class="preflight__item"
+          :class="`preflight__item--${backendTone(rows[index])}`"
+          :data-testid="rows[index] ? 'preflight-backend-result' : 'preflight-unchecked'"
+        >
+          <span :class="backendIcon(rows[index])" class="preflight__icon" aria-hidden="true"></span>
+          <div class="preflight__body">
+            <span class="preflight__sub">
+              #{{ index + 1 }} · {{ targetLabel(target) }}
+              <template v-if="rows[index]?.checked_at"> · {{ formatServiceTimestamp(rows[index].checked_at, locale) }}</template>
+            </span>
+            <span class="preflight__text">{{ backendHeadline(rows[index]) }}</span>
+            <span v-if="draft.protocol === 'tcp_udp' && draft.kind === 'port'" class="preflight__sub">{{ label('udpPending') }}</span>
+            <details v-if="rows[index]?.tls_warning" class="preflight__tls-details" data-testid="preflight-tls-details">
+              <summary class="preflight__sub">{{ label('tlsDetailToggle') }}</summary>
+              <span class="preflight__sub">{{ rows[index].tls_warning }}</span>
+            </details>
+            <div v-if="targets.length > 1 || backendTone(rows[index]) !== 'success'" class="preflight__actions">
+              <BaseButton
+                type="button" variant="secondary" size="sm"
+                :disabled="backendLoading || !validExpected"
+                :aria-label="label('testOne', { index: index + 1 })"
+                :data-testid="`preflight-test-${index}`"
+                @click="runPreflight({ checkBackend: true, index })"
+              >
+                {{ label(rows[index] ? 'retryOne' : 'checkOne') }}
+              </BaseButton>
+              <BaseButton
+                type="button" size="sm" variant="ghost"
+                :data-testid="`preflight-locate-${index}`"
+                @click="$emit('locate', `backends[${index}].${draft.kind === 'web' ? 'url' : 'host'}`)"
+              >
+                {{ label('locate') }}
+              </BaseButton>
+            </div>
+          </div>
+        </div>
+        <p v-if="results.length" class="preflight__sub">{{ label('scope') }}</p>
       </div>
-    </div>
+    </template>
 
     <!-- Domain DNS result -->
     <div
@@ -133,6 +182,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseButton, CopyField } from '../../base'
 import * as panelApi from '../../../api'
 import { formatPreflightBackendReason } from '../serviceBackendMessages.js'
+import { formatServiceTimestamp } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -141,11 +191,33 @@ const props = defineProps({
   entryAgent: { type: Object, default: null }
 })
 
-const { t } = useI18n()
+defineEmits(['locate'])
+
+const { t, locale } = useI18n()
+function label(key, params) {
+  return t(`serviceWizard.workbench.preflight.${key}`, params)
+}
 
 const backendLoading = ref(false)
 const dnsLoading = ref(false)
-const backendResult = ref(null)
+const expected = ref('')
+const validExpected = computed(() => props.draft.kind !== 'web' || !expected.value || /^[1-5][0-9]{2}$/.test(expected.value))
+const rows = ref([])
+const results = computed(() => rows.value.filter(Boolean))
+// Preserve empty draft rows so the result and locate action match their inputs.
+const targets = computed(() => {
+  if (!canTestBackend.value) return []
+  return props.draft.kind === 'web'
+    ? (props.draft.web_backends || []).map(item => ({ url: String(item.url || '').trim() }))
+    : (props.draft.port_backends || []).map(item => ({ host: String(item.host || '').trim(), port: Number(item.port) || 0 }))
+})
+const coverage = computed(() => ({
+  count: results.value.length,
+  total: targets.value.length,
+  responses: results.value.filter(r => r.reachable).length,
+  timeouts: results.value.filter(r => r.reason_code === 'timeout').length,
+  healthy: results.value.filter(r => r.healthy === true).length
+}))
 const dnsResult = ref(null)
 const serverFirewallCommand = ref('')
 const serverEntryPlatform = ref('')
@@ -223,7 +295,7 @@ const localPortFirewallCommand = computed(() => {
 const firewallCommand = computed(() => serverFirewallCommand.value || localPortFirewallCommand.value)
 
 const showPanel = computed(() => (
-  hasBackendInput.value || hasDomainInput.value || Boolean(backendResult.value) || Boolean(dnsResult.value) || Boolean(firewallCommand.value)
+  !canTestBackend.value || hasBackendInput.value || results.value.length > 0 || hasDomainInput.value || Boolean(dnsResult.value) || Boolean(firewallCommand.value)
 ))
 
 // Invalidate backend preflight immediately when backend target or target node changes.
@@ -231,7 +303,9 @@ const backendKey = computed(() => JSON.stringify([
   props.input?.kind,
   props.input?.entry_agent_id,
   props.input?.service_agent_id,
-  props.input?.routing?.path_mode,
+  props.input?.routing,
+  expected.value,
+  targets.value,
   props.input?.entry?.protocol,
   props.input?.entry?.listen_mode,
   props.input?.backends
@@ -242,7 +316,7 @@ watch(backendKey, () => {
   abortControllerRef(backendController)
   backendController = null
   backendLoading.value = false
-  backendResult.value = null
+  rows.value = []
   requestError.value = ''
 })
 
@@ -279,7 +353,7 @@ watch(firewallKey, () => {
   serverEntryPlatform.value = ''
 })
 
-async function runPreflight({ checkBackend = false, checkDns = false } = {}) {
+async function runPreflight({ checkBackend = false, checkDns = false, index = null } = {}) {
   requestError.value = ''
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
   let myBackendSeq = backendSeq
@@ -290,6 +364,8 @@ async function runPreflight({ checkBackend = false, checkDns = false } = {}) {
     backendController = controller
     myBackendSeq = ++backendSeq
     backendLoading.value = true
+    if (index === null) rows.value = []
+    else rows.value[index] = null
   }
   if (checkDns) {
     abortControllerRef(dnsController)
@@ -307,7 +383,9 @@ async function runPreflight({ checkBackend = false, checkDns = false } = {}) {
         entry_agent_id: props.input.entry_agent_id,
         service_agent_id: props.input.service_agent_id || '',
         entry: props.input.entry || {},
-        backends: props.input.backends || [],
+        backends: checkBackend ? targets.value : [],
+        ...(index === null ? {} : { backend_index: index }),
+        ...(checkBackend && props.draft.kind === 'web' && expected.value ? { expected_http_status: Number(expected.value) } : {}),
         routing: props.input.routing || {},
         check_backend: checkBackend,
         check_dns: checkDns
@@ -318,7 +396,14 @@ async function runPreflight({ checkBackend = false, checkDns = false } = {}) {
     if (checkDns && myDnsSeq !== dnsSeq) return
     if (res.entry_agent_platform) serverEntryPlatform.value = res.entry_agent_platform
     if (res.firewall_command) serverFirewallCommand.value = res.firewall_command
-    if (checkBackend && res.backend) backendResult.value = res.backend
+    if (checkBackend) {
+      const received = res.backends?.length ? res.backends : (res.backend ? [res.backend] : [])
+      for (const row of received) {
+        const slot = row.index ?? 0
+        if ((index === null || slot === index) && slot >= 0 && slot < targets.value.length) rows.value[slot] = row
+      }
+      if (!received.length || (index !== null && !rows.value[index])) requestError.value = label('requestFailed')
+    }
     if (checkDns && res.dns) dnsResult.value = res.dns
   } catch (err) {
     if (err?.name === 'AbortError' || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return
@@ -337,37 +422,51 @@ async function runPreflight({ checkBackend = false, checkDns = false } = {}) {
   }
 }
 
-const backendTone = computed(() => {
-  const st = backendResult.value?.status
-  if (st === 'reachable') return 'success'
-  if (st === 'unreachable') return 'danger'
-  if (st === 'unsupported') return 'info'
-  return 'warning'
-})
+function targetLabel(target) {
+  if (target.url) {
+    try {
+      const url = new URL(target.url)
+      return url.origin + url.pathname
+    } catch { return label('reasons.invalid_target') }
+  }
+  const host = target.host || ''
+  return host ? `${host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host}:${target.port || '—'}` : '—'
+}
 
-const backendIcon = computed(() => {
-  if (backendTone.value === 'success') return 'i-ph-check-circle'
-  if (backendTone.value === 'danger') return 'i-ph-x-circle'
-  if (backendTone.value === 'info') return 'i-ph-info'
-  return 'i-ph-warning-circle'
-})
+function backendTone(row) {
+  if (!row || row.status === 'unsupported') return 'info'
+  if (row.status === 'unreachable' || row.healthy === false) return 'danger'
+  if (row.status !== 'reachable' || (row.http_status_code >= 400 && row.healthy !== true)) return 'warning'
+  return 'success'
+}
 
-const backendHeadline = computed(() => {
-  const r = backendResult.value
-  if (!r) return ''
+function backendIcon(row) {
+  return {
+    success: 'i-ph-check-circle',
+    danger: 'i-ph-x-circle',
+    info: 'i-ph-info',
+    warning: 'i-ph-warning-circle'
+  }[backendTone(row)]
+}
+
+function backendHeadline(r) {
+  if (!r) return label('unchecked')
   const node = r.agent_name || r.agent_id || props.draft.entry_agent_id
   if (r.status === 'reachable') {
-    if (props.draft.kind === 'port' && String(props.draft.protocol || '').toLowerCase() === 'tcp_udp') {
-      return t('serviceWizard.workbench.preflight.backendReachableTcpUdp', { node, latency: r.latency_ms || 0 })
-    }
+    const latency = r.latency_ms || r.elapsed_ms || 0
+    if (r.mode === 'tcp') return label('tcpConnected', { node, latency })
     const http = r.http_status_code > 0 ? ` · HTTP ${r.http_status_code}` : ''
-    return t('serviceWizard.workbench.preflight.backendReachable', { node, latency: r.latency_ms || 0, http })
+    const facts = [label('backendReachable', { node, latency, http })]
+    if (r.http_status_code === 401) facts.push(label('authentication'))
+    if (typeof r.healthy === 'boolean') facts.push(label(r.healthy ? 'expectedMatch' : 'expectedMismatch'))
+    return facts.join(' · ')
   }
   const reason = formatPreflightBackendReason(r, t)
-  if (r.status === 'unreachable') return t('serviceWizard.workbench.preflight.backendUnreachable', { node, reason })
-  if (r.status === 'unsupported') return t('serviceWizard.workbench.preflight.backendUnsupported', { node, reason })
-  return t('serviceWizard.workbench.preflight.backendUntested', { node, reason })
-})
+  const elapsed = r.latency_ms || r.elapsed_ms
+  const latency = elapsed ? ` · ${elapsed}ms` : ''
+  const key = r.status === 'unreachable' ? 'backendUnreachable' : r.status === 'unsupported' ? 'backendUnsupported' : 'backendUntested'
+  return label(key, { node, reason }) + latency
+}
 
 const dnsTone = computed(() => {
   const st = dnsResult.value?.status
@@ -408,8 +507,7 @@ const dnsHeadline = computed(() => {
 })
 
 const hasNonBlockingFailure = computed(() => (
-  backendResult.value?.status === 'unreachable'
-  || backendResult.value?.status === 'untested'
+  results.value.some(row => ['warning', 'danger'].includes(backendTone(row)))
   || dnsResult.value?.status === 'mismatch'
   || dnsResult.value?.status === 'unresolved'
   || dnsResult.value?.status === 'timeout'
@@ -425,6 +523,35 @@ const hasNonBlockingFailure = computed(() => (
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   min-width: 0;
+}
+
+.preflight__results {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.preflight__expected {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.preflight__expected input {
+  width: 5ch;
+  box-sizing: content-box;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+}
+
+.preflight__invalid {
+  color: var(--color-danger-text);
 }
 
 .preflight__bar {

@@ -16,6 +16,12 @@
         <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
       </template>
 
+      <template #badges>
+        <BaseBadge v-if="pendingCount" tone="primary" size="sm" data-testid="sync-pending-count">
+          {{ t('serviceCenter.diagnostics.syncPending', { count: pendingCount }) }}
+        </BaseBadge>
+      </template>
+
       <div class="svc-health__blocks">
         <!-- Node apply progress (clean primary view; revision numbers live in Technical Details) -->
         <section class="svc-health__block" data-testid="overview-nodes-card">
@@ -183,6 +189,7 @@ import {
   checkKindLabel as kindLabel,
   checkStatusLabel as statusLabel,
   clientCheckState,
+  serviceIssues,
   nodePillStatus as pillStatus,
   nodeStateLabel as stateLabel,
   roleLabel as nodeRoleLabel
@@ -208,21 +215,13 @@ const appliedNodeCount = computed(() => nodes.value.filter((node) => (
   && (node?.applied_revision ?? 0) >= (node?.required_revision ?? 0)
 )).length)
 
-const syncIssueCount = computed(() => {
-  const nodeIssues = nodes.value.length - appliedNodeCount.value
-  const checkIssues = checks.value.filter((check) => {
-    if (check?.stale) return true
-    const st = String(check?.status || '').toLowerCase()
-    return ['failed', 'error', 'blocked', 'pending'].includes(st)
-  }).length
-  return nodeIssues + checkIssues
-})
-
+const issues = computed(() => serviceIssues(props.service))
+const pendingCount = computed(() => issues.value.filter(issue => issue.state === 'pending').length)
+const syncIssueCount = computed(() => issues.value.length - pendingCount.value)
 const hasSyncAlert = computed(() => (
-  syncIssueCount.value > 0
-  || ['failed', 'degraded', 'blocked', 'deleting'].includes(props.service?.status)
-  || Boolean(props.service?.cutover)
+  syncIssueCount.value > 0 || ['failed', 'degraded', 'blocked'].includes(props.service?.status)
 ))
+const expandSync = computed(() => hasSyncAlert.value || pendingCount.value > 0 || Boolean(props.service?.cutover))
 
 const syncSummary = computed(() => {
   if (!nodes.value.length) return t('serviceCenter.overview.noNodes')
@@ -264,7 +263,7 @@ const clientCheckNeedsAttention = computed(() => (
 ))
 
 const userToggledSync = ref(false)
-const syncOpen = ref(hasSyncAlert.value)
+const syncOpen = ref(expandSync.value)
 const userToggledClient = ref(false)
 const clientCheckOpen = ref(clientCheckNeedsAttention.value)
 
@@ -282,13 +281,13 @@ watch(
   () => props.service?.id,
   () => {
     userToggledSync.value = false
-    syncOpen.value = hasSyncAlert.value
+    syncOpen.value = expandSync.value
     userToggledClient.value = false
     clientCheckOpen.value = clientCheckNeedsAttention.value
   }
 )
 
-watch(hasSyncAlert, (next) => {
+watch(expandSync, (next) => {
   if (!userToggledSync.value) syncOpen.value = next
 })
 

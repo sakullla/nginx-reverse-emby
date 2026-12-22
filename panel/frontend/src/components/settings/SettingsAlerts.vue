@@ -382,7 +382,7 @@
                   :is="hasRouter ? RouterLink : 'a'"
                   v-for="svc in item.affected_services.slice(0, 3)"
                   :key="svc.id"
-                  v-bind="hasRouter ? { to: `/services/${encodeURIComponent(svc.id)}` } : { href: `/services/${encodeURIComponent(svc.id)}` }"
+                  v-bind="hasRouter ? { to: deliveryServiceLink(svc.id, item) } : { href: deliveryServiceLink(svc.id, item) }"
                   class="alert-service-chip"
                   data-testid="delivery-service-chip"
                   @click.stop
@@ -897,7 +897,7 @@
               :is="hasRouter ? RouterLink : 'a'"
               v-for="svc in inspectingDelivery.affected_services"
               :key="svc.id"
-              v-bind="hasRouter ? { to: `/services/${encodeURIComponent(svc.id)}` } : { href: `/services/${encodeURIComponent(svc.id)}` }"
+              v-bind="hasRouter ? { to: deliveryServiceLink(svc.id, inspectingDelivery) } : { href: deliveryServiceLink(svc.id, inspectingDelivery) }"
               class="delivery-detail__service-card"
               data-testid="delivery-detail-service-link"
               @click="closeDeliveryDetail"
@@ -1004,6 +1004,7 @@
 </template>
 
 <script setup>
+import { deliveryServiceLink } from '../service/detail/serviceContext.js'
 import { computed, inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, routerKey } from 'vue-router'
 import {

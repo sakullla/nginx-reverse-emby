@@ -54,7 +54,8 @@
     />
     <AccessLogsPanel
       v-else-if="activeTab === 'access'"
-      :key="JSON.stringify([routeAgentId, initialServiceId])"
+      :key="JSON.stringify([routeAgentId, initialServiceId, route.query?.since, route.query?.until])"
+      :initial-time="route.query"
       ref="accessPanelRef"
       :agents="agents"
       :agents-error="agentsError"

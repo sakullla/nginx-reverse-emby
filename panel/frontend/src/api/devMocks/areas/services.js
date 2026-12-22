@@ -1071,14 +1071,13 @@ export async function preflightService(input = {}, options = {}) {
   const checkBackend = input.check_backend !== false
   const checkDns = input.check_dns === true || (input.check_dns !== false && kind === 'web' && Boolean(text(input.entry?.frontend_url)))
 
-  let backend = null
-  if (checkBackend) {
+  function probe(first, index) {
+    let backend = null
     const probeAgent = text(input.routing?.path_mode).toLowerCase() === 'direct' ? entryAgent : serviceAgent
     const probeAgentId = probeAgent?.id || entryAgentId
     if (kind === 'port') {
       const mode = text(input.entry?.listen_mode).toLowerCase() || 'tcp'
       const proto = text(input.entry?.protocol).toLowerCase() || 'tcp'
-      const first = (input.backends || [])[0]
       const target = first?.host && first?.port ? `${text(first.host)}:${first.port}` : ''
       if (mode === 'proxy') {
         backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'proxy', reachable: false, status: 'unsupported', reason_code: 'proxy_mode', message: 'Proxy entry forwards dynamically to client-requested destinations and has no fixed backend to probe.' }
@@ -1106,7 +1105,6 @@ export async function preflightService(input = {}, options = {}) {
         }
       }
     } else {
-      const first = (input.backends || []).find((b) => text(b?.url))
       const target = text(first?.url)
       if (!target) {
         backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', reachable: false, status: 'untested', reason_code: 'invalid_target', message: 'Provide a valid http:// or https:// backend URL before running a reachability test.' }
@@ -1115,10 +1113,18 @@ export async function preflightService(input = {}, options = {}) {
       } else if (target.includes('timeout')) {
         backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', target, reachable: false, status: 'unreachable', reason_code: 'timeout', error: 'context deadline exceeded', message: 'Probe timed out waiting for the backend to respond.' }
       } else {
-        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', target, reachable: true, status: 'reachable', http_status_code: 200, latency_ms: 12, message: 'Backend responded with HTTP 200 in 12ms.' }
+        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', target, reachable: true, status: 'reachable', http_status_code: target.includes('unavailable') ? 503 : (target.includes('auth') ? 401 : 200), latency_ms: 12 }
       }
     }
+    if (backend.http_status_code && input.expected_http_status) {
+      backend.healthy = backend.http_status_code === input.expected_http_status
+    }
+    return { ...backend, index, checked_at: nowISO() }
   }
+  const targets = input.backends?.length ? input.backends : [{}]
+  const backends = checkBackend
+    ? targets.flatMap((target, index) => input.backend_index == null || input.backend_index === index ? [probe(target, index)] : [])
+    : []
 
   let dns = null
   if (checkDns) {
@@ -1182,7 +1188,8 @@ export async function preflightService(input = {}, options = {}) {
       service_agent_id: serviceAgentId,
       service_agent_name: serviceAgent?.name || serviceAgentId,
       firewall_command: buildMockFirewallCommand({ kind, entry: input.entry || {} }, platform),
-      backend,
+      backend: backends[0] || null,
+      backends,
       dns,
       blocking: false,
       checked_at: nowISO()

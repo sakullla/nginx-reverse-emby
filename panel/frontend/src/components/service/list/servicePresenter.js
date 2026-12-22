@@ -3,7 +3,7 @@
 // connectivity hints deterministic and testable without Vue or transport.
 import { formatServiceProtocol, serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
-import { serviceProbe } from '../detail/serviceHealth.js'
+import { serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
 
 export { serviceNeedsAttention }
 
@@ -148,10 +148,10 @@ export function serviceClientAddress(service = {}, agents = [], t) {
   return { display: (copy || fallback) + suffix, copy, host }
 }
 
-export function serviceCertificateRoute(service) {
+export function serviceCertificateRoute(service, timeContext = {}) {
   const cert = service.certificate || service.state?.certificate
   const search = cert?.certificate_id ? `#id=${cert.certificate_id}` : cert?.domain
-  return { path: '/certs', query: { service_id: String(service.id), agentId: service.entry_agent_id, search } }
+  return { path: '/certs', query: { ...timeContext, service_id: String(service.id), agentId: service.entry_agent_id, search } }
 }
 
 export function serviceAgentRoute(service, id) {
@@ -183,7 +183,7 @@ export function serviceBackendsSummary(service = {}, t) {
   const labels = serviceBackendLabels(service, t)
   if (!labels.length) return t('serviceCenter.common.noBackend')
   if (labels.length === 1) return labels[0]
-  return t('serviceCenter.common.multipleBackends', { first: labels[0], count: labels.length })
+  return t('serviceCenter.guide.backendCounts', serviceBackendCounts(service))
 }
 
 export function findAgentName(agentId, agents = []) {
@@ -475,7 +475,7 @@ export function serviceGuidance(service, t, locale) {
       target: probe.check.target || serviceBackendsSummary(service, t)
     })
   }
-  if (status === 'degraded') return guide('partial', 'warning')
+  if (status === 'degraded' || serviceIssues(service).some(issue => issue.state === 'failed')) return guide('partial', 'warning')
   if (cutover) {
     if (cutover.mode === 'replace') return guide('automatic', 'info')
     if (cutover.mode === 'parallel' && cutover.old_entry_serving && cutover.new_entry_ready && cutover.awaiting_completion) {

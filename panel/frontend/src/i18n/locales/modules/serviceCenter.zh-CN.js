@@ -2,6 +2,12 @@
 export default {
   serviceCenter: {
     guide: {
+      backendCounts: '正常 {healthy} · 异常 {failed} · 未知 {unknown}',
+      noAccess: '无权查看此服务，请联系管理员核对访问范围。',
+      eventTime: '告警时间 {time}',
+      changedAt: '最近变更 {time}',
+      alertLogs: '查看告警前后日志',
+      forbiddenAction: '当前权限不允许此操作，请联系管理员核对授权。',
       toggleFacts: '展开或收起 {name} 的连接、流量和证书信息',
       facts: '连接与用量',
       certUnknown: '证书状态未知',
@@ -479,6 +485,12 @@ export default {
       emptyDesc: '该服务在选定时间粒度内尚无流量记录。'
     },
     diagnostics: {
+      syncPending: '{count} 项进行中',
+      summarySafe: '复制脱敏摘要',
+      summaryId: '服务 #{id} · 配置版本 {revision}',
+      summaryFailures: '故障 {failed} · 等待 {pending}',
+      summaryProbes: '检查成功 {ok} · 失败 {failed}',
+      resubmitted: '已提交，等待节点应用。',
       httpKind: '网站服务链路诊断',
       tcpKind: '端口服务 TCP 诊断',
       entryNode: '探测节点：{node}',

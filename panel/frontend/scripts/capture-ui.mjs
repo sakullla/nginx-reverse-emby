@@ -122,6 +122,19 @@ const t5UpgradeScenario = {
         await page.locator('[data-testid="preflight-dns-result"]').waitFor({ timeout: 5000 })
         await capture('services-composer-preflight')
 
+        await page.locator('[data-testid="workbench-advanced-toggle"]').click()
+        for (const [index, host] of [[1, 'unavailable'], [2, 'timeout']]) {
+          await page.locator('[data-testid="add-web-backend"]').click()
+          await page.locator(`[data-testid="web-backend-url-${index}"] input`).fill(`https://${host}.example.com`)
+        }
+        await page.locator('[data-testid="preflight-expected"]').fill('200')
+        await page.locator('[data-testid="preflight-test-backend-btn"]').press('Enter')
+        await page.locator('[data-testid="preflight-backend-result"]').nth(2).waitFor({ timeout: 8000 })
+        await page.locator('[data-testid="preflight-coverage"]').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+        await capture('services-composer-multiple-targets')
+        await page.locator('[data-testid="preflight-locate-1"]').press('Enter')
+        await page.waitForFunction(() => document.activeElement?.closest('[data-testid="web-backend-url-1"]'), null, { timeout: 3000 })
+
         // 2. Port TCP+UDP + assert "更多设置" is never occluded by footer.
         await open('/services/new?kind=port', L('发布服务', 'Publish Service'))
         await page.locator('[data-testid="port-protocol-segmented"] [data-value="tcp_udp"]').click()

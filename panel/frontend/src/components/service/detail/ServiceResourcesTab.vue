@@ -48,7 +48,7 @@
         <section v-if="certInfo.applicable" class="svc-resources__group" data-testid="resources-cert-section">
           <div class="svc-resources__head">
             <h4 class="svc-resources__title">{{ t('serviceCenter.resources.certificateTitle') }}</h4>
-            <RouterLink class="svc-resources__manage-link" :to="serviceCertificateRoute(service)">
+            <RouterLink class="svc-resources__manage-link" :to="serviceCertificateRoute(service, props.timeContext)">
               {{ t('serviceCenter.resources.openCertsPage') }}
             </RouterLink>
           </div>
@@ -150,7 +150,7 @@
             <BaseButton
               variant="secondary"
               size="sm"
-              :to="{ path: '/logs', query: { service_id: String(service.id) } }"
+              :to="{ path: '/logs', query: { service_id: String(service.id), ...timeContext } }"
               data-testid="resources-logs-link"
             >
               {{ t('serviceCenter.links.viewAccessLogs') }}
@@ -158,7 +158,7 @@
             <BaseButton
               variant="secondary"
               size="sm"
-              :to="{ path: '/notifications', query: { service_id: String(service.id) } }"
+              :to="{ path: '/notifications', query: { service_id: String(service.id), ...timeContext } }"
               data-testid="resources-alerts-link"
             >
               {{ t('serviceCenter.links.viewAlerts') }}
@@ -186,6 +186,7 @@ import {
 import { useServiceRelayFacts } from '../serviceRelayFacts.js'
 
 const props = defineProps({
+  timeContext: { type: Object, default: () => ({}) },
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
   relayListeners: { type: Array, default: () => [] },

@@ -385,7 +385,8 @@ describe('ServiceDetailPage', () => {
 
     const tabs = wrapper.findAll('[role="tab"]')
     expect(tabs.map((tab) => tab.get('.base-tabs__label').text())).toEqual(['概览', '设置', '流量与日志', '诊断'])
-    expect(tabs[3].get('.base-tabs__badge').text()).toBe('2')
+    // Only the cutover is pending. Historical probes are not active incidents.
+    expect(tabs[3].get('.base-tabs__badge').text()).toBe('1')
 
     expect(wrapper.text()).toContain('Jellyfin Cinema')
     expect(wrapper.find('[data-testid="detail-status"]').exists()).toBe(true)
@@ -846,6 +847,35 @@ describe('ServiceDetailPage', () => {
     expect(document.body.textContent).toContain('会保留的共享资源')
   })
 
+  it('counts one pending node with its apply check once and preserves independent certificate failures', async () => {
+    route.query = { tab: 'diagnostics', alert_at: '2026-12-16T08:00:00Z' }
+    mocks.fetchService.mockResolvedValue({
+      ...baseWebService,
+      nodes: [{ ...baseWebService.nodes[0], state: 'pending', applied_revision: 3 }],
+      checks: [
+        { kind: 'apply', agent_id: 'edge-1', status: 'pending' },
+        { kind: 'cutover', agent_id: 'edge-1', status: 'pending' },
+        { kind: 'certificate', agent_id: 'edge-1', status: 'failed' },
+        { kind: 'probe', agent_id: 'local', status: 'failed', stale: true }
+      ]
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]')[3].get('.base-tabs__badge').text()).toBe('2')
+    expect(wrapper.get('[data-testid="sync-pending-count"]').text()).toContain('1 项进行中')
+    expect(wrapper.get('[data-testid="diagnostics-sync-section"]').text()).toContain('1 项需要关注')
+    expect(wrapper.get('[data-testid="detail-alert-context"]').text()).toContain('最近变更')
+    expect(wrapper.get('[data-testid="detail-alert-context"] a').attributes('href')).toContain('service_id=1')
+  })
+
+  it('explains forbidden service access without asking for a retry', async () => {
+    mocks.fetchService.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="detail-error-state"]').text()).toContain('无权查看')
+    expect(wrapper.find('[data-testid="detail-error-retry-btn"]').exists()).toBe(false)
+  })
+
   it('renders clear 404 and load error states with back-to-list and retry actions', async () => {
     mocks.fetchService.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
     const notFoundWrapper = mountPage()
@@ -861,10 +891,9 @@ describe('ServiceDetailPage', () => {
     const errWrapper = mountPage()
     await flushPromises()
     await nextTick()
-    await new Promise((r) => setTimeout(r, 20))
-    await flushPromises()
-    await nextTick()
-    expect(errWrapper.find('[data-testid="detail-error-back-btn"]').exists()).toBe(true)
+    await vi.waitFor(() => {
+      expect(errWrapper.find('[data-testid="detail-error-back-btn"]').exists()).toBe(true)
+    })
     expect(errWrapper.find('[data-testid="detail-error-retry-btn"]').exists()).toBe(true)
   })
 

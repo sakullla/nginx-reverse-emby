@@ -81,3 +81,67 @@ export function serviceReachability(service = {}, t) {
     checkedAt: check.checked_at || ''
   }
 }
+
+// Older agents and synthetic fixtures lack pre-grouped issues. Keep this
+// fallback aligned with BuildServiceIssues, referencing evidence by index.
+export function serviceIssues(service = {}) {
+  if (Array.isArray(service?.issues)) return service.issues
+  const issues = []
+  const nodes = new Map()
+  for (const [index, node] of (service?.nodes || []).entries()) {
+    const waiting = node.online !== false && node.blocked !== 'needs_upgrade'
+      && ['applied', 'pending'].includes(node.state)
+    const applied = waiting && node.state === 'applied'
+      && (node.applied_revision ?? 0) >= (node.required_revision ?? 0)
+    const issue = applied ? null : {
+      kind: 'apply', state: waiting ? 'pending' : 'failed', agent_id: node.agent_id, node_index: index
+    }
+    nodes.set(node.agent_id, issue)
+    if (issue) issues.push(issue)
+  }
+  const latest = new Map()
+  const dial = service?.path?.mode === 'relay' ? service.service_agent_id : service?.entry_agent_id
+  for (const [index, check] of (service?.checks || []).entries()) {
+    if (check.stale || check.kind === 'client_check') continue
+    if (check.kind === 'probe' && dial && check.agent_id && check.agent_id !== dial) continue
+    const issue = nodes.get(check.agent_id)
+    if (check.kind === 'apply' && nodes.has(check.agent_id)) {
+      if (issue) issue.check_index = index
+      continue
+    }
+    if (check.kind === 'cutover' && check.status === 'pending' && issue) continue
+    const key = JSON.stringify([check.kind, check.agent_id, check.target])
+    const time = Date.parse(check.checked_at) || 0
+    if ((latest.get(key)?.time || 0) <= time) latest.set(key, { check, index, time })
+  }
+  for (const { check, index } of latest.values()) {
+    if (!['failed', 'blocked', 'pending', 'error', 'timeout'].includes(check.status)) continue
+    issues.push({
+      kind: check.kind, state: check.status === 'pending' ? 'pending' : 'failed',
+      agent_id: check.agent_id, check_index: index
+    })
+  }
+  return issues
+}
+
+// A network reply does not establish application health. Count explicit
+// health results separately from failed connections and unverified targets.
+export function serviceBackendCounts(service = {}) {
+  const dial = service.path?.mode === 'relay' ? service.service_agent_id : service.entry_agent_id
+  const latest = new Map()
+  for (const check of service.checks || []) {
+    if (check.kind !== 'probe' || check.stale || (dial && check.agent_id && check.agent_id !== dial)) continue
+    if ((Date.parse(latest.get(check.target)?.checked_at) || 0) > (Date.parse(check.checked_at) || 0)) continue
+    latest.set(check.target, check)
+  }
+  const counts = { healthy: 0, failed: 0, unknown: 0 }
+  for (const backend of service.backends || []) {
+    const host = String(backend.host || '').replace(/^\[|\]$/g, '')
+    const target = backend.url || (host && `${host.includes(':') ? '[' + host + ']' : host}:${backend.port}`)
+    const check = latest.get(target)
+    if (check?.healthy === true) counts.healthy++
+    else if (check?.healthy === false || ['failed', 'error', 'timeout'].includes(check?.status)) counts.failed++
+    else counts.unknown++
+  }
+  return counts
+}

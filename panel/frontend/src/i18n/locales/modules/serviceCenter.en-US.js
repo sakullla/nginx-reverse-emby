@@ -2,6 +2,12 @@
 export default {
   serviceCenter: {
     guide: {
+      backendCounts: '{healthy} healthy · {failed} failed · {unknown} unknown',
+      noAccess: 'You do not have access to this service. Ask the administrator to check your permissions.',
+      eventTime: 'Alert time {time}',
+      changedAt: 'Last changed {time}',
+      alertLogs: 'View logs around alert',
+      forbiddenAction: 'This action requires additional access. Contact the administrator.',
       toggleFacts: 'Toggle connection, traffic and certificate details for {name}',
       facts: 'Connection & usage',
       certUnknown: 'Cert unknown',
@@ -479,6 +485,12 @@ export default {
       emptyDesc: 'No traffic samples were recorded for this service in the selected range.'
     },
     diagnostics: {
+      syncPending: '{count} in progress',
+      summarySafe: 'Copy redacted summary',
+      summaryId: 'Service #{id} · Revision {revision}',
+      summaryFailures: 'Failed {failed} · Pending {pending}',
+      summaryProbes: 'Checks passed {ok} · Failed {failed}',
+      resubmitted: 'Submitted. Waiting for nodes to apply.',
       httpKind: 'Website Path Diagnostics',
       tcpKind: 'Port TCP Path Diagnostics',
       entryNode: 'Probe node: {node}',

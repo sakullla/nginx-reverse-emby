@@ -351,6 +351,7 @@
       :draft="draft"
       :input="candidateInput"
       :entry-agent="entryMachine"
+      @locate="jumpToField"
     />
 
     <button

@@ -15,6 +15,7 @@ function translateKey(t, key, params) {
 }
 
 const PREFLIGHT_REASON_CODES = new Set([
+  'cancelled',
   'connection_refused',
   'timeout',
   'dns_failed',

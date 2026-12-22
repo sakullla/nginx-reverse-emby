@@ -32,7 +32,14 @@
             mono
             data-testid="detail-entry-copy"
           />
-          <span v-else-if="service.kind === 'port'">{{ access.display }} · {{ t('serviceCenter.guide.hostHint') }}</span>
+          <span v-else-if="service.kind === 'port'">
+            {{ access.display }} · {{ t('serviceCenter.guide.hostHint') }}
+            <RouterLink
+              v-if="service.entry_agent_id"
+              :to="serviceAgentRoute(service, service.entry_agent_id)"
+              data-testid="detail-open-entry-node"
+            >{{ t('serviceCenter.healthStrip.openNode') }}</RouterLink>
+          </span>
           <a
             v-if="openHref"
             class="service-detail-page__open"
@@ -83,7 +90,7 @@
     <ErrorState
       v-if="serviceQuery.isError.value"
       :title="isNotFound ? t('serviceCenter.detail.notFoundTitle') : t('serviceCenter.detail.loadErrorTitle')"
-      :message="isNotFound ? t('serviceCenter.detail.notFoundDesc') : (serviceQuery.error.value?.message || '')"
+      :message="isForbidden ? t('serviceCenter.guide.noAccess') : isNotFound ? t('serviceCenter.detail.notFoundDesc') : (serviceQuery.error.value?.message || '')"
       :retry-label="t('serviceCenter.actions.retry')"
       data-testid="detail-error-state"
       @retry="serviceQuery.refetch"
@@ -98,7 +105,7 @@
           {{ t('serviceShell.backToList') }}
         </BaseButton>
         <BaseButton
-          v-if="!isNotFound"
+          v-if="!isNotFound && !isForbidden"
           variant="primary"
           size="sm"
           data-testid="detail-error-retry-btn"
@@ -110,7 +117,13 @@
     </ErrorState>
 
     <template v-else>
+      <div v-if="service && timeContext.alert_at" class="service-detail-page__alert" data-testid="detail-alert-context">
+        <span>{{ t('serviceCenter.guide.eventTime', { time: formatServiceTimestamp(timeContext.alert_at, locale) }) }}</span>
+        <span v-if="service.updated_at">{{ t('serviceCenter.guide.changedAt', { time: formatServiceTimestamp(service.updated_at, locale) }) }}</span>
+        <RouterLink :to="{ path: '/logs', query: linkedQuery }">{{ t('serviceCenter.guide.alertLogs') }}</RouterLink>
+      </div>
       <ServiceHealthStrip
+        :time-context="timeContext"
         v-if="service"
         :service="service"
         :active-tab="activeTab"
@@ -137,6 +150,7 @@
         <template v-else-if="service">
           <!-- Overview: unified runtime path, health & concise metadata -->
           <ServiceOverviewTab
+              :time-context="timeContext"
             v-if="activeTab === 'overview'"
             :service="service"
             :agents="agents"
@@ -204,7 +218,7 @@
                 <BaseButton
                   variant="ghost"
                   size="sm"
-                  :to="{ path: '/logs', query: { service_id: String(service.id) } }"
+                  :to="{ path: '/logs', query: linkedQuery }"
                   data-testid="detail-open-full-logs"
                 >
                   {{ t('serviceCenter.detail.logsOpenFull') }}
@@ -212,13 +226,14 @@
                 <BaseButton
                   variant="ghost"
                   size="sm"
-                  :to="{ path: '/notifications', query: { service_id: String(service.id) } }"
+                  :to="{ path: '/notifications', query: linkedQuery }"
                   data-testid="detail-open-alerts"
                 >
                   {{ t('serviceCenter.links.viewAlerts') }}
                 </BaseButton>
               </template>
               <AccessLogsPanel
+                :initial-time="timeContext"
                 v-model:agent-id="logsAgentId"
                 :service-id="service.id"
                 :service="service"
@@ -249,6 +264,7 @@
             >
               <template #after-sync>
                 <ServiceResourcesTab
+                  :time-context="timeContext"
                   :service="service"
                   :agents="agents"
                   :egress-profiles="egressProfiles"
@@ -317,6 +333,8 @@ import {
   serviceCanRetry,
   serviceDisplayName,
   serviceClientAddress,
+  serviceAgentRoute,
+  formatServiceTimestamp,
   serviceKindLabel
 } from '../../components/service/list/servicePresenter.js'
 
@@ -339,6 +357,8 @@ import {
   useService,
   useUpdateService
 } from '../../hooks/useServices.js'
+import { serviceTimeContext } from '../../components/service/detail/serviceContext.js'
+import { serviceIssues } from '../../components/service/detail/serviceHealth.js'
 import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../../components/service/serviceAgents.js'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles.js'
 import { useSystemInfo } from '../../hooks/useSystemInfo.js'
@@ -349,7 +369,7 @@ const VALID_TABS = ['overview', 'settings', 'activity', 'diagnostics']
 // Bookmarks from the former six-tab layout.
 const LEGACY_TABS = { traffic: 'activity', logs: 'activity', resources: 'diagnostics' }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -366,6 +386,9 @@ function returnToList(event) {
 }
 
 const serviceId = computed(() => String(route.params?.id || '').trim())
+
+const timeContext = computed(() => serviceTimeContext(route.query))
+const linkedQuery = computed(() => ({ service_id: serviceId.value, ...timeContext.value }))
 
 function readRawTabFromQuery() {
   return Array.isArray(route.query?.tab) ? route.query.tab[0] : route.query?.tab
@@ -479,35 +502,9 @@ const autoRunDiagnostics = computed(() => {
   return activeTab.value === 'diagnostics' && run === '1'
 })
 
-const diagnosticsIssueCount = computed(() => {
-  const svc = service.value
-  if (!svc) return 0
-  let count = 0
-  const nodes = Array.isArray(svc.nodes) ? svc.nodes : []
-  for (const node of nodes) {
-    const applied = node?.state === 'applied'
-      && node?.online !== false
-      && node?.blocked !== 'needs_upgrade'
-      && (node?.applied_revision ?? 0) >= (node?.required_revision ?? 0)
-    if (!applied) count += 1
-  }
-  const checks = Array.isArray(svc.checks) ? svc.checks : []
-  for (const check of checks) {
-    const st = String(check?.status || '').toLowerCase()
-    if (check?.stale || ['failed', 'error', 'blocked', 'pending'].includes(st)) count += 1
-  }
-  return count
-})
-
-const hasDiagnosticsDanger = computed(() => {
-  const svc = service.value
-  if (!svc) return false
-  if (svc.status === 'failed') return true
-  const nodes = Array.isArray(svc.nodes) ? svc.nodes : []
-  if (nodes.some((n) => n?.state === 'failed')) return true
-  const checks = Array.isArray(svc.checks) ? svc.checks : []
-  return checks.some((c) => ['failed', 'error'].includes(String(c?.status || '').toLowerCase()) && !c?.stale)
-})
+const issues = computed(() => serviceIssues(service.value))
+const diagnosticsIssueCount = computed(() => issues.value.length)
+const hasDiagnosticsDanger = computed(() => issues.value.some(issue => issue.state === 'failed'))
 
 const tabs = computed(() => VALID_TABS.map((id) => {
   const tab = {
@@ -554,6 +551,7 @@ const agentLookup = useAgentLookup(computed(() => [service.value?.entry_agent_id
 const agents = computed(() => mergeAgentLists(agentsFromServices(service.value), agentLookup.agents.value))
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data.value) ? egressProfilesQuery.data.value : []))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
+const isForbidden = computed(() => serviceQuery.error.value?.status === 403 || serviceQuery.error.value?.forbidden === true)
 const isNotFound = computed(() => serviceQuery.error.value?.status === 404 || serviceQuery.error.value?.notFound === true)
 
 const logsAgentId = ref('')
@@ -748,6 +746,19 @@ async function confirmDelete() {
 </script>
 
 <style scoped>
+.service-detail-page__alert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.service-detail-page__alert a {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
 .service-detail-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

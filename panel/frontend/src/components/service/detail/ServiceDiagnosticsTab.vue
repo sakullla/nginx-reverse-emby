@@ -18,19 +18,19 @@
           data-testid="diagnostic-state"
         />
         <BaseButton
-          v-if="hasStarted && !busy"
+          v-if="!busy"
           variant="secondary"
           size="sm"
           data-testid="diagnostic-copy-summary"
           @click="handleCopySummary"
         >
-          {{ summaryCopied ? t('serviceCenter.diagnostics.copiedSummary') : t('serviceCenter.diagnostics.copySummary') }}
+          {{ summaryCopied ? t('serviceCenter.diagnostics.copiedSummary') : t('serviceCenter.diagnostics.summarySafe') }}
         </BaseButton>
         <BaseButton
           variant="primary"
           size="sm"
           :loading="busy || starting"
-          :disabled="busy || starting || isUdpService || service.status === 'deleting'"
+          :disabled="busy || starting || forbidden || isUdpService || service.status === 'deleting'"
           data-testid="diagnostic-run-btn"
           @click="runDiagnostics"
         >
@@ -89,6 +89,7 @@
         >
           <div class="svc-diag__remediation-copy">
             <strong>{{ remediationLabel(item) }}</strong>
+            <span v-if="deniedActions.includes(item.id)" class="svc-diag__remediation-desc">{{ t('serviceCenter.guide.forbiddenAction') }}</span>
             <span v-if="remediationDesc(item)" class="svc-diag__remediation-desc">{{ remediationDesc(item) }}</span>
             <code v-if="item.command" class="svc-diag__mono svc-diag__remediation-cmd">{{ item.command }}</code>
           </div>
@@ -96,7 +97,7 @@
             :variant="item.priority === 'primary' ? 'primary' : 'secondary'"
             size="sm"
             :loading="runningRemediationId === item.id"
-            :disabled="Boolean(runningRemediationId)"
+            :disabled="Boolean(runningRemediationId) || deniedActions.includes(item.id)"
             :data-testid="`diagnostic-remediation-btn-${item.id}`"
             @click="executeRemediation(item)"
           >
@@ -321,6 +322,7 @@ import {
   formatRemediationDescription,
   formatRemediationTitle
 } from '../serviceBackendMessages.js'
+import { serviceIssues } from './serviceHealth.js'
 import { findAgentName, serviceDisplayName, serviceClientAddress } from '../list/servicePresenter.js'
 
 const props = defineProps({
@@ -341,6 +343,8 @@ const initialTask = ref(null)
 const diagnoseRemediations = ref([])
 const diagnoseListenError = ref(null)
 const runningRemediationId = ref('')
+const forbidden = ref(false)
+const deniedActions = ref([])
 const startError = ref('')
 const showBackends = ref(true)
 const showSamples = ref(false)
@@ -422,7 +426,7 @@ const troubleshootingGuide = computed(() => {
 })
 
 async function runDiagnostics() {
-  if (isUdpService.value || !props.service?.id || busy.value || starting.value) return
+  if (forbidden.value || isUdpService.value || !props.service?.id || busy.value || starting.value) return
   const serviceId = props.service.id
   startError.value = ''
   summaryCopied.value = false
@@ -436,7 +440,10 @@ async function runDiagnostics() {
     diagnoseListenError.value = res.listen_error || null
   } catch (err) {
     if (props.service.id !== serviceId) return
-    startError.value = err?.message || t('serviceCenter.diagnostics.startFailed')
+    forbidden.value = err?.status === 403 || err?.forbidden === true
+    startError.value = forbidden.value
+      ? t('serviceCenter.guide.forbiddenAction')
+      : err?.message || t('serviceCenter.diagnostics.startFailed')
   }
 }
 
@@ -496,6 +503,7 @@ async function executeRemediation(item) {
       emit('refresh')
     } else if (item.action === 'retry_apply' && props.service?.id) {
       await retryMutation.mutateAsync(props.service.id)
+      messageStore.success(t('serviceCenter.diagnostics.resubmitted'))
       emit('refresh')
     } else if (item.action === 'switch_relay_transport' || item.action === 'enable_relay_acceleration') {
       const listenerId = Number(item.params?.listener_id)
@@ -510,7 +518,8 @@ async function executeRemediation(item) {
       }
     }
   } catch (err) {
-    messageStore.error(err?.message || t('serviceCenter.overview.relayUpdateFailedToast'))
+    if (err?.status === 403 || err?.forbidden) deniedActions.value.push(item.id)
+    else messageStore.error(err?.message || t('serviceCenter.overview.relayUpdateFailedToast'))
   } finally {
     runningRemediationId.value = ''
   }
@@ -525,6 +534,8 @@ watch(
     diagnoseRemediations.value = []
     diagnoseListenError.value = null
     startError.value = ''
+    forbidden.value = false
+    deniedActions.value = []
   }
 )
 
@@ -608,13 +619,19 @@ function httpStatusTone(code) {
 }
 
 async function handleCopySummary() {
+  // Deliberately exclude names, URLs, sample text, and backend errors. They
+  // can contain authorization material even when the URL itself looks safe.
+  const issues = serviceIssues(props.service)
+  const pending = issues.filter(issue => issue.state === 'pending').length
   const lines = [
-    `[${kindTitle.value}] ${serviceName.value}`,
-    `${t('serviceCenter.fields.entryAddress')}: ${entryAddress.value}`,
-    `${t('serviceCenter.fields.status')}: ${stateLabel.value}`
+    t('serviceCenter.diagnostics.summaryId', { id: Number(props.service.id), revision: Number(props.service.revision) || 0 }),
+    t('serviceCenter.diagnostics.summaryFailures', { failed: issues.length - pending, pending })
   ]
-  if (conclusion.value?.headline) lines.push(conclusion.value.headline)
-  if (conclusion.value?.detail) lines.push(conclusion.value.detail)
+  if (summary.value) {
+    lines.push(t('serviceCenter.diagnostics.summaryProbes', {
+      ok: Number(summary.value.succeeded) || 0, failed: Number(summary.value.failed) || 0
+    }))
+  }
   const result = await copyText(lines.join('\n'))
   if (result?.ok) {
     summaryCopied.value = true

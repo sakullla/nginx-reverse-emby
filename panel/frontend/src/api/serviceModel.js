@@ -240,23 +240,29 @@ export function normalizeServicePreview(data = {}) {
 /** Normalize POST /services/preflight response (non-blocking backend & DNS checks + OS firewall command). */
 export function normalizeServicePreflight(data = {}) {
   const raw = data?.preflight && typeof data.preflight === 'object' ? data.preflight : data
-  const backend = raw?.backend && typeof raw.backend === 'object'
+  const normalizeBackend = (row) => row && typeof row === 'object'
     ? {
-        checked: raw.backend.checked === true,
-        agent_id: text(raw.backend.agent_id),
-        agent_name: text(raw.backend.agent_name),
-        mode: text(raw.backend.mode).toLowerCase(),
-        target: text(raw.backend.target),
-        reachable: raw.backend.reachable === true,
-        status: text(raw.backend.status).toLowerCase(),
-        reason_code: text(raw.backend.reason_code),
-        http_status_code: Number(raw.backend.http_status_code) || 0,
-        latency_ms: Number(raw.backend.latency_ms) || 0,
-        tls_warning: text(raw.backend.tls_warning),
-        error: text(raw.backend.error),
-        message: text(raw.backend.message)
+        index: Number.isInteger(row.index) ? row.index : 0,
+        checked_at: text(row.checked_at || raw.checked_at),
+        healthy: typeof row.healthy === 'boolean' ? row.healthy : null,
+        checked: row.checked === true,
+        agent_id: text(row.agent_id),
+        agent_name: text(row.agent_name),
+        mode: text(row.mode).toLowerCase(),
+        target: text(row.target),
+        reachable: row.reachable === true,
+        status: text(row.status).toLowerCase(),
+        reason_code: text(row.reason_code),
+        http_status_code: Number(row.http_status_code) || 0,
+        latency_ms: Number(row.latency_ms) || 0,
+        elapsed_ms: Number(row.elapsed_ms) || 0,
+        tls_warning: text(row.tls_warning),
+        error: text(row.error),
+        message: text(row.message)
       }
     : null
+  const backends = arrayOf(raw?.backends).map(normalizeBackend).filter(Boolean)
+  const backend = normalizeBackend(raw?.backend) || backends[0] || null
   const dns = raw?.dns && typeof raw.dns === 'object'
     ? {
         checked: raw.dns.checked === true,
@@ -280,6 +286,7 @@ export function normalizeServicePreflight(data = {}) {
     service_agent_name: text(raw?.service_agent_name),
     firewall_command: text(raw?.firewall_command),
     backend,
+    backends: backends.length || !backend ? backends : [backend],
     dns,
     blocking: raw?.blocking === true,
     checked_at: text(raw?.checked_at)

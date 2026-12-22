@@ -114,7 +114,12 @@ describe('NotificationsPage affected services & troubleshooting', () => {
 
     const firstChips = rows[0].findAll('[data-testid="delivery-service-chip"]')
     expect(firstChips).toHaveLength(1)
-    expect(firstChips[0].attributes('href')).toBe('/services/101')
+    const link = new URL(firstChips[0].attributes('href'), 'https://panel.test')
+    expect(link.pathname).toBe('/services/101')
+    expect(link.searchParams.get('tab')).toBe('diagnostics')
+    expect(link.searchParams.get('alert_at')).toBe('2026-12-16T09:15:44.000Z')
+    expect(link.searchParams.get('since')).toBe('2026-12-16T09:00:44.000Z')
+    expect(link.searchParams.get('until')).toBe('2026-12-16T09:30:44.000Z')
     expect(firstChips[0].text()).toContain('Emby 家庭影院')
 
     // Service filter dropdown appears when deliveries carry affected_services

@@ -274,7 +274,7 @@
         <div v-if="showCertSignal" class="svc-overview__signal" data-testid="overview-cert-status">
           <span class="svc-overview__label">{{ t('serviceCenter.fields.certificate') }}</span>
           <BaseBadge :tone="certInfo.tone" size="sm">{{ certInfo.label }}</BaseBadge>
-          <RouterLink class="svc-overview__disclosure" :to="serviceCertificateRoute(service)" data-testid="overview-open-certificate">
+          <RouterLink class="svc-overview__disclosure" :to="serviceCertificateRoute(service, props.timeContext)" data-testid="overview-open-certificate">
             {{ t('serviceCenter.guide.viewCert') }}
           </RouterLink>
         </div>
@@ -309,7 +309,7 @@
           <BaseButton
             variant="ghost"
             size="sm"
-            :to="{ path: '/logs', query: { service_id: String(service.id) } }"
+            :to="{ path: '/logs', query: { service_id: String(service.id), ...timeContext } }"
             data-testid="overview-logs-link"
           >
             <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
@@ -318,7 +318,7 @@
           <BaseButton
             variant="ghost"
             size="sm"
-            :to="{ path: '/notifications', query: { service_id: String(service.id) } }"
+            :to="{ path: '/notifications', query: { service_id: String(service.id), ...timeContext } }"
             data-testid="overview-alerts-link"
           >
             <span class="i-ph-bell" aria-hidden="true"></span>
@@ -424,6 +424,7 @@ import {
 } from '../list/servicePresenter.js'
 
 const props = defineProps({
+  timeContext: { type: Object, default: () => ({}) },
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
   retrying: { type: Boolean, default: false },
