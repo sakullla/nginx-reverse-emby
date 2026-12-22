@@ -78,8 +78,9 @@
     </BaseCallout>
 
     <!-- Overview Bar: Condensed Stats + Focus View Switcher -->
-    <div v-if="!loadingChannels && !channelsError" class="alerts-overview-bar">
+    <div class="alerts-overview-bar">
       <dl
+        v-if="!loadingChannels && !channelsError"
         class="alerts-stats"
         :aria-label="t('settings.alerts.statsAria')"
         data-testid="alerts-stats-grid"
@@ -210,6 +211,16 @@
         />
       </ul>
     </SectionCard>
+
+    <ErrorState
+      v-if="channelsError && !showChannelsSection"
+      compact
+      :title="t('settings.alerts.loadErrorTitle')"
+      :message="channelsError"
+      :retrying="loadingChannels"
+      data-testid="alerts-error"
+      @retry="loadAll"
+    />
 
     <!-- Delivery History Section -->
     <AlertDeliveryPanel
@@ -404,6 +415,14 @@ const unmuting = ref(false)
 const nowTick = ref(Date.now())
 let muteTimer = null
 let searchDebounceTimer = null
+let deliveriesRequestSeq = 0
+
+function cancelPendingSearchDebounce() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+}
 
 const feedbackBanner = ref(null)
 const testingChannelId = ref('')
@@ -444,7 +463,6 @@ watch(
 watch(
   () => props.initialView,
   (next) => {
-    if (!next) return
     const normalized = normalizeViewMode(next, Boolean(deliveryServiceFilter.value))
     if (activeView.value !== normalized) {
       activeView.value = normalized
@@ -793,7 +811,7 @@ async function handleUnmute() {
 function handleSearchChange(val) {
   deliverySearch.value = String(val ?? '')
   deliveryPage.value = 1
-  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  cancelPendingSearchDebounce()
   searchDebounceTimer = setTimeout(() => {
     searchDebounceTimer = null
     loadDeliveries(1)
@@ -844,10 +862,7 @@ function handleRemoveFilterChip(key) {
 }
 
 function resetDeliveryFilters() {
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
-  }
+  cancelPendingSearchDebounce()
   deliverySearch.value = ''
   deliveryTimeRange.value = ''
   deliveryStatusFilter.value = ''
@@ -982,6 +997,8 @@ async function loadChannels() {
 }
 
 async function loadDeliveries(targetPage = deliveryPage.value) {
+  cancelPendingSearchDebounce()
+  const requestSeq = ++deliveriesRequestSeq
   loadingDeliveries.value = true
   deliveriesError.value = ''
   try {
@@ -991,8 +1008,9 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
       event_type: deliveryEventFilter.value,
       limit: deliveryPageSize.value
     }
-    if (deliverySearch.value.trim()) {
-      query.q = deliverySearch.value.trim()
+    const trimmedSearch = deliverySearch.value.trim()
+    if (trimmedSearch) {
+      query.q = trimmedSearch
     }
     if (deliveryTimeRange.value) {
       const bounds = computeTimeRangeBounds(deliveryTimeRange.value)
@@ -1006,6 +1024,7 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
       query.page = targetPage
     }
     const raw = await fetchAlertDeliveries(query)
+    if (requestSeq !== deliveriesRequestSeq) return
     const pageData = extractDeliveriesPage(raw, targetPage, deliveryPageSize.value)
     recordKnownServiceNames(pageData.deliveries)
     deliveries.value = pageData.deliveries
@@ -1025,9 +1044,12 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
       overviewFailedCount.value = pageData.deliveries.filter((item) => item.status === 'failed').length
     }
   } catch (err) {
+    if (requestSeq !== deliveriesRequestSeq) return
     deliveriesError.value = err?.message || t('settings.alerts.errorLoadDeliveries')
   } finally {
-    loadingDeliveries.value = false
+    if (requestSeq === deliveriesRequestSeq) {
+      loadingDeliveries.value = false
+    }
   }
 }
 
@@ -1054,10 +1076,8 @@ onUnmounted(() => {
     clearInterval(muteTimer)
     muteTimer = null
   }
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
-  }
+  cancelPendingSearchDebounce()
+  deliveriesRequestSeq += 1
 })
 </script>
 

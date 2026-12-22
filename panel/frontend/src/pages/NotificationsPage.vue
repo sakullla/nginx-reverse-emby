@@ -43,7 +43,7 @@ function handleViewChange(nextView) {
   if (!router || typeof router.replace !== 'function' || !route) return
   const current = normalizeQueryString(route.query?.view)
   const next = normalizeQueryString(nextView)
-  const normalizedNext = next === 'all' ? '' : next
+  const normalizedNext = next === 'all' && !initialServiceId.value ? '' : next
   if (current === normalizedNext) return
   const nextQuery = { ...(route.query || {}) }
   if (normalizedNext) nextQuery.view = normalizedNext

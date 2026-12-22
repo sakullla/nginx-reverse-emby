@@ -1060,4 +1060,217 @@ describe('SettingsPage', () => {
     await flushPromises()
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
+
+  it('renders BaseField labels without duplicated required/optional markers across all channel types and mute modal in zh-CN and en-US', async () => {
+    for (const loc of ['zh-CN', 'en-US']) {
+      setLocale(loc, { persist: false })
+      alertsApi.fetchAlertChannels.mockResolvedValue([
+        {
+          id: 'alch_edit',
+          name: 'Existing Hook',
+          type: 'webhook',
+          enabled: true,
+          events: [],
+          config: { preset: 'generic', url: 'https://hooks.example.com/alerts', method: 'POST' },
+          has_secret: true,
+          secret_fields: ['secret'],
+          cooldown_seconds: 300
+        }
+      ])
+      alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+
+      const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+      await flushPromises()
+
+      // Check mute modal labels
+      await wrapper.get('[data-testid="alert-mute-btn"]').trigger('click')
+      await flushPromises()
+      const muteLabels = wrapper.findAll('.base-field__label').map((el) => el.text().replace(/\s+/g, ' ').trim())
+      for (const text of muteLabels) {
+        expect(text).not.toMatch(/\*\s*\*/)
+        expect(text).not.toMatch(/（可选）.*可选/)
+        expect(text).not.toMatch(/\(optional\).*Optional/i)
+      }
+
+      // Check create drawer across all 4 channel types
+      await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+      await flushPromises()
+      for (const chType of ['webhook', 'telegram', 'smtp', 'bark']) {
+        await wrapper.get(`[data-testid="channel-type-card"][data-channel-type="${chType}"]`).trigger('click')
+        await flushPromises()
+        const sectionHeading = wrapper.get('.alert-drawer-section__title').text().trim()
+        expect(sectionHeading).not.toContain('*')
+        const fieldLabels = wrapper.findAll('[data-testid="alert-channel-drawer"] .base-field__label')
+          .map((el) => el.text().replace(/\s+/g, ' ').trim())
+        expect(fieldLabels.length).toBeGreaterThan(0)
+        for (const text of fieldLabels) {
+          expect(text).not.toMatch(/\*\s*\*/)
+          expect(text).not.toMatch(/\*.*\*$/)
+          expect(text).not.toMatch(/（可选）.*可选/)
+          expect(text).not.toMatch(/\(optional\).*Optional/i)
+        }
+      }
+
+      // Check locked edit mode heading has no trailing '*'
+      await wrapper.get('[data-testid="alert-edit-btn"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="channel-type-locked"]').exists()).toBe(true)
+      expect(wrapper.get('.alert-drawer-section__title').text().trim()).not.toContain('*')
+
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps view switcher and channel error recovery accessible on delivery-focused route and syncs empty view query back to all', async () => {
+    alertsApi.fetchAlertChannels
+      .mockRejectedValueOnce(new Error('channels backend timeout'))
+      .mockResolvedValue([
+        {
+          id: 'alch_1',
+          name: 'Ops Hook',
+          type: 'webhook',
+          enabled: true,
+          events: [],
+          config: { url: 'https://hooks.example.com/alerts', method: 'POST' },
+          cooldown_seconds: 300
+        }
+      ])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/notifications', name: 'notifications', component: NotificationsPage },
+        { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
+      ]
+    })
+    await router.push('/notifications?service_id=42')
+    await router.isReady()
+
+    const wrapper = mount(NotificationsPage, {
+      global: { plugins: [router], stubs: alertsStubs }
+    })
+    await flushPromises()
+
+    // Focused on deliveries, but view switcher and channel error state are both accessible
+    expect(wrapper.find('[data-testid="alerts-view-switcher"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alerts-stats-grid"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="alerts-error"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="alerts-error"]').text()).toContain('channels backend timeout')
+
+    // Retrying recovers channels and reveals stats
+    await wrapper.get('[data-testid="alerts-error"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alerts-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="alerts-stats-grid"]').exists()).toBe(true)
+
+    // Switch to channels view, then click all while service_id=42 is active -> stays on all
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('channels')
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="all"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('all')
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+
+    // Navigate to ?view=channels then back to bare /notifications -> activeView resets to all
+    await router.push('/notifications?view=channels')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
+
+    await router.push('/notifications')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+  })
+
+  it('cancels pending search debounce on filter change and ignores stale out-of-order delivery responses', async () => {
+    vi.useFakeTimers()
+    try {
+      alertsApi.fetchAlertChannels.mockResolvedValue([])
+      alertsApi.fetchAlertDeliveries.mockResolvedValueOnce([])
+
+      const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+      await flushPromises()
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(1)
+
+      let resolveSlowFailed
+      let resolveFastSent
+      alertsApi.fetchAlertDeliveries
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveSlowFailed = resolve }))
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveFastSent = resolve }))
+
+      // Type in search (schedules 250ms debounce), then immediately switch status to failed
+      const searchInput = wrapper.get('[data-testid="filter-toolbar-search"]')
+      await searchInput.setValue('edge-01')
+      await wrapper.get('[data-testid="delivery-status-filter"] button[data-status="failed"]').trigger('click')
+      await flushPromises()
+
+      // Debounce timer was cancelled, so advancing past 250ms must NOT trigger a redundant call
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(2)
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: 'edge-01', status: 'failed' })
+      )
+
+      // Trigger a newer request (status=sent) while the earlier failed request is still in flight
+      await wrapper.get('[data-testid="delivery-status-filter"] button[data-status="sent"]').trigger('click')
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(3)
+
+      // Newer request resolves first
+      const newerList = [
+        {
+          id: 902,
+          channel_id: 'alch_1',
+          channel_name: 'Ops Hook',
+          channel_type: 'webhook',
+          event_type: 'node.recovered',
+          title: 'Fresh Sent Result',
+          status: 'sent',
+          attempts: 1,
+          created_at: '2026-12-22T14:00:00Z'
+        }
+      ]
+      Object.defineProperty(newerList, '__pageMeta', {
+        value: { total: 1, page: 1, page_size: 50, has_more: false },
+        enumerable: false
+      })
+      resolveFastSent(newerList)
+      await flushPromises()
+      expect(wrapper.text()).toContain('Fresh Sent Result')
+
+      // Stale older request resolves later -> must be ignored
+      const staleList = [
+        {
+          id: 901,
+          channel_id: 'alch_1',
+          channel_name: 'Ops Hook',
+          channel_type: 'webhook',
+          event_type: 'node.offline',
+          title: 'Stale Failed Result',
+          status: 'failed',
+          attempts: 2,
+          created_at: '2026-12-22T13:00:00Z'
+        }
+      ]
+      Object.defineProperty(staleList, '__pageMeta', {
+        value: { total: 99, page: 1, page_size: 50, has_more: true },
+        enumerable: false
+      })
+      resolveSlowFailed(staleList)
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Fresh Sent Result')
+      expect(wrapper.text()).not.toContain('Stale Failed Result')
+      expect(wrapper.find('[data-testid="delivery-pagination"]').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
