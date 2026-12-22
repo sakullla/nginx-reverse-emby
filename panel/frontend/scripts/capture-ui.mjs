@@ -152,6 +152,20 @@ const t5UpgradeScenario = {
           throw new Error('workbench footer overlaps workbench-advanced-toggle ("More settings")')
         }
         await capture('services-composer-port-tcp-udp')
+
+        if (await page.locator('script[src$="/@vite/client"]').count()) {
+          await page.locator('[data-testid="port-protocol-segmented"] [data-value="udp"]').click()
+          await page.getByTestId('workbench-advanced-toggle').click()
+          await page.getByTestId('add-port-backend').click()
+          await page.locator('[data-testid="port-backend-host-1"] input').fill('127.0.0.2')
+          await page.locator('[data-testid="port-backend-port-1"] input').fill('25565')
+          await page.getByTestId('preflight-test-backend-btn').press('Enter')
+          const summary = page.getByTestId('preflight-coverage')
+          await summary.filter({ hasText: L('不支持 2', '2 unsupported') }).waitFor({ timeout: 8000 })
+          if (!(await summary.innerText()).includes('0/2')) throw new Error('UDP targets counted as probed')
+          await summary.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+          await capture('services-composer-udp-coverage')
+        }
       }
     }
   ]

@@ -235,15 +235,56 @@ describe('ServicePreflightPanel', () => {
     expect(udpText).not.toContain('cannot verify application liveness')
   })
 
+  it('counts UDP rows as unsupported, including results from an older server', async () => {
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.protocol = 'udp'
+    draft.port_backends = [{ host: 'a', port: 53 }, { host: 'b', port: 53 }]
+    preflightService.mockResolvedValueOnce({
+      backends: [0, 1].map(index => ({
+        index, checked: index === 0, mode: 'udp', status: 'unsupported', reason_code: 'udp_connectionless'
+      }))
+    })
+    const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    await flushPromises()
+    const summary = wrapper.get('[data-testid="preflight-coverage"]').text()
+    expect(summary).toContain('已检查 0/2')
+    expect(summary).toContain('不支持 2')
+    expect(summary).not.toContain('未验证 2')
+    expect(wrapper.text()).not.toContain('仅检查所示节点到后端的连接')
+    expect(wrapper.findAll('[data-testid="preflight-backend-result"]')).toHaveLength(2)
+  })
+
+  it('distinguishes a running probe timeout from skipped, invalid and offline targets', async () => {
+    const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
+    draft.web_backends = ['slow', 'queued', '', 'offline'].map(host => ({ url: host && 'https://' + host }))
+    preflightService.mockResolvedValueOnce({
+      backends: ['timeout', 'not_started', 'invalid_target', 'agent_offline'].map((reason_code, index) => ({
+        index, checked: index === 0, mode: 'http', status: 'untested', reason_code
+      }))
+    }).mockResolvedValueOnce({
+      backends: [{ index: 1, checked: true, mode: 'http', reachable: true, status: 'reachable', http_status_code: 200 }]
+    })
+    const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    await flushPromises()
+    const summary = wrapper.get('[data-testid="preflight-coverage"]')
+    expect(summary.text()).toContain('已检查 1/4 · 有响应 0 · 超时 1 · 未验证 3')
+    expect(wrapper.text()).toContain('未启动')
+    await wrapper.get('[data-testid="preflight-test-1"]').trigger('click')
+    await flushPromises()
+    expect(summary.text()).toContain('已检查 2/4 · 有响应 1 · 超时 1 · 未验证 2')
+  })
+
   it('keeps all target results while retrying one and invalidates on expected status and path changes', async () => {
     const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
     draft.web_backends = [{ url: 'https://ok' }, { url: 'https://fail' }, { url: 'https://slow' }]
-    const row = { mode: 'http', reachable: true, status: 'reachable', agent_id: 'local', latency_ms: 2 }
+    const row = { checked: true, mode: 'http', reachable: true, status: 'reachable', agent_id: 'local', latency_ms: 2 }
     preflightService.mockResolvedValueOnce({
       backends: [
         { ...row, index: 0, http_status_code: 200, healthy: true },
         { ...row, index: 1, http_status_code: 503, healthy: false },
-        { index: 2, status: 'unreachable', reason_code: 'timeout' }
+        { index: 2, checked: true, status: 'unreachable', reason_code: 'timeout' }
       ]
     }).mockResolvedValueOnce({
       backends: [{ ...row, index: 1, http_status_code: 401, healthy: false }]

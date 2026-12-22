@@ -1080,11 +1080,11 @@ export async function preflightService(input = {}, options = {}) {
       const proto = text(input.entry?.protocol).toLowerCase() || 'tcp'
       const target = first?.host && first?.port ? `${text(first.host)}:${first.port}` : ''
       if (mode === 'proxy') {
-        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'proxy', reachable: false, status: 'unsupported', reason_code: 'proxy_mode', message: 'Proxy entry forwards dynamically to client-requested destinations and has no fixed backend to probe.' }
+        backend = { checked: false, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'proxy', reachable: false, status: 'unsupported', reason_code: 'proxy_mode', message: 'Proxy entry forwards dynamically to client-requested destinations and has no fixed backend to probe.' }
       } else if (!target) {
-        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: proto, reachable: false, status: 'untested', reason_code: 'invalid_target', message: 'Provide a valid backend host and port before running a reachability test.' }
+        backend = { checked: false, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: proto, reachable: false, status: 'untested', reason_code: 'invalid_target', message: 'Provide a valid backend host and port before running a reachability test.' }
       } else if (proto === 'udp') {
-        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'udp', target, reachable: false, status: 'unsupported', reason_code: 'udp_connectionless', message: 'UDP is connectionless and cannot verify application liveness with a handshake; target host and port format are valid.' }
+        backend = { checked: false, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'udp', target, reachable: false, status: 'unsupported', reason_code: 'udp_connectionless', message: 'UDP is connectionless and cannot verify application liveness with a handshake; target host and port format are valid.' }
       } else if (String(first.host).includes('refused') || Number(first.port) === 1) {
         backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'tcp', target, reachable: false, status: 'unreachable', reason_code: 'connection_refused', error: 'dial tcp: connection refused', message: 'Connection refused by backend host/port; confirm the backend service is listening.' }
       } else if (String(first.host).includes('timeout')) {
@@ -1107,7 +1107,7 @@ export async function preflightService(input = {}, options = {}) {
     } else {
       const target = text(first?.url)
       if (!target) {
-        backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', reachable: false, status: 'untested', reason_code: 'invalid_target', message: 'Provide a valid http:// or https:// backend URL before running a reachability test.' }
+        backend = { checked: false, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', reachable: false, status: 'untested', reason_code: 'invalid_target', message: 'Provide a valid http:// or https:// backend URL before running a reachability test.' }
       } else if (target.includes('refused')) {
         backend = { checked: true, agent_id: probeAgentId, agent_name: probeAgent?.name || probeAgentId, mode: 'http', target, reachable: false, status: 'unreachable', reason_code: 'connection_refused', error: 'connection refused', message: 'Connection refused by backend host/port; confirm the backend service is listening.' }
       } else if (target.includes('timeout')) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
@@ -346,7 +347,7 @@ func TestServiceCenterPreflightBackendTrimsIPv6Brackets(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Preflight() error = %v", err)
 		}
-		if res.Backend == nil || res.Backend.ReasonCode != "invalid_target" {
+		if res.Backend == nil || res.Backend.Checked || res.Backend.ReasonCode != "invalid_target" {
 			t.Fatalf("backend = %+v, want invalid_target", res.Backend)
 		}
 	})
@@ -384,6 +385,9 @@ func TestServiceCenterPreflightPerTarget(t *testing.T) {
 		}
 	}
 	rows := res.Backends
+	if !rows[0].Checked || !rows[1].Checked || !rows[2].Checked || rows[4].Checked || rows[5].Checked {
+		t.Fatalf("unexpected probe coverage %#v", rows)
+	}
 	if !rows[0].Reachable || !*rows[0].Healthy || !rows[1].Reachable || *rows[1].Healthy || rows[1].HTTPStatusCode != 503 || rows[2].ReasonCode != "timeout" || rows[2].Healthy != nil || rows[4].Reachable || rows[5].ReasonCode != "plugin_backend" {
 		t.Fatalf("coverage %#v", rows)
 	}
@@ -413,12 +417,12 @@ func TestServiceCenterPreflightPerTarget(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	res, err = h.svc.Preflight(ctx, input)
-	if err == nil && (res.Backend.Reachable || res.Backend.ReasonCode != "cancelled") {
+	if err == nil && (res.Backend.Checked || res.Backend.Reachable || res.Backend.ReasonCode != "cancelled") {
 		t.Fatalf("cancelled result %#v", res)
 	}
 	h.setOffline("edge-a", true)
 	res, err = h.svc.Preflight(context.Background(), input)
-	if err != nil || res.Backend.Reachable || res.Backend.ReasonCode != "agent_offline" || p.calls.Load() != 7 {
+	if err != nil || res.Backend.Checked || res.Backend.Reachable || res.Backend.ReasonCode != "agent_offline" || p.calls.Load() != 7 {
 		t.Fatalf("offline %#v %v", res, err)
 	}
 }
@@ -427,13 +431,49 @@ func TestServiceCenterPreflightPortTargets(t *testing.T) {
 	h := newServiceCenterHarness(t)
 	input := ServicePreflightInput{Kind: "port", EntryAgentID: "edge-a", Entry: storage.ServiceEntryPoint{Protocol: "udp"}, Backends: []storage.ServiceBackend{{Host: "[::1]", Port: 443}, {Host: "test", Port: 53}}}
 	res, err := h.svc.Preflight(context.Background(), input)
-	if err != nil || len(res.Backends) != 2 || res.Backends[0].Target != "[::1]:443" || res.Backends[1].Target != "test:53" || res.Backends[1].ReasonCode != "udp_connectionless" || len(h.probes.calls) != 0 {
+	if err != nil || len(res.Backends) != 2 || res.Backends[0].Checked || res.Backends[1].Checked || res.Backends[0].Target != "[::1]:443" || res.Backends[1].Target != "test:53" || res.Backends[1].ReasonCode != "udp_connectionless" || len(h.probes.calls) != 0 {
 		t.Fatalf("UDP %#v %v", res, err)
 	}
 	input.Entry.ListenMode = "proxy"
 	input.Backends = nil
 	res, err = h.svc.Preflight(context.Background(), input)
-	if err != nil || len(res.Backends) != 1 || res.Backend.ReasonCode != "proxy_mode" || len(h.probes.calls) != 0 {
+	if err != nil || len(res.Backends) != 1 || res.Backend.Checked || res.Backend.ReasonCode != "proxy_mode" || len(h.probes.calls) != 0 {
 		t.Fatalf("proxy %#v %v", res, err)
+	}
+}
+
+type preflightBlockingProbe struct{ calls atomic.Int32 }
+
+func (p *preflightBlockingProbe) Probe(ctx context.Context, _ string, _ map[string]any) (map[string]any, string, error) {
+	p.calls.Add(1)
+	<-ctx.Done()
+	return nil, "", ctx.Err()
+}
+
+func TestServiceCenterPreflightDeadlineCoverage(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	p := &preflightBlockingProbe{}
+	h.svc.probes = p
+	facts, err := h.svc.loadFacts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ServicePreflightInput{Backends: make([]storage.ServiceBackend, servicePreflightParallelism+2)}
+	for i := range input.Backends {
+		input.Backends[i].URL = "https://slow"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	rows := h.svc.preflightBackends(ctx, facts, "web", "edge-a", "edge-a", input)
+	checked := 0
+	for _, row := range rows {
+		if row.Checked && row.ReasonCode == "timeout" {
+			checked++
+		} else if row.Checked || row.ReasonCode != "not_started" || row.Status != "untested" {
+			t.Fatalf("unexpected row after deadline: %+v", row)
+		}
+	}
+	if checked == 0 || checked > servicePreflightParallelism || checked != int(p.calls.Load()) || len(rows) != len(input.Backends) {
+		t.Fatalf("checked=%d calls=%d rows=%+v", checked, p.calls.Load(), rows)
 	}
 }

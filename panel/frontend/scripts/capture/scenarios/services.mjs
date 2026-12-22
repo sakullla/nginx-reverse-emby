@@ -540,5 +540,43 @@ export const steps = [
       const stepProblems = [...densityProblems, ...popoverProblems]
       if (stepProblems.length) throw new Error(stepProblems.join('; '))
     }
+  },
+  {
+    name: 'services-history',
+    order: 305,
+    async run({ page, open, capture, L }) {
+      // Only the standard Vite fixtures have multiple pages of HTTPS sites.
+      if (isLargeScale) return
+      await open('/services', L('发布服务', 'Publish Service'))
+      if (!await page.locator('script[src$="/@vite/client"]').count()) return
+      const listPath = '/services?kind=web&q=https&page=2&page_size=20'
+      await open(listPath, L('发布服务', 'Publish Service'))
+      const previousView = await page.evaluate(() => localStorage.getItem('nre_services_view_mode'))
+      await page.getByTestId('services-view-cards').click()
+      try {
+        const card = page.getByTestId('service-card-link').nth(16)
+        const content = page.locator('.app-shell .content')
+        for (const link of ['overview-logs-link', 'overview-open-certificate']) {
+          await card.scrollIntoViewIfNeeded()
+          const top = await content.evaluate(el => el.scrollTop)
+          if (top <= 0) throw new Error('Expected a scrolled second page of services')
+          await card.click()
+          const detailPath = await page.getByTestId('service-detail-back').evaluate(() => location.href)
+          await page.getByTestId(link).click()
+          await page.getByTestId('service-return').click()
+          await page.waitForURL(detailPath, { timeout: 8000 })
+          await page.getByTestId('service-detail-back').click()
+          await page.waitForURL(url => url.pathname + url.search === listPath, { timeout: 8000 })
+          await card.waitFor({ timeout: 8000 })
+          await page.waitForFunction(y => Math.abs(document.querySelector('.app-shell .content').scrollTop - y) <= 1, top, { timeout: 5000 })
+        }
+        await capture('services-history-restored')
+      } finally {
+        await page.evaluate(view => {
+          if (view == null) localStorage.removeItem('nre_services_view_mode')
+          else localStorage.setItem('nre_services_view_mode', view)
+        }, previousView)
+      }
+    }
   }
 ]

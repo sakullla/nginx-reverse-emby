@@ -64,7 +64,9 @@
       </label>
       <div v-if="targets.length > 1 || results.length" class="preflight__results" role="status">
         <p v-if="targets.length > 1" class="preflight__sub" data-testid="preflight-coverage">
-          {{ label('coverage', coverage) }}
+          <span>{{ label('coverage', coverage) }}</span>
+          <span v-if="coverage.unverified">{{ label('unverifiedCount', coverage) }}</span>
+          <span v-if="coverage.unsupported">{{ label('unsupportedCount', coverage) }}</span>
           <span v-if="expected && draft.kind === 'web'">{{ label('healthyCount', coverage) }}</span>
         </p>
         <div
@@ -106,7 +108,7 @@
             </div>
           </div>
         </div>
-        <p v-if="results.length" class="preflight__sub">{{ label('scope') }}</p>
+        <p v-if="coverage.count" class="preflight__sub">{{ label('scope') }}</p>
       </div>
     </template>
 
@@ -211,13 +213,24 @@ const targets = computed(() => {
     ? (props.draft.web_backends || []).map(item => ({ url: String(item.url || '').trim() }))
     : (props.draft.port_backends || []).map(item => ({ host: String(item.host || '').trim(), port: Number(item.port) || 0 }))
 })
-const coverage = computed(() => ({
-  count: results.value.length,
-  total: targets.value.length,
-  responses: results.value.filter(r => r.reachable).length,
-  timeouts: results.value.filter(r => r.reason_code === 'timeout').length,
-  healthy: results.value.filter(r => r.healthy === true).length
-}))
+const coverage = computed(() => {
+  const total = targets.value.length
+  const unsupported = results.value.filter(r => r.status === 'unsupported').length
+  // Older control planes marked every returned row as checked, even when
+  // validation failed or the node was offline.
+  const checked = results.value.filter(r => r.checked && (
+    r.status === 'reachable' || r.status === 'unreachable' || (r.status === 'untested' && r.reason_code === 'timeout')
+  ))
+  return {
+    count: checked.length,
+    total,
+    unsupported,
+    unverified: total - unsupported - checked.length,
+    responses: checked.filter(r => r.reachable).length,
+    timeouts: checked.filter(r => r.reason_code === 'timeout').length,
+    healthy: checked.filter(r => r.healthy === true).length
+  }
+})
 const dnsResult = ref(null)
 const serverFirewallCommand = ref('')
 const serverEntryPlatform = ref('')

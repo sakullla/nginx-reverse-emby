@@ -333,6 +333,8 @@ export default {
         expectedHint: 'Only for this check',
         networkOnly: 'Leave blank for reachability only',
         coverage: 'Checked {count}/{total} · {responses} responded · {timeouts} timed out',
+        unverifiedCount: ' · {unverified} unverified',
+        unsupportedCount: ' · {unsupported} unsupported',
         healthyCount: ' · {healthy} matched',
         udpPending: 'UDP unverified. Test with a real client.',
         testOne: 'Check backend {index}',
@@ -361,6 +363,7 @@ export default {
         tlsDetailToggle: 'Show TLS error details',
         reasons: {
           cancelled: 'Cancelled. Try again.',
+          not_started: 'The shared deadline expired before this check started. Retry this target separately.',
           connection_refused: 'Connection refused by backend host/port; confirm the backend service is listening.',
           timeout: 'Probe timed out waiting for the backend to respond.',
           dns_failed: 'Target node could not resolve the backend hostname.',

@@ -333,6 +333,8 @@ export default {
         expectedHint: '仅用于本次检查',
         networkOnly: '留空只检查连通性',
         coverage: '已检查 {count}/{total} · 有响应 {responses} · 超时 {timeouts}',
+        unverifiedCount: ' · 未验证 {unverified}',
+        unsupportedCount: ' · 不支持 {unsupported}',
         healthyCount: ' · 符合预期 {healthy}',
         udpPending: 'UDP 尚未验证，请在实际客户端测试。',
         testOne: '检查第 {index} 个后端',
@@ -361,6 +363,7 @@ export default {
         tlsDetailToggle: '查看 TLS 详细错误',
         reasons: {
           cancelled: '已取消，请重新检查。',
+          not_started: '本轮检查时间已用完，此项未启动。请单独重试。',
           connection_refused: '目标地址拒绝连接，请确认后端服务已启动并监听该端口。',
           timeout: '等待后端响应超时，请检查后端状态与内网防火墙策略。',
           dns_failed: '目标节点无法解析后端主机名，请检查内网 DNS 或改用 IP 地址。',

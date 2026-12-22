@@ -76,7 +76,7 @@ type ServicePreflightBackendResult struct {
 	Index          int    `json:"index"`
 	CheckedAt      string `json:"checked_at"`
 	Healthy        *bool  `json:"healthy,omitempty"`
-	Checked        bool   `json:"checked"`
+	Checked        bool   `json:"checked"` // A network probe ran, including an attempted probe that timed out.
 	AgentID        string `json:"agent_id"`
 	AgentName      string `json:"agent_name,omitempty"`
 	Mode           string `json:"mode"`
@@ -285,7 +285,6 @@ func (s *ServiceService) preflightBackend(
 	probeAgent, _ := facts.agent(probeAgentID)
 
 	res := &ServicePreflightBackendResult{
-		Checked:   true,
 		AgentID:   probeAgentID,
 		AgentName: probeAgent.Name,
 	}
@@ -325,7 +324,7 @@ func (s *ServiceService) preflightBackend(
 		}
 		res.Mode = "tcp"
 		s.probePreflightTarget(ctx, facts, res, probeAgent)
-		if protocol == storage.ServiceProtocolTCPUDP {
+		if protocol == storage.ServiceProtocolTCPUDP && res.Checked {
 			if res.Message != "" {
 				res.Message += " (TCP side probed; UDP is connectionless.)"
 			} else {
@@ -360,19 +359,25 @@ func (s *ServiceService) preflightBackend(
 }
 
 func (s *ServiceService) probePreflightTarget(ctx context.Context, facts *serviceFacts, res *ServicePreflightBackendResult, agent AgentSummary) {
-	var probe storage.ServiceProbe
-	if ctx.Err() == nil {
-		start := time.Now()
-		probe = s.runProbe(ctx, facts, res.AgentID, serviceProbeTarget{target: res.Target, mode: res.Mode})
-		// HTTP checks on older agents lack network latency. Record the whole
-		// task duration separately so it is not treated as a routing signal.
-		res.ElapsedMs = time.Since(start).Milliseconds()
-		res.CheckedAt = probe.CheckedAt
-	}
-	// A task may complete after the caller cancelled or the shared deadline.
 	if err := ctx.Err(); err != nil {
 		res.Status, res.ReasonCode = "untested", "cancelled"
 		if errors.Is(err, context.DeadlineExceeded) {
+			res.ReasonCode = "not_started"
+			res.Message = "The shared deadline expired before this probe started. Retry this target separately."
+		}
+		return
+	}
+	start := time.Now()
+	probe := s.runProbe(ctx, facts, res.AgentID, serviceProbeTarget{target: res.Target, mode: res.Mode})
+	// HTTP checks on older agents lack network latency. Record the whole
+	// task duration separately so it is not treated as a routing signal.
+	res.ElapsedMs = time.Since(start).Milliseconds()
+	res.CheckedAt = probe.CheckedAt
+	// A task may complete after the caller cancelled or the shared deadline.
+	if err := ctx.Err(); err != nil && !serviceAgentOffline(agent) && s.probes != nil {
+		res.Status, res.ReasonCode = "untested", "cancelled"
+		if errors.Is(err, context.DeadlineExceeded) {
+			res.Checked = true
 			res.ReasonCode = "timeout"
 		}
 		return
@@ -387,6 +392,7 @@ func fillPreflightBackendFromProbe(res *ServicePreflightBackendResult, probe sto
 	res.LatencyMs = probe.LatencyMs
 	res.HTTPStatusCode = probe.HTTPStatusCode
 	if serviceProbeReachable(probe.Status) {
+		res.Checked = true
 		res.Reachable = true
 		res.Status = "reachable"
 		if probe.HTTPStatusCode > 0 {
@@ -405,6 +411,7 @@ func fillPreflightBackendFromProbe(res *ServicePreflightBackendResult, probe sto
 		return
 	}
 	reasonCode, tlsWarn, humanMsg := classifyBackendProbeError(probe.Status, probe.Error)
+	res.Checked = probe.Status == "network_error" || reasonCode == "timeout"
 	res.ReasonCode = reasonCode
 	res.TLSWarning = tlsWarn
 	res.Message = humanMsg
