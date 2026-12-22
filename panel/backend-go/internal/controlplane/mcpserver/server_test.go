@@ -1,0 +1,335 @@
+//go:build !fast
+
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type testBackend struct {
+	disabled atomic.Bool
+	writes   atomic.Int32
+	before   func(context.Context, Call) error
+}
+
+func (b *testBackend) AllowedActions(context.Context, Client) ([]string, error) {
+	if b.disabled.Load() {
+		return nil, ErrForbidden
+	}
+	return actions, nil
+}
+func (b *testBackend) Authorize(_ context.Context, c Client, call Call) error {
+	if call.ServiceID > 0 && !c.AllowsService(call.ServiceID, "home") {
+		return ErrForbidden
+	}
+	return nil
+}
+func (b *testBackend) Execute(ctx context.Context, c Client, call Call) (Result, error) {
+	if catalog[call.Tool].write {
+		if b.before != nil {
+			if err := b.before(ctx, call); err != nil {
+				return Result{}, err
+			}
+		}
+		if err := call.Check(ctx); err != nil {
+			return Result{}, err
+		}
+		b.writes.Add(1)
+		return Result{Status: "accepted", OperationID: "op1", Version: "v2", Summary: "updated"}, nil
+	}
+	if call.Tool == "operation_get" {
+		return Result{Status: "applied", OperationID: "op1"}, nil
+	}
+	return Result{Summary: "ready", Status: "healthy", Data: map[string]any{"name": "media", "token": "marked"}}, nil
+}
+
+func testServer(t *testing.T, path string, b Backend) *Server {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("SQLite lifecycle")
+	}
+	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	s, err := New(db, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func admin(t *testing.T, s *Server, method, path, input string, status int) string {
+	t.Helper()
+	r := httptest.NewRequest(method, "/panel-api/mcp/"+path, strings.NewReader(input))
+	w := httptest.NewRecorder()
+	s.ServeAdmin(w, r, "user")
+	if w.Code != status {
+		t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+	}
+	return w.Body.String()
+}
+
+func issue(t *testing.T, s *Server, actions ...string) Issued {
+	t.Helper()
+	body, _ := json.Marshal(Grant{Name: "automation", Actions: actions, ServiceIDs: []int{7}, AgentIDs: []string{"local"}})
+	var issued Issued
+	err := json.Unmarshal([]byte(admin(t, s, "POST", "clients", string(body), 200)), &issued)
+	if err != nil || issued.Token == "" || issued.Client.ID == "" {
+		t.Fatal("missing client")
+	}
+	return issued
+}
+
+type authTransport struct{ token string }
+
+func (a authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	req := r.Clone(r.Context())
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func connect(t *testing.T, s *Server, secret string) *mcp.ClientSession {
+	t.Helper()
+	ts := httptest.NewServer(s)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	c := mcp.NewClient(&mcp.Implementation{Name: "integration", Version: "1"}, nil)
+	session, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: authTransport{secret}}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func invoke(t *testing.T, c *mcp.ClientSession, tool string, params map[string]any) Result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result, err := c.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: params})
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil || strings.Contains(string(data), "marked") {
+		t.Fatal("unsafe response")
+	}
+	var reply Result
+	if json.Unmarshal(data, &reply) != nil || reply.Status == "" || result.IsError != (reply.Code != "") {
+		t.Fatalf("bad envelope %s", data)
+	}
+	return reply
+}
+
+func TestMCPAuthenticationAndLiveRevocation(t *testing.T) {
+	b := new(testBackend)
+	s := testServer(t, ":memory:", b)
+	post := func(token, origin, query, remote string) int {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/mcp"+query, nil)
+		req.RemoteAddr = remote
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("Cookie", "nre_panel_token=admin")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w.Code
+	}
+	local := "127.0.0.1:9000"
+	if post("panel", "", "", local) != 404 {
+		t.Fatal("new server should be disabled")
+	}
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	issued := issue(t, s)
+	if post("panel", "", "", local) != 401 || post(issued.Token, "https://evil.invalid", "", local) != 403 ||
+		post(issued.Token, "", "?token=x", local) != 403 || post(issued.Token, "", "", "192.0.2.1:9000") != 403 {
+		t.Fatal("transport boundary")
+	}
+	client := connect(t, s, issued.Token)
+	list, err := client.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	if !slices.Contains(names, "service_get") || slices.Contains(names, "service_logs") || slices.Contains(names, "service_update") {
+		t.Fatal(names)
+	}
+	if invoke(t, client, "service_get", map[string]any{"service_id": 7}).Status != "healthy" {
+		t.Fatal("read failed")
+	}
+	if invoke(t, client, "service_get", map[string]any{"service_id": 8}).Code != "permission_denied" {
+		t.Fatal("out-of-scope service")
+	}
+	if invoke(t, client, "service_update", map[string]any{}).Code != "permission_denied" {
+		t.Fatal("hidden tool")
+	}
+	if invoke(t, client, "service_get", map[string]any{"service_id": 7, "url": "marked"}).Code != "invalid_arguments" {
+		t.Fatal("extra arguments")
+	}
+	if b.writes.Load() != 0 {
+		t.Fatal("read wrote")
+	}
+	path := "clients/" + issued.Client.ID
+	admin(t, s, "PATCH", path, `{"name":"x","service_ids":[7],"actions":["update"]}`, 403)
+	var rotated Issued
+	if err := json.Unmarshal([]byte(admin(t, s, "POST", path+"/rotate", "", 200)), &rotated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ListTools(t.Context(), nil); err == nil {
+		t.Fatal("stale token")
+	}
+	fresh := connect(t, s, rotated.Token)
+	admin(t, s, "POST", path+"/revoke", "", 200)
+	if _, err := fresh.ListTools(t.Context(), nil); err == nil {
+		t.Fatal("revoke ignored")
+	}
+	admin(t, s, "PUT", "settings", `{"enabled":false}`, 200)
+	if post(rotated.Token, "", "", local) != 404 {
+		t.Fatal("disable ignored")
+	}
+	audits := admin(t, s, "GET", "audit?client_id="+issued.Client.ID, "", 200)
+	clients := admin(t, s, "GET", "clients", "", 200)
+	if !strings.Contains(audits, "permission_denied") || strings.Contains(audits+clients, "marked") ||
+		strings.Contains(audits+clients, issued.Token) || strings.Contains(audits+clients, rotated.Token) {
+		t.Fatal("missing denial or leaked secret")
+	}
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	if post(rotated.Token, "", "", local) != 401 {
+		t.Fatal("revocation resurrected")
+	}
+	newClient := issue(t, s, Read)
+	b.disabled.Store(true)
+	if post(newClient.Token, "", "", local) != 401 {
+		t.Fatal("disabled issuer")
+	}
+	b.disabled.Store(false)
+	if post(newClient.Token, "", "", local) != 401 {
+		t.Fatal("issuer revived")
+	}
+}
+
+func TestMCPWriteReplayAfterRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp.db")
+	b := new(testBackend)
+	s := testServer(t, path, b)
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	writer := issue(t, s, Read, Disable, Enable)
+	client := connect(t, s, writer.Token)
+	args := map[string]any{"service_id": 7, "version": "v1", "request_id": "req1"}
+	first := invoke(t, client, "service_disable", args)
+	if first.ReceiptID == "" || first.OperationID != "op1" || first.Version != "v2" {
+		t.Fatalf("first: %+v", first)
+	}
+	next := testServer(t, path, b)
+	again := connect(t, next, writer.Token)
+	replay := invoke(t, again, "service_disable", args)
+	if replay.ReceiptID != first.ReceiptID || !replay.Replayed || b.writes.Load() != 1 {
+		t.Fatalf("replay %+v", replay)
+	}
+	if invoke(t, again, "service_enable", args).Code != "conflict" {
+		t.Fatal("cross-tool replay")
+	}
+	if result := invoke(t, again, "operation_get", map[string]any{"request_id": "req1"}); result.Status != "applied" || result.ReceiptID != first.ReceiptID {
+		t.Fatal("query did not reconcile")
+	}
+	other := connect(t, next, issue(t, next, Read).Token)
+	if invoke(t, other, "operation_get", map[string]any{"operation_id": "op1"}).Code != "permission_denied" {
+		t.Fatal("foreign receipt")
+	}
+	audits := admin(t, next, "GET", "audit?service_id=7&operation_id=op1", "", 200)
+	for _, marker := range []string{"applied", "replayed", "v1", "v2"} {
+		if !strings.Contains(audits, marker) {
+			t.Fatalf("audit missing %s", marker)
+		}
+	}
+}
+
+func TestMCPAuditUnavailableStopsWrite(t *testing.T) {
+	b := new(testBackend)
+	s := testServer(t, ":memory:", b)
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	client := connect(t, s, issue(t, s, Read, Disable).Token)
+	if err := s.db.Migrator().DropTable(&auditRow{}); err != nil {
+		t.Fatal(err)
+	}
+	out := invoke(t, client, "service_disable", map[string]any{"service_id": 7, "version": "v1", "request_id": "new"})
+	var count int64
+	if err := s.db.Model(&receiptRow{}).Count(&count).Error; err != nil || count != 0 || b.writes.Load() != 0 || out.Code != "unavailable" {
+		t.Fatal("write despite missing audit")
+	}
+}
+
+func TestMCPConcurrentAndLateFailure(t *testing.T) {
+	b := new(testBackend)
+	s := testServer(t, ":memory:", b)
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	writer := issue(t, s, Read, Disable)
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out := s.invoke(t.Context(), identity{writer.Client, digest(writer.Token)}, catalog["service_disable"], []byte(`{"service_id":7,"version":"v1","request_id":"r1"}`))
+			if r := out.StructuredContent.(Result); r.Code != "" && r.Code != "result_unknown" {
+				t.Errorf("%+v", r)
+			}
+		}()
+	}
+	wg.Wait()
+	if b.writes.Load() != 1 {
+		t.Fatalf("writes=%d", b.writes.Load())
+	}
+	client := connect(t, s, writer.Token)
+	b.before = func(ctx context.Context, call Call) error { return s.db.Migrator().DropTable(&auditRow{}) }
+	args := map[string]any{"service_id": 7, "version": "v2", "request_id": "r2"}
+	pending := invoke(t, client, "service_disable", args)
+	if pending.Code != "result_unknown" || b.writes.Load() != 2 {
+		t.Fatalf("%+v", pending)
+	}
+	if err := s.db.AutoMigrate(&auditRow{}); err != nil {
+		t.Fatal(err)
+	}
+	if replay := invoke(t, client, "service_disable", args); !replay.Replayed || replay.ReceiptID != pending.ReceiptID || b.writes.Load() != 2 {
+		t.Fatalf("unsafe retry: %+v", replay)
+	}
+	if got := invoke(t, client, "operation_get", map[string]any{"request_id": "r2"}); got.Status != "applied" || got.ReceiptID != pending.ReceiptID {
+		t.Fatalf("reconciliation failed: %+v", got)
+	}
+	b.before = func(ctx context.Context, call Call) error {
+		_, err := s.change(ctx, "user", writer.Client.ID, "revoke", Grant{})
+		return err
+	}
+	args["request_id"] = "r3"
+	if got := invoke(t, client, "service_disable", args); got.Code != "permission_denied" || b.writes.Load() != 2 {
+		t.Fatal(fmt.Sprintf("revocation at commit: %+v", got))
+	}
+}

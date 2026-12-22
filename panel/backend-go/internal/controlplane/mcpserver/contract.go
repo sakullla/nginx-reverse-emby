@@ -1,0 +1,146 @@
+// Package mcpserver provides the capability-limited MCP transport for NRE.
+// Authentication for the panel's administration routes remains with the host.
+package mcpserver
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+)
+
+const (
+	Read     = "read"
+	Logs     = "logs"
+	Diagnose = "diagnose"
+	Preview  = "preview"
+	Create   = "create"
+	Update   = "update"
+	Enable   = "enable"
+	Disable  = "disable"
+	Retry    = "retry"
+	Cutover  = "cutover"
+	Restore  = "restore"
+)
+
+var (
+	ErrInvalid     = errors.New("invalid_arguments")
+	ErrForbidden   = errors.New("permission_denied")
+	ErrConflict    = errors.New("conflict")
+	ErrLimited     = errors.New("rate_limited")
+	ErrUnavailable = errors.New("unavailable")
+	ErrUnknown     = errors.New("result_unknown")
+)
+
+// Backend is the control-plane adapter. AllowedActions reloads the issuer
+// (disabled users must return ErrForbidden). Authorize checks current object
+// permissions, references, derived targets and quotas, including before replay.
+// Execute must further filter list rows, totals and related resources before
+// returning a projection. Mutations use call.ID as their domain idempotency
+// key and invoke call.Check immediately before committing.
+type Backend interface {
+	AllowedActions(context.Context, Client) ([]string, error)
+	Authorize(context.Context, Client, Call) error
+	Execute(context.Context, Client, Call) (Result, error)
+}
+
+// Grant defines upper bounds. A non-empty service or group selection is
+// required for existing-service access. When both are set they intersect.
+// Creation is independent of access to the resulting service.
+type Grant struct {
+	Name              string     `json:"name"`
+	Actions           []string   `json:"actions"`
+	ServiceIDs        []int      `json:"service_ids"`
+	ResourceGroups    []string   `json:"resource_groups"`
+	AgentIDs          []string   `json:"agent_ids"`
+	Domains           []string   `json:"domains"`
+	Ports             []string   `json:"ports"`
+	Destinations      []string   `json:"destinations"`
+	RequestsPerMinute int        `json:"requests_per_minute"`
+	MaxDiagnostics    int        `json:"max_diagnostics"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+}
+
+type Client struct {
+	Grant
+	ID         string     `json:"id"`
+	IssuerID   string     `json:"issuer_id"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+}
+
+func (c Client) Allows(action string) bool  { return slices.Contains(c.Actions, action) }
+func (c Client) AllowsAgent(id string) bool { return slices.Contains(c.AgentIDs, id) }
+func (c Client) AllowsGroup(id string) bool { return slices.Contains(c.ResourceGroups, id) }
+func (c Client) AllowsService(id int, group string) bool {
+	return id > 0 && (len(c.ServiceIDs) > 0 || len(c.ResourceGroups) > 0) &&
+		(len(c.ServiceIDs) == 0 || slices.Contains(c.ServiceIDs, id)) &&
+		(len(c.ResourceGroups) == 0 || c.AllowsGroup(group))
+}
+
+// Call contains only permitted request fields. ID is a server-generated
+// receipt. OperationID and RequestID on operation_get are lookup arguments.
+type Call struct {
+	ID          string                      `json:"-"`
+	Tool        string                      `json:"-"`
+	Action      string                      `json:"-"`
+	Check       func(context.Context) error `json:"-"`
+	ServiceID   int                         `json:"service_id,omitempty"`
+	Version     string                      `json:"version,omitempty"`
+	RequestID   string                      `json:"request_id,omitempty"`
+	OperationID string                      `json:"operation_id,omitempty"`
+	TaskID      string                      `json:"task_id,omitempty"`
+	HistoryID   string                      `json:"history_id,omitempty"`
+	Query       string                      `json:"query,omitempty"`
+	Tag         string                      `json:"tag,omitempty"`
+	Kind        string                      `json:"kind,omitempty"`
+	Status      string                      `json:"status,omitempty"`
+	Page        int                         `json:"page,omitempty"`
+	PageSize    int                         `json:"page_size,omitempty"`
+	From        *time.Time                  `json:"from,omitempty"`
+	To          *time.Time                  `json:"to,omitempty"`
+	Config      *ServiceConfig              `json:"config,omitempty"`
+}
+
+// Unspecified fields in updates keep existing values. No opaque options,
+// secrets, arbitrary headers or raw HTTP requests enter this contract.
+type ServiceConfig struct {
+	Kind            string    `json:"kind,omitempty"`
+	Name            *string   `json:"name,omitempty"`
+	Tags            *[]string `json:"tags,omitempty"`
+	ResourceGroupID string    `json:"resource_group_id,omitempty"`
+	EntryAgentID    string    `json:"entry_agent_id,omitempty"`
+	ServiceAgentID  string    `json:"service_agent_id,omitempty"`
+	FrontendURL     string    `json:"frontend_url,omitempty"`
+	Protocol        string    `json:"protocol,omitempty"`
+	ListenPort      int       `json:"listen_port,omitempty"`
+	ListenPortEnd   int       `json:"listen_port_end,omitempty"`
+	Backends        []Target  `json:"backends,omitempty"`
+	Strategy        string    `json:"strategy,omitempty"`
+	PathMode        string    `json:"path_mode,omitempty"`
+	CutoverMode     string    `json:"cutover_mode,omitempty"`
+}
+
+type Target struct {
+	URL  string `json:"url,omitempty"`
+	Host string `json:"host,omitempty"`
+	Port int    `json:"port,omitempty"`
+}
+
+// Result is a safe projection, never a serialized service or raw log line.
+// OperationID identifies the underlying revision and ReceiptID the tool call.
+type Result struct {
+	ReceiptID   string         `json:"receipt_id,omitempty"`
+	OperationID string         `json:"operation_id,omitempty"`
+	TaskID      string         `json:"task_id,omitempty"`
+	ServiceID   int            `json:"service_id,omitempty"`
+	Version     string         `json:"version,omitempty"`
+	Status      string         `json:"status"`
+	Summary     string         `json:"summary"`
+	NextStep    string         `json:"next_step,omitempty"`
+	Code        string         `json:"code,omitempty"`
+	CheckedAt   time.Time      `json:"checked_at"`
+	Replayed    bool           `json:"replayed,omitempty"`
+	Data        map[string]any `json:"data,omitempty"`
+}
