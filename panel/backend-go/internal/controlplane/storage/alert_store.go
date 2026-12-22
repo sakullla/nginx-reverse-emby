@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -110,7 +111,7 @@ func (s *SQLiteStore) RecordAlertDelivery(ctx context.Context, row AlertDelivery
 	} else {
 		row.CreatedAt = row.CreatedAt.UTC().Truncate(time.Microsecond)
 	}
-	if row.Attempts <= 0 {
+	if row.Attempts < 0 || (row.Attempts == 0 && row.Status != "suppressed") {
 		row.Attempts = 1
 	}
 	row.Title = truncateAlertString(row.Title, alertDeliveryMaxTitleLen)
@@ -165,16 +166,7 @@ func pruneAlertDeliveriesTx(tx *gorm.DB, maxRows int, cutoff time.Time) error {
 	return nil
 }
 
-// ListAlertDeliveries returns recent alert deliveries ordered newest-first.
-func (s *SQLiteStore) ListAlertDeliveries(ctx context.Context, query AlertDeliveryQuery) ([]AlertDeliveryRow, error) {
-	limit := query.Limit
-	if limit <= 0 {
-		limit = alertDeliveryDefaultLimit
-	}
-	if limit > alertDeliveryMaxLimit {
-		limit = alertDeliveryMaxLimit
-	}
-	db := s.db.WithContext(ctx)
+func applyAlertDeliveryFilters(db *gorm.DB, query AlertDeliveryQuery) *gorm.DB {
 	if channelID := strings.TrimSpace(query.ChannelID); channelID != "" {
 		db = db.Where("channel_id = ?", channelID)
 	}
@@ -184,11 +176,179 @@ func (s *SQLiteStore) ListAlertDeliveries(ctx context.Context, query AlertDelive
 	if status := strings.TrimSpace(query.Status); status != "" {
 		db = db.Where("status = ?", status)
 	}
+	if query.Since != nil && !query.Since.IsZero() {
+		db = db.Where("created_at >= ?", query.Since.UTC())
+	}
+	if query.Until != nil && !query.Until.IsZero() {
+		db = db.Where("created_at <= ?", query.Until.UTC())
+	}
+	if q := strings.ToLower(strings.TrimSpace(query.Query)); q != "" {
+		like := "%" + q + "%"
+		db = db.Where(
+			"LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(target_id) LIKE ? OR LOWER(error_message) LIKE ? OR LOWER(channel_name) LIKE ? OR LOWER(event_type) LIKE ?",
+			like, like, like, like, like, like,
+		)
+	}
+	return db
+}
+
+// GetAlertDelivery fetches a single alert delivery by ID.
+func (s *SQLiteStore) GetAlertDelivery(ctx context.Context, id uint64) (AlertDeliveryRow, bool, error) {
+	if id == 0 {
+		return AlertDeliveryRow{}, false, nil
+	}
+	var row AlertDeliveryRow
+	err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return AlertDeliveryRow{}, false, nil
+	}
+	if err != nil {
+		return AlertDeliveryRow{}, false, err
+	}
+	return row, true, nil
+}
+
+// ListAlertDeliveries returns recent alert deliveries ordered newest-first.
+func (s *SQLiteStore) ListAlertDeliveries(ctx context.Context, query AlertDeliveryQuery) ([]AlertDeliveryRow, error) {
+	limit := query.Limit
+	if limit <= 0 {
+		limit = alertDeliveryDefaultLimit
+	}
+	if limit > alertDeliveryMaxLimit {
+		limit = alertDeliveryMaxLimit
+	}
+	offset := query.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	db := applyAlertDeliveryFilters(s.db.WithContext(ctx), query)
 	var rows []AlertDeliveryRow
-	if err := db.Order("created_at DESC, id DESC").Limit(limit).Find(&rows).Error; err != nil {
+	if err := db.Order("created_at DESC, id DESC").Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// QueryAlertDeliveries returns matching alert deliveries ordered newest-first
+// along with the total matching row count.
+func (s *SQLiteStore) QueryAlertDeliveries(ctx context.Context, query AlertDeliveryQuery) (AlertDeliveryPage, error) {
+	base := applyAlertDeliveryFilters(s.db.WithContext(ctx).Model(&AlertDeliveryRow{}), query)
+	var total int64
+	if err := base.Count(&total).Error; err != nil {
+		return AlertDeliveryPage{}, err
+	}
+	if total == 0 {
+		return AlertDeliveryPage{Rows: []AlertDeliveryRow{}, Total: 0}, nil
+	}
+	db := applyAlertDeliveryFilters(s.db.WithContext(ctx), query).Order("created_at DESC, id DESC")
+	if !query.Unbounded {
+		limit := query.Limit
+		if limit <= 0 {
+			limit = alertDeliveryDefaultLimit
+		}
+		if limit > alertDeliveryMaxLimit {
+			limit = alertDeliveryMaxLimit
+		}
+		offset := query.Offset
+		if offset < 0 {
+			offset = 0
+		}
+		db = db.Limit(limit).Offset(offset)
+	}
+	var rows []AlertDeliveryRow
+	if err := db.Find(&rows).Error; err != nil {
+		return AlertDeliveryPage{}, err
+	}
+	return AlertDeliveryPage{Rows: rows, Total: total}, nil
+}
+
+// LatestAlertDeliveriesByChannel returns the newest delivery row per channel
+// using a single query without N+1 round trips.
+func (s *SQLiteStore) LatestAlertDeliveriesByChannel(ctx context.Context) (map[string]AlertDeliveryRow, error) {
+	var rows []AlertDeliveryRow
+	err := s.db.WithContext(ctx).
+		Raw(`SELECT d.id, d.channel_id, d.channel_name, d.channel_type, d.event_type, d.target_id, d.dedup_key, d.severity, d.title, d.summary, d.status, d.attempts, d.error_message, d.created_at
+FROM alert_deliveries d
+WHERE NOT EXISTS (
+	SELECT 1 FROM alert_deliveries d2
+	WHERE d2.channel_id = d.channel_id
+	  AND (d2.created_at > d.created_at OR (d2.created_at = d.created_at AND d2.id > d.id))
+)`).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]AlertDeliveryRow, len(rows))
+	for _, row := range rows {
+		if row.ChannelID == "" {
+			continue
+		}
+		result[row.ChannelID] = row
+	}
+	return result, nil
+}
+
+// GetAlertMute reads the persisted global temporary alert mute state from the
+// shared meta key-value table.
+func (s *SQLiteStore) GetAlertMute(ctx context.Context) (AlertMuteRecord, bool, error) {
+	if !s.hasCachedTable(&MetaRow{}, (MetaRow{}).TableName()) {
+		return AlertMuteRecord{}, false, nil
+	}
+	var row MetaRow
+	err := s.db.WithContext(ctx).Where("meta.key = ?", AlertGlobalMuteMetaKey).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return AlertMuteRecord{}, false, nil
+	}
+	if err != nil {
+		return AlertMuteRecord{}, false, err
+	}
+	raw := strings.TrimSpace(row.Value)
+	if raw == "" {
+		return AlertMuteRecord{}, false, nil
+	}
+	var record AlertMuteRecord
+	if err := json.Unmarshal([]byte(raw), &record); err != nil {
+		return AlertMuteRecord{}, false, err
+	}
+	if record.MutedUntil.IsZero() {
+		return AlertMuteRecord{}, false, nil
+	}
+	record.MutedUntil = record.MutedUntil.UTC()
+	if !record.UpdatedAt.IsZero() {
+		record.UpdatedAt = record.UpdatedAt.UTC()
+	}
+	return record, true, nil
+}
+
+// SaveAlertMute persists the global temporary alert mute state in the meta table.
+func (s *SQLiteStore) SaveAlertMute(ctx context.Context, record AlertMuteRecord) error {
+	record.MutedUntil = record.MutedUntil.UTC().Truncate(time.Microsecond)
+	if record.UpdatedAt.IsZero() {
+		record.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
+	} else {
+		record.UpdatedAt = record.UpdatedAt.UTC().Truncate(time.Microsecond)
+	}
+	record.Reason = strings.TrimSpace(record.Reason)
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "key"}},
+			UpdateAll: true,
+		}).Create(&MetaRow{
+			Key:   AlertGlobalMuteMetaKey,
+			Value: string(encoded),
+		}).Error
+	})
+}
+
+// ClearAlertMute removes the persisted global temporary alert mute entry.
+func (s *SQLiteStore) ClearAlertMute(ctx context.Context) error {
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Where("meta.key = ?", AlertGlobalMuteMetaKey).Delete(&MetaRow{}).Error
+	})
 }
 
 // ClearAlertDeliveries deletes all persisted alert delivery history rows and

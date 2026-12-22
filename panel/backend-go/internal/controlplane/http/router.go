@@ -86,8 +86,15 @@ type AlertService interface {
 	UpdateChannel(context.Context, string, service.AlertChannelInput) (service.AlertChannel, error)
 	DeleteChannel(context.Context, string) error
 	TestChannel(context.Context, string) (service.AlertDelivery, error)
+	TestChannelDraft(context.Context, service.AlertChannelTestInput) (service.AlertDelivery, error)
 	ListDeliveries(context.Context, service.AlertDeliveryQuery) ([]service.AlertDelivery, error)
+	QueryDeliveries(context.Context, service.AlertDeliveryQuery) (service.AlertDeliveryPage, error)
+	GetDelivery(context.Context, uint64) (service.AlertDelivery, error)
+	RetryDelivery(context.Context, uint64) (service.AlertDelivery, error)
 	ClearDeliveries(context.Context) (int64, error)
+	GetMute(context.Context) (service.AlertMuteState, error)
+	SetMute(context.Context, service.AlertMuteInput) (service.AlertMuteState, error)
+	ClearMute(context.Context) (service.AlertMuteState, error)
 }
 
 type RelayListenerService interface {
@@ -291,12 +298,40 @@ func (unavailableAlertService) TestChannel(context.Context, string) (service.Ale
 	return service.AlertDelivery{}, fmt.Errorf("alert service unavailable")
 }
 
+func (unavailableAlertService) TestChannelDraft(context.Context, service.AlertChannelTestInput) (service.AlertDelivery, error) {
+	return service.AlertDelivery{}, fmt.Errorf("alert service unavailable")
+}
+
 func (unavailableAlertService) ListDeliveries(context.Context, service.AlertDeliveryQuery) ([]service.AlertDelivery, error) {
 	return nil, fmt.Errorf("alert service unavailable")
 }
 
+func (unavailableAlertService) QueryDeliveries(context.Context, service.AlertDeliveryQuery) (service.AlertDeliveryPage, error) {
+	return service.AlertDeliveryPage{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) GetDelivery(context.Context, uint64) (service.AlertDelivery, error) {
+	return service.AlertDelivery{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) RetryDelivery(context.Context, uint64) (service.AlertDelivery, error) {
+	return service.AlertDelivery{}, fmt.Errorf("alert service unavailable")
+}
+
 func (unavailableAlertService) ClearDeliveries(context.Context) (int64, error) {
 	return 0, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) GetMute(context.Context) (service.AlertMuteState, error) {
+	return service.AlertMuteState{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) SetMute(context.Context, service.AlertMuteInput) (service.AlertMuteState, error) {
+	return service.AlertMuteState{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) ClearMute(context.Context) (service.AlertMuteState, error) {
+	return service.AlertMuteState{}, fmt.Errorf("alert service unavailable")
 }
 
 func (unavailableBackupService) Export(context.Context) ([]byte, string, error) {
@@ -506,9 +541,12 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/egress-profiles", resolved.requirePanelToken(http.HandlerFunc(resolved.handleEgressProfiles)))
 		mux.Handle(prefix+"/egress-profiles/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleEgressProfile)))
 		mux.Handle(prefix+"/alerts/channels", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannels)))
+		mux.Handle(prefix+"/alerts/channels/test", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannelDraftTest)))
 		mux.Handle(prefix+"/alerts/channels/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannel)))
 		mux.Handle(prefix+"/alerts/channels/{id}/test", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannelTest)))
 		mux.Handle(prefix+"/alerts/deliveries", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertDeliveries)))
+		mux.Handle(prefix+"/alerts/deliveries/{id}/retry", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertDeliveryRetry)))
+		mux.Handle(prefix+"/alerts/mute", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertMute)))
 		mux.Handle(prefix+"/agents/{agentID}/http-backend-providers", resolved.requirePanelToken(http.HandlerFunc(resolved.handleHTTPBackendProviders)))
 		mux.Handle(prefix+"/agents/{agentID}/http-backend-providers/{instanceID}/{providerID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleHTTPBackendProvider)))
 		mux.Handle(prefix+"/agents/{agentID}/tasks/{taskID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentTask)))
@@ -1026,6 +1064,10 @@ func mapServiceError(err error) (int, map[string]any) {
 		return http.StatusNotFound, errorPayload("egress profile not found")
 	case errors.Is(err, service.ErrAlertChannelNotFound):
 		return http.StatusNotFound, errorPayload("alert channel not found")
+	case errors.Is(err, service.ErrAlertDeliveryNotFound):
+		return http.StatusNotFound, errorPayload("alert delivery not found")
+	case errors.Is(err, service.ErrAlertChannelDisabled):
+		return http.StatusConflict, errorPayload("alert channel is disabled")
 	case errors.Is(err, service.ErrAlertVaultUnavailable):
 		return http.StatusServiceUnavailable, errorPayload("alert secret vault is unavailable")
 	case errors.Is(err, service.ErrRelayListenerNotFound):

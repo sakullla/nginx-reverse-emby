@@ -39,6 +39,7 @@ var (
 		"apikey",
 		"webhook_secret",
 		"bot_token",
+		"device_key",
 		"smtp_pass",
 		"vault_master",
 	}
@@ -273,6 +274,9 @@ func classifyCRUDAuditRoute(method, rawPath string) (action, targetKind, targetI
 
 	case "alerts":
 		if len(parts) >= 2 && parts[1] == "channels" {
+			if len(parts) == 3 && parts[2] == "test" {
+				return "alert_channel.test_draft", "alert_channel", "draft", true
+			}
 			id := ""
 			if len(parts) >= 3 {
 				id = parts[2]
@@ -284,6 +288,15 @@ func classifyCRUDAuditRoute(method, rawPath string) (action, targetKind, targetI
 		}
 		if len(parts) == 2 && parts[1] == "deliveries" && method == http.MethodDelete {
 			return "alert_delivery.clear", "alert_delivery", "all", true
+		}
+		if len(parts) >= 4 && parts[1] == "deliveries" && parts[3] == "retry" {
+			return "alert_delivery.retry", "alert_delivery", parts[2], true
+		}
+		if len(parts) == 2 && parts[1] == "mute" {
+			if method == http.MethodDelete {
+				return "alert_mute.clear", "alert_mute", "global", true
+			}
+			return "alert_mute." + verb, "alert_mute", "global", true
 		}
 		return "alert." + verb, "alert", strings.Join(parts[1:], "/"), true
 

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
@@ -307,6 +310,255 @@ func TestAlertHandlersClearDeliveriesAndAuditClassification(t *testing.T) {
 		action, targetKind, targetID, ok := classifyCRUDAuditRoute(http.MethodDelete, path)
 		if !ok || action != "alert_delivery.clear" || targetKind != "alert_delivery" || targetID != "all" {
 			t.Fatalf("classifyCRUDAuditRoute(DELETE, %s) = (%q, %q, %q, %v)", path, action, targetKind, targetID, ok)
+		}
+	}
+}
+
+func TestAlertHandlersDraftTestMutePaginationRetryAndAudit(t *testing.T) {
+	t.Parallel()
+	store, err := newHTTPTestSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatalf("NewSQLiteStore failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	key := bytes.Repeat([]byte{0x55}, 32)
+	vault, err := secrets.NewVault(store, secrets.Keyring{
+		CurrentKeyID: "k1",
+		Keys:         map[string][]byte{"k1": key},
+	})
+	if err != nil {
+		t.Fatalf("NewVault failed: %v", err)
+	}
+
+	var shouldFail atomic.Bool
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if shouldFail.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer targetSrv.Close()
+
+	alertSvc := service.NewAlertService(store, vault, service.AlertServiceOptions{
+		AllowPrivateTargets: true,
+	})
+	defer func() { _ = alertSvc.Close() }()
+
+	cfg := config.Default()
+	cfg.DataDir = newWritableTestDataDir(t)
+	cfg.PanelToken = "panel-secret-token"
+	handler, err := NewRouter(Dependencies{
+		Config:       cfg,
+		AlertService: alertSvc,
+		SecretVault:  vault,
+		AuditStore:   store,
+	})
+	if err != nil {
+		t.Fatalf("NewRouter failed: %v", err)
+	}
+	if closer, ok := handler.(interface{ Close() error }); ok {
+		defer func() { _ = closer.Close() }()
+	}
+
+	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		var reader *bytes.Reader
+		if body != nil {
+			encoded, _ := json.Marshal(body)
+			reader = bytes.NewReader(encoded)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Panel-Token", cfg.PanelToken)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Pre-save draft test endpoint + audit redaction
+	draftRec := doReq(http.MethodPost, "/api/alerts/channels/test", map[string]any{
+		"name":   "Draft Feishu",
+		"type":   "webhook",
+		"config": map[string]any{"url": targetSrv.URL, "preset": "feishu"},
+		"secrets": map[string]string{
+			"secret": "draft-super-secret-value",
+		},
+	})
+	if draftRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on draft test, got %d: %s", draftRec.Code, draftRec.Body.String())
+	}
+	if strings.Contains(draftRec.Body.String(), "draft-super-secret-value") {
+		t.Fatalf("draft test response leaked secret")
+	}
+
+	draftAudit, err := store.QueryAuditEvents(t.Context(), storage.AuditEventFilter{
+		Action: "alert_channel.test_draft",
+		Limit:  5,
+	})
+	if err != nil || len(draftAudit.Events) != 1 {
+		t.Fatalf("expected 1 alert_channel.test_draft audit event, got len=%d err=%v", len(draftAudit.Events), err)
+	}
+	if strings.Contains(draftAudit.Events[0].MetadataJSON, "draft-super-secret-value") {
+		t.Fatalf("audit metadata leaked draft secret: %s", draftAudit.Events[0].MetadataJSON)
+	}
+
+	// 2. Global mute GET / PUT / DELETE + validation + audit classification
+	if rec := doReq(http.MethodPut, "/api/alerts/mute", map[string]any{
+		"muted_until": time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339),
+	}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for past mute_until, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	mutePutRec := doReq(http.MethodPut, "/api/alerts/mute", map[string]any{
+		"duration_seconds": 1800,
+		"reason":           "maintenance",
+	})
+	if mutePutRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT /api/alerts/mute, got %d: %s", mutePutRec.Code, mutePutRec.Body.String())
+	}
+	var muteResp struct {
+		OK   bool                   `json:"ok"`
+		Mute service.AlertMuteState `json:"mute"`
+	}
+	if err := json.Unmarshal(mutePutRec.Body.Bytes(), &muteResp); err != nil || !muteResp.OK || !muteResp.Mute.Active || muteResp.Mute.Reason != "maintenance" {
+		t.Fatalf("unexpected PUT mute response: %s", mutePutRec.Body.String())
+	}
+
+	muteGetRec := doReq(http.MethodGet, "/api/alerts/mute", nil)
+	if muteGetRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /api/alerts/mute, got %d", muteGetRec.Code)
+	}
+	muteDelRec := doReq(http.MethodDelete, "/api/alerts/mute", nil)
+	if muteDelRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on DELETE /api/alerts/mute, got %d", muteDelRec.Code)
+	}
+
+	// 3. Create channel, generate deliveries, check last_delivery & paginated search
+	createRec := doReq(http.MethodPost, "/api/alerts/channels", map[string]any{
+		"name":   "Ops Webhook",
+		"type":   "webhook",
+		"config": map[string]any{"url": targetSrv.URL, "preset": "generic"},
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create failed: %d %s", createRec.Code, createRec.Body.String())
+	}
+	var createResp struct {
+		Channel service.AlertChannel `json:"channel"`
+	}
+	_ = json.Unmarshal(createRec.Body.Bytes(), &createResp)
+	chID := createResp.Channel.ID
+
+	// Generate 2 sent + 1 failed delivery
+	for i := 0; i < 2; i++ {
+		if rec := doReq(http.MethodPost, "/api/alerts/channels/"+chID+"/test", nil); rec.Code != http.StatusOK {
+			t.Fatalf("test[%d] failed: %d", i, rec.Code)
+		}
+	}
+	shouldFail.Store(true)
+	failTestRec := doReq(http.MethodPost, "/api/alerts/channels/"+chID+"/test", nil)
+	if failTestRec.Code != http.StatusOK {
+		t.Fatalf("failed test call returned %d", failTestRec.Code)
+	}
+	var failResp struct {
+		Delivery service.AlertDelivery `json:"delivery"`
+	}
+	_ = json.Unmarshal(failTestRec.Body.Bytes(), &failResp)
+	failedID := failResp.Delivery.ID
+
+	// ListChannels includes last_delivery
+	listChRec := doReq(http.MethodGet, "/api/alerts/channels", nil)
+	var listChResp struct {
+		Channels []service.AlertChannel `json:"channels"`
+	}
+	if err := json.Unmarshal(listChRec.Body.Bytes(), &listChResp); err != nil || len(listChResp.Channels) != 1 || listChResp.Channels[0].LastDelivery == nil || listChResp.Channels[0].LastDelivery.Status != "failed" {
+		t.Fatalf("expected last_delivery on ListChannels, got %s", listChRec.Body.String())
+	}
+
+	// Paginated & filtered GET /api/alerts/deliveries
+	page1Rec := doReq(http.MethodGet, "/api/alerts/deliveries?page=1&page_size=2&q=Ops", nil)
+	if page1Rec.Code != http.StatusOK {
+		t.Fatalf("GET deliveries page 1 failed: %d %s", page1Rec.Code, page1Rec.Body.String())
+	}
+	var page1Resp struct {
+		OK         bool                    `json:"ok"`
+		Deliveries []service.AlertDelivery `json:"deliveries"`
+		Total      int64                   `json:"total"`
+		Page       int                     `json:"page"`
+		PageSize   int                     `json:"page_size"`
+		HasMore    bool                    `json:"has_more"`
+	}
+	if err := json.Unmarshal(page1Rec.Body.Bytes(), &page1Resp); err != nil || page1Resp.Total != 3 || len(page1Resp.Deliveries) != 2 || !page1Resp.HasMore || page1Resp.Page != 1 || page1Resp.PageSize != 2 {
+		t.Fatalf("unexpected page 1 response: %s", page1Rec.Body.String())
+	}
+
+	// Invalid timestamps return 400
+	if rec := doReq(http.MethodGet, "/api/alerts/deliveries?from=not-a-date", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid from, got %d", rec.Code)
+	}
+
+	// 4. Retry delivery: disabled -> 409, enabled -> 200, deleted -> 404
+	if rec := doReq(http.MethodPut, "/api/alerts/channels/"+chID, map[string]any{
+		"name":    "Ops Webhook",
+		"type":    "webhook",
+		"enabled": false,
+		"config":  map[string]any{"url": targetSrv.URL},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("disable channel failed: %d", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/alerts/deliveries/"+strconv.FormatUint(failedID, 10)+"/retry", nil); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for disabled channel retry, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Re-enable and recover target -> 200 OK
+	if rec := doReq(http.MethodPut, "/api/alerts/channels/"+chID, map[string]any{
+		"name":    "Ops Webhook",
+		"type":    "webhook",
+		"enabled": true,
+		"config":  map[string]any{"url": targetSrv.URL},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("enable channel failed: %d", rec.Code)
+	}
+	shouldFail.Store(false)
+	retryRec := doReq(http.MethodPost, "/api/alerts/deliveries/"+strconv.FormatUint(failedID, 10)+"/retry", nil)
+	if retryRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on retry, got %d: %s", retryRec.Code, retryRec.Body.String())
+	}
+	var retryResp struct {
+		OK       bool                  `json:"ok"`
+		Delivery service.AlertDelivery `json:"delivery"`
+	}
+	if err := json.Unmarshal(retryRec.Body.Bytes(), &retryResp); err != nil || !retryResp.OK || retryResp.Delivery.Status != "sent" {
+		t.Fatalf("unexpected retry response: %s", retryRec.Body.String())
+	}
+
+	// Delete channel -> retry returns 404
+	if rec := doReq(http.MethodDelete, "/api/alerts/channels/"+chID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("delete channel failed: %d", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/alerts/deliveries/"+strconv.FormatUint(failedID, 10)+"/retry", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 on retry after channel delete, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify audit route classification for new routes
+	for _, tc := range []struct {
+		method     string
+		path       string
+		wantAction string
+		wantKind   string
+		wantID     string
+	}{
+		{http.MethodPost, "/api/alerts/channels/test", "alert_channel.test_draft", "alert_channel", "draft"},
+		{http.MethodPost, "/panel-api/alerts/deliveries/42/retry", "alert_delivery.retry", "alert_delivery", "42"},
+		{http.MethodPut, "/api/alerts/mute", "alert_mute.update", "alert_mute", "global"},
+		{http.MethodDelete, "/panel-api/alerts/mute", "alert_mute.clear", "alert_mute", "global"},
+	} {
+		action, kind, id, ok := classifyCRUDAuditRoute(tc.method, tc.path)
+		if !ok || action != tc.wantAction || kind != tc.wantKind || id != tc.wantID {
+			t.Fatalf("classifyCRUDAuditRoute(%s, %s) = (%q, %q, %q, %v), want (%q, %q, %q, true)",
+				tc.method, tc.path, action, kind, id, ok, tc.wantAction, tc.wantKind, tc.wantID)
 		}
 	}
 }

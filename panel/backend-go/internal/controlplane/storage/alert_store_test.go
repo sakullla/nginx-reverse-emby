@@ -245,3 +245,172 @@ func TestClearAlertDeliveriesPreservesChannels(t *testing.T) {
 		t.Fatalf("second ClearAlertDeliveries deleted=%d, want 0", deletedAgain)
 	}
 }
+
+func TestAlertDeliverySearchTimeBoundsPaginationGetAndLatest(t *testing.T) {
+	store, err := NewSQLiteStore(t.TempDir(), "local")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore failed: %v", err)
+	}
+	defer func() {
+		_ = store.Close()
+	}()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+
+	seed := []AlertDeliveryRow{
+		{
+			ChannelID:   "alch_1",
+			ChannelName: "Feishu Ops",
+			ChannelType: "webhook",
+			EventType:   "node.offline",
+			TargetID:    "edge-tokyo",
+			DedupKey:    "node.offline:edge-tokyo",
+			Severity:    "critical",
+			Title:       "Tokyo edge offline",
+			Summary:     "Heartbeat timeout",
+			Status:      "sent",
+			Attempts:    0, // non-suppressed 0 should default to 1
+			CreatedAt:   base,
+		},
+		{
+			ChannelID:    "alch_1",
+			ChannelName:  "Feishu Ops",
+			ChannelType:  "webhook",
+			EventType:    "cert.renewal_failed",
+			TargetID:     "cert-42",
+			DedupKey:     "cert.renewal_failed:cert-42",
+			Severity:     "warning",
+			Title:        "Cert renew failed",
+			Summary:      "ACME rate limit reached",
+			Status:       "failed",
+			Attempts:     3,
+			ErrorMessage: "HTTP 502 upstream timeout",
+			CreatedAt:    base.Add(10 * time.Minute),
+		},
+		{
+			ChannelID:   "alch_2",
+			ChannelName: "Slack Sec",
+			ChannelType: "webhook",
+			EventType:   "node.offline",
+			TargetID:    "edge-london",
+			DedupKey:    "node.offline:edge-london",
+			Severity:    "critical",
+			Title:       "London edge muted",
+			Summary:     "Maintenance window active",
+			Status:      "suppressed",
+			Attempts:    0, // suppressed MUST preserve 0
+			CreatedAt:   base.Add(20 * time.Minute),
+		},
+	}
+
+	var savedIDs []uint64
+	for i, row := range seed {
+		saved, err := store.RecordAlertDelivery(ctx, row)
+		if err != nil {
+			t.Fatalf("RecordAlertDelivery[%d] failed: %v", i, err)
+		}
+		savedIDs = append(savedIDs, saved.ID)
+	}
+
+	// Verify GetAlertDelivery & attempts semantics
+	first, found, err := store.GetAlertDelivery(ctx, savedIDs[0])
+	if err != nil || !found || first.Attempts != 1 {
+		t.Fatalf("expected sent delivery with attempts=1, got found=%v attempts=%d err=%v", found, first.Attempts, err)
+	}
+	suppressed, found, err := store.GetAlertDelivery(ctx, savedIDs[2])
+	if err != nil || !found || suppressed.Status != "suppressed" || suppressed.Attempts != 0 {
+		t.Fatalf("expected suppressed delivery with attempts=0, got found=%v status=%q attempts=%d err=%v", found, suppressed.Status, suppressed.Attempts, err)
+	}
+	if _, found, err := store.GetAlertDelivery(ctx, 999999); err != nil || found {
+		t.Fatalf("expected missing delivery not found, got found=%v err=%v", found, err)
+	}
+
+	// Verify keyword search across error_message, target_id, summary
+	page, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{Query: "UPSTREAM TIMEOUT"})
+	if err != nil || page.Total != 1 || len(page.Rows) != 1 || page.Rows[0].ID != savedIDs[1] {
+		t.Fatalf("expected search match on error_message, got total=%d rows=%+v err=%v", page.Total, page.Rows, err)
+	}
+
+	// Verify time bounds
+	since := base.Add(5 * time.Minute)
+	until := base.Add(15 * time.Minute)
+	page, err = store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{Since: &since, Until: &until})
+	if err != nil || page.Total != 1 || len(page.Rows) != 1 || page.Rows[0].ID != savedIDs[1] {
+		t.Fatalf("expected 1 row in time window, got total=%d rows=%+v err=%v", page.Total, page.Rows, err)
+	}
+
+	// Verify pagination & total
+	p1, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{Limit: 2, Offset: 0})
+	if err != nil || p1.Total != 3 || len(p1.Rows) != 2 || p1.Rows[0].ID != savedIDs[2] || p1.Rows[1].ID != savedIDs[1] {
+		t.Fatalf("unexpected page 1: total=%d rows=%+v err=%v", p1.Total, p1.Rows, err)
+	}
+	p2, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{Limit: 2, Offset: 2})
+	if err != nil || p2.Total != 3 || len(p2.Rows) != 1 || p2.Rows[0].ID != savedIDs[0] {
+		t.Fatalf("unexpected page 2: total=%d rows=%+v err=%v", p2.Total, p2.Rows, err)
+	}
+
+	// Verify single-query LatestAlertDeliveriesByChannel
+	latest, err := store.LatestAlertDeliveriesByChannel(ctx)
+	if err != nil {
+		t.Fatalf("LatestAlertDeliveriesByChannel failed: %v", err)
+	}
+	if len(latest) != 2 {
+		t.Fatalf("expected 2 channels in latest map, got %d", len(latest))
+	}
+	if latest["alch_1"].ID != savedIDs[1] || latest["alch_1"].Status != "failed" {
+		t.Fatalf("unexpected latest for alch_1: %+v", latest["alch_1"])
+	}
+	if latest["alch_2"].ID != savedIDs[2] || latest["alch_2"].Status != "suppressed" {
+		t.Fatalf("unexpected latest for alch_2: %+v", latest["alch_2"])
+	}
+}
+
+func TestAlertMutePersistenceAcrossReopen(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewSQLiteStore(dir, "local")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore failed: %v", err)
+	}
+	ctx := context.Background()
+
+	if _, found, err := store.GetAlertMute(ctx); err != nil || found {
+		t.Fatalf("expected no initial mute, got found=%v err=%v", found, err)
+	}
+
+	until := time.Date(2026, 12, 25, 18, 0, 0, 0, time.UTC)
+	updatedAt := time.Date(2026, 12, 25, 17, 0, 0, 0, time.UTC)
+	if err := store.SaveAlertMute(ctx, AlertMuteRecord{
+		MutedUntil: until,
+		Reason:     "Node maintenance",
+		UpdatedAt:  updatedAt,
+	}); err != nil {
+		t.Fatalf("SaveAlertMute failed: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("store.Close failed: %v", err)
+	}
+
+	reopened, err := NewSQLiteStore(dir, "local")
+	if err != nil {
+		t.Fatalf("reopen NewSQLiteStore failed: %v", err)
+	}
+	defer func() {
+		_ = reopened.Close()
+	}()
+
+	got, found, err := reopened.GetAlertMute(ctx)
+	if err != nil || !found {
+		t.Fatalf("expected persisted mute after reopen, got found=%v err=%v", found, err)
+	}
+	if !got.MutedUntil.Equal(until) || got.Reason != "Node maintenance" {
+		t.Fatalf("unexpected persisted mute: %+v", got)
+	}
+
+	if err := reopened.ClearAlertMute(ctx); err != nil {
+		t.Fatalf("ClearAlertMute failed: %v", err)
+	}
+	if _, found, err := reopened.GetAlertMute(ctx); err != nil || found {
+		t.Fatalf("expected cleared mute not found, got found=%v err=%v", found, err)
+	}
+}

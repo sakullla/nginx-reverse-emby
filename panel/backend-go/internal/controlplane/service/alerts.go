@@ -3,9 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -60,13 +58,19 @@ const (
 	alertDefaultCertInterval    = 6 * time.Hour
 	alertCertExpiryWindow       = 30 * 24 * time.Hour
 	alertCertExpiryCooldown     = 24 * time.Hour
-	alertMaxRedirects           = 3
-	alertMaxResponseBodyRead    = 4096
-	alertConfigSecretFieldsKey  = "_configured_secret_fields"
+	alertMaxRedirects          = 3
+	alertMaxResponseBodyRead   = 4096
+	alertConfigSecretFieldsKey = "_configured_secret_fields"
+	alertMaxMuteDuration       = 30 * 24 * time.Hour
+	alertMaxMuteReasonLen      = 200
+	alertDefaultPageSize       = 50
+	alertMaxPageSize           = 200
 )
 
 var (
 	ErrAlertChannelNotFound  = errors.New("alert channel not found")
+	ErrAlertDeliveryNotFound = errors.New("alert delivery not found")
+	ErrAlertChannelDisabled  = errors.New("alert channel is disabled")
 	ErrAlertVaultUnavailable = errors.New("alert secret vault is unavailable")
 )
 
@@ -100,18 +104,28 @@ type AlertEvent struct {
 	OccurredAt       time.Time      `json:"occurred_at"`
 }
 
+type AlertChannelLastDelivery struct {
+	ID           uint64 `json:"id"`
+	Status       string `json:"status"`
+	EventType    string `json:"event_type"`
+	Title        string `json:"title"`
+	ErrorMessage string `json:"error_message,omitempty"`
+	CreatedAt    string `json:"created_at"`
+}
+
 type AlertChannel struct {
-	ID              string         `json:"id"`
-	Name            string         `json:"name"`
-	Type            string         `json:"type"`
-	Enabled         bool           `json:"enabled"`
-	Events          []string       `json:"events"`
-	Config          map[string]any `json:"config"`
-	HasSecret       bool           `json:"has_secret"`
-	SecretFields    []string       `json:"secret_fields"`
-	CooldownSeconds int            `json:"cooldown_seconds"`
-	CreatedAt       string         `json:"created_at"`
-	UpdatedAt       string         `json:"updated_at"`
+	ID              string                    `json:"id"`
+	Name            string                    `json:"name"`
+	Type            string                    `json:"type"`
+	Enabled         bool                      `json:"enabled"`
+	Events          []string                  `json:"events"`
+	Config          map[string]any            `json:"config"`
+	HasSecret       bool                      `json:"has_secret"`
+	SecretFields    []string                  `json:"secret_fields"`
+	CooldownSeconds int                       `json:"cooldown_seconds"`
+	LastDelivery    *AlertChannelLastDelivery `json:"last_delivery,omitempty"`
+	CreatedAt       string                    `json:"created_at"`
+	UpdatedAt       string                    `json:"updated_at"`
 }
 
 type AlertChannelInput struct {
@@ -123,6 +137,25 @@ type AlertChannelInput struct {
 	Secrets         map[string]string `json:"secrets,omitempty"`
 	ClearSecrets    []string          `json:"clear_secrets,omitempty"`
 	CooldownSeconds *int              `json:"cooldown_seconds,omitempty"`
+}
+
+type AlertChannelTestInput struct {
+	ChannelID string `json:"channel_id,omitempty"`
+	AlertChannelInput
+}
+
+type AlertMuteState struct {
+	Active           bool   `json:"active"`
+	MutedUntil       string `json:"muted_until,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	RemainingSeconds int64  `json:"remaining_seconds"`
+	UpdatedAt        string `json:"updated_at,omitempty"`
+}
+
+type AlertMuteInput struct {
+	DurationSeconds int    `json:"duration_seconds,omitempty"`
+	MutedUntil      string `json:"muted_until,omitempty"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 type AlertDelivery struct {
@@ -151,7 +184,22 @@ type AlertDeliveryQuery struct {
 	ChannelID string
 	EventType string
 	Status    string
+	Query     string
+	Since     *time.Time
+	Until     *time.Time
+	ServiceID int
+	Page      int
+	PageSize  int
 	Limit     int
+	Unbounded bool
+}
+
+type AlertDeliveryPage struct {
+	Deliveries []AlertDelivery `json:"deliveries"`
+	Total      int64           `json:"total"`
+	Page       int             `json:"page"`
+	PageSize   int             `json:"page_size"`
+	HasMore    bool            `json:"has_more"`
 }
 
 type AlertStore interface {
@@ -160,9 +208,15 @@ type AlertStore interface {
 	SaveAlertChannel(context.Context, storage.AlertChannelRow) error
 	DeleteAlertChannel(context.Context, string) (bool, error)
 	RecordAlertDelivery(context.Context, storage.AlertDeliveryRow) (storage.AlertDeliveryRow, error)
+	GetAlertDelivery(context.Context, uint64) (storage.AlertDeliveryRow, bool, error)
 	ListAlertDeliveries(context.Context, storage.AlertDeliveryQuery) ([]storage.AlertDeliveryRow, error)
+	QueryAlertDeliveries(context.Context, storage.AlertDeliveryQuery) (storage.AlertDeliveryPage, error)
+	LatestAlertDeliveriesByChannel(context.Context) (map[string]storage.AlertDeliveryRow, error)
 	ClearAlertDeliveries(context.Context) (int64, error)
 	HasRecentAlertDelivery(context.Context, string, string, time.Time) (bool, error)
+	GetAlertMute(context.Context) (storage.AlertMuteRecord, bool, error)
+	SaveAlertMute(context.Context, storage.AlertMuteRecord) error
+	ClearAlertMute(context.Context) error
 	ListAlertNodeStates(context.Context) ([]storage.AlertNodeStateRow, error)
 	SaveAlertNodeState(context.Context, storage.AlertNodeStateRow) error
 }
@@ -753,20 +807,33 @@ func (s *AlertService) CheckPKIAlerts(ctx context.Context) error {
 	return nil
 }
 
-// ListChannels returns all configured alert channels with secrets redacted.
+// ListChannels returns all configured alert channels with secrets redacted
+// along with each channel's latest delivery health summary.
 func (s *AlertService) ListChannels(ctx context.Context) ([]AlertChannel, error) {
 	rows, err := s.store.ListAlertChannels(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if len(rows) == 0 {
+		return []AlertChannel{}, nil
+	}
+	latestByChannel, err := s.store.LatestAlertDeliveriesByChannel(ctx)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]AlertChannel, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, alertChannelFromRow(row))
+		ch := alertChannelFromRow(row)
+		if latest, ok := latestByChannel[row.ID]; ok {
+			ch.LastDelivery = alertChannelLastDeliveryFromRow(latest)
+		}
+		result = append(result, ch)
 	}
 	return result, nil
 }
 
-// GetChannel returns a single alert channel with secrets redacted.
+// GetChannel returns a single alert channel with secrets redacted along with
+// its latest delivery health summary.
 func (s *AlertService) GetChannel(ctx context.Context, id string) (AlertChannel, error) {
 	row, found, err := s.store.GetAlertChannel(ctx, id)
 	if err != nil {
@@ -775,7 +842,11 @@ func (s *AlertService) GetChannel(ctx context.Context, id string) (AlertChannel,
 	if !found {
 		return AlertChannel{}, ErrAlertChannelNotFound
 	}
-	return alertChannelFromRow(row), nil
+	ch := alertChannelFromRow(row)
+	if latest, err := s.store.ListAlertDeliveries(ctx, storage.AlertDeliveryQuery{ChannelID: row.ID, Limit: 1}); err == nil && len(latest) > 0 {
+		ch.LastDelivery = alertChannelLastDeliveryFromRow(latest[0])
+	}
+	return ch, nil
 }
 
 // CreateChannel validates non-secret config, encrypts secrets into Secret
@@ -809,7 +880,11 @@ func (s *AlertService) UpdateChannel(ctx context.Context, id string, input Alert
 	if err := s.store.SaveAlertChannel(ctx, row); err != nil {
 		return AlertChannel{}, err
 	}
-	return alertChannelFromRow(row), nil
+	ch := alertChannelFromRow(row)
+	if latest, err := s.store.ListAlertDeliveries(ctx, storage.AlertDeliveryQuery{ChannelID: row.ID, Limit: 1}); err == nil && len(latest) > 0 {
+		ch.LastDelivery = alertChannelLastDeliveryFromRow(latest[0])
+	}
+	return ch, nil
 }
 
 // DeleteChannel removes an alert channel by ID.
@@ -849,23 +924,390 @@ func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertDeliver
 	return delivery, nil
 }
 
+// TestChannelDraft validates a draft channel configuration (optionally merging
+// stored Vault secrets from an existing channel_id while applying clear_secrets)
+// and sends a single synchronous probe without mutating persisted channels,
+// Vault secrets, or delivery history.
+func (s *AlertService) TestChannelDraft(ctx context.Context, input AlertChannelTestInput) (AlertDelivery, error) {
+	var existing *storage.AlertChannelRow
+	channelID := strings.TrimSpace(input.ChannelID)
+	if channelID != "" {
+		row, found, err := s.store.GetAlertChannel(ctx, channelID)
+		if err != nil {
+			return AlertDelivery{}, err
+		}
+		if !found {
+			return AlertDelivery{}, ErrAlertChannelNotFound
+		}
+		existing = &row
+	}
+
+	channelType := strings.ToLower(strings.TrimSpace(input.Type))
+	if channelType == "" && existing != nil {
+		channelType = existing.Type
+	}
+	if existing != nil && channelType != existing.Type {
+		return AlertDelivery{}, fmt.Errorf("%w: alert channel type cannot be changed after creation", ErrInvalidArgument)
+	}
+	switch channelType {
+	case AlertChannelTypeWebhook, AlertChannelTypeTelegram, AlertChannelTypeSMTP, AlertChannelTypeBark:
+	default:
+		return AlertDelivery{}, fmt.Errorf("%w: unsupported alert channel type %q", ErrInvalidArgument, channelType)
+	}
+
+	name := strings.TrimSpace(input.Name)
+	if len(name) > 120 {
+		return AlertDelivery{}, fmt.Errorf("%w: alert channel name is too long", ErrInvalidArgument)
+	}
+	if name == "" && existing != nil {
+		name = existing.Name
+	}
+	if name == "" {
+		name = channelType
+	}
+
+	sanitizedConfig, err := s.validateAndNormalizeChannelConfig(channelType, input.Config)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
+
+	effectiveSecrets, err := s.resolveDraftSecrets(ctx, channelType, existing, input.Secrets, input.ClearSecrets)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
+	defer func() {
+		for k := range effectiveSecrets {
+			delete(effectiveSecrets, k)
+		}
+	}()
+
+	switch channelType {
+	case AlertChannelTypeTelegram:
+		if strings.TrimSpace(effectiveSecrets["bot_token"]) == "" {
+			return AlertDelivery{}, fmt.Errorf("%w: telegram channel requires secrets.bot_token", ErrInvalidArgument)
+		}
+	case AlertChannelTypeBark:
+		if strings.TrimSpace(effectiveSecrets["device_key"]) == "" {
+			return AlertDelivery{}, fmt.Errorf("%w: bark channel requires secrets.device_key", ErrInvalidArgument)
+		}
+	}
+
+	configJSON, err := json.Marshal(sanitizedConfig)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
+	draftRow := storage.AlertChannelRow{
+		ID:         channelID,
+		Name:       name,
+		Type:       channelType,
+		ConfigJSON: string(configJSON),
+	}
+	now := s.now().UTC()
+	targetID := channelID
+	if targetID == "" {
+		targetID = "draft"
+	}
+	event := AlertEvent{
+		EventType:  AlertEventTest,
+		Severity:   "info",
+		TargetID:   targetID,
+		DedupKey:   fmt.Sprintf("%s:%s:%d", AlertEventTest, targetID, now.UnixNano()),
+		Title:      "NRE 告警测试通知",
+		Summary:    fmt.Sprintf("这是一条来自 NRE 控制面的草稿测试告警，用于验证渠道「%s」配置。", name),
+		Details:    map[string]any{"channel_id": channelID, "channel_name": name, "test": true, "draft": true},
+		OccurredAt: now,
+	}
+
+	attemptCtx, cancel := context.WithTimeout(ctx, s.requestTimeout)
+	sendErr := s.sendOnce(attemptCtx, draftRow, effectiveSecrets, event)
+	cancel()
+
+	status := "sent"
+	errMsg := ""
+	if sendErr != nil {
+		status = "failed"
+		errMsg = redactSecretStrings(sendErr.Error(), effectiveSecrets)
+	}
+	return AlertDelivery{
+		ChannelID:    channelID,
+		ChannelName:  name,
+		ChannelType:  channelType,
+		EventType:    event.EventType,
+		TargetID:     event.TargetID,
+		DedupKey:     event.DedupKey,
+		Severity:     event.Severity,
+		Title:        event.Title,
+		Summary:      event.Summary,
+		Status:       status,
+		Attempts:     1,
+		ErrorMessage: errMsg,
+		CreatedAt:    now.Format(time.RFC3339),
+	}, nil
+}
+
+// GetMute returns the current global temporary alert mute state. Expired mutes
+// automatically report active=false.
+func (s *AlertService) GetMute(ctx context.Context) (AlertMuteState, error) {
+	record, found, err := s.store.GetAlertMute(ctx)
+	if err != nil {
+		return AlertMuteState{}, err
+	}
+	if !found {
+		return AlertMuteState{Active: false, RemainingSeconds: 0}, nil
+	}
+	now := s.now().UTC()
+	updatedAt := ""
+	if !record.UpdatedAt.IsZero() {
+		updatedAt = record.UpdatedAt.UTC().Format(time.RFC3339)
+	}
+	if !record.MutedUntil.After(now) {
+		return AlertMuteState{
+			Active:           false,
+			RemainingSeconds: 0,
+			UpdatedAt:        updatedAt,
+		}, nil
+	}
+	diff := record.MutedUntil.Sub(now)
+	remaining := int64(diff / time.Second)
+	if diff%time.Second > 0 {
+		remaining++
+	}
+	if remaining < 1 {
+		remaining = 1
+	}
+	return AlertMuteState{
+		Active:           true,
+		MutedUntil:       record.MutedUntil.UTC().Format(time.RFC3339),
+		Reason:           record.Reason,
+		RemainingSeconds: remaining,
+		UpdatedAt:        updatedAt,
+	}, nil
+}
+
+// SetMute activates or updates global temporary alert muting persisted in the
+// meta table. Past timestamps or durations exceeding 30 days are rejected.
+func (s *AlertService) SetMute(ctx context.Context, input AlertMuteInput) (AlertMuteState, error) {
+	now := s.now().UTC()
+	var mutedUntil time.Time
+	if rawUntil := strings.TrimSpace(input.MutedUntil); rawUntil != "" {
+		parsed, err := parseAlertTimestamp(rawUntil)
+		if err != nil {
+			return AlertMuteState{}, fmt.Errorf("%w: muted_until must be a valid RFC3339 timestamp", ErrInvalidArgument)
+		}
+		mutedUntil = parsed.UTC()
+	} else if input.DurationSeconds > 0 {
+		mutedUntil = now.Add(time.Duration(input.DurationSeconds) * time.Second)
+	} else {
+		return AlertMuteState{}, fmt.Errorf("%w: duration_seconds or muted_until is required", ErrInvalidArgument)
+	}
+
+	if !mutedUntil.After(now) {
+		return AlertMuteState{}, fmt.Errorf("%w: muted_until must be in the future", ErrInvalidArgument)
+	}
+	if mutedUntil.Sub(now) > alertMaxMuteDuration {
+		return AlertMuteState{}, fmt.Errorf("%w: mute duration cannot exceed 30 days", ErrInvalidArgument)
+	}
+
+	reason := truncateRunes(strings.TrimSpace(input.Reason), alertMaxMuteReasonLen)
+	record := storage.AlertMuteRecord{
+		MutedUntil: mutedUntil,
+		Reason:     reason,
+		UpdatedAt:  now,
+	}
+	if err := s.store.SaveAlertMute(ctx, record); err != nil {
+		return AlertMuteState{}, err
+	}
+	diff := mutedUntil.Sub(now)
+	remaining := int64(diff / time.Second)
+	if diff%time.Second > 0 {
+		remaining++
+	}
+	if remaining < 1 {
+		remaining = 1
+	}
+	return AlertMuteState{
+		Active:           true,
+		MutedUntil:       mutedUntil.Format(time.RFC3339),
+		Reason:           reason,
+		RemainingSeconds: remaining,
+		UpdatedAt:        now.Format(time.RFC3339),
+	}, nil
+}
+
+// ClearMute immediately disables global temporary alert muting.
+func (s *AlertService) ClearMute(ctx context.Context) (AlertMuteState, error) {
+	if err := s.store.ClearAlertMute(ctx); err != nil {
+		return AlertMuteState{}, err
+	}
+	return AlertMuteState{
+		Active:           false,
+		RemainingSeconds: 0,
+		UpdatedAt:        s.now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
 // ListDeliveries queries bounded alert delivery history.
 func (s *AlertService) ListDeliveries(ctx context.Context, query AlertDeliveryQuery) ([]AlertDelivery, error) {
-	rows, err := s.store.ListAlertDeliveries(ctx, storage.AlertDeliveryQuery{
-		ChannelID: query.ChannelID,
-		EventType: query.EventType,
-		Status:    query.Status,
-		Limit:     query.Limit,
-	})
+	page, err := s.QueryDeliveries(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]AlertDelivery, 0, len(rows))
-	for _, row := range rows {
-		result = append(result, alertDeliveryFromRow(row))
+	return page.Deliveries, nil
+}
+
+// QueryDeliveries queries alert delivery history with search, time bounds,
+// optional service_id filtering, and pagination metadata.
+func (s *AlertService) QueryDeliveries(ctx context.Context, query AlertDeliveryQuery) (AlertDeliveryPage, error) {
+	pageSize := query.PageSize
+	if pageSize <= 0 {
+		pageSize = query.Limit
 	}
-	s.attachAffectedServices(ctx, result)
-	return result, nil
+	if pageSize <= 0 {
+		pageSize = alertDefaultPageSize
+	}
+	if pageSize > alertMaxPageSize {
+		pageSize = alertMaxPageSize
+	}
+	page := query.Page
+	if page <= 0 {
+		page = 1
+	}
+
+	storeQuery := storage.AlertDeliveryQuery{
+		ChannelID: query.ChannelID,
+		EventType: query.EventType,
+		Status:    query.Status,
+		Query:     query.Query,
+		Since:     query.Since,
+		Until:     query.Until,
+	}
+
+	if query.ServiceID > 0 || query.Unbounded {
+		storeQuery.Unbounded = true
+		storePage, err := s.store.QueryAlertDeliveries(ctx, storeQuery)
+		if err != nil {
+			return AlertDeliveryPage{}, err
+		}
+		items := make([]AlertDelivery, 0, len(storePage.Rows))
+		for _, row := range storePage.Rows {
+			items = append(items, alertDeliveryFromRow(row))
+		}
+		s.attachAffectedServices(ctx, items)
+		if query.ServiceID > 0 {
+			filtered := make([]AlertDelivery, 0, len(items))
+			for _, item := range items {
+				if alertDeliveryHasServiceID(item, query.ServiceID) {
+					filtered = append(filtered, item)
+				}
+			}
+			items = filtered
+		}
+		total := int64(len(items))
+		if query.Unbounded {
+			return AlertDeliveryPage{
+				Deliveries: items,
+				Total:      total,
+				Page:       1,
+				PageSize:   len(items),
+				HasMore:    false,
+			}, nil
+		}
+		start := (page - 1) * pageSize
+		if start > len(items) {
+			start = len(items)
+		}
+		end := start + pageSize
+		if end > len(items) {
+			end = len(items)
+		}
+		sliced := items[start:end]
+		if sliced == nil {
+			sliced = []AlertDelivery{}
+		}
+		return AlertDeliveryPage{
+			Deliveries: sliced,
+			Total:      total,
+			Page:       page,
+			PageSize:   pageSize,
+			HasMore:    int64(end) < total,
+		}, nil
+	}
+
+	storeQuery.Limit = pageSize
+	storeQuery.Offset = (page - 1) * pageSize
+	storePage, err := s.store.QueryAlertDeliveries(ctx, storeQuery)
+	if err != nil {
+		return AlertDeliveryPage{}, err
+	}
+	items := make([]AlertDelivery, 0, len(storePage.Rows))
+	for _, row := range storePage.Rows {
+		items = append(items, alertDeliveryFromRow(row))
+	}
+	s.attachAffectedServices(ctx, items)
+	hasMore := int64(storeQuery.Offset+len(items)) < storePage.Total
+	return AlertDeliveryPage{
+		Deliveries: items,
+		Total:      storePage.Total,
+		Page:       page,
+		PageSize:   pageSize,
+		HasMore:    hasMore,
+	}, nil
+}
+
+// GetDelivery fetches a single alert delivery by ID with affected services attached.
+func (s *AlertService) GetDelivery(ctx context.Context, id uint64) (AlertDelivery, error) {
+	row, found, err := s.store.GetAlertDelivery(ctx, id)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
+	if !found {
+		return AlertDelivery{}, ErrAlertDeliveryNotFound
+	}
+	items := []AlertDelivery{alertDeliveryFromRow(row)}
+	s.attachAffectedServices(ctx, items)
+	return items[0], nil
+}
+
+// RetryDelivery re-sends an existing delivery through its original channel
+// synchronously (bypassing global mute) and records the new delivery outcome.
+func (s *AlertService) RetryDelivery(ctx context.Context, id uint64) (AlertDelivery, error) {
+	orig, found, err := s.store.GetAlertDelivery(ctx, id)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
+	if !found {
+		return AlertDelivery{}, ErrAlertDeliveryNotFound
+	}
+	chRow, chFound, err := s.store.GetAlertChannel(ctx, orig.ChannelID)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
+	if !chFound {
+		return AlertDelivery{}, ErrAlertChannelNotFound
+	}
+	if !chRow.Enabled {
+		return AlertDelivery{}, ErrAlertChannelDisabled
+	}
+
+	now := s.now().UTC()
+	event := AlertEvent{
+		EventType: orig.EventType,
+		Severity:  orig.Severity,
+		TargetID:  orig.TargetID,
+		DedupKey:  orig.DedupKey,
+		Title:     orig.Title,
+		Summary:   orig.Summary,
+		Details: map[string]any{
+			"retry_of_delivery_id": orig.ID,
+			"channel_id":           chRow.ID,
+			"channel_name":         chRow.Name,
+		},
+		OccurredAt: now,
+	}
+	delivery := s.deliverToChannel(ctx, chRow, event, 0)
+	items := []AlertDelivery{delivery}
+	s.attachAffectedServices(ctx, items)
+	return items[0], nil
 }
 
 // alertCertificateRowLister reads certificate rows for affected-service
@@ -1054,9 +1496,13 @@ func (s *AlertService) syncChannelSecrets(
 	clearSet := make(map[string]struct{}, len(clearKeys))
 	for _, k := range clearKeys {
 		key := strings.ToLower(strings.TrimSpace(k))
-		if key != "" {
-			clearSet[key] = struct{}{}
+		if key == "" {
+			continue
 		}
+		if _, ok := allowedKeys[key]; !ok {
+			return "", nil, fmt.Errorf("%w: unsupported secret field %q for %s channel", ErrInvalidArgument, k, channelType)
+		}
+		clearSet[key] = struct{}{}
 	}
 
 	existingRef := ""
@@ -1066,7 +1512,7 @@ func (s *AlertService) syncChannelSecrets(
 		existingFields = extractConfiguredSecretFields(existing.ConfigJSON)
 	}
 
-	if len(cleanedIncoming) == 0 && len(clearSet) == 0 {
+	if len(cleanedIncoming) == 0 && (len(clearSet) == 0 || existingRef == "") {
 		return existingRef, existingFields, nil
 	}
 	if s.vault == nil {
@@ -1120,6 +1566,60 @@ func (s *AlertService) syncChannelSecrets(
 	return meta.ID, fieldNames, nil
 }
 
+func (s *AlertService) resolveDraftSecrets(
+	ctx context.Context,
+	channelType string,
+	existing *storage.AlertChannelRow,
+	incoming map[string]string,
+	clearKeys []string,
+) (map[string]string, error) {
+	allowedKeys := allowedSecretFieldsForChannel(channelType)
+	cleanedIncoming := make(map[string]string)
+	for k, v := range incoming {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if key == "" {
+			continue
+		}
+		if _, ok := allowedKeys[key]; !ok {
+			return nil, fmt.Errorf("%w: unsupported secret field %q for %s channel", ErrInvalidArgument, k, channelType)
+		}
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			cleanedIncoming[key] = trimmed
+		}
+	}
+	clearSet := make(map[string]struct{}, len(clearKeys))
+	for _, k := range clearKeys {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if key == "" {
+			continue
+		}
+		if _, ok := allowedKeys[key]; !ok {
+			return nil, fmt.Errorf("%w: unsupported secret field %q for %s channel", ErrInvalidArgument, k, channelType)
+		}
+		clearSet[key] = struct{}{}
+	}
+
+	merged := make(map[string]string)
+	if existing != nil && strings.TrimSpace(existing.SecretRef) != "" {
+		resolved, err := s.resolveChannelSecrets(ctx, existing.SecretRef)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range resolved {
+			if _, ok := allowedKeys[k]; ok && strings.TrimSpace(v) != "" {
+				merged[k] = v
+			}
+		}
+	}
+	for k := range clearSet {
+		delete(merged, k)
+	}
+	for k, v := range cleanedIncoming {
+		merged[k] = v
+	}
+	return merged, nil
+}
+
 func (s *AlertService) resolveChannelSecrets(ctx context.Context, secretRef string) (map[string]string, error) {
 	secretRef = strings.TrimSpace(secretRef)
 	if secretRef == "" {
@@ -1160,9 +1660,16 @@ func (s *AlertService) validateAndNormalizeChannelConfig(channelType string, raw
 		if method != http.MethodPost && method != http.MethodPut {
 			return nil, fmt.Errorf("%w: webhook config.method must be POST or PUT", ErrInvalidArgument)
 		}
+		preset, err := validateWebhookPreset(stringConfigValue(raw, "preset"))
+		if err != nil {
+			return nil, err
+		}
 		out := map[string]any{
 			"url":    targetURL,
 			"method": method,
+		}
+		if preset != "" {
+			out["preset"] = preset
 		}
 		if headers, ok := raw["headers"].(map[string]any); ok && len(headers) > 0 {
 			cleanHeaders := make(map[string]string, len(headers))
@@ -1370,6 +1877,9 @@ func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
 		}
 		return
 	}
+	muteState, muteErr := s.GetMute(ctx)
+	isMuted := muteErr == nil && muteState.Active
+
 	for _, row := range rows {
 		if ctx.Err() != nil {
 			return
@@ -1378,6 +1888,18 @@ func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
 			continue
 		}
 		if !channelSubscribesEvent(row, event.EventType) {
+			continue
+		}
+		if isMuted {
+			suppressedEvent := event
+			if muteState.Reason != "" {
+				if strings.TrimSpace(suppressedEvent.Summary) != "" {
+					suppressedEvent.Summary = suppressedEvent.Summary + "\n静默备注: " + muteState.Reason
+				} else {
+					suppressedEvent.Summary = "静默备注: " + muteState.Reason
+				}
+			}
+			s.recordDelivery(ctx, row, suppressedEvent, "suppressed", 0, "")
 			continue
 		}
 		acquired, memoKey := s.tryAcquireCooldownSlot(ctx, row, event)
@@ -1588,55 +2110,6 @@ func (s *AlertService) sendOnce(ctx context.Context, row storage.AlertChannelRow
 	default:
 		return fmt.Errorf("unsupported alert channel type %q", row.Type)
 	}
-}
-
-func (s *AlertService) sendWebhook(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
-	targetURL := strings.TrimSpace(stringConfigValue(cfg, "url"))
-	if err := s.validateOutboundURL(targetURL); err != nil {
-		return err
-	}
-	method := strings.ToUpper(strings.TrimSpace(stringConfigValue(cfg, "method")))
-	if method == "" {
-		method = http.MethodPost
-	}
-	payload := map[string]any{
-		"event_type":  event.EventType,
-		"severity":    event.Severity,
-		"target_id":   event.TargetID,
-		"dedup_key":   event.DedupKey,
-		"title":       event.Title,
-		"summary":     event.Summary,
-		"occurred_at": event.OccurredAt.UTC().Format(time.RFC3339),
-		"details":     event.Details,
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "NRE-AlertCenter/1.0")
-	if headers, ok := cfg["headers"].(map[string]any); ok {
-		for k, v := range headers {
-			hk := strings.TrimSpace(k)
-			hv := strings.TrimSpace(fmt.Sprint(v))
-			if hk != "" && hv != "" && !strings.EqualFold(hk, "authorization") {
-				req.Header.Set(hk, hv)
-			}
-		}
-	}
-	if bearer := strings.TrimSpace(secretValues["bearer_token"]); bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
-	if signingSecret := strings.TrimSpace(secretValues["secret"]); signingSecret != "" {
-		mac := hmac.New(sha256.New, []byte(signingSecret))
-		_, _ = mac.Write(body)
-		req.Header.Set("X-NRE-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	}
-	return s.doHTTPAlertRequest(req)
 }
 
 func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
@@ -1981,6 +2454,37 @@ func alertChannelFromRow(row storage.AlertChannelRow) AlertChannel {
 		CreatedAt:       row.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:       row.UpdatedAt.UTC().Format(time.RFC3339),
 	}
+}
+
+func alertChannelLastDeliveryFromRow(row storage.AlertDeliveryRow) *AlertChannelLastDelivery {
+	return &AlertChannelLastDelivery{
+		ID:           row.ID,
+		Status:       row.Status,
+		EventType:    row.EventType,
+		Title:        row.Title,
+		ErrorMessage: row.ErrorMessage,
+		CreatedAt:    row.CreatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func alertDeliveryHasServiceID(delivery AlertDelivery, serviceID int) bool {
+	if serviceID <= 0 {
+		return true
+	}
+	for _, ref := range delivery.AffectedServices {
+		if ref.ID == serviceID {
+			return true
+		}
+	}
+	return false
+}
+
+func parseAlertTimestamp(raw string) (time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if t, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.RFC3339, trimmed)
 }
 
 func alertDeliveryFromRow(row storage.AlertDeliveryRow) AlertDelivery {

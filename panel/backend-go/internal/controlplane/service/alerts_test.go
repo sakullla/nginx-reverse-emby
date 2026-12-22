@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1217,5 +1219,694 @@ func TestAlertServiceClearDeliveries(t *testing.T) {
 	var nilSvc *AlertService
 	if _, err := nilSvc.ClearDeliveries(ctx); err == nil {
 		t.Fatalf("expected error from nil AlertService.ClearDeliveries")
+	}
+}
+
+func TestAlertWebhookPresetsSigningHeadersAndErrorRedaction(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	fixedNow := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+
+	type capturedReq struct {
+		URL         string
+		Query       map[string][]string
+		Headers     http.Header
+		ContentType string
+		Body        []byte
+	}
+	var mu sync.Mutex
+	var last capturedReq
+	failWithEcho := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		last = capturedReq{
+			URL:         r.URL.String(),
+			Query:       r.URL.Query(),
+			Headers:     r.Header.Clone(),
+			ContentType: r.Header.Get("Content-Type"),
+			Body:        body,
+		}
+		shouldFail := failWithEcho
+		mu.Unlock()
+		if shouldFail {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("dingtalk error for " + r.URL.RawQuery))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		Now:                 func() time.Time { return fixedNow },
+	})
+	defer func() { _ = svc.Close() }()
+
+	// Invalid preset is rejected
+	if _, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Bad Preset",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": srv.URL, "preset": "invalid_bot"},
+	}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument for invalid preset, got %v", err)
+	}
+
+	// SSRF guard applies to presets as well
+	strictSvc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: false})
+	defer func() { _ = strictSvc.Close() }()
+	if _, err := strictSvc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "SSRF Feishu",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": "http://127.0.0.1:8080/hook", "preset": WebhookPresetFeishu},
+	}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected SSRF rejection for feishu preset, got %v", err)
+	}
+
+	// 1. Feishu preset with signing secret
+	feishuSecret := "feishu-sign-secret"
+	feishuCh, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:    "Feishu Bot",
+		Type:    AlertChannelTypeWebhook,
+		Config:  map[string]any{"url": srv.URL, "preset": WebhookPresetFeishu, "headers": map[string]any{"X-Trace": "fs-1"}},
+		Secrets: map[string]string{"secret": feishuSecret},
+	})
+	if err != nil {
+		t.Fatalf("create feishu channel failed: %v", err)
+	}
+	if del, err := svc.TestChannel(ctx, feishuCh.ID); err != nil || del.Status != "sent" {
+		t.Fatalf("feishu test failed: del=%+v err=%v", del, err)
+	}
+	mu.Lock()
+	fsReq := last
+	mu.Unlock()
+	if fsReq.Headers.Get("X-Trace") != "fs-1" {
+		t.Fatalf("expected custom header on feishu request, got %q", fsReq.Headers.Get("X-Trace"))
+	}
+	var fsBody map[string]any
+	if err := json.Unmarshal(fsReq.Body, &fsBody); err != nil {
+		t.Fatalf("unmarshal feishu body failed: %v", err)
+	}
+	if fsBody["msg_type"] != "interactive" {
+		t.Fatalf("expected feishu interactive msg_type, got %v", fsBody["msg_type"])
+	}
+	expectedTS := strconv.FormatInt(fixedNow.Unix(), 10)
+	fsMac := hmac.New(sha256.New, []byte(expectedTS+"\n"+feishuSecret))
+	expectedFeishuSign := base64.StdEncoding.EncodeToString(fsMac.Sum(nil))
+	if fsBody["timestamp"] != expectedTS || fsBody["sign"] != expectedFeishuSign {
+		t.Fatalf("unexpected feishu signature: ts=%v sign=%v want_sign=%v", fsBody["timestamp"], fsBody["sign"], expectedFeishuSign)
+	}
+
+	// 2. DingTalk preset with signing secret + error redaction
+	dtSecret := "SEC_DINGTALK_SECRET"
+	dtCh, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:    "DingTalk Bot",
+		Type:    AlertChannelTypeWebhook,
+		Config:  map[string]any{"url": srv.URL + "/robot/send?access_token=abc", "preset": WebhookPresetDingTalk},
+		Secrets: map[string]string{"secret": dtSecret},
+	})
+	if err != nil {
+		t.Fatalf("create dingtalk channel failed: %v", err)
+	}
+	if del, err := svc.TestChannel(ctx, dtCh.ID); err != nil || del.Status != "sent" {
+		t.Fatalf("dingtalk test failed: del=%+v err=%v", del, err)
+	}
+	mu.Lock()
+	dtReq := last
+	mu.Unlock()
+	expectedDTTS := strconv.FormatInt(fixedNow.UnixMilli(), 10)
+	dtMac := hmac.New(sha256.New, []byte(dtSecret))
+	_, _ = dtMac.Write([]byte(expectedDTTS + "\n" + dtSecret))
+	expectedDTSign := base64.StdEncoding.EncodeToString(dtMac.Sum(nil))
+	if got := dtReq.Query["timestamp"]; len(got) != 1 || got[0] != expectedDTTS {
+		t.Fatalf("unexpected dingtalk timestamp query: %v", got)
+	}
+	if got := dtReq.Query["sign"]; len(got) != 1 || got[0] != expectedDTSign {
+		t.Fatalf("unexpected dingtalk sign query: %v want %v", got, expectedDTSign)
+	}
+	var dtBody map[string]any
+	if err := json.Unmarshal(dtReq.Body, &dtBody); err != nil || dtBody["msgtype"] != "markdown" {
+		t.Fatalf("unexpected dingtalk body: %s", string(dtReq.Body))
+	}
+
+	// Force DingTalk failure echoing RawQuery and verify sign is redacted
+	mu.Lock()
+	failWithEcho = true
+	mu.Unlock()
+	dtFail, err := svc.TestChannel(ctx, dtCh.ID)
+	mu.Lock()
+	failWithEcho = false
+	mu.Unlock()
+	if err != nil || dtFail.Status != "failed" {
+		t.Fatalf("expected failed dingtalk test, got del=%+v err=%v", dtFail, err)
+	}
+	if strings.Contains(dtFail.ErrorMessage, expectedDTSign) || strings.Contains(dtFail.ErrorMessage, dtSecret) {
+		t.Fatalf("dingtalk error leaked sign or secret: %q", dtFail.ErrorMessage)
+	}
+
+	// 3. WeCom, Discord, Slack, ntfy presets
+	for _, tc := range []struct {
+		preset string
+		verify func(t *testing.T, req capturedReq)
+	}{
+		{
+			preset: WebhookPresetWeCom,
+			verify: func(t *testing.T, req capturedReq) {
+				var body map[string]any
+				if err := json.Unmarshal(req.Body, &body); err != nil || body["msgtype"] != "markdown" {
+					t.Fatalf("unexpected wecom body: %s", string(req.Body))
+				}
+			},
+		},
+		{
+			preset: WebhookPresetDiscord,
+			verify: func(t *testing.T, req capturedReq) {
+				var body struct {
+					Embeds []map[string]any `json:"embeds"`
+				}
+				if err := json.Unmarshal(req.Body, &body); err != nil || len(body.Embeds) != 1 {
+					t.Fatalf("unexpected discord body: %s", string(req.Body))
+				}
+			},
+		},
+		{
+			preset: WebhookPresetSlack,
+			verify: func(t *testing.T, req capturedReq) {
+				var body struct {
+					Text   string           `json:"text"`
+					Blocks []map[string]any `json:"blocks"`
+				}
+				if err := json.Unmarshal(req.Body, &body); err != nil || body.Text == "" || len(body.Blocks) < 2 {
+					t.Fatalf("unexpected slack body: %s", string(req.Body))
+				}
+			},
+		},
+		{
+			preset: WebhookPresetNtfy,
+			verify: func(t *testing.T, req capturedReq) {
+				if !strings.HasPrefix(req.ContentType, "text/plain") {
+					t.Fatalf("expected text/plain content-type for ntfy, got %q", req.ContentType)
+				}
+				if req.Headers.Get("Title") == "" || req.Headers.Get("Priority") != "default" || req.Headers.Get("Tags") == "" {
+					t.Fatalf("unexpected ntfy headers: %+v", req.Headers)
+				}
+				if req.Headers.Get("Authorization") != "Bearer ntfy-token" {
+					t.Fatalf("expected Bearer auth for ntfy, got %q", req.Headers.Get("Authorization"))
+				}
+			},
+		},
+	} {
+		ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+			Name:    "Preset " + tc.preset,
+			Type:    AlertChannelTypeWebhook,
+			Config:  map[string]any{"url": srv.URL, "preset": tc.preset},
+			Secrets: map[string]string{"bearer_token": "ntfy-token"},
+		})
+		if err != nil {
+			t.Fatalf("create %s failed: %v", tc.preset, err)
+		}
+		if del, err := svc.TestChannel(ctx, ch.ID); err != nil || del.Status != "sent" {
+			t.Fatalf("test %s failed: del=%+v err=%v", tc.preset, del, err)
+		}
+		mu.Lock()
+		got := last
+		mu.Unlock()
+		tc.verify(t, got)
+	}
+}
+
+func TestAlertClearSecretsAndDraftTest(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	var gotSig, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotSig = r.Header.Get("X-NRE-Signature")
+		gotAuth = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer func() { _ = svc.Close() }()
+
+	// 1. Pre-save draft test for new channel does not persist channel or delivery
+	draftDel, err := svc.TestChannelDraft(ctx, AlertChannelTestInput{
+		AlertChannelInput: AlertChannelInput{
+			Name:    "Unsaved Draft",
+			Type:    AlertChannelTypeWebhook,
+			Config:  map[string]any{"url": srv.URL},
+			Secrets: map[string]string{"secret": "draft-secret", "bearer_token": "draft-bearer"},
+		},
+	})
+	if err != nil || draftDel.Status != "sent" {
+		t.Fatalf("new draft test failed: del=%+v err=%v", draftDel, err)
+	}
+	mu.Lock()
+	if gotSig == "" || gotAuth != "Bearer draft-bearer" {
+		t.Fatalf("expected draft headers sent, got sig=%q auth=%q", gotSig, gotAuth)
+	}
+	mu.Unlock()
+	if chs, err := svc.ListChannels(ctx); err != nil || len(chs) != 0 {
+		t.Fatalf("draft test must not create channels, got len=%d err=%v", len(chs), err)
+	}
+	if dels, err := svc.ListDeliveries(ctx, AlertDeliveryQuery{Limit: 10}); err != nil || len(dels) != 0 {
+		t.Fatalf("draft test must not record delivery rows, got len=%d err=%v", len(dels), err)
+	}
+
+	// SSRF protection applies to draft test
+	strictSvc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: false})
+	defer func() { _ = strictSvc.Close() }()
+	if _, err := strictSvc.TestChannelDraft(ctx, AlertChannelTestInput{
+		AlertChannelInput: AlertChannelInput{
+			Name:   "SSRF Draft",
+			Type:   AlertChannelTypeWebhook,
+			Config: map[string]any{"url": "http://127.0.0.1:9999/hook"},
+		},
+	}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected SSRF rejection on draft test, got %v", err)
+	}
+
+	// 2. Edit-mode draft test merges existing Vault secrets and honors clear_secrets without mutating DB/Vault
+	ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:    "Saved Hook",
+		Type:    AlertChannelTypeWebhook,
+		Config:  map[string]any{"url": srv.URL},
+		Secrets: map[string]string{"secret": "saved-secret", "bearer_token": "saved-bearer"},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	mu.Lock()
+	gotSig, gotAuth = "", ""
+	mu.Unlock()
+	editDraftDel, err := svc.TestChannelDraft(ctx, AlertChannelTestInput{
+		ChannelID: ch.ID,
+		AlertChannelInput: AlertChannelInput{
+			Name:         "Saved Hook Edited",
+			Type:         AlertChannelTypeWebhook,
+			Config:       map[string]any{"url": srv.URL},
+			ClearSecrets: []string{"secret"},
+		},
+	})
+	if err != nil || editDraftDel.Status != "sent" {
+		t.Fatalf("edit draft test failed: del=%+v err=%v", editDraftDel, err)
+	}
+	mu.Lock()
+	if gotSig != "" || gotAuth != "Bearer saved-bearer" {
+		t.Fatalf("expected cleared secret and preserved bearer in draft test, got sig=%q auth=%q", gotSig, gotAuth)
+	}
+	mu.Unlock()
+
+	// Verify persisted channel & Vault secrets were NOT mutated by draft test
+	persisted, err := svc.GetChannel(ctx, ch.ID)
+	if err != nil || len(persisted.SecretFields) != 2 {
+		t.Fatalf("persisted channel secret_fields mutated by draft test: %+v err=%v", persisted, err)
+	}
+
+	// 3. Real UpdateChannel with clear_secrets clears individual optional secret, then clears all
+	updated1, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:         "Saved Hook",
+		Type:         AlertChannelTypeWebhook,
+		Config:       map[string]any{"url": srv.URL},
+		ClearSecrets: []string{"secret"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateChannel clear secret failed: %v", err)
+	}
+	if !updated1.HasSecret || len(updated1.SecretFields) != 1 || updated1.SecretFields[0] != "bearer_token" {
+		t.Fatalf("expected only bearer_token remaining, got has_secret=%v fields=%v", updated1.HasSecret, updated1.SecretFields)
+	}
+
+	updated2, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:         "Saved Hook",
+		Type:         AlertChannelTypeWebhook,
+		Config:       map[string]any{"url": srv.URL},
+		ClearSecrets: []string{"bearer_token"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateChannel clear bearer_token failed: %v", err)
+	}
+	if updated2.HasSecret || len(updated2.SecretFields) != 0 {
+		t.Fatalf("expected all secrets cleared, got has_secret=%v fields=%v", updated2.HasSecret, updated2.SecretFields)
+	}
+}
+
+func TestAlertChannelLastDeliveryHealthSummary(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	statusCode := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(statusCode)
+	}))
+	defer srv.Close()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer func() { _ = svc.Close() }()
+
+	ch1, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Hook 1",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": srv.URL},
+	})
+	if err != nil {
+		t.Fatalf("create ch1 failed: %v", err)
+	}
+	ch2, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Hook 2",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": srv.URL},
+	})
+	if err != nil {
+		t.Fatalf("create ch2 failed: %v", err)
+	}
+
+	if _, err := svc.TestChannel(ctx, ch1.ID); err != nil {
+		t.Fatalf("first test failed: %v", err)
+	}
+	statusCode = http.StatusBadGateway
+	if _, err := svc.TestChannel(ctx, ch1.ID); err != nil {
+		t.Fatalf("second test failed: %v", err)
+	}
+
+	list, err := svc.ListChannels(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("ListChannels failed: len=%d err=%v", len(list), err)
+	}
+	byID := map[string]AlertChannel{}
+	for _, ch := range list {
+		byID[ch.ID] = ch
+	}
+	if byID[ch1.ID].LastDelivery == nil || byID[ch1.ID].LastDelivery.Status != "failed" {
+		t.Fatalf("expected ch1 latest delivery failed, got %+v", byID[ch1.ID].LastDelivery)
+	}
+	if byID[ch2.ID].LastDelivery != nil {
+		t.Fatalf("expected ch2 no last_delivery, got %+v", byID[ch2.ID].LastDelivery)
+	}
+
+	got1, err := svc.GetChannel(ctx, ch1.ID)
+	if err != nil || got1.LastDelivery == nil || got1.LastDelivery.Status != "failed" {
+		t.Fatalf("GetChannel missing last_delivery: %+v err=%v", got1, err)
+	}
+}
+
+func TestAlertGlobalMutePersistenceSuppressionAndManualBypass(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	var hits atomic.Int32
+	shouldFail := atomic.Bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if shouldFail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	clock := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		RetryBaseDelay:      5 * time.Millisecond,
+		Now:                 clock,
+	})
+	svc.Start()
+	defer func() { _ = svc.Close() }()
+
+	cooldown := 600
+	ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:            "Ops Hook",
+		Type:            AlertChannelTypeWebhook,
+		Events:          []string{AlertEventNodeOffline},
+		Config:          map[string]any{"url": srv.URL},
+		CooldownSeconds: &cooldown,
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	// Create one failed delivery before mute to verify RetryDelivery bypasses mute
+	shouldFail.Store(true)
+	failedDel, err := svc.TestChannel(ctx, ch.ID)
+	shouldFail.Store(false)
+	if err != nil || failedDel.Status != "failed" {
+		t.Fatalf("expected failed test delivery, got %+v err=%v", failedDel, err)
+	}
+	hitsBeforeMute := hits.Load()
+
+	// Past timestamp and >30d duration rejected
+	if _, err := svc.SetMute(ctx, AlertMuteInput{MutedUntil: now.Add(-time.Minute).Format(time.RFC3339)}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected past mute rejected, got %v", err)
+	}
+	if _, err := svc.SetMute(ctx, AlertMuteInput{DurationSeconds: 31 * 24 * 3600}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected >30d mute rejected, got %v", err)
+	}
+
+	// Activate 1h mute with reason
+	muteState, err := svc.SetMute(ctx, AlertMuteInput{DurationSeconds: 3600, Reason: "节点升级维护"})
+	if err != nil || !muteState.Active || muteState.Reason != "节点升级维护" || muteState.RemainingSeconds != 3600 {
+		t.Fatalf("unexpected mute state: %+v err=%v", muteState, err)
+	}
+
+	// Simulate service restart against same store
+	restarted := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		RetryBaseDelay:      5 * time.Millisecond,
+		Now:                 clock,
+	})
+	restarted.Start()
+	defer func() { _ = restarted.Close() }()
+
+	loadedMute, err := restarted.GetMute(ctx)
+	if err != nil || !loadedMute.Active || loadedMute.Reason != "节点升级维护" {
+		t.Fatalf("expected mute persisted across service restart, got %+v err=%v", loadedMute, err)
+	}
+
+	// Async event during mute: does not send externally, records status=suppressed & attempts=0
+	restarted.Emit(AlertEvent{
+		EventType: AlertEventNodeOffline,
+		Severity:  "critical",
+		TargetID:  "edge-1",
+		DedupKey:  "node.offline:edge-1",
+		Title:     "Edge offline",
+		Summary:   "edge-1 disconnected",
+	})
+	if err := restarted.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle failed: %v", err)
+	}
+	if hits.Load() != hitsBeforeMute {
+		t.Fatalf("expected 0 outbound hits while muted, got %d vs %d", hits.Load(), hitsBeforeMute)
+	}
+	suppressedPage, err := restarted.QueryDeliveries(ctx, AlertDeliveryQuery{Status: "suppressed"})
+	if err != nil || len(suppressedPage.Deliveries) != 1 || suppressedPage.Deliveries[0].Attempts != 0 || suppressedPage.Deliveries[0].ErrorMessage != "" {
+		t.Fatalf("expected 1 suppressed delivery with attempts=0, got %+v err=%v", suppressedPage, err)
+	}
+
+	// Manual TestChannel, TestChannelDraft, and RetryDelivery are NOT blocked by mute
+	if testDel, err := restarted.TestChannel(ctx, ch.ID); err != nil || testDel.Status != "sent" {
+		t.Fatalf("TestChannel should bypass mute, got %+v err=%v", testDel, err)
+	}
+	if draftDel, err := restarted.TestChannelDraft(ctx, AlertChannelTestInput{
+		ChannelID: ch.ID,
+		AlertChannelInput: AlertChannelInput{
+			Name:   ch.Name,
+			Type:   AlertChannelTypeWebhook,
+			Config: map[string]any{"url": srv.URL},
+		},
+	}); err != nil || draftDel.Status != "sent" {
+		t.Fatalf("TestChannelDraft should bypass mute, got %+v err=%v", draftDel, err)
+	}
+	if retryDel, err := restarted.RetryDelivery(ctx, failedDel.ID); err != nil || retryDel.Status != "sent" {
+		t.Fatalf("RetryDelivery should bypass mute, got %+v err=%v", retryDel, err)
+	}
+	if hits.Load() != hitsBeforeMute+3 {
+		t.Fatalf("expected 3 manual outbound hits during mute, got %d", hits.Load()-hitsBeforeMute)
+	}
+
+	// Clear mute (and advance slightly within cooldown window): same dedupKey MUST deliver immediately
+	cleared, err := restarted.ClearMute(ctx)
+	if err != nil || cleared.Active {
+		t.Fatalf("ClearMute failed: %+v err=%v", cleared, err)
+	}
+	advance(10 * time.Second)
+	restarted.Emit(AlertEvent{
+		EventType: AlertEventNodeOffline,
+		Severity:  "critical",
+		TargetID:  "edge-1",
+		DedupKey:  "node.offline:edge-1",
+		Title:     "Edge offline",
+		Summary:   "edge-1 still disconnected",
+	})
+	if err := restarted.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle after unmute failed: %v", err)
+	}
+	if hits.Load() != hitsBeforeMute+4 {
+		t.Fatalf("expected event after unmute to deliver without cooldown pollution, got delta=%d", hits.Load()-hitsBeforeMute)
+	}
+}
+
+func TestAlertDeliveryPaginationSearchAndRetryErrors(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	shouldFail := atomic.Bool{}
+	shouldFail.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if shouldFail.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer func() { _ = svc.Close() }()
+
+	ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Retry Hook",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": srv.URL},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+	del, err := svc.TestChannel(ctx, ch.ID)
+	if err != nil || del.Status != "failed" {
+		t.Fatalf("expected failed delivery, got %+v err=%v", del, err)
+	}
+
+	// Missing delivery returns ErrAlertDeliveryNotFound
+	if _, err := svc.RetryDelivery(ctx, 999999); !errors.Is(err, ErrAlertDeliveryNotFound) {
+		t.Fatalf("expected ErrAlertDeliveryNotFound, got %v", err)
+	}
+
+	// Disabled channel returns ErrAlertChannelDisabled
+	disabled := false
+	if _, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:    ch.Name,
+		Type:    AlertChannelTypeWebhook,
+		Enabled: &disabled,
+		Config:  map[string]any{"url": srv.URL},
+	}); err != nil {
+		t.Fatalf("disable channel failed: %v", err)
+	}
+	if _, err := svc.RetryDelivery(ctx, del.ID); !errors.Is(err, ErrAlertChannelDisabled) {
+		t.Fatalf("expected ErrAlertChannelDisabled, got %v", err)
+	}
+
+	// Re-enable and recover endpoint -> retry succeeds
+	enabled := true
+	if _, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:    ch.Name,
+		Type:    AlertChannelTypeWebhook,
+		Enabled: &enabled,
+		Config:  map[string]any{"url": srv.URL},
+	}); err != nil {
+		t.Fatalf("enable channel failed: %v", err)
+	}
+	shouldFail.Store(false)
+	retried, err := svc.RetryDelivery(ctx, del.ID)
+	if err != nil || retried.Status != "sent" || retried.ID == del.ID {
+		t.Fatalf("expected new sent delivery on retry, got %+v err=%v", retried, err)
+	}
+
+	// Deleted channel returns ErrAlertChannelNotFound
+	if err := svc.DeleteChannel(ctx, ch.ID); err != nil {
+		t.Fatalf("DeleteChannel failed: %v", err)
+	}
+	if _, err := svc.RetryDelivery(ctx, del.ID); !errors.Is(err, ErrAlertChannelNotFound) {
+		t.Fatalf("expected ErrAlertChannelNotFound after deleting channel, got %v", err)
+	}
+}
+
+func TestAlertDeliveryServiceIDFilterAndPagination(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	// Save two services on different agents
+	if err := store.SaveService(ctx, storage.Service{
+		ID:           101,
+		Name:         "Media Web",
+		EntryAgentID: "agent-a",
+		Enabled:      true,
+		Kind:         storage.ServiceKindWeb,
+		Backends:     []storage.ServiceBackend{{URL: "http://10.0.0.1:8096"}},
+	}); err != nil {
+		t.Fatalf("SaveService 101 failed: %v", err)
+	}
+	if err := store.SaveService(ctx, storage.Service{
+		ID:           202,
+		Name:         "API Gateway",
+		EntryAgentID: "agent-b",
+		Enabled:      true,
+		Kind:         storage.ServiceKindWeb,
+		Backends:     []storage.ServiceBackend{{URL: "http://10.0.0.2:8080"}},
+	}); err != nil {
+		t.Fatalf("SaveService 202 failed: %v", err)
+	}
+
+	base := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		target := "agent-a"
+		if i%2 == 1 {
+			target = "agent-b"
+		}
+		if _, err := store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
+			ChannelID:   "alch_1",
+			ChannelName: "Ops",
+			ChannelType: "webhook",
+			EventType:   AlertEventNodeOffline,
+			TargetID:    target,
+			DedupKey:    AlertEventNodeOffline + ":" + target,
+			Severity:    "critical",
+			Title:       "Node offline " + target,
+			Summary:     "offline " + strconv.Itoa(i),
+			Status:      "sent",
+			Attempts:    1,
+			CreatedAt:   base.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatalf("RecordAlertDelivery[%d] failed: %v", i, err)
+		}
+	}
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer func() { _ = svc.Close() }()
+
+	// Service 101 is on agent-a (matches deliveries 0, 2, 4 -> total 3)
+	p1, err := svc.QueryDeliveries(ctx, AlertDeliveryQuery{ServiceID: 101, Page: 1, PageSize: 2})
+	if err != nil || p1.Total != 3 || len(p1.Deliveries) != 2 || !p1.HasMore {
+		t.Fatalf("unexpected service_id=101 page 1: %+v err=%v", p1, err)
+	}
+	p2, err := svc.QueryDeliveries(ctx, AlertDeliveryQuery{ServiceID: 101, Page: 2, PageSize: 2})
+	if err != nil || p2.Total != 3 || len(p2.Deliveries) != 1 || p2.HasMore {
+		t.Fatalf("unexpected service_id=101 page 2: %+v err=%v", p2, err)
+	}
+
+	// Service 202 is on agent-b (matches deliveries 1, 3 -> total 2)
+	pB, err := svc.QueryDeliveries(ctx, AlertDeliveryQuery{ServiceID: 202, Page: 1, PageSize: 5})
+	if err != nil || pB.Total != 2 || len(pB.Deliveries) != 2 || pB.HasMore {
+		t.Fatalf("unexpected service_id=202 page: %+v err=%v", pB, err)
 	}
 }

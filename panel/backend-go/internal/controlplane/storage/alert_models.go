@@ -33,7 +33,7 @@ type AlertDeliveryRow struct {
 	Title        string    `gorm:"column:title;not null;default:'';size:255"`
 	Summary      string    `gorm:"column:summary;type:text;not null;default:''"`
 	Status       string    `gorm:"column:status;not null;size:32;index:idx_alert_deliveries_status"`
-	Attempts     int       `gorm:"column:attempts;not null;default:1"`
+	Attempts     int       `gorm:"column:attempts;not null"`
 	ErrorMessage string    `gorm:"column:error_message;type:text;not null;default:''"`
 	CreatedAt    time.Time `gorm:"column:created_at;not null;index:idx_alert_deliveries_created;index:idx_alert_deliveries_channel_created,priority:2;index:idx_alert_deliveries_dedup,priority:3"`
 }
@@ -60,10 +60,32 @@ type AlertNodeStateRow struct {
 
 func (AlertNodeStateRow) TableName() string { return "alert_node_states" }
 
+// AlertGlobalMuteMetaKey is the meta table key storing global temporary alert
+// mute state across restarts.
+const AlertGlobalMuteMetaKey = "alert_global_mute_v1"
+
+// AlertMuteRecord is the JSON payload stored under AlertGlobalMuteMetaKey.
+type AlertMuteRecord struct {
+	MutedUntil time.Time `json:"muted_until"`
+	Reason     string    `json:"reason,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 // AlertDeliveryQuery filters alert delivery history reads.
 type AlertDeliveryQuery struct {
 	ChannelID string
 	EventType string
 	Status    string
+	Query     string
+	Since     *time.Time
+	Until     *time.Time
 	Limit     int
+	Offset    int
+	Unbounded bool
+}
+
+// AlertDeliveryPage holds a page of alert delivery rows and the matching total count.
+type AlertDeliveryPage struct {
+	Rows  []AlertDeliveryRow
+	Total int64
 }
