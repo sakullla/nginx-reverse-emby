@@ -872,6 +872,13 @@ async function confirmDelete() {
 .service-detail-page__logs-card :deep(.section-block__header) {
   flex-wrap: wrap;
 }
+
+.service-detail-page__logs-card :deep(.section-block__actions) {
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 1;
+  justify-content: flex-start;
+}
 /* Keep all destinations visible, including long localized names and counts. */
 @media (max-width: 540px) {
   .service-detail-page__tabs {
