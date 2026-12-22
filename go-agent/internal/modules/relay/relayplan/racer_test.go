@@ -35,6 +35,38 @@ func BenchmarkRaceSinglePath(b *testing.B) {
 	}
 }
 
+func TestHealthChecksDoNotChangeTrafficScores(t *testing.T) {
+	cache := model.NewCache(model.BackendCacheConfig{})
+	req := Request{Network: "tcp", Target: "shared.example:443", Paths: []Path{{Key: "one"}, {Key: "two"}}}
+	success := false
+	r := Racer{Cache: cache, Concurrency: 1, Dialer: pathDialFunc(func(context.Context, Request, Path) (net.Conn, relay.DialResult, error) {
+		if !success {
+			return nil, relay.DialResult{}, errors.New("down")
+		}
+		c, peer := net.Pipe()
+		peer.Close()
+		return c, relay.DialResult{}, nil
+	})}
+	key := r.pathObservationKey(req, req.Paths[0])
+	cache.ObserveBackendFailure(key)
+	before := cache.Summary(key)
+	backoff := cache.IsInBackoff(key)
+	for _, ok := range []bool{false, true} {
+		success = ok
+		result, err := r.Race(context.WithoutCancel(WithActiveCheck(context.Background())), req)
+		if (err == nil) != ok {
+			t.Fatal(err)
+		}
+		if result.Conn != nil {
+			result.Conn.Close()
+		}
+		after := cache.Summary(key)
+		if after.RecentFailed != before.RecentFailed || after.RecentSucceeded != before.RecentSucceeded || cache.IsInBackoff(key) != backoff || cache.Summary(r.pathObservationKey(req, req.Paths[1])).RecentFailed != 0 {
+			t.Fatal("probe mutated shared business observations", after)
+		}
+	}
+}
+
 func TestSinglePathRecordsDialOutcomeOnce(t *testing.T) {
 	path := Path{Key: "only"}
 	req := Request{Paths: []Path{path}, Target: "example.test:443"}

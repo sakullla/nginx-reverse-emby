@@ -61,7 +61,18 @@ type raceAttemptResult struct {
 	dialResult relay.DialResult
 }
 
+type activeCheckKey struct{}
+
+// WithActiveCheck keeps scheduled checks separate from traffic scoring.
+// The value survives net/http's detached dial context.
+func WithActiveCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, activeCheckKey{}, true)
+}
+
 func (r Racer) Race(ctx context.Context, req Request) (Result, error) {
+	if ctx.Value(activeCheckKey{}) == true {
+		r.Cache = nil
+	}
 	if r.Dialer == nil {
 		return Result{}, fmt.Errorf("relay path dialer is required")
 	}

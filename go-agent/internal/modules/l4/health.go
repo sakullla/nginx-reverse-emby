@@ -9,6 +9,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/relayplan"
 )
 
 func (s *Server) registerHealth(rules []model.L4Rule) error {
@@ -29,7 +30,7 @@ func (s *Server) registerHealth(rules []model.L4Rule) error {
 				var c net.Conn
 				var err error
 				if ruleUsesRelay(rule) {
-					c, err = s.dialRelayPathContext(ctx, "tcp", addr, rule, relay.DialOptions{})
+					c, err = s.dialRelayPathContext(relayplan.WithActiveCheck(ctx), "tcp", addr, rule, relay.DialOptions{})
 				} else {
 					c, err = s.dialTCPLocalEgressContext(ctx, rule, addr)
 				}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/relayplan"
 )
 
 func (r *Runtime) registerHealth(s *Server) error {
@@ -36,7 +38,7 @@ func (r *Runtime) registerHealth(s *Server) error {
 						target.Path, target.RawPath = path.Path, path.RawPath
 					}
 					r.health.Add(e.rule.AgentID, e.rule.ID, e.rule.Revision, "http", b.index, *p, func(ctx context.Context) (int, error) {
-						req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+						req, err := http.NewRequestWithContext(relayplan.WithActiveCheck(ctx), http.MethodGet, target.String(), nil)
 						if err != nil {
 							return 0, err
 						}
