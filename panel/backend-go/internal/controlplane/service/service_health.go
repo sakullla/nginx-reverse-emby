@@ -96,6 +96,10 @@ type serviceHealthStore interface {
 	RecordServiceHealth(context.Context, string, []storage.HealthObservation, time.Time) ([]storage.ServiceHealthTransition, bool, error)
 }
 
+type serviceHealthBatchStore interface {
+	RecordServiceHealthBatch(context.Context, string, []storage.HealthObservation, time.Time) ([]storage.ServiceHealthTransition, bool, bool, error)
+}
+
 // Both embedded and remote entries report through the same persistence and
 // notification path. Delivery failures never change an observation or affect
 // the success of an Agent heartbeat.
@@ -103,11 +107,18 @@ func ingestServiceHealth(ctx context.Context, store any, emitter AlertEmitter, a
 	if len(observations) == 0 {
 		return false
 	}
-	db, ok := store.(serviceHealthStore)
-	if !ok {
+	var changes []storage.ServiceHealthTransition
+	var updated, acknowledged bool
+	var err error
+	switch db := store.(type) {
+	case serviceHealthBatchStore:
+		changes, updated, acknowledged, err = db.RecordServiceHealthBatch(ctx, agentID, observations, now)
+	case serviceHealthStore:
+		// Older stores cannot distinguish partial writes from a full receipt.
+		changes, updated, err = db.RecordServiceHealth(ctx, agentID, observations, now)
+	default:
 		return false
 	}
-	changes, updated, err := db.RecordServiceHealth(ctx, agentID, observations, now)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("[services] health observations unavailable for agent %q", agentID)
@@ -122,8 +133,7 @@ func ingestServiceHealth(ctx context.Context, store any, emitter AlertEmitter, a
 			emitter.Emit(serviceHealthAlert(change))
 		}
 	}
-	// A duplicate replay after a lost response also committed successfully.
-	return true
+	return acknowledged
 }
 
 func (s *AlertService) checkLocalHealth(ctx context.Context) {

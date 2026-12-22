@@ -289,6 +289,75 @@ func TestServiceHealthRemoteHeartbeatAndPolicyUpdate(t *testing.T) {
 	}
 }
 
+func TestServiceHealthDelayedBatchRequiresFreshReplayBeforeAck(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed delayed heartbeat replay")
+	}
+	store, _ := newTestAlertStoreAndVault(t)
+	ctx := t.Context()
+	policy := testHealthPolicy()
+	policy.IntervalSeconds = 1
+	svc := storage.Service{ID: 90, EntryAgentID: "entry", Enabled: true, Revision: 5, Kind: "web", Backends: []storage.ServiceBackend{{URL: "http://first.example"}, {URL: "http://second.example"}}, Options: storage.ServiceOptions{HealthCheck: policy}}
+	if err := store.SaveService(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, _ = store.GetService(ctx, svc.ID)
+	sink := &recordingAlertEmitter{}
+	now := time.Now().UTC()
+	sample := storage.HealthObservation{ServiceID: svc.ID, Protocol: "http", Revision: 5, State: "healthy"}
+	var delayed []storage.HealthObservation
+	for i, code := range []int{200, 503, 503, 200, 200} {
+		sample.CheckedAt = now.Add(time.Duration(i-8) * time.Second)
+		sample.StatusCode = code
+		if code == 503 {
+			sample.LastFailure, sample.Reason = sample.CheckedAt, "unexpected_status"
+		} else {
+			sample.LastSuccess, sample.Reason = sample.CheckedAt, ""
+		}
+		if i == 2 {
+			sample.State, sample.ChangedAt = "unhealthy", sample.CheckedAt
+		}
+		if i == 4 {
+			sample.State, sample.ChangedAt = "healthy", sample.CheckedAt
+		}
+		delayed = append(delayed, sample)
+	}
+	send := func(batch []storage.HealthObservation, at time.Time) bool {
+		return ingestServiceHealth(ctx, store, sink, svc.EntryAgentID, batch, at)
+	}
+	if send(delayed, now) || len(sink.snapshot()) != 0 {
+		t.Fatal("stale-only batch acknowledged or emitted events")
+	}
+	second := storage.HealthObservation{ServiceID: svc.ID, Backend: 1, Protocol: "http", Revision: 5, State: "unhealthy", Reason: "timeout", LastFailure: now, CheckedAt: now, ChangedAt: now}
+	mixed := append(delayed, second)
+	for range 2 {
+		if send(mixed, now) || len(sink.snapshot()) != 1 {
+			t.Fatal("partial commit lost its event or acknowledged entire batch")
+		}
+	}
+	rows, err := store.ServiceHealthTargets(ctx, []storage.Service{svc})
+	if err != nil || len(rows[svc.ID]) != 2 || !rows[svc.ID][0].CheckedAt.IsZero() || rows[svc.ID][1].State != "unhealthy" {
+		t.Fatal("stale sample became current", rows, err)
+	}
+	sample.CheckedAt = now.Add(time.Second)
+	sample.LastSuccess = sample.CheckedAt
+	replay := append(mixed, sample)
+	for _, at := range []time.Time{sample.CheckedAt, now.Add(time.Minute)} {
+		if !send(replay, at) {
+			t.Fatal("complete replay or stale duplicate not acknowledged")
+		}
+	}
+	events := sink.snapshot()
+	if len(events) != 3 || events[1].EventType != AlertEventBackendUnhealthy || events[2].EventType != AlertEventBackendRecovered || events[1].Details["event_id"] != events[2].Details["event_id"] {
+		t.Fatal("replayed incident missing or duplicated", events)
+	}
+	future := second
+	future.CheckedAt = now.Add(5 * time.Second)
+	if send([]storage.HealthObservation{second, future}, now) || !send([]storage.HealthObservation{second, future}, future.CheckedAt) || len(sink.snapshot()) != 3 {
+		t.Fatal("future sample was acknowledged before its time or produced a duplicate")
+	}
+}
+
 func TestServiceHealthRepeatedAlertsUseStoredDedup(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite-backed delivery history")

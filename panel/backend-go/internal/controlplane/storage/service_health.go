@@ -173,6 +173,14 @@ func (target *ServiceHealthTarget) observe(sample HealthObservation) bool {
 // entries. Lock the service before its timeline so a concurrent replacement
 // or deletion always wins over late reports for the old revision.
 func (s *GormStore) RecordServiceHealth(ctx context.Context, agent string, samples []HealthObservation, now time.Time) ([]ServiceHealthTransition, bool, error) {
+	changes, updated, _, err := s.RecordServiceHealthBatch(ctx, agent, samples, now)
+	return changes, updated, err
+}
+
+// RecordServiceHealthBatch returns independent flags for committed changes
+// and whether the sender can advance its whole batch. Even if one target
+// needs replay, valid transitions from other targets must still be delivered.
+func (s *GormStore) RecordServiceHealthBatch(ctx context.Context, agent string, samples []HealthObservation, now time.Time) ([]ServiceHealthTransition, bool, bool, error) {
 	byID := map[int][]HealthObservation{}
 	ids := []int{}
 	for _, sample := range samples {
@@ -185,11 +193,12 @@ func (s *GormStore) RecordServiceHealth(ctx context.Context, agent string, sampl
 		byID[sample.ServiceID] = append(byID[sample.ServiceID], sample)
 	}
 	if len(ids) == 0 {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	sort.Ints(ids)
 	var transitions []ServiceHealthTransition
 	changed := false
+	confirmed, retry := false, false
 	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
 		for len(ids) > 0 {
 			n := min(len(ids), 400)
@@ -223,6 +232,15 @@ func (s *GormStore) RecordServiceHealth(ctx context.Context, agent string, sampl
 				if len(targets) != len(svc.Backends) {
 					targets = make([]ServiceHealthTarget, len(svc.Backends))
 				}
+				// Capture the sender's high-water marks before healthReplay
+				// compacts the batch in place. Ignore retired revisions.
+				requested := make([]time.Time, len(targets))
+				for _, sample := range byID[svc.ID] {
+					i := sample.Backend
+					if sample.Revision == int64(svc.Revision) && i >= 0 && i < len(targets) && sample.CheckedAt.After(requested[i]) {
+						requested[i] = sample.CheckedAt
+					}
+				}
 				dirty := false
 				for _, sample := range healthReplay(svc, byID[svc.ID], now) {
 					target := &targets[sample.Backend]
@@ -234,6 +252,16 @@ func (s *GormStore) RecordServiceHealth(ctx context.Context, agent string, sampl
 						transitions = append(transitions, ServiceHealthTransition{Generation: gen, AgentID: agent, ServiceHealthTarget: *target})
 					}
 					dirty = true
+				}
+				for i, stamp := range requested {
+					if stamp.IsZero() {
+						continue
+					}
+					if stamp.After(targets[i].CheckedAt) {
+						retry = true
+					} else {
+						confirmed = true
+					}
 				}
 				if !dirty {
 					continue
@@ -252,7 +280,7 @@ func (s *GormStore) RecordServiceHealth(ctx context.Context, agent string, sampl
 		return nil
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
-	return transitions, changed, nil
+	return transitions, changed, confirmed && !retry, nil
 }
