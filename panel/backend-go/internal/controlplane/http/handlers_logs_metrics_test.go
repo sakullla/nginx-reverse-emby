@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,7 +89,11 @@ func newT7TestRouter(t *testing.T, metricsToken string, configureVault func(*sec
 	alertSvc := service.NewAlertService(store, vault, service.AlertServiceOptions{})
 	t.Cleanup(func() { _ = alertSvc.Close() })
 
+	// Seed service permissions without a concurrent marketplace refresh
+	// writing its own lease into the same temporary SQLite database.
 	handler, err := NewRouter(Dependencies{
+		PluginService:        service.NewPluginService(store, filepath.Join(dataDir, "plugins", "packages")),
+		MarketplaceService:   &service.MarketplaceService{},
 		Config:               cfg,
 		SystemService:        service.NewSystemService(cfg),
 		AgentService:         agentSvc,
