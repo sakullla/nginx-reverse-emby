@@ -8,6 +8,11 @@ export default {
       loadOptionsFallback: '部分可选资源未能加载，仍可使用下方手动输入模式填写 ID。',
       invalidAuditServiceId: '服务 ID 必须为正整数。',
       invalidAuditTimeRange: '开始时间不能晚于结束时间。',
+      checkTimeout: '连接检查超时（10 秒）：请检查控制面网络可达性、反代超时配置及 TLS 握手。',
+      check401: '401 未认证：凭据无效、已过期或已轮换，或前置反代覆盖了 Authorization 鉴权头。',
+      check403: '403 已拒绝：请检查是否使用 HTTPS（或本机回环）、Origin 来源策略以及客户端授权范围。',
+      check404: '404 未找到：请检查全局 MCP 开关是否已启用，以及前置反代是否正确透传 /mcp 路径。',
+      checkNetwork: '网络请求失败：无法连接 /mcp 端点，请检查控制面运行状态、TLS 证书与重定向配置。',
       checkFailed: '连接检查失败：请核对 HTTPS、Origin 来源、Bearer 凭据及反代路径。'
     },
     hero: {
@@ -373,16 +378,36 @@ export default {
       operationIdPlaceholder: 'operation_id / receipt_id',
       actionLabel: '操作类型',
       allActions: '全部操作',
+      adminActions: {
+        issue: '签发客户端',
+        restrict: '缩小授权',
+        rotate: '轮换凭据',
+        revoke: '撤销授权',
+        revoke_issuer: '签发人全部撤销',
+        settings: '全局开关变更',
+        admin: '管理操作'
+      },
       statusLabel: '执行状态',
       allStatuses: '全部状态',
       statuses: {
         ok: '成功 (ok)',
         saved: '已保存 (saved)',
         accepted: '已受理 (accepted)',
-        denied: '已拒绝 (denied)',
-        failed: '失败 (failed)',
-        error: '错误 (error)',
-        rate_limited: '触发限流 (rate_limited)'
+        committed: '已提交 (committed)',
+        valid: '预览有效 (valid)',
+        replayed: '幂等重放 (replayed)',
+        issued: '已签发 (issued)',
+        completed: '已完成 (completed)',
+        enabled: '已启用 (enabled)',
+        disabled: '已关闭 (disabled)',
+        revoked: '已撤销 (revoked)',
+        permission_denied: '权限拒绝 (permission_denied)',
+        invalid_arguments: '参数无效 (invalid_arguments)',
+        conflict: '版本/请求冲突 (conflict)',
+        rate_limited: '触发限流 (rate_limited)',
+        failed: '执行失败 (failed)',
+        unavailable: '服务不可用 (unavailable)',
+        result_unknown: '结果未知 (result_unknown)'
       },
       timeRangeLabel: '时间范围',
       timePresets: {

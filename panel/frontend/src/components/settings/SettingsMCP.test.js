@@ -4,8 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import SettingsMCP from './SettingsMCP.vue'
 import {
+  AUDIT_ADMIN_ACTION_KEYS,
+  AUDIT_STATUS_KEYS,
   DEFAULT_TOOL_CATALOG,
   WIZARD_CLIENTS,
+  auditStatusTone,
   buildClientConfig,
   buildEnvExportCommand,
   checkMcp,
@@ -330,7 +333,7 @@ describe('MCP access', () => {
     expect(mcpTemplate('https://panel.example.com/mcp')).toContain('bearer_token_env_var = "NRE_MCP_TOKEN"')
   })
 
-  it('validates domain, port, destination syntax, service boundary derivation, and restriction narrowing', () => {
+  it('validates domain, port, destination syntax, service boundary derivation (including offset port range), and restriction narrowing', () => {
     expect(validateDomainEntry('media.example.com')).toBe(true)
     expect(validateDomainEntry('*.example.com')).toBe(true)
     expect(validateDomainEntry('127.0.0.1')).toBe(false)
@@ -351,6 +354,21 @@ describe('MCP access', () => {
     expect(derived.domains).toEqual(['media.example.com'])
     expect(derived.ports).toEqual(['8443', '25565-25570'])
     expect(derived.destinations).toEqual(['127.0.0.1:8096', '[2001:db8::1]:8096', '10.0.0.15:25565'])
+
+    const derivedOffset = deriveBoundariesFromServices([
+      {
+        id: 9,
+        kind: 'port',
+        entry_agent_id: 'edge-1',
+        entry: { protocol: 'tcp', listen_port: 25565, listen_port_end: 25570, backend_port_mode: 'offset' },
+        backends: [
+          { host: '10.0.0.15', port: 25565 },
+          { host: '10.0.0.16', port: 65533 }
+        ]
+      }
+    ])
+    expect(derivedOffset.ports).toEqual(['25565-25570'])
+    expect(derivedOffset.destinations).toEqual(['10.0.0.15:25565-25570', '10.0.0.16:65533-65535'])
 
     const baseClient = {
       name: 'Ops',
@@ -375,6 +393,211 @@ describe('MCP access', () => {
       expect(cfg).toMatch(/NRE_MCP_TOKEN|nre-mcp-token/)
       expect(cfg).not.toContain("tok'1")
     }
+  })
+
+  it('aligns audit status/action filters and badge tones with real Go mcpserver audit values', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    const realAuditRows = [
+      {
+        id: 'aud_committed',
+        created_at: '2026-12-22T10:00:00Z',
+        actor_id: 'admin',
+        client_id: 'cli_demo',
+        tool: 'service_update',
+        action: 'update',
+        decision: 'allowed',
+        status: 'committed'
+      },
+      {
+        id: 'aud_denied',
+        created_at: '2026-12-22T09:50:00Z',
+        actor_id: 'admin',
+        client_id: 'cli_demo',
+        tool: 'service_disable',
+        action: 'disable',
+        decision: 'denied',
+        status: 'permission_denied'
+      },
+      {
+        id: 'aud_issued',
+        created_at: '2026-12-22T09:40:00Z',
+        actor_id: 'admin',
+        client_id: 'cli_demo',
+        tool: '',
+        action: 'issue',
+        decision: 'allowed',
+        status: 'issued'
+      }
+    ]
+    admin.mockImplementation(async (path) => {
+      if (path === 'settings') return { enabled: true, actions: ALL_ACTIONS, tools: DEFAULT_TOOL_CATALOG }
+      if (path === 'clients') return { items: [{ id: 'cli_demo', name: 'Claude Ops', actions: ['read'], effective_actions: ['read'] }] }
+      return { items: realAuditRows, total: realAuditRows.length }
+    })
+
+    wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="mcp-query-status"] .base-select__trigger').trigger('click')
+    await flushPromises()
+    const statusOptionValues = [...document.querySelectorAll('.base-select__list [role="option"]')].map((el) => el.getAttribute('data-value'))
+    expect(statusOptionValues).toEqual(['', ...AUDIT_STATUS_KEYS])
+    expect(statusOptionValues).toContain('permission_denied')
+    expect(statusOptionValues).toContain('invalid_arguments')
+    expect(statusOptionValues).toContain('committed')
+    expect(statusOptionValues).toContain('issued')
+    expect(statusOptionValues).toContain('completed')
+    expect(statusOptionValues).not.toContain('denied')
+    expect(statusOptionValues).not.toContain('error')
+    // Close status dropdown and open action dropdown
+    await wrapper.get('[data-testid="mcp-query-status"] .base-select__trigger').trigger('click')
+    await wrapper.get('[data-testid="mcp-query-action"] .base-select__trigger').trigger('click')
+    await flushPromises()
+    const actionOptionValues = [...document.querySelectorAll('.base-select__list [role="option"]')].map((el) => el.getAttribute('data-value'))
+    for (const adminAction of AUDIT_ADMIN_ACTION_KEYS) {
+      expect(actionOptionValues).toContain(adminAction)
+    }
+    await wrapper.get('[data-testid="mcp-query-action"] .base-select__trigger').trigger('click')
+
+    expect(auditStatusTone('committed')).toBe('success')
+    expect(auditStatusTone('completed')).toBe('success')
+    expect(auditStatusTone('issued')).toBe('success')
+    expect(auditStatusTone('valid')).toBe('success')
+    expect(auditStatusTone('replayed')).toBe('success')
+    expect(auditStatusTone('permission_denied')).toBe('danger')
+    expect(auditStatusTone('invalid_arguments')).toBe('danger')
+    expect(auditStatusTone('conflict')).toBe('danger')
+    expect(auditStatusTone('unavailable')).toBe('danger')
+    expect(auditStatusTone('result_unknown')).toBe('danger')
+
+    const committedBadge = wrapper.get('[data-testid="mcp-audit-row-aud_committed"] .base-badge')
+    expect(committedBadge.classes()).toContain('base-badge--success')
+    const deniedBadge = wrapper.get('[data-testid="mcp-audit-row-aud_denied"] .base-badge')
+    expect(deniedBadge.classes()).toContain('base-badge--danger')
+    const issuedBadge = wrapper.get('[data-testid="mcp-audit-row-aud_issued"] .base-badge')
+    expect(issuedBadge.classes()).toContain('base-badge--success')
+  })
+
+  it('reports targeted diagnostics for endpoint check timeout, 401, 403, 404 and network errors', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    admin.mockImplementation(async (path) => {
+      if (path === 'settings') return { enabled: true, actions: ALL_ACTIONS, tools: DEFAULT_TOOL_CATALOG }
+      return { items: [], total: 0 }
+    })
+
+    const responses = [
+      () => Promise.resolve({ ok: false, status: 401, headers: new Headers() }),
+      () => Promise.resolve({ ok: false, status: 403, headers: new Headers() }),
+      () => Promise.resolve({ ok: false, status: 404, headers: new Headers() }),
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+    ]
+    let idx = 0
+    vi.stubGlobal('fetch', vi.fn(() => responses[idx++]()))
+
+    wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toContain('401')
+
+    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toContain('403')
+
+    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toContain('404')
+
+    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toMatch(/网络|Network/)
+
+    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toMatch(/10 秒|10s/)
+
+    // Verify 10-second timer abort triggers timeout diagnostic
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn((_, opts) => new Promise((_, reject) => {
+        opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })))
+      })))
+      await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(10000)
+      await flushPromises()
+      expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toMatch(/10 秒|10s/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('handles partial picker load failures, agent.online status, and empty agent_ids restriction in grant builder', async () => {
+    permission.mockReturnValue(true)
+    fetchServicesPage.mockRejectedValue(new Error('services api down'))
+    fetchAgentOptions.mockResolvedValue({
+      items: [
+        { id: 'edge-sync', name: 'Edge Syncing', status: 'pending', online: true, host: '198.51.100.2' },
+        { id: 'edge-off', name: 'Edge Offline', status: 'offline', online: false, host: '198.51.100.3' }
+      ],
+      total: 2
+    })
+    fetchResourceGroups.mockResolvedValue(SAMPLE_GROUPS)
+
+    const readOnlyClient = {
+      id: 'cli_ro_empty_agents',
+      name: 'RO Client',
+      issuer_id: 'admin',
+      actions: ['read'],
+      effective_actions: ['read'],
+      service_ids: [],
+      resource_groups: ['default'],
+      agent_ids: [],
+      domains: [],
+      ports: [],
+      destinations: [],
+      requests_per_minute: 60,
+      max_diagnostics: 2
+    }
+    admin.mockImplementation(async (path) => {
+      if (path === 'settings') return { enabled: true, actions: ALL_ACTIONS, tools: DEFAULT_TOOL_CATALOG }
+      if (path === 'clients') return { items: [readOnlyClient] }
+      return { items: [], total: 0 }
+    })
+
+    wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+
+    // Create mode: partial failure shows fallback notice, and online:true with status:'pending' renders Online
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    await flushPromises()
+    const drawer = document.querySelector('[data-testid="mcp-grant-drawer"]')
+    expect(drawer.textContent).toMatch(/部分可选资源未能加载|Some resource lists could not be loaded/)
+
+    // Apply diagnostics preset to reveal agent picker
+    document.querySelector('[data-testid="mcp-preset-diagnostics"]').click()
+    await flushPromises()
+    const agentOptions = [...drawer.querySelectorAll('.mcp-picker__option')]
+    const syncingOption = agentOptions.find((el) => el.textContent.includes('Edge Syncing'))
+    expect(syncingOption).toBeTruthy()
+    expect(syncingOption.textContent).toMatch(/在线|Online/)
+
+    // Close create drawer, open restrict drawer on client with agent_ids: []
+    drawer.querySelector('.drawer__close').click()
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-restrict"]').trigger('click')
+    await flushPromises()
+    const restrictDrawer = document.querySelector('[data-testid="mcp-grant-drawer"]')
+    // Expand optional Network boundaries section
+    const advBtn = [...restrictDrawer.querySelectorAll('button')].find((btn) => /高级|Advanced/.test(btn.textContent))
+    expect(advBtn).toBeTruthy()
+    advBtn.click()
+    await flushPromises()
+    const agentPickerWrap = restrictDrawer.querySelector('[data-testid="mcp-agent_ids"]').closest('.mcp-picker')
+    expect(agentPickerWrap.querySelectorAll('.mcp-picker__option')).toHaveLength(0)
   })
 
   it('blocks expanding scope in restrict mode and validates audit filters', async () => {
@@ -415,7 +638,7 @@ describe('MCP access', () => {
     expect(admin).not.toHaveBeenCalledWith('clients/cli_narrow', expect.objectContaining({ method: 'PATCH' }))
     expect(document.querySelector('[data-testid="mcp-grant-drawer"]').textContent).toContain('不能扩大')
 
-    // Close drawer and test audit filter validation for invalid service_id
+    // Close drawer and test audit filter validation for invalid service_id on both submit and quick time preset
     document.querySelector('[data-testid="mcp-grant-drawer"] .drawer__close').click()
     await flushPromises()
     const auditCallsBefore = admin.mock.calls.filter(([p]) => p === 'audit').length
@@ -423,15 +646,28 @@ describe('MCP access', () => {
     await svcFilter.setValue('abc')
     await wrapper.get('[data-testid="mcp-audit-search"]').trigger('submit')
     await flushPromises()
-    const auditCallsAfter = admin.mock.calls.filter(([p]) => p === 'audit').length
-    expect(auditCallsAfter).toBe(auditCallsBefore)
+    expect(admin.mock.calls.filter(([p]) => p === 'audit').length).toBe(auditCallsBefore)
 
-    // Test quick time preset triggers search with ISO `from`
+    // Quick time preset must also run validateFilters() and NOT bypass with invalid service_id
+    await wrapper.get('[data-testid="mcp-audit-time-presets"] [data-value="h24"]').trigger('click')
+    await flushPromises()
+    expect(admin.mock.calls.filter(([p]) => p === 'audit').length).toBe(auditCallsBefore)
+
+    // Test quick time preset triggers search with ISO `from` when filters are valid
     await svcFilter.setValue('')
     await wrapper.get('[data-testid="mcp-audit-time-presets"] [data-value="h24"]').trigger('click')
     await flushPromises()
     const lastAuditCall = admin.mock.calls.filter(([p]) => p === 'audit').at(-1)
     expect(lastAuditCall[1].params.from).toBeTruthy()
+    expect(wrapper.get('[data-testid="mcp-audit-time-presets"] [data-value="h24"]').attributes('aria-checked')).toBe('true')
+
+    // Jumping from client card's Audit button resets params and syncs timePreset back to 'all'
+    await wrapper.get('[data-testid="mcp-client-audit"]').trigger('click')
+    await flushPromises()
+    const clientAuditCall = admin.mock.calls.filter(([p]) => p === 'audit').at(-1)
+    expect(clientAuditCall[1].params.client_id).toBe('cli_narrow')
+    expect(clientAuditCall[1].params.from).toBeUndefined()
+    expect(wrapper.get('[data-testid="mcp-audit-time-presets"] [data-value="all"]').attributes('aria-checked')).toBe('true')
   })
 
   it('serves 20 tools, seeded clients, and paginated/filtered audit from devMocks', async () => {
@@ -448,6 +684,10 @@ describe('MCP access', () => {
     const byReceipt = await mockAdmin('audit', { params: { operation_id: 'rcpt_9f2a1c04', page: 1, page_size: 20 } })
     expect(byReceipt.total).toBe(1)
     expect(byReceipt.items[0].tool).toBe('service_update')
+
+    const byPermissionDenied = await mockAdmin('audit', { params: { status: 'permission_denied', page: 1, page_size: 20 } })
+    expect(byPermissionDenied.total).toBeGreaterThanOrEqual(1)
+    expect(byPermissionDenied.items[0].decision).toBe('denied')
 
     const page1 = await mockAdmin('audit', { params: { page: 1, page_size: 2 } })
     expect(page1.items).toHaveLength(2)

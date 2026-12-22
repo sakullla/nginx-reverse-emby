@@ -422,7 +422,9 @@ const groupOptions = computed(() =>
 
 const agentOptions = computed(() =>
   rawAgents.value.map((agent) => {
-    const online = String(agent.status || '').toLowerCase() === 'online'
+    const online = typeof agent.online === 'boolean'
+      ? agent.online
+      : String(agent.status || '').toLowerCase() === 'online'
     return {
       id: String(agent.id),
       label: agent.name || agent.id,
@@ -566,7 +568,7 @@ async function loadOptions() {
   ]
 
   await Promise.all(tasks)
-  optionsLoadError.value = anyFailure && !rawServices.value.length && !rawAgents.value.length && !rawGroups.value.length
+  optionsLoadError.value = anyFailure
   loadingOptions.value = false
 }
 

@@ -108,7 +108,7 @@
 import { computed } from 'vue'
 import { BaseBadge, BaseButton, BaseDrawer, CopyField } from '../base'
 import { useI18n } from '../../i18n'
-import { splitList } from '../settings/mcpModel'
+import { auditStatusTone, splitList } from '../settings/mcpModel'
 
 const props = defineProps({
   record: { type: Object, default: null },
@@ -136,13 +136,14 @@ function actionText(action) {
   if (!action) return '—'
   const key = `mcpCenter.actions.${action}`
   const translated = t(key)
-  return translated !== key ? translated : action
+  if (translated !== key) return translated
+  const adminKey = `mcpCenter.audit.adminActions.${action}`
+  const adminTranslated = t(adminKey)
+  return adminTranslated !== adminKey ? adminTranslated : action
 }
 
 function statusTone(status) {
-  if (['ok', 'saved', 'accepted'].includes(status)) return 'success'
-  if (['denied', 'failed', 'error', 'rate_limited'].includes(status)) return 'danger'
-  return 'neutral'
+  return auditStatusTone(status)
 }
 
 function decisionTone(decision) {

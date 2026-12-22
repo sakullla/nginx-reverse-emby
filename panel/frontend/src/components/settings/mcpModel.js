@@ -34,6 +34,80 @@ export const SCOPE_KEYS = Object.freeze([
   'destinations'
 ])
 
+export const AUDIT_STATUS_KEYS = Object.freeze([
+  'ok',
+  'saved',
+  'accepted',
+  'committed',
+  'valid',
+  'replayed',
+  'issued',
+  'completed',
+  'enabled',
+  'disabled',
+  'revoked',
+  'permission_denied',
+  'invalid_arguments',
+  'conflict',
+  'rate_limited',
+  'failed',
+  'unavailable',
+  'result_unknown'
+])
+
+export const AUDIT_ADMIN_ACTION_KEYS = Object.freeze([
+  'issue',
+  'restrict',
+  'rotate',
+  'revoke',
+  'revoke_issuer',
+  'settings',
+  'admin'
+])
+
+const AUDIT_SUCCESS_STATUSES = new Set([
+  'ok',
+  'saved',
+  'accepted',
+  'committed',
+  'valid',
+  'replayed',
+  'issued',
+  'completed',
+  'enabled',
+  'applied',
+  'healthy',
+  'active',
+  'succeeded'
+])
+
+const AUDIT_WARNING_STATUSES = new Set([
+  'disabled',
+  'revoked',
+  'pending',
+  'running',
+  'degraded'
+])
+
+const AUDIT_DANGER_STATUSES = new Set([
+  'permission_denied',
+  'invalid_arguments',
+  'conflict',
+  'rate_limited',
+  'failed',
+  'unavailable',
+  'result_unknown',
+  'unhealthy'
+])
+
+export function auditStatusTone(status) {
+  const value = String(status || '').trim().toLowerCase()
+  if (AUDIT_SUCCESS_STATUSES.has(value)) return 'success'
+  if (AUDIT_DANGER_STATUSES.has(value)) return 'danger'
+  if (AUDIT_WARNING_STATUSES.has(value)) return 'warning'
+  return 'neutral'
+}
+
 export const ROLE_PRESETS = Object.freeze([
   {
     id: 'readonly',
@@ -387,8 +461,17 @@ export function deriveBoundariesFromServices(services = []) {
     }
     const listenPort = Number(entry.listen_port)
     const listenPortEnd = Number(entry.listen_port_end)
+    const hasPortRange =
+      Number.isInteger(listenPort) &&
+      listenPort > 0 &&
+      Number.isInteger(listenPortEnd) &&
+      listenPortEnd > listenPort &&
+      listenPortEnd <= 65535
+    const isOffsetPortRange = hasPortRange && entry.backend_port_mode === 'offset'
+    const offsetSpan = isOffsetPortRange ? listenPortEnd - listenPort : 0
+
     if (Number.isInteger(listenPort) && listenPort > 0 && listenPort <= 65535) {
-      if (Number.isInteger(listenPortEnd) && listenPortEnd > listenPort && listenPortEnd <= 65535) {
+      if (hasPortRange) {
         ports.add(`${listenPort}-${listenPortEnd}`)
       } else {
         ports.add(String(listenPort))
@@ -410,7 +493,12 @@ export function deriveBoundariesFromServices(services = []) {
           }
         } else if (backend.host && backend.port) {
           const host = formatHostForDestination(backend.host)
-          const candidate = `${host}:${backend.port}`
+          const basePort = Number(backend.port)
+          let candidate = `${host}:${backend.port}`
+          if (isOffsetPortRange && Number.isInteger(basePort) && basePort > 0 && basePort <= 65535) {
+            const endPort = Math.min(65535, basePort + offsetSpan)
+            candidate = endPort > basePort ? `${host}:${basePort}-${endPort}` : `${host}:${basePort}`
+          }
           if (validateDestinationEntry(candidate)) destinations.add(candidate)
         }
       }
@@ -569,7 +657,7 @@ export async function checkMcp(secret, signal) {
     if (!res.ok || !secret) throw Object.assign(new Error(), { status: res.status })
     if (!id) return
     const data = await res.json()
-    if (!data.result || data.id !== id) throw new Error()
+    if (!data.result || data.id !== id) throw Object.assign(new Error(), { protocol: true })
     return data.result
   }
   const init = await call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'nre-panel', version: '1' } })

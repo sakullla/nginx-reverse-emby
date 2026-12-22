@@ -146,6 +146,7 @@
           :searching="searching"
           :error="auditError"
           :filters="params"
+          :sync-revision="auditSyncRevision"
           @update:filters="params = $event"
           @search="searchAudit"
           @page="query"
@@ -225,6 +226,7 @@ const editing = ref(false)
 const selected = ref(null)
 const pending = ref('')
 const params = ref({})
+const auditSyncRevision = ref(0)
 const auditSection = ref(null)
 
 const endpoint = new URL('/mcp', location.origin).href
@@ -303,6 +305,7 @@ function resetAudit() {
 
 function auditClient(id) {
   params.value = { client_id: id }
+  auditSyncRevision.value += 1
   query(1, params.value)
   auditSection.value?.scrollIntoView?.({ behavior: 'smooth' })
 }
@@ -392,6 +395,16 @@ function forget() {
   endpointCheckState.value = { ok: false, message: '' }
 }
 
+function diagnoseCheckError(err, timedOut) {
+  if (timedOut || err?.name === 'AbortError') return t('mcpCenter.errors.checkTimeout')
+  const status = err?.status || err?.response?.status
+  if (status === 401) return t('mcpCenter.errors.check401')
+  if (status === 403) return t('mcpCenter.errors.check403')
+  if (status === 404) return t('mcpCenter.errors.check404')
+  if (!status && !err?.protocol) return t('mcpCenter.errors.checkNetwork')
+  return t('mcpCenter.errors.checkFailed')
+}
+
 async function check(authenticated) {
   if (checking.value) return
   checking.value = true
@@ -404,7 +417,11 @@ async function check(authenticated) {
   controller = new AbortController()
   const request = controller
   const signal = request.signal
-  const timeout = setTimeout(() => request.abort(), 10000)
+  let timedOut = false
+  const timeout = setTimeout(() => {
+    timedOut = true
+    request.abort()
+  }, 10000)
   try {
     const result = await checkMcp(authenticated ? secret.value : '', signal)
     if (controller !== request || signal.aborted || !active) return
@@ -413,10 +430,11 @@ async function check(authenticated) {
     } else if (result.reachable) {
       endpointCheckState.value = { ok: true, message: t('mcpCenter.hero.endpointReachable') }
     }
-  } catch {
+  } catch (err) {
     if (active && controller === request && (!authenticated || secret.value)) {
-      if (authenticated) verifyError.value = t('mcpCenter.errors.checkFailed')
-      else endpointCheckState.value = { ok: false, message: t('mcpCenter.errors.checkFailed') }
+      const message = diagnoseCheckError(err, timedOut || signal.aborted)
+      if (authenticated) verifyError.value = message
+      else endpointCheckState.value = { ok: false, message }
     }
   } finally {
     clearTimeout(timeout)

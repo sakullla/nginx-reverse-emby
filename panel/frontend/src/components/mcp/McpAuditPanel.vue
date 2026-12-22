@@ -220,14 +220,13 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { BaseBadge, BaseButton, BaseCallout, BaseInput, BaseSegmented, BaseSelect, EmptyState, SectionCard } from '../base'
 import { useI18n } from '../../i18n'
-import { ACTION_KEYS, localTime } from '../settings/mcpModel'
+import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, AUDIT_STATUS_KEYS, auditStatusTone, localTime } from '../settings/mcpModel'
 import McpAuditDetailDrawer from './McpAuditDetailDrawer.vue'
 
 const MANUAL_CLIENT = '__manual__'
-const STATUS_KEYS = ['ok', 'saved', 'accepted', 'denied', 'failed', 'error', 'rate_limited']
 
 const props = defineProps({
   settings: { type: Object, default: null },
@@ -238,7 +237,8 @@ const props = defineProps({
   pageSize: { type: Number, default: 20 },
   searching: { type: Boolean, default: false },
   error: { type: String, default: '' },
-  filters: { type: Object, required: true }
+  filters: { type: Object, required: true },
+  syncRevision: { type: Number, default: 0 }
 })
 
 const emit = defineEmits(['update:filters', 'search', 'page', 'reset'])
@@ -284,12 +284,16 @@ const actionOptions = computed(() => [
   ...ACTION_KEYS.map((key) => ({
     value: key,
     label: `${key} · ${t(`mcpCenter.actions.${key}`)}`
+  })),
+  ...AUDIT_ADMIN_ACTION_KEYS.map((key) => ({
+    value: key,
+    label: `${key} · ${t(`mcpCenter.audit.adminActions.${key}`)}`
   }))
 ])
 
 const statusOptions = computed(() => [
   { value: '', label: t('mcpCenter.audit.allStatuses') },
-  ...STATUS_KEYS.map((key) => ({
+  ...AUDIT_STATUS_KEYS.map((key) => ({
     value: key,
     label: t(`mcpCenter.audit.statuses.${key}`)
   }))
@@ -318,15 +322,41 @@ function onClientSelect(value) {
   emit('update:filters', { ...props.filters, client_id: value })
 }
 
+watch(
+  () => [props.filters.from || '', props.filters.to || ''],
+  ([from, to]) => {
+    if (!from && !to && timePreset.value !== 'custom') {
+      timePreset.value = 'all'
+    }
+  }
+)
+
+watch(
+  () => props.syncRevision,
+  () => {
+    validationError.value = ''
+    timePreset.value = 'all'
+    manualClientSelected.value = false
+  }
+)
+
 function selectTimePreset(preset) {
   validationError.value = ''
-  timePreset.value = preset
-  if (preset === 'custom') return
+  if (preset === 'custom') {
+    timePreset.value = preset
+    return
+  }
   const next = { ...props.filters, from: '', to: '' }
   const now = Date.now()
   if (preset === 'h1') next.from = localTime(new Date(now - 3600 * 1000).toISOString())
   else if (preset === 'h24') next.from = localTime(new Date(now - 24 * 3600 * 1000).toISOString())
   else if (preset === 'd7') next.from = localTime(new Date(now - 7 * 24 * 3600 * 1000).toISOString())
+  const err = validateFilters(next)
+  if (err) {
+    validationError.value = err
+    return
+  }
+  timePreset.value = preset
   emit('update:filters', next)
   emit('search', next)
 }
@@ -368,9 +398,7 @@ function formatDate(iso) {
 }
 
 function statusTone(status) {
-  if (['ok', 'saved', 'accepted'].includes(status)) return 'success'
-  if (['denied', 'failed', 'error', 'rate_limited'].includes(status)) return 'danger'
-  return 'neutral'
+  return auditStatusTone(status)
 }
 </script>
 

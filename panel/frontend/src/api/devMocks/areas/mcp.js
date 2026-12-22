@@ -160,8 +160,19 @@ const audit = [
     tool: 'service_disable',
     action: 'disable',
     decision: 'denied',
-    status: 'denied',
+    status: 'permission_denied',
     fields: 'service_id=2'
+  },
+  {
+    id: 'aud_007',
+    created_at: hoursAgo(72),
+    actor_id: 'admin',
+    client_id: 'cli_claude_ops',
+    tool: '',
+    action: 'issue',
+    decision: 'allowed',
+    status: 'issued',
+    fields: 'read,logs,diagnose,preview,update,retry'
   }
 ]
 
@@ -170,7 +181,19 @@ let nextAuditSeq = audit.length + 1
 
 export async function mcpAdmin(path, { method = 'GET', data, params = {} } = {}) {
   if (path === 'settings') {
-    if (method === 'PUT') enabled = Boolean(data?.enabled)
+    if (method === 'PUT') {
+      enabled = Boolean(data?.enabled)
+      audit.unshift({
+        id: `aud_dev_${nextAuditSeq++}`,
+        created_at: new Date().toISOString(),
+        actor_id: 'admin',
+        client_id: '',
+        tool: '',
+        action: 'settings',
+        decision: 'allowed',
+        status: enabled ? 'enabled' : 'disabled'
+      })
+    }
     return { enabled, endpoint: '/mcp', actions: [...actions], tools: tools.map((item) => ({ ...item })) }
   }
   if (path === 'audit') {
@@ -216,16 +239,17 @@ export async function mcpAdmin(path, { method = 'GET', data, params = {} } = {})
     client.revoked_at = new Date().toISOString()
     client.effective_actions = []
   }
+  const auditAction = action || (id ? 'restrict' : 'issue')
   audit.unshift({
     id: `aud_dev_${nextAuditSeq++}`,
     created_at: new Date().toISOString(),
     client_id: client.id,
-    tool: 'admin',
-    action: action || (id ? 'restrict' : 'issue'),
+    tool: '',
+    action: auditAction,
     decision: 'allowed',
-    status: 'saved',
+    status: auditAction === 'issue' ? 'issued' : 'completed',
     actor_id: 'admin',
-    fields: client.actions?.join(', ') || ''
+    fields: client.actions?.join(',') || ''
   })
   return {
     client: { ...client },

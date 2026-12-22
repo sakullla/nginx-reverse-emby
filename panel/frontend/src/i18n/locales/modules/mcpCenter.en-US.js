@@ -8,6 +8,11 @@ export default {
       loadOptionsFallback: 'Some resource lists could not be loaded. You can still enter IDs manually below.',
       invalidAuditServiceId: 'Service ID must be a positive integer.',
       invalidAuditTimeRange: 'Start time must be earlier than end time.',
+      checkTimeout: 'Endpoint check timed out after 10s. Verify control plane reachability, reverse proxy timeouts and TLS handshake.',
+      check401: '401 Unauthorized: credential is invalid, expired/rotated, or a reverse proxy overrode the Authorization header.',
+      check403: '403 Forbidden: verify HTTPS (or loopback), Origin policy, and that the client grant permits this access.',
+      check404: '404 Not Found: verify the global MCP switch is enabled and your reverse proxy forwards /mcp intact.',
+      checkNetwork: 'Network error: unable to reach /mcp. Check service availability, TLS certificate and redirect configuration.',
       checkFailed: 'Endpoint check failed. Verify HTTPS, Origin, Bearer credential and reverse proxy path.'
     },
     hero: {
@@ -373,16 +378,36 @@ export default {
       operationIdPlaceholder: 'operation_id / receipt_id',
       actionLabel: 'Action',
       allActions: 'All actions',
+      adminActions: {
+        issue: 'Issue client',
+        restrict: 'Restrict grant',
+        rotate: 'Rotate credential',
+        revoke: 'Revoke grant',
+        revoke_issuer: 'Revoke issuer clients',
+        settings: 'Global switch change',
+        admin: 'Admin operation'
+      },
       statusLabel: 'Status',
       allStatuses: 'All statuses',
       statuses: {
         ok: 'Success (ok)',
         saved: 'Saved (saved)',
         accepted: 'Accepted (accepted)',
-        denied: 'Denied (denied)',
+        committed: 'Committed (committed)',
+        valid: 'Preview valid (valid)',
+        replayed: 'Replayed (replayed)',
+        issued: 'Issued (issued)',
+        completed: 'Completed (completed)',
+        enabled: 'Enabled (enabled)',
+        disabled: 'Disabled (disabled)',
+        revoked: 'Revoked (revoked)',
+        permission_denied: 'Permission denied (permission_denied)',
+        invalid_arguments: 'Invalid arguments (invalid_arguments)',
+        conflict: 'Conflict (conflict)',
+        rate_limited: 'Rate limited (rate_limited)',
         failed: 'Failed (failed)',
-        error: 'Error (error)',
-        rate_limited: 'Rate limited (rate_limited)'
+        unavailable: 'Unavailable (unavailable)',
+        result_unknown: 'Result unknown (result_unknown)'
       },
       timeRangeLabel: 'Time range',
       timePresets: {

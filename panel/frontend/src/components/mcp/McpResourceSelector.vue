@@ -106,7 +106,7 @@ const optionMap = computed(() => {
 })
 
 const restrictSet = computed(() => {
-  if (!Array.isArray(props.restrictTo) || !props.restrictTo.length) return null
+  if (!Array.isArray(props.restrictTo)) return null
   return new Set(props.restrictTo.map((item) => String(item)))
 })
 
