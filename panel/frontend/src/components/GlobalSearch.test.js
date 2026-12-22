@@ -291,7 +291,7 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
     expect(navItems.length).toBe(14)
     expect(wrapper.text()).toContain('概览')
     expect(wrapper.text()).toContain('插件仓库')
-    expect(wrapper.text()).toContain('服务中心')
+    expect(wrapper.text()).toContain('服务列表')
     expect(wrapper.text()).toContain('发布新服务')
     expect(wrapper.text()).toContain('通知中心')
     expect(wrapper.text()).toContain('日志中心')

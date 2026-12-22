@@ -504,8 +504,8 @@ describe('ServiceDetailPage', () => {
 
     // Health strip above the tabs: reachable? traffic? needs attention?
     const strip = wrapper.get('[data-testid="service-health-strip"]')
-    expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('正在切换入口')
-    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('旧入口仍在服务')
+    expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('入口并行切换中')
+    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('新旧入口均在提供服务')
     expect(strip.get('[data-testid="health-traffic-total"]').text()).toContain('10.0 KiB')
     // Cutover banner is already shown on the Overview tab, so the top strip does not duplicate it.
     expect(strip.find('[data-testid="health-attention-cutover"]').exists()).toBe(false)
@@ -613,11 +613,11 @@ describe('ServiceDetailPage', () => {
   })
 
   it.each([
-    ['waiting for the new node', { nodes: [{ state: 'pending', name: 'Edge HK' }] }, '等待 Edge HK'],
-    ['failed on the new node', { nodes: [{ state: 'failed', name: 'Edge HK' }] }, 'Edge HK 无法应用配置'],
-    ['certificate failed', { certificate: { state: 'error' } }, '证书不可用'],
-    ['preparing', { cutover: { ...baseWebService.cutover, new_entry_ready: false } }, '查看新旧入口'],
-    ['not awaiting confirmation', { cutover: { ...baseWebService.cutover, awaiting_completion: false } }, '查看新旧入口'],
+    ['waiting for the new node', { nodes: [{ state: 'pending', name: 'Edge HK' }] }, '等待节点 Edge HK'],
+    ['failed on the new node', { nodes: [{ state: 'failed', name: 'Edge HK' }] }, '节点 Edge HK 应用配置失败'],
+    ['certificate failed', { certificate: { state: 'error' } }, '证书异常'],
+    ['preparing', { cutover: { ...baseWebService.cutover, new_entry_ready: false } }, '正在同步新旧入口'],
+    ['not awaiting confirmation', { cutover: { ...baseWebService.cutover, awaiting_completion: false } }, '正在同步新旧入口'],
     ['automatic', { cutover: { ...baseWebService.cutover, mode: 'replace' } }, '自动停用旧入口']
   ])('only offers manual completion when ready, excluding %s', async (_, override, message) => {
     mocks.fetchService.mockResolvedValueOnce({ ...baseWebService, ...override })
@@ -634,7 +634,7 @@ describe('ServiceDetailPage', () => {
   it.each([
     ['bypassed direct failure', [], '配置已生效', null],
     ['active relay success', [{ agent_id: 'local', status: 'ok' }], '配置已生效', '正常'],
-    ['timeout', [{ agent_id: 'local', status: 'failed', message: 'i/o timeout' }], '检查超时', '检查超时']
+    ['timeout', [{ agent_id: 'local', status: 'failed', message: 'i/o timeout' }], '后端探测超时', '后端探测超时']
   ])('matches the active path in both access and probe summaries for %s', async (_, active, heading, expected) => {
     const checks = [
       ...active.map(item => ({ kind: 'probe', checked_at: '2026-12-16T08:00:00Z', ...item })),
@@ -659,12 +659,12 @@ describe('ServiceDetailPage', () => {
     expect(result.get('[data-testid="result-details-panel"]').isVisible()).toBe(false)
     expect(result.find('[data-testid="wizard-open-entry"]').exists()).toBe(false)
     await result.setProps({ liveService: { ...healthyWebService, id: initial.id, client_check: null } })
-    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('外部访问尚未验证')
+    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('请从外部网络验证访问')
     expect(result.get('[data-testid="wizard-open-entry"]').attributes('href')).toBe('https://emby.example.com')
     await result.get('[data-testid="wizard-view-service"]').trigger('click')
     expect(result.emitted('view-service')).toEqual([[initial.id]])
     await result.setProps({ liveService: { ...healthyWebService, id: initial.id } })
-    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('客户端确认')
+    expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('上次确认时间')
     expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('2026')
   })
 
@@ -783,7 +783,7 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('已过期')
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('Local Master')
-    expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('路径判定')
+    expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('转发路径')
     expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('入口切换')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).not.toContain('r4 / r4')
     expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('r4 / r4')
@@ -793,7 +793,7 @@ describe('ServiceDetailPage', () => {
 
     // Client check auto-expanded because stale: true
     expect(wrapper.get('[data-testid="diagnostics-client-check-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
-    expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('配置已变更（需复核）')
+    expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('配置已变更（需重新验证）')
     expect(wrapper.find('[data-testid="client-check-stale"]').exists()).toBe(true)
     await wrapper.get('[data-testid="client-check-confirm-btn"]').trigger('click')
     await flushPromises()
@@ -809,10 +809,10 @@ describe('ServiceDetailPage', () => {
 
     expect(wrapper.find('[data-testid="service-resources-tab"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('svc-1-relay')
-    expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('由本服务自动管理')
+    expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('服务自动托管')
     expect(wrapper.find('[data-testid="resources-relay-refs-1"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="resources-relay-2"]').text()).toContain('shared-relay')
-    expect(wrapper.get('[data-testid="resources-relay-2"]').text()).toContain('共享 / 自定义监听器')
+    expect(wrapper.get('[data-testid="resources-relay-2"]').text()).toContain('共享 / 自定义')
     const sharedRefs = wrapper.get('[data-testid="resources-relay-refs-2"]')
     expect(sharedRefs.text()).toContain('Peer SSH Relay')
     expect(sharedRefs.find('a[href="/services/9"]').exists()).toBe(true)
@@ -849,7 +849,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     expect(document.body.textContent).toContain('http://plain.example.com')
     expect(document.body.textContent).toContain('shared-relay')
-    expect(document.body.textContent).toContain('会保留的共享资源')
+    expect(document.body.textContent).toContain('保留的共享资源')
   })
 
   it('counts one pending node with its apply check once and preserves independent certificate failures', async () => {
@@ -867,8 +867,8 @@ describe('ServiceDetailPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.findAll('[role="tab"]')[3].get('.base-tabs__badge').text()).toBe('2')
-    expect(wrapper.get('[data-testid="sync-pending-count"]').text()).toContain('1 项进行中')
-    expect(wrapper.get('[data-testid="diagnostics-sync-section"]').text()).toContain('1 项需要关注')
+    expect(wrapper.get('[data-testid="sync-pending-count"]').text()).toContain('1 项同步中')
+    expect(wrapper.get('[data-testid="diagnostics-sync-section"]').text()).toContain('1 项异常')
     expect(wrapper.get('[data-testid="detail-alert-context"]').text()).toContain('最近变更')
     expect(wrapper.get('[data-testid="detail-alert-context"] a').attributes('href')).toContain('service_id=1')
   })
@@ -973,16 +973,16 @@ describe('ServiceDetailPage', () => {
     for (let index = 0; index < tabs.length; index += 1) {
       await openTab(wrapper, index)
       if (index === 2) {
-        expect(wrapper.get('[data-testid="detail-open-mcp"]').text()).toContain('Troubleshoot with AI & MCP')
+        expect(wrapper.get('[data-testid="detail-open-mcp"]').text()).toContain('Ask AI / MCP')
       }
       if (index === 3) {
         expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('Config changed (re-verify)')
         expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Previous Entry')
         expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay')
-        expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Path Selection')
+        expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Forwarding Path')
         expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('Entry Cutover')
         await wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').trigger('click')
-        expect(wrapper.get('[data-testid="resources-mcp-link"]').text()).toContain('Troubleshoot with AI & MCP')
+        expect(wrapper.get('[data-testid="resources-mcp-link"]').text()).toContain('Ask AI / MCP')
         await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
         await flushPromises()
         await nextTick()

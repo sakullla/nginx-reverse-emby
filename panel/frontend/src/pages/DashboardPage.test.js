@@ -165,7 +165,7 @@ describe('DashboardPage health overview', () => {
     expect(order.every((idx) => idx >= 0), wrapper.html()).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
 
-    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('有 3 件事需要处理')
+    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('3 项待处理')
     const rows = wrapper.findAll('[data-severity]').map((row) => row.attributes('data-testid'))
     expect(rows).toEqual(['attention-services', 'attention-offline', 'attention-certs'])
     expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('data-to')).toBe('/agents?status=offline')
@@ -243,7 +243,7 @@ describe('DashboardPage health overview', () => {
     agentsState.list = [{ id: 'local', status: 'online', services_count: { web: 3, port: 0 } }]
     setAttention(healthyAttention)
     const wrapper = await mountPage()
-    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('一切正常')
+    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('运行正常')
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="dashboard-nodes-healthy"]').text()).toContain('1 个节点全部在线并已同步')
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
@@ -286,10 +286,10 @@ describe('DashboardPage with zero services', () => {
   })
 
   it.each([
-    [[], '先连接一台机器', '/agents'],
-    [[{ id: 'offline', status: 'offline' }], '先让节点恢复在线', '/agents?status=offline'],
+    [[], '先接入一台节点', '/agents'],
+    [[{ id: 'offline', status: 'offline' }], '恢复在线节点', '/agents?status=offline'],
     [[{ id: 'old', status: 'online', config_blocked: 'needs_upgrade' }], '先升级节点', '/agents'],
-    [[{ id: 'fail', status: 'online', sync_status: 'failed' }], '检查节点是否就绪', '/agents']
+    [[{ id: 'fail', status: 'online', sync_status: 'failed' }], '检查节点状态', '/agents']
   ])('offers the appropriate recovery path for %j', async (nodes, title, target) => {
     agentsState.list = nodes
     const wrapper = await mountPage()
@@ -383,7 +383,7 @@ describe('DashboardPage en-US with issues', () => {
   it('renders cleanly with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('3 thing(s) need attention')
+    expect(wrapper.text()).toContain('3 item(s) need attention')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

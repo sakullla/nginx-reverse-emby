@@ -20,7 +20,7 @@ export default {
       security: 'Advanced networking',
       certificates: 'Certificates',
       publicCertificates: 'Public Certs',
-      observe: 'Troubleshooting',
+      observe: 'Observability',
       logs: 'Logs',
       notifications: 'Notifications',
       extend: 'Extend',
@@ -41,7 +41,7 @@ export default {
       title: 'All pages',
       groups: {
         primary: 'Core',
-        observe: 'Troubleshooting',
+        observe: 'Observability',
         secondary: 'Tools',
         system: 'System'
       }
@@ -99,7 +99,7 @@ export default {
     },
     empty: {
       title: 'No data',
-      description: 'Nothing here yet. Add the first one!'
+      description: 'Nothing here yet.'
     },
     status: {
       active: 'Active',
@@ -128,16 +128,16 @@ export default {
     },
     list: {
       title: 'Services',
-      description: 'Publish websites and ports from your private network safely. Each service has an entry, a backend and an access path; relays and certificates are handled for you.',
+      description: 'Publish internal web apps and TCP/UDP ports with automatic HTTPS certificates and cross-node Relay.',
       create: 'Publish Service',
       kindAria: 'Service type',
       emptyTitle: 'No services yet',
-      emptyDescription: 'Pick a service type to start: web services are reached by domain, port services forward TCP/UDP ports directly.',
-      exampleWebTitle: 'Publish a website',
+      emptyDescription: 'Choose a service type: web services route by domain; port services forward TCP/UDP ports directly.',
+      exampleWebTitle: 'Web Service',
       exampleWebDesc: 'e.g. publish http://127.0.0.1:8096 as https://emby.example.com',
-      examplePortTitle: 'Forward a port',
+      examplePortTitle: 'Port Forwarding',
       examplePortDesc: 'e.g. expose a game server on port 25565',
-      exampleProxyTitle: 'Create a proxy entry',
+      exampleProxyTitle: 'Proxy Entry',
       exampleProxyDesc: 'e.g. expose an authenticated SOCKS / HTTP proxy on port 1080'
     },
     create: {

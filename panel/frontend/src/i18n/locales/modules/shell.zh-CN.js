@@ -20,7 +20,7 @@ export default {
       security: '高级网络',
       certificates: '证书',
       publicCertificates: '公网证书',
-      observe: '排查问题',
+      observe: '运维观测',
       logs: '日志',
       notifications: '通知',
       extend: '扩展',
@@ -41,7 +41,7 @@ export default {
       title: '全部入口',
       groups: {
         primary: '常用',
-        observe: '排查问题',
+        observe: '运维观测',
         secondary: '工具',
         system: '系统'
       }
@@ -99,7 +99,7 @@ export default {
     },
     empty: {
       title: '暂无数据',
-      description: '还没有任何内容,快来添加第一条吧!'
+      description: '暂无内容，可点击上方按钮添加。'
     },
     status: {
       active: '运行中',
@@ -128,17 +128,17 @@ export default {
     },
     list: {
       title: '服务',
-      description: '把内网里的网站和端口安全地发布出去。每个服务包含入口、后端和访问路径，中继与证书由系统自动处理。',
+      description: '统一发布内网 Web 应用与 TCP/UDP 端口服务，自动管理 HTTPS 证书与跨节点 Relay 中继。',
       create: '发布服务',
       kindAria: '服务类型',
       emptyTitle: '还没有服务',
-      emptyDescription: '选择一种服务开始：网站服务通过域名访问，端口服务直接转发 TCP/UDP 端口。',
-      exampleWebTitle: '发布网站',
-      exampleWebDesc: '例如把 http://127.0.0.1:8096 发布为 https://emby.example.com',
-      examplePortTitle: '转发端口',
-      examplePortDesc: '例如把游戏服务器的 25565 端口开放到公网',
-      exampleProxyTitle: '创建代理入口',
-      exampleProxyDesc: '例如在 1080 端口提供带账号认证的 SOCKS / HTTP 代理入口'
+      emptyDescription: '选择服务类型开始：网站服务通过域名访问，端口服务直接转发 TCP/UDP 端口。',
+      exampleWebTitle: '网站服务',
+      exampleWebDesc: '例如将 http://127.0.0.1:8096 发布为 https://emby.example.com',
+      examplePortTitle: '端口转发',
+      examplePortDesc: '例如将游戏服务器的 25565 端口开放至公网',
+      exampleProxyTitle: '代理入口',
+      exampleProxyDesc: '例如在 1080 端口提供带账号认证的 SOCKS / HTTP 代理'
     },
     create: {
       title: '发布服务',

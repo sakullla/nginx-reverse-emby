@@ -16,14 +16,14 @@ export default {
       checkFailed: 'Endpoint check failed. Verify HTTPS, Origin, Bearer credential and reverse proxy path.'
     },
     hero: {
-      subtitle: 'Streamable HTTP · Dedicated Bearer credentials · Least privilege & full audit trail',
+      subtitle: 'Connect external AI tools via MCP with dedicated least-privilege credentials and full audit logging.',
       enabled: 'Enabled',
       disabled: 'Disabled',
-      globalSwitchReadOnly: 'Toggling the global MCP switch requires full permissions (*). You can still review connection guides, manage your own client grants, and inspect audit logs.',
-      endpointLabel: 'Streamable HTTP endpoint',
-      checkEndpoint: 'Check endpoint',
-      checking: 'Checking…',
-      endpointReachable: 'Endpoint is reachable and enforcing dedicated Bearer authentication.',
+      globalSwitchReadOnly: 'Toggling the global MCP switch requires full permissions (*). You can still review setup guides, manage your own clients, and inspect audit logs.',
+      endpointLabel: 'MCP endpoint',
+      checkEndpoint: 'Test endpoint',
+      checking: 'Testing…',
+      endpointReachable: 'Endpoint is reachable and enforcing Bearer authentication.',
       secureHttps: 'HTTPS secure origin',
       secureLoopback: 'Loopback local origin',
       insecureTitle: 'Unencrypted remote HTTP origin detected',
@@ -89,12 +89,12 @@ export default {
       }
     },
     wizard: {
-      title: 'Interactive multi-client setup guide',
-      description: 'Pick your AI client to generate a ready-to-use configuration snippet. Credentials are always passed through NRE_MCP_TOKEN and never written in plaintext.',
+      title: 'Client setup guide',
+      description: 'Pick your AI client to copy a ready-to-use configuration snippet. Credentials are always passed via NRE_MCP_TOKEN and never written in plaintext.',
       envBadge: 'Env var: NRE_MCP_TOKEN',
       configLabel: 'Configuration snippet',
       stepsTitle: 'Setup steps',
-      troubleshootTitle: 'Status code troubleshooting',
+      troubleshootTitle: 'Common errors',
       codes: {
         c401: '401 Unauthorized: check that NRE_MCP_TOKEN is exported, restart the client, and verify the grant has not expired or rotated.',
         c403: '403 Forbidden: verify HTTPS (or loopback), Origin policy, and that the grant permits the requested action and scope.',
@@ -153,25 +153,25 @@ export default {
       }
     },
     catalog: {
-      title: 'Tool capability catalog & prompt starters',
-      description: 'Live inventory of all exposed MCP tools, required permissions and risk boundaries, plus copyable operational prompts.',
-      searchPlaceholder: 'Search tool name, purpose or permission…',
+      title: 'Available tools & prompts',
+      description: 'Review all exposed MCP tools, required permissions, and copyable operational prompts.',
+      searchPlaceholder: 'Search tool name, purpose, or permission…',
       countBadge: '{count} tools',
       categories: {
         all: 'All',
         readonly: 'Read-only',
         diagnostics: 'Diagnostics',
-        mutations: 'Mutations'
+        mutations: 'Changes'
       },
       risk: {
         readonly: 'Read-only',
-        network: 'Constrained probe',
-        write: 'Direct change'
+        network: 'Network probe',
+        write: 'Direct write'
       },
       permissionLabel: 'Permission',
       emptyTools: 'No matching MCP tools found.',
-      promptTitle: 'Recommended operational AI prompts',
-      promptDesc: 'Copy and paste into Claude, Cursor or Codex to run structured diagnostics or safe changes.',
+      promptTitle: 'Starter prompts',
+      promptDesc: 'Copy into Claude, Cursor, or Codex to run structured checks or safe changes.',
       copyPrompt: 'Copy prompt',
       copiedPrompt: 'Prompt copied',
       prompts: {
@@ -202,7 +202,7 @@ export default {
         service_logs: 'Read bounded, sanitized access and runtime logs by RFC3339 time window.',
         service_diagnose: 'Dispatch a constrained connectivity and upstream health probe for a service.',
         diagnosis_get: 'Read status and structured results of a service diagnostic task.',
-        service_preview: 'Run an offline dry-run for create, update or lifecycle actions and issue a plan_token.',
+        service_preview: 'Preview the impact of create, update, or lifecycle actions without changing configuration.',
         service_create: 'Publish a new web or port service inside the granted resource group and network bounds.',
         service_update: 'Apply incremental field updates directly with audit trail and version history.',
         service_enable: 'Enable an existing service and push configuration to target nodes.',
@@ -260,37 +260,37 @@ export default {
       confirmRevokeMessage: 'This client will immediately lose all access and its credential cannot be restored.'
     },
     grant: {
-      createTitle: 'New MCP client grant',
-      restrictTitle: 'Restrict client grant',
-      createSubtitle: 'Configure least-privilege access with role presets and visual pickers instead of memorizing numeric IDs.',
-      restrictSubtitle: 'Restrictions can only remove actions, narrow resource or network scope, shorten expiry, or reduce quotas.',
+      createTitle: 'New MCP client',
+      restrictTitle: 'Restrict client access',
+      createSubtitle: 'Pick a role preset and narrow visible resources to grant least-privilege access.',
+      restrictSubtitle: 'Restrictions can only remove actions, narrow resource or network scope, shorten expiry, or lower limits.',
       nameLabel: 'Client name',
-      namePlaceholder: 'e.g. Claude Code Ops / Local Codex',
+      namePlaceholder: 'e.g. Claude Code / Cursor Ops',
       presetsTitle: 'Role presets',
-      presetsDesc: 'Start with a curated permission profile and fine-tune individual actions below.',
+      presetsDesc: 'Start from a common role and fine-tune individual permissions below.',
       presets: {
         readonly: {
-          title: 'Read-only Observer',
+          title: 'Read-only',
           badge: 'Recommended',
-          desc: 'Inspect services, alerts, nodes, certificates and history with zero probes or mutations.'
+          desc: 'Inspect services, alerts, nodes, certificates, and history without probes or changes.'
         },
         diagnostics: {
-          title: 'Diagnostics Assistant',
+          title: 'Diagnostics',
           badge: 'With probes',
-          desc: 'Adds redacted logs, live diagnostics and offline change previews on top of read-only access.'
+          desc: 'Adds redacted logs, live diagnostics, and change previews on top of read-only access.'
         },
         operations: {
-          title: 'Daily Operations',
+          title: 'Operations',
           badge: 'With writes',
-          desc: 'Allows enable/disable, updates, retries and history restore without service creation or cutover.'
+          desc: 'Allows enable/disable, updates, retries, and history restore without service creation or cutover.'
         },
         restrictedAdmin: {
-          title: 'Scoped Change Admin',
+          title: 'Scoped Admin',
           badge: 'Elevated',
-          desc: 'Full lifecycle actions including create and entry cutover within strict scope boundaries.'
+          desc: 'Full lifecycle access including creation and entry cutover within strict scope boundaries.'
         }
       },
-      actionsTitle: 'Allowed actions by category',
+      actionsTitle: 'Allowed actions',
       writeWarningTitle: 'Write permissions selected',
       writeWarningBody: 'Changes within this grant apply directly to nodes without a manual approval prompt. Every change is audited and restorable from service history. Keep service, node and destination boundaries tight.',
       scopeTitle: 'Visible resource scope',
@@ -355,18 +355,18 @@ export default {
       envCmdHint: 'Run this in the shell launching your AI client; config snippets reference NRE_MCP_TOKEN.',
       clientPreviewTitle: 'Client configuration preview (no plaintext secret)',
       clientPreviewDesc: 'Switch clients to copy a safe snippet that only references NRE_MCP_TOKEN.',
-      verifyTitle: 'Live verification: test tool discovery',
-      verifyDesc: 'Run an isolated MCP handshake and tools/list check using this credential (no panel cookies).',
-      verifyBtn: 'Test tool discovery',
-      verifying: 'Testing handshake…',
+      verifyTitle: 'Test connection',
+      verifyDesc: 'Run a real MCP handshake and fetch visible tools using this one-time token (without panel cookies).',
+      verifyBtn: 'Test connection & tools',
+      verifying: 'Testing connection…',
       protocolLabel: 'Negotiated protocol',
       visibleToolsLabel: 'Visible tools for this credential ({count})',
       verifyNoTools: 'Handshake succeeded, but no tools are visible for this grant.',
       savedBtn: 'I have saved it — close and clear token'
     },
     audit: {
-      title: 'MCP audit & traceability',
-      description: 'Every tool invocation, policy decision, receipt chain and before/after snapshot is recorded and remains accessible even while MCP is disabled.',
+      title: 'Audit log',
+      description: 'Records every tool call, policy decision, trace ID, and before/after diff. Remains available even when MCP is disabled.',
       disabledNote: 'Global MCP is disabled, but audit history and service version restore links remain available.',
       clientLabel: 'Client',
       allClients: 'All clients',
@@ -428,8 +428,8 @@ export default {
       empty: 'No matching MCP audit records.',
       viewDetail: 'Inspect',
       restoreShort: 'Service history & restore',
-      detailTitle: 'Audit record details',
-      detailSubtitle: 'Inspect invocation metadata, receipt traceability chain and before/after changes.',
+      detailTitle: 'Audit log details',
+      detailSubtitle: 'Inspect invocation metadata, trace IDs, and configuration changes.',
       meta: {
         tool: 'Tool',
         action: 'Action',
@@ -440,7 +440,7 @@ export default {
         time: 'Timestamp',
         service: 'Service'
       },
-      traceTitle: 'Receipt & operation chain',
+      traceTitle: 'Trace IDs',
       receiptId: 'Receipt ID',
       operationId: 'Operation ID',
       sourceReceiptId: 'Source Receipt ID',

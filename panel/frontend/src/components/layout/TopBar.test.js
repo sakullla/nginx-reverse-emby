@@ -108,8 +108,8 @@ describe('TopBar title and breadcrumb', () => {
     ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '高级网络', 'Relay 监听器'],
     ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '高级网络', '出口 Profile'],
     ['pki', '/pki', 'routes.pki', '高级网络', '内部 PKI'],
-    ['logs', '/logs', 'routes.logs', '排查问题', '日志中心'],
-    ['notifications', '/notifications', 'routes.notifications', '排查问题', '通知中心'],
+    ['logs', '/logs', 'routes.logs', '运维观测', '日志中心'],
+    ['notifications', '/notifications', 'routes.notifications', '运维观测', '通知中心'],
     ['plugins', '/plugins', 'routes.plugins', '插件', '已安装插件'],
     ['plugin-marketplace', '/plugins/marketplace', 'routes.pluginMarketplace', '插件', '插件市场'],
   ])('shows the parent domain section as an unlinked crumb for %s', (name, path, titleKey, section, title) => {

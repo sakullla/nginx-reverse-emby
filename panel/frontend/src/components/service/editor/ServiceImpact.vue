@@ -1,12 +1,12 @@
 <template>
   <div v-if="impact" class="impact" data-testid="service-impact">
-    <strong>{{ en ? 'Change impact' : '变更影响' }}</strong>
-    <span v-if="impact.affected_agents?.length">{{ en ? 'Nodes' : '节点' }} · {{ impact.affected_agents.join(' · ') }}</span>
+    <strong>{{ t('serviceCenter.impact.title') }}</strong>
+    <span v-if="impact.affected_agents?.length">{{ t('serviceCenter.impact.nodes') }} · {{ impact.affected_agents.join(' · ') }}</span>
     <span v-if="impact.listener_ids?.length">Relay · {{ impact.listener_ids.join(' · ') }}</span>
-    <span v-if="impact.certificate_action">{{ en ? 'Certificate' : '证书' }} · {{ impact.certificate_action }}</span>
-    <span v-if="!impact.affected_agents?.length">{{ en ? 'No node deployment expected.' : '预计无需下发到节点。' }}</span>
-    <span v-if="impact.retiring_entry">{{ en ? 'Retiring entry' : '即将停用入口' }} · {{ impact.retiring_entry.entry_agent_id }} · {{ retiring }}</span>
-    <span v-if="impact.connection_impact" class="impact__warning">{{ en ? 'Active connections may close.' : '已有连接可能中断。' }}</span>
+    <span v-if="impact.certificate_action">{{ t('serviceCenter.impact.certificate') }} · {{ impact.certificate_action }}</span>
+    <span v-if="!impact.affected_agents?.length">{{ t('serviceCenter.impact.noDeployment') }}</span>
+    <span v-if="impact.retiring_entry">{{ t('serviceCenter.impact.retiringEntry') }} · {{ impact.retiring_entry.entry_agent_id }} · {{ retiring }}</span>
+    <span v-if="impact.connection_impact" class="impact__warning">{{ t('serviceCenter.impact.connectionWarning') }}</span>
     <template v-if="compare">
       <div v-for="row in changes" :key="row.key" class="impact__row">
         <strong>{{ row.label }}</strong>
@@ -22,8 +22,7 @@ import { useI18n } from '../../../i18n'
 import { safeChangeText, buildHumanReadableChanges, computeServiceDiff } from './serviceDiff'
 
 const props = defineProps({ impact: Object, compare: Boolean })
-const { locale, t } = useI18n()
-const en = computed(() => locale.value === 'en-US')
+const { t } = useI18n()
 const retiring = computed(() => {
   const entry = props.impact.retiring_entry.entry
   return safeChangeText(entry.frontend_url || [entry.listen_host, entry.listen_port].filter(Boolean).join(':'))

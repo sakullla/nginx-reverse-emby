@@ -1,6 +1,6 @@
 <template>
   <BaseModal :model-value="open" :title="title" show-footer @update:model-value="close(null)">
-    <div v-if="loading" role="status">{{ en ? 'Checking impact…' : '正在校验影响范围…' }}</div>
+    <div v-if="loading" role="status">{{ t('serviceCenter.actionPreview.checking') }}</div>
     <BaseCallout v-if="error" tone="warning" role="alert">{{ error }}</BaseCallout>
     <section v-for="{ service, preview } in rows" :key="service.id">
       <h4>{{ service.name }} · #{{ service.id }}</h4>
@@ -65,12 +65,9 @@ function review(target, action) {
   const all = batch ? target : [target]
   if (!all.some(item => item.version)) return Promise.resolve('')
   close(null)
-  const labels = {
-    enable: ['启用服务', 'Enable service'], disable: ['停用服务', 'Disable service'],
-    retry: ['重新下发', 'Retry deployment'], 'cutover/complete': ['完成切换', 'Complete cutover'],
-    'cutover/cancel': ['取消切换', 'Cancel cutover']
-  }
-  title.value = labels[action][en.value ? 1 : 0]
+  const key = `serviceCenter.actionPreview.actions.${action}`
+  const translated = t(key)
+  title.value = translated === key ? action : translated
   open.value = true
   loading.value = true
   rows.value = []

@@ -16,14 +16,14 @@ export default {
       checkFailed: '连接检查失败：请核对 HTTPS、Origin 来源、Bearer 凭据及反代路径。'
     },
     hero: {
-      subtitle: 'Streamable HTTP · 专用 Bearer 凭据 · 最小权限与全程可审计',
+      subtitle: '通过 MCP 协议接入外部 AI 工具，按独立凭据分配最小权限并记录每次调用。',
       enabled: '已启用',
       disabled: '已关闭',
-      globalSwitchReadOnly: '切换全局 MCP 开关需要全部权限（*）。当前你仍可查看接入指引、管理自己签发的客户端及查阅审计记录。',
-      endpointLabel: 'Streamable HTTP 端点',
-      checkEndpoint: '检查端点连通性',
+      globalSwitchReadOnly: '切换全局 MCP 开关需要全部权限（*）。你仍可查看接入指引、管理自己签发的客户端及查阅调用记录。',
+      endpointLabel: 'MCP 端点地址',
+      checkEndpoint: '检查连通性',
       checking: '检查中…',
-      endpointReachable: '端点可达且已启用鉴权挑战（需携带专用 Bearer 凭据访问）。',
+      endpointReachable: '端点可达，已启用 Bearer 凭据鉴权。',
       secureHttps: 'HTTPS 安全连接',
       secureLoopback: '本机回环安全环境',
       insecureTitle: '当前处于非加密远程 HTTP 环境',
@@ -89,12 +89,12 @@ export default {
       }
     },
     wizard: {
-      title: '多客户端交互式接入向导',
-      description: '选择你的 AI 客户端获取即用配置片段。凭据始终通过环境变量 NRE_MCP_TOKEN 注入，切勿明文写入配置文件或提交至代码仓库。',
+      title: '客户端接入指引',
+      description: '选择你使用的 AI 客户端复制配置片段。凭据始终通过环境变量 NRE_MCP_TOKEN 传入，切勿明文写入配置文件或提交至代码仓库。',
       envBadge: '环境变量：NRE_MCP_TOKEN',
       configLabel: '配置片段',
       stepsTitle: '接入步骤',
-      troubleshootTitle: '常见状态码排障',
+      troubleshootTitle: '常见错误排查',
       codes: {
         c401: '401 未认证：检查 NRE_MCP_TOKEN 环境变量是否生效、客户端是否已重启，以及凭据是否过期或被轮换。',
         c403: '403 已拒绝：检查是否使用 HTTPS（或本机回环）、Origin 来源策略，以及客户端授权是否包含对应操作与范围。',
@@ -153,25 +153,25 @@ export default {
       }
     },
     catalog: {
-      title: '工具能力目录与推荐提示词',
-      description: '实时同步当前控制面开放的 MCP 工具清单、权限要求与风险边界，并提供可直接复制的运维 AI 提示词。',
+      title: '可用工具与提示词',
+      description: '查看当前控制面开放的 MCP 工具、所需权限与影响级别，并可直接复制常用运维提示词。',
       searchPlaceholder: '搜索工具名称、用途或权限…',
       countBadge: '{count} 个工具',
       categories: {
         all: '全部',
-        readonly: '只读观测',
-        diagnostics: '主动诊断',
+        readonly: '只读查看',
+        diagnostics: '诊断排查',
         mutations: '配置变更'
       },
       risk: {
-        readonly: '只读无副作用',
-        network: '发起受控探测',
-        write: '直接生效变更'
+        readonly: '只读',
+        network: '网络探测',
+        write: '直接变更'
       },
       permissionLabel: '所需权限',
       emptyTools: '未找到匹配的 MCP 工具。',
-      promptTitle: '精选运维 AI 提示词模板',
-      promptDesc: '复制后粘贴到 Claude / Cursor / Codex 对话中，快速启动结构化排查或安全变更。',
+      promptTitle: '常用运维提示词',
+      promptDesc: '复制后粘贴到 Claude、Cursor 或 Codex 对话中，快速开始巡检或变更。',
       copyPrompt: '复制提示词',
       copiedPrompt: '已复制提示词',
       prompts: {
@@ -202,7 +202,7 @@ export default {
         service_logs: '按 RFC3339 时间范围分页读取受控脱敏后的服务访问与诊断日志。',
         service_diagnose: '对指定服务的配置目标发起受控网络连通性与上游探测任务。',
         diagnosis_get: '查询已发起服务诊断任务的执行状态与结构化诊断结果。',
-        service_preview: '离线试算新建、更新或启停/恢复操作的影响面，并生成绑定写入的 plan_token。',
+        service_preview: '预览新建、修改或启停操作的影响范围，不直接修改配置。',
         service_create: '在指定资源组与边界内发布新的 Web 或端口服务（需携带唯一 request_id）。',
         service_update: '增量修改服务配置字段，变更直接生效并留痕可回滚。',
         service_enable: '启用已存在的服务并下发至关联节点。',
@@ -260,37 +260,37 @@ export default {
       confirmRevokeMessage: '撤销后该客户端将立即失去全部访问权限，原凭据即刻失效且不可撤销。'
     },
     grant: {
-      createTitle: '新建 MCP 客户端授权',
-      restrictTitle: '缩小客户端授权范围',
-      createSubtitle: '通过角色预设与可视化选择器配置最小权限边界，无需手抄数字 ID。',
-      restrictSubtitle: '缩权仅支持移除操作、收窄资源/网络范围、缩短有效期或降低配额。',
+      createTitle: '新建 MCP 客户端',
+      restrictTitle: '缩小客户端权限',
+      createSubtitle: '选择角色预设并限定可见资源范围，按需授予最小权限。',
+      restrictSubtitle: '缩权仅支持移除操作、收窄资源或网络范围、缩短有效期或降低配额。',
       nameLabel: '客户端名称',
-      namePlaceholder: '例如：Claude Code 运维助手 / Local Codex',
-      presetsTitle: '角色权限预设',
-      presetsDesc: '选择典型场景一键填充推荐权限与配额，随后可按需微调。',
+      namePlaceholder: '例如：Claude Code / Cursor 运维助手',
+      presetsTitle: '角色预设',
+      presetsDesc: '选择常见角色快速填充推荐权限与配额，随后可按需微调。',
       presets: {
         readonly: {
-          title: '只读观察员',
+          title: '只读查看',
           badge: '推荐起步',
-          desc: '查看服务、告警、节点、证书与变更历史，绝不发起探测或修改配置。'
+          desc: '查看服务、告警、节点、证书与变更历史，不发起探测或修改配置。'
         },
         diagnostics: {
-          title: '排障诊断助手',
+          title: '排查诊断',
           badge: '含探测',
-          desc: '在只读观测基础上增加脱敏日志、主动诊断与离线变更预览。'
+          desc: '在只读基础上增加脱敏日志、主动诊断与变更预览。'
         },
         operations: {
-          title: '日常运维助手',
+          title: '日常运维',
           badge: '含写入',
-          desc: '支持启停、增量修改、同步重试与版本恢复，不包含新建服务或入口迁移。'
+          desc: '允许启停、修改配置、重试同步与版本恢复，不支持新建服务或切换入口。'
         },
         restrictedAdmin: {
-          title: '受限变更管理员',
+          title: '受限运维管理员',
           badge: '高权限',
-          desc: '覆盖授权边界内的全生命周期操作（含创建与入口切换），需严格限定范围。'
+          desc: '在限定范围内拥有完整生命周期权限（含创建服务与入口切换）。'
         }
       },
-      actionsTitle: '分域操作权限',
+      actionsTitle: '操作权限',
       writeWarningTitle: '已勾选配置变更（写操作）权限',
       writeWarningBody: '授权范围内的写操作会直接生效并下发至节点（无二次人工审批弹窗），所有变更均写入审计日志并可通过服务版本历史恢复。请务必收紧服务、节点与目的边界。',
       scopeTitle: '可见资源范围',
@@ -355,18 +355,18 @@ export default {
       envCmdHint: '在运行 AI 客户端的终端中执行，配置片段会自动引用 NRE_MCP_TOKEN。',
       clientPreviewTitle: '客户端配置预览（不含明文凭据）',
       clientPreviewDesc: '切换客户端复制安全配置模板，模板仅引用环境变量 NRE_MCP_TOKEN。',
-      verifyTitle: '即插即测：在线验证工具发现',
-      verifyDesc: '使用当前内存中的一次性凭据执行真实 MCP 握手与 tools/list 校验（不携带面板 Cookie）。',
-      verifyBtn: '验证工具发现',
-      verifying: '正在握手验证…',
+      verifyTitle: '在线测试连接',
+      verifyDesc: '使用当前一次性凭据发起真实 MCP 握手并拉取可用工具列表（不携带面板 Cookie）。',
+      verifyBtn: '测试连接与工具',
+      verifying: '正在测试连接…',
       protocolLabel: '协商协议版本',
       visibleToolsLabel: '该凭据实际可见工具（{count}）',
       verifyNoTools: '握手成功，但当前授权下暂无可见工具。',
       savedBtn: '我已妥善保存，关闭并清除内存凭据'
     },
     audit: {
-      title: 'MCP 调用审计与溯源',
-      description: '完整记录每次工具调用、决策状态、回执链与变更前后快照。即使关闭全局 MCP 开关，仍可随时审计并回滚服务。',
+      title: '调用审计记录',
+      description: '记录每次 MCP 工具调用、策略结果、操作追踪与变更前后对比。关闭全局开关后仍可随时查阅与恢复版本。',
       disabledNote: '当前 MCP 全局开关已关闭，但历史审计查询与服务版本恢复入口依然保持可用。',
       clientLabel: '客户端',
       allClients: '全部客户端',
@@ -428,8 +428,8 @@ export default {
       empty: '暂无匹配的 MCP 审计记录。',
       viewDetail: '查看详情',
       restoreShort: '服务历史与恢复',
-      detailTitle: '审计记录详情',
-      detailSubtitle: '查看完整调用上下文、回执溯源链与配置前后对比。',
+      detailTitle: '调用记录详情',
+      detailSubtitle: '查看调用上下文、操作追踪与配置变更前后对比。',
       meta: {
         tool: '调用工具',
         action: '权限操作',
@@ -440,7 +440,7 @@ export default {
         time: '记录时间',
         service: '关联服务'
       },
-      traceTitle: '回执与操作溯源链',
+      traceTitle: '操作追踪',
       receiptId: '回执 ID (Receipt)',
       operationId: '操作 ID (Operation)',
       sourceReceiptId: '源回执 ID (Source Receipt)',

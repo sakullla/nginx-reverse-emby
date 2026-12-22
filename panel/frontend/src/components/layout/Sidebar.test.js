@@ -61,7 +61,7 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     const sidebar = mountSidebar()
     const headers = expandedNav(sidebar).findAll('button.nav-section__header')
     expect(headers).toHaveLength(4)
-    expect(headers.map((h) => h.text())).toEqual(['接入管理', '排查问题', '插件', '高级网络'])
+    expect(headers.map((h) => h.text())).toEqual(['接入管理', '运维观测', '插件', '高级网络'])
     for (const key of ['network', 'observe', 'plugins']) {
       expect(groupHeader(sidebar, key).attributes('aria-expanded')).toBe('true')
     }

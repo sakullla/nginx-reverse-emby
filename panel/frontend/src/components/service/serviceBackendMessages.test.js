@@ -107,7 +107,7 @@ describe('serviceBackendMessages localization helpers', () => {
       { id: 'copy_firewall_command', action: 'copy_command', title: 'Copy Windows Defender Firewall command' },
       { service: { entry_agent_platform: 'windows/amd64' }, t }
     )
-    expect(winFirewallTitle).toContain('Windows Defender')
+    expect(winFirewallTitle).toContain('Windows')
     expect(/[\u4e00-\u9fff]/.test(winFirewallTitle)).toBe(true)
 
     const editDesc = formatRemediationDescription(

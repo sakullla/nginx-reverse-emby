@@ -855,7 +855,7 @@ describe('SettingsPage', () => {
       })
     )
     expect(alertsApi.updateAlertChannel).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="alert-draft-test-result"]').text()).toContain('草稿测试发送成功')
+    expect(wrapper.get('[data-testid="alert-draft-test-result"]').text()).toContain('测试发送成功')
 
     // Save channel persists clear_secrets & preset
     await wrapper.get('[data-testid="alert-submit-btn"]').trigger('click')

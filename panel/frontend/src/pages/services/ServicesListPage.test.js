@@ -633,9 +633,9 @@ describe('ServicesListPage', () => {
     await settle()
     expect(wrapper.find('.page-header__description').exists()).toBe(false)
     const info = wrapper.get('[data-testid="services-page-info"] [data-testid="info-tip-trigger"]')
-    expect(info.attributes('aria-label')).toBe('关于服务中心')
+    expect(info.attributes('aria-label')).toBe('关于服务管理')
     await info.trigger('click')
-    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('把内网网站与端口安全发布到公网')
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('统一发布内网 Web 应用与 TCP/UDP 端口服务')
   })
 
   it('saves, applies and deletes saved views in localStorage nre_services_saved_views', async () => {
@@ -709,7 +709,7 @@ describe('ServicesListPage', () => {
     expect(blockedNotice.get('[data-testid="service-row-attention-action"]').attributes('href')).toBe('/agents/edge-old?service_id=3')
 
     const certNotice = wrapper.get('[data-testid="service-row-4"] [data-testid="service-row-attention"]')
-    expect(certNotice.text()).toContain('HTTPS 证书不可用')
+    expect(certNotice.text()).toContain('HTTPS 证书异常')
     expect(certNotice.text()).not.toContain('ACME DNS challenge failed')
     await certNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
     await settle()
@@ -873,7 +873,7 @@ describe('ServicesListPage', () => {
       document.body.querySelector('[data-testid="service-delete-confirm"]').click()
       await settle()
       expect(mocks.deleteService).toHaveBeenCalledWith(1, expect.any(Object))
-      expect(successSpy).toHaveBeenCalledWith('已开始删除服务')
+      expect(successSpy).toHaveBeenCalledWith('已提交服务删除任务')
       expect(wrapper.find('[data-bulk-action="delete"]').exists()).toBe(false)
     } finally {
       successSpy.mockRestore()
@@ -922,7 +922,7 @@ describe('ServicesListPage', () => {
     // Paged only up to the bound, never one request per listener.
     expect(sharingRequests().map((params) => params.page)).toEqual([1, 2, 3, 4, 5])
     expect(sharingRequests().every((params) => params.relayListenerIds.join(',') === '10')).toBe(true)
-    expect(document.body.querySelector('[data-testid="service-delete-sharing-incomplete"]')?.textContent || '').toContain('未能检查所有共用这些中继监听器的服务')
+    expect(document.body.querySelector('[data-testid="service-delete-sharing-incomplete"]')?.textContent || '').toContain('未能检查全部共用这些 Relay 监听器的服务')
     document.body.querySelector('[data-testid="service-delete-cancel"]').click()
     await settle()
   })
@@ -969,7 +969,7 @@ describe('ServicesListPage', () => {
     const modalText = document.body.textContent || ''
     expect(modalText).toContain('批量删除 2 个服务')
     expect(modalText).toContain('https://emby.example.com')
-    expect(modalText).toContain('会保留的共享资源')
+    expect(modalText).toContain('保留的共享资源')
     expect(modalText).toContain('shared-relay')
 
     document.body.querySelector('[data-testid="service-delete-confirm"]').click()
@@ -1018,11 +1018,11 @@ describe('ServicesListPage', () => {
   })
 
   it.each([
-    [{ all: 0, online: 0, upgrade: 0 }, '先连接一台机器'],
-    [{ all: 1, online: 0, offline: 1, upgrade: 0 }, '先让节点恢复在线'],
-    [{ all: 1, online: 0, pending: 1, upgrade: 0 }, '检查节点是否就绪'],
-    [{ all: 1, online: 0, failed: 1, upgrade: 0 }, '检查节点是否就绪'],
-    [{ all: 1, online: 1, upgrade: 1 }, '先升级节点，再发布']
+    [{ all: 0, online: 0, upgrade: 0 }, '先接入一台节点'],
+    [{ all: 1, online: 0, offline: 1, upgrade: 0 }, '恢复在线节点'],
+    [{ all: 1, online: 0, pending: 1, upgrade: 0 }, '检查节点状态'],
+    [{ all: 1, online: 0, failed: 1, upgrade: 0 }, '检查节点状态'],
+    [{ all: 1, online: 1, upgrade: 1 }, '先升级节点，再发布服务']
   ])('directs a first-time publisher to the missing prerequisite for %o', async (counts, title) => {
     mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, counts: { all: 0 } })
     mocks.fetchAgentOptions.mockResolvedValue({ items: [], counts, total: counts.online })
@@ -1037,9 +1037,9 @@ describe('ServicesListPage', () => {
   })
 
   it.each([
-    ['online', '先升级节点，再发布'],
+    ['online', '先升级节点，再发布服务'],
     ['offline', ''],
-    [null, '检查节点是否就绪']
+    [null, '检查节点状态']
   ])('checks which node needs an upgrade in a mixed fleet (%s)', async (status, title) => {
     mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, counts: { all: 0 } })
     const counts = { all: 2, online: 1, offline: 1, upgrade: 1 }
@@ -1169,7 +1169,7 @@ describe('ServicesListPage', () => {
     await settle()
 
     const empty = wrapper.get('[data-testid="services-filtered-empty"]')
-    expect(empty.text()).toContain('未找到与 “missing-app” 匹配的服务')
+    expect(empty.text()).toContain('未找到与「missing-app」匹配的服务')
     expect(empty.text()).toContain('网站')
     expect(empty.text()).toContain('失败')
     await wrapper.get('[data-testid="services-empty-clear-btn"]').trigger('click')
@@ -1234,7 +1234,7 @@ describe('ServicesListPage', () => {
     mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50, counts: { all: 0, web: 0, port: 0, attention: 0 } })
     const emptyWrapper = mountPage()
     await settle()
-    expect(emptyWrapper.get('[data-testid="services-example-web"]').text()).toContain('Open an app in a browser')
+    expect(emptyWrapper.get('[data-testid="services-example-web"]').text()).toContain('Web Service')
     expect(collectLeakedChinese(emptyWrapper.element)).toEqual([])
   })
 })

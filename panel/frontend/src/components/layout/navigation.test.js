@@ -92,8 +92,8 @@ describe('navigation config', () => {
     expect(navBreadcrumbs('egress-profiles', t)).toEqual([{ label: '高级网络', to: null }])
     expect(navBreadcrumbs('certs', t)).toEqual([{ label: '接入管理', to: null }])
     expect(navBreadcrumbs('pki', t)).toEqual([{ label: '高级网络', to: null }])
-    expect(navBreadcrumbs('logs', t)).toEqual([{ label: '排查问题', to: null }])
-    expect(navBreadcrumbs('notifications', t)).toEqual([{ label: '排查问题', to: null }])
+    expect(navBreadcrumbs('logs', t)).toEqual([{ label: '运维观测', to: null }])
+    expect(navBreadcrumbs('notifications', t)).toEqual([{ label: '运维观测', to: null }])
     expect(navBreadcrumbs('plugins', t)).toEqual([{ label: '插件', to: null }])
     expect(navBreadcrumbs('plugin-detail', t)).toEqual([
       { label: '插件', to: null },

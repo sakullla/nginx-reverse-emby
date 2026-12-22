@@ -26,13 +26,13 @@ afterEach(() => {
 describe('HealthHero', () => {
   it('says how many things need attention, toned by the top severity', () => {
     const wrapper = mountHero({ state: 'attention', attentionCount: 3, severity: 'danger' })
-    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('有 3 件事需要处理')
+    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('3 项待处理')
     expect(wrapper.classes()).toContain('health-hero--danger')
     expect(mountHero({ state: 'attention', attentionCount: 1, severity: 'warning' }).classes()).toContain('health-hero--warning')
   })
 
   it.each([
-    ['clear', '一切正常', 'health-hero--success'],
+    ['clear', '运行正常', 'health-hero--success'],
     ['empty', '还没有发布服务', 'health-hero--accent'],
     ['error', '暂时无法获取运行状况', 'health-hero--warning'],
     ['loading', '正在检查运行状况…', 'health-hero--neutral'],
@@ -122,6 +122,6 @@ describe('HealthHero', () => {
       const wrapper = mountHero({ state, attentionCount: 2, severity: 'warning' })
       expect(collectLeakedChinese(wrapper.element)).toEqual([])
     }
-    expect(mountHero({ state: 'clear' }).text()).toContain('All clear')
+    expect(mountHero({ state: 'clear' }).text()).toContain('All healthy')
   })
 })

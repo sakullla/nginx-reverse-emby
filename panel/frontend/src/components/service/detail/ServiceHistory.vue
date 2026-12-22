@@ -1,58 +1,58 @@
 <template>
-  <SectionCard :title="en ? 'Configuration history' : '配置变更历史'" data-testid="service-history">
+  <SectionCard :title="t('serviceCenter.history.title')" data-testid="service-history">
     <template #actions>
-      <BaseButton variant="secondary" size="sm" :loading="loading" @click="refresh">{{ en ? 'Refresh' : '刷新' }}</BaseButton>
+      <BaseButton variant="secondary" size="sm" :loading="loading" @click="refresh">{{ t('serviceCenter.history.refresh') }}</BaseButton>
     </template>
     <div class="history">
       <BaseCallout v-if="error" tone="warning">{{ error }}</BaseCallout>
       <BaseCallout v-if="outcome" tone="success" role="status">{{ outcome }}</BaseCallout>
       <template v-if="history">
-        <span>{{ en ? 'Retained until the service is deleted. Earliest restorable change' : '历史保留至服务删除。最早可恢复时间' }} · {{ earliest }}</span>
-        <BaseCallout v-if="!history.can_restore" tone="info">{{ en ? 'Only administrators can compare configurations and restore a change.' : '仅管理员可比较完整配置并恢复变更。' }}</BaseCallout>
+        <span>{{ t('serviceCenter.history.retentionHint', { time: earliest }) }}</span>
+        <BaseCallout v-if="!history.can_restore" tone="info">{{ t('serviceCenter.history.adminOnlyNotice') }}</BaseCallout>
         <BaseButton v-else-if="service.enabled && !service.cutover && !service.deletion" variant="secondary" size="sm" @click="review('unpublished')">
-          {{ en ? 'Stop publishing, keep configuration' : '撤销发布并保留配置' }}
+          {{ t('serviceCenter.history.unpublishKeepConfig') }}
         </BaseButton>
-        <p v-if="!history.items.length">{{ en ? 'No configuration history yet.' : '尚无配置历史。' }}</p>
+        <p v-if="!history.items.length">{{ t('serviceCenter.history.empty') }}</p>
         <article v-for="entry in history.items.slice(0, limit)" :key="entry.version">
           <div class="history__line">
             <strong>{{ date(entry.created_at) }}</strong>
             <BaseBadge :tone="entry.version === history.current_version ? 'primary' : 'neutral'">{{ status(entry.status) }}</BaseBadge>
-            <span v-if="entry.version === history.current_version">{{ en ? 'Current' : '当前' }}</span>
+            <span v-if="entry.version === history.current_version">{{ t('serviceCenter.history.currentBadge') }}</span>
           </div>
           <span>{{ entry.source }} · {{ entry.actor || '—' }} · {{ actionLabel(entry.action) }} · {{ entry.version }}</span>
           <div v-if="entry.changed_fields?.length">{{ entry.changed_fields.map(fieldLabel).join(' · ') }}</div>
-          <div v-if="entry.operation_id">{{ en ? 'Operation' : '操作' }} · <CopyField inline :value="entry.operation_id" /></div>
+          <div v-if="entry.operation_id">{{ t('serviceCenter.history.operationLabel') }} · <CopyField inline :value="entry.operation_id" /></div>
           <span v-for="node in entry.nodes" :key="node.agent_id">{{ node.agent_id }} · r{{ node.revision }} · {{ status(node.state) }}</span>
           <div v-if="entry.reason && entry.reason !== 'current_version'">{{ reason(entry.reason) }}</div>
           <details v-if="history.can_restore && entry.version !== history.current_version">
-            <summary>{{ en ? 'Compare current → selected' : '比较当前配置与此版本' }}</summary>
+            <summary>{{ t('serviceCenter.history.compareSummary') }}</summary>
             <ServiceImpact :impact="{ before: current?.config, after: entry.config, affected_agents: entry.nodes?.map(n => n.agent_id) }" compare />
           </details>
           <div class="history__line">
             <BaseButton v-if="history.can_restore && entry.restorable" variant="secondary" size="sm" data-testid="preview-restore" @click="review(entry.version)">
-              {{ en ? 'Preview restore' : '预览恢复' }}
+              {{ t('serviceCenter.history.previewRestore') }}
             </BaseButton>
             <BaseButton v-if="entry.version === history.current_version && ['failed', 'pending', 'degraded'].includes(service.status)" variant="secondary" size="sm" @click="$emit('retry')">
-              {{ en ? 'Retry deployment' : '重试下发' }}
+              {{ t('serviceCenter.history.retryDeployment') }}
             </BaseButton>
           </div>
         </article>
-        <BaseButton v-if="limit < history.items.length" variant="ghost" @click="limit += 20">{{ en ? 'Load earlier changes' : '加载更早变更' }}</BaseButton>
+        <BaseButton v-if="limit < history.items.length" variant="ghost" @click="limit += 20">{{ t('serviceCenter.history.loadMore') }}</BaseButton>
       </template>
     </div>
-    <BaseModal :model-value="!!target" :title="en ? 'Restore as a new change' : '恢复为新版本'" :prevent-close="saving" show-footer @update:model-value="close">
+    <BaseModal :model-value="!!target" :title="t('serviceCenter.history.restoreModalTitle')" :prevent-close="saving" show-footer @update:model-value="close">
       <div class="history">
         <BaseCallout tone="warning">
-          {{ en ? 'Certificates and shared resources are retained. Sent notifications and interrupted connections cannot be undone.' : '保留已签发的证书和共享资源。无法撤回已发通知或恢复已中断的连接。' }}
+          {{ t('serviceCenter.history.restoreWarning') }}
         </BaseCallout>
-        <div v-if="previewing" role="status">{{ en ? 'Checking dependencies…' : '正在校验依赖…' }}</div>
+        <div v-if="previewing" role="status">{{ t('serviceCenter.history.checkingDependencies') }}</div>
         <BaseCallout v-if="reviewError" tone="danger" role="alert">{{ reviewError }}</BaseCallout>
         <ServiceImpact v-if="preview" :impact="preview.impact" compare />
       </div>
       <template #footer>
         <BaseButton variant="secondary" :disabled="saving" @click="close">{{ t('common.cancel') }}</BaseButton>
         <BaseButton variant="primary" :loading="saving" :disabled="!preview?.plan_token || !!reviewError" data-testid="apply-restore" @click="apply">
-          {{ en ? 'Apply change' : '应用变更' }}
+          {{ t('serviceCenter.history.applyRestore') }}
         </BaseButton>
       </template>
     </BaseModal>
@@ -86,36 +86,29 @@ const reviewError = ref('')
 const current = computed(() => history.value?.items.find(row => row.version === history.value.current_version))
 const earliest = computed(() => date(history.value?.items.filter(row => row.restorable).at(-1)?.created_at))
 const date = value => value ? new Date(value).toLocaleString(en.value ? 'en-US' : 'zh-CN') : '—'
-const status = value => en.value ? value : ({
-  saved: '已保存', applied: '已生效', succeeded: '已生效', completed: '已完成', pending: '待生效', failed: '失败',
-  degraded: '部分异常', drained: '连接已排空', forced: '已强制执行', partial: '部分生效', partially_applied: '部分生效', running: '下发中', accepted: '已受理', queued: '排队中'
-})[value] || value
+
+function translateOrFallback(key, fallback) {
+  const translated = t(key)
+  return translated === key ? fallback : translated
+}
+
+const status = value => value ? translateOrFallback(`serviceCenter.history.statuses.${value}`, value) : '—'
 
 function actionLabel(action = '') {
-  if (en.value) return action.replace(/^service\./, '').replace(/[_.]/g, ' ')
-  return ({
-    'service.create': '创建', 'service.update': '修改', 'service.restore': '恢复',
-    'service.patch': '编辑', 'service.retry': '重试', 'service.baseline': '升级基线',
-    'service.enable': '启用', 'service.disable': '停用', 'service.delete': '删除'
-  })[action] || action
+  if (!action) return '—'
+  const fallback = en.value ? action.replace(/^service\./, '').replace(/[_.]/g, ' ') : action
+  return translateOrFallback(`serviceCenter.history.actions.${action}`, fallback)
 }
 
 function fieldLabel(key) {
-  if (key === 'options') return en.value ? 'Advanced settings' : '高级配置'
+  if (key === 'options') return t('serviceCenter.history.advancedSettingsField')
   const field = TRACKED_PATHS.find(item => item.key === key)
   return field ? t(field.labelKey) : key
 }
 
 function reason(code) {
-  const labels = {
-    cutover_in_progress: ['请先完成或取消入口切换。', 'Complete or cancel the cutover first.'],
-    deletion_in_progress: ['正在删除，暂不可恢复。', 'Deletion in progress.'],
-    protected_fields_changed: ['凭据或受保护字段已改变，请在设置中重新配置。', 'Protected fields changed. Reconfigure them in Settings.'],
-    dependency_changed: ['共享资源已改变，请先确认依赖。', 'Shared resources changed. Check dependencies.'],
-    no_restorable_changes: ['没有可恢复的配置差异。', 'No restorable differences.'],
-    permission_denied: ['无恢复权限。', 'No restore permission.']
-  }
-  return labels[code]?.[en.value ? 1 : 0] || code
+  if (!code) return ''
+  return translateOrFallback(`serviceCenter.history.reasons.${code}`, code)
 }
 
 let sequence = 0
@@ -129,7 +122,7 @@ async function load() {
   } catch (err) {
     if (sequence !== seq) return
     history.value = null
-    error.value = err.status === 403 ? reason('permission_denied') : (en.value ? 'History unavailable. Retry after storage is available.' : '无法读取历史，请确认存储正常后重试。')
+    error.value = err.status === 403 ? reason('permission_denied') : t('serviceCenter.history.loadError')
   } finally {
     if (sequence === seq) loading.value = false
   }
@@ -183,7 +176,7 @@ async function apply() {
     qc.invalidateQueries({ queryKey: ['agents'] })
     if (target.value !== selected) return
     close()
-    outcome.value = (en.value ? 'Configuration saved. Check node progress below.' : '已保存新版本，请核对各节点生效进度。') + ' ' + (result.service?.version || '')
+    outcome.value = [t('serviceCenter.history.savedOutcome'), result.service?.version].filter(Boolean).join(' ')
     refresh()
   } catch (err) {
     if (target.value === selected) reviewError.value = protectionError(err, en.value)

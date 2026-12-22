@@ -298,20 +298,20 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await submitButton(wrapper).trigger('click')
     await flushPromises()
     const summary = document.body.querySelector('[data-testid="confirm-create-summary"]')
-    expect(summary.textContent).toContain('访问 http://media.example.com 将转到 http://192.168.1.20:8096')
+    expect(summary.textContent).toContain('访问 http://media.example.com → 转发至 http://192.168.1.20:8096')
     expect(summary.textContent).not.toContain('http://http://')
   })
 
   it('retains an unavailable entry from a link until the user explicitly selects a replacement', async () => {
     agentRows = [DEFAULT_AGENTS[0]]
     const { wrapper } = await mountPage('/services/new?agent_id=gone')
-    expect(wrapper.text()).toContain('无法确认原来选中的机器')
+    expect(wrapper.text()).toContain('无法确认先前选中的节点')
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
     await publish(wrapper)
     expect(mockCreateMutateAsync).not.toHaveBeenCalled()
     await pickNode(wrapper, 'wizard-entry-agent-select', DEFAULT_AGENTS[0].id)
-    expect(wrapper.text()).not.toContain('无法确认原来选中的机器')
+    expect(wrapper.text()).not.toContain('无法确认先前选中的节点')
     expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('media.example.com')
   })
 
@@ -321,7 +321,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
     await publish(wrapper)
-    expect(wrapper.get('[data-testid="workbench-submit-error"]').text()).toContain('暂时无法确认')
+    expect(wrapper.get('[data-testid="workbench-submit-error"]').text()).toContain('暂无法确认')
     await publish(wrapper)
     expect(mockCreateMutateAsync.mock.calls[0][0].idempotencyKey).toBe(mockCreateMutateAsync.mock.calls[1][0].idempotencyKey)
   })
