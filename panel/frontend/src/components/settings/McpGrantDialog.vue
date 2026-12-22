@@ -744,6 +744,11 @@ onMounted(loadOptions)
   min-width: 0;
 }
 
+.mcp-grant__expiry :deep(.base-segmented) {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
 .mcp-grant__expiry-custom {
   display: grid;
   gap: var(--space-1);
@@ -772,5 +777,16 @@ onMounted(loadOptions)
   outline: none;
   border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
+}
+
+@media (max-width: 640px) {
+  .mcp-grant__expiry :deep(.base-segmented) {
+    display: flex;
+    width: 100%;
+  }
+
+  .mcp-grant__expiry :deep(.base-segmented__item) {
+    flex: 1 1 auto;
+  }
 }
 </style>

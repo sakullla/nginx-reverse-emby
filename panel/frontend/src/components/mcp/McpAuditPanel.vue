@@ -461,6 +461,11 @@ function statusTone(status) {
   min-width: 0;
 }
 
+.mcp-audit__time-presets :deep(.base-segmented) {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
 .mcp-audit__filter-actions {
   display: flex;
   flex-wrap: wrap;
@@ -605,5 +610,20 @@ function statusTone(status) {
   align-items: center;
   gap: var(--space-1-5);
   flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .mcp-audit__time-presets {
+    width: 100%;
+  }
+
+  .mcp-audit__time-presets :deep(.base-segmented) {
+    display: flex;
+    width: 100%;
+  }
+
+  .mcp-audit__time-presets :deep(.base-segmented__item) {
+    flex: 1 1 auto;
+  }
 }
 </style>

@@ -123,6 +123,12 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   min-width: 0;
 }
 
+.mcp-wizard :deep(.base-tabs) {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: var(--space-1);
+}
+
 .mcp-wizard__panel {
   display: grid;
   gap: var(--space-4);
@@ -246,5 +252,12 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .mcp-wizard :deep(.base-tabs__tab) {
+    padding: var(--space-2) var(--space-2-5);
+    font-size: var(--text-xs);
+  }
 }
 </style>

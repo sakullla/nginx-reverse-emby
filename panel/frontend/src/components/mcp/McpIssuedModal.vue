@@ -169,6 +169,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   gap: var(--space-3);
 }
 
+.mcp-issued__preview :deep(.base-tabs) {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: var(--space-1);
+}
+
 .mcp-issued__preview-head,
 .mcp-issued__verify-head {
   display: flex;
@@ -225,5 +231,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1-5);
+}
+
+@media (max-width: 640px) {
+  .mcp-issued__preview :deep(.base-tabs__tab) {
+    padding: var(--space-2) var(--space-2-5);
+    font-size: var(--text-xs);
+  }
 }
 </style>

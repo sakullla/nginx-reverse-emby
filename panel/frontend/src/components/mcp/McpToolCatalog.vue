@@ -176,6 +176,11 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   min-width: 0;
 }
 
+.mcp-catalog__toolbar :deep(.base-segmented) {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
 .mcp-catalog__search {
   flex: 1 1 200px;
   max-width: 300px;
@@ -318,6 +323,15 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 }
 
 @media (max-width: 640px) {
+  .mcp-catalog__toolbar :deep(.base-segmented) {
+    display: flex;
+    width: 100%;
+  }
+
+  .mcp-catalog__toolbar :deep(.base-segmented__item) {
+    flex: 1 1 auto;
+  }
+
   .mcp-catalog__search {
     max-width: none;
     flex-basis: 100%;
