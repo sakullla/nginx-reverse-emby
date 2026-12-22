@@ -63,6 +63,9 @@ func toolCatalog() map[string]toolSpec {
 		for _, key := range strings.Fields(required + " " + optional) {
 			fields[key] = properties[key]
 		}
+		if name == "service_get" {
+			fields["page_size"] = schema{"type": "integer", "minimum": 1, "maximum": 50}
+		}
 		if name == "service_migrate" {
 			fields["config"] = entry
 		}
@@ -90,7 +93,7 @@ func toolCatalog() map[string]toolSpec {
 		}}
 	}
 	add("services_list", Read, "Search visible services. Disambiguate names by service_id.", "", "query tag kind status page page_size", false)
-	add("service_get", Read, "Read service version, nodes, health, certificate and traffic summaries.", "service_id", "", false)
+	add("service_get", Read, "Read service version, nodes, certificate, traffic and health. Page through backends and health targets together (default 20, max 50) until backend_count. Target indices are zero-based.", "service_id", "page page_size", false)
 	add("service_history", Read, "Read safe change summaries.", "service_id", "page page_size", false)
 	add("service_logs", Logs, "Read bounded, sanitized evidence. Times use RFC3339.", "service_id from to", "page page_size", false)
 	add("service_diagnose", Diagnose, "Diagnose the configured service targets.", "service_id", "", false)

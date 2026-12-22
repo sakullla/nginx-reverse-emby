@@ -187,6 +187,8 @@ bearer_token_env_var = "NRE_MCP_TOKEN"
 | cutover | service_migrate、cutover_complete、cutover_cancel |
 | restore | service_restore |
 
+`services_list` 返回健康汇总和 `backend_count`。调用 `service_get` 时，`backends` 和 `health.targets` 按相同顺序分页。`page` 从 1 开始，`page_size` 默认 20，最大 50。目标编号始终从整个服务的第 0 项算起。更新后端列表前请先读取全部页面，核对各页 `version` 一致。
+
 写入会直接执行。以修改名称为例，先调用 `service_get` 获取版本，可将 `{"service_id":12,"config":{"name":"媒体站"}}` 交给 `service_preview`。向 `service_update` 传入相同参数，另带 `version`、唯一的 `request_id`，以及显式预览返回的 `plan_token`。未预览时系统在提交中自动校验计划。超时用 `operation_get` 按原请求标识查回执，或原参数原标识重试。仅可查询本客户端有权访问的操作。配置已生效仍需验证真实访问。
 
 恢复演练可先修改测试服务，再用 `service_history` 选择可恢复记录。调用 `service_restore` 时同时提交当前 `version` 与历史 `history_id`。在面板确认节点进度与实际访问，再撤销客户端。关闭 MCP 后可从面板继续查审计和恢复。管理接口前缀为 `/panel-api/mcp` 或 `/api/mcp`，提供 settings、clients、clients/{id}/rotate、clients/{id}/revoke 和 audit。凭据仅签发或轮换时返回。

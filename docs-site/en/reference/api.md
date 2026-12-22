@@ -187,6 +187,8 @@ Inject the token shown once into the Codex client environment. If a system proxy
 | cutover | service_migrate, cutover_complete, cutover_cancel |
 | restore | service_restore |
 
+`services_list` returns health summaries and `backend_count`. In `service_get`, `backends` and `health.targets` share the same page. `page` starts at 1. `page_size` defaults to 20 and is capped at 50. Target indices are zero-based across the whole service. Before replacing backends, read all pages and verify that `version` stayed the same.
+
 Authorized writes execute directly. Read the version with `service_get`. To rename a service, preview `{"service_id":12,"config":{"name":"Media"}}` with `service_preview`. Pass the same arguments to `service_update` with `version`, a unique `request_id` and the returned `plan_token`. Without a separate preview the server validates the plan during submission. After a timeout, check `operation_get` using the original request ID or retry the identical request with that ID. Clients can only retrieve authorized operations of their own.
 
 For a recovery drill, edit a test service and select a recoverable entry in `service_history`. Use the current `version` and historical `history_id` with `service_restore`. Verify node progress and real traffic before revoking the client. Panel audit and recovery remain available with MCP off. Administration paths under `/panel-api/mcp` or `/api/mcp` include settings, clients, clients/{id}/rotate, clients/{id}/revoke and audit. Only issuance and rotation return the token.
