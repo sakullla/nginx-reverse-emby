@@ -23,16 +23,26 @@ vi.mock('../api/alerts', async (importOriginal) => {
     updateAlertChannel: vi.fn(),
     deleteAlertChannel: vi.fn(),
     testAlertChannel: vi.fn(),
+    testAlertChannelDraft: vi.fn(),
+    fetchAlertMute: vi.fn(),
+    updateAlertMute: vi.fn(),
+    clearAlertMute: vi.fn(),
     fetchAlertDeliveries: vi.fn(),
+    retryAlertDelivery: vi.fn(),
     clearAlertDeliveries: vi.fn()
   }
 })
 
 const alertsStubs = {
   BaseDrawer: {
-    props: ['modelValue', 'title', 'dataTestid'],
+    props: ['modelValue', 'title', 'subtitle', 'dataTestid'],
     emits: ['update:modelValue'],
-    template: '<div v-if="modelValue" :data-testid="dataTestid || undefined"><slot /><div class="drawer-footer"><slot name="footer" /></div></div>'
+    template: '<div v-if="modelValue" :data-testid="dataTestid || undefined"><h3>{{ title }}</h3><slot /><div class="drawer-footer"><slot name="footer" /></div></div>'
+  },
+  BaseModal: {
+    props: ['modelValue', 'title', 'subtitle', 'dataTest'],
+    emits: ['update:modelValue'],
+    template: '<div v-if="modelValue" :data-test="dataTest || undefined"><h3>{{ title }}</h3><slot /><div class="modal-footer"><slot name="footer" /></div></div>'
   },
   ConfirmDialog: {
     props: ['modelValue', 'title', 'message', 'confirmText', 'loading', 'error', 'dataTest'],
@@ -80,6 +90,13 @@ describe('SettingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     setLocale('zh-CN', { persist: false })
+    alertsApi.fetchAlertMute.mockResolvedValue({
+      active: false,
+      muted_until: '',
+      reason: '',
+      remaining_seconds: 0,
+      updated_at: ''
+    })
   })
 
   afterEach(() => {
@@ -304,6 +321,34 @@ describe('SettingsPage', () => {
     expect(wrapper.find('h1').text()).toBe('通知中心')
   })
 
+  it('auto-focuses delivery history view when NotificationsPage opens with ?service_id= query', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([
+      { id: 'alch_1', name: 'Ops Hook', type: 'webhook', enabled: true, events: [], config: { url: 'https://hooks.example.com' } }
+    ])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/notifications', name: 'notifications', component: NotificationsPage },
+        { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
+      ]
+    })
+    await router.push('/notifications?service_id=42')
+    await router.isReady()
+
+    const wrapper = mount(NotificationsPage, {
+      global: { plugins: [router], stubs: alertsStubs }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledWith(
+      expect.objectContaining({ service_id: '42' })
+    )
+  })
+
   it('toggles channel enabled state inline with safe full PUT payload without secrets and rolls back on error', async () => {
     alertsApi.fetchAlertChannels.mockResolvedValue([
       {
@@ -340,7 +385,7 @@ describe('SettingsPage', () => {
     })
     await flushPromises()
 
-    const toggle = wrapper.get('[data-testid="alert-toggle-switch"]')
+    const toggle = wrapper.get('[data-testid="alert-toggle-switch"] [role="switch"]')
     expect(toggle.attributes('aria-checked')).toBe('true')
 
     // Disable succeeds and omits secrets
@@ -392,17 +437,16 @@ describe('SettingsPage', () => {
     await wrapper.get('[data-testid="cooldown-preset-btn"][data-cooldown="900"]').trigger('click')
 
     // Switch off "receive all events" to reveal the four themed groups
-    await wrapper.get('[data-testid="alert-receive-all-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="alert-receive-all-toggle"] [role="switch"]').trigger('click')
     expect(wrapper.findAll('[data-testid="alert-event-group"]')).toHaveLength(4)
 
     // Toggle off the "traffic" group (which starts fully selected)
     await wrapper.get('[data-testid="alert-event-group-toggle"][data-group="traffic"]').trigger('click')
 
     // Fill name, chat_id, bot_token
-    const inputs = wrapper.findAll('input.alert-input')
-    await inputs[0].setValue('TG Alert')
-    await inputs[1].setValue('-100123456')
-    await inputs[2].setValue('123456:secret-token')
+    await wrapper.get('[data-testid="channel-name-input"] input').setValue('TG Alert')
+    await wrapper.get('[data-testid="telegram-chat-id-input"] input').setValue('-100123456')
+    await wrapper.get('[data-testid="telegram-bot-token-input"] input').setValue('123456:secret-token')
 
     await wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
@@ -518,9 +562,8 @@ describe('SettingsPage', () => {
     await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
     await flushPromises()
 
-    const inputs = wrapper.findAll('input.alert-input')
-    await inputs[0].setValue('Primary Webhook')
-    await inputs[1].setValue('https://hooks.example.com/alerts')
+    await wrapper.get('[data-testid="channel-name-input"] input').setValue('Primary Webhook')
+    await wrapper.get('[data-testid="webhook-url-input"] input').setValue('https://hooks.example.com/alerts')
 
     // Trigger two rapid form submissions (e.g. repeated Enter key presses)
     await wrapper.get('form').trigger('submit.prevent')
@@ -614,6 +657,407 @@ describe('SettingsPage', () => {
 
     expect(wrapper.text()).toContain('API Token Configuration')
     expect(wrapper.text()).toContain('Token is configured and saved')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
+  it('supports global temporary mute modal, validation, active mute banner, and one-click unmute', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    const futureIso = new Date(Date.now() + 3600 * 1000).toISOString()
+    alertsApi.updateAlertMute.mockResolvedValue({
+      active: true,
+      muted_until: futureIso,
+      reason: '节点维护升级',
+      remaining_seconds: 3600,
+      updated_at: new Date().toISOString()
+    })
+    alertsApi.clearAlertMute.mockResolvedValue({
+      active: false,
+      muted_until: '',
+      reason: '',
+      remaining_seconds: 0,
+      updated_at: ''
+    })
+
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="alert-mute-banner"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="alert-mute-btn"]').trigger('click')
+    await flushPromises()
+
+    // Negative test: custom past timestamp is rejected client-side
+    await wrapper.get('[data-testid="mute-preset-btn"][data-duration="custom"]').trigger('click')
+    await wrapper.get('[data-testid="mute-custom-until-input"]').setValue('2020-01-01T00:00')
+    await wrapper.get('[data-testid="mute-confirm-btn"]').trigger('click')
+    expect(alertsApi.updateAlertMute).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="mute-error"]').text()).toContain('晚于当前时间')
+
+    // Positive test: select 1h preset + reason
+    await wrapper.get('[data-testid="mute-preset-btn"][data-duration="3600"]').trigger('click')
+    await wrapper.get('[data-testid="mute-reason-input"] input').setValue('节点维护升级')
+    await wrapper.get('[data-testid="mute-confirm-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(alertsApi.updateAlertMute).toHaveBeenCalledWith({
+      duration_seconds: 3600,
+      reason: '节点维护升级'
+    })
+    const banner = wrapper.get('[data-testid="alert-mute-banner"]')
+    expect(banner.text()).toContain('节点维护升级')
+
+    // Unmute
+    await wrapper.get('[data-testid="alert-unmute-btn"]').trigger('click')
+    await flushPromises()
+    expect(alertsApi.clearAlertMute).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="alert-mute-banner"]').exists()).toBe(false)
+  })
+
+  it('supports empty-state scenario starters, focus view switcher, per-channel health, and channel cloning without leaking secrets', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+
+    const emptyWrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+
+    const starters = emptyWrapper.findAll('[data-testid="alert-empty-starter"]')
+    expect(starters).toHaveLength(4)
+    await emptyWrapper.get('[data-testid="alert-empty-starter"][data-channel-type="bark"]').trigger('click')
+    await flushPromises()
+    expect(emptyWrapper.find('[data-testid="bark-device-key-input"]').exists()).toBe(true)
+    emptyWrapper.unmount()
+
+    alertsApi.fetchAlertChannels.mockResolvedValue([
+      {
+        id: 'alch_fs',
+        name: 'Feishu Ops',
+        type: 'webhook',
+        enabled: true,
+        events: ['node.offline'],
+        config: {
+          preset: 'feishu',
+          url: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc',
+          method: 'POST',
+          headers: { 'X-Team': 'sre' }
+        },
+        has_secret: true,
+        secret_fields: ['secret'],
+        cooldown_seconds: 300,
+        last_delivery: {
+          id: 99,
+          status: 'failed',
+          event_type: 'node.offline',
+          title: 'Node down',
+          error_message: 'HTTP 500',
+          created_at: '2026-12-22T10:00:00Z'
+        }
+      }
+    ])
+
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="alert-webhook-preset-badge"]').text()).toContain('飞书')
+    expect(wrapper.get('[data-testid="alert-channel-health"]').text()).toContain('失败')
+
+    // Focus view switcher toggles sections
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
+
+    // Clone opens create drawer with copied non-secret fields and no Vault badges
+    await wrapper.get('[data-testid="alert-clone-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="channel-type-locked"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="channel-name-input"] input').element.value).toBe('Feishu Ops (副本)')
+    expect(wrapper.get('[data-testid="webhook-url-input"] input').element.value).toBe('https://open.feishu.cn/open-apis/bot/v2/hook/abc')
+    expect(wrapper.find('[data-testid="alert-clear-secret-btn"]').exists()).toBe(false)
+  })
+
+  it('supports webhook 7 presets, custom header editor validation, clear_secrets, and pre-save draft testing', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([
+      {
+        id: 'alch_wh',
+        name: 'Ops Hook',
+        type: 'webhook',
+        enabled: true,
+        events: [],
+        config: {
+          preset: 'generic',
+          url: 'https://hooks.example.com/alerts',
+          method: 'POST',
+          headers: { 'X-Env': 'prod' }
+        },
+        has_secret: true,
+        secret_fields: ['secret', 'bearer_token'],
+        cooldown_seconds: 300
+      }
+    ])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    alertsApi.testAlertChannelDraft.mockResolvedValue({
+      id: 0,
+      status: 'sent',
+      event_type: 'alert.test',
+      title: 'Test'
+    })
+    alertsApi.updateAlertChannel.mockResolvedValue({
+      id: 'alch_wh',
+      name: 'Ops Hook',
+      type: 'webhook',
+      enabled: true
+    })
+
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="alert-edit-btn"]').trigger('click')
+    await flushPromises()
+
+    // All 7 webhook presets rendered
+    expect(wrapper.findAll('[data-testid="webhook-preset-card"]')).toHaveLength(7)
+    await wrapper.get('[data-testid="webhook-preset-card"][data-preset="dingtalk"]').trigger('click')
+    expect(wrapper.get('[data-testid="webhook-preset-hint"]').text()).toContain('钉钉')
+
+    // Add forbidden Authorization header -> blocked with validation error
+    await wrapper.get('[data-testid="webhook-header-add-btn"]').trigger('click')
+    const keyInputs = wrapper.findAll('[data-testid="webhook-header-key-input"] input')
+    const valInputs = wrapper.findAll('[data-testid="webhook-header-value-input"] input')
+    await keyInputs[1].setValue('Authorization')
+    await valInputs[1].setValue('Bearer leaked')
+    expect(wrapper.get('[data-testid="webhook-headers-error"]').text()).toContain('Authorization')
+    await wrapper.get('[data-testid="alert-draft-test-btn"]').trigger('click')
+    expect(alertsApi.testAlertChannelDraft).not.toHaveBeenCalled()
+
+    // Fix custom header to valid X-Region
+    await keyInputs[1].setValue('X-Region')
+    await valInputs[1].setValue('hk-1')
+    expect(wrapper.find('[data-testid="webhook-headers-error"]').exists()).toBe(false)
+
+    // Mark stored signing secret for explicit clearing
+    await wrapper.get('[data-testid="alert-clear-secret-btn"][data-secret-field="secret"]').trigger('click')
+
+    // Run pre-save draft test without modifying saved channel
+    await wrapper.get('[data-testid="alert-draft-test-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(alertsApi.testAlertChannelDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel_id: 'alch_wh',
+        clear_secrets: ['secret'],
+        config: expect.objectContaining({
+          preset: 'dingtalk',
+          headers: { 'X-Env': 'prod', 'X-Region': 'hk-1' }
+        })
+      })
+    )
+    expect(alertsApi.updateAlertChannel).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="alert-draft-test-result"]').text()).toContain('草稿测试发送成功')
+
+    // Save channel persists clear_secrets & preset
+    await wrapper.get('[data-testid="alert-submit-btn"]').trigger('click')
+    await flushPromises()
+    expect(alertsApi.updateAlertChannel).toHaveBeenCalledWith(
+      'alch_wh',
+      expect.objectContaining({
+        clear_secrets: ['secret'],
+        config: expect.objectContaining({
+          preset: 'dingtalk',
+          headers: { 'X-Env': 'prod', 'X-Region': 'hk-1' }
+        })
+      })
+    )
+  })
+
+  it('supports delivery search, time range, suppressed filter, pagination, failed retry, edit-channel jump, and MCP shortcut', async () => {
+    vi.useFakeTimers()
+    try {
+      alertsApi.fetchAlertChannels.mockResolvedValue([
+        {
+          id: 'alch_1',
+          name: 'Ops Webhook',
+          type: 'webhook',
+          enabled: true,
+          events: [],
+          config: { url: 'https://hooks.example.com/alerts', method: 'POST' },
+          cooldown_seconds: 300
+        }
+      ])
+      const pagedDeliveries = [
+        {
+          id: 501,
+          channel_id: 'alch_1',
+          channel_name: 'Ops Webhook',
+          channel_type: 'webhook',
+          event_type: 'node.offline',
+          severity: 'critical',
+          title: 'Node Offline: edge-01',
+          summary: 'Heartbeat missed',
+          status: 'failed',
+          attempts: 2,
+          error_message: 'HTTP 503',
+          created_at: '2026-12-22T12:00:00Z'
+        },
+        {
+          id: 502,
+          channel_id: 'alch_1',
+          channel_name: 'Ops Webhook',
+          channel_type: 'webhook',
+          event_type: 'node.offline',
+          severity: 'warning',
+          title: 'Muted Alert: edge-02',
+          summary: 'Maintenance window',
+          status: 'suppressed',
+          attempts: 0,
+          created_at: '2026-12-22T11:30:00Z'
+        }
+      ]
+      Object.defineProperty(pagedDeliveries, '__pageMeta', {
+        value: { total: 80, page: 1, page_size: 50, has_more: true },
+        enumerable: false
+      })
+      alertsApi.fetchAlertDeliveries.mockResolvedValue(pagedDeliveries)
+      alertsApi.retryAlertDelivery.mockResolvedValue({
+        id: 503,
+        channel_id: 'alch_1',
+        channel_name: 'Ops Webhook',
+        channel_type: 'webhook',
+        event_type: 'node.offline',
+        title: 'Node Offline: edge-01',
+        status: 'sent',
+        attempts: 1,
+        created_at: '2026-12-22T12:05:00Z'
+      })
+
+      const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+      await flushPromises()
+
+      // Pagination rendered
+      expect(wrapper.get('[data-testid="delivery-pagination"]').text()).toContain('80')
+      await wrapper.get('[data-testid="delivery-page-next"]').trigger('click')
+      await flushPromises()
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, limit: 50 })
+      )
+
+      // Search with debounce
+      const searchInput = wrapper.get('[data-testid="filter-toolbar-search"]')
+      await searchInput.setValue('edge-01')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: 'edge-01' })
+      )
+
+      // Time range segment sends `from` ISO timestamp
+      await wrapper.get('[data-testid="delivery-search-input"] button[data-value="24h"]').trigger('click')
+      await flushPromises()
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          q: 'edge-01',
+          from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+        })
+      )
+
+      // Suppressed status filter
+      await wrapper.get('[data-testid="delivery-status-filter"] button[data-status="suppressed"]').trigger('click')
+      await flushPromises()
+      expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'suppressed' })
+      )
+
+      // Inline retry failed delivery
+      await wrapper.get('[data-testid="delivery-retry-btn"]').trigger('click')
+      await flushPromises()
+      expect(alertsApi.retryAlertDelivery).toHaveBeenCalledWith(501)
+      expect(wrapper.get('[data-testid="alert-feedback"]').text()).toContain('Ops Webhook')
+
+      // Detail drawer has MCP shortcut & Edit Channel jump
+      await wrapper.get('[data-testid="alert-delivery-row"]').trigger('click')
+      await flushPromises()
+      const detail = wrapper.get('[data-testid="delivery-detail-drawer"]')
+      expect(detail.find('[data-testid="delivery-open-mcp-link"]').exists()).toBe(true)
+      expect(detail.find('[data-testid="delivery-open-mcp-link"] a').attributes('href')).toBe('/settings?tab=mcp')
+
+      await detail.get('[data-testid="delivery-edit-channel-btn"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="alert-channel-drawer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="channel-type-locked"]').exists()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('renders redesigned SettingsAlerts (mute banner, preset drawer, mute modal, detail drawer) in en-US with zero leaked Chinese', async () => {
+    setLocale('en-US', { persist: false })
+    alertsApi.fetchAlertMute.mockResolvedValue({
+      active: true,
+      muted_until: new Date(Date.now() + 3600 * 1000).toISOString(),
+      reason: 'Kernel upgrade',
+      remaining_seconds: 3600,
+      updated_at: new Date().toISOString()
+    })
+    alertsApi.fetchAlertChannels.mockResolvedValue([
+      {
+        id: 'alch_en',
+        name: 'Ops Discord',
+        type: 'webhook',
+        enabled: true,
+        events: ['node.offline'],
+        config: {
+          preset: 'discord',
+          url: 'https://discord.com/api/webhooks/1/2',
+          method: 'POST',
+          headers: { 'X-Env': 'prod' }
+        },
+        has_secret: true,
+        secret_fields: ['secret'],
+        cooldown_seconds: 300,
+        last_delivery: {
+          id: 1,
+          status: 'sent',
+          event_type: 'node.offline',
+          title: 'Node Offline',
+          created_at: '2026-12-22T10:00:00Z'
+        }
+      }
+    ])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([
+      {
+        id: 2,
+        channel_id: 'alch_en',
+        channel_name: 'Ops Discord',
+        channel_type: 'webhook',
+        event_type: 'node.offline',
+        severity: 'critical',
+        title: 'Node Offline: edge-us',
+        summary: 'Heartbeat missed',
+        status: 'failed',
+        attempts: 2,
+        error_message: 'HTTP 502 Bad Gateway',
+        created_at: '2026-12-22T10:05:00Z'
+      }
+    ])
+
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="alert-mute-banner"]').exists()).toBe(true)
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="alert-mute-btn"]').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="alert-edit-btn"]').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="alert-delivery-row"]').trigger('click')
+    await flushPromises()
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

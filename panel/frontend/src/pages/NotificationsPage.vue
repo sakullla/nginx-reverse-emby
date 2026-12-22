@@ -4,7 +4,9 @@
     <SettingsAlerts
       :embedded="false"
       :initial-service-id="initialServiceId"
+      :initial-view="initialView"
       @update:service-filter="handleServiceFilterChange"
+      @update:view="handleViewChange"
     />
   </div>
 </template>
@@ -18,21 +20,34 @@ import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 const route = useRoute()
 const router = useRouter()
 
-function normalizeServiceId(raw) {
+function normalizeQueryString(raw) {
   const val = Array.isArray(raw) ? raw[0] : raw
   return String(val ?? '').trim()
 }
 
-const initialServiceId = computed(() => normalizeServiceId(route?.query?.service_id))
+const initialServiceId = computed(() => normalizeQueryString(route?.query?.service_id))
+const initialView = computed(() => normalizeQueryString(route?.query?.view))
 
 function handleServiceFilterChange(nextServiceId) {
   if (!router || typeof router.replace !== 'function' || !route) return
-  const current = normalizeServiceId(route.query?.service_id)
-  const next = normalizeServiceId(nextServiceId)
+  const current = normalizeQueryString(route.query?.service_id)
+  const next = normalizeQueryString(nextServiceId)
   if (current === next) return
   const nextQuery = { ...(route.query || {}) }
   if (next) nextQuery.service_id = next
   else delete nextQuery.service_id
+  router.replace({ query: nextQuery }).catch(() => {})
+}
+
+function handleViewChange(nextView) {
+  if (!router || typeof router.replace !== 'function' || !route) return
+  const current = normalizeQueryString(route.query?.view)
+  const next = normalizeQueryString(nextView)
+  const normalizedNext = next === 'all' ? '' : next
+  if (current === normalizedNext) return
+  const nextQuery = { ...(route.query || {}) }
+  if (normalizedNext) nextQuery.view = normalizedNext
+  else delete nextQuery.view
   router.replace({ query: nextQuery }).catch(() => {})
 }
 </script>
