@@ -22,6 +22,10 @@ export default {
       upgradeBody: 'Update the affected node, then check the service again.',
       offlineTitle: 'Node unavailable',
       offlineBody: '{node} is offline or missing. Check this machine.',
+      backendHealthTitle: 'Backend health check failed',
+      backendHealthBody: 'Review the timeline for {count} unhealthy backend(s).',
+      backendUnknownTitle: 'Backend health unknown',
+      backendUnknownBody: 'Check the node status for {count} unverified target(s).',
       cutoverTitle: 'Changing entry',
       cutoverBody: 'The old entry is still serving. Test the new entry before completing the switch.',
       cutoverErrorTitle: 'Entry change incomplete',
@@ -452,6 +456,7 @@ export default {
       dangerTitle: 'Delete service',
       dangerDesc: 'Stops every entry and cleans up resources dedicated to this service. The impact is listed before you confirm.',
       tabs: {
+        history: 'History',
         overview: 'Overview',
         settings: 'Settings',
         activity: 'Traffic & Logs',

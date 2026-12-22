@@ -174,6 +174,30 @@ const DIAG_RESULT = {
 
 export const steps = [
   {
+    name: 'service-versions',
+    order: 307,
+    async run({ page, open, capture }) {
+      if (isLargeScale) return
+      await open('/services/1?tab=overview', 'Emby')
+      if (!await page.locator('script[src$="/@vite/client"]').count()) return
+      const monitor = page.getByTestId('service-monitoring')
+      await monitor.locator('summary').last().press('Enter')
+      await monitor.scrollIntoViewIfNeeded()
+      await capture('service-monitoring')
+      await page.locator('[role="tab"]').nth(4).press('Enter')
+      const review = page.getByTestId('preview-restore').first()
+      await review.scrollIntoViewIfNeeded()
+      await capture('service-versions')
+      await review.press('Enter')
+      await page.locator('.modal [data-testid="service-impact"]').waitFor({ timeout: 12000 })
+      await capture('service-restore')
+      await page.keyboard.press('Escape')
+      await page.locator('[role="tab"]').nth(1).click()
+      await page.getByTestId('health-policy').scrollIntoViewIfNeeded()
+      await capture('service-monitoring-policy')
+    }
+  },
+  {
     // Only the first load of the list, so the request recorder shows exactly
     // what it costs (no /services?all, /agents, per-node relay or traffic lists).
     name: 'services-first-load',

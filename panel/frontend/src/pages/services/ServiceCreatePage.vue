@@ -22,6 +22,7 @@
         :loading="createLoading"
         :submit-error="createError"
         :preview="previewData"
+        :confirm-preview="finalPreview"
         :preview-loading="previewLoading"
         @draft-change="handleDraftChange"
         @submit="handleSubmit"
@@ -70,7 +71,9 @@ import { useEgressProfiles } from '../../hooks/useEgressProfiles'
 import { useCreateService, useService, useServicePreview } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
 
-const { t } = useI18n()
+import { protectionError } from '../../components/service/editor/serviceChanges'
+
+const { t, isEnglish: en } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -162,7 +165,12 @@ function handleDraftChange(payload) {
   scheduleNonBlockingPreview(payload?.input, Boolean(payload?.ready))
 }
 
-async function handleSubmit({ input }) {
+function finalPreview(input) {
+  clearPreviewTimer()
+  return previewMutation.mutateAsync({ input })
+}
+
+async function handleSubmit({ input, planToken }) {
   if (createLoading.value) return
   clearPreviewTimer()
   createLoading.value = true
@@ -173,6 +181,7 @@ async function handleSubmit({ input }) {
   try {
     const result = await createMutation.mutateAsync({
       input,
+      ...(planToken && { planToken }),
       idempotencyKey: idempotencyKey.value
     })
     createResult.value = result
@@ -187,6 +196,14 @@ async function handleSubmit({ input }) {
       const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
       if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
+      if (error?.conflict) {
+        previewSeq += 1
+        previewData.value = null
+        previewLoading.value = false
+        idempotencyKey.value = newServiceIdempotencyKey()
+        createError.value = protectionError(error, en.value)
+        return
+      }
       createError.value = isUncertainPublish(error)
         ? t('serviceWizard.guide.timeout')
         : error?.message || String(error)

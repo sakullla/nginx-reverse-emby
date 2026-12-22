@@ -112,6 +112,27 @@ export function handleApi({ route, pathname, method, json, state }) {
 
 export const steps = [
   {
+    name: 'mcp-settings',
+    order: 905,
+    async run({ page, capture, open, L }) {
+      await open('/settings?tab=mcp', L('系统设置', 'System Settings'))
+      if (!await page.locator('script[src$="/@vite/client"]').count()) return
+      await page.getByTestId('mcp-switch').getByRole('switch').press('Space')
+      const add = page.getByTestId('mcp-add')
+      await page.getByTestId('settings-mcp').locator('summary').first().press('Enter')
+      await capture('mcp-settings')
+      await add.press('Enter')
+      await page.getByTestId('mcp-name').locator('input').fill('Codex')
+      await page.getByTestId('mcp-service_ids').locator('input').fill('1, 2')
+      await capture('mcp-new-grant')
+      await page.getByTestId('mcp-grant-save').press('Enter')
+      // Never capture a one-time credential.
+      await page.getByTestId('mcp-forget').press('Enter')
+      await page.getByTestId('mcp-restrict').waitFor()
+      await capture('mcp-clients')
+    }
+  },
+  {
     name: 'setup',
     order: 5,
     async run({ page, theme, state, capture }) {

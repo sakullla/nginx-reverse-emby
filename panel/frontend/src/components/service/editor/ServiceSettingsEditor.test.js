@@ -7,6 +7,8 @@ import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
 import { resetPickerStack } from '../../pickers/pickerStack.js'
 import { resetRecentPicksCache } from '../../pickers/recentPicks.js'
 
+const preview = vi.fn()
+const latest = vi.fn()
 const mockFetchHTTPBackendProviders = vi.fn()
 const mockFetchPluginCapabilitiesStatus = vi.fn()
 const mockFetchAgentOptions = vi.fn()
@@ -20,6 +22,8 @@ vi.mock('../../../api', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
+    previewService: (...args) => preview(...args),
+    fetchService: (...args) => latest(...args),
     fetchHTTPBackendProviders: (...args) => mockFetchHTTPBackendProviders(...args),
     fetchAgentOptions: (...args) => mockFetchAgentOptions(...args),
     fetchRelayListenerOptions: (...args) => mockFetchRelayListenerOptions(...args)
@@ -772,6 +776,77 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
       wrapper.unmount()
       scrollContainer.remove()
     }
+  })
+})
+
+describe('versioned editor', () => {
+  it('keeps a dirty draft across polling, compares and explicitly rebases only edited fields', async () => {
+    const source = { ...BASE_WEB_SERVICE, version: 'before' }
+    const current = { ...source, name: 'New name', tags: ['remote'], version: 'after' }
+    const wrapper = mountEditor({ service: source, agents: AGENTS })
+    wrapper.vm.draft.name = 'Local name'
+    await wrapper.setProps({ service: current })
+    expect(wrapper.vm.draft.name).toBe('Local name')
+    latest.mockResolvedValueOnce(current)
+    preview.mockRejectedValueOnce({ status: 409 })
+    wrapper.vm.submit()
+    await flushPromises()
+    expect(preview).toHaveBeenCalledWith({ name: 'Local name', tags: [] }, { id: 10, version: 'before', action: 'patch' })
+    const modal = document.body.querySelector('[data-testid="service-confirm-save-content"]')
+    expect(modal.textContent).toContain('New name')
+    expect(modal.textContent).toContain('Local name')
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    document.body.querySelector('[data-testid="review-latest"]').click()
+    await flushPromises()
+    expect(wrapper.vm.draft.name).toBe('Local name')
+    expect(wrapper.vm.getInput().tags).toEqual(['remote'])
+    preview.mockResolvedValueOnce({ valid: true, plan_token: 'accepted', impact: { affected_agents: [] } })
+    wrapper.vm.submit()
+    await flushPromises()
+    await confirmModal()
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ version: 'after', planToken: 'accepted', patch: { name: 'Local name', tags: ['remote'] } })
+    wrapper.unmount()
+  })
+
+  it('preserves unedited advanced options and non-default routes on a versioned backend edit', async () => {
+    const source = {
+      ...BASE_WEB_SERVICE, version: 'original',
+      options: { ...BASE_WEB_SERVICE.options, basic_auth: { enabled: true, realm: 'Test', users: [{ username: 'alice' }] }, future_setting: 'keep' },
+      routing: { path_mode: 'auto', relay_layers: [[2]] },
+      policy_ref: { id: 'saved', stage_modes: [{ mode: 'audit' }] }
+    }
+    const wrapper = mountEditor({ service: source, agents: AGENTS })
+    wrapper.vm.draft.web_backends[0].url = 'http://127.0.0.1:9100'
+    preview.mockResolvedValueOnce({ valid: true, plan_token: 'accepted', impact: { affected_agents: ['local'] } })
+    wrapper.vm.submit()
+    await flushPromises()
+    await confirmModal()
+    const submitted = wrapper.emitted('save')[0][0]
+    expect(submitted.input.options).toMatchObject(source.options)
+    expect(submitted.input.policy_ref).toEqual(source.policy_ref)
+    expect(submitted.input.routing).toEqual(source.routing)
+    expect(submitted.input.backends[0].url).toBe('http://127.0.0.1:9100')
+    expect(preview.mock.calls.at(-1)[0]).toEqual(submitted.input)
+    wrapper.unmount()
+  })
+
+  it('prevents isolation on one target and preserves a monitoring-only policy', async () => {
+    const wrapper = mountEditor({ service: BASE_WEB_SERVICE, agents: AGENTS })
+    await wrapper.get('[data-testid="enable-monitoring"] button').trigger('click')
+    expect(wrapper.get('[data-testid="enable-isolation"] button').element.disabled).toBe(true)
+    expect(wrapper.vm.getInput().options.health_check.isolate).toBe(false)
+    wrapper.vm.draft.health_check.timeout_seconds = 31
+    await nextTick()
+    expect(wrapper.vm.hasLocalValidationErrors).toBe(true)
+    wrapper.vm.draft.health_check.timeout_seconds = 2
+    wrapper.vm.draft.web_backends.push({ url: 'http://localhost:8888' })
+    await nextTick()
+    await wrapper.get('[data-testid="enable-isolation"] button').trigger('click')
+    expect(wrapper.vm.getInput().options.health_check).toMatchObject({ isolate: true, timeout_seconds: 2 })
+    await wrapper.get('[data-testid="enable-monitoring"] button').trigger('click')
+    expect(wrapper.vm.getInput().options.health_check).toBeUndefined()
+    wrapper.unmount()
   })
 })
 

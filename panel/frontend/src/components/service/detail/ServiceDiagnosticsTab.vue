@@ -1,5 +1,6 @@
 <template>
   <div class="svc-diag" data-testid="service-diagnostics-tab">
+    <ServiceActionPreview ref="actionPreview" />
     <section class="svc-diag__hero">
       <div class="svc-diag__hero-info">
         <span class="svc-diag__eyebrow">{{ kindTitle }}</span>
@@ -303,6 +304,8 @@
 </template>
 
 <script setup>
+import ServiceActionPreview from '../editor/ServiceActionPreview.vue'
+import { serviceActionInput } from '../editor/serviceChanges'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { BaseBadge, BaseButton, BaseCallout, CopyField, EmptyState, StatusPill } from '../../base'
 import {
@@ -337,6 +340,15 @@ const { locale, t } = useI18n()
 
 const diagnoseMutation = useDiagnoseService({ notify: false })
 const retryMutation = useRetryService()
+const actionPreview = ref(null)
+
+async function retryApply() {
+  const target = props.service
+  const token = await actionPreview.value.review(target, 'retry')
+  if (token === null) return false
+  await retryMutation.mutateAsync(serviceActionInput(target, token))
+  return true
+}
 const activeTaskId = ref('')
 const activeAgentId = ref('')
 const initialTask = ref(null)
@@ -498,11 +510,11 @@ async function executeRemediation(item) {
         await issueCertificate(props.service.entry_agent_id, certId)
         messageStore.success(t('serviceCenter.diagnostics.actions.retryCertificate'))
       } else if (props.service?.id) {
-        await retryMutation.mutateAsync(props.service.id)
+        if (!await retryApply()) return
       }
       emit('refresh')
     } else if (item.action === 'retry_apply' && props.service?.id) {
-      await retryMutation.mutateAsync(props.service.id)
+      if (!await retryApply()) return
       messageStore.success(t('serviceCenter.diagnostics.resubmitted'))
       emit('refresh')
     } else if (item.action === 'switch_relay_transport' || item.action === 'enable_relay_acceleration') {

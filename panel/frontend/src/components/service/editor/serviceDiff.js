@@ -50,6 +50,7 @@ export const TRACKED_PATHS = Object.freeze([
   { key: 'backends', labelKey: 'serviceFields.diffFields.backends', get: (s) => s?.backends || [] },
   { key: 'load_balancing', labelKey: 'serviceFields.diffFields.loadBalancing', get: (s) => s?.load_balancing },
   { key: 'routing', labelKey: 'serviceFields.diffFields.routing', get: (s) => s?.routing },
+  { key: 'options.health_check', labelKey: 'serviceFields.diffFields.healthCheck', get: (s) => s?.options?.health_check },
   { key: 'options.basic_auth', labelKey: 'serviceFields.diffFields.basicAuth', get: (s) => s?.options?.basic_auth },
   { key: 'options.custom_headers', labelKey: 'serviceFields.diffFields.customHeaders', get: (s) => s?.options?.custom_headers },
   { key: 'options.response_headers', labelKey: 'serviceFields.diffFields.responseHeaders', get: (s) => s?.options?.response_headers },
@@ -150,10 +151,14 @@ function formatBool(value, t) {
   return value ? t('serviceFields.common.enabled') : t('serviceFields.common.disabled')
 }
 
+export function safeChangeText(value) {
+  return text(value).replace(/(https?:\/\/)[^/\s@]+@/gi, '$1…@').replace(/[?#][^\s]*/g, '…')
+}
+
 function formatEntryValue(entry, t) {
   if (!entry || typeof entry !== 'object') return t('serviceFields.common.none')
   if (text(entry.frontend_url)) {
-    const parts = [text(entry.frontend_url)]
+    const parts = [safeChangeText(entry.frontend_url)]
     if (entry.redirect_http_to_https) {
       parts.push(t('serviceFields.diffValues.redirectHttps', { status: Number(entry.redirect_http_status) === 308 ? 308 : 301 }))
     }
@@ -194,7 +199,7 @@ function formatBackendsValue(backends, t) {
         instance: text(provider.instance_id) || '—'
       })
     }
-    if (text(item.url)) return text(item.url)
+    if (text(item.url)) return safeChangeText(item.url)
     if (text(item.host)) return item.port ? `${text(item.host)}:${item.port}` : text(item.host)
     return ''
   }).filter(Boolean)
@@ -312,6 +317,9 @@ function formatFieldHumanValue(key, value, { t, agents, egressProfiles }) {
     }
     case 'routing':
       return formatRoutingValue(value, t)
+    case 'options.health_check':
+      if (!value) return t('serviceFields.common.disabled')
+      return [value.path, value.expected_status, `${value.interval_seconds}s / ${value.timeout_seconds}s`, `↓${value.failures} ↑${value.recoveries}`, value.isolate && t('serviceFields.diffFields.isolate')].filter(Boolean).join(' · ')
     case 'options.basic_auth': {
       if (!value || !value.enabled) return t('serviceFields.common.disabled')
       const count = Array.isArray(value.users) ? value.users.filter((u) => text(u?.username)).length : 0

@@ -1198,6 +1198,11 @@ const cooldownPresets = computed(() => [
 
 const eventGroups = computed(() => [
   {
+    key: 'service',
+    label: t('settings.alerts.eventGroups.service'),
+    events: ['service.backend_unhealthy', 'service.backend_recovered']
+  },
+  {
     key: 'node',
     label: t('settings.alerts.eventGroups.node'),
     events: ['node.offline', 'node.recovered']

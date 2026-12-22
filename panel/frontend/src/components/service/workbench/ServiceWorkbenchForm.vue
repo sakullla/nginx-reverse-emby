@@ -386,6 +386,7 @@
         />
       </ServiceField>
 
+      <ServiceHealthPolicy :draft="draft" :error="mergedErrors['options.health_check'] || mergedErrors.health_check" />
       <!-- Advanced options: collapsed groups by intent, with a mini-nav -->
       <section class="svc-wb__advanced" :aria-labelledby="advancedHeadingId" data-testid="workbench-advanced-sections">
         <div class="svc-wb__advanced-head">
@@ -706,6 +707,11 @@
       v-model="confirmModalOpen"
       :mode="mode === 'edit' ? 'edit' : 'create'"
       :diff="diff"
+      :impact="confirmedPlan?.impact"
+      :checking="checking"
+      :check-error="checkError"
+      :conflict="conflictRows"
+      @rebase="rebase"
       :summary="createSummary"
       :agents="knownAgents"
       :egress-profiles="egressProfiles"
@@ -742,6 +748,11 @@ import {
   draftFromServiceView,
   draftToServiceInput
 } from '../fields'
+import { previewService, fetchService } from '../../../api'
+import { rebaseDraft, prepareServiceEdit, protectionError } from '../editor/serviceChanges'
+import { safeChangeText } from '../editor/serviceDiff'
+import { healthPolicyError } from '../fields/serviceHealthPolicy'
+import ServiceHealthPolicy from '../fields/ServiceHealthPolicy.vue'
 import ServiceField from '../fields/ServiceField.vue'
 import ServiceSwitch from '../fields/ServiceSwitch.vue'
 import NodePicker from '../../pickers/NodePicker.vue'
@@ -856,6 +867,7 @@ const props = defineProps({
   errors: { type: Object, default: () => ({}) },
   loading: { type: Boolean, default: false },
   submitError: { type: String, default: '' },
+  confirmPreview: Function,
   preview: { type: Object, default: null },
   previewLoading: { type: Boolean, default: false },
   hideFooter: { type: Boolean, default: false },
@@ -864,7 +876,13 @@ const props = defineProps({
 
 const emit = defineEmits(['submit', 'save', 'reset', 'cancel', 'draft-change'])
 
-const { t } = useI18n()
+const { t, isEnglish: en } = useI18n()
+const baselineService = ref(null)
+const confirmedPlan = ref(null)
+const checkError = ref('')
+const checking = ref(false)
+const conflictRows = ref(null)
+const latest = ref(null)
 const rootRef = ref(null)
 const advancedHeadingId = `svc-wb-adv-${useId()}`
 
@@ -944,6 +962,7 @@ function takeSnapshot() {
 }
 
 function initDraft() {
+  baselineService.value = props.service ? JSON.parse(JSON.stringify(props.service)) : null
   selectedTemplate.value = ''
   portPreset.value = ''
   portBefore = null
@@ -988,12 +1007,15 @@ initDraft()
 // (pending / deleting / cutover) does not wipe unsaved edits or open groups.
 const serviceConfigKey = computed(() => {
   if (!props.service) return ''
-  return `${props.service.id ?? ''}:${JSON.stringify(draftToServiceInput(draftFromServiceView(props.service)))}`
+  return `${props.service.id ?? ''}:${props.service.version ?? ''}:${JSON.stringify(draftToServiceInput(draftFromServiceView(props.service)))}`
 })
 
 watch(
   () => [props.mode, serviceConfigKey.value, props.initialKind, props.initialTemplate, props.initialEntryAgentId],
   () => {
+    // Preserve the original version even when polling replaces the query data.
+    if (props.mode === 'edit' && baselineService.value?.version && baselineService.value.id === props.service?.id &&
+      takeSnapshot() !== baselineSnapshot.value) return
     initDraft()
   }
 )
@@ -1222,8 +1244,8 @@ function handlePortQuickPreset(presetId) {
 const candidateInput = computed(() => draftToServiceInput(draft, { includeCutover: false }))
 
 const originalInput = computed(() => (
-  props.mode === 'edit' && props.service
-    ? draftToServiceInput(draftFromServiceView(props.service))
+  props.mode === 'edit' && baselineService.value
+    ? draftToServiceInput(draftFromServiceView(baselineService.value))
     : null
 ))
 
@@ -1251,9 +1273,13 @@ const humanChanges = computed(() => (
 ))
 
 const validation = computed(() => validateComposerDraft(draft, t))
-const localErrors = computed(() => missingMachine.value
-  ? { ...validation.value.errors, entry_agent_id: t('serviceWizard.guide.unknownMachine') }
-  : validation.value.errors)
+const localErrors = computed(() => {
+  const errors = { ...validation.value.errors }
+  if (missingMachine.value) errors.entry_agent_id = t('serviceWizard.guide.unknownMachine')
+  const healthError = healthPolicyError(draft, en.value)
+  if (healthError) errors['options.health_check'] = healthError
+  return errors
+})
 const missing = computed(() => validation.value.missing)
 const hasLocalValidationErrors = computed(() => Object.keys(localErrors.value).length > 0)
 
@@ -1383,14 +1409,14 @@ const createSummary = computed(() => {
   const isWeb = draft.kind === 'web'
   const rangeEnd = draft.port_range_enabled && draft.listen_port_end ? '-' + draft.listen_port_end : ''
   const access = isWeb
-    ? composeFrontendUrl(draft.frontend_protocol, draft.frontend_host)
+    ? safeChangeText(composeFrontendUrl(draft.frontend_protocol, draft.frontend_host))
     : [formatServiceProtocol(draft.protocol), String(draft.listen_port || '') + rangeEnd].join(' ')
   const backends = candidateInput.value.backends || []
   const first = backends[0]
   if (first) {
     const address = first.plugin_provider
       ? [first.plugin_provider.provider_id, first.plugin_provider.instance_id].join(' · ')
-      : (first.url || [first.host, first.port].join(':'))
+      : (safeChangeText(first.url) || [first.host, first.port].join(':'))
     const target = backends.length > 1 ? t('serviceCenter.common.multipleBackends', { first: address, count: backends.length }) : address
     items.push({
       key: 'mapping',
@@ -1418,7 +1444,7 @@ const createSummary = computed(() => {
       })
     }
   }
-  const previewCert = props.preview?.plan?.certificate
+  const previewCert = confirmedPlan.value?.plan?.certificate || props.preview?.plan?.certificate
   if (previewCert?.domain && (previewCert.action === 'reuse' || previewCert.action === 'issue')) {
     items.push({
       key: 'certificate',
@@ -1434,7 +1460,7 @@ const createSummary = computed(() => {
       value: t(draft.frontend_protocol === 'https://' ? 'serviceWizard.guide.autoHttps' : 'serviceWizard.guide.httpWarning')
     })
   }
-  const previewListener = props.preview?.plan?.listener
+  const previewListener = confirmedPlan.value?.plan?.listener || props.preview?.plan?.listener
   if (previewListener?.action) {
     const actionKey = `serviceWizard.confirmStep.listenerActions.${previewListener.action}`
     const actionText = t(actionKey)
@@ -1523,13 +1549,9 @@ function resetDraft() {
 
 function emitConfirmedSave() {
   if (hasLocalValidationErrors.value || missing.value.length > 0) return
-  const input = draftToServiceInput(draft, { includeCutover: diff.value.hasNodeMove })
-  const payload = {
-    input,
-    diff: diff.value,
-    isMetaOnly: diff.value.isMetaOnly,
-    patch: diff.value.isMetaOnly ? { name: input.name, tags: input.tags } : null
-  }
+  const payload = prepareServiceEdit(baselineService.value, draft, diff.value)
+  payload.version = baselineService.value?.version
+  payload.planToken = confirmedPlan.value?.plan_token
   confirmModalOpen.value = false
   changesOpen.value = false
   emit('save', payload)
@@ -1539,12 +1561,73 @@ function emitCreate() {
   if (hasLocalValidationErrors.value || missing.value.length > 0) return
   confirmModalOpen.value = false
   emit('submit', {
+    planToken: confirmedPlan.value?.plan_token,
     input: draftToServiceInput(draft, { includeCutover: false }),
     draft
   })
 }
 
+function rebase() {
+  if (!latest.value) return
+  const next = rebaseDraft(baselineService.value, latest.value, draft)
+  baselineService.value = latest.value
+  baselineSnapshot.value = JSON.stringify(draftFromServiceView(latest.value))
+  replaceDraft(next)
+  confirmModalOpen.value = false
+  emit('reset')
+}
+
+function acceptSaved(view) {
+  if (!view?.version || view.id !== props.service?.id) return
+  baselineService.value = view
+  replaceDraft(draftFromServiceView(view))
+  baselineSnapshot.value = takeSnapshot()
+}
+
+let checkSeq = 0
+watch([confirmModalOpen, candidateInput, () => draft.cutover_mode], async ([open]) => {
+  const seq = ++checkSeq
+  checkError.value = ''
+  checking.value = false
+  conflictRows.value = null
+  latest.value = null
+  confirmedPlan.value = null
+  if (!open) return
+  const edit = props.mode === 'edit'
+  const base = baselineService.value
+  if (edit && !base?.version) return
+  checking.value = true
+  try {
+    const change = edit ? prepareServiceEdit(base, draft, diff.value) : null
+    const result = edit
+      ? await previewService(change.patch || change.input, { id: base.id, version: base.version, action: change.isMetaOnly ? 'patch' : undefined })
+      : props.preview?.valid ? props.preview : await props.confirmPreview?.(candidateInput.value)
+    if (seq !== checkSeq) return
+    if (result?.valid === false || (edit && !result?.plan_token)) {
+      checkError.value = safeChangeText(result?.errors?.[0]?.message) || protectionError(null, en.value)
+      return
+    }
+    confirmedPlan.value = result
+  } catch (error) {
+    if (seq !== checkSeq) return
+    checkError.value = protectionError(error, en.value)
+    if (edit && (error?.status === 409 || error?.conflict)) {
+      try {
+        const current = await fetchService(base.id)
+        if (seq !== checkSeq || !current?.version || current.version === base.version) return
+        latest.value = current
+        conflictRows.value = buildHumanReadableChanges(computeServiceDiff(
+          draftToServiceInput(draftFromServiceView(current)), candidateInput.value
+        ), { t, agents: knownAgents.value })
+      } catch { /* Keep the original draft if access was lost. */ }
+    }
+  } finally {
+    if (seq === checkSeq) checking.value = false
+  }
+})
+
 function handleConfirm() {
+  if (checking.value || checkError.value) return
   if (props.mode === 'edit') emitConfirmedSave()
   else emitCreate()
 }
@@ -1588,6 +1671,7 @@ defineExpose({
   confirmModalOpen,
   toggleChanges,
   getInput: () => draftToServiceInput(draft, { includeCutover: diff.value.hasNodeMove }),
+  acceptSaved,
   resetDraft,
   submit: handlePrimarySubmit,
   confirm: handleConfirm,

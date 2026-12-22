@@ -185,10 +185,10 @@ function localSpecialServices(nextId) {
       enabled: true,
       tags: ['media', 'emby'],
       entry: { frontend_url: 'https://media.example.com', redirect_http_to_https: true, redirect_http_status: 301 },
-      backends: [{ url: 'http://127.0.0.1:8096' }],
+      backends: [{ url: 'http://127.0.0.1:8096' }, { url: 'http://[2001:db8:1:2:3:4:5:6]:8096' }],
       load_balancing: { strategy: 'adaptive' },
       routing: { path_mode: 'auto' },
-      options: { proxy_redirect: true },
+      options: { proxy_redirect: true, health_check: { path: '/health', interval_seconds: 30, timeout_seconds: 3, failures: 3, recoveries: 2, isolate: true } },
       revision: 3,
       state: {
         certificate: { state: 'ready', certificate_id: 1, domain: 'media.example.com', checked_at: SEED_TIME },
@@ -633,6 +633,7 @@ function present(service) {
   const path = pathView(service)
   const view = {
     ...clone(service),
+    version: mockVersion(service),
     entry_agent_platform: entryPlatform,
     observed_rtt_ms: path.observed_rtt_ms,
     ...(path.performance_hint ? { performance_hint: path.performance_hint } : {}),
@@ -641,6 +642,16 @@ function present(service) {
     path,
     nodes: nodes.map((n) => ({ ...n, platform: agentPlatform(agentById(n.agent_id)) })),
     checks
+  }
+  if (service.options?.health_check) {
+    const sample = { checked_at: SEED_TIME, last_success: SEED_TIME, changed_at: SEED_TIME, latency_ms: 8, state: 'healthy', status_code: 200 }
+    const targets = service.backends.map((_, backend) => {
+      const failed = backend === 1
+      const current = failed ? { ...sample, state: 'unhealthy', reason: 'unexpected_status', status_code: 503, started_at: SEED_TIME, last_failure: SEED_TIME } : sample
+      return { ...current, backend, isolated: failed && service.options.health_check.isolate, event_id: failed ? 'health-demo-1' : '', timeline: [current] }
+    })
+    const unhealthy = targets.filter(item => item.state === 'unhealthy').length
+    view.health = { targets, agent_id: service.entry_agent_id, healthy: targets.length - unhealthy, unhealthy, unknown: 0, state: unhealthy ? 'degraded' : 'healthy' }
   }
   delete view.state?.mock_pending
   delete view.state?.mock_changed
@@ -958,6 +969,7 @@ let mockOperationCounter = 0
 // Revision-producing writes answer like the 202 envelope: an accepted
 // operation on the affected nodes; metadata writes have no operation.
 function mutationResult(service, { plan = null, revision = true } = {}) {
+  service.version = 'mock-' + service.id + '-' + ++mockVersionCounter
   const view = present(service)
   if (!revision) {
     return { service: view, operation: null, service_operation: null, plan, warnings: plan?.warnings || [], replayed: false, no_op: false }
@@ -1041,13 +1053,75 @@ export async function fetchService(id) {
   return present(findStored(id))
 }
 
+let mockVersionCounter = 0
+const historyRows = new Map()
+
+function mockVersion(service) {
+  return service.version || 'mock-' + service.id + '-base'
+}
+
+function mockHistoryRow(service, source = 'panel') {
+  const config = clone(service)
+  delete config.state
+  delete config.options?.basic_auth
+  delete config.options?.custom_headers
+  delete config.options?.response_headers
+  return {
+    version: mockVersion(service), action: 'service.update', source, actor: 'demo', created_at: service.updated_at || SEED_TIME,
+    status: 'applied', changed_fields: ['name'], restorable: true, config,
+    nodes: [{ agent_id: service.entry_agent_id, revision: service.revision, state: 'applied' }]
+  }
+}
+
+function mockHistory(service) {
+  if (!historyRows.has(service.id)) {
+    const previous = mockHistoryRow(service, 'mcp')
+    previous.config.name += ' (v1)'
+    previous.version += '-previous'
+    historyRows.set(service.id, [previous])
+  }
+  return historyRows.get(service.id)
+}
+
+function beforeMockChange(stored, options) {
+  if (options.version && options.version !== mockVersion(stored)) throw mockHttpError(409, 'service_version_conflict', 'Version changed')
+  mockHistory(stored).unshift(mockHistoryRow(stored))
+}
+
+export async function fetchServiceHistory(id) {
+  const stored = findStored(id)
+  const current = { ...mockHistoryRow(stored), restorable: false, reason: 'current_version' }
+  return { current_version: mockVersion(stored), items: [current, ...mockHistory(stored)], can_restore: true }
+}
+
+export async function restoreService(id, version, options = {}) {
+  const stored = findStored(id)
+  const target = version === 'unpublished' ? { enabled: false } : mockHistory(stored).find(row => row.version === version)?.config
+  if (!target) throw notFound()
+  if (options.preview) return previewService(target, { id, action: 'patch', version: options.version })
+  if (version === 'unpublished') return patchService(id, target, options)
+  return updateService(id, target, options)
+}
+
 export async function previewService(input = {}, options = {}) {
   await mockLatency(500)
   const previous = options.id ? findStored(options.id) : null
+  if (options.version && options.version !== mockVersion(previous)) throw mockHttpError(409, 'service_version_conflict', 'Version changed')
+  if (options.action) {
+    input = { ...previous, ...input }
+    if (['enable', 'disable'].includes(options.action)) input.enabled = options.action === 'enable'
+  }
   const { errors, conflicts } = validateInput(input, previous?.id)
   const all = [...conflicts, ...errors]
   if (all.length) return { valid: false, errors: all, plan: null }
-  return { valid: true, errors: [], plan: buildPlan(input, previous) }
+  return {
+    valid: true, errors: [], plan: buildPlan(input, previous), plan_token: 'preview-demo',
+    version: previous ? mockVersion(previous) : '',
+    impact: {
+      before: previous ? mockHistoryRow(previous).config : null, after: input,
+      affected_agents: [input.entry_agent_id], connection_impact: previous?.enabled && !input.enabled
+    }
+  }
 }
 
 export async function preflightService(input = {}, options = {}) {
@@ -1223,6 +1297,7 @@ export async function updateService(id, input = {}, options = {}) {
     const stored = findStored(id)
     const { errors, conflicts } = validateInput(input, stored.id)
     rejectInvalid(errors, conflicts)
+    beforeMockChange(stored, options)
     const plan = buildPlan(input, stored)
     const previousConfig = clone(stored)
     const next = storedFromInput(input, stored)
@@ -1247,6 +1322,7 @@ export async function patchService(id, patch = {}, options = {}) {
   await mockLatency(300)
   return withIdempotency(options, () => {
     const stored = findStored(id)
+    beforeMockChange(stored, options)
     let revision = false
     if (patch.name != null) stored.name = text(patch.name)
     if (Array.isArray(patch.tags)) stored.tags = patch.tags.map(text).filter(Boolean)
@@ -1273,6 +1349,7 @@ export async function deleteService(id, options = {}) {
   await mockLatency(400)
   return withIdempotency(options, () => {
     const stored = findStored(id)
+    beforeMockChange(stored, options)
     stored.state = {
       ...(stored.state || {}),
       deletion: { pending: true, requested_at: nowISO(), retained: [] }
@@ -1290,6 +1367,7 @@ export async function retryService(id, options = {}) {
   await mockLatency(400)
   return withIdempotency(options, () => {
     const stored = findStored(id)
+    beforeMockChange(stored, options)
     stored.state = { ...(stored.state || {}), mock_pending: true }
     if (stored.state.certificate?.state === 'error') {
       stored.state.certificate = { ...stored.state.certificate, state: 'issuing', last_error: '' }
@@ -1311,6 +1389,7 @@ export async function completeServiceCutover(id, options = {}) {
   await mockLatency(400)
   return withIdempotency(options, () => {
     const stored = findStored(id)
+    beforeMockChange(stored, options)
     requireCutover(stored)
     stored.state.cutover = { ...stored.state.cutover, phase: 'retiring' }
     settleLater(stored, () => { delete stored.state.cutover })
@@ -1322,6 +1401,7 @@ export async function cancelServiceCutover(id, options = {}) {
   await mockLatency(400)
   return withIdempotency(options, () => {
     const stored = findStored(id)
+    beforeMockChange(stored, options)
     requireCutover(stored)
     const previous = stored.state.cutover.previous?.config
     if (previous?.entry_agent_id) stored.entry_agent_id = previous.entry_agent_id
@@ -1368,14 +1448,14 @@ export async function batchServices(action, ids, options = {}) {
   for (const id of body.ids) {
     try {
       let result
-      if (body.action === 'delete') result = await deleteService(id)
-      else result = await patchService(id, { enabled: body.action === 'enable' })
+      const version = options.versions?.[id]
+      if (body.action === 'delete') result = await deleteService(id, { version })
+      else result = await patchService(id, { enabled: body.action === 'enable' }, { version })
       items.push({ id, ok: true, error: '', fields: [], service: result.service, operation: result.service_operation })
     } catch (error) {
       items.push({ id, ok: false, error: error.message, fields: error.fields || [], service: null, operation: null })
     }
   }
-  void options
   return {
     action: body.action,
     items,

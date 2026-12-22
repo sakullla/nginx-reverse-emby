@@ -22,6 +22,10 @@ export default {
       upgradeBody: '请在节点页完成升级，再检查服务是否生效。',
       offlineTitle: '节点不可用',
       offlineBody: '{node} 离线或已移除。请检查这台机器。',
+      backendHealthTitle: '后端健康检查异常',
+      backendHealthBody: '有 {count} 个后端异常，请核对检查时间线。',
+      backendUnknownTitle: '后端状态待确认',
+      backendUnknownBody: '有 {count} 个目标尚无有效检查结果，请查看节点状态。',
       cutoverTitle: '正在切换入口',
       cutoverBody: '旧入口仍在服务。先验证新入口，再完成切换。',
       cutoverErrorTitle: '入口切换未完成',
@@ -452,6 +456,7 @@ export default {
       dangerTitle: '删除服务',
       dangerDesc: '停止所有入口并清理该服务专用的资源，删除前会列出影响。',
       tabs: {
+        history: '变更历史',
         overview: '概览',
         settings: '设置',
         activity: '流量与日志',

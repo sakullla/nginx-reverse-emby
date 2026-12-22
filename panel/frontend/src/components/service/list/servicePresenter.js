@@ -468,7 +468,9 @@ export function serviceGuidance(service, t, locale) {
   const waiting = nodes.find(n => n.state === 'pending')
   if (waiting) return guide('waiting', 'info', { node: waiting.name || waiting.agent_id })
   if (cert.state === 'pending') return guide('certificate', 'info')
-  const probe = serviceProbe(service)
+  if (service.health?.unhealthy) return guide('backendHealth', 'danger', { count: service.health.unhealthy })
+  if (service.health?.unknown) return guide('backendUnknown', 'warning', { count: service.health.unknown })
+  const probe = service.health ? null : serviceProbe(service)
   if (probe?.failed || probe?.timeout) {
     return guide(probe.timeout ? 'timeout' : 'probe', probe.timeout ? 'warning' : 'danger', {
       node: serviceNodeName(service, probe.agentId) || t('serviceCenter.fields.entryNode'),
@@ -519,6 +521,9 @@ export function serviceAttentionSummary(service = {}, t) {
       return serviceCanRetry(service) ? notice('retry', 'serviceCenter.actions.retry') : notice('detail', 'serviceWizard.actions.viewService')
     case 'offline':
       return notice('detail', 'serviceWizard.actions.viewService', guide.text)
+    case 'backendHealth':
+    case 'backendUnknown':
+      return notice('detail', 'serviceCenter.detail.tabs.diagnostics', guide.text)
     case 'timeout':
     case 'partial':
     case 'probe':

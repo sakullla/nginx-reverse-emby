@@ -324,6 +324,7 @@ const baseMessages = {
     pageDesc: '按任务管理偏好、备份恢复、网络出口、告警通知与系统信息',
     navLabel: '设置',
     tabs: {
+      mcp: 'AI 与 MCP',
       preferences: '偏好',
       backup: '备份恢复',
       egress: '网络出口',
@@ -456,6 +457,8 @@ const baseMessages = {
         bark: 'Bark 推送'
       },
       events: {
+        'service.backend_unhealthy': '服务后端异常',
+        'service.backend_recovered': '服务后端恢复',
         'node.offline': '节点离线',
         'node.recovered': '节点恢复在线',
         'traffic.quota_warning': '流量配额预警',

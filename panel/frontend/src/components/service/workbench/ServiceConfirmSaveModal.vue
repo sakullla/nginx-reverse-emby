@@ -109,16 +109,30 @@
         <span class="svc-confirm__note">{{ t('serviceFields.editor.diff.metaOnlyNotice') }}</span>
       </div>
       </template>
+      <BaseCallout v-if="checkError" tone="warning" role="alert">
+        {{ checkError }}
+        <template v-if="conflict">
+          <strong>{{ en ? 'Current → Draft' : '当前值 → 草稿' }}</strong>
+          <div v-for="row in conflict" :key="row.key">{{ row.label }} · {{ row.beforeText }} → {{ row.afterText }}</div>
+          <div>{{ en ? 'Keep edited fields on top of the latest version and review again.' : '只保留你改过的字段，合并最新配置后再次确认。' }}</div>
+        </template>
+      </BaseCallout>
+      <div v-else-if="checking" role="status">{{ en ? 'Checking impact…' : '正在校验影响范围…' }}</div>
+      <ServiceImpact v-else :impact="impact" />
     </div>
 
     <template #footer>
       <BaseButton variant="secondary" :disabled="loading" @click="$emit('update:modelValue', false)">
         {{ t('common.cancel') }}
       </BaseButton>
+      <BaseButton v-if="conflict" variant="primary" data-testid="review-latest" @click="$emit('rebase')">
+        {{ en ? 'Merge and review' : '合并并复核' }}
+      </BaseButton>
       <BaseButton
+        v-else
         variant="primary"
-        :loading="loading"
-        :disabled="!isCreate && !diff.hasChanges"
+        :loading="loading || checking"
+        :disabled="Boolean(checkError) || checking || (!isCreate && !diff.hasChanges)"
         data-testid="confirm-save-btn"
         @click="$emit('confirm')"
       >
@@ -130,11 +144,16 @@
 
 <script setup>
 import { computed } from 'vue'
+import ServiceImpact from '../editor/ServiceImpact.vue'
 import { BaseBadge, BaseButton, BaseCallout, BaseField, BaseModal } from '../../base'
 import { buildHumanReadableChanges } from '../editor/serviceDiff'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
+  impact: Object,
+  checking: Boolean,
+  checkError: String,
+  conflict: Array,
   modelValue: { type: Boolean, required: true },
   // create: what will be published (summary); edit: what changes (diff).
   mode: { type: String, default: 'edit' },
@@ -149,9 +168,9 @@ const props = defineProps({
   loading: { type: Boolean, default: false }
 })
 
-defineEmits(['update:modelValue', 'update:cutoverMode', 'confirm'])
+defineEmits(['update:modelValue', 'update:cutoverMode', 'confirm', 'rebase'])
 
-const { t } = useI18n()
+const { t, isEnglish: en } = useI18n()
 
 const isCreate = computed(() => props.mode === 'create')
 

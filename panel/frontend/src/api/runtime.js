@@ -25,11 +25,14 @@ import {
   normalizeRelayListenerOption,
   normalizeTrafficSummaries
 } from './listContracts.js'
+export { mcpAdmin } from './mcp.js'
 export { consumeAgentMonitorStream } from './agentMonitor'
 export {
   fetchServicesPage,
   fetchAllServices,
   fetchService,
+  fetchServiceHistory,
+  restoreService,
   previewService,
   preflightService,
   createService,

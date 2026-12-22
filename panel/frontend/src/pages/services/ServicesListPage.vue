@@ -534,6 +534,7 @@
       </div>
     </template>
 
+    <ServiceActionPreview ref="actionPreview" />
     <ServiceDeleteModal
       :services="deleteTargets"
       :submitting="deleteSubmitting"
@@ -555,6 +556,8 @@
 </template>
 
 <script setup>
+import ServiceActionPreview from '../../components/service/editor/ServiceActionPreview.vue'
+import { writeOptions, batchInput, serviceActionInput } from '../../components/service/editor/serviceChanges'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
@@ -782,6 +785,7 @@ const batchMutation = useBatchServices()
 const togglingId = ref(null)
 const retryingId = ref(null)
 const bulkMode = ref(false)
+const actionPreview = ref(null)
 const selectedIds = ref([])
 const batchFailureNotice = ref(null)
 const deleteTargets = ref(null)
@@ -1073,7 +1077,9 @@ function goToTraffic(service) {
 async function handleToggleEnabled(service, enabled) {
   togglingId.value = service.id
   try {
-    await patchMutation.mutateAsync({ id: service.id, patch: { enabled } })
+    const token = await actionPreview.value.review(service, enabled ? 'enable' : 'disable')
+    if (token === null) return
+    await patchMutation.mutateAsync({ id: service.id, patch: { enabled }, ...writeOptions(service, token) })
   } catch {
     // usePatchService already shows the error; the row keeps the server state.
   } finally {
@@ -1085,7 +1091,8 @@ async function handleRetryService(service) {
   if (!service || retryingId.value === service.id) return
   retryingId.value = service.id
   try {
-    await retryMutation.mutateAsync(service.id)
+    const token = await actionPreview.value.review(service, 'retry')
+    if (token !== null) await retryMutation.mutateAsync(serviceActionInput(service, token))
   } catch {
     // useRetryService already shows the error.
   } finally {
@@ -1194,7 +1201,9 @@ async function runBatchAction(action) {
   if (!selectedIds.value.length) return
   batchFailureNotice.value = null
   try {
-    const result = await batchMutation.mutateAsync({ action, ids: [...selectedIds.value] })
+    const targets = selectedIds.value.map(id => items.value.find(item => item.id === id)).filter(Boolean)
+    if (!targets.length || await actionPreview.value.review(targets, action) === null) return
+    const result = await batchMutation.mutateAsync(batchInput(action, targets))
     if (result?.failed > 0) {
       const failedIds = (result.items || []).filter((item) => !item.ok).map((item) => item.id)
       if (failedIds.length) {
@@ -1234,12 +1243,12 @@ async function confirmDelete() {
   deleteError.value = ''
   try {
     if (list.length === 1) {
-      await deleteMutation.mutateAsync(list[0].id)
+      await deleteMutation.mutateAsync(serviceActionInput(list[0]))
       if (bulkMode.value) exitBulkMode()
       messageStore.success(t('serviceCenter.delete.startedToast'))
       closeDeleteModal()
     } else {
-      const result = await batchMutation.mutateAsync({ action: 'delete', ids: list.map((item) => item.id) })
+      const result = await batchMutation.mutateAsync(batchInput('delete', list))
       if (result?.failed > 0) {
         const failedIds = (result.items || []).filter((item) => !item.ok).map((item) => item.id)
         if (failedIds.length) selectedIds.value = failedIds

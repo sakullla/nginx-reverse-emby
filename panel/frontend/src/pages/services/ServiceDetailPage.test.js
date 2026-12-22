@@ -92,6 +92,7 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../../api', () => ({
+  fetchServiceHistory: async () => ({ items: [], can_restore: true }),
   fetchService: (...args) => mocks.fetchService(...args),
   fetchAllServices: (...args) => mocks.fetchAllServices(...args),
   fetchAgents: (...args) => mocks.fetchAgents(...args),
@@ -378,13 +379,13 @@ describe('ServiceDetailPage', () => {
     await nextTick()
   }
 
-  it('shows four tabs, header actions, opens unified ServiceWorkbenchDrawer on Edit Config and Clone from more menu', async () => {
+  it('shows five tabs, header actions, opens unified ServiceWorkbenchDrawer on Edit Config and Clone from more menu', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
     const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs.map((tab) => tab.get('.base-tabs__label').text())).toEqual(['概览', '设置', '流量与日志', '诊断'])
+    expect(tabs.map((tab) => tab.get('.base-tabs__label').text())).toEqual(['概览', '设置', '流量与日志', '诊断', '变更历史'])
     // Only the cutover is pending. Historical probes are not active incidents.
     expect(tabs[3].get('.base-tabs__badge').text()).toBe('1')
 
@@ -956,7 +957,7 @@ describe('ServiceDetailPage', () => {
     expect(mocks.diagnoseService).toHaveBeenCalledWith(1)
   })
 
-  it('renders all 4 tabs, edit/clone drawers, delete modal, and error state in en-US with zero leaked Chinese', async () => {
+  it('renders all 5 tabs, edit/clone drawers, delete modal, and error state in en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()
     await flushPromises()
@@ -964,7 +965,7 @@ describe('ServiceDetailPage', () => {
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs).toHaveLength(4)
+    expect(tabs).toHaveLength(5)
     for (let index = 0; index < tabs.length; index += 1) {
       await openTab(wrapper, index)
       if (index === 3) {

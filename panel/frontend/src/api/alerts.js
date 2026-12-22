@@ -9,6 +9,8 @@ export const ALERT_CHANNEL_TYPES = [
 ]
 
 export const ALERT_EVENT_TYPES = [
+  { id: 'service.backend_unhealthy', label: '服务后端异常' },
+  { id: 'service.backend_recovered', label: '服务后端恢复' },
   { id: 'node.offline', label: '节点离线' },
   { id: 'node.recovered', label: '节点恢复在线' },
   { id: 'traffic.quota_warning', label: '流量配额预警' },

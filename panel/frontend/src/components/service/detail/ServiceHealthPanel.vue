@@ -215,7 +215,7 @@ const appliedNodeCount = computed(() => nodes.value.filter((node) => (
   && (node?.applied_revision ?? 0) >= (node?.required_revision ?? 0)
 )).length)
 
-const issues = computed(() => serviceIssues(props.service))
+const issues = computed(() => serviceIssues(props.service).filter(item => item.kind !== 'backend_health'))
 const pendingCount = computed(() => issues.value.filter(issue => issue.state === 'pending').length)
 const syncIssueCount = computed(() => issues.value.length - pendingCount.value)
 const hasSyncAlert = computed(() => (

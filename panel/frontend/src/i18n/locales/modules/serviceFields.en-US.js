@@ -391,6 +391,8 @@ export default {
       }
     },
     diffFields: {
+      healthCheck: 'Scheduled health checks',
+      isolate: 'Isolation',
       name: 'Service Name',
       tags: 'Tags',
       enabled: 'Enabled State',

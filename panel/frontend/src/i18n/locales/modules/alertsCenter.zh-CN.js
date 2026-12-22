@@ -35,6 +35,7 @@ export default {
       receiveAllEventsDesc: '开启后自动订阅所有节点、流量与证书异常事件',
       selectGroupAll: '全选本组',
       eventGroups: {
+        service: '后端健康',
         node: '节点状态',
         traffic: '流量配额',
         certPki: '证书与 PKI'
@@ -89,6 +90,8 @@ export default {
         bark: '快速向 iOS 设备推送 Bark 强提醒通知'
       },
       eventDescriptions: {
+        'service.backend_unhealthy': '目标连续失败达到服务设定的阈值',
+        'service.backend_recovered': '目标连续成功达到服务设定的恢复阈值',
         'node.offline': '节点心跳超时或失联时触发',
         'node.recovered': '离线节点重新恢复在线连接',
         'traffic.quota_warning': '流量使用达到预设预警阈值',

@@ -232,6 +232,9 @@ export function normalizeServicePreview(data = {}) {
   const preview = data?.preview && typeof data.preview === 'object' ? data.preview : data
   return {
     valid: preview?.valid === true,
+    ...(preview?.version && { version: text(preview.version) }),
+    ...(preview?.impact && { impact: preview.impact }),
+    ...(preview?.plan_token && { plan_token: text(preview.plan_token) }),
     errors: arrayOf(preview?.errors).map((item) => ({ field: text(item?.field), message: text(item?.message) })),
     plan: preview?.plan && typeof preview.plan === 'object' ? preview.plan : null
   }

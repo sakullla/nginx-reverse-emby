@@ -159,6 +159,7 @@ export function createEmptyDraft(kind = 'web', { entryAgentId = '' } = {}) {
     relay_public_host: '',
     egress_profile_id: '',
 
+    health_check: null,
     // Web options
     basic_auth: {
       enabled: false,
@@ -281,6 +282,7 @@ export function draftFromServiceView(view = {}) {
   draft.egress_profile_id = input.egress_profile_id != null ? String(input.egress_profile_id) : ''
 
   const options = input.options || {}
+  if (options.health_check) draft.health_check = clone(options.health_check)
   if (options.basic_auth) {
     draft.basic_auth = {
       enabled: options.basic_auth.enabled === true,
@@ -654,6 +656,16 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
     (input.routing.path_mode === 'relay' || (input.routing.path_mode === 'custom' && cleanLayers.length > 0))
   if (draft.relay_obfs && canObfs) {
     input.routing.relay_obfs = true
+  }
+
+  if (draft.health_check) {
+    const { path, expected_status, interval_seconds, timeout_seconds, failures, recoveries, isolate } = draft.health_check
+    input.options.health_check = {
+      interval_seconds: Number(interval_seconds), timeout_seconds: Number(timeout_seconds),
+      failures: Number(failures), recoveries: Number(recoveries), isolate: Boolean(isolate),
+      ...(kind === 'web' && path && { path }),
+      ...(kind === 'web' && expected_status && { expected_status: Number(expected_status) })
+    }
   }
 
   // Egress profile

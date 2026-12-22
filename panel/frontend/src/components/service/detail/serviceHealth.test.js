@@ -4,6 +4,16 @@ import { deliveryServiceLink, serviceTimeContext } from './serviceContext'
 import { normalizeServicePreflight } from '../../../api/serviceModel'
 
 describe('service evidence', () => {
+  it('allows the detail page to wait for the service response', () => {
+    expect(serviceIssues(null)).toEqual([])
+  })
+
+  it('uses ongoing evidence instead of old reachability checks', () => {
+    const service = { backends: [{ url: 'http://a' }, { url: 'http://b' }], options: { health_check: {} } }
+    expect(serviceBackendCounts(service)).toEqual({ healthy: 0, failed: 0, unknown: 2 })
+    service.health = { healthy: 1, unhealthy: 1, unknown: 0 }
+    expect(serviceBackendCounts(service)).toEqual({ healthy: 1, failed: 1, unknown: 0 })
+  })
   it('uses the control plane issues when supplied, including an empty result', () => {
     expect(serviceIssues({ issues: [], nodes: [{ state: 'failed' }] })).toEqual([])
   })

@@ -76,7 +76,7 @@ describe('serviceDiff', () => {
     expect(moveDiff.requiresConfirm).toBe(true)
   })
 
-  it('converts all 25 tracked fields into human-readable zh-CN and en-US changes with zero raw keys, JSON blobs, password leaks, or CJK leaks in en-US', () => {
+  it('converts all tracked fields into human-readable zh-CN and en-US changes with zero raw keys, JSON blobs, password leaks, or CJK leaks in en-US', () => {
     const before = baseWebInput()
     const after = {
       kind: 'web',
@@ -97,6 +97,7 @@ describe('serviceDiff', () => {
       load_balancing: { strategy: 'round_robin' },
       routing: { path_mode: 'custom', relay_layers: [[1], [2]], relay_obfs: true, relay_listen_port: 40001 },
       options: {
+        health_check: { path: '/health', interval_seconds: 60, timeout_seconds: 4, failures: 2, recoveries: 1, isolate: true },
         basic_auth: { enabled: true, realm: 'Private', users: [{ username: 'alice', password: 'TOP-SECRET-PASSWORD' }] },
         custom_headers: [{ name: 'X-Tenant', value: 'alpha' }],
         response_headers: [{ name: 'X-Powered-By', value: '', operation: 'delete' }],

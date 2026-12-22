@@ -91,7 +91,7 @@ describe('SettingsPage', () => {
 
     expect(wrapper.find('[data-testid="panel-preferences"]').exists()).toBe(true)
     const navButtons = wrapper.findAll('.settings-nav__item')
-    expect(navButtons).toHaveLength(5)
+    expect(navButtons).toHaveLength(6)
     for (const btn of navButtons) {
       expect(btn.attributes('type')).toBe('button')
     }
@@ -110,6 +110,7 @@ describe('SettingsPage', () => {
       'settings-nav-backup',
       'settings-nav-egress',
       'settings-nav-alerts',
+      'settings-nav-mcp',
       'settings-nav-about'
     ])
     for (const item of items) {
@@ -390,9 +391,9 @@ describe('SettingsPage', () => {
     await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"]').trigger('click')
     await wrapper.get('[data-testid="cooldown-preset-btn"][data-cooldown="900"]').trigger('click')
 
-    // Switch off "receive all events" to reveal 3 themed groups
+    // Switch off "receive all events" to reveal the four themed groups
     await wrapper.get('[data-testid="alert-receive-all-toggle"]').trigger('click')
-    expect(wrapper.findAll('[data-testid="alert-event-group"]')).toHaveLength(3)
+    expect(wrapper.findAll('[data-testid="alert-event-group"]')).toHaveLength(4)
 
     // Toggle off the "traffic" group (which starts fully selected)
     await wrapper.get('[data-testid="alert-event-group-toggle"][data-group="traffic"]').trigger('click')
@@ -417,6 +418,8 @@ describe('SettingsPage', () => {
     )
     const sentEvents = alertsApi.createAlertChannel.mock.calls[0][0].events
     expect(sentEvents).toContain('node.offline')
+    expect(sentEvents).toContain('service.backend_unhealthy')
+    expect(sentEvents).toContain('service.backend_recovered')
     expect(sentEvents).not.toContain('traffic.quota_warning')
     expect(sentEvents).not.toContain('traffic.quota_blocked')
   })

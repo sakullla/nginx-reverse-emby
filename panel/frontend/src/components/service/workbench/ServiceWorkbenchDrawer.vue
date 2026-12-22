@@ -26,6 +26,7 @@
       :loading="saving"
       :submit-error="submitError"
       :preview="previewData"
+      :confirm-preview="finalPreview"
       :preview-loading="previewLoading"
       in-drawer
       @draft-change="handleDraftChange"
@@ -103,7 +104,9 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'created', 'saved', 'view-service'])
 
-const { t } = useI18n()
+import { protectionError } from '../editor/serviceChanges'
+
+const { t, isEnglish: en } = useI18n()
 
 function resolveOptionalRouter() {
   try {
@@ -306,7 +309,12 @@ function handleDraftChange(payload) {
   }
 }
 
-async function handleCreateSubmit({ input }) {
+function finalPreview(input) {
+  clearPreviewTimer()
+  return previewMutation.mutateAsync({ input })
+}
+
+async function handleCreateSubmit({ input, planToken }) {
   if (saving.value) return
   clearPreviewTimer()
   saving.value = true
@@ -314,6 +322,7 @@ async function handleCreateSubmit({ input }) {
   try {
     const result = await createMutation.mutateAsync({
       input,
+      ...(planToken && { planToken }),
       idempotencyKey: idempotencyKey.value
     })
     createResult.value = result
@@ -326,6 +335,14 @@ async function handleCreateSubmit({ input }) {
       serverErrors.value = { ...error.fieldErrors }
       idempotencyKey.value = newServiceIdempotencyKey()
     } else {
+      if (error?.conflict) {
+        previewSeq += 1
+        previewData.value = null
+        previewLoading.value = false
+        idempotencyKey.value = newServiceIdempotencyKey()
+        submitError.value = protectionError(error, en.value)
+        return
+      }
       submitError.value = isUncertainPublish(error)
         ? t('serviceWizard.guide.timeout')
         : error?.message || String(error)
@@ -344,6 +361,7 @@ async function handleEditSave(payload) {
     if (payload.isMetaOnly && payload.patch) {
       result = await patchMutation.mutateAsync({
         id: activeService.value.id,
+        ...(payload.version && { version: payload.version, planToken: payload.planToken }),
         patch: payload.patch,
         idempotencyKey: idempotencyKey.value
       })
@@ -351,6 +369,7 @@ async function handleEditSave(payload) {
     } else {
       result = await updateMutation.mutateAsync({
         id: activeService.value.id,
+        ...(payload.version && { version: payload.version, planToken: payload.planToken }),
         input: payload.input,
         idempotencyKey: idempotencyKey.value
       })
@@ -364,7 +383,9 @@ async function handleEditSave(payload) {
       serverErrors.value = { ...error.fieldErrors }
       idempotencyKey.value = newServiceIdempotencyKey()
     } else {
-      submitError.value = error?.message || String(error)
+      submitError.value = error?.conflict
+        ? protectionError(error, en.value) + (en.value ? ' Reopen Save to compare.' : ' 再次点击保存可比较草稿。')
+        : error?.message || String(error)
     }
   } finally {
     saving.value = false

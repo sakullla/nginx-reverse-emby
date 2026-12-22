@@ -35,6 +35,7 @@ export default {
       receiveAllEventsDesc: 'Automatically subscribe to all node, traffic, and certificate anomaly events',
       selectGroupAll: 'Toggle group',
       eventGroups: {
+        service: 'Backend health',
         node: 'Node Health',
         traffic: 'Traffic Quotas',
         certPki: 'Certificates & PKI'
@@ -89,6 +90,8 @@ export default {
         bark: 'Send instant iOS push notifications via Bark server'
       },
       eventDescriptions: {
+        'service.backend_unhealthy': 'A target reached the service failure threshold',
+        'service.backend_recovered': 'A target reached the recovery threshold',
         'node.offline': 'Triggered when a node heartbeat times out',
         'node.recovered': 'Triggered when an offline node reconnects',
         'traffic.quota_warning': 'Triggered when traffic usage reaches warning threshold',

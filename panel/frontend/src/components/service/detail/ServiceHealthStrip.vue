@@ -213,6 +213,12 @@ const attentionItems = computed(() => {
       actionLabel: key === 'cutover' ? t('serviceCenter.actions.manageCutover') : t('serviceCenter.guide.progress')
     })
   }
+  if (['backendHealth', 'backendUnknown'].includes(key)) {
+    items.push({
+      key: 'backend-health', tone, text: t('serviceFields.diffFields.healthCheck'),
+      action: 'open', tab: 'diagnostics', actionLabel: t('serviceCenter.detail.tabs.diagnostics')
+    })
+  }
   if (key === 'probe') {
     items.push({
       key, tone, text: t('serviceCenter.fields.backends'),

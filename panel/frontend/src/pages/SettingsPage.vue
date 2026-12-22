@@ -8,6 +8,7 @@
         <SettingsDataMgmt v-else-if="activeTab === 'backup'" />
         <SettingsNetworkEgress v-else-if="activeTab === 'egress'" />
         <SettingsAlerts v-else-if="activeTab === 'alerts'" />
+        <SettingsMCP v-else-if="activeTab === 'mcp'" />
         <SettingsAbout v-else-if="activeTab === 'about'" />
       </div>
     </div>
@@ -18,6 +19,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PageHeader } from '../components/base'
+import SettingsMCP from '../components/settings/SettingsMCP.vue'
 import SettingsNav from '../components/settings/SettingsNav.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsDataMgmt from '../components/settings/SettingsDataMgmt.vue'
@@ -34,6 +36,7 @@ const TAB_ICONS = Object.freeze({
   backup: 'i-ph-database',
   egress: 'i-ph-arrow-square-out',
   alerts: 'i-ph-bell',
+  mcp: 'i-ph-plugs-connected',
   about: 'i-ph-info'
 })
 const TAB_IDS = Object.keys(TAB_ICONS)

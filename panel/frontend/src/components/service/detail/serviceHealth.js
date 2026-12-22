@@ -121,12 +121,24 @@ export function serviceIssues(service = {}) {
       agent_id: check.agent_id, check_index: index
     })
   }
+  for (const target of service?.health?.targets || []) {
+    if (target.state === 'healthy' && !target.stale) continue
+    issues.push({
+      kind: 'backend_health', agent_id: service.health.agent_id, backend: target.backend,
+      state: target.stale ? 'stale' : target.state === 'unhealthy' ? 'failed' : 'pending'
+    })
+  }
   return issues
 }
 
 // A network reply does not establish application health. Count explicit
 // health results separately from failed connections and unverified targets.
 export function serviceBackendCounts(service = {}) {
+  if (service.health) {
+    const { healthy = 0, unhealthy = 0, unknown = 0 } = service.health
+    return { healthy, failed: unhealthy, unknown }
+  }
+  if (service.options?.health_check) return { healthy: 0, failed: 0, unknown: service.backends?.length || 0 }
   const dial = service.path?.mode === 'relay' ? service.service_agent_id : service.entry_agent_id
   const latest = new Map()
   for (const check of service.checks || []) {

@@ -41,7 +41,11 @@ function servicePath(id, suffix = '') {
 function writeConfig(options = {}) {
   const config = { ...longRunningRequest }
   const key = text(options.idempotencyKey)
-  if (key) config.headers = { 'Idempotency-Key': key }
+  const headers = {}
+  if (key) headers['Idempotency-Key'] = key
+  if (options.version) headers['If-Match'] = JSON.stringify(text(options.version))
+  if (options.planToken) headers['If-Service-Plan'] = text(options.planToken)
+  if (Object.keys(headers).length) config.headers = headers
   return config
 }
 
@@ -100,13 +104,32 @@ export async function fetchService(id) {
 
 /** POST /services/preview: dry run, never persists. Pass { id } to preview an update. */
 export async function previewService(input, options = {}) {
-  const config = { ...longRunningRequest }
+  const config = writeConfig(options)
   const id = positiveInteger(options.id)
-  if (id) config.params = { id }
+  if (id) config.params = options.action ? { id, action: options.action } : { id }
   if (options.signal) config.signal = options.signal
   try {
     const { data } = await api.post('/services/preview', input || {}, config)
     return normalizeServicePreview(data)
+  } catch (error) {
+    return rethrowServiceError(error)
+  }
+}
+
+export async function fetchServiceHistory(id) {
+  try {
+    const { data } = await api.get(servicePath(id, '/history'))
+    return { ...data.history, can_restore: data.can_restore === true }
+  } catch (error) {
+    return rethrowServiceError(error)
+  }
+}
+
+export async function restoreService(id, target, options = {}) {
+  try {
+    const preview = options.preview === true
+    const { data } = await api.post(servicePath(id, '/restore'), { version: target, preview }, writeConfig(options))
+    return preview ? normalizeServicePreview(data) : normalizeServiceMutation(data)
   } catch (error) {
     return rethrowServiceError(error)
   }
@@ -215,6 +238,7 @@ export async function diagnoseService(id) {
 /** POST /services/batch { action, ids }. Items report their own ok/error/fields. */
 export async function batchServices(action, ids, options = {}) {
   const body = buildServiceBatchInput(action, ids)
+  if (options.versions) body.versions = options.versions
   try {
     const { data } = await api.post('/services/batch', body, writeConfig(options))
     return normalizeServiceBatchResult(data?.batch, body.action)

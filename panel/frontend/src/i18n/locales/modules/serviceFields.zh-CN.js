@@ -391,6 +391,8 @@ export default {
       }
     },
     diffFields: {
+      healthCheck: '周期健康检查',
+      isolate: '异常隔离',
       name: '服务名称',
       tags: '服务标签',
       enabled: '启停状态',

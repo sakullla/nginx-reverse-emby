@@ -218,7 +218,7 @@ export function useCreateService(options = {}) {
   const qc = useQueryClient()
   const notify = options.notify ?? 'auto'
   return useMutation({
-    mutationFn: ({ input, idempotencyKey } = {}) => api.createService(input, { idempotencyKey }),
+    mutationFn: ({ input, idempotencyKey, ...options } = {}) => api.createService(input, { idempotencyKey, ...options }),
     onSuccess: (result) => {
       invalidateServices(qc, result?.service?.id)
       if (notify !== false) messageStore.success(bilingual('服务已保存，等待生效', 'Service saved; waiting to take effect'))
@@ -232,7 +232,7 @@ export function useUpdateService(options = {}) {
   const qc = useQueryClient()
   const notify = options.notify ?? 'auto'
   return useMutation({
-    mutationFn: ({ id, input, idempotencyKey } = {}) => api.updateService(id, input, { idempotencyKey }),
+    mutationFn: ({ id, input, idempotencyKey, ...options } = {}) => api.updateService(id, input, { idempotencyKey, ...options }),
     onSuccess: (result, variables) => {
       invalidateServices(qc, variables?.id ?? result?.service?.id)
       if (notify !== false) messageStore.success(bilingual('服务已更新，等待生效', 'Service updated; waiting to take effect'))
@@ -246,7 +246,7 @@ export function usePatchService(options = {}) {
   const qc = useQueryClient()
   const notify = options.notify ?? 'auto'
   return useMutation({
-    mutationFn: ({ id, patch, idempotencyKey } = {}) => api.patchService(id, patch, { idempotencyKey }),
+    mutationFn: ({ id, patch, idempotencyKey, ...options } = {}) => api.patchService(id, patch, { idempotencyKey, ...options }),
     onSuccess: (_result, variables) => invalidateServices(qc, variables?.id),
     onError: (error) => reportError(error, bilingual('修改服务失败', 'Failed to change service'), notify)
   })
@@ -259,7 +259,7 @@ function serviceActionMutation(run, failureTitle, successText, options = {}) {
     mutationFn: (input) => {
       const id = serviceIdOf(input)
       const idempotencyKey = input && typeof input === 'object' ? input.idempotencyKey : undefined
-      return run(id, { idempotencyKey })
+      return run(id, { idempotencyKey, ...(input?.version && { version: input.version }), ...(input?.planToken && { planToken: input.planToken }) })
     },
     onSuccess: (_result, input) => {
       invalidateServices(qc, serviceIdOf(input))
@@ -326,7 +326,7 @@ export function useBatchServices(options = {}) {
   const qc = useQueryClient()
   const notify = options.notify ?? true
   return useMutation({
-    mutationFn: ({ action, ids, idempotencyKey } = {}) => api.batchServices(action, ids, { idempotencyKey }),
+    mutationFn: ({ action, ids, idempotencyKey, ...options } = {}) => api.batchServices(action, ids, { idempotencyKey, ...options }),
     onSuccess: (result) => {
       invalidateServices(qc)
       for (const item of result?.items || []) qc.invalidateQueries({ queryKey: [SERVICE_QUERY_KEY, String(item.id)] })

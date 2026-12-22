@@ -164,6 +164,8 @@
             @refresh="serviceQuery.refetch()"
           />
 
+          <ServiceMonitoring v-if="activeTab === 'overview'" :service="service" @refresh="serviceQuery.refetch()" />
+
           <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
           <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack">
             <ServiceSettingsEditor
@@ -198,6 +200,12 @@
             </SectionCard>
           </div>
 
+          <ServiceHistory
+            v-else-if="activeTab === 'history'"
+            :service="service"
+            @refresh="serviceQuery.refetch()"
+            @retry="handleRetry"
+          />
           <!-- Activity: traffic and access logs -->
           <div v-else-if="activeTab === 'activity'" class="service-detail-page__stack" data-testid="service-activity-tab">
             <SectionCard padding="md">
@@ -256,6 +264,7 @@
                 @refresh="serviceQuery.refetch()"
               />
             </SectionCard>
+            <ServiceMonitoring :service="service" @refresh="serviceQuery.refetch()" />
             <ServiceHealthPanel
               :service="service"
               :agents="agents"
@@ -287,8 +296,9 @@
       :focus-field="workbenchFocusField"
     />
 
+    <ServiceActionPreview ref="actionPreview" />
     <ServiceDeleteModal
-      :services="deleteOpen ? [service] : null"
+      :services="deleteOpen ? [deletingService] : null"
       :agents="agents"
       :submitting="deleteMutation.isPending.value"
       :error="deleteError"
@@ -365,7 +375,14 @@ import { useSystemInfo } from '../../hooks/useSystemInfo.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
 
-const VALID_TABS = ['overview', 'settings', 'activity', 'diagnostics']
+import ServiceActionPreview from '../../components/service/editor/ServiceActionPreview.vue'
+import ServiceMonitoring from '../../components/service/detail/ServiceMonitoring.vue'
+import ServiceHistory from '../../components/service/detail/ServiceHistory.vue'
+import { writeOptions, serviceActionInput, protectionError } from '../../components/service/editor/serviceChanges'
+const actionPreview = ref(null)
+const deletingService = ref(null)
+
+const VALID_TABS = ['overview', 'settings', 'activity', 'diagnostics', 'history']
 // Bookmarks from the former six-tab layout.
 const LEGACY_TABS = { traffic: 'activity', logs: 'activity', resources: 'diagnostics' }
 
@@ -661,7 +678,10 @@ const deleteError = ref('')
 async function handleToggleEnabled(enabled) {
   if (!service.value) return
   try {
-    await patchMutation.mutateAsync({ id: service.value.id, patch: { enabled } })
+    const target = service.value
+    const token = await actionPreview.value.review(target, enabled ? 'enable' : 'disable')
+    if (token === null) return
+    await patchMutation.mutateAsync({ id: target.id, patch: { enabled }, ...writeOptions(target, token) })
   } catch (err) {
     messageStore.error(err, t('serviceCenter.detail.loadErrorTitle'))
   }
@@ -669,17 +689,23 @@ async function handleToggleEnabled(enabled) {
 
 async function handleRetry() {
   if (!service.value) return
-  await retryMutation.mutateAsync(service.value.id)
+  const target = service.value
+  const token = await actionPreview.value.review(target, 'retry')
+  if (token !== null) await retryMutation.mutateAsync(serviceActionInput(target, token))
 }
 
 async function handleCompleteCutover() {
   if (!service.value) return
-  await completeCutoverMutation.mutateAsync(service.value.id)
+  const target = service.value
+  const token = await actionPreview.value.review(target, 'cutover/complete')
+  if (token !== null) await completeCutoverMutation.mutateAsync(serviceActionInput(target, token))
 }
 
 async function handleCancelCutover() {
   if (!service.value) return
-  await cancelCutoverMutation.mutateAsync(service.value.id)
+  const target = service.value
+  const token = await actionPreview.value.review(target, 'cutover/cancel')
+  if (token !== null) await cancelCutoverMutation.mutateAsync(serviceActionInput(target, token))
 }
 
 async function handleUpdateClientCheck(clientCheck) {
@@ -688,6 +714,7 @@ async function handleUpdateClientCheck(clientCheck) {
   try {
     await patchMutation.mutateAsync({
       id: service.value.id,
+      ...writeOptions(service.value),
       patch: { client_check: clientCheck }
     })
     messageStore.success(t('serviceCenter.detail.clientCheckUpdated'))
@@ -703,22 +730,28 @@ async function handleSaveSettings(payload) {
   savingSettings.value = true
   clearSettingsErrors()
   try {
+    const options = writeOptions({ version: payload.version }, payload.planToken)
+    let saved
     if (payload.isMetaOnly && payload.patch) {
-      await patchMutation.mutateAsync({ id: service.value.id, patch: payload.patch })
+      saved = await patchMutation.mutateAsync({ id: service.value.id, patch: payload.patch, ...options })
       messageStore.success(t('serviceCenter.detail.metaSaved'))
     } else {
-      await updateMutation.mutateAsync({ id: service.value.id, input: payload.input })
+      saved = await updateMutation.mutateAsync({ id: service.value.id, input: payload.input, ...options })
       messageStore.success(t('serviceCenter.detail.settingsSaved'))
     }
+    settingsEditorRef.value?.acceptSaved?.(saved?.service)
   } catch (err) {
     settingsErrors.value = err?.fieldErrors && typeof err.fieldErrors === 'object' ? { ...err.fieldErrors } : {}
-    settingsSubmitError.value = err?.message || ''
+    settingsSubmitError.value = err?.conflict
+      ? protectionError(err, locale.value === 'en-US') + (locale.value === 'en-US' ? ' Reopen Save to compare.' : ' 再次点击保存可比较草稿。')
+      : err?.message || ''
   } finally {
     savingSettings.value = false
   }
 }
 
 function openDeleteModal() {
+  deletingService.value = service.value
   deleteError.value = ''
   deleteOpen.value = true
 }
@@ -732,7 +765,7 @@ async function confirmDelete() {
   if (!service.value) return
   deleteError.value = ''
   try {
-    const result = await deleteMutation.mutateAsync(service.value.id)
+    const result = await deleteMutation.mutateAsync(serviceActionInput(deletingService.value))
     messageStore.success(t('serviceCenter.delete.startedToast'))
     closeDeleteModal()
     if (!result?.service || result.service.status !== 'deleting') {

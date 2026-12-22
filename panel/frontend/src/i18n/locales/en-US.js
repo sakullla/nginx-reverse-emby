@@ -324,6 +324,7 @@ const baseMessages = {
     pageDesc: 'Manage preferences, backup & restore, network egress, alert notifications, and system info',
     navLabel: 'Settings',
     tabs: {
+      mcp: 'AI & MCP',
       preferences: 'Preferences',
       backup: 'Backup & Restore',
       egress: 'Network Egress',
@@ -456,6 +457,8 @@ const baseMessages = {
         bark: 'Bark Push'
       },
       events: {
+        'service.backend_unhealthy': 'Unhealthy backend',
+        'service.backend_recovered': 'Backend recovered',
         'node.offline': 'Node Offline',
         'node.recovered': 'Node Recovered',
         'traffic.quota_warning': 'Traffic Quota Warning',
