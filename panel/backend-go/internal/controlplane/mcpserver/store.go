@@ -58,6 +58,10 @@ type auditRow struct {
 	Fields      string    `json:"fields,omitempty" gorm:"type:text"`
 	Before      string    `json:"before,omitempty" gorm:"size:128"`
 	After       string    `json:"after,omitempty" gorm:"size:128"`
+
+	// Link a progress query or replay to its original write without
+	// conflating the two calls' audit identifiers.
+	SourceReceiptID string `json:"source_receipt_id,omitempty" gorm:"size:48;index"`
 }
 
 func (auditRow) TableName() string { return "mcp_audit" }

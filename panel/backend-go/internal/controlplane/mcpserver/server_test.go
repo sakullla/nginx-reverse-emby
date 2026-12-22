@@ -258,8 +258,21 @@ func TestMCPWriteReplayAfterRestart(t *testing.T) {
 	if invoke(t, again, "service_enable", args).Code != "conflict" {
 		t.Fatal("cross-tool replay")
 	}
-	if result := invoke(t, again, "operation_get", map[string]any{"request_id": "req1"}); result.Status != "applied" || result.ReceiptID != first.ReceiptID {
+	if result := invoke(t, again, "operation_get", map[string]any{"request_id": "req1"}); result.Status != "applied" || result.ReceiptID != first.ReceiptID || result.Version != first.Version {
 		t.Fatal("query did not reconcile")
+	}
+	after := invoke(t, again, "service_disable", args)
+	if !after.Replayed || after.Status != first.Status || after.Version != first.Version || after.OperationID != first.OperationID || after.ReceiptID != first.ReceiptID || b.writes.Load() != 1 {
+		t.Fatalf("progress changed the original receipt: %+v", after)
+	}
+	var events []auditRow
+	if err := next.db.Where("tool = ? AND source_receipt_id = ?", "operation_get", first.ReceiptID).Find(&events).Error; err != nil || len(events) != 2 {
+		t.Fatalf("missing linked query audit: %v %+v", err, events)
+	}
+	for _, event := range events {
+		if event.ReceiptID == first.ReceiptID || event.ReceiptID != events[0].ReceiptID || event.OperationID != first.OperationID {
+			t.Fatalf("unpaired query audit: %+v", events)
+		}
 	}
 	other := connect(t, next, issue(t, next, Read).Token)
 	if invoke(t, other, "operation_get", map[string]any{"operation_id": "op1"}).Code != "permission_denied" {
@@ -269,6 +282,31 @@ func TestMCPWriteReplayAfterRestart(t *testing.T) {
 	for _, marker := range []string{"applied", "replayed", "v1", "v2"} {
 		if !strings.Contains(audits, marker) {
 			t.Fatalf("audit missing %s", marker)
+		}
+	}
+}
+
+func TestMCPHiddenAndVisibleToolsShareRateLimit(t *testing.T) {
+	s := testServer(t, ":memory:", new(testBackend))
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	for _, first := range []string{"service_update", "unlisted", "service_get"} {
+		who, err := s.Issue(t.Context(), "user", Grant{Name: "reader", ServiceIDs: []int{7}, RequestsPerMinute: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := connect(t, s, who.Token)
+		result := invoke(t, c, first, map[string]any{"service_id": 7})
+		if first == "service_get" && result.Status != "healthy" || first != "service_get" && result.Code != "permission_denied" {
+			t.Fatalf("unexpected first %s result: %+v", first, result)
+		}
+		for _, tool := range []string{"service_update", "unlisted", "service_get"} {
+			if result := invoke(t, c, tool, map[string]any{"service_id": 7}); result.Code != "rate_limited" {
+				t.Fatalf("%s following %s escaped rate limit: %+v", tool, first, result)
+			}
+		}
+		var count int64
+		if err := s.db.Model(&auditRow{}).Where("client_id = ? AND status = ? AND decision = ?", who.Client.ID, "rate_limited", "denied").Count(&count).Error; err != nil || count != 3 {
+			t.Fatalf("missing denial audits: %v %d", err, count)
 		}
 	}
 }

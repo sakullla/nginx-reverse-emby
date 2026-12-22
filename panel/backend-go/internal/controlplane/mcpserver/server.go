@@ -121,11 +121,7 @@ func (s *Server) handler() http.Handler {
 				if params, ok := request.GetParams().(*mcp.CallToolParamsRaw); ok && method == "tools/call" {
 					spec, found := catalog[params.Name]
 					if !found || !who.client.Allows(spec.action) {
-						call := Call{Tool: "unknown", ID: newID("mcp_")}
-						if found {
-							call.Tool, call.Action = params.Name, spec.action
-						}
-						return s.denied(ctx, who.client, call, ErrForbidden), nil
+						return s.invoke(ctx, who, spec, nil), nil
 					}
 				}
 				return next(ctx, method, request)
@@ -180,12 +176,18 @@ func (s *Server) denied(ctx context.Context, c Client, call Call, err error) *mc
 
 func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []byte) *mcp.CallToolResult {
 	c := who.client
-	call := Call{ID: newID("mcp_"), Tool: spec.tool.Name, Action: spec.action}
+	call := Call{ID: newID("mcp_"), Tool: "unknown", Action: spec.action}
+	if spec.tool != nil {
+		call.Tool = spec.tool.Name
+	}
 	done, err := s.limit(c, call.Tool == "service_diagnose")
 	if err != nil {
 		return s.denied(ctx, c, call, err)
 	}
 	defer done()
+	if spec.tool == nil || !c.Allows(spec.action) {
+		return s.denied(ctx, c, call, ErrForbidden)
+	}
 	parsed, err := spec.parse(raw)
 	if err != nil {
 		return s.denied(ctx, c, call, err)
@@ -202,6 +204,7 @@ func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []
 			return s.denied(ctx, c, call, err)
 		}
 		call.OperationID = receipt.OperationID
+		call.sourceReceiptID = receipt.ID
 		if call.OperationID == "" {
 			call.OperationID = receipt.ID
 		}
@@ -248,27 +251,31 @@ func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []
 	}
 	if receipt != nil && errors.Is(err, ErrUnknown) && receipt.OperationID == "" && receipt.ResultJSON != "" {
 		result, err = receipt.result()
-		if err == nil && result.Code != "" {
-			return s.replay(ctx, c, call, receipt)
-		}
+	} else if err == nil {
+		result = safeResult(result)
 	}
 	if err != nil {
 		result = failure(call.ID, err)
 	} else {
-		result = safeResult(result)
 		result.ReceiptID = call.ID
 		if result.ServiceID == 0 {
 			result.ServiceID = call.ServiceID
 		}
 		if receipt != nil {
 			result.ReceiptID = receipt.ID
+			if receipt.OperationID != "" {
+				result.OperationID = receipt.OperationID
+			}
+			if prior, e := receipt.result(); e == nil && result.Version == "" {
+				result.Version = prior.Version
+			}
 		}
 	}
 	// A dropped connection cannot undo an accepted change. Finish its
 	// audit independently with a bounded deadline.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.finish(finish, c, call, result, spec.write); err != nil {
+	if err := s.finish(finish, c, call, result, spec.write, receipt); err != nil {
 		if spec.write {
 			return response(failure(call.ID, ErrUnknown))
 		}

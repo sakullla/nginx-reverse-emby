@@ -82,6 +82,8 @@ func (c Client) AllowsService(id int, group string) bool {
 // Call contains only permitted request fields. ID is a server-generated
 // receipt. OperationID and RequestID on operation_get are lookup arguments.
 type Call struct {
+	sourceReceiptID string
+
 	ID          string                      `json:"-"`
 	Tool        string                      `json:"-"`
 	Action      string                      `json:"-"`

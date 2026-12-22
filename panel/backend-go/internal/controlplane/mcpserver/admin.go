@@ -132,7 +132,7 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 			}
 		}
 		if v := q.Get("operation_id"); v != "" {
-			db = db.Where("(operation_id = ? OR receipt_id = ?)", v, v)
+			db = db.Where("(operation_id = ? OR receipt_id = ? OR source_receipt_id = ?)", v, v, v)
 		}
 		if v := q.Get("service_id"); v != "" {
 			id, err := strconv.Atoi(v)

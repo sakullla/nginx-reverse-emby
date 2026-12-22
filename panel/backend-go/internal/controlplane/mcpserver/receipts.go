@@ -23,8 +23,15 @@ func toolEvent(c Client, call Call) auditRow {
 		}
 		slices.Sort(fields)
 	}
-	return auditRow{ActorID: c.IssuerID, ClientID: c.ID, Tool: call.Tool, Action: call.Action, ServiceID: call.ServiceID,
+	a := auditRow{ActorID: c.IssuerID, ClientID: c.ID, Tool: call.Tool, Action: call.Action, ServiceID: call.ServiceID,
 		ReceiptID: call.ID, Decision: "allowed", Status: "accepted", Before: identifier(call.Version), Fields: strings.Join(fields, ",")}
+	if call.sourceReceiptID != "" {
+		a.SourceReceiptID = call.sourceReceiptID
+		if call.OperationID != call.sourceReceiptID {
+			a.OperationID = call.OperationID
+		}
+	}
+	return a
 }
 
 func (r receiptRow) result() (Result, error) {
@@ -84,7 +91,7 @@ func (s *Server) lookup(ctx context.Context, c Client, call Call) (*receiptRow, 
 func (s *Server) replay(ctx context.Context, c Client, call Call, row *receiptRow) *mcp.CallToolResult {
 	a := toolEvent(c, call)
 	a.Status = "replayed"
-	a.ReceiptID = row.ID
+	a.SourceReceiptID = row.ID
 	a.OperationID = row.OperationID
 	a.ServiceID = row.ServiceID
 	if audit(s.db.WithContext(ctx), a) != nil {
@@ -110,7 +117,7 @@ func receiptResult(result Result) string {
 	return string(b)
 }
 
-func (s *Server) finish(ctx context.Context, c Client, call Call, result Result, write bool) error {
+func (s *Server) finish(ctx context.Context, c Client, call Call, result Result, write bool, lookup *receiptRow) error {
 	a := toolEvent(c, call)
 	a.Status = result.Status
 	if result.Code != "" {
@@ -123,10 +130,28 @@ func (s *Server) finish(ctx context.Context, c Client, call Call, result Result,
 		a.ServiceID = result.ServiceID
 	}
 	a.After = result.Version
-	a.OperationID = result.OperationID
-	a.ReceiptID = result.ReceiptID
+	if result.OperationID != "" {
+		a.OperationID = result.OperationID
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if write || call.Tool == "operation_get" && result.Code == "" {
+		// Audit progress separately. Only fill in an unknown receipt, never
+		// replace the original response or race a completing write.
+		if lookup != nil && result.Code == "" {
+			prior, err := lookup.result()
+			if err != nil || prior.Code == ErrUnknown.Error() {
+				updates := map[string]any{"result_json": receiptResult(result)}
+				if lookup.OperationID == "" && result.OperationID != "" {
+					updates["operation_id"] = result.OperationID
+				}
+				if lookup.ServiceID == 0 && result.ServiceID > 0 {
+					updates["service_id"] = result.ServiceID
+				}
+				if err := tx.Model(&receiptRow{}).Where("id = ? AND client_id = ? AND result_json = ?", lookup.ID, c.ID, lookup.ResultJSON).Updates(updates).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if write {
 			q := tx.Model(&receiptRow{}).Where("id = ? AND client_id = ?", result.ReceiptID, c.ID)
 			updates := map[string]any{"result_json": receiptResult(result)}
 			if result.OperationID != "" {
