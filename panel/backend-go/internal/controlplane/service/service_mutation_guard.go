@@ -30,7 +30,7 @@ func (s *ServiceService) bindServiceBatch(ctx context.Context, batch ServiceBatc
 	return nil
 }
 
-func serviceBatchItemContext(ctx context.Context, id int) context.Context {
+func serviceBatchItemContext(ctx context.Context, id int, action string) context.Context {
 	scope, key, ok := revision.MutationIdempotencyFromContext(ctx)
 	if !ok {
 		return withoutMutationIdempotency(ctx)
@@ -39,6 +39,11 @@ func serviceBatchItemContext(ctx context.Context, id int) context.Context {
 		IdempotencyScope: scope,
 		IdempotencyKey:   serviceDigest([]any{"services.batch", key, id}),
 	})
+	if action == ServiceBatchDelete {
+		change, _ := ctx.Value(serviceChangeKey{}).(storage.ServiceChange)
+		change.BatchDelete = true
+		item = context.WithValue(item, serviceChangeKey{}, change)
+	}
 	return item
 }
 
@@ -95,6 +100,14 @@ func (s *ServiceService) startServiceChange(ctx context.Context, action string, 
 	}
 	if change.Fingerprint == "" || record.Fingerprint != change.Fingerprint {
 		return ctx, nil, newConflictError("idempotency key was already used with a different request")
+	}
+	if change.BatchDelete && action == "service.delete" && record.ServiceID == 0 {
+		// Never reconstruct an old response from a reusable numeric ID:
+		// it may identify another service with different permissions.
+		return ctx, &ServiceMutationResult{
+			Replayed:  true,
+			Operation: &ServiceOperation{ID: record.OperationID, Kind: action, Agents: []ServiceOperationAgent{}},
+		}, nil
 	}
 	current, found, err := db.GetService(ctx, record.ServiceID)
 	if err != nil {

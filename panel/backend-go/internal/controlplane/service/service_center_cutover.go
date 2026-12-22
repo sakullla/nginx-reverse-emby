@@ -24,7 +24,7 @@ func (s *ServiceService) CompleteCutover(ctx context.Context, id int) (ServiceMu
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	plan, err := s.cutoverActionPlan(facts, service, "cutover/complete")
+	plan, err := s.cutoverActionPlan(ctx, facts, service, "cutover/complete")
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
@@ -54,7 +54,7 @@ func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMuta
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	plan, err := s.cutoverActionPlan(facts, service, "cutover/cancel")
+	plan, err := s.cutoverActionPlan(ctx, facts, service, "cutover/cancel")
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
@@ -64,10 +64,17 @@ func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMuta
 	return s.cancelCutover(ctx, facts, service, plan.service)
 }
 
-func (s *ServiceService) cutoverActionPlan(facts *serviceFacts, service storage.Service, action string) (*servicePlan, error) {
+func (s *ServiceService) cutoverActionPlan(ctx context.Context, facts *serviceFacts, service storage.Service, action string) (*servicePlan, error) {
 	cutover := service.State.Cutover
 	if cutover == nil || cutover.Previous == nil {
 		return nil, newConflictError("service %d has no entry cutover", service.ID)
+	}
+	// The caller's access to the old node may have changed since the move.
+	// Check both sides before disclosing an address or retiring either entry.
+	for _, entry := range []*storage.Service{&service, &cutover.Previous.Config} {
+		if err := s.authorizeServiceReferences(ctx, facts, entry, nil); err != nil {
+			return nil, err
+		}
 	}
 	if action == "cutover/complete" {
 		ready, failure := s.newEntryReady(service, facts)

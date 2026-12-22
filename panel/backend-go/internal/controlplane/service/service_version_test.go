@@ -10,6 +10,58 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
+func TestServiceVersionCompletionShowsRetiringEntry(t *testing.T) {
+	t.Parallel()
+	h := newServiceCenterHarness(t)
+	ctx := context.Background()
+	h.addSharedListener(9, "home", 9443)
+	profile := 3
+	h.store.profiles = []storage.EgressProfileRow{{ID: profile, Name: "egress", Type: "direct", Enabled: true, ServiceIdentity: "original"}}
+	old := webInput("edge-a", "", "http://retiring.example", "http://127.0.0.1:9000")
+	old.Options.CustomHeaders = []storage.HTTPHeader{{Name: "Authorization", Value: "private-test-value"}}
+	old.Routing = storage.ServiceRouting{PathMode: storage.ServicePathCustom, RelayLayers: [][]int{{9}}}
+	old.EgressProfileID = &profile
+	id := h.create(old).Service.ID
+	h.applyAll()
+	next := webInput("edge-b", "", "http://retained.example", "http://127.0.0.1:9001")
+	next.CutoverMode = storage.ServiceCutoverParallel
+	if _, err := h.svc.Update(ctx, id, next); err != nil {
+		t.Fatal(err)
+	}
+	h.applyAll()
+	preview, err := h.svc.PreviewAction(ctx, id, "cutover/complete", ServicePatch{})
+	if err != nil || preview.Impact == nil || preview.Impact.RetiringEntry == nil {
+		t.Fatalf("missing retirement: %v", err)
+	}
+	impact := preview.Impact
+	retiring := impact.RetiringEntry
+	if !impact.ConnectionImpact || retiring.EntryAgentID != "edge-a" || retiring.Entry.FrontendURL != old.Entry.FrontendURL ||
+		impact.After.EntryAgentID != "edge-b" || impact.After.Entry.FrontendURL != next.Entry.FrontendURL ||
+		retiring.EgressProfileID == nil || *retiring.EgressProfileID != profile || len(impact.ListenerIDs) != 1 || impact.ListenerIDs[0] != 9 ||
+		strings.Join(impact.AffectedAgents, ",") != "edge-a,edge-b,home" {
+		t.Fatalf("retirement impact: %+v", impact)
+	}
+	raw, err := json.Marshal(preview)
+	if err != nil || strings.Contains(string(raw), "private-test-value") {
+		t.Fatal("old credentials escaped into cutover preview")
+	}
+	denied := (&scAuthorizer{deny: map[string]bool{"agent|edge-a": true}}).ctx()
+	if _, err := h.svc.PreviewAction(denied, id, "cutover/complete", ServicePatch{}); !errors.Is(err, errScDenied) {
+		t.Fatalf("unauthorized preview: %v", err)
+	}
+	if _, err := h.svc.CompleteCutover(WithServicePlanToken(denied, preview.PlanToken), id); !errors.Is(err, errScDenied) {
+		t.Fatalf("revoked access: %v", err)
+	}
+	h.store.profiles[0].ServiceIdentity = "replacement"
+	if _, err := h.svc.CompleteCutover(WithServicePlanToken(ctx, preview.PlanToken), id); !errors.Is(err, ErrServicePlanConflict) {
+		t.Fatalf("changed old dependency: %v", err)
+	}
+	h.store.profiles[0].ServiceIdentity = "original"
+	if _, err := h.svc.CompleteCutover(WithServicePlanToken(ctx, preview.PlanToken), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestServiceVersionActionPreviewTokens(t *testing.T) {
 	t.Parallel()
 	h := newServiceCenterHarness(t)

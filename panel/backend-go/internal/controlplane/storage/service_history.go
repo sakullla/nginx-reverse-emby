@@ -51,6 +51,7 @@ type ServiceChangeReceipt struct {
 }
 
 type ServiceChange struct {
+	BatchDelete                        bool
 	Action, Source, Actor, OperationID string
 	KeyHash, Fingerprint               string
 	RestoreVersion                     string
@@ -375,6 +376,13 @@ func recordServiceChange(tx *gorm.DB, previous Service, next *Service, change Se
 	}
 	if change.KeyHash != "" {
 		record := ServiceChangeReceipt{KeyHash: change.KeyHash, Fingerprint: change.Fingerprint, ServiceID: next.ID, Version: next.ConfigVersion, OperationID: change.OperationID}
+		// The authenticated batch key and fingerprint already bind this
+		// member's ID and version. Retain only the operation pointer with
+		// the batch so deleting the service cannot erase a successful reply.
+		if change.BatchDelete {
+			record.ServiceID = 0
+			record.Version = ""
+		}
 		if err := tx.Create(&record).Error; err != nil {
 			return fmt.Errorf("save service mutation receipt: %w", err)
 		}

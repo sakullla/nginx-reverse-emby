@@ -174,12 +174,8 @@ func (s *ServiceService) commitService(ctx context.Context, before *storage.Serv
 	return s.committer.Commit(ctx, commit)
 }
 
-// admitService runs the planning-time gates on a normalized service: caller
-// authorization of every referenced resource, plugin provider admission,
-// the default official WAF policy (web create and update) and policy_ref
-// validation.
 // Planned listener creation is authorized against its node.
-func (s *ServiceService) admitService(ctx context.Context, facts *serviceFacts, service *storage.Service, previous *storage.Service, plan *servicePlan) error {
+func (s *ServiceService) authorizeServiceReferences(ctx context.Context, facts *serviceFacts, service *storage.Service, plan *servicePlan) error {
 	authorize := func(kind, id string) error {
 		return authorizeReferencedResource(ctx, s.store, kind, id)
 	}
@@ -210,6 +206,17 @@ func (s *ServiceService) admitService(ctx context.Context, facts *serviceFacts, 
 		if err := authorize("egress_profile", strconv.Itoa(*service.EgressProfileID)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// admitService runs the planning-time gates on a normalized service: caller
+// authorization of every referenced resource, plugin provider admission,
+// the default official WAF policy (web create and update) and policy_ref
+// validation.
+func (s *ServiceService) admitService(ctx context.Context, facts *serviceFacts, service *storage.Service, previous *storage.Service, plan *servicePlan) error {
+	if err := s.authorizeServiceReferences(ctx, facts, service, plan); err != nil {
+		return err
 	}
 	if service.Kind == storage.ServiceKindWeb {
 		if err := s.admitHTTPProviders(ctx, service.EntryAgentID, service.Backends); err != nil {

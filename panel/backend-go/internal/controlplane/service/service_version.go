@@ -62,6 +62,7 @@ type ServiceImpact struct {
 	ConnectionImpact  bool             `json:"connection_impact"`
 	CertificateAction string           `json:"certificate_action,omitempty"`
 	Before            *storage.Service `json:"before,omitempty"`
+	RetiringEntry     *storage.Service `json:"retiring_entry,omitempty"`
 	After             storage.Service  `json:"after"`
 }
 
@@ -85,6 +86,13 @@ func serviceImpact(plan *servicePlan, facts *serviceFacts) ServiceImpact {
 	impact.After, _ = storage.ServiceHistoryConfig(plan.service)
 	impact.ChangedFields = storage.ServiceHistoryFields(before, plan.service)
 	impact.ConnectionImpact = plan.previous != nil && before.Enabled && serviceForwardingChanged(before, plan.service)
+	// Completing a move removes a serving entry even though the active
+	// configuration itself is unchanged. Never expose the cutover state.
+	if cutover := before.State.Cutover; plan.action == "cutover/complete" && cutover != nil && cutover.Previous != nil {
+		retiring, _ := storage.ServiceHistoryConfig(cutover.Previous.Config)
+		impact.RetiringEntry = &retiring
+		impact.ConnectionImpact = before.Enabled || retiring.Enabled
+	}
 	impact.AffectedAgents = uniqueAgentIDs(append(serviceRuntimeAgents(before, facts), serviceRuntimeAgents(plan.service, facts)...))
 	if plan.listener != nil {
 		impact.AffectedAgents = uniqueAgentIDs(append(impact.AffectedAgents, plan.listener.AgentID))
@@ -105,15 +113,22 @@ func serviceImpact(plan *servicePlan, facts *serviceFacts) ServiceImpact {
 func servicePlanToken(plan *servicePlan, facts *serviceFacts) string {
 	impact := serviceImpact(plan, facts)
 	var listeners []storage.RelayListenerRow
+	// Row JSON deliberately omits lifetime identities. Bind each resource
+	// separately, even when another legacy dependency has no identity yet.
+	var identities []string
 	for _, id := range impact.ListenerIDs {
 		if row, found := facts.listener(id); found {
 			listeners = append(listeners, row)
+			identities = append(identities, row.ServiceIdentity)
 		}
 	}
 	var profiles []storage.EgressProfileRow
 	for _, row := range facts.egressProfiles {
-		if id := plan.service.EgressProfileID; id != nil && row.ID == *id {
+		current := plan.service.EgressProfileID
+		old := impact.RetiringEntry
+		if (current != nil && row.ID == *current) || (old != nil && old.EgressProfileID != nil && row.ID == *old.EgressProfileID) {
 			profiles = append(profiles, row)
+			identities = append(identities, row.ServiceIdentity)
 		}
 	}
 	var before string
@@ -128,7 +143,6 @@ func servicePlanToken(plan *servicePlan, facts *serviceFacts) string {
 		provisional.Name = ""
 		listener = &provisional
 	}
-	dependencies, _ := storage.ServiceDependencyDigest(plan.service, listeners, profiles)
 	// A full edit preview and a PATCH of the same metadata or enabled flag
 	// describe the same mutation. Bind client notes without exposing them.
 	input := plan.inputDigest
@@ -148,7 +162,7 @@ func servicePlanToken(plan *servicePlan, facts *serviceFacts) string {
 			}
 		}
 	}
-	return serviceDigest([]any{before, plan.action, input, impact, plan.path.Mode, plan.path.Determined, listener, plan.certificate, plan.cutover, listeners, profiles, dependencies})
+	return serviceDigest([]any{before, plan.action, input, impact, plan.path.Mode, plan.path.Determined, listener, plan.certificate, plan.cutover, listeners, profiles, identities})
 }
 
 func serviceActionPlan(facts *serviceFacts, previous, next storage.Service, action string) *servicePlan {
@@ -203,7 +217,7 @@ func (s *ServiceService) PreviewAction(ctx context.Context, id int, action strin
 	case "retry":
 		plan, err = s.plan(ctx, facts, planRequest{input: serviceInputFromService(previous), previous: &previous, id: id, retry: true, dryRun: true})
 	case "cutover/complete", "cutover/cancel":
-		plan, err = s.cutoverActionPlan(facts, previous, action)
+		plan, err = s.cutoverActionPlan(ctx, facts, previous, action)
 	default:
 		return ServicePreview{}, ErrInvalidArgument
 	}

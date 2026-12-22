@@ -17,6 +17,87 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
+func TestServiceHistoryBatchDeleteReplayAfterCleanupAndReuse(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite deletion and restart")
+	}
+	t.Parallel()
+	root := t.TempDir()
+	store, err := newServiceSQLiteStore(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	agents := &scAgents{agents: map[string]AgentSummary{"local": {ID: "local", Status: "online", IsLocal: true}}}
+	newService := func() *ServiceService {
+		return NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{Store: store, Agents: agents})
+	}
+	svc := newService()
+	ctx := WithSystemMutationPrincipal(context.Background(), "operator")
+	initial, err := svc.Create(ctx, webInput("local", "", "http://old.example", "http://127.0.0.1:9000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := initial.Service.ID
+	batch := ServiceBatchInput{Action: ServiceBatchDelete, IDs: []int{id}, Versions: map[int]string{id: initial.Service.Version}}
+	call := func() ServiceBatchItem {
+		t.Helper()
+		request, _ := revision.WithMutationContext(ctx, revision.MutationContextOptions{IdempotencyScope: "operator", IdempotencyKey: "delete-once"})
+		result, err := svc.Batch(request, batch)
+		if err != nil || len(result.Items) != 1 || !result.Items[0].OK || result.Items[0].Operation == nil {
+			t.Fatalf("delete result: %+v %v", result, err)
+		}
+		return result.Items[0]
+	}
+	original := call()
+	if original.Operation.ID == "" || len(original.Operation.Agents) != 1 {
+		t.Fatal("missing delete revision")
+	}
+	node := agents.agents["local"]
+	node.LastApplyStatus = "success"
+	node.LastApplyRevision = int(original.Operation.Agents[0].DesiredRevision)
+	agents.agents["local"] = node
+	if err := svc.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.GetService(ctx, id); err != nil || found {
+		t.Fatal("deletion not finalized")
+	}
+	replay := func() {
+		t.Helper()
+		item := call()
+		if item.ID != id || item.Operation.ID != original.Operation.ID || item.Service != nil || len(item.Operation.Agents) != 0 {
+			t.Fatal("delete replay exposed service details or lost operation identity")
+		}
+	}
+	replay()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := storage.NewStore(storage.StoreConfig{Driver: "sqlite", DSN: serviceSQLiteTestDSN(root), DataRoot: root, LocalAgentID: "local", TrafficStatsEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store = reopened
+	svc = newService()
+	replay()
+	replacement := initial.Service.Service
+	replacement.Name = "new-private-name"
+	replacement.Entry.FrontendURL = "http://replacement.example"
+	if err := store.SaveService(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	before, _, err := store.GetService(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay()
+	after, found, err := store.GetService(ctx, id)
+	if err != nil || !found || !reflect.DeepEqual(before, after) {
+		t.Fatal("delete replay modified replacement service")
+	}
+}
+
 func TestServiceHistoryConcurrentEditors(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite concurrent service edits")

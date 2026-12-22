@@ -972,7 +972,7 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 	for _, id := range order {
 		// Each item has an independent operation and retry receipt. A partial
 		// failure must not cause the successful items to run a second time.
-		itemCtx := serviceBatchItemContext(ctx, id)
+		itemCtx := serviceBatchItemContext(ctx, id, action)
 		if input.Versions != nil {
 			itemCtx = WithServiceVersion(itemCtx, input.Versions[id])
 		}
@@ -983,7 +983,9 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 		switch action {
 		case ServiceBatchDelete:
 			outcome, err = s.deleteService(itemCtx, id, deleted)
-			if err == nil {
+			// A receipt for an older incarnation cannot waive the proxy-pair
+			// check for a replacement that happens to use the same ID.
+			if err == nil && !outcome.Replayed {
 				deleted[id] = struct{}{}
 			}
 		default:
@@ -995,8 +997,10 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 			item.Error = err.Error()
 			item.Fields = servicespec.FieldErrors(err)
 		} else {
-			view := outcome.Service
-			item.Service = &view
+			if outcome.Service.ID != 0 {
+				view := outcome.Service
+				item.Service = &view
+			}
 			item.Operation = outcome.Operation
 		}
 		items[id] = item

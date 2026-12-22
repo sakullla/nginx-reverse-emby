@@ -64,6 +64,39 @@ func TestServiceHistoryHTTPConditionalRestore(t *testing.T) {
 	}
 }
 
+func TestServiceHistoryHTTPDeleteReplayChecksReplacementVisibility(t *testing.T) {
+	h := newServiceRouterHarness(t)
+	code, body := h.do(http.MethodPost, "/panel-api/services", webServiceBody("original", "edge-v", "http://visible.example"), nil)
+	if code != http.StatusAccepted {
+		t.Fatalf("create: %d %v", code, body)
+	}
+	id := int(body["service"].(map[string]any)["id"].(float64))
+	original, found, err := h.store.GetService(t.Context(), id)
+	if err != nil || !found {
+		t.Fatal("missing original")
+	}
+	headers := h.restricted()
+	headers["Idempotency-Key"] = "delete-restricted"
+	request := map[string]any{"action": "delete", "ids": []int{id}, "versions": map[int]string{id: original.ConfigVersion}}
+	code, body = h.do(http.MethodPost, "/panel-api/services/batch", request, headers)
+	if code != http.StatusOK || body["batch"].(map[string]any)["items"].([]any)[0].(map[string]any)["ok"] != true {
+		t.Fatalf("delete: %d %v", code, body)
+	}
+	if err := h.store.DeleteService(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	replacement := original
+	replacement.EntryAgentID = "edge-r"
+	replacement.Name = "hidden"
+	if err := h.store.SaveService(t.Context(), replacement); err != nil {
+		t.Fatal(err)
+	}
+	code, body = h.do(http.MethodPost, "/panel-api/services/batch", request, headers)
+	if code != http.StatusForbidden || body["batch"] != nil {
+		t.Fatalf("replay bypassed visibility: %d %v", code, body)
+	}
+}
+
 func TestServiceHistoryHTTPActionPreviewAndBatchIdentity(t *testing.T) {
 	h := newServiceRouterHarness(t)
 	create := func(name string) (int, string) {
