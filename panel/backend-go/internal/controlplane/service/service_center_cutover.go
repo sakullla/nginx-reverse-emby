@@ -13,6 +13,13 @@ import (
 func (s *ServiceService) CompleteCutover(ctx context.Context, id int) (ServiceMutationResult, error) {
 	unlock := s.lockService(id)
 	defer unlock()
+	ctx, replay, err := s.startServiceChange(ctx, "service.cutover.complete", id, nil)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if replay != nil {
+		return *replay, nil
+	}
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -39,6 +46,13 @@ func (s *ServiceService) CompleteCutover(ctx context.Context, id int) (ServiceMu
 func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMutationResult, error) {
 	unlock := s.lockService(id)
 	defer unlock()
+	ctx, replay, err := s.startServiceChange(ctx, "service.cutover.cancel", id, nil)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if replay != nil {
+		return *replay, nil
+	}
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err

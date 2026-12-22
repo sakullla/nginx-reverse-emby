@@ -79,6 +79,10 @@ func TestServicesStoreRoundTrip(t *testing.T) {
 	if len(listed) != 2 || listed[0].ID != 12 || listed[1].ID != 13 {
 		t.Fatalf("listed = %+v", listed)
 	}
+	if listed[0].ConfigVersion == "" {
+		t.Fatal("stored service lacks a version")
+	}
+	web.ConfigVersion = listed[0].ConfigVersion
 	if !reflect.DeepEqual(listed[0], web) {
 		t.Fatalf("web round trip\n got %+v\nwant %+v", listed[0], web)
 	}

@@ -17,7 +17,7 @@ import (
 // EnsureServicesSchema creates the services table and the relay listener
 // ownership column on stores whose bootstrap does not migrate them yet.
 func (s *GormStore) EnsureServicesSchema(ctx context.Context) error {
-	return s.db.WithContext(ctx).AutoMigrate(&ServiceRow{}, &RelayListenerRow{})
+	return s.db.WithContext(ctx).AutoMigrate(&ServiceRow{}, &RelayListenerRow{}, &ServiceHistoryRow{}, &ServiceChangeReceipt{})
 }
 
 func (s *GormStore) servicesTableExists() bool {
@@ -87,6 +87,12 @@ func (s *GormStore) SaveService(ctx context.Context, service Service) error {
 
 // SaveServices inserts or replaces services in one transaction.
 func (s *GormStore) SaveServices(ctx context.Context, services []Service) error {
+	return s.SaveServiceChanges(ctx, services, ServiceChange{})
+}
+
+// SaveServiceChanges persists the new versions and attribution in the caller's
+// transaction. The caller receives the stamped rows for its response.
+func (s *GormStore) SaveServiceChanges(ctx context.Context, services []Service, change ServiceChange) error {
 	if len(services) == 0 {
 		return nil
 	}
@@ -99,7 +105,7 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 			ids = append(ids, service.ID)
 		}
 		var existing []ServiceRow
-		if err := tx.Where("id IN ?", ids).Find(&existing).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Find(&existing).Error; err != nil {
 			return err
 		}
 		stored := make(map[int]Service, len(existing))
@@ -112,7 +118,7 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 		}
 		rows := make([]ServiceRow, 0, len(services))
 		seen := make(map[int]struct{}, len(services))
-		for _, service := range services {
+		for index, service := range services {
 			if _, duplicate := seen[service.ID]; duplicate {
 				return fmt.Errorf("service id %d is duplicated", service.ID)
 			}
@@ -149,6 +155,12 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 					return err
 				}
 			}
+			if err := recordServiceChange(tx, stored[service.ID], &service, change); err != nil {
+				return err
+			}
+			if change.Action != "" {
+				services[index] = service
+			}
 			row, err := EncodeServiceRow(service)
 			if err != nil {
 				return err
@@ -181,6 +193,9 @@ func (s *GormStore) DeleteService(ctx context.Context, id int) error {
 			service = Service{ID: id}
 		}
 		if err := deleteServiceTrafficTx(tx, service); err != nil {
+			return err
+		}
+		if err := deleteServiceHistory(tx, id); err != nil {
 			return err
 		}
 		return tx.Where("id = ?", id).Delete(&ServiceRow{}).Error
@@ -331,6 +346,7 @@ func EncodeServiceRow(service Service) (ServiceRow, error) {
 		EgressProfileID:   copyOptionalPositiveInt(service.EgressProfileID),
 		AccessLogEnabled:  copyOptionalBool(service.AccessLogEnabled),
 		EntryToken:        service.EntryToken,
+		ConfigVersion:     service.ConfigVersion,
 		Revision:          service.Revision,
 		StateJSON:         columns["state"],
 		CreatedAt:         service.CreatedAt,
@@ -350,6 +366,7 @@ func DecodeServiceRow(row ServiceRow) (Service, error) {
 		EgressProfileID:  copyOptionalPositiveInt(row.EgressProfileID),
 		AccessLogEnabled: copyOptionalBool(row.AccessLogEnabled),
 		EntryToken:       row.EntryToken,
+		ConfigVersion:    row.ConfigVersion,
 		Revision:         row.Revision,
 		CreatedAt:        row.CreatedAt,
 		UpdatedAt:        row.UpdatedAt,
@@ -464,21 +481,27 @@ func ServicesAfterAgentDeletion(services []Service, agentID string, now string) 
 var ErrServiceChanged = errors.New("service changed concurrently")
 
 // ServiceVersionMatches reports whether current is the row version expected
-// was read from: same revision and same update time.
+// was read from. A generation protects same-ID recreation and a monotonic
+// sequence protects multiple metadata edits in the same clock tick.
 func ServiceVersionMatches(current, expected Service) bool {
-	return current.Revision == expected.Revision && current.UpdatedAt == expected.UpdatedAt
+	return current.ConfigVersion == expected.ConfigVersion && current.Revision == expected.Revision && current.UpdatedAt == expected.UpdatedAt
 }
 
 // CheckServiceCurrent verifies inside the store's transaction (or a fresh
 // read) that the service row still is the version expected was read from.
 // A deleted row is never written back.
 func (s *GormStore) CheckServiceCurrent(ctx context.Context, expected Service) (Service, error) {
-	current, found, err := s.GetService(ctx, expected.ID)
+	var row ServiceRow
+	err := s.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", expected.ID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Service{}, fmt.Errorf("%w: service %d was deleted", ErrServiceChanged, expected.ID)
+	}
 	if err != nil {
 		return Service{}, err
 	}
-	if !found {
-		return Service{}, fmt.Errorf("%w: service %d was deleted", ErrServiceChanged, expected.ID)
+	current, err := DecodeServiceRow(row)
+	if err != nil {
+		return Service{}, err
 	}
 	if !ServiceVersionMatches(current, expected) {
 		return Service{}, fmt.Errorf("%w: service %d was modified by another write; reload and retry", ErrServiceChanged, expected.ID)

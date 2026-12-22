@@ -518,6 +518,8 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/services/preflight", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServicePreflight)))
 		mux.Handle(prefix+"/services/batch", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceBatch)))
 		mux.Handle(prefix+"/services/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleService)))
+		mux.Handle(prefix+"/services/{id}/history", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceHistory)))
+		mux.Handle(prefix+"/services/{id}/restore", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceRestore)))
 		mux.Handle(prefix+"/services/{id}/retry", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceRetry)))
 		mux.Handle(prefix+"/services/{id}/diagnose", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceDiagnose)))
 		mux.Handle(prefix+"/services/{id}/cutover/complete", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceCutoverComplete)))

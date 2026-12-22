@@ -1524,11 +1524,22 @@ func (s *GormStore) DeleteAgentWithAssociations(ctx context.Context, agentID str
 				if err := deleteServiceTrafficTx(tx, service); err != nil {
 					return err
 				}
+				if err := deleteServiceHistory(tx, service.ID); err != nil {
+					return err
+				}
 				if err := tx.Where("id = ?", service.ID).Delete(&ServiceRow{}).Error; err != nil {
 					return err
 				}
 			}
+			before := make(map[int]Service, len(services))
+			for _, service := range services {
+				before[service.ID] = service
+			}
 			for _, service := range updated {
+				change := ServiceChange{Action: "service.agent_removed", Source: "system"}
+				if err := recordServiceChange(tx, before[service.ID], &service, change); err != nil {
+					return err
+				}
 				row, err := EncodeServiceRow(service)
 				if err != nil {
 					return err

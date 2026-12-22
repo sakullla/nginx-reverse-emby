@@ -2531,6 +2531,20 @@ func copyServiceMigrationRows(ctx context.Context, source, target *GormStore, ex
 			if err := target.db.WithContext(ctx).Clauses(conflict).CreateInBatches(&kept, 100).Error; err != nil {
 				return err
 			}
+			if source.db.Migrator().HasTable(&ServiceHistoryRow{}) && target.db.Migrator().HasTable(&ServiceHistoryRow{}) {
+				ids := make([]int, 0, len(kept))
+				for _, row := range kept {
+					ids = append(ids, row.ID)
+				}
+				for start := 0; start < len(ids); start += 100 {
+					var history []ServiceHistoryRow
+					if err := source.db.WithContext(ctx).Where("service_id IN ?", ids[start:min(len(ids), start+100)]).FindInBatches(&history, 100, func(_ *gorm.DB, _ int) error {
+						return target.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&history).Error
+					}).Error; err != nil {
+						return err
+					}
+				}
+			}
 		}
 	}
 	if source.db.Migrator().HasTable(&AccessServiceRow{}) {

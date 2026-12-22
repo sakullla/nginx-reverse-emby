@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,8 +104,9 @@ type ServiceClientCheckInput struct {
 }
 
 type ServiceBatchInput struct {
-	Action string `json:"action"`
-	IDs    []int  `json:"ids"`
+	Versions map[int]string `json:"versions,omitempty"`
+	Action   string         `json:"action"`
+	IDs      []int          `json:"ids"`
 }
 
 type ServiceBatchItem struct {
@@ -138,6 +140,8 @@ type ServiceOperationAgent struct {
 
 // ServiceMutationResult is returned by every write.
 type ServiceMutationResult struct {
+	ChangeID  string            `json:"change_id,omitempty"`
+	Replayed  bool              `json:"replayed,omitempty"`
 	Service   ServiceView       `json:"service"`
 	Operation *ServiceOperation `json:"operation,omitempty"`
 	Plan      *ServicePlan      `json:"plan,omitempty"`
@@ -317,10 +321,11 @@ type ServiceService struct {
 	now         func() time.Time
 	dnsResolver serviceDNSResolver
 
-	writeMu  sync.Mutex
-	locksMu  sync.Mutex
-	locks    map[int]*sync.Mutex
-	reserved map[int]struct{}
+	writeMu       sync.Mutex
+	locksMu       sync.Mutex
+	createRetries [64]sync.Mutex
+	locks         map[int]*sync.Mutex
+	reserved      map[int]struct{}
 
 	// Read model: List, ListPage, Get and Reconcile read the snapshot;
 	// mutations invalidate it through bus.
@@ -652,6 +657,9 @@ func (s *ServiceService) Preview(ctx context.Context, id *int, input ServiceInpu
 		if !found {
 			return ServicePreview{}, ErrServiceNotFound
 		}
+		if err := checkServiceVersion(ctx, stored); err != nil {
+			return ServicePreview{}, err
+		}
 		previous = &stored
 	}
 	candidateID := 0
@@ -667,13 +675,28 @@ func (s *ServiceService) Preview(ctx context.Context, id *int, input ServiceInpu
 		}
 		return ServicePreview{}, err
 	}
-	return ServicePreview{Valid: true, Errors: []servicespec.FieldError{}, Plan: plan.public()}, nil
+	return buildServicePreview(plan, facts), nil
 }
 
 // Create validates, plans and persists a new service in one revision
 // mutation. Field errors are returned as servicespec errors and nothing is
 // written.
 func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (ServiceMutationResult, error) {
+	// Creates have no service ID to lock yet. Bound lock storage while
+	// serializing duplicate requests before allocation and listener creation.
+	if scope, key, ok := revision.MutationIdempotencyFromContext(ctx); ok {
+		digest := sha256.Sum256([]byte(scope + "\x00" + key))
+		lock := &s.createRetries[int(digest[0])%len(s.createRetries)]
+		lock.Lock()
+		defer lock.Unlock()
+	}
+	ctx, replay, err := s.startServiceChange(ctx, "service.create", 0, input)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if replay != nil {
+		return *replay, nil
+	}
 	defer s.invalidate()
 	id, release, err := s.reserveServiceID(ctx)
 	defer release()
@@ -708,9 +731,20 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 // Update replaces the service definition. Entry changes on the same node are
 // applied atomically; entry moves to another node start a cutover.
 func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput) (ServiceMutationResult, error) {
-	defer s.invalidate()
 	unlock := s.lockService(id)
 	defer unlock()
+	ctx, replay, err := s.startServiceChange(ctx, "service.update", id, input)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if replay != nil {
+		return *replay, nil
+	}
+	return s.updateLocked(ctx, id, input)
+}
+
+func (s *ServiceService) updateLocked(ctx context.Context, id int, input ServiceInput) (ServiceMutationResult, error) {
+	defer s.invalidate()
 	previous, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -745,9 +779,16 @@ func serviceInputNeedsSecondaryID(input ServiceInput) bool {
 
 // Patch changes name, tags, enabled or the client check.
 func (s *ServiceService) Patch(ctx context.Context, id int, patch ServicePatch) (ServiceMutationResult, error) {
-	defer s.invalidate()
 	unlock := s.lockService(id)
 	defer unlock()
+	ctx, replay, err := s.startServiceChange(ctx, "service.patch", id, patch)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if replay != nil {
+		return *replay, nil
+	}
+	defer s.invalidate()
 	previous, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -782,15 +823,12 @@ func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previou
 	}
 	normalized.State = next.State
 	normalized.EntryToken = previous.EntryToken
+	normalized.ConfigVersion = previous.ConfigVersion
 	normalized.Revision = previous.Revision
 	normalized.CreatedAt = previous.CreatedAt
 	normalized.UpdatedAt = s.timestamp()
 	if previous.Enabled == normalized.Enabled {
-		if err := s.saveServiceIfCurrent(ctx, normalized, previous); err != nil {
-			return ServiceMutationResult{}, err
-		}
-		facts.replace(normalized)
-		return ServiceMutationResult{Service: s.present(normalized, facts)}, nil
+		return s.saveServiceMetadata(ctx, facts, normalized, previous)
 	}
 	others := facts.servicesExcept(normalized.ID)
 	if !normalized.Enabled {
@@ -811,9 +849,16 @@ func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previou
 // Retry re-probes, re-plans and re-publishes the current configuration. On a
 // deleting service it retries the cleanup of managed resources.
 func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResult, error) {
-	defer s.invalidate()
 	unlock := s.lockService(id)
 	defer unlock()
+	ctx, replay, err := s.startServiceChange(ctx, "service.retry", id, nil)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if replay != nil {
+		return *replay, nil
+	}
+	defer s.invalidate()
 	previous, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -899,9 +944,12 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 	deleted := map[int]struct{}{}
 	items := make(map[int]ServiceBatchItem, len(order))
 	for _, id := range order {
-		// Each item is its own operation; the request idempotency key belongs
-		// to the batch as a whole and is not reused per item.
-		itemCtx := withoutMutationIdempotency(ctx)
+		// Each item has an independent operation and retry receipt. A partial
+		// failure must not cause the successful items to run a second time.
+		itemCtx := serviceBatchItemContext(ctx, id)
+		if input.Versions != nil {
+			itemCtx = WithServiceVersion(itemCtx, input.Versions[id])
+		}
 		var (
 			outcome ServiceMutationResult
 			err     error
@@ -974,6 +1022,9 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 		if err := servicespec.CheckConflicts(plan.service, fresh.services, fresh.listenerRows); err != nil {
 			return ServiceMutationResult{}, err
 		}
+		if err := validatePlannedChange(ctx, plan, facts, fresh); err != nil {
+			return ServiceMutationResult{}, err
+		}
 		facts = fresh
 	}
 	now := s.timestamp()
@@ -983,11 +1034,9 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 		service.CreatedAt = now
 	}
 	if previous != nil && !plan.force && !plan.listener.needsCreate() && len(serviceChangedTargets(previous, service, facts)) == 0 {
-		if err := s.saveServiceIfCurrent(ctx, service, *previous); err != nil {
-			return ServiceMutationResult{}, err
-		}
-		facts.replace(service)
-		return ServiceMutationResult{Service: s.present(service, facts), Plan: plan.public(), Warnings: plan.warnings}, nil
+		result, err := s.saveServiceMetadata(ctx, facts, service, *previous)
+		result.Plan, result.Warnings = plan.public(), plan.warnings
+		return result, err
 	}
 	if previous != nil && serviceForwardingChanged(*previous, service) && service.State.ClientCheck != nil && service.State.ClientCheck.Confirmed {
 		// The old client confirmation cannot prove the new configuration. It
@@ -1076,6 +1125,14 @@ func (s *ServiceService) loadService(ctx context.Context, id int) (storage.Servi
 	service, found := facts.service(id)
 	if !found {
 		return storage.Service{}, nil, ErrServiceNotFound
+	}
+	if err := checkServiceVersion(ctx, service); err != nil {
+		return storage.Service{}, nil, err
+	}
+	if db, ok := s.store.(*storage.GormStore); ok {
+		if err := db.CheckServiceRecovery(ctx, service); err != nil {
+			return storage.Service{}, nil, err
+		}
 	}
 	return service, facts, nil
 }
@@ -1409,10 +1466,12 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 	var revisions map[string]int64
 	postCommit := []func(){}
 	action := revision.DependencyActionApply
+	change := serviceChange(ctx, commit.Kind, true)
 	if commit.Delete {
 		action = revision.DependencyActionDelete
 	}
 	result, err := c.executor.Execute(ctx, revision.MutationRequest{
+		OperationID:      change.OperationID,
 		Kind:             commit.Kind,
 		DependencyAction: action,
 		ForceRevision:    commit.Force,
@@ -1426,7 +1485,10 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 			if len(saved) == 0 {
 				return nil
 			}
-			return redactService(saved[0])
+			return struct {
+				storage.Service
+				Version string `json:"version"`
+			}{redactService(saved[0]), saved[0].ConfigVersion}
 		},
 		Mutate: func(ctx context.Context, tx *storage.GormStore, allocated map[string]int64) error {
 			revisions = allocated
@@ -1471,7 +1533,7 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 			if err := applyServiceQuota(ctx, tx, quota); err != nil {
 				return err
 			}
-			if err := tx.SaveServices(ctx, saved); err != nil {
+			if err := tx.SaveServiceChanges(ctx, saved, change); err != nil {
 				return err
 			}
 			for listenerID, serviceID := range commit.ManagedListeners {

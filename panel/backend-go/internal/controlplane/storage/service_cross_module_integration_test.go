@@ -148,6 +148,10 @@ func TestDeleteAgentFinishesCutoversAndCascadesServiceTraffic(t *testing.T) {
 	if err := store.SaveServices(ctx, []storage.Service{movedAway, movedOnto, only, other}); err != nil {
 		t.Fatal(err)
 	}
+	removed, _, err := store.GetService(ctx, only.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	bucket := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	for _, delta := range []storage.TrafficDelta{
 		{AgentID: "edge-new", ScopeType: storage.ServiceTrafficScopeType, ScopeID: "3", BucketStart: bucket, RXBytes: 10}, // history from an earlier entry node
@@ -181,6 +185,17 @@ func TestDeleteAgentFinishesCutoversAndCascadesServiceTraffic(t *testing.T) {
 	}
 	if _, ok := byID[4]; !ok {
 		t.Fatal("unrelated service was deleted")
+	}
+	if history, err := store.ServiceHistory(ctx, removed); err != nil || len(history) != 0 {
+		t.Fatalf("removed service history retained: %v %+v", err, history)
+	}
+	for id, want := range map[int]int{1: 2, 2: 2, 4: 1} {
+		if err := store.CheckServiceRecovery(ctx, byID[id]); err != nil {
+			t.Fatalf("service %d lost recovery data: %v", id, err)
+		}
+		if history, err := store.ServiceHistory(ctx, byID[id]); err != nil || len(history) != want {
+			t.Fatalf("unexpected service %d history: %v %+v", id, err, history)
+		}
 	}
 	rows, err := store.ListTrafficBreakdown(ctx, storage.TrafficTrendQuery{AgentID: "edge-new", ScopeType: storage.ServiceTrafficScopeType, Granularity: "hour",
 		From: bucket.Add(-time.Hour), To: bucket.Add(time.Hour)})

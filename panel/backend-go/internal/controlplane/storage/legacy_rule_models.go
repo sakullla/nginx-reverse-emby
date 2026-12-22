@@ -366,6 +366,9 @@ func deleteRuntimeEntryOwnerTx(tx *gorm.DB, http bool, agentID string, id int) e
 			}
 		}
 		if owns {
+			if err := deleteServiceHistory(tx, row.ID); err != nil {
+				return err
+			}
 			if err := tx.Where("id = ?", row.ID).Delete(&ServiceRow{}).Error; err != nil {
 				return err
 			}

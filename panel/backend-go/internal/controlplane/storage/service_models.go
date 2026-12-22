@@ -74,6 +74,7 @@ type ServiceRow struct {
 	EgressProfileID   *int   `gorm:"column:egress_profile_id"`
 	AccessLogEnabled  *bool  `gorm:"column:access_log_enabled"`
 	EntryToken        string `gorm:"column:entry_token;size:64;not null;default:''" json:"-"`
+	ConfigVersion     string `gorm:"column:config_version;size:96;not null;default:''" json:"-"`
 	Revision          int    `gorm:"column:revision;not null;default:0"`
 	StateJSON         string `gorm:"column:state;not null;default:'{}'"`
 	CreatedAt         string `gorm:"column:created_at;not null;default:''"`
@@ -101,11 +102,14 @@ type Service struct {
 	AccessLogEnabled *bool             `json:"access_log_enabled,omitempty"`
 	// EntryToken identifies the runtime entry for plugin policy overrides. It
 	// is preserved across migration and never exposed through JSON.
-	EntryToken string       `json:"-"`
-	Revision   int          `json:"revision"`
-	State      ServiceState `json:"state"`
-	CreatedAt  string       `json:"created_at,omitempty"`
-	UpdatedAt  string       `json:"updated_at,omitempty"`
+	EntryToken string `json:"-"`
+	// ConfigVersion is independent of the node revision. It changes on
+	// metadata edits too and is deliberately excluded from backups.
+	ConfigVersion string       `json:"-"`
+	Revision      int          `json:"revision"`
+	State         ServiceState `json:"state"`
+	CreatedAt     string       `json:"created_at,omitempty"`
+	UpdatedAt     string       `json:"updated_at,omitempty"`
 }
 
 // ServiceEntryPoint describes how clients reach a service. Web services use

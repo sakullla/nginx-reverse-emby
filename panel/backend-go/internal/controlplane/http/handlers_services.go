@@ -67,7 +67,7 @@ func (d Dependencies) handleServices(w http.ResponseWriter, r *http.Request) {
 		if !readServiceJSON(w, r, &input) {
 			return
 		}
-		result, err := d.ServiceService.Create(r.Context(), input)
+		result, err := d.ServiceService.Create(serviceChangeContext(r, false), input)
 		if err != nil {
 			err = d.auditQuotaDenial(r, err, "agent", strings.TrimSpace(input.EntryAgentID))
 			writeServiceError(w, err)
@@ -239,7 +239,7 @@ func (d Dependencies) handleServicePreview(w http.ResponseWriter, r *http.Reques
 	if !readServiceJSON(w, r, &input) {
 		return
 	}
-	preview, err := d.ServiceService.Preview(r.Context(), id, input)
+	preview, err := d.ServiceService.Preview(serviceChangeContext(r, false), id, input)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -292,13 +292,16 @@ func (d Dependencies) handleService(w http.ResponseWriter, r *http.Request) {
 			writeServiceError(w, service.ErrServiceNotFound)
 			return
 		}
+		if view.Version != "" {
+			w.Header().Set("ETag", strconv.Quote(view.Version))
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": view})
 	case http.MethodPut:
 		var input service.ServiceInput
 		if !readServiceJSON(w, r, &input) {
 			return
 		}
-		result, err := d.ServiceService.Update(r.Context(), id, input)
+		result, err := d.ServiceService.Update(serviceChangeContext(r, true), id, input)
 		if err != nil {
 			err = d.auditQuotaDenial(r, err, "agent", strings.TrimSpace(input.EntryAgentID))
 			writeServiceError(w, err)
@@ -310,14 +313,14 @@ func (d Dependencies) handleService(w http.ResponseWriter, r *http.Request) {
 		if !readServiceJSON(w, r, &patch) {
 			return
 		}
-		result, err := d.ServiceService.Patch(r.Context(), id, patch)
+		result, err := d.ServiceService.Patch(serviceChangeContext(r, true), id, patch)
 		if err != nil {
 			writeServiceError(w, err)
 			return
 		}
 		d.writeServiceMutation(w, r, http.StatusOK, result)
 	case http.MethodDelete:
-		result, err := d.ServiceService.Delete(r.Context(), id)
+		result, err := d.ServiceService.Delete(serviceChangeContext(r, true), id)
 		if err != nil {
 			writeServiceError(w, err)
 			return
@@ -366,7 +369,7 @@ func (d Dependencies) handleServiceAction(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	result, err := run(r.Context(), id)
+	result, err := run(serviceChangeContext(r, true), id)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -394,7 +397,10 @@ func (d Dependencies) handleServiceBatch(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	result, err := d.ServiceService.Batch(r.Context(), input)
+	if input.Versions == nil {
+		input.Versions = map[int]string{}
+	}
+	result, err := d.ServiceService.Batch(serviceChangeContext(r, false), input)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -499,6 +505,16 @@ func serviceDiagnoseTask(view service.ServiceView) (service.TaskCreateRequest, e
 // metadata-only writes return 200 (or 201 for create).
 func (d Dependencies) writeServiceMutation(w http.ResponseWriter, r *http.Request, status int, result service.ServiceMutationResult) {
 	extra := map[string]any{}
+	if result.ChangeID != "" {
+		extra["change_id"] = result.ChangeID
+	}
+	if result.Replayed {
+		extra["replayed"] = true
+		w.Header().Set("Idempotency-Replayed", "true")
+	}
+	if result.Service.Version != "" {
+		w.Header().Set("ETag", strconv.Quote(result.Service.Version))
+	}
 	if result.Operation != nil {
 		extra["service_operation"] = result.Operation
 	}
@@ -586,6 +602,20 @@ func readServiceJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 // writeServiceError reports field errors with their locations (400, or 409
 // for entry conflicts) and maps the remaining errors like other resources.
 func writeServiceError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, service.ErrServiceVersionRequired):
+		writeJSON(w, http.StatusPreconditionRequired, errorPayloadCode("service_version_required", err.Error()))
+		return
+	case errors.Is(err, service.ErrServiceVersionConflict):
+		writeJSON(w, http.StatusConflict, errorPayloadCode("service_version_conflict", err.Error()))
+		return
+	case errors.Is(err, service.ErrServicePlanConflict):
+		writeJSON(w, http.StatusConflict, errorPayloadCode("service_plan_conflict", err.Error()))
+		return
+	case errors.Is(err, service.ErrServiceHistoryUnavailable):
+		writeJSON(w, http.StatusServiceUnavailable, errorPayloadCode("service_history_unavailable", err.Error()))
+		return
+	}
 	if fields := servicespec.FieldErrors(err); len(fields) > 0 {
 		status := http.StatusBadRequest
 		code := "validation_failed"

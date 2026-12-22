@@ -59,6 +59,8 @@ const (
 // deletion and client check progress.
 type ServiceView struct {
 	storage.Service
+	Version            string                           `json:"version,omitempty"`
+	Issues             []ServiceIssue                   `json:"issues"`
 	Status             string                           `json:"status"`
 	StatusReason       string                           `json:"status_reason,omitempty"`
 	EntryAgentPlatform string                           `json:"entry_agent_platform,omitempty"`
@@ -650,7 +652,7 @@ func latestServiceProbe(probes []storage.ServiceProbe, agentID string) *storage.
 
 // present builds the observed view of a service.
 func (s *ServiceService) present(service storage.Service, facts *serviceFacts) ServiceView {
-	view := ServiceView{Service: redactService(service), Checks: []ServiceCheck{}}
+	view := ServiceView{Service: redactService(service), Version: service.ConfigVersion, Checks: []ServiceCheck{}}
 	if facts != nil {
 		if entryAgent, ok := facts.agent(service.EntryAgentID); ok {
 			view.EntryAgentPlatform = strings.TrimSpace(entryAgent.Platform)
@@ -758,6 +760,7 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 	}
 	view.Status, view.StatusReason = s.serviceStatus(service, view, facts)
 	view.Remediations = BuildServiceRemediations(view)
+	view.Issues = BuildServiceIssues(view)
 	return view
 }
 

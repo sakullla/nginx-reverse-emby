@@ -371,7 +371,7 @@ func TestServiceCenterRouterContract(t *testing.T) {
 		if service, _ := media["service"].(map[string]any); service["enabled"] != true {
 			t.Fatalf("refused batch changed a visible item: %v", service)
 		}
-		code, body = h.do(http.MethodPost, "/panel-api/services/batch", map[string]any{"action": "disable", "ids": []int{mediaID}}, h.restricted())
+		code, body = h.do(http.MethodPost, "/panel-api/services/batch", map[string]any{"action": "disable", "ids": []int{mediaID}, "versions": map[int]any{mediaID: media["service"].(map[string]any)["version"]}}, h.restricted())
 		batch, _ := body["batch"].(map[string]any)
 		items, _ := batch["items"].([]any)
 		if code != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["ok"] != true {
@@ -399,7 +399,7 @@ func TestServiceCenterRouterContract(t *testing.T) {
 		if err != nil || !found {
 			t.Fatalf("hidden service found=%v err=%v", found, err)
 		}
-		if code, body := h.do(http.MethodPost, "/panel-api/services/"+strconv.Itoa(hiddenID)+"/cutover/complete", nil, nil); code != http.StatusConflict {
+		if code, body := h.do(http.MethodPost, "/panel-api/services/"+strconv.Itoa(hiddenID)+"/cutover/complete", nil, map[string]string{"If-Match": stored.ConfigVersion}); code != http.StatusConflict {
 			t.Fatalf("complete without a cutover = %d %v", code, body)
 		}
 		previous := stored
@@ -412,7 +412,11 @@ func TestServiceCenterRouterContract(t *testing.T) {
 		if err := h.store.SaveService(ctx, moved); err != nil {
 			t.Fatal(err)
 		}
-		code, body := h.do(http.MethodPost, "/panel-api/services/"+strconv.Itoa(hiddenID)+"/cutover/cancel", nil, nil)
+		moved, _, err = h.store.GetService(ctx, hiddenID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, body := h.do(http.MethodPost, "/panel-api/services/"+strconv.Itoa(hiddenID)+"/cutover/cancel", nil, map[string]string{"If-Match": moved.ConfigVersion})
 		if code != http.StatusAccepted && code != http.StatusOK {
 			t.Fatalf("cancel cutover = %d %v", code, body)
 		}

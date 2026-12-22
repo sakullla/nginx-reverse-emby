@@ -304,6 +304,15 @@ func panelMutationRequestFingerprint(r *http.Request) (string, error) {
 	_, _ = digest.Write([]byte(path))
 	_, _ = digest.Write([]byte{0})
 	_, _ = digest.Write([]byte(r.URL.Query().Encode()))
+	// A different precondition is a different request. Leave the old
+	// fingerprint unchanged for requests with no service preconditions.
+	if strings.HasPrefix(path, "/services") {
+		for _, name := range []string{"If-Match", "If-Service-Plan"} {
+			if value := strings.TrimSpace(r.Header.Get(name)); value != "" {
+				_, _ = digest.Write([]byte("\x00" + name + "=" + value))
+			}
+		}
+	}
 	_, _ = digest.Write([]byte{0})
 	_, _ = digest.Write(canonicalBody)
 	return hex.EncodeToString(digest.Sum(nil)), nil

@@ -170,6 +170,9 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 	if err := backfillSecurityResourceOwnershipAndQuota(ctx, db); err != nil {
 		return err
 	}
+	if err := backfillServiceHistory(tx); err != nil {
+		return err
+	}
 
 	return tx.
 		Clauses(clause.OnConflict{DoNothing: true}).
@@ -186,6 +189,7 @@ func bootstrapSchemaModels() []any {
 		&DatasetSourceRow{}, &DatasetVersionRow{}, &DatasetBindingRow{}, &DatasetUploadRow{},
 		&AgentRow{},
 		&ServiceRow{},
+		&ServiceHistoryRow{}, &ServiceChangeReceipt{},
 		&RelayListenerRow{},
 		&EgressProfileRow{},
 		&ManagedCertificateRow{},

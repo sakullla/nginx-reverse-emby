@@ -43,9 +43,12 @@ const (
 // ServicePreview is the dry-run answer: field errors, or the plan the write
 // would execute.
 type ServicePreview struct {
-	Valid  bool                     `json:"valid"`
-	Errors []servicespec.FieldError `json:"errors"`
-	Plan   *ServicePlan             `json:"plan,omitempty"`
+	Version   string                   `json:"version,omitempty"`
+	PlanToken string                   `json:"plan_token,omitempty"`
+	Impact    *ServiceImpact           `json:"impact,omitempty"`
+	Valid     bool                     `json:"valid"`
+	Errors    []servicespec.FieldError `json:"errors"`
+	Plan      *ServicePlan             `json:"plan,omitempty"`
 }
 
 // ServicePlan explains what a write does: normalized service, forwarding
@@ -121,6 +124,7 @@ type planRequest struct {
 }
 
 type servicePlan struct {
+	inputDigest string
 	service     storage.Service
 	previous    *storage.Service
 	path        ServicePathPlan
@@ -182,6 +186,7 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 		normalized.State.SecondaryEntryID = 0
 	}
 	normalized.EntryToken = candidate.EntryToken
+	normalized.ConfigVersion = candidate.ConfigVersion
 	normalized.Revision = candidate.Revision
 	normalized.CreatedAt = candidate.CreatedAt
 	if normalized.Routing.PathMode == storage.ServicePathAuto {
@@ -194,7 +199,9 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 		}
 	}
 	previous := req.previous
-	plan := &servicePlan{previous: previous, recheck: true}
+	// Bind the original credentials, including values omitted from the public
+	// impact. Passwords may generate a different salted hash at commit time.
+	plan := &servicePlan{previous: previous, recheck: true, inputDigest: serviceDigest(req.input)}
 
 	// The caller must be allowed to use the nodes before any node is asked to
 	// do anything for this request: path planning dispatches probe tasks to
@@ -274,6 +281,7 @@ func (s *ServiceService) buildCandidate(req planRequest) (storage.Service, error
 	if previous != nil {
 		candidate.Enabled = previous.Enabled
 		candidate.EntryToken = previous.EntryToken
+		candidate.ConfigVersion = previous.ConfigVersion
 		candidate.Revision = previous.Revision
 		candidate.CreatedAt = previous.CreatedAt
 		candidate.State = cloneService(*previous).State
@@ -696,6 +704,10 @@ func (s *ServiceService) runProbe(ctx context.Context, facts *serviceFacts, agen
 	}
 	if agent, ok := facts.agent(agentID); ok && serviceAgentOffline(agent) {
 		fact.Error = "node is offline"
+		return fact
+	}
+	if offline, _ := ctx.Value(serviceOfflinePreviewKey{}).(bool); offline {
+		fact.Error = "network probe requires separate authorization"
 		return fact
 	}
 	if s.probes == nil {

@@ -193,8 +193,8 @@ func (s *GormStore) MigrateServiceCenter(ctx context.Context, opts ServiceCenter
 		opts.Now = time.Now
 	}
 	migrator := s.db.WithContext(ctx).Migrator()
-	if !migrator.HasTable(&MetaRow{}) || !migrator.HasTable(&ServiceRow{}) || !migrator.HasColumn(&RelayListenerRow{}, "managed_by_service_id") {
-		if err := s.db.WithContext(ctx).AutoMigrate(&MetaRow{}, &ServiceRow{}, &RelayListenerRow{}); err != nil {
+	if !migrator.HasTable(&MetaRow{}) || !migrator.HasColumn(&ServiceRow{}, "config_version") || !migrator.HasTable(&ServiceHistoryRow{}) || !migrator.HasColumn(&RelayListenerRow{}, "managed_by_service_id") {
+		if err := s.db.WithContext(ctx).AutoMigrate(&MetaRow{}, &ServiceRow{}, &RelayListenerRow{}, &ServiceHistoryRow{}, &ServiceChangeReceipt{}); err != nil {
 			return ServiceCenterMigrationResult{}, fmt.Errorf("prepare services schema: %w", err)
 		}
 	}
@@ -258,6 +258,9 @@ func (s *GormStore) MigrateServiceCenter(ctx context.Context, opts ServiceCenter
 		}
 		result.Record = updated
 		result.Increment = increment
+	}
+	if err := backfillServiceHistory(s.db.WithContext(ctx)); err != nil {
+		return result, fmt.Errorf("record service history baseline: %w", err)
 	}
 	dropped, err := s.dropServiceCenterLegacyTables(ctx)
 	result.DroppedTables = dropped

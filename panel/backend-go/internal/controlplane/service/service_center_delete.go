@@ -31,6 +31,13 @@ func (s *ServiceService) Delete(ctx context.Context, id int) (ServiceMutationRes
 func (s *ServiceService) deleteService(ctx context.Context, id int, batch map[int]struct{}) (ServiceMutationResult, error) {
 	unlock := s.lockService(id)
 	defer unlock()
+	ctx, replay, err := s.startServiceChange(ctx, "service.delete", id, nil)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if replay != nil {
+		return *replay, nil
+	}
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
