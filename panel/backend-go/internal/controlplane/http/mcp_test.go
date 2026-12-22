@@ -333,6 +333,34 @@ func TestMCPReadOnlyObservabilityHelpers(t *testing.T) {
 	if mcpAlertMatchesQuery(alert, nil, "secret-webhook-channel") || mcpAlertMatchesQuery(alert, nil, "hooks.internal") {
 		t.Fatal("alert query matched unprojected channel/error fields")
 	}
+
+	healthSummary := "服务 #101 的第 1 个后端异常，故障开始于 2026-12-22T12:00:00Z，详情 /services/101?tab=diagnostics"
+	wantSanitized := "服务 #101 的第 1 个后端异常，故障开始于 2026-12-22T12:00:00Z，详情 /services/101"
+	if got := sanitizeMCPAlertSummary(healthSummary); got != wantSanitized {
+		t.Fatalf("sanitizeMCPAlertSummary(%q) = %q, want %q", healthSummary, got, wantSanitized)
+	}
+	if got := sanitizeMCPAlertSummary("/services/42?tab=diagnostics"); got != "/services/42" {
+		t.Fatalf("standalone diagnostics link not sanitized: %q", got)
+	}
+	for _, untouched := range []string{
+		"详情 /services/101?tab=diagnostics&token=secret",
+		"详情 /services/101?foo=bar",
+		"详情 https://evil.example/services/101?tab=diagnostics",
+	} {
+		if got := sanitizeMCPAlertSummary(untouched); got != untouched {
+			t.Fatalf("sanitizeMCPAlertSummary unexpectedly modified %q -> %q", untouched, got)
+		}
+	}
+	healthAlert := service.AlertDelivery{
+		EventType: service.AlertEventBackendUnhealthy, Status: "sent", TargetID: "101",
+		Title: "服务后端异常", Summary: healthSummary, ChannelType: "webhook",
+	}
+	if mcpAlertMatchesQuery(healthAlert, nil, "tab=diagnostics") {
+		t.Fatal("alert query matched stripped diagnostics query suffix")
+	}
+	if !mcpAlertMatchesQuery(healthAlert, nil, "/services/101") || !mcpAlertMatchesQuery(healthAlert, nil, "故障开始于") {
+		t.Fatal("alert query failed to match sanitized health summary")
+	}
 }
 
 func TestMCPReadOnlyObservabilityTools(t *testing.T) {
@@ -476,11 +504,12 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seed alert deliveries across all event categories.
+	// Seed alert deliveries across all event categories, including real serviceHealthAlert summaries.
 	deliveries := []storage.AlertDeliveryRow{
-		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "101", DedupKey: "service.backend_unhealthy:" + genA + ":101", Severity: "critical", Title: "App A unhealthy", Summary: "Backend down", Status: "sent", Attempts: 1, ErrorMessage: "https://hooks.internal/secret-webhook-token", CreatedAt: now.Add(-1 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "101", DedupKey: "service.backend_unhealthy:" + genA + ":101", Severity: "critical", Title: "服务后端异常", Summary: "服务 #101 的第 1 个后端异常，故障开始于 2026-12-22T12:00:00Z，详情 /services/101?tab=diagnostics", Status: "sent", Attempts: 1, ErrorMessage: "https://hooks.internal/secret-webhook-token", CreatedAt: now.Add(-1 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendRecovered, TargetID: "101", DedupKey: "service.backend_recovered:" + genA + ":101", Severity: "info", Title: "服务后端恢复", Summary: "服务 #101 的第 1 个后端恢复，故障开始于 2026-12-22T12:00:00Z，详情 /services/101?tab=diagnostics", Status: "sent", Attempts: 1, CreatedAt: now.Add(-1*time.Minute - 30*time.Second)},
 		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "101", DedupKey: "service.backend_unhealthy:oldGen:101", Severity: "critical", Title: "Stale Gen App A", Summary: "Old gen alert", Status: "sent", Attempts: 1, CreatedAt: now.Add(-2 * time.Minute)},
-		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "102", DedupKey: "service.backend_unhealthy:" + genB + ":102", Severity: "warning", Title: "App B unhealthy", Summary: "Backend B down", Status: "failed", Attempts: 2, CreatedAt: now.Add(-3 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "102", DedupKey: "service.backend_unhealthy:" + genB + ":102", Severity: "warning", Title: "App B unhealthy", Summary: "Backend B down /services/102?tab=diagnostics&secret=marked-query", Status: "failed", Attempts: 2, CreatedAt: now.Add(-3 * time.Minute)},
 		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "103", DedupKey: "service.backend_unhealthy:" + genH + ":103", Severity: "critical", Title: "Hidden App unhealthy", Summary: "Hidden down", Status: "sent", Attempts: 1, CreatedAt: now.Add(-4 * time.Minute)},
 		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventNodeOffline, TargetID: "edge-v", DedupKey: "node.offline:edge-v", Severity: "critical", Title: "Visible Edge offline", Summary: "Node edge-v offline", Status: "sent", Attempts: 1, CreatedAt: now.Add(-5 * time.Minute)},
 		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventNodeOffline, TargetID: "edge-v2", DedupKey: "node.offline:edge-v2", Severity: "critical", Title: "Visible Edge Two offline", Summary: "Node edge-v2 offline", Status: "sent", Attempts: 1, CreatedAt: now.Add(-5*time.Minute - 30*time.Second)},
@@ -556,23 +585,61 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	// Unauthorized service_id=103 rejected.
 	callMCP(t, scopedClient, "certificates_list", map[string]any{"service_id": 103}, "permission_denied")
 
-	// alerts_list: sees 101 (current gen), 102, edge-v node.offline, edge-v traffic, cert 11 -> 5 deliveries (excludes edge-v2, edge-r, stale-gen, hidden, internal cert, test, pki).
+	// alerts_list: sees 101 unhealthy+recovered (current gen), 102, edge-v node.offline, edge-v traffic, cert 11 -> 6 deliveries (excludes edge-v2, edge-r, stale-gen, hidden, internal cert, test, pki).
 	alertsRes := callMCP(t, scopedClient, "alerts_list", map[string]any{}, "")
 	alertsJSON, _ := json.Marshal(alertsRes)
 	alertsRaw := string(alertsJSON)
-	if alertsRes.Data["total"] != float64(5) {
-		t.Fatalf("expected 5 visible alerts for scoped client, got %v: %s", alertsRes.Data["total"], alertsRaw)
+	if alertsRes.Data["total"] != float64(6) {
+		t.Fatalf("expected 6 visible alerts for scoped client, got %v: %s", alertsRes.Data["total"], alertsRaw)
 	}
-	for _, forbidden := range []string{"edge-v2", "Stale Gen App A", "Hidden App", "Hidden Edge", "Hidden Cert", "Internal Relay CA", "Test alert", "PKI alert", "secret-hook-channel", "hooks.internal", "secret-webhook-token"} {
+	for _, forbidden := range []string{"edge-v2", "Stale Gen App A", "Hidden App", "Hidden Edge", "Hidden Cert", "Internal Relay CA", "Test alert", "PKI alert", "secret-hook-channel", "hooks.internal", "secret-webhook-token", "marked-query", "?tab=diagnostics"} {
 		if strings.Contains(alertsRaw, forbidden) {
 			t.Fatalf("alerts_list leaked %q: %s", forbidden, alertsRaw)
 		}
 	}
-	// Filtering alerts_list by service_id=101 returns only alerts affecting App A (101 backend, edge-v node, edge-v traffic, cert 11 = 4 alerts).
+	// Verify real serviceHealthAlert summaries survive output firewall unredacted while arbitrary query strings stay redacted.
+	alertItems, _ := alertsRes.Data["items"].([]any)
+	var sawUnhealthySummary, sawRecoveredSummary, sawRedactedQuery bool
+	for _, rawItem := range alertItems {
+		item, _ := rawItem.(map[string]any)
+		summary, _ := item["summary"].(string)
+		switch item["event_type"] {
+		case service.AlertEventBackendUnhealthy:
+			if item["target_id"] == "101" {
+				if summary != "服务 #101 的第 1 个后端异常，故障开始于 2026-12-22T12:00:00Z，详情 /services/101" {
+					t.Fatalf("real unhealthy alert summary unexpectedly modified or redacted: %q", summary)
+				}
+				sawUnhealthySummary = true
+			} else if item["target_id"] == "102" {
+				if summary != "[REDACTED]" {
+					t.Fatalf("arbitrary query string summary was not redacted: %q", summary)
+				}
+				sawRedactedQuery = true
+			}
+		case service.AlertEventBackendRecovered:
+			if item["target_id"] == "101" {
+				if summary != "服务 #101 的第 1 个后端恢复，故障开始于 2026-12-22T12:00:00Z，详情 /services/101" {
+					t.Fatalf("real recovered alert summary unexpectedly modified or redacted: %q", summary)
+				}
+				sawRecoveredSummary = true
+			}
+		}
+	}
+	if !sawUnhealthySummary || !sawRecoveredSummary || !sawRedactedQuery {
+		t.Fatalf("missing expected alert summary checks: unhealthy=%v recovered=%v redacted=%v raw=%s", sawUnhealthySummary, sawRecoveredSummary, sawRedactedQuery, alertsRaw)
+	}
+	// Filtering alerts_list by service_id=101 returns only alerts affecting App A (101 unhealthy, 101 recovered, edge-v node, edge-v traffic, cert 11 = 5 alerts).
 	alertsSvcA := callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 101}, "")
 	alertsSvcARaw, _ := json.Marshal(alertsSvcA)
-	if alertsSvcA.Data["total"] != float64(4) || strings.Contains(string(alertsSvcARaw), "App B unhealthy") {
+	if alertsSvcA.Data["total"] != float64(5) || strings.Contains(string(alertsSvcARaw), "App B unhealthy") {
 		t.Fatalf("unexpected alerts_list for service 101: %s", alertsSvcARaw)
+	}
+	// Querying stripped "?tab=diagnostics" suffix does not match service 101 alerts, whereas querying "/services/101" matches both health alerts.
+	if res := callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 101, "query": "tab=diagnostics"}, ""); res.Data["total"] != float64(0) {
+		t.Fatalf("expected 0 alerts matching stripped query suffix, got %+v", res.Data)
+	}
+	if res := callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 101, "query": "/services/101"}, ""); res.Data["total"] != float64(2) {
+		t.Fatalf("expected 2 alerts matching sanitized /services/101 summary, got %+v", res.Data)
 	}
 	callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 103}, "permission_denied")
 
@@ -619,7 +686,7 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	}
 	pinnedAlerts := callMCP(t, pinnedClient, "alerts_list", map[string]any{}, "")
 	pinnedAlertsRaw, _ := json.Marshal(pinnedAlerts)
-	if pinnedAlerts.Data["total"] != float64(4) || strings.Contains(string(pinnedAlertsRaw), "App B") {
+	if pinnedAlerts.Data["total"] != float64(5) || strings.Contains(string(pinnedAlertsRaw), "App B") {
 		t.Fatalf("pinned client saw unrelated service alert or reference: %s", pinnedAlertsRaw)
 	}
 

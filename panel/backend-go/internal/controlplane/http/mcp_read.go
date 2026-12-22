@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -477,8 +478,17 @@ func (b *mcpBackend) certificatesList(ctx context.Context, a authz.Actor, c m.Cl
 	}, nil
 }
 
+const mcpAlertDeliveryWindow = 200
+
+var mcpSafeServiceDiagnosticsLink = regexp.MustCompile(`(^|\s)(/services/[0-9]+)\?tab=diagnostics($|\s|[，。；：！？）,.;:!?\)])`)
+
+func sanitizeMCPAlertSummary(summary string) string {
+	return mcpSafeServiceDiagnosticsLink.ReplaceAllString(summary, "${1}${2}${3}")
+}
+
 func mcpAlertMatchesQuery(delivery service.AlertDelivery, prunedRefs []service.ServiceReference, query string) bool {
-	for _, field := range []string{delivery.EventType, delivery.Severity, delivery.Status, delivery.TargetID, delivery.Title, delivery.Summary, delivery.ChannelType} {
+	summary := sanitizeMCPAlertSummary(delivery.Summary)
+	for _, field := range []string{delivery.EventType, delivery.Severity, delivery.Status, delivery.TargetID, delivery.Title, summary, delivery.ChannelType} {
 		if strings.Contains(strings.ToLower(field), query) {
 			return true
 		}
@@ -502,7 +512,8 @@ func (b *mcpBackend) alertsList(ctx context.Context, a authz.Actor, c m.Client, 
 	deliveries, err := b.d.AlertService.ListDeliveries(ctx, service.AlertDeliveryQuery{
 		EventType: strings.TrimSpace(call.EventType),
 		Status:    strings.TrimSpace(call.Status),
-		Limit:     500,
+		ServiceID: call.ServiceID,
+		Limit:     mcpAlertDeliveryWindow,
 	})
 	if err != nil {
 		return m.Result{}, mcpError(err)
@@ -574,7 +585,7 @@ func (b *mcpBackend) alertsList(ctx context.Context, a authz.Actor, c m.Client, 
 			"status":            delivery.Status,
 			"target_id":         delivery.TargetID,
 			"title":             delivery.Title,
-			"summary":           delivery.Summary,
+			"summary":           sanitizeMCPAlertSummary(delivery.Summary),
 			"attempts":          delivery.Attempts,
 			"channel_type":      delivery.ChannelType,
 			"affected_services": prunedRefs,
