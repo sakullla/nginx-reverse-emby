@@ -274,6 +274,7 @@ func diagnosticEvidence(task service.TaskRecord) (map[string]any, string) {
 	var report struct {
 		Summary  summary `json:"summary"`
 		Backends []struct {
+			Backend string  `json:"backend"`
 			Summary summary `json:"summary"`
 		} `json:"backends"`
 	}
@@ -285,14 +286,46 @@ func diagnosticEvidence(task service.TaskRecord) (map[string]any, string) {
 	if err != nil || json.Unmarshal(raw, &report) != nil || report.Summary.Sent == 0 {
 		return data, "No usable diagnostic samples. Check node availability."
 	}
-	items := []map[string]any{}
-	for i, row := range report.Backends {
-		items = append(items, map[string]any{"target_index": i, "summary": row.Summary})
+	var approved []string
+	raw, err = json.Marshal(task.Payload["authorized_targets"])
+	if err != nil || json.Unmarshal(raw, &approved) != nil || len(approved) == 0 {
+		return data, "Missing original target list."
+	}
+	// Sample order changes with backoff, cache ordering and load balancing.
+	// Only exact, unambiguous labels can be mapped back to an approved row.
+	counts := map[string]int{}
+	for _, target := range approved {
+		counts[target]++
+	}
+	results := map[string]summary{}
+	for _, row := range report.Backends {
+		if _, exists := results[row.Backend]; exists {
+			counts[row.Backend]++
+		}
+		results[row.Backend] = row.Summary
+	}
+	items := make([]map[string]any, len(approved))
+	missing := false
+	for i, target := range approved {
+		row := results[target]
+		item := map[string]any{"target_index": i, "state": "unknown"}
+		if counts[target] == 1 && row.Sent > 0 {
+			item["summary"], item["state"] = row, "reachable"
+			if row.Succeeded < row.Sent {
+				item["state"] = "degraded"
+			}
+		} else {
+			missing = true
+		}
+		items[i] = item
 	}
 	data["checks"], data["summary"] = items, report.Summary
 	if report.Summary.Succeeded < report.Summary.Sent {
 		data["health"] = "degraded"
 		return data, "Review failed targets and service issues."
+	}
+	if missing {
+		return data, "Some configured targets have no attributable samples."
 	}
 	data["health"] = "reachable"
 	return data, "Probes succeeded. Verify application behavior separately."

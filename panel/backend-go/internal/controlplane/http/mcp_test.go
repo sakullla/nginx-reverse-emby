@@ -145,10 +145,31 @@ func TestMCPScopeInvariants(t *testing.T) {
 		t.Fatal("reused service ID retained access")
 	}
 	counts := map[string]any{"sent": 5, "failed": 5, "succeeded": 0}
-	report, _ := diagnosticEvidence(service.TaskRecord{State: "completed", Result: map[string]any{"summary": counts, "backends": []any{map[string]any{"summary": counts, "backend": "private-value"}}}})
+	report, _ := diagnosticEvidence(service.TaskRecord{State: "completed", Payload: map[string]any{"authorized_targets": []string{"private-value"}}, Result: map[string]any{"summary": counts, "backends": []any{map[string]any{"summary": counts, "backend": "private-value"}}}})
 	data, _ := json.Marshal(report)
 	if report["health"] != "degraded" || !strings.Contains(string(data), "target_index") || strings.Contains(string(data), "private-value") {
 		t.Fatal("incorrect diagnostic projection")
+	}
+}
+
+func TestMCPDiagnosticTargetOrder(t *testing.T) {
+	ok := map[string]any{"sent": 1, "succeeded": 1}
+	row := func(name string) any { return map[string]any{"backend": name, "summary": ok} }
+	task := service.TaskRecord{State: "completed", Payload: map[string]any{"authorized_targets": []any{"A", "B"}}, Result: map[string]any{"summary": ok, "backends": []any{row("B")}}}
+	report, _ := diagnosticEvidence(task)
+	checks := report["checks"].([]map[string]any)
+	if report["health"] != "unknown" || checks[0]["state"] != "unknown" || checks[1]["state"] != "reachable" {
+		t.Fatal(report)
+	}
+	task.Result["backends"] = []any{row("B"), row("A")}
+	report, _ = diagnosticEvidence(task)
+	if report["health"] != "reachable" {
+		t.Fatal(report)
+	}
+	task.Payload["authorized_targets"] = []string{"B", "B"}
+	report, _ = diagnosticEvidence(task)
+	if report["health"] != "unknown" {
+		t.Fatal(report)
 	}
 }
 
