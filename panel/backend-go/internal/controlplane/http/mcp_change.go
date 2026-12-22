@@ -1,0 +1,256 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
+	m "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/mcpserver"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+func mcpError(err error) error {
+	switch {
+	case errors.Is(err, service.ErrServiceVersionConflict), errors.Is(err, service.ErrServicePlanConflict), errors.Is(err, service.ErrConflict), errors.Is(err, servicespec.ErrConflict):
+		return m.ErrConflict
+	case errors.Is(err, authz.ErrForbidden), errors.Is(err, service.ErrServiceNotFound), errors.Is(err, m.ErrForbidden):
+		return m.ErrForbidden
+	case errors.Is(err, service.ErrInvalidArgument), len(servicespec.FieldErrors(err)) > 0:
+		return m.ErrInvalid
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return m.ErrUnknown
+	default:
+		return m.ErrUnavailable
+	}
+}
+
+func mergeMCPConfig(in *service.ServiceInput, cfg m.ServiceConfig) error {
+	if cfg.Kind != "" && in.Kind != "" && cfg.Kind != in.Kind {
+		return m.ErrInvalid
+	}
+	if cfg.Kind != "" {
+		in.Kind = cfg.Kind
+	}
+	if cfg.Name != nil {
+		in.Name = *cfg.Name
+	}
+	if cfg.Tags != nil {
+		in.Tags = *cfg.Tags
+	}
+	if cfg.EntryAgentID != "" {
+		in.EntryAgentID = cfg.EntryAgentID
+	}
+	if cfg.ServiceAgentID != "" {
+		in.ServiceAgentID = cfg.ServiceAgentID
+	}
+	if cfg.CutoverMode != "" {
+		in.CutoverMode = cfg.CutoverMode
+	}
+	if cfg.FrontendURL != "" {
+		in.Entry.FrontendURL = cfg.FrontendURL
+	}
+	if cfg.Protocol != "" {
+		in.Entry.Protocol = cfg.Protocol
+	}
+	if cfg.ListenPort != 0 {
+		in.Entry.ListenPort = cfg.ListenPort
+		in.Entry.ListenPortEnd = cfg.ListenPortEnd
+	}
+	if cfg.Strategy != "" {
+		in.LoadBalancing.Strategy = cfg.Strategy
+	}
+	if cfg.PathMode != "" && cfg.PathMode != in.Routing.PathMode {
+		in.Routing = storage.ServiceRouting{PathMode: cfg.PathMode}
+	}
+	if cfg.Backends != nil {
+		in.Backends = nil
+		for _, t := range cfg.Backends {
+			if (in.Kind == "web") != (t.URL != "") {
+				return m.ErrInvalid
+			}
+			in.Backends = append(in.Backends, storage.ServiceBackend{URL: t.URL, Host: t.Host, Port: t.Port})
+		}
+	}
+	return nil
+}
+
+func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call m.Call, v service.ServiceView) (m.Result, error) {
+	api, ok := b.d.ServiceService.(*service.ServiceService)
+	if !ok {
+		return m.Result{}, m.ErrUnavailable
+	}
+	ctx = service.WithoutServiceProbes(ctx)
+	ctx = storage.WithMCPCommit(ctx, c, call, func(tx *storage.GormStore, previous, next storage.Service) error {
+		scoped := &mcpBackend{d: b.d}
+		scoped.d.AccessManager = authz.NewManager(tx, authz.Options{})
+		live, err := scoped.actor(ctx, c)
+		if err != nil {
+			return err
+		}
+		if !live.Has(authz.PermissionResourceWrite) || !live.Has(authz.PermissionResourceRead) || !live.Has(authz.PermissionSystemAdmin) {
+			return m.ErrForbidden
+		}
+		for _, obj := range []storage.Service{previous, next} {
+			if obj.ID == 0 {
+				continue
+			}
+			if !allowedServiceTargets(c, obj) {
+				return m.ErrForbidden
+			}
+			grant := c
+			if call.Action == m.Create {
+				grant.ServiceIDs = nil
+			}
+			visible, err := scoped.visible(ctx, live, grant, service.ServiceView{Service: obj})
+			if err != nil {
+				return err
+			}
+			if !visible {
+				return m.ErrForbidden
+			}
+		}
+		return nil
+	})
+	ctx = storage.WithQuotaActor(ctx, storage.QuotaActor{UserID: a.ID, Bootstrap: a.Bootstrap, CorrelationID: call.ID})
+	ctx, _ = revision.WithMutationContext(ctx, revision.MutationContextOptions{IdempotencyScope: "mcp:" + c.ID, IdempotencyKey: call.ID})
+	ctx = service.WithServiceChangeSource(ctx, "mcp", c.ID)
+	ctx = service.WithResourceAuthorizer(ctx, func(ctx context.Context, kind, id string) error {
+		switch kind {
+		case "agent":
+			if !c.AllowsAgent(id) {
+				return m.ErrForbidden
+			}
+		case "relay_listener":
+			agent, _, _ := strings.Cut(id, ":")
+			if !c.AllowsAgent(agent) {
+				return m.ErrForbidden
+			}
+		default:
+			return m.ErrForbidden
+		}
+		_, err := b.group(ctx, a, c, kind, id)
+		return err
+	})
+	id := call.ServiceID
+	var existing *int
+	if id != 0 {
+		existing = &id
+		if call.Version != "" || call.Action != m.Preview {
+			ctx = service.WithServiceVersion(ctx, call.Version)
+		}
+	}
+	var input service.ServiceInput
+	var plan service.ServicePreview
+	var err error
+	var apply func(context.Context) (service.ServiceMutationResult, error)
+	switch call.Tool {
+	case "service_create", "service_update", "service_preview", "service_migrate":
+		if call.Config == nil {
+			return m.Result{}, m.ErrInvalid
+		}
+		if existing != nil {
+			input, err = api.InputForUpdate(ctx, id)
+			if err != nil {
+				return m.Result{}, mcpError(err)
+			}
+		} else if call.Config.ResourceGroupID == "" || call.Config.EntryAgentID == "" {
+			return m.Result{}, m.ErrInvalid
+		}
+		if err := mergeMCPConfig(&input, *call.Config); err != nil {
+			return m.Result{}, err
+		}
+		plan, err = api.Preview(ctx, existing, input)
+		apply = func(ctx context.Context) (service.ServiceMutationResult, error) {
+			if existing == nil {
+				return api.Create(ctx, input)
+			}
+			return api.Update(ctx, id, input)
+		}
+	case "service_restore":
+		plan, err = api.PreviewRestore(ctx, id, call.HistoryID)
+		apply = func(ctx context.Context) (service.ServiceMutationResult, error) {
+			return api.Restore(ctx, id, call.HistoryID)
+		}
+	case "service_enable", "service_disable", "service_retry", "cutover_complete", "cutover_cancel":
+		action := strings.Replace(strings.TrimPrefix(call.Tool, "service_"), "_", "/", 1)
+		plan, err = api.PreviewAction(ctx, id, action, service.ServicePatch{})
+		apply = func(ctx context.Context) (service.ServiceMutationResult, error) {
+			switch action {
+			case "retry":
+				return api.Retry(ctx, id)
+			case "cutover/complete":
+				return api.CompleteCutover(ctx, id)
+			case "cutover/cancel":
+				return api.CancelCutover(ctx, id)
+			default:
+				enabled := action == "enable"
+				return api.Patch(ctx, id, service.ServicePatch{Enabled: &enabled})
+			}
+		}
+	default:
+		return m.Result{}, m.ErrInvalid
+	}
+	if err != nil {
+		return m.Result{}, mcpError(err)
+	}
+	if !plan.Valid || plan.Plan == nil || plan.Impact == nil || plan.PlanToken == "" {
+		return m.Result{}, m.ErrInvalid
+	}
+	candidate := plan.Plan.Service
+	if !allowedServiceTargets(c, candidate) {
+		return m.Result{}, m.ErrForbidden
+	}
+	if l := plan.Plan.Listener; l != nil && (l.Action == service.ServiceListenerCreate || !c.AllowsAgent(l.AgentID)) {
+		return m.Result{}, m.ErrForbidden
+	}
+	for _, id := range plan.Impact.AffectedAgents {
+		if !c.AllowsAgent(id) {
+			return m.Result{}, m.ErrForbidden
+		}
+		if _, err := b.group(ctx, a, c, "agent", id); err != nil {
+			return m.Result{}, err
+		}
+	}
+	if existing != nil {
+		ok, err := b.visible(ctx, a, c, service.ServiceView{Service: candidate})
+		if err != nil || !ok {
+			return m.Result{}, m.ErrForbidden
+		}
+	}
+	data := map[string]any{"after": mcpConfig(candidate), "changed_fields": plan.Impact.ChangedFields, "agents": plan.Impact.AffectedAgents, "connection_impact": plan.Impact.ConnectionImpact, "certificate_action": plan.Impact.CertificateAction, "path_mode": plan.Plan.Path.Mode, "unverified": true}
+	if existing != nil {
+		data["before"] = mcpConfig(v.Service)
+		if retiring := plan.Impact.RetiringEntry; retiring != nil {
+			data["retiring_entry"] = mcpConfig(*retiring)
+		}
+	}
+	if call.Action == m.Preview {
+		return m.Result{Status: "valid", Summary: "Offline plan. Reachability remains unverified.", Version: plan.Version, Data: data}, nil
+	}
+	if err := call.Check(ctx); err != nil {
+		return m.Result{}, err
+	}
+	result, err := apply(service.WithServicePlanToken(ctx, plan.PlanToken))
+	if err != nil {
+		return m.Result{}, mcpError(err)
+	}
+	out := m.Result{ServiceID: result.Service.ID, OperationID: result.ChangeID, Version: result.Service.Version, Status: "saved", Summary: "Service configuration saved.", NextStep: "Check operation_get for progress. Use service_history to review recovery options.", Data: data}
+	if op := result.Operation; op != nil {
+		out.OperationID = op.ID
+		out.Status = op.Status
+		if out.Status == "" {
+			out.Status = "accepted"
+		}
+		data["no_op"] = op.NoOp
+	}
+	if out.OperationID == "" {
+		out.OperationID = call.ID
+	}
+	data["nodes"] = result.Service.Nodes
+	data["cutover"] = result.Service.Cutover
+	return out, nil
+}

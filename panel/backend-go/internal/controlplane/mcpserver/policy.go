@@ -91,7 +91,7 @@ func (g Grant) narrows(old Grant) bool {
 		(len(old.ResourceGroups) == 0 || len(g.ResourceGroups) > 0 && subset(g.ResourceGroups, old.ResourceGroups)) &&
 		// A grant without a group cannot start creating in a new group.
 		(!slices.Contains(g.Actions, Create) || subset(g.ResourceGroups, old.ResourceGroups)) &&
-		subset(g.AgentIDs, old.AgentIDs) && subset(g.Domains, old.Domains) &&
+		(len(old.AgentIDs) == 0 || len(g.AgentIDs) > 0) && subset(g.AgentIDs, old.AgentIDs) && subset(g.Domains, old.Domains) &&
 		subset(g.Ports, old.Ports) && subset(g.Destinations, old.Destinations) &&
 		g.RequestsPerMinute <= old.RequestsPerMinute && g.MaxDiagnostics <= old.MaxDiagnostics &&
 		(old.ExpiresAt == nil || g.ExpiresAt != nil && !g.ExpiresAt.After(*old.ExpiresAt))
@@ -198,6 +198,11 @@ func checkedURL(raw string) (*url.URL, int, bool) {
 		}
 	}
 	return u, port, true
+}
+
+func (c Client) AllowsFrontend(raw string) bool {
+	u, port, ok := checkedURL(raw)
+	return ok && c.AllowsDomain(u.Hostname()) && (port == 80 || port == 443 || c.AllowsPorts(port, port))
 }
 
 func (c Client) AllowsTarget(t Target) bool {

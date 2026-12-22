@@ -193,6 +193,7 @@ func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []
 		return s.denied(ctx, c, call, err)
 	}
 	parsed.ID = call.ID
+	parsed.credentialHash = who.hash
 	call = parsed
 	if err := c.permitInput(call); err != nil {
 		return s.denied(ctx, c, call, err)
@@ -249,7 +250,7 @@ func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []
 	if err = call.Check(ctx); err == nil {
 		result, err = s.backend.Execute(ctx, c, call)
 	}
-	if receipt != nil && errors.Is(err, ErrUnknown) && receipt.OperationID == "" && receipt.ResultJSON != "" {
+	if receipt != nil && errors.Is(err, ErrUnknown) && !strings.HasPrefix(receipt.OperationID, "op-") && receipt.ResultJSON != "" {
 		result, err = receipt.result()
 	} else if err == nil {
 		result = safeResult(result)

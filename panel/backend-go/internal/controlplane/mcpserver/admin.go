@@ -106,6 +106,16 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 			if err != nil {
 				return nil, err
 			}
+			client.EffectiveActions = []string{}
+			if client.RevokedAt == nil && (client.ExpiresAt == nil || client.ExpiresAt.After(time.Now())) {
+				allowed, err := s.backend.AllowedActions(ctx, client)
+				if err != nil && !errors.Is(err, ErrForbidden) {
+					return nil, err
+				}
+				if err == nil {
+					client.EffectiveActions = append(client.EffectiveActions, intersection(client.Actions, allowed)...)
+				}
+			}
 			items = append(items, client)
 		}
 		return map[string]any{"items": items}, nil

@@ -158,6 +158,11 @@ func (s *GormStore) SaveServiceChanges(ctx context.Context, services []Service, 
 			if err := recordServiceChange(tx, stored[service.ID], &service, change); err != nil {
 				return err
 			}
+			if ctx.Value(mcpCommitKey{}) != nil {
+				if err := s.transactionView(tx).commitMCP(ctx, stored[service.ID], service, change); err != nil {
+					return err
+				}
+			}
 			if change.Action != "" {
 				services[index] = service
 			}

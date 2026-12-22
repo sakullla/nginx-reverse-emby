@@ -151,6 +151,10 @@ func (d Dependencies) handleAccessUser(w http.ResponseWriter, r *http.Request) {
 			writeAccessError(w, err)
 			return
 		}
+		if user.Disabled && d.mcp != nil && d.mcp.RevokeIssuer(r.Context(), id) != nil {
+			writeJSON(w, 503, errorPayload("MCP unavailable"))
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
 	case http.MethodDelete:
 		err := d.AccessManager.AuditedMutation(r.Context(), actor, "access.user.delete", "user", id, "", nil, func(tx *authz.Manager) (string, error) {
@@ -165,6 +169,9 @@ func (d Dependencies) handleAccessUser(w http.ResponseWriter, r *http.Request) {
 			}
 			return id, tx.DeleteUser(r.Context(), id)
 		})
+		if err == nil && d.mcp != nil {
+			err = d.mcp.RevokeIssuer(r.Context(), id)
+		}
 		if err != nil {
 			writeAccessError(w, err)
 			return

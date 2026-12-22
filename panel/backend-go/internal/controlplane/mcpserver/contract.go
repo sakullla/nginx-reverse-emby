@@ -63,11 +63,12 @@ type Grant struct {
 
 type Client struct {
 	Grant
-	ID         string     `json:"id"`
-	IssuerID   string     `json:"issuer_id"`
-	CreatedAt  time.Time  `json:"created_at"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	EffectiveActions []string   `json:"effective_actions"`
+	ID               string     `json:"id"`
+	IssuerID         string     `json:"issuer_id"`
+	CreatedAt        time.Time  `json:"created_at"`
+	LastUsedAt       *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
 }
 
 func (c Client) Allows(action string) bool  { return slices.Contains(c.Actions, action) }
@@ -83,6 +84,7 @@ func (c Client) AllowsService(id int, group string) bool {
 // receipt. OperationID and RequestID on operation_get are lookup arguments.
 type Call struct {
 	sourceReceiptID string
+	credentialHash  string
 
 	ID          string                      `json:"-"`
 	Tool        string                      `json:"-"`

@@ -18,6 +18,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/coordinator"
 	marketplacepkg "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/marketplace"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/mcpserver"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
@@ -231,6 +232,7 @@ type Dependencies struct {
 	BindPluginSecretService      func(AgentPluginSecretService) error
 	PluginCapabilityService      PluginCapabilityAPI
 	PluginRuntimeHost            *service.PluginRuntimeHost
+	mcp                          *mcpserver.Server
 	AccessManager                *authz.Manager
 	AuditStore                   AuditEventStore
 	SecretVault                  *secrets.Vault
@@ -408,9 +410,11 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
+	resolved.mountMCP(mux)
 	mux.Handle("/healthz", http.HandlerFunc(resolved.handleHealth))
 	agentControl := resolved.registerAgentControlRoutes(mux)
 	for _, prefix := range []string{"/panel-api", "/api"} {
+		mux.Handle(prefix+"/mcp/", resolved.requirePanelToken(http.HandlerFunc(resolved.handleMCPAdmin)))
 		mux.Handle(prefix+"/health", http.HandlerFunc(resolved.handleHealth))
 		mux.Handle(prefix+"/setup/status", http.HandlerFunc(handleSetupCompletedStatus))
 		mux.Handle(prefix+"/setup/complete", http.HandlerFunc(handleSetupAlreadyCompleted))

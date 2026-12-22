@@ -4,13 +4,46 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// RecordCommit is called inside the service transaction. A racing grant
+// change, key rotation or unavailable audit log aborts the entire mutation.
+func RecordCommit(tx *gorm.DB, c Client, call Call, id int, version, operation string) error {
+	var settings settingRow
+	var row clientRow
+	locked := tx.Clauses(clause.Locking{Strength: "SHARE"})
+	if err := locked.First(&settings, 1).Error; err != nil {
+		return ErrUnavailable
+	}
+	if !settings.Enabled {
+		return ErrForbidden
+	}
+	err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ? AND digest = ? AND revoked_at IS NULL", c.ID, call.credentialHash).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrForbidden
+	}
+	if err != nil {
+		return ErrUnavailable
+	}
+	live, err := row.client()
+	if err != nil {
+		return ErrUnavailable
+	}
+	if live.IssuerID != c.IssuerID || !reflect.DeepEqual(live.Grant, c.Grant) || live.ExpiresAt != nil && !live.ExpiresAt.After(time.Now()) {
+		return ErrForbidden
+	}
+	event := toolEvent(c, call)
+	event.ServiceID, event.After, event.OperationID, event.Status = id, version, operation, "committed"
+	return audit(tx, event)
+}
 
 func toolEvent(c Client, call Call) auditRow {
 	fields := make([]string, 0)
