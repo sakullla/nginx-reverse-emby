@@ -49,6 +49,31 @@ func TestGrantNarrowingAndTargetPolicy(t *testing.T) {
 }
 
 func TestToolInputBoundaries(t *testing.T) {
+	if len(catalog) != 20 {
+		t.Fatalf("expected 20 tools in catalog, got %d", len(catalog))
+	}
+	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+		spec, ok := catalog[name]
+		if !ok {
+			t.Fatalf("missing tool %s", name)
+		}
+		if spec.action != Read || spec.write || spec.network {
+			t.Fatalf("unexpected spec flags for %s: %+v", name, spec)
+		}
+		ann := spec.tool.Annotations
+		if ann == nil || !ann.ReadOnlyHint || ann.DestructiveHint == nil || *ann.DestructiveHint || ann.OpenWorldHint == nil || *ann.OpenWorldHint {
+			t.Fatalf("unexpected annotations for %s: %+v", name, ann)
+		}
+	}
+	summary := toolCatalogSummary()
+	if len(summary) != 20 {
+		t.Fatalf("expected 20 tool summaries, got %d", len(summary))
+	}
+	for i := 1; i < len(summary); i++ {
+		if summary[i-1].Name >= summary[i].Name {
+			t.Fatalf("tool summaries not sorted: %s >= %s", summary[i-1].Name, summary[i].Name)
+		}
+	}
 	for _, test := range []struct{ tool, input string }{
 		{"service_get", `{"service_id":0}`},
 		{"service_update", `{"service_id":1,"config":{"name":"media"}}`},
@@ -58,10 +83,25 @@ func TestToolInputBoundaries(t *testing.T) {
 		{"operation_get", `{}`},
 		{"service_logs", `{"service_id":1,"from":"2026-01-02T00:00:00Z","to":"2026-01-01T00:00:00Z"}`},
 		{"services_list", `{"page_size":10000}`},
+		{"alerts_list", `{"service_id":0}`},
+		{"alerts_list", `{"event_type":"bad event type"}`},
+		{"alerts_list", `{"channel_id":"ch1"}`},
+		{"nodes_list", `{"agent_url":"http://internal"}`},
+		{"certificates_list", `{"private_key_pem":"bad"}`},
+		{"certificates_list", `{"page_size":101}`},
 	} {
 		if _, err := catalog[test.tool].parse([]byte(test.input)); err == nil {
-			t.Errorf("accepted %s", test.input)
+			t.Errorf("accepted %s %s", test.tool, test.input)
 		}
+	}
+	if call, err := catalog["alerts_list"].parse([]byte(`{"status":"failed","event_type":"node.offline","service_id":7,"query":"edge","page":2,"page_size":10}`)); err != nil || call.EventType != "node.offline" || call.ServiceID != 7 || call.Page != 2 || call.PageSize != 10 {
+		t.Fatalf("valid alerts_list parse failed: %+v %v", call, err)
+	}
+	if call, err := catalog["nodes_list"].parse([]byte(`{"status":"online","tag":"prod","query":"edge"}`)); err != nil || call.Status != "online" || call.Tag != "prod" {
+		t.Fatalf("valid nodes_list parse failed: %+v %v", call, err)
+	}
+	if call, err := catalog["certificates_list"].parse([]byte(`{"status":"active","tag":"edge","service_id":7,"query":"example.com"}`)); err != nil || call.ServiceID != 7 {
+		t.Fatalf("valid certificates_list parse failed: %+v %v", call, err)
 	}
 	call, err := catalog["service_create"].parse([]byte(`{"request_id":"create-1","config":{"kind":"web","resource_group_id":"home","entry_agent_id":"local","frontend_url":"https://site.example","backends":[{"url":"http://media:8096"}]}}`))
 	if err != nil {
@@ -80,11 +120,51 @@ func TestToolInputBoundaries(t *testing.T) {
 func TestProjectionOmitsSensitiveMaterial(t *testing.T) {
 	r := safeResult(Result{Summary: "Authorization: Bearer marked", Version: "nre_mcp_marked", NextStep: "cookie: marked", Data: map[string]any{
 		"headers": []string{"marked"}, "notes": "marked", "private_key": "marked",
-		"items": []any{map[string]any{"id": 1, "name": "https://example.invalid?a=marked", "raw": "marked", "summary": "-----BEGIN PRIVATE KEY-----marked"}},
+		"agent_url": "https://agent.marked", "outbound_proxy_url": "http://proxy.marked",
+		"ddns_config": map[string]any{"api_token": "marked"}, "last_apply_message": "marked",
+		"certificate_pem": "-----BEGIN CERTIFICATE-----\nmarked\n-----END CERTIFICATE-----",
+		"private_key_pem": "-----BEGIN PRIVATE KEY-----\nmarked\n-----END PRIVATE KEY-----",
+		"channel_config":  map[string]any{"url": "https://hook.marked"},
+		"error_message":   "marked-error",
+		"items": []any{
+			map[string]any{
+				"id": 1, "name": "https://example.invalid?a=marked", "raw": "marked",
+				"summary":    "-----BEGIN PRIVATE KEY-----marked",
+				"title":      "-----BEGIN CERTIFICATE-----\nmarked\n-----END CERTIFICATE-----",
+				"agent_id":   "edge-1", "platform": "linux-amd64", "capabilities": []string{"http_rules"},
+				"current_revision": 3, "desired_revision": 3, "last_apply_status": "applied", "last_seen_at": "2026-12-22T00:00:00Z",
+				"certificate_id": 9, "issuer_mode": "acme", "scope": "domain", "self_signed": false, "days_remaining": 45,
+				"target_agent_ids": []string{"edge-1"},
+				"used_by_services": []any{map[string]any{"id": 7, "name": "media", "kind": "web", "entry_agent_id": "edge-1"}},
+				"event_type": "node.offline", "target_id": "edge-1", "attempts": 1, "channel_type": "webhook",
+				"affected_services": []any{map[string]any{"id": 7, "name": "media", "kind": "web", "entry_agent_id": "edge-1"}},
+			},
+		},
 	}})
 	buf, _ := json.Marshal(r)
-	if strings.Contains(string(buf), "marked") || !strings.Contains(string(buf), `"id":1`) {
-		t.Fatalf("projection %s", buf)
+	raw := string(buf)
+	if strings.Contains(raw, "marked") {
+		t.Fatalf("leaked sensitive material in projection: %s", raw)
+	}
+	for _, want := range []string{
+		`"id":1`, `"platform":"linux-amd64"`, `"capabilities":["http_rules"]`,
+		`"current_revision":3`, `"last_apply_status":"applied"`, `"last_seen_at":"2026-12-22T00:00:00Z"`,
+		`"certificate_id":9`, `"issuer_mode":"acme"`, `"scope":"domain"`, `"self_signed":false`,
+		`"days_remaining":45`, `"target_agent_ids":["edge-1"]`, `"used_by_services":[`,
+		`"event_type":"node.offline"`, `"target_id":"edge-1"`, `"attempts":1`, `"channel_type":"webhook"`,
+		`"affected_services":[`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("missing expected projected field %s in %s", want, raw)
+		}
+	}
+	for _, forbidden := range []string{
+		"agent_url", "outbound_proxy_url", "ddns_config", "last_apply_message",
+		"certificate_pem", "private_key_pem", "channel_config", "error_message",
+	} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("disallowed field %s penetrated output firewall: %s", forbidden, raw)
+		}
 	}
 }
 

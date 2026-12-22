@@ -104,6 +104,7 @@ type Call struct {
 	Tag         string                      `json:"tag,omitempty"`
 	Kind        string                      `json:"kind,omitempty"`
 	Status      string                      `json:"status,omitempty"`
+	EventType   string                      `json:"event_type,omitempty"`
 	Page        int                         `json:"page,omitempty"`
 	PageSize    int                         `json:"page_size,omitempty"`
 	From        *time.Time                  `json:"from,omitempty"`

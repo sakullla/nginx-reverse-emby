@@ -43,7 +43,7 @@ func response(result Result) *mcp.CallToolResult {
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
-var sensitiveText = regexp.MustCompile(`(?i)(nre_mcp_|authorization|bearer\s+|cookie|credential|password|private[\s_-]*key|secret|token|api[\s_-]*key|://[^/\s]*@|[?&#][^\s]*=)`)
+var sensitiveText = regexp.MustCompile(`(?i)(nre_mcp_|authorization|bearer\s+|cookie|credential|password|private[\s_-]*key|secret|token|api[\s_-]*key|://[^/\s]*@|[?&#][^\s]*=|-----BEGIN\s+[A-Z0-9\s-]*-----)`)
 
 func identifier(value string) string {
 	if !validID.MatchString(value) || sensitiveText.MatchString(value) {
@@ -78,7 +78,10 @@ var allowedFields = func() map[string]bool {
 		agents selected active cutover phase previous_entry old_entry_serving from_agent_id to_agent_id
 		backend last_success last_failure changed_at status_code reason isolated event_id started_at recovered_at timeline retiring_entry
  used_bytes cycle_start cycle_end not_after connection_impact certificate_action revision new_entry_ready awaiting_completion
- plan_token sent succeeded avg_latency_ms samples loss_rate plan no_op replayed pending failed confirmed summary next_step`)
+ plan_token sent succeeded avg_latency_ms samples loss_rate plan no_op replayed pending failed confirmed summary next_step
+ platform capabilities current_revision last_apply_status last_seen_at
+ certificate_id issuer_mode scope self_signed not_before days_remaining target_agent_ids used_by_services
+ event_type target_id title attempts channel_type affected_services`)
 	out := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		out[k] = true

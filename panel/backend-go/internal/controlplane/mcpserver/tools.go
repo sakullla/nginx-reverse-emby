@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -14,6 +15,16 @@ type toolSpec struct {
 	validator *jsonschema.Resolved
 	action    string
 	write     bool
+	network   bool
+}
+
+// ToolSummary describes a registered MCP tool for settings introspection.
+type ToolSummary struct {
+	Name        string `json:"name"`
+	Action      string `json:"action"`
+	Write       bool   `json:"write"`
+	Network     bool   `json:"network"`
+	Description string `json:"description"`
 }
 
 type schema = map[string]any
@@ -44,7 +55,7 @@ func toolCatalog() map[string]toolSpec {
 	config["minProperties"] = 1
 	entry := object(schema{"entry_agent_id": id, "cutover_mode": config["properties"].(schema)["cutover_mode"]}, "entry_agent_id", "cutover_mode")
 	properties := schema{
-		"plan_token": text, "action": schema{"type": "string", "enum": []string{"enable", "disable", "retry", "cutover_complete", "cutover_cancel", "restore"}}, "query": text, "kind": kind, "status": id, "tag": text, "from": text, "to": text,
+		"plan_token": text, "action": schema{"type": "string", "enum": []string{"enable", "disable", "retry", "cutover_complete", "cutover_cancel", "restore"}}, "query": text, "kind": kind, "status": id, "event_type": id, "tag": text, "from": text, "to": text,
 		"service_id": schema{"type": "integer", "minimum": 1},
 		"version":    text, "request_id": id, "operation_id": id, "task_id": id, "history_id": id,
 		"config": config, "page": schema{"type": "integer", "minimum": 1, "maximum": 1000000},
@@ -87,7 +98,7 @@ func toolCatalog() map[string]toolSpec {
 		if write {
 			hint = "Direct change, may contact agents. Retry with the same request_id. Recover service configuration via history, not external effects."
 		}
-		specs[name] = toolSpec{action: action, write: write, validator: resolved, tool: &mcp.Tool{
+		specs[name] = toolSpec{action: action, write: write, network: network, validator: resolved, tool: &mcp.Tool{
 			Name: name, Description: fmt.Sprintf("%s Permission: %s. %s", description, action, hint), InputSchema: input,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: !network, DestructiveHint: &write, OpenWorldHint: &network, IdempotentHint: write},
 		}}
@@ -95,6 +106,9 @@ func toolCatalog() map[string]toolSpec {
 	add("services_list", Read, "Search visible services. Disambiguate names by service_id.", "", "query tag kind status page page_size", false)
 	add("service_get", Read, "Read service version, nodes, certificate, traffic and health. Page through backends and health targets together (default 20, max 50) until backend_count. Target indices are zero-based.", "service_id", "page page_size", false)
 	add("service_history", Read, "Read safe change summaries.", "service_id", "page page_size", false)
+	add("alerts_list", Read, "Read visible recent alert deliveries. Filter by status, event_type, service_id or query.", "", "query status event_type service_id page page_size", false)
+	add("nodes_list", Read, "Read visible nodes with status, version, capabilities and revision sync state.", "", "query status tag page page_size", false)
+	add("certificates_list", Read, "Read visible certificate metadata, expiration and service bindings without certificate or key material.", "", "query status tag service_id page page_size", false)
 	add("service_logs", Logs, "Read bounded, sanitized evidence. Times use RFC3339.", "service_id from to", "page page_size", false)
 	add("service_diagnose", Diagnose, "Diagnose the configured service targets.", "service_id", "", false)
 	add("diagnosis_get", Diagnose, "Read diagnostic status for this service.", "service_id task_id", "", false)
@@ -113,6 +127,23 @@ func toolCatalog() map[string]toolSpec {
 }
 
 var catalog = toolCatalog()
+
+func toolCatalogSummary() []ToolSummary {
+	items := make([]ToolSummary, 0, len(catalog))
+	for _, spec := range catalog {
+		items = append(items, ToolSummary{
+			Name:        spec.tool.Name,
+			Action:      spec.action,
+			Write:       spec.write,
+			Network:     spec.network,
+			Description: spec.tool.Description,
+		})
+	}
+	slices.SortFunc(items, func(a, b ToolSummary) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	return items
+}
 
 func (spec toolSpec) parse(raw json.RawMessage) (Call, error) {
 	var call Call

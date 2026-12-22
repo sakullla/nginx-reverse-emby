@@ -282,3 +282,393 @@ func TestMCPServiceLifecycle(t *testing.T) {
 		t.Fatal("revoked connection survived")
 	}
 }
+
+func TestMCPReadOnlyObservabilityHelpers(t *testing.T) {
+	for _, cert := range []service.ManagedCertificate{
+		{ID: 1, Domain: "relay.example.com", Usage: "relay_ca"},
+		{ID: 2, Domain: "relay.example.com", Usage: "relay_tunnel"},
+		{ID: 3, Domain: "internal.example.com", CertificateType: "internal_ca"},
+		{ID: 4, Domain: "__relay-ca.internal", Usage: "https"},
+		{ID: 5, Domain: "x.example.com", Tags: []string{"system:relay-ca"}},
+		{ID: 6, Domain: "y.example.com", Tags: []string{"system", "relay-ca"}},
+	} {
+		if !isInternalSystemCertificate(cert) {
+			t.Fatalf("expected internal certificate to be filtered: %+v", cert)
+		}
+	}
+	if isInternalSystemCertificate(service.ManagedCertificate{ID: 7, Domain: "app.example.com", Usage: "https", CertificateType: "acme"}) {
+		t.Fatal("public HTTPS certificate was misclassified as internal")
+	}
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	if days, ok := certificateDaysRemaining("2027-01-01T12:00:00Z", now); !ok || days != 10 {
+		t.Fatalf("unexpected days_remaining: %d %v", days, ok)
+	}
+	if _, ok := certificateDaysRemaining("not-a-timestamp", now); ok {
+		t.Fatal("accepted invalid timestamp")
+	}
+	// Query matching must ignore unprojected sensitive fields.
+	node := service.AgentSummary{
+		ID: "edge-1", Name: "Edge One", Status: "online",
+		AgentURL: "https://user:secret@internal.host", OutboundProxyURL: "http://proxy.internal",
+		LastApplyMessage: "secret-apply-detail",
+	}
+	if mcpNodeMatchesQuery(node, "secret-apply-detail") || mcpNodeMatchesQuery(node, "proxy.internal") || mcpNodeMatchesQuery(node, "internal.host") {
+		t.Fatal("node query matched unprojected sensitive fields")
+	}
+	if !mcpNodeMatchesQuery(node, "edge-1") {
+		t.Fatal("node query failed to match agent_id")
+	}
+	cert := service.ManagedCertificate{
+		ID: 10, Domain: "public.example.com", Status: "active",
+		LastError: "acme-secret-error", MaterialHash: "deadbeef1234",
+	}
+	if mcpCertificateMatchesQuery(cert, "acme-secret-error") || mcpCertificateMatchesQuery(cert, "deadbeef1234") {
+		t.Fatal("certificate query matched unprojected fields")
+	}
+	alert := service.AlertDelivery{
+		EventType: "node.offline", Status: "failed", TargetID: "edge-1",
+		Title: "Node offline", Summary: "Edge offline", ChannelType: "webhook",
+		ChannelName: "secret-webhook-channel", ErrorMessage: "https://hooks.internal/secret-token",
+	}
+	if mcpAlertMatchesQuery(alert, nil, "secret-webhook-channel") || mcpAlertMatchesQuery(alert, nil, "hooks.internal") {
+		t.Fatal("alert query matched unprojected channel/error fields")
+	}
+}
+
+func TestMCPReadOnlyObservabilityTools(t *testing.T) {
+	ctx := t.Context()
+	root := newWritableTestDataDir(t)
+	cfg := config.Default()
+	cfg.PanelToken = "panel-admin-secret-token-123"
+	cfg.DataDir = root
+	cfg.LocalAgentID = "local"
+	cfg.EnableLocalAgent = true
+	store, err := storage.NewSQLiteStore(root, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	now := time.Now().UTC()
+	for _, row := range []storage.AgentRow{
+		{
+			ID: "edge-v", Name: "Visible Edge", AgentURL: "https://admin:pass@edge-v.internal:9443",
+			OutboundProxyURL: "http://proxy.internal:3128", Version: "1.2.3", Platform: "linux-amd64",
+			Mode: "pull", DesiredRevision: 5, CurrentRevision: 5, LastApplyStatus: "applied",
+			LastApplyMessage: "secret-apply-message-marked", LastSeenAt: now.Format(time.RFC3339),
+			AgentToken: "edge-v-secret-token", CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`,
+			TagsJSON: `["prod","edge"]`, DdnsConfigJSON: `{"enabled":true,"provider":"cloudflare","api_token":"ddns-secret-marked"}`,
+		},
+		{
+			ID: "edge-v2", Name: "Visible Edge Two", AgentURL: "https://edge-v2.internal:9443",
+			Version: "1.2.4", Platform: "linux-arm64", Mode: "pull",
+			LastSeenAt: now.Format(time.RFC3339), AgentToken: "edge-v2-secret-token",
+			CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`, TagsJSON: `["staging"]`,
+		},
+		{
+			ID: "edge-r", Name: "Hidden Edge", AgentURL: "https://edge-r.internal:9443",
+			Version: "1.2.3", Platform: "linux-amd64", Mode: "pull",
+			LastSeenAt: now.Format(time.RFC3339), AgentToken: "edge-r-secret-token",
+			CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`, TagsJSON: `["hidden"]`,
+		},
+	} {
+		if err := store.SaveAgent(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manager := authz.NewManager(store, authz.Options{})
+	if err := manager.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	visibleGroup, err := manager.CreateResourceGroup(ctx, "visible-obs", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hiddenGroup, err := manager.CreateResourceGroup(ctx, "hidden-obs", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminActor := authz.BootstrapActor()
+	if err := manager.BindResource(ctx, adminActor, "agent", "edge-v", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, adminActor, "agent", "edge-v2", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, adminActor, "agent", "edge-r", hiddenGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create 2 visible services on edge-v and 1 hidden service on edge-r.
+	svcA := storage.Service{
+		ID: 101, Revision: 1, ConfigVersion: "genA.1", Kind: storage.ServiceKindWeb,
+		Name: "App A", EntryAgentID: "edge-v", Enabled: true,
+		Entry:    storage.ServiceEntryPoint{FrontendURL: "https://app-a.example.com"},
+		Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8096"}},
+	}
+	svcB := storage.Service{
+		ID: 102, Revision: 1, ConfigVersion: "genB.1", Kind: storage.ServiceKindWeb,
+		Name: "App B", EntryAgentID: "edge-v", Enabled: true,
+		Entry:    storage.ServiceEntryPoint{FrontendURL: "https://app-b.example.com"},
+		Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8097"}},
+	}
+	svcHidden := storage.Service{
+		ID: 103, Revision: 1, ConfigVersion: "genH.1", Kind: storage.ServiceKindWeb,
+		Name: "Secret App", EntryAgentID: "edge-r", Enabled: true,
+		Entry:    storage.ServiceEntryPoint{FrontendURL: "https://hidden.example.com"},
+		Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8098"}},
+	}
+	if err := store.SaveServices(ctx, []storage.Service{svcA, svcB, svcHidden}); err != nil {
+		t.Fatal(err)
+	}
+	savedA, found, err := store.GetService(ctx, 101)
+	if err != nil || !found {
+		t.Fatalf("get saved svc 101: %v %v", found, err)
+	}
+	savedB, found, err := store.GetService(ctx, 102)
+	if err != nil || !found {
+		t.Fatalf("get saved svc 102: %v %v", found, err)
+	}
+	savedH, found, err := store.GetService(ctx, 103)
+	if err != nil || !found {
+		t.Fatalf("get saved svc 103: %v %v", found, err)
+	}
+	genA, _, _ := strings.Cut(savedA.ConfigVersion, ".")
+	genB, _, _ := strings.Cut(savedB.ConfigVersion, ".")
+	genH, _, _ := strings.Cut(savedH.ConfigVersion, ".")
+	if err := manager.BindResource(ctx, adminActor, "http_rule", "edge-v:101", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, adminActor, "http_rule", "edge-v:102", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, adminActor, "http_rule", "edge-r:103", hiddenGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed certificates: public visible, unused visible, multi-agent (edge-v + edge-v2), hidden, and internal relay CA/tunnel.
+	notAfter := now.Add(30 * 24 * time.Hour).Format(time.RFC3339)
+	certs := []storage.ManagedCertificateRow{
+		{ID: 11, Domain: "app-a.example.com", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-v"]`, Status: "active", Usage: "https", CertificateType: "acme", NotAfter: notAfter, TagsJSON: `["prod"]`, MaterialHash: "hash-secret-a"},
+		{ID: 12, Domain: "app-b.example.com", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-v"]`, Status: "active", Usage: "https", CertificateType: "acme", NotAfter: notAfter, TagsJSON: `["staging"]`, MaterialHash: "hash-secret-b"},
+		{ID: 13, Domain: "multi-agent.example.com", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-v","edge-v2"]`, Status: "active", Usage: "https", CertificateType: "acme", NotAfter: notAfter},
+		{ID: 14, Domain: "hidden.example.com", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-r"]`, Status: "active", Usage: "https", CertificateType: "acme", NotAfter: notAfter},
+		{ID: 15, Domain: "__relay-ca.internal", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-v"]`, Status: "active", Usage: "relay_ca", CertificateType: "internal_ca", SelfSigned: true, NotAfter: notAfter},
+		{ID: 16, Domain: "relay-leaf.internal", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-v"]`, Status: "active", Usage: "relay_tunnel", CertificateType: "internal_ca", NotAfter: notAfter},
+	}
+	if err := store.SaveManagedCertificates(ctx, certs); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveManagedCertificateMaterial(ctx, "app-a.example.com", storage.ManagedCertificateBundle{
+		Domain:  "app-a.example.com",
+		CertPEM: "-----BEGIN CERTIFICATE-----\nPUBLIC-CERT-MATERIAL-MARKED\n-----END CERTIFICATE-----",
+		KeyPEM:  "-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL-MARKED\n-----END PRIVATE KEY-----",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"11", "12", "13", "15", "16"} {
+		if err := manager.BindResource(ctx, adminActor, "certificate", id, visibleGroup.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manager.BindResource(ctx, adminActor, "certificate", "14", hiddenGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed alert deliveries across all event categories.
+	deliveries := []storage.AlertDeliveryRow{
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "101", DedupKey: "service.backend_unhealthy:" + genA + ":101", Severity: "critical", Title: "App A unhealthy", Summary: "Backend down", Status: "sent", Attempts: 1, ErrorMessage: "https://hooks.internal/secret-webhook-token", CreatedAt: now.Add(-1 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "101", DedupKey: "service.backend_unhealthy:oldGen:101", Severity: "critical", Title: "Stale Gen App A", Summary: "Old gen alert", Status: "sent", Attempts: 1, CreatedAt: now.Add(-2 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "102", DedupKey: "service.backend_unhealthy:" + genB + ":102", Severity: "warning", Title: "App B unhealthy", Summary: "Backend B down", Status: "failed", Attempts: 2, CreatedAt: now.Add(-3 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventBackendUnhealthy, TargetID: "103", DedupKey: "service.backend_unhealthy:" + genH + ":103", Severity: "critical", Title: "Hidden App unhealthy", Summary: "Hidden down", Status: "sent", Attempts: 1, CreatedAt: now.Add(-4 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventNodeOffline, TargetID: "edge-v", DedupKey: "node.offline:edge-v", Severity: "critical", Title: "Visible Edge offline", Summary: "Node edge-v offline", Status: "sent", Attempts: 1, CreatedAt: now.Add(-5 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventNodeOffline, TargetID: "edge-v2", DedupKey: "node.offline:edge-v2", Severity: "critical", Title: "Visible Edge Two offline", Summary: "Node edge-v2 offline", Status: "sent", Attempts: 1, CreatedAt: now.Add(-5*time.Minute - 30*time.Second)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventNodeOffline, TargetID: "edge-r", DedupKey: "node.offline:edge-r", Severity: "critical", Title: "Hidden Edge offline", Summary: "Node edge-r offline", Status: "sent", Attempts: 1, CreatedAt: now.Add(-6 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventTrafficQuotaWarning, TargetID: "edge-v", DedupKey: "traffic.quota_warning:edge-v", Severity: "warning", Title: "Visible Edge quota", Summary: "80% used", Status: "sent", Attempts: 1, CreatedAt: now.Add(-7 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventCertExpiring, TargetID: "11", DedupKey: "cert.expiring:11", Severity: "warning", Title: "Cert A expiring", Summary: "Expires soon", Status: "sent", Attempts: 1, CreatedAt: now.Add(-8 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventCertExpiring, TargetID: "14", DedupKey: "cert.expiring:14", Severity: "warning", Title: "Hidden Cert expiring", Summary: "Hidden cert", Status: "sent", Attempts: 1, CreatedAt: now.Add(-9 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventCertExpiring, TargetID: "15", DedupKey: "cert.expiring:15", Severity: "warning", Title: "Internal Relay CA expiring", Summary: "Relay CA", Status: "sent", Attempts: 1, CreatedAt: now.Add(-10 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventTest, TargetID: "ch-1", DedupKey: "alert.test:ch-1", Severity: "info", Title: "Test alert", Summary: "Manual channel test", Status: "sent", Attempts: 1, CreatedAt: now.Add(-11 * time.Minute)},
+		{ChannelID: "ch-1", ChannelName: "secret-hook-channel", ChannelType: "webhook", EventType: service.AlertEventPKIAlert, TargetID: "pki-root", DedupKey: "pki.alert:root", Severity: "warning", Title: "PKI alert", Summary: "Internal PKI", Status: "sent", Attempts: 1, CreatedAt: now.Add(-12 * time.Minute)},
+	}
+	for _, d := range deliveries {
+		if _, err := store.RecordAlertDelivery(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	handler, err := NewRouter(Dependencies{Config: cfg, AuditStore: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closer, ok := handler.(interface{ Close() error }); ok {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
+	h := serviceRouterHarness{t: t, store: store, handler: handler}
+
+	// Verify GET /panel-api/mcp/settings returns sorted 20-tool catalog.
+	status, settingsData := h.do("GET", "/panel-api/mcp/settings", nil, nil)
+	if status != 200 {
+		t.Fatalf("GET settings: %d %v", status, settingsData)
+	}
+	toolsList, ok := settingsData["tools"].([]any)
+	if !ok || len(toolsList) != 20 {
+		t.Fatalf("expected 20 tools in GET /mcp/settings, got %#v", settingsData["tools"])
+	}
+	if status, _ := h.do("PUT", "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
+		t.Fatalf("enable mcp: %d", status)
+	}
+
+	// 1) Group + Agent scoped read-only client (visibleGroup intersected with AgentIDs=["edge-v"]).
+	scopedClient, _ := connectMCP(t, h, m.Grant{Name: "group-agent-obs", Actions: []string{m.Read}, ResourceGroups: []string{visibleGroup.ID}, AgentIDs: []string{"edge-v"}})
+
+	// nodes_list: sees edge-v only (NOT edge-v2, NOT edge-r), no sensitive fields.
+	nodesRes := callMCP(t, scopedClient, "nodes_list", map[string]any{}, "")
+	nodesJSON, _ := json.Marshal(nodesRes)
+	nodesRaw := string(nodesJSON)
+	if nodesRes.Data["total"] != float64(1) || !strings.Contains(nodesRaw, `"agent_id":"edge-v"`) {
+		t.Fatalf("unexpected scoped nodes_list: %s", nodesRaw)
+	}
+	for _, forbidden := range []string{"edge-v2", "edge-r", "edge-v.internal", "proxy.internal", "secret-apply-message-marked", "ddns-secret-marked", "edge-v-secret-token", "agent_url", "outbound_proxy_url", "ddns_config", "last_apply_message"} {
+		if strings.Contains(nodesRaw, forbidden) {
+			t.Fatalf("nodes_list leaked %q: %s", forbidden, nodesRaw)
+		}
+	}
+
+	// certificates_list: sees cert 11 and 12 only; excludes multi-agent cert 13 (targets edge-v2 outside AgentIDs), hidden (14), and internal relay certs (15, 16); no PEM/private key.
+	certsRes := callMCP(t, scopedClient, "certificates_list", map[string]any{}, "")
+	certsJSON, _ := json.Marshal(certsRes)
+	certsRaw := string(certsJSON)
+	if certsRes.Data["total"] != float64(2) || !strings.Contains(certsRaw, "app-a.example.com") || !strings.Contains(certsRaw, "app-b.example.com") {
+		t.Fatalf("unexpected scoped certificates_list: %s", certsRaw)
+	}
+	for _, forbidden := range []string{"multi-agent.example.com", "hidden.example.com", "__relay-ca.internal", "relay-leaf.internal", "PUBLIC-CERT-MATERIAL-MARKED", "PRIVATE-KEY-MATERIAL-MARKED", "BEGIN PRIVATE KEY", "BEGIN CERTIFICATE", "hash-secret-a"} {
+		if strings.Contains(certsRaw, forbidden) {
+			t.Fatalf("certificates_list leaked %q: %s", forbidden, certsRaw)
+		}
+	}
+	// Filter certificates_list by service_id=101 -> only cert 11.
+	certsSvcA := callMCP(t, scopedClient, "certificates_list", map[string]any{"service_id": 101}, "")
+	if certsSvcA.Data["total"] != float64(1) {
+		t.Fatalf("expected 1 cert for service 101, got %+v", certsSvcA.Data)
+	}
+	// Unauthorized service_id=103 rejected.
+	callMCP(t, scopedClient, "certificates_list", map[string]any{"service_id": 103}, "permission_denied")
+
+	// alerts_list: sees 101 (current gen), 102, edge-v node.offline, edge-v traffic, cert 11 -> 5 deliveries (excludes edge-v2, edge-r, stale-gen, hidden, internal cert, test, pki).
+	alertsRes := callMCP(t, scopedClient, "alerts_list", map[string]any{}, "")
+	alertsJSON, _ := json.Marshal(alertsRes)
+	alertsRaw := string(alertsJSON)
+	if alertsRes.Data["total"] != float64(5) {
+		t.Fatalf("expected 5 visible alerts for scoped client, got %v: %s", alertsRes.Data["total"], alertsRaw)
+	}
+	for _, forbidden := range []string{"edge-v2", "Stale Gen App A", "Hidden App", "Hidden Edge", "Hidden Cert", "Internal Relay CA", "Test alert", "PKI alert", "secret-hook-channel", "hooks.internal", "secret-webhook-token"} {
+		if strings.Contains(alertsRaw, forbidden) {
+			t.Fatalf("alerts_list leaked %q: %s", forbidden, alertsRaw)
+		}
+	}
+	// Filtering alerts_list by service_id=101 returns only alerts affecting App A (101 backend, edge-v node, edge-v traffic, cert 11 = 4 alerts).
+	alertsSvcA := callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 101}, "")
+	alertsSvcARaw, _ := json.Marshal(alertsSvcA)
+	if alertsSvcA.Data["total"] != float64(4) || strings.Contains(string(alertsSvcARaw), "App B unhealthy") {
+		t.Fatalf("unexpected alerts_list for service 101: %s", alertsSvcARaw)
+	}
+	callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 103}, "permission_denied")
+
+	// 2) Group-only client sees both edge-v and edge-v2, and cert 13, but never edge-r or internal certs.
+	groupOnly, _ := connectMCP(t, h, m.Grant{Name: "group-only-obs", Actions: []string{m.Read}, ResourceGroups: []string{visibleGroup.ID}})
+	groupNodes := callMCP(t, groupOnly, "nodes_list", map[string]any{}, "")
+	if groupNodes.Data["total"] != float64(2) {
+		t.Fatalf("expected 2 nodes in visible group, got %+v", groupNodes.Data)
+	}
+	groupCerts := callMCP(t, groupOnly, "certificates_list", map[string]any{}, "")
+	if groupCerts.Data["total"] != float64(3) {
+		t.Fatalf("expected 3 public certs in visible group, got %+v", groupCerts.Data)
+	}
+
+	// 3) Service-pinned read-only client (pinned strictly to service 101).
+	pinnedStatus, pinnedIssued := h.do("POST", "/panel-api/mcp/clients", m.Grant{Name: "svc101-obs", Actions: []string{m.Read}, ServiceIDs: []int{101}}, nil)
+	if pinnedStatus != 200 {
+		t.Fatalf("issue pinned client: %d %v", pinnedStatus, pinnedIssued)
+	}
+	pinnedToken := pinnedIssued["token"].(string)
+	connectWithToken := func(handler http.Handler, secret string) *mcp.ClientSession {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		client := mcp.NewClient(&mcp.Implementation{Name: "control-plane-test", Version: "1"}, nil)
+		sess, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: mcpTestTransport(secret), Timeout: 10 * time.Second}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = sess.Close() })
+		return sess
+	}
+	pinnedClient := connectWithToken(h.handler, pinnedToken)
+
+	pinnedNodes := callMCP(t, pinnedClient, "nodes_list", map[string]any{}, "")
+	pinnedNodesRaw, _ := json.Marshal(pinnedNodes)
+	if pinnedNodes.Data["total"] != float64(1) || strings.Contains(string(pinnedNodesRaw), "edge-v2") {
+		t.Fatalf("expected only edge-v for pinned service 101, got %s", pinnedNodesRaw)
+	}
+	pinnedCerts := callMCP(t, pinnedClient, "certificates_list", map[string]any{}, "")
+	pinnedCertsRaw, _ := json.Marshal(pinnedCerts)
+	if pinnedCerts.Data["total"] != float64(1) || !strings.Contains(string(pinnedCertsRaw), "app-a.example.com") || strings.Contains(string(pinnedCertsRaw), "app-b.example.com") {
+		t.Fatalf("pinned client saw unrelated certificate: %s", pinnedCertsRaw)
+	}
+	pinnedAlerts := callMCP(t, pinnedClient, "alerts_list", map[string]any{}, "")
+	pinnedAlertsRaw, _ := json.Marshal(pinnedAlerts)
+	if pinnedAlerts.Data["total"] != float64(4) || strings.Contains(string(pinnedAlertsRaw), "App B") {
+		t.Fatalf("pinned client saw unrelated service alert or reference: %s", pinnedAlertsRaw)
+	}
+
+	// Verify filtering and pagination across the 3 new tools.
+	pagedAlerts := callMCP(t, groupOnly, "alerts_list", map[string]any{"status": "failed", "event_type": service.AlertEventBackendUnhealthy, "page": 1, "page_size": 1}, "")
+	if pagedAlerts.Data["total"] != float64(1) {
+		t.Fatalf("expected 1 failed backend alert, got %+v", pagedAlerts.Data)
+	}
+	pagedNodes := callMCP(t, groupOnly, "nodes_list", map[string]any{"tag": "staging", "page": 1, "page_size": 1}, "")
+	pagedNodesRaw, _ := json.Marshal(pagedNodes)
+	if pagedNodes.Data["total"] != float64(1) || !strings.Contains(string(pagedNodesRaw), `"agent_id":"edge-v2"`) {
+		t.Fatalf("expected edge-v2 for staging tag filter, got %s", pagedNodesRaw)
+	}
+	pagedCerts := callMCP(t, groupOnly, "certificates_list", map[string]any{"tag": "prod", "query": "app-a", "page": 1, "page_size": 1}, "")
+	if pagedCerts.Data["total"] != float64(1) {
+		t.Fatalf("expected 1 cert for prod+app-a filter, got %+v", pagedCerts.Data)
+	}
+
+	// Reusing service ID 101 with a new generation must hide nodes, certificates and alerts from the old pinned client.
+	if err := store.DeleteService(ctx, 101); err != nil {
+		t.Fatal(err)
+	}
+	recreated := svcA
+	recreated.ConfigVersion = "genNew.1"
+	if err := store.SaveServices(ctx, []storage.Service{recreated}); err != nil {
+		t.Fatal(err)
+	}
+	reloadedA, found, err := store.GetService(ctx, 101)
+	if err != nil || !found {
+		t.Fatalf("get recreated service 101: %v %v", found, err)
+	}
+	if newGen, _, _ := strings.Cut(reloadedA.ConfigVersion, "."); newGen == genA {
+		t.Fatalf("expected new generation for recreated service 101, still %s", newGen)
+	}
+	restartedHandler, err := NewRouter(Dependencies{Config: cfg, AuditStore: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closer, ok := restartedHandler.(interface{ Close() error }); ok {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
+	pinnedAfterRestart := connectWithToken(restartedHandler, pinnedToken)
+	if afterNodes := callMCP(t, pinnedAfterRestart, "nodes_list", map[string]any{}, ""); afterNodes.Data["total"] != float64(0) {
+		t.Fatalf("pinned client retained node access after service ID reuse: %+v", afterNodes.Data)
+	}
+	if afterCerts := callMCP(t, pinnedAfterRestart, "certificates_list", map[string]any{}, ""); afterCerts.Data["total"] != float64(0) {
+		t.Fatalf("pinned client retained cert access after service ID reuse: %+v", afterCerts.Data)
+	}
+	if afterAlerts := callMCP(t, pinnedAfterRestart, "alerts_list", map[string]any{}, ""); afterAlerts.Data["total"] != float64(0) {
+		t.Fatalf("pinned client retained alert access after service ID reuse: %+v", afterAlerts.Data)
+	}
+}

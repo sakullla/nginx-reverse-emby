@@ -387,3 +387,107 @@ func TestMCPConcurrentAndLateFailure(t *testing.T) {
 		t.Fatal(fmt.Sprintf("revocation at commit: %+v", got))
 	}
 }
+
+func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
+	b := new(testBackend)
+	s := testServer(t, ":memory:", b)
+
+	rawSettings := admin(t, s, "GET", "settings", "", 200)
+	var settings struct {
+		Enabled  bool          `json:"enabled"`
+		Actions  []string      `json:"actions"`
+		Endpoint string        `json:"endpoint"`
+		Tools    []ToolSummary `json:"tools"`
+	}
+	if err := json.Unmarshal([]byte(rawSettings), &settings); err != nil {
+		t.Fatalf("decode settings: %v", err)
+	}
+	if settings.Enabled || settings.Endpoint != "/mcp" || len(settings.Actions) != len(actions) {
+		t.Fatalf("unexpected settings compatibility fields: %+v", settings)
+	}
+	if len(settings.Tools) != 20 {
+		t.Fatalf("expected 20 tools in settings catalog, got %d", len(settings.Tools))
+	}
+	byName := make(map[string]ToolSummary, len(settings.Tools))
+	for i, item := range settings.Tools {
+		if i > 0 && settings.Tools[i-1].Name >= item.Name {
+			t.Fatalf("settings.tools not sorted: %s >= %s", settings.Tools[i-1].Name, item.Name)
+		}
+		if item.Description == "" {
+			t.Fatalf("tool %s missing description", item.Name)
+		}
+		byName[item.Name] = item
+	}
+	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+		item, ok := byName[name]
+		if !ok || item.Action != Read || item.Write || item.Network {
+			t.Fatalf("unexpected catalog entry for %s: %+v", name, item)
+		}
+	}
+	if diag := byName["service_diagnose"]; diag.Action != Diagnose || diag.Write || !diag.Network {
+		t.Fatalf("unexpected service_diagnose entry: %+v", diag)
+	}
+	if upd := byName["service_update"]; upd.Action != Update || !upd.Write || !upd.Network {
+		t.Fatalf("unexpected service_update entry: %+v", upd)
+	}
+
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	reader, err := s.Issue(t.Context(), "user", Grant{Name: "obs-reader", Actions: []string{Read}, ServiceIDs: []int{7}, RequestsPerMinute: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := connect(t, s, reader.Token)
+	list, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	for _, want := range []string{"alerts_list", "nodes_list", "certificates_list", "services_list", "service_get", "service_history", "operation_get"} {
+		if !slices.Contains(names, want) {
+			t.Fatalf("read-only client missing tool %s in %v", want, names)
+		}
+	}
+	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+		res := invoke(t, session, name, map[string]any{})
+		if res.Status != "healthy" || res.Code != "" {
+			t.Fatalf("%s failed: %+v", name, res)
+		}
+	}
+	// 4th call within 1 minute hits RPM=3 rate limit
+	if limited := invoke(t, session, "alerts_list", map[string]any{}); limited.Code != "rate_limited" {
+		t.Fatalf("expected rate_limited on 4th call, got %+v", limited)
+	}
+	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+		var count int64
+		if err := s.db.Model(&auditRow{}).Where("client_id = ? AND tool = ?", reader.Client.ID, name).Count(&count).Error; err != nil || count < 1 {
+			t.Fatalf("missing audit rows for %s: err=%v count=%d", name, err, count)
+		}
+	}
+
+	// Client without Read action cannot discover or call observability tools
+	creator, err := s.Issue(t.Context(), "user", Grant{
+		Name: "create-only", Actions: []string{Create}, ResourceGroups: []string{"home"},
+		AgentIDs: []string{"local"}, Domains: []string{"a.example.com"}, Destinations: []string{"127.0.0.1:8096"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	creatorSession := connect(t, s, creator.Token)
+	creatorList, err := creatorSession.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range creatorList.Tools {
+		if tool.Name == "alerts_list" || tool.Name == "nodes_list" || tool.Name == "certificates_list" {
+			t.Fatalf("create-only client should not see %s", tool.Name)
+		}
+	}
+	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+		if res := invoke(t, creatorSession, name, map[string]any{}); res.Code != "permission_denied" {
+			t.Fatalf("create-only client calling %s expected permission_denied, got %+v", name, res)
+		}
+	}
+}
