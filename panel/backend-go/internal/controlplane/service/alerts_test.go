@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -1544,6 +1545,12 @@ func TestAlertClearSecretsAndDraftTest(t *testing.T) {
 		t.Fatalf("expected only bearer_token remaining, got has_secret=%v fields=%v", updated1.HasSecret, updated1.SecretFields)
 	}
 
+	rowBeforeClearAll, found, err := store.GetAlertChannel(ctx, ch.ID)
+	if err != nil || !found || strings.TrimSpace(rowBeforeClearAll.SecretRef) == "" {
+		t.Fatalf("expected SecretRef before clearing all secrets, got row=%+v found=%v err=%v", rowBeforeClearAll, found, err)
+	}
+	oldSecretRef := rowBeforeClearAll.SecretRef
+
 	updated2, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
 		Name:         "Saved Hook",
 		Type:         AlertChannelTypeWebhook,
@@ -1555,6 +1562,99 @@ func TestAlertClearSecretsAndDraftTest(t *testing.T) {
 	}
 	if updated2.HasSecret || len(updated2.SecretFields) != 0 {
 		t.Fatalf("expected all secrets cleared, got has_secret=%v fields=%v", updated2.HasSecret, updated2.SecretFields)
+	}
+
+	// Old Vault entry's active version must be rotated to "{}" so cleared secret is no longer active.
+	oldPlaintext, err := vault.Resolve(ctx, alertVaultOperationContext(oldSecretRef), oldSecretRef)
+	if err != nil {
+		t.Fatalf("resolve rotated old vault secret failed: %v", err)
+	}
+	if string(oldPlaintext) != "{}" {
+		t.Fatalf("expected old vault secret rotated to empty JSON object, got %q", string(oldPlaintext))
+	}
+
+	// Delivery after clearing all secrets must not send signature or auth header.
+	mu.Lock()
+	gotSig, gotAuth = "", ""
+	mu.Unlock()
+	if del, err := svc.TestChannel(ctx, ch.ID); err != nil || del.Status != "sent" {
+		t.Fatalf("TestChannel after clear-all failed: del=%+v err=%v", del, err)
+	}
+	mu.Lock()
+	if gotSig != "" || gotAuth != "" {
+		t.Fatalf("expected no secret headers after clear-all, got sig=%q auth=%q", gotSig, gotAuth)
+	}
+	mu.Unlock()
+
+	// Re-adding secrets after clear-all must succeed (no secrets.name UNIQUE collision) and be sent on delivery.
+	updated3, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:    "Saved Hook",
+		Type:    AlertChannelTypeWebhook,
+		Config:  map[string]any{"url": srv.URL},
+		Secrets: map[string]string{"secret": "readded-secret", "bearer_token": "readded-bearer"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateChannel re-add secrets after clear-all failed: %v", err)
+	}
+	if !updated3.HasSecret || len(updated3.SecretFields) != 2 {
+		t.Fatalf("expected re-added secrets present, got has_secret=%v fields=%v", updated3.HasSecret, updated3.SecretFields)
+	}
+	mu.Lock()
+	gotSig, gotAuth = "", ""
+	mu.Unlock()
+	if del, err := svc.TestChannel(ctx, ch.ID); err != nil || del.Status != "sent" {
+		t.Fatalf("TestChannel after re-adding secrets failed: del=%+v err=%v", del, err)
+	}
+	mu.Lock()
+	if gotSig == "" || gotAuth != "Bearer readded-bearer" {
+		t.Fatalf("expected re-added secret headers on delivery, got sig=%q auth=%q", gotSig, gotAuth)
+	}
+	mu.Unlock()
+
+	// Second clear-all -> re-add cycle must also succeed cleanly.
+	if _, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:         "Saved Hook",
+		Type:         AlertChannelTypeWebhook,
+		Config:       map[string]any{"url": srv.URL},
+		ClearSecrets: []string{"secret", "bearer_token"},
+	}); err != nil {
+		t.Fatalf("second clear-all failed: %v", err)
+	}
+	updated4, err := svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:    "Saved Hook",
+		Type:    AlertChannelTypeWebhook,
+		Config:  map[string]any{"url": srv.URL},
+		Secrets: map[string]string{"bearer_token": "cycle2-bearer"},
+	})
+	if err != nil || !updated4.HasSecret || len(updated4.SecretFields) != 1 || updated4.SecretFields[0] != "bearer_token" {
+		t.Fatalf("second re-add failed: ch=%+v err=%v", updated4, err)
+	}
+
+	// Clearing a required secret (telegram bot_token) must fail BEFORE mutating Vault.
+	tg, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:    "Ops Telegram",
+		Type:    AlertChannelTypeTelegram,
+		Config:  map[string]any{"chat_id": "12345"},
+		Secrets: map[string]string{"bot_token": "tg-token-secret"},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel telegram failed: %v", err)
+	}
+	tgRowBefore, found, err := store.GetAlertChannel(ctx, tg.ID)
+	if err != nil || !found || tgRowBefore.SecretRef == "" {
+		t.Fatalf("load telegram row failed: found=%v err=%v", found, err)
+	}
+	if _, err := svc.UpdateChannel(ctx, tg.ID, AlertChannelInput{
+		Name:         "Ops Telegram",
+		Type:         AlertChannelTypeTelegram,
+		Config:       map[string]any{"chat_id": "12345"},
+		ClearSecrets: []string{"bot_token"},
+	}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected clearing required telegram bot_token rejected with ErrInvalidArgument, got %v", err)
+	}
+	tgSecretsAfter, err := svc.resolveChannelSecrets(ctx, tgRowBefore.SecretRef)
+	if err != nil || tgSecretsAfter["bot_token"] != "tg-token-secret" {
+		t.Fatalf("telegram vault secret must remain intact after rejected clear, got %+v err=%v", tgSecretsAfter, err)
 	}
 }
 
@@ -1681,6 +1781,16 @@ func TestAlertGlobalMutePersistenceSuppressionAndManualBypass(t *testing.T) {
 	}
 	if _, err := svc.SetMute(ctx, AlertMuteInput{DurationSeconds: 31 * 24 * 3600}); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("expected >30d mute rejected, got %v", err)
+	}
+	if _, err := svc.SetMute(ctx, AlertMuteInput{DurationSeconds: math.MaxInt}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected MaxInt mute duration rejected, got %v", err)
+	}
+	if int64(math.MaxInt) > 18446744074 {
+		// 18446744074 * time.Second wraps int64 nanoseconds into a small positive duration if multiplied before bounds checking.
+		overflowPos := int(int64(18446744074))
+		if _, err := svc.SetMute(ctx, AlertMuteInput{DurationSeconds: overflowPos}); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("expected int64-overflowing mute duration rejected, got %v", err)
+		}
 	}
 
 	// Activate 1h mute with reason

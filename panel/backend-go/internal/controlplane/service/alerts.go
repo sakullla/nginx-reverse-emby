@@ -1096,6 +1096,9 @@ func (s *AlertService) SetMute(ctx context.Context, input AlertMuteInput) (Alert
 		}
 		mutedUntil = parsed.UTC()
 	} else if input.DurationSeconds > 0 {
+		if input.DurationSeconds > int(alertMaxMuteDuration/time.Second) {
+			return AlertMuteState{}, fmt.Errorf("%w: mute duration cannot exceed 30 days", ErrInvalidArgument)
+		}
 		mutedUntil = now.Add(time.Duration(input.DurationSeconds) * time.Second)
 	} else {
 		return AlertMuteState{}, fmt.Errorf("%w: duration_seconds or muted_until is required", ErrInvalidArgument)
@@ -1430,18 +1433,6 @@ func (s *AlertService) prepareChannelRow(ctx context.Context, channelID string, 
 		return storage.AlertChannelRow{}, err
 	}
 
-	// Enforce required secret fields per channel type.
-	switch channelType {
-	case AlertChannelTypeTelegram:
-		if !stringSliceContains(configuredSecretFields, "bot_token") {
-			return storage.AlertChannelRow{}, fmt.Errorf("%w: telegram channel requires secrets.bot_token", ErrInvalidArgument)
-		}
-	case AlertChannelTypeBark:
-		if !stringSliceContains(configuredSecretFields, "device_key") {
-			return storage.AlertChannelRow{}, fmt.Errorf("%w: bark channel requires secrets.device_key", ErrInvalidArgument)
-		}
-	}
-
 	storedConfig := make(map[string]any, len(sanitizedConfig)+1)
 	for k, v := range sanitizedConfig {
 		storedConfig[k] = v
@@ -1513,6 +1504,9 @@ func (s *AlertService) syncChannelSecrets(
 	}
 
 	if len(cleanedIncoming) == 0 && (len(clearSet) == 0 || existingRef == "") {
+		if err := validateRequiredChannelSecrets(channelType, existingFields); err != nil {
+			return "", nil, err
+		}
 		return existingRef, existingFields, nil
 	}
 	if s.vault == nil {
@@ -1544,7 +1538,17 @@ func (s *AlertService) syncChannelSecrets(
 	}
 	sort.Strings(fieldNames)
 
+	if err := validateRequiredChannelSecrets(channelType, fieldNames); err != nil {
+		return "", nil, err
+	}
+
+	op := alertVaultOperationContext(channelID)
 	if len(merged) == 0 {
+		if existingRef != "" {
+			if _, err := s.vault.Rotate(ctx, op, existingRef, "{}"); err != nil {
+				return "", nil, fmt.Errorf("clear alert channel secret: %w", err)
+			}
+		}
 		return "", []string{}, nil
 	}
 
@@ -1552,18 +1556,40 @@ func (s *AlertService) syncChannelSecrets(
 	if err != nil {
 		return "", nil, err
 	}
-	op := alertVaultOperationContext(channelID)
+	defer clearBytes(encoded)
 	if existingRef != "" {
 		if _, err := s.vault.Rotate(ctx, op, existingRef, string(encoded)); err != nil {
 			return "", nil, fmt.Errorf("rotate alert channel secret: %w", err)
 		}
 		return existingRef, fieldNames, nil
 	}
-	meta, err := s.vault.Create(ctx, op, "alert-channel-"+channelID, "alert.channel."+channelID, string(encoded))
+	meta, err := s.vault.Create(ctx, op, alertChannelSecretName(channelID), "alert.channel."+channelID, string(encoded))
 	if err != nil {
 		return "", nil, fmt.Errorf("create alert channel secret: %w", err)
 	}
 	return meta.ID, fieldNames, nil
+}
+
+func validateRequiredChannelSecrets(channelType string, configuredFields []string) error {
+	switch channelType {
+	case AlertChannelTypeTelegram:
+		if !stringSliceContains(configuredFields, "bot_token") {
+			return fmt.Errorf("%w: telegram channel requires secrets.bot_token", ErrInvalidArgument)
+		}
+	case AlertChannelTypeBark:
+		if !stringSliceContains(configuredFields, "device_key") {
+			return fmt.Errorf("%w: bark channel requires secrets.device_key", ErrInvalidArgument)
+		}
+	}
+	return nil
+}
+
+func alertChannelSecretName(channelID string) string {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("alert-channel-%s-%d", channelID, time.Now().UTC().UnixNano())
+	}
+	return "alert-channel-" + channelID + "-" + hex.EncodeToString(buf)
 }
 
 func (s *AlertService) resolveDraftSecrets(
