@@ -6,12 +6,31 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/core"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
 
-func TestScopedDiagnosisRejectsOldTargetAndRedirect(t *testing.T) {
+func newProbeHandler(t *testing.T, nodeID string, snapshot model.Snapshot) *DiagnosticHandler {
+	t.Helper()
+	store := core.NewInMemory()
+	if err := store.SaveAppliedSnapshot(snapshot); err != nil {
+		t.Fatalf("SaveAppliedSnapshot() error = %v", err)
+	}
+	if err := store.SaveDesiredSnapshot(snapshot); err != nil {
+		t.Fatalf("SaveDesiredSnapshot() error = %v", err)
+	}
+	handler := NewDiagnosticHandler(store, nil, nil)
+	handler.SetNodeID(nodeID)
+	handler.now = func() time.Time {
+		return time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
+	}
+	return handler
+}
+
+func TestIntegrationScopedDiagnosisRejectsOldTargetAndRedirect(t *testing.T) {
 	var forbidden, started atomic.Int32
 	outside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { forbidden.Add(1) }))
 	defer outside.Close()

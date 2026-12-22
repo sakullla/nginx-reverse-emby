@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
-	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/core"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
@@ -411,23 +410,6 @@ func TestModuleProbeUsesConfiguredExecutingNode(t *testing.T) {
 	if !probed || result[control.ProbeResultAgentID] != "edge-9" || result[control.ProbeResultStatus] != control.ProbeStatusHTTPStatus {
 		t.Fatalf("result = %#v, probed = %v", result, probed)
 	}
-}
-
-func newProbeHandler(t *testing.T, nodeID string, snapshot model.Snapshot) *DiagnosticHandler {
-	t.Helper()
-	store := core.NewInMemory()
-	if err := store.SaveAppliedSnapshot(snapshot); err != nil {
-		t.Fatalf("SaveAppliedSnapshot() error = %v", err)
-	}
-	if err := store.SaveDesiredSnapshot(snapshot); err != nil {
-		t.Fatalf("SaveDesiredSnapshot() error = %v", err)
-	}
-	handler := NewDiagnosticHandler(store, nil, nil)
-	handler.SetNodeID(nodeID)
-	handler.now = func() time.Time {
-		return time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
-	}
-	return handler
 }
 
 func reachableProbeListener(id int) model.RelayListener {
