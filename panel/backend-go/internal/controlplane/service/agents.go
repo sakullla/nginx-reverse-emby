@@ -320,6 +320,7 @@ type HeartbeatRequest struct {
 }
 
 type HeartbeatReply struct {
+	HealthAck            bool                               `json:"health_ack,omitempty"`
 	AuthenticatedAgentID string                             `json:"-"`
 	HasUpdate            bool                               `json:"has_update"`
 	DesiredVersion       string                             `json:"desired_version"`
@@ -1672,10 +1673,11 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 			}
 		}
 	}
+	healthAck := false
 	if request.BusinessMetrics != nil {
 		observability.DefaultBusinessMetricsRegistry().UpdateAgent(row.ID, *request.BusinessMetrics)
 		if storage.AgentCapabilitiesInclude(row.CapabilitiesJSON, storage.HealthCheckCapability) && s.agentConfigBlockedReason(row) == "" {
-			ingestServiceHealth(ctx, s.store, s.alertEmitter, row.ID, request.BusinessMetrics.Health, s.now().UTC())
+			healthAck = ingestServiceHealth(ctx, s.store, s.alertEmitter, row.ID, request.BusinessMetrics.Health, s.now().UTC())
 		}
 	}
 	// Fire-and-forget: fresh reported IPs may warrant a master-side A/AAAA
@@ -1775,6 +1777,7 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	snapshot.VersionPackage = versionPackage
 	s.broadcastMonitorUpdate(ctx, row, versionPackage)
 	reply := HeartbeatReply{
+		HealthAck:            healthAck,
 		AuthenticatedAgentID: row.ID,
 		ConfigBlocked:        configBlocked,
 		HasUpdate: configBlocked == "" &&

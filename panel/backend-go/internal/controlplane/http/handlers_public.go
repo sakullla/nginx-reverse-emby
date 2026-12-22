@@ -222,6 +222,9 @@ func heartbeatSyncPayload(reply service.HeartbeatReply, baseURL string) map[stri
 		// credential (R7); CF tokens live only in the master process environment.
 		"ddns_config": reply.DDNSConfig,
 	}
+	if reply.HealthAck {
+		payload["health_ack"] = true
+	}
 	if reply.PKISecurity != nil {
 		legacy, modern := reply.PKISecurity.AgentProjections()
 		if legacy != nil {

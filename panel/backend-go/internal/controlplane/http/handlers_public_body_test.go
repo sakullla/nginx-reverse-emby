@@ -73,6 +73,15 @@ func TestHeartbeatRejectsOversizedTrailingDataBeforeServiceMutation(t *testing.T
 	}
 }
 
+func TestHeartbeatSyncPayloadHealthAck(t *testing.T) {
+	if _, ok := heartbeatSyncPayload(service.HeartbeatReply{}, "")["health_ack"]; ok {
+		t.Fatal("acknowledged health with no receipt")
+	}
+	if heartbeatSyncPayload(service.HeartbeatReply{HealthAck: true}, "")["health_ack"] != true {
+		t.Fatal("lost health receipt")
+	}
+}
+
 func TestHeartbeatSyncPayloadCarriesV2ServicesOnUpdate(t *testing.T) {
 	reply := service.HeartbeatReply{
 		HasUpdate: true, DesiredRevision: 9,

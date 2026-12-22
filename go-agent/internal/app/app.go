@@ -1139,7 +1139,11 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 		}()
 	}
 
-	ticker := time.NewTicker(a.cfg.HeartbeatInterval)
+	reportInterval := func() time.Duration {
+		return observability.DefaultBusinessMetrics().HealthReportInterval(a.cfg.AgentID, a.cfg.HeartbeatInterval)
+	}
+	interval := reportInterval()
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -1150,6 +1154,10 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 			if err := syncOnce(); errors.Is(err, core.ErrRestartRequested) {
 				a.restartRequested.Store(true)
 				return nil
+			}
+			if next := reportInterval(); next != interval {
+				interval = next
+				ticker.Reset(interval)
 			}
 		}
 	}

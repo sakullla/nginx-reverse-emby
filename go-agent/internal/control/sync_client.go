@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,6 +89,93 @@ type SyncClient struct {
 	transport       *http.Transport
 	artifactStageMu sync.Mutex
 	artifactStage   *stagedRevisionArtifacts
+	healthMu        sync.Mutex
+	healthAck       map[healthTargetID]time.Time
+}
+
+type healthTargetID struct {
+	service, backend int
+	revision         int64
+}
+
+func healthID(s model.HealthObservation) healthTargetID {
+	return healthTargetID{s.ServiceID, s.Backend, s.Revision}
+}
+
+// Match the public heartbeat handler's body limit. Reserve room for the
+// complete non-health payload first, including PKI, plugin logs and metrics.
+const maxHeartbeatBodyBytes = 8 << 20
+
+// Keep each target's replay together with its fresh sample. Oldest confirmed
+// targets go first, so a full packet never starves the tail of a large node.
+func (c *SyncClient) healthBatch(samples []model.HealthObservation, available int) []model.HealthObservation {
+	c.healthMu.Lock()
+	defer c.healthMu.Unlock()
+	pending := make(map[healthTargetID][]model.HealthObservation)
+	for _, sample := range samples {
+		key := healthID(sample)
+		if _, ok := pending[key]; !ok {
+			pending[key] = nil
+		}
+		if sample.CheckedAt.After(c.healthAck[key]) {
+			pending[key] = append(pending[key], sample)
+		}
+	}
+	for key := range c.healthAck {
+		if _, active := pending[key]; !active {
+			delete(c.healthAck, key)
+		}
+	}
+	var keys []healthTargetID
+	for key, group := range pending {
+		if len(group) > 0 {
+			keys = append(keys, key)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if !c.healthAck[a].Equal(c.healthAck[b]) {
+			return c.healthAck[a].Before(c.healthAck[b])
+		}
+		if a.service != b.service {
+			return a.service < b.service
+		}
+		if a.backend != b.backend {
+			return a.backend < b.backend
+		}
+		return a.revision < b.revision
+	})
+	available -= len(`"health":[],`)
+	var batch []model.HealthObservation
+	for _, key := range keys {
+		group := pending[key]
+		encoded, err := json.Marshal(group)
+		if err != nil {
+			continue
+		}
+		// Replace the two brackets with at most one separator.
+		size := len(encoded) - 1
+		if size > available {
+			continue
+		}
+		batch = append(batch, group...)
+		available -= size
+	}
+	return batch
+}
+
+func (c *SyncClient) acknowledgeHealth(samples []model.HealthObservation) {
+	c.healthMu.Lock()
+	defer c.healthMu.Unlock()
+	if c.healthAck == nil {
+		c.healthAck = make(map[healthTargetID]time.Time)
+	}
+	for _, s := range samples {
+		key := healthID(s)
+		if s.CheckedAt.After(c.healthAck[key]) {
+			c.healthAck[key] = s.CheckedAt
+		}
+	}
 }
 
 type SyncRequest struct {
@@ -251,9 +339,24 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 	payload.PolicyEvents = model.ClonePluginPolicyEventReports(request.PolicyEvents)
 	payload.BusinessMetrics = model.CloneAgentBusinessMetricsReport(request.BusinessMetrics)
 
+	var samples []model.HealthObservation
+	if payload.BusinessMetrics != nil {
+		samples = payload.BusinessMetrics.Health
+		payload.BusinessMetrics.Health = nil
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return Snapshot{}, err
+	}
+	if payload.BusinessMetrics != nil {
+		batch := c.healthBatch(samples, maxHeartbeatBodyBytes-len(data))
+		if len(batch) > 0 {
+			payload.BusinessMetrics.Health = batch
+			data, err = json.Marshal(payload)
+			if err != nil {
+				return Snapshot{}, err
+			}
+		}
 	}
 
 	endpoint := c.cfg.MasterURL + "/api/agents/heartbeat"
@@ -342,6 +445,9 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 		// The verified offer can change the route while processing this reply.
 		// Fetch business state and acknowledge logs over the new route.
 		return Snapshot{}, errHeartbeatRouteChanged
+	}
+	if payload.BusinessMetrics != nil && string(syncFields["health_ack"]) == "true" {
+		c.acknowledgeHealth(payload.BusinessMetrics.Health)
 	}
 	snapshotPayload := reply.Sync
 	sanitized := false

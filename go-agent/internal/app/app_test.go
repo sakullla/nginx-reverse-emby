@@ -8,9 +8,9 @@ import (
 
 	"errors"
 	"fmt"
-	"net"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/core"
+	"net"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/hotrestart"
 
@@ -21,6 +21,7 @@ import (
 	modulel4 "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/l4"
 	modulerelay "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 
 	pluginrpc "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/rpc"
 
@@ -34,8 +35,56 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestHealthReportsBeforeThirtySecondHeartbeat(t *testing.T) {
+	store, err := core.NewFilesystem(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		const id = "health-30"
+		start := time.Now()
+		group := &observability.HealthGroup{}
+		group.Add(id, 1, 4, "http", 0, model.HealthCheck{IntervalSeconds: 1, TimeoutSeconds: 1, Failures: 2, Recoveries: 2}, func(context.Context) (int, error) {
+			if time.Since(start) < 5*time.Second {
+				return 503, nil
+			}
+			return 200, nil
+		})
+		group.Start(nil)
+		defer group.Stop()
+		seenFailure, seenRecovery := false, false
+		var last time.Time
+		client := syncClientFunc(func(context.Context, SyncRequest) (Snapshot, error) {
+			for _, s := range observability.DefaultBusinessMetrics().SnapshotHealth(id) {
+				if !s.CheckedAt.After(last) {
+					continue
+				}
+				last = s.CheckedAt
+				if s.State == "unhealthy" {
+					seenFailure = true
+				}
+				if seenFailure && s.State == "healthy" {
+					seenRecovery = true
+				}
+			}
+			if time.Since(start) >= 30*time.Second {
+				cancel()
+			}
+			return Snapshot{}, nil
+		})
+		app := newAppWithAllDeps(Config{AgentID: id, DataDir: t.TempDir(), HeartbeatInterval: 30 * time.Second}, store, client, nil, nil)
+		defer app.Close()
+		if err := app.runControlLoop(ctx, Snapshot{}); err != nil || !seenFailure || !seenRecovery {
+			t.Fatalf("heartbeat lost 5s outage and recovery: failure=%t recovery=%t err=%v", seenFailure, seenRecovery, err)
+		}
+	})
+}
 
 type slowPackageSyncClient struct {
 	snapshot Snapshot

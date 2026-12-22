@@ -21,6 +21,83 @@ import (
 	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 )
 
+func TestHealthHeartbeatBatchesRespectBodyLimitAndStorageAck(t *testing.T) {
+	const targets = 2304
+	now := time.Now().UTC()
+	report := &model.AgentBusinessMetricsReport{AgentID: "edge"}
+	for backend := range targets {
+		for n := range 16 {
+			at := now.Add(time.Duration(n-15) * time.Second)
+			s := model.HealthObservation{ServiceID: 1, Revision: 4, Backend: backend, Protocol: "tcp", CheckedAt: at, LastSuccess: at, State: "healthy"}
+			if n == 2 {
+				s.State, s.Reason, s.LastFailure, s.ChangedAt = "unhealthy", "timeout", at, at
+			}
+			report.Health = append(report.Health, s)
+		}
+	}
+	first := map[int]int{}
+	received := map[int]int{}
+	attempt := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > 8<<20 {
+			t.Errorf("heartbeat exceeds server limit: %d bytes", r.ContentLength)
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		var body struct {
+			Report   model.AgentBusinessMetricsReport `json:"business_metrics"`
+			Revision int                              `json:"current_revision"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Revision != 4 {
+			t.Errorf("lost normal heartbeat: %v", err)
+		}
+		batch := map[int]int{}
+		for _, s := range body.Report.Health {
+			batch[s.Backend]++
+			if batch[s.Backend] == 3 && s.State != "unhealthy" {
+				t.Errorf("transition lost for backend %d", s.Backend)
+			}
+		}
+		for id, count := range batch {
+			if count != 16 {
+				t.Errorf("split target %d, got %d samples", id, count)
+			}
+			if attempt == 0 {
+				first[id] = count
+			} else {
+				if attempt == 1 && first[id] != count {
+					t.Errorf("skipped unacknowledged target %d", id)
+				}
+				received[id] += count
+			}
+		}
+		if attempt == 0 && len(batch) == 0 {
+			t.Error("empty initial batch")
+		}
+		if attempt == 1 && len(batch) != len(first) {
+			t.Error("incomplete retry")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"sync": map[string]any{"health_ack": attempt > 0}})
+		attempt++
+	}))
+	client := NewSyncClient(SyncClientConfig{MasterURL: server.URL, AgentID: "edge"}, server.Client())
+	for range 5 {
+		if _, err := client.Sync(t.Context(), SyncRequest{CurrentRevision: 4, BusinessMetrics: report, LastApplyMessage: strings.Repeat("x", 1<<20)}); err != nil {
+			server.Close()
+			t.Fatal(err)
+		}
+	}
+	server.Close()
+	if len(received) != targets || len(report.Health) != targets*16 {
+		t.Fatalf("received %d targets, original samples %d", len(received), len(report.Health))
+	}
+	for id, count := range received {
+		if count != 16 {
+			t.Fatalf("repeated acknowledged target %d (%d)", id, count)
+		}
+	}
+}
+
 func TestRevisionHeartbeatDeliversUpdateBeforePluginValidation(t *testing.T) {
 	generation := model.PluginGeneration{
 		ID: "generation", InstanceID: "new-plugin", OperationID: "upgrade", Revision: 7,

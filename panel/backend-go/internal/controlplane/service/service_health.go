@@ -99,20 +99,20 @@ type serviceHealthStore interface {
 // Both embedded and remote entries report through the same persistence and
 // notification path. Delivery failures never change an observation or affect
 // the success of an Agent heartbeat.
-func ingestServiceHealth(ctx context.Context, store any, emitter AlertEmitter, agentID string, observations []storage.HealthObservation, now time.Time) {
+func ingestServiceHealth(ctx context.Context, store any, emitter AlertEmitter, agentID string, observations []storage.HealthObservation, now time.Time) bool {
 	if len(observations) == 0 {
-		return
+		return false
 	}
 	db, ok := store.(serviceHealthStore)
 	if !ok {
-		return
+		return false
 	}
 	changes, updated, err := db.RecordServiceHealth(ctx, agentID, observations, now)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("[services] health observations unavailable for agent %q", agentID)
 		}
-		return
+		return false
 	}
 	if updated {
 		DefaultInvalidationBus().Invalidate()
@@ -122,6 +122,8 @@ func ingestServiceHealth(ctx context.Context, store any, emitter AlertEmitter, a
 			emitter.Emit(serviceHealthAlert(change))
 		}
 	}
+	// A duplicate replay after a lost response also committed successfully.
+	return true
 }
 
 func (s *AlertService) checkLocalHealth(ctx context.Context) {

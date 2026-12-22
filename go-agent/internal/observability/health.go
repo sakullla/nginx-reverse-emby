@@ -208,6 +208,26 @@ func (t *healthTarget) observe(now time.Time, elapsed time.Duration, code int, e
 	t.count = min(t.count+1, len(t.history))
 }
 
+// HealthReportInterval keeps three reporting opportunities inside the ring
+// even when a target is checked much more frequently than the agent syncs.
+func (m *BusinessMetrics) HealthReportInterval(agentID string, configured time.Duration) time.Duration {
+	m.healthMu.Lock()
+	defer m.healthMu.Unlock()
+	interval := configured
+	for g := range m.health {
+		// The targets and their policies are immutable after registration.
+		for _, t := range g.targets {
+			if t.agentID != "" && agentID != "" && t.agentID != agentID {
+				continue
+			}
+			if t.policy.IntervalSeconds > 0 {
+				interval = min(interval, time.Duration(servicehealth.HistoryLimit/3*t.policy.IntervalSeconds)*time.Second)
+			}
+		}
+	}
+	return interval
+}
+
 // Replay oldest first. Snapshots are also taken by local readers, so reading
 // the window cannot acknowledge or discard samples pending remote delivery.
 func (m *BusinessMetrics) SnapshotHealth(agentID string) []model.HealthObservation {

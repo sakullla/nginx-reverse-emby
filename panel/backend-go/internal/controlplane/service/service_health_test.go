@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -189,6 +190,29 @@ func TestServiceHealthProjectionAndFreshness(t *testing.T) {
 	}
 }
 
+type unavailableHealthStore struct {
+	*heartbeatPKIRevisionStore
+	attempted bool
+}
+
+func (s *unavailableHealthStore) RecordServiceHealth(context.Context, string, []storage.HealthObservation, time.Time) ([]storage.ServiceHealthTransition, bool, error) {
+	s.attempted = true
+	return nil, false, fmt.Errorf("test storage unavailable")
+}
+
+func TestServiceHealthHeartbeatWithholdsAckOnStorageFailure(t *testing.T) {
+	store := &unavailableHealthStore{heartbeatPKIRevisionStore: gatedHeartbeatStore()}
+	req := HeartbeatRequest{
+		AgentID: store.row.ID, CurrentRevision: 116, LastApplyRevision: 116, LastApplyStatus: "success",
+		HasCapabilities: true, Capabilities: []string{"http_rules", storage.ServiceSnapshotCapability, storage.HealthCheckCapability},
+		BusinessMetrics: &agentembedded.AgentBusinessMetricsReport{Health: []storage.HealthObservation{{ServiceID: 5}}},
+	}
+	reply, err := NewAgentService(config.Config{}, store).Heartbeat(t.Context(), req, "edge-old-token")
+	if err != nil || !store.attempted || reply.HealthAck || !reply.HasUpdate {
+		t.Fatalf("heartbeat should still deliver update without health receipt: %+v %v", reply, err)
+	}
+}
+
 func TestServiceHealthRemoteHeartbeatAndPolicyUpdate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite-backed agent heartbeat")
@@ -238,8 +262,8 @@ func TestServiceHealthRemoteHeartbeatAndPolicyUpdate(t *testing.T) {
 		request.BusinessMetrics.Health = append(request.BusinessMetrics.Health, event)
 	}
 	for range 2 {
-		if _, err := agents.Heartbeat(ctx, request, token); err != nil {
-			t.Fatal(err)
+		if reply, err := agents.Heartbeat(ctx, request, token); err != nil || !reply.HealthAck {
+			t.Fatal("committed heartbeat missing health receipt", err)
 		}
 	}
 	view, err := services.Get(ctx, id)
