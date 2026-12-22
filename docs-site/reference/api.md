@@ -134,6 +134,7 @@ curl -i -X POST http://127.0.0.1:8080/api/services \
 
 ```bash
 curl -sS -X PATCH http://127.0.0.1:8080/api/services/12 \
+  -H 'If-Match: "<current-version>"' \
   -H 'X-Panel-Token: <panel-token>' \
   -H 'Content-Type: application/json' \
   --data '{
@@ -150,10 +151,46 @@ curl -sS -X PATCH http://127.0.0.1:8080/api/services/12 \
 curl -sS -X POST http://127.0.0.1:8080/api/services/batch \
   -H 'X-Panel-Token: <panel-token>' \
   -H 'Content-Type: application/json' \
-  --data '{"action":"disable","ids":[12,15]}'
+  --data '{"action":"disable","ids":[12,15],"versions":{"12":"<v12>","15":"<v15>"},"plan_tokens":{"12":"<plan12>","15":"<plan15>"}}'
 ```
 
 `action` 支持 `enable`、`disable`、`delete`。返回 `batch.items` 逐项列出每条服务的 `ok`、更新后的 `service`、`operation` 或错误。
+
+## 服务版本、恢复与持续监测
+
+- 从列表或详情读取 `service.version`，详情响应也有 `ETag`。对已有服务执行 PUT、PATCH、DELETE、重试、完成或取消切换和恢复时带 `If-Match: "<version>"`。缺失返回 428，过时返回 409。仅改标签也要重新读取版本。保留原草稿，比较最新值，再提交。
+- 编辑前向 `POST /api/services/preview?id=12` 发送完整配置。停启及切换可增加 `&action=enable`、`disable`、`retry`、`cutover/complete` 或 `cutover/cancel` 并提交空对象。检查 `preview.valid`、`errors` 和 `impact`，将 `preview.plan_token` 放进提交请求头 `If-Service-Plan`。批量停启用 `versions` 和 `plan_tokens` 逐项绑定，逐项检查结果。
+- `GET /api/services/12/history` 获取按时间倒序的历史。使用最新 If-Match 向 `POST /api/services/12/restore` 提交 `{"version":"<历史版本>","preview":true}`，核对影响后改为 false 并带上计划标识。恢复需要系统管理权限，会生成新版本。`unpublished` 表示保留配置并停用。已删除或重建的共享资源、无法还原的凭据需人工处理。历史保留到服务删除，无法恢复断开的连接或外部系统副作用。
+- 服务的 `options.health_check` 可省略。网站示例为 `{"path":"/ready","expected_status":200,"interval_seconds":30,"timeout_seconds":3,"failures":3,"recoveries":2,"isolate":false}`。路径仅接受站内相对路径，省略预期状态时接受 200–399，不跟随重定向。TCP 只测连接，省略路径与状态。TCP+UDP 仅检查 TCP。UDP、插件动态后端和端口偏移模式不支持。间隔 1–86400 秒，超时 1–300 秒且不超过间隔，阈值 1–100 次。
+- 监测与隔离分别启用。隔离至少需要两个固定后端，全部异常时停止分配新连接，恢复后自动加入。未开启时沿用原调度。先升级节点到支持 `service_health_v1` 的版本。每个 Agent 最多同时执行 16 个探测。启用监测后，心跳间隔取配置值和最短探测间隔的 5 倍中较小者。断联超过 16 个样本可能遗漏期间的变化。详情 `health.targets` 含从 0 开始的 `backend`、最近成功与失败、隔离状态和最近 16 条记录。检查过期或节点离线时显示未知。通知事件为 `service.backend_unhealthy`、`service.backend_recovered`。
+
+## AI 与 MCP
+
+下列示例适用于支持 Streamable HTTP 和静态 Bearer 凭据的客户端。此接入方式不提供 OAuth 登录、传统 SSE 端点或 stdio 桥接。系统管理员在设置中管理自己签发的客户端。全局开关需要完整管理权限，默认关闭。客户端使用 Streamable HTTP 连接站点根路径 `/mcp`，通过 Bearer 专用凭据连接。仅允许回环 HTTP 或 HTTPS。若在反向代理终止 TLS，仅在已隔离直连端口且代理覆盖转发头时启用 `NRE_TRUST_FORWARDED_HEADERS`。保留原始 Host。禁止把凭据放在 URL 或提交到仓库。
+
+```toml
+[mcp_servers.nre]
+url = "https://panel.example.com/mcp"
+bearer_token_env_var = "NRE_MCP_TOKEN"
+```
+
+在启动 Codex 的环境中注入一次性显示的凭据。如本地连接受系统代理影响，可在客户端将 `localhost,127.0.0.1` 加入 `NO_PROXY`。该变量只供客户端使用。先用 `services_list` 核对可见范围，再授予必要操作。客户端默认只读，每分钟 60 次，最多同时运行 2 个诊断任务。可分别设为 1–6000 和 1–16。选中的服务绑定创建代次，资源组动态包含组内服务，二者同时设置取交集。诊断与写入还要明确节点、入口域名或端口及后端目的地，例如 `media.example.com:8096`。创建需明确资源组。动态代理、需要新建 Relay 监听器的操作和秘密输入均不开放。
+
+| 权限 | 工具 |
+| --- | --- |
+| read | services_list、service_get、service_history |
+| logs | service_logs，提供 RFC3339 的 from 和 to，最多 24 小时 |
+| diagnose | service_diagnose、diagnosis_get，节点须支持 scoped_diagnosis_v1 |
+| preview | service_preview，离线核对影响 |
+| create、update | service_create、service_update |
+| enable、disable、retry | service_enable、service_disable、service_retry |
+| cutover | service_migrate、cutover_complete、cutover_cancel |
+| restore | service_restore |
+
+写入会直接执行。以修改名称为例，先调用 `service_get` 获取版本，可将 `{"service_id":12,"config":{"name":"媒体站"}}` 交给 `service_preview`。向 `service_update` 传入相同参数，另带 `version`、唯一的 `request_id`，以及显式预览返回的 `plan_token`。未预览时系统在提交中自动校验计划。超时用 `operation_get` 按原请求标识查回执，或原参数原标识重试。仅可查询本客户端有权访问的操作。配置已生效仍需验证真实访问。
+
+恢复演练可先修改测试服务，再用 `service_history` 选择可恢复记录。调用 `service_restore` 时同时提交当前 `version` 与历史 `history_id`。在面板确认节点进度与实际访问，再撤销客户端。关闭 MCP 后可从面板继续查审计和恢复。管理接口前缀为 `/panel-api/mcp` 或 `/api/mcp`，提供 settings、clients、clients/{id}/rotate、clients/{id}/revoke 和 audit。凭据仅签发或轮换时返回。
+
 
 ## 关联模块常用 API
 

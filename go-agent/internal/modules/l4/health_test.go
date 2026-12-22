@@ -21,7 +21,7 @@ func TestHealthTCPSelectionScopedByService(t *testing.T) {
 	if err := s.registerHealth([]model.L4Rule{rule}); err != nil {
 		t.Fatal(err)
 	}
-	s.health.Start(nil)
+	(&l4GenerationTransaction{server: s}).FinalizeGenerationPublication()
 	defer s.health.Stop()
 	for until := time.Now().Add(3 * time.Second); time.Now().Before(until) && !s.health.Isolated(rule.ID, 1); {
 		time.Sleep(10 * time.Millisecond)

@@ -6,6 +6,39 @@ import (
 	"testing"
 )
 
+func TestServiceHistoryHTTPBatchChecksEachPreview(t *testing.T) {
+	h := newServiceRouterHarness(t)
+	versions := make(map[int]string)
+	var ids []int
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		code, body := h.do(http.MethodPost, "/panel-api/services", webServiceBody(name, "edge-v", "http://"+name+".example.com"), nil)
+		if code != http.StatusAccepted {
+			t.Fatalf("create: %d %v", code, body)
+		}
+		row := body["service"].(map[string]any)
+		id := int(row["id"].(float64))
+		ids = append(ids, id)
+		versions[id] = row["version"].(string)
+	}
+	code, body := h.do(http.MethodPost, "/panel-api/services/preview?id="+strconv.Itoa(ids[0])+"&action=disable", map[string]any{}, map[string]string{"If-Match": versions[ids[0]]})
+	if code != http.StatusOK {
+		t.Fatalf("preview: %d %v", code, body)
+	}
+	token := body["preview"].(map[string]any)["plan_token"].(string)
+	request := map[string]any{"action": "disable", "ids": ids, "versions": versions, "plan_tokens": map[int]string{ids[0]: token, ids[1]: token}}
+	code, body = h.do(http.MethodPost, "/panel-api/services/batch", request, nil)
+	if code != http.StatusOK {
+		t.Fatalf("batch: %d %v", code, body)
+	}
+	items := body["batch"].(map[string]any)["items"].([]any)
+	for i, id := range ids {
+		row, found, err := h.store.GetService(t.Context(), id)
+		if err != nil || !found || row.Enabled != (i != 0) || items[i].(map[string]any)["ok"] != (i == 0) || (i != 0 && row.ConfigVersion != versions[id]) {
+			t.Fatalf("item %d: enabled=%t err=%v item=%v", i, row.Enabled, err, items[i])
+		}
+	}
+}
+
 func TestServiceHistoryHTTPConditionalRestore(t *testing.T) {
 	h := newServiceRouterHarness(t)
 	code, body := h.do(http.MethodPost, "/panel-api/services", webServiceBody("Original", "edge-v", "http://restore.example.com"), nil)

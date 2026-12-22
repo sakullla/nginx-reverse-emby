@@ -296,6 +296,14 @@ func (t *l4GenerationTransaction) FinalizeCommitSuccess() {
 		return
 	}
 	t.finalizedSuccess = true
+	t.startHealth()
+	t.retireInactiveIngressBindings()
+	if t.previousServer != nil {
+		t.previousServer.revokeRules(t.revokedEntities)
+	}
+}
+
+func (t *l4GenerationTransaction) startHealth() {
 	if t.previousServer != nil {
 		if t.server != nil {
 			t.server.health.Start(&t.previousServer.health)
@@ -305,16 +313,14 @@ func (t *l4GenerationTransaction) FinalizeCommitSuccess() {
 	} else if t.server != nil {
 		t.server.health.Start(nil)
 	}
-	t.retireInactiveIngressBindings()
-	if t.previousServer != nil {
-		t.previousServer.revokeRules(t.revokedEntities)
-	}
 }
 
 func (t *l4GenerationTransaction) FinalizeGenerationPublication() {
-	if t == nil {
+	if t == nil || t.finalizedSuccess {
 		return
 	}
+	t.finalizedSuccess = true
+	t.startHealth()
 	t.retireInactiveIngressBindings()
 }
 

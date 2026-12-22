@@ -134,6 +134,7 @@ Record external client verification without generating a new revision:
 
 ```bash
 curl -sS -X PATCH http://127.0.0.1:8080/api/services/12 \
+  -H 'If-Match: "<current-version>"' \
   -H 'X-Panel-Token: <panel-token>' \
   -H 'Content-Type: application/json' \
   --data '{
@@ -150,10 +151,45 @@ curl -sS -X PATCH http://127.0.0.1:8080/api/services/12 \
 curl -sS -X POST http://127.0.0.1:8080/api/services/batch \
   -H 'X-Panel-Token: <panel-token>' \
   -H 'Content-Type: application/json' \
-  --data '{"action":"disable","ids":[12,15]}'
+  --data '{"action":"disable","ids":[12,15],"versions":{"12":"<v12>","15":"<v15>"},"plan_tokens":{"12":"<plan12>","15":"<plan15>"}}'
 ```
 
 `action` accepts `enable`, `disable`, or `delete`. `batch.items` reports per-ID `ok`, `service`, `operation`, or error details.
+
+## Service versions, recovery and monitoring
+
+- Read `service.version` in the list or detail response. Details also include an ETag. Send `If-Match: "<version>"` for PUT, PATCH, DELETE, retries, cutover completion or cancellation, and restores. Missing versions return 428. Stale versions return 409. Even metadata writes advance the version. Keep the draft and compare it with the latest values before retrying.
+- Preview edits by sending the complete configuration to `POST /api/services/preview?id=12`. For lifecycle changes append `&action=enable`, `disable`, `retry`, `cutover/complete` or `cutover/cancel` and send an empty object. Review `preview.valid`, `errors` and `impact`, then send `preview.plan_token` as `If-Service-Plan` on the write. Supply per-ID `versions` and `plan_tokens` for a batch enable or disable. Check every item.
+- Read newest-first history at `GET /api/services/12/history`. Send `{"version":"<historical version>","preview":true}` to `POST /api/services/12/restore` with the **current** If-Match. Review the impact before resending with preview false and the plan token. Restores require administrator access and produce a new version. An unpublished state keeps the configuration disabled. Resolve missing or replaced shared resources and unavailable credentials manually. History ends at deletion. Restores cannot revive connections or undo external effects.
+- Omit `options.health_check` to keep monitoring off. For a website use `{"path":"/ready","expected_status":200,"interval_seconds":30,"timeout_seconds":3,"failures":3,"recoveries":2,"isolate":false}`. Paths are origin-relative. By default HTTP accepts 200–399 and never follows redirects. Omit path and status for TCP connect checks. Combined TCP and UDP services check TCP only. UDP-only, dynamic plugin targets and port offsets are unsupported. Intervals range from 1 to 86400 seconds. Timeouts range from 1 to 300 seconds and cannot exceed the interval. Thresholds range from 1 to 100.
+- Enable isolation separately for two or more fixed backends. Confirmed failures stop receiving new traffic, including when all targets fail. Probes continue and recovered targets rejoin automatically. Upgrade the entry agent to support `service_health_v1` first. Agents run up to 16 probes concurrently. While monitoring, heartbeats run at the configured interval or five times the shortest probe interval, whichever is shorter. An outage spanning more than 16 samples can leave gaps. Detail responses include zero-based `health.targets[].backend`, last success and failure, isolation and up to 16 observations. Stale and offline targets are unknown. Alert events are `service.backend_unhealthy` and `service.backend_recovered`.
+
+## MCP access
+
+Use a Streamable HTTP client supporting a static Bearer token. This endpoint does not offer OAuth login, legacy SSE or a stdio bridge. Administrators manage their own clients under Settings. The global switch requires full access and defaults to off. Connect to `/mcp` at the site root over HTTPS or loopback HTTP. If TLS terminates upstream, only enable `NRE_TRUST_FORWARDED_HEADERS` when the direct port is isolated and the proxy overwrites forwarded headers. Preserve the original Host. Keep credentials out of URLs and source control.
+
+```toml
+[mcp_servers.nre]
+url = "https://panel.example.com/mcp"
+bearer_token_env_var = "NRE_MCP_TOKEN"
+```
+
+Inject the token shown once into the Codex client environment. If a system proxy interferes with loopback requests, include `localhost,127.0.0.1` in the client’s `NO_PROXY`. Start with a read-only client and inspect `services_list`. Defaults are 60 requests per minute and two concurrent diagnostics per client, configurable from 1–6000 and 1–16 respectively. Explicit service selections bind to their original identities. Group membership is dynamic. Both filters apply if combined. Scope diagnostics and writes by agent, entry domain or port and destinations such as `media.example.com:8096`. Creation requires an explicit resource group. Dynamic proxies, new Relay listeners and secret inputs are unavailable.
+
+| Permission | Tools |
+| --- | --- |
+| read | services_list, service_get, service_history |
+| logs | service_logs with RFC3339 from and to, up to 24 hours |
+| diagnose | service_diagnose, diagnosis_get. Requires scoped_diagnosis_v1 |
+| preview | service_preview for offline impact review |
+| create, update | service_create, service_update |
+| enable, disable, retry | service_enable, service_disable, service_retry |
+| cutover | service_migrate, cutover_complete, cutover_cancel |
+| restore | service_restore |
+
+Authorized writes execute directly. Read the version with `service_get`. To rename a service, preview `{"service_id":12,"config":{"name":"Media"}}` with `service_preview`. Pass the same arguments to `service_update` with `version`, a unique `request_id` and the returned `plan_token`. Without a separate preview the server validates the plan during submission. After a timeout, check `operation_get` using the original request ID or retry the identical request with that ID. Clients can only retrieve authorized operations of their own.
+
+For a recovery drill, edit a test service and select a recoverable entry in `service_history`. Use the current `version` and historical `history_id` with `service_restore`. Verify node progress and real traffic before revoking the client. Panel audit and recovery remain available with MCP off. Administration paths under `/panel-api/mcp` or `/api/mcp` include settings, clients, clients/{id}/rotate, clients/{id}/revoke and audit. Only issuance and rotation return the token.
 
 ## Related Control Plane Endpoints
 

@@ -168,6 +168,9 @@ func (m *Module) Prepare(ctx context.Context, req module.ApplyRequest) (module.M
 	previousRuntime := m.runtime
 	previousState := m.committedRuntimeStateLocked()
 	m.mu.Unlock()
+	if active := m.ingress.currentRuntime(); active != nil {
+		previousRuntime = active
+	}
 
 	rules := cloneHTTPRules(req.Next.Rules)
 	relayListeners := cloneRelayListeners(req.Next.RelayListeners)

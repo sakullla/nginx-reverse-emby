@@ -17,7 +17,7 @@ import (
 // EnsureServicesSchema creates the services table and the relay listener
 // ownership column on stores whose bootstrap does not migrate them yet.
 func (s *GormStore) EnsureServicesSchema(ctx context.Context) error {
-	return s.db.WithContext(ctx).AutoMigrate(&ServiceRow{}, &RelayListenerRow{}, &ServiceHistoryRow{}, &ServiceChangeReceipt{})
+	return s.db.WithContext(ctx).AutoMigrate(&ServiceRow{}, &RelayListenerRow{}, &ServiceHistoryRow{}, &ServiceChangeReceipt{}, &ServiceHealthRow{})
 }
 
 func (s *GormStore) servicesTableExists() bool {

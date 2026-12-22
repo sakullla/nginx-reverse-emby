@@ -1583,6 +1583,15 @@ func (t *httpGenerationTransaction) FinalizeCommitSuccess() {
 		return
 	}
 	t.finalizedSuccess = true
+	t.startHealth()
+	t.retireInactiveIngressBindings()
+	if t.previousRuntime != nil {
+		t.previousRuntime.revokeRules(t.revokedEntities)
+		t.previousRuntime.BeginDrain()
+	}
+}
+
+func (t *httpGenerationTransaction) startHealth() {
 	if t.previousRuntime != nil {
 		if t.runtime != nil {
 			t.runtime.health.Start(&t.previousRuntime.health)
@@ -1592,17 +1601,14 @@ func (t *httpGenerationTransaction) FinalizeCommitSuccess() {
 	} else if t.runtime != nil {
 		t.runtime.health.Start(nil)
 	}
-	t.retireInactiveIngressBindings()
-	if t.previousRuntime != nil {
-		t.previousRuntime.revokeRules(t.revokedEntities)
-		t.previousRuntime.BeginDrain()
-	}
 }
 
 func (t *httpGenerationTransaction) FinalizeGenerationPublication() {
-	if t == nil {
+	if t == nil || t.finalizedSuccess {
 		return
 	}
+	t.finalizedSuccess = true
+	t.startHealth()
 	t.retireInactiveIngressBindings()
 }
 

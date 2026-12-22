@@ -39,6 +39,7 @@ func mcpService(v service.ServiceView, traffic map[int]service.ServiceTraffic) m
 	data["service_id"], data["status"], data["version"] = v.ID, v.Status, v.Version
 	data["nodes"], data["issues"], data["checks"], data["cutover"] = v.Nodes, v.Issues, v.Checks, v.Cutover
 	data["certificate"] = v.Certificate
+	data["health"] = v.Health
 	if t, ok := traffic[v.ID]; ok {
 		data["traffic"] = t
 	} else {

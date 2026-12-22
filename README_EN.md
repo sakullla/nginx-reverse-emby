@@ -249,6 +249,14 @@ Install signed official plugins directly from **Extend → Marketplace**:
 * **Access, Runtime & Audit Logs** (**Observe → Logs**): Bounded on-demand Agent HTTP/L4 access logs filtered by `service_id` (`/api/agents/{agentID}/access-logs`), live runtime logs (`/api/agents/{agentID}/logs`), and global CRUD audit logs (`/api/audit-logs`).
 * **Prometheus Metrics** (`GET /api/metrics` or `/panel-api/metrics`): Exports control-plane metrics plus per-agent, per-service business metrics (`nre_http_requests_total`, `nre_http_active_requests`, `nre_http_request_duration_seconds`, `nre_l4_active_connections`, `nre_l4_connections_total`) labeled with `service_id`. Configure a dedicated read-only `NRE_METRICS_TOKEN`.
 
+## Service health, recovery and MCP
+
+Enable periodic checks for web or TCP backends in service settings. Review per-target results before enabling isolation. Both options default to off and require an updated entry agent. Compare concurrent edits and preview a single-service restore from history.
+
+Enable MCP in Settings and issue a separate read-only grant scoped to a test service. Configure your Streamable HTTP client with `https://panel.example.com/mcp` and the dedicated Bearer credential. Authorized writes execute directly. Revoke access and inspect audit records from the panel. Update scripts that modify existing services to read the current version and send `If-Match`.
+
+See the [API, permissions and recovery drill](docs-site/en/reference/api.md).
+
 ## Security Notes
 
 * Use distinct, random 32+ character strings for `API_TOKEN` and `MASTER_REGISTER_TOKEN`.

@@ -28,7 +28,7 @@ Run tests by module. The fast commands are:
 
 ```sh
 cd plugin-sdk && go test -p=16 -tags=fast -short -count=1 -timeout=30s ./...
-cd go-agent && go test -p=16 -tags=fast -short -count=1 -timeout=30s ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4 ./internal/modules/relay ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/process ./internal/plugins/rpc ./internal/plugins/wasm ./pkg/acmeflow ./pkg/acmeflow/cloudflare
+cd go-agent && go test -p=16 -tags=fast -short -count=1 -timeout=30s ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4 ./internal/modules/relay ./internal/modules/relay/relayplan ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/process ./internal/plugins/rpc ./internal/plugins/wasm ./pkg/acmeflow ./pkg/acmeflow/cloudflare
 cd panel/backend-go && go test -p=16 -tags=fast -short -count=1 -timeout=30s ./cmd/nre-control-plane ./cmd/nre-plugin-validator ./internal/controlplane/config ./internal/controlplane/dependency ./internal/controlplane/embeddedassets ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins ./internal/controlplane/service ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
 cd panel/frontend && npm test
 ```
@@ -36,15 +36,24 @@ cd panel/frontend && npm test
 Run the affected Go module's complete untagged tier before release:
 
 ```sh
-cd go-agent && go test -p=16 -count=1 -timeout=30s ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4 ./internal/modules/pki ./internal/modules/relay ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/process ./internal/plugins/rpc ./internal/plugins/wasm ./pkg/acmeflow ./pkg/acmeflow/cloudflare
-cd panel/backend-go && go test -p=16 -count=1 -timeout=30s ./cmd/nre-control-plane ./cmd/nre-plugin-validator ./internal/controlplane/authz ./internal/controlplane/config ./internal/controlplane/coordinator ./internal/controlplane/dependency ./internal/controlplane/embeddedassets ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins ./internal/controlplane/revision ./internal/controlplane/service ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
+cd go-agent && go test -p=16 -count=1 -timeout=30s ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4 ./internal/modules/pki ./internal/modules/relay ./internal/modules/relay/relayplan ./internal/modules/traffic/... ./internal/neterr ./internal/observability ./internal/plugins/dockerproxy ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/process ./internal/plugins/rpc ./internal/plugins/wasm ./pkg/acmeflow ./pkg/acmeflow/cloudflare
+cd panel/backend-go && go test -p=16 -count=1 -timeout=30s ./cmd/nre-control-plane ./cmd/nre-plugin-validator ./internal/controlplane/authz ./internal/controlplane/config ./internal/controlplane/coordinator ./internal/controlplane/dependency ./internal/controlplane/embeddedassets ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins ./internal/controlplane/mcpserver ./internal/controlplane/revision ./internal/controlplane/service ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
 ```
 
 Run the integration packages when changing persistence, certificate lifecycle, or process handoff:
 
 ```sh
 cd go-agent && go test -p=16 -tags=integration -count=1 -timeout=30s -run '^TestIntegration' ./embedded ./internal/app ./internal/core ./internal/hotrestart ./internal/modules/certs ./internal/modules/diagnostics ./internal/modules/http ./internal/modules/l4 ./internal/modules/traffic ./internal/plugins/network ./internal/plugins/process ./pkg/acmeflow ./pkg/acmeflow/cloudflare
-cd panel/backend-go && go test -p=16 -tags=integration -count=1 -timeout=30s -run '^TestIntegration' ./internal/controlplane/coordinator ./internal/controlplane/revision ./internal/controlplane/storage
+cd panel/backend-go && go test -p=16 -tags=integration -count=1 -timeout=30s -run '^TestIntegration' ./cmd/nre-control-plane ./internal/controlplane/coordinator ./internal/controlplane/revision ./internal/controlplane/storage
+```
+
+To compare HTTP health check overhead, run the following from the repository root on an idle machine. Use the same hardware and Go version for every run. The test uses two loopback origins, eight workers and 4000 requests per mode. It reports latency in microseconds, allocations per request, failures and peak probe concurrency. The test-only variable has no effect on the running agent.
+
+```sh
+for mode in off monitor isolate
+do
+  NRE_TEST_HEALTH_MODE="$mode" go -C go-agent test -tags=integration -v -count=1 -run '^TestIntegrationServiceHealthLoad$' ./internal/modules/http
+done
 ```
 
 The backend integration command requires a disposable PostgreSQL database in

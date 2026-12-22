@@ -273,6 +273,14 @@ Agent 主动出站连接控制面，NAT / 内网环境无需开放入站管理�
 
 升级控制面和 Agent 后，在 **高级 → 内部 PKI** 点击一次 **启用自动迁移**。详见 [内部 PKI 运维](https://sakullla.github.io/nginx-reverse-emby/operations/internal-pki)。
 
+## 服务健康、恢复与 MCP
+
+在服务设置中为网站或 TCP 后端启用周期检查。先观察各目标的检查结果和耗时，再决定是否开启异常隔离。两项默认关闭。启用前请升级入口节点。编辑同一服务发生冲突时可比较双方改动，管理员也可从服务历史预览并恢复单项配置。
+
+在设置中启用 MCP，给每个 AI 客户端单独签发凭据，先限定为测试服务和只读权限。在客户端配置 Streamable HTTP 地址 `https://panel.example.com/mcp`，将凭据作为 Bearer 令牌传递。授权写入后，AI 可以直接变更配置。可随时撤销凭据并在面板查询审计。升级脚本调用已有服务写接口时，请先读取版本并发送 `If-Match`。
+
+参阅[接口、权限表和恢复演练](docs-site/reference/api.md)。
+
 ## 安全须知
 
 * **令牌要足够长且随机**：`API_TOKEN` 与 `MASTER_REGISTER_TOKEN` 用 32 位以上随机字符串，两者不能相同。

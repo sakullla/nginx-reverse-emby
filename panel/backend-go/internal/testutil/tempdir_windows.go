@@ -1,6 +1,6 @@
 //go:build windows
 
-package http
+package testutil
 
 import (
 	"fmt"
@@ -47,7 +47,9 @@ func restoreWritableTestTree(root string) error {
 			unseal(path, true)
 			return nil
 		}
-		unseal(path, entry.IsDir())
+		if entry.Type()&fs.ModeSymlink == 0 {
+			unseal(path, entry.IsDir())
+		}
 		return nil
 	})
 }

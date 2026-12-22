@@ -21,6 +21,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	nrehttp "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/http"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/bond"
 )
 
 func TestIntegrationBondHTTPAndL4SingleBusinessConnection(t *testing.T) {
@@ -60,7 +61,8 @@ func TestIntegrationBondHTTPAndL4SingleBusinessConnection(t *testing.T) {
 		}
 		defer response.Body.Close()
 		got, err := io.ReadAll(response.Body)
-		if err != nil || !bytes.Equal(got, payload) || calls.Load() != 1 || nLanes.Load()-before != 2 {
+		waitBondConnections(t, bond.MaxLanes, func() int { return int(nLanes.Load() - before) })
+		if err != nil || !bytes.Equal(got, payload) || calls.Load() != 1 || nLanes.Load()-before != bond.MaxLanes {
 			t.Fatalf("HTTP got %d bytes, origin=%d, lanes=%d, err=%v", len(got), calls.Load(), nLanes.Load()-before, err)
 		}
 	})
@@ -93,7 +95,8 @@ func TestIntegrationBondHTTPAndL4SingleBusinessConnection(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := io.ReadAll(conn)
-		if err != nil || !bytes.Equal(got, payload) || accepts.Load() != 1 || nLanes.Load()-before != 2 {
+		waitBondConnections(t, bond.MaxLanes, func() int { return int(nLanes.Load() - before) })
+		if err != nil || !bytes.Equal(got, payload) || accepts.Load() != 1 || nLanes.Load()-before != bond.MaxLanes {
 			t.Fatalf("L4 got %d bytes, accepts=%d, lanes=%d, err=%v", len(got), accepts.Load(), nLanes.Load()-before, err)
 		}
 	})
@@ -101,7 +104,18 @@ func TestIntegrationBondHTTPAndL4SingleBusinessConnection(t *testing.T) {
 
 // A physical TCP forwarder lets the test reset every lane of one selected
 // segment without touching the media origin or either relay process.
-func bondFaultSegment(t *testing.T, target string) (int, func() int) {
+// Additional lanes connect asynchronously, after the first lane can carry data.
+func waitBondConnections(t *testing.T, want int, count func() int) {
+	t.Helper()
+	for until := time.Now().Add(3 * time.Second); count() < want && time.Now().Before(until); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := count(); got != want {
+		t.Fatalf("physical connections=%d, want %d", got, want)
+	}
+}
+
+func bondFaultSegment(t *testing.T, target string) (int, func(int) int) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -139,7 +153,10 @@ func bondFaultSegment(t *testing.T, target string) (int, func() int) {
 			}()
 		}
 	}()
-	cut := func() int {
+	cut := func(want int) int {
+		if want > 0 {
+			waitBondConnections(t, want, func() int { mu.Lock(); defer mu.Unlock(); return len(sockets) / 2 })
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		for _, c := range sockets {
@@ -148,7 +165,7 @@ func bondFaultSegment(t *testing.T, target string) (int, func() int) {
 		}
 		return len(sockets) / 2
 	}
-	t.Cleanup(func() { _ = ln.Close(); <-acceptDone; cut(); workers.Wait() })
+	t.Cleanup(func() { _ = ln.Close(); <-acceptDone; cut(0); workers.Wait() })
 	return ln.Addr().(*net.TCPAddr).Port, cut
 }
 
@@ -203,7 +220,7 @@ func TestIntegrationGenerationBondFailureAndHalfClose(t *testing.T) {
 			p := &relayAdmissionMaterial{certificate: cert}
 			var listeners []model.RelayListener
 			var layers [][]int
-			var cut func() int
+			var cut func(int) int
 			for i, enabled := range tc.segments {
 				id := 55 + i
 				port := pickFreeTCPPort(t)
@@ -263,9 +280,9 @@ func TestIntegrationGenerationBondFailureAndHalfClose(t *testing.T) {
 			if cut != nil {
 				want := 1
 				if tc.segments[len(tc.segments)-1] {
-					want = 2
+					want = bond.MaxLanes
 				}
-				if n := cut(); n != want {
+				if n := cut(want); n != want {
 					t.Fatalf("cut %d connections, want %d", n, want)
 				}
 			} else {

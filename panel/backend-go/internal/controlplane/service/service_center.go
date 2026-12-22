@@ -104,9 +104,10 @@ type ServiceClientCheckInput struct {
 }
 
 type ServiceBatchInput struct {
-	Versions map[int]string `json:"versions,omitempty"`
-	Action   string         `json:"action"`
-	IDs      []int          `json:"ids"`
+	PlanTokens map[int]string `json:"plan_tokens,omitempty"`
+	Versions   map[int]string `json:"versions,omitempty"`
+	Action     string         `json:"action"`
+	IDs        []int          `json:"ids"`
 }
 
 type ServiceBatchItem struct {
@@ -976,6 +977,14 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 		// Each item has an independent operation and retry receipt. A partial
 		// failure must not cause the successful items to run a second time.
 		itemCtx := serviceBatchItemContext(ctx, id, action)
+		if input.PlanTokens != nil {
+			token := strings.TrimSpace(input.PlanTokens[id])
+			if token == "" {
+				items[id] = ServiceBatchItem{ID: id, Error: ErrServicePlanConflict.Error()}
+				continue
+			}
+			itemCtx = WithServicePlanToken(itemCtx, token)
+		}
 		if input.Versions != nil {
 			itemCtx = WithServiceVersion(itemCtx, input.Versions[id])
 		}
