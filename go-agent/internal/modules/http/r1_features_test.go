@@ -207,8 +207,52 @@ func TestSynthesizedHTTPRedirectEndToEnd(t *testing.T) {
 	}
 }
 
+func pickFreeTCPUDPPort(t *testing.T) int {
+	t.Helper()
+
+	var lastErr error
+	for attempt := 0; attempt < 100; attempt++ {
+		if attempt%2 == 0 {
+			ln, err := net.Listen("tcp", "0.0.0.0:0")
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			port := ln.Addr().(*net.TCPAddr).Port
+			packet, err := net.ListenPacket("udp", fmt.Sprintf("0.0.0.0:%d", port))
+			if err != nil {
+				lastErr = err
+				_ = ln.Close()
+				continue
+			}
+			_ = ln.Close()
+			_ = packet.Close()
+			return port
+		}
+
+		packet, err := net.ListenPacket("udp", "0.0.0.0:0")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		port := packet.LocalAddr().(*net.UDPAddr).Port
+		ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
+		if err != nil {
+			lastErr = err
+			_ = packet.Close()
+			continue
+		}
+		_ = ln.Close()
+		_ = packet.Close()
+		return port
+	}
+
+	t.Fatalf("failed to pick free TCP/UDP port after 100 attempts: %v", lastErr)
+	return 0
+}
+
 func TestPerRuleHTTP3QUICAndAltSvc(t *testing.T) {
-	httpsPort := reserveFreeTCPPort(t)
+	httpsPort := fmt.Sprint(pickFreeTCPUDPPort(t))
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("h3-ok"))
 	}))
