@@ -248,6 +248,7 @@ export default {
       statRuntimeLabel: '运行状态',
       statRuntimeSub: '节点之间能否互信',
       autoMigrationTitle: '后量子自动迁移',
+      transportStatusTitle: '后量子传输状态',
       autoMigrationDesc: '启用后，节点沿用现有面板地址。系统自动换证，所有必需链路通过握手验证后切换至严格模式。',
       autoMigrationEnableBtn: '启用自动迁移',
       autoMigrationStrict: '严格模式',

@@ -10,7 +10,7 @@ vi.mock('../../api/client', () => ({
 
 describe('automatic PKI migration', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
   })
 
   it('activates using the current address and identifies blocked nodes by name', async () => {
@@ -48,6 +48,29 @@ describe('automatic PKI migration', () => {
     }
   })
 
+  it('shows live link issues instead of restarting migration on a fresh page in committed strict mode', async () => {
+    api.get.mockResolvedValue({ data: { migration: {
+      enabled: true, phase: 'applying_strict', mode: 'strict', strict_committed_at: '2026-12-18T11:20:00Z',
+      ready: 9, required: 10,
+      blockers: [
+        { kind: 'channel', code: 'channel_peer_pending', resource: 'channel/a/b' },
+        { agent_id: 'edge-2', kind: 'agent', code: 'task_stream_pending' }
+      ]
+    } } })
+    const panel = mount(PkiAutomaticMigration)
+    try {
+      await flushPromises()
+      expect(panel.text()).toContain('后量子传输状态')
+      expect(panel.text()).not.toContain('迁移')
+      expect(panel.text()).not.toContain('正在切换严格模式')
+      expect(panel.text()).toContain('9 / 10 个节点就绪')
+      expect(panel.text()).toContain('等待 Channel 对端就绪')
+      expect(panel.text()).toContain('等待任务通道就绪')
+    } finally {
+      panel.unmount()
+    }
+  })
+
   it('retries the initial request and keeps completed status current', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     api.get.mockRejectedValueOnce(new Error('temporarily unavailable'))
@@ -55,7 +78,8 @@ describe('automatic PKI migration', () => {
       .mockResolvedValueOnce({
         data: {
           migration: {
-            enabled: true, phase: 'applying_strict', mode: 'strict', ready: 1, required: 2,
+            enabled: true, phase: 'applying_strict', mode: 'strict', strict_committed_at: '2026-12-18T11:20:00Z',
+            ready: 1, required: 2,
             blockers: [{ agent_id: 'edge-2', code: 'agent_offline' }]
           }
         }
@@ -65,8 +89,11 @@ describe('automatic PKI migration', () => {
       await flushPromises()
       expect(panel.get('[role="alert"]').text()).toContain('系统会重试')
       await vi.advanceTimersByTimeAsync(5000)
-      expect(panel.text()).toContain('迁移完成')
+      expect(panel.text()).toContain('后量子传输状态')
+      expect(panel.text()).toContain('1 / 1 个节点就绪')
       await vi.advanceTimersByTimeAsync(30000)
+      expect(panel.text()).toContain('后量子传输状态')
+      expect(panel.text()).not.toContain('正在切换严格模式')
       expect(panel.text()).toContain('等待节点上线')
       expect(panel.text()).toContain('edge-2')
     } finally {
@@ -80,7 +107,7 @@ describe('automatic PKI migration en-US zero-leak rendering', () => {
   useEnglishLocale()
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
   })
 
   it('renders migration controls and blockers in en-US without Chinese leaks', async () => {

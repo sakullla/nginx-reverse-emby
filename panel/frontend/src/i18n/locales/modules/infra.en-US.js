@@ -248,6 +248,7 @@ export default {
       statRuntimeLabel: 'Runtime Status',
       statRuntimeSub: 'Whether nodes trust each other',
       autoMigrationTitle: 'Post-Quantum Auto Migration',
+      transportStatusTitle: 'Post-Quantum Transport Status',
       autoMigrationDesc: 'Nodes keep their current panel address while certificates rotate automatically. Strict mode activates once all required links pass handshake verification.',
       autoMigrationEnableBtn: 'Enable Auto Migration',
       autoMigrationStrict: 'Strict Mode',

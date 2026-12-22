@@ -1,8 +1,8 @@
 <template>
   <PkiSection
     v-if="migration || loadError"
-    :title="t('infra.pki.autoMigrationTitle')"
-    :aria-label="t('infra.pki.autoMigrationTitle')"
+    :title="title"
+    :aria-label="title"
     :description="migration && !migration.enabled ? t('infra.pki.autoMigrationDesc') : ''"
   >
     <template #actions>
@@ -19,7 +19,7 @@
     <div v-if="error || loadError" class="migration-error" role="alert">{{ error || loadError }}</div>
     <template v-if="migration?.enabled">
       <div class="migration-progress" role="status">
-        <strong>{{ phaseLabel(migration.phase) }}</strong>
+        <strong v-if="!strictActive">{{ phaseLabel(migration.phase) }}</strong>
         <span>{{ t('infra.pki.autoMigrationReadyCount', { ready: migration.ready, required: migration.required }) }}</span>
       </div>
       <ul v-if="migration.blockers?.length" class="migration-blockers" :aria-label="t('infra.pki.autoMigrationBlockersAria')">
@@ -41,7 +41,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
@@ -55,6 +55,12 @@ defineProps({
 const { locale, t } = useI18n()
 
 const migration = ref(null)
+// Live readiness can return to applying_strict after the irreversible commit.
+const strictActive = computed(() => {
+  const status = migration.value
+  return status?.enabled && status.mode === 'strict' && (Boolean(status.strict_committed_at) || status.phase === 'complete')
+})
+const title = computed(() => strictActive.value ? t('infra.pki.transportStatusTitle') : t('infra.pki.autoMigrationTitle'))
 const busy = ref(false)
 const error = ref('')
 const loadError = ref('')
