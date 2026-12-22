@@ -181,7 +181,7 @@ func (m *BusinessMetrics) Snapshot(agentID string) model.AgentBusinessMetricsRep
 	defer m.mu.Unlock()
 
 	report := model.AgentBusinessMetricsReport{
-		Health:      m.healthSnapshot(agentID),
+		Health:      m.SnapshotHealth(agentID),
 		AgentID:     strings.TrimSpace(agentID),
 		CollectedAt: time.Now().UTC(),
 		Buckets:     append([]float64(nil), m.buckets...),

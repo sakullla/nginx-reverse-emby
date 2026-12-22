@@ -670,6 +670,7 @@ func (s appCapabilitySource) Capabilities(snapshot agentmodule.SnapshotView) []a
 		// plane withholds configuration until the agent upgrades.
 		{Name: model.ServiceSnapshotCapability, Enabled: true},
 		{Name: model.HealthCheckCapability, Enabled: true},
+		{Name: "scoped_diagnosis_v1", Enabled: true},
 	}
 	if !strings.EqualFold(strings.TrimSpace(platform), "windows") {
 		capabilities = append(capabilities, agentmodule.Capability{

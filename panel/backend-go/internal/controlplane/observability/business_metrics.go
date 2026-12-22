@@ -124,7 +124,7 @@ func (r *BusinessMetricsRegistry) SnapshotReports(localAgentID string, includeLo
 				cloned.L4[i].ActiveConnections = 0
 			}
 		}
-		if len(cloned.HTTP) > 0 || len(cloned.L4) > 0 {
+		if len(cloned.HTTP) > 0 || len(cloned.L4) > 0 || len(cloned.Health) > 0 {
 			reports = append(reports, cloned)
 		}
 	}
@@ -132,7 +132,7 @@ func (r *BusinessMetricsRegistry) SnapshotReports(localAgentID string, includeLo
 
 	if includeLocal && localAgentID != "" {
 		localSnap := agentembedded.SnapshotBusinessMetrics(localAgentID)
-		if len(localSnap.HTTP) > 0 || len(localSnap.L4) > 0 {
+		if len(localSnap.HTTP) > 0 || len(localSnap.L4) > 0 || len(localSnap.Health) > 0 {
 			reports = append(reports, localSnap)
 		}
 	}
@@ -152,6 +152,7 @@ func (r *BusinessMetricsRegistry) WritePrometheus(w io.Writer, localAgentID stri
 
 func cloneBusinessMetricsReport(report agentembedded.AgentBusinessMetricsReport) agentembedded.AgentBusinessMetricsReport {
 	out := agentembedded.AgentBusinessMetricsReport{
+		Health:      append([]agentembedded.HealthObservation(nil), report.Health...),
 		AgentID:     report.AgentID,
 		CollectedAt: report.CollectedAt,
 		Buckets:     append([]float64(nil), report.Buckets...),

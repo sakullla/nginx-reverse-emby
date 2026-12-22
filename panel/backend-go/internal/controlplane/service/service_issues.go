@@ -10,6 +10,7 @@ import (
 // untrusted messages, URLs or credentials into notifications or tool output.
 // The view supplies the service identity and configuration revision.
 type ServiceIssue struct {
+	Backend    *int   `json:"backend,omitempty"`
 	Kind       string `json:"kind"`
 	State      string `json:"state"`
 	AgentID    string `json:"agent_id,omitempty"`
@@ -37,6 +38,30 @@ func BuildServiceIssues(view ServiceView) []ServiceIssue {
 		items = append(items, ServiceIssue{Kind: ServiceCheckApply, AgentID: node.AgentID, State: state, NodeIndex: &i})
 	}
 
+	if h := view.Health; h != nil && view.Enabled {
+		for i, t := range h.Targets {
+			state := ServiceCheckFailed
+			switch t.State {
+			case "healthy":
+				continue
+			case "unknown":
+				if t.Reason == "offline" || t.Reason == "disabled" {
+					continue
+				}
+				if i, ok := nodes[h.AgentID]; ok && i >= 0 {
+					continue
+				}
+				state = ServiceCheckPending
+				if t.Stale {
+					state = "stale"
+				}
+				if t.Reason == "unsupported" {
+					state = ServiceCheckBlocked
+				}
+			}
+			items = append(items, ServiceIssue{Kind: "backend_health", State: state, AgentID: h.AgentID, Backend: &i})
+		}
+	}
 	// Keep the newest observation per checked target. The entry probe
 	// rejected by automatic routing is not evidence against the relay path.
 	type key struct{ kind, agent, target string }
@@ -48,6 +73,9 @@ func BuildServiceIssues(view ServiceView) []ServiceIssue {
 	}
 	for i, check := range view.Checks {
 		if check.Stale || check.Kind == ServiceCheckClient {
+			continue
+		}
+		if check.Kind == ServiceCheckProbe && view.Health != nil && view.Health.Healthy+view.Health.Unhealthy > 0 {
 			continue
 		}
 		if check.Kind == ServiceCheckProbe && dialAgent != "" && check.AgentID != "" && check.AgentID != dialAgent {

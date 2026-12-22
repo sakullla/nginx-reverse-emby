@@ -337,6 +337,11 @@ func checkServiceRecovery(tx *gorm.DB, current Service) error {
 }
 
 func recordServiceChange(tx *gorm.DB, previous Service, next *Service, change ServiceChange) error {
+	if previous.Options.HealthCheck != nil && (next.Options.HealthCheck == nil || !next.Enabled || previous.EntryAgentID != next.EntryAgentID || previous.Revision != next.Revision || serviceDeleting(*next)) {
+		if err := tx.Where("service_id = ?", previous.ID).Delete(&ServiceHealthRow{}).Error; err != nil {
+			return err
+		}
+	}
 	gen, seq := "", int64(0)
 	if previous.ID != 0 {
 		var err error
@@ -391,6 +396,9 @@ func recordServiceChange(tx *gorm.DB, previous Service, next *Service, change Se
 }
 
 func deleteServiceHistory(tx *gorm.DB, id int) error {
+	if err := tx.Where("service_id = ?", id).Delete(&ServiceHealthRow{}).Error; err != nil {
+		return err
+	}
 	if err := tx.Where("service_id = ?", id).Delete(&ServiceChangeReceipt{}).Error; err != nil {
 		return err
 	}

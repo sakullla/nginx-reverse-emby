@@ -479,6 +479,9 @@ func (e *Executor) Execute(ctx context.Context, request MutationRequest) (Mutati
 				continue
 			}
 
+			if !target.Local && target.AgentID != tx.LocalAgentID() && snapshot.RequiresHealthChecks() && !storage.CapabilityListIncludes(target.Capabilities, storage.HealthCheckCapability) {
+				target.configBlocked = storage.AgentConfigBlockedNeedsUpgrade
+			}
 			if blocked := target.configBlocked; blocked != "" {
 				// The configuration is persisted, but a gated agent receives no
 				// new revision: it keeps running its last applied configuration

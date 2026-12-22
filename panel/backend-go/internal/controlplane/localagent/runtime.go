@@ -413,6 +413,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 	embedded.Rules = make([]goagentembedded.HTTPRule, 0, len(snapshot.Rules))
 	for _, rule := range snapshot.Rules {
 		embedded.Rules = append(embedded.Rules, goagentembedded.HTTPRule{
+			HealthCheck:          rule.HealthCheck,
 			ID:                   rule.ID,
 			AgentID:              rule.AgentID,
 			Enabled:              true,
@@ -445,6 +446,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 	embedded.L4Rules = make([]goagentembedded.L4Rule, 0, len(snapshot.L4Rules))
 	for _, rule := range snapshot.L4Rules {
 		embedded.L4Rules = append(embedded.L4Rules, goagentembedded.L4Rule{
+			HealthCheck:     rule.HealthCheck,
 			ID:              rule.ID,
 			AgentID:         rule.AgentID,
 			Enabled:         true,

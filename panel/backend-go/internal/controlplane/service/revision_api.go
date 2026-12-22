@@ -531,6 +531,21 @@ func (s *RevisionAPI) PullRemoteRevision(ctx context.Context, agentID string) (R
 	}
 	revisionRow := runtimeSnapshot.Revision
 	snapshot := runtimeSnapshot.Snapshot
+	if snapshot.RequiresHealthChecks() {
+		source, ok := s.repository.(interface {
+			GetAgent(context.Context, string) (storage.AgentRow, bool, error)
+		})
+		if !ok {
+			return RemoteRevisionPull{}, ErrAgentNotFound
+		}
+		row, found, err := source.GetAgent(ctx, agentID)
+		if err != nil {
+			return RemoteRevisionPull{}, err
+		}
+		if !found || storage.AgentConfigBlockedReason(row, false) != "" || !storage.AgentCapabilitiesInclude(row.CapabilitiesJSON, storage.HealthCheckCapability) {
+			return RemoteRevisionPull{DesiredRevision: pointer.DesiredRevision}, nil
+		}
+	}
 	if lease, found, err := s.currentRemoteLease(ctx, revisionRow); err != nil {
 		return RemoteRevisionPull{}, err
 	} else if found {

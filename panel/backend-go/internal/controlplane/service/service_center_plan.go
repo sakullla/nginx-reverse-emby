@@ -224,6 +224,11 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 		return nil, err
 	}
 	s.checkAgentsOnline(facts, previous, normalized, fields)
+	if normalized.Options.HealthCheck != nil && (normalized.Enabled || previous == nil || previous.Options.HealthCheck == nil) {
+		if !serviceHealthSupported(normalized, facts) {
+			fields.add("options.health_check", "entry agent must support %s; upgrade the agent first", storage.HealthCheckCapability)
+		}
+	}
 	if err := fields.err(); err != nil {
 		return nil, err
 	}

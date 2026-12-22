@@ -201,7 +201,9 @@ func (t *healthTarget) observe(now time.Time, elapsed time.Duration, code int, e
 	}
 }
 
-func (m *BusinessMetrics) healthSnapshot(agentID string) []model.HealthObservation {
+// SnapshotHealth avoids cloning traffic histograms when the embedded monitor
+// polls for completed target checks.
+func (m *BusinessMetrics) SnapshotHealth(agentID string) []model.HealthObservation {
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()
 	var out []model.HealthObservation

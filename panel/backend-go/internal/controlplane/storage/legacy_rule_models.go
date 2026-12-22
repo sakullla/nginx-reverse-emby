@@ -57,6 +57,8 @@ type AccessServiceOperationRow struct {
 func (AccessServiceOperationRow) TableName() string { return "access_service_operations" }
 
 type HTTPRuleRow struct {
+	HealthCheck *HealthCheck `gorm:"-" json:"health_check,omitempty"`
+
 	ID                     int    `gorm:"column:id;primaryKey"`
 	AgentID                string `gorm:"column:agent_id;primaryKey;index:idx_rules_agent"`
 	EntryToken             string `gorm:"column:entry_token;size:64;not null;default:''" json:"-"`
@@ -91,6 +93,8 @@ type HTTPRuleRow struct {
 }
 
 type L4RuleRow struct {
+	HealthCheck *HealthCheck `gorm:"-" json:"health_check,omitempty"`
+
 	ID                 int    `gorm:"column:id;primaryKey"`
 	AgentID            string `gorm:"column:agent_id;primaryKey;index:idx_l4_rules_agent"`
 	EntryToken         string `gorm:"column:entry_token;size:64;not null;default:''" json:"-"`

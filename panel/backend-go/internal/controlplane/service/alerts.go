@@ -36,6 +36,8 @@ const (
 	AlertChannelTypeSMTP     = "smtp"
 	AlertChannelTypeBark     = "bark"
 
+	AlertEventBackendUnhealthy      = "service.backend_unhealthy"
+	AlertEventBackendRecovered      = "service.backend_recovered"
 	AlertEventNodeOffline           = "node.offline"
 	AlertEventNodeRecovered         = "node.recovered"
 	AlertEventTrafficQuotaWarning   = "traffic.quota_warning"
@@ -69,6 +71,7 @@ var (
 )
 
 var validAlertEventTypes = map[string]struct{}{
+	AlertEventBackendUnhealthy: {}, AlertEventBackendRecovered: {},
 	AlertEventNodeOffline:           {},
 	AlertEventNodeRecovered:         {},
 	AlertEventTrafficQuotaWarning:   {},
@@ -476,6 +479,8 @@ func (s *AlertService) runPatrolLoop(stopCh <-chan struct{}) {
 		}
 	}
 
+	healthTicker := time.NewTicker(time.Second)
+	defer healthTicker.Stop()
 	nodeTicker := time.NewTicker(s.nodePatrolInterval)
 	defer nodeTicker.Stop()
 	pkiTicker := time.NewTicker(s.pkiPatrolInterval)
@@ -487,6 +492,8 @@ func (s *AlertService) runPatrolLoop(stopCh <-chan struct{}) {
 		select {
 		case <-stopCh:
 			return
+		case <-healthTicker.C:
+			s.checkLocalHealth(ctx)
 		case <-nodeTicker.C:
 			if s.agents != nil {
 				if err := s.CheckNodes(ctx); err != nil && ctx.Err() == nil {
@@ -864,6 +871,14 @@ func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []
 			continue
 		}
 		switch {
+		case delivery.EventType == AlertEventBackendUnhealthy || delivery.EventType == AlertEventBackendRecovered:
+			for _, svc := range services {
+				generation, _, _ := strings.Cut(svc.ConfigVersion, ".")
+				if strconv.Itoa(svc.ID) == target && generation != "" && strings.HasPrefix(delivery.DedupKey, delivery.EventType+":"+generation+":") {
+					delivery.AffectedServices = []ServiceReference{serviceReferenceOf(svc)}
+					break
+				}
+			}
 		case strings.HasPrefix(delivery.EventType, "node."), strings.HasPrefix(delivery.EventType, "traffic."):
 			if refs := servicesOnAgent(services, target); len(refs) > 0 {
 				delivery.AffectedServices = refs

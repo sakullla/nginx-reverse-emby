@@ -223,6 +223,7 @@ func compileServiceHTTPRuleRow(service Service, entryID int, entryToken string, 
 		backends = append(backends, HTTPBackend{Kind: backend.Kind, URL: backend.URL, PluginProvider: backend.PluginProvider})
 	}
 	return HTTPRuleRow{
+		HealthCheck:            options.HealthCheck,
 		ID:                     entryID,
 		AgentID:                strings.TrimSpace(service.EntryAgentID),
 		EntryToken:             entryToken,
@@ -283,7 +284,12 @@ func compileServiceL4RuleRowWithProtocol(service Service, entryID int, entryToke
 	if entry.ProxyEntryAuth != nil {
 		auth = *entry.ProxyEntryAuth
 	}
+	health := service.Options.HealthCheck
+	if protocol == ServiceProtocolUDP {
+		health = nil
+	}
 	return L4RuleRow{
+		HealthCheck:        health,
 		ID:                 entryID,
 		AgentID:            strings.TrimSpace(service.EntryAgentID),
 		EntryToken:         entryToken,

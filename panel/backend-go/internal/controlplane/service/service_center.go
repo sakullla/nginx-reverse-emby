@@ -854,6 +854,9 @@ func (s *ServiceService) patchPlan(ctx context.Context, facts *serviceFacts, pre
 	plan := serviceActionPlan(facts, previous, normalized, "patch")
 	plan.recheck = normalized.Enabled && !previous.Enabled
 	if plan.recheck {
+		if !serviceHealthSupported(normalized, facts) {
+			return nil, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "options.health_check", Message: "upgrade the entry agent to enable health checks"}}}
+		}
 		if err := servicespec.ValidateReferences(normalized, servicespec.Catalog{AgentIDs: facts.agentIDs, RelayListeners: facts.listenerRows, EgressProfiles: facts.egressProfiles}); err != nil {
 			return nil, err
 		}
@@ -1044,6 +1047,9 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 		if err != nil {
 			return ServiceMutationResult{}, err
 		}
+		if plan.service.Enabled && !serviceHealthSupported(plan.service, fresh) {
+			return ServiceMutationResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "options.health_check", Message: "entry agent no longer supports health checks"}}}
+		}
 		if err := servicespec.ValidateReferences(plan.service, servicespec.Catalog{
 			AgentIDs: fresh.agentIDs, RelayListeners: fresh.listenerRows, EgressProfiles: fresh.egressProfiles,
 		}); err != nil {
@@ -1179,6 +1185,7 @@ func (s *ServiceService) timestamp() string {
 // serviceFacts is one consistent read of the inputs planning and observation
 // need.
 type serviceFacts struct {
+	health         map[int][]storage.ServiceHealthTarget
 	services       []storage.Service
 	agents         map[string]AgentSummary
 	agentIDs       []string
@@ -1213,6 +1220,11 @@ func (s *ServiceService) loadFacts(ctx context.Context) (*serviceFacts, error) {
 		return nil, err
 	}
 	facts := &serviceFacts{services: services, agents: map[string]AgentSummary{}, listenerRows: listeners, egressProfiles: profiles}
+	if db, ok := s.store.(*storage.GormStore); ok {
+		// Missing observations remain unknown; availability of telemetry must not
+		// become a prerequisite for disabling a service.
+		facts.health, _ = db.ServiceHealthTargets(ctx, services)
+	}
 	for _, agent := range agentList {
 		id := strings.TrimSpace(agent.ID)
 		if id == "" {

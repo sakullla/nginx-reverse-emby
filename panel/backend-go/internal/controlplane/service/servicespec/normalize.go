@@ -82,6 +82,29 @@ func Normalize(service storage.Service, previous *storage.Service) (storage.Serv
 	default:
 		errs.add("kind", "kind must be web or port")
 	}
+	if p := service.Options.HealthCheck; p != nil {
+		policy := *p
+		out.Options.HealthCheck = &policy
+		protocol := "http"
+		if out.Kind == storage.ServiceKindPort {
+			protocol = out.Entry.Protocol
+			if protocol == storage.ServiceProtocolTCPUDP {
+				protocol = storage.ServiceProtocolTCP
+			}
+			if out.Entry.ListenMode == "proxy" || out.Entry.ListenPortEnd > out.Entry.ListenPort && out.Entry.BackendPortMode != "fixed" {
+				errs.add("options.health_check", "TCP monitoring requires fixed destination ports")
+			}
+		}
+		for _, b := range out.Backends {
+			if b.PluginProvider != nil {
+				errs.add("options.health_check", "monitoring requires fixed backend targets")
+				break
+			}
+		}
+		if err := policy.Validate(protocol, len(out.Backends)); err != nil {
+			errs.add("options.health_check", "%s", err.Error())
+		}
+	}
 	out.LoadBalancing = normalizeLoadBalancing(service.LoadBalancing)
 	normalizeRouting(&out, errs)
 

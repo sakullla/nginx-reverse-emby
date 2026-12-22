@@ -193,8 +193,8 @@ func (s *GormStore) MigrateServiceCenter(ctx context.Context, opts ServiceCenter
 		opts.Now = time.Now
 	}
 	migrator := s.db.WithContext(ctx).Migrator()
-	if !migrator.HasTable(&MetaRow{}) || !migrator.HasColumn(&ServiceRow{}, "config_version") || !migrator.HasTable(&ServiceHistoryRow{}) || !migrator.HasColumn(&RelayListenerRow{}, "managed_by_service_id") {
-		if err := s.db.WithContext(ctx).AutoMigrate(&MetaRow{}, &ServiceRow{}, &RelayListenerRow{}, &ServiceHistoryRow{}, &ServiceChangeReceipt{}); err != nil {
+	if !migrator.HasTable(&MetaRow{}) || !migrator.HasColumn(&ServiceRow{}, "config_version") || !migrator.HasTable(&ServiceHealthRow{}) || !migrator.HasTable(&ServiceHistoryRow{}) || !migrator.HasColumn(&RelayListenerRow{}, "managed_by_service_id") {
+		if err := s.db.WithContext(ctx).AutoMigrate(&MetaRow{}, &ServiceRow{}, &RelayListenerRow{}, &ServiceHistoryRow{}, &ServiceChangeReceipt{}, &ServiceHealthRow{}); err != nil {
 			return ServiceCenterMigrationResult{}, fmt.Errorf("prepare services schema: %w", err)
 		}
 	}

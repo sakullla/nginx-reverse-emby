@@ -2,8 +2,11 @@ package diagnostics
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,6 +68,19 @@ func (h *DiagnosticHandler) HandleTask(ctx context.Context, msg control.TaskMess
 		if err != nil {
 			return nil, err
 		}
+		if _, scoped := msg.RawPayload["authorized_targets"]; scoped {
+			targets := make([]string, 0, len(rule.Backends))
+			for _, b := range rule.Backends {
+				if b.PluginProvider != nil {
+					return nil, errDiagnosticScope
+				}
+				targets = append(targets, b.URL)
+			}
+			if !rule.Enabled || rule.EgressProfileID != nil || !matchesDiagnosticScope(msg.RawPayload, targets, rule.RelayLayers) {
+				return nil, errDiagnosticScope
+			}
+			ctx = context.WithValue(ctx, diagnosticScopeKey{}, true)
+		}
 		report, err := h.httpProber.Diagnose(ctx, rule, snapshot.RelayListeners)
 		if err != nil {
 			return nil, err
@@ -78,6 +94,15 @@ func (h *DiagnosticHandler) HandleTask(ctx context.Context, msg control.TaskMess
 		if err != nil {
 			return nil, err
 		}
+		if _, scoped := msg.RawPayload["authorized_targets"]; scoped {
+			targets := make([]string, 0, len(rule.Backends))
+			for _, b := range rule.Backends {
+				targets = append(targets, net.JoinHostPort(b.Host, strconv.Itoa(b.Port)))
+			}
+			if !rule.Enabled || rule.ListenMode == "proxy" || rule.BackendPortMode == "offset" || rule.EgressProfileID != nil || !matchesDiagnosticScope(msg.RawPayload, targets, rule.RelayLayers) {
+				return nil, errDiagnosticScope
+			}
+		}
 		report, err := h.tcpProber.Diagnose(ctx, rule, snapshot.RelayListeners)
 		if err != nil {
 			return nil, err
@@ -86,6 +111,29 @@ func (h *DiagnosticHandler) HandleTask(ctx context.Context, msg control.TaskMess
 	default:
 		return nil, fmt.Errorf("unsupported diagnostic kind %q", target.kind)
 	}
+}
+
+type diagnosticScopeKey struct{}
+
+var errDiagnosticScope = fmt.Errorf("diagnostic target configuration changed")
+
+// Compare the approved targets with the snapshot actually used for I/O,
+// including after the task has waited in the agent queue.
+func matchesDiagnosticScope(payload map[string]any, targets []string, layers [][]int) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	actual, _ := json.Marshal(targets)
+	wanted, _ := json.Marshal(payload["authorized_targets"])
+	if string(actual) != string(wanted) {
+		return false
+	}
+	if len(layers) == 0 {
+		layers = nil
+	}
+	actual, _ = json.Marshal(layers)
+	wanted, _ = json.Marshal(payload["authorized_layers"])
+	return string(actual) == string(wanted)
 }
 
 func (h *DiagnosticHandler) loadSnapshot() (model.Snapshot, error) {

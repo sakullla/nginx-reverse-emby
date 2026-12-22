@@ -2817,6 +2817,7 @@ func snapshotHTTPRules(rows []HTTPRuleRow, intent bool) []HTTPRule {
 			backends = parseHTTPBackendsForIntent(row.BackendsJSON)
 		}
 		rules = append(rules, HTTPRule{
+			HealthCheck:          row.HealthCheck,
 			ID:                   row.ID,
 			AgentID:              row.AgentID,
 			FrontendURL:          row.FrontendURL,
@@ -2960,6 +2961,7 @@ func snapshotL4Rules(rows []L4RuleRow, intent bool) []L4Rule {
 			backends = parseL4BackendsForIntent(row.BackendsJSON)
 		}
 		rules = append(rules, L4Rule{
+			HealthCheck:     row.HealthCheck,
 			ID:              row.ID,
 			AgentID:         row.AgentID,
 			Name:            row.Name,

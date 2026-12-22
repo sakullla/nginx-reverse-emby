@@ -59,6 +59,7 @@ const (
 // deletion and client check progress.
 type ServiceView struct {
 	storage.Service
+	Health             *ServiceHealth                   `json:"health,omitempty"`
 	Version            string                           `json:"version,omitempty"`
 	Issues             []ServiceIssue                   `json:"issues"`
 	Status             string                           `json:"status"`
@@ -662,6 +663,14 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 	view.ObservedRTTMs = view.Path.ObservedRTTMs
 	view.PerformanceHint = view.Path.PerformanceHint
 	view.Nodes = serviceRequiredNodes(service, facts)
+	if service.Enabled && !serviceIsDeleting(service) && !serviceHealthSupported(service, facts) {
+		for i := range view.Nodes {
+			node := &view.Nodes[i]
+			if node.AgentID == service.EntryAgentID && node.Online {
+				node.State, node.Blocked, node.Message = ServiceNodeBlocked, storage.AgentConfigBlockedNeedsUpgrade, "upgrade the entry agent to use backend health checks"
+			}
+		}
+	}
 	for _, node := range view.Nodes {
 		if node.ListenError != nil {
 			if view.ListenError == nil || containsString(node.Roles, ServiceNodeRoleEntry) {
@@ -758,6 +767,7 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 		}
 		view.Checks = append(view.Checks, ServiceCheck{Kind: ServiceCheckClient, Status: status, CheckedAt: check.ConfirmedAt, Message: check.Note, Stale: cc.Stale})
 	}
+	view.Health = s.serviceHealth(service, facts)
 	view.Status, view.StatusReason = s.serviceStatus(service, view, facts)
 	view.Remediations = BuildServiceRemediations(view)
 	view.Issues = BuildServiceIssues(view)
@@ -819,6 +829,16 @@ func (s *ServiceService) serviceStatus(service storage.Service, view ServiceView
 		}
 		if cutover.Previous != nil && cutover.Mode == storage.ServiceCutoverReplace {
 			return ServiceStatusPending, "switching to the new entry; the old entry keeps serving until then"
+		}
+	}
+	if h := view.Health; h != nil {
+		switch h.State {
+		case "unavailable":
+			return ServiceStatusFailed, "all monitored backends are unhealthy"
+		case "degraded":
+			return ServiceStatusDegraded, "one or more monitored backends are unhealthy"
+		case "healthy":
+			return ServiceStatusActive, ""
 		}
 	}
 	dialAgent := service.EntryAgentID

@@ -20,6 +20,10 @@ func WriteObservabilityMetrics(w io.Writer) error {
 	return observability.Default().WritePrometheus(w)
 }
 
+func SnapshotHealth(agentID string) []HealthObservation {
+	return observability.DefaultBusinessMetrics().SnapshotHealth(agentID)
+}
+
 func SnapshotBusinessMetrics(agentID string) AgentBusinessMetricsReport {
 	return observability.DefaultBusinessMetrics().Snapshot(agentID)
 }

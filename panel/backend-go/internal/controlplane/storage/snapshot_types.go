@@ -49,6 +49,20 @@ const (
 	AgentConfigBlockedNeedsUpgrade = "needs_upgrade"
 )
 
+func (s Snapshot) RequiresHealthChecks() bool {
+	for _, r := range s.Rules {
+		if r.HealthCheck != nil {
+			return true
+		}
+	}
+	for _, r := range s.L4Rules {
+		if r.HealthCheck != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // AgentConfigBlockedReason reports why configuration delivery to an agent is
 // withheld. The embedded local agent ships with the control plane and is never
 // gated.
@@ -85,6 +99,8 @@ func CapabilityListIncludes(capabilities []string, capability string) bool {
 
 // SnapshotServiceEntry is one runtime entry of a service in a v2 snapshot.
 type SnapshotServiceEntry struct {
+	HealthCheck *HealthCheck `json:"health_check,omitempty"`
+
 	ID       int                      `json:"id"`
 	Kind     string                   `json:"kind"`
 	AgentID  string                   `json:"agent_id,omitempty"`
@@ -152,7 +168,7 @@ func SnapshotServiceEntries(rules []HTTPRule, l4Rules []L4Rule) []SnapshotServic
 	entries := make([]SnapshotServiceEntry, 0, len(rules)+len(l4Rules))
 	for _, rule := range rules {
 		entries = append(entries, SnapshotServiceEntry{
-			ID: rule.ID, Kind: ServiceEntryKindHTTP, AgentID: rule.AgentID, Revision: rule.Revision, Enabled: true,
+			HealthCheck: rule.HealthCheck, ID: rule.ID, Kind: ServiceEntryKindHTTP, AgentID: rule.AgentID, Revision: rule.Revision, Enabled: true,
 			HTTP: &SnapshotHTTPServiceSpec{
 				FrontendURL: rule.FrontendURL, Backends: rule.Backends, LoadBalancing: rule.LoadBalancing,
 				ProxyRedirect: rule.ProxyRedirect, RillightAcceleration: rule.RillightAcceleration,
@@ -168,7 +184,7 @@ func SnapshotServiceEntries(rules []HTTPRule, l4Rules []L4Rule) []SnapshotServic
 	}
 	for _, rule := range l4Rules {
 		entries = append(entries, SnapshotServiceEntry{
-			ID: rule.ID, Kind: ServiceEntryKindL4, AgentID: rule.AgentID, Revision: rule.Revision, Enabled: true,
+			HealthCheck: rule.HealthCheck, ID: rule.ID, Kind: ServiceEntryKindL4, AgentID: rule.AgentID, Revision: rule.Revision, Enabled: true,
 			L4: &SnapshotL4ServiceSpec{
 				Name: rule.Name, Protocol: rule.Protocol, ListenHost: rule.ListenHost, ListenPort: rule.ListenPort,
 				ListenPortEnd: rule.ListenPortEnd, BackendPortMode: rule.BackendPortMode, Backends: rule.Backends,
@@ -208,7 +224,7 @@ func ProjectSnapshotServiceEntries(entries []SnapshotServiceEntry) ([]HTTPRule, 
 			}
 			spec := entry.HTTP
 			rules = append(rules, HTTPRule{
-				ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision,
+				HealthCheck: entry.HealthCheck, ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision,
 				FrontendURL: spec.FrontendURL, Backends: spec.Backends, LoadBalancing: spec.LoadBalancing,
 				ProxyRedirect: spec.ProxyRedirect, RillightAcceleration: spec.RillightAcceleration,
 				PassProxyHeaders: spec.PassProxyHeaders, UserAgent: spec.UserAgent, CustomHeaders: spec.CustomHeaders,
@@ -228,7 +244,7 @@ func ProjectSnapshotServiceEntries(entries []SnapshotServiceEntry) ([]HTTPRule, 
 			}
 			spec := entry.L4
 			l4Rules = append(l4Rules, L4Rule{
-				ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision,
+				HealthCheck: entry.HealthCheck, ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision,
 				Name: spec.Name, Protocol: spec.Protocol, ListenHost: spec.ListenHost, ListenPort: spec.ListenPort,
 				ListenPortEnd: spec.ListenPortEnd, BackendPortMode: spec.BackendPortMode, Backends: spec.Backends,
 				LoadBalancing: spec.LoadBalancing, Tuning: spec.Tuning, RelayLayers: spec.RelayLayers,
@@ -983,6 +999,8 @@ type HTTPTimeouts struct {
 }
 
 type HTTPRule struct {
+	HealthCheck *HealthCheck `json:"health_check,omitempty"`
+
 	ID                   int                  `json:"id,omitempty"`
 	AgentID              string               `json:"agent_id,omitempty"`
 	FrontendURL          string               `json:"frontend_url"`
@@ -1047,26 +1065,28 @@ type L4Tuning struct {
 }
 
 type L4Rule struct {
-	ID              int              `json:"id,omitempty"`
-	AgentID         string           `json:"agent_id,omitempty"`
-	Name            string           `json:"name,omitempty"`
-	Protocol        string           `json:"protocol"`
-	ListenHost      string           `json:"listen_host"`
-	ListenPort      int              `json:"listen_port"`
-	ListenPortEnd   int              `json:"listen_port_end,omitempty"`
-	BackendPortMode string           `json:"backend_port_mode,omitempty"`
-	UpstreamHost    string           `json:"-"`
-	UpstreamPort    int              `json:"-"`
-	Backends        []L4Backend      `json:"backends,omitempty"`
-	LoadBalancing   LoadBalancing    `json:"load_balancing,omitempty"`
-	Tuning          L4Tuning         `json:"tuning,omitempty"`
-	RelayChain      []int            `json:"-"`
-	RelayLayers     [][]int          `json:"relay_layers,omitempty"`
-	RelayObfs       bool             `json:"relay_obfs,omitempty"`
-	ListenMode      string           `json:"listen_mode,omitempty"`
-	SNIHosts        []string         `json:"sni_hosts,omitempty"`
-	SNIDefault      bool             `json:"sni_default,omitempty"`
-	EgressProfileID *int             `json:"egress_profile_id,omitempty"`
+	HealthCheck *HealthCheck `json:"health_check,omitempty"`
+
+	ID               int              `json:"id,omitempty"`
+	AgentID          string           `json:"agent_id,omitempty"`
+	Name             string           `json:"name,omitempty"`
+	Protocol         string           `json:"protocol"`
+	ListenHost       string           `json:"listen_host"`
+	ListenPort       int              `json:"listen_port"`
+	ListenPortEnd    int              `json:"listen_port_end,omitempty"`
+	BackendPortMode  string           `json:"backend_port_mode,omitempty"`
+	UpstreamHost     string           `json:"-"`
+	UpstreamPort     int              `json:"-"`
+	Backends         []L4Backend      `json:"backends,omitempty"`
+	LoadBalancing    LoadBalancing    `json:"load_balancing,omitempty"`
+	Tuning           L4Tuning         `json:"tuning,omitempty"`
+	RelayChain       []int            `json:"-"`
+	RelayLayers      [][]int          `json:"relay_layers,omitempty"`
+	RelayObfs        bool             `json:"relay_obfs,omitempty"`
+	ListenMode       string           `json:"listen_mode,omitempty"`
+	SNIHosts         []string         `json:"sni_hosts,omitempty"`
+	SNIDefault       bool             `json:"sni_default,omitempty"`
+	EgressProfileID  *int             `json:"egress_profile_id,omitempty"`
 	ProxyEntryAuth   L4ProxyEntryAuth `json:"proxy_entry_auth,omitempty"`
 	PolicyRef        *PolicyRef       `json:"policy_ref,omitempty"`
 	AccessLogEnabled *bool            `json:"access_log_enabled,omitempty"`

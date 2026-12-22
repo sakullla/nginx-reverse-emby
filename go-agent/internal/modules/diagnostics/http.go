@@ -273,6 +273,11 @@ func (p *HTTPProber) doProbeRequest(ctx context.Context, client *http.Client, ru
 		pluginrpc.WrapHTTPBackendProviderResponseLease(req.Context(), response, lease)
 		return response, nil
 	}
+	if ctx.Value(diagnosticScopeKey{}) == true {
+		scoped := *client
+		scoped.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return scoped.Do(req)
+	}
 	return client.Do(req)
 }
 

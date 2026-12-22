@@ -3,6 +3,8 @@ package storage
 import (
 	"encoding/json"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/servicehealth"
+
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
@@ -154,10 +156,16 @@ type ServiceRouting struct {
 	RelayPublicHost   string  `json:"relay_public_host,omitempty"`
 }
 
+type HealthCheck = servicehealth.HealthCheck
+type HealthObservation = servicehealth.HealthObservation
+
+const HealthCheckCapability = servicehealth.HealthCheckCapability
+
 // ServiceOptions carries the advanced fields. Web services use the HTTP
 // fields; port services use Tuning. LegacyUnmapped keeps rule-era values that
 // the service model cannot express, verbatim, so migration never drops data.
 type ServiceOptions struct {
+	HealthCheck          *HealthCheck         `json:"health_check,omitempty"`
 	CustomHeaders        []HTTPHeader         `json:"custom_headers,omitempty"`
 	BasicAuth            *HTTPBasicAuth       `json:"basic_auth,omitempty"`
 	ResponseHeaders      []HTTPResponseHeader `json:"response_headers,omitempty"`

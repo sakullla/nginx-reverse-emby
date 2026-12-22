@@ -60,7 +60,7 @@ func defaultLocalCapabilitiesForOS(goos string) []string {
 	if !strings.EqualFold(strings.TrimSpace(goos), "windows") {
 		caps = append(caps, storage.PluginGenerationCapability)
 	}
-	caps = append(caps, storage.ServiceSnapshotCapability)
+	caps = append(caps, storage.ServiceSnapshotCapability, storage.HealthCheckCapability, "scoped_diagnosis_v1")
 	return caps
 }
 
@@ -1674,6 +1674,9 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	}
 	if request.BusinessMetrics != nil {
 		observability.DefaultBusinessMetricsRegistry().UpdateAgent(row.ID, *request.BusinessMetrics)
+		if storage.AgentCapabilitiesInclude(row.CapabilitiesJSON, storage.HealthCheckCapability) && s.agentConfigBlockedReason(row) == "" {
+			ingestServiceHealth(ctx, s.store, s.alertEmitter, row.ID, request.BusinessMetrics.Health, s.now().UTC())
+		}
 	}
 	// Fire-and-forget: fresh reported IPs may warrant a master-side A/AAAA
 	// refresh. This MUST NOT affect the heartbeat return — triggerDDNSReconcile
@@ -1744,6 +1747,9 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	// the overlay still ships instead of failing the entire heartbeat.
 	versionPackage := snapshot.VersionPackage
 	configBlocked := s.agentConfigBlockedReason(row)
+	if !row.IsLocal && row.ID != s.cfg.LocalAgentID && snapshot.RequiresHealthChecks() && !storage.AgentCapabilitiesInclude(row.CapabilitiesJSON, storage.HealthCheckCapability) {
+		configBlocked = storage.AgentConfigBlockedNeedsUpgrade
+	}
 	snapshotDigest := ""
 	if configBlocked == "" {
 		snapshotDigest, snapshot, err = s.ensureHeartbeatRevision(ctx, row.ID, snapshot)
@@ -2796,6 +2802,8 @@ func normalizeCapabilities(values []string) []string {
 		packageManifestCapability:           {},
 		storage.PluginGenerationCapability:  {},
 		storage.ServiceSnapshotCapability:   {},
+		storage.HealthCheckCapability:       {},
+		"scoped_diagnosis_v1":               {},
 	}
 	seen := map[string]struct{}{}
 	normalized := make([]string, 0, len(values))

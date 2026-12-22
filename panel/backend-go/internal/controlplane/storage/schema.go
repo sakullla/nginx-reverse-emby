@@ -201,7 +201,7 @@ func bootstrapSchemaModels() []any {
 		&DatasetSourceRow{}, &DatasetVersionRow{}, &DatasetBindingRow{}, &DatasetUploadRow{},
 		&AgentRow{},
 		&ServiceRow{},
-		&ServiceHistoryRow{}, &ServiceChangeReceipt{},
+		&ServiceHistoryRow{}, &ServiceChangeReceipt{}, &ServiceHealthRow{},
 		&RelayListenerRow{},
 		&EgressProfileRow{},
 		&ManagedCertificateRow{},
