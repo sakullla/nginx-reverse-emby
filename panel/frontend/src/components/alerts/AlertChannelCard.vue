@@ -7,7 +7,7 @@
     <div class="alert-channel-card__top">
       <div class="alert-channel-card__brand">
         <span class="alert-channel-card__icon" aria-hidden="true">
-          <span :class="channelTypeIcon(channel.type)"></span>
+          <AlertChannelIcon :type="channel.type" />
         </span>
         <div class="alert-channel-card__identity">
           <div class="alert-channel-card__title-row">
@@ -134,9 +134,9 @@
 <script setup>
 import { computed } from 'vue'
 import { BaseBadge, BaseButton, BaseSwitch } from '../base'
+import AlertChannelIcon from './AlertChannelIcon.vue'
 import {
   channelTargetSummary,
-  channelTypeIcon,
   channelTypeLabel,
   eventLabel,
   formatCooldown,
@@ -296,6 +296,8 @@ const healthTooltip = computed(() => {
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .alert-channel-card__target {
@@ -415,7 +417,14 @@ const healthTooltip = computed(() => {
 @media (max-width: 480px) {
   .alert-channel-card__meta {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+    gap: var(--space-1);
+  }
+
+  .alert-channel-card__target {
+    flex: none;
+    width: 100%;
+    max-width: 100%;
   }
 
   .alert-channel-card__delete {

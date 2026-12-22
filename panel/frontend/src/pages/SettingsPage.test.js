@@ -1273,4 +1273,89 @@ describe('SettingsPage', () => {
       vi.useRealTimers()
     }
   })
+
+  it('renders statically-scannable Phosphor icons for all channel types, empty starters, and webhook presets', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValueOnce([
+      {
+        id: 'ch_wh',
+        name: 'Feishu Hook',
+        type: 'webhook',
+        enabled: true,
+        events: [],
+        config: { preset: 'feishu', url: 'https://open.feishu.cn/open-apis/bot/v2/hook/demo-long-url' },
+        cooldown_seconds: 300
+      },
+      {
+        id: 'ch_tg',
+        name: 'Ops TG',
+        type: 'telegram',
+        enabled: true,
+        events: [],
+        config: { chat_id: '-100123' },
+        cooldown_seconds: 60
+      },
+      {
+        id: 'ch_smtp',
+        name: 'Ops SMTP',
+        type: 'smtp',
+        enabled: true,
+        events: [],
+        config: { host: 'smtp.example.com', port: 587, to: ['ops@example.com'] },
+        cooldown_seconds: 600
+      },
+      {
+        id: 'ch_bark',
+        name: 'Ops Bark',
+        type: 'bark',
+        enabled: true,
+        events: [],
+        config: { server_url: 'https://api.day.app', group: 'NRE' },
+        cooldown_seconds: 0
+      }
+    ])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+
+    const cardIcons = wrapper
+      .findAll('[data-testid="alert-channel-card"] .alert-channel-card__icon span')
+      .map((el) => el.attributes('class'))
+    expect(cardIcons).toEqual([
+      'i-ph-webhooks-logo',
+      'i-ph-paper-plane-tilt',
+      'i-ph-envelope-simple',
+      'i-ph-bell-ringing'
+    ])
+
+    await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+    await flushPromises()
+
+    const presetIcons = wrapper
+      .findAll('[data-testid="webhook-preset-card"] .webhook-preset-card__icon')
+      .map((el) => el.classes().find((c) => c.startsWith('i-ph-')))
+    expect(presetIcons).toEqual([
+      'i-ph-code',
+      'i-ph-chats-circle',
+      'i-ph-paper-plane-right',
+      'i-ph-chat-teardrop-text',
+      'i-ph-discord-logo',
+      'i-ph-slack-logo',
+      'i-ph-bell-simple-ringing'
+    ])
+
+    // Empty state starters also render channel icons
+    alertsApi.fetchAlertChannels.mockResolvedValueOnce([])
+    const emptyWrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+    const starterIcons = emptyWrapper
+      .findAll('[data-testid="alert-empty-starter"] .alerts-starter-card__icon span')
+      .map((el) => el.attributes('class'))
+    expect(starterIcons).toEqual([
+      'i-ph-webhooks-logo',
+      'i-ph-paper-plane-tilt',
+      'i-ph-envelope-simple',
+      'i-ph-bell-ringing'
+    ])
+  })
 })

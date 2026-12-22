@@ -184,7 +184,7 @@
               @click="openCreate(starter.type)"
             >
               <span class="alerts-starter-card__icon" aria-hidden="true">
-                <span :class="starter.icon"></span>
+                <AlertChannelIcon :type="starter.type" />
               </span>
               <span class="alerts-starter-card__body">
                 <strong class="alerts-starter-card__title">{{ starter.title }}</strong>
@@ -353,12 +353,12 @@ import {
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import AlertChannelCard from '../alerts/AlertChannelCard.vue'
 import AlertChannelDrawer from '../alerts/AlertChannelDrawer.vue'
+import AlertChannelIcon from '../alerts/AlertChannelIcon.vue'
 import AlertDeliveryDetailDrawer from '../alerts/AlertDeliveryDetailDrawer.vue'
 import AlertDeliveryPanel from '../alerts/AlertDeliveryPanel.vue'
 import AlertMuteDialog from '../alerts/AlertMuteDialog.vue'
 import {
   buildSafeTogglePayload,
-  channelTypeIcon,
   channelTypeLabel,
   computeTimeRangeBounds,
   eventLabel,
@@ -494,25 +494,21 @@ const viewOptions = computed(() => [
 const emptyStarters = computed(() => [
   {
     type: 'webhook',
-    icon: channelTypeIcon('webhook'),
     title: t('settings.alerts.emptyStarters.webhookTitle'),
     desc: t('settings.alerts.emptyStarters.webhookDesc')
   },
   {
     type: 'telegram',
-    icon: channelTypeIcon('telegram'),
     title: t('settings.alerts.emptyStarters.telegramTitle'),
     desc: t('settings.alerts.emptyStarters.telegramDesc')
   },
   {
     type: 'smtp',
-    icon: channelTypeIcon('smtp'),
     title: t('settings.alerts.emptyStarters.smtpTitle'),
     desc: t('settings.alerts.emptyStarters.smtpDesc')
   },
   {
     type: 'bark',
-    icon: channelTypeIcon('bark'),
     title: t('settings.alerts.emptyStarters.barkTitle'),
     desc: t('settings.alerts.emptyStarters.barkDesc')
   }

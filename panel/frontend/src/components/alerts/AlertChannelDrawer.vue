@@ -37,7 +37,7 @@
             @click="selectChannelType(ct.id)"
           >
             <span class="alert-type-card__icon" aria-hidden="true">
-              <span :class="channelTypeIcon(ct.id)"></span>
+              <AlertChannelIcon :type="ct.id" />
             </span>
             <span class="alert-type-card__content">
               <strong class="alert-type-card__name">{{ channelTypeLabel(ct.id, t) }}</strong>
@@ -48,7 +48,7 @@
 
         <div v-else class="alert-type-locked" data-testid="channel-type-locked">
           <span class="alert-type-card__icon" aria-hidden="true">
-            <span :class="channelTypeIcon(form.type)"></span>
+            <AlertChannelIcon :type="form.type" />
           </span>
           <div class="alert-type-locked__text">
             <strong>{{ channelTypeLabel(form.type, t) }}</strong>
@@ -142,7 +142,7 @@
                 @click="selectWebhookPreset(presetId)"
               >
                 <span class="webhook-preset-card__head">
-                  <span :class="presetMeta(presetId).icon" class="webhook-preset-card__icon" aria-hidden="true"></span>
+                  <AlertChannelIcon :preset="presetId" class="webhook-preset-card__icon" />
                   <span class="webhook-preset-card__name">{{ t(`settings.alerts.webhookPresets.${presetId}.name`) }}</span>
                 </span>
                 <span class="webhook-preset-card__desc">{{ t(`settings.alerts.webhookPresets.${presetId}.desc`) }}</span>
@@ -607,11 +607,11 @@ import {
   BaseSelect,
   BaseSwitch
 } from '../base'
+import AlertChannelIcon from './AlertChannelIcon.vue'
 import {
   EVENT_GROUP_DEFINITIONS,
   WEBHOOK_PRESET_META,
   buildChannelPayload,
-  channelTypeIcon,
   channelTypeLabel,
   createChannelFormState,
   eventDescription,
