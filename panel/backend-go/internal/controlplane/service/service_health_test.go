@@ -4,19 +4,66 @@ package service
 
 import (
 	"encoding/json"
-	agentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	agentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/coordinator"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 func testHealthPolicy() *storage.HealthCheck {
 	return &storage.HealthCheck{IntervalSeconds: 2, TimeoutSeconds: 1, Failures: 2, Recoveries: 2}
+}
+
+func TestServiceHealthRevisionPullUsesStoredLocalIdentity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed revision leases")
+	}
+	store, err := storage.NewSQLiteStore(t.TempDir(), "embedded-custom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := WithSystemMutationPrincipal(t.Context(), "test")
+	coord, err := coordinator.New(store, coordinator.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := NewRevisionAPI(store, coord)
+	// Even a remote called "local" must advertise the extra capability.
+	for _, id := range []string{store.LocalAgentID(), "local"} {
+		if id != store.LocalAgentID() {
+			if err := store.SaveAgent(ctx, storage.AgentRow{ID: id, Name: id, AgentToken: "health-test", CapabilitiesJSON: `["http_rules","service_snapshot_v2"]`}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		snapshot := storage.Snapshot{Revision: 4, Rules: []storage.HTTPRule{{ID: 5, AgentID: id, Revision: 4, FrontendURL: "http://service.example", Backends: []storage.HTTPBackend{{URL: "http://127.0.0.1:8088"}}, HealthCheck: testHealthPolicy()}}}
+		payload, digest, err := revision.CanonicalSnapshotPayload(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.EnsureAgentHeartbeatRevision(ctx, id, snapshot, payload, digest, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		pull, err := api.PullRemoteRevision(ctx, id)
+		if err != nil || pull.DesiredRevision != 4 {
+			t.Fatalf("pull %s: %+v %v", id, pull, err)
+		}
+		if id == store.LocalAgentID() {
+			if !pull.HasUpdate || pull.Lease == nil || pull.Snapshot == nil || !pull.Snapshot.RequiresHealthChecks() {
+				t.Fatalf("local revision blocked: %+v", pull)
+			}
+		} else if pull.HasUpdate || pull.Lease != nil || pull.Snapshot != nil {
+			t.Fatalf("unsupported remote received health policy: %+v", pull)
+		}
+	}
 }
 
 func TestServiceHealthDowngradeBlocksDelivery(t *testing.T) {
@@ -153,7 +200,7 @@ func TestServiceHealthRemoteHeartbeatAndPolicyUpdate(t *testing.T) {
 	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge", AgentToken: token, Name: "edge", LastSeenAt: now.Format(time.RFC3339), CapabilitiesJSON: `["http_rules","service_snapshot_v2","service_health_v1"]`}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{LocalAgentID: "local", HeartbeatInterval: time.Second}
+	cfg := config.Config{LocalAgentID: "local", HeartbeatInterval: 10 * time.Second}
 	agents := NewAgentService(cfg, store)
 	sink := &recordingAlertEmitter{}
 	agents.SetAlertEmitter(sink)
@@ -166,20 +213,43 @@ func TestServiceHealthRemoteHeartbeatAndPolicyUpdate(t *testing.T) {
 	}
 	id := result.Service.ID
 	input.Options.HealthCheck = testHealthPolicy()
+	input.Options.HealthCheck.IntervalSeconds = 1
 	changed, err := services.Update(WithServiceVersion(ctx, result.Service.Version), id, input)
 	if err != nil || changed.Service.Revision <= result.Service.Revision {
 		t.Fatalf("health-only change must publish revision %+v %v", changed, err)
 	}
 	revision := int64(changed.Service.Revision)
 	checked := time.Now().UTC()
-	event := storage.HealthObservation{ServiceID: id, Revision: revision, Protocol: "http", Backend: 0, State: "unhealthy", Reason: "unexpected_status", StatusCode: 503, LastFailure: checked, CheckedAt: checked, ChangedAt: checked}
-	request := HeartbeatRequest{AgentID: "edge", Capabilities: []string{"http_rules", storage.ServiceSnapshotCapability, storage.HealthCheckCapability}, CurrentRevision: revision, LastApplyRevision: revision, LastApplyStatus: "success", BusinessMetrics: &agentembedded.AgentBusinessMetricsReport{AgentID: "wrong", Health: []storage.HealthObservation{event}}}
-	if _, err := agents.Heartbeat(ctx, request, token); err != nil {
-		t.Fatal(err)
+	request := HeartbeatRequest{AgentID: "edge", Capabilities: []string{"http_rules", storage.ServiceSnapshotCapability, storage.HealthCheckCapability}, CurrentRevision: revision, LastApplyRevision: revision, LastApplyStatus: "success", BusinessMetrics: &agentembedded.AgentBusinessMetricsReport{AgentID: "wrong"}}
+	event := storage.HealthObservation{ServiceID: id, Revision: revision, Protocol: "http", State: "healthy"}
+	for i, code := range []int{200, 503, 503, 503, 503, 200, 200, 200, 200, 200} {
+		event.CheckedAt = checked.Add(time.Duration(i-9) * time.Second)
+		event.StatusCode = code
+		if code == 503 {
+			event.LastFailure, event.Reason = event.CheckedAt, "unexpected_status"
+		} else {
+			event.LastSuccess, event.Reason = event.CheckedAt, ""
+		}
+		if i == 2 {
+			event.State, event.ChangedAt = "unhealthy", event.CheckedAt
+		} else if i == 6 {
+			event.State, event.ChangedAt = "healthy", event.CheckedAt
+		}
+		request.BusinessMetrics.Health = append(request.BusinessMetrics.Health, event)
+	}
+	for range 2 {
+		if _, err := agents.Heartbeat(ctx, request, token); err != nil {
+			t.Fatal(err)
+		}
 	}
 	view, err := services.Get(ctx, id)
-	if err != nil || view.Health == nil || view.Health.Unhealthy != 1 || len(sink.snapshot()) != 1 {
-		t.Fatalf("wrong health %+v %v", view.Health, err)
+	if err != nil || view.Health == nil || view.Health.Healthy != 1 || len(view.Health.Targets[0].Timeline) != 10 {
+		t.Fatalf("wrong heartbeat timeline %+v %v", view.Health, err)
+	}
+	target := view.Health.Targets[0]
+	events := sink.snapshot()
+	if len(events) != 2 || events[0].EventType != AlertEventBackendUnhealthy || events[1].EventType != AlertEventBackendRecovered || events[0].Details["event_id"] != target.EventID || events[1].Details["event_id"] != target.EventID || !target.StartedAt.Equal(checked.Add(-7*time.Second)) || !target.RecoveredAt.Equal(checked.Add(-3*time.Second)) {
+		t.Fatal("missing or duplicated heartbeat transitions", events, target)
 	}
 	input.Options.HealthCheck = nil
 	off, err := services.Update(WithServiceVersion(ctx, view.Version), id, input)
@@ -190,8 +260,89 @@ func TestServiceHealthRemoteHeartbeatAndPolicyUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	latest, err := services.Get(ctx, id)
-	if err != nil || latest.Health != nil || len(sink.snapshot()) != 1 {
+	if err != nil || latest.Health != nil || len(sink.snapshot()) != 2 {
 		t.Fatal("late sample accepted", err)
+	}
+}
+
+func TestServiceHealthRepeatedAlertsUseStoredDedup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed delivery history")
+	}
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := t.Context()
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer endpoint.Close()
+	alerts := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer alerts.Close()
+	_, err := alerts.CreateChannel(ctx, AlertChannelInput{Name: "monitor", Type: AlertChannelTypeWebhook, Config: map[string]any{"url": endpoint.URL}, Events: []string{AlertEventBackendUnhealthy, AlertEventBackendRecovered}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cycles = 18
+	for i := range cycles {
+		change := storage.ServiceHealthTransition{Generation: "generation", AgentID: "edge", ServiceHealthTarget: storage.ServiceHealthTarget{EventID: fmt.Sprintf("failure-%d", i), StartedAt: time.Now().UTC(), HealthObservation: storage.HealthObservation{ServiceID: 42, State: "unhealthy"}}}
+		for range 2 {
+			alert := serviceHealthAlert(change)
+			alerts.dispatchEvent(ctx, alert)
+			alerts.dispatchEvent(ctx, alert)
+			change.RecoveredAt, change.State = change.StartedAt.Add(time.Second), "healthy"
+		}
+	}
+	deliveries, err := alerts.ListDeliveries(ctx, AlertDeliveryQuery{Limit: 100})
+	if err != nil || len(deliveries) != 2*cycles || len(alerts.cooldownMemo) != 0 || len(alerts.inflightDedup) != 0 {
+		t.Fatalf("deliveries=%d cache=%d active=%d err=%v", len(deliveries), len(alerts.cooldownMemo), len(alerts.inflightDedup), err)
+	}
+}
+
+func TestServiceHealthQueueSaturationRecordsFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite and blocked webhook workers")
+	}
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := t.Context()
+	svc := storage.Service{ID: 79, EntryAgentID: "a", Enabled: true, Revision: 5, Kind: "web", Entry: storage.ServiceEntryPoint{FrontendURL: "http://example.test"}, Backends: []storage.ServiceBackend{{URL: "http://private-target.example/path"}}, Options: storage.ServiceOptions{HealthCheck: testHealthPolicy()}}
+	if err := store.SaveService(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, _ = store.GetService(ctx, svc.ID)
+	started := make(chan struct{}, alertWorkerCount)
+	release := make(chan struct{})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-release
+	}))
+	defer endpoint.Close()
+	defer close(release)
+	alerts := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true, RequestTimeout: time.Minute})
+	defer alerts.Close()
+	channel, err := alerts.CreateChannel(ctx, AlertChannelInput{Name: "monitor", Type: AlertChannelTypeWebhook, Config: map[string]any{"url": endpoint.URL}, Events: []string{AlertEventBackendUnhealthy, AlertEventBackendRecovered}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range alertWorkerCount {
+		alerts.Emit(AlertEvent{EventType: AlertEventBackendUnhealthy, TargetID: fmt.Sprint(i)})
+	}
+	for range alertWorkerCount {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("channel did not block both workers")
+		}
+	}
+	for range alertQueueCapacity {
+		alerts.Emit(AlertEvent{EventType: AlertEventNodeOffline})
+	}
+	now := time.Now().UTC()
+	sample := storage.HealthObservation{ServiceID: svc.ID, Protocol: "http", Revision: 5, State: "unhealthy", Reason: "unexpected_status", StatusCode: 503, CheckedAt: now, ChangedAt: now, LastFailure: now}
+	ingestServiceHealth(ctx, store, alerts, "a", []storage.HealthObservation{sample}, now)
+	targets, err := store.ServiceHealthTargets(ctx, []storage.Service{svc})
+	if err != nil || len(targets[svc.ID]) != 1 || targets[svc.ID][0].State != "unhealthy" {
+		t.Fatal(err, targets)
+	}
+	items, err := alerts.ListDeliveries(ctx, AlertDeliveryQuery{Status: "failed", ChannelID: channel.ID, EventType: AlertEventBackendUnhealthy})
+	if err != nil || len(items) != 1 || !strings.Contains(items[0].ErrorMessage, "queue full") || !strings.HasSuffix(items[0].DedupKey, ":"+targets[svc.ID][0].EventID) || len(items[0].AffectedServices) != 1 || items[0].AffectedServices[0].ID != svc.ID {
+		t.Fatal("missing delivery failure", err, items)
 	}
 }
 

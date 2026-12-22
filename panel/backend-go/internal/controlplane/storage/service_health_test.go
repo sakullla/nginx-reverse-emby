@@ -9,6 +9,30 @@ import (
 	"time"
 )
 
+func TestServiceHealthReplayRequiresFreshTargetAndBoundsHistory(t *testing.T) {
+	svc := Service{ID: 41, Enabled: true, Revision: 3, Kind: ServiceKindWeb, Backends: make([]ServiceBackend, 2), Options: ServiceOptions{HealthCheck: &HealthCheck{IntervalSeconds: 1, TimeoutSeconds: 1}}}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	sample := func(backend, age int) HealthObservation {
+		at := now.Add(-time.Duration(age) * time.Second)
+		return HealthObservation{ServiceID: 41, Revision: 3, Backend: backend, Protocol: "http", State: "healthy", LastSuccess: at, CheckedAt: at}
+	}
+	batch := []HealthObservation{sample(0, 0), sample(1, 5), sample(0, 50), sample(0, 5), sample(0, 0)}
+	invalid := sample(1, 0)
+	invalid.Revision = 2
+	got := healthReplay(svc, append(batch, invalid), now)
+	if len(got) != 2 || got[0] != sample(0, 5) || got[1] != sample(0, 0) {
+		t.Fatalf("stale target or invalid history admitted: %+v", got)
+	}
+	batch = nil
+	for age := range 32 {
+		batch = append(batch, sample(0, age), sample(1, age))
+	}
+	got = healthReplay(svc, batch, now)
+	if len(got) != 2*ServiceHealthHistoryLimit || !got[0].CheckedAt.Equal(sample(0, ServiceHealthHistoryLimit-1).CheckedAt) {
+		t.Fatalf("unexpected replay window %+v", got)
+	}
+}
+
 func TestServiceHealthTimelineRestartAndReplacement(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite lifecycle")

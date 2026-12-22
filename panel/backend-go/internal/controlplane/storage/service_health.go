@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/servicehealth"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -23,7 +25,7 @@ type ServiceHealthRow struct {
 
 func (ServiceHealthRow) TableName() string { return "service_health" }
 
-const ServiceHealthHistoryLimit = 16
+const ServiceHealthHistoryLimit = servicehealth.HistoryLimit
 
 type ServiceHealthTarget struct {
 	HealthObservation
@@ -98,7 +100,7 @@ func validObservation(s Service, sample HealthObservation, now time.Time) bool {
 	default:
 		return false
 	}
-	if sample.CheckedAt.IsZero() || sample.CheckedAt.After(now.Add(time.Second)) || now.Sub(sample.CheckedAt) > time.Duration(2*policy.IntervalSeconds+policy.TimeoutSeconds)*time.Second {
+	if sample.CheckedAt.IsZero() || sample.CheckedAt.After(now.Add(time.Second)) {
 		return false
 	}
 	if sample.LastFailure.After(sample.CheckedAt) || sample.LastSuccess.After(sample.CheckedAt) || sample.ChangedAt.After(sample.CheckedAt) {
@@ -108,6 +110,41 @@ func validObservation(s Service, sample HealthObservation, now time.Time) bool {
 		return false
 	}
 	return true
+}
+
+// A fresh sample can carry older evidence from the same target across a
+// heartbeat. A stale batch on its own must never change current health.
+func healthReplay(s Service, samples []HealthObservation, now time.Time) []HealthObservation {
+	p := s.Options.HealthCheck
+	ttl := time.Duration(2*p.IntervalSeconds+p.TimeoutSeconds) * time.Second
+	window := time.Duration(ServiceHealthHistoryLimit*p.IntervalSeconds+p.TimeoutSeconds) * time.Second
+	sort.SliceStable(samples, func(i, j int) bool { return samples[i].CheckedAt.After(samples[j].CheckedAt) })
+	type cursor struct {
+		newest, last time.Time
+		count        int
+	}
+	targets := make([]cursor, len(s.Backends))
+	kept := samples[:0]
+	for _, sample := range samples {
+		if !validObservation(s, sample, now) {
+			continue
+		}
+		c := &targets[sample.Backend]
+		if c.count == 0 {
+			if now.Sub(sample.CheckedAt) > ttl {
+				continue
+			}
+			c.newest = sample.CheckedAt
+		}
+		if c.count >= ServiceHealthHistoryLimit || c.last.Equal(sample.CheckedAt) || c.newest.Sub(sample.CheckedAt) > window {
+			continue
+		}
+		c.last = sample.CheckedAt
+		c.count++
+		kept = append(kept, sample)
+	}
+	slices.Reverse(kept)
+	return kept
 }
 
 func (target *ServiceHealthTarget) observe(sample HealthObservation) bool {
@@ -187,10 +224,7 @@ func (s *GormStore) RecordServiceHealth(ctx context.Context, agent string, sampl
 					targets = make([]ServiceHealthTarget, len(svc.Backends))
 				}
 				dirty := false
-				for _, sample := range byID[svc.ID] {
-					if !validObservation(svc, sample, now) {
-						continue
-					}
+				for _, sample := range healthReplay(svc, byID[svc.ID], now) {
 					target := &targets[sample.Backend]
 					if !sample.CheckedAt.After(target.CheckedAt) {
 						continue

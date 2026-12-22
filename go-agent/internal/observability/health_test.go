@@ -30,6 +30,36 @@ func TestHealthConsecutiveTransitionsAndExpiry(t *testing.T) {
 	}
 }
 
+func TestHealthHeartbeatReplaysBoundedSamplesInOrder(t *testing.T) {
+	g := &HealthGroup{}
+	g.Add("edge", 5, 9, "http", 0, model.HealthCheck{IntervalSeconds: 1, TimeoutSeconds: 1, Failures: 2, Recoveries: 2}, nil)
+	target := g.targets[healthKey{5, 0}]
+	metrics := &BusinessMetrics{health: map[*HealthGroup]struct{}{g: {}}}
+	now := time.Now().UTC()
+	for i := 24; i >= 0; i-- {
+		code := 200
+		if i >= 6 && i <= 9 {
+			code = 503
+		}
+		target.observe(now.Add(-time.Duration(i)*time.Second), time.Millisecond, code, nil)
+	}
+	for range 2 {
+		samples := metrics.Snapshot("edge").Health
+		if len(samples) != 16 {
+			t.Fatalf("heartbeat sent %d samples, want last 16", len(samples))
+		}
+		for i, sample := range samples {
+			age := len(samples) - i - 1
+			if !sample.CheckedAt.Equal(now.Add(-time.Duration(age)*time.Second)) || (sample.State == "unhealthy") != (age >= 5 && age <= 8) {
+				t.Fatalf("unexpected sample at age %d: %+v", age, sample)
+			}
+		}
+	}
+	if len(metrics.SnapshotHealth("other")) != 0 {
+		t.Fatal("another agent's samples exposed")
+	}
+}
+
 func TestHealthBoundedCancellationAndNoLateSamples(t *testing.T) {
 	g := &HealthGroup{}
 	var active atomic.Int32

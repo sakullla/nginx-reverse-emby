@@ -531,7 +531,10 @@ func (s *RevisionAPI) PullRemoteRevision(ctx context.Context, agentID string) (R
 	}
 	revisionRow := runtimeSnapshot.Revision
 	snapshot := runtimeSnapshot.Snapshot
-	if snapshot.RequiresHealthChecks() {
+	// The embedded worker pulls through this API too. It ships with the
+	// control plane and may have no remote heartbeat row at all.
+	local := s.snapshotRepairStore != nil && agentID == strings.TrimSpace(s.snapshotRepairStore.LocalAgentID())
+	if snapshot.RequiresHealthChecks() && !local {
 		source, ok := s.repository.(interface {
 			GetAgent(context.Context, string) (storage.AgentRow, bool, error)
 		})

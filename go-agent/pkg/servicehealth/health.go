@@ -10,6 +10,10 @@ import (
 
 const HealthCheckCapability = "service_health_v1"
 
+// HistoryLimit covers a default ten-second heartbeat even at the fastest
+// one-second probe interval. Both sides retain a bounded window per target.
+const HistoryLimit = 16
+
 // A nil policy leaves both probes and isolation disabled.
 type HealthCheck struct {
 	Path            string `json:"path,omitempty"`

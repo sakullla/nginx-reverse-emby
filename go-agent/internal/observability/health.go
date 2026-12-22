@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/servicehealth"
 )
 
 // Limit outstanding network work across both HTTP and TCP, including
@@ -23,6 +24,8 @@ type healthTarget struct {
 	running           bool
 	failed, succeeded int
 	sample            model.HealthObservation
+	history           [servicehealth.HistoryLimit]model.HealthObservation
+	next, count       int
 	isolatedUntil     atomic.Int64
 }
 
@@ -75,6 +78,7 @@ func (g *HealthGroup) Start(previous *HealthGroup) {
 			old := previous.targets[k]
 			if old != nil && old.agentID == t.agentID && old.policy == t.policy && t.sample.Revision > 0 && old.sample.Revision == t.sample.Revision {
 				t.sample, t.failed, t.succeeded = old.sample, old.failed, old.succeeded
+				t.history, t.next, t.count = old.history, old.next, old.count
 				t.isolatedUntil.Store(old.isolatedUntil.Load())
 				t.due = old.due
 			}
@@ -199,10 +203,13 @@ func (t *healthTarget) observe(now time.Time, elapsed time.Duration, code int, e
 	} else {
 		t.isolatedUntil.Store(0)
 	}
+	t.history[t.next] = *s
+	t.next = (t.next + 1) % len(t.history)
+	t.count = min(t.count+1, len(t.history))
 }
 
-// SnapshotHealth avoids cloning traffic histograms when the embedded monitor
-// polls for completed target checks.
+// Replay oldest first. Snapshots are also taken by local readers, so reading
+// the window cannot acknowledge or discard samples pending remote delivery.
 func (m *BusinessMetrics) SnapshotHealth(agentID string) []model.HealthObservation {
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()
@@ -214,12 +221,13 @@ func (m *BusinessMetrics) SnapshotHealth(agentID string) []model.HealthObservati
 			if t.agentID != "" && agentID != "" && t.agentID != agentID {
 				continue
 			}
-			s := t.sample
-			if now.Sub(s.CheckedAt) > t.ttl() {
-				s.State = "unknown"
-				s.Isolated = false
+			if now.Sub(t.sample.CheckedAt) > t.ttl() {
+				continue
 			}
-			out = append(out, s)
+			if t.count == len(t.history) {
+				out = append(out, t.history[t.next:]...)
+			}
+			out = append(out, t.history[:t.next]...)
 		}
 		g.mu.Unlock()
 	}

@@ -372,9 +372,12 @@ func (s *AlertService) WaitIdle(ctx context.Context) error {
 	}
 }
 
-// Emit enqueues an alert event for asynchronous delivery without blocking the
-// caller. When the queue is full or the service is closed, the event is dropped
-// with a warning log rather than stalling control-plane operations.
+func isHealthAlert(event AlertEvent) bool {
+	return event.EventType == AlertEventBackendUnhealthy || event.EventType == AlertEventBackendRecovered
+}
+
+// Emit never waits for a channel to send. A health transition is generated
+// only once, so queue rejection needs its own searchable delivery record.
 func (s *AlertService) Emit(event AlertEvent) {
 	if s == nil || s.store == nil {
 		return
@@ -414,9 +417,27 @@ func (s *AlertService) Emit(event AlertEvent) {
 	case s.queue <- event:
 		s.mu.Unlock()
 	default:
-		s.inflight.Done()
 		s.mu.Unlock()
+		defer s.inflight.Done()
 		s.logger.Printf("[alerts] queue full; dropping event %s (%s)", event.EventType, event.TargetID)
+		if isHealthAlert(event) {
+			s.recordHealthQueueFailure(event)
+		}
+	}
+}
+
+func (s *AlertService) recordHealthQueueFailure(event AlertEvent) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	rows, err := s.store.ListAlertChannels(ctx)
+	if err != nil {
+		s.logger.Printf("[alerts] cannot record queue rejection for %s: %v", event.DedupKey, err)
+		return
+	}
+	for _, row := range rows {
+		if row.Enabled && channelSubscribesEvent(row, event.EventType) {
+			s.recordDelivery(ctx, row, event, "failed", 1, "notification queue full; channel not contacted")
+		}
 	}
 }
 
@@ -1364,7 +1385,9 @@ func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
 			continue
 		}
 		delivery := s.deliverToChannel(ctx, row, event, alertMaxRetries)
-		s.releaseCooldownSlot(memoKey, delivery.Status == "sent")
+		// Every health transition has a distinct event ID. Keep only the
+		// in-flight lock and rely on bounded delivery history for retries.
+		s.releaseCooldownSlot(memoKey, delivery.Status == "sent" && !isHealthAlert(event))
 	}
 }
 
@@ -1415,20 +1438,22 @@ func (s *AlertService) tryAcquireCooldownSlot(ctx context.Context, row storage.A
 	if err == nil && found {
 		s.mu.Lock()
 		delete(s.inflightDedup, memoKey)
-		s.cooldownMemo[memoKey] = now
+		if !isHealthAlert(event) {
+			s.cooldownMemo[memoKey] = now
+		}
 		s.mu.Unlock()
 		return false, ""
 	}
 	return true, memoKey
 }
 
-func (s *AlertService) releaseCooldownSlot(memoKey string, delivered bool) {
+func (s *AlertService) releaseCooldownSlot(memoKey string, remember bool) {
 	if memoKey == "" {
 		return
 	}
 	s.mu.Lock()
 	delete(s.inflightDedup, memoKey)
-	if delivered {
+	if remember {
 		s.cooldownMemo[memoKey] = s.now().UTC()
 	}
 	s.mu.Unlock()
@@ -1509,6 +1534,10 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 		}
 	}
 
+	return s.recordDelivery(ctx, row, event, status, attempts, errMsg)
+}
+
+func (s *AlertService) recordDelivery(ctx context.Context, row storage.AlertChannelRow, event AlertEvent, status string, attempts int, errMsg string) AlertDelivery {
 	saved, saveErr := s.store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
 		ChannelID:    row.ID,
 		ChannelName:  row.Name,
