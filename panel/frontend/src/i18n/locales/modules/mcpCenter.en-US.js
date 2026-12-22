@@ -1,0 +1,430 @@
+export default {
+  mcpCenter: {
+    denied: 'Only system administrators can manage AI and MCP client grants.',
+    errors: {
+      forbidden: 'Permission denied. Review your role permissions and grant scope.',
+      invalidScope: 'Check the grant scope and format. Existing permissions and boundaries cannot be expanded when restricting.',
+      requestFailed: 'Request failed. Check control plane connectivity and storage.',
+      loadOptionsFallback: 'Some resource lists could not be loaded. You can still enter IDs manually below.',
+      invalidAuditServiceId: 'Service ID must be a positive integer.',
+      invalidAuditTimeRange: 'Start time must be earlier than end time.',
+      checkFailed: 'Endpoint check failed. Verify HTTPS, Origin, Bearer credential and reverse proxy path.'
+    },
+    hero: {
+      subtitle: 'Streamable HTTP · Dedicated Bearer credentials · Least privilege & full audit trail',
+      enabled: 'Enabled',
+      disabled: 'Disabled',
+      globalSwitchReadOnly: 'Toggling the global MCP switch requires full permissions (*). You can still review connection guides, manage your own client grants, and inspect audit logs.',
+      endpointLabel: 'Streamable HTTP endpoint',
+      checkEndpoint: 'Check endpoint',
+      checking: 'Checking…',
+      endpointReachable: 'Endpoint is reachable and enforcing dedicated Bearer authentication.',
+      secureHttps: 'HTTPS secure origin',
+      secureLoopback: 'Loopback local origin',
+      insecureTitle: 'Unencrypted remote HTTP origin detected',
+      insecureBody: 'Issuing or rotating MCP credentials requires HTTPS or a loopback address. Put the panel behind HTTPS (preserving the /mcp path) before issuing credentials.',
+      metrics: {
+        activeClients: 'Active clients',
+        inactiveClients: 'Revoked / expired',
+        toolsCount: 'MCP tools',
+        recentCalls: 'Audit records'
+      }
+    },
+    actions: {
+      read: 'Read-only (services/alerts/nodes/certs)',
+      logs: 'Redacted logs',
+      diagnose: 'Run diagnostics',
+      preview: 'Offline preview',
+      create: 'Create service',
+      update: 'Update config',
+      enable: 'Enable service',
+      disable: 'Disable service',
+      retry: 'Retry sync',
+      cutover: 'Entry cutover',
+      restore: 'Restore history'
+    },
+    actionGroups: {
+      observation: 'Read-only observation',
+      diagnostics: 'Diagnostics & preview',
+      mutations: 'Configuration changes (write)'
+    },
+    scope: {
+      service_ids: {
+        label: 'Service scope',
+        placeholder: 'Search service name, domain or enter IDs (e.g. 12, 34)',
+        manualPlaceholder: 'Comma-separated service IDs, e.g. 12, 34',
+        hint: 'Restrict access to specific services. Set services or resource groups; setting both intersects them.'
+      },
+      resource_groups: {
+        label: 'Resource groups',
+        placeholder: 'Search resource group name or ID',
+        manualPlaceholder: 'Comma-separated resource group IDs, e.g. default',
+        hint: 'Restrict access to specific resource groups. Required when Create service is granted.'
+      },
+      agent_ids: {
+        label: 'Node scope',
+        placeholder: 'Search node name or ID',
+        manualPlaceholder: 'Comma-separated node IDs, e.g. local, edge-1',
+        hint: 'Diagnostics, previews and write operations require explicit allowed nodes.'
+      },
+      domains: {
+        label: 'Allowed entry domains',
+        placeholder: 'Type a domain and press Enter, e.g. *.example.com',
+        hint: 'Supports exact hostnames or wildcard prefixes (e.g. media.example.com, *.example.com).'
+      },
+      ports: {
+        label: 'Allowed entry ports',
+        placeholder: 'Type a port or range and press Enter, e.g. 8000-8100',
+        hint: 'Single port or range (1–65535), e.g. 8096, 8000-8100.'
+      },
+      destinations: {
+        label: 'Backend destinations',
+        placeholder: 'Type host:port or CIDR:port and press Enter',
+        hint: 'Restrict upstream targets to explicit hosts or CIDRs with ports, e.g. 127.0.0.1:8096, 10.0.0.0/24:8000-8100.'
+      }
+    },
+    wizard: {
+      title: 'Interactive multi-client setup guide',
+      description: 'Pick your AI client to generate a ready-to-use configuration snippet. Credentials are always passed through NRE_MCP_TOKEN and never written in plaintext.',
+      envBadge: 'Env var: NRE_MCP_TOKEN',
+      configLabel: 'Configuration snippet',
+      stepsTitle: 'Setup steps',
+      troubleshootTitle: 'Status code troubleshooting',
+      codes: {
+        c401: '401 Unauthorized: check that NRE_MCP_TOKEN is exported, restart the client, and verify the grant has not expired or rotated.',
+        c403: '403 Forbidden: verify HTTPS (or loopback), Origin policy, and that the grant permits the requested action and scope.',
+        c404: '404 Not Found: verify the global MCP switch is enabled and your reverse proxy forwards /mcp intact.'
+      },
+      clients: {
+        claudeCode: {
+          label: 'Claude Code',
+          fileHint: 'CLI / .mcp.json',
+          step1: 'Export your dedicated credential in the shell: export NRE_MCP_TOKEN="<your-token>".',
+          step2: 'Run the command below to register NRE as an HTTP MCP server, or add it to .mcp.json.',
+          step3: 'Run /mcp in Claude Code to verify connectivity and discovered tools.'
+        },
+        claudeDesktop: {
+          label: 'Claude Desktop',
+          fileHint: 'claude_desktop_config.json',
+          step1: 'Expose NRE_MCP_TOKEN in your environment before launching Claude Desktop.',
+          step2: 'Merge the JSON snippet below into mcpServers inside claude_desktop_config.json.',
+          step3: 'Quit and reopen Claude Desktop to load the NRE MCP tools.'
+        },
+        cursor: {
+          label: 'Cursor',
+          fileHint: '.cursor/mcp.json',
+          step1: 'Export NRE_MCP_TOKEN in the environment used to start Cursor.',
+          step2: 'Add the snippet below to your workspace .cursor/mcp.json or global MCP config.',
+          step3: 'Refresh MCP servers in Cursor Settings -> MCP to confirm tool discovery.'
+        },
+        codex: {
+          label: 'Codex',
+          fileHint: '~/.codex/config.toml',
+          step1: 'Set NRE_MCP_TOKEN in the environment where Codex runs.',
+          step2: 'Append the TOML block below to ~/.codex/config.toml.',
+          step3: 'Restart Codex to start invoking authorized NRE MCP tools.'
+        },
+        vscode: {
+          label: 'VS Code',
+          fileHint: '.vscode/mcp.json',
+          step1: 'Create or open .vscode/mcp.json in your workspace and paste the Streamable HTTP config below.',
+          step2: 'VS Code will prompt securely for NRE_MCP_TOKEN on first connect without saving it in plaintext.',
+          step3: 'Enable the nre server in Copilot Chat agent mode.'
+        },
+        windsurf: {
+          label: 'Windsurf',
+          fileHint: '~/.codeium/windsurf/mcp_config.json',
+          step1: 'Export NRE_MCP_TOKEN in your system or shell environment.',
+          step2: 'Open Windsurf mcp_config.json and merge the server entry below.',
+          step3: 'Refresh MCP tools in Cascade to verify the connection.'
+        },
+        genericHttp: {
+          label: 'Generic HTTP',
+          fileHint: 'Streamable HTTP JSON-RPC',
+          step1: 'Any MCP client supporting Streamable HTTP (protocol 2025-11-25) can connect directly.',
+          step2: 'Send Authorization: Bearer $NRE_MCP_TOKEN and Accept: application/json, text/event-stream.',
+          step3: 'Send initialize and notifications/initialized, then call tools/list to discover visible tools.'
+        }
+      }
+    },
+    catalog: {
+      title: 'Tool capability catalog & prompt starters',
+      description: 'Live inventory of all exposed MCP tools, required permissions and risk boundaries, plus copyable operational prompts.',
+      searchPlaceholder: 'Search tool name, purpose or permission…',
+      countBadge: '{count} tools',
+      categories: {
+        all: 'All',
+        readonly: 'Read-only',
+        diagnostics: 'Diagnostics',
+        mutations: 'Mutations'
+      },
+      risk: {
+        readonly: 'Read-only',
+        network: 'Constrained probe',
+        write: 'Direct change'
+      },
+      permissionLabel: 'Permission',
+      emptyTools: 'No matching MCP tools found.',
+      promptTitle: 'Recommended operational AI prompts',
+      promptDesc: 'Copy and paste into Claude, Cursor or Codex to run structured diagnostics or safe changes.',
+      copyPrompt: 'Copy prompt',
+      copiedPrompt: 'Prompt copied',
+      prompts: {
+        inspectHealth: {
+          title: 'Inspect unhealthy services, nodes & recent alerts',
+          desc: 'Pure read-only health sweep across services, nodes, certificates and alerts.',
+          body: 'Using NRE MCP read-only tools (services_list, nodes_list, certificates_list, alerts_list), summarize any degraded/failed services, offline or unsynced nodes, certificates expiring within 30 days, and recent alert deliveries from the last 24 hours. Prioritize findings without making any changes.'
+        },
+        diagnoseBackend: {
+          title: 'Root-cause a service backend failure',
+          desc: 'Combine service details, redacted logs, alerts and live diagnostics.',
+          body: 'Find the target service_id with services_list, then inspect service_get, alerts_list, service_logs and run service_diagnose (polling diagnosis_get). Determine whether the fault is on the entry node, forwarding path, TLS certificate or upstream backend, and suggest verifiable fixes.'
+        },
+        safeChange: {
+          title: 'Preview offline before applying a service change',
+          desc: 'Follow the read -> offline preview -> plan_token + request_id mutation workflow.',
+          body: 'Call service_get to inspect the current service config and version, then run service_preview to compute an offline plan and show me the impact and plan_token. Only after I confirm, apply the change with that plan_token and a unique request_id, and report the receipt_id for audit and history rollback.'
+        }
+      },
+      tools: {
+        services_list: 'Search visible web and port services with query, tag, kind, status and pagination filters.',
+        service_get: 'Inspect service version, nodes, certificate, traffic, health and paged backends.',
+        service_history: 'Read safe historical change summaries and restorable versions for a service.',
+        alerts_list: 'List scoped recent alert deliveries without exposing channel configs or secrets.',
+        nodes_list: 'Inspect visible node online state, version, capabilities and revision sync status.',
+        certificates_list: 'Inspect visible certificate health, remaining days and service bindings (no PEM or private keys).',
+        operation_get: 'Look up a write operation initiated by this client using request_id or operation_id/receipt_id.',
+        service_logs: 'Read bounded, sanitized access and runtime logs by RFC3339 time window.',
+        service_diagnose: 'Dispatch a constrained connectivity and upstream health probe for a service.',
+        diagnosis_get: 'Read status and structured results of a service diagnostic task.',
+        service_preview: 'Run an offline dry-run for create, update or lifecycle actions and issue a plan_token.',
+        service_create: 'Publish a new web or port service inside the granted resource group and network bounds.',
+        service_update: 'Apply incremental field updates directly with audit trail and version history.',
+        service_enable: 'Enable an existing service and push configuration to target nodes.',
+        service_disable: 'Disable a service and stop publishing (active connections may close).',
+        service_retry: 'Retry syncing the current service configuration to nodes.',
+        service_migrate: 'Migrate the service entry node using parallel or replace cutover mode.',
+        cutover_complete: 'Complete a parallel cutover and retire the previous entry node.',
+        cutover_cancel: 'Cancel an in-progress parallel cutover and retain the original entry.',
+        service_restore: 'Apply an accessible historical service configuration as a new change.'
+      }
+    },
+    clients: {
+      title: 'Client grants',
+      description: 'Each AI client uses a dedicated Bearer credential. Effective access is always the intersection of the grant and the issuer’s current permissions and quotas.',
+      addBtn: 'New client',
+      emptyEnabledTitle: 'No AI client grants yet',
+      emptyEnabledDesc: 'Create a least-privilege client (starts read-only) to connect Claude, Cursor or Codex in under a minute.',
+      emptyDisabledTitle: 'MCP server is currently disabled',
+      emptyDisabledDesc: 'Enable the global switch above to issue or rotate credentials. Audit records remain searchable while disabled.',
+      states: {
+        enabled: 'Enabled',
+        paused: 'Paused',
+        expired: 'Expired',
+        revoked: 'Revoked'
+      },
+      effectiveActions: 'Effective actions',
+      noEffectiveActions: 'No active actions',
+      lastUsed: 'Last used',
+      neverUsed: 'Never used',
+      expires: 'Expires',
+      neverExpires: 'Never expires',
+      expiresInDays: '{days}d left',
+      expiresInHours: '{hours}h left',
+      expiresSoon: 'Expiring soon',
+      issuer: 'Issuer',
+      quotas: 'Quotas',
+      rpmUnit: '{count} req/min',
+      diagUnit: '{count} concurrent checks',
+      scopeSummary: 'Grant scope',
+      servicesCount: '{count} services',
+      groupsCount: '{count} groups',
+      nodesCount: '{count} nodes',
+      domainsCount: '{count} domains',
+      portsCount: '{count} port ranges',
+      destinationsCount: '{count} destinations',
+      toggleScopeShow: 'Inspect full scope',
+      toggleScopeHide: 'Hide scope details',
+      auditBtn: 'Audit log',
+      restrictBtn: 'Restrict',
+      rotateBtn: 'Rotate',
+      revokeBtn: 'Revoke',
+      confirmRotateTitle: 'Rotate credential · {name}',
+      confirmRotateMessage: 'A new credential will be issued immediately and the previous credential will stop working at once.',
+      confirmRevokeTitle: 'Revoke access · {name}',
+      confirmRevokeMessage: 'This client will immediately lose all access and its credential cannot be restored.'
+    },
+    grant: {
+      createTitle: 'New MCP client grant',
+      restrictTitle: 'Restrict client grant',
+      createSubtitle: 'Configure least-privilege access with role presets and visual pickers instead of memorizing numeric IDs.',
+      restrictSubtitle: 'Restrictions can only remove actions, narrow resource or network scope, shorten expiry, or reduce quotas.',
+      nameLabel: 'Client name',
+      namePlaceholder: 'e.g. Claude Code Ops / Local Codex',
+      presetsTitle: 'Role presets',
+      presetsDesc: 'Start with a curated permission profile and fine-tune individual actions below.',
+      presets: {
+        readonly: {
+          title: 'Read-only Observer',
+          badge: 'Recommended',
+          desc: 'Inspect services, alerts, nodes, certificates and history with zero probes or mutations.'
+        },
+        diagnostics: {
+          title: 'Diagnostics Assistant',
+          badge: 'With probes',
+          desc: 'Adds redacted logs, live diagnostics and offline change previews on top of read-only access.'
+        },
+        operations: {
+          title: 'Daily Operations',
+          badge: 'With writes',
+          desc: 'Allows enable/disable, updates, retries and history restore without service creation or cutover.'
+        },
+        restrictedAdmin: {
+          title: 'Scoped Change Admin',
+          badge: 'Elevated',
+          desc: 'Full lifecycle actions including create and entry cutover within strict scope boundaries.'
+        }
+      },
+      actionsTitle: 'Allowed actions by category',
+      writeWarningTitle: 'Write permissions selected',
+      writeWarningBody: 'Changes within this grant apply directly to nodes without a manual approval prompt. Every change is audited and restorable from service history. Keep service, node and destination boundaries tight.',
+      scopeTitle: 'Visible resource scope',
+      scopeDesc: 'Specify services or resource groups. When both are set, only the intersection is accessible.',
+      visualPickerSearch: 'Filter options…',
+      loadingOptions: 'Loading resources…',
+      manualMode: 'Manual ID input',
+      noMatches: 'No matching items',
+      selectedCount: '{count} selected',
+      networkTitle: 'Network & target boundaries',
+      networkDesc: 'Diagnostics, previews and write actions require explicit allowed nodes, entry domains or ports, and backend destinations.',
+      networkOptionalNote: 'Only read-only or log actions are selected, so network boundaries are optional.',
+      autoFillBtn: 'Auto-fill boundaries from selected services',
+      autoFillSuccess: 'Extracted node, entry and backend boundaries from {count} selected service(s).',
+      autoFillEmpty: 'Select at least one loaded service above before auto-filling boundaries.',
+      autoFillNoBoundary: 'No new boundary values could be derived from the selected services.',
+      tagAddPlaceholder: 'Type a value and press Enter or comma',
+      tagAddBtn: 'Add',
+      tagRemoveAria: 'Remove {value}',
+      invalidTagPrefix: 'Invalid: ',
+      invalidDomain: 'Invalid domain (use example.com or *.example.com; IP literals are not allowed)',
+      invalidPort: 'Invalid port or range (1–65535, e.g. 8096 or 8000-8100)',
+      invalidDestination: 'Invalid destination (use host:port, [IPv6]:port or CIDR:port)',
+      quotasTitle: 'Rate quotas & expiry',
+      rpmLabel: 'Requests per minute (RPM)',
+      rpmHint: '1–6000, recommended 60',
+      maxDiagLabel: 'Concurrent diagnostics',
+      maxDiagHint: '1–16, recommended 2',
+      expiryTitle: 'Credential expiry',
+      expiryPresets: {
+        h24: '24 hours',
+        d7: '7 days',
+        d30: '30 days',
+        d90: '90 days',
+        never: 'No expiry',
+        custom: 'Custom'
+      },
+      expiryCustomLabel: 'Custom expiry (local time)',
+      restrictNotice: 'Restriction rules: you may only remove actions, narrow scope, shorten expiry or reduce limits. Issue a new client to broaden access.',
+      saveCreate: 'Issue credential',
+      saveRestrict: 'Save restrictions',
+      validation: {
+        nameAndAction: 'Enter a client name and select at least one action.',
+        scopeRequired: 'Select at least one service or resource group.',
+        serviceIdsPositive: 'Service IDs must be positive integers.',
+        createNeedsGroup: 'Creation requires at least one resource group.',
+        networkRequired: 'Diagnostics, previews and writes require nodes, backend destinations and allowed entry domains or ports.',
+        invalidDomain: 'Invalid entry domain: {value}',
+        invalidPort: 'Invalid entry port: {value}',
+        invalidDestination: 'Invalid backend destination: {value}',
+        futureExpiry: 'Choose a future expiry time.',
+        limitsRange: 'Check limits: RPM must be 1–6000 and concurrent diagnostics 1–16.',
+        cannotExpand: 'Restrictions cannot expand actions, resource/network scope, limits or expiry.'
+      }
+    },
+    issued: {
+      title: 'Save this one-time credential now',
+      subtitle: 'This plaintext Bearer token is shown only once and cleared from memory when closed.',
+      warning: 'Store it in a secret manager or client environment right away. Never paste it into chat prompts or commit it to Git.',
+      tokenLabel: 'Dedicated Bearer credential (shown once)',
+      envCmdLabel: 'Shell environment export command',
+      envCmdHint: 'Run this in the shell launching your AI client; config snippets reference NRE_MCP_TOKEN.',
+      clientPreviewTitle: 'Client configuration preview (no plaintext secret)',
+      clientPreviewDesc: 'Switch clients to copy a safe snippet that only references NRE_MCP_TOKEN.',
+      verifyTitle: 'Live verification: test tool discovery',
+      verifyDesc: 'Run an isolated MCP handshake and tools/list check using this credential (no panel cookies).',
+      verifyBtn: 'Test tool discovery',
+      verifying: 'Testing handshake…',
+      protocolLabel: 'Negotiated protocol',
+      visibleToolsLabel: 'Visible tools for this credential ({count})',
+      verifyNoTools: 'Handshake succeeded, but no tools are visible for this grant.',
+      savedBtn: 'I have saved it — close and clear token'
+    },
+    audit: {
+      title: 'MCP audit & traceability',
+      description: 'Every tool invocation, policy decision, receipt chain and before/after snapshot is recorded and remains accessible even while MCP is disabled.',
+      disabledNote: 'Global MCP is disabled, but audit history and service version restore links remain available.',
+      clientLabel: 'Client',
+      allClients: 'All clients',
+      manualClientOption: 'Enter historical client ID…',
+      manualClientPlaceholder: 'Historical or deleted client ID (e.g. cli_...)',
+      serviceIdLabel: 'Service ID',
+      serviceIdPlaceholder: 'e.g. 12',
+      operationIdLabel: 'Operation / Receipt ID',
+      operationIdPlaceholder: 'operation_id / receipt_id',
+      actionLabel: 'Action',
+      allActions: 'All actions',
+      statusLabel: 'Status',
+      allStatuses: 'All statuses',
+      statuses: {
+        ok: 'Success (ok)',
+        saved: 'Saved (saved)',
+        accepted: 'Accepted (accepted)',
+        denied: 'Denied (denied)',
+        failed: 'Failed (failed)',
+        error: 'Error (error)',
+        rate_limited: 'Rate limited (rate_limited)'
+      },
+      timeRangeLabel: 'Time range',
+      timePresets: {
+        all: 'All time',
+        h1: 'Last 1h',
+        h24: 'Last 24h',
+        d7: 'Last 7d',
+        custom: 'Custom'
+      },
+      fromLabel: 'From',
+      toLabel: 'To',
+      searchBtn: 'Search',
+      resetBtn: 'Reset',
+      totalResults: '{total} records',
+      pageInfo: 'Page {page} / {totalPages}',
+      prev: 'Previous',
+      next: 'Next',
+      empty: 'No matching MCP audit records.',
+      viewDetail: 'Inspect',
+      restoreShort: 'Service history & restore',
+      detailTitle: 'Audit record details',
+      detailSubtitle: 'Inspect invocation metadata, receipt traceability chain and before/after changes.',
+      meta: {
+        tool: 'Tool',
+        action: 'Action',
+        decision: 'Decision',
+        status: 'Status',
+        client: 'Client',
+        actor: 'Actor / Issuer',
+        time: 'Timestamp',
+        service: 'Service'
+      },
+      traceTitle: 'Receipt & operation chain',
+      receiptId: 'Receipt ID',
+      operationId: 'Operation ID',
+      sourceReceiptId: 'Source Receipt ID',
+      fieldsTitle: 'Modified fields',
+      diffTitle: 'Before -> After comparison',
+      before: 'Before',
+      after: 'After',
+      noDiff: 'No before/after configuration snapshot for this record.',
+      restoreLink: 'Open service #{id} history & restore'
+    }
+  }
+}
