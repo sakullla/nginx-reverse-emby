@@ -5,9 +5,10 @@
       <BaseCallout v-if="error && !editing && !pending" tone="danger" role="alert">{{ error }} <BaseButton variant="ghost" size="sm" @click="load">{{ en ? 'Retry' : '重试' }}</BaseButton></BaseCallout>
       <SectionCard :title="t('settings.tabs.mcp')" :description="en ? 'Streamable HTTP · Dedicated Bearer credentials' : 'Streamable HTTP · 独立 Bearer 凭据'">
         <template #actions>
-          <BaseSwitch :model-value="settings?.enabled === true" :disabled="busy || !settings" :label="settings?.enabled ? (en ? 'Enabled' : '已启用') : (en ? 'Disabled' : '已关闭')" data-testid="mcp-switch" @update:model-value="toggle" />
+          <BaseSwitch :model-value="settings?.enabled === true" :disabled="busy || !settings || !can('*')" :label="settings?.enabled ? (en ? 'Enabled' : '已启用') : (en ? 'Disabled' : '已关闭')" data-testid="mcp-switch" @update:model-value="toggle" />
         </template>
         <div class="stack">
+          <span v-if="settings && !can('*')">{{ en ? 'Changing the global switch requires full permissions (*). You can manage your own clients.' : '全局开关需要全部权限（*）。你可以管理自己签发的客户端授权。' }}</span>
           <div class="line">
             <CopyField :value="endpoint" />
             <BaseButton size="sm" variant="secondary" :loading="checking" :disabled="!settings?.enabled" data-testid="mcp-check" @click="check(false)">{{ en ? 'Check endpoint' : '检查连接' }}</BaseButton>
@@ -213,6 +214,7 @@ async function load() {
 }
 
 function toggle(enabled) {
+  if (!can('*')) return
   run(() => mcpAdmin('settings', { method: 'PUT', data: { enabled } }))
 }
 

@@ -28,6 +28,19 @@ describe('MCP access', () => {
     expect(wrapper.find('[data-testid="mcp-add"]').exists()).toBe(false)
   })
 
+  it('lets a scoped system administrator manage clients but not the global switch', async () => {
+    permission.mockImplementation(key => key === 'system.admin')
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ['read'] } : { items: [], total: 0 })
+    wrapper = mount(SettingsMCP)
+    await flushPromises()
+    const control = wrapper.get('[data-testid="mcp-switch"] button')
+    expect(control.element.disabled).toBe(true)
+    expect(wrapper.text()).toContain('*')
+    control.element.click()
+    expect(admin).not.toHaveBeenCalledWith('settings', expect.objectContaining({ method: 'PUT' }))
+    expect(wrapper.get('[data-testid="mcp-add"]').element.disabled).toBe(false)
+  })
+
   it('issues a read-only grant, forgets the one-time credential and revokes after confirmation', async () => {
     permission.mockReturnValue(true)
     let client = null

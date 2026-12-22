@@ -239,6 +239,7 @@ export async function diagnoseService(id) {
 export async function batchServices(action, ids, options = {}) {
   const body = buildServiceBatchInput(action, ids)
   if (options.versions) body.versions = options.versions
+  if (options.planTokens) body.plan_tokens = options.planTokens
   try {
     const { data } = await api.post('/services/batch', body, writeConfig(options))
     return normalizeServiceBatchResult(data?.batch, body.action)

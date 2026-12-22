@@ -40,6 +40,17 @@ afterEach(() => {
 })
 
 describe('serviceDiff', () => {
+  it('exposes each changed target by index without leaking URL credentials or query strings', () => {
+    const a = { url: 'https://a.example' }
+    const before = { backends: [a, { url: 'https://one:private@b.example' }, { url: 'https://c.example?secret' }] }
+    const after = { backends: [a, { url: 'https://new-b.example' }, { url: 'https://new-c.example' }] }
+    const rows = buildHumanReadableChanges(computeServiceDiff(before, after), { t })
+    expect(rows.map(row => row.label)).toEqual([expect.stringContaining('#2'), expect.stringContaining('#3')])
+    expect(rows[0].afterText).toContain('new-b.example')
+    expect(rows[1].beforeText).toContain('c.example')
+    expect(JSON.stringify(rows)).not.toMatch(/private|secret/)
+  })
+
   it('classifies metadata-only edits, non-address entry tweaks, public address changes, and entry node moves accurately', () => {
     const before = baseWebInput()
 

@@ -8,7 +8,7 @@
     </section>
     <template #footer>
       <BaseButton variant="secondary" @click="close(null)">{{ t('common.cancel') }}</BaseButton>
-      <BaseButton variant="primary" :disabled="loading || !!error" data-testid="apply-service-action" @click="close(rows[0]?.preview.plan_token)">{{ title }}</BaseButton>
+      <BaseButton variant="primary" :disabled="loading || !!error" data-testid="apply-service-action" @click="confirm">{{ title }}</BaseButton>
     </template>
   </BaseModal>
 </template>
@@ -29,6 +29,14 @@ const loading = ref(false)
 const rows = ref([])
 let resolve
 let request
+let batch
+
+function confirm() {
+  if (loading.value || error.value || !rows.value.length) return
+  close(batch
+    ? Object.fromEntries(rows.value.map(({ service, preview }) => [service.id, preview.plan_token]))
+    : rows.value[0].preview.plan_token)
+}
 
 function close(token) {
   request?.abort()
@@ -42,7 +50,7 @@ async function inspect(all, action, signal) {
     for (const service of all) {
       const preview = await previewService({}, { id: service.id, version: service.version, action, signal })
       if (signal.aborted) return
-      if (!preview?.valid || !preview.plan_token) throw new Error()
+      if (!preview?.valid || !preview.plan_token) throw preview || new Error()
       rows.value.push({ service, preview })
     }
   } catch (err) {
@@ -53,7 +61,8 @@ async function inspect(all, action, signal) {
 }
 
 function review(target, action) {
-  const all = Array.isArray(target) ? target : [target]
+  batch = Array.isArray(target)
+  const all = batch ? target : [target]
   if (!all.some(item => item.version)) return Promise.resolve('')
   close(null)
   const labels = {

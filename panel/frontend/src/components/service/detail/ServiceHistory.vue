@@ -161,7 +161,10 @@ async function review(version) {
   try {
     const plan = await restoreService(selected.id, version, { version: selected.options.version, preview: true })
     if (target.value !== selected) return
-    if (!plan.valid || !plan.plan_token) throw new Error()
+    if (!plan.valid || !plan.plan_token) {
+      reviewError.value = protectionError(plan, en.value)
+      return
+    }
     preview.value = plan
   } catch (err) {
     if (target.value === selected) reviewError.value = protectionError(err, en.value)

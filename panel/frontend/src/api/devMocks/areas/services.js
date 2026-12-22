@@ -1450,7 +1450,7 @@ export async function batchServices(action, ids, options = {}) {
       let result
       const version = options.versions?.[id]
       if (body.action === 'delete') result = await deleteService(id, { version })
-      else result = await patchService(id, { enabled: body.action === 'enable' }, { version })
+      else result = await patchService(id, { enabled: body.action === 'enable' }, { version, planToken: options.planTokens?.[id] })
       items.push({ id, ok: true, error: '', fields: [], service: result.service, operation: result.service_operation })
     } catch (error) {
       items.push({ id, ok: false, error: error.message, fields: error.fields || [], service: null, operation: null })

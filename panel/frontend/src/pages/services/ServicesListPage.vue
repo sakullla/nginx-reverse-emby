@@ -1202,8 +1202,10 @@ async function runBatchAction(action) {
   batchFailureNotice.value = null
   try {
     const targets = selectedIds.value.map(id => items.value.find(item => item.id === id)).filter(Boolean)
-    if (!targets.length || await actionPreview.value.review(targets, action) === null) return
-    const result = await batchMutation.mutateAsync(batchInput(action, targets))
+    if (!targets.length) return
+    const planTokens = await actionPreview.value.review(targets, action)
+    if (planTokens === null) return
+    const result = await batchMutation.mutateAsync(batchInput(action, targets, planTokens))
     if (result?.failed > 0) {
       const failedIds = (result.items || []).filter((item) => !item.ok).map((item) => item.id)
       if (failedIds.length) {

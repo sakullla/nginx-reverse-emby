@@ -36,6 +36,24 @@ it('does not show recovery controls without restore access', async () => {
   expect(wrapper.find('details').exists()).toBe(false)
 })
 
+it.each(['preview', 'submit'])('explains a listen port conflict at %s without echoing server details', async stage => {
+  await start(true)
+  const fields = [{ field: 'entry.listen_port', message: 'not for display: unsafe-value' }]
+  if (stage === 'preview') restoreService.mockResolvedValueOnce({ valid: false, errors: fields })
+  else restoreService.mockResolvedValueOnce({ valid: true, plan_token: 'accepted' }).mockRejectedValueOnce({ status: 409, fields })
+  await wrapper.get('[data-testid="preview-restore"]').trigger('click')
+  await flushPromises()
+  const apply = document.querySelector('[data-testid="apply-restore"]')
+  if (stage === 'submit') {
+    apply.click()
+    await flushPromises()
+  }
+  expect(document.body.textContent).toMatch(/监听端口|listen port/i)
+  expect(document.body.textContent).not.toContain('unsafe-value')
+  expect(apply.disabled).toBe(true)
+  expect(wrapper.emitted('refresh')).toBeUndefined()
+})
+
 it('previews first, binds the restore to the displayed plan and blocks a stale retry', async () => {
   await start(true)
   restoreService.mockResolvedValueOnce({ valid: true, plan_token: 'token', impact: { before: { name: 'old' }, after: { name: 'prior' } } })

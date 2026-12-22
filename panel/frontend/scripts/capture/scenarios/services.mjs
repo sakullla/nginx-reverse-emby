@@ -195,6 +195,26 @@ export const steps = [
       await page.locator('[role="tab"]').nth(1).click()
       await page.getByTestId('health-policy').scrollIntoViewIfNeeded()
       await capture('service-monitoring-policy')
+
+      // Change the same target in the Vite fixture and the unsaved form.
+      const target = page.getByTestId('web-backend-url-1').locator('input')
+      await target.fill('http://draft.example.com:8096')
+      await page.evaluate(async () => {
+        const mock = await import('/src/api/devMocks/areas/services.js')
+        const { serviceInputFromView } = await import('/src/api/serviceModel.js')
+        const current = await mock.fetchService(1)
+        const input = serviceInputFromView(current)
+        input.backends[1].url = 'http://current.example.com:8096'
+        await mock.updateService(1, input, { version: current.version })
+      })
+      await page.getByTestId('editor-save-btn').press('Enter')
+      const choose = page.getByTestId('choose-backends-latest')
+      await choose.waitFor({ timeout: 12000 })
+      await choose.focus()
+      await capture('service-conflicting-backends')
+      await choose.press('Enter')
+      await page.getByTestId('service-confirm-save-content').waitFor({ state: 'hidden' })
+      if (await target.inputValue() !== 'http://current.example.com:8096') throw new Error('Backend conflict choice was lost')
     }
   },
   {

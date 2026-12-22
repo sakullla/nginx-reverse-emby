@@ -374,6 +374,24 @@ describe('ServicesListPage', () => {
     expect(portRow.text()).not.toContain('TCP TCP')
   })
 
+  it('binds each selected service to its own preview through batch confirmation', async () => {
+    const items = sampleServices.slice(0, 2).map(service => ({ ...service, version: 'v' + service.id }))
+    mocks.fetchServicesPage.mockResolvedValue({ items, total: 2, page: 1, page_size: 50 })
+    mocks.previewService.mockImplementation(async (_, { id }) => ({ valid: true, plan_token: 'plan-' + id }))
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="services-select-all-checkbox"]').setValue(true)
+    await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await settle()
+    expect(mocks.batchServices).not.toHaveBeenCalled()
+    document.body.querySelector('[data-testid="apply-service-action"]').click()
+    await settle()
+    expect(mocks.batchServices).toHaveBeenCalledWith('disable', [1, 2], expect.objectContaining({
+      versions: { 1: 'v1', 2: 'v2' }, planTokens: { 1: 'plan-1', 2: 'plan-2' }
+    }))
+  })
+
   it('supports quick-edit from row, sortable column headers, header select-all, and batch partial-failure callout', async () => {
     const wrapper = mountPage()
     await settle()

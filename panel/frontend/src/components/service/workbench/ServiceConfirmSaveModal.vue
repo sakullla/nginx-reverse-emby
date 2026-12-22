@@ -114,7 +114,16 @@
         <template v-if="conflict">
           <strong>{{ en ? 'Current → Draft' : '当前值 → 草稿' }}</strong>
           <div v-for="row in conflict" :key="row.key">{{ row.label }} · {{ row.beforeText }} → {{ row.afterText }}</div>
-          <div>{{ en ? 'Keep edited fields on top of the latest version and review again.' : '只保留你改过的字段，合并最新配置后再次确认。' }}</div>
+          <div v-if="chooseBackends" class="svc-confirm__choice">
+            {{ en ? 'Backend edits conflict. Choose which values to keep. If the targets cannot be matched, the selected list replaces the other list.' : '后端修改存在冲突，请选择要保留的值。无法逐项对应时，将保留所选的整份列表。' }}
+            <BaseButton variant="secondary" data-testid="choose-backends-latest" @click="$emit('rebase', 'latest')">
+              {{ en ? 'Keep current backends' : '保留当前后端' }}
+            </BaseButton>
+            <BaseButton variant="secondary" data-testid="choose-backends-draft" @click="$emit('rebase', 'draft')">
+              {{ en ? 'Keep draft backends' : '保留草稿后端' }}
+            </BaseButton>
+          </div>
+          <div v-else>{{ en ? 'Keep edited fields on top of the latest version and review again.' : '只保留你改过的字段，合并最新配置后再次确认。' }}</div>
         </template>
       </BaseCallout>
       <div v-else-if="checking" role="status">{{ en ? 'Checking impact…' : '正在校验影响范围…' }}</div>
@@ -125,11 +134,11 @@
       <BaseButton variant="secondary" :disabled="loading" @click="$emit('update:modelValue', false)">
         {{ t('common.cancel') }}
       </BaseButton>
-      <BaseButton v-if="conflict" variant="primary" data-testid="review-latest" @click="$emit('rebase')">
+      <BaseButton v-if="conflict && !chooseBackends" variant="primary" data-testid="review-latest" @click="$emit('rebase')">
         {{ en ? 'Merge and review' : '合并并复核' }}
       </BaseButton>
       <BaseButton
-        v-else
+        v-else-if="!conflict"
         variant="primary"
         :loading="loading || checking"
         :disabled="Boolean(checkError) || checking || (!isCreate && !diff.hasChanges)"
@@ -154,6 +163,7 @@ const props = defineProps({
   checking: Boolean,
   checkError: String,
   conflict: Array,
+  chooseBackends: Boolean,
   modelValue: { type: Boolean, required: true },
   // create: what will be published (summary); edit: what changes (diff).
   mode: { type: String, default: 'edit' },
@@ -197,7 +207,15 @@ const humanChanges = computed(() => (
 </script>
 
 <style scoped>
+.svc-confirm__choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
 .svc-confirm {
+  overflow-wrap: anywhere;
   display: grid;
   gap: var(--space-4);
   min-width: 0;

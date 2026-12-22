@@ -42,9 +42,9 @@ describe('service version HTTP contract', () => {
 
   it('keeps individual batch versions and mixed outcomes', async () => {
     api.post.mockResolvedValueOnce({ data: { batch: { items: [{ id: 7, ok: true }, { id: 8, ok: false, error: 'conflict' }] } } })
-    const input = batchInput('disable', [{ id: 7, version: 'A' }, { id: 8, version: 'B' }])
+    const input = batchInput('disable', [{ id: 7, version: 'A' }, { id: 8, version: 'B' }], { 7: 'P1', 8: 'P2' })
     const result = await batchServices(input.action, input.ids, input)
-    expect(api.post.mock.calls[0][1]).toEqual({ ids: [7, 8], action: 'disable', versions: { 7: 'A', 8: 'B' } })
+    expect(api.post.mock.calls[0][1]).toEqual({ ids: [7, 8], action: 'disable', versions: { 7: 'A', 8: 'B' }, plan_tokens: { 7: 'P1', 8: 'P2' } })
     expect(result.items[1]).toMatchObject({ id: 8, ok: false, error: 'conflict' })
   })
 

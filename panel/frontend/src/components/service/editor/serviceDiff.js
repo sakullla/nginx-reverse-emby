@@ -204,8 +204,7 @@ function formatBackendsValue(backends, t) {
     return ''
   }).filter(Boolean)
   if (labels.length === 0) return t('serviceFields.common.none')
-  if (labels.length <= 2) return labels.join(', ')
-  return t('serviceFields.diffValues.moreItems', { first: labels[0], count: labels.length - 1 })
+  return labels.join(', ')
 }
 
 function formatRoutingValue(routing, t) {
@@ -370,9 +369,22 @@ const TRACKED_BY_KEY = new Map(TRACKED_PATHS.map((entry) => [entry.key, entry]))
  */
 export function buildHumanReadableChanges(diff, { t = defaultT, agents = [], egressProfiles = [] } = {}) {
   const list = Array.isArray(diff?.changes) ? diff.changes : []
-  return list.map((change) => {
+  return list.flatMap((change) => {
     const meta = TRACKED_BY_KEY.get(change.key)
     const label = meta?.labelKey ? t(meta.labelKey) : change.key
+    if (change.key === 'backends') {
+      const before = change.before || []
+      const after = change.after || []
+      return Array.from({ length: Math.max(before.length, after.length) }, (_, index) => index)
+        .filter(index => !equalValues(before[index], after[index]))
+        .map(index => ({
+          key: 'backends[' + index + ']',
+          label: label + ' #' + (index + 1),
+          beforeText: formatBackendsValue([before[index]], t),
+          afterText: formatBackendsValue([after[index]], t),
+          isEntryChange: false, isNodeMove: false, highRisk: false, metaOnly: false
+        }))
+    }
     return {
       key: change.key,
       label,

@@ -711,6 +711,7 @@
       :checking="checking"
       :check-error="checkError"
       :conflict="conflictRows"
+      :choose-backends="chooseBackends"
       @rebase="rebase"
       :summary="createSummary"
       :agents="knownAgents"
@@ -1567,9 +1568,12 @@ function emitCreate() {
   })
 }
 
-function rebase() {
+const chooseBackends = computed(() => latest.value && !rebaseDraft(baselineService.value, latest.value, draft))
+
+function rebase(choice) {
   if (!latest.value) return
-  const next = rebaseDraft(baselineService.value, latest.value, draft)
+  const next = rebaseDraft(baselineService.value, latest.value, draft, choice)
+  if (!next) return
   baselineService.value = latest.value
   baselineSnapshot.value = JSON.stringify(draftFromServiceView(latest.value))
   replaceDraft(next)

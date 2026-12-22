@@ -780,6 +780,57 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
 })
 
 describe('versioned editor', () => {
+  const three = {
+    ...BASE_WEB_SERVICE, version: 'old',
+    backends: ['a', 'b', 'c'].map(key => ({ url: 'http://' + key + '.example.com' }))
+  }
+
+  async function conflict(backends) {
+    const wrapper = mountEditor({ service: three, agents: AGENTS })
+    wrapper.vm.draft.web_backends[1].url = 'http://local.example.com'
+    latest.mockResolvedValueOnce({ ...three, backends, version: 'new' })
+    preview.mockRejectedValueOnce({ status: 409 })
+    wrapper.vm.submit()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('shows all changed targets and preserves concurrent independent edits', async () => {
+    const remote = { url: 'http://remote.example.com' }
+    const wrapper = await conflict([three.backends[0], three.backends[1], remote])
+    const content = document.body.querySelector('[data-testid="service-confirm-save-content"]')
+    expect(content.textContent).toContain('local.example.com')
+    expect(content.textContent).toContain('remote.example.com')
+    document.body.querySelector('[data-testid="review-latest"]').click()
+    await flushPromises()
+    expect(wrapper.vm.getInput().backends.map(item => item.url)).toEqual([three.backends[0].url, 'http://local.example.com', remote.url])
+    wrapper.unmount()
+  })
+
+  it('asks before replacing a concurrent edit at the same position and retains the other remote change', async () => {
+    const wrapper = await conflict([three.backends[0], { url: 'http://remote.example.com' }, { url: 'http://another.example.com' }])
+    expect(document.body.querySelector('[data-testid="review-latest"]')).toBeNull()
+    document.body.querySelector('[data-testid="choose-backends-draft"]').click()
+    await flushPromises()
+    expect(wrapper.vm.getInput().backends.map(item => item.url)).toEqual([
+      three.backends[0].url, 'http://local.example.com', 'http://another.example.com'
+    ])
+    wrapper.unmount()
+  })
+
+  it.each(['latest', 'draft'])('requires an explicit choice of %s when the backend list changed shape', async choice => {
+    const wrapper = await conflict(three.backends.slice(1))
+    expect(document.body.querySelector('[data-testid="review-latest"]')).toBeNull()
+    document.body.querySelector('[data-testid="choose-backends-' + choice + '"]').click()
+    await flushPromises()
+    const result = wrapper.vm.getInput().backends.map(item => item.url)
+    expect(result).toEqual(choice === 'latest'
+      ? three.backends.slice(1).map(item => item.url)
+      : [three.backends[0].url, 'http://local.example.com', three.backends[2].url])
+    expect(wrapper.emitted('save')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('keeps a dirty draft across polling, compares and explicitly rebases only edited fields', async () => {
     const source = { ...BASE_WEB_SERVICE, version: 'before' }
     const current = { ...source, name: 'New name', tags: ['remote'], version: 'after' }
