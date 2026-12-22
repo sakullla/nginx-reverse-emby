@@ -757,6 +757,7 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="logs-panel-access"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="detail-open-full-logs"]').attributes('href')).toBe('/logs?service_id=1')
     expect(wrapper.get('[data-testid="detail-open-alerts"]').attributes('href')).toBe('/notifications?service_id=1')
+    expect(wrapper.get('[data-testid="detail-open-mcp"]').attributes('href')).toBe('/settings?tab=mcp')
     expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('edge-1', expect.objectContaining({ service_id: '1' }))
 
     await wrapper.get('[data-testid="access-filter-agent"] .base-select__trigger').trigger('click')
@@ -820,6 +821,9 @@ describe('ServiceDetailPage', () => {
     expect(sharingCalls).toEqual([expect.objectContaining({ relayListenerIds: [1, 2], page: 1 })])
     expect(wrapper.text()).toContain('HK Residential')
     expect(wrapper.text()).toContain('waf:default')
+    expect(wrapper.get('[data-testid="resources-logs-link"]').attributes('href')).toBe('/logs?service_id=1')
+    expect(wrapper.get('[data-testid="resources-alerts-link"]').attributes('href')).toBe('/notifications?service_id=1')
+    expect(wrapper.get('[data-testid="resources-mcp-link"]').attributes('href')).toBe('/settings?tab=mcp')
   })
 
   it('omits certificate section for plain HTTP services and lists shared retained resources in delete modal', async () => {
@@ -968,6 +972,9 @@ describe('ServiceDetailPage', () => {
     expect(tabs).toHaveLength(5)
     for (let index = 0; index < tabs.length; index += 1) {
       await openTab(wrapper, index)
+      if (index === 2) {
+        expect(wrapper.get('[data-testid="detail-open-mcp"]').text()).toContain('Troubleshoot with AI & MCP')
+      }
       if (index === 3) {
         expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('Config changed (re-verify)')
         expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Previous Entry')
@@ -975,6 +982,7 @@ describe('ServiceDetailPage', () => {
         expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Path Selection')
         expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('Entry Cutover')
         await wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').trigger('click')
+        expect(wrapper.get('[data-testid="resources-mcp-link"]').text()).toContain('Troubleshoot with AI & MCP')
         await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
         await flushPromises()
         await nextTick()

@@ -141,7 +141,7 @@
           </section>
         </div>
 
-        <!-- Observability Links (Logs & Alerts filtered by service_id) -->
+        <!-- Observability Links (Logs, Alerts & AI/MCP) -->
         <section class="svc-resources__group" data-testid="resources-observability-section">
           <div class="svc-resources__head">
             <h4 class="svc-resources__title">{{ t('serviceCenter.resources.observabilityTitle') }}</h4>
@@ -162,6 +162,14 @@
               data-testid="resources-alerts-link"
             >
               {{ t('serviceCenter.links.viewAlerts') }}
+            </BaseButton>
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              :to="{ path: '/settings', query: { tab: 'mcp' } }"
+              data-testid="resources-mcp-link"
+            >
+              {{ t('serviceCenter.links.openMcp') }}
             </BaseButton>
           </div>
         </section>

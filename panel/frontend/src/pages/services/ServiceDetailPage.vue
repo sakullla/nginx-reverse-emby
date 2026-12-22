@@ -239,6 +239,14 @@
                 >
                   {{ t('serviceCenter.links.viewAlerts') }}
                 </BaseButton>
+                <BaseButton
+                  variant="ghost"
+                  size="sm"
+                  :to="{ path: '/settings', query: { tab: 'mcp' } }"
+                  data-testid="detail-open-mcp"
+                >
+                  {{ t('serviceCenter.links.openMcp') }}
+                </BaseButton>
               </template>
               <AccessLogsPanel
                 :initial-time="timeContext"

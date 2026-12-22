@@ -439,7 +439,8 @@ export default {
     },
     links: {
       viewAccessLogs: 'Open Access Logs',
-      viewAlerts: 'Open Related Alerts'
+      viewAlerts: 'Open Related Alerts',
+      openMcp: 'Troubleshoot with AI & MCP'
     },
     detail: {
       loadErrorTitle: 'Failed to load service details',

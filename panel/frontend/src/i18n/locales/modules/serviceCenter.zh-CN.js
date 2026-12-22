@@ -439,7 +439,8 @@ export default {
     },
     links: {
       viewAccessLogs: '在日志中心查看访问日志',
-      viewAlerts: '在通知中心查看关联告警'
+      viewAlerts: '在通知中心查看关联告警',
+      openMcp: '在 AI 与 MCP 中排查'
     },
     detail: {
       loadErrorTitle: '加载服务详情失败',

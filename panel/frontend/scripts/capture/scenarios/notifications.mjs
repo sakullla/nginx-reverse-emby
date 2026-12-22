@@ -1,19 +1,30 @@
-// Capture scenario: notification channels and delivery history.
+// Capture scenario: notification channels, global mute, webhook presets, and delivery history.
 import { L } from '../config.mjs'
 
 function createAlertFixtureChannels() {
   return [
     {
       id: 'ch-webhook',
-      name: 'Ops Webhook',
+      name: 'Ops Feishu Bot',
       type: 'webhook',
       enabled: true,
       cooldown_seconds: 300,
       has_secret: true,
+      secret_fields: ['secret'],
       events: ['node.offline', 'node.recovered', 'cert.renewal_failed'],
       config: {
-        url: 'https://hooks.ops.example.com/nre-alerts',
+        preset: 'feishu',
+        url: 'https://open.feishu.cn/open-apis/bot/v2/hook/demo-ops-bot',
+        method: 'POST',
         headers: { 'X-Env': 'production' }
+      },
+      last_delivery: {
+        id: 102,
+        status: 'failed',
+        event_type: 'cert.renewal_failed',
+        title: L('证书续签失败: media.example.com', 'Certificate Renewal Failed: media.example.com'),
+        error_message: 'POST https://open.feishu.cn/open-apis/bot/v2/hook/... -> HTTP 502 Bad Gateway',
+        created_at: '2026-12-22T09:15:44Z'
       }
     },
     {
@@ -23,10 +34,18 @@ function createAlertFixtureChannels() {
       enabled: true,
       cooldown_seconds: 60,
       has_secret: true,
+      secret_fields: ['bot_token'],
       events: [],
       config: {
         chat_id: '-1001928374650',
-        api_base: 'https://api.telegram.org'
+        api_base_url: 'https://api.telegram.org'
+      },
+      last_delivery: {
+        id: 103,
+        status: 'sent',
+        event_type: 'traffic.quota_warning',
+        title: L('流量配额预警: edge-1', 'Traffic Quota Warning: edge-1'),
+        created_at: '2026-12-22T08:05:19Z'
       }
     },
     {
@@ -36,13 +55,16 @@ function createAlertFixtureChannels() {
       enabled: false,
       cooldown_seconds: 900,
       has_secret: true,
+      secret_fields: ['password'],
       events: ['traffic.quota_warning', 'traffic.quota_blocked', 'cert.expiring'],
       config: {
         host: 'smtp.example.com',
         port: 587,
+        username: 'alerts@example.com',
         from: 'alerts@example.com',
         to: ['oncall@example.com'],
-        tls: true
+        use_tls: false,
+        starttls: true
       }
     },
     {
@@ -52,10 +74,19 @@ function createAlertFixtureChannels() {
       enabled: true,
       cooldown_seconds: 0,
       has_secret: true,
+      secret_fields: ['device_key'],
       events: ['pki.alert', 'node.offline'],
       config: {
-        server: 'https://api.day.app',
-        group: 'NRE'
+        server_url: 'https://api.day.app',
+        group: 'NRE',
+        sound: 'alarm'
+      },
+      last_delivery: {
+        id: 104,
+        status: 'sent',
+        event_type: 'node.offline',
+        title: L('节点离线告警: us-west-02', 'Node Offline Alert: us-west-02'),
+        created_at: '2026-12-22T07:30:02Z'
       }
     }
   ]
@@ -64,11 +95,13 @@ function createAlertFixtureChannels() {
 function createAlertFixtureDeliveries() {
   return [
     {
-      id: 'del-101',
+      id: 101,
       channel_id: 'ch-webhook',
-      channel_name: 'Ops Webhook',
+      channel_name: 'Ops Feishu Bot',
       channel_type: 'webhook',
       event_type: 'node.recovered',
+      target_id: 'edge-hk-01',
+      severity: 'info',
       status: 'sent',
       attempts: 1,
       title: L('节点恢复在线: edge-hk-01', 'Node Recovered: edge-hk-01'),
@@ -76,14 +109,16 @@ function createAlertFixtureDeliveries() {
       affected_services: [
         { id: 2, name: L('Jellyfin 平滑切换', 'Jellyfin Cutover'), kind: 'web', entry_agent_id: 'edge-hk-01' }
       ],
-      created_at: '2026-12-16T09:42:10Z'
+      created_at: '2026-12-22T09:42:10Z'
     },
     {
-      id: 'del-102',
+      id: 102,
       channel_id: 'ch-webhook',
-      channel_name: 'Ops Webhook',
+      channel_name: 'Ops Feishu Bot',
       channel_type: 'webhook',
       event_type: 'cert.renewal_failed',
+      target_id: 'media.example.com',
+      severity: 'critical',
       status: 'failed',
       attempts: 3,
       title: L('证书续签失败: media.example.com', 'Certificate Renewal Failed: media.example.com'),
@@ -91,15 +126,17 @@ function createAlertFixtureDeliveries() {
       affected_services: [
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
-      error_message: 'POST https://hooks.ops.example.com/nre-alerts -> HTTP 502 Bad Gateway: upstream gateway timeout after 10000ms (attempt 3/3)',
-      created_at: '2026-12-16T09:15:44Z'
+      error_message: 'POST https://open.feishu.cn/open-apis/bot/v2/hook/... -> HTTP 502 Bad Gateway: upstream gateway timeout after 10000ms (attempt 3/3)',
+      created_at: '2026-12-22T09:15:44Z'
     },
     {
-      id: 'del-103',
+      id: 103,
       channel_id: 'ch-telegram',
       channel_name: 'SRE Telegram Group',
       channel_type: 'telegram',
       event_type: 'traffic.quota_warning',
+      target_id: 'edge-1',
+      severity: 'warning',
       status: 'sent',
       attempts: 1,
       title: L('流量配额预警: edge-1', 'Traffic Quota Warning: edge-1'),
@@ -108,14 +145,16 @@ function createAlertFixtureDeliveries() {
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'edge-1' },
         { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'edge-1' }
       ],
-      created_at: '2026-12-16T08:05:19Z'
+      created_at: '2026-12-22T08:05:19Z'
     },
     {
-      id: 'del-104',
+      id: 104,
       channel_id: 'ch-bark',
       channel_name: 'On-Call iPhone',
       channel_type: 'bark',
       event_type: 'node.offline',
+      target_id: 'us-west-02',
+      severity: 'critical',
       status: 'sent',
       attempts: 1,
       title: L('节点离线告警: us-west-02', 'Node Offline Alert: us-west-02'),
@@ -123,31 +162,123 @@ function createAlertFixtureDeliveries() {
       affected_services: [
         { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'us-west-02' }
       ],
-      created_at: '2026-12-16T07:30:02Z'
+      created_at: '2026-12-22T07:30:02Z'
+    },
+    {
+      id: 105,
+      channel_id: 'ch-webhook',
+      channel_name: 'Ops Feishu Bot',
+      channel_type: 'webhook',
+      event_type: 'service.backend_unhealthy',
+      target_id: 'service:1',
+      severity: 'warning',
+      status: 'suppressed',
+      attempts: 0,
+      title: L('服务后端异常: Emby 家庭影院', 'Service Backend Unhealthy: Emby Media'),
+      summary: L('维护静默窗口生效中，已跳过外部推送并留痕', 'Skipped external delivery while global maintenance mute was active'),
+      affected_services: [
+        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
+      ],
+      created_at: '2026-12-22T06:45:00Z'
     }
   ]
 }
 
+function emptyMute() {
+  return {
+    active: false,
+    muted_until: '',
+    reason: '',
+    remaining_seconds: 0,
+    updated_at: ''
+  }
+}
+
+function currentMuteResponse(mute) {
+  if (!mute?.active || !mute.muted_until) return emptyMute()
+  const remaining = Math.max(0, Math.ceil((new Date(mute.muted_until).getTime() - Date.now()) / 1000))
+  if (remaining <= 0) return emptyMute()
+  return {
+    active: true,
+    muted_until: mute.muted_until,
+    reason: mute.reason || '',
+    remaining_seconds: remaining,
+    updated_at: mute.updated_at || new Date().toISOString()
+  }
+}
+
 export function createFixtureState() {
-  return { alertChannels: createAlertFixtureChannels(), alertDeliveries: createAlertFixtureDeliveries() }
+  return {
+    alertChannels: createAlertFixtureChannels(),
+    alertDeliveries: createAlertFixtureDeliveries(),
+    alertMute: emptyMute(),
+    nextDeliveryId: 106
+  }
 }
 
 export function handleApi({ route, request, url, pathname, method, state, json }) {
-  if (pathname === '/alerts/channels' && method === 'GET') return json(route, { channels: state.alertChannels })
+  if (pathname === '/alerts/mute' && method === 'GET') {
+    return json(route, { ok: true, mute: currentMuteResponse(state.alertMute) })
+  }
+  if (pathname === '/alerts/mute' && method === 'PUT') {
+    const payload = request.postDataJSON() || {}
+    const now = Date.now()
+    let untilMs = now + 3600 * 1000
+    if (payload.muted_until) {
+      const parsed = new Date(payload.muted_until).getTime()
+      if (!Number.isNaN(parsed)) untilMs = parsed
+    } else if (Number(payload.duration_seconds) > 0) {
+      untilMs = now + Number(payload.duration_seconds) * 1000
+    }
+    state.alertMute = {
+      active: true,
+      muted_until: new Date(untilMs).toISOString(),
+      reason: String(payload.reason || '').trim(),
+      remaining_seconds: Math.max(0, Math.ceil((untilMs - now) / 1000)),
+      updated_at: new Date(now).toISOString()
+    }
+    return json(route, { ok: true, mute: currentMuteResponse(state.alertMute) })
+  }
+  if (pathname === '/alerts/mute' && method === 'DELETE') {
+    state.alertMute = emptyMute()
+    return json(route, { ok: true, mute: emptyMute() })
+  }
+  if (pathname === '/alerts/channels' && method === 'GET') {
+    return json(route, { ok: true, channels: state.alertChannels })
+  }
   if (pathname === '/alerts/channels' && method === 'POST') {
     const payload = request.postDataJSON() || {}
+    const secretFields = Object.keys(payload.secrets || {}).filter((k) => String(payload.secrets[k] || '').trim())
     const created = {
       id: `ch-${state.alertChannels.length + 1}`,
       name: payload.name || 'New Channel',
       type: payload.type || 'webhook',
       enabled: payload.enabled !== false,
       cooldown_seconds: Number(payload.cooldown_seconds || 0),
-      has_secret: Boolean(payload.secrets && Object.keys(payload.secrets).length),
+      has_secret: secretFields.length > 0,
+      secret_fields: secretFields,
       events: Array.isArray(payload.events) ? payload.events : [],
       config: payload.config || {}
     }
     state.alertChannels.push(created)
-    return json(route, { channel: created }, 201)
+    return json(route, { ok: true, channel: created }, 201)
+  }
+  if (pathname === '/alerts/channels/test' && method === 'POST') {
+    const payload = request.postDataJSON() || {}
+    const delivery = {
+      id: 0,
+      channel_id: payload.channel_id || '',
+      channel_name: payload.name || L('草稿渠道', 'Draft Channel'),
+      channel_type: payload.type || 'webhook',
+      event_type: 'alert.test',
+      severity: 'info',
+      status: 'sent',
+      attempts: 1,
+      title: L('测试告警通知', 'Test Alert Notification'),
+      summary: L('草稿配置连通性测试成功', 'Draft channel test delivered successfully'),
+      created_at: new Date().toISOString()
+    }
+    return json(route, { ok: true, delivery })
   }
   const alertChannelMatch = pathname.match(/^\/alerts\/channels\/([^/]+)$/)
   if (alertChannelMatch && method === 'PUT') {
@@ -155,10 +286,23 @@ export function handleApi({ route, request, url, pathname, method, state, json }
     const payload = request.postDataJSON() || {}
     const idx = state.alertChannels.findIndex((item) => item.id === id)
     if (idx !== -1) {
-      state.alertChannels[idx] = { ...state.alertChannels[idx], ...payload, id }
-      return json(route, { channel: state.alertChannels[idx] })
+      const existing = state.alertChannels[idx]
+      const nextSecretFields = new Set(existing.secret_fields || [])
+      for (const field of payload.clear_secrets || []) nextSecretFields.delete(field)
+      for (const [field, value] of Object.entries(payload.secrets || {})) {
+        if (String(value || '').trim()) nextSecretFields.add(field)
+      }
+      const secretFields = [...nextSecretFields]
+      state.alertChannels[idx] = {
+        ...existing,
+        ...payload,
+        id,
+        secret_fields: secretFields,
+        has_secret: secretFields.length > 0
+      }
+      return json(route, { ok: true, channel: state.alertChannels[idx] })
     }
-    return json(route, { channel: { ...payload, id } })
+    return json(route, { ok: true, channel: { ...payload, id } })
   }
   if (alertChannelMatch && method === 'DELETE') {
     const id = decodeURIComponent(alertChannelMatch[1])
@@ -170,11 +314,12 @@ export function handleApi({ route, request, url, pathname, method, state, json }
     const id = decodeURIComponent(alertTestMatch[1])
     const ch = state.alertChannels.find((item) => item.id === id)
     const delivery = {
-      id: `del-test-${Date.now()}`,
+      id: state.nextDeliveryId++,
       channel_id: id,
       channel_name: ch?.name || id,
       channel_type: ch?.type || 'webhook',
-      event_type: 'test',
+      event_type: 'alert.test',
+      severity: 'info',
       status: 'sent',
       attempts: 1,
       title: L('测试告警通知', 'Test Alert Notification'),
@@ -182,19 +327,76 @@ export function handleApi({ route, request, url, pathname, method, state, json }
       created_at: new Date().toISOString()
     }
     state.alertDeliveries.unshift(delivery)
-    return json(route, { delivery })
+    if (ch) {
+      ch.last_delivery = {
+        id: delivery.id,
+        status: delivery.status,
+        event_type: delivery.event_type,
+        title: delivery.title,
+        created_at: delivery.created_at
+      }
+    }
+    return json(route, { ok: true, delivery })
+  }
+  const retryMatch = pathname.match(/^\/alerts\/deliveries\/([^/]+)\/retry$/)
+  if (retryMatch && method === 'POST') {
+    const targetId = decodeURIComponent(retryMatch[1])
+    const original = state.alertDeliveries.find((item) => String(item.id) === targetId)
+    if (!original) return json(route, { ok: false, message: 'delivery not found' }, 404)
+    const ch = state.alertChannels.find((item) => item.id === original.channel_id)
+    if (!ch) return json(route, { ok: false, message: 'channel not found' }, 404)
+    if (!ch.enabled) return json(route, { ok: false, message: 'channel is disabled' }, 409)
+    const delivery = {
+      ...original,
+      id: state.nextDeliveryId++,
+      status: 'sent',
+      attempts: 1,
+      error_message: '',
+      created_at: new Date().toISOString()
+    }
+    state.alertDeliveries.unshift(delivery)
+    ch.last_delivery = {
+      id: delivery.id,
+      status: delivery.status,
+      event_type: delivery.event_type,
+      title: delivery.title,
+      created_at: delivery.created_at
+    }
+    return json(route, { ok: true, delivery })
   }
   if (pathname === '/alerts/deliveries' && method === 'GET') {
     const statusFilter = (url.searchParams.get('status') || '').trim()
     const channelFilter = (url.searchParams.get('channel_id') || '').trim()
     const eventFilter = (url.searchParams.get('event_type') || '').trim()
-    const deliveries = state.alertDeliveries.filter((item) => {
+    const serviceFilter = (url.searchParams.get('service_id') || '').trim()
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+    const from = (url.searchParams.get('from') || url.searchParams.get('since') || '').trim()
+    const to = (url.searchParams.get('to') || url.searchParams.get('until') || '').trim()
+    const page = Math.max(1, Number(url.searchParams.get('page')) || 1)
+    const pageSize = Math.min(200, Math.max(1, Number(url.searchParams.get('page_size') || url.searchParams.get('limit')) || 50))
+    const matched = state.alertDeliveries.filter((item) => {
       if (statusFilter && item.status !== statusFilter) return false
       if (channelFilter && item.channel_id !== channelFilter) return false
       if (eventFilter && item.event_type !== eventFilter) return false
+      if (serviceFilter && !(item.affected_services || []).some((svc) => String(svc.id) === serviceFilter)) return false
+      if (from && item.created_at < from) return false
+      if (to && item.created_at > to) return false
+      if (q) {
+        const hay = `${item.title || ''} ${item.summary || ''} ${item.target_id || ''} ${item.error_message || ''} ${item.channel_name || ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
       return true
     })
-    return json(route, { deliveries })
+    const start = (page - 1) * pageSize
+    const deliveries = matched.slice(start, start + pageSize)
+    return json(route, {
+      ok: true,
+      deliveries,
+      total: matched.length,
+      page,
+      page_size: pageSize,
+      has_more: start + deliveries.length < matched.length
+    })
   }
   if (pathname === '/alerts/deliveries' && method === 'DELETE') {
     const deleted = state.alertDeliveries.length
@@ -212,11 +414,29 @@ export const steps = [
       await open('/notifications', L('通知中心', 'Notification Center'))
       await page.locator('[data-testid="alert-channel-card"]').first().waitFor({ timeout: 8000 })
       await capture('notifications')
+
+      // Global temporary mute dialog & active mute banner
+      await page.locator('[data-testid="alert-mute-btn"]').click()
+      await page.locator('[data-testid="mute-confirm-btn"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="mute-reason-input"] input').fill(
+        L('边缘节点例行升级维护', 'Scheduled edge node upgrade maintenance')
+      )
+      await capture('notifications-mute-dialog')
+      await page.locator('[data-testid="mute-confirm-btn"]').click()
+      await page.locator('[data-testid="alert-mute-banner"]').waitFor({ timeout: 4000 })
+      await capture('notifications-muted')
+      await page.locator('[data-testid="alert-unmute-btn"]').click()
+      await page.locator('[data-testid="alert-mute-banner"]').waitFor({ state: 'hidden', timeout: 4000 })
+
+      // Create channel workbench drawer with Webhook robot preset
       await page.locator('[data-testid="alert-create-btn"]').click()
       await page.locator('[data-testid="alert-channel-drawer"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="webhook-preset-card"][data-preset="feishu"]').click()
       await capture('notifications-create')
       await closeDialog()
-      await page.locator('[data-testid="alert-delivery-row"]').nth(1).click()
+
+      // Failed delivery detail inspector drawer
+      await page.locator('[data-testid="alert-delivery-row"].alert-delivery-row--failed').first().click()
       await page.locator('[data-testid="delivery-detail-drawer"]').waitFor({ timeout: 4000 })
       await capture('notifications-delivery-detail')
       await closeDialog()

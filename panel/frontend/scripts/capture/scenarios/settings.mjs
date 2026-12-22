@@ -114,22 +114,57 @@ export const steps = [
   {
     name: 'mcp-settings',
     order: 905,
-    async run({ page, capture, open, L }) {
+    async run({ page, capture, open, closeDialog, L }) {
       await open('/settings?tab=mcp', L('系统设置', 'System Settings'))
       if (!await page.locator('script[src$="/@vite/client"]').count()) return
-      await page.getByTestId('mcp-switch').getByRole('switch').press('Space')
-      const add = page.getByTestId('mcp-add')
-      await page.getByTestId('settings-mcp').locator('summary').first().press('Enter')
+      await page.getByTestId('mcp-hero-card').waitFor({ timeout: 8000 })
+      const mcpSwitch = page.getByTestId('mcp-switch').getByRole('switch')
+      if ((await mcpSwitch.getAttribute('aria-checked')) !== 'true') {
+        await mcpSwitch.click()
+      }
       await capture('mcp-settings')
-      await add.press('Enter')
-      await page.getByTestId('mcp-name').locator('input').fill('Codex')
+
+      // Interactive multi-client connection wizard
+      const wizard = page.getByTestId('mcp-connect-wizard')
+      await wizard.scrollIntoViewIfNeeded()
+      await wizard.locator('[data-test="mcp-wizard-tab-cursor"]').click()
+      await capture('mcp-connect-wizard')
+
+      // 20-tool capability catalog & prompt starters
+      const catalog = page.getByTestId('mcp-tool-catalog')
+      await catalog.scrollIntoViewIfNeeded()
+      await capture('mcp-tool-catalog')
+
+      // Wide visual authorization builder drawer (role preset + service selector + auto-fill boundaries)
+      const add = page.getByTestId('mcp-add')
+      await add.scrollIntoViewIfNeeded()
+      await add.click()
+      const grantDrawer = page.getByTestId('mcp-grant-drawer')
+      await grantDrawer.waitFor({ timeout: 4000 })
+      await grantDrawer.locator('.mcp-picker__option').first().waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-name').locator('input').fill('Codex Diagnostics')
+      await page.getByTestId('mcp-preset-diagnostics').click()
       await page.getByTestId('mcp-service_ids').locator('input').fill('1, 2')
+      const autoFill = page.getByTestId('mcp-autofill-boundaries')
+      await autoFill.click()
       await capture('mcp-new-grant')
-      await page.getByTestId('mcp-grant-save').press('Enter')
+      await page.getByTestId('mcp-grant-save').click()
       // Never capture a one-time credential.
-      await page.getByTestId('mcp-forget').press('Enter')
-      await page.getByTestId('mcp-restrict').waitFor()
+      await page.getByTestId('mcp-forget').waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-forget').click()
+      await page.getByTestId('mcp-issued').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
+      await page.getByTestId('mcp-clients-card').scrollIntoViewIfNeeded()
+      await page.getByTestId('mcp-restrict').first().waitFor({ timeout: 4000 })
       await capture('mcp-clients')
+
+      // Structured audit detail drawer (prefer rich service_update diff row)
+      const richInspect = page.getByTestId('mcp-audit-row-aud_001').getByTestId('mcp-audit-inspect')
+      const inspectBtn = (await richInspect.count()) ? richInspect : page.getByTestId('mcp-audit-inspect').first()
+      await inspectBtn.scrollIntoViewIfNeeded()
+      await inspectBtn.click()
+      await page.getByTestId('mcp-audit-detail-drawer').waitFor({ timeout: 4000 })
+      await capture('mcp-audit-detail')
+      await closeDialog()
     }
   },
   {
