@@ -27,10 +27,12 @@ go test -short ./...
 ```bash
 cd panel/frontend
 npm ci
-npm run dev     # Vite dev server proxying /panel-api to the control plane
+npm run dev     # Vite development server
 npm test        # Vitest unit & behavior suite
 npm run build   # Production bundle
 ```
+
+With Vite running, use `npm run capture:ui` in another terminal under `panel/frontend`. Inspect both themes and responsive layouts. Label screenshots as sample data and remove real credentials. Verify the actual control plane and agents separately.
 
 ## Go Agent
 

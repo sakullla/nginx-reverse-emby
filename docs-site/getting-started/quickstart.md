@@ -1,131 +1,71 @@
 ---
-description: 在 VPS 上部署 Nginx-Reverse-Emby，通过服务中心向导发布第一个网站服务（HTTP/HTTPS）和第一个端口服务（TCP/UDP），并完成客户端连通性验证。
+title: 发布第一个服务
+description: 按自己的网络选择网站或端口路线，从登录面板到在另一台设备上验证访问。
 ---
 
-# 快速开始：发布第一个网站与端口服务
+# 发布第一个服务
 
-本指南带你完成最小闭环：部署控制面 → 登录面板 → 通过 **服务中心** 发布一个 **网站服务（HTTP/HTTPS）** 和一个 **端口服务（TCP/UDP）**。单机部署使用内置 `local` 节点即可开始；跑通后再按需加入远程节点、配置多跳 Relay 或安装官方插件。
+只做你需要的那一项。文中的域名、IP 和端口均为示例，请换成自己的。截图使用示例数据，实际设备名称与状态会不同。
 
-如果你主要发布 Emby / Jellyfin，可配合 [Emby / Jellyfin 媒体服务指南](../guides/emby-jellyfin.md) 完成登录、播放和拖动进度验收。
-
-## 准备清单
-
-| 准备项 | 示例与要求 |
+| 你手里有什么？ | 走哪条路线？ |
 | --- | --- |
-| 运行 Docker 的服务器 | Linux VPS（Host 网络）或支持 Docker Compose 的机器（Bridge 模式） |
-| 网站入口域名 | 例如 `app.example.com`，DNS 已解析到入口节点；放行 TCP `80` / `443`（如需 HTTP/3 再放行 UDP `443`） |
-| 后端服务地址 | 网站后端如 `http://127.0.0.1:8096` 或 `https://origin.example.net`；端口后端如 `127.0.0.1:25565` |
+| 一个已能打开的网址，想用自己的域名访问 | [发布网站](#website) |
+| 一台运行 Emby 或 Jellyfin 的机器 | [发布媒体库并测试播放](../guides/emby-jellyfin.md) |
+| 游戏服的 IP、端口和协议，没有域名也可以 | [转发端口](#port) |
 
-::: tip 私网与 `localhost` 地址说明
-如果后端运行在家里内网（`192.168.x.x` 或 `127.0.0.1`）且公网 VPS 无法直连，请先在内网机器上接入一个 Agent，然后在向导里把 **服务侧节点** 选为该内网节点——系统会自动把 `127.0.0.1` / 私网地址解释为服务侧节点本地网络，并自动建立单跳 Relay，绝不会误接到入口节点自身的 localhost。
-:::
+## 先登录面板 {#login}
 
-## 第一步：部署并登录
+还没有面板？选择 [Linux 主机](./deploy.md#linux)、[Windows 原生](./deploy.md#windows) 或 [Docker Bridge](./deploy.md#bridge) 安装，完成后回到这里。旧版本升级请先看[迁移指南](../operations/upgrade-service-center.md)。
 
-### 方式 A：Linux VPS 一键脚本（推荐，Host 网络）
+- **看到首次设置**。从 Windows 安装摘要或 Bridge 容器日志找到一次性安装码，完成设置，安全保存生成的访问令牌。
+- **看到登录页**。输入安装时保存的访问令牌。Linux 脚本输出为 `Panel token`。临时 HTTP 模式请用脚本输出的 SSH 隧道和完整本地网址，保留随机路径。
+- **打不开或令牌无效**。[按症状检查登录](../operations/troubleshooting.md#login)。请勿把凭据发到聊天、工单或截图中。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
-```
+![登录页的访问令牌输入框](/screenshots/panel-login.png)
 
-脚本会创建目录、生成随机令牌并启动控制面及内置 `local` 节点。提示填写的域名是 **面板域名**（如 `panel.example.com`），请与后续业务域名分开：
+进入概览后，从引导选择场景，或打开**服务**新建。单机通常已有 `local` 节点。没有在线节点时，先到[节点管理](../guides/agents.md)接入或恢复节点。可以跳过引导，之后在帮助里重新打开。
 
-- 已有面板域名：确保 DNS 指向 VPS 后填入；Cloudflare Token 可选（跳过则使用 HTTP-01）。
-- 暂时没有面板域名：直接回车，先按脚本提示的临时地址或 SSH 隧道登录，随后再为面板配置 HTTPS。
+![概览展示节点和服务状态](/screenshots/panel-dashboard.png)
 
-### 方式 B：Bridge 端口映射 + Web 初始化向导
+## 路线 A · 发布网站 {#website}
 
-适合 Docker Desktop（macOS / Windows）或不希望使用 `network_mode: host` 的环境：
+假设你在 Linux 服务器上已能打开 `http://127.0.0.1:3000`，希望访客使用 `https://app.example.com`。
 
-```bash
-mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
-curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
-mkdir -p data
-docker compose -f docker-compose.bridge.yaml up -d
-```
+1. **准备域名**。在 DNS 服务商处把 `app.example.com` 指向接收访问的服务器。检查 A 和已有的 AAAA 记录。在云安全组和主机防火墙放行 TCP 443，默认 HTTP 验证还需 TCP 80。`panel.example.com` 留给管理面板。没有域名时先完成本地部署，或使用下方的端口路线处理非网站流量。
+2. **选择发布网站**。在“应用现在的地址”填写带协议的原网址。在“对外访问域名”选择 HTTPS 并填写 `app.example.com`。两处不要都填新域名。
+3. **检查从哪台机器连接**。本例为同机 Host 网络，可用 `local`。容器或跨机器部署按[地址对照表](#address)调整。运行可用的后端和 DNS 检查，修正报错后再继续。
 
-当 `data/` 为空且未设置 `API_TOKEN` / `MASTER_REGISTER_TOKEN` 时，控制面会自动进入首次初始化向导，在容器日志打印一次性安装码：
+![网站表单中的原网址和对外域名](/screenshots/panel-service-wizard-web.png)
 
-```bash
-docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
-```
+4. **预览后再发布**。核对从新域名到原网址的路径、证书安排和跳转。预览通过后确认发布。若在等待签发，到**证书**查看进度。如有错误，先[处理验证问题](../operations/troubleshooting.md#certificate)，再重试原服务。
 
-访问 `http://<宿主机 IP>:8080`，输入一次性安装码即可生成登录令牌并完成 Secret Vault 初始化。更多部署选项见 [部署指南](./deploy.md)。
+![发布前核对连接路径与证书](/screenshots/panel-service-wizard-confirm.png)
 
-![登录面板](/screenshots/panel-login.png)
+**怎样算成功？** 等待节点应用配置，手机关闭 Wi-Fi，用移动数据打开新网址。浏览器证书应有效，且能完成原网站的实际操作。看到登录页后还可以试一次登录。若登录的是媒体库，请再[测试播放与拖动](../guides/emby-jellyfin.md)。[打不开网站或返回 502](../operations/troubleshooting.md#website)
 
-登录后会进入 **概览** 页；如果是全新安装，页面顶部会展示 **新手引导清单**（检查在线节点 → 发布第一个服务 → 验证访问），你可以直接按清单推进，也可以随时跳过并在帮助入口重新打开。
+## 路线 B · 转发端口 {#port}
 
-![仪表盘首页](/screenshots/panel-dashboard.png)
+假设同一台 Linux 服务器上的游戏服已监听 TCP `25565`。朋友连接的是另一个空闲端口 `25566`，无需域名。只有游戏本身确实使用 TCP 时才照此选择。
 
-## 第二步：发布第一个网站服务（HTTP / HTTPS）
+1. **确认游戏服可用**。先按原地址加入游戏。记下实际协议、目标机器和端口。
+2. **选择转发端口**。选择单端口、TCP，对外端口填 `25566`，目标主机填 `127.0.0.1`，目标端口填 `25565`。若目标合并为一栏，填写 `127.0.0.1:25565`。跨机时按[地址对照表](#address)调整。
+3. **开放入口**。在云防火墙和主机上允许玩家连接 TCP `25566`。使用 Bridge 时，先按[端口映射说明](./deploy.md#bridge)增加 `25566:25566/tcp`。其他游戏若需要 UDP，还需选择并映射对应协议。
 
-点击左侧导航 **服务 → 发布服务**（或访问 `/services/new`），进入全屏创建向导：
+![端口表单中的对外端口与目标主机](/screenshots/panel-service-wizard-port.png)
 
-1. **类型与模板**：选择 **发布网站（HTTP / HTTPS）**，可按需点选场景模板（例如「Emby / Jellyfin 媒体库」「NAS / 内网 Web 后台」「网站 / 博客 / API」或「自定义网站服务」）。
-2. **后端与节点**：
-   - **入口节点**：单机选择 `local`（多节点选面向公网的入口节点）。
-   - **服务侧节点**：单机留空（与入口节点相同）；跨节点访问内网后端时选择能访问后端的节点。
-   - **后端地址**：填写完整协议和端口，例如 `http://127.0.0.1:8096`（Bridge 模式下访问宿主机可用 `http://host.docker.internal:8096`）。
-3. **访问入口**：
-   - **访问地址**：协议选 `https://`，域名填 `app.example.com`。
-   - **服务名称**：可选，留空默认使用访问域名。
-4. **路径与 HTTPS**：
-   - 保持 **连接路径模式 = 自动判断**。系统会根据节点和可达性决定直连或自动创建/复用单跳 Relay 监听器。
-   - 选择 `https://` 入口时，系统默认开启 **自动准备 HTTPS 证书** 与 **HTTP → HTTPS 自动跳转（301）**；`pass_proxy_headers` 默认关闭（如需向后端透传 `X-Forwarded-*` / `X-Real-IP`，可在高级设置或详情页的 **设置** 中开启）。
-5. **确认计划**：点击 **预览计划并继续**。控制面会实时试算（不落库），展示将使用的访问路径、Relay 监听器计划（直连时不创建监听器）、证书复用/签发计划，并允许在确认页直接调整 **HTTP → HTTPS 跳转**。确认无误后点击 **确认并发布服务**。
-6. **提交进度**：观察各节点从 **待生效** 变为 **运行中**。完成后点击 **查看服务详情**，在 **概览** 标签直接打开或复制访问地址。
+4. **核对并发布**。检查入口为 `25566`、后端为 `25565`，确认后等待节点应用。若端口已被占用，请另选空闲入口端口，同步调整映射和防火墙。
 
-![发布网站服务向导](/screenshots/panel-service-wizard-web.png)
+**怎样算成功？** 朋友从另一网络使用游戏客户端连接 `公网IP:25566`，能够真正进入游戏。TCP 连接测试仅能说明端口是否接受连接，UDP 需要用对应客户端收发实际数据。[端口不通怎么办](../operations/troubleshooting.md#port)
 
-![确认发布计划](/screenshots/panel-service-wizard-confirm.png)
+## 应用现在的地址怎么填？ {#address}
 
-### 从客户端验证网站服务
+从**连接应用的节点**看地址。`127.0.0.1` 始终指发起连接的机器或容器。下面用媒体库的 `8096` 举例。
 
-在浏览器打开 `https://app.example.com`，确认页面正常加载且证书有效；回到服务详情页 **概览**，可以点击 **我已从客户端确认可访问** 记录真实客户端验证结果（系统会将其与节点侧自动探测分开展示）。
+| 应用在哪里 | 目标地址和检查方法 |
+| --- | --- |
+| 与 Windows 原生节点或 Linux Host 节点同机 | `http://127.0.0.1:8096`，先在该机打开 |
+| 在 Bridge 容器的宿主机 | `http://host.docker.internal:8096`，确认宿主应用接受容器连接 |
+| 在同一 Docker 网络的另一容器 | `http://jellyfin:8096`，将 `jellyfin` 换成实际服务名 |
+| 在家中，云服务器无法直接连接 | [加入家庭节点](../guides/agents.md)，选择它访问家庭地址，如 `http://192.168.1.20:8096`。核对入口能否连到 [Relay 监听端口](../guides/relay.md)。若仅能从家中向外建立连接，评估[反向穿透](../guides/plugins.md#reverse-l4) |
 
-如果打不开，可在入口节点执行只读连通性检查（不修改配置、不下载正文）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/check-proxy.sh -o check-proxy.sh
-sh check-proxy.sh --upstream http://127.0.0.1:8096 --frontend https://app.example.com
-```
-
-也可在服务详情页切到 **诊断** 标签运行在线诊断。
-
-## 第三步：发布第一个端口服务（TCP / UDP）
-
-端口服务用于转发 SSH、游戏服务器、数据库、TLS 按域名透传或代理入口等非 Web 流量。点击 **服务 → 发布服务**：
-
-1. **类型与模板**：选择 **转发端口（TCP / UDP）**，例如点选 **游戏服务器（TCP 单端口）** 或 **SSH 远程管理（TCP）** 模板。
-2. **后端与节点**：选择 **入口节点**（如 `local`）、**服务侧节点**（单机留空），填写后端主机与端口（例如 `127.0.0.1` 与 `25565`）。
-3. **访问入口**：
-   - 选择 **传输协议**（`TCP` 或 `UDP`）和 **接入模式**（新手选 **单端口转发**；也支持连续端口段、TLS 按域名分流和代理入口）。
-   - 填写 **监听地址**（默认 `0.0.0.0`）与 **对外端口**（例如 `25565`）。
-4. **路径与高级设置**：保持默认 **自动判断**（TCP 会执行真实连接探测决定直连或 Relay；UDP 无法自动探测，默认直连并给出明确提示，如需中继可手动选 Relay）。
-5. **确认计划并发布**：核对预览计划后点击 **确认并发布服务**。
-
-![发布端口服务向导](/screenshots/panel-service-wizard-port.png)
-
-### 从外部客户端验证端口服务
-
-::: warning 防火墙与端口映射
-节点侧配置生效不代表公网防火墙已放行该端口。Host 模式下请确认云安全组和系统防火墙放行对应 TCP/UDP 端口；Bridge 模式下还需要在 `docker-compose.bridge.yaml` 的 `ports:` 中映射对应端口。
-:::
-
-在你的本地电脑用真实客户端测试（示例以 TCP `25565` 为例）：
-
-```bash
-nc -vz <入口节点公网 IP 或域名> 25565
-```
-
-对于 TCP 端口服务，也可以直接在服务详情页的 **诊断** 标签运行探测。
-
-## 下一步
-
-- [服务中心总览](../guides/services.md) — 了解服务状态、详情页各标签、入口切换与安全删除
-- [网站服务指南](../guides/services-web.md) / [端口服务指南](../guides/services-port.md) — 深入场景配置
-- [部署指南](./deploy.md#给面板自身启用-https) — 为面板自身发布 HTTPS 自代理服务
-- [节点管理](../guides/agents.md) — 加入 Linux / macOS / Windows 远程节点
-- [官方插件生态](../guides/plugins.md) — 安装 WAF、IP 策略、速率限制与多 DNS 凭证中心
-- 正在从旧版规则体系升级？请先阅读 [服务中心升级与迁移指南](../operations/upgrade-service-center.md)
+**节点在线**说明可以和面板通信。配置生效、后端探测通过、用户从外部能访问仍需分别确认。详情页可查看进度、诊断和日志，客户端实测后再记录验证结果。

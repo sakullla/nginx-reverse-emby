@@ -1,52 +1,97 @@
-# 部署指南
+# 安装与登录
 
-推荐用 Docker Compose 部署，它会自动拉起控制面容器，并内置一个 `local` Agent。你不需要额外安装 Nginx。
+先选与你的主机相符的一种方法。每种方法都带一个 `local` 节点，可直接处理同机流量，不需要额外安装 Nginx 或 Agent。
 
-## 新手一键部署
+| 使用环境 | 建议路线 | 首次进入 |
+| --- | --- | --- |
+| Linux 服务器，能使用 Docker Host 网络 | [脚本安装](#linux) | 用脚本输出的 Panel token 登录 |
+| Windows 电脑或服务器，不装 Docker | [Windows 原生](#windows) | 用终端的 Setup Code 初始化 |
+| Docker Desktop 或需要限定端口 | [Bridge Compose](#bridge) | 用容器日志中的一次性安装码初始化 |
+| 手动管理环境变量的 Linux 主机 | [手动 Host Compose](#manual) | 使用自备的 `API_TOKEN` |
 
-在 VPS 上执行：
+已有运行中的实例请先[备份](../operations/backup-restore.md)，并核对[升级说明](../operations/upgrade-service-center.md)。首次安装与升级使用不同步骤。以下示例域名、IP 和主机账户都要替换为自己的值。
 
-```bash
+## Linux 服务器安装 {#linux}
+
+在服务器的 SSH 终端执行。没有面板域名时，先用云防火墙限制公网访问 TCP `8080`，脚本的临时 HTTP 模式会监听 `0.0.0.0:8080`。已占用 TCP 80 或 443 的机器请先核对现有服务和入口安排。
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
 ```
 
-脚本会创建 `nginx-reverse-emby/` 目录，下载 `docker-compose.yaml`，生成 `.env` 随机 token，创建 `data/` 并启动服务。如果系统还没有 Docker Compose，脚本会询问后自动安装。
+1. **域名**。有域名时填写已指向入口机器的管理域名，如 `panel.example.com`。发布媒体库时另用 `media.example.com`。脚本会尝试创建面板自己的 HTTPS 服务，因此首次登录可能已有一条服务。没有域名可留空，临时地址含随机路径。
+2. **签发证书**。跳过 Cloudflare 凭据时使用 HTTP-01，入口需能接收公网 TCP 80，访问 HTTPS 需要 TCP 443。使用 Cloudflare 时，给对应区域的 API Token 授予区域读取、DNS 读取和编辑权限，避免使用 Global API Key。
+3. **保存结果**。安装完成后妥善保存完整地址和 `Panel token`。后者是管理登录凭据。`MASTER_REGISTER_TOKEN` 用于节点注册，请勿发给访客。
+4. **打开面板**。证书有效时直接打开打印的 HTTPS 地址。若显示临时 HTTP、证书等待或 HTTP 后备，请先用下方的 SSH 隧道。
 
-交互尽量压成两步：
+在**自己的电脑**上按安装输出建立 SSH 隧道。下例将 `user@server.example.com` 换成你的 SSH 登录目标。
 
-1. **面板域名**：DNS 已指向本机则填入；直接回车 = 临时 HTTP（生成随机 `NRE_PANEL_PUBLIC_PATH`）。
-2. **Cloudflare API Token**（可选）：粘贴后启用 DNS-01 并在线校验；直接回车跳过，改用 HTTP-01（需 80/443 公网可达）。
-
-有域名时脚本会写入 `NRE_PUBLIC_URL=https://面板域名`，并尽量创建一个 `https://面板域名 -> http://127.0.0.1:8080` 的网站自代理服务。Cloudflare Token 权限需要：`区域 / 区域 / 读取`、`区域 / DNS / 读取`、`区域 / DNS / 编辑`；不要用 Global API Key。随机路径不能替代 token 和 HTTPS，只适合临时部署。
-
-可选参数：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh -s -- \
-  --dir nginx-reverse-emby \
-  --public-url https://panel.example.com \
-  --cf-token YOUR_CF_TOKEN \
-  --yes
+```sh
+ssh -L 8080:127.0.0.1:8080 user@server.example.com
 ```
 
-完整选项：`--dir`、`--image`、`--timezone`、`--public-url`、`--cf-token`、`--non-interactive`（关闭所有提问，用于 CI/cron）、`--yes`（跳过部署前确认）。等价环境变量：`API_TOKEN`、`MASTER_REGISTER_TOKEN`、`CF_TOKEN`、`ACME_DNS_PROVIDER`、`NRE_NONINTERACTIVE=1`。交互提问优先从 `/dev/tty` 读取，所以 `curl ... | sh` 仍能在 SSH 终端里正常弹出提问。
+保持终端打开，复制“本机备用”下的完整网址。若有 `/panel-…` 路径，访问根目录可能打不开。SSH 隧道不会关闭外部监听，仍应限制公网 HTTP 访问。进入概览后[发布一个服务](./quickstart.md)。
 
-## Bridge 端口映射部署与 Web 初始化向导
+::: details 安装目录与无人值守参数
+脚本默认在 `nginx-reverse-emby/` 下保存 `docker-compose.yaml`、`.env` 和 `data/`。同目录再次执行前先核对原配置，脚本会复用已保存的设置和令牌。交互提示优先使用 `/dev/tty`。
 
-如果宿主机（如 Docker Desktop、云容器平台或需要严格端口隔离的服务器）不适合 `network_mode: host`，请使用仓库内置的 `docker-compose.bridge.yaml`：
+```sh
+curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh -s -- --domain panel.example.com --yes --non-interactive
+```
 
-```bash
-mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
-curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
-mkdir -p data
+`--domain` 用于面板自代理。已有外部 HTTPS 反代时，改用 `--public-url https://panel.example.com`，外部反代需转到本机 `127.0.0.1:8080`。其他参数包括 `--dir`、`--image`、`--timezone`、`--cf-token`、`--non-interactive` 和 `--yes`。可通过运行环境提供 `API_TOKEN`、`MASTER_REGISTER_TOKEN`、`CF_TOKEN`、`ACME_DNS_PROVIDER`、`NRE_DOMAIN`、`NRE_NONINTERACTIVE=1`，避免把凭据直接写入命令历史。
+:::
+
+## Windows 原生安装 {#windows}
+
+支持 amd64 和 arm64。在新的工作目录中打开管理员 PowerShell。以下命令下载脚本并安装开机启动的服务，管理端口仅本机可直接访问。
+
+```powershell
+Invoke-WebRequest 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1' -OutFile .\deploy-panel.ps1
+.\deploy-panel.ps1 -InstallService -ListenAddr '127.0.0.1:8080' -SkipFirewall
+```
+
+若系统阻止运行脚本，先检查来源和脚本内容，按所在环境的脚本执行策略操作。也可以使用 [Bridge 方案](#bridge)。
+
+1. 在这台 Windows 机器上打开打印的 **Web UI URL**，通常是 `http://127.0.0.1:8080`。
+2. 在首次设置输入 **Setup Code**。若终端没有显示，查看安装摘要中 **Log File** 指向的日志。已有实例用保存在本机的面板令牌登录。
+3. 保存生成的访问令牌，进入概览，[选择要发布的服务](./quickstart.md)。需要外部访问时单独放行业务端口。`-SkipFirewall` 不会添加入站规则，管理端口和服务端口相互独立。
+
+::: details 服务、计划任务与升级
+管理员服务默认数据目录为 `%ProgramData%\nre-panel`。普通用户会使用登录后启动的计划任务，默认目录为 `%LOCALAPPDATA%\nre-panel`。安装时也可指定 `-InstallTask`。实际值以 **Data Dir** 为准。已有 `panel.env` 的安装会沿用原配置。
+
+在原安装账户和目录中运行 `.\deploy-panel.ps1 -Upgrade` 升级。卸载使用 `.\deploy-panel.ps1 -Uninstall`，默认保留数据。`-PurgeData` 会清除数据，请先备份。网速受限时从 [Releases](https://github.com/sakullla/nginx-reverse-emby/releases) 下载对应架构的压缩包，对照 `SHA256SUMS.txt` 核验后解压，保留脚本、程序和清单在同一目录，再运行上面的安装命令第二行。
+
+本地运维可用安装摘要列出的命令。以下示例适用于默认管理员目录，`status` 可替换成 `logs` 或 `diagnose`。
+
+```powershell
+& "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" status
+```
+
+`-ConfigureFirewall` 允许管理员创建 `NRE-Panel-*` 入站规则，不能与 `-SkipFirewall` 同用。若端口被占用，使用 `Get-NetTCPConnection -State Listen` 或 `netsh http show servicestate` 检查。若端口拒绝绑定，检查 `netsh interface ipv4 show excludedportrange protocol=tcp` 中的保留端口。需要 Linux 进程沙箱的插件请使用 Linux 节点。
+:::
+
+## Bridge 端口映射 {#bridge}
+
+下面的命令在装有 Docker Compose 的主机上用 POSIX shell 执行。请使用新目录。Windows 可在配置好 Docker Desktop 集成的 WSL 终端运行。
+
+```sh
+mkdir nginx-reverse-emby && cd nginx-reverse-emby
+curl -fsSLO https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
+mkdir data
+```
+
+**启动前编辑 `docker-compose.bridge.yaml`**。把 `ports` 下的第一条面板端口映射改为 `"127.0.0.1:8080:8080"`，容器内仍监听 `0.0.0.0`。保留 HTTP 80 和 HTTPS 443 的映射。若要发布示例游戏端口，在同一个 `ports` 列表新增 `- "25566:25566/tcp"`，UDP 游戏按需另加 UDP 映射。映射的目标是入口监听端口，不是游戏进程端口。
+
+```sh
+docker compose -f docker-compose.bridge.yaml config -q
 docker compose -f docker-compose.bridge.yaml up -d
+docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
 ```
 
-Bridge 模板的关键特性：
+配置检查报错时先修复缩进或映射。启动后在宿主机打开 `http://127.0.0.1:8080`，远程主机请用上述 SSH 隧道。输入最新安装码，保存生成的访问令牌。[接着发布第一个服务](./quickstart.md)。
 
-- 默认映射面板端口 `${PANEL_PORT:-8080}:8080`、HTTP `${HTTP_PORT:-80}:80`、HTTPS `${HTTPS_PORT:-443}:443/tcp` 以及 HTTP/3 QUIC `${HTTPS_PORT:-443}:443/udp`（如需额外的端口服务或 Relay 监听端口，可在 `ports` 中按需补充，例如 `"10000-10010:10000-10010/tcp"`）。
-- 容器内设置 `PANEL_BACKEND_HOST: 0.0.0.0`，使端口映射生效；生产暴露时建议将宿主映射改为 `127.0.0.1:8080:8080` 或经 HTTPS 反代访问。
-- 内置 `extra_hosts: ["host.docker.internal:host-gateway"]`，服务后端可直接填写 `http://host.docker.internal:<端口>` 访问宿主机服务。
+内置 `host.docker.internal:host-gateway` 映射可用于访问宿主应用。应用必须允许来自容器的连接。每次添加业务端口或 Relay 监听端口后，重新执行 `docker compose -f docker-compose.bridge.yaml up -d`，并核对主机和云防火墙。
 
 ### 首次启动 Web 初始化向导（Setup Mode）
 
@@ -72,7 +117,7 @@ docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
 仓库自带的 `docker-compose.yaml`（Host 模式）默认对 `API_TOKEN` 与 `MASTER_REGISTER_TOKEN` 使用 `${VAR:?...}` 必填插值，直接留空会被 Docker Compose 拒绝启动。希望零环境变量进入 Web 初始化向导的用户请直接使用 `docker-compose.bridge.yaml`（使用 `${VAR:-}`），或在自行维护的 Host Compose 中将 `:?` 改为 `:-`。
 :::
 
-## Host 网络手动部署
+## Host 网络手动部署 {#manual}
 
 ### 创建目录和下载配置
 
@@ -90,9 +135,9 @@ nginx-reverse-emby/
 └── data/                  # 数据持久化目录
 ```
 
-## 配置环境变量
+### 配置环境变量
 
-编辑 `docker-compose.yaml` 的 `environment` 部分：
+在同目录新建 `.env`，分别用 `openssl rand -hex 32` 生成两个不同的随机值写入 `API_TOKEN` 和 `MASTER_REGISTER_TOKEN`，再执行 `chmod 600 .env`。以下为 `docker-compose.yaml` 中的配置示例，按需调整。
 
 ```yaml
 environment:
@@ -131,7 +176,7 @@ volumes:
 
 先执行 `mkdir -p ./secrets/nre-pki && chmod 700 ./secrets/nre-pki`；若已有 key，再执行 `chmod 600 ./secrets/nre-pki/master.key`。目录必须对容器进程可写，不能改成 `:ro` 单文件挂载或不可变 secret projection，因为 protected restore 会暂存并原子替换 key。恢复后不要让外部同步器回写旧 key。默认兼容模式允许旧 Agent 继续访问 8080 上的控制 API。启用后量子自动迁移时，Agent 沿用现有面板地址。 [内部 PKI 升级与运维](../operations/internal-pki.md#远程-agent-后量子切换)
 
-## 启动服务
+### 启动服务
 
 ```bash
 docker compose up -d      # 启动
@@ -142,10 +187,10 @@ docker compose logs -f     # 实时日志（Ctrl+C 退出）
 默认 Compose 只监听 `127.0.0.1:8080`。首次登录从本机开一条 SSH 隧道：
 
 ```bash
-ssh -L 8080:127.0.0.1:8080 root@<VPS IP>
+ssh -L 8080:127.0.0.1:8080 user@server.example.com
 ```
 
-然后浏览器访问 `http://127.0.0.1:8080`，输入 `API_TOKEN` 登录后即可使用面板。
+将上面的 SSH 目标换成自己的用户名和服务器地址。然后浏览器访问 `http://127.0.0.1:8080`，输入 `API_TOKEN` 登录后即可使用面板。
 
 健康检查接口：`http://127.0.0.1:8080/panel-api/health`
 

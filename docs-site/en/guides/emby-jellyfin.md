@@ -5,33 +5,30 @@ description: Publish Emby or Jellyfin through the Service Center wizard with aut
 
 # Emby / Jellyfin Media Services
 
-Publish your Emby or Jellyfin server behind your own HTTPS domain so TVs, set-top boxes, phones, and browsers can connect directly without client-side proxy setup.
+Suppose you can already open `http://192.168.1.20:8096` at home. You want to open the same library at `https://media.example.com` when away. Replace both examples with your own addresses. Emby or Jellyfin still handles storage and transcoding. Playback speed depends on your network and origin.
 
-NRE does not store, scrape, or transcode media. Playback throughput depends on the actual network path and bandwidth across Client → Entry Node → Backend.
+## Which machine can reach the library?
 
-## Choosing the Right Topology
+[Install and sign in](../getting-started/quickstart.md#login), then point a domain separate from the management domain at the public entry node. Allow TCP 80 for the default HTTP challenge and TCP 443 for HTTPS.
 
-| Where Your Media Server Runs | Recommended Setup |
+| Deployment | Choose a node and target |
 | --- | --- |
-| Same VPS or directly reachable public/LAN host | Publish a Web Service on `local` with the backend URL |
-| Private home network (`127.0.0.1` / `192.168.x.x`) unreachable from your VPS | Enroll an Agent on your home host, then pick your VPS as **Entry Node**, home Agent as **Service Node**, and keep **Path Mode = Auto** for automatic single-hop Relay |
+| Library on the same machine | Choose `local`. With host networking or native Windows, try `http://127.0.0.1:8096`. For Bridge, [check the address table](../getting-started/quickstart.md#address). |
+| Entry machine can reach your home network | Enter the private URL that works from that machine. Check the app accepts its connections. |
+| Cloud entry cannot reach your home network directly | [Join a home node](./agents.md) and select it to connect to the library. Check the cloud entry can reach the [Relay listener](./relay.md) on the home node. |
 
-Complete the [Quick Start](../getting-started/quickstart.md) deployment first if you have not installed the control plane yet.
+::: warning Outbound connections only?
+An online node has a management connection. If the entry cannot connect to the home Relay, first establish a reachable network path or consider [reverse tunneling](./plugins.md#reverse-l4). Verify playback separately.
+:::
 
-## Publishing with the Built-In Template
+## Enter the two addresses
 
-Open **Services → Publish Service** (`/services/new`):
+1. From Overview or Services, publish a website and pick the Emby / Jellyfin preset. Check its port.
+2. Enter the existing library URL you verified earlier. If your home node connects to the app, make sure it is selected.
+3. For public access, select HTTPS and enter `media.example.com`. Keep automatic routing. Review the domain, connection path and certificate plan before publishing.
+4. Once the nodes apply the configuration and the certificate is valid, disconnect your phone from Wi-Fi and open the new address in a browser. Add `https://media.example.com` in the media client and use your media account. Keep the panel token private.
 
-1. **Type & Template**: Choose **Publish a Website (HTTP / HTTPS)** and select the **Emby / Jellyfin Media** template (pre-fills port `8096`, HTTP→HTTPS redirect, and Rillight playback acceleration).
-2. **Backend & Nodes**:
-   - **Entry Node**: `local` on a single host, or your public VPS in a multi-node setup.
-   - **Service Node**: Leave blank on a single host, or select your home/LAN node.
-   - **Backend Address**: e.g. `http://192.168.1.100:8096` or `http://127.0.0.1:8096`.
-3. **Access Entry**: Enter `https://media.example.com` (keep the panel itself on a separate domain such as `panel.example.com`).
-4. **Path & HTTPS**: Keep **Auto** so certificates and direct/Relay routing are planned automatically.
-5. **Confirm & Publish**: Review the dry-run plan, publish, and wait for **Active**.
-
-In your Emby / Jellyfin client, enter `https://media.example.com` and sign in with your **media server account** (not your NRE Panel token).
+![Website form with sample domain and library address](/screenshots/panel-service-wizard-web.png)
 
 ## Playback Verification Checklist
 

@@ -2,9 +2,28 @@
 description: "Troubleshooting guide for Nginx-Reverse-Emby Service Center: unreachable Web/Port services, needs_upgrade nodes, pending/deleting states, ACME certificate errors, Relay/localhost semantics, redirect rewriting, and connectivity checks."
 ---
 
-# Troubleshooting
+# Where did the connection fail?
 
-Match your symptom below. Most issues can be pinpointed quickly using the service detail **Overview**, **Diagnostics**, and **Logs** tabs.
+Start with the last step that worked. **Saved** means the panel received the configuration. **Applied** means the node applied it. A backend probe starts at a node. Verify access from a real device on the intended network separately.
+
+| Symptom | Check first |
+| --- | --- |
+| Cannot sign in or use the setup code | [Panel address and credentials](#login) |
+| No online node or pending publication | [Node connectivity and versions](#pending) |
+| Timeout, 502 or the wrong website | [Domain, entry and backend](#website) |
+| HTTPS pending or issuance failed | [Certificate validation](#certificate) |
+| Game client cannot connect | [Ports and protocol](#port) |
+
+## Panel unavailable or sign-in rejected {#login}
+
+1. **Check the management URL.** The Linux temporary URL can include a `/panel-…` suffix. Keep the SSH tunnel open and use the full local URL in the output. For a loopback-only Windows or Bridge installation, connect on the host or via a protected tunnel.
+2. **Check the process.** In the installation directory use `docker compose ps` for Linux Host or `docker compose -f docker-compose.bridge.yaml ps` for Bridge. On Windows use the [status command from the installer](../getting-started/deploy.md#windows). If stopped, check port conflicts, configuration and the data directory.
+3. **Match the credential to the screen.** First-run setup needs the latest `One-time Setup Code` in the logs or the Windows `Setup Code`. After setup, use the panel token. The Linux installer stores it as `API_TOKEN` in its `.env` file. Check it privately on the host. Keep the file private. If rate-limited, wait before retrying.
+4. **Keep existing data.** For errors about existing state or missing keys, check the original mounts and configuration. Avoid deleting the database or `bootstrap.json` to reset sign-in. [Recovery guide](./backup-restore.md)
+
+## No available nodes {#pending}
+
+On a single machine check `local`. For a remote node check its process, outbound connection to the panel and version. Once it reconnects, follow progress on the same service. Also check the [forwarding path](../guides/relay.md), particularly for home networks with inbound restrictions.
 
 ## Read-Only Connectivity Check {#read-only-connectivity-check}
 
@@ -34,20 +53,22 @@ You can also dispatch live diagnostics directly from the service's **Diagnostics
 2. If the node is **Offline**, restore host connectivity / restart the Agent; it will converge automatically (or click **Retry**).
 3. If the node is online with a failed apply, inspect **System Checks** or **Observe → Logs → Runtime Logs** for `error_code` / `error_message` (commonly a host port already in use).
 
-## Website Domain Times Out
+## Website Domain Times Out {#website}
 
 1. **DNS**: Run `nslookup app.example.com` locally and confirm it resolves to your entry node.
 2. **Firewall & Port Mapping**: Open TCP `80` / `443` (plus UDP `443` for HTTP/3). In Bridge Compose, verify `ports:`.
-3. **Service Enabled & Active**: Disabled or pending services do not serve traffic.
+3. **Service Enabled & Active**: New services may still be starting. Existing services can still be running a previous configuration.
 4. **Correct Entry Node**: Confirm `entry_agent_id` matches the node your DNS points to.
 
 ## Service Is Active but Returns 502 / Connection Refused
 
 1. **Service Node & Localhost Semantics**: `127.0.0.1` and private IPs resolve on the **Service Node**. Verify the Service Node can reach the backend (`curl -I <backend-url>`).
 2. **Relay Path**: Inspect **Overview → Topology Diagram** and confirm Relay listener ports are open and Internal PKI is healthy.
-3. **Backend Scheme & Headers**: Check `http://` vs. `https://`, port, whether the backend expects `X-Forwarded-*` (Web Services default to `pass_proxy_headers: false`; toggle on under **Settings → Upstream & Timeouts**), or self-signed TLS (`upstream_tls.insecure_skip_verify`).
+3. **Backend Scheme & Headers**: Check `http://` vs. `https://`, port, whether the backend expects `X-Forwarded-*` (Web Services default to `pass_proxy_headers: false`; toggle on under **Settings → Upstream & Timeouts**). For HTTPS backends, check the certificate chain and hostname.
 
-## HTTPS Certificate Issuance Failed
+## HTTPS Certificate Issuance Failed {#certificate}
+
+If issuance is pending, check the domain and latest validation result. Allow time for DNS changes to propagate. Avoid submitting credentials over public HTTP while waiting.
 
 Web Services **never silently downgrade to HTTP** when certificate issuance fails:
 
@@ -55,13 +76,15 @@ Web Services **never silently downgrade to HTTP** when certificate issuance fail
 2. **DNS-01**: When port `80` is unavailable or you need wildcards, configure the `cloudflare-dns` Multi-DNS Credential Center or Cloudflare env vars (see [Certificates & ACME HTTPS](../guides/certificates.md)).
 3. Click **Retry** on the service detail or **Certificates** page after fixing DNS/ports.
 
-## Port Service Errors or Connection Refused
+## Port Service Errors or Connection Refused {#port}
+
+For TCP `25566 → 25565`, test target port `25565` from the node connecting to the game server. Next, try public port `25566` from another network. With Bridge, map `25566:25566/tcp` and run the Compose startup command again. If TCP connects but the game fails, check versions, sign-in restrictions and whether the game also requires UDP.
 
 - **Range limit / conflict**: Maximum 1,000 ports per service; overlapping ranges on the same node, protocol, and listen host are rejected.
 - **UDP + TLS SNI or PROXY Protocol**: Both `tls_sni` and `proxy_protocol` are **TCP only**.
 - **UDP Proxy Entry**: Requires an existing TCP proxy entry on the same node, listen host, and port.
 - **UDP Auto Path**: UDP cannot be auto-probed and defaults to direct with an explicit notice; switch Path Mode to `relay` manually for private cross-node backends.
-- **Firewall**: An Active status does not prove your cloud firewall allows inbound traffic — test externally with `nc -vz <ip> <port>`.
+- **Firewall**: An Active status does not prove your cloud firewall allows inbound traffic — test TCP externally with `nc -vz 203.0.113.10 25566` after replacing the IP and port. Use a real client to verify UDP responses.
 
 ## When to Disable 302/307 Redirect Rewriting {#when-to-disable-302-307-redirect-rewriting}
 

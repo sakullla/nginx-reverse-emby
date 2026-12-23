@@ -4,11 +4,15 @@ description: "Learn the unified Service Center: managing Web and Port services t
 
 # Service Center Overview
 
-The **Service Center (`/services`)** is the single business configuration entry point in the panel, unifying **Web Services (HTTP / HTTPS)** and **Port Services (TCP / UDP)**. Each Service is the control plane's sole source of truth: agent snapshots, managed Relay listeners, HTTPS certificates, traffic accounting, access log filters, and plugin policies all reference Services directly.
+Open **Services** (`/services`) and find an app by address or name. Each service records how visitors get in, where their traffic goes and which certificates, nodes and policies apply. Return to the same service to change its settings.
 
-- Publish websites & HTTP/HTTPS apps: [Web Services (HTTP / HTTPS)](./services-web.md)
-- Forward TCP/UDP ports, port ranges, TLS SNI, and proxy entries: [Port Services (TCP / UDP)](./services-port.md)
-- Full field list, defaults, and validation rules: [Advanced Settings & Field Reference](./services-advanced.md)
+| Goal | Next step |
+| --- | --- |
+| Start with a fresh installation | [Publish a service](../getting-started/quickstart.md) |
+| Open an app over HTTPS | [Websites](./services-web.md) or [media libraries](./emby-jellyfin.md) |
+| Let a game or another client connect | [Port forwarding and protocols](./services-port.md) |
+| Investigate an outage | [Troubleshoot by symptom](../operations/troubleshooting.md) |
+| Tune more options | [Fields and limits](./services-advanced.md) |
 
 ## List View & Daily Operations
 

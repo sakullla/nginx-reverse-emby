@@ -4,7 +4,7 @@ description: "Publish and manage TCP/UDP Port Services in the Service Center: si
 
 # Port Services (TCP / UDP)
 
-Port Services (`kind: "port"`) forward non-HTTP traffic such as SSH, game servers, databases, TLS SNI passthrough, and SOCKS/HTTP proxy entries. Open **Services → Publish Service** to configure them with plain-language steps — no need to memorize internal fields like `listen_mode` or `backend_port_mode`.
+If you know the target host, port and protocol, single-port forwarding is often enough. The API uses `kind: "port"`. [Try the game port walkthrough](../getting-started/quickstart.md#port). To give a website its own domain and HTTPS certificate, choose a [web service](./services-web.md).
 
 ## Web Services vs. Port Services
 
@@ -16,18 +16,13 @@ Port Services (`kind: "port"`) forward non-HTTP traffic such as SSH, game server
 
 ## Publishing a Port Service via the Wizard
 
-Open **Services → Publish Service** (`/services/new`) and choose **Forward a Port (TCP / UDP)**:
+Create a service under **Services** or go to `/services/new` and select port forwarding.
 
-### 1. Scenario Templates
+### 1. Choose a public port and a target
 
-Pick a starter template (all fields stay editable):
+For a game on the same machine using host networking, players connect to the entry server's public IP and TCP `25566`. Set target host `127.0.0.1` and target port `25565`. The public port must be free and the game must already be listening on the target port. For another machine or container, [check the address](../getting-started/quickstart.md#address).
 
-- **SSH Remote Access (TCP)**: Forward a public port to internal port `22`
-- **Game Server (TCP Single Port)**: e.g. Minecraft `25565`
-- **Port Range Forwarding**: Forward a contiguous range of up to 1,000 ports
-- **Database Service (MySQL / PostgreSQL)**: e.g. `3306` / `5432`
-- **TLS SNI Routing (Shared 443)**: Pass encrypted TLS streams to different backends by ClientHello SNI without terminating TLS
-- **Proxy Entry (SOCKS / HTTP)**: Expose a SOCKS/HTTP proxy entry with optional username/password auth
+Restrict sources and set up authentication before exposing SSH or database administration ports. Expand other modes when you need a range, TLS SNI or a proxy entry.
 
 ![Publish Port Service Wizard](/screenshots/panel-service-wizard-port.png)
 
@@ -91,15 +86,17 @@ Available in the wizard's optional Advanced drawer and the service's **Settings*
 An **Active** status proves the agent bound the local socket, not that your cloud firewall allows public traffic. Ensure the TCP/UDP port is open in your cloud security group and host firewall (and mapped in `ports:` when running Bridge Compose).
 :::
 
-Verify from an external client:
+Use another network and substitute the actual entry IP and port in one of these TCP tests.
 
-```bash
-# TCP check
-nc -vz <entry-node-public-ip-or-domain> 25565
-
-# UDP check (requires a responsive backend)
-nc -vzu <entry-node-public-ip-or-domain> 25565
+```sh
+nc -vz 203.0.113.10 25566
 ```
+
+```powershell
+Test-NetConnection 203.0.113.10 -Port 25566
+```
+
+After a successful TCP connection, join with the game client. For UDP, verify a real request and response in the application. [Check the connection in order](../operations/troubleshooting.md#port).
 
 For TCP Port Services, you can also run live diagnostics from the **Diagnostics** tab and record external client verification via **Confirm Client Access** on the **Overview** tab.
 

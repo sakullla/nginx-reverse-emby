@@ -4,11 +4,15 @@ description: 全面了解服务中心（Service Center）：统一管理网站�
 
 # 服务中心总览
 
-**服务中心（`/services`）** 是面板中唯一的业务配置入口，统一管理 **网站服务（HTTP / HTTPS）** 与 **端口服务（TCP / UDP）** 两类对象。服务本身就是控制面唯一的配置事实来源，节点下发的配置、自动 Relay 监听器、HTTPS 证书、流量统计、日志过滤与插件策略全部围绕服务运转。
+进入**服务**（`/services`），按地址或名称找到应用。一个服务记录访客从哪里进入、流量去往哪里，以及沿途的证书、节点与策略。发布后可以在同一个服务里继续调整设置。
 
-- 发布与管理 Web 应用：见 [网站服务（HTTP / HTTPS）](./services-web.md)
-- 转发非 Web 端口、端口段、TLS SNI 与代理入口：见 [端口服务（TCP / UDP）](./services-port.md)
-- 全部高级字段、默认值与校验约束：见 [高级设置与字段参考](./services-advanced.md)
+| 想做的事 | 下一步 |
+| --- | --- |
+| 刚装好面板 | [按示例发布一个服务](../getting-started/quickstart.md) |
+| 让浏览器通过 HTTPS 访问 | [网站](./services-web.md) 或 [媒体库](./emby-jellyfin.md) |
+| 让游戏或其他客户端连接端口 | [端口转发和协议](./services-port.md) |
+| 发现服务不能访问 | [从症状排查](../operations/troubleshooting.md) |
+| 修改复杂配置 | [字段与限制](./services-advanced.md) |
 
 ## 列表视图与日常管理
 

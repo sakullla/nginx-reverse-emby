@@ -19,7 +19,7 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-CN',
       title: 'Nginx-Reverse-Emby',
-      description: '以服务中心为核心的纯 Go 反代与端口转发控制面板：网站与端口统一发布、自动 HTTPS 与 Relay、官方插件生态、多 DNS、告警与可观测性。',
+      description: '从自己的设备出发，配置 HTTPS、访问媒体库或转发游戏端口。',
       themeConfig: {
         outline: {
           label: '本页目录'
@@ -36,32 +36,35 @@ export default defineConfig({
         langMenuLabel: '切换语言',
         nav: [
           { text: '新手入门', link: '/getting-started/quickstart' },
-          { text: '服务中心', link: '/guides/services' },
+          { text: '安装', link: '/getting-started/deploy' },
+          { text: '管理服务', link: '/guides/services' },
+          { text: '排障', link: '/operations/troubleshooting' },
           { text: '升级与运维', link: '/operations/upgrade-service-center' },
-          { text: 'API 与参考', link: '/reference/api' },
-          { text: 'GitHub', link: 'https://github.com/sakullla/nginx-reverse-emby' }
+          { text: 'API', link: '/reference/api' }
         ],
         sidebar: [
           {
             text: '新手入门',
             items: [
-              { text: '快速开始', link: '/getting-started/quickstart' },
-              { text: '部署指南', link: '/getting-started/deploy' },
+              { text: '发布第一个服务', link: '/getting-started/quickstart' },
+              { text: '安装与登录', link: '/getting-started/deploy' },
+              { text: '打不开怎么办？', link: '/operations/troubleshooting' },
               { text: '核心概念', link: '/getting-started/core-concepts' }
             ]
           },
           {
-            text: '服务中心',
+            text: '发布与管理',
             items: [
               { text: '服务中心总览', link: '/guides/services' },
-              { text: '网站服务（HTTP / HTTPS）', link: '/guides/services-web' },
-              { text: '端口服务（TCP / UDP）', link: '/guides/services-port' },
+              { text: '发布网站或 API', link: '/guides/services-web' },
+              { text: '转发游戏等端口', link: '/guides/services-port' },
               { text: '高级设置与字段参考', link: '/guides/services-advanced' },
               { text: 'Emby / Jellyfin 媒体服务', link: '/guides/emby-jellyfin' }
             ]
           },
           {
             text: '节点、证书与基础设施',
+            collapsed: true,
             items: [
               { text: '节点管理（Agent）', link: '/guides/agents' },
               { text: '证书与 HTTPS', link: '/guides/certificates' },
@@ -73,6 +76,7 @@ export default defineConfig({
           },
           {
             text: '插件、告警与可观测性',
+            collapsed: true,
             items: [
               { text: '官方插件生态', link: '/guides/plugins' },
               { text: '告警通知中心', link: '/guides/alerts' },
@@ -81,6 +85,7 @@ export default defineConfig({
           },
           {
             text: '参考',
+            collapsed: true,
             items: [
               { text: '服务与控制面 API', link: '/reference/api' },
               { text: '架构与设计', link: '/reference/architecture' },
@@ -94,14 +99,14 @@ export default defineConfig({
           },
           {
             text: '运维与升级',
+            collapsed: true,
             items: [
               { text: '服务中心升级与迁移指南', link: '/operations/upgrade-service-center' },
               { text: '备份与恢复', link: '/operations/backup-restore' },
               { text: '存储与节点迁移', link: '/operations/migration' },
               { text: '内部 PKI 运维', link: '/operations/internal-pki' },
               { text: 'Agent Generation 运维', link: '/operations/agent-generation' },
-              { text: '独立 Agent 热升级', link: '/operations/agent-hot-upgrade' },
-              { text: '排障指南', link: '/operations/troubleshooting' }
+              { text: '独立 Agent 热升级', link: '/operations/agent-hot-upgrade' }
             ]
           }
         ],
@@ -116,7 +121,7 @@ export default defineConfig({
       lang: 'en-US',
       link: '/en/',
       title: 'Nginx-Reverse-Emby',
-      description: 'Service-centered pure Go reverse proxy & TCP/UDP port forwarding control plane: unified Web & Port publishing, automatic HTTPS & Relay, official plugins, Multi-DNS, alerts, and observability.',
+      description: 'Install the panel, publish a website or game port, and test access from a real client.',
       themeConfig: {
         outline: {
           label: 'On this page'
@@ -132,33 +137,36 @@ export default defineConfig({
         returnToTopLabel: 'Return to top',
         langMenuLabel: 'Change language',
         nav: [
-          { text: 'Getting Started', link: '/en/getting-started/quickstart' },
+          { text: 'Start', link: '/en/getting-started/quickstart' },
+          { text: 'Install', link: '/en/getting-started/deploy' },
           { text: 'Services', link: '/en/guides/services' },
-          { text: 'Upgrade & Ops', link: '/en/operations/upgrade-service-center' },
-          { text: 'API & Reference', link: '/en/reference/api' },
-          { text: 'GitHub', link: 'https://github.com/sakullla/nginx-reverse-emby' }
+          { text: 'Troubleshoot', link: '/en/operations/troubleshooting' },
+          { text: 'Upgrade', link: '/en/operations/upgrade-service-center' },
+          { text: 'API', link: '/en/reference/api' }
         ],
         sidebar: [
           {
             text: 'Getting Started',
             items: [
-              { text: 'Quick Start', link: '/en/getting-started/quickstart' },
-              { text: 'Deployment Guide', link: '/en/getting-started/deploy' },
+              { text: 'Publish your first service', link: '/en/getting-started/quickstart' },
+              { text: 'Install and sign in', link: '/en/getting-started/deploy' },
+              { text: 'Can’t connect?', link: '/en/operations/troubleshooting' },
               { text: 'Core Concepts', link: '/en/getting-started/core-concepts' }
             ]
           },
           {
-            text: 'Service Center',
+            text: 'Publish and manage',
             items: [
               { text: 'Service Center Overview', link: '/en/guides/services' },
-              { text: 'Web Services (HTTP / HTTPS)', link: '/en/guides/services-web' },
-              { text: 'Port Services (TCP / UDP)', link: '/en/guides/services-port' },
+              { text: 'Publish a website or API', link: '/en/guides/services-web' },
+              { text: 'Forward a game or app port', link: '/en/guides/services-port' },
               { text: 'Advanced Settings & Field Reference', link: '/en/guides/services-advanced' },
               { text: 'Emby / Jellyfin Media Services', link: '/en/guides/emby-jellyfin' }
             ]
           },
           {
             text: 'Nodes, Certificates & Infrastructure',
+            collapsed: true,
             items: [
               { text: 'Agent Nodes (Linux / macOS / Windows)', link: '/en/guides/agents' },
               { text: 'Certificates & ACME HTTPS', link: '/en/guides/certificates' },
@@ -170,6 +178,7 @@ export default defineConfig({
           },
           {
             text: 'Plugins, Alerts & Observability',
+            collapsed: true,
             items: [
               { text: 'Official Plugin Ecosystem', link: '/en/guides/plugins' },
               { text: 'Alert Notification Center', link: '/en/guides/alerts' },
@@ -178,6 +187,7 @@ export default defineConfig({
           },
           {
             text: 'Reference',
+            collapsed: true,
             items: [
               { text: 'Service & Control Plane API', link: '/en/reference/api' },
               { text: 'Architecture & Design', link: '/en/reference/architecture' },
@@ -191,14 +201,14 @@ export default defineConfig({
           },
           {
             text: 'Operations & Upgrade',
+            collapsed: true,
             items: [
               { text: 'Service Center Upgrade & Migration', link: '/en/operations/upgrade-service-center' },
               { text: 'Backup & Restore', link: '/en/operations/backup-restore' },
               { text: 'Storage & Agent Migration', link: '/en/operations/migration' },
               { text: 'Internal PKI Operations', link: '/en/operations/internal-pki' },
               { text: 'Agent Generation Operations', link: '/en/operations/agent-generation' },
-              { text: 'Standalone Agent Hot Upgrade', link: '/en/operations/agent-hot-upgrade' },
-              { text: 'Troubleshooting', link: '/en/operations/troubleshooting' }
+              { text: 'Standalone Agent Hot Upgrade', link: '/en/operations/agent-hot-upgrade' }
             ]
           }
         ],

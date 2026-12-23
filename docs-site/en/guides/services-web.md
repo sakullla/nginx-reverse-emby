@@ -4,7 +4,9 @@ description: "Publish and manage HTTP/HTTPS Web Services in the Service Center: 
 
 # Web Services (HTTP / HTTPS)
 
-Web Services (`kind: "web"`) publish Emby / Jellyfin, NAS admin UIs, blogs, API gateways, and any HTTP/HTTPS application. Publish in seconds via **Services → Publish Service**, while keeping every advanced capability under the service's **Settings** tab with zero capability loss.
+Choose a **web service** to open a site such as `https://app.example.com` in a browser. For a game port or TLS passthrough, use [port forwarding](./services-port.md). New here? [Follow the website walkthrough](../getting-started/quickstart.md#website).
+
+The API uses `kind: "web"`. Return to service settings to configure multiple backends, access control, routing and timeouts.
 
 ## Prerequisites
 
@@ -13,11 +15,11 @@ Web Services (`kind: "web"`) publish Emby / Jellyfin, NAS admin UIs, blogs, API 
 
 ## Publishing a Web Service via the Wizard
 
-Open **Services → Publish Service** (`/services/new`) and follow the wizard:
+Create a service under **Services** or go to `/services/new`. Check the following details. Keep any preselected settings that fit your setup.
 
 ### 1. Type & Scenario Template
 
-Select **Publish a Website (HTTP / HTTPS)** and optionally pick a preset template (every value stays editable):
+Choose a web service and optionally select an editable preset.
 
 | Template | Best For | Pre-filled Highlights |
 | --- | --- | --- |
@@ -37,7 +39,7 @@ Select **Publish a Website (HTTP / HTTPS)** and optionally pick a preset templat
   - **Plugin Provider (`plugin_provider`)**: Select an installed `http.backend-provider` instance (`webdav`, `doh`, `accelerator-sources`) without manually wiring local ports.
 
 ::: tip Localhost and Private Backend Addresses
-`127.0.0.1`, `localhost`, and private IPs (`192.168.x.x`) are always resolved from the **Service Node's** network — never accidentally dialed on the Entry Node itself.
+Enter the existing app URL reachable from the service node. Its `127.0.0.1` refers to that machine or container. For connections from a container to the host, [check the address table](../getting-started/quickstart.md#address).
 :::
 
 ### 3. Access Entry
@@ -58,7 +60,9 @@ Select **Publish a Website (HTTP / HTTPS)** and optionally pick a preset templat
 
 ### 5. Confirm Plan & Publish
 
-Clicking **Preview Plan & Continue** calls `POST /api/services/preview` (dry-run without persisting) and shows the planned path, listener action, certificate plan, and any port/domain conflicts. Click **Confirm & Publish Service** to save and watch node apply progress.
+Review the public domain, app address, path, listener and certificate plan. `POST /api/services/preview` previews changes without saving. Resolve any port or domain conflicts before publishing. After a timeout, look up the domain in Services before submitting again.
+
+Once the nodes apply the change, open the new URL from an external network. Check the certificate and try a real task such as signing in. [Troubleshoot domains, entry and backends](../operations/troubleshooting.md#website).
 
 ![Confirm Publish Plan Preview](/screenshots/panel-service-wizard-confirm.png)
 

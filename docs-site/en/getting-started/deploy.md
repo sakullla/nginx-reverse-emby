@@ -1,50 +1,97 @@
----
-description: Deploy Nginx-Reverse-Emby using the one-line script, Bridge port-mapping Compose, Host Compose, First-Run Web Setup Wizard, HTTPS self-proxy, Secret Vault, and external databases.
----
+# Install and sign in
 
-# Deployment Guide
+Choose the method that fits your machine. Each installation includes a `local` node. No separate Nginx or Agent installation is needed on that host.
 
-Nginx-Reverse-Emby ships as a single **pure Go** Docker image containing the control plane, web UI, embedded `local` agent, and prebuilt Linux/macOS/Windows agent binaries. No Nginx installation is required.
+| Environment | Method | First visit |
+| --- | --- | --- |
+| Linux server with Docker host networking | [Installer](#linux) | Sign in with the printed Panel token |
+| Windows without Docker | [Native Windows](#windows) | Enter the Setup Code printed in PowerShell |
+| Docker Desktop or explicit port mapping | [Bridge Compose](#bridge) | Enter the one-time code from container logs |
+| Linux with manually managed settings | [Manual Host Compose](#manual) | Use your own `API_TOKEN` |
 
-## Choosing Host Mode vs. Bridge Mode
+For an existing installation, [back up](../operations/backup-restore.md) and [read the upgrade notes](../operations/upgrade-service-center.md) first. Replace all domain names, IPs and account names in these examples.
 
-| Mode | Compose File | Best For | Port Behavior |
-| --- | --- | --- | --- |
-| **Host networking** | `docker-compose.yaml` | Dedicated Linux VPS where you dynamically add Port Services and Relay listeners from the UI | Shares the host network stack; new service ports bind directly without restarting the container |
-| **Bridge port-mapping** | `docker-compose.bridge.yaml` | macOS / Windows Docker Desktop, managed container hosts, or locked-down environments | Explicitly maps `8080`, `80`, `443/tcp`, `443/udp` (plus any custom service ports you add) and injects `host.docker.internal` |
+## Linux server {#linux}
 
-## Option 1: One-Line Installer (Linux VPS)
+Run the following in your SSH session on the server. If you have no panel domain, first restrict public access to TCP `8080` in your cloud firewall. Temporary HTTP mode listens on `0.0.0.0:8080`. Check for existing listeners before taking over ports 80 or 443.
 
-```bash
+```sh
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
 ```
 
-Non-interactive / CI example:
+1. **Domain.** Enter an administration domain that points at the entry machine, such as `panel.example.com`. Use a separate name such as `media.example.com` for your media library. The installer attempts to create an HTTPS service for the panel, so you may already see one service at first sign-in. Leave the name blank for temporary access with a random path.
+2. **Certificate.** Skip Cloudflare credentials for HTTP-01. Public TCP 80 is required for the challenge and TCP 443 for HTTPS. With Cloudflare, limit your API token to the relevant zone with zone read and DNS read/edit permissions. Avoid the Global API Key.
+3. **Save your credentials.** Store the complete URL and `Panel token` privately. Use the latter to sign in. Reserve `MASTER_REGISTER_TOKEN` for enrolling agents.
+4. **Open the panel.** Use the printed HTTPS address once the certificate is valid. For temporary HTTP, pending certificates or HTTP fallback, use the SSH tunnel below.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | \
-  sh -s -- \
-  --dir nginx-reverse-emby \
-  --domain panel.example.com \
-  --cf-token YOUR_CF_TOKEN \
-  --yes --non-interactive
+Run the printed tunnel command **on your computer**. Replace `user@server.example.com` with your SSH destination.
+
+```sh
+ssh -L 8080:127.0.0.1:8080 user@server.example.com
 ```
 
-Supported flags include `--dir`, `--image`, `--timezone`, `--domain`, `--public-url`, `--cf-token`, `--non-interactive`, and `--yes`. Equivalent environment variables: `API_TOKEN`, `MASTER_REGISTER_TOKEN`, `CF_TOKEN`, `ACME_DNS_PROVIDER`, `NRE_DOMAIN`, `NRE_NONINTERACTIVE=1`.
+Keep the session open and copy the full local URL from the installer. Include any `/panel-…` suffix. The tunnel leaves the remote listener in place, so continue to restrict public HTTP access. From Overview, [publish your first service](./quickstart.md).
 
-## Option 2: Bridge Compose + First-Run Web Setup Wizard
+::: details Installation directory and unattended setup
+The installer saves `docker-compose.yaml`, `.env` and `data/` under `nginx-reverse-emby/` by default. Review the existing configuration before running it in the same directory again. It reuses saved settings and tokens. Prompts use `/dev/tty` where available.
 
-```bash
-mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
-curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
-mkdir -p data
+```sh
+curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh -s -- --domain panel.example.com --yes --non-interactive
+```
+
+Use `--domain` for self-proxy mode. With an existing HTTPS reverse proxy, use `--public-url https://panel.example.com` instead and forward to `127.0.0.1:8080` on this machine. Other options include `--dir`, `--image`, `--timezone`, `--cf-token`, `--non-interactive` and `--yes`. You can supply `API_TOKEN`, `MASTER_REGISTER_TOKEN`, `CF_TOKEN`, `ACME_DNS_PROVIDER`, `NRE_DOMAIN` and `NRE_NONINTERACTIVE=1` through the environment. Keep credentials out of shell history.
+:::
+
+## Native Windows {#windows}
+
+On amd64 or arm64, open an elevated PowerShell window in a fresh directory. This downloads the installer and registers a service that runs at boot. Only the local machine can directly access the management port.
+
+```powershell
+Invoke-WebRequest 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1' -OutFile .\deploy-panel.ps1
+.\deploy-panel.ps1 -InstallService -ListenAddr '127.0.0.1:8080' -SkipFirewall
+```
+
+If script execution is blocked, review the source and script, then follow your environment's execution policy. You can also use [Bridge Compose](#bridge).
+
+1. On the Windows machine, open the printed **Web UI URL**, typically `http://127.0.0.1:8080`.
+2. On first run enter the **Setup Code**. If it is missing, check the **Log File** shown in the summary. On an existing instance, sign in with the panel token you saved.
+3. Save the generated panel token. From Overview, [choose what to publish](./quickstart.md). Open service ports separately for external traffic. `-SkipFirewall` adds no inbound rules. Management and service ports are independent.
+
+::: details Services, scheduled tasks and upgrades
+The service uses `%ProgramData%\nre-panel` by default. A standard user gets a scheduled task that starts at sign-in and uses `%LOCALAPPDATA%\nre-panel`. You can also specify `-InstallTask`. Check **Data Dir** in the output. Existing installations retain `panel.env`.
+
+Use the original installation account and directory. Run `.\deploy-panel.ps1 -Upgrade` to upgrade or `.\deploy-panel.ps1 -Uninstall` to uninstall while retaining data. `-PurgeData` deletes the data, so back up first. On a slow connection, download the matching archive from [Releases](https://github.com/sakullla/nginx-reverse-emby/releases), verify it against `SHA256SUMS.txt`, extract the script, executable and manifest together and run the second installation command above.
+
+For local operations, use the commands printed by the installer. The example below uses the default administrator directory. Replace `status` with `logs` or `diagnose` as needed.
+
+```powershell
+& "$env:ProgramData\nre-panel\bin\nre-control-plane.exe" --env-file "$env:ProgramData\nre-panel\panel.env" status
+```
+
+Administrators can use `-ConfigureFirewall` to create `NRE-Panel-*` inbound rules. Choose either that option or `-SkipFirewall`. For port conflicts, check `Get-NetTCPConnection -State Listen` and `netsh http show servicestate`. For denied bindings, inspect reserved ranges with `netsh interface ipv4 show excludedportrange protocol=tcp`. Use Linux nodes for plugins requiring Linux process isolation.
+:::
+
+## Bridge port mapping {#bridge}
+
+Use a POSIX shell on the Docker Compose host in a fresh directory. On Windows you can use a WSL terminal with Docker Desktop integration.
+
+```sh
+mkdir nginx-reverse-emby && cd nginx-reverse-emby
+curl -fsSLO https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
+mkdir data
+```
+
+**Edit `docker-compose.bridge.yaml` before startup.** Replace the first mapping under `ports` with `"127.0.0.1:8080:8080"`. Keep the container listener on `0.0.0.0` and retain HTTP 80 and HTTPS 443 mappings. For the game example add `- "25566:25566/tcp"` under the same `ports` list. Add the UDP mapping too if required. Map to the entry listener port, which may differ from the game process port.
+
+```sh
+docker compose -f docker-compose.bridge.yaml config -q
 docker compose -f docker-compose.bridge.yaml up -d
+docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
 ```
 
-Highlights of `docker-compose.bridge.yaml`:
-- Maps `${PANEL_PORT:-8080}:8080`, `${HTTP_PORT:-80}:80`, `${HTTPS_PORT:-443}:443/tcp`, and `${HTTPS_PORT:-443}:443/udp` (for HTTP/3 QUIC). Add extra port ranges under `ports:` if you run Port Services or Relay listeners on `local`.
-- Sets `PANEL_BACKEND_HOST: 0.0.0.0` inside the container so Docker port forwarding reaches the control plane. For public servers, bind `${PANEL_PORT:-8080}:8080` to `127.0.0.1:8080:8080` and expose the panel via HTTPS.
-- Adds `extra_hosts: ["host.docker.internal:host-gateway"]` so Web and Port Services can target services running on the host via `host.docker.internal`.
+Fix any validation errors before starting the container. Open `http://127.0.0.1:8080` on the host or use the SSH tunnel above for a remote machine. Enter the latest setup code, save your generated panel token and [publish a service](./quickstart.md).
+
+Use the included `host.docker.internal:host-gateway` mapping for host apps that accept connections from the container. After adding a service or Relay port, run `docker compose -f docker-compose.bridge.yaml up -d` again and check both host and cloud firewalls.
 
 ### How First-Run Setup Mode Works
 
@@ -59,7 +106,7 @@ When **both** `API_TOKEN` (`NRE_PANEL_TOKEN`) and `MASTER_REGISTER_TOKEN` (`NRE_
 4. Submitting the valid `setup_code` (with optional custom `panel_token` and `register_token` of at least 16 characters, or left blank for auto-generated 32-byte random tokens) atomically writes `./data/bootstrap.json` (`0600`), generates and persists a Secret Vault master key (unless `PANEL_VAULT_MASTER_KEY` is provided), swaps the live router to normal operation, and permanently locks Setup Mode.
 5. **Safety guard**: If an existing database or state is already present in `./data` and environment tokens are omitted, the control plane refuses to enter Setup Mode and exits with an error rather than allowing re-initialization.
 
-## Option 3: Manual Host Compose
+## Manual Host Compose {#manual}
 
 ```bash
 mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
@@ -86,10 +133,10 @@ docker compose up -d
 Host Compose listens on `127.0.0.1:8080` by default. Open an SSH tunnel for initial sign-in:
 
 ```bash
-ssh -L 8080:127.0.0.1:8080 root@<VPS_IP>
+ssh -L 8080:127.0.0.1:8080 user@server.example.com
 ```
 
-Health check endpoint: `http://127.0.0.1:8080/panel-api/health` (or `/healthz`).
+Replace the SSH destination with your own. Open `http://127.0.0.1:8080` and sign in with `API_TOKEN`. Check health at `http://127.0.0.1:8080/panel-api/health` (or `/healthz`).
 
 ## Securing the Panel with HTTPS Self-Proxy
 

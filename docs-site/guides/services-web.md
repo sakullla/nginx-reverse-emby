@@ -4,7 +4,9 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
 
 # 网站服务（HTTP / HTTPS）
 
-网站服务（`kind: "web"`）用于对外发布 Emby / Jellyfin、NAS 面板、博客、API 网关与任意 Web 应用。通过 **服务 → 发布服务** 向导只需填写后端和域名即可完成发布；所有进阶能力都保存在同一服务的 **设置** 标签页中，能力零丢失。
+当你希望访客在浏览器打开 `https://app.example.com` 时，选择**网站服务**。需要游戏端口或 TLS 透传时，选择[端口转发](./services-port.md)。第一次使用可以先看[网站发布图解](../getting-started/quickstart.md#website)。
+
+网站服务在 API 中使用 `kind: "web"`。同一服务的设置里可以继续配置多个后端、访问权限、转发路径和超时。
 
 ## 前置条件
 
@@ -13,11 +15,11 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
 
 ## 通过向导发布网站服务
 
-打开 **服务 → 发布服务**（`/services/new`），按步骤完成：
+在**服务**中新建，或进入 `/services/new`，选择**网站服务**。确认下列信息即可，已自动选择的项目可以保留。
 
 ### 1. 类型与场景模板
 
-选择 **发布网站（HTTP / HTTPS）**，可直接选用场景模板预填典型参数（后续每步均可修改）：
+根据实际需要选用场景模板。预填值仍可修改。
 
 | 模板 | 适用场景 | 预填亮点 |
 | --- | --- | --- |
@@ -37,12 +39,12 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
   - **插件提供者（`plugin_provider`）**：安装 `webdav`、`doh`、`accelerator-sources` 等 `http.backend-provider` 插件后直接选择对应实例，无需手填本地端口。
 
 ::: tip 本机与内网后端地址
-填写 `127.0.0.1`、`localhost` 或内网 IP（如 `192.168.1.100`）时，系统严格按 **服务侧节点** 的网络解析。跨节点场景下绝不会误接到入口节点自身的 localhost。
+在“应用现在的地址”填服务侧节点能访问的完整网址。`127.0.0.1` 指该节点所在的机器或容器。若容器要连接宿主机，请参考[地址对照表](../getting-started/quickstart.md#address)。
 :::
 
 ### 3. 访问入口
 
-- **访问地址（`entry.frontend_url`）**：选择 `https://`（推荐）或 `http://`，填写完整域名，如 `https://media.example.com`。
+- **对外访问域名**（`entry.frontend_url`）选择 `https://`（推荐）或 `http://`，填写 `media.example.com` 等域名。
 - **服务名称（`name`）**：可选，留空默认使用访问域名。
 
 ### 4. 路径与 HTTPS
@@ -58,7 +60,9 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
 
 ### 5. 确认计划并发布
 
-点击 **预览计划并继续** 后，向导调用 `POST /api/services/preview` 干跑试算，展示访问路径、监听器计划、证书计划以及潜在冲突（例如 `:80` 端口被其他服务占用），确认后点击 **确认并发布服务** 即可保存并跟踪节点生效进度。
+在预览中核对对外访问域名、应用地址、路径、监听器和证书。`POST /api/services/preview` 只做预演。若提示端口或域名冲突，修改后再确认发布。若提交超时，先在服务列表查找原域名，避免重复创建。
+
+确认节点已应用，再从外部网络打开新网址，检查证书和登录等实际操作。出现错误时[排查域名、入口和后端](../operations/troubleshooting.md#website)。
 
 ![确认发布计划预览](/screenshots/panel-service-wizard-confirm.png)
 
@@ -82,9 +86,9 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
 
 ## 给面板自身发布 HTTPS 自代理服务
 
-控制面默认只监听 `127.0.0.1:8080`。通过 SSH 隧道登录后，按以下步骤用 `local` 节点为面板自身启用 HTTPS：
+手动 Host Compose 默认只监听 `127.0.0.1:8080`。通过 SSH 隧道登录后，按以下步骤用 `local` 节点为面板自身启用 HTTPS：
 
-1. 进入 **服务 → 发布服务**，选择 **发布网站（HTTP / HTTPS）**。
+1. 进入 **服务 → 发布服务**，选择**网站服务**。
 2. 入口节点选 `local`，后端地址填 `http://127.0.0.1:8080`，访问地址填 `https://panel.example.com`。
 3. 确认 DNS 已指向 VPS 且 80/443 已放行，发布并等待状态变为 **运行中**。
 4. 在 `docker-compose.yaml` 中补充并重启容器：

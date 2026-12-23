@@ -27,7 +27,17 @@ npm run dev     # 开发服务器，热重载
 npm run build   # 生产构建
 ```
 
-Vite 开发服务器自动把 `/panel-api` 代理到控制面。截图和教程请用真实控制面配生产构建，不要用 Vite 开发服务器的模拟数据。
+开发模式可用模拟数据预览页面。另开终端，在 `panel/frontend` 运行 `npm run capture:ui`，检查不同宽度和明暗主题。公开截图请标注示例数据，隐藏真实凭据。用 `npm test` 验证行为。真实后端验收需要连接控制面和节点单独执行。
+
+## 文档站
+
+在仓库根目录运行以下命令，每条命令均从仓库根目录执行。开发服务器运行期间可另开终端执行构建。
+
+```sh
+npm --prefix docs-site ci
+npm --prefix docs-site run dev
+npm --prefix docs-site run build
+```
 
 ## Go Agent
 

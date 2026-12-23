@@ -1,53 +1,43 @@
 ---
-layout: home
-
-hero:
-  name: Nginx-Reverse-Emby
-  text: 以服务中心为核心的纯 Go 反代与端口转发控制面板
-  tagline: 不依赖 Nginx。从“发布网站”或“转发端口”出发，自动完成直连/Relay 路径规划与 HTTPS 证书准备，同时保留完整高级能力、10 款官方插件、多 DNS、告警与可观测性。
-  actions:
-    - theme: brand
-      text: 快速开始
-      link: /getting-started/quickstart
-    - theme: alt
-      text: 服务中心总览
-      link: /guides/services
-    - theme: alt
-      text: 升级与迁移指南
-      link: /operations/upgrade-service-center
-    - theme: alt
-      text: English Docs
-      link: /en/
-
-features:
-  - icon: 🧭
-    title: 统一服务中心（网站 + 端口）
-    details: 用同一套“服务”模型管理 HTTP/HTTPS 网站与 TCP/UDP 端口转发。按场景向导 1 分钟发布，自动规划直连或单跳 Relay，高级设置按主题渐进展开且能力零丢失。
-    link: /guides/services
-    linkText: 服务中心总览
-  - icon: 🌐
-    title: 网站服务（HTTP / HTTPS）
-    details: 自动复用或签发 ACME 证书，默认开启 HTTP→HTTPS 跳转，支持单服务 HTTP/3 (QUIC)、Basic Auth、响应头与安全预设、CORS、上游 TLS/SNI/超时、Rillight 播放加速与 WASM 安全策略。
-    link: /guides/services-web
-    linkText: 网站服务指南
-  - icon: 🔌
-    title: 端口服务（TCP / UDP）
-    details: 支持单端口、连续端口段（最多 1000 个，offset/fixed 映射）、TCP TLS SNI 共享 443 透传、SOCKS/HTTP 代理入口与鉴权、PROXY Protocol（含 trusted_peers）与多跳 Relay。
-    link: /guides/services-port
-    linkText: 端口服务指南
-  - icon: 🚀
-    title: 开箱即用与跨平台节点
-    details: 一键脚本或 Bridge Compose + 一次性安装码 Web 初始化向导，内置 local 节点；Linux / macOS / Windows 远程节点主动连接控制面，NAT 内网无需公网 IP。
-    link: /getting-started/deploy
-    linkText: 部署指南
-  - icon: 🧩
-    title: 10 款官方签名插件
-    details: 涵盖 WAF、IP 策略、速率限制、多 DNS 凭证中心（10 种服务商）、Docker 应用、四层反向穿透、Shadowsocks 服务、WebDAV、DoH 与资源加速，策略直接绑定到服务。
-    link: /guides/plugins
-    linkText: 官方插件生态
-  - icon: 🔔
-    title: 告警通知与全链路可观测性
-    details: Secret Vault 加密的 Webhook / Telegram / SMTP / Bark 告警中心；按 service_id 检索访问日志与审计日志，提供带只读 NRE_METRICS_TOKEN 的 Prometheus 业务指标。
-    link: /guides/observability
-    linkText: 日志与监控
+layout: page
+sidebar: false
+aside: false
+title: 从这里开始
+eyebrow: 自托管反向代理与端口转发
+titleLine: 给你的服务
+accentLine: 一个好记的地址
+description: 用一个面板给网站配上 HTTPS，让家里的媒体库用域名打开，或把游戏端口转到另一台机器。支持 Linux、Windows 和 Docker，无需安装 Nginx。
+start: 发布第一个服务
+install: 选择安装方式
+preview: 服务列表截图，使用示例数据
+zoom: 点击看大图
+heading: 你想怎样访问服务？
+paths:
+  - icon: media
+    title: 在外面看家里的电影
+    text: 让电视或手机通过 media.example.com 登录 Emby 或 Jellyfin。媒体库在家，入口可以在云端。
+    action: 配置媒体库并测试播放
+    link: guides/emby-jellyfin
+  - icon: web
+    title: 用域名打开网站
+    text: 为已运行的博客、网站或 API 配置 HTTPS。需要一个域名和能接收公网访问的入口。
+    action: 从现有网址开始
+    link: getting-started/quickstart#website
+  - icon: port
+    title: 邀请朋友加入游戏
+    text: 把服务器的一个空闲端口转到游戏服。知道协议和端口就能开始，可以直接用公网 IP。
+    action: 转发一个游戏端口
+    link: getting-started/quickstart#port
+more: 已经在用？
+links:
+  - { text: 排查访问问题, path: operations/troubleshooting }
+  - { text: 备份与恢复, path: operations/backup-restore }
+  - { text: 升级与迁移, path: operations/upgrade-service-center }
+  - { text: API 与 MCP, path: reference/api }
 ---
+
+<script setup>
+import StartHere from './.vitepress/theme/StartHere.vue'
+</script>
+
+<StartHere />

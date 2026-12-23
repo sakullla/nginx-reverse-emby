@@ -4,23 +4,20 @@ description: "Understand the building blocks of Nginx-Reverse-Emby: Control Plan
 
 # Core Concepts
 
-This page explains the mental model behind Nginx-Reverse-Emby in plain language. Spending five minutes here makes publishing services, diagnosing issues, and upgrading much smoother.
+Suppose your phone opens `https://media.example.com`. An entry node receives the request and either connects to the media library directly or forwards traffic through another machine. The addresses and rules you save together in the panel form a **service**.
 
 ## Control Plane and Agent Nodes
 
-The system runs as two pure-Go components with zero Nginx dependency:
-
-| Component | Where It Runs | Responsibility |
+| Component | Where it runs | What it does |
 | --- | --- | --- |
-| **Control Plane** | Primary Docker container | Stores the single source of truth (`services` and related tables), serves the Web UI and REST API, manages ACME certificates, orchestrates revisions, and aggregates observability |
-| **Agent Nodes** | Embedded `local` node or standalone remote binaries | Pull Snapshot v2 configuration outbound from the control plane, bind public listeners, proxy traffic, run reachability probes & diagnostics, and report metrics/logs |
+| Control plane | Docker container, Windows service or scheduled task | Lets you save configuration, manage certificates and read status reports and logs in a browser |
+| Agent node | Built-in `local` node or a remote process | Accepts connections, reaches the app, performs probes and reports results |
 
-- **Ready on one host**: The control-plane container embeds a `local` Agent by default. On a single VPS, select `local` for every service.
-- **No inbound management ports**: Remote Agents (Linux / macOS / Windows) always dial **outbound** to the control plane, so nodes behind home NAT or private firewalls work without opening inbound management ports.
+Choose `local` for a single machine. Remote agents run on Linux, macOS or Windows and initiate outbound connections to fetch configuration. An online node has a working management connection. Websites, games and Relay still require their own network path and listener ports.
 
 ## Services: The Single Source of Truth
 
-In the Service Center model, a **Service** is the sole business configuration object — HTTP rules, L4 rules, and separate access-orchestration layers are unified into one resource:
+Choose a service type based on how the client connects.
 
 | Service Kind (`kind`) | Purpose | Key Capabilities |
 | --- | --- | --- |
