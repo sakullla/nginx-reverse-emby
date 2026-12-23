@@ -469,16 +469,25 @@ watch(() => route.path, () => {
 
 <style scoped>
 .sidebar {
-  --nav-hover-bg: color-mix(in srgb, var(--color-text-primary) 5.5%, transparent);
-  --nav-selected-bg: var(--color-primary-subtle);
+  /* Keep navigation distinct from the working surface in both schemes. */
+  --nav-hover-bg: rgb(158 193 255 / 12%);
+  --nav-selected-bg: var(--color-button-bg);
+  --color-text-primary: #f6f9ff;
+  --color-text-secondary: #d7e3f7;
+  --color-text-tertiary: #b4c8e7;
+  --color-text-muted: #9cb2d1;
+  --color-border-default: rgb(193 215 255 / 16%);
+  --shadow-focus: inset 0 0 0 2px #b3dbff;
 
   position: relative;
   z-index: var(--z-sticky);
   width: var(--sidebar-width);
   display: flex;
   flex-direction: column;
-  background: var(--color-bg-surface);
-  border-right: 1px solid var(--color-border-subtle);
+  background:
+    radial-gradient(ellipse 140% 44% at 8% 0%, rgb(55 99 173 / 32%), transparent),
+    linear-gradient(168deg, #142643, #0c192e 72%);
+  border-right: 1px solid var(--color-border-default);
   flex-shrink: 0;
   overflow: hidden;
   transition: width var(--duration-normal) var(--ease-default);
@@ -492,8 +501,8 @@ watch(() => route.path, () => {
 .sidebar__header {
   display: flex;
   align-items: center;
-  height: var(--header-height);
-  padding: 0 var(--space-4);
+  height: calc(var(--header-height) + var(--space-4));
+  padding: 0 var(--space-5);
   flex-shrink: 0;
   box-sizing: border-box;
 }
@@ -527,9 +536,10 @@ watch(() => route.path, () => {
 
 .sidebar__logo {
   display: flex;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 21%), 0 4px 16px rgb(0 0 0 / 12%);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
   flex-shrink: 0;
@@ -542,9 +552,9 @@ watch(() => route.path, () => {
 }
 
 .sidebar__brand {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.01em;
+  font-size: var(--text-xl);
+  font-weight: var(--font-bold);
+  letter-spacing: 0.025em;
   white-space: nowrap;
 }
 
@@ -554,7 +564,7 @@ watch(() => route.path, () => {
   white-space: nowrap;
 }
 
-/* ---------- Expanded nav (Linear / Cloudflare flat domain sections) ---------- */
+/* ---------- Expanded navigation ---------- */
 .sidebar__nav {
   flex: 1;
   min-height: 0;
@@ -575,7 +585,7 @@ watch(() => route.path, () => {
 .nav-section {
   display: flex;
   flex-direction: column;
-  margin-top: var(--space-3-5);
+  margin-top: var(--space-4);
 }
 
 .nav-section__header {
@@ -641,7 +651,7 @@ watch(() => route.path, () => {
   width: 5px;
   height: 5px;
   border-radius: var(--radius-full);
-  background: var(--color-primary);
+  background: currentColor;
   flex-shrink: 0;
 }
 
@@ -649,7 +659,7 @@ watch(() => route.path, () => {
   width: 0.75rem;
   height: 0.75rem;
   color: var(--color-text-muted);
-  opacity: 0.45;
+  opacity: 0.8;
   flex-shrink: 0;
   transform: rotate(-90deg);
   transition:
@@ -700,7 +710,7 @@ watch(() => route.path, () => {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  min-height: 2.375rem;
+  min-height: 2.625rem;
   padding: 0 var(--space-3);
   border-radius: var(--radius-control);
   color: var(--color-text-secondary);
@@ -718,6 +728,8 @@ watch(() => route.path, () => {
 }
 
 .sidebar__nav-item :deep(.nav-icon-glyph) {
+  width: 1.2rem;
+  height: 1.2rem;
   color: var(--color-text-tertiary);
   transition: color var(--duration-fast) var(--ease-default);
 }
@@ -743,13 +755,14 @@ watch(() => route.path, () => {
 .sidebar__nav-item--active,
 .sidebar__nav-item--active:hover {
   background: var(--nav-selected-bg);
-  color: var(--color-primary);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 17%), 0 3px 10px rgb(0 0 0 / 12%);
+  color: var(--color-on-primary);
   font-weight: var(--font-semibold);
 }
 
 .sidebar__nav-item--active :deep(.nav-icon-glyph),
 .sidebar__nav-item--active:hover :deep(.nav-icon-glyph) {
-  color: var(--color-primary);
+  color: inherit;
 }
 
 .sidebar__nav-item--app :deep(.nav-icon-glyph) {
@@ -862,7 +875,8 @@ watch(() => route.path, () => {
 .sidebar__nav-icon--active,
 .sidebar__nav-icon--active:hover {
   background: var(--nav-selected-bg);
-  color: var(--color-primary);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 17%), 0 3px 10px rgb(0 0 0 / 12%);
+  color: var(--color-on-primary);
 }
 
 .sidebar__nav-icon--active::before {
@@ -873,7 +887,7 @@ watch(() => route.path, () => {
   bottom: 0.4375rem;
   width: 2px;
   border-radius: var(--radius-full);
-  background: var(--color-nav-indicator);
+  background: currentColor;
 }
 
 .sidebar__nav-icon-badge {
@@ -884,8 +898,8 @@ watch(() => route.path, () => {
   height: 0.875rem;
   padding: 0 3px;
   border-radius: var(--radius-pill);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-button-bg);
+  color: var(--color-on-primary);
   font-size: 0.6rem;
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;

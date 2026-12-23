@@ -35,8 +35,19 @@
       </button>
 
       <button
+        v-if="themeContext"
         type="button"
         class="topbar__icon-btn"
+        :aria-label="themeAction"
+        :title="themeAction"
+        data-testid="topbar-switch-mode"
+        @click="themeContext.setTheme(nextScheme)"
+      >
+        <span :class="nextScheme === 'dark' ? 'i-ph-moon' : 'i-ph-sun'" aria-hidden="true"></span>
+      </button>
+      <button
+        type="button"
+        class="topbar__icon-btn topbar__help"
         :aria-label="t('help.buttonLabel')"
         :title="t('help.buttonLabel')"
         aria-haspopup="dialog"
@@ -45,6 +56,7 @@
         @click="helpOpen = true"
       >
         <span class="i-ph-question" aria-hidden="true"></span>
+        <span v-if="!compact" class="topbar__help-label">{{ t('help.buttonLabel') }}</span>
       </button>
 
       <div ref="accountMenuRef" class="topbar__account">
@@ -221,6 +233,8 @@ const themeModes = [
 const currentThemeId = computed(() => themeContext?.currentThemeId?.value ?? 'system')
 const currentAccent = computed(() => themeContext?.currentAccent?.value ?? DEFAULT_ACCENT)
 const resolvedScheme = computed(() => themeContext?.resolvedScheme?.value ?? 'light')
+const nextScheme = computed(() => resolvedScheme.value === 'dark' ? 'light' : 'dark')
+const themeAction = computed(() => `${t('themes.modeGroup')} · ${t('themes.' + nextScheme.value)}`)
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
 const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
@@ -420,6 +434,8 @@ async function handleLogout() {
 }
 
 .topbar--compact {
+  height: 54px;
+  gap: var(--space-1);
   padding: 0 var(--space-3) 0 var(--space-4);
 }
 
@@ -507,13 +523,13 @@ a.topbar__crumb--muted:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: clamp(14rem, 24vw, 20rem);
+  width: clamp(15rem, 30vw, 26rem);
   height: var(--control-height-icon);
   padding: 0 var(--space-1-5) 0 var(--space-3);
   margin-right: var(--space-1);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-canvas);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font: inherit;
   cursor: pointer;
@@ -567,7 +583,22 @@ a.topbar__crumb--muted:hover {
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
-.topbar__icon-btn > span {
+.topbar:not(.topbar--compact) .topbar__help {
+  width: auto;
+  gap: var(--space-1-5);
+  padding-inline: var(--space-2-5);
+  margin-right: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
+
+.topbar__icon-btn:focus-visible,
+.topbar__search:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.topbar__icon-btn > span[aria-hidden] {
   width: 1.25rem;
   height: 1.25rem;
 }
@@ -590,8 +621,9 @@ a.topbar__crumb--muted:hover {
   margin-left: var(--space-1);
   border-radius: var(--radius-full);
   border: 0;
-  background: var(--color-bg-active);
-  color: var(--color-text-secondary);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary-200);
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
@@ -816,6 +848,10 @@ a.topbar__crumb--muted:hover {
 }
 
 @media (max-width: 1023px) {
+  .topbar__actions {
+    gap: var(--space-0-5);
+  }
+
   .topbar__search-label,
   .topbar__search-kbd {
     display: none;

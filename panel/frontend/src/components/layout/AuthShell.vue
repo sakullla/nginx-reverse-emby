@@ -24,9 +24,9 @@
             <div class="auth-schematic__bar">
               <span class="auth-schematic__status">
                 <span class="auth-schematic__pulse"></span>
-                <span>{{ variant === 'setup' ? t('setup.diagramTitle') : 'EDGE ROUTING · HTTP / L4' }}</span>
+                <span>{{ variant === 'setup' ? t('setup.diagramTitle') : t('login.exampleTitle') }}</span>
               </span>
-              <span class="auth-schematic__chip">{{ variant === 'setup' ? t('setup.diagramBadge') : 'TLS 1.3' }}</span>
+              <span class="auth-schematic__chip">{{ variant === 'setup' ? t('setup.diagramBadge') : 'media.example.com' }}</span>
             </div>
 
             <div v-if="variant === 'setup'" class="auth-setup-flow">
@@ -49,43 +49,37 @@
               </div>
             </div>
 
-            <svg
-              v-else
-              class="auth-schematic__svg"
-              viewBox="0 0 460 156"
-              fill="none"
-              focusable="false"
-            >
-              <path class="schematic-trace schematic-trace--active" d="M112 78H194" />
-              <path class="schematic-trace schematic-trace--active" d="M266 78C296 78 302 32 334 32" />
-              <path class="schematic-trace" d="M266 78H334" />
-              <path class="schematic-trace" d="M266 78C296 78 302 124 334 124" />
+            <svg v-else class="auth-schematic__svg" viewBox="0 0 460 174" fill="none" focusable="false">
+              <path class="schematic-trace" d="M230 87H310M230 87C268 87 266 141 310 141" />
+              <path class="schematic-trace schematic-trace--active" d="M103 87H230C268 87 266 33 310 33" />
+              <circle class="schematic-signal" cx="131" cy="87" r="3.5" />
+              <circle class="schematic-signal schematic-signal--delayed" cx="273" cy="54" r="3.5" />
 
-              <circle class="schematic-signal" cx="152" cy="78" r="3" />
-              <circle class="schematic-signal schematic-signal--delayed" cx="300" cy="54" r="2.5" />
+              <rect class="schematic-node" x="12" y="49" width="91" height="76" rx="14" />
+              <g class="schematic-glyph">
+                <rect x="44" y="65" width="27" height="19" rx="3" />
+                <path d="M57.5 84v6m-8 0h16" />
+              </g>
+              <text class="schematic-label" text-anchor="middle" x="57" y="111">{{ t('login.exampleVisitor') }}</text>
 
-              <rect class="schematic-node" x="14" y="48" width="98" height="60" rx="10" />
-              <circle class="schematic-dot schematic-dot--accent" cx="30" cy="66" r="3" />
-              <text class="schematic-label" x="40" y="70">INGRESS</text>
-              <text class="schematic-meta" x="28" y="92">443 · L4 EDGE</text>
+              <circle class="schematic-core" cx="199" cy="87" r="45" />
+              <rect class="schematic-core-badge" x="179" y="58" width="40" height="40" rx="12" />
+              <path class="schematic-core-glyph" d="M188 78h21M195 78c8 0 5-10 14-10M195 78c8 0 5 10 14 10" />
+              <circle class="schematic-core-dot" cx="188" cy="78" r="3" />
+              <text class="schematic-label" text-anchor="middle" x="199" y="117">{{ BRAND_NAME }}</text>
 
-              <rect class="schematic-core" x="194" y="42" width="72" height="72" rx="14" />
-              <rect class="schematic-core-badge" x="212" y="54" width="36" height="36" rx="9" />
-              <path class="schematic-core-glyph" d="M220 72h6.8c2.2 0 3.3-1 4.4-3l1.1-2c1-1.8 2.1-2.8 4.4-2.8h1.5M226.8 72c2.2 0 3.3 1 4.4 3l1.1 2c1 1.8 2.1 2.8 4.4 2.8h1.5M226.8 72h11.4" />
-              <circle class="schematic-core-dot" cx="220" cy="72" r="2.2" />
-              <text class="schematic-meta schematic-meta--center" x="230" y="104">NRE CORE</text>
-
-              <rect class="schematic-node" x="334" y="14" width="112" height="36" rx="8" />
-              <circle class="schematic-dot schematic-dot--accent" cx="348" cy="32" r="3" />
-              <text class="schematic-label" x="358" y="36">HTTP / HTTPS</text>
-
-              <rect class="schematic-node" x="334" y="60" width="112" height="36" rx="8" />
-              <circle class="schematic-dot schematic-dot--ok" cx="348" cy="78" r="3" />
-              <text class="schematic-label" x="358" y="82">L4 TCP · UDP</text>
-
-              <rect class="schematic-node" x="334" y="106" width="112" height="36" rx="8" />
-              <circle class="schematic-dot schematic-dot--ok" cx="348" cy="124" r="3" />
-              <text class="schematic-label" x="358" y="128">ACME · PKI</text>
+              <rect class="schematic-core" x="310" y="12" width="140" height="42" rx="11" />
+              <rect class="schematic-node" x="310" y="66" width="140" height="42" rx="11" />
+              <rect class="schematic-node" x="310" y="120" width="140" height="42" rx="11" />
+              <g class="schematic-glyph">
+                <path d="M328 25v16l13-8z" />
+                <circle cx="333" cy="87" r="9" />
+                <ellipse cx="333" cy="87" rx="4" ry="9" />
+                <path d="M324 87h18M329 134h8q5 0 6 11q0 6-6 0h-8q-6 6-6 0q1-11 6-11zM329 138v4m-2-2h4m6 0h1" />
+              </g>
+              <text class="schematic-label" x="352" y="38">{{ t('login.exampleMedia') }}</text>
+              <text class="schematic-label" x="352" y="92">{{ t('login.exampleWebsite') }}</text>
+              <text class="schematic-label" x="352" y="146">{{ t('login.exampleGame') }}</text>
             </svg>
           </div>
 
@@ -157,9 +151,7 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
-/* Split-console authentication shell — neutral cool grey surfaces separated
-   by hairlines, a subtle architectural dot grid, and token-only colours so
-   both schemes and all four accents stay crisp without hard-coded values. */
+/* Shared setup and login shell. Keep the form in the first mobile viewport. */
 .auth-shell {
   min-height: 100dvh;
   display: grid;
@@ -197,11 +189,9 @@ const { t } = useI18n()
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    transparent 0%,
-    color-mix(in srgb, var(--color-bg-sunken) 35%, transparent) 100%
-  );
+  background:
+    radial-gradient(ellipse at 4% 20%, var(--color-primary-100), transparent 62%),
+    radial-gradient(ellipse at 95% 95%, var(--color-primary-200), transparent 60%);
 }
 
 .auth-showcase__inner {
@@ -211,7 +201,7 @@ const { t } = useI18n()
   justify-content: space-between;
   gap: var(--space-8);
   width: 100%;
-  max-width: 540px;
+  max-width: 620px;
   margin: 0 auto;
   padding: clamp(2rem, 4vw, 3.25rem);
   box-sizing: border-box;
@@ -274,7 +264,8 @@ const { t } = useI18n()
 
 .auth-showcase__headline {
   margin: 0;
-  font-size: clamp(1.625rem, 2.2vw, 2.125rem);
+  font-size: clamp(1.8rem, 2.95vw, 2.875rem);
+  text-wrap: balance;
   font-weight: var(--font-semibold);
   line-height: 1.2;
   letter-spacing: -0.028em;
@@ -297,7 +288,7 @@ const { t } = useI18n()
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 
@@ -309,9 +300,8 @@ const { t } = useI18n()
   padding: var(--space-2) var(--space-3-5);
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.04em;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   color: var(--color-text-tertiary);
 }
 
@@ -357,6 +347,7 @@ const { t } = useI18n()
 }
 
 .auth-setup-flow__node {
+  overflow-wrap: anywhere;
   display: grid;
   gap: 3px;
   flex: 1 1 0;
@@ -391,7 +382,7 @@ const { t } = useI18n()
 
 .auth-setup-flow__sub {
   color: var(--color-text-tertiary);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
 }
 
 .auth-setup-flow__arrow {
@@ -440,55 +431,11 @@ const { t } = useI18n()
   stroke-dasharray: none;
 }
 
-.schematic-guide {
-  stroke: var(--color-border-strong);
-  stroke-width: 1.5;
-  stroke-dasharray: 3 4;
-}
-
-.schematic-guide--active {
-  stroke: var(--color-primary);
-  stroke-dasharray: none;
-}
-
-.schematic-arrow {
-  fill: var(--color-border-strong);
-}
-
-.schematic-arrow--active {
-  fill: var(--color-primary);
-}
-
 .schematic-glyph {
   stroke: var(--color-primary);
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.schematic-ok-ring {
-  fill: var(--color-success-soft);
-  stroke: var(--color-success-border);
-  stroke-width: 1.25;
-}
-
-.schematic-ok-check {
-  stroke: var(--color-success-text);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.schematic-dot {
-  fill: var(--color-text-muted);
-}
-
-.schematic-dot--accent {
-  fill: var(--color-primary);
-}
-
-.schematic-dot--ok {
-  fill: var(--color-success-solid);
 }
 
 .schematic-signal {
@@ -502,25 +449,9 @@ const { t } = useI18n()
 
 .schematic-label {
   fill: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-}
-
-.schematic-label--core {
-  fill: var(--color-primary);
-}
-
-.schematic-meta {
-  fill: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.02em;
-}
-
-.schematic-meta--center {
-  text-anchor: middle;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: var(--font-semibold);
 }
 
 .auth-highlights {

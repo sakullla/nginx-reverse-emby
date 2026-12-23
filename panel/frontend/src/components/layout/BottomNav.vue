@@ -296,6 +296,7 @@ onMounted(() => {
   padding: 0 var(--space-2) env(safe-area-inset-bottom, 0);
   background: var(--color-bg-chrome);
   border-top: 1px solid var(--color-border-default);
+  box-shadow: 0 -4px 24px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
   backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
   z-index: var(--z-fixed);
@@ -363,8 +364,8 @@ onMounted(() => {
 }
 
 .nav-item.active .nav-item__icon {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-button-bg);
+  color: var(--color-on-primary);
 }
 
 /* ---------- More drawer (bottom sheet) ---------- */

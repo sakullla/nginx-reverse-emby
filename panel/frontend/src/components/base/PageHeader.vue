@@ -67,13 +67,13 @@ defineProps({
   overflow-wrap: anywhere;
   color: var(--color-text-primary);
   font-size: clamp(var(--text-2xl), 1.8vw, 1.625rem);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-bold);
   letter-spacing: -0.02em;
   line-height: var(--leading-tight);
 }
 
 .page-header--compact .page-header__title {
-  font-size: var(--text-xl);
+  font-size: clamp(1.1875rem, 1.6vw, var(--text-2xl));
 }
 
 .page-header__description {
@@ -81,7 +81,8 @@ defineProps({
   max-width: 44rem;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.5;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .page-header__meta {

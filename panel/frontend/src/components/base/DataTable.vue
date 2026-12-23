@@ -228,10 +228,10 @@ function onRowClick(row, event) {
   height: 2.375rem;
   padding: 0 var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent;
-  color: var(--color-text-tertiary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   text-align: left;
   white-space: nowrap;
 }
@@ -255,6 +255,10 @@ function onRowClick(row, event) {
 
 .data-table__table tbody tr:hover td {
   background: var(--color-bg-hover);
+}
+
+.data-table__table tbody .data-table__row--selected:hover td {
+  background: var(--color-primary-100);
 }
 
 .data-table__row--selected td {

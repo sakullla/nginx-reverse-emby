@@ -6,7 +6,7 @@
       <path
         d="M7 16h6.5c2.2 0 3.3-1 4.4-3l1.2-2.2c1-1.8 2.1-2.8 4.4-2.8H25M13.5 16c2.2 0 3.3 1 4.4 3l1.2 2.2c1 1.8 2.1 2.8 4.4 2.8H25M13.5 16H25"
         stroke="currentColor"
-        stroke-width="2.4"
+        stroke-width="2.6"
         stroke-linecap="round"
         stroke-linejoin="round"
       />
@@ -25,8 +25,8 @@ defineProps({
 <style scoped>
 .brand-mark {
   display: block;
-  width: 62%;
-  height: 62%;
+  width: 84%;
+  height: 84%;
   margin: auto;
 }
 </style>

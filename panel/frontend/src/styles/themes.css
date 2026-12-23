@@ -1,9 +1,7 @@
 /* =============================================
-   Design tokens — design system v4 "neutral cool grey"
-   Neutral zinc canvas (near-white light, near-black dark), flat surfaces
-   separated by hairlines and lightness steps rather than tinted blocks, one
-   accent used only for primary actions, selection and focus, and restrained
-   status colours used only to express status.
+   Panel colours and spacing. Cool slate surfaces surround the working
+   area. Navigation uses a deep ink background in both schemes, with
+   the active item following the user's chosen accent.
 
    Two schemes (light / dark) are written to <html data-theme>; the accent is
    written to <html data-accent>. Accents: blue (default), violet, green,
@@ -96,7 +94,7 @@
   --font-normal: 400;
   --font-medium: 500;
   --font-semibold: 600;
-  --font-bold: 600;
+  --font-bold: 700;
 
   --leading-tight: 1.25;
   --leading-normal: 1.5;
@@ -123,10 +121,10 @@
 
   /* Layout */
   --sidebar-width: 232px;
-  --sidebar-width-collapsed: 60px;
-  --header-height: 52px;
+  --sidebar-width-collapsed: 68px;
+  --header-height: 60px;
   --page-max-width: 1440px;
-  --bottom-nav-height: 58px;
+  --bottom-nav-height: 64px;
 
   --border-width-thin: 1px;
   --border-width-thick: 1px;
@@ -136,7 +134,7 @@
      comes from hairlines and lightness, shadows only lift floating layers. */
   --shadow-color: 24 33 56;
   --shadow-alpha-xs: 0.04;
-  --shadow-alpha-sm: 0.05;
+  --shadow-alpha-sm: 0.08;
   --shadow-alpha-sm-2: 0.03;
   --shadow-alpha-md: 0.07;
   --shadow-alpha-md-2: 0.03;
@@ -161,11 +159,11 @@
     0 24px 48px -14px rgb(var(--shadow-color) / var(--shadow-alpha-xl)),
     0 8px 18px -6px rgb(var(--shadow-color) / var(--shadow-alpha-xl-2));
   --shadow-2xl: 0 32px 64px -18px rgb(var(--shadow-color) / var(--shadow-alpha-2xl));
-  /* Content surfaces: one hairline, practically flat */
+  /* One outline and a diffused shadow separate the work surface. */
   --shadow-surface:
     0 0 0 1px var(--color-border-subtle),
     0 2px 3px -1px rgb(var(--shadow-color) / var(--shadow-alpha-xs)),
-    0 8px 20px -10px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
+    0 10px 26px -12px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
   --shadow-surface-hover:
     0 0 0 1px var(--color-border-strong),
     0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
@@ -203,7 +201,7 @@
   --color-bg-sidebar: var(--color-bg-canvas);
   --color-bg-panel: var(--color-bg-surface);
   --color-bg-elevated: var(--color-bg-surface-raised);
-  --color-bg-atmosphere: color-mix(in srgb, var(--color-bg-canvas) 62%, var(--color-bg-subtle));
+  --color-bg-atmosphere: #f3f6fb;
   --color-brand-ink: var(--color-on-primary);
   --color-badge-bg: var(--color-bg-active);
   --color-badge-ink: var(--color-text-secondary);
@@ -263,29 +261,29 @@
 }
 
 /* =============================================
-   Light scheme — zinc near-white canvas, white surfaces, blue accent
+   Light scheme — slate text and white surfaces
    ============================================= */
 [data-theme="light"] {
   color-scheme: light;
 
-  --color-text-primary: #09090b;
-  --color-text-secondary: #3f3f46;
-  --color-text-tertiary: #52525b;
-  --color-text-muted: #71717a;
+  --color-text-primary: #12223d;
+  --color-text-secondary: #384c67;
+  --color-text-tertiary: #4c6079;
+  --color-text-muted: #596d85;
   --color-text-inverse: #ffffff;
 
   --color-bg-canvas: #fafafa;
-  --color-bg-sidebar: #f4f4f5;
+  --color-bg-sidebar: #eef3fb;
   --color-bg-surface: #ffffff;
   --color-bg-surface-raised: #ffffff;
-  --color-bg-sunken: #f4f4f5;
-  --color-bg-subtle: #f4f4f5;
-  --color-bg-hover: #f4f4f5;
-  --color-bg-active: #e4e4e7;
+  --color-bg-sunken: #edf2f9;
+  --color-bg-subtle: #f1f5fb;
+  --color-bg-hover: #ecf2fb;
+  --color-bg-active: #dce4f0;
 
-  --color-border-default: #e4e4e7;
-  --color-border-subtle: #ececee;
-  --color-border-strong: #d4d4d8;
+  --color-border-default: #dce4f0;
+  --color-border-subtle: #e4ebf4;
+  --color-border-strong: #bdcce0;
 
   --color-success: #166534;
   --color-success-50: rgba(22, 163, 74, 0.07);
@@ -336,32 +334,32 @@
   --color-border-focus: rgba(37, 99, 235, 0.55);
 
   --color-bg-chrome: rgba(255, 255, 255, 0.94);
-  --color-bg-atmosphere: color-mix(in srgb, var(--color-bg-canvas) 62%, var(--color-bg-subtle));
+  --color-bg-atmosphere: var(--color-bg-canvas);
   --color-overlay: rgb(9 9 11 / 0.32);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);
 }
 
 /* =============================================
-   Dark scheme — near-black canvas, one-step-lighter surfaces, hairlines
+   Dark scheme — deep blue canvas with raised surfaces
    ============================================= */
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --color-text-primary: #fafafa;
-  --color-text-secondary: #d4d4d8;
-  --color-text-tertiary: #a1a1aa;
-  --color-text-muted: #8b8b94;
+  --color-text-primary: #f0f5ff;
+  --color-text-secondary: #bdcce0;
+  --color-text-tertiary: #acbdd3;
+  --color-text-muted: #99aec7;
   --color-text-inverse: #09090b;
 
-  --color-bg-canvas: #09090b;
-  --color-bg-sidebar: #0c0c0e;
-  --color-bg-surface: #111113;
-  --color-bg-surface-raised: #18181b;
-  --color-bg-sunken: #070708;
-  --color-bg-subtle: #18181b;
-  --color-bg-hover: #1f1f23;
-  --color-bg-active: #27272a;
+  --color-bg-canvas: #0b1220;
+  --color-bg-sidebar: #101b2e;
+  --color-bg-surface: #131e32;
+  --color-bg-surface-raised: #1b2940;
+  --color-bg-sunken: #0a111c;
+  --color-bg-subtle: #1b2940;
+  --color-bg-hover: #20314c;
+  --color-bg-active: #2a3b56;
 
   --color-border-default: rgba(255, 255, 255, 0.08);
   --color-border-subtle: rgba(255, 255, 255, 0.06);
@@ -427,7 +425,7 @@
   --color-primary-300: rgba(96, 165, 250, 0.5);
   --color-border-focus: rgba(96, 165, 250, 0.6);
 
-  --color-bg-chrome: rgba(17, 17, 19, 0.94);
+  --color-bg-chrome: rgba(19, 30, 50, 0.96);
   --color-bg-atmosphere: color-mix(in srgb, var(--color-bg-canvas) 62%, var(--color-bg-subtle));
   --color-overlay: rgb(0 0 0 / 0.62);
   --color-button-bg: var(--color-primary);

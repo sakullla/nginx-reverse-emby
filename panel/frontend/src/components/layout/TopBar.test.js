@@ -295,6 +295,19 @@ describe('TopBar avatar menu', () => {
     expect(document.activeElement).toBe(menu.findAll('[role="menuitemradio"], [role="menuitem"]')[0].element)
   })
 
+  it('switches the resolved appearance directly and stays in sync with account preferences', async () => {
+    const wrapper = mountThemedTopBar()
+    const shortcut = wrapper.get('[data-testid="topbar-switch-mode"]')
+    const { menu } = await openMenu(wrapper)
+    await menu.get('[data-theme-option="dark"]').trigger('click')
+    await shortcut.trigger('click')
+    expect(localStorage.getItem('theme')).toBe('light')
+    const reopened = await openMenu(wrapper)
+    expect(reopened.menu.get('[data-theme-option="light"]').attributes('aria-checked')).toBe('true')
+    await shortcut.trigger('click')
+    expect(localStorage.getItem('theme')).toBe('dark')
+  })
+
   it('switches theme mode and accent through ThemeContext and keeps the menu open', async () => {
     const wrapper = mountThemedTopBar()
     const { menu } = await openMenu(wrapper)

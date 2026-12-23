@@ -234,57 +234,57 @@ const OPAQUE_BACKGROUNDS = [
 const EXPECTED = {
   light: {
     '--color-bg-canvas': '#fafafa',
-    '--color-bg-sidebar': '#f4f4f5',
+    '--color-bg-sidebar': '#eef3fb',
     '--color-bg-surface': '#ffffff',
     '--color-bg-surface-raised': '#ffffff',
-    '--color-bg-sunken': '#f4f4f5',
-    '--color-bg-hover': '#f4f4f5',
-    '--color-bg-active': '#e4e4e7',
-    '--color-border-default': '#e4e4e7',
-    '--color-border-subtle': '#ececee',
-    '--color-border-strong': '#d4d4d8',
-    '--color-text-primary': '#09090b',
-    '--color-text-secondary': '#3f3f46',
-    '--color-text-tertiary': '#52525b',
-    '--color-text-muted': '#71717a',
+    '--color-bg-sunken': '#edf2f9',
+    '--color-bg-hover': '#ecf2fb',
+    '--color-bg-active': '#dce4f0',
+    '--color-border-default': '#dce4f0',
+    '--color-border-subtle': '#e4ebf4',
+    '--color-border-strong': '#bdcce0',
+    '--color-text-primary': '#12223d',
+    '--color-text-secondary': '#384c67',
+    '--color-text-tertiary': '#4c6079',
+    '--color-text-muted': '#596d85',
     '--color-primary': '#2563eb',
     '--color-primary-hover': '#1d4ed8'
   },
   dark: {
-    '--color-bg-canvas': '#09090b',
-    '--color-bg-sidebar': '#0c0c0e',
-    '--color-bg-surface': '#111113',
-    '--color-bg-surface-raised': '#18181b',
-    '--color-bg-sunken': '#070708',
-    '--color-bg-hover': '#1f1f23',
-    '--color-bg-active': '#27272a',
+    '--color-bg-canvas': '#0b1220',
+    '--color-bg-sidebar': '#101b2e',
+    '--color-bg-surface': '#131e32',
+    '--color-bg-surface-raised': '#1b2940',
+    '--color-bg-sunken': '#0a111c',
+    '--color-bg-hover': '#20314c',
+    '--color-bg-active': '#2a3b56',
     '--color-border-default': 'rgba(255, 255, 255, 0.08)',
     '--color-border-subtle': 'rgba(255, 255, 255, 0.06)',
     '--color-border-strong': 'rgba(255, 255, 255, 0.14)',
-    '--color-text-primary': '#fafafa',
-    '--color-text-secondary': '#d4d4d8',
-    '--color-text-tertiary': '#a1a1aa',
-    '--color-text-muted': '#8b8b94',
+    '--color-text-primary': '#f0f5ff',
+    '--color-text-secondary': '#bdcce0',
+    '--color-text-tertiary': '#acbdd3',
+    '--color-text-muted': '#99aec7',
     '--color-primary': '#60a5fa'
   }
 }
 
 describe('design tokens (themes.css)', () => {
-  it.each(SCHEMES)('%s scheme uses the neutral cool-grey values', (scheme) => {
+  it.each(SCHEMES)('%s scheme uses the slate palette', (scheme) => {
     const map = tokens(scheme)
     for (const [token, value] of Object.entries(EXPECTED[scheme])) {
       expect(resolve(map, `var(${token})`).toLowerCase(), token).toBe(value)
     }
   })
 
-  it.each(SCHEMES)('%s canvas and surface tokens are neutral (no purple or warm tint)', (scheme) => {
+  it.each(SCHEMES)('%s canvas and surface tones stay in the blue-grey family', (scheme) => {
     const map = tokens(scheme)
     for (const token of [...OPAQUE_BACKGROUNDS, '--color-bg-active']) {
       const [r, g, b] = rgbOf(map, token)
-      expect(Math.max(r, g, b) - Math.min(r, g, b), token).toBeLessThanOrEqual(4)
-      // Cool grey: blue never trails red (warm) and never leads it by a tint.
-      expect(b - r, token).toBeGreaterThanOrEqual(0)
-      expect(b - r, token).toBeLessThanOrEqual(4)
+      expect(b, token).toBeGreaterThanOrEqual(g)
+      expect(g, token).toBeGreaterThanOrEqual(r)
+      // The darker surfaces allow more blue while retaining neutral contrast.
+      expect(b - r, token).toBeLessThanOrEqual(scheme === 'light' ? 24 : 48)
     }
   })
 
