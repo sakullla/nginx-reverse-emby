@@ -724,9 +724,9 @@ watch(() => route.path, () => {
 
 .sidebar__nav-item:focus-visible,
 .sidebar__nav-icon:focus-visible {
-  /* Keep the focus ring independent of the selected item's hover shadow. */
-  outline: 2px solid #b3dbff;
-  outline-offset: 1px;
+  /* The group clips overflow. Paint inside the link, above its hover shadow. */
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
 }
 
 .sidebar__nav-item :deep(.nav-icon-glyph) {
