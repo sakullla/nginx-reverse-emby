@@ -173,6 +173,60 @@ afterEach(() => {
 })
 
 describe('ServiceCreatePage — unified workbench flow', () => {
+  it('uses the route as a shortcut to the real fields without submitting its example values', async () => {
+    const { wrapper } = await mountPage()
+    const example = wrapper.get('[data-testid="service-path-example"]')
+    expect(example.text()).toContain('media.example.com')
+    await example.get('[data-testid="preview-bar-entry"]').trigger('click')
+    await flushPromises()
+    const domain = wrapper.get('[data-testid="frontend-host-input"] input')
+    expect(document.activeElement).toBe(domain.element)
+    expect(domain.element.value).toBe('')
+    await domain.setValue('my.example.org')
+    expect(wrapper.find('[data-testid="service-path-example"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="preview-bar-entry"]').text()).toContain('my.example.org')
+    await wrapper.get('[data-testid="preview-bar-backend"]').trigger('click')
+    await flushPromises()
+    const target = wrapper.get('[data-testid="web-backend-url-0"] input')
+    expect(document.activeElement).toBe(target.element)
+    expect(target.element.value).toBe('')
+    await target.setValue('http://user:private@home.example.org:8096/path?token=hidden')
+    const path = wrapper.get('[data-testid="preview-bar-backend"]').text()
+    expect(path).toContain('home.example.org')
+    expect(path).not.toMatch(/private|hidden/)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('publishes from the game link with distinct client and target ports, preserving edits when a preset is cleared', async () => {
+    const { wrapper } = await mountPage('/services/new?kind=port&template=portGameTcp')
+    const game = wrapper.get('[data-testid="quick-port-portGameTcp"]')
+    expect(game.attributes('aria-pressed')).toBe('true')
+    const external = wrapper.get('[data-testid="port-listen-port-input"] input')
+    const host = wrapper.get('[data-testid="port-backend-host-0"] input')
+    expect(host.attributes('aria-invalid')).not.toBe('true')
+    await wrapper.get('[data-testid="composer-missing-backends[0].host"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(host.element)
+    await external.setValue('25566')
+    await host.setValue('127.0.0.1')
+    await game.trigger('click')
+    expect(game.attributes('aria-pressed')).toBe('false')
+    expect(external.element.value).toBe('25566')
+    expect(host.element.value).toBe('127.0.0.1')
+    await game.trigger('click')
+    expect(wrapper.get('[data-testid="preview-bar-entry"]').text()).toContain('25566')
+    expect(wrapper.get('[data-testid="preview-bar-backend"]').text()).toContain('127.0.0.1:25565')
+    mockPreviewMutateAsync.mockResolvedValue({ valid: true, plan: DIRECT_PLAN })
+    mockCreateMutateAsync.mockResolvedValue({
+      service: { id: 91, kind: 'port', status: 'active', entry: { protocol: 'tcp', listen_port: 25566 } }
+    })
+    await publish(wrapper)
+    const { input } = mockCreateMutateAsync.mock.calls[0][0]
+    expect(input.entry).toMatchObject({ protocol: 'tcp', listen_port: 25566 })
+    expect(input.backends[0]).toMatchObject({ host: '127.0.0.1', port: 25565 })
+    expect(wrapper.get('[data-testid="composer-checklist-verify"]').text()).toContain('进入游戏')
+  })
+
   it('publishes a website immediately without waiting for 600ms preview, shows live path preview bar and streamlined result', async () => {
     mockPreviewMutateAsync.mockResolvedValue({
       valid: true,

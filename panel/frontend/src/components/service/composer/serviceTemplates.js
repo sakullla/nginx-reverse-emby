@@ -414,8 +414,17 @@ export function validateComposerDraft(draft, t) {
 
     if (draft.listen_mode !== 'proxy') {
       if (!hasValidPortBackend(draft)) {
-        if (hasAnyPortBackendInput(draft)) errors.backends = t('serviceWizard.validation.portBackendRequired')
-        else need('backends', 'portBackend')
+        const target = draft.port_backends?.length === 1 ? draft.port_backends[0] : null
+        if (target && isValidPort(target.port) && !String(target.host || '').trim()) {
+          // Presets already fill the target port. Ask for a machine without marking untouched fields invalid.
+          need('backends[0].host', 'portHost')
+        } else if (target && String(target.host || '').trim() && !String(target.port ?? '').trim()) {
+          need('backends[0].port', 'portNumber')
+        } else if (hasAnyPortBackendInput(draft)) {
+          errors.backends = t('serviceWizard.validation.portBackendRequired')
+        } else {
+          need('backends', 'portBackend')
+        }
       }
     }
   }

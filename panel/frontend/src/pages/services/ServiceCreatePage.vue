@@ -1,6 +1,10 @@
 <template>
   <div class="service-create-page" data-testid="service-create-page">
-    <PageHeader :title="t('serviceWizard.pageTitle')" :description="t('serviceWizard.pageDescription')" compact>
+    <PageHeader
+      :title="phase === 'compose' ? t('serviceWizard.pageTitle') : t('serviceWizard.guide.resultTitle')"
+      :description="phase === 'compose' ? t('serviceWizard.pageDescription') : ''"
+      compact
+    >
       <template #eyebrow>
         <RouterLink class="service-create-page__back" :to="{ name: 'services' }" data-testid="wizard-back-link">
           <span class="i-ph-arrow-left" aria-hidden="true"></span>
@@ -293,7 +297,8 @@ function handleCreateAnother() {
 .service-create-page {
   display: grid;
   gap: var(--space-3);
-  max-width: 54rem;
+  max-width: 66rem;
+  width: 100%;
   margin: 0 auto;
   min-width: 0;
 }

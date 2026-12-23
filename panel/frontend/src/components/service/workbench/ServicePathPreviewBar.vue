@@ -2,9 +2,55 @@
   <section
     class="path-preview"
     :aria-label="t('serviceWizard.workbench.previewBar.aria')"
-    data-testid="service-path-preview-bar"
+    :class="{ 'path-preview--interactive': interactive, 'path-preview--example': example }"
+    :data-testid="example ? 'service-path-example' : 'service-path-preview-bar'"
   >
-    <div class="path-preview__flow">
+    <template v-if="interactive">
+      <div class="path-preview__heading">
+        <span class="i-ph-path" aria-hidden="true" />
+        {{ t(example ? 'serviceWizard.guide.example' : 'serviceWizard.guide.confirmLabel') }}
+      </div>
+      <div class="path-preview__route">
+        <button
+          type="button"
+          class="path-preview__stop"
+          data-testid="preview-bar-entry"
+          :title="t('serviceWizard.guide.editEntry')"
+          @click="$emit('jump-field', draft.kind === 'web' ? 'entry.frontend_url' : 'entry.listen_port')"
+        >
+          <span class="path-preview__marker" aria-hidden="true"><span class="i-ph-globe" /></span>
+          <span class="path-preview__role">{{ t('serviceWizard.guide.visitor') }}</span>
+          <span class="path-preview__value">{{ example ? exampleEntry : entryDisplay }}</span>
+          <span v-if="showHttpsRedirectBadge" class="path-preview__pill path-preview__pill--info" data-testid="preview-bar-redirect-badge">
+            {{ t('serviceWizard.workbench.previewBar.httpsRedirectBadge') }}
+          </span>
+          <span v-if="showAuthBadge" class="path-preview__pill path-preview__pill--warn" data-testid="preview-bar-auth-badge">
+            {{ t('serviceWizard.workbench.previewBar.authBadge') }}
+          </span>
+        </button>
+        <div class="path-preview__stop" data-testid="preview-bar-route">
+          <span class="path-preview__marker" aria-hidden="true">
+            <span :class="isRelayPath ? 'i-ph-git-branch' : 'i-ph-hard-drives'" />
+          </span>
+          <span class="path-preview__role">{{ t('serviceWizard.guide.via') }}</span>
+          <span>{{ routeDisplay }}</span>
+        </div>
+        <component
+          :is="isProxyEntry ? 'div' : 'button'"
+          :type="isProxyEntry ? undefined : 'button'"
+          class="path-preview__stop"
+          data-testid="preview-bar-backend"
+          :title="isProxyEntry ? undefined : t('serviceWizard.guide.editTarget')"
+          @click="!isProxyEntry && $emit('jump-field', 'backends')"
+        >
+          <span class="path-preview__marker" aria-hidden="true"><span class="i-ph-cube" /></span>
+          <span class="path-preview__role">{{ t('serviceWizard.guide.destination') }}</span>
+          <span class="path-preview__value">{{ example ? exampleTarget : backendDisplay }}</span>
+        </component>
+      </div>
+      <p v-if="example" class="path-preview__annotation">{{ t('serviceWizard.guide.exampleNote') }}</p>
+    </template>
+    <div v-else class="path-preview__flow">
       <!-- Entry node -->
       <div
         class="path-preview__node path-preview__node--entry"
@@ -104,10 +150,14 @@
 import { computed } from 'vue'
 import { formatServiceProtocol } from '../../../api/serviceModel'
 import { composeFrontendUrl, isHttpsUrl } from '../fields/serviceFormModel'
+import { safeChangeText } from '../editor/serviceDiff'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
   draft: { type: Object, required: true },
+  interactive: { type: Boolean, default: false },
+  exampleDomain: { type: String, default: '' },
+  exampleBackend: { type: String, default: '' },
   agents: { type: Array, default: () => [] },
   singleNode: { type: Boolean, default: false },
   preview: { type: Object, default: null },
@@ -138,7 +188,7 @@ const hasEntry = computed(() => {
 
 const entryDisplay = computed(() => {
   if (props.draft.kind === 'web') {
-    return composedWebUrl.value || t('serviceWizard.workbench.previewBar.entryPlaceholderWeb')
+    return safeChangeText(composedWebUrl.value) || t('serviceWizard.workbench.previewBar.entryPlaceholderWeb')
   }
   const port = String(props.draft.listen_port ?? '').trim()
   if (!port) return t('serviceWizard.workbench.previewBar.entryPlaceholderPort')
@@ -183,14 +233,14 @@ const routeDisplay = computed(() => {
   if (hasCrossNode.value && entryName && serviceName) {
     return t('serviceWizard.workbench.previewBar.autoRelay', { entry: entryName, service: serviceName })
   }
+  if (!entryName) return t('serviceWizard.composer.nodesNone')
   if (props.singleNode && props.draft.path_mode === 'auto') {
     return t('serviceWizard.workbench.previewBar.singleNode')
   }
   if (props.draft.path_mode === 'relay') {
     return entryName ? `${entryName} · Relay` : 'Relay'
   }
-  if (entryName) return entryName
-  return t('serviceWizard.workbench.previewBar.singleNode')
+  return entryName
 })
 
 const isProxyEntry = computed(() => (
@@ -208,6 +258,17 @@ const hasBackend = computed(() => {
   return (props.draft.port_backends || []).some((b) => String(b?.host || '').trim())
 })
 
+// Illustrate an empty form without ever writing example addresses to the draft.
+const example = computed(() => props.interactive && !hasEntry.value && !hasBackend.value && (
+  props.draft.kind === 'web'
+    ? props.draft.web_backend_mode !== 'plugin_provider'
+    : props.draft.listen_mode === 'tcp' && !props.draft.port_range_enabled && !props.draft.port_backends?.[0]?.port
+))
+const exampleEntry = computed(() => props.draft.kind === 'web'
+  ? props.draft.frontend_protocol + props.exampleDomain
+  : formatServiceProtocol(props.draft.protocol) + ' :25566')
+const exampleTarget = computed(() => props.draft.kind === 'web' ? props.exampleBackend : '127.0.0.1:25565')
+
 const backendDisplay = computed(() => {
   if (isProxyEntry.value) {
     return t('serviceWizard.workbench.previewBar.proxyEntryTarget')
@@ -219,7 +280,7 @@ const backendDisplay = computed(() => {
       if (iid || pid) return `${t('serviceCenter.common.pluginBackend')}: ${iid || pid}`
       return t('serviceWizard.workbench.previewBar.backendPlaceholder')
     }
-    const urls = (props.draft.web_backends || []).map((b) => String(b?.url || '').trim()).filter(Boolean)
+    const urls = (props.draft.web_backends || []).map((b) => safeChangeText(b?.url)).filter(Boolean)
     if (!urls.length) return t('serviceWizard.workbench.previewBar.backendPlaceholder')
     return urls.length > 1 ? `${urls[0]} (+${urls.length - 1})` : urls[0]
   }
@@ -280,6 +341,115 @@ const hasHints = computed(() => (
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   min-width: 0;
+}
+
+.path-preview--interactive {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-color: color-mix(in srgb, var(--color-primary) 15%, var(--color-border-subtle));
+  background: linear-gradient(135deg, var(--color-primary-50), var(--color-bg-surface));
+  overflow-wrap: anywhere;
+}
+
+.path-preview__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.path-preview__heading > span {
+  color: var(--color-primary);
+  font-size: 1.125rem;
+}
+
+.path-preview__route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.path-preview__stop {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  justify-items: start;
+  align-items: start;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-primary);
+  text-align: start;
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.path-preview__stop::before {
+  position: absolute;
+  content: '';
+  top: calc(var(--space-2) + 1.75rem);
+  bottom: calc(-2 * var(--space-2));
+  left: calc(var(--space-2) + 0.875rem);
+  border-left: 1px dashed color-mix(in srgb, var(--color-primary) 50%, transparent);
+}
+
+.path-preview__stop:last-child::before {
+  display: none;
+}
+
+button.path-preview__stop {
+  cursor: pointer;
+  background: var(--color-bg-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+}
+
+button.path-preview__stop:hover,
+button.path-preview__stop:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.path-preview__stop > span {
+  grid-column: 2;
+}
+
+.path-preview__stop > .path-preview__marker {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  color: var(--color-primary);
+  background: var(--color-primary-50);
+  font-size: 1rem;
+}
+
+.path-preview__value {
+  font: var(--font-medium) var(--text-xs) / 1.6 var(--font-mono);
+  unicode-bidi: plaintext;
+}
+
+.path-preview__role,
+.path-preview__annotation {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  margin: 0;
+}
+
+@container publisher (width < 49rem) {
+  .path-preview--example {
+    display: none;
+  }
 }
 
 .path-preview__flow {

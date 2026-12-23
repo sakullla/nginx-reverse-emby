@@ -31,6 +31,53 @@ afterEach(() => {
 })
 
 describe('ComposerResult live progress timeline & inline remediation', () => {
+  it('requires fresh client evidence and a current deployment even when an internal probe succeeds', async () => {
+    const service = {
+      id: 19, kind: 'web', status: 'active', entry_agent_id: 'home',
+      entry: { frontend_url: 'https://app.example.com' },
+      nodes: [{ agent_id: 'home', state: 'applied', applied_revision: 2, required_revision: 2 }],
+      certificate: { state: 'ready' },
+      checks: [{ kind: 'probe', agent_id: 'home', status: 'ok' }],
+      client_check: { confirmed: true, stale: true }
+    }
+    const wrapper = mount(ComposerResult, { props: { result: { service } } })
+    mounted.push(wrapper)
+    const state = () => wrapper.get('[data-testid="composer-checklist-verify"]').attributes('data-checklist-state')
+    expect(state()).toBe('ready')
+    expect(wrapper.get('[data-testid="result-probe"]').text()).toContain('节点到应用')
+    expect(wrapper.get('[data-testid="composer-checklist-verify"]').text()).toContain('浏览器')
+    const current = { ...service, client_check: { confirmed: true } }
+    await wrapper.setProps({ liveService: current })
+    expect(state()).toBe('done')
+    await wrapper.setProps({ liveService: { ...current, certificate: null } })
+    expect(state()).toBe('pending')
+    expect(wrapper.find('[data-testid="wizard-open-entry"]').exists()).toBe(false)
+    await wrapper.setProps({ liveService: { ...current, nodes: [{ ...current.nodes[0], required_revision: 3 }] } })
+    expect(state()).toBe('pending')
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('active')
+    await wrapper.setProps({ liveService: { ...current, nodes: [{ ...current.nodes[0], online: false }] } })
+    expect(state()).toBe('failed')
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('blocked')
+  })
+
+  it('explains the limits of a port probe and how to verify both protocols', async () => {
+    const service = {
+      id: 24, kind: 'port', status: 'active', entry_agent_id: 'edge',
+      entry: { protocol: 'udp', listen_port: 25566, listen_port_end: 25570 }
+    }
+    const wrapper = mount(ComposerResult, {
+      props: { result: { service }, agents: [{ id: 'edge', public_host: 'game.example.org' }] }
+    })
+    mounted.push(wrapper)
+    expect(wrapper.text()).toContain('game.example.org:25566-25570')
+    const verify = () => wrapper.get('[data-testid="composer-checklist-verify"]').text()
+    expect(verify()).toContain('UDP')
+    expect(verify()).toContain('起点和终点')
+    await wrapper.setProps({ liveService: { ...service, entry: { protocol: 'tcp_udp', listen_port: 25566 } } })
+    expect(verify()).toContain('TCP 连通不代表 UDP')
+    expect(verify()).not.toContain('起点和终点')
+  })
+
   it('progresses from pending to active and surfaces inline retry + listen error when blocked', async () => {
     const wrapper = mount(ComposerResult, {
       props: {

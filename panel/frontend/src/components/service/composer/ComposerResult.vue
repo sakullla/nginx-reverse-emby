@@ -32,6 +32,41 @@
         </div>
       </div>
 
+      <div class="composer-result__access-card">
+        <span class="composer-result__label">{{ addressLabel }}</span>
+        <div class="composer-result__access">
+          <CopyField v-if="access.copy" :value="access.copy" :label="addressLabel" inline />
+          <span v-else>{{ access.display }}</span>
+          <a
+            v-if="openHref && ready"
+            class="composer-result__open"
+            :href="openHref"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="wizard-open-entry"
+          >
+            {{ t('serviceCenter.actions.open') }}
+            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+          </a>
+        </div>
+        <p v-if="createdService.kind === 'port' && !access.copy" class="composer-result__tip" data-testid="wizard-port-verify-tip">
+          {{ t('serviceCenter.guide.hostHint') }}
+        </p>
+        <div class="composer-result__verify-guide" data-testid="composer-checklist-verify" :data-checklist-state="verificationState">
+          <span :class="confirmed ? 'i-ph-check-circle-fill' : 'i-ph-devices'" aria-hidden="true" />
+          <div>
+            <strong>{{ t('serviceWizard.guide.verifyTitle') }}</strong>
+            <p>{{ verificationText }}</p>
+            <p v-if="verificationState === 'ready'">{{ t('serviceWizard.guide.verifyNetwork') }}</p>
+          </div>
+        </div>
+      </div>
+
+      <p v-if="reachability && !confirmed" class="composer-result__probe" data-testid="result-probe">
+        <span class="i-ph-pulse" aria-hidden="true" />
+        {{ t('serviceWizard.guide.probeResult', { result: reachability.label }) }}
+      </p>
+
       <!-- Step-by-step live progress timeline: Saved -> Nodes -> Certificate -> Ready -->
       <ol
         class="composer-timeline"
@@ -60,9 +95,9 @@
         </li>
       </ol>
 
-      <!-- In-place remediation when any step is blocked/failed or firewall command is available -->
+      <!-- Surface blocking errors; keep optional firewall commands in troubleshooting. -->
       <div
-        v-if="hasBlockedStep || firewallCommand || createdService.listen_error"
+        v-if="hasBlockedStep || createdService.listen_error"
         class="composer-result__fix"
         data-testid="composer-result-remediations"
       >
@@ -102,39 +137,7 @@
             {{ t('serviceWizard.progressStep.timeline.editService') }}
           </BaseButton>
         </div>
-
-        <div v-if="firewallCommand" class="composer-result__firewall" data-testid="composer-result-firewall">
-          <span class="composer-result__label">{{ t('serviceWizard.progressStep.timeline.copyFirewall') }}</span>
-          <CopyField
-            :value="firewallCommand"
-            :label="t('serviceWizard.progressStep.timeline.copyFirewall')"
-            mono
-          />
-        </div>
       </div>
-
-      <div class="composer-result__access-card">
-        <span class="composer-result__label">{{ addressLabel }}</span>
-        <div class="composer-result__access">
-          <CopyField v-if="access.copy" :value="access.copy" :label="addressLabel" inline />
-          <span v-else>{{ access.display }}</span>
-          <a
-            v-if="openHref && ready"
-            class="composer-result__open"
-            :href="openHref"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="wizard-open-entry"
-          >
-            {{ t('serviceCenter.actions.open') }}
-            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
-          </a>
-        </div>
-      </div>
-
-      <p v-if="createdService.kind === 'port' && (!access.copy || ready)" class="composer-result__tip" data-testid="wizard-port-verify-tip">
-        {{ access.copy ? t('serviceCenter.guide.portHint') : t('serviceCenter.guide.hostHint') }}
-      </p>
 
       <!-- Beginner-friendly readiness checklist -->
       <section
@@ -142,28 +145,30 @@
         :aria-label="t('serviceWizard.progressStep.checklist.title')"
         data-testid="composer-readiness-checklist"
       >
-        <h3 class="composer-checklist__heading">{{ t('serviceWizard.progressStep.checklist.title') }}</h3>
-        <ol class="composer-checklist__list">
-          <li
-            v-for="item in readinessChecklist"
-            :key="item.key"
-            class="composer-checklist__item"
-            :class="`composer-checklist__item--${item.state}`"
-            :data-testid="`composer-checklist-${item.key}`"
-            :data-checklist-state="item.state"
-          >
-            <span class="composer-checklist__icon" aria-hidden="true">
-              <span v-if="item.state === 'done'" class="i-ph-check-circle-fill" />
-              <span v-else-if="item.state === 'failed'" class="i-ph-warning-circle-fill" />
-              <span v-else-if="item.state === 'ready'" class="i-ph-arrow-circle-right-fill" />
-              <span v-else class="i-ph-clock" />
-            </span>
-            <div class="composer-checklist__body">
-              <span class="composer-checklist__title">{{ item.title }}</span>
-              <span class="composer-checklist__desc">{{ item.desc }}</span>
-            </div>
-          </li>
-        </ol>
+        <details>
+          <summary class="composer-checklist__heading">{{ t('serviceWizard.progressStep.checklist.title') }}</summary>
+          <ol class="composer-checklist__list">
+            <li
+              v-for="item in readinessChecklist"
+              :key="item.key"
+              class="composer-checklist__item"
+              :class="`composer-checklist__item--${item.state}`"
+              :data-testid="`composer-checklist-${item.key}`"
+              :data-checklist-state="item.state"
+            >
+              <span class="composer-checklist__icon" aria-hidden="true">
+                <span v-if="item.state === 'done'" class="i-ph-check-circle-fill" />
+                <span v-else-if="item.state === 'failed'" class="i-ph-warning-circle-fill" />
+                <span v-else-if="item.state === 'ready'" class="i-ph-arrow-circle-right-fill" />
+                <span v-else class="i-ph-clock" />
+              </span>
+              <div class="composer-checklist__body">
+                <span class="composer-checklist__title">{{ item.title }}</span>
+                <span class="composer-checklist__desc">{{ item.desc }}</span>
+              </div>
+            </li>
+          </ol>
+        </details>
 
         <div class="composer-troubleshoot">
           <button
@@ -181,6 +186,15 @@
               aria-hidden="true"
             />
           </button>
+          <div v-if="firewallCommand" v-show="troubleshootOpen" class="composer-result__firewall" data-testid="composer-result-firewall">
+            <span class="composer-result__label">{{ t('serviceWizard.progressStep.timeline.copyFirewall') }}</span>
+            <p class="composer-result__tip">{{ t('serviceWizard.guide.firewallScope') }}</p>
+            <CopyField
+              :value="firewallCommand"
+              :label="t('serviceWizard.progressStep.timeline.copyFirewall')"
+              mono
+            />
+          </div>
           <div
             v-if="troubleshootOpen"
             class="composer-troubleshoot__body"
@@ -304,7 +318,8 @@ import { formatServiceProtocol } from '../../../api/serviceModel'
 import * as panelApi from '../../../api'
 import { messageStore } from '../../../stores/messages'
 import { formatListenErrorSummary } from '../serviceBackendMessages.js'
-import { safeHttpHref, serviceCanRetry, serviceClientAddress, serviceConnectivityCommand, serviceGuidance } from '../list/servicePresenter.js'
+import { serviceReachability } from '../detail/serviceHealth'
+import { safeHttpHref, serviceCanRetry, serviceCertificateInfo, serviceClientAddress, serviceConnectivityCommand, serviceGuidance } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -327,8 +342,24 @@ const listenErrorText = computed(() => formatListenErrorSummary(createdService.v
 const detailsOpen = ref(false)
 const troubleshootOpen = ref(false)
 
-const guide = computed(() => serviceGuidance(createdService.value || {}, t, locale.value))
-const ready = computed(() => ['confirmed', 'unverified', 'stale'].includes(guide.value.key))
+const certificate = computed(() => serviceCertificateInfo(createdService.value || {}, t))
+const reachability = computed(() => serviceReachability(createdService.value || {}, t))
+const clientStates = ['confirmed', 'unverified', 'stale']
+const guide = computed(() => {
+  const service = createdService.value || {}
+  const status = serviceGuidance(service, t, locale.value)
+  // An old client confirmation cannot override missing or contradictory live state.
+  if (!clientStates.includes(status.key)) return status
+  if (service.listen_error) {
+    return { key: 'failure', tone: 'danger', title: t('serviceCenter.guide.failureTitle'), text: listenErrorText.value }
+  }
+  if (certificate.value.state === 'unknown' || service.nodes?.some(node => !nodeApplied(node))) {
+    return { key: 'unknown', tone: 'info', title: t('serviceCenter.guide.unknownTitle'), text: t('serviceCenter.guide.unknownBody') }
+  }
+  return status
+})
+const ready = computed(() => clientStates.includes(guide.value.key))
+const confirmed = computed(() => guide.value.key === 'confirmed')
 const nextLabel = computed(() => {
   if (ready.value) return t('serviceWizard.actions.viewService')
   return guide.value.tone === 'info' ? t('serviceCenter.guide.progress') : t('serviceCenter.guide.troubleshoot')
@@ -341,30 +372,32 @@ const openHref = computed(() => (createdService.value?.kind === 'web' ? safeHttp
 const verifyCommand = computed(() => serviceConnectivityCommand(createdService.value || {}, props.agents))
 const operationId = computed(() => props.result?.service_operation?.id || props.result?.operation?.id || '')
 
-const isHttpsEntry = computed(() => (
-  createdService.value?.kind === 'web' &&
-  String(createdService.value?.entry?.frontend_url || '').toLowerCase().startsWith('https://')
-))
+const isHttpsEntry = computed(() => certificate.value.applicable)
 
 const bannerTone = computed(() => guide.value.tone)
 
 const heroIcon = computed(() => {
-  if (ready.value || bannerTone.value === 'success') return 'i-ph-check-circle-fill'
+  if (confirmed.value) return 'i-ph-check-circle-fill'
+  if (ready.value) return 'i-ph-devices'
   if (bannerTone.value === 'danger') return 'i-ph-x-circle-fill'
   if (bannerTone.value === 'warning') return 'i-ph-warning-circle-fill'
   return 'i-ph-hourglass-medium'
 })
 
+function nodeApplied(node) {
+  return node?.state === 'applied' && (node.applied_revision ?? 0) >= (node.required_revision ?? 0)
+}
+
 const timelineSteps = computed(() => {
   const svc = createdService.value || {}
   const nodes = Array.isArray(svc.nodes) ? svc.nodes : []
   const hasFailedNode = nodes.some((n) => n?.state === 'failed' || n?.state === 'missing')
-  const hasBlockedNode = nodes.some((n) => n?.state === 'offline' || n?.state === 'blocked' || n?.blocked === 'needs_upgrade')
-  const allApplied = svc.status === 'active' || (nodes.length > 0 && nodes.every((n) => n?.state === 'applied'))
+  const hasBlockedNode = nodes.some((n) => n?.online === false || n?.state === 'offline' || n?.state === 'blocked' || n?.blocked === 'needs_upgrade')
+  const allApplied = nodes.length ? nodes.every(nodeApplied) : svc.status === 'active'
 
   let nodesState = 'active'
   let nodesDesc = t('serviceWizard.progressStep.timeline.nodesWaiting')
-  if (hasFailedNode) {
+  if (hasFailedNode || svc.listen_error) {
     nodesState = 'failed'
     nodesDesc = listenErrorText.value || nodes.find((n) => n?.state === 'failed')?.message || t('serviceWizard.progressStep.timeline.nodesFailed')
   } else if (hasBlockedNode) {
@@ -378,11 +411,14 @@ const timelineSteps = computed(() => {
   let certState = 'skipped'
   let certDesc = t('serviceWizard.progressStep.timeline.certSkipped')
   if (isHttpsEntry.value) {
-    const cs = String(svc.certificate?.state || svc.state?.certificate?.state || '').toLowerCase()
-    if (cs === 'ready') {
+    const cs = certificate.value.state
+    if (cs === 'unknown') {
+      certState = 'pending'
+      certDesc = t('serviceWizard.guide.certUnknown')
+    } else if (cs === 'ready' && guide.value.key !== 'certError') {
       certState = 'done'
       certDesc = t('serviceWizard.progressStep.timeline.certDone')
-    } else if (cs === 'error' || cs === 'failed') {
+    } else if (cs === 'error' || guide.value.key === 'certError') {
       certState = 'failed'
       certDesc = svc.certificate?.last_error || t('serviceWizard.progressStep.timeline.certFailed')
     } else if (nodesState === 'failed' || nodesState === 'blocked') {
@@ -398,8 +434,8 @@ const timelineSteps = computed(() => {
   let readyDesc = t('serviceWizard.progressStep.timeline.readyWaiting')
   if (ready.value) {
     readyState = 'done'
-    readyDesc = t('serviceWizard.progressStep.timeline.readyDone')
-  } else if (nodesState === 'failed' || nodesState === 'blocked' || certState === 'failed' || svc.status === 'failed' || svc.status === 'degraded') {
+    readyDesc = t(confirmed.value ? 'serviceWizard.progressStep.checklist.verifyConfirmedDesc' : 'serviceWizard.progressStep.timeline.readyDone')
+  } else if (guide.value.tone === 'danger' || nodesState === 'failed' || nodesState === 'blocked' || certState === 'failed' || svc.status === 'degraded') {
     readyState = 'blocked'
     readyDesc = t('serviceWizard.progressStep.timeline.readyBlocked')
   }
@@ -419,16 +455,33 @@ const firewallCommand = computed(() => {
   return rem?.command || ''
 })
 
+const verificationState = computed(() => {
+  if (confirmed.value) return 'done'
+  if (ready.value) return 'ready'
+  return hasBlockedStep.value ? 'failed' : 'pending'
+})
+
+const verificationText = computed(() => {
+  if (confirmed.value) return t('serviceWizard.progressStep.checklist.verifyConfirmedDesc')
+  if (!ready.value) return t(hasBlockedStep.value ? 'serviceWizard.guide.verifyBlocked' : 'serviceWizard.progressStep.checklist.verifyWaitingDesc')
+  const { kind, entry = {} } = createdService.value
+  if (kind === 'web') return t('serviceWizard.progressStep.checklist.verifyWebReadyDesc')
+  if (entry.listen_mode === 'proxy') return t('serviceWizard.guide.verifyProxy')
+  if (entry.listen_mode === 'tls_sni') return t('serviceWizard.guide.verifySni')
+  const protocol = entry.protocol === 'udp' ? 'verifyUdp' : entry.protocol === 'tcp_udp' ? 'verifyBoth' : ''
+  const test = protocol ? t('serviceWizard.guide.' + protocol) : t('serviceWizard.progressStep.checklist.verifyPortReadyDesc')
+  return Number(entry.listen_port_end) > Number(entry.listen_port) ? test + ' ' + t('serviceWizard.guide.verifyRange') : test
+})
+
 const readinessChecklist = computed(() => {
   const svc = createdService.value || {}
   const isWeb = svc.kind === 'web'
   const nodesStep = timelineSteps.value.find((s) => s.key === 'nodes')
   const certStep = timelineSteps.value.find((s) => s.key === 'cert')
-  const confirmed = Boolean(svc.client_check?.confirmed)
 
   const networkState = svc.listen_error
     ? 'failed'
-    : confirmed
+    : confirmed.value
       ? 'done'
       : 'ready'
 
@@ -443,7 +496,7 @@ const readinessChecklist = computed(() => {
         ? t('serviceWizard.progressStep.checklist.certReadyDesc')
         : cs === 'failed'
           ? t('serviceWizard.progressStep.checklist.certFailedDesc')
-          : t('serviceWizard.progressStep.checklist.certPendingDesc')
+          : certStep?.desc || t('serviceWizard.progressStep.checklist.certPendingDesc')
     }
   } else {
     const ns = nodesStep?.state || 'pending'
@@ -459,19 +512,6 @@ const readinessChecklist = computed(() => {
     }
   }
 
-  const verifyState = confirmed
-    ? 'done'
-    : ready.value
-      ? 'ready'
-      : hasBlockedStep.value
-        ? 'failed'
-        : 'pending'
-  const verifyDesc = confirmed
-    ? t('serviceWizard.progressStep.checklist.verifyConfirmedDesc')
-    : ready.value
-      ? t(isWeb ? 'serviceWizard.progressStep.checklist.verifyWebReadyDesc' : 'serviceWizard.progressStep.checklist.verifyPortReadyDesc')
-      : t('serviceWizard.progressStep.checklist.verifyWaitingDesc')
-
   return [
     {
       key: 'network',
@@ -479,13 +519,7 @@ const readinessChecklist = computed(() => {
       title: t(isWeb ? 'serviceWizard.progressStep.checklist.dnsFirewallWebTitle' : 'serviceWizard.progressStep.checklist.dnsFirewallPortTitle'),
       desc: t(isWeb ? 'serviceWizard.progressStep.checklist.dnsFirewallWebDesc' : 'serviceWizard.progressStep.checklist.dnsFirewallPortDesc')
     },
-    middleItem,
-    {
-      key: 'verify',
-      state: verifyState,
-      title: t('serviceWizard.progressStep.checklist.verifyTitle'),
-      desc: verifyDesc
-    }
+    middleItem
   ]
 })
 
@@ -716,9 +750,45 @@ function nodeStateLabel(state) {
   grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--space-1-5);
-  padding: var(--space-3-5);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.composer-result__probe {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.composer-result__verify-guide {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.composer-result__verify-guide > span {
+  flex-shrink: 0;
+  color: var(--color-primary);
+  font-size: 1.125rem;
+}
+
+.composer-result__verify-guide strong {
+  color: var(--color-text-primary);
+}
+
+.composer-result__verify-guide p {
+  margin: var(--space-1) 0 0;
 }
 
 .composer-result__facts {
@@ -806,6 +876,8 @@ function nodeStateLabel(state) {
 }
 
 .composer-checklist__heading {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
   margin: 0;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -815,7 +887,7 @@ function nodeStateLabel(state) {
 .composer-checklist__list {
   display: grid;
   gap: var(--space-2-5);
-  margin: 0;
+  margin: var(--space-3) 0 0;
   padding: 0;
   list-style: none;
 }

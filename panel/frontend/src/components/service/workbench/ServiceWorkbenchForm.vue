@@ -29,6 +29,7 @@
     <!-- Required block: kind, access address, backends, entry node -->
     <section
       class="svc-wb__core"
+      :class="{ 'svc-wb__core--pair': mode === 'create' && !crossNodeEnabled && !isSingleNodeEnv }"
       data-workbench-section="core"
       data-testid="workbench-core-section"
       :aria-label="t('serviceWizard.workbench.requiredAria')"
@@ -171,6 +172,9 @@
                 :show-load-balancing="false"
                 :show-list="true"
               />
+              <p v-if="mode === 'create' && draft.web_backend_mode !== 'plugin_provider' && !draft.web_backends[0]?.url" class="svc-wb__field-note">
+                {{ t('serviceWizard.guide.backendHint') }}
+              </p>
             </div>
           </div>
         </div>
@@ -225,6 +229,11 @@
                 :show-listen-host="false"
                 :is-edit="mode === 'edit'"
               />
+              <p v-if="mode === 'create' && draft.listen_mode === 'tcp' && !draft.port_range_enabled" class="svc-wb__field-note">
+                {{ t(draft.protocol === 'tcp' && portPreset === 'portGameTcp'
+                  ? 'serviceWizard.guide.gameHint'
+                  : 'serviceWizard.guide.portHint') }}
+              </p>
             </div>
           </div>
 
@@ -252,6 +261,9 @@
                 :show-load-balancing="false"
                 :show-list="true"
               />
+              <p v-if="mode === 'create' && draft.listen_mode !== 'proxy' && !draft.port_backends[0]?.host" class="svc-wb__field-note">
+                {{ t('serviceWizard.guide.targetHint') }}
+              </p>
             </div>
           </div>
         </div>
@@ -360,8 +372,10 @@
 
     <!-- Live traffic path preview (never blocks) -->
     <ServicePathPreviewBar
-      v-if="mode !== 'create' || hasAddress || previewLoading || preview?.errors?.length"
       :draft="draft"
+      :interactive="mode === 'create'"
+      :example-domain="domainExample"
+      :example-backend="backendExample"
       :agents="knownAgents"
       :single-node="isSingleNodeEnv"
       :preview="preview"
@@ -907,7 +921,6 @@ let portTag = ''
 const extrasOpen = ref(false)
 const extraId = useId()
 const showExtras = computed(() => props.mode !== 'create' || extrasOpen.value)
-const hasAddress = computed(() => draft.kind === 'web' ? draft.frontend_host.trim() : draft.listen_port)
 const domainExample = computed(() => ({
   webNas: 'nas.example.com',
   webSite: 'app.example.com'
@@ -920,7 +933,7 @@ const presetSubdomain = computed(() => ({
 const backendExample = computed(() => ({
   webNas: 'http://192.168.1.20:5000',
   webSite: 'http://192.168.1.20:8080'
-}[selectedTemplate.value] || 'http://192.168.1.20:8096'))
+}[selectedTemplate.value] || 'http://127.0.0.1:8096'))
 const openSections = reactive(Object.fromEntries(Object.keys(GROUP_SECTION_IDS).map((key) => [key, false])))
 const crossNodeEnabled = ref(false)
 const confirmModalOpen = ref(false)
@@ -945,9 +958,6 @@ const autoNamePreview = computed(() => {
   return `${proto} ${port}${rangeEnd}`
 })
 const namePlaceholder = computed(() => {
-  if (autoNamePreview.value && props.mode !== 'edit') {
-    return t('serviceWizard.entryStep.nameAutoPlaceholder', { name: autoNamePreview.value })
-  }
   return draft.kind === 'web'
     ? t('serviceWizard.entryStep.namePlaceholderWeb')
     : t('serviceWizard.entryStep.namePlaceholderPort')
@@ -1022,8 +1032,14 @@ function initDraft() {
     replaceDraft(createEmptyDraft(kind, { entryAgentId: preferredAgent }))
     if (preferredAgent) entryDefaultApplied.value = true
     if (props.initialTemplate && WIZARD_TEMPLATES.some((item) => item.id === props.initialTemplate)) {
+      const beforePreset = JSON.parse(takeSnapshot())
       applyWizardTemplate(draft, props.initialTemplate)
+      if (PORT_QUICK_PRESETS.some(item => item.id === props.initialTemplate)) {
+        portBefore = beforePreset
+        portPreset.value = props.initialTemplate
+      }
       if (webScenePresets.some((item) => item.id === props.initialTemplate)) {
+        retainedPreset = beforePreset
         selectedTemplate.value = props.initialTemplate
       }
     }
@@ -1529,7 +1545,7 @@ function queryFocusSelector(container, spec) {
 
 function scrollToElement(el) {
   if (typeof el?.scrollIntoView === 'function') {
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    el.scrollIntoView({ block: 'center', behavior: 'auto' })
   }
 }
 
@@ -1540,7 +1556,7 @@ async function openGroup(key) {
   openSections[key] = true
   await nextTick()
   const el = rootRef.value?.querySelector(`[data-workbench-section="${key}"]`)
-  if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start', behavior: 'auto' })
   el?.querySelector('.workbench-section__trigger')?.focus?.({ preventScroll: true })
 }
 
@@ -1724,6 +1740,56 @@ defineExpose({
   overflow-anchor: none;
 }
 
+.svc-wb--create {
+  container: publisher / inline-size;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0;
+}
+
+.svc-wb--create > * {
+  grid-column: 1 / -1;
+}
+
+@container publisher (min-width: 49rem) {
+  .svc-wb--create > .svc-wb__core {
+    grid-column: 1;
+  }
+
+  .svc-wb--create > .path-preview {
+    grid-column: 2;
+    width: 17rem;
+    margin-inline-start: var(--space-5);
+    align-self: start;
+    position: sticky;
+    top: var(--space-4);
+  }
+}
+
+@container publisher (36rem <= width < 49rem) or (min-width: 56rem) {
+  .svc-wb__core.svc-wb__core--pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .svc-wb__core--pair > * {
+    grid-column: 1 / -1;
+  }
+
+  .svc-wb__core--pair > .svc-wb__name-row,
+  .svc-wb__core--pair > .svc-wb__nodes {
+    grid-column: auto;
+    align-content: start;
+    border-top: 1px solid var(--color-border-subtle);
+    padding-top: var(--space-3);
+  }
+}
+
+.svc-wb__field-note {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  margin: 0;
+  line-height: 1.5;
+}
+
 .svc-wb__extras,
 .svc-wb__core {
   display: grid;
@@ -1778,6 +1844,12 @@ defineExpose({
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+
+.svc-wb--create .svc-wb__step-num {
+  background: var(--color-primary);
+  border-color: transparent;
+  color: var(--color-text-inverse, white);
 }
 
 .svc-wb__step-line {
@@ -1946,6 +2018,23 @@ defineExpose({
   transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default);
 }
 
+.svc-wb__kind-card::after {
+  content: '';
+  box-sizing: border-box;
+  margin-inline-start: auto;
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-top: 0.15rem;
+  border-radius: 50%;
+  border: 1px solid var(--color-border-strong);
+}
+
+.svc-wb__kind-card--active::after {
+  border: 0.25rem solid var(--color-primary);
+  background: var(--wb-surface);
+}
+
 .svc-wb__kind-card:hover {
   border-color: var(--color-border-strong);
   background: var(--color-bg-hover);
@@ -1993,7 +2082,7 @@ defineExpose({
 
 .svc-wb__kind-desc {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   line-height: 1.4;
 }
 
@@ -2098,7 +2187,7 @@ defineExpose({
 
 .svc-wb__nodes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
   gap: var(--space-3);
   min-width: 0;
 }
@@ -2458,6 +2547,10 @@ defineExpose({
   .svc-wb__kind-card {
     padding: var(--space-2-5);
     gap: var(--space-1-5);
+  }
+
+  .svc-wb__kind-card::after {
+    display: none;
   }
 
   .svc-wb__kind-icon {
