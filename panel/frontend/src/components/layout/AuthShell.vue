@@ -177,11 +177,11 @@ const { t } = useI18n()
   pointer-events: none;
   background-image: radial-gradient(
     circle,
-    color-mix(in srgb, var(--color-border-strong) 65%, transparent) 1px,
+    color-mix(in srgb, var(--color-border-strong) 55%, transparent) 1px,
     transparent 1px
   );
-  background-size: 24px 24px;
-  mask-image: radial-gradient(ellipse 90% 80% at 32% 38%, var(--color-text-primary) 25%, transparent 100%);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 92% 82% at 28% 36%, var(--color-text-primary) 24%, transparent 100%);
 }
 
 .auth-showcase__wash {
@@ -190,8 +190,8 @@ const { t } = useI18n()
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(ellipse at 4% 20%, var(--color-primary-100), transparent 62%),
-    radial-gradient(ellipse at 95% 95%, var(--color-primary-200), transparent 60%);
+    radial-gradient(ellipse 80% 60% at 8% 12%, var(--color-primary-100), transparent 64%),
+    radial-gradient(ellipse 70% 55% at 94% 92%, var(--color-primary-200), transparent 60%);
 }
 
 .auth-showcase__inner {
@@ -286,9 +286,9 @@ const { t } = useI18n()
 
 .auth-schematic {
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-2xl);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-surface), var(--shadow-lg);
   overflow: hidden;
 }
 

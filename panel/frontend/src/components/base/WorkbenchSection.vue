@@ -199,12 +199,16 @@ defineExpose({
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   overflow: hidden;
-  transition: border-color var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .workbench-section--open {
   border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-sm);
 }
 
 .workbench-section--error {

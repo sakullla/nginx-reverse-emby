@@ -56,11 +56,11 @@ const { t } = useI18n()
 .base-callout {
   --callout-ink: var(--color-primary);
   --callout-bg: var(--color-primary-50);
-  --callout-border: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  --callout-border: color-mix(in srgb, var(--color-primary) 20%, transparent);
   display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--callout-border);
   border-radius: var(--radius-lg);
   background: var(--callout-bg);

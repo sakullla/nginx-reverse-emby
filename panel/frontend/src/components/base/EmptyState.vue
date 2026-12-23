@@ -82,6 +82,7 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
   align-items: center;
   text-align: center;
   padding: var(--space-12) var(--space-6);
+  border-radius: var(--radius-card);
   animation: fadeIn var(--duration-slow) var(--ease-default);
 }
 
@@ -96,11 +97,11 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
   width: 64px;
   height: 64px;
   margin-bottom: var(--space-4);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-subtle);
-  box-shadow: inset 0 0 0 1px var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  background: var(--color-primary-50);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 22%, var(--color-border-default));
   font-size: var(--text-3xl);
-  color: var(--color-text-tertiary);
+  color: var(--color-primary);
 }
 
 .empty-state-icon :deep(svg) {
@@ -137,10 +138,11 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
 
 .empty-state-description {
   margin: 0 auto;
-  max-width: 26rem;
+  max-width: 30rem;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  line-height: 1.6;
+  line-height: 1.65;
+  text-wrap: pretty;
 }
 
 .empty-state-action {

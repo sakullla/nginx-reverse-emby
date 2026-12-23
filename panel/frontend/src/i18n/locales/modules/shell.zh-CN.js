@@ -81,6 +81,9 @@ export default {
       copied: '已复制',
       failed: '复制失败，请手动复制'
     },
+    beginnerTip: {
+      badge: '新手提示'
+    },
     combobox: {
       clear: '清除',
       empty: '没有匹配项'

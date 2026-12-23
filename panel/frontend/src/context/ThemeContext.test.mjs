@@ -233,38 +233,38 @@ const OPAQUE_BACKGROUNDS = [
 
 const EXPECTED = {
   light: {
-    '--color-bg-canvas': '#fafafa',
-    '--color-bg-sidebar': '#eef3fb',
+    '--color-bg-canvas': '#f6f8fc',
+    '--color-bg-sidebar': '#eef3fa',
     '--color-bg-surface': '#ffffff',
     '--color-bg-surface-raised': '#ffffff',
-    '--color-bg-sunken': '#edf2f9',
-    '--color-bg-hover': '#ecf2fb',
-    '--color-bg-active': '#dce4f0',
-    '--color-border-default': '#dce4f0',
-    '--color-border-subtle': '#e4ebf4',
-    '--color-border-strong': '#bdcce0',
-    '--color-text-primary': '#12223d',
-    '--color-text-secondary': '#384c67',
-    '--color-text-tertiary': '#4c6079',
-    '--color-text-muted': '#596d85',
+    '--color-bg-sunken': '#edf2f8',
+    '--color-bg-hover': '#e8eff9',
+    '--color-bg-active': '#dce6f4',
+    '--color-border-default': '#d5e0ee',
+    '--color-border-subtle': '#e5ecf5',
+    '--color-border-strong': '#b8c8de',
+    '--color-text-primary': '#0f1b2d',
+    '--color-text-secondary': '#334761',
+    '--color-text-tertiary': '#495e79',
+    '--color-text-muted': '#566b85',
     '--color-primary': '#2563eb',
     '--color-primary-hover': '#1d4ed8'
   },
   dark: {
-    '--color-bg-canvas': '#0b1220',
-    '--color-bg-sidebar': '#101b2e',
-    '--color-bg-surface': '#131e32',
-    '--color-bg-surface-raised': '#1b2940',
-    '--color-bg-sunken': '#0a111c',
-    '--color-bg-hover': '#20314c',
-    '--color-bg-active': '#2a3b56',
-    '--color-border-default': 'rgba(255, 255, 255, 0.08)',
-    '--color-border-subtle': 'rgba(255, 255, 255, 0.06)',
-    '--color-border-strong': 'rgba(255, 255, 255, 0.14)',
-    '--color-text-primary': '#f0f5ff',
-    '--color-text-secondary': '#bdcce0',
-    '--color-text-tertiary': '#acbdd3',
-    '--color-text-muted': '#99aec7',
+    '--color-bg-canvas': '#090e1a',
+    '--color-bg-sidebar': '#0d1424',
+    '--color-bg-surface': '#111a2d',
+    '--color-bg-surface-raised': '#18243c',
+    '--color-bg-sunken': '#070c16',
+    '--color-bg-hover': '#1c2a46',
+    '--color-bg-active': '#233352',
+    '--color-border-default': 'rgba(226, 236, 255, 0.11)',
+    '--color-border-subtle': 'rgba(226, 236, 255, 0.07)',
+    '--color-border-strong': 'rgba(226, 236, 255, 0.19)',
+    '--color-text-primary': '#f1f5fe',
+    '--color-text-secondary': '#c1d0e5',
+    '--color-text-tertiary': '#a5b8d2',
+    '--color-text-muted': '#96acc8',
     '--color-primary': '#60a5fa'
   }
 }
@@ -375,8 +375,8 @@ describe('accent ids stay in sync', () => {
     for (const [legacy, { mode, accent }] of Object.entries(LEGACY_THEME_MAP)) {
       expect(html).toContain(`'${legacy}': ['${mode}', '${accent}']`)
     }
-    expect(html).toContain('<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">')
-    expect(html).toContain('<meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">')
+    expect(html).toContain('<meta name="theme-color" content="#f6f8fc" media="(prefers-color-scheme: light)">')
+    expect(html).toContain('<meta name="theme-color" content="#090e1a" media="(prefers-color-scheme: dark)">')
   })
 
   it('SettingsGeneral swatches match the accent tokens', () => {

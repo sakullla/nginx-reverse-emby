@@ -81,6 +81,9 @@ export default {
       copied: 'Copied',
       failed: 'Copy failed, please copy manually'
     },
+    beginnerTip: {
+      badge: 'Quick Tip'
+    },
     combobox: {
       clear: 'Clear',
       empty: 'No matches'

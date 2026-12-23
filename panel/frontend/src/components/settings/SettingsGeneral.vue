@@ -224,9 +224,8 @@ const preferenceValues = reactive(
   flex-direction: column;
   gap: var(--space-2-5);
   padding: var(--space-2) var(--space-2) var(--space-2-5);
-  /* Neutral-fill radio tile, not a nested card: no hairline until selected. */
-  border: 1px solid transparent;
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
   background: var(--color-bg-sunken);
   cursor: pointer;
   font-family: inherit;
@@ -237,8 +236,8 @@ const preferenceValues = reactive(
 }
 
 .theme-card:not(.active):hover {
-  /* sunken and hover share a value in light, so hover shows a hairline. */
   border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-xs);
 }
 
 .theme-card:focus-visible {
@@ -248,13 +247,14 @@ const preferenceValues = reactive(
 
 .theme-card.active {
   border-color: var(--color-primary);
+  background: var(--color-primary-50);
   box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .theme-card__preview {
   display: flex;
-  height: 72px;
-  border-radius: var(--radius-md);
+  height: 76px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: 0 0 0 1px var(--color-border-default);
 }
@@ -273,6 +273,7 @@ const preferenceValues = reactive(
   width: 26%;
   padding: 7px 5px;
   background: var(--color-bg-sidebar);
+  border-right: 1px solid var(--color-border-subtle);
   box-sizing: border-box;
 }
 
