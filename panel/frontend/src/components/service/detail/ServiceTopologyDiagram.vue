@@ -314,10 +314,13 @@ function nodeCardClass(node) {
 
 .svc-topo__flow {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: var(--space-2);
   overflow-x: auto;
-  padding-bottom: 2px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   min-width: 0;
 }
 
@@ -332,13 +335,14 @@ function nodeCardClass(node) {
 .svc-topo__node {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   flex: 1 1 10.5rem;
   min-width: 10rem;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .svc-topo__node--client,
@@ -348,7 +352,12 @@ function nodeCardClass(node) {
 }
 
 .svc-topo__node--client {
-  border-color: color-mix(in srgb, var(--color-primary) 24%, var(--color-border-subtle));
+  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-default));
+  box-shadow: inset 0 2px 0 var(--color-primary), var(--shadow-xs);
+}
+
+.svc-topo__node--backend {
+  box-shadow: inset 0 2px 0 var(--color-border-strong), var(--shadow-xs);
 }
 
 .svc-topo__node--retiring {
@@ -358,11 +367,13 @@ function nodeCardClass(node) {
 }
 
 .svc-topo__node--warning {
-  border-color: color-mix(in srgb, var(--color-warning) 55%, var(--color-border-default));
+  border-color: var(--color-warning-border);
+  box-shadow: inset 0 2px 0 var(--color-warning-solid), var(--shadow-xs);
 }
 
 .svc-topo__node--danger {
-  border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border-default));
+  border-color: var(--color-danger-border);
+  box-shadow: inset 0 2px 0 var(--color-danger-solid), var(--shadow-xs);
 }
 
 .svc-topo__role {
@@ -446,6 +457,7 @@ function nodeCardClass(node) {
 .svc-topo__sub {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
@@ -472,20 +484,23 @@ function nodeCardClass(node) {
   align-items: center;
   justify-content: center;
   align-self: center;
-  gap: 2px;
-  min-width: 1.5rem;
+  gap: 3px;
+  min-width: 2rem;
   color: var(--color-text-muted);
   flex-shrink: 0;
 }
 
 .svc-topo__connector-tag {
-  padding: 0 0.3rem;
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
+  padding: 1px var(--space-1-5);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 0.625rem;
-  line-height: 1.125rem;
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
   white-space: nowrap;
 }
 

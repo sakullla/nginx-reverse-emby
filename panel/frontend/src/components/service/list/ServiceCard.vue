@@ -453,14 +453,19 @@ function handleMenuSelect(item) {
   flex-shrink: 0;
   width: 1.125rem;
   height: 1.125rem;
+  padding: 0.3125rem;
+  border-radius: var(--radius-control);
+  background: var(--color-primary-50);
   color: var(--color-primary);
 }
 
 .svc-card--attention .svc-card__kind {
+  background: var(--color-warning-50);
   color: var(--color-warning-text);
 }
 
 .svc-card--danger .svc-card__kind {
+  background: var(--color-danger-50);
   color: var(--color-danger-text);
 }
 
@@ -472,6 +477,7 @@ function handleMenuSelect(item) {
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
+  letter-spacing: -0.01em;
   text-decoration: none;
 }
 
@@ -560,7 +566,10 @@ function handleMenuSelect(item) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -571,10 +580,11 @@ function handleMenuSelect(item) {
   height: 0.8125rem;
 }
 
-.svc-card__cert--success { color: var(--color-text-secondary); }
-.svc-card__cert--warning { color: var(--color-warning-text); }
-.svc-card__cert--danger { color: var(--color-danger-text); }
-.svc-card__cert--primary { color: var(--color-primary); }
+.svc-card__cert--success { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
+.svc-card__cert--success > span { color: var(--color-success-text); }
+.svc-card__cert--warning { background: var(--color-warning-50); color: var(--color-warning-text); }
+.svc-card__cert--danger { background: var(--color-danger-50); color: var(--color-danger-text); }
+.svc-card__cert--primary { background: var(--color-primary-50); color: var(--color-primary); }
 
 .svc-card__entry-row {
   display: flex;
@@ -613,6 +623,7 @@ function handleMenuSelect(item) {
   color: var(--color-text-primary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -743,6 +754,7 @@ function handleMenuSelect(item) {
   min-width: 0;
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .svc-card__backend-arrow {

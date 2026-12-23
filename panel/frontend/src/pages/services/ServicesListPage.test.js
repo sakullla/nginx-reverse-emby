@@ -1080,9 +1080,20 @@ describe('ServicesListPage', () => {
     await settle()
 
     expect(wrapper.find('[data-testid="services-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="services-example-emby"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="services-example-emby"]').text()).toContain('推荐')
+    expect(wrapper.get('[data-testid="services-example-emby"]').text()).toContain('自动 HTTPS')
     expect(wrapper.find('[data-testid="services-example-web"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="services-example-port"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="services-filters"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="services-example-emby"]').trigger('click')
+    await settle()
+    const embyDrawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(embyDrawer.querySelector('[data-testid="workbench-preset-banner"]')).not.toBeNull()
+    expect(embyDrawer.querySelector('[data-testid="workbench-preset-pills"]')?.textContent).toContain('Rillight')
+    embyDrawer.querySelector('.drawer__close').click()
+    await settle()
 
     await wrapper.get('[data-testid="services-example-proxy"]').trigger('click')
     await settle()

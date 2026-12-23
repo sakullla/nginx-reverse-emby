@@ -23,7 +23,7 @@ export default {
     },
     webEntry: {
       frontendUrl: '访问地址',
-      frontendUrlDesc: '外部浏览器访问该网站的完整地址，如 https://media.example.com。',
+      frontendUrlDesc: '访客在浏览器输入的完整地址（如 https://emby.example.com）。请先将域名 DNS A / AAAA 或 CNAME 记录指向入口节点，系统会自动申请并续期 HTTPS 证书。',
       frontendUrlPlaceholder: 'https://media.example.com',
       protocolAria: '访问协议',
       quickDomainLabel: '快速填入节点域名',
@@ -38,7 +38,7 @@ export default {
     },
     portEntry: {
       protocolLabel: '传输协议',
-      protocolDesc: '选择转发 TCP 还是 UDP 流量。',
+      protocolDesc: '选择四层转发协议：TCP 适合 SSH、数据库、Minecraft Java；UDP 适合 WireGuard、DNS、基岩版；TCP + UDP 可同时转发两种协议。',
       listenModeLabel: '监听模式',
       listenModeTcp: '标准端口转发',
       listenModeTlsSni: 'TLS SNI 按域名分流（仅 TCP）',
@@ -71,9 +71,9 @@ export default {
     },
     backends: {
       titleWeb: '后端地址',
-      descWeb: '填写一个或多个上游 HTTP/HTTPS 地址，支持多后端负载均衡。',
+      descWeb: '填写内网应用实际监听的 HTTP/HTTPS 地址（例如 Emby/Jellyfin 填 http://127.0.0.1:8096，NAS 填 http://192.168.1.20:5000），支持添加多个后端做负载均衡。',
       titlePort: '后端目标（主机与端口）',
-      descPort: '填写上游服务的 IP/域名与端口，支持多后端负载均衡。',
+      descPort: '填写上游服务的内网 IP/主机名与端口（例如 127.0.0.1 与 25565），支持多后端负载均衡。',
       modeLabel: '后端来源',
       modeUrl: 'HTTP / HTTPS 地址',
       modePluginProvider: '插件提供者',

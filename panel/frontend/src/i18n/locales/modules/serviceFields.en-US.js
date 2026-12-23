@@ -23,7 +23,7 @@ export default {
     },
     webEntry: {
       frontendUrl: 'Access URL',
-      frontendUrlDesc: 'Full URL clients open in their browser, e.g. https://media.example.com.',
+      frontendUrlDesc: 'The URL visitors open in their browser (e.g. https://emby.example.com). Point your domain’s DNS A / AAAA or CNAME record to the entry node — NRE auto-issues and renews HTTPS certificates.',
       frontendUrlPlaceholder: 'https://media.example.com',
       protocolAria: 'Access protocol',
       quickDomainLabel: 'Node domains',
@@ -38,7 +38,7 @@ export default {
     },
     portEntry: {
       protocolLabel: 'Protocol',
-      protocolDesc: 'Choose TCP or UDP transport.',
+      protocolDesc: 'Choose L4 transport: TCP for SSH, databases, and Minecraft Java; UDP for WireGuard, DNS, or Bedrock; TCP + UDP to forward both together.',
       listenModeLabel: 'Listen Mode',
       listenModeTcp: 'Standard Port Forwarding',
       listenModeTlsSni: 'TLS SNI Routing (TCP only)',
@@ -71,9 +71,9 @@ export default {
     },
     backends: {
       titleWeb: 'Backend Targets',
-      descWeb: 'One or more upstream HTTP/HTTPS URLs with optional load balancing.',
+      descWeb: 'Enter the internal URL where your app listens (e.g. http://127.0.0.1:8096 for Emby/Jellyfin, or http://192.168.1.20:5000 for a NAS). Supports multiple backends with load balancing.',
       titlePort: 'Backend Targets (Host & Port)',
-      descPort: 'One or more upstream hostnames or IPs and ports.',
+      descPort: 'Enter the internal IP/hostname and port of your target app (e.g. 127.0.0.1 and 25565). Supports multiple backends with load balancing.',
       modeLabel: 'Backend Source',
       modeUrl: 'HTTP / HTTPS URLs',
       modePluginProvider: 'Plugin Provider',

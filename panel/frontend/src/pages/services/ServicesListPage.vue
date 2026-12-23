@@ -309,7 +309,7 @@
         </BaseButton>
       </template>
     </EmptyState>
-    <!-- No services at all: three plain-language starters -->
+    <!-- No services at all: spotlight Emby/Jellyfin + scenario starters -->
     <EmptyState
       v-else-if="trulyEmpty"
       illustration="services"
@@ -318,24 +318,62 @@
       data-testid="services-empty"
     >
       <template #action>
-        <div class="services-list-page__examples" data-testid="services-starter-grid">
+        <div class="services-list-page__starter-wrap">
           <button
-            v-for="starter in starterCards"
-            :key="starter.id"
             type="button"
-            class="services-list-page__example"
-            :data-testid="`services-example-${starter.id}`"
-            @click="openCreateWorkbench({ kind: starter.kind, templateId: starter.templateId })"
+            class="services-list-page__example services-list-page__example--featured"
+            data-testid="services-example-emby"
+            @click="openCreateWorkbench({ kind: 'web', templateId: 'webEmby' })"
           >
-            <span class="services-list-page__example-icon-wrap" aria-hidden="true">
-              <span class="services-list-page__example-icon" :class="starter.icon"></span>
+            <span class="services-list-page__example-icon-wrap services-list-page__example-icon-wrap--featured" aria-hidden="true">
+              <span class="services-list-page__example-icon i-ph-film-strip"></span>
             </span>
             <span class="services-list-page__example-text">
-              <span class="services-list-page__example-title">{{ starter.title }}</span>
-              <span class="services-list-page__example-desc">{{ starter.description }}</span>
-              <span class="services-list-page__example-hint">{{ starter.hint }}</span>
+              <span class="services-list-page__example-title-row">
+                <span class="services-list-page__example-title">{{ t('serviceCenter.list.starterEmbyTitle') }}</span>
+                <span class="services-list-page__example-rec">{{ t('serviceCenter.list.starterRecommended') }}</span>
+              </span>
+              <span class="services-list-page__example-desc">{{ t('serviceCenter.list.starterEmbyDesc') }}</span>
+              <span class="services-list-page__example-pills" aria-hidden="true">
+                <span v-for="pill in embyStarterPills" :key="pill" class="services-list-page__example-pill services-list-page__example-pill--accent">{{ pill }}</span>
+              </span>
+            </span>
+            <span class="services-list-page__example-cta">
+              <span class="services-list-page__example-hint">{{ t('serviceCenter.list.starterEmbyHint') }}</span>
             </span>
           </button>
+
+          <div class="services-list-page__examples" data-testid="services-starter-grid">
+            <button
+              v-for="starter in starterCards"
+              :key="starter.id"
+              type="button"
+              class="services-list-page__example"
+              :data-testid="`services-example-${starter.id}`"
+              @click="openCreateWorkbench({ kind: starter.kind, templateId: starter.templateId })"
+            >
+              <span class="services-list-page__example-icon-wrap" aria-hidden="true">
+                <span class="services-list-page__example-icon" :class="starter.icon"></span>
+              </span>
+              <span class="services-list-page__example-text">
+                <span class="services-list-page__example-title">{{ starter.title }}</span>
+                <span class="services-list-page__example-desc">{{ starter.description }}</span>
+                <span v-if="starter.pills?.length" class="services-list-page__example-pills" aria-hidden="true">
+                  <span v-for="pill in starter.pills" :key="pill" class="services-list-page__example-pill">{{ pill }}</span>
+                </span>
+                <span class="services-list-page__example-hint">{{ starter.hint }}</span>
+              </span>
+            </button>
+          </div>
+
+          <BeginnerTip
+            class="services-list-page__starter-tip"
+            tone="info"
+            compact
+            badge
+            :title="t('serviceCenter.list.starterBeginnerTipTitle')"
+            :description="t('serviceCenter.list.starterBeginnerTipBody')"
+          />
         </div>
       </template>
     </EmptyState>
@@ -564,6 +602,7 @@ import {
   BaseButton,
   BaseCallout,
   BaseSelect,
+  BeginnerTip,
   EmptyState,
   ErrorState,
   FilterToolbar,
@@ -613,19 +652,34 @@ const STARTER_META = Object.freeze({
     icon: 'i-ph-globe-simple',
     titleKey: 'serviceCenter.list.starterWebTitle',
     descKey: 'serviceCenter.list.starterWebDesc',
-    hintKey: 'serviceCenter.list.starterWebHint'
+    hintKey: 'serviceCenter.list.starterWebHint',
+    pillKeys: [
+      'serviceCenter.list.starterWebPillHttps',
+      'serviceCenter.list.starterWebPillProxy',
+      'serviceCenter.list.starterWebPillDomain'
+    ]
   },
   port: {
     icon: 'i-ph-plugs-connected',
     titleKey: 'serviceCenter.list.starterPortTitle',
     descKey: 'serviceCenter.list.starterPortDesc',
-    hintKey: 'serviceCenter.list.starterPortHint'
+    hintKey: 'serviceCenter.list.starterPortHint',
+    pillKeys: [
+      'serviceCenter.list.starterPortPillProto',
+      'serviceCenter.list.starterPortPillRange',
+      'serviceCenter.list.starterPortPillLatency'
+    ]
   },
   proxy: {
     icon: 'i-ph-shield-check',
     titleKey: 'serviceCenter.list.starterProxyTitle',
     descKey: 'serviceCenter.list.starterProxyDesc',
-    hintKey: 'serviceCenter.list.starterProxyHint'
+    hintKey: 'serviceCenter.list.starterProxyHint',
+    pillKeys: [
+      'serviceCenter.list.starterProxyPillProto',
+      'serviceCenter.list.starterProxyPillAuth',
+      'serviceCenter.list.starterProxyPillDynamic'
+    ]
   }
 })
 
@@ -924,6 +978,12 @@ const kindOptions = computed(() => KINDS.map((value) => ({
   count: Number(counts.value[value]) || 0
 })))
 
+const embyStarterPills = computed(() => [
+  t('serviceCenter.list.starterEmbyPillHttps'),
+  t('serviceCenter.list.starterEmbyPillRedirect'),
+  t('serviceCenter.list.starterEmbyPillStream')
+])
+
 const starterCards = computed(() => EMPTY_STARTER_CARDS.map((item) => {
   const meta = STARTER_META[item.id] || STARTER_META.web
   return {
@@ -931,7 +991,8 @@ const starterCards = computed(() => EMPTY_STARTER_CARDS.map((item) => {
     icon: meta.icon,
     title: t(meta.titleKey),
     description: t(meta.descKey),
-    hint: t(meta.hintKey)
+    hint: t(meta.hintKey),
+    pills: (meta.pillKeys || []).map((key) => t(key))
   }
 }))
 
@@ -1404,9 +1465,10 @@ async function confirmDelete() {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
   min-width: 0;
 }
 
@@ -1536,6 +1598,7 @@ async function confirmDelete() {
   color: var(--color-on-primary);
   font-size: 0.6875rem;
   font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 .services-list-page__attention-pill {
@@ -1551,6 +1614,7 @@ async function confirmDelete() {
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -1672,6 +1736,11 @@ async function confirmDelete() {
   align-items: center;
   width: 100%;
   padding: 0 var(--space-4);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
 }
 
 .services-list-page__columns--selectable {
@@ -1744,12 +1813,20 @@ async function confirmDelete() {
   min-width: 0;
 }
 
+.services-list-page__starter-wrap {
+  display: grid;
+  gap: var(--space-3-5);
+  width: 100%;
+  max-width: 56rem;
+  min-width: 0;
+}
+
 .services-list-page__examples {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 17rem));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
   width: 100%;
-  max-width: 54rem;
+  min-width: 0;
 }
 
 .services-list-page__example {
@@ -1757,24 +1834,37 @@ async function confirmDelete() {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2-5);
+  width: 100%;
+  box-sizing: border-box;
   padding: var(--space-4);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  min-width: 0;
   transition:
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default),
     transform var(--duration-fast) var(--ease-default);
 }
 
+.services-list-page__example--featured {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-color: color-mix(in srgb, var(--color-primary) 34%, var(--color-border-default));
+  background: linear-gradient(135deg, var(--color-primary-50) 0%, var(--color-bg-surface) 60%);
+}
+
 .services-list-page__example:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border-strong));
+  border-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-border-strong));
   box-shadow: var(--shadow-surface-hover);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
 }
 
 .services-list-page__example:focus-visible {
@@ -1786,11 +1876,21 @@ async function confirmDelete() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: var(--radius-md);
+  flex-shrink: 0;
+  width: 2.375rem;
+  height: 2.375rem;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, var(--color-border-subtle));
+  border-radius: var(--radius-lg);
   background: var(--color-primary-50);
   color: var(--color-primary);
+}
+
+.services-list-page__example-icon-wrap--featured {
+  width: 2.875rem;
+  height: 2.875rem;
+  border-color: transparent;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }
 
 .services-list-page__example-icon {
@@ -1798,22 +1898,84 @@ async function confirmDelete() {
   height: 1.25rem;
 }
 
+.services-list-page__example-icon-wrap--featured .services-list-page__example-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 .services-list-page__example-text {
   display: grid;
-  gap: var(--space-1);
+  flex: 1 1 auto;
+  gap: var(--space-1-5);
   min-width: 0;
+}
+
+.services-list-page__example-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .services-list-page__example-title {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
+  letter-spacing: -0.01em;
+}
+
+.services-list-page__example--featured .services-list-page__example-title {
+  font-size: var(--text-base);
+}
+
+.services-list-page__example-rec {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
 }
 
 .services-list-page__example-desc {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.5;
+}
+
+.services-list-page__example-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: 2px;
+}
+
+.services-list-page__example-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  line-height: 1.35;
+}
+
+.services-list-page__example-pill--accent {
+  border-color: color-mix(in srgb, var(--color-primary) 24%, var(--color-border-subtle));
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+}
+
+.services-list-page__example-cta {
+  flex-shrink: 0;
+  align-self: center;
 }
 
 .services-list-page__example-hint {
@@ -1823,7 +1985,15 @@ async function confirmDelete() {
   margin-top: var(--space-0-5);
   color: var(--color-primary);
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+}
+
+.services-list-page__example--featured .services-list-page__example-hint {
+  margin-top: 0;
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border-default));
 }
 
 .services-list-page__example-hint::after {
@@ -1833,6 +2003,10 @@ async function confirmDelete() {
 
 .services-list-page__example:hover .services-list-page__example-hint::after {
   transform: translateX(2px);
+}
+
+.services-list-page__starter-tip {
+  text-align: left;
 }
 
 .services-list-page__pagination {
@@ -1846,6 +2020,7 @@ async function confirmDelete() {
 
 .services-list-page__page-summary {
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-tertiary);
 }
 
@@ -1865,7 +2040,17 @@ async function confirmDelete() {
 @media (max-width: 820px) {
   .services-list-page__examples {
     grid-template-columns: minmax(0, 1fr);
-    max-width: 26rem;
+  }
+
+  .services-list-page__example--featured {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+
+  .services-list-page__example-cta {
+    align-self: flex-start;
   }
 }
 

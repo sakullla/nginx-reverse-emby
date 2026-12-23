@@ -34,6 +34,11 @@
       data-testid="workbench-core-section"
       :aria-label="t('serviceWizard.workbench.requiredAria')"
     >
+      <div v-if="mode === 'create'" class="svc-wb__core-head" data-testid="workbench-basic-header">
+        <span class="svc-wb__basic-pill">{{ t('serviceWizard.workbench.basicBadge') }}</span>
+        <span class="svc-wb__basic-sub">{{ t('serviceWizard.workbench.basicSubtitle') }}</span>
+      </div>
+
       <div
         v-if="mode === 'create'"
         class="svc-wb__kind-grid"
@@ -96,6 +101,7 @@
               >
                 <span v-if="WEB_PRESET_ICONS[tpl.id]" class="svc-wb__preset-icon" :class="WEB_PRESET_ICONS[tpl.id]" aria-hidden="true"></span>
                 <span>{{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}</span>
+                <span v-if="tpl.id === 'webEmby'" class="svc-wb__preset-rec">{{ t('serviceWizard.workbench.presetRecommended') }}</span>
               </button>
             </div>
           </div>
@@ -105,15 +111,27 @@
             class="svc-wb__preset-banner"
             data-testid="workbench-preset-banner"
           >
-            <span>{{ activePresetNotice }}</span>
-            <BaseButton
-              variant="ghost"
-              size="sm"
-              data-testid="workbench-preset-reset"
-              @click="resetActivePreset"
-            >
-              {{ t('serviceWizard.workbench.presetReset') }}
-            </BaseButton>
+            <div class="svc-wb__preset-banner-head">
+              <div class="svc-wb__preset-banner-title">
+                <span class="i-ph-sparkle svc-wb__preset-banner-icon" aria-hidden="true"></span>
+                <strong>{{ t('serviceWizard.workbench.presetConfiguresTitle') }}</strong>
+              </div>
+              <BaseButton
+                variant="ghost"
+                size="sm"
+                data-testid="workbench-preset-reset"
+                @click="resetActivePreset"
+              >
+                {{ t('serviceWizard.workbench.presetReset') }}
+              </BaseButton>
+            </div>
+            <p class="svc-wb__preset-banner-summary">{{ activePresetNotice }}</p>
+            <div v-if="activePresetPills.length" class="svc-wb__preset-pills" data-testid="workbench-preset-pills">
+              <span v-for="pill in activePresetPills" :key="pill" class="svc-wb__preset-pill">
+                <span class="i-ph-check-bold" aria-hidden="true"></span>
+                {{ pill }}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -212,6 +230,27 @@
             {{ t('serviceWizard.workbench.presetReset') }}
           </BaseButton>
         </div>
+
+        <div
+          v-if="mode === 'create' && portPresetNotice"
+          class="svc-wb__preset-banner svc-wb__preset-banner--compact"
+          data-testid="workbench-port-preset-banner"
+        >
+          <span class="i-ph-sparkle svc-wb__preset-banner-icon" aria-hidden="true"></span>
+          <span>{{ portPresetNotice }}</span>
+        </div>
+
+        <BeginnerTip
+          v-if="mode === 'create'"
+          tone="info"
+          compact
+          dismissible
+          storage-key="nre_tip_port_l4"
+          icon="i-ph-plugs-connected"
+          :title="t('serviceWizard.workbench.portL4TipTitle')"
+          :description="t('serviceWizard.workbench.portL4TipBody')"
+          data-testid="workbench-port-l4-tip"
+        />
 
         <div class="svc-wb__flow" :class="{ 'svc-wb__flow--guided': mode !== 'edit' && draft.listen_mode !== 'proxy' }">
           <div class="svc-wb__flow-step">
@@ -345,6 +384,16 @@
           @update:model-value="handleCrossNodeToggle"
         />
 
+        <BeginnerTip
+          v-if="crossNodeEnabled"
+          tone="info"
+          compact
+          icon="i-ph-arrows-left-right"
+          :title="t('serviceWizard.workbench.crossNodeTipTitle')"
+          :description="t('serviceWizard.workbench.crossNodeTipBody')"
+          data-testid="workbench-cross-node-tip"
+        />
+
         <BaseCallout
           v-if="selectedEntryAgentWarning"
           tone="warning"
@@ -400,13 +449,18 @@
       data-testid="workbench-advanced-toggle"
       @click="extrasOpen = !extrasOpen"
     >
-      <span class="i-ph-sliders-horizontal" aria-hidden="true" />
-      <span>
-        {{ t('serviceWizard.guide.options') }}
+      <span class="svc-wb__more-icon" aria-hidden="true">
+        <span class="i-ph-sliders-horizontal" />
+      </span>
+      <span class="svc-wb__more-copy">
+        <span class="svc-wb__more-title-row">
+          <span>{{ t('serviceWizard.guide.options') }}</span>
+          <span class="svc-wb__more-tag">{{ t('serviceWizard.workbench.advancedBadge') }}</span>
+        </span>
         <small>{{ t(draft.kind === 'web' ? 'serviceWizard.guide.webOptions' : 'serviceWizard.guide.portOptions') }}</small>
       </span>
-      <span v-if="totalCustomized" class="svc-wb__advanced-count">{{ t('serviceFields.editor.groupChanged', { count: totalCustomized }) }}</span>
-      <span :class="showExtras ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true" />
+      <span v-if="totalCustomized" class="svc-wb__advanced-count svc-wb__more-changed">{{ t('serviceFields.editor.groupChanged', { count: totalCustomized }) }}</span>
+      <span class="svc-wb__more-chevron" :class="showExtras ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true" />
     </button>
 
     <div v-show="showExtras" :id="extraId" class="svc-wb__extras">
@@ -472,6 +526,9 @@
             :keep-mounted="false"
             @update:model-value="(val) => { openSections[group.key] = val }"
           >
+            <template v-if="GROUP_ICONS[group.key]" #icon>
+              <span :class="GROUP_ICONS[group.key]" aria-hidden="true" />
+            </template>
             <!-- 访问与安全 -->
             <template v-if="group.key === 'accessSecurity'">
               <template v-if="draft.kind === 'web'">
@@ -751,7 +808,7 @@
 <script setup>
 import { RouterLink } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
-import { BaseButton, BaseCallout, BaseInput, CopyField, WorkbenchSection } from '../../base'
+import { BaseButton, BaseCallout, BaseInput, BeginnerTip, CopyField, WorkbenchSection } from '../../base'
 import {
   ServiceBackendsField,
   ServiceBasicAuthField,
@@ -813,6 +870,22 @@ const GROUP_SECTION_IDS = Object.freeze({
   routingRelay: 'routing-relay',
   protocol: 'protocol',
   loggingMeta: 'logging-meta'
+})
+
+const GROUP_ICONS = Object.freeze({
+  accessSecurity: 'i-ph-shield-check',
+  headersCors: 'i-ph-arrows-left-right',
+  backendConnection: 'i-ph-plugs',
+  media: 'i-ph-film-strip',
+  routingRelay: 'i-ph-git-branch',
+  protocol: 'i-ph-sliders',
+  loggingMeta: 'i-ph-tag'
+})
+
+const PRESET_PILL_KEYS = Object.freeze({
+  webEmby: ['autoHttps', 'redirect301', 'rillightAccel', 'websocketRange', 'redirectRewrite'],
+  webNas: ['autoHttps', 'redirect301', 'websocketPanel', 'tagNas'],
+  webSite: ['autoHttps', 'redirect301', 'standardProxy', 'tagWeb']
 })
 
 const WEB_PRESET_ICONS = Object.freeze({
@@ -1263,6 +1336,18 @@ const activePresetNotice = computed(() => {
     name: t(titleKey),
     summary
   })
+})
+
+const activePresetPills = computed(() => {
+  const keys = PRESET_PILL_KEYS[selectedTemplate.value] || []
+  return keys.map((key) => t(`serviceWizard.workbench.presetPills.${key}`))
+})
+
+const portPresetNotice = computed(() => {
+  if (!portPreset.value) return ''
+  const preset = PORT_QUICK_PRESETS.find((item) => item.id === portPreset.value)
+  if (!preset) return ''
+  return t('serviceWizard.workbench.portPresetApplied', { name: t(preset.labelKey) })
 })
 
 function clearPortPreset() {
@@ -1797,6 +1882,35 @@ defineExpose({
   min-width: 0;
 }
 
+.svc-wb__core-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2-5);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.svc-wb__basic-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 1.375rem;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-full);
+  background: var(--color-primary-50);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border-subtle));
+  color: var(--color-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
+}
+
+.svc-wb__basic-sub {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
 .svc-wb__flow {
   display: grid;
   gap: var(--space-4);
@@ -1945,29 +2059,96 @@ defineExpose({
 
 .svc-wb__more {
   text-align: start;
-  background: transparent;
-  border: 0;
-  border-top: 1px solid var(--color-border-subtle);
-  padding: var(--space-4) 0 0;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-3-5);
   cursor: pointer;
   color: var(--color-text-primary);
   font: inherit;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+  scroll-margin-bottom: 6rem;
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.svc-wb__more:hover,
+.svc-wb__more:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
 .svc-wb__more[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border-default));
+  background: var(--color-primary-50);
   color: var(--color-primary);
 }
 
-.svc-wb__more > span:nth-child(2) {
+.svc-wb__more-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: 1rem;
+}
+
+.svc-wb__more[aria-expanded="true"] .svc-wb__more-icon {
+  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-subtle));
+  color: var(--color-primary);
+}
+
+.svc-wb__more-copy {
   flex: 1;
   min-width: 0;
+}
+
+.svc-wb__more-title-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.svc-wb__more-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.125rem;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-tertiary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+}
+
+.svc-wb__more-changed {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 26%, var(--color-border-subtle));
+  font-variant-numeric: tabular-nums;
+}
+
+.svc-wb__more-chevron {
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-text-tertiary);
 }
 
 .svc-wb__more small {
   display: block;
   color: var(--color-text-secondary);
+  font-size: var(--text-xs);
   font-weight: var(--font-normal);
   margin-top: 2px;
 }
@@ -2152,17 +2333,90 @@ defineExpose({
   box-shadow: var(--shadow-focus);
 }
 
+.svc-wb__preset-rec {
+  display: inline-flex;
+  align-items: center;
+  height: 1.0625rem;
+  padding: 0 0.375rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 0.625rem;
+  font-weight: var(--font-semibold);
+  line-height: 1;
+}
+
 .svc-wb__preset-banner {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, var(--color-border-subtle));
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-50);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.svc-wb__preset-banner--compact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.svc-wb__preset-banner-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-primary-50);
+}
+
+.svc-wb__preset-banner-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   color: var(--color-primary);
   font-size: var(--text-xs);
+}
+
+.svc-wb__preset-banner-icon {
+  flex-shrink: 0;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  color: var(--color-primary);
+}
+
+.svc-wb__preset-banner-summary {
+  margin: 0;
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+}
+
+.svc-wb__preset-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.svc-wb__preset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-border-subtle));
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  line-height: 1.35;
+}
+
+.svc-wb__preset-pill > span {
+  width: 0.6875rem;
+  height: 0.6875rem;
+  color: var(--color-primary);
 }
 
 /* Entry/service node: plain fields in the required block, no tinted box. */
@@ -2513,7 +2767,7 @@ defineExpose({
 .svc-wb--in-drawer {
   --wb-surface: var(--color-bg-surface-raised);
   padding: var(--space-5) var(--space-5) 0;
-  scroll-padding-bottom: 5.5rem;
+  scroll-padding-bottom: 6.5rem;
 }
 
 .svc-wb--in-drawer .svc-wb__changes-panel {

@@ -1,7 +1,11 @@
 <template>
   <section class="svc-strip" :aria-label="t('serviceCenter.healthStrip.aria')" data-testid="service-health-strip">
     <!-- 可访问性结论 -->
-    <div class="svc-strip__tile" data-testid="health-tile-access">
+    <div
+      class="svc-strip__tile svc-strip__tile--access"
+      :class="`svc-strip__tile--tone-${accessDetail.tone || 'neutral'}`"
+      data-testid="health-tile-access"
+    >
       <div class="svc-strip__label-row">
         <span class="svc-strip__label">{{ t('serviceCenter.healthStrip.access') }}</span>
       </div>
@@ -243,6 +247,7 @@ const attentionItems = computed(() => {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 1fr);
   min-width: 0;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
@@ -262,6 +267,22 @@ const attentionItems = computed(() => {
   color: inherit;
   font: inherit;
   text-align: left;
+}
+
+.svc-strip__tile--tone-success {
+  box-shadow: inset 3px 0 0 var(--color-success-solid);
+}
+
+.svc-strip__tile--tone-warning {
+  box-shadow: inset 3px 0 0 var(--color-warning-solid);
+}
+
+.svc-strip__tile--tone-danger {
+  box-shadow: inset 3px 0 0 var(--color-danger-solid);
+}
+
+.svc-strip__tile--tone-info {
+  box-shadow: inset 3px 0 0 var(--color-info-solid);
 }
 
 .svc-strip__tile + .svc-strip__tile {
@@ -296,8 +317,10 @@ const attentionItems = computed(() => {
 
 .svc-strip__label {
   color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .svc-strip__trend-cue {
@@ -326,7 +349,8 @@ const attentionItems = computed(() => {
 }
 
 .svc-strip__value--metric {
-  font-size: var(--text-xl);
+  font-size: var(--text-2xl);
+  letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
 }
 

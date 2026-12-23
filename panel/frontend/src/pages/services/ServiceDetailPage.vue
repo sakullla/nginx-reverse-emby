@@ -9,13 +9,15 @@
       </template>
 
       <template v-if="service" #leading>
-        <span
-          class="service-detail-page__kind"
-          :class="service.kind === 'web' ? 'i-ph-globe-simple' : 'i-ph-plugs-connected'"
-          role="img"
-          :aria-label="serviceKindLabel(service, t)"
-          :title="serviceKindLabel(service, t)"
-        ></span>
+        <span class="service-detail-page__kind-wrap">
+          <span
+            class="service-detail-page__kind"
+            :class="service.kind === 'web' ? 'i-ph-globe-simple' : 'i-ph-plugs-connected'"
+            role="img"
+            :aria-label="serviceKindLabel(service, t)"
+            :title="serviceKindLabel(service, t)"
+          ></span>
+        </span>
       </template>
 
       <template v-if="service" #badge>
@@ -837,19 +839,37 @@ async function confirmDelete() {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 2px var(--space-2);
+  margin-left: calc(var(--space-2) * -1);
+  border-radius: var(--radius-control);
   color: var(--color-text-tertiary);
+  font-weight: var(--font-medium);
   text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .service-detail-page__back:hover {
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+.service-detail-page__kind-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-border-subtle));
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
 }
 
 .service-detail-page__kind {
   flex-shrink: 0;
-  width: 1.5rem;
-  height: 1.5rem;
-  color: var(--color-primary);
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 .service-detail-page__address {
@@ -860,6 +880,7 @@ async function confirmDelete() {
   gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
+  font-variant-numeric: tabular-nums;
 }
 
 .service-detail-page__address :deep(.copy-field) {
@@ -871,14 +892,22 @@ async function confirmDelete() {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-primary-50);
   color: var(--color-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
   text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .service-detail-page__open:hover {
-  text-decoration: underline;
+  background: var(--color-primary-100);
+}
+
+.service-detail-page__danger {
+  border-color: var(--color-danger-border);
 }
 
 .service-detail-page__panel,

@@ -13,6 +13,17 @@
       </template>
     </PageHeader>
 
+    <BeginnerTip
+      v-if="phase === 'compose'"
+      tone="accent"
+      compact
+      badge
+      dismissible
+      storage-key="nre_tip_service_create_basics"
+      :title="t('serviceWizard.workbench.createTipTitle')"
+      :description="t('serviceWizard.workbench.createTipBody')"
+    />
+
     <SectionCard v-if="phase === 'compose'" padding="lg" class="service-create-page__card">
       <ServiceWorkbenchForm
         ref="formRef"
@@ -66,7 +77,7 @@
 import { isUncertainPublish } from '../../components/service/workbench/publishError'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
+import { BeginnerTip, ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
 import { ServiceWorkbenchForm } from '../../components/service/workbench'
 import { ComposerResult, PREVIEW_DEBOUNCE_MS, rememberEntryAgent } from '../../components/service/composer'
 import { newServiceIdempotencyKey } from '../../api/serviceModel'
@@ -307,12 +318,18 @@ function handleCreateAnother() {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 2px var(--space-2);
+  margin-left: calc(var(--space-2) * -1);
+  border-radius: var(--radius-control);
   color: var(--color-text-tertiary);
   text-decoration: none;
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .service-create-page__back:hover {
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 

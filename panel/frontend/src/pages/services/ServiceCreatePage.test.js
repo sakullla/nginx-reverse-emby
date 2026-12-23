@@ -262,7 +262,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     // A preset changes options but never publishes the example address.
     await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
+    expect(wrapper.find('[data-testid="workbench-basic-header"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="workbench-preset-banner"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="workbench-preset-pills"]').text()).toContain('Rillight')
     expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('')
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
     expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(true)
@@ -338,6 +340,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(multi.wrapper.get('[data-testid="workbench-local-address"]').text()).toContain('Edge HK')
     await multi.wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
     expect(multi.wrapper.find('[data-testid="wizard-service-agent-select"]').exists()).toBe(true)
+    expect(multi.wrapper.find('[data-testid="workbench-cross-node-tip"]').exists()).toBe(true)
     await pickNode(multi.wrapper, 'wizard-service-agent-select', 'local')
     expect(multi.wrapper.get('[data-testid="workbench-local-address"]').text()).toContain('Local Node')
     expect(multi.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('Edge HK')
