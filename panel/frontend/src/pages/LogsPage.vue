@@ -20,6 +20,17 @@
       </template>
     </PageHeader>
 
+    <BeginnerTip
+      :title="t('logs.beginnerTip.title')"
+      :description="t('logs.beginnerTip.desc')"
+      :badge="true"
+      icon="i-ph-magnifying-glass"
+      tone="info"
+      compact
+      dismissible
+      storage-key="nre:tip:logs"
+    />
+
     <!-- Log category tabs (same look as BaseTabs) -->
     <div
       class="logs-tabs"
@@ -40,7 +51,8 @@
         :data-testid="`logs-tab-${tab.id}`"
         @click="selectTab(tab.id)"
       >
-        {{ tab.label }}
+        <span :class="tab.icon" class="logs-tabs__icon" aria-hidden="true"></span>
+        <span>{{ tab.label }}</span>
       </button>
     </div>
 
@@ -110,6 +122,7 @@
 import { computed, inject, onBeforeUpdate, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
+import BeginnerTip from '../components/base/BeginnerTip.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import {
@@ -151,9 +164,9 @@ const routeAgentId = computed(() => {
 })
 
 const tabItems = computed(() => [
-  { id: 'access', label: t('logs.tabAccess') },
-  { id: 'runtime', label: t('logs.tabRuntime') },
-  { id: 'audit', label: t('logs.tabAudit') }
+  { id: 'access', icon: 'i-ph-globe', label: t('logs.tabAccess') },
+  { id: 'runtime', icon: 'i-ph-terminal-window', label: t('logs.tabRuntime') },
+  { id: 'audit', icon: 'i-ph-clock-counter-clockwise', label: t('logs.tabAudit') }
 ])
 
 const tabRefs = ref([])
@@ -531,6 +544,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-1-5);
   padding: var(--space-2-5) var(--space-3);
   border: 0;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
@@ -543,6 +557,17 @@ onUnmounted(() => {
   flex-shrink: 0;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-default);
+}
+
+.logs-tabs__icon {
+  font-size: 0.95rem;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.logs-tabs__item--active .logs-tabs__icon {
+  color: var(--color-primary);
+  opacity: 1;
 }
 
 .logs-tabs__item:hover:not(.logs-tabs__item--active) {

@@ -5,6 +5,17 @@
     </BaseCallout>
 
     <template v-else>
+      <BeginnerTip
+        :title="t('mcpCenter.beginnerTip.title')"
+        :description="t('mcpCenter.beginnerTip.desc')"
+        :badge="true"
+        icon="i-ph-sparkle"
+        tone="accent"
+        compact
+        dismissible
+        storage-key="nre:tip:mcp"
+      />
+
       <BaseCallout v-if="error && !editing && !pending" tone="danger" live>
         <div class="mcp-center__error-row">
           <span>{{ error }}</span>
@@ -18,13 +29,24 @@
         data-testid="mcp-hero-card"
       >
         <template #actions>
-          <BaseSwitch
-            :model-value="settings?.enabled === true"
-            :disabled="busy || !settings || !can('*')"
-            :label="settings?.enabled ? t('mcpCenter.hero.enabled') : t('mcpCenter.hero.disabled')"
-            data-testid="mcp-switch"
-            @update:model-value="toggle"
-          />
+          <div class="mcp-hero__header-actions">
+            <BaseBadge
+              v-if="settings"
+              :tone="settings.enabled ? 'success' : 'neutral'"
+              dot
+              size="md"
+              data-testid="mcp-status-badge"
+            >
+              {{ settings.enabled ? t('mcpCenter.hero.enabled') : t('mcpCenter.hero.disabled') }}
+            </BaseBadge>
+            <BaseSwitch
+              :model-value="settings?.enabled === true"
+              :disabled="busy || !settings || !can('*')"
+              :label="settings?.enabled ? t('mcpCenter.hero.enabled') : t('mcpCenter.hero.disabled')"
+              data-testid="mcp-switch"
+              @update:model-value="toggle"
+            />
+          </div>
         </template>
 
         <div class="mcp-hero">
@@ -71,6 +93,15 @@
                 {{ checking && !secret ? t('mcpCenter.hero.checking') : t('mcpCenter.hero.checkEndpoint') }}
               </BaseButton>
             </div>
+          </div>
+
+          <div class="mcp-hero__quick-connect">
+            <CommandSnippet
+              :command="quickConnectCommand"
+              :label="t('mcpCenter.hero.quickConnectLabel')"
+              wrap
+            />
+            <p class="mcp-hero__quick-hint">{{ t('mcpCenter.hero.quickConnectHint') }}</p>
           </div>
 
           <BaseCallout
@@ -189,7 +220,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, BaseSwitch, ConfirmDialog, CopyField, EmptyState, SectionCard, SkeletonList } from '../base'
+import { BaseBadge, BaseButton, BaseCallout, BaseSwitch, BeginnerTip, CommandSnippet, ConfirmDialog, CopyField, EmptyState, SectionCard, SkeletonList } from '../base'
 import McpConnectWizard from '../mcp/McpConnectWizard.vue'
 import McpToolCatalog from '../mcp/McpToolCatalog.vue'
 import McpClientCard from '../mcp/McpClientCard.vue'
@@ -199,7 +230,7 @@ import McpGrantDialog from './McpGrantDialog.vue'
 import { mcpAdmin } from '../../api'
 import { useAccessControl } from '../../context/useAccessControl'
 import { useI18n } from '../../i18n'
-import { checkMcp, isSecureOrigin, toolCatalogList } from './mcpModel'
+import { buildClientConfig, checkMcp, isSecureOrigin, toolCatalogList } from './mcpModel'
 
 const AUDIT_PAGE_SIZE = 20
 
@@ -230,6 +261,7 @@ const auditSyncRevision = ref(0)
 const auditSection = ref(null)
 
 const endpoint = new URL('/mcp', location.origin).href
+const quickConnectCommand = buildClientConfig('claude-code', endpoint)
 const isHttpsOrigin = location.protocol === 'https:'
 const secure = isSecureOrigin(location)
 
@@ -471,6 +503,13 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.mcp-hero__header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+}
+
 .mcp-hero__metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
@@ -482,9 +521,23 @@ onBeforeUnmount(() => {
   display: grid;
   gap: var(--space-1);
   padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   min-width: 0;
+}
+
+.mcp-hero__quick-connect {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.mcp-hero__quick-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.5;
 }
 
 .mcp-hero__metric-label {

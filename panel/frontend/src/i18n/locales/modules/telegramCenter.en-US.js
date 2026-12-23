@@ -6,9 +6,27 @@ export default {
   },
   telegramCenter: {
     denied: 'Only administrators with system.admin permission can manage the Telegram Bot workspace.',
+    beginnerTip: {
+      title: 'Optional integration: control NRE from Telegram without a public domain',
+      desc: 'Skip this if you do not use Telegram. Long Polling is enabled by default so bots work right away behind NAT without exposing a public HTTPS webhook.'
+    },
+    botFatherGuide: {
+      title: 'BotFather 3-Step Quick Guide',
+      summary: 'Send /newbot to @BotFather to get a token, then pair with a one-time /bind code',
+      commandLabel: 'Send to @BotFather in Telegram',
+      step1: 'Open @BotFather in Telegram, send /newbot, follow the prompts, and copy the HTTP API Token.',
+      step2: 'Click "Add Telegram Bot", paste your token, and keep Long Polling enabled (zero public domain needed).',
+      step3: 'Open "Chats & Pairing" on the bot card, generate a one-time /bind code, and send it to your bot to approve.'
+    },
     hero: {
       title: 'Telegram Bot Workspace',
       subtitle: 'Centrally host multiple Telegram Bots with Secret Vault encryption, Long Polling (zero public domain required) or Webhook mode, one-click pairing, and two-way ops commands.',
+      statusSummary: {
+        healthy: 'Healthy · {count} running',
+        attention: 'Attention · {count} error(s)',
+        stopped: 'Configured · All stopped',
+        idle: 'Not configured'
+      },
       addBotBtn: 'Add Telegram Bot',
       refreshBtn: 'Refresh Status',
       statsAria: 'Telegram Bot runtime overview',

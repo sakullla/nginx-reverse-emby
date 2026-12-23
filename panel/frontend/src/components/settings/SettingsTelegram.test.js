@@ -195,7 +195,10 @@ describe('SettingsTelegram', () => {
     wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
     await flushPromises()
 
+    expect(wrapper.find('[data-testid="beginner-tip"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="telegram-status-badge"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="telegram-bots-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="command-snippet"]').text()).toContain('/newbot')
     await wrapper.get('[data-testid="telegram-empty-create-btn"]').trigger('click')
     await flushPromises()
 

@@ -248,6 +248,8 @@ describe('PluginsPage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('还没有已安装的插件')
     expect(wrapper.text()).toContain('下一步：到插件市场安装一个插件')
+    expect(wrapper.find('[data-test="plugins-empty-onboarding"]').exists()).toBe(true)
+    expect(wrapper.findAll('.plugins-unlock__card')).toHaveLength(3)
     expect(wrapper.find('a[href="/plugins/marketplace"]').exists()).toBe(true)
   })
 

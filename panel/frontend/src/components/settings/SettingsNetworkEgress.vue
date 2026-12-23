@@ -21,6 +21,17 @@
       </template>
     </PageHeader>
 
+    <BeginnerTip
+      :title="t('settings.egressTip.title')"
+      :description="t('settings.egressTip.desc')"
+      :badge="true"
+      icon="i-ph-globe-hemisphere-west"
+      tone="info"
+      compact
+      dismissible
+      storage-key="nre:tip:egress"
+    />
+
     <SkeletonList
       v-if="isLoading"
       variant="rows"
@@ -185,6 +196,7 @@ import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
+import BeginnerTip from '../base/BeginnerTip.vue'
 import EmptyState from '../base/EmptyState.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import InfoTip from '../base/InfoTip.vue'

@@ -130,20 +130,23 @@ describe('SettingsPage', () => {
     expect(navButtons[0].attributes('aria-current')).toBe('page')
   })
 
-  it('renders section navigation with Phosphor icons and switches the content column', async () => {
+  it('renders categorized section navigation with Phosphor icons and switches the content column', async () => {
     const { wrapper } = await mountSettingsPage('/settings?tab=backup')
 
     const nav = wrapper.get('nav.settings-nav')
     expect(nav.attributes('aria-label')).toBe('设置')
+    expect(nav.find('[data-testid="settings-nav-group-appearance"]').text()).toContain('外观与常规')
+    expect(nav.find('[data-testid="settings-nav-group-operations"]').text()).toContain('网络与运维')
+    expect(nav.find('[data-testid="settings-nav-group-integrations"]').text()).toContain('告警与集成')
     const items = nav.findAll('.settings-nav__item')
     expect(items.map((item) => item.attributes('data-testid'))).toEqual([
       'settings-nav-preferences',
+      'settings-nav-about',
       'settings-nav-backup',
       'settings-nav-egress',
       'settings-nav-alerts',
       'settings-nav-telegram',
-      'settings-nav-mcp',
-      'settings-nav-about'
+      'settings-nav-mcp'
     ])
     for (const item of items) {
       expect(item.find('.settings-nav__icon [class^="i-ph-"]').exists()).toBe(true)
@@ -662,6 +665,9 @@ describe('SettingsPage', () => {
     const { wrapper } = await mountSettingsPage('/settings')
 
     expect(wrapper.text()).toContain('System Settings')
+    expect(wrapper.text()).toContain('Appearance & General')
+    expect(wrapper.text()).toContain('Network & Operations')
+    expect(wrapper.text()).toContain('Alerts & Integrations')
     expect(wrapper.text()).toContain('Backup & Restore')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

@@ -13,6 +13,17 @@ export default {
     alerts: {
       pageTitle: 'Notification Center',
       pageDesc: 'Receive alerts through your configured channels when services fail, nodes go offline, traffic exceeds quotas, or certificates expire.',
+      beginnerTip: {
+        title: 'Optional setup: stay notified automatically',
+        desc: 'Your services work fine without alerts. Add a channel (Webhook, Telegram, SMTP, or Bark) whenever you want instant alerts for unhealthy backends, offline nodes, or expiring certificates.'
+      },
+      emptyCapabilities: {
+        serviceHealth: 'Backend health & recovery',
+        nodeOffline: 'Offline node alerts',
+        sslExpiry: 'Cert expiry & renewal failures',
+        trafficQuota: 'Traffic quota warnings'
+      },
+      emptyDeliveriesHint: 'Send a test notification from any channel—or wait for a live event—and every delivery record and retry control will appear here.',
       channelsHint: 'Configure where alerts are sent, test delivery, duplicate channels, or toggle them anytime.',
       historyHint: 'Search recent alert deliveries, filter by status or service, and retry failed sends.',
       statSent: 'Recent Sent',

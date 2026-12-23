@@ -1,6 +1,10 @@
 export default {
   mcpCenter: {
     denied: '只有系统管理员可管理 AI 与 MCP 客户端授权。',
+    beginnerTip: {
+      title: '可选功能：让 Claude Code / Cursor / Codex 安全协助排查与运维',
+      desc: '如果你不使用 AI 编程工具，保持关闭即可。开启后可为 AI 客户端签发只读凭据，自动汇总故障服务、节点状态与日志，无需暴露面板管理员 Token。'
+    },
     errors: {
       forbidden: '没有权限，请核对角色授权与访问范围。',
       invalidScope: '请检查授权范围与参数格式；缩权模式下已有权限与范围不能扩大。',
@@ -21,6 +25,8 @@ export default {
       disabled: '已关闭',
       globalSwitchReadOnly: '切换全局 MCP 开关需要全部权限（*）。你仍可查看接入指引、管理自己签发的客户端及查阅调用记录。',
       endpointLabel: 'MCP 端点地址',
+      quickConnectLabel: '一键注册命令（Claude Code 示例）',
+      quickConnectHint: '先在终端导出 NRE_MCP_TOKEN，再执行上方命令即可接入；下方客户端指引提供 Cursor / Codex / VS Code 等全部模板。',
       checkEndpoint: '检查连通性',
       checking: '检查中…',
       endpointReachable: '端点可达，已启用 Bearer 凭据鉴权。',
@@ -92,6 +98,7 @@ export default {
       title: '客户端接入指引',
       description: '选择你使用的 AI 客户端复制配置片段。凭据始终通过环境变量 NRE_MCP_TOKEN 传入，切勿明文写入配置文件或提交至代码仓库。',
       envBadge: '环境变量：NRE_MCP_TOKEN',
+      envExportLabel: '步骤 1：在终端注入凭据环境变量',
       configLabel: '配置片段',
       stepsTitle: '接入步骤',
       troubleshootTitle: '常见错误排查',

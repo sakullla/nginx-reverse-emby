@@ -33,20 +33,22 @@ import '../components/settings/design-language.css'
 
 const { t } = useI18n()
 
-const TAB_ICONS = Object.freeze({
-  preferences: 'i-ph-sliders-horizontal',
-  backup: 'i-ph-database',
-  egress: 'i-ph-arrow-square-out',
-  alerts: 'i-ph-bell',
-  telegram: 'i-ph-paper-plane-tilt',
-  mcp: 'i-ph-plugs-connected',
-  about: 'i-ph-info'
-})
-const TAB_IDS = Object.keys(TAB_ICONS)
-const tabs = computed(() => TAB_IDS.map((id) => ({
-  id,
-  icon: TAB_ICONS[id],
-  label: t(`settings.tabs.${id}`)
+const TAB_SPECS = Object.freeze([
+  { id: 'preferences', icon: 'i-ph-sliders-horizontal', group: 'appearance' },
+  { id: 'about', icon: 'i-ph-info', group: 'appearance' },
+  { id: 'backup', icon: 'i-ph-database', group: 'operations' },
+  { id: 'egress', icon: 'i-ph-arrow-square-out', group: 'operations' },
+  { id: 'alerts', icon: 'i-ph-bell', group: 'integrations' },
+  { id: 'telegram', icon: 'i-ph-paper-plane-tilt', group: 'integrations' },
+  { id: 'mcp', icon: 'i-ph-plugs-connected', group: 'integrations' }
+])
+const TAB_IDS = TAB_SPECS.map((item) => item.id)
+const tabs = computed(() => TAB_SPECS.map((spec) => ({
+  id: spec.id,
+  icon: spec.icon,
+  group: spec.group,
+  groupLabel: t(`settings.navGroups.${spec.group}`),
+  label: t(`settings.tabs.${spec.id}`)
 })))
 
 const DEFAULT_TAB = 'preferences'
@@ -93,7 +95,7 @@ function selectTab(tabId) {
    No outer frame: the cards sit directly on the page background. */
 .settings-layout {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-8);
 }
@@ -114,7 +116,7 @@ function selectTab(tabId) {
 
 @media (max-width: 1023px) {
   .settings-layout {
-    grid-template-columns: 176px minmax(0, 1fr);
+    grid-template-columns: 196px minmax(0, 1fr);
     gap: var(--space-5);
   }
 }

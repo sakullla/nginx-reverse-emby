@@ -6,9 +6,27 @@ export default {
   },
   telegramCenter: {
     denied: '仅具备系统管理权限（system.admin）的管理员可访问 Telegram Bot 托管工作区。',
+    beginnerTip: {
+      title: '可选集成：无需公网域名也能用 Telegram 管理面板',
+      desc: '如果你不需要用手机 Telegram 查状态或接收交互式告警，可以跳过此项。开启后默认使用 Long Polling 主动拉取，无需配置公网 HTTPS 回调即可 1 分钟上线。'
+    },
+    botFatherGuide: {
+      title: 'BotFather 3 步快速接入指南',
+      summary: '在 Telegram 中向 @BotFather 发送 /newbot 获取 Token，无需手查数字 Chat ID',
+      commandLabel: '发给 @BotFather 的建号指令',
+      step1: '在 Telegram 搜索 @BotFather 并发送 /newbot，按提示设置名称后复制生成的 HTTP API Token。',
+      step2: '点击右上角「添加 Telegram Bot」，粘贴 Token 并保持默认 Long Polling 模式（免公网域名）。',
+      step3: '打开该 Bot 的「管理会话」，生成一次性 /bind 配对码发给 Bot 即可一键核准绑定。'
+    },
     hero: {
       title: 'Telegram Bot 托管中心',
       subtitle: '集中管理多个 Telegram Bot，凭据由 Secret Vault 加密托管；支持 Long Polling（零公网门槛）与 Webhook 双模式、一键配对分权及双向运维交互。',
+      statusSummary: {
+        healthy: '运行正常 · {count} 个在线',
+        attention: '需关注 · {count} 个异常',
+        stopped: '已配置 · 全部已停用',
+        idle: '尚未接入 Bot'
+      },
       addBotBtn: '添加 Telegram Bot',
       refreshBtn: '刷新状态',
       statsAria: 'Telegram Bot 运行态势概览',

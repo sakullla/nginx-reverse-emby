@@ -5,6 +5,17 @@
     </BaseCallout>
 
     <template v-else>
+      <BeginnerTip
+        :title="t('telegramCenter.beginnerTip.title')"
+        :description="t('telegramCenter.beginnerTip.desc')"
+        :badge="true"
+        icon="i-ph-paper-plane-tilt"
+        tone="info"
+        compact
+        dismissible
+        storage-key="nre:tip:telegram"
+      />
+
       <!-- Hero & Runtime Overview -->
       <SectionCard
         :title="t('telegramCenter.hero.title')"
@@ -13,6 +24,14 @@
       >
         <template #actions>
           <div class="tg-center__hero-actions">
+            <BaseBadge
+              :tone="workspaceStatus.tone"
+              dot
+              size="md"
+              data-testid="telegram-status-badge"
+            >
+              {{ workspaceStatus.label }}
+            </BaseBadge>
             <BaseButton
               variant="ghost"
               size="sm"
@@ -120,16 +139,28 @@
             </template>
           </EmptyState>
 
+          <div class="tg-empty__guide">
+            <CommandSnippet
+              command="/newbot"
+              :label="t('telegramCenter.botFatherGuide.commandLabel')"
+              prompt=""
+              compact
+            />
+          </div>
+
           <div class="tg-empty__steps">
             <div class="tg-empty__step">
+              <span class="tg-empty__step-num" aria-hidden="true">1</span>
               <strong>{{ t('telegramCenter.bots.quickSteps.step1Title') }}</strong>
               <p>{{ t('telegramCenter.bots.quickSteps.step1Desc') }}</p>
             </div>
             <div class="tg-empty__step">
+              <span class="tg-empty__step-num" aria-hidden="true">2</span>
               <strong>{{ t('telegramCenter.bots.quickSteps.step2Title') }}</strong>
               <p>{{ t('telegramCenter.bots.quickSteps.step2Desc') }}</p>
             </div>
             <div class="tg-empty__step">
+              <span class="tg-empty__step-num" aria-hidden="true">3</span>
               <strong>{{ t('telegramCenter.bots.quickSteps.step3Title') }}</strong>
               <p>{{ t('telegramCenter.bots.quickSteps.step3Desc') }}</p>
             </div>
@@ -155,6 +186,41 @@
           />
         </ul>
       </SectionCard>
+
+      <!-- Collapsible BotFather Quick Guide when bots already exist -->
+      <WorkbenchSection
+        v-if="bots.length"
+        :title="t('telegramCenter.botFatherGuide.title')"
+        :summary="t('telegramCenter.botFatherGuide.summary')"
+        :default-open="false"
+        data-test="telegram-botfather-guide"
+      >
+        <template #icon>
+          <span class="i-ph-book-open-text"></span>
+        </template>
+        <div class="tg-guide">
+          <CommandSnippet
+            command="/newbot"
+            :label="t('telegramCenter.botFatherGuide.commandLabel')"
+            prompt=""
+            compact
+          />
+          <ol class="tg-guide__list">
+            <li>
+              <span class="tg-guide__num" aria-hidden="true">1</span>
+              <span>{{ t('telegramCenter.botFatherGuide.step1') }}</span>
+            </li>
+            <li>
+              <span class="tg-guide__num" aria-hidden="true">2</span>
+              <span>{{ t('telegramCenter.botFatherGuide.step2') }}</span>
+            </li>
+            <li>
+              <span class="tg-guide__num" aria-hidden="true">3</span>
+              <span>{{ t('telegramCenter.botFatherGuide.step3') }}</span>
+            </li>
+          </ol>
+        </div>
+      </WorkbenchSection>
 
       <!-- Audit Panel -->
       <section ref="auditSectionRef" class="tg-center__audit-wrap">
@@ -274,7 +340,7 @@
 </template>
 
 <script setup>
-import { getCurrentInstance, onMounted, ref } from 'vue'
+import { computed, getCurrentInstance, onMounted, ref } from 'vue'
 import {
   createTelegramBot,
   deleteTelegramBot,
@@ -287,13 +353,17 @@ import {
   updateTelegramBot
 } from '../../api/telegram'
 import {
+  BaseBadge,
   BaseButton,
   BaseCallout,
   BaseModal,
+  BeginnerTip,
+  CommandSnippet,
   EmptyState,
   ErrorState,
   SectionCard,
-  SkeletonList
+  SkeletonList,
+  WorkbenchSection
 } from '../base'
 import TelegramAuditPanel from '../telegram/TelegramAuditPanel.vue'
 import TelegramBindingsDrawer from '../telegram/TelegramBindingsDrawer.vue'
@@ -314,6 +384,32 @@ const bots = ref([])
 const overview = ref(normalizeTelegramOverview(null, []))
 const loadingBots = ref(false)
 const botsError = ref('')
+
+const workspaceStatus = computed(() => {
+  const ov = overview.value
+  if (ov.error_bots > 0) {
+    return {
+      tone: 'danger',
+      label: t('telegramCenter.hero.statusSummary.attention', { count: ov.error_bots })
+    }
+  }
+  if (ov.running_bots > 0) {
+    return {
+      tone: 'success',
+      label: t('telegramCenter.hero.statusSummary.healthy', { count: ov.running_bots })
+    }
+  }
+  if (ov.total_bots > 0) {
+    return {
+      tone: 'neutral',
+      label: t('telegramCenter.hero.statusSummary.stopped')
+    }
+  }
+  return {
+    tone: 'neutral',
+    label: t('telegramCenter.hero.statusSummary.idle')
+  }
+})
 
 const togglingBotIds = ref(new Set())
 const testingBotId = ref('')
@@ -625,6 +721,7 @@ onMounted(async () => {
   display: grid;
   gap: var(--space-1);
   padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   min-width: 0;
@@ -669,6 +766,12 @@ onMounted(async () => {
   gap: var(--space-4);
 }
 
+.tg-empty__guide {
+  max-width: 24rem;
+  width: 100%;
+  margin: 0 auto;
+}
+
 .tg-empty__steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -677,11 +780,26 @@ onMounted(async () => {
 
 .tg-empty__step {
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
+  align-content: start;
+  gap: var(--space-1-5);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-card);
   background: var(--color-bg-subtle);
   border: 1px solid var(--color-border-subtle);
+}
+
+.tg-empty__step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 .tg-empty__step strong {
@@ -695,6 +813,43 @@ onMounted(async () => {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: 1.5;
+}
+
+.tg-guide {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.tg-guide__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.tg-guide__list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2-5);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+}
+
+.tg-guide__num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 .tg-center__audit-wrap {

@@ -124,8 +124,14 @@
         @retry="$emit('refresh')"
       />
       <div v-else-if="!deliveries.length" class="alerts-history-empty" data-testid="deliveries-empty">
+        <span class="alerts-history-empty__icon" aria-hidden="true">
+          <span :class="hasActiveFilter ? 'i-ph-magnifying-glass' : 'i-ph-bell-z'"></span>
+        </span>
         <p class="alerts-history-empty__text">
           {{ hasActiveFilter ? t('settings.alerts.filteredEmptyDeliveries') : t('settings.alerts.emptyDeliveries') }}
+        </p>
+        <p v-if="!hasActiveFilter" class="alerts-history-empty__hint">
+          {{ t('settings.alerts.emptyDeliveriesHint') }}
         </p>
         <BaseButton
           v-if="hasActiveFilter"
@@ -469,15 +475,37 @@ function serviceKindLabel(kind) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   padding: var(--space-8) var(--space-4);
   text-align: center;
+}
+
+.alerts-history-empty__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-tertiary);
+  font-size: 1.25rem;
 }
 
 .alerts-history-empty__text {
   margin: 0;
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+
+.alerts-history-empty__hint {
+  margin: 0;
+  max-width: 30rem;
+  font-size: var(--text-xs);
   color: var(--color-text-tertiary);
+  line-height: 1.55;
 }
 
 .alerts-delivery-list {
@@ -619,6 +647,7 @@ function serviceKindLabel(kind) {
   align-items: flex-end;
   gap: 2px;
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-tertiary);
   white-space: nowrap;
 }

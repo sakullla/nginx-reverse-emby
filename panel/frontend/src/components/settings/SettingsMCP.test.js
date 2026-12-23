@@ -240,6 +240,10 @@ describe('MCP access', () => {
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
 
+    expect(wrapper.find('[data-testid="beginner-tip"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-status-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-hero-card"] [data-testid="command-snippet"]').text()).toContain('claude mcp add')
+
     // Switch through wizard client tabs
     for (const spec of WIZARD_CLIENTS) {
       await wrapper.get(`[data-test="mcp-wizard-tab-${spec.id}"]`).trigger('click')

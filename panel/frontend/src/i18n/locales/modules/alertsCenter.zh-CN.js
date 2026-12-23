@@ -13,6 +13,17 @@ export default {
     alerts: {
       pageTitle: '通知中心',
       pageDesc: '当服务异常、节点离线、流量超额或证书告警时，第一时间通过配置的渠道通知你。',
+      beginnerTip: {
+        title: '可选配置：异常时第一时间收到提醒',
+        desc: '不配置告警也不影响正常转发服务。添加任意渠道（如飞书、钉钉、Telegram 或邮件）后，服务异常、节点离线或证书临期时会自动通知你，支持一键测试送达。'
+      },
+      emptyCapabilities: {
+        serviceHealth: '后端故障与恢复',
+        nodeOffline: '节点离线告警',
+        sslExpiry: '证书临期 / 续签失败',
+        trafficQuota: '流量配额预警'
+      },
+      emptyDeliveriesHint: '添加渠道并点击「测试发送」，或待系统触发告警后，所有送达详情与重试入口都会显示在这里。',
       channelsHint: '管理告警接收渠道，支持测试发送、快速复制与随时启停。',
       historyHint: '查看近期告警发送记录，支持搜索、筛选与失败重试。',
       statSent: '近期成功',

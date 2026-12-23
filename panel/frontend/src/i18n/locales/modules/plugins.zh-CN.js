@@ -103,6 +103,19 @@ export default {
       detailFailureWarning: '{count} 个插件的详情读取失败，已保留在列表中；请打开详情重试。',
       emptyTitle: '还没有已安装的插件',
       emptyDesc: '下一步：到插件市场安装一个插件，装好后回到这里继续部署。',
+      beginnerTip: {
+        title: '插件是可选扩展：3 步启用新能力',
+        desc: '基础反代与端口转发无需安装插件即可运行。当需要防火墙、限流、DNS 自动化或专属应用助手时，只需：① 在市场安装 → ② 部署到节点 → ③ 如需入口则发布域名。'
+      },
+      emptyUnlockTitle: '通过插件可一键解锁的常用能力',
+      emptyUnlock: {
+        securityTitle: '安全防护与访问控制',
+        securityDesc: '为网站服务叠加 WAF 防火墙、IP 访问策略与高频请求限流，无需手写复杂规则。',
+        dnsTitle: 'DNS 与自动化扩展',
+        dnsDesc: '接入云厂商 DNS 能力或动态解析工具，自动完成通配符证书校验与记录同步。',
+        edgeTitle: '专属场景与应用助手',
+        edgeDesc: '按需部署媒体库增强、资源加速或自定义控制面扩展，所有插件均经签名校验。'
+      },
       filterEmptyTitle: '没有匹配的插件',
       filterEmptyDesc: '下一步：试试全部任务状态，或换一个搜索词。',
       statuses: {
@@ -737,6 +750,10 @@ export default {
       advancedLabel: '高级入口 · 来源管理',
       title: '插件仓库',
       subtitle: '管理市场和插件包的来源，不是安装或发布的起点；可在此查看最近刷新是否成功。',
+      beginnerTip: {
+        title: '高级页面：大多数用户无需手动管理仓库',
+        desc: '官方插件市场已内置并自动刷新，直接前往「插件市场」即可一键安装。只有当你需要接入第三方社区或团队私有 Git 插件仓库时，才需要在此添加来源。'
+      },
       goMarketplaceInstall: '去市场安装',
       addSource: '新增仓库源',
       modalSubtitle: '这里只管理市场和插件包从哪里来。安装请使用市场目录。',

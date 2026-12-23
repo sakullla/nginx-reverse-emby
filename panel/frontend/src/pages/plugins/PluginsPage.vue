@@ -10,6 +10,7 @@ import BaseListCard from '../../components/base/BaseListCard.vue'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseCallout from '../../components/base/BaseCallout.vue'
+import BeginnerTip from '../../components/base/BeginnerTip.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import FilterToolbar from '../../components/base/FilterToolbar.vue'
@@ -593,6 +594,18 @@ function openDetail(item) {
       </template>
     </PageHeader>
 
+    <BeginnerTip
+      v-if="!loading && !error"
+      :title="t('plugins.list.beginnerTip.title')"
+      :description="t('plugins.list.beginnerTip.desc')"
+      :badge="true"
+      icon="i-ph-puzzle-piece"
+      tone="accent"
+      compact
+      dismissible
+      storage-key="nre:tip:plugins"
+    />
+
     <section
       v-if="!loading && !error && plugins.length"
       class="plugins-summary"
@@ -744,16 +757,47 @@ function openDetail(item) {
       </template>
     </ErrorState>
 
-    <EmptyState
-      v-else-if="!plugins.length"
-      illustration="plugins"
-      :title="t('plugins.list.emptyTitle')"
-      :description="t('plugins.list.emptyDesc')"
-    >
-      <template #action>
-        <BaseButton variant="primary" to="/plugins/marketplace">{{ t('plugins.list.goMarketplaceInstall') }}</BaseButton>
-      </template>
-    </EmptyState>
+    <div v-else-if="!plugins.length" class="plugins-empty-onboarding" data-test="plugins-empty-onboarding">
+      <EmptyState
+        illustration="plugins"
+        :title="t('plugins.list.emptyTitle')"
+        :description="t('plugins.list.emptyDesc')"
+      >
+        <template #action>
+          <BaseButton variant="primary" to="/plugins/marketplace">
+            <span class="i-ph-storefront" aria-hidden="true"></span>
+            <span>{{ t('plugins.list.goMarketplaceInstall') }}</span>
+          </BaseButton>
+        </template>
+      </EmptyState>
+
+      <div class="plugins-unlock">
+        <p class="plugins-unlock__title">{{ t('plugins.list.emptyUnlockTitle') }}</p>
+        <div class="plugins-unlock__grid">
+          <RouterLink to="/plugins/marketplace?category=security" class="plugins-unlock__card">
+            <span class="plugins-unlock__icon plugins-unlock__icon--warning" aria-hidden="true">
+              <span class="i-ph-shield-check"></span>
+            </span>
+            <strong class="plugins-unlock__name">{{ t('plugins.list.emptyUnlock.securityTitle') }}</strong>
+            <p class="plugins-unlock__desc">{{ t('plugins.list.emptyUnlock.securityDesc') }}</p>
+          </RouterLink>
+          <RouterLink to="/plugins/marketplace?category=other" class="plugins-unlock__card">
+            <span class="plugins-unlock__icon plugins-unlock__icon--info" aria-hidden="true">
+              <span class="i-ph-globe-hemisphere-west"></span>
+            </span>
+            <strong class="plugins-unlock__name">{{ t('plugins.list.emptyUnlock.dnsTitle') }}</strong>
+            <p class="plugins-unlock__desc">{{ t('plugins.list.emptyUnlock.dnsDesc') }}</p>
+          </RouterLink>
+          <RouterLink to="/plugins/marketplace" class="plugins-unlock__card">
+            <span class="plugins-unlock__icon plugins-unlock__icon--primary" aria-hidden="true">
+              <span class="i-ph-sparkle"></span>
+            </span>
+            <strong class="plugins-unlock__name">{{ t('plugins.list.emptyUnlock.edgeTitle') }}</strong>
+            <p class="plugins-unlock__desc">{{ t('plugins.list.emptyUnlock.edgeDesc') }}</p>
+          </RouterLink>
+        </div>
+      </div>
+    </div>
 
     <EmptyState
       v-else-if="!filteredPlugins.length"
@@ -993,18 +1037,22 @@ function openDetail(item) {
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-default),
     background var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
 .plugins-summary__item:hover:not(:disabled) {
   border-color: var(--color-border-default);
   background: var(--color-bg-hover);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 
 .plugins-summary__item:focus-visible {
@@ -1100,6 +1148,95 @@ function openDetail(item) {
   justify-content: center;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.plugins-empty-onboarding {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.plugins-unlock {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.plugins-unlock__title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-tertiary);
+  text-align: center;
+}
+
+.plugins-unlock__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.plugins-unlock__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
+}
+
+.plugins-unlock__card:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+.plugins-unlock__card:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.plugins-unlock__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-lg);
+  font-size: 1.125rem;
+}
+
+.plugins-unlock__icon--primary {
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.plugins-unlock__icon--warning {
+  background: var(--color-warning-50);
+  color: var(--color-warning-text, var(--color-warning));
+}
+
+.plugins-unlock__icon--info {
+  background: var(--color-info-50);
+  color: var(--color-info-text, var(--color-primary));
+}
+
+.plugins-unlock__name {
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.plugins-unlock__desc {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.55;
 }
 
 .plugins-filter-group {
@@ -1311,6 +1448,10 @@ function openDetail(item) {
 
   .plugins-summary__item {
     padding: var(--space-2-5, 0.625rem) var(--space-3);
+  }
+
+  .plugins-unlock__grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

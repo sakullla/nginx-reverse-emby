@@ -103,6 +103,19 @@ export default {
       detailFailureWarning: 'Failed to load details for {count} plugin(s). They remain listed; open details to retry.',
       emptyTitle: 'No installed plugins yet',
       emptyDesc: 'Next: install a plugin from the Marketplace, then return here to deploy it.',
+      beginnerTip: {
+        title: 'Plugins are optional: enable new capabilities in 3 steps',
+        desc: 'Core reverse proxy and port forwarding work out of the box without plugins. When you want WAF protection, rate limiting, DNS automation, or app helpers: 1. Install from Marketplace → 2. Deploy to a node → 3. Publish a domain if needed.'
+      },
+      emptyUnlockTitle: 'What plugins unlock in one click',
+      emptyUnlock: {
+        securityTitle: 'Security & Traffic Protection',
+        securityDesc: 'Add WAF filtering, IP access policies, and rate limiting to web services without writing manual rules.',
+        dnsTitle: 'DNS & Automation',
+        dnsDesc: 'Connect cloud DNS providers or dynamic DNS tools to automate wildcard TLS validation and record updates.',
+        edgeTitle: 'Tailored Edge Helpers',
+        edgeDesc: 'Deploy media enhancers, acceleration helpers, or custom control-plane tools—all signature-verified.'
+      },
       filterEmptyTitle: 'No matching plugins',
       filterEmptyDesc: 'Next: try showing all statuses or adjusting your search query.',
       statuses: {
@@ -737,6 +750,10 @@ export default {
       advancedLabel: 'Advanced · Source Management',
       title: 'Plugin Repositories',
       subtitle: 'Manage where catalogs and plugin packages come from (not where you install or publish), and check the latest refresh.',
+      beginnerTip: {
+        title: 'Advanced page: official plugins work without touching repositories',
+        desc: 'The built-in official catalog is ready out of the box—head straight to the Plugin Marketplace to install. Add custom sources here only if you use third-party or private Git plugin repositories.'
+      },
       goMarketplaceInstall: 'Install from Marketplace',
       addSource: 'Add Repository',
       modalSubtitle: 'Manage where marketplace indexes and plugin packages originate. Use the Marketplace to install.',

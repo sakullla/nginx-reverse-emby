@@ -45,6 +45,17 @@
       </div>
     </header>
 
+    <BeginnerTip
+      :title="t('settings.alerts.beginnerTip.title')"
+      :description="t('settings.alerts.beginnerTip.desc')"
+      :badge="true"
+      icon="i-ph-bell-ringing"
+      tone="accent"
+      compact
+      dismissible
+      storage-key="nre:tip:alerts"
+    />
+
     <!-- Active Global Mute Banner -->
     <BaseCallout
       v-if="muteState.active"
@@ -170,6 +181,25 @@
           :title="t('settings.alerts.emptyTitle')"
           :description="t('settings.alerts.emptyDesc')"
         />
+
+        <div class="alerts-capabilities" aria-hidden="false">
+          <span class="alerts-capability-pill">
+            <span class="i-ph-heartbeat" aria-hidden="true"></span>
+            <span>{{ t('settings.alerts.emptyCapabilities.serviceHealth') }}</span>
+          </span>
+          <span class="alerts-capability-pill">
+            <span class="i-ph-hard-drives" aria-hidden="true"></span>
+            <span>{{ t('settings.alerts.emptyCapabilities.nodeOffline') }}</span>
+          </span>
+          <span class="alerts-capability-pill">
+            <span class="i-ph-certificate" aria-hidden="true"></span>
+            <span>{{ t('settings.alerts.emptyCapabilities.sslExpiry') }}</span>
+          </span>
+          <span class="alerts-capability-pill">
+            <span class="i-ph-chart-line-up" aria-hidden="true"></span>
+            <span>{{ t('settings.alerts.emptyCapabilities.trafficQuota') }}</span>
+          </span>
+        </div>
 
         <div class="alerts-starters">
           <p class="alerts-starters__title">{{ t('settings.alerts.emptyStartersTitle') }}</p>
@@ -345,6 +375,7 @@ import {
   BaseButton,
   BaseCallout,
   BaseSegmented,
+  BeginnerTip,
   ConfirmDialog,
   EmptyState,
   ErrorState,
@@ -1219,6 +1250,31 @@ onUnmounted(() => {
   gap: var(--space-4);
 }
 
+.alerts-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.alerts-capability-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.alerts-capability-pill [class^="i-ph-"] {
+  color: var(--color-primary);
+  font-size: 0.875rem;
+}
+
 .alerts-starters {
   display: grid;
   gap: var(--space-2-5);
@@ -1235,29 +1291,31 @@ onUnmounted(() => {
 .alerts-starters__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: var(--space-2-5);
+  gap: var(--space-3);
 }
 
 .alerts-starter-card {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3-5);
+  padding: var(--space-4);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   text-align: left;
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-default),
     background var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
 .alerts-starter-card:hover {
   border-color: var(--color-primary);
   background: var(--color-bg-hover);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 
 .alerts-starter-card:focus-visible {

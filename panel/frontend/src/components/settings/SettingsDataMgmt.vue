@@ -1,5 +1,16 @@
 <template>
   <div class="settings-panel settings-backup">
+    <BeginnerTip
+      :title="t('settings.backup.reassurance.tipTitle')"
+      :description="t('settings.backup.reassurance.tipDesc')"
+      :badge="true"
+      icon="i-ph-shield-check"
+      tone="accent"
+      compact
+      dismissible
+      storage-key="nre:tip:backup"
+    />
+
     <SectionCard
       :title="t('settings.backup.title')"
       :description="t('settings.backup.desc')"
@@ -7,10 +18,25 @@
       data-testid="backup-card"
     >
       <template v-if="totalResources > 0" #actions>
-        <BaseBadge tone="neutral" size="md" data-testid="backup-total-resources">
+        <BaseBadge tone="neutral" size="md" mono data-testid="backup-total-resources">
           {{ t('settings.backup.totalResources') }} · {{ totalResources }}
         </BaseBadge>
       </template>
+
+      <div class="settings-trust-pills backup-reassurance-strip" data-testid="backup-reassurance-strip">
+        <span class="settings-trust-pill">
+          <span class="settings-trust-pill__icon i-ph-check-circle" aria-hidden="true"></span>
+          <span>{{ t('settings.backup.reassurance.readOnlyExport') }}</span>
+        </span>
+        <span class="settings-trust-pill">
+          <span class="settings-trust-pill__icon i-ph-eye" aria-hidden="true"></span>
+          <span>{{ t('settings.backup.reassurance.previewBeforeApply') }}</span>
+        </span>
+        <span class="settings-trust-pill">
+          <span class="settings-trust-pill__icon i-ph-shield-check" aria-hidden="true"></span>
+          <span>{{ t('settings.backup.reassurance.safeConflictSkip') }}</span>
+        </span>
+      </div>
 
       <div class="config-io-tabs" role="tablist" :aria-label="t('settings.backup.tabsAria')">
         <button
@@ -84,7 +110,7 @@
 <script setup>
 import { computed, inject, onMounted, ref } from 'vue'
 import { routerKey } from 'vue-router'
-import { BaseBadge, SectionCard } from '../base'
+import { BaseBadge, BeginnerTip, SectionCard } from '../base'
 import ExportPanel from './data-mgmt/ExportPanel.vue'
 import ImportWizard from './data-mgmt/ImportWizard.vue'
 import MigrationReportSection from './data-mgmt/MigrationReportSection.vue'
@@ -184,6 +210,13 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.backup-reassurance-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
 .config-io-tabs {
   display: inline-flex;
   justify-self: start;

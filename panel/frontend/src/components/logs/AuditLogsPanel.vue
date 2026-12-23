@@ -241,7 +241,11 @@
           <tr v-else-if="!auditLoading && !auditEvents.length">
             <td colspan="6" class="logs-empty">
               <div class="logs-empty-state">
-                <span>{{ hasAuditFilters ? t('logs.emptyAuditFiltered') : t('logs.emptyAudit') }}</span>
+                <span class="logs-empty-state__icon" aria-hidden="true">
+                  <span :class="hasAuditFilters ? 'i-ph-magnifying-glass' : 'i-ph-clock-counter-clockwise'"></span>
+                </span>
+                <span class="logs-empty-state__title">{{ hasAuditFilters ? t('logs.emptyAuditFiltered') : t('logs.emptyAudit') }}</span>
+                <p class="logs-empty-state__hint">{{ hasAuditFilters ? t('logs.emptyFilteredHint') : t('logs.emptyAuditHint') }}</p>
                 <BaseButton
                   v-if="hasAuditFilters"
                   type="button"
@@ -315,7 +319,11 @@
       </div>
       <div v-else-if="!auditLoading && !auditEvents.length" class="logs-empty-card">
         <div class="logs-empty-state">
-          <span>{{ hasAuditFilters ? t('logs.emptyAuditFiltered') : t('logs.emptyAudit') }}</span>
+          <span class="logs-empty-state__icon" aria-hidden="true">
+            <span :class="hasAuditFilters ? 'i-ph-magnifying-glass' : 'i-ph-clock-counter-clockwise'"></span>
+          </span>
+          <span class="logs-empty-state__title">{{ hasAuditFilters ? t('logs.emptyAuditFiltered') : t('logs.emptyAudit') }}</span>
+          <p class="logs-empty-state__hint">{{ hasAuditFilters ? t('logs.emptyFilteredHint') : t('logs.emptyAuditHint') }}</p>
           <BaseButton
             v-if="hasAuditFilters"
             type="button"

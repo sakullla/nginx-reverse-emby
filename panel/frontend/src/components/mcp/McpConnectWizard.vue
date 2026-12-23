@@ -16,6 +16,12 @@
       />
 
       <div class="mcp-wizard__panel" role="tabpanel">
+        <CommandSnippet
+          command='export NRE_MCP_TOKEN="<your-token>"'
+          :label="t('mcpCenter.wizard.envExportLabel')"
+          compact
+        />
+
         <div class="mcp-wizard__code-card">
           <div class="mcp-wizard__code-head">
             <div class="mcp-wizard__code-meta">
@@ -68,7 +74,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { BaseBadge, BaseButton, BaseTabs, SectionCard } from '../base'
+import { BaseBadge, BaseButton, BaseTabs, CommandSnippet, SectionCard } from '../base'
 import { useI18n } from '../../i18n'
 import { copyText } from '../../utils/clipboard.js'
 import { WIZARD_CLIENTS, buildClientConfig } from '../settings/mcpModel'

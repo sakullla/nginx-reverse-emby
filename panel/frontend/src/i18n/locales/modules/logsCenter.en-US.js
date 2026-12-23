@@ -3,6 +3,14 @@ export default {
     missingService: 'This service is missing or unavailable to you. Check the services list and try again.',
     missingNode: 'This node is missing or unavailable to you. Check the node and try again.',
     desc: 'Browse node access logs, runtime logs and panel audit events.',
+    beginnerTip: {
+      title: 'Quick guide: diagnosing issues with logs',
+      desc: 'Access logs capture visitor requests, status codes (4xx/5xx), and upstream latency; Runtime logs show node internals and certificate renewals; Audit logs track every panel change. Click any row to inspect full details.'
+    },
+    emptyAccessHint: 'Visitor requests, status codes, latency, and upstream targets appear here as traffic hits your published services. Use the filter bar to isolate Errors Only or a single service.',
+    emptyRuntimeHint: 'Node startup, config sync, certificate renewals, and connection errors appear here. Filter by ERROR or WARN to spot issues quickly.',
+    emptyAuditHint: 'Every panel action—creating, editing, or deleting services, certificates, nodes, and alert channels—is recorded here for full traceability.',
+    emptyFilteredHint: 'Try widening the time window, clearing your search keyword, or resetting filters below.',
     filtersTitle: 'Filter logs',
     filterChip: '{label}: {value}',
     tabRuntime: 'Node Runtime Logs',

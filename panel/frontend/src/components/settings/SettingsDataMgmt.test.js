@@ -265,6 +265,8 @@ describe('SettingsDataMgmt', () => {
 
     expect(wrapper.text()).toContain('备份恢复')
     expect(wrapper.text()).toContain('导出当前配置做备份')
+    expect(wrapper.find('[data-testid="beginner-tip"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="backup-reassurance-strip"]').exists()).toBe(true)
     expect(wrapper.find('[aria-controls="panel-export"]').text()).toContain('导出备份')
     expect(wrapper.find('[aria-controls="panel-import"]').text()).toContain('导入恢复')
     expect(wrapper.find('[data-resource="services"]').exists()).toBe(true)

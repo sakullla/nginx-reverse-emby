@@ -18,6 +18,17 @@
       </template>
     </PageHeader>
 
+    <BeginnerTip
+      :title="t('plugins.repositories.beginnerTip.title')"
+      :description="t('plugins.repositories.beginnerTip.desc')"
+      :badge="true"
+      icon="i-ph-git-branch"
+      tone="neutral"
+      compact
+      dismissible
+      storage-key="nre:tip:plugin-repos"
+    />
+
     <PluginRepositoriesBrowser
       ref="browserRef"
       mode="page"
@@ -31,6 +42,7 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
+import BeginnerTip from '../../components/base/BeginnerTip.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
 import PluginRepositoriesBrowser from '../../components/plugins/PluginRepositoriesBrowser.vue'
 import { useI18n } from '../../i18n/index.js'

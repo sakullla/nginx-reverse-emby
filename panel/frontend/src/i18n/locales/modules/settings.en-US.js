@@ -18,6 +18,15 @@ export default {
   },
   settings: {
     pageDesc: 'Appearance, backup & restore, network egress, alerts, and system info',
+    navGroups: {
+      appearance: 'Appearance & General',
+      operations: 'Network & Operations',
+      integrations: 'Alerts & Integrations'
+    },
+    egressTip: {
+      title: 'Most setups do not need custom egress profiles',
+      desc: 'Nodes connect directly to upstream backends by default. Create an egress profile only when a node needs to route upstream traffic through a SOCKS5 or HTTP proxy.'
+    },
     general: {
       themeDesc: 'Light, dark, or follow your system',
       accentTitle: 'Accent Colour',
@@ -38,6 +47,13 @@ export default {
       title: 'Backup & Restore',
       desc: 'Export the current configuration, or restore from a v1 / v2 backup',
       totalResources: 'Resources',
+      reassurance: {
+        tipTitle: 'Safe, non-disruptive backup & restore',
+        tipDesc: 'Exporting is strictly read-only and never interrupts live traffic. Importing always runs a dry-run preview first and skips conflicting entries safely before applying.',
+        readOnlyExport: 'Read-only export',
+        previewBeforeApply: 'Preview before restore',
+        safeConflictSkip: 'Safe conflict skip'
+      },
       pkiBoundaryPrefix: 'Standard configuration backups do not replace encrypted Internal PKI backups and never store backup passphrases.',
       pkiBoundaryLink: 'Open Internal PKI Protected Backup',
       tabsAria: 'Backup and restore actions',

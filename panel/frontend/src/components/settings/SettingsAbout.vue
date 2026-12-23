@@ -286,11 +286,13 @@ function formatUptime(startedAt) {
 
 .info-value--highlight {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--color-primary);
 }
 
 .info-value--mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   word-break: break-all;
 }

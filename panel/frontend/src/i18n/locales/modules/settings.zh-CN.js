@@ -18,6 +18,15 @@ export default {
   },
   settings: {
     pageDesc: '外观偏好、备份恢复、网络出口、告警与系统信息',
+    navGroups: {
+      appearance: '外观与常规',
+      operations: '网络与运维',
+      integrations: '告警与集成'
+    },
+    egressTip: {
+      title: '大多数场景无需配置网络出口',
+      desc: '默认情况下，节点会直连后端服务。仅当某个节点访问目标后端或上游站点需要经由 SOCKS5 / HTTP 代理转发时，才需要在此创建出口 Profile 并在服务中选用。'
+    },
     general: {
       themeDesc: '浅色、深色或跟随系统',
       accentTitle: '强调色',
@@ -38,6 +47,13 @@ export default {
       title: '备份恢复',
       desc: '导出当前配置做备份，或从 v1 / v2 备份恢复',
       totalResources: '当前资源',
+      reassurance: {
+        tipTitle: '安全无损的备份与恢复流程',
+        tipDesc: '导出备份为纯只读操作，不会中断任何正在运行的服务；导入恢复会先展示完整差异预览，默认跳过冲突项，确认后才写入。',
+        readOnlyExport: '只读导出零中断',
+        previewBeforeApply: '导入前强制预览',
+        safeConflictSkip: '冲突项安全跳过'
+      },
       pkiBoundaryPrefix: '普通配置备份不替代内部 PKI 的可恢复备份，也不会保存备份口令。',
       pkiBoundaryLink: '前往内部 PKI 受保护备份',
       tabsAria: '备份恢复操作',

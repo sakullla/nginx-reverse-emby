@@ -269,7 +269,11 @@
           <tr v-else-if="!accessLoading && !pagedAccessEntries.length">
             <td colspan="6" class="logs-empty">
               <div class="logs-empty-state">
-                <span>{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
+                <span class="logs-empty-state__icon" aria-hidden="true">
+                  <span :class="hasAccessFilters ? 'i-ph-magnifying-glass' : 'i-ph-globe'"></span>
+                </span>
+                <span class="logs-empty-state__title">{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
+                <p class="logs-empty-state__hint">{{ hasAccessFilters ? t('logs.emptyFilteredHint') : t('logs.emptyAccessHint') }}</p>
                 <BaseButton
                   v-if="hasAccessFilters"
                   type="button"
@@ -375,7 +379,11 @@
       </div>
       <div v-else-if="!accessLoading && !pagedAccessEntries.length" class="logs-empty-card">
         <div class="logs-empty-state">
-          <span>{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
+          <span class="logs-empty-state__icon" aria-hidden="true">
+            <span :class="hasAccessFilters ? 'i-ph-magnifying-glass' : 'i-ph-globe'"></span>
+          </span>
+          <span class="logs-empty-state__title">{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
+          <p class="logs-empty-state__hint">{{ hasAccessFilters ? t('logs.emptyFilteredHint') : t('logs.emptyAccessHint') }}</p>
           <BaseButton
             v-if="hasAccessFilters"
             type="button"

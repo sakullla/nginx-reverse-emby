@@ -1,6 +1,10 @@
 export default {
   mcpCenter: {
     denied: 'Only system administrators can manage AI and MCP client grants.',
+    beginnerTip: {
+      title: 'Optional: connect Claude Code, Cursor, or Codex for AI-assisted ops',
+      desc: 'Leave this off if you do not use AI coding assistants. When enabled, you can issue scoped read-only credentials so AI tools inspect services, nodes, and logs safely without your admin token.'
+    },
     errors: {
       forbidden: 'Permission denied. Review your role permissions and grant scope.',
       invalidScope: 'Check the grant scope and format. Existing permissions and boundaries cannot be expanded when restricting.',
@@ -21,6 +25,8 @@ export default {
       disabled: 'Disabled',
       globalSwitchReadOnly: 'Toggling the global MCP switch requires full permissions (*). You can still review setup guides, manage your own clients, and inspect audit logs.',
       endpointLabel: 'MCP endpoint',
+      quickConnectLabel: 'Quick connect command (Claude Code)',
+      quickConnectHint: 'Export NRE_MCP_TOKEN in your shell first, then run this command. See the setup guide below for Cursor, Codex, VS Code, and other clients.',
       checkEndpoint: 'Test endpoint',
       checking: 'Testing…',
       endpointReachable: 'Endpoint is reachable and enforcing Bearer authentication.',
@@ -92,6 +98,7 @@ export default {
       title: 'Client setup guide',
       description: 'Pick your AI client to copy a ready-to-use configuration snippet. Credentials are always passed via NRE_MCP_TOKEN and never written in plaintext.',
       envBadge: 'Env var: NRE_MCP_TOKEN',
+      envExportLabel: 'Step 1: Export your token in the shell',
       configLabel: 'Configuration snippet',
       stepsTitle: 'Setup steps',
       troubleshootTitle: 'Common errors',

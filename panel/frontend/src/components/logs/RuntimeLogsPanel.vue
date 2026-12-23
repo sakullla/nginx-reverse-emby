@@ -226,7 +226,11 @@
           <tr v-else-if="!runtimeLoading && !pagedRuntimeEntries.length">
             <td colspan="4" class="logs-empty">
               <div class="logs-empty-state">
-                <span>{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
+                <span class="logs-empty-state__icon" aria-hidden="true">
+                  <span :class="hasRuntimeFilters ? 'i-ph-magnifying-glass' : 'i-ph-terminal-window'"></span>
+                </span>
+                <span class="logs-empty-state__title">{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
+                <p class="logs-empty-state__hint">{{ hasRuntimeFilters ? t('logs.emptyFilteredHint') : t('logs.emptyRuntimeHint') }}</p>
                 <BaseButton
                   v-if="hasRuntimeFilters"
                   type="button"
@@ -277,7 +281,11 @@
       </div>
       <div v-else-if="!runtimeLoading && !pagedRuntimeEntries.length" class="logs-empty-card">
         <div class="logs-empty-state">
-          <span>{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
+          <span class="logs-empty-state__icon" aria-hidden="true">
+            <span :class="hasRuntimeFilters ? 'i-ph-magnifying-glass' : 'i-ph-terminal-window'"></span>
+          </span>
+          <span class="logs-empty-state__title">{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
+          <p class="logs-empty-state__hint">{{ hasRuntimeFilters ? t('logs.emptyFilteredHint') : t('logs.emptyRuntimeHint') }}</p>
           <BaseButton
             v-if="hasRuntimeFilters"
             type="button"
