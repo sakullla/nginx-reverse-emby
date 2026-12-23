@@ -31,6 +31,16 @@
     />
 
     <template v-else>
+      <BeginnerTip
+        dismissible
+        storage-key="nre.tip.pki.overview"
+        icon="i-ph-shield-check"
+        tone="info"
+        :title="t('infra.pki.beginnerTipTitle')"
+        :description="t('infra.pki.beginnerTipDesc')"
+        data-testid="pki-beginner-tip"
+      />
+
       <ErrorState
         v-if="pageError"
         compact
@@ -243,6 +253,7 @@ import { useRoute } from 'vue-router'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseCallout from '../components/base/BaseCallout.vue'
 import BaseModal from '../components/base/BaseModal.vue'
+import BeginnerTip from '../components/base/BeginnerTip.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import FieldError from '../components/base/FieldError.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'

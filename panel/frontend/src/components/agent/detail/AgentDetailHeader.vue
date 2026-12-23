@@ -9,10 +9,13 @@
       <div class="agent-detail-header__identity">
         <div class="agent-detail-header__title-row">
           <span class="agent-detail-header__icon" aria-hidden="true">
-            <span class="i-ph-hard-drives"></span>
+            <span :class="agent.is_local ? 'i-ph-house-line' : 'i-ph-hard-drives'"></span>
           </span>
           <h1 class="agent-detail-header__name" data-testid="detail-name">{{ agent.name }}</h1>
           <span class="agent-detail-header__badges" data-testid="detail-header-badges">
+            <BaseBadge :tone="agent.is_local ? 'primary' : 'neutral'" subtone="secondary" size="sm">
+              {{ agent.is_local ? t('agents.table.localBadge') : t('agents.table.remoteBadge') }}
+            </BaseBadge>
             <AgentStatusBadge :agent="agent" />
             <StatusPill v-if="needsUpgrade" status="blocked" size="sm" data-testid="detail-needs-upgrade-badge" />
             <BaseBadge v-if="agent.last_apply_status" :tone="syncTone" size="sm" data-testid="detail-header-sync">{{ syncLabel }}</BaseBadge>
@@ -122,6 +125,11 @@ function onMenuSelect(item) {
 .agent-detail-header {
   display: grid;
   gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
 }
 
 .agent-detail-header__back {
@@ -173,8 +181,9 @@ function onMenuSelect(item) {
   width: 2.5rem;
   height: 2.5rem;
   flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, var(--color-border-subtle));
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--color-primary-100), var(--color-primary-50));
+  background: var(--color-primary-50);
   color: var(--color-primary);
   font-size: 1.25rem;
 }
@@ -188,7 +197,7 @@ function onMenuSelect(item) {
   color: var(--color-text-primary);
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   line-height: var(--leading-tight);
 }
 
@@ -280,6 +289,10 @@ function onMenuSelect(item) {
 }
 
 @media (max-width: 640px) {
+  .agent-detail-header {
+    padding: var(--space-3-5) var(--space-4);
+  }
+
   .agent-detail-header__name {
     font-size: var(--text-xl);
     white-space: normal;

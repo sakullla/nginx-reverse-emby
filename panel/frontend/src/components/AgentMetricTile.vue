@@ -154,10 +154,12 @@ const ringDashOffset = computed(() => {
   gap: var(--space-1-5);
   min-width: 0;
   padding: var(--space-2-5) var(--space-3);
-  /* Tinted tile, no border: tiles live inside a card or section surface. */
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .agent-metric-tile__header {

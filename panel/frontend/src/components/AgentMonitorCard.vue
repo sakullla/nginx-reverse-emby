@@ -221,7 +221,17 @@ const hasFooter = computed(() => showServicesSummary.value || hasTags.value)
   box-sizing: border-box;
   height: auto;
   align-self: stretch;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
+  border-radius: var(--radius-card);
+  transition:
+    transform var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
+}
+
+.agent-monitor-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
 
 .agent-monitor-card :deep(.base-list-card__body) {
@@ -256,9 +266,13 @@ const hasFooter = computed(() => showServicesSummary.value || hasTags.value)
   justify-content: space-between;
   flex-wrap: nowrap;
   column-gap: var(--space-3);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-monitor-card__meta-item {

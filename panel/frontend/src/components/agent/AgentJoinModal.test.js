@@ -53,6 +53,12 @@ function platformTab(wrapper, label) {
   return wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes(label))
 }
 
+function commandText(wrapper) {
+  return wrapper.find('.cmd-snippet__code').exists()
+    ? wrapper.get('.cmd-snippet__code').text()
+    : wrapper.get('.join-command-line').text()
+}
+
 beforeEach(() => {
   createPkiEnrollmentToken.mockReset()
   createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
@@ -97,7 +103,10 @@ describe('AgentJoinModal', () => {
     const wrapper = mountModal()
     await open(wrapper)
 
-    const command = wrapper.get('.join-command-line').text()
+    const command = commandText(wrapper)
+    expect(wrapper.find('[data-testid="agents-join-rail"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agents-join-outbound-tip"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="command-snippet"]').exists()).toBe(true)
     expect(command).toContain("--master-url '" + master + "'")
     expect(command).toContain("--control-ca-sha256 '" + fingerprint + "'")
     expect(command).toContain('--install-systemd')
@@ -131,12 +140,12 @@ describe('AgentJoinModal', () => {
     await nextTick()
     expect(windowsTab.attributes('aria-selected')).toBe('true')
 
-    const command = wrapper.get('.join-command-line').text()
+    const command = commandText(wrapper)
     expect(command).toContain(`-MasterUrl '${master}'`)
     expect(command).toContain(`-ControlCaSha256 '${fingerprint}'`)
     expect(command).toContain("-RegisterToken 'win-one-time''token'")
     expect(command).toContain('-InstallService')
-    expect(wrapper.text()).toContain('复制命令')
+    expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('复制令牌')
 
     if (localInstall) {
@@ -158,7 +167,7 @@ describe('AgentJoinModal', () => {
     const wrapper = mountModal()
     await open(wrapper)
     await platformTab(wrapper, 'macOS').trigger('click')
-    expect(wrapper.get('.join-command-line').text()).toContain('--install-launchd')
+    expect(commandText(wrapper)).toContain('--install-launchd')
     expect(wrapper.findAll('.join-steps li')).toHaveLength(3)
   })
 
@@ -169,14 +178,14 @@ describe('AgentJoinModal', () => {
     await wrapper.get('.join-token-card__checkbox').setValue(false)
     await nextTick()
 
-    const linuxCommand = wrapper.get('.join-command-line').text()
+    const linuxCommand = commandText(wrapper)
     expect(linuxCommand).toContain(`${window.location.origin}/panel-api/public/join-agent.sh`)
     expect(linuxCommand).toContain(`--master-url '${window.location.origin}'`)
     expect(linuxCommand).toContain("--register-token 'fixed-token' --fixed-register-token")
     expect(wrapper.find('[data-testid="agents-join-regenerate"]').exists()).toBe(false)
 
     await platformTab(wrapper, 'Windows').trigger('click')
-    const command = wrapper.get('.join-command-line').text()
+    const command = commandText(wrapper)
     expect(command).toContain("/join-agent.ps1')))")
     expect(command).toContain(`-MasterUrl '${window.location.origin}'`)
     expect(command).toContain("-RegisterToken 'fixed-token'")
@@ -203,13 +212,13 @@ describe('AgentJoinModal', () => {
     await open(wrapper)
 
     expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('内部 PKI 不可用')
-    expect(wrapper.get('[data-testid="agents-join-copy"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(false)
 
     createPkiEnrollmentToken.mockResolvedValueOnce({ token: 'retry-token', expires_at: '2030-01-01T00:00:00Z' })
     await wrapper.get('[data-testid="agents-join-regenerate"]').trigger('click')
     await flushPromises()
     expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('.join-command-line').text()).toContain("--register-token 'retry-token'")
+    expect(commandText(wrapper)).toContain("--register-token 'retry-token'")
   })
 
   it('reports an explicit error when enrollment API returns an empty token object', async () => {
@@ -219,7 +228,7 @@ describe('AgentJoinModal', () => {
 
     expect(wrapper.get('[data-testid="agents-join-status"]').classes()).toContain('join-status--error')
     expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('空的登记令牌')
-    expect(wrapper.get('[data-testid="agents-join-copy"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="agents-join-regenerate"]').text()).toContain('重试')
   })
 
@@ -251,15 +260,15 @@ describe('AgentJoinModal', () => {
       await platformTab(wrapper, 'Windows').trigger('click')
       await nextTick()
 
-      expect(wrapper.get('.join-command-line').text()).toContain('-ConfigureFirewall')
+      expect(commandText(wrapper)).toContain('-ConfigureFirewall')
       expect(wrapper.find('[data-testid="agents-join-windows-modes"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="agents-join-offline-guide"]').exists()).toBe(true)
 
       await wrapper.get('[data-testid="agents-join-windows-firewall-checkbox"]').setValue(false)
       await nextTick()
-      expect(wrapper.get('.join-command-line').text()).toContain('-SkipFirewall')
+      expect(commandText(wrapper)).toContain('-SkipFirewall')
 
-      await wrapper.get('[data-testid="agents-join-copy"]').trigger('click')
+      await wrapper.get('[data-testid="command-snippet-copy"]').trigger('click')
       await flushPromises()
       expect(wrapper.find('[data-testid="agents-join-waiting"]').exists()).toBe(true)
 

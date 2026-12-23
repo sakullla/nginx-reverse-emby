@@ -31,7 +31,11 @@ export default {
       bulkDeleteMessage: '确认删除已选的 {count} 个节点？本地主控节点不会被删除，其余节点删除后将立即下线。',
       bulkDeleteAction: '删除',
       localNodeCannotDelete: '本地主控节点不能删除',
-      unnamed: '未命名节点'
+      unnamed: '未命名节点',
+      beginnerTipTitle: '内置本地节点已开箱即用，远端节点按需添加',
+      beginnerTipDesc: '本机控制面已内置 Local 节点，无需额外部署即可直接发布服务；只有需要跨地域中转、对接其他 VPS 或家庭 NAS 时，才需要点击「加入节点」接入远端主机。',
+      beginnerTipPublishCta: '直接发布服务',
+      beginnerTipAddRemoteCta: '接入远端节点'
     },
     status: {
       online: '在线',
@@ -97,6 +101,8 @@ export default {
       renameAria: '重命名 {name}',
       deleteAction: '删除',
       deleteAria: '删除节点 {name}',
+      localBadge: '内置本机',
+      remoteBadge: '远端节点',
       webShort: '{count} 网站',
       portShort: '{count} 端口',
       noServices: '0'
@@ -181,6 +187,15 @@ export default {
       onlineSuccessDesc: '节点「{name}」已成功连接到控制面，现在可以直接用它发布服务。',
       publishWithNode: '立即用此节点发布服务',
       viewNodeDetail: '查看节点详情',
+      railAria: '加入流程',
+      railStep1: '选择系统平台',
+      railStep2: '复制并执行命令',
+      railStep3: '自动出站上线',
+      outboundTipTitle: '纯出站连接，远端节点无需开放入站端口',
+      outboundTipDesc: '远端 Agent 会主动向控制面发起加密连接，无需在远端服务器放行防火墙入站端口，家庭宽带 NAT / CGNAT 环境同样可用。',
+      snippetLabelLinux: 'Linux 一键接入命令 (systemd)',
+      snippetLabelMacos: 'macOS 一键接入命令 (launchd)',
+      snippetLabelWindows: 'Windows PowerShell 管理员命令',
       steps: {
         linux: [
           '在目标主机上执行命令',

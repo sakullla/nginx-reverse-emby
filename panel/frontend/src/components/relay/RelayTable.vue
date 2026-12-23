@@ -273,6 +273,7 @@ function formatPublicEndpoint(l) {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 .relay-list__managed {

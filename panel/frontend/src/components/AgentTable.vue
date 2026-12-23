@@ -45,6 +45,13 @@
         >{{ agent.name }}</button>
       </template>
       <template #badges>
+        <BaseBadge
+          :tone="agent.is_local ? 'primary' : 'neutral'"
+          subtone="secondary"
+          size="sm"
+          class="agent-table__kind"
+          data-testid="agent-table-kind-badge"
+        >{{ agent.is_local ? t('agents.table.localBadge') : t('agents.table.remoteBadge') }}</BaseBadge>
         <StatusPill
           v-if="isAgentNeedsUpgrade(agent)"
           status="blocked"
@@ -218,6 +225,11 @@ function handleRowClick(agent) {
 .agent-table__endpoint {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-table__kind {
+  flex-shrink: 0;
 }
 
 .agent-table__services,

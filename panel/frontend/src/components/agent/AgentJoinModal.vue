@@ -9,6 +9,33 @@
     @update:model-value="onModalChange"
   >
     <div class="join-modal" data-testid="agents-join-body">
+      <ol class="join-rail" :aria-label="t('agents.join.railAria')" data-testid="agents-join-rail">
+        <li
+          v-for="(step, idx) in railSteps"
+          :key="step.id"
+          class="join-rail__step"
+          :class="{
+            'join-rail__step--active': activeRailIndex === idx,
+            'join-rail__step--done': activeRailIndex > idx,
+          }"
+        >
+          <span class="join-rail__num" aria-hidden="true">
+            <span v-if="activeRailIndex > idx" class="i-ph-check-bold"></span>
+            <template v-else>{{ idx + 1 }}</template>
+          </span>
+          <span class="join-rail__label">{{ step.label }}</span>
+        </li>
+      </ol>
+
+      <BeginnerTip
+        compact
+        tone="info"
+        icon="i-ph-shield-check"
+        :title="t('agents.join.outboundTipTitle')"
+        :description="t('agents.join.outboundTipDesc')"
+        data-testid="agents-join-outbound-tip"
+      />
+
       <div class="join-platforms" role="tablist" :aria-label="t('agents.join.platformLabel')">
         <button
           v-for="p in platforms"
@@ -76,25 +103,27 @@
       <section class="join-section">
         <div class="join-section__head">
           <h3 class="join-section__label">{{ t('agents.join.commandLabel') }}</h3>
-          <BaseButton
-            variant="primary"
-            size="sm"
-            :disabled="!canCopy"
-            data-testid="agents-join-copy"
-            @click="copyCommand"
-          >
-            <span :class="copied ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
-            {{ copied ? t('agents.join.copied') : t('agents.join.copyCommand') }}
-          </BaseButton>
+        </div>
+        <div v-if="canCopy" class="join-command-wrap" data-testid="agents-join-command">
+          <CommandSnippet
+            :command="displayCommand"
+            :label="commandSnippetLabel"
+            :prompt="platformPrompt"
+            wrap
+            @copied="onSnippetCopied"
+            @error="onSnippetError"
+          />
         </div>
         <div
+          v-else
           class="join-command-card"
           :class="{
             'join-command-card--loading': commandState === 'loading',
             'join-command-card--unavailable': commandState === 'unavailable',
           }"
+          data-testid="agents-join-command"
         >
-          <code class="join-command-line" data-testid="agents-join-command">{{ displayCommand }}</code>
+          <code class="join-command-line">{{ displayCommand }}</code>
         </div>
         <p v-if="localBootstrap" class="join-section__hint">{{ t('agents.join.localBootstrapHint') }}</p>
 
@@ -214,6 +243,8 @@ import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
+import BeginnerTip from '../base/BeginnerTip.vue'
+import CommandSnippet from '../base/CommandSnippet.vue'
 import InfoTip from '../base/InfoTip.vue'
 
 const POLL_NEW_NODE_MS = 3000
@@ -441,6 +472,24 @@ const displayCommand = computed(() => {
 
 const canCopy = computed(() => Boolean(activeToken.value))
 
+const platformPrompt = computed(() => (selectedPlatform.value === 'windows' ? 'PS>' : '$'))
+const commandSnippetLabel = computed(() => {
+  if (selectedPlatform.value === 'windows') return t('agents.join.snippetLabelWindows')
+  if (selectedPlatform.value === 'macos') return t('agents.join.snippetLabelMacos')
+  return t('agents.join.snippetLabelLinux')
+})
+const railSteps = computed(() => [
+  { id: 'platform', label: t('agents.join.railStep1') },
+  { id: 'command', label: t('agents.join.railStep2') },
+  { id: 'online', label: t('agents.join.railStep3') },
+])
+const activeRailIndex = computed(() => {
+  if (joinedNode.value) return 3
+  if (waitingForNode.value || copied.value) return 2
+  if (canCopy.value) return 1
+  return 0
+})
+
 const statusTone = computed(() => {
   if (useOneTimeToken.value) {
     if (tokenBusy.value) return 'loading'
@@ -563,38 +612,20 @@ function viewJoinedNode() {
   }
 }
 
-async function copyCommand() {
-  if (!activeToken.value) {
-    messageStore.error(t('agents.join.commandNotReadyToast'))
-    return
-  }
-  const text = displayCommand.value
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text)
-    } else {
-      const textarea = document.createElement('textarea')
-      textarea.value = text
-      textarea.style.position = 'fixed'
-      textarea.style.left = '-999999px'
-      document.body.appendChild(textarea)
-      textarea.select()
-      const success = document.execCommand('copy')
-      document.body.removeChild(textarea)
-      if (!success) throw new Error('execCommand failed')
-    }
-    messageStore.success(t('agents.join.copiedToast'))
-    copied.value = true
-    startWaitingForNode()
-    clearCopyTimeout()
-    copyTimeout = setTimeout(() => {
-      copyTimeout = null
-      if (!disposed) copied.value = false
-    }, 1500)
-  } catch (err) {
-    console.error('Copy failed:', err)
-    messageStore.error(t('agents.join.copyFailedToast'))
-  }
+function onSnippetCopied() {
+  messageStore.success(t('agents.join.copiedToast'))
+  copied.value = true
+  startWaitingForNode()
+  clearCopyTimeout()
+  copyTimeout = setTimeout(() => {
+    copyTimeout = null
+    if (!disposed) copied.value = false
+  }, 1500)
+}
+
+function onSnippetError(err) {
+  console.error('Copy failed:', err)
+  messageStore.error(t('agents.join.copyFailedToast'))
 }
 </script>
 
@@ -602,6 +633,78 @@ async function copyCommand() {
 .join-modal {
   display: grid;
   gap: var(--space-4);
+  min-width: 0;
+}
+
+.join-rail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3);
+  list-style: none;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-subtle);
+}
+
+.join-rail__step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.join-rail__num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.join-rail__step--active {
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+}
+
+.join-rail__step--active .join-rail__num {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.join-rail__step--done {
+  color: var(--color-success-text, var(--color-success));
+}
+
+.join-rail__step--done .join-rail__num {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+  color: var(--color-success-text, var(--color-success));
+}
+
+.join-rail__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.join-command-wrap {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .join-platforms {
@@ -609,6 +712,7 @@ async function copyCommand() {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
@@ -898,6 +1002,11 @@ async function copyCommand() {
 }
 
 @media (max-width: 640px) {
+  .join-rail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1-5);
+  }
+
   .join-section__head {
     flex-direction: column;
     align-items: stretch;

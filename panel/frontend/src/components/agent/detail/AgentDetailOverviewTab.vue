@@ -228,6 +228,7 @@ const relatedCounts = computed(() => [
   gap: var(--space-1);
   min-width: 0;
   padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
@@ -279,18 +280,23 @@ const relatedCounts = computed(() => [
   gap: var(--space-1) var(--space-3);
   min-width: 0;
   padding: var(--space-3) var(--space-4);
-  border: 0;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
 .agent-overview__count:hover {
   background: var(--color-bg-hover);
+  border-color: var(--color-border-default);
+  transform: translateY(-1px);
 }
 
 .agent-overview__count:focus-visible {

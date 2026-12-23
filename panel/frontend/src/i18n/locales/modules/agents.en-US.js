@@ -31,7 +31,11 @@ export default {
       bulkDeleteMessage: 'Delete {count} selected nodes? The local master node will be skipped; all other nodes will go offline immediately.',
       bulkDeleteAction: 'Delete',
       localNodeCannotDelete: 'The local master node cannot be deleted',
-      unnamed: 'Unnamed node'
+      unnamed: 'Unnamed node',
+      beginnerTipTitle: 'Embedded Local Node is ready out of the box — Remote Nodes are optional',
+      beginnerTipDesc: 'Your control plane includes a ready-to-use Local Node so you can publish services immediately. Add a Remote Node only when you need cross-region relay, an external VPS, or a home NAS.',
+      beginnerTipPublishCta: 'Publish a Service',
+      beginnerTipAddRemoteCta: 'Add Remote Node'
     },
     status: {
       online: 'Online',
@@ -97,6 +101,8 @@ export default {
       renameAria: 'Edit {name}',
       deleteAction: 'Delete',
       deleteAria: 'Delete node {name}',
+      localBadge: 'Local',
+      remoteBadge: 'Remote',
       webShort: '{count} web',
       portShort: '{count} port',
       noServices: '0'
@@ -181,6 +187,15 @@ export default {
       onlineSuccessDesc: 'Node "{name}" is now connected to the control plane and ready to publish services.',
       publishWithNode: 'Publish a service on this node',
       viewNodeDetail: 'View node details',
+      railAria: 'Join steps',
+      railStep1: 'Choose platform',
+      railStep2: 'Copy & run command',
+      railStep3: 'Auto-connects outbound',
+      outboundTipTitle: 'Outbound-only connection — no inbound firewall ports needed',
+      outboundTipDesc: 'The remote agent initiates an encrypted outbound connection to this panel. No inbound ports need to be opened on the remote host, so home NAT and CGNAT networks work out of the box.',
+      snippetLabelLinux: 'Linux one-line join command (systemd)',
+      snippetLabelMacos: 'macOS one-line join command (launchd)',
+      snippetLabelWindows: 'Windows PowerShell (Administrator)',
       steps: {
         linux: [
           'Run the command on the target host',

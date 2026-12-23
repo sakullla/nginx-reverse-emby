@@ -46,6 +46,30 @@
 
     <OperationStatusList />
 
+    <BeginnerTip
+      v-if="hasNodes && !showListError && certificates.length > 0"
+      badge
+      dismissible
+      storage-key="nre.tip.certs.autoHttps"
+      icon="i-ph-seal-check"
+      tone="accent"
+      class="certs-page__tip"
+      :title="t('infra.certs.beginnerTipTitle')"
+      :description="t('infra.certs.beginnerTipDesc')"
+      data-testid="certs-beginner-tip"
+    >
+      <template #actions>
+        <BaseButton v-if="canCreate" variant="secondary" size="sm" data-testid="certs-tip-wildcard" @click="startCreate('https')">
+          <span class="i-ph-cloud-check" aria-hidden="true"></span>
+          {{ t('infra.certs.quickWildcardCta') }}
+        </BaseButton>
+        <BaseButton v-if="canCreate" variant="ghost" size="sm" data-testid="certs-tip-upload" @click="startCreate('uploaded')">
+          <span class="i-ph-upload-simple" aria-hidden="true"></span>
+          {{ t('infra.certs.quickUploadCta') }}
+        </BaseButton>
+      </template>
+    </BeginnerTip>
+
     <InfraListToolbar
       v-if="hasNodes"
       :search="searchQuery"
@@ -103,9 +127,22 @@
       illustration="certs"
       :title="t('infra.certs.emptyTitle')"
       :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.certs.emptyHint')"
+      data-testid="certs-empty"
     >
       <template v-if="canCreate" #action>
-        <BaseButton variant="primary" @click="startCreate">{{ t('infra.certs.emptyCreateCta') }}</BaseButton>
+        <div class="certs-page__empty-actions">
+          <BaseButton variant="primary" data-testid="certs-empty-wildcard" @click="startCreate('https')">
+            <span class="i-ph-cloud-check" aria-hidden="true"></span>
+            {{ t('infra.certs.quickWildcardCta') }}
+          </BaseButton>
+          <BaseButton variant="secondary" data-testid="certs-empty-upload" @click="startCreate('uploaded')">
+            <span class="i-ph-upload-simple" aria-hidden="true"></span>
+            {{ t('infra.certs.quickUploadCta') }}
+          </BaseButton>
+          <BaseButton variant="ghost" to="/services" data-testid="certs-empty-services">
+            {{ t('infra.certs.goToServicesCta') }}
+          </BaseButton>
+        </div>
       </template>
     </EmptyState>
 
@@ -172,6 +209,7 @@
     >
       <CertificateForm
         :initial-data="editingCert"
+        :initial-preset="createPreset"
         :agent-id="formAgentId"
         @dirty-change="formDirty = $event"
         @success="closeForm"
@@ -238,6 +276,7 @@ import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
+import BeginnerTip from '../components/base/BeginnerTip.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import NodePickDialog from '../components/common/NodePickDialog.vue'
@@ -280,6 +319,7 @@ const { view } = useListFirstView('certs')
 const { selectedAgentId } = useAgent()
 
 const formAgentId = ref('')
+const createPreset = ref('')
 const showCreateAgentPicker = ref(false)
 
 // Node scope without loading every node: the list request starts at once.
@@ -468,7 +508,8 @@ function requireMutationAgent(resource, actionLabel) {
   return resolved.agentId
 }
 
-function startCreate() {
+function startCreate(preset = '') {
+  createPreset.value = typeof preset === 'string' ? preset : ''
   const resolved = resolveCreateOwner()
   if (resolved.agentId) {
     formAgentId.value = resolved.agentId
@@ -611,6 +652,7 @@ function startDelete(cert) {
 function closeForm() {
   showAddForm.value = false
   editingCert.value = null
+  createPreset.value = ''
   formDirty.value = false
   formGuard.reset()
 }
@@ -780,6 +822,18 @@ async function confirmBulkDelete() {
 .certs-page__docs {
   width: var(--control-height-md);
   padding: 0;
+}
+
+.certs-page__tip {
+  margin-bottom: var(--space-3);
+}
+
+.certs-page__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
 }
 
 .cert-grid {
