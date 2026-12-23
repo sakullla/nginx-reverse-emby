@@ -46,7 +46,8 @@ vi.mock('../context/ThemeContext', () => ({
 }))
 
 vi.mock('../utils/clipboard', () => ({
-  copyText: (...args) => copyText(...args)
+  copyText: (...args) => copyText(...args),
+  isCopyableText: (value) => Boolean(String(value || '').trim())
 }))
 
 vi.mock('../stores/messages', () => ({
@@ -135,6 +136,15 @@ describe('SetupWizardPage', () => {
     await wrapper.get('[data-testid="copy-register-token"]').trigger('click')
     await flushPromises()
     expect(copyText).toHaveBeenCalledWith('generated-register-token-abcdefghijklmnopqrstuvwxyz')
+
+    // Copy Both button copies both tokens together and checks the save checklist
+    await wrapper.get('[data-testid="copy-both-tokens"]').trigger('click')
+    await flushPromises()
+    const bothPayload = copyText.mock.calls.at(-1)[0]
+    expect(bothPayload).toContain('generated-panel-token-abcdefghijklmnopqrstuvwxyz')
+    expect(bothPayload).toContain('generated-register-token-abcdefghijklmnopqrstuvwxyz')
+    expect(wrapper.get('[data-testid="checklist-panel-saved"]').element.checked).toBe(true)
+    expect(wrapper.get('[data-testid="checklist-register-saved"]').element.checked).toBe(true)
 
     await wrapper.get('[data-testid="enter-panel-btn"]').trigger('click')
     expect(routerPush).toHaveBeenCalledWith({ name: 'dashboard' })
@@ -316,6 +326,9 @@ describe('Login and setup visual contract', () => {
     expect(steps).toHaveLength(3)
     expect(steps[2].text()).toContain('进入控制台')
     expect(wrapper.get('fieldset.setup-mode legend').text()).toBe('访问令牌')
+    expect(wrapper.get('[data-testid="setup-docker-snippet"]').text()).toContain('docker logs nginx-reverse-emby')
+    expect(wrapper.get('[data-testid="setup-token-roles"]').text()).toContain('控制台登录令牌')
+    expect(wrapper.get('[data-testid="setup-token-roles"]').text()).toContain('节点加入令牌')
 
     await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
     const reveal = wrapper.get('[data-testid="setup-custom-fields"] .reveal-btn')

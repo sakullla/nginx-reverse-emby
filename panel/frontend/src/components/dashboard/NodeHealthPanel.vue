@@ -44,14 +44,19 @@
     </EmptyState>
 
     <div v-else-if="!attentionAgents.length" class="node-health__ok" data-testid="dashboard-nodes-healthy">
-      <span class="node-health__ok-icon i-ph-check-circle" aria-hidden="true"></span>
-      <span>{{ t('overview.nodes.healthy', { count: nodeTotal }) }}</span>
+      <span class="node-health__ok-badge" aria-hidden="true">
+        <span class="node-health__ok-icon i-ph-check-circle"></span>
+      </span>
+      <span class="node-health__ok-text tabular-nums">{{ t('overview.nodes.healthy', { count: nodeTotal }) }}</span>
     </div>
 
     <div v-else :aria-label="t('overview.nodes.ariaLabel')" role="group">
       <AgentStatusTiles :agents="shownAgents" :detailed="false" />
-      <p v-if="hiddenCount > 0" class="node-health__more" data-testid="dashboard-nodes-more">
-        <RouterLink to="/agents">{{ t('overview.nodes.moreAttention', { count: hiddenCount }) }}</RouterLink>
+      <p v-if="hiddenCount > 0" class="node-health__more tabular-nums" data-testid="dashboard-nodes-more">
+        <RouterLink to="/agents">
+          <span>{{ t('overview.nodes.moreAttention', { count: hiddenCount }) }}</span>
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </RouterLink>
       </p>
     </div>
   </SectionCard>
@@ -124,25 +129,47 @@ const hiddenCount = computed(() => {
 .node-health__ok {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2-5);
+  padding: var(--space-2-5) var(--space-3-5);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-success-soft) 55%, var(--color-bg-surface));
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
+}
+
+.node-health__ok-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-success-border);
+  flex-shrink: 0;
 }
 
 .node-health__ok-icon {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.125rem;
+  height: 1.125rem;
   color: var(--color-success-text, var(--color-success));
 }
 
+.node-health__ok-text {
+  min-width: 0;
+}
+
 .node-health__more {
-  margin: var(--space-2) var(--space-3) 0;
+  margin: var(--space-2-5) var(--space-1) 0;
   font-size: var(--text-sm);
 }
 
 .node-health__more a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--color-primary);
   text-decoration: none;
   font-weight: var(--font-medium);

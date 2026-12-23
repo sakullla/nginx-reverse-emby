@@ -139,6 +139,39 @@ describe('HelpDrawer', () => {
     expect(mocks.push).toHaveBeenCalledWith('/')
   })
 
+  it('switches between Current Page, Beginner Glossary (5 plain-language cards with CTAs), and Troubleshooting tabs', async () => {
+    setLocale('en-US', { persist: false })
+    wrapper = mount(HelpHarness, {
+      props: { completedSteps: 2 },
+      attachTo: document.body,
+      global: { stubs: { RouterLink: RouterLinkStub } }
+    })
+
+    await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    await nextTick()
+
+    const drawer = document.body.querySelector('[data-testid="help-drawer"]')
+    const tabQuick = drawer.querySelector('[data-testid="help-tab-quickstart"]')
+    const tabGlossary = drawer.querySelector('[data-testid="help-tab-glossary"]')
+    const tabTrouble = drawer.querySelector('[data-testid="help-tab-troubleshooting"]')
+    expect(tabQuick.getAttribute('aria-selected')).toBe('true')
+    expect(tabGlossary.getAttribute('aria-selected')).toBe('false')
+
+    tabGlossary.click()
+    await nextTick()
+    expect(tabGlossary.getAttribute('aria-selected')).toBe('true')
+    for (const id of ['reverseProxy', 'webVsPort', 'autoHttps', 'localVsRemote', 'relayChain']) {
+      expect(drawer.querySelector(`[data-testid="help-glossary-${id}"]`)).toBeTruthy()
+      expect(drawer.querySelector(`[data-testid="help-glossary-cta-${id}"]`)).toBeTruthy()
+    }
+
+    tabTrouble.click()
+    await nextTick()
+    expect(tabTrouble.getAttribute('aria-selected')).toBe('true')
+    expect(drawer.querySelector('[data-testid="help-guide-port"]')).toBeTruthy()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+  })
+
   it('renders cleanly in en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     wrapper = mount(HelpHarness, {

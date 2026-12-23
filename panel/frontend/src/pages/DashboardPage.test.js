@@ -247,6 +247,7 @@ describe('DashboardPage health overview', () => {
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="dashboard-nodes-healthy"]').text()).toContain('1 个节点全部在线并已同步')
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dashboard-quick-launch"]').exists()).toBe(true)
   })
 
   it('handles attention and node load failures per block, each with retry', async () => {
@@ -346,8 +347,10 @@ describe('DashboardPage with zero services', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
     const guide = wrapper.get('[data-testid="dashboard-empty-services"]')
+    expect(guide.get('[data-testid="dashboard-empty-add-media"]').attributes('data-to')).toContain('"template":"webEmby"')
     expect(guide.get('[data-testid="dashboard-empty-add-web"]').attributes('data-to')).toContain('"kind":"web"')
     expect(guide.get('[data-testid="dashboard-empty-add-port"]').attributes('data-to')).toContain('"kind":"port"')
+    expect(wrapper.find('[data-testid="dashboard-quick-launch"]').exists()).toBe(true)
 
     reopenOnboardingChecklist()
     await nextTick()

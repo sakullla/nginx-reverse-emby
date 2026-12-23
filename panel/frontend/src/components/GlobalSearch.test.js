@@ -656,4 +656,31 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(wrapper.get('[data-testid="global-search-empty"]').text()).toContain('#id=')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
+
+  it('shows curated Quick Actions in the initial state and opens the Beginner Guide cleanly', async () => {
+    setLocale('en-US', { persist: false })
+    const helpBtn = document.createElement('button')
+    helpBtn.dataset.testid = 'help-entry-btn'
+    const helpClickSpy = vi.fn()
+    helpBtn.addEventListener('click', helpClickSpy)
+    document.body.appendChild(helpBtn)
+
+    const wrapper = mountSearch()
+    await flushPromises()
+
+    const qa = wrapper.get('[data-testid="global-search-quick-actions"]')
+    for (const id of ['media', 'web', 'port', 'node', 'cert', 'guide']) {
+      expect(qa.find(`[data-testid="gs-quick-action-${id}"]`).exists()).toBe(true)
+    }
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await qa.get('[data-testid="gs-quick-action-media"]').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/services/new?kind=web&template=webEmby')
+
+    await wrapper.setProps({ open: true })
+    await wrapper.get('[data-testid="gs-quick-action-guide"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('open-help')).toHaveLength(1)
+    expect(helpClickSpy).toHaveBeenCalledTimes(1)
+  })
 })
