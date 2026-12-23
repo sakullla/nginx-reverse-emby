@@ -199,7 +199,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     expect(wrapper.find('[data-testid="service-path-preview-bar"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="workbench-advanced-toggle"]').attributes('aria-expanded')).toBe('false')
-    expect(wrapper.get('[data-testid="wizard-service-name-input"]').isVisible()).toBe(false)
+    // Optional service name is directly visible on first screen without expanding advanced options.
+    expect(wrapper.get('[data-testid="wizard-service-name-input"]').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="web-https-auto-notice"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="redirect-http-switch"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="web-backend-mode"]').exists()).toBe(false)
     expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
@@ -209,7 +211,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(wrapper.find('[data-testid="workbench-preset-banner"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('')
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
+    expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(true)
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    expect(wrapper.get('[data-testid="workbench-name-auto-preview"]').text()).toContain('media.example.com')
 
     // Non-blocking: publish button is IMMEDIATELY enabled before 600ms preview debounce!
     expect(mockPreviewMutateAsync).not.toHaveBeenCalled()
@@ -351,6 +355,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     // Switch to Port Range
     await wrapper.get('[data-testid="wizard-port-modes-toggle"]').trigger('click')
+    for (const mode of ['single', 'range', 'tlsSni', 'proxy']) {
+      expect(wrapper.get(`[data-testid="wizard-port-mode-example-${mode}"]`).text().length).toBeGreaterThan(0)
+    }
     await wrapper.get('[data-testid="wizard-port-mode-range"]').trigger('click')
     expect(wrapper.find('[data-testid="workbench-quick-ports"]').exists()).toBe(false)
     await wrapper.get('[data-testid="port-listen-port-input"] input').setValue('30000')
@@ -560,20 +567,22 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     const hostInput = wrapper.get('[data-testid="frontend-host-input"] input')
     expect(hostInput.element.value).toBe('emby.dmit.example.com')
 
-    // Trimming whitespace and trailing root slash on web entry
-    await hostInput.setValue('  https://media.example.com/  ')
+    // Trimming whitespace, query/hash, and trailing slash on web entry
+    await hostInput.setValue('  https://media.example.com/?tab=1#top  ')
     await hostInput.trigger('blur')
     expect(hostInput.element.value).toBe('media.example.com')
 
-    // Web backend bare host:port auto-prepends http:// on blur
+    // Web backend bare host:port auto-prepends http:// on blur; Docker loopback hint toggles accurately
     const webBackendInput = wrapper.get('[data-testid="web-backend-url-0"] input')
     await webBackendInput.setValue('192.168.1.20:8096')
     await webBackendInput.trigger('blur')
     expect(webBackendInput.element.value).toBe('http://192.168.1.20:8096')
+    expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(false)
 
     await webBackendInput.setValue('localhost:8096')
     await webBackendInput.trigger('blur')
     expect(webBackendInput.element.value).toBe('http://localhost:8096')
+    expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(true)
 
     // Existing https:// stays intact
     await webBackendInput.setValue('https://192.168.1.20:8443')

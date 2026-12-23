@@ -401,7 +401,20 @@ export default {
       enableAccel: 'Enable acceleration',
       relayUpdatedToast: 'Relay transport updated; syncing to node',
       relayUpdateFailedToast: 'Failed to update relay listener; check the Relay Listeners page',
-      certNotConfigured: 'Not issued yet'
+      certNotConfigured: 'Not issued yet',
+      alertsCard: {
+        title: 'Alerts & Telegram',
+        coveredBadge: 'Covered · {count} channel(s)',
+        telegramBadge: '{count} Telegram',
+        uncoveredBadge: 'Not configured',
+        coveredWithTelegram: 'Active alert channels (including Telegram) cover this service and will notify you on failures.',
+        coveredNoTelegram: '{count} alert channel(s) cover this service. Connect a Telegram Bot for mobile checks and one-tap retries.',
+        uncoveredDesc: 'No enabled alert channels cover this service yet. Set up notifications or a Telegram Bot to get notified immediately.',
+        fallbackDesc: 'Configure alert channels or a managed Telegram Bot for instant failure alerts and mobile troubleshooting.',
+        manageAlerts: 'Manage Alerts',
+        setupAlerts: 'Configure Alerts',
+        openTelegram: 'Telegram Bot'
+      }
     },
     clientCheck: {
       title: 'External Verification',

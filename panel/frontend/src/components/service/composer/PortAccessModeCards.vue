@@ -35,6 +35,7 @@
             <span class="wiz-mode-card__title">{{ mode.title }}</span>
           </span>
           <span class="wiz-mode-card__desc">{{ mode.desc }}</span>
+          <span class="wiz-mode-card__example" :data-testid="`wizard-port-mode-example-${mode.id}`">{{ mode.example }}</span>
         </button>
       </div>
     </BaseField>
@@ -116,22 +117,26 @@ const portModeCards = computed(() => [
   {
     id: 'single',
     title: t('serviceWizard.entryStep.portModes.single'),
-    desc: t('serviceWizard.entryStep.portModes.singleDesc')
+    desc: t('serviceWizard.entryStep.portModes.singleDesc'),
+    example: t('serviceWizard.entryStep.portModes.singleExample')
   },
   {
     id: 'range',
     title: t('serviceWizard.entryStep.portModes.range'),
-    desc: t('serviceWizard.entryStep.portModes.rangeDesc')
+    desc: t('serviceWizard.entryStep.portModes.rangeDesc'),
+    example: t('serviceWizard.entryStep.portModes.rangeExample')
   },
   {
     id: 'tlsSni',
     title: t('serviceWizard.entryStep.portModes.tlsSni'),
-    desc: t('serviceWizard.entryStep.portModes.tlsSniDesc')
+    desc: t('serviceWizard.entryStep.portModes.tlsSniDesc'),
+    example: t('serviceWizard.entryStep.portModes.tlsSniExample')
   },
   {
     id: 'proxy',
     title: t('serviceWizard.entryStep.portModes.proxy'),
-    desc: t('serviceWizard.entryStep.portModes.proxyDesc')
+    desc: t('serviceWizard.entryStep.portModes.proxyDesc'),
+    example: t('serviceWizard.entryStep.portModes.proxyExample')
   }
 ])
 
@@ -381,6 +386,12 @@ function undoModeSwitch() {
 
 .wiz-mode-card__desc {
   font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+}
+
+.wiz-mode-card__example {
+  font-size: 0.7rem;
   color: var(--color-text-tertiary);
   line-height: 1.4;
 }
@@ -388,6 +399,12 @@ function undoModeSwitch() {
 @media (max-width: 1279px) {
   .wiz-port-modes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .wiz-port-modes {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

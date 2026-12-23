@@ -154,6 +154,7 @@
             v-if="activeTab === 'overview'"
             :service="service"
             :agents="agents"
+            :alert-channels="alertChannels"
             :retrying="retryMutation.isPending.value"
             :completing-cutover="completeCutoverMutation.isPending.value"
             :cancelling-cutover="cancelCutoverMutation.isPending.value"
@@ -331,6 +332,9 @@
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useQuery } from '@tanstack/vue-query'
+import { fetchAlertChannels } from '../../api/alerts.js'
+import { useAuthState } from '../../context/useAuthState'
 import {
   BaseButton,
   BaseMenu,
@@ -564,11 +568,29 @@ async function setTab(next) {
 }
 
 // Queries
+const { hasToken } = useAuthState()
 const serviceQuery = useService(serviceId)
 const egressProfilesQuery = useEgressProfiles()
 const systemInfoQuery = useSystemInfo()
 
 const service = computed(() => serviceQuery.data.value || null)
+const alertChannelsQuery = useQuery({
+  queryKey: ['alert-channels', 'service-overview'],
+  queryFn: async () => {
+    try {
+      const list = await fetchAlertChannels()
+      return { available: true, channels: Array.isArray(list) ? list : [] }
+    } catch {
+      return { available: false, channels: [] }
+    }
+  },
+  enabled: computed(() => hasToken.value && Boolean(service.value)),
+  staleTime: 60_000,
+  retry: false
+})
+const alertChannels = computed(() => (
+  alertChannelsQuery.data.value?.available ? alertChannelsQuery.data.value.channels : null
+))
 // Node facts come from the service payload (node names and states) plus one
 // /agents/options?ids lookup for the entry and service node (public host for
 // the connectivity command); no full /agents, /services?all or listener lists.

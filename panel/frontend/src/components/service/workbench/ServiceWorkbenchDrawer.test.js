@@ -314,6 +314,26 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(document.activeElement).toBe(backendInput)
   })
 
+  it('surfaces optional service name, HTTPS prerequisite notice, and Docker loopback hint on first screen in create drawer', async () => {
+    mountDrawer({
+      modelValue: true,
+      mode: 'create',
+      initialKind: 'web'
+    })
+    await flushPromises()
+
+    const nameInput = document.body.querySelector('[data-testid="wizard-service-name-input"] input')
+    expect(nameInput).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="web-https-auto-notice"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="backend-docker-loopback-hint"]')).toBeNull()
+
+    const backendInput = document.body.querySelector('[data-testid="web-backend-url-0"] input')
+    backendInput.value = 'http://127.0.0.1:8096'
+    backendInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="backend-docker-loopback-hint"]')).not.toBeNull()
+  })
+
   it('keeps entry before backend across create, clone, and edit drawer modes', async () => {
     for (const props of [
       { modelValue: true, mode: 'create', initialKind: 'web' },

@@ -57,7 +57,8 @@ const mocks = vi.hoisted(() => ({
   cancelServiceCutover: vi.fn(),
   deleteService: vi.fn(),
   diagnoseService: vi.fn(),
-  fetchAgentTask: vi.fn()
+  fetchAgentTask: vi.fn(),
+  fetchAlertChannels: vi.fn()
 }))
 
 function formatRouterTo(to) {
@@ -118,6 +119,10 @@ vi.mock('../../api', () => ({
 
 vi.mock('../../api/logs', () => ({
   fetchAgentAccessLogs: (...args) => mocks.fetchAgentAccessLogs(...args)
+}))
+
+vi.mock('../../api/alerts.js', () => ({
+  fetchAlertChannels: (...args) => mocks.fetchAlertChannels(...args)
 }))
 
 vi.mock('../../api/plugins', () => ({
@@ -307,6 +312,15 @@ beforeEach(() => {
   })
   mocks.fetchTrafficTrend.mockResolvedValue([
     { bucket_start: '2026-12-15T00:00:00Z', rx_bytes: 2048, tx_bytes: 2048, accounted_bytes: 4096 }
+  ])
+  mocks.fetchAlertChannels.mockResolvedValue([
+    {
+      id: 'ch-tg-1',
+      name: 'Ops Telegram',
+      type: 'telegram',
+      enabled: true,
+      events: ['service.backend_unhealthy', 'node.offline', 'cert.renewal_failed']
+    }
   ])
   mocks.fetchAgentAccessLogs.mockResolvedValue({
     entries: [
@@ -502,8 +516,9 @@ describe('ServiceDetailPage', () => {
     expect(metaCard.text()).not.toContain('http://192.168.10.24:8096')
     expect(metaCard.text()).not.toContain('Edge HK')
 
-    // Health strip above the tabs: reachable? traffic? needs attention?
+    // Health strip above the tabs: reachable? traffic? needs attention? (no duplicate transport/RTT badge)
     const strip = wrapper.get('[data-testid="service-health-strip"]')
+    expect(strip.find('[data-testid="health-strip-transport"]').exists()).toBe(false)
     expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('入口并行切换中')
     expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('新旧入口均在提供服务')
     expect(strip.get('[data-testid="health-traffic-total"]').text()).toContain('10.0 KiB')
@@ -527,6 +542,38 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     expect(wrapper.get('[data-testid="overview-logs-link"]').attributes('href')).toContain('/logs')
     expect(wrapper.get('[data-testid="overview-alerts-link"]').attributes('href')).toContain('/notifications')
+
+    // Lightweight Alerts & Telegram linkage card with coverage badges & quick links
+    const alertsCard = wrapper.get('[data-testid="overview-alerts-card"]')
+    expect(alertsCard.get('[data-testid="overview-alerts-coverage-badge"]').text()).toContain('1')
+    expect(alertsCard.get('[data-testid="overview-alerts-telegram-badge"]').text()).toContain('Telegram')
+    expect(alertsCard.get('[data-testid="overview-alert-setup-link"]').attributes('href')).toContain('/notifications?service_id=1')
+    expect(alertsCard.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
+  })
+
+  it('shows uncovered alert prompt when no enabled channels match and falls back gracefully when alert channels API is unavailable', async () => {
+    mocks.fetchAlertChannels.mockResolvedValueOnce([
+      { id: 'ch-off', name: 'Disabled Webhook', type: 'webhook', enabled: false, events: ['service.backend_unhealthy'] }
+    ])
+    const uncoveredWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(uncoveredWrapper.get('[data-testid="overview-alerts-coverage-badge"]').text()).toContain('未配置提醒')
+    expect(uncoveredWrapper.find('[data-testid="overview-alerts-telegram-badge"]').exists()).toBe(false)
+    expect(uncoveredWrapper.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
+    uncoveredWrapper.unmount()
+    mounted.pop()
+
+    mocks.fetchAlertChannels.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }))
+    const fallbackWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(fallbackWrapper.find('[data-testid="overview-alerts-card"]').exists()).toBe(true)
+    expect(fallbackWrapper.find('[data-testid="overview-alerts-coverage-badge"]').exists()).toBe(false)
+    expect(fallbackWrapper.get('[data-testid="overview-alert-setup-link"]').attributes('href')).toContain('/notifications')
+    expect(fallbackWrapper.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
   })
 
   it('shows healthy badge on active healthy overview and collapses all diagnostics detail sections by default', async () => {

@@ -401,7 +401,20 @@ export default {
       enableAccel: '开启多通道加速',
       relayUpdatedToast: '已更新 Relay 传输配置，正在同步至节点',
       relayUpdateFailedToast: '更新 Relay 监听器失败，请前往 Relay 监听器页面检查',
-      certNotConfigured: '尚未签发'
+      certNotConfigured: '尚未签发',
+      alertsCard: {
+        title: '告警与 Telegram 通知',
+        coveredBadge: '已覆盖 · {count} 个渠道',
+        telegramBadge: '含 {count} 个 Telegram',
+        uncoveredBadge: '未配置提醒',
+        coveredWithTelegram: '已启用覆盖本服务的通知渠道（含 Telegram），服务或节点异常时将自动推送。',
+        coveredNoTelegram: '已有 {count} 个通知渠道覆盖本服务；接入 Telegram Bot 还可实现手机端巡检与一键重试。',
+        uncoveredDesc: '尚未启用覆盖此服务的告警渠道。建议立即配置通知渠道或绑定 Telegram Bot，避免故障遗漏。',
+        fallbackDesc: '配置通知渠道或托管 Telegram Bot，可在服务异常时自动推送并支持手机端快捷排查。',
+        manageAlerts: '管理通知渠道',
+        setupAlerts: '配置告警通知',
+        openTelegram: 'Telegram Bot 管理'
+      }
     },
     clientCheck: {
       title: '外部访问验证',

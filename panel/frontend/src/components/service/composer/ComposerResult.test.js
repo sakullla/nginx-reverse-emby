@@ -108,9 +108,23 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('done')
     expect(wrapper.get('[data-testid="composer-step-cert"]').attributes('data-step-state')).toBe('done')
     expect(wrapper.get('[data-testid="composer-step-ready"]').attributes('data-step-state')).toBe('done')
+
+    // Readiness checklist reflects active certificate and ready-to-verify state
+    expect(wrapper.find('[data-testid="composer-readiness-checklist"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="composer-checklist-cert"]').attributes('data-checklist-state')).toBe('done')
+    expect(wrapper.get('[data-testid="composer-checklist-verify"]').attributes('data-checklist-state')).toBe('ready')
+
+    // "Can't open it?" quick help is collapsed by default and opens on click
+    expect(wrapper.get('[data-testid="composer-troubleshoot-toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="composer-troubleshoot-panel"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="composer-troubleshoot-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="composer-troubleshoot-toggle"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('[data-testid="composer-troubleshoot-panel"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="composer-troubleshoot-diagnostics-btn"]').trigger('click')
+    expect(wrapper.emitted('view-service')).toEqual([[10]])
   })
 
-  it('renders ComposerResult timeline cleanly in en-US without leaked Chinese', () => {
+  it('renders ComposerResult timeline, checklist, and troubleshooting cleanly in en-US without leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mount(ComposerResult, {
       props: {
@@ -130,6 +144,8 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     mounted.push(wrapper)
 
     expect(wrapper.get('[data-testid="composer-step-cert"]').attributes('data-step-state')).toBe('skipped')
+    expect(wrapper.get('[data-testid="composer-checklist-sync"]').attributes('data-checklist-state')).toBe('done')
+    await wrapper.get('[data-testid="composer-troubleshoot-toggle"]').trigger('click')
     expect(wrapper.text()).toContain('TCP+UDP')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

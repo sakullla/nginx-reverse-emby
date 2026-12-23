@@ -78,6 +78,14 @@
             </BaseButton>
           </div>
         </div>
+        <p
+          v-if="hasLoopbackBackend"
+          class="svc-docker-hint"
+          data-testid="backend-docker-loopback-hint"
+        >
+          <span class="i-ph-info svc-docker-hint__icon" aria-hidden="true" />
+          <span>{{ t('serviceWizard.backendStep.dockerLoopbackHint') }}</span>
+        </p>
       </ServiceField>
 
       <div v-else-if="showList" class="svc-plugin-provider" data-testid="web-plugin-provider-fields">
@@ -256,6 +264,14 @@
             </BaseButton>
           </div>
         </div>
+        <p
+          v-if="hasLoopbackBackend"
+          class="svc-docker-hint"
+          data-testid="backend-docker-loopback-hint"
+        >
+          <span class="i-ph-info svc-docker-hint__icon" aria-hidden="true" />
+          <span>{{ t('serviceWizard.backendStep.dockerLoopbackHint') }}</span>
+        </p>
       </ServiceField>
     </template>
 
@@ -309,6 +325,32 @@ function fieldError(key) {
 }
 
 const backendsError = computed(() => fieldError('backends'))
+
+function isLoopbackHost(raw) {
+  const host = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!host) return false
+  return host === 'localhost' || host === 'localhost.' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+}
+
+function extractUrlHost(raw) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  try {
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
+    return new URL(withScheme).hostname
+  } catch {
+    return ''
+  }
+}
+
+const hasLoopbackBackend = computed(() => {
+  if (!props.showList) return false
+  if (props.draft?.kind === 'web') {
+    if (props.draft?.web_backend_mode === 'plugin_provider') return false
+    return (props.draft?.web_backends || []).some((item) => isLoopbackHost(extractUrlHost(item?.url)))
+  }
+  return (props.draft?.port_backends || []).some((item) => isLoopbackHost(item?.host))
+})
 
 const resolvedAgentId = computed(() => (
   String(props.entryAgentId || props.draft?.entry_agent_id || '').trim()
@@ -656,6 +698,25 @@ function movePortBackend(index, delta) {
 .svc-list-footer {
   display: flex;
   justify-content: flex-start;
+}
+
+.svc-docker-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  margin: var(--space-1-5) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.svc-docker-hint__icon {
+  flex-shrink: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-top: 2px;
+  color: var(--color-primary);
 }
 
 @media (max-width: 640px) {

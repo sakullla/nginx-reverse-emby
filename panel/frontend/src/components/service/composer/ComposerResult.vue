@@ -136,6 +136,73 @@
         {{ access.copy ? t('serviceCenter.guide.portHint') : t('serviceCenter.guide.hostHint') }}
       </p>
 
+      <!-- Beginner-friendly readiness checklist -->
+      <section
+        class="composer-checklist"
+        :aria-label="t('serviceWizard.progressStep.checklist.title')"
+        data-testid="composer-readiness-checklist"
+      >
+        <h3 class="composer-checklist__heading">{{ t('serviceWizard.progressStep.checklist.title') }}</h3>
+        <ol class="composer-checklist__list">
+          <li
+            v-for="item in readinessChecklist"
+            :key="item.key"
+            class="composer-checklist__item"
+            :class="`composer-checklist__item--${item.state}`"
+            :data-testid="`composer-checklist-${item.key}`"
+            :data-checklist-state="item.state"
+          >
+            <span class="composer-checklist__icon" aria-hidden="true">
+              <span v-if="item.state === 'done'" class="i-ph-check-circle-fill" />
+              <span v-else-if="item.state === 'failed'" class="i-ph-warning-circle-fill" />
+              <span v-else-if="item.state === 'ready'" class="i-ph-arrow-circle-right-fill" />
+              <span v-else class="i-ph-clock" />
+            </span>
+            <div class="composer-checklist__body">
+              <span class="composer-checklist__title">{{ item.title }}</span>
+              <span class="composer-checklist__desc">{{ item.desc }}</span>
+            </div>
+          </li>
+        </ol>
+
+        <div class="composer-troubleshoot">
+          <button
+            type="button"
+            class="composer-troubleshoot__toggle"
+            :aria-expanded="troubleshootOpen ? 'true' : 'false'"
+            data-testid="composer-troubleshoot-toggle"
+            @click="troubleshootOpen = !troubleshootOpen"
+          >
+            <span class="i-ph-question" aria-hidden="true" />
+            <span>{{ troubleshootOpen ? t('serviceWizard.progressStep.troubleshoot.hide') : t('serviceWizard.progressStep.troubleshoot.toggle') }}</span>
+            <span
+              class="composer-troubleshoot__chevron i-ph-caret-down"
+              :class="{ 'composer-troubleshoot__chevron--open': troubleshootOpen }"
+              aria-hidden="true"
+            />
+          </button>
+          <div
+            v-if="troubleshootOpen"
+            class="composer-troubleshoot__body"
+            data-testid="composer-troubleshoot-panel"
+          >
+            <ol class="composer-troubleshoot__steps">
+              <li v-for="(step, idx) in troubleshootSteps" :key="idx">{{ step }}</li>
+            </ol>
+            <div class="composer-troubleshoot__actions">
+              <BaseButton
+                variant="secondary"
+                size="sm"
+                data-testid="composer-troubleshoot-diagnostics-btn"
+                @click="$emit('view-service', createdService.id)"
+              >
+                {{ t('serviceWizard.progressStep.troubleshoot.openDiagnostics') }}
+              </BaseButton>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Engineering dispatch details collapsed by default -->
       <div class="composer-result__details">
         <button
@@ -258,6 +325,7 @@ const retryingNow = ref(false)
 const createdService = computed(() => props.liveService || props.result?.service || null)
 const listenErrorText = computed(() => formatListenErrorSummary(createdService.value?.listen_error, t))
 const detailsOpen = ref(false)
+const troubleshootOpen = ref(false)
 
 const guide = computed(() => serviceGuidance(createdService.value || {}, t, locale.value))
 const ready = computed(() => ['confirmed', 'unverified', 'stale'].includes(guide.value.key))
@@ -349,6 +417,82 @@ const canRetryNow = computed(() => serviceCanRetry(createdService.value))
 const firewallCommand = computed(() => {
   const rem = (createdService.value?.remediations || []).find((item) => item?.id === 'copy_firewall_command' && item?.command)
   return rem?.command || ''
+})
+
+const readinessChecklist = computed(() => {
+  const svc = createdService.value || {}
+  const isWeb = svc.kind === 'web'
+  const nodesStep = timelineSteps.value.find((s) => s.key === 'nodes')
+  const certStep = timelineSteps.value.find((s) => s.key === 'cert')
+  const confirmed = Boolean(svc.client_check?.confirmed)
+
+  const networkState = svc.listen_error
+    ? 'failed'
+    : confirmed
+      ? 'done'
+      : 'ready'
+
+  let middleItem
+  if (isHttpsEntry.value) {
+    const cs = certStep?.state || 'pending'
+    middleItem = {
+      key: 'cert',
+      state: cs === 'done' ? 'done' : cs === 'failed' ? 'failed' : 'pending',
+      title: t('serviceWizard.progressStep.checklist.certTitle'),
+      desc: cs === 'done'
+        ? t('serviceWizard.progressStep.checklist.certReadyDesc')
+        : cs === 'failed'
+          ? t('serviceWizard.progressStep.checklist.certFailedDesc')
+          : t('serviceWizard.progressStep.checklist.certPendingDesc')
+    }
+  } else {
+    const ns = nodesStep?.state || 'pending'
+    middleItem = {
+      key: 'sync',
+      state: ns === 'done' ? 'done' : (ns === 'failed' || ns === 'blocked') ? 'failed' : 'pending',
+      title: t('serviceWizard.progressStep.checklist.syncTitle'),
+      desc: ns === 'done'
+        ? t('serviceWizard.progressStep.checklist.syncDoneDesc')
+        : (ns === 'failed' || ns === 'blocked')
+          ? t('serviceWizard.progressStep.checklist.syncFailedDesc')
+          : t('serviceWizard.progressStep.checklist.syncPendingDesc')
+    }
+  }
+
+  const verifyState = confirmed
+    ? 'done'
+    : ready.value
+      ? 'ready'
+      : hasBlockedStep.value
+        ? 'failed'
+        : 'pending'
+  const verifyDesc = confirmed
+    ? t('serviceWizard.progressStep.checklist.verifyConfirmedDesc')
+    : ready.value
+      ? t(isWeb ? 'serviceWizard.progressStep.checklist.verifyWebReadyDesc' : 'serviceWizard.progressStep.checklist.verifyPortReadyDesc')
+      : t('serviceWizard.progressStep.checklist.verifyWaitingDesc')
+
+  return [
+    {
+      key: 'network',
+      state: networkState,
+      title: t(isWeb ? 'serviceWizard.progressStep.checklist.dnsFirewallWebTitle' : 'serviceWizard.progressStep.checklist.dnsFirewallPortTitle'),
+      desc: t(isWeb ? 'serviceWizard.progressStep.checklist.dnsFirewallWebDesc' : 'serviceWizard.progressStep.checklist.dnsFirewallPortDesc')
+    },
+    middleItem,
+    {
+      key: 'verify',
+      state: verifyState,
+      title: t('serviceWizard.progressStep.checklist.verifyTitle'),
+      desc: verifyDesc
+    }
+  ]
+})
+
+const troubleshootSteps = computed(() => {
+  const isWeb = createdService.value?.kind === 'web'
+  const prefix = isWeb ? 'serviceWizard.progressStep.troubleshoot.webStep' : 'serviceWizard.progressStep.troubleshoot.portStep'
+  return [1, 2, 3, 4].map((n) => t(`${prefix}${n}`))
 })
 
 async function handleRetry() {
@@ -649,6 +793,146 @@ function nodeStateLabel(state) {
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
+}
+
+.composer-checklist {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  min-width: 0;
+}
+
+.composer-checklist__heading {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.composer-checklist__list {
+  display: grid;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.composer-checklist__item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.composer-checklist__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-top: 2px;
+  color: var(--color-text-tertiary);
+}
+
+.composer-checklist__item--done .composer-checklist__icon {
+  color: var(--color-success-text, var(--color-success));
+}
+
+.composer-checklist__item--ready .composer-checklist__icon {
+  color: var(--color-primary);
+}
+
+.composer-checklist__item--failed .composer-checklist__icon {
+  color: var(--color-danger-text, var(--color-danger));
+}
+
+.composer-checklist__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.composer-checklist__title {
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+
+.composer-checklist__desc {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.composer-troubleshoot {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.composer-troubleshoot__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: fit-content;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.composer-troubleshoot__toggle:hover {
+  text-decoration: underline;
+}
+
+.composer-troubleshoot__toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  border-radius: var(--radius-sm);
+}
+
+.composer-troubleshoot__chevron {
+  width: 0.85rem;
+  height: 0.85rem;
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.composer-troubleshoot__chevron--open {
+  transform: rotate(180deg);
+}
+
+.composer-troubleshoot__body {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.composer-troubleshoot__steps {
+  display: grid;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.composer-troubleshoot__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .composer-result__details-toggle {

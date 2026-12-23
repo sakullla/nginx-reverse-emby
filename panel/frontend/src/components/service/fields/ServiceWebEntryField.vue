@@ -60,6 +60,15 @@
       {{ t('serviceWizard.guide.httpWarning') }}
     </p>
 
+    <p
+      v-else-if="simple && isHttps && showHttpsNotice && !showHttpsOptions"
+      class="svc-https-note"
+      data-testid="web-https-auto-notice"
+    >
+      <span class="i-ph-lock-simple" aria-hidden="true" />
+      <span>{{ t('serviceWizard.workbench.httpsAutoNotice') }}</span>
+    </p>
+
     <template v-if="showHttpsOptions && isHttps">
       <div v-if="showRedirect" class="svc-https-inline">
         <ServiceField :error="errors['entry.redirect_http_to_https']">
@@ -161,7 +170,7 @@ const http3Options = computed(() => [
 ])
 
 function stripTrailingRootSlash(hostPath) {
-  return /^[^/]+\/$/.test(hostPath) ? hostPath.slice(0, -1) : hostPath
+  return String(hostPath ?? '').replace(/[?#].*$/, '').replace(/\/+$/, '')
 }
 
 function handleHostInput(raw) {
@@ -173,6 +182,8 @@ function handleHostInput(raw) {
   } else if (/^http:\/\//i.test(trimmed)) {
     props.draft.frontend_protocol = 'http://'
     props.draft.frontend_host = stripTrailingRootSlash(trimmed.slice(7))
+  } else if (/[?#]/.test(trimmed)) {
+    props.draft.frontend_host = stripTrailingRootSlash(trimmed)
   } else if (trimmed !== str) {
     props.draft.frontend_host = trimmed
   }

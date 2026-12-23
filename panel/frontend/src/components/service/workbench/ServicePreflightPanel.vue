@@ -8,11 +8,25 @@
     <div class="preflight__bar">
       <div class="preflight__actions">
         <BaseButton
-          v-if="canTestBackend"
+          v-if="draft.kind === 'web' && canTestBackend"
           type="button"
           variant="secondary"
           size="sm"
-          :loading="backendLoading"
+          :loading="quickCheckLoading"
+          :disabled="quickCheckLoading || (!hasBackendInput && !hasDomainInput) || (hasBackendInput && !validExpected)"
+          data-testid="preflight-run-all-btn"
+          @click="runQuickCheck"
+        >
+          <span class="i-ph-lightning" aria-hidden="true"></span>
+          {{ quickCheckLoading ? label('quickChecking') : label('quickCheck') }}
+        </BaseButton>
+
+        <BaseButton
+          v-if="canTestBackend"
+          type="button"
+          :variant="draft.kind === 'web' ? 'ghost' : 'secondary'"
+          size="sm"
+          :loading="backendLoading && !quickCheckLoading"
           :disabled="backendLoading || !hasBackendInput || !validExpected"
           data-testid="preflight-test-backend-btn"
           @click="runPreflight({ checkBackend: true, checkDns: false })"
@@ -24,9 +38,9 @@
         <BaseButton
           v-if="draft.kind === 'web'"
           type="button"
-          variant="secondary"
+          :variant="canTestBackend ? 'ghost' : 'secondary'"
           size="sm"
-          :loading="dnsLoading"
+          :loading="dnsLoading && !quickCheckLoading"
           :disabled="dnsLoading || !hasDomainInput"
           data-testid="preflight-check-dns-btn"
           @click="runPreflight({ checkBackend: false, checkDns: true })"
@@ -35,19 +49,32 @@
           {{ dnsLoading ? t('serviceWizard.workbench.preflight.checkingDns') : t('serviceWizard.workbench.preflight.checkDns') }}
         </BaseButton>
       </div>
-      <span class="preflight__caption">{{ t('serviceWizard.workbench.preflight.title') }}</span>
+      <div class="preflight__meta">
+        <button
+          v-if="draft.kind === 'web' && canTestBackend && targets.length"
+          type="button"
+          class="preflight__options-toggle"
+          :class="{ 'preflight__options-toggle--active': optionsOpen || Boolean(expected) }"
+          :aria-expanded="optionsOpen ? 'true' : 'false'"
+          data-testid="preflight-options-toggle"
+          @click="optionsOpen = !optionsOpen"
+        >
+          <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
+          <span>{{ optionsOpen ? label('optionsHide') : label('optionsToggle') }}</span>
+          <span v-if="expected && !optionsOpen" class="preflight__expected-pill" :class="{ 'preflight__expected-pill--invalid': !validExpected }">
+            HTTP {{ expected }}
+          </span>
+        </button>
+        <span class="preflight__caption">{{ t('serviceWizard.workbench.preflight.title') }}</span>
+      </div>
     </div>
 
-    <div v-if="requestError" class="preflight__item preflight__item--warning" role="status" data-testid="preflight-error">
-      <span class="i-ph-warning-circle preflight__icon" aria-hidden="true"></span>
-      <span>{{ requestError }}</span>
-    </div>
-
-    <p v-if="!canTestBackend" class="preflight__sub">
-      {{ label(draft.kind === 'web' ? 'reasons.plugin_backend' : 'reasons.proxy_mode') }}
-    </p>
-    <template v-else-if="targets.length">
-      <label v-if="draft.kind === 'web'" class="preflight__expected">
+    <div
+      v-if="optionsOpen && draft.kind === 'web' && canTestBackend && targets.length"
+      class="preflight__options"
+      data-testid="preflight-options-panel"
+    >
+      <label class="preflight__expected">
         {{ label('expected') }}
         <input
           v-model.trim="expected"
@@ -62,7 +89,18 @@
           {{ label(!validExpected ? 'invalidExpected' : expected ? 'expectedHint' : 'networkOnly') }}
         </span>
       </label>
-      <div v-if="targets.length > 1 || results.length" class="preflight__results" role="status">
+    </div>
+
+    <div v-if="requestError" class="preflight__item preflight__item--warning" role="status" data-testid="preflight-error">
+      <span class="i-ph-warning-circle preflight__icon" aria-hidden="true"></span>
+      <span>{{ requestError }}</span>
+    </div>
+
+    <p v-if="!canTestBackend" class="preflight__sub">
+      {{ label(draft.kind === 'web' ? 'reasons.plugin_backend' : 'reasons.proxy_mode') }}
+    </p>
+    <template v-else-if="targets.length">
+      <div v-if="results.length" class="preflight__results" role="status">
         <p v-if="targets.length > 1" class="preflight__sub" data-testid="preflight-coverage">
           <span>{{ label('coverage', coverage) }}</span>
           <span v-if="coverage.unverified">{{ label('unverifiedCount', coverage) }}</span>
@@ -202,7 +240,9 @@ function label(key, params) {
 
 const backendLoading = ref(false)
 const dnsLoading = ref(false)
+const optionsOpen = ref(false)
 const expected = ref('')
+const quickCheckLoading = computed(() => backendLoading.value && dnsLoading.value)
 const validExpected = computed(() => props.draft.kind !== 'web' || !expected.value || /^[1-5][0-9]{2}$/.test(expected.value))
 const rows = ref([])
 const results = computed(() => rows.value.filter(Boolean))
@@ -365,6 +405,13 @@ watch(firewallKey, () => {
   serverFirewallCommand.value = ''
   serverEntryPlatform.value = ''
 })
+
+function runQuickCheck() {
+  const checkBackend = canTestBackend.value && hasBackendInput.value
+  const checkDns = props.draft.kind === 'web' && hasDomainInput.value
+  if (!checkBackend && !checkDns) return
+  return runPreflight({ checkBackend, checkDns })
+}
 
 async function runPreflight({ checkBackend = false, checkDns = false, index = null } = {}) {
   requestError.value = ''
@@ -579,7 +626,65 @@ const hasNonBlockingFailure = computed(() => (
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: var(--space-1-5);
+}
+
+.preflight__meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
+}
+
+.preflight__options-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.preflight__options-toggle:hover {
+  border-color: var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+}
+
+.preflight__options-toggle--active {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+}
+
+.preflight__options-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.preflight__expected-pill {
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+}
+
+.preflight__expected-pill--invalid {
+  background: var(--color-danger-50);
+  color: var(--color-danger-text);
+}
+
+.preflight__options {
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--color-border-subtle);
 }
 
 .preflight__caption {

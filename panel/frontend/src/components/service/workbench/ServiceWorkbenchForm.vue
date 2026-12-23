@@ -257,6 +257,29 @@
         </div>
       </template>
 
+      <!-- Optional service name directly accessible on first screen -->
+      <div class="svc-wb__name-row" data-testid="workbench-name-row">
+        <ServiceField
+          :label="t('serviceWizard.entryStep.nameLabel')"
+          :description="t('serviceWizard.entryStep.nameDesc')"
+          :error="mergedErrors.name"
+          optional
+        >
+          <BaseInput
+            v-model="draft.name"
+            :placeholder="namePlaceholder"
+            :data-testid="nameTestId"
+          />
+          <p
+            v-if="mode !== 'edit' && !draft.name.trim() && autoNamePreview"
+            class="svc-wb__name-preview"
+            data-testid="workbench-name-auto-preview"
+          >
+            {{ t('serviceWizard.entryStep.nameAutoPreview', { name: autoNamePreview }) }}
+          </p>
+        </ServiceField>
+      </div>
+
       <!-- Entry node (preselected and hidden in single-node setups) -->
       <div
         v-if="!isSingleNodeEnv"
@@ -373,19 +396,6 @@
     </button>
 
     <div v-show="showExtras" :id="extraId" class="svc-wb__extras">
-      <ServiceField
-        :label="t('serviceWizard.entryStep.nameLabel')"
-        :description="t('serviceWizard.entryStep.nameDesc')"
-        :error="mergedErrors.name"
-        optional
-      >
-        <BaseInput
-          v-model="draft.name"
-          :placeholder="draft.kind === 'web' ? t('serviceWizard.entryStep.namePlaceholderWeb') : t('serviceWizard.entryStep.namePlaceholderPort')"
-          :data-testid="nameTestId"
-        />
-      </ServiceField>
-
       <ServiceHealthPolicy :draft="draft" :error="mergedErrors['options.health_check'] || mergedErrors.health_check" />
       <!-- Advanced options: collapsed groups by intent, with a mini-nav -->
       <section class="svc-wb__advanced" :aria-labelledby="advancedHeadingId" data-testid="workbench-advanced-sections">
@@ -921,6 +931,27 @@ const entryDefaultApplied = ref(false)
 const webScenePresets = getWebScenePresets()
 
 const nameTestId = computed(() => (props.mode === 'edit' ? 'editor-service-name-input' : 'wizard-service-name-input'))
+const autoNamePreview = computed(() => {
+  if (draft.kind === 'web') {
+    const clean = String(draft.frontend_host || '').trim().replace(/^https?:\/\//i, '').replace(/[/?#].*$/, '')
+    return clean
+  }
+  const port = String(draft.listen_port || '').trim()
+  if (!port) return ''
+  const proto = formatServiceProtocol(draft.protocol)
+  const rangeEnd = draft.listen_mode === 'tcp' && draft.port_range_enabled && String(draft.listen_port_end || '').trim()
+    ? `-${String(draft.listen_port_end).trim()}`
+    : ''
+  return `${proto} ${port}${rangeEnd}`
+})
+const namePlaceholder = computed(() => {
+  if (autoNamePreview.value && props.mode !== 'edit') {
+    return t('serviceWizard.entryStep.nameAutoPlaceholder', { name: autoNamePreview.value })
+  }
+  return draft.kind === 'web'
+    ? t('serviceWizard.entryStep.namePlaceholderWeb')
+    : t('serviceWizard.entryStep.namePlaceholderPort')
+})
 const entryAgentTestId = computed(() => (props.mode === 'edit' ? 'editor-entry-agent-select' : 'wizard-entry-agent-select'))
 const serviceAgentTestId = computed(() => (props.mode === 'edit' ? 'editor-service-agent-select' : 'wizard-service-agent-select'))
 
@@ -1515,7 +1546,7 @@ async function openGroup(key) {
 
 /** Missing-field chips, errors and preview conflicts: open the group, then focus the field. */
 async function jumpToField(field) {
-  if (sectionForField(field) !== 'core' || field === 'name' || /^backends\[[1-9]/.test(field)) extrasOpen.value = true
+  if (sectionForField(field) !== 'core' || /^backends\[[1-9]/.test(field)) extrasOpen.value = true
   if (!isSingleNodeEnv.value && field === 'service_agent_id') {
     crossNodeEnabled.value = true
   }
@@ -2052,6 +2083,17 @@ defineExpose({
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-border-subtle);
   min-width: 0;
+}
+
+.svc-wb__name-row {
+  min-width: 0;
+}
+
+.svc-wb__name-preview {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.4;
 }
 
 .svc-wb__nodes-grid {

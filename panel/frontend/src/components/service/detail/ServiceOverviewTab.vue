@@ -188,9 +188,6 @@
     >
       <template #actions>
         <div class="svc-overview__runtime-actions">
-          <BaseBadge :tone="pathInfo.tone" size="sm" data-testid="overview-path-badge">
-            {{ pathInfo.label }}
-          </BaseBadge>
           <BaseBadge
             v-if="transportInfo.label"
             :tone="transportInfo.tone"
@@ -198,6 +195,14 @@
             data-testid="overview-transport-badge"
           >
             {{ transportInfo.label }}
+          </BaseBadge>
+          <BaseBadge
+            v-else
+            :tone="pathInfo.tone"
+            size="sm"
+            data-testid="overview-path-badge"
+          >
+            {{ pathInfo.label }}
           </BaseBadge>
           <BaseBadge
             v-if="transportInfo.rttMs"
@@ -365,10 +370,6 @@
             <dd :title="kindDisplay">{{ kindDisplay }}</dd>
           </div>
           <div class="svc-overview__fact">
-            <dt>{{ t('serviceCenter.fields.path') }}</dt>
-            <dd :title="pathInfo.label">{{ pathInfo.label }}</dd>
-          </div>
-          <div class="svc-overview__fact">
             <dt>{{ t('serviceCenter.fields.tags') }}</dt>
             <dd>
               <div v-if="serviceTags.length" class="svc-overview__tags">
@@ -392,6 +393,63 @@
 
       <slot name="traffic" />
     </div>
+
+    <!-- Lightweight Alerts & Telegram notification linkage card -->
+    <section
+      class="svc-overview__alerts-card"
+      :aria-label="t('serviceCenter.overview.alertsCard.title')"
+      data-testid="overview-alerts-card"
+    >
+      <div class="svc-overview__alerts-body">
+        <div class="svc-overview__alerts-head">
+          <span class="svc-overview__alerts-icon i-ph-bell-ringing" aria-hidden="true" />
+          <h3 class="svc-overview__alerts-title">{{ t('serviceCenter.overview.alertsCard.title') }}</h3>
+          <BaseBadge
+            v-if="alertCoverage.known"
+            :tone="alertCoverage.coveredCount > 0 ? 'success' : 'warning'"
+            size="sm"
+            data-testid="overview-alerts-coverage-badge"
+          >
+            {{ alertCoverage.coveredCount > 0
+              ? t('serviceCenter.overview.alertsCard.coveredBadge', { count: alertCoverage.coveredCount })
+              : t('serviceCenter.overview.alertsCard.uncoveredBadge') }}
+          </BaseBadge>
+          <BaseBadge
+            v-if="alertCoverage.known && alertCoverage.telegramCount > 0"
+            tone="primary"
+            size="sm"
+            data-testid="overview-alerts-telegram-badge"
+          >
+            {{ t('serviceCenter.overview.alertsCard.telegramBadge', { count: alertCoverage.telegramCount }) }}
+          </BaseBadge>
+        </div>
+        <p class="svc-overview__alerts-desc" data-testid="overview-alerts-desc">
+          {{ alertCoverageText }}
+        </p>
+      </div>
+      <div class="svc-overview__alerts-actions">
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :to="{ path: '/notifications', query: { service_id: String(service.id), ...timeContext } }"
+          data-testid="overview-alert-setup-link"
+        >
+          <span class="i-ph-bell" aria-hidden="true" />
+          {{ alertCoverage.known && alertCoverage.coveredCount > 0
+            ? t('serviceCenter.overview.alertsCard.manageAlerts')
+            : t('serviceCenter.overview.alertsCard.setupAlerts') }}
+        </BaseButton>
+        <BaseButton
+          variant="ghost"
+          size="sm"
+          :to="{ path: '/settings', query: { tab: 'telegram' } }"
+          data-testid="overview-telegram-link"
+        >
+          <span class="i-ph-paper-plane-tilt" aria-hidden="true" />
+          {{ t('serviceCenter.overview.alertsCard.openTelegram') }}
+        </BaseButton>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -427,6 +485,7 @@ const props = defineProps({
   timeContext: { type: Object, default: () => ({}) },
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
+  alertChannels: { type: Array, default: null },
   retrying: { type: Boolean, default: false },
   completingCutover: { type: Boolean, default: false },
   cancellingCutover: { type: Boolean, default: false }
@@ -550,6 +609,47 @@ const serviceTags = computed(() => (
 ))
 
 const updatedAtDisplay = computed(() => formatServiceTimestamp(props.service?.updated_at, locale.value))
+
+const alertCoverage = computed(() => {
+  if (!Array.isArray(props.alertChannels)) {
+    return { known: false, coveredCount: 0, telegramCount: 0 }
+  }
+  const relevantEvents = new Set([
+    'service.backend_unhealthy',
+    'service.backend_recovered',
+    'node.offline',
+    'node.recovered'
+  ])
+  if (props.service?.kind === 'web' && String(props.service?.entry?.frontend_url || '').toLowerCase().startsWith('https://')) {
+    relevantEvents.add('cert.expiring')
+    relevantEvents.add('cert.renewal_failed')
+  }
+  const covered = props.alertChannels.filter((ch) => {
+    if (!ch || ch.enabled === false) return false
+    if (!Array.isArray(ch.events)) return true
+    if (ch.events.length === 0) return false
+    return ch.events.some((ev) => relevantEvents.has(ev))
+  })
+  const telegramCount = covered.filter((ch) => String(ch.type || '').toLowerCase() === 'telegram').length
+  return {
+    known: true,
+    coveredCount: covered.length,
+    telegramCount
+  }
+})
+
+const alertCoverageText = computed(() => {
+  if (!alertCoverage.value.known) {
+    return t('serviceCenter.overview.alertsCard.fallbackDesc')
+  }
+  if (alertCoverage.value.coveredCount === 0) {
+    return t('serviceCenter.overview.alertsCard.uncoveredDesc')
+  }
+  if (alertCoverage.value.telegramCount > 0) {
+    return t('serviceCenter.overview.alertsCard.coveredWithTelegram')
+  }
+  return t('serviceCenter.overview.alertsCard.coveredNoTelegram', { count: alertCoverage.value.coveredCount })
+})
 
 function resourceKindLabel(kind) {
   const key = `serviceCenter.resourceKinds.${kind}`
@@ -765,7 +865,7 @@ function resourceKindLabel(kind) {
 }
 
 .svc-overview__facts--wide {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .svc-overview__fact {
@@ -826,6 +926,64 @@ function resourceKindLabel(kind) {
 .svc-overview__mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+
+.svc-overview__alerts-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-3-5) var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
+  min-width: 0;
+}
+
+.svc-overview__alerts-body {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.svc-overview__alerts-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.svc-overview__alerts-icon {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-primary);
+}
+
+.svc-overview__alerts-title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.svc-overview__alerts-desc {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.svc-overview__alerts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
 }
 
 @media (max-width: 860px) {

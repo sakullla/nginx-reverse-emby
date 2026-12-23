@@ -290,7 +290,16 @@ describe('ServicePreflightPanel', () => {
       backends: [{ ...row, index: 1, http_status_code: 401, healthy: false }]
     })
     const wrapper = mountPanel({ draft })
+    // Expected HTTP status input is collapsed by default behind the options toggle.
+    expect(wrapper.find('[data-testid="preflight-expected"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="preflight-options-toggle"]').attributes('aria-expanded')).toBe('false')
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="preflight-options-toggle"]').attributes('aria-expanded')).toBe('true')
     await wrapper.get('[data-testid="preflight-expected"]').setValue('200')
+    // Collapsing preserves expected value and shows a compact indicator pill.
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
+    expect(wrapper.find('[data-testid="preflight-expected"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="preflight-options-toggle"]').text()).toContain('HTTP 200')
     await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
     await flushPromises()
     expect(preflightService.mock.calls[0][0].expected_http_status).toBe(200)
@@ -307,8 +316,58 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.text()).toContain('HTTP 200')
     draft.path_mode = 'direct'
     await nextTick()
-    expect(wrapper.text()).not.toContain('HTTP 200')
+    expect(wrapper.find('[data-testid="preflight-backend-result"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
     await wrapper.get('[data-testid="preflight-expected"]').setValue('700')
     expect(wrapper.get('[data-testid="preflight-test-backend-btn"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="preflight-run-all-btn"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('runs one-click quick check for both backend and DNS together without blocking publish', async () => {
+    setLocale('en-US', { persist: false })
+    preflightService.mockResolvedValueOnce({
+      entry_agent_id: 'local',
+      entry_agent_platform: 'linux/amd64',
+      backend: {
+        checked: true,
+        agent_id: 'local',
+        agent_name: 'Local Node',
+        mode: 'http',
+        target: 'http://192.168.1.20:8096',
+        reachable: true,
+        status: 'reachable',
+        http_status_code: 200,
+        latency_ms: 9
+      },
+      dns: {
+        checked: true,
+        domain: 'media.example.com',
+        status: 'matched',
+        resolved_ips: ['198.51.100.10'],
+        expected_ips: ['198.51.100.10']
+      },
+      blocking: false
+    })
+
+    const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
+    draft.frontend_host = 'media.example.com'
+    draft.web_backends = [{ url: 'http://192.168.1.20:8096' }]
+
+    const wrapper = mountPanel({ draft })
+    expect(wrapper.find('[data-testid="preflight-expected"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="preflight-run-all-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(preflightService).toHaveBeenCalledTimes(1)
+    expect(preflightService.mock.calls[0][0]).toMatchObject({
+      check_backend: true,
+      check_dns: true
+    })
+    expect(wrapper.get('[data-testid="preflight-backend-result"]').text()).toContain('HTTP 200')
+    expect(wrapper.get('[data-testid="preflight-dns-result"]').text()).toContain('media.example.com')
+
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
+    expect(wrapper.find('[data-testid="preflight-expected"]').exists()).toBe(true)
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })
