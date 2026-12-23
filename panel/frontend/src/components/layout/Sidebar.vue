@@ -722,9 +722,11 @@ watch(() => route.path, () => {
     color var(--duration-fast) var(--ease-default);
 }
 
-.sidebar__nav-item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+.sidebar__nav-item:focus-visible,
+.sidebar__nav-icon:focus-visible {
+  /* Keep the focus ring independent of the selected item's hover shadow. */
+  outline: 2px solid #b3dbff;
+  outline-offset: 1px;
 }
 
 .sidebar__nav-item :deep(.nav-icon-glyph) {
@@ -865,11 +867,6 @@ watch(() => route.path, () => {
 .sidebar__nav-icon:hover {
   background: var(--nav-hover-bg);
   color: var(--color-text-primary);
-}
-
-.sidebar__nav-icon:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 .sidebar__nav-icon--active,
