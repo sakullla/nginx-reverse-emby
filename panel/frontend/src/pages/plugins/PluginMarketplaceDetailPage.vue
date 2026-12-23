@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
@@ -17,6 +17,9 @@ import {
   useMarketplaceCatalog,
 } from '../../composables/useMarketplaceCatalog'
 import { describePluginPermission } from '../../utils/pluginPermissions'
+import { pluginCategoryLabel, pluginVisual } from '../../utils/pluginPresentation.js'
+import { copyText } from '../../utils/clipboard.js'
+import { messageStore } from '../../stores/messages'
 import { useI18n } from '../../i18n/index.js'
 
 const { t } = useI18n()
@@ -38,6 +41,7 @@ const {
   pluginPurpose,
   nextStepHint,
   load,
+  preparePackageDetail,
   showCatalogItem,
   startCardAction,
   installedStatus,
@@ -71,6 +75,32 @@ const detailDigestShort = computed(() => {
   if (!value) return ''
   return value.length > 20 ? `${value.slice(0, 12)}…${value.slice(-6)}` : value
 })
+const detailVisual = computed(() => pluginVisual(selected.value))
+const detailCategory = computed(() => (selected.value ? pluginCategoryLabel(selected.value, t) : ''))
+const digestCopied = ref(false)
+let digestCopyTimer = 0
+
+onBeforeUnmount(() => {
+  if (digestCopyTimer) window.clearTimeout(digestCopyTimer)
+})
+
+async function copyDigest() {
+  if (!detailDigest.value) return
+  const result = await copyText(detailDigest.value)
+  if (result.ok) {
+    digestCopied.value = true
+    if (digestCopyTimer) window.clearTimeout(digestCopyTimer)
+    digestCopyTimer = window.setTimeout(() => { digestCopied.value = false }, 2000)
+    messageStore.success(t('plugins.marketplace.detail.digestCopied'))
+  } else {
+    messageStore.error(result.error || t('plugins.common.copyFailed'))
+  }
+}
+
+function inspectPermissions() {
+  if (!selected.value || detailLoading.value || actionBusy.value) return
+  void preparePackageDetail(selected.value)
+}
 
 // Manual entry to refresh the install status shown in the header without
 // leaving the page; load({ silent: true }) silently reloads the catalog
@@ -132,12 +162,17 @@ watch(
           <RouterLink to="/plugins/marketplace" class="back-link">{{ t('plugins.marketplace.backToMarketplace') }}</RouterLink>
         </template>
         <template #leading>
-          <span class="marketplace-hero__icon" aria-hidden="true">
-            <span class="i-ph-puzzle-piece"></span>
+          <span
+            class="marketplace-hero__icon"
+            :class="`marketplace-hero__icon--${detailVisual.tone}`"
+            aria-hidden="true"
+          >
+            <span :class="detailVisual.icon"></span>
           </span>
         </template>
         <template #badge>
           <BaseBadge :tone="statusTone(selected)" dot>{{ installedStatus(selected) }}</BaseBadge>
+          <BaseBadge v-if="detailCategory" tone="neutral" size="sm">{{ detailCategory }}</BaseBadge>
         </template>
         <template #meta>
           <span
@@ -198,8 +233,9 @@ watch(
           </SectionCard>
 
           <SectionCard class="permission-review" :title="t('plugins.marketplace.detail.permissionsTitle')">
-            <template v-if="detailPrepared" #actions>
+            <template #actions>
               <BaseBadge
+                v-if="detailPrepared"
                 :tone="requiredPermissions.length ? 'warning' : 'success'"
                 size="sm"
               >
@@ -207,6 +243,17 @@ watch(
                   ? t('plugins.marketplace.detail.permissionsCount', { count: requiredPermissions.length })
                   : t('plugins.marketplace.detail.permissionsNone') }}
               </BaseBadge>
+              <BaseButton
+                v-else
+                variant="secondary"
+                size="sm"
+                data-test="marketplace-detail-inspect-permissions"
+                :loading="detailLoading"
+                :disabled="actionBusy || detailLoading"
+                @click="inspectPermissions"
+              >
+                {{ detailLoading ? t('plugins.marketplace.detail.permissionsInspecting') : t('plugins.marketplace.detail.permissionsInspectBtn') }}
+              </BaseButton>
             </template>
             <p v-if="!detailPrepared" class="marketplace-muted">
               {{ t('plugins.marketplace.detail.permissionsUnprepared') }}
@@ -277,7 +324,19 @@ watch(
               </div>
               <div v-if="detailDigestShort" class="marketplace-facts__row">
                 <dt>{{ t('plugins.marketplace.detail.factDigest') }}</dt>
-                <dd class="marketplace-facts__mono" :title="detailDigest">{{ detailDigestShort }}</dd>
+                <dd class="marketplace-facts__digest">
+                  <span class="marketplace-facts__mono" :title="detailDigest">{{ detailDigestShort }}</span>
+                  <button
+                    type="button"
+                    class="marketplace-facts__copy"
+                    :title="t('plugins.marketplace.detail.copyDigest')"
+                    :aria-label="t('plugins.marketplace.detail.copyDigest')"
+                    data-test="marketplace-detail-copy-digest"
+                    @click="copyDigest"
+                  >
+                    <span :class="digestCopied ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
+                  </button>
+                </dd>
               </div>
             </dl>
           </SectionCard>
@@ -339,6 +398,21 @@ watch(
   background: var(--gradient-accent-soft, var(--color-primary-50));
   color: var(--color-primary);
   font-size: 1.375rem;
+}
+
+.marketplace-hero__icon--warning {
+  background: var(--color-warning-50, var(--color-warning-subtle));
+  color: var(--color-warning-text, var(--color-warning));
+}
+
+.marketplace-hero__icon--success {
+  background: var(--color-success-50, var(--color-success-subtle));
+  color: var(--color-success-text, var(--color-success));
+}
+
+.marketplace-hero__icon--info {
+  background: color-mix(in srgb, var(--color-info, var(--color-primary)) 12%, transparent);
+  color: var(--color-info, var(--color-primary));
 }
 
 .marketplace-hero__version,
@@ -594,6 +668,41 @@ watch(
   justify-content: flex-end;
   align-items: center;
   gap: var(--space-1-5);
+}
+
+.marketplace-facts__digest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+}
+
+.marketplace-facts__copy {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    background var(--duration-fast) var(--ease-default);
+}
+
+.marketplace-facts__copy:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.marketplace-facts__copy:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 @media (max-width: 900px) {

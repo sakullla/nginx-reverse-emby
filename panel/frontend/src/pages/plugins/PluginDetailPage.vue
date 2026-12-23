@@ -24,6 +24,7 @@ import { filterPluginDetailForActor, resourceGroupDisplayName, useAccessControl,
 import { messageStore } from '../../stores/messages'
 import { copyText } from '../../utils/clipboard.js'
 import { describePluginPermission } from '../../utils/pluginPermissions'
+import { pluginVisual } from '../../utils/pluginPresentation.js'
 import {
   bindServiceOptionsToDocument,
   documentNeedsServiceOptions,
@@ -373,6 +374,7 @@ const rollbackPermissionCopy = computed(() => rollbackPermissionItems.value.leng
   })
   : t('plugins.detail.rollbackNoPermissions'))
 const pluginName = computed(() => detail.value?.package?.manifest?.name || detail.value?.plugin?.plugin_id || '')
+const detailVisual = computed(() => pluginVisual(detail.value))
 const confirmName = computed(() => {
   if (confirmDialog.value.action === 'delete-instance') return selectedInstance.value?.id || ''
   if (confirmDialog.value.action === 'delete-entry') return sanitizePluginText(confirmDialog.value.entry?.frontend_url || '')
@@ -1050,7 +1052,11 @@ async function retryAgent(status) {
           <RouterLink to="/plugins" class="back-link">{{ t('plugins.detail.backToList') }}</RouterLink>
         </template>
         <template #leading>
-          <span class="plugin-detail-icon" aria-hidden="true"><span class="i-ph-puzzle-piece"></span></span>
+          <span
+            class="plugin-detail-icon"
+            :class="`plugin-detail-icon--${detailVisual.tone}`"
+            aria-hidden="true"
+          ><span :class="detailVisual.icon"></span></span>
         </template>
         <template #badge>
           <BaseBadge :tone="lifecycleTone" size="sm" dot>{{ lifecycleLabel }}</BaseBadge>
@@ -1213,7 +1219,10 @@ async function retryAgent(status) {
                       :href="publishedEntryHref(entry)"
                       target="_blank"
                       rel="noopener noreferrer"
-                    >{{ sanitizePluginText(entry.frontend_url) }}</a>
+                    >
+                      <span>{{ sanitizePluginText(entry.frontend_url) }}</span>
+                      <span class="i-ph-arrow-square-out plugin-http-entry__url-icon" aria-hidden="true"></span>
+                    </a>
                     <strong v-else class="plugin-http-entry__url">{{ sanitizePluginText(entry.frontend_url) }}</strong>
                     <div class="plugin-http-entry__meta">
                       <BaseBadge :tone="entry.enabled ? 'success' : 'neutral'" size="sm" dot>
@@ -1378,14 +1387,16 @@ async function retryAgent(status) {
               </section>
             </div>
             <div v-if="selectedInstance" class="instance-facts">
-              <span>{{ t('plugins.detail.configVersionLabel', { version: selectedInstance.config_version }) }}</span>
-              <template v-if="!hasDeclaredFaceProjection">
-                <span>{{ t('plugins.detail.targetLabel', { targets: instanceTargetLabels(selectedInstance) }) }}</span>
-                <span>{{ t('plugins.detail.statusLabel', { status: localManagementStateLabel(selectedInstance) }) }}</span>
-              </template>
-              <span v-if="selectedInstance.bindings?.length" class="instance-facts__bindings" data-test="plugin-instance-bindings-count">
-                {{ t('plugins.detail.boundServicesLabel', { count: selectedInstance.bindings.length }) }}
-              </span>
+              <div class="instance-facts__chips">
+                <span class="instance-facts__chip">{{ t('plugins.detail.configVersionLabel', { version: selectedInstance.config_version }) }}</span>
+                <template v-if="!hasDeclaredFaceProjection">
+                  <span class="instance-facts__chip">{{ t('plugins.detail.targetLabel', { targets: instanceTargetLabels(selectedInstance) }) }}</span>
+                  <span class="instance-facts__chip instance-facts__chip--status">{{ t('plugins.detail.statusLabel', { status: localManagementStateLabel(selectedInstance) }) }}</span>
+                </template>
+                <span v-if="selectedInstance.bindings?.length" class="instance-facts__bindings" data-test="plugin-instance-bindings-count">
+                  {{ t('plugins.detail.boundServicesLabel', { count: selectedInstance.bindings.length }) }}
+                </span>
+              </div>
               <div v-if="canWrite" class="instance-actions">
                 <BaseButton v-if="!formEmpty" variant="secondary" size="sm" @click="openConfigModal">{{ t('plugins.detail.editConfig') }}</BaseButton>
                 <BaseButton
@@ -1648,6 +1659,21 @@ async function retryAgent(status) {
   background: var(--gradient-accent-soft, var(--color-primary-50));
   color: var(--color-primary);
   font-size: 1.375rem;
+}
+
+.plugin-detail-icon--warning {
+  background: var(--color-warning-50, var(--color-warning-subtle));
+  color: var(--color-warning-text, var(--color-warning));
+}
+
+.plugin-detail-icon--success {
+  background: var(--color-success-50, var(--color-success-subtle));
+  color: var(--color-success-text, var(--color-success));
+}
+
+.plugin-detail-icon--info {
+  background: color-mix(in srgb, var(--color-info, var(--color-primary)) 12%, transparent);
+  color: var(--color-info, var(--color-primary));
 }
 
 .plugin-detail-summary {
@@ -1961,6 +1987,9 @@ async function retryAgent(status) {
   flex: 1 1 16rem;
 }
 .plugin-http-entry__url {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   min-width: 0;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
@@ -1970,7 +1999,13 @@ async function retryAgent(status) {
   text-decoration: none;
   line-height: 1.35;
 }
-a.plugin-http-entry__url:hover {
+.plugin-http-entry__url-icon {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  color: var(--color-text-tertiary);
+}
+a.plugin-http-entry__url:hover,
+a.plugin-http-entry__url:hover .plugin-http-entry__url-icon {
   color: var(--color-primary);
 }
 .plugin-http-entry__meta {
@@ -2042,12 +2077,44 @@ a.plugin-http-entry__url:hover {
 .plugin-section-heading { display: flex; align-items: start; justify-content: space-between; gap: var(--space-4); }
 .plugin-section-heading > div { display: grid; gap: var(--space-1); }
 .plugin-section-heading p { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
-.instance-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); }
-.instance-facts__bindings {
-  padding: 0.14rem 0.55rem;
-  border-radius: var(--radius-full);
+.instance-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3-5, 0.875rem);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.instance-facts__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.instance-facts__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.6rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+.instance-facts__chip--status {
+  color: var(--color-text-primary);
+}
+.instance-facts__bindings {
+  padding: 0.18rem 0.6rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
 }

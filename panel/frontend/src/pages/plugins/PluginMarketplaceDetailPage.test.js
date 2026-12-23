@@ -365,4 +365,17 @@ describe('PluginMarketplaceDetailPage', () => {
     expect(summaryPermissions.text()).toContain('dns.manage')
   })
 
+  it('supports pre-inspecting permissions on demand before installing', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(mocks.fetchPluginPackageDetail).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="marketplace-detail-inspect-permissions"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.fetchPluginPackageDetail).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.permission-review .permission-list').text()).toContain('http.inspect')
+    expect(wrapper.find('.modal-stub').exists()).toBe(false)
+  })
+
 })

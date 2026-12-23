@@ -6,24 +6,9 @@ import { sanitizePluginText } from '../api/pluginSecurity'
 import { messageStore } from '../stores/messages'
 import { formatPanelDateTime } from '../utils/panelDateTime.js'
 import { pluginOperationKindLabel } from '../utils/pluginOperationLabels.js'
-import { locale } from '../i18n/index.js'
+import { t } from '../i18n/index.js'
 
-function isEn() {
-  return locale.value === 'en-US'
-}
-
-const downloadStepsZh = [
-  { id: 'connect', label: '连接市场源' },
-  { id: 'download', label: '下载签名包' },
-  { id: 'verify', label: '校验完整性' },
-  { id: 'permissions', label: '读取权限' }
-]
-const downloadStepsEn = [
-  { id: 'connect', label: 'Connect to marketplace source' },
-  { id: 'download', label: 'Download signed package' },
-  { id: 'verify', label: 'Verify integrity' },
-  { id: 'permissions', label: 'Read permissions' }
-]
+const DOWNLOAD_STEP_IDS = ['connect', 'download', 'verify', 'permissions']
 
 export function sourceQueryValue(source) {
   if (Array.isArray(source)) return String(source[0] || '').trim()
@@ -60,7 +45,7 @@ export function pluginTitle(item) {
   if (name) return name
   const id = String(plugin.id || '').trim()
   if (id) return id
-  return isEn() ? 'Untitled Plugin' : '未命名插件'
+  return t('plugins.marketplace.catalog.untitled')
 }
 
 export function pluginBlurb(item) {
@@ -68,8 +53,9 @@ export function pluginBlurb(item) {
 }
 
 export function sourceKindLabel(kind) {
-  if (isEn()) return kind === 'official' ? 'Official' : 'Custom'
-  return kind === 'official' ? '官方来源' : '非官方来源'
+  return kind === 'official'
+    ? t('plugins.common.officialSource')
+    : t('plugins.common.unofficialSource')
 }
 
 export function sourceName(sourceItem) {
@@ -154,7 +140,10 @@ export function useMarketplaceCatalog() {
   const packageDetailCache = new Map()
   let downloadTimer = 0
 
-  const downloadSteps = computed(() => (isEn() ? downloadStepsEn : downloadStepsZh))
+  const downloadSteps = computed(() => DOWNLOAD_STEP_IDS.map((id) => ({
+    id,
+    label: t(`plugins.marketplace.catalog.steps.${id}`)
+  })))
   const downloadPhase = computed(() => {
     if (detailPrepared.value && !detailLoading.value) return 'ready'
     if (downloadElapsedSec.value < 2) return 'connect'
@@ -177,27 +166,22 @@ export function useMarketplaceCatalog() {
         : 'pending'
   })))
   const downloadPhaseLabel = computed(() => {
-    const en = isEn()
-    if (downloadPhase.value === 'connect') return en ? 'Connecting to marketplace source' : '正在连接市场源'
+    if (downloadPhase.value === 'connect') return t('plugins.marketplace.catalog.phaseConnect')
     if (downloadPhase.value === 'download') {
       const size = packageSizeLabel(selected.value)
-      if (en) return size ? `Downloading signed package (~${size})` : 'Downloading signed package'
-      return size ? `正在下载签名包（约 ${size}）` : '正在下载签名包'
+      return size
+        ? t('plugins.marketplace.catalog.phaseDownloadSize', { size })
+        : t('plugins.marketplace.catalog.phaseDownload')
     }
-    if (downloadPhase.value === 'verify') return en ? 'Verifying signature and integrity' : '正在校验签名与完整性'
-    if (downloadPhase.value === 'permissions') return en ? 'Parsing required permissions' : '正在解析所需权限'
-    return en ? 'Signed package ready' : '签名包已就绪'
+    if (downloadPhase.value === 'verify') return t('plugins.marketplace.catalog.phaseVerify')
+    if (downloadPhase.value === 'permissions') return t('plugins.marketplace.catalog.phasePermissions')
+    return t('plugins.marketplace.catalog.phaseReady')
   })
-  const downloadHint = computed(() => {
-    if (isEn()) {
-      return source.value.kind === 'official'
-        ? 'Initial download may take a minute or two. You can confirm installation once verified.'
-        : 'Downloading and verifying the signed package. Required permissions will appear once complete.'
-    }
-    return source.value.kind === 'official'
-      ? '首次下载可能需要一两分钟，校验完成后可确认安装。'
-      : '正在下载并校验签名包，完成后会显示所需权限。'
-  })
+  const downloadHint = computed(() => (
+    source.value.kind === 'official'
+      ? t('plugins.marketplace.catalog.hintOfficial')
+      : t('plugins.marketplace.catalog.hintCustom')
+  ))
 
   const source = computed(() => selected.value?.source || {})
   const installedPlugin = computed(() => installed.value.find((item) => item.plugin_id === selected.value?.plugin.id))
@@ -230,50 +214,31 @@ export function useMarketplaceCatalog() {
   const pluginPurpose = computed(() => {
     const description = sanitizePluginText(detail.value?.manifest?.description || '').trim()
     if (description) return description
-    if (isEn()) {
-      return hasHTTPBackend.value
-        ? 'After installing, deploy the plugin to a node and set an entry domain to publish.'
-        : 'After installing, deploy the plugin to a node to use it there.'
-    }
     return hasHTTPBackend.value
-      ? '安装后把插件部署到一个节点，再填写一条入口域名即可发布。'
-      : '安装后把插件部署到一个节点即可在该节点上使用。'
+      ? t('plugins.marketplace.catalog.purposeHttp')
+      : t('plugins.marketplace.catalog.purposeOther')
   })
   const nextStepHint = computed(() => {
-    if (isEn()) {
-      if (hasPendingOperation()) return `${pendingOperationLabel.value} is in progress. Check progress and wait for completion before installing or updating.`
-      if (alreadyInstalled.value) {
-        return hasHTTPBackend.value
-          ? 'Current version is installed. Next: open details to deploy or publish an entry domain.'
-          : 'Current version is installed. Next: open details to deploy.'
-      }
-      if (isUpgrade.value) {
-        return hasHTTPBackend.value
-          ? 'Upgrading opens details. Next: deploy to a node and publish a domain.'
-          : 'Upgrading opens details. Next: deploy to a node.'
-      }
-      return hasHTTPBackend.value
-        ? 'Installing opens details. Next: deploy to a node and configure an entry domain.'
-        : 'Installing opens details. Next: deploy to a node.'
+    if (hasPendingOperation()) {
+      return t('plugins.marketplace.catalog.nextPending', { label: pendingOperationLabel.value })
     }
-    if (hasPendingOperation()) return `${pendingOperationLabel.value}正在处理，可查看进度；结束后再安装或更新。`
     if (alreadyInstalled.value) {
       return hasHTTPBackend.value
-        ? '当前版本已安装。下一步：打开详情继续部署，或在已部署后发布域名。'
-        : '当前版本已安装。下一步：打开详情继续部署。'
+        ? t('plugins.marketplace.catalog.nextInstalledHttp')
+        : t('plugins.marketplace.catalog.nextInstalledOther')
     }
     if (isUpgrade.value) {
       return hasHTTPBackend.value
-        ? '升级后会进入详情。下一步：部署到一个节点并发布域名。'
-        : '升级后会进入详情。下一步：部署到一个节点。'
+        ? t('plugins.marketplace.catalog.nextUpgradeHttp')
+        : t('plugins.marketplace.catalog.nextUpgradeOther')
     }
     return hasHTTPBackend.value
-      ? '安装后会进入详情。下一步：部署到一个节点并填写入口域名发布。'
-      : '安装后会进入详情。下一步：部署到一个节点。'
+      ? t('plugins.marketplace.catalog.nextInstallHttp')
+      : t('plugins.marketplace.catalog.nextInstallOther')
   })
 
   const catalogUpdatedLabel = computed(() => {
-    const fallback = isEn() ? 'Not updated yet' : '尚未更新'
+    const fallback = t('plugins.marketplace.catalog.notUpdatedYet')
     if (!lastCatalogCompletedAt.value) return fallback
     const formatted = formatPanelDateTime(lastCatalogCompletedAt.value, '')
     return formatted || fallback
@@ -341,15 +306,15 @@ export function useMarketplaceCatalog() {
         catalogSources.value.map((sourceItem) => fetchRepositoryContents(sourceItem.id))
       )
       packages.value = packagesFromContents(catalogSources.value, contentResults, packages.value)
-      const colon = isEn() ? ': ' : '：'
-      const sep = isEn() ? '; ' : '；'
-      const catalogFallback = isEn() ? 'Failed to load catalog' : '读取目录失败'
+      const colon = t('plugins.marketplace.catalog.colon')
+      const sep = t('plugins.marketplace.catalog.semicolon')
+      const catalogFallback = t('plugins.marketplace.catalog.catalogLoadFailed')
       error.value = contentResults.flatMap((result, index) => result.status === 'rejected'
         ? [`${catalogSources.value[index].name || catalogSources.value[index].id}${colon}${sanitizePluginText(result.reason?.message || catalogFallback)}`]
         : []).join(sep)
     } catch (cause) {
       error.value = sanitizePluginText(
-        cause?.message || (isEn() ? 'Failed to load plugin marketplace. Please retry.' : '读取插件市场失败，请重试。')
+        cause?.message || t('plugins.marketplace.catalog.marketLoadFailed')
       )
     } finally {
       loading.value = false
@@ -368,7 +333,7 @@ export function useMarketplaceCatalog() {
           rememberCatalogCompletedAt(sourceList)
         } catch (cause) {
           messageStore.error(sanitizePluginText(
-            cause?.message || (isEn() ? 'Failed to load repository sources' : '读取仓库源失败')
+            cause?.message || t('plugins.marketplace.catalog.sourcesLoadFailed')
           ))
           return
         }
@@ -382,16 +347,16 @@ export function useMarketplaceCatalog() {
         const sourceItem = sourceList[index]
         failures.push({
           id: sourceItem?.id,
-          name: sourceItem?.name || sourceItem?.id || (isEn() ? 'Repository source' : '仓库源'),
+          name: sourceItem?.name || sourceItem?.id || t('plugins.marketplace.catalog.repositorySource'),
           message: sanitizePluginText(
-            result.reason?.message || (isEn() ? 'Failed to refresh repository source' : '刷新仓库源失败')
+            result.reason?.message || t('plugins.marketplace.catalog.sourceRefreshFailed')
           )
         })
       })
       await load({ silent: true })
       if (failures.length) {
-        const colon = isEn() ? ': ' : '：'
-        const sep = isEn() ? '; ' : '；'
+        const colon = t('plugins.marketplace.catalog.colon')
+        const sep = t('plugins.marketplace.catalog.semicolon')
         messageStore.error(failures.map((item) => `${item.name}${colon}${item.message}`).join(sep))
         return
       }
@@ -399,7 +364,7 @@ export function useMarketplaceCatalog() {
         messageStore.error(error.value)
         return
       }
-      if (sourceList.length) messageStore.success(isEn() ? 'Marketplace catalog updated' : '市场目录已更新')
+      if (sourceList.length) messageStore.success(t('plugins.marketplace.catalog.catalogUpdated'))
     } finally {
       catalogRefreshing.value = false
     }
@@ -464,7 +429,7 @@ export function useMarketplaceCatalog() {
       if (!String(item?.plugin?.sha256 || '').startsWith('preview-')) {
         actionError.value = humanLoadError(
           cause,
-          isEn() ? 'Failed to load signed package details' : '读取签名包详情失败'
+          t('plugins.marketplace.catalog.packageDetailFailed')
         )
         if (!confirmVisible.value) messageStore.error(actionError.value)
       }
@@ -518,16 +483,10 @@ export function useMarketplaceCatalog() {
 
   function installedStatus(item) {
     const code = installedStatusCode(item)
-    if (isEn()) {
-      if (code === 'not_installed') return 'Not Installed'
-      if (code === 'pending') return 'In Progress'
-      if (code === 'upgrade') return 'Update Available'
-      return 'Installed'
-    }
-    if (code === 'not_installed') return '未安装'
-    if (code === 'pending') return '处理中'
-    if (code === 'upgrade') return '可升级'
-    return '已安装'
+    if (code === 'not_installed') return t('plugins.marketplace.catalog.statusNotInstalled')
+    if (code === 'pending') return t('plugins.marketplace.catalog.statusPending')
+    if (code === 'upgrade') return t('plugins.marketplace.catalog.statusUpgrade')
+    return t('plugins.marketplace.catalog.statusInstalled')
   }
 
   function statusTone(item) {
@@ -566,63 +525,40 @@ export function useMarketplaceCatalog() {
   }
 
   function humanLoadError(cause, fallback, stage = 'download') {
-    const en = isEn()
     const raw = sanitizePluginText(cause?.message || fallback)
     if (isMarketplaceBusyMessage(raw)) {
-      return en
-        ? 'The marketplace catalog just refreshed or is refreshing. This plugin is fine—please try updating again shortly.'
-        : '市场目录刚刷新或正在刷新。这个插件本身正常，请稍后重新点升级。'
+      return t('plugins.marketplace.catalog.errors.marketBusy')
     }
     if (isPendingConflictMessage(raw) || (cause?.status === 409 && hasPendingOperation())) {
       if (isPendingSameUpgrade()) {
-        return en
-          ? 'An upgrade is already in progress for this plugin. Open details to check progress without submitting again.'
-          : '这个插件已有升级在进行。打开详情查看进度，不用重复提交。'
+        return t('plugins.marketplace.catalog.errors.pendingSameUpgrade')
       }
       if (hasPendingOperation()) {
-        return en
-          ? 'This plugin has an unfinished operation. Check its progress, refresh status once finished, and try again.'
-          : '这个插件还有未完成的操作。请查看进度，结束后刷新状态再继续。'
+        return t('plugins.marketplace.catalog.errors.pendingOther')
       }
-      return en
-        ? 'The server reported an unfinished operation. Refresh status and retry.'
-        : '服务端报告有操作尚未结束。请刷新状态后重试。'
+      return t('plugins.marketplace.catalog.errors.pendingServer')
     }
     if (cause?.status === 409 || /plugin state conflict/i.test(raw)) {
-      return en
-        ? 'Plugin state changed and this submission did not complete. Refresh status and retry.'
-        : '插件状态已变化，这次没有提交成功。请刷新状态后重试。'
+      return t('plugins.marketplace.catalog.errors.stateConflict')
     }
     if (/timeout|timed out|exceeded|econnaborted/i.test(raw)) {
       if (stage === 'submit') {
-        return en
-          ? 'Timed out waiting for submission result. Refresh status to check whether it succeeded before retrying.'
-          : '等待提交结果超时。请刷新状态确认操作是否已提交，再决定是否重试。'
+        return t('plugins.marketplace.catalog.errors.submitTimeout')
       }
-      return en
-        ? 'Timed out loading plugin package. Installing requires downloading and verifying the signed package—check outbound network or HTTP proxy and retry.'
-        : '读取插件包超时。安装前需要下载并校验签名包，请检查出站网络或 HTTP 代理后重试。'
+      return t('plugins.marketplace.catalog.errors.downloadTimeout')
     }
     if (/status code 5\d\d|network error|failed to fetch/i.test(raw)) {
-      return en
-        ? 'Temporarily unable to reach the server. Please retry later.'
-        : '暂时连不上服务，请稍后重试。'
+      return t('plugins.marketplace.catalog.errors.serverUnreachable')
     }
     return raw
   }
 
   function cardActionLabel(item) {
     const code = installedStatusCode(item)
-    if (isEn()) {
-      if (code === 'upgrade') return 'Update'
-      if (code === 'installed') return 'Open'
-      if (code === 'pending') return 'Progress'
-      return 'Install'
-    }
-    if (code === 'upgrade') return '更新'
-    if (code === 'installed') return '打开'
-    if (code === 'pending') return '查看进度'
-    return '安装'
+    if (code === 'upgrade') return t('plugins.marketplace.catalog.actionUpdate')
+    if (code === 'installed') return t('plugins.marketplace.catalog.actionOpen')
+    if (code === 'pending') return t('plugins.marketplace.catalog.actionProgress')
+    return t('plugins.marketplace.catalog.actionInstall')
   }
 
   function tableActionClass(item) {
@@ -687,7 +623,7 @@ export function useMarketplaceCatalog() {
     } catch (cause) {
       if (confirmVisible.value && packageKey(selected.value) === key) {
         actionError.value = sanitizePluginText(
-          cause?.message || (isEn() ? 'Failed to refresh plugin status. Please retry.' : '刷新插件状态失败，请重试。')
+          cause?.message || t('plugins.marketplace.catalog.statusRefreshFailed')
         )
       }
     } finally {
@@ -740,13 +676,12 @@ export function useMarketplaceCatalog() {
       const result = shouldUpgrade ? await upgradePlugin(pluginID, selection) : await installPlugin(selection)
       confirmVisible.value = false
       actionError.value = ''
-      const en = isEn()
       messageStore.success(
         result?.pending_operation_id
-          ? (en ? 'Operation submitted. View progress in details.' : '操作已提交，可在详情查看进度')
+          ? t('plugins.marketplace.catalog.submittedPending')
           : shouldUpgrade
-            ? (en ? 'Plugin upgraded' : '插件已升级')
-            : (en ? 'Plugin installed' : '插件已安装')
+            ? t('plugins.marketplace.catalog.upgraded')
+            : t('plugins.marketplace.catalog.installedSuccess')
       )
       await router.push(`/plugins/${encodeURIComponent(pluginID)}`)
     } catch (cause) {
@@ -755,7 +690,7 @@ export function useMarketplaceCatalog() {
       const pending = hasPendingOperation() && (isPendingConflictMessage(cause?.message) || cause?.status === 409)
       actionError.value = pending
         ? ''
-        : humanLoadError(cause, isEn() ? 'Failed to submit plugin package' : '提交插件包失败', 'submit')
+        : humanLoadError(cause, t('plugins.marketplace.catalog.submitFailed'), 'submit')
     } finally {
       actionBusy.value = false
     }
@@ -801,6 +736,7 @@ export function useMarketplaceCatalog() {
     nextStepHint,
     load,
     refreshCatalog,
+    preparePackageDetail,
     showCatalogItem,
     startCardAction,
     cancelConfirm,

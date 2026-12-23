@@ -1074,4 +1074,52 @@ describe('PluginMarketplacePage', () => {
     expect(inspectWrapper.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
     expect(inspectWrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
+
+  it('filters by capability category, sorts packages, and supports pre-inspecting permissions in the inspect modal', async () => {
+    const httpPkg = {
+      ...entry,
+      id: 'official.emby',
+      name: 'Emby 助手',
+      capabilities: ['http.backend-provider'],
+      runtime: { kind: 'rpc-service', host_scope: 'agent' },
+      blob_size: 4000,
+      sha256: '1'.repeat(64)
+    }
+    const wafPkg = {
+      ...entry,
+      id: 'official.waf',
+      name: 'Alpha WAF',
+      capabilities: ['http.waf'],
+      runtime: { kind: 'wasm-policy', host_scope: 'agent' },
+      blob_size: 1000,
+      sha256: '2'.repeat(64)
+    }
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [httpPkg, wafPkg], directPlugin: null })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await openFilters(wrapper)
+    await wrapper.get('[data-test="marketplace-category-filter"]').setValue('security')
+    expect(packageItems(wrapper)).toHaveLength(1)
+    expect(wrapper.find('[data-test="marketplace-package-official.waf"]').exists()).toBe(true)
+    expect(routeState.query).toEqual({ category: 'security' })
+
+    await wrapper.get('[data-testid="filter-chip-category"] button').trigger('click')
+    expect(packageItems(wrapper)).toHaveLength(2)
+
+    await openFilters(wrapper)
+    await wrapper.get('[data-test="marketplace-sort-filter"]').setValue('name')
+    expect(wrapper.findAll('.marketplace-name-button').map((el) => el.text())).toEqual(['Alpha WAF', 'Emby 助手'])
+    expect(routeState.query).toEqual({ sort: 'name' })
+
+    // Open inspect modal and pre-inspect permissions on demand without opening confirm modal.
+    await wrapper.get('[data-test="marketplace-package-official.waf"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginPackageDetail).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="marketplace-inspect-permissions"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginPackageDetail).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-test="marketplace-inspect-modal"] .permission-list').text()).toContain('http.inspect')
+    expect(wrapper.find('[data-test="marketplace-confirm-modal"]').exists()).toBe(false)
+  })
 })

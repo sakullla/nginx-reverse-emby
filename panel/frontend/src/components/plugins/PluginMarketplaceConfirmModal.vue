@@ -42,6 +42,10 @@ const modalTitle = computed(() => {
   return state.isUpgrade ? t('plugins.marketplace.confirm.titleUpgrade') : t('plugins.marketplace.confirm.titleInstall')
 })
 
+const modalSubtitle = computed(() => (
+  state.hasPendingDetailLink ? state.pluginTitle(state.selected) : ''
+))
+
 const submitLabel = computed(() => {
   if (state.actionBusy) return t('plugins.common.submitting')
   if (state.detailLoading) return t('plugins.common.downloading')
@@ -59,7 +63,7 @@ const submitLabel = computed(() => {
   <BaseModal
     :model-value="state.confirmVisible"
     :title="modalTitle"
-    :subtitle="state.pluginTitle(state.selected)"
+    :subtitle="modalSubtitle"
     size="sm"
     fit-content-on-mobile
     :close-on-click-modal="!state.actionBusy"

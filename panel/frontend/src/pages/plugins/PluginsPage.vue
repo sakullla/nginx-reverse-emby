@@ -21,6 +21,7 @@ import ListPagination from '../../components/common/ListPagination.vue'
 import ViewToggle from '../../components/common/ViewToggle.vue'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
+import { pluginVisual } from '../../utils/pluginPresentation.js'
 
 const PAGE_SIZE = 20
 
@@ -79,6 +80,7 @@ const plugins = ref([])
 const uiRoutes = ref([])
 const loadPluginUIRoutes = usePluginUIRoutesLoader()
 const detailFailureCount = ref(0)
+const updatesOnly = ref(false)
 const page = ref(1)
 let loadSequence = 0
 
@@ -86,9 +88,23 @@ function setTaskFilter(value) {
   setUrlFilter('status', String(value ?? ''), { immediate: true })
 }
 
+function toggleUpdatesOnly(nextValue) {
+  updatesOnly.value = typeof nextValue === 'boolean' ? nextValue : !updatesOnly.value
+  page.value = 1
+}
+
+function removeFilterChip(key) {
+  if (key === 'updates') {
+    updatesOnly.value = false
+    return
+  }
+  setTaskFilter('')
+}
+
 function clearFilters() {
   setUrlFilter('q', '', { immediate: true })
   setUrlFilter('status', '', { immediate: true })
+  updatesOnly.value = false
   page.value = 1
 }
 
@@ -301,6 +317,25 @@ function formatVersionTag(version) {
   return /^v/i.test(text) ? text : `v${text}`
 }
 
+function displayVersion(version) {
+  const text = String(version || '').trim()
+  if (!text || text === '—') return '—'
+  return formatVersionTag(text)
+}
+
+function quickActionLabel(item) {
+  switch (pluginTaskStatus(item)) {
+    case 'undeployed':
+      return t('plugins.list.quickActions.deploy')
+    case 'unpublished':
+      return t('plugins.list.quickActions.publish')
+    case 'abnormal':
+      return t('plugins.list.quickActions.inspect')
+    default:
+      return t('plugins.list.quickActions.details')
+  }
+}
+
 function availableUpdateHref(item) {
   const update = item?.available_update
   const pluginID = String(item?.plugin_id || '').trim()
@@ -375,16 +410,55 @@ const taskStatusOptionsWithCounts = computed(() => {
   }))
 })
 
+const overviewStats = computed(() => {
+  let available = 0
+  let undeployed = 0
+  let unpublished = 0
+  let abnormal = 0
+  let updates = 0
+  for (const item of plugins.value) {
+    const status = pluginTaskStatus(item)
+    if (status === 'available') available += 1
+    else if (status === 'undeployed') undeployed += 1
+    else if (status === 'unpublished') unpublished += 1
+    else if (status === 'abnormal') abnormal += 1
+    if (item.available_update) updates += 1
+  }
+  return {
+    total: plugins.value.length,
+    available,
+    attention: undeployed + unpublished + abnormal,
+    attentionTarget: abnormal > 0 ? 'abnormal' : (unpublished > 0 ? 'unpublished' : 'undeployed'),
+    updates
+  }
+})
+
+function focusAttentionStatus() {
+  if (!overviewStats.value.attention) return
+  updatesOnly.value = false
+  const target = overviewStats.value.attentionTarget
+  setTaskFilter(taskFilter.value === target ? '' : target)
+}
+
 const filterChips = computed(() => {
+  const chips = []
   const status = taskFilter.value
-  if (!status) return []
-  return [{ key: 'status', label: t('plugins.list.statusChip', { label: taskStatusLabel(status) }) }]
+  if (status) {
+    chips.push({ key: 'status', label: t('plugins.list.statusChip', { label: taskStatusLabel(status) }) })
+  }
+  if (updatesOnly.value) {
+    chips.push({ key: 'updates', label: t('plugins.list.updatesChip') })
+  }
+  return chips
 })
 
 const filteredPlugins = computed(() => {
   const task = taskFilter.value
-  if (!task) return searchFilteredPlugins.value
-  return searchFilteredPlugins.value.filter((item) => pluginTaskStatus(item) === task)
+  return searchFilteredPlugins.value.filter((item) => {
+    if (task && pluginTaskStatus(item) !== task) return false
+    if (updatesOnly.value && !item.available_update) return false
+    return true
+  })
 })
 
 const pagedPlugins = computed(() => {
@@ -392,7 +466,7 @@ const pagedPlugins = computed(() => {
   return filteredPlugins.value.slice(start, start + PAGE_SIZE)
 })
 
-watch([searchQuery, taskFilter], () => {
+watch([searchQuery, taskFilter, updatesOnly], () => {
   page.value = 1
 })
 
@@ -519,6 +593,87 @@ function openDetail(item) {
       </template>
     </PageHeader>
 
+    <section
+      v-if="!loading && !error && plugins.length"
+      class="plugins-summary"
+      :aria-label="t('plugins.list.summary.aria')"
+      data-test="plugins-summary-bar"
+    >
+      <button
+        type="button"
+        class="plugins-summary__item"
+        :class="{ 'is-active': !taskFilter && !updatesOnly }"
+        data-test="plugins-summary-total"
+        @click="clearFilters"
+      >
+        <span class="plugins-summary__label">{{ t('plugins.list.summary.total') }}</span>
+        <strong class="plugins-summary__value">{{ overviewStats.total }}</strong>
+      </button>
+      <button
+        type="button"
+        class="plugins-summary__item plugins-summary__item--success"
+        :class="{ 'is-active': taskFilter === 'available' && !updatesOnly }"
+        data-test="plugins-summary-available"
+        @click="updatesOnly = false; setTaskFilter(taskFilter === 'available' ? '' : 'available')"
+      >
+        <span class="plugins-summary__label">{{ t('plugins.list.summary.available') }}</span>
+        <strong class="plugins-summary__value">{{ overviewStats.available }}</strong>
+      </button>
+      <button
+        type="button"
+        class="plugins-summary__item plugins-summary__item--attention"
+        :class="{
+          'is-active': ['abnormal', 'unpublished', 'undeployed'].includes(taskFilter) && !updatesOnly,
+          'is-muted': overviewStats.attention === 0
+        }"
+        :disabled="overviewStats.attention === 0"
+        data-test="plugins-summary-attention"
+        @click="focusAttentionStatus"
+      >
+        <span class="plugins-summary__label">{{ t('plugins.list.summary.attention') }}</span>
+        <strong class="plugins-summary__value">{{ overviewStats.attention }}</strong>
+      </button>
+      <button
+        type="button"
+        class="plugins-summary__item plugins-summary__item--warning"
+        :class="{ 'is-active': updatesOnly, 'is-muted': overviewStats.updates === 0 }"
+        :disabled="overviewStats.updates === 0"
+        data-test="plugins-summary-updates"
+        @click="toggleUpdatesOnly()"
+      >
+        <span class="plugins-summary__label">{{ t('plugins.list.summary.updates') }}</span>
+        <strong class="plugins-summary__value">{{ overviewStats.updates }}</strong>
+      </button>
+    </section>
+
+    <BaseCallout
+      v-if="!loading && !error && overviewStats.updates > 0 && !updatesOnly"
+      tone="warning"
+      compact
+      class="plugins-updates-banner"
+      data-test="plugins-updates-banner"
+    >
+      {{ t('plugins.list.summary.updateBanner', { count: overviewStats.updates }) }}
+      <template #actions>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          data-test="plugins-filter-updates-btn"
+          @click="toggleUpdatesOnly(true)"
+        >
+          {{ t('plugins.list.summary.filterUpdates') }}
+        </BaseButton>
+        <BaseButton
+          variant="ghost"
+          size="sm"
+          to="/plugins/marketplace?status=updates"
+          data-test="plugins-open-marketplace-updates"
+        >
+          {{ t('plugins.list.summary.openUpdatesInMarket') }}
+        </BaseButton>
+      </template>
+    </BaseCallout>
+
     <FilterToolbar
       v-if="plugins.length"
       class="plugins-toolbar"
@@ -528,7 +683,7 @@ function openDetail(item) {
       :chips="filterChips"
       :filter-title="t('plugins.list.filtersTitle')"
       @update:search="searchQuery = $event"
-      @remove-chip="setTaskFilter('')"
+      @remove-chip="removeFilterChip"
       @clear-all="clearFilters"
     >
       <template #filters>
@@ -634,7 +789,13 @@ function openDetail(item) {
           @open="openDetail(item)"
         >
           <template #leading>
-            <span class="i-ph-puzzle-piece" aria-hidden="true"></span>
+            <span
+              class="plugin-leading-icon"
+              :class="`plugin-leading-icon--${pluginVisual(item).tone}`"
+              aria-hidden="true"
+            >
+              <span :class="pluginVisual(item).icon"></span>
+            </span>
           </template>
           <template #badges>
             <BaseBadge
@@ -656,7 +817,7 @@ function openDetail(item) {
             >{{ opsSummary(item).text }}</span>
           </template>
           <template #meta>
-            <span class="plugin-row__version">{{ item.version }}</span>
+            <span class="plugin-row__version">{{ displayVersion(item.version) }}</span>
             <RouterLink
               v-if="item.available_update"
               class="plugin-update-link"
@@ -669,7 +830,7 @@ function openDetail(item) {
               {{ sourceLabel(item) }}
             </BaseBadge>
           </template>
-          <template v-if="item.first_published_url || manageHref(item)" #actions>
+          <template #actions>
             <a
               v-if="item.first_published_url"
               class="plugin-entry-link"
@@ -683,11 +844,18 @@ function openDetail(item) {
               <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
             </a>
             <a
-              v-else
+              v-else-if="manageHref(item)"
               class="btn btn--ghost btn--sm"
               :href="manageHref(item)"
               data-test="plugin-open-manage"
             >{{ t('plugins.common.openManagePage') }}</a>
+            <RouterLink
+              v-else
+              class="btn btn--ghost btn--sm plugin-quick-action"
+              :to="`/plugins/${encodeURIComponent(item.plugin_id)}`"
+              data-test="plugin-quick-action"
+              @click.stop
+            >{{ quickActionLabel(item) }}</RouterLink>
           </template>
         </ResourceRow>
       </ResourceList>
@@ -704,6 +872,13 @@ function openDetail(item) {
           @click="openDetail(item)"
         >
           <template #header-left>
+            <span
+              class="plugin-leading-icon plugin-leading-icon--card"
+              :class="`plugin-leading-icon--${pluginVisual(item).tone}`"
+              aria-hidden="true"
+            >
+              <span :class="pluginVisual(item).icon"></span>
+            </span>
             <RouterLink
               :to="`/plugins/${encodeURIComponent(item.plugin_id)}`"
               class="plugin-card__name"
@@ -722,7 +897,7 @@ function openDetail(item) {
             </BaseBadge>
           </template>
           <template #header-right>
-            <span class="plugin-row__version">{{ item.version }}</span>
+            <span class="plugin-row__version">{{ displayVersion(item.version) }}</span>
           </template>
           <p class="plugin-card__meta">{{ nextStepLabel(item) }}</p>
           <div v-if="opsSummary(item) || item.available_update" class="plugin-card__summary-row">
@@ -770,6 +945,13 @@ function openDetail(item) {
               data-test="plugin-open-manage"
               @click.stop
             >{{ t('plugins.common.openManagePage') }}</a>
+            <RouterLink
+              v-else
+              class="btn btn--ghost btn--sm plugin-quick-action plugin-card__end"
+              :to="`/plugins/${encodeURIComponent(item.plugin_id)}`"
+              data-test="plugin-quick-action"
+              @click.stop
+            >{{ quickActionLabel(item) }}</RouterLink>
           </template>
         </BaseListCard>
       </section>
@@ -794,6 +976,123 @@ function openDetail(item) {
 
 .plugins-page :deep(.page-header) {
   margin-bottom: 0;
+}
+
+.plugins-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.plugins-summary__item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-default),
+    background var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.plugins-summary__item:hover:not(:disabled) {
+  border-color: var(--color-border-default);
+  background: var(--color-bg-hover);
+}
+
+.plugins-summary__item:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.plugins-summary__item.is-active {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
+  background: var(--color-primary-50);
+}
+
+.plugins-summary__item.is-muted,
+.plugins-summary__item:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.plugins-summary__label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
+.plugins-summary__value {
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.plugins-summary__item--success .plugins-summary__value {
+  color: var(--color-success-text, var(--color-success));
+}
+
+.plugins-summary__item--attention:not(.is-muted) .plugins-summary__value {
+  color: var(--color-danger-text, var(--color-danger));
+}
+
+.plugins-summary__item--warning:not(.is-muted) .plugins-summary__value {
+  color: var(--color-warning-text, var(--color-warning));
+}
+
+.plugins-updates-banner {
+  margin: 0;
+}
+
+.plugin-leading-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: 1.05rem;
+}
+
+.plugin-leading-icon--card {
+  width: 1.85rem;
+  height: 1.85rem;
+  font-size: 1rem;
+}
+
+.plugin-leading-icon--warning {
+  background: var(--color-warning-50, var(--color-warning-subtle));
+  color: var(--color-warning-text, var(--color-warning));
+}
+
+.plugin-leading-icon--success {
+  background: var(--color-success-50, var(--color-success-subtle));
+  color: var(--color-success-text, var(--color-success));
+}
+
+.plugin-leading-icon--info {
+  background: color-mix(in srgb, var(--color-info, var(--color-primary)) 12%, transparent);
+  color: var(--color-info, var(--color-primary));
+}
+
+.plugin-quick-action {
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.plugin-quick-action:hover {
+  color: var(--color-primary);
 }
 
 .plugins-empty-actions {
@@ -1002,6 +1301,17 @@ function openDetail(item) {
 
 .plugin-card__end {
   margin-left: auto;
+}
+
+@media (max-width: 760px) {
+  .plugins-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .plugins-summary__item {
+    padding: var(--space-2-5, 0.625rem) var(--space-3);
+  }
 }
 
 @media (max-width: 640px) {

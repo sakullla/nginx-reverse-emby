@@ -21,6 +21,12 @@ import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
 import { useI18n } from '../../i18n/index.js'
+import {
+  packageSizeBytes,
+  pluginCategory,
+  pluginCategoryLabel,
+  pluginVisual
+} from '../../utils/pluginPresentation.js'
 
 const PAGE_SIZE = 20
 
@@ -44,6 +50,8 @@ const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
     q: { key: 'q', type: 'string', baseline: '' },
     status: { key: 'status', type: 'enum', values: ['all', 'installed', 'updates'], baseline: 'all' },
     source: { key: 'source', type: 'string', baseline: 'all' },
+    category: { key: 'category', type: 'enum', values: ['all', 'http', 'security', 'control', 'other'], baseline: 'all' },
+    sort: { key: 'sort', type: 'enum', values: ['default', 'updates', 'name', 'size'], baseline: 'default' }
   }
 })
 
@@ -60,6 +68,16 @@ const statusFilter = computed({
 const sourceFilter = computed({
   get: () => urlFilters.source || 'all',
   set: (value) => setUrlFilter('source', value, { immediate: true })
+})
+
+const categoryFilter = computed({
+  get: () => urlFilters.category || 'all',
+  set: (value) => setUrlFilter('category', value, { immediate: true })
+})
+
+const sortBy = computed({
+  get: () => urlFilters.sort || 'default',
+  set: (value) => setUrlFilter('sort', value, { immediate: true })
 })
 
 const page = ref(1)
@@ -87,6 +105,7 @@ const {
   catalogUpdatedLabel,
   load,
   refreshCatalog,
+  preparePackageDetail,
   showCatalogItem,
   startCardAction,
   isSelected,
@@ -204,21 +223,67 @@ const statusFilterOptions = computed(() => {
   ]
 })
 
-const filteredPackages = computed(() => (
+const categoryOptions = computed(() => {
+  const list = sourceAndQueryFilteredPackages.value
+  const counts = { all: list.length, http: 0, security: 0, control: 0, other: 0 }
+  for (const item of list) {
+    const cat = pluginCategory(item)
+    if (Object.hasOwn(counts, cat)) counts[cat] += 1
+  }
+  return [
+    { value: 'all', label: t('plugins.marketplace.categories.all'), count: counts.all },
+    { value: 'http', label: t('plugins.marketplace.categories.http'), count: counts.http },
+    { value: 'security', label: t('plugins.marketplace.categories.security'), count: counts.security },
+    { value: 'control', label: t('plugins.marketplace.categories.control'), count: counts.control },
+    { value: 'other', label: t('plugins.marketplace.categories.other'), count: counts.other }
+  ]
+})
+
+const sortOptions = computed(() => [
+  { value: 'default', label: t('plugins.marketplace.sorts.default') },
+  { value: 'updates', label: t('plugins.marketplace.sorts.updates') },
+  { value: 'name', label: t('plugins.marketplace.sorts.name') },
+  { value: 'size', label: t('plugins.marketplace.sorts.size') }
+])
+
+const statusAndCategoryFilteredPackages = computed(() => (
   sourceAndQueryFilteredPackages.value.filter((item) => {
     const code = installedStatusCode(item)
     if (statusFilter.value === 'installed' && code === 'not_installed') return false
     if (statusFilter.value === 'updates' && code !== 'upgrade') return false
+    if (categoryFilter.value !== 'all' && pluginCategory(item) !== categoryFilter.value) return false
     return true
   })
 ))
+
+const filteredPackages = computed(() => {
+  const list = statusAndCategoryFilteredPackages.value
+  const mode = sortBy.value
+  if (!mode || mode === 'default') return list
+  const copy = [...list]
+  if (mode === 'updates') {
+    const rank = (item) => {
+      const code = installedStatusCode(item)
+      if (code === 'upgrade') return 0
+      if (code === 'pending') return 1
+      if (code === 'not_installed') return item?.source?.kind === 'official' ? 2 : 3
+      return 4
+    }
+    copy.sort((a, b) => rank(a) - rank(b) || pluginTitle(a).localeCompare(pluginTitle(b)))
+  } else if (mode === 'name') {
+    copy.sort((a, b) => pluginTitle(a).localeCompare(pluginTitle(b)))
+  } else if (mode === 'size') {
+    copy.sort((a, b) => packageSizeBytes(b) - packageSizeBytes(a) || pluginTitle(a).localeCompare(pluginTitle(b)))
+  }
+  return copy
+})
 
 const pagedPackages = computed(() => {
   const start = (page.value - 1) * PAGE_SIZE
   return filteredPackages.value.slice(start, start + PAGE_SIZE)
 })
 
-watch([query, statusFilter, sourceFilter], () => {
+watch([query, statusFilter, sourceFilter, categoryFilter, sortBy], () => {
   page.value = 1
 })
 
@@ -231,6 +296,8 @@ function clearFilters() {
   setUrlFilter('q', '', { immediate: true })
   setUrlFilter('status', 'all', { immediate: true })
   setUrlFilter('source', 'all', { immediate: true })
+  setUrlFilter('category', 'all', { immediate: true })
+  setUrlFilter('sort', 'default', { immediate: true })
   page.value = 1
 }
 
@@ -243,14 +310,36 @@ const sourceChipLabel = computed(() => {
   return specificSourceOptions.value.find((option) => option.id === id)?.label || id
 })
 
-const filterChips = computed(() => (
-  sourceChipLabel.value
-    ? [{ key: 'source', label: t('plugins.marketplace.sourceChip', { label: sourceChipLabel.value }) }]
-    : []
-))
+const filterChips = computed(() => {
+  const chips = []
+  if (sourceChipLabel.value) {
+    chips.push({ key: 'source', label: t('plugins.marketplace.sourceChip', { label: sourceChipLabel.value }) })
+  }
+  if (categoryFilter.value !== 'all') {
+    chips.push({
+      key: 'category',
+      label: t('plugins.marketplace.categoryChip', { label: t(`plugins.marketplace.categories.${categoryFilter.value}`) })
+    })
+  }
+  if (sortBy.value !== 'default') {
+    chips.push({
+      key: 'sort',
+      label: t('plugins.marketplace.sortChip', { label: t(`plugins.marketplace.sorts.${sortBy.value}`) })
+    })
+  }
+  return chips
+})
 
 function removeChip(key) {
   if (key === 'source') sourceFilter.value = 'all'
+  else if (key === 'category') categoryFilter.value = 'all'
+  else if (key === 'sort') sortBy.value = 'default'
+}
+
+function onInspectPermissions() {
+  if (selected.value && !detailLoading.value && !actionBusy.value) {
+    void preparePackageDetail(selected.value)
+  }
 }
 
 function openMarketplaceInspect(item) {
@@ -284,7 +373,10 @@ function onRepositoriesUpdated() {
         <RouterLink to="/plugins" class="back-link">{{ t('plugins.marketplace.backToInstalled') }}</RouterLink>
       </template>
       <template #actions>
-        <span class="catalog-sync__time" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
+        <span class="catalog-sync">
+          <span class="i-ph-clock catalog-sync__icon" aria-hidden="true"></span>
+          <span class="catalog-sync__time" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
+        </span>
         <BaseButton
           variant="secondary"
           data-test="marketplace-catalog-refresh"
@@ -323,28 +415,64 @@ function onRepositoriesUpdated() {
       @clear-all="clearFilters"
     >
       <template #filters>
-        <label class="marketplace-source-filter">
-          <span class="marketplace-source-filter__label">{{ t('plugins.marketplace.sourceFilterAria') }}</span>
-          <select
-            v-model="sourceSelectValue"
-            class="marketplace-source-select"
-            :aria-label="t('plugins.marketplace.sourceFilterAria')"
-            data-test="marketplace-source-filter"
-          >
-            <option value="all">{{ t('plugins.marketplace.sourceAll', { count: sourceCounts.all }) }}</option>
-            <option value="official">{{ t('plugins.marketplace.sourceOfficial', { count: sourceCounts.official }) }}</option>
-            <option value="custom">{{ t('plugins.marketplace.sourceCustom', { count: sourceCounts.custom }) }}</option>
-            <optgroup v-if="specificSourceOptions.length" :label="t('plugins.marketplace.sourceGroupSpecific')">
+        <div class="marketplace-filter-stack">
+          <label class="marketplace-source-filter">
+            <span class="marketplace-source-filter__label">{{ t('plugins.marketplace.sourceFilterAria') }}</span>
+            <select
+              v-model="sourceSelectValue"
+              class="marketplace-source-select"
+              :aria-label="t('plugins.marketplace.sourceFilterAria')"
+              data-test="marketplace-source-filter"
+            >
+              <option value="all">{{ t('plugins.marketplace.sourceAll', { count: sourceCounts.all }) }}</option>
+              <option value="official">{{ t('plugins.marketplace.sourceOfficial', { count: sourceCounts.official }) }}</option>
+              <option value="custom">{{ t('plugins.marketplace.sourceCustom', { count: sourceCounts.custom }) }}</option>
+              <optgroup v-if="specificSourceOptions.length" :label="t('plugins.marketplace.sourceGroupSpecific')">
+                <option
+                  v-for="src in specificSourceOptions"
+                  :key="src.value"
+                  :value="src.value"
+                >
+                  {{ t('plugins.marketplace.sourceOption', { label: src.label, count: src.count }) }}
+                </option>
+              </optgroup>
+            </select>
+          </label>
+          <label class="marketplace-source-filter">
+            <span class="marketplace-source-filter__label">{{ t('plugins.marketplace.categoryFilterAria') }}</span>
+            <select
+              v-model="categoryFilter"
+              class="marketplace-source-select"
+              :aria-label="t('plugins.marketplace.categoryFilterAria')"
+              data-test="marketplace-category-filter"
+            >
               <option
-                v-for="src in specificSourceOptions"
-                :key="src.value"
-                :value="src.value"
+                v-for="cat in categoryOptions"
+                :key="cat.value"
+                :value="cat.value"
               >
-                {{ t('plugins.marketplace.sourceOption', { label: src.label, count: src.count }) }}
+                {{ t('plugins.marketplace.sourceOption', { label: cat.label, count: cat.count }) }}
               </option>
-            </optgroup>
-          </select>
-        </label>
+            </select>
+          </label>
+          <label class="marketplace-source-filter">
+            <span class="marketplace-source-filter__label">{{ t('plugins.marketplace.sortFilterAria') }}</span>
+            <select
+              v-model="sortBy"
+              class="marketplace-source-select"
+              :aria-label="t('plugins.marketplace.sortFilterAria')"
+              data-test="marketplace-sort-filter"
+            >
+              <option
+                v-for="opt in sortOptions"
+                :key="opt.value"
+                :value="opt.value"
+              >
+                {{ opt.label }}
+              </option>
+            </select>
+          </label>
+        </div>
       </template>
       <template #actions>
         <span class="marketplace-count" role="status">{{ t('plugins.marketplace.pluginsCount', { count: filteredPackages.length }) }}</span>
@@ -425,7 +553,13 @@ function onRepositoriesUpdated() {
             @open="openMarketplaceInspect(item)"
           >
             <template #leading>
-              <span class="i-ph-puzzle-piece" aria-hidden="true"></span>
+              <span
+                class="marketplace-row__icon"
+                :class="`marketplace-icon--${pluginVisual(item).tone}`"
+                aria-hidden="true"
+              >
+                <span :class="pluginVisual(item).icon"></span>
+              </span>
             </template>
             <template #title>
               <button
@@ -438,6 +572,12 @@ function onRepositoriesUpdated() {
             </template>
             <template #badges>
               <BaseBadge :tone="statusTone(item)" size="sm" dot>{{ installedStatus(item) }}</BaseBadge>
+              <BaseBadge
+                v-if="pluginCategoryLabel(item, t)"
+                tone="neutral"
+                size="sm"
+                data-test="marketplace-package-category"
+              >{{ pluginCategoryLabel(item, t) }}</BaseBadge>
             </template>
             <template v-if="pluginBlurb(item)" #subtitle>{{ pluginBlurb(item) }}</template>
             <template #meta>
@@ -488,8 +628,12 @@ function onRepositoriesUpdated() {
             @click="openMarketplaceInspect(item)"
           >
             <template #header-left>
-              <span class="marketplace-card__icon" aria-hidden="true">
-                <span class="i-ph-puzzle-piece"></span>
+              <span
+                class="marketplace-card__icon"
+                :class="`marketplace-icon--${pluginVisual(item).tone}`"
+                aria-hidden="true"
+              >
+                <span :class="pluginVisual(item).icon"></span>
               </span>
               <span class="marketplace-card__heading">
                 <span class="marketplace-card__name" :title="pluginTitle(item)">{{ pluginTitle(item) }}</span>
@@ -504,6 +648,12 @@ function onRepositoriesUpdated() {
                     class="marketplace-size"
                     data-test="marketplace-package-size"
                   >{{ packageSizeLabel(item) }}</span>
+                  <BaseBadge
+                    v-if="pluginCategoryLabel(item, t)"
+                    tone="neutral"
+                    size="sm"
+                    data-test="marketplace-package-category"
+                  >{{ pluginCategoryLabel(item, t) }}</BaseBadge>
                 </span>
               </span>
             </template>
@@ -577,6 +727,7 @@ function onRepositoriesUpdated() {
       :action-label="selected ? cardActionLabel(selected) : t('plugins.common.install')"
       @update:model-value="onInspectVisible"
       @action="onInspectAction"
+      @inspect-permissions="onInspectPermissions"
     />
 
     <PluginRepositoriesModal
@@ -619,10 +770,33 @@ function onRepositoriesUpdated() {
   box-shadow: var(--shadow-focus);
 }
 
-.catalog-sync__time {
+.catalog-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 0.25rem var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   white-space: nowrap;
+}
+
+.catalog-sync__icon {
+  font-size: 0.875rem;
+  opacity: 0.8;
+}
+
+.catalog-sync__time {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.marketplace-filter-stack {
+  display: grid;
+  gap: var(--space-3);
 }
 
 .marketplace-source-filter {
@@ -647,12 +821,44 @@ function onRepositoriesUpdated() {
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-default);
+}
+
+.marketplace-source-select:hover {
+  border-color: var(--color-border-strong, var(--color-primary));
 }
 
 .marketplace-source-select:focus-visible {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
+}
+
+.marketplace-row__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: 1.05rem;
+}
+
+.marketplace-icon--warning {
+  background: var(--color-warning-50, var(--color-warning-subtle));
+  color: var(--color-warning-text, var(--color-warning));
+}
+
+.marketplace-icon--success {
+  background: var(--color-success-50, var(--color-success-subtle));
+  color: var(--color-success-text, var(--color-success));
+}
+
+.marketplace-icon--info {
+  background: color-mix(in srgb, var(--color-info, var(--color-primary)) 12%, transparent);
+  color: var(--color-info, var(--color-primary));
 }
 
 .marketplace-count {

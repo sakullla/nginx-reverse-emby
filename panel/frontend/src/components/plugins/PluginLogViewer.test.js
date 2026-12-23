@@ -537,4 +537,29 @@ describe('PluginLogViewer', () => {
     const groups = wrapper.findAll('li').map((row) => row.attributes('data-level-group'))
     expect(groups).toEqual(['error', 'error', 'warning', 'info', 'debug'])
   })
+
+  it('offers quick error/warning count pills and an inline search clear button', async () => {
+    mocks.fetchPluginLogs.mockResolvedValue({
+      entries: [
+        { id: 3, agent_id: 'edge-a', level: 'error', message: 'boom error', created_at: '2026-08-03T00:00:00Z' },
+        { id: 2, agent_id: 'edge-a', level: 'warn', message: 'slow warn', created_at: '2026-08-02T00:00:00Z' },
+        { id: 1, agent_id: 'edge-a', level: 'info', message: 'healthy info', created_at: '2026-08-01T00:00:00Z' }
+      ],
+      next_cursor: ''
+    })
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
+    await flushPromises()
+
+    await wrapper.get('[data-test="plugin-log-quick-error"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain('boom error')
+
+    await wrapper.get('[data-test="plugin-log-quick-error"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(3)
+
+    await wrapper.get('[data-test="plugin-log-text-filter"]').setValue('warn')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    await wrapper.get('[data-test="plugin-log-text-clear"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(3)
+  })
 })

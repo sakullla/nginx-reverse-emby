@@ -28,8 +28,19 @@
           <div class="repository-detail__eyebrow">
             <BaseBadge tone="neutral" size="sm">{{ purposeLabel(selectedSource.purpose) }}</BaseBadge>
             <span :class="['repository-risk', { 'repository-risk--official': isOfficial(selectedSource) }]">
-              {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || t('plugins.common.riskUnlabeled') }}
+              {{ sourceKindLabel(selectedSource) }}<template v-if="detailRiskSuffix(selectedSource)"> · {{ detailRiskSuffix(selectedSource) }}</template>
             </span>
+            <BaseButton
+              v-if="selectedSource.url"
+              variant="ghost"
+              size="sm"
+              class="repository-detail__copy"
+              data-test="repository-copy-url"
+              @click="copySourceUrl(selectedSource)"
+            >
+              <span :class="copiedUrl ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
+              <span>{{ copiedUrl ? t('plugins.common.copied') : t('plugins.repositories.copyUrl') }}</span>
+            </BaseButton>
           </div>
         </div>
 
@@ -198,11 +209,18 @@
               <span v-if="source.ref_name" class="repository-card__ref">
                 {{ source.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch') }} · {{ source.ref_name }}
               </span>
+              <span
+                v-if="source.last_completed_at"
+                class="repository-card__updated"
+                data-test="repository-card-updated"
+              >
+                {{ t('plugins.repositories.updatedAtPrefix', { time: formatShortDate(source.last_completed_at) }) }}
+              </span>
               <span class="repository-card__risk">
                 <BaseBadge :tone="isOfficial(source) ? 'success' : 'warning'" size="sm">
                   {{ sourceKindLabel(source) }}
                 </BaseBadge>
-                <span class="repository-card__risk-label">{{ source.risk_label || t('plugins.common.riskUnlabeled') }}</span>
+                <span v-if="rowRiskLabel(source)" class="repository-card__risk-label">{{ rowRiskLabel(source) }}</span>
               </span>
             </template>
             <template #actions>
@@ -237,8 +255,19 @@
             <div class="repository-detail__eyebrow">
               <BaseBadge tone="neutral" size="sm">{{ purposeLabel(selectedSource.purpose) }}</BaseBadge>
               <span :class="['repository-risk', { 'repository-risk--official': isOfficial(selectedSource) }]">
-                {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || t('plugins.common.riskUnlabeled') }}
+                {{ sourceKindLabel(selectedSource) }}<template v-if="detailRiskSuffix(selectedSource)"> · {{ detailRiskSuffix(selectedSource) }}</template>
               </span>
+              <BaseButton
+                v-if="selectedSource.url"
+                variant="ghost"
+                size="sm"
+                class="repository-detail__copy"
+                data-test="repository-copy-url"
+                @click="copySourceUrl(selectedSource)"
+              >
+                <span :class="copiedUrl ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
+                <span>{{ copiedUrl ? t('plugins.common.copied') : t('plugins.repositories.copyUrl') }}</span>
+              </BaseButton>
             </div>
           </div>
 
@@ -359,6 +388,9 @@ import FilterToolbar from '../base/FilterToolbar.vue'
 import ResourceList from '../base/ResourceList.vue'
 import ResourceRow from '../base/ResourceRow.vue'
 import { repositorySourceStatus, repositoryStatusBadgeTone } from '../../utils/pluginSourceStatus'
+import { repositoryRowRiskLabel } from '../../utils/pluginPresentation.js'
+import { formatPanelDateTime } from '../../utils/panelDateTime.js'
+import { copyText } from '../../utils/clipboard.js'
 import { messageStore } from '../../stores/messages'
 
 const { t, locale } = useI18n()
@@ -392,8 +424,10 @@ const showForm = ref(false)
 const editingSource = ref(null)
 const confirmingDelete = ref(false)
 const inspectVisible = ref(false)
+const copiedUrl = ref(false)
 
 let loadToken = 0
+let copiedUrlTimer = 0
 
 const selectedSource = computed(() => sources.value.find((source) => source.id === selectedId.value) || null)
 const hasAnyRefreshing = computed(() => Object.values(refreshingMap).some(Boolean))
@@ -455,6 +489,7 @@ watch(() => props.active, (isActive) => {
 
 onBeforeUnmount(() => {
   loadToken += 1
+  if (copiedUrlTimer) window.clearTimeout(copiedUrlTimer)
 })
 
 function resetTransientState() {
@@ -712,6 +747,32 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
 
+function formatShortDate(value) {
+  return formatPanelDateTime(value, formatDate(value))
+}
+
+function rowRiskLabel(source) {
+  return repositoryRowRiskLabel(source, t)
+}
+
+function detailRiskSuffix(source) {
+  return String(source?.risk_label || '').trim() || t('plugins.common.riskUnlabeled')
+}
+
+async function copySourceUrl(source) {
+  const url = String(source?.url || '').trim()
+  if (!url) return
+  const result = await copyText(url)
+  if (result.ok) {
+    copiedUrl.value = true
+    if (copiedUrlTimer) window.clearTimeout(copiedUrlTimer)
+    copiedUrlTimer = window.setTimeout(() => { copiedUrl.value = false }, 2000)
+    messageStore.success(t('plugins.repositories.urlCopied'))
+  } else {
+    messageStore.error(result.error || t('plugins.common.copyFailed'))
+  }
+}
+
 defineExpose({
   loadSources,
   openCreate,
@@ -809,7 +870,8 @@ defineExpose({
   font-size: var(--text-xs);
 }
 
-.repository-card__ref {
+.repository-card__ref,
+.repository-card__updated {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
@@ -849,6 +911,7 @@ defineExpose({
 .repository-detail { min-width: 0; }
 .repository-detail__header { padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border-subtle); }
 .repository-detail__eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); }
+.repository-detail__copy { margin-left: auto; }
 .repository-risk { padding: 2px 8px; border-radius: var(--radius-full); background: var(--color-warning-subtle); color: var(--color-warning); font-weight: var(--font-medium); }
 .repository-risk--official { background: var(--color-success-subtle); color: var(--color-success); }
 

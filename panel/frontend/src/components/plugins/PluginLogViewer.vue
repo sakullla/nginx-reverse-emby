@@ -101,6 +101,21 @@ function levelGroup(level) {
 const hasLocalFilters = computed(() => Boolean(levelFilter.value || textFilter.value.trim()))
 const hasActiveFilters = computed(() => Boolean(agentID.value || hasLocalFilters.value))
 
+const levelCounts = computed(() => {
+  let errorCount = 0
+  let warningCount = 0
+  for (const entry of entries.value) {
+    const group = levelGroup(entry?.level)
+    if (group === 'error') errorCount += 1
+    else if (group === 'warning') warningCount += 1
+  }
+  return { error: errorCount, warning: warningCount }
+})
+
+function toggleQuickLevel(level) {
+  levelFilter.value = levelFilter.value === level ? '' : level
+}
+
 const filteredEntries = computed(() => {
   const level = levelFilter.value
   const needle = textFilter.value.trim().toLowerCase()
@@ -326,18 +341,32 @@ function displayMessage(value) {
       </div>
       <label class="plugin-log-viewer__filter">
         <span>{{ t('plugins.logs.textFilter') }}</span>
-        <input
-          v-model="textFilter"
-          type="search"
-          :placeholder="t('plugins.logs.textPlaceholder')"
-          :aria-label="t('plugins.logs.textAria')"
-          data-test="plugin-log-text-filter"
-          @keydown.esc.prevent="textFilter = ''"
-        >
+        <span class="plugin-log-viewer__search">
+          <span class="i-ph-magnifying-glass plugin-log-viewer__search-icon" aria-hidden="true"></span>
+          <input
+            v-model="textFilter"
+            type="search"
+            :placeholder="t('plugins.logs.textPlaceholder')"
+            :aria-label="t('plugins.logs.textAria')"
+            data-test="plugin-log-text-filter"
+            @keydown.esc.prevent="textFilter = ''"
+          >
+          <button
+            v-if="textFilter"
+            type="button"
+            class="plugin-log-viewer__search-clear"
+            :aria-label="t('plugins.logs.clearSearchAria')"
+            data-test="plugin-log-text-clear"
+            @click.prevent="textFilter = ''"
+          >
+            <span class="i-ph-x" aria-hidden="true"></span>
+          </button>
+        </span>
       </label>
       <div class="plugin-log-viewer__controls">
-        <label class="plugin-log-viewer__auto">
+        <label class="plugin-log-viewer__auto" :class="{ 'is-active': autoRefresh }">
           <input v-model="autoRefresh" type="checkbox" data-test="plugin-log-auto-refresh">
+          <span class="plugin-log-viewer__auto-dot" aria-hidden="true"></span>
           <span>{{ t('plugins.logs.autoRefresh') }}</span>
         </label>
         <BaseButton
@@ -372,9 +401,33 @@ function displayMessage(value) {
     </div>
 
     <div v-if="entries.length" class="plugin-log-viewer__meta" data-test="plugin-log-meta">
-      <span>
-        {{ t('plugins.logs.loadedCount', { count: entries.length }) }}<template v-if="hasLocalFilters">{{ t('plugins.logs.matchedCount', { count: filteredEntries.length }) }}</template>
-      </span>
+      <div class="plugin-log-viewer__meta-left">
+        <span>
+          {{ t('plugins.logs.loadedCount', { count: entries.length }) }}<template v-if="hasLocalFilters">{{ t('plugins.logs.matchedCount', { count: filteredEntries.length }) }}</template>
+        </span>
+        <button
+          v-if="levelCounts.error > 0"
+          type="button"
+          class="plugin-log-viewer__level-pill plugin-log-viewer__level-pill--error"
+          :class="{ 'is-active': levelFilter === 'error' }"
+          :aria-pressed="levelFilter === 'error'"
+          data-test="plugin-log-quick-error"
+          @click="toggleQuickLevel('error')"
+        >
+          {{ t('plugins.logs.quickErrors', { count: levelCounts.error }) }}
+        </button>
+        <button
+          v-if="levelCounts.warning > 0"
+          type="button"
+          class="plugin-log-viewer__level-pill plugin-log-viewer__level-pill--warning"
+          :class="{ 'is-active': levelFilter === 'warning' }"
+          :aria-pressed="levelFilter === 'warning'"
+          data-test="plugin-log-quick-warning"
+          @click="toggleQuickLevel('warning')"
+        >
+          {{ t('plugins.logs.quickWarnings', { count: levelCounts.warning }) }}
+        </button>
+      </div>
       <span>{{ nextCursor ? t('plugins.logs.hasMore') : t('plugins.logs.allLoaded') }}</span>
     </div>
 
@@ -484,16 +537,59 @@ function displayMessage(value) {
   width: 100%;
 }
 
+.plugin-log-viewer__search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.plugin-log-viewer__search-icon {
+  position: absolute;
+  left: 0.65rem;
+  color: var(--color-text-tertiary);
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
 .plugin-log-viewer__filter input {
   min-width: 0;
   width: 100%;
-  padding: 0.5rem 0.7rem;
+  min-height: var(--control-height-sm, 2.25rem);
+  padding: 0.45rem 1.9rem 0.45rem 2rem;
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control, var(--radius-md));
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--text-sm);
+  transition: border-color var(--duration-fast) var(--ease-default);
+}
+
+.plugin-log-viewer__filter input:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.plugin-log-viewer__search-clear {
+  position: absolute;
+  right: 0.35rem;
+  display: inline-grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.plugin-log-viewer__search-clear:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .plugin-log-viewer__controls {
@@ -508,17 +604,43 @@ function displayMessage(value) {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  min-height: 2.2rem;
+  min-height: 2rem;
+  padding: 0 0.65rem;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-pill, var(--radius-full));
+  background: var(--color-bg-surface);
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   cursor: pointer;
   user-select: none;
+  transition: border-color var(--duration-fast) var(--ease-default),
+    background var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.plugin-log-viewer__auto.is-active {
+  border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
+  background: var(--color-success-50, var(--color-success-subtle));
+  color: var(--color-success-text, var(--color-success));
 }
 
 .plugin-log-viewer__auto input {
-  width: 1rem;
-  height: 1rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin: 0;
   accent-color: var(--color-primary);
+}
+
+.plugin-log-viewer__auto-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+}
+
+.plugin-log-viewer__auto.is-active .plugin-log-viewer__auto-dot {
+  background: var(--color-success);
 }
 
 .plugin-log-viewer__meta {
@@ -530,6 +652,43 @@ function displayMessage(value) {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+}
+
+.plugin-log-viewer__meta-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.plugin-log-viewer__level-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill, var(--radius-full));
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.plugin-log-viewer__level-pill--error {
+  background: var(--color-danger-50, var(--color-danger-subtle));
+  color: var(--color-danger-text, var(--color-danger));
+}
+
+.plugin-log-viewer__level-pill--error.is-active {
+  border-color: var(--color-danger);
+}
+
+.plugin-log-viewer__level-pill--warning {
+  background: var(--color-warning-50, var(--color-warning-subtle));
+  color: var(--color-warning-text, var(--color-warning));
+}
+
+.plugin-log-viewer__level-pill--warning.is-active {
+  border-color: var(--color-warning);
 }
 
 .plugin-log-viewer__error {

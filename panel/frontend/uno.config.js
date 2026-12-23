@@ -11,6 +11,13 @@ export default defineConfig({
       }
     })
   ],
+  safelist: [
+    'i-ph-globe-simple',
+    'i-ph-shield-check',
+    'i-ph-broadcast',
+    'i-ph-sliders-horizontal',
+    'i-ph-puzzle-piece'
+  ],
   theme: {
     // Share the neutral cool-grey CSS variable tokens from styles/themes.css
     // (single accent: `accent` is an alias of `primary`).

@@ -898,4 +898,51 @@ describe('PluginsPage', () => {
     expect(wrapper.text()).toContain('2 个节点')
     expect(refreshBtn.attributes('disabled')).toBeUndefined()
   })
+
+  it('renders overview status summary, updates banner, v-prefixed version, and filters updatable plugins', async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('official.media', {
+        active_version: '1.4.0',
+        summary: {
+          name: 'Emby 助手',
+          has_http_backend: true,
+          instance_count: 1,
+          target_agent_count: 2,
+          published_entry_count: 1,
+          accessible_entry_count: 1,
+          first_published_url: 'https://media.example.com',
+          available_update: { version: '1.5.0', source_id: 'official', source_kind: 'official', digest: 'abc' }
+        }
+      }),
+      summaryItem('official.waf', {
+        active_version: '2.0.0',
+        summary: {
+          name: '网站防火墙',
+          has_http_backend: false,
+          instance_count: 0,
+          target_agent_count: 0
+        }
+      })
+    ])
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="plugins-summary-total"]').text()).toContain('2')
+    expect(wrapper.get('[data-test="plugins-summary-available"]').text()).toContain('1')
+    expect(wrapper.get('[data-test="plugins-summary-attention"]').text()).toContain('1')
+    expect(wrapper.get('[data-test="plugins-summary-updates"]').text()).toContain('1')
+    expect(wrapper.get('[data-test="plugins-updates-banner"]').text()).toContain('1 个插件有新版本可升级')
+    expect(wrapper.findAll('.plugin-row__version').map((el) => el.text())).toEqual(['v1.4.0', 'v2.0.0'])
+    expect(wrapper.get('[data-test="plugin-quick-action"]').text()).toBe('去部署')
+
+    await wrapper.get('[data-test="plugins-filter-updates-btn"]').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Emby 助手')
+    expect(wrapper.text()).not.toContain('网站防火墙')
+    expect(wrapper.get('[data-testid="filter-chip-updates"]').text()).toContain('仅看可升级')
+
+    await wrapper.get('[data-testid="filter-chip-updates"] button').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(2)
+  })
 })

@@ -35,7 +35,7 @@ const props = defineProps({
   actionLabel: { type: String, default: '' }
 })
 
-const emit = defineEmits(['update:modelValue', 'action'])
+const emit = defineEmits(['update:modelValue', 'action', 'inspect-permissions'])
 
 const resolvedDetailHref = computed(() => props.detailHref || marketplaceDetailHref(props.item))
 const resolvedSourceName = computed(() => sourceName(props.source))
@@ -58,13 +58,17 @@ function onAction(event) {
   event?.stopPropagation?.()
   emit('action')
 }
+
+function onInspectPermissions(event) {
+  event?.stopPropagation?.()
+  emit('inspect-permissions')
+}
 </script>
 
 <template>
   <BaseModal
     :model-value="modelValue && !!item"
     :title="title || t('plugins.marketplace.inspect.fallbackTitle')"
-    :subtitle="[displayedVersion, status].filter(Boolean).join(' · ')"
     size="lg"
     fit-content-on-mobile
     show-footer
@@ -97,9 +101,20 @@ function onAction(event) {
       <section class="permission-review">
         <div class="permission-review__head">
           <h3>{{ t('plugins.marketplace.detail.permissionsTitle') }}</h3>
-          <BaseBadge v-if="detailPrepared && requiredPermissions.length" tone="neutral" size="sm">
+          <BaseBadge v-if="detailPrepared && requiredPermissions.length" tone="warning" size="sm">
             {{ t('plugins.marketplace.detail.permissionsCount', { count: requiredPermissions.length }) }}
           </BaseBadge>
+          <BaseButton
+            v-else-if="!detailPrepared"
+            variant="secondary"
+            size="sm"
+            data-test="marketplace-inspect-permissions"
+            :loading="detailLoading"
+            :disabled="actionBusy || detailLoading"
+            @click="onInspectPermissions"
+          >
+            {{ detailLoading ? t('plugins.marketplace.detail.permissionsInspecting') : t('plugins.marketplace.detail.permissionsInspectBtn') }}
+          </BaseButton>
         </div>
         <p v-if="!detailPrepared">{{ t('plugins.marketplace.detail.permissionsUnprepared') }}</p>
         <p v-else-if="!requiredPermissions.length">{{ t('plugins.marketplace.detail.permissionsNone') }}</p>
