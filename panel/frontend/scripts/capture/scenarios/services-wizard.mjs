@@ -15,12 +15,12 @@ export function createFixtureState() {
   }
 }
 
-export function handleApi({ route, request, pathname, method, json, state }) {
+export function handleApi({ route, request, pathname, method, json, state, L }) {
   if (pathname === '/relay-listeners/options' && method === 'GET') {
     const url = new URL(request.url())
     const all = [
       { id: 1, name: 'hk-relay-1', agent_id: 'edge-hk', agent_name: '香港边缘节点', host: 'hk.nodes.example.com', port: 40001, enabled: true, status: 'active', tags: [] },
-      { id: 2, name: 'local-relay-1', agent_id: 'local', agent_name: '本机 Agent', host: 'home.example.com', port: 40002, enabled: true, status: 'active', tags: [] }
+      { id: 2, name: 'local-relay-1', agent_id: 'local', agent_name: L('本机 Agent', 'Local Agent'), host: 'home.example.com', port: 40002, enabled: true, status: 'active', tags: [] }
     ]
     const ids = (url.searchParams.get('ids') || '').split(',').map(Number).filter(Boolean)
     const items = ids.length ? all.filter((item) => ids.includes(item.id)) : all
@@ -111,7 +111,7 @@ export function handleApi({ route, request, pathname, method, json, state }) {
       routing: body.routing || { path_mode: 'auto' },
       options: body.options || {},
       nodes: [
-        { agent_id: body.entry_agent_id || 'local', name: '本机 Agent', roles: ['entry'], state: 'pending', online: true }
+        { agent_id: body.entry_agent_id || 'local', name: L('本机 Agent', 'Local Agent'), roles: ['entry'], state: 'pending', online: true }
       ],
       checks: []
     }

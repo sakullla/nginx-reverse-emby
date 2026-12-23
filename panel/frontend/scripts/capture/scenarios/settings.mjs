@@ -497,7 +497,7 @@ export const steps = [
   {
     name: 'login',
     order: 10,
-    async run({ page, theme, L, capture }) {
+    async run({ page, theme, capture }) {
       await page.goto(`${baseURL}/login`, { waitUntil: 'domcontentloaded' })
       await page.evaluate(() => localStorage.removeItem('panel_token'))
       await page.reload({ waitUntil: 'domcontentloaded' })
@@ -507,7 +507,7 @@ export const steps = [
       await page.locator('#token-help-panel').waitFor({ timeout: 4000 })
       await capture('login-help')
       await page.locator('.token-help__toggle').click()
-      await page.getByRole('button', { name: L('连接', 'Connect') }).click()
+      await page.locator('.login-form button[type="submit"]').click()
       await page.getByRole('alert').waitFor()
       await capture('login-error')
       await page.evaluate(({ mode, accent, activeLocale }) => {

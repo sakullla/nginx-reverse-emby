@@ -29,7 +29,7 @@ export const steps = [
     async run({ page, L, capture, withMockFlags }) {
       await withMockFlags({ allHealthy: true }, async () => {
         await page.locator('[data-testid="health-hero"][data-state="clear"]').waitFor({ timeout: 15000 })
-        await page.getByText(L('一切正常', 'All clear'), { exact: true }).first().waitFor({ timeout: 5000 })
+        await page.getByTestId('health-hero').getByText(L('运行正常', 'All healthy'), { exact: true }).waitFor({ timeout: 5000 })
         await page.locator('[data-testid="dashboard-nodes-healthy"]').waitFor({ timeout: 5000 })
         await capture('dashboard-healthy')
       }, { urlPath: '/' })
