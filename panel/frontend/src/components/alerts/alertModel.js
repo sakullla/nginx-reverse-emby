@@ -91,6 +91,10 @@ export const EVENT_GROUP_DEFINITIONS = [
   {
     key: 'certPki',
     events: ['cert.expiring', 'cert.renewal_failed', 'pki.alert']
+  },
+  {
+    key: 'mcp',
+    events: ['mcp.service_changed', 'mcp.client_revoked', 'mcp.client_rotated']
   }
 ]
 
@@ -198,15 +202,49 @@ export function computeTimeRangeBounds(rangeKey, nowMs = Date.now()) {
   }
 }
 
-export function channelTargetSummary(channel, t) {
+export function resolveManagedBotLabel(botId, managedBots = []) {
+  const id = String(botId || '').trim()
+  if (!id) return ''
+  const found = (managedBots || []).find((bot) => bot?.id === id)
+  if (!found) return id
+  return found.bot_username ? `${found.name} (@${found.bot_username})` : found.name
+}
+
+export function validateTelegramThreadId(raw, t) {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed) return { error: '', value: null }
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    const translate = t || ((k) => k)
+    return { error: translate('settings.alerts.telegram.threadIdInvalid'), value: null }
+  }
+  const num = Number(trimmed)
+  if (!Number.isSafeInteger(num) || num <= 0) {
+    const translate = t || ((k) => k)
+    return { error: translate('settings.alerts.telegram.threadIdInvalid'), value: null }
+  }
+  return { error: '', value: num }
+}
+
+export function channelTargetSummary(channel, t, managedBots = []) {
   const cfg = channel?.config || {}
   switch (channel?.type) {
     case 'webhook': {
       const preset = cfg.preset && cfg.preset !== 'generic' ? `[${webhookPresetLabel(cfg.preset, t)}] ` : ''
       return `${preset}${cfg.url || '-'}`
     }
-    case 'telegram':
-      return `Chat ${cfg.chat_id || '-'}`
+    case 'telegram': {
+      const parts = []
+      if (cfg.bot_id) {
+        parts.push(t('settings.alerts.telegram.managedBotSummary', {
+          name: resolveManagedBotLabel(cfg.bot_id, managedBots)
+        }))
+      }
+      parts.push(`Chat ${cfg.chat_id || '-'}`)
+      if (cfg.message_thread_id) {
+        parts.push(t('settings.alerts.telegram.topicSummary', { id: cfg.message_thread_id }))
+      }
+      return parts.join(' · ')
+    }
     case 'smtp':
       return `${cfg.host || '-'}:${cfg.port || 587} → ${(cfg.to || []).join(', ')}`
     case 'bark':
@@ -216,7 +254,10 @@ export function channelTargetSummary(channel, t) {
   }
 }
 
-export function createChannelFormState(channel = null, { initialType = 'webhook', clone = false, cloneSuffix = '' } = {}) {
+export function createChannelFormState(
+  channel = null,
+  { initialType = 'webhook', clone = false, cloneSuffix = '', managedBots = [] } = {}
+) {
   const type = channel?.type || initialType || 'webhook'
   const cfg = channel?.config || {}
   const rawHeaders = type === 'webhook' && cfg.headers && typeof cfg.headers === 'object'
@@ -231,6 +272,14 @@ export function createChannelFormState(channel = null, { initialType = 'webhook'
   const preset = WEBHOOK_PRESETS.includes(rawPreset) ? rawPreset : 'generic'
   const events = Array.isArray(channel?.events) ? [...channel.events] : []
   const cooldownSeconds = channel?.cooldown_seconds ?? 300
+
+  const botsList = Array.isArray(managedBots) ? managedBots : []
+  const existingBotId = type === 'telegram' ? String(cfg.bot_id || '').trim() : ''
+  const defaultBot = botsList.find((b) => b?.enabled) || botsList[0] || null
+  const telegramCredentialMode = channel
+    ? (existingBotId ? 'managed' : 'standalone')
+    : (defaultBot ? 'managed' : 'standalone')
+  const telegramBotId = existingBotId || (telegramCredentialMode === 'managed' && defaultBot ? defaultBot.id : '')
 
   return {
     name: channel?.name ? (clone ? `${channel.name}${cloneSuffix}` : channel.name) : '',
@@ -247,8 +296,16 @@ export function createChannelFormState(channel = null, { initialType = 'webhook'
       headers: rawHeaders
     },
     telegram: {
+      credential_mode: telegramCredentialMode,
+      bot_id: telegramBotId,
       chat_id: type === 'telegram' ? (cfg.chat_id || '') : '',
-      api_base_url: type === 'telegram' ? (cfg.api_base_url || cfg.api_base || 'https://api.telegram.org') : 'https://api.telegram.org'
+      message_thread_id: type === 'telegram' && cfg.message_thread_id ? String(cfg.message_thread_id) : '',
+      api_base_url: type === 'telegram' ? (cfg.api_base_url || cfg.api_base || 'https://api.telegram.org') : 'https://api.telegram.org',
+      parse_mode: type === 'telegram' && cfg.parse_mode === 'plain' ? 'plain' : 'html',
+      disable_notification: type === 'telegram' ? Boolean(cfg.disable_notification) : false,
+      mute_low_severity: type === 'telegram' ? Boolean(cfg.mute_low_severity) : false,
+      disable_web_page_preview: type === 'telegram' ? cfg.disable_web_page_preview !== false : true,
+      inline_actions: type === 'telegram' ? Boolean(cfg.inline_actions) : false
     },
     smtp: {
       host: type === 'smtp' ? (cfg.host || '') : '',
@@ -334,13 +391,36 @@ export function buildChannelPayload(form, { channelId = '', t } = {}) {
       payload.secrets.bearer_token = String(form.secrets.bearer_token).trim()
     }
   } else if (form.type === 'telegram') {
-    payload.config = {
+    const translate = t || ((k) => k)
+    const { error: threadErr, value: threadId } = validateTelegramThreadId(form.telegram.message_thread_id, translate)
+    if (threadErr) {
+      return { error: threadErr, payload: null }
+    }
+    const isManaged = form.telegram.credential_mode === 'managed'
+    const botId = isManaged ? String(form.telegram.bot_id || '').trim() : ''
+    if (isManaged && !botId) {
+      return { error: translate('settings.alerts.telegram.managedBotRequired'), payload: null }
+    }
+    const cfg = {
       chat_id: String(form.telegram.chat_id || '').trim(),
-      api_base_url: String(form.telegram.api_base_url || '').trim() || 'https://api.telegram.org'
+      parse_mode: form.telegram.parse_mode === 'plain' ? 'plain' : 'html',
+      disable_notification: Boolean(form.telegram.disable_notification),
+      mute_low_severity: Boolean(form.telegram.mute_low_severity),
+      disable_web_page_preview: form.telegram.disable_web_page_preview !== false,
+      inline_actions: isManaged ? Boolean(form.telegram.inline_actions) : false
     }
-    if (String(form.secrets.bot_token || '').trim()) {
-      payload.secrets.bot_token = String(form.secrets.bot_token).trim()
+    if (isManaged) {
+      cfg.bot_id = botId
+    } else {
+      cfg.api_base_url = String(form.telegram.api_base_url || '').trim() || 'https://api.telegram.org'
+      if (String(form.secrets.bot_token || '').trim()) {
+        payload.secrets.bot_token = String(form.secrets.bot_token).trim()
+      }
     }
+    if (threadId !== null) {
+      cfg.message_thread_id = threadId
+    }
+    payload.config = cfg
   } else if (form.type === 'smtp') {
     payload.config = {
       host: String(form.smtp.host || '').trim(),

@@ -23,6 +23,14 @@
             >
               {{ webhookPresetTag }}
             </BaseBadge>
+            <BaseBadge
+              v-if="telegramManagedBotTag"
+              tone="primary"
+              size="sm"
+              data-testid="alert-telegram-managed-badge"
+            >
+              {{ telegramManagedBotTag }}
+            </BaseBadge>
           </div>
           <div class="alert-channel-card__badges">
             <BaseBadge :tone="channel.enabled ? 'success' : 'neutral'" dot size="sm">
@@ -36,6 +44,30 @@
             >
               <span class="i-ph-lock-simple" aria-hidden="true"></span>
               <span>{{ t('settings.alerts.vaultBadge') }}</span>
+            </BaseBadge>
+            <BaseBadge
+              v-if="channel.type === 'telegram' && channel.config?.message_thread_id"
+              tone="neutral"
+              size="sm"
+              data-testid="alert-telegram-topic-badge"
+            >
+              {{ t('settings.alerts.telegram.badgeTopic', { id: channel.config.message_thread_id }) }}
+            </BaseBadge>
+            <BaseBadge
+              v-if="channel.type === 'telegram' && channel.config?.inline_actions"
+              tone="neutral"
+              size="sm"
+              data-testid="alert-telegram-actions-badge"
+            >
+              {{ t('settings.alerts.telegram.badgeInlineActions') }}
+            </BaseBadge>
+            <BaseBadge
+              v-if="channel.type === 'telegram' && (channel.config?.disable_notification || channel.config?.mute_low_severity)"
+              tone="neutral"
+              size="sm"
+              data-testid="alert-telegram-muted-badge"
+            >
+              {{ t('settings.alerts.telegram.badgeMuted') }}
             </BaseBadge>
           </div>
         </div>
@@ -141,6 +173,7 @@ import {
   eventLabel,
   formatCooldown,
   formatDateTime,
+  resolveManagedBotLabel,
   webhookPresetLabel
 } from './alertModel'
 import { useI18n } from '../../i18n'
@@ -149,6 +182,7 @@ const MAX_VISIBLE_EVENTS = 4
 
 const props = defineProps({
   channel: { type: Object, required: true },
+  managedBots: { type: Array, default: () => [] },
   toggling: { type: Boolean, default: false },
   testing: { type: Boolean, default: false }
 })
@@ -157,7 +191,14 @@ defineEmits(['toggle', 'test', 'edit', 'clone', 'delete'])
 
 const { locale, t } = useI18n()
 
-const targetSummary = computed(() => channelTargetSummary(props.channel, t))
+const targetSummary = computed(() => channelTargetSummary(props.channel, t, props.managedBots))
+
+const telegramManagedBotTag = computed(() => {
+  if (props.channel?.type !== 'telegram') return ''
+  const botId = String(props.channel?.config?.bot_id || '').trim()
+  if (!botId) return ''
+  return `${t('settings.alerts.telegram.managedBotTag')}: ${resolveManagedBotLabel(botId, props.managedBots)}`
+})
 
 const webhookPresetTag = computed(() => {
   if (props.channel?.type !== 'webhook') return ''

@@ -167,7 +167,50 @@ export default {
         service: 'Backend health',
         node: 'Node Health',
         traffic: 'Traffic Quotas',
-        certPki: 'Certificates & PKI'
+        certPki: 'Certificates & PKI',
+        mcp: 'AI & MCP Security'
+      },
+      events: {
+        'mcp.service_changed': 'MCP Service Changed',
+        'mcp.client_revoked': 'MCP Client Revoked',
+        'mcp.client_rotated': 'MCP Client Rotated'
+      },
+      telegram: {
+        credentialSourceLabel: 'Bot Credential Source',
+        sourceManagedTitle: 'Use Hosted Telegram Bot (Recommended)',
+        sourceManagedDesc: 'Reuse Vault token, custom API base, and proxy settings from Telegram Bot workspace; unlocks inline ops buttons.',
+        sourceStandaloneTitle: 'Standalone Bot Token (Legacy Mode)',
+        sourceStandaloneDesc: 'Enter a standalone Bot Token and API URL directly with 100% compatibility for existing channels.',
+        managedBotLabel: 'Select Hosted Bot',
+        managedBotPlaceholder: 'Choose a hosted Telegram Bot',
+        managedBotManageLink: 'Manage Telegram Bots',
+        managedBotEmptyHint: 'No hosted Telegram Bots yet. Create one in Settings → Telegram Bot or switch to Standalone Token mode.',
+        managedBotDisabledHint: 'The selected hosted bot is currently disabled; alert delivery will fail until it is enabled.',
+        managedBotRequired: 'Please select a hosted Telegram Bot or switch to Standalone Token mode',
+        managedBotTag: 'Hosted Bot',
+        managedBotSummary: 'Bot: {name}',
+        topicSummary: 'Topic #{id}',
+        threadIdLabel: 'Forum Topic ID (message_thread_id)',
+        threadIdPlaceholder: 'e.g. 42 (for Telegram Supergroups with Topics enabled)',
+        threadIdHint: 'Leave blank for the main chat; enter a positive integer to route alerts to a specific Forum Topic.',
+        threadIdInvalid: 'Forum Topic ID must be a positive integer',
+        parseModeLabel: 'Message Format',
+        parseModeHtml: 'HTML Rich Text (Recommended)',
+        parseModePlain: 'Plain Text',
+        parseModeHint: 'HTML renders structured headers, severity badges, and code blocks with automatic plain-text fallback on parse errors.',
+        optionsTitle: 'Delivery Experience & Quick Actions',
+        disableNotificationLabel: 'Silent Push (disable_notification)',
+        disableNotificationDesc: 'Deliver all alerts silently without triggering notification sounds.',
+        muteLowSeverityLabel: 'Mute Low-Severity Alerts Only',
+        muteLowSeverityDesc: 'Deliver recovery and info notifications silently while keeping critical alerts audible.',
+        disablePreviewLabel: 'Disable Web Page Preview',
+        disablePreviewDesc: 'Suppress link preview cards to keep group alert streams compact.',
+        inlineActionsLabel: 'Attach Inline Quick-Ops Buttons',
+        inlineActionsDesc: 'Attach contextual buttons (Inspect Service, Diagnose, Retry, Mute 1h) below alert cards. Requires an enabled hosted bot and a whitelisted chat.',
+        inlineActionsRequiresManaged: 'Switch to a Hosted Telegram Bot above to enable inline quick-ops buttons.',
+        badgeTopic: 'Topic #{id}',
+        badgeInlineActions: 'Quick Actions',
+        badgeMuted: 'Silent'
       },
       statusSuppressed: 'Suppressed',
       searchPlaceholder: 'Search title, summary, target, or error…',
@@ -271,7 +314,10 @@ export default {
         'traffic.quota_recovered': 'Triggered when traffic quota block is lifted',
         'cert.expiring': 'Triggered when a managed certificate is nearing expiry',
         'cert.renewal_failed': 'Triggered when automatic certificate issuance or renewal fails',
-        'pki.alert': 'Triggered on internal CA or node identity certificate anomalies'
+        'pki.alert': 'Triggered on internal CA or node identity certificate anomalies',
+        'mcp.service_changed': 'Triggered when an AI client creates, updates, toggles, switches, or restores a service via MCP',
+        'mcp.client_revoked': 'Triggered when an MCP client credential is revoked from the panel or Telegram',
+        'mcp.client_rotated': 'Triggered when an MCP client credential is rotated'
       }
     }
   }

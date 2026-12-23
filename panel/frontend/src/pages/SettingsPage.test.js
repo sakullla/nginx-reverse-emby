@@ -11,8 +11,17 @@ import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 import TokenConfig from '../components/TokenConfig.vue'
 import { ThemeProvider } from '../context/ThemeContext'
 import * as alertsApi from '../api/alerts'
+import * as telegramApi from '../api/telegram'
 import { setLocale } from '../i18n'
 import { collectLeakedChinese } from '../test/zeroLeak'
+
+vi.mock('../api/telegram', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchTelegramBots: vi.fn()
+  }
+})
 
 vi.mock('../api/alerts', async (importOriginal) => {
   const actual = await importOriginal()
@@ -78,6 +87,7 @@ async function mountSettingsPage(initialPath = '/settings') {
         SettingsDataMgmt: { template: '<div data-testid="panel-backup">backup</div>' },
         SettingsNetworkEgress: { template: '<div data-testid="panel-egress">egress</div>' },
         SettingsAlerts: { template: '<div data-testid="panel-alerts">alerts</div>' },
+        SettingsTelegram: { template: '<div data-testid="panel-telegram">telegram</div>' },
         SettingsAbout: { template: '<div data-testid="panel-about">about</div>' }
       }
     }
@@ -97,6 +107,10 @@ describe('SettingsPage', () => {
       remaining_seconds: 0,
       updated_at: ''
     })
+    telegramApi.fetchTelegramBots.mockResolvedValue({
+      bots: [],
+      overview: { total_bots: 0, running_bots: 0, error_bots: 0, total_bindings: 0, pending_pairings: 0 }
+    })
   })
 
   afterEach(() => {
@@ -108,7 +122,7 @@ describe('SettingsPage', () => {
 
     expect(wrapper.find('[data-testid="panel-preferences"]').exists()).toBe(true)
     const navButtons = wrapper.findAll('.settings-nav__item')
-    expect(navButtons).toHaveLength(6)
+    expect(navButtons).toHaveLength(7)
     for (const btn of navButtons) {
       expect(btn.attributes('type')).toBe('button')
     }
@@ -127,6 +141,7 @@ describe('SettingsPage', () => {
       'settings-nav-backup',
       'settings-nav-egress',
       'settings-nav-alerts',
+      'settings-nav-telegram',
       'settings-nav-mcp',
       'settings-nav-about'
     ])
@@ -143,6 +158,9 @@ describe('SettingsPage', () => {
 
     const { wrapper: alertsWrapper } = await mountSettingsPage('/settings?tab=alerts')
     expect(alertsWrapper.find('[data-testid="panel-alerts"]').exists()).toBe(true)
+
+    const { wrapper: tgWrapper } = await mountSettingsPage('/settings?tab=telegram')
+    expect(tgWrapper.find('[data-testid="panel-telegram"]').exists()).toBe(true)
 
     const { wrapper: fallbackWrapper } = await mountSettingsPage('/settings?tab=unknown')
     expect(fallbackWrapper.find('[data-testid="panel-preferences"]').exists()).toBe(true)
@@ -436,9 +454,9 @@ describe('SettingsPage', () => {
     await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"]').trigger('click')
     await wrapper.get('[data-testid="cooldown-preset-btn"][data-cooldown="900"]').trigger('click')
 
-    // Switch off "receive all events" to reveal the four themed groups
+    // Switch off "receive all events" to reveal the five themed groups (including MCP)
     await wrapper.get('[data-testid="alert-receive-all-toggle"] [role="switch"]').trigger('click')
-    expect(wrapper.findAll('[data-testid="alert-event-group"]')).toHaveLength(4)
+    expect(wrapper.findAll('[data-testid="alert-event-group"]')).toHaveLength(5)
 
     // Toggle off the "traffic" group (which starts fully selected)
     await wrapper.get('[data-testid="alert-event-group-toggle"][data-group="traffic"]').trigger('click')
@@ -1357,5 +1375,122 @@ describe('SettingsPage', () => {
       'i-ph-envelope-simple',
       'i-ph-bell-ringing'
     ])
+  })
+
+  it('supports managed Telegram Bot reuse, Forum topic validation, HTML/mute/inline actions, and MCP event group', async () => {
+    telegramApi.fetchTelegramBots.mockResolvedValue({
+      bots: [
+        {
+          id: 'tgbot_prod',
+          name: 'Ops Primary Bot',
+          bot_username: 'nre_prod_bot',
+          enabled: true,
+          mode: 'polling'
+        }
+      ],
+      overview: { total_bots: 1, running_bots: 1, error_bots: 0, total_bindings: 1, pending_pairings: 0 }
+    })
+    alertsApi.fetchAlertChannels.mockResolvedValue([
+      {
+        id: 'alch_tg_managed',
+        name: 'Ops Topic Channel',
+        type: 'telegram',
+        enabled: true,
+        events: ['mcp.service_changed', 'mcp.client_revoked'],
+        config: {
+          bot_id: 'tgbot_prod',
+          chat_id: '-100777888',
+          message_thread_id: 42,
+          parse_mode: 'html',
+          disable_notification: false,
+          mute_low_severity: true,
+          disable_web_page_preview: true,
+          inline_actions: true
+        },
+        has_secret: false,
+        secret_fields: [],
+        cooldown_seconds: 300
+      }
+    ])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    alertsApi.createAlertChannel.mockResolvedValue({ id: 'alch_new_tg', name: 'Managed TG', type: 'telegram', enabled: true })
+
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+
+    // Card renders managed bot, topic, inline actions, and muted badges
+    expect(wrapper.get('[data-testid="alert-telegram-managed-badge"]').text()).toContain('Ops Primary Bot')
+    expect(wrapper.get('[data-testid="alert-telegram-topic-badge"]').text()).toContain('#42')
+    expect(wrapper.find('[data-testid="alert-telegram-actions-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-telegram-muted-badge"]').exists()).toBe(true)
+
+    // Open create drawer and pick telegram -> defaults to managed bot mode when managed bots exist
+    await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="telegram-managed-bot-select"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="telegram-manage-bots-link"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="telegram-bot-token-input"]').exists()).toBe(false)
+
+    // Fill name, chat_id, invalid topic id -> rejected
+    await wrapper.get('[data-testid="channel-name-input"] input').setValue('Managed TG')
+    await wrapper.get('[data-testid="telegram-chat-id-input"] input').setValue('-100999')
+    await wrapper.get('[data-testid="telegram-thread-id-input"] input').setValue('0')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(alertsApi.createAlertChannel).not.toHaveBeenCalled()
+
+    // Fix topic id to positive integer 88, enable inline actions & mute_low_severity, switch to plain
+    await wrapper.get('[data-testid="telegram-thread-id-input"] input').setValue('88')
+    await wrapper.get('[data-testid="telegram-parse-mode"] button[data-value="plain"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-mute-low-severity-switch"] [role="switch"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-inline-actions-switch"] [role="switch"]').trigger('click')
+
+    // Subscribe to MCP event group only
+    await wrapper.get('[data-testid="alert-receive-all-toggle"] [role="switch"]').trigger('click')
+    expect(wrapper.find('[data-testid="alert-event-group-toggle"][data-group="mcp"]').exists()).toBe(true)
+
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(alertsApi.createAlertChannel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Managed TG',
+        type: 'telegram',
+        config: expect.objectContaining({
+          bot_id: 'tgbot_prod',
+          chat_id: '-100999',
+          message_thread_id: 88,
+          parse_mode: 'plain',
+          disable_notification: false,
+          mute_low_severity: true,
+          disable_web_page_preview: true,
+          inline_actions: true
+        })
+      })
+    )
+    const sentEvents = alertsApi.createAlertChannel.mock.calls[0][0].events
+    expect(sentEvents).toContain('mcp.service_changed')
+    expect(sentEvents).toContain('mcp.client_revoked')
+    expect(sentEvents).toContain('mcp.client_rotated')
+    expect('secrets' in alertsApi.createAlertChannel.mock.calls[0][0]).toBe(false)
+
+    // Verify en-US zero leaked Chinese for upgraded Telegram card & drawer (managed + standalone modes)
+    wrapper.unmount()
+    setLocale('en-US', { persist: false })
+    const enWrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+    expect(collectLeakedChinese(enWrapper.element)).toEqual([])
+    await enWrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+    await flushPromises()
+    await enWrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"]').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(enWrapper.element)).toEqual([])
+    await enWrapper.get('[data-testid="telegram-source-standalone"]').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(enWrapper.element)).toEqual([])
+    enWrapper.unmount()
   })
 })

@@ -8,6 +8,7 @@
         <SettingsDataMgmt v-else-if="activeTab === 'backup'" />
         <SettingsNetworkEgress v-else-if="activeTab === 'egress'" />
         <SettingsAlerts v-else-if="activeTab === 'alerts'" />
+        <SettingsTelegram v-else-if="activeTab === 'telegram'" />
         <SettingsMCP v-else-if="activeTab === 'mcp'" />
         <SettingsAbout v-else-if="activeTab === 'about'" />
       </div>
@@ -20,6 +21,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PageHeader } from '../components/base'
 import SettingsMCP from '../components/settings/SettingsMCP.vue'
+import SettingsTelegram from '../components/settings/SettingsTelegram.vue'
 import SettingsNav from '../components/settings/SettingsNav.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsDataMgmt from '../components/settings/SettingsDataMgmt.vue'
@@ -36,6 +38,7 @@ const TAB_ICONS = Object.freeze({
   backup: 'i-ph-database',
   egress: 'i-ph-arrow-square-out',
   alerts: 'i-ph-bell',
+  telegram: 'i-ph-paper-plane-tilt',
   mcp: 'i-ph-plugs-connected',
   about: 'i-ph-info'
 })

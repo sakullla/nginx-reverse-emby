@@ -28,7 +28,10 @@ export const ALERT_EVENT_TYPES = [
   { id: 'traffic.quota_recovered', label: '流量阻断恢复' },
   { id: 'cert.expiring', label: '证书临期预警' },
   { id: 'cert.renewal_failed', label: '证书签发/续签失败' },
-  { id: 'pki.alert', label: '内部 PKI 异常' }
+  { id: 'pki.alert', label: '内部 PKI 异常' },
+  { id: 'mcp.service_changed', label: 'MCP 服务写变更' },
+  { id: 'mcp.client_revoked', label: 'MCP 客户端撤销' },
+  { id: 'mcp.client_rotated', label: 'MCP 客户端密钥轮换' }
 ]
 
 export function normalizeAlertMute(raw) {

@@ -167,7 +167,50 @@ export default {
         service: '后端健康',
         node: '节点状态',
         traffic: '流量配额',
-        certPki: '证书与 PKI'
+        certPki: '证书与 PKI',
+        mcp: 'AI 与 MCP 安全'
+      },
+      events: {
+        'mcp.service_changed': 'MCP 服务写变更',
+        'mcp.client_revoked': 'MCP 客户端被撤销',
+        'mcp.client_rotated': 'MCP 客户端密钥轮换'
+      },
+      telegram: {
+        credentialSourceLabel: 'Bot 凭据来源',
+        sourceManagedTitle: '使用已托管的 Telegram Bot（推荐）',
+        sourceManagedDesc: '直接复用 Telegram Bot 工作区中的 Vault 凭据、自定义 API 与代理配置，支持内联快捷运维按钮。',
+        sourceStandaloneTitle: '独立配置 Bot Token（兼容模式）',
+        sourceStandaloneDesc: '单独录入 Bot Token 与 API 地址，100% 兼容存量配置。',
+        managedBotLabel: '选择托管 Bot',
+        managedBotPlaceholder: '请选择已托管的 Telegram Bot',
+        managedBotManageLink: '前往管理 Telegram Bot',
+        managedBotEmptyHint: '当前尚未托管任何 Telegram Bot。可前往「系统设置 → Telegram Bot」一键创建，或先切换为独立 Token 模式。',
+        managedBotDisabledHint: '所选托管 Bot 当前处于停用状态，启用前告警推送将会失败。',
+        managedBotRequired: '请选择一个已托管的 Telegram Bot，或切换为独立 Token 模式',
+        managedBotTag: '托管 Bot',
+        managedBotSummary: 'Bot：{name}',
+        topicSummary: '话题 #{id}',
+        threadIdLabel: 'Forum 话题 ID（message_thread_id）',
+        threadIdPlaceholder: '例如：42（仅超级群组开启话题时填写）',
+        threadIdHint: '留空发送至默认主会话；填写正整数可精准投递到 Telegram 超级群组的指定 Topic。',
+        threadIdInvalid: 'Forum 话题 ID 必须为正整数',
+        parseModeLabel: '消息排版格式',
+        parseModeHtml: 'HTML 富文本（推荐）',
+        parseModePlain: '纯文本',
+        parseModeHint: 'HTML 模式自带级别图标、结构化字段与代码块摘要，遇解析异常时自动降级纯文本保障送达。',
+        optionsTitle: '推送体验与快捷交互',
+        disableNotificationLabel: '全程静音推送（disable_notification）',
+        disableNotificationDesc: '所有通过此渠道发出的告警均不触发客户端提醒音。',
+        muteLowSeverityLabel: '仅低级别告警静音',
+        muteLowSeverityDesc: '恢复通知与信息类事件静默发送，严重故障仍响铃提醒。',
+        disablePreviewLabel: '禁用网页链接预览',
+        disablePreviewDesc: '隐藏消息内链接的大图卡片预览，保持群组通知紧凑可读。',
+        inlineActionsLabel: '附带快捷运维按钮',
+        inlineActionsDesc: '在告警卡片下方附带「查看服务」「运行诊断」「重试应用」「静默 1 小时」等一键交互按钮（需绑定已启用托管 Bot 且目标会话在该 Bot 白名单内）。',
+        inlineActionsRequiresManaged: '需先选择「使用已托管的 Telegram Bot」后才可开启内联快捷运维按钮。',
+        badgeTopic: '话题 #{id}',
+        badgeInlineActions: '快捷按钮',
+        badgeMuted: '静音推送'
       },
       statusSuppressed: '已静默',
       searchPlaceholder: '搜索标题、摘要、目标或错误信息…',
@@ -271,7 +314,10 @@ export default {
         'traffic.quota_recovered': '流量配额重置或解除阻断状态',
         'cert.expiring': '公网证书临近到期提醒',
         'cert.renewal_failed': 'ACME 证书自动签发或续签失败',
-        'pki.alert': '内部 CA 或节点身份证书出现异常'
+        'pki.alert': '内部 CA 或节点身份证书出现异常',
+        'mcp.service_changed': '外部 AI 客户端通过 MCP 创建、修改、启停、切换或恢复服务时触发',
+        'mcp.client_revoked': 'MCP 客户端凭据被面板或 Telegram 紧急撤销时触发',
+        'mcp.client_rotated': 'MCP 客户端凭据执行密钥轮换时触发'
       }
     }
   }

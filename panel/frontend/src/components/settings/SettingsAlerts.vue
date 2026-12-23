@@ -201,6 +201,7 @@
           v-for="channel in channels"
           :key="channel.id"
           :channel="channel"
+          :managed-bots="managedBots"
           :toggling="togglingChannelIds.has(channel.id)"
           :testing="testingChannelId === channel.id"
           @toggle="handleToggleEnabled"
@@ -266,6 +267,7 @@
       :editing-channel="editingChannel"
       :cloning-from="cloningFrom"
       :initial-type="createInitialType"
+      :managed-bots="managedBots"
       :saving="saving"
       :server-error="formError"
       @submit="submitChannelForm"
@@ -338,6 +340,7 @@ import {
   updateAlertChannel,
   updateAlertMute
 } from '../../api/alerts'
+import { fetchTelegramBots } from '../../api/telegram'
 import {
   BaseButton,
   BaseCallout,
@@ -385,6 +388,7 @@ const activeView = ref(
 )
 
 const channels = ref([])
+const managedBots = ref([])
 const loadingChannels = ref(false)
 const channelsError = ref('')
 const togglingChannelIds = ref(new Set())
@@ -1049,8 +1053,17 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
   }
 }
 
+async function loadManagedBots() {
+  try {
+    const res = await fetchTelegramBots()
+    managedBots.value = Array.isArray(res?.bots) ? res.bots : []
+  } catch {
+    managedBots.value = []
+  }
+}
+
 async function loadAll() {
-  await Promise.all([loadChannels(), loadDeliveries(deliveryPage.value), loadMute()])
+  await Promise.all([loadChannels(), loadDeliveries(deliveryPage.value), loadMute(), loadManagedBots()])
 }
 
 onMounted(() => {

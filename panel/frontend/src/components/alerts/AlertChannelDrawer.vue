@@ -302,6 +302,100 @@
 
         <!-- Telegram -->
         <div v-else-if="form.type === 'telegram'" class="alert-form__stack">
+          <BaseField :label="t('settings.alerts.telegram.credentialSourceLabel')">
+            <div class="alert-tg-source-grid" role="radiogroup" :aria-label="t('settings.alerts.telegram.credentialSourceLabel')">
+              <button
+                type="button"
+                role="radio"
+                class="alert-tg-source-card"
+                :class="{ 'alert-tg-source-card--active': form.telegram.credential_mode === 'managed' }"
+                :aria-checked="form.telegram.credential_mode === 'managed' ? 'true' : 'false'"
+                data-testid="telegram-source-managed"
+                @click="selectTelegramCredentialMode('managed')"
+              >
+                <strong class="alert-tg-source-card__title">{{ t('settings.alerts.telegram.sourceManagedTitle') }}</strong>
+                <span class="alert-tg-source-card__desc">{{ t('settings.alerts.telegram.sourceManagedDesc') }}</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                class="alert-tg-source-card"
+                :class="{ 'alert-tg-source-card--active': form.telegram.credential_mode === 'standalone' }"
+                :aria-checked="form.telegram.credential_mode === 'standalone' ? 'true' : 'false'"
+                data-testid="telegram-source-standalone"
+                @click="selectTelegramCredentialMode('standalone')"
+              >
+                <strong class="alert-tg-source-card__title">{{ t('settings.alerts.telegram.sourceStandaloneTitle') }}</strong>
+                <span class="alert-tg-source-card__desc">{{ t('settings.alerts.telegram.sourceStandaloneDesc') }}</span>
+              </button>
+            </div>
+          </BaseField>
+
+          <template v-if="form.telegram.credential_mode === 'managed'">
+            <div class="alert-tg-managed-row">
+              <BaseField :label="t('settings.alerts.telegram.managedBotLabel')" required class="alert-tg-managed-row__select">
+                <BaseSelect
+                  v-model="form.telegram.bot_id"
+                  :options="managedBotOptions"
+                  :placeholder="t('settings.alerts.telegram.managedBotPlaceholder')"
+                  data-testid="telegram-managed-bot-select"
+                />
+              </BaseField>
+              <BaseButton
+                variant="secondary"
+                size="sm"
+                class="alert-tg-managed-row__link"
+                :to="hasRouter ? '/settings?tab=telegram' : null"
+                :href="!hasRouter ? '/settings?tab=telegram' : ''"
+                data-testid="telegram-manage-bots-link"
+                @click="handleOpenUpdate(false)"
+              >
+                <span class="i-ph-paper-plane-tilt" aria-hidden="true"></span>
+                <span>{{ t('settings.alerts.telegram.managedBotManageLink') }}</span>
+              </BaseButton>
+            </div>
+
+            <BaseCallout v-if="!managedBots.length" tone="info" compact data-testid="telegram-no-managed-bots">
+              {{ t('settings.alerts.telegram.managedBotEmptyHint') }}
+            </BaseCallout>
+            <BaseCallout v-else-if="selectedManagedBot && !selectedManagedBot.enabled" tone="warning" compact>
+              {{ t('settings.alerts.telegram.managedBotDisabledHint') }}
+            </BaseCallout>
+          </template>
+
+          <template v-else>
+            <div class="alert-form__grid">
+              <BaseField
+                :label="editingChannel ? t('settings.alerts.botTokenLabelEdit') : t('settings.alerts.botTokenLabelCreate')"
+                :required="!editingChannel || !hasStoredSecret('bot_token')"
+              >
+                <template #label-extra>
+                  <BaseBadge v-if="hasStoredSecret('bot_token')" tone="primary" size="sm">
+                    {{ t('settings.alerts.secretStoredInVault') }}
+                  </BaseBadge>
+                </template>
+                <BaseInput
+                  v-model="form.secrets.bot_token"
+                  input-type="password"
+                  autocomplete="new-password"
+                  :required="!editingChannel || !hasStoredSecret('bot_token')"
+                  :placeholder="hasStoredSecret('bot_token') ? t('settings.alerts.vaultPlaceholderKeep') : '123456:ABC-DEF...'"
+                  data-testid="telegram-bot-token-input"
+                />
+              </BaseField>
+
+              <BaseField :label="t('settings.alerts.apiBaseUrlLabel')" optional>
+                <BaseInput
+                  v-model="form.telegram.api_base_url"
+                  input-type="url"
+                  mono
+                  placeholder="https://api.telegram.org"
+                  data-testid="telegram-api-base-input"
+                />
+              </BaseField>
+            </div>
+          </template>
+
           <div class="alert-form__grid">
             <BaseField :label="t('settings.alerts.chatIdLabel')" required>
               <BaseInput
@@ -314,34 +408,66 @@
             </BaseField>
 
             <BaseField
-              :label="editingChannel ? t('settings.alerts.botTokenLabelEdit') : t('settings.alerts.botTokenLabelCreate')"
-              :required="!editingChannel"
+              :label="t('settings.alerts.telegram.threadIdLabel')"
+              :description="t('settings.alerts.telegram.threadIdHint')"
+              :error="telegramThreadIdError"
+              optional
             >
-              <template #label-extra>
-                <BaseBadge v-if="hasStoredSecret('bot_token')" tone="primary" size="sm">
-                  {{ t('settings.alerts.secretStoredInVault') }}
-                </BaseBadge>
-              </template>
               <BaseInput
-                v-model="form.secrets.bot_token"
-                input-type="password"
-                autocomplete="new-password"
-                :required="!editingChannel"
-                :placeholder="hasStoredSecret('bot_token') ? t('settings.alerts.vaultPlaceholderKeep') : '123456:ABC-DEF...'"
-                data-testid="telegram-bot-token-input"
+                v-model="form.telegram.message_thread_id"
+                mono
+                :placeholder="t('settings.alerts.telegram.threadIdPlaceholder')"
+                data-testid="telegram-thread-id-input"
               />
             </BaseField>
           </div>
 
-          <BaseField :label="t('settings.alerts.apiBaseUrlLabel')" optional>
-            <BaseInput
-              v-model="form.telegram.api_base_url"
-              input-type="url"
-              mono
-              placeholder="https://api.telegram.org"
-              data-testid="telegram-api-base-input"
+          <BaseField
+            :label="t('settings.alerts.telegram.parseModeLabel')"
+            :description="t('settings.alerts.telegram.parseModeHint')"
+          >
+            <BaseSegmented
+              v-model="form.telegram.parse_mode"
+              :options="telegramParseModeOptions"
+              :aria-label="t('settings.alerts.telegram.parseModeLabel')"
+              size="sm"
+              data-testid="telegram-parse-mode"
             />
           </BaseField>
+
+          <div class="alert-tg-options">
+            <span class="alert-tg-options__title">{{ t('settings.alerts.telegram.optionsTitle') }}</span>
+            <BaseSwitch
+              v-model="form.telegram.disable_notification"
+              size="sm"
+              :label="t('settings.alerts.telegram.disableNotificationLabel')"
+              :description="t('settings.alerts.telegram.disableNotificationDesc')"
+              data-testid="telegram-disable-notification-switch"
+            />
+            <BaseSwitch
+              v-model="form.telegram.mute_low_severity"
+              size="sm"
+              :disabled="form.telegram.disable_notification"
+              :label="t('settings.alerts.telegram.muteLowSeverityLabel')"
+              :description="t('settings.alerts.telegram.muteLowSeverityDesc')"
+              data-testid="telegram-mute-low-severity-switch"
+            />
+            <BaseSwitch
+              v-model="form.telegram.disable_web_page_preview"
+              size="sm"
+              :label="t('settings.alerts.telegram.disablePreviewLabel')"
+              :description="t('settings.alerts.telegram.disablePreviewDesc')"
+              data-testid="telegram-disable-preview-switch"
+            />
+            <BaseSwitch
+              v-model="form.telegram.inline_actions"
+              size="sm"
+              :disabled="form.telegram.credential_mode !== 'managed'"
+              :label="t('settings.alerts.telegram.inlineActionsLabel')"
+              :description="form.telegram.credential_mode === 'managed' ? t('settings.alerts.telegram.inlineActionsDesc') : t('settings.alerts.telegram.inlineActionsRequiresManaged')"
+              data-testid="telegram-inline-actions-switch"
+            />
+          </div>
         </div>
 
         <!-- SMTP -->
@@ -590,7 +716,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, getCurrentInstance, reactive, ref, watch } from 'vue'
 import {
   ALERT_CHANNEL_TYPES,
   ALERT_EVENT_TYPES,
@@ -604,6 +730,7 @@ import {
   BaseDrawer,
   BaseField,
   BaseInput,
+  BaseSegmented,
   BaseSelect,
   BaseSwitch
 } from '../base'
@@ -617,6 +744,7 @@ import {
   eventDescription,
   eventLabel,
   nextHeaderRowId,
+  validateTelegramThreadId,
   validateWebhookHeaders
 } from './alertModel'
 import { useI18n } from '../../i18n'
@@ -626,6 +754,7 @@ const props = defineProps({
   editingChannel: { type: Object, default: null },
   cloningFrom: { type: Object, default: null },
   initialType: { type: String, default: 'webhook' },
+  managedBots: { type: Array, default: () => [] },
   saving: { type: Boolean, default: false },
   serverError: { type: String, default: '' }
 })
@@ -633,6 +762,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'submit'])
 
 const { t } = useI18n()
+const hasRouter = Boolean(getCurrentInstance()?.appContext.config.globalProperties.$router)
 const channelTypes = ALERT_CHANNEL_TYPES
 const eventTypes = ALERT_EVENT_TYPES
 const webhookPresets = WEBHOOK_PRESETS
@@ -687,6 +817,32 @@ const headersValidationError = computed(() => {
   return validateWebhookHeaders(form.webhook.headers, t).error
 })
 
+const telegramThreadIdError = computed(() => {
+  if (form.type !== 'telegram') return ''
+  return validateTelegramThreadId(form.telegram.message_thread_id, t).error
+})
+
+const managedBotOptions = computed(() => [
+  { value: '', label: t('settings.alerts.telegram.managedBotPlaceholder') },
+  ...(props.managedBots || []).map((bot) => {
+    const handle = bot.bot_username ? ` (@${bot.bot_username})` : ''
+    const disabledTag = bot.enabled === false ? ` · ${t('common.disabled')}` : ''
+    return {
+      value: bot.id,
+      label: `${bot.name}${handle}${disabledTag}`
+    }
+  })
+])
+
+const selectedManagedBot = computed(() =>
+  (props.managedBots || []).find((bot) => bot?.id === form.telegram.bot_id) || null
+)
+
+const telegramParseModeOptions = computed(() => [
+  { value: 'html', label: t('settings.alerts.telegram.parseModeHtml') },
+  { value: 'plain', label: t('settings.alerts.telegram.parseModePlain') }
+])
+
 function syncFormFromProps() {
   localError.value = ''
   draftTestResult.value = null
@@ -694,7 +850,8 @@ function syncFormFromProps() {
   const next = createChannelFormState(source, {
     initialType: props.initialType,
     clone: Boolean(!props.editingChannel && props.cloningFrom),
-    cloneSuffix: t('settings.alerts.cloneNameSuffix')
+    cloneSuffix: t('settings.alerts.cloneNameSuffix'),
+    managedBots: props.managedBots
   })
   Object.assign(form, next)
 }
@@ -718,6 +875,25 @@ function selectChannelType(typeId) {
   form.clear_secrets = []
   localError.value = ''
   draftTestResult.value = null
+  if (typeId === 'telegram' && !props.editingChannel) {
+    const defaultBot = (props.managedBots || []).find((b) => b?.enabled) || props.managedBots?.[0] || null
+    form.telegram.credential_mode = defaultBot ? 'managed' : 'standalone'
+    form.telegram.bot_id = defaultBot ? defaultBot.id : ''
+  }
+}
+
+function selectTelegramCredentialMode(mode) {
+  form.telegram.credential_mode = mode
+  localError.value = ''
+  draftTestResult.value = null
+  if (mode === 'managed') {
+    if (!form.telegram.bot_id && props.managedBots?.length) {
+      const defaultBot = props.managedBots.find((b) => b?.enabled) || props.managedBots[0]
+      form.telegram.bot_id = defaultBot?.id || ''
+    }
+  } else {
+    form.telegram.inline_actions = false
+  }
 }
 
 function selectWebhookPreset(presetId) {
@@ -804,6 +980,10 @@ function validateFormValidity() {
   }
   if (headersValidationError.value) {
     localError.value = headersValidationError.value
+    return false
+  }
+  if (telegramThreadIdError.value) {
+    localError.value = telegramThreadIdError.value
     return false
   }
   return true
@@ -1316,12 +1496,94 @@ async function handleDraftTest() {
   margin-left: auto;
 }
 
+.alert-tg-source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.alert-tg-source-card {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-default),
+    background var(--duration-fast) var(--ease-default);
+}
+
+.alert-tg-source-card:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
+.alert-tg-source-card--active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+}
+
+.alert-tg-source-card__title {
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.alert-tg-source-card__desc {
+  font-size: 0.72rem;
+  color: var(--color-text-tertiary);
+  line-height: 1.45;
+}
+
+.alert-tg-managed-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2-5);
+  flex-wrap: wrap;
+}
+
+.alert-tg-managed-row__select {
+  flex: 1;
+  min-width: 14rem;
+}
+
+.alert-tg-managed-row__link {
+  flex-shrink: 0;
+}
+
+.alert-tg-options {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.alert-tg-options__title {
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-secondary);
+}
+
 @media (max-width: 640px) {
   .alert-type-grid,
   .alert-form__grid,
   .alert-form__url-row,
-  .alert-event-group__items {
+  .alert-event-group__items,
+  .alert-tg-source-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .alert-tg-managed-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .alert-tg-managed-row__select {
+    min-width: 0;
   }
 
   .webhook-headers__row {
