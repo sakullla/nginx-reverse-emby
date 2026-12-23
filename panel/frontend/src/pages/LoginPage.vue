@@ -132,6 +132,11 @@ function safeReturnPath(value) {
   return value
 }
 
+function showInvalidToken() {
+  error.value = t('login.errorInvalid')
+  showTokenHelp.value = true
+}
+
 async function handleLogin() {
   if (loading.value) return
 
@@ -147,11 +152,7 @@ async function handleLogin() {
   try {
     clearCredentials()
     const valid = await verifyToken(token)
-    if (!valid) {
-      error.value = t('login.errorInvalid')
-      showTokenHelp.value = true
-      return
-    }
+    if (!valid) return showInvalidToken()
     setToken(token)
     const next = safeReturnPath(typeof route.query.return === 'string' ? route.query.return : '')
     if (next && next.startsWith('/panel-api/')) {
@@ -160,7 +161,8 @@ async function handleLogin() {
     }
     await router.push(next || { name: 'dashboard' })
   } catch (e) {
-    error.value = e?.response?.data?.message || e.message || t('login.errorFailed')
+    if ((e?.status ?? e?.response?.status) === 401) return showInvalidToken()
+    error.value = t('login.errorFailed')
   } finally {
     loading.value = false
   }
