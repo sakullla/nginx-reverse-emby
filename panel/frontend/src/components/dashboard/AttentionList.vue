@@ -13,9 +13,10 @@
           <span :class="ICONS[item.key] || 'i-ph-warning'"></span>
         </span>
         <span class="attention-row__text">
+          <span class="attention-row__severity-tag" aria-hidden="true">{{ t(`overview.attentionList.severity.${item.severity}`) }}</span>
           <span class="visually-hidden">{{ t('overview.attentionList.severityPrefix', { label: t(`overview.attentionList.severity.${item.severity}`) }) }}</span>
-          <strong class="attention-row__title">{{ t(`overview.attentionList.items.${item.key}.title`, { count: item.count }) }}</strong>
-          <span class="attention-row__impact">{{ impactText(item) }}</span>
+          <strong class="attention-row__title tabular-nums">{{ t(`overview.attentionList.items.${item.key}.title`, { count: item.count }) }}</strong>
+          <span class="attention-row__impact tabular-nums">{{ impactText(item) }}</span>
         </span>
         <BaseButton
           :to="item.to"
@@ -97,44 +98,51 @@ function impactText(item) {
 <style scoped>
 .attention-list__rows {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2-5) var(--space-3-5);
   list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
 }
 
 .attention-row {
   --row-tone: var(--color-info-text, var(--color-info));
   --row-tone-soft: var(--color-info-soft, var(--color-info-subtle));
+  --row-tone-border: var(--color-info-border);
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   min-height: 3.25rem;
   padding: var(--space-2) var(--space-3);
   box-sizing: border-box;
-  border-radius: var(--radius-container);
-  transition: background var(--duration-fast) var(--ease-default);
-}
-
-.attention-row + .attention-row {
-  margin-top: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
 }
 
 .attention-row:hover {
   background: var(--color-bg-subtle);
+  border-color: var(--color-border-subtle);
 }
 
 .attention-row--danger {
   --row-tone: var(--color-danger-text, var(--color-danger));
   --row-tone-soft: var(--color-danger-soft, var(--color-danger-subtle));
+  --row-tone-border: var(--color-danger-border);
 }
 
 .attention-row--warning,
 .attention-row--error {
   --row-tone: var(--color-warning-text, var(--color-warning));
   --row-tone-soft: var(--color-warning-soft, var(--color-warning-subtle));
+  --row-tone-border: var(--color-warning-border);
 }
 
 .attention-row--error {
-  margin: var(--space-2) var(--space-3);
+  margin: var(--space-2-5) var(--space-3-5);
+  border-color: var(--row-tone-border);
+  background: color-mix(in srgb, var(--row-tone-soft) 50%, var(--color-bg-surface));
 }
 
 .attention-row__icon {
@@ -144,24 +152,40 @@ function impactText(item) {
   width: 2.25rem;
   height: 2.25rem;
   flex-shrink: 0;
+  border: 1px solid var(--row-tone-border);
   border-radius: var(--radius-control);
   background: var(--row-tone-soft);
   color: var(--row-tone);
 }
 
 .attention-row__icon > span {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.2rem;
+  height: 1.2rem;
 }
 
 .attention-row__text {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   column-gap: var(--space-2);
   row-gap: 2px;
   flex: 1;
   min-width: 0;
+}
+
+.attention-row__severity-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--row-tone-border);
+  border-radius: var(--radius-full);
+  background: var(--row-tone-soft);
+  color: var(--row-tone);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .attention-row__title {
@@ -182,6 +206,11 @@ function impactText(item) {
 .attention-row__arrow {
   width: 0.875rem;
   height: 0.875rem;
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.attention-row:hover .attention-row__arrow {
+  transform: translateX(2px);
 }
 
 .attention-list__loading {
@@ -216,12 +245,12 @@ function impactText(item) {
 
 @media (max-width: 640px) {
   .attention-list__rows {
-    padding: var(--space-1-5);
+    padding: var(--space-2);
   }
 
   .attention-row {
     align-items: flex-start;
-    gap: var(--space-3);
+    gap: var(--space-2-5);
     padding: var(--space-2-5) var(--space-2);
   }
 
@@ -244,7 +273,7 @@ function impactText(item) {
 
   .attention-row--error {
     flex-wrap: wrap;
-    margin: var(--space-1-5);
+    margin: var(--space-2);
   }
 }
 </style>

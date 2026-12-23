@@ -23,10 +23,11 @@
           <span v-if="endpointLabel(agent)" class="agent-tile__endpoint">{{ endpointLabel(agent) }}</span>
         </span>
       </span>
-      <span v-if="detailed" class="agent-tile__counts">
+      <span v-if="detailed" class="agent-tile__counts tabular-nums">
         <span>{{ t('overview.tiles.webCount', { count: serviceCount(agent, 'web') }) }}</span>
         <span>{{ t('overview.tiles.portCount', { count: serviceCount(agent, 'port') }) }}</span>
       </span>
+      <span class="agent-tile__arrow i-ph-caret-right" aria-hidden="true"></span>
     </RouterLink>
   </div>
 </template>
@@ -90,11 +91,10 @@ function tileClass(agent) {
 </script>
 
 <style scoped>
-/* Compact rows without per-row borders: the parent section is the only container. */
 .agent-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-  gap: 2px var(--space-2);
+  gap: var(--space-2);
   align-content: start;
 }
 
@@ -107,15 +107,27 @@ function tileClass(agent) {
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  min-height: 3rem;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-container);
+  min-height: 3.25rem;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   text-decoration: none;
-  transition: background var(--duration-fast) var(--ease-default);
+  transition:
+    background var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .agent-tile:hover {
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-xs);
+}
+
+.agent-tile:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .agent-tile__counts {
@@ -128,6 +140,21 @@ function tileClass(agent) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.agent-tile__arrow {
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: transform var(--duration-fast) var(--ease-default), opacity var(--duration-fast) var(--ease-default);
+}
+
+.agent-tile:hover .agent-tile__arrow {
+  opacity: 1;
+  color: var(--color-primary);
+  transform: translateX(2px);
 }
 
 .agent-tile__dot {
@@ -184,6 +211,7 @@ function tileClass(agent) {
   align-items: center;
   padding: 0 var(--space-2);
   height: 1.25rem;
+  border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-pill);
   background: var(--color-warning-soft, var(--color-warning-subtle));
   color: var(--color-warning-text, var(--color-warning));

@@ -101,6 +101,35 @@
                 </button>
               </div>
             </div>
+
+            <div
+              class="gs-quick-actions"
+              role="group"
+              :aria-label="t('globalSearch.quickActionsAria')"
+              data-testid="global-search-quick-actions"
+            >
+              <div class="gs-quick-actions__title">{{ t('globalSearch.quickActionsTitle') }}</div>
+              <div class="gs-quick-actions__grid">
+                <button
+                  v-for="action in quickActions"
+                  :key="action.id"
+                  type="button"
+                  class="gs-quick-action"
+                  :class="{ 'gs-quick-action--accent': action.accent }"
+                  :data-testid="`gs-quick-action-${action.id}`"
+                  @click="runQuickAction(action)"
+                >
+                  <span class="gs-quick-action__icon" aria-hidden="true">
+                    <span :class="action.icon"></span>
+                  </span>
+                  <span class="gs-quick-action__text">
+                    <strong class="gs-quick-action__label">{{ t(`globalSearch.quickActions.${action.id}`) }}</strong>
+                    <span class="gs-quick-action__desc">{{ t(`globalSearch.quickActions.${action.id}Desc`) }}</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
             <div
               id="global-search-results"
               class="global-search-results"
@@ -388,7 +417,7 @@ const props = defineProps({
   open: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['update:open', 'select'])
+const emit = defineEmits(['update:open', 'select', 'open-help'])
 
 const router = useRouter()
 const { t } = useI18n()
@@ -396,6 +425,15 @@ const { depth, register, unregister, isTopModal } = useModalStack('global-search
 const queryClient = inject('VUE_QUERY_CLIENT', null)
 const pluginAppItems = ref([])
 const recentSearches = ref(readRecentSearches())
+
+const quickActions = [
+  { id: 'media', icon: 'i-ph-film-strip', accent: true, to: '/services/new?kind=web&template=webEmby' },
+  { id: 'web', icon: 'i-ph-globe', accent: false, to: '/services/new?kind=web' },
+  { id: 'port', icon: 'i-ph-arrows-left-right', accent: false, to: '/services/new?kind=port' },
+  { id: 'node', icon: 'i-ph-hard-drives', accent: false, to: '/agents' },
+  { id: 'cert', icon: 'i-ph-shield-check', accent: false, to: '/certs' },
+  { id: 'guide', icon: 'i-ph-book-bookmark', accent: false, action: 'help' }
+]
 
 const quickNavItems = computed(() => [
   { id: 'overview', label: t('globalSearch.quickNav.overview'), description: t('globalSearch.quickNav.overviewDesc'), to: '/' },
@@ -422,12 +460,13 @@ const taskShortcuts = [
   ['port', '/services/new?kind=port', 'tcp udp port forwarding 端口转发'],
   ['game', '/services/new?kind=port&template=portGameTcp', 'game minecraft 游戏'],
   ['proxy', '/services/new?kind=port&template=portProxy', 'socks proxy 代理'],
-  ['attention', '/services?status=attention', 'troubleshoot unavailable error 打不开 异常 排查']
+  ['attention', '/services?status=attention', 'troubleshoot unavailable error 打不开 异常 排查'],
+  ['guide', null, 'help guide glossary beginner 新手 指南 帮助 术语 词典', 'help']
 ]
 
 function navigationMatches(q) {
-  const tasks = taskShortcuts.map(([id, to, keywords]) => ({
-    id, to, keywords,
+  const tasks = taskShortcuts.map(([id, to, keywords, action]) => ({
+    id, to, keywords, action,
     label: t(`globalSearch.quickNav.${id}`),
     description: t(`globalSearch.quickNav.${id}Desc`)
   }))
@@ -1043,7 +1082,33 @@ function close() {
   query.value = ''
 }
 
+function openBeginnerGuide() {
+  close()
+  emit('open-help')
+  void nextTick(() => {
+    const trigger = document.querySelector('[data-testid="help-entry-btn"]')
+    if (trigger instanceof HTMLElement) {
+      trigger.click()
+    }
+  })
+}
+
+function runQuickAction(action) {
+  if (action.action === 'help') {
+    openBeginnerGuide()
+    return
+  }
+  close()
+  if (action.to) {
+    router.push(action.to)
+  }
+}
+
 function navigateToQuickNav(nav) {
+  if (nav.action === 'help') {
+    openBeginnerGuide()
+    return
+  }
   close()
   router.push(nav.to)
 }
@@ -1197,6 +1262,20 @@ onUnmounted(() => {
 .gs-recent__chip { display: inline-flex; align-items: center; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0.1875rem var(--space-2-5); border: var(--border-width-thin) solid var(--color-border-subtle); border-radius: var(--radius-full, 999px); background: var(--color-bg-subtle); color: var(--color-text-secondary); font-size: var(--text-xs); font-family: inherit; cursor: pointer; transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default); }
 .gs-recent__chip:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .gs-recent__chip:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.gs-quick-actions { padding: var(--space-1-5) var(--space-2) var(--space-2-5); margin-bottom: var(--space-1-5); border-bottom: var(--border-width-thin) solid var(--color-border-subtle); }
+.gs-quick-actions__title { padding: 0 var(--space-0-5) var(--space-2); font-size: var(--text-xs); font-weight: var(--font-semibold); color: var(--color-text-tertiary); }
+.gs-quick-actions__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1-5); }
+.gs-quick-action { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-2-5); border: var(--border-width-thin) solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-subtle); color: inherit; font-family: inherit; text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default); }
+.gs-quick-action:hover { background: var(--color-bg-hover); border-color: var(--color-border-strong); box-shadow: var(--shadow-xs); }
+.gs-quick-action:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.gs-quick-action--accent { background: var(--color-primary-50); border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-subtle)); }
+.gs-quick-action--accent:hover { border-color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-surface)); }
+.gs-quick-action__icon { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md); border: var(--border-width-thin) solid var(--color-border-subtle); background: var(--color-bg-surface); color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0; }
+.gs-quick-action__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.gs-quick-action__label { font-size: var(--text-xs); font-weight: var(--font-semibold); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-quick-action__desc { font-size: 0.6875rem; color: var(--color-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) { .gs-quick-actions__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .gs-quick-actions__grid { grid-template-columns: minmax(0, 1fr); } }
 .global-search-partial { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3); border: var(--border-width-thin) solid var(--color-warning-subtle); border-radius: var(--radius-lg); background: var(--color-warning-subtle); color: var(--color-warning); font-size: var(--text-xs); }
 .global-search-partial__text { min-width: 0; }
 .global-search-partial__retry { flex-shrink: 0; padding: var(--space-0-5) var(--space-2); border: var(--border-width-thin) solid currentColor; border-radius: var(--radius-sm); background: transparent; color: inherit; font-size: var(--text-xs); font-weight: var(--font-medium); font-family: inherit; cursor: pointer; }

@@ -99,13 +99,35 @@
     </div>
 
     <div v-if="currentStep === 2" class="onboarding__choices">
-      <article v-for="choice in scenarios" :key="choice.id" class="scenario">
-        <span class="scenario__icon" aria-hidden="true"><span :class="choice.icon"></span></span>
+      <article
+        v-for="choice in scenarios"
+        :key="choice.id"
+        class="scenario"
+        :class="{ 'scenario--featured': choice.featured }"
+        :data-testid="`onboarding-scenario-${choice.id}`"
+      >
+        <div class="scenario__top">
+          <span class="scenario__icon" aria-hidden="true"><span :class="choice.icon"></span></span>
+          <BaseBadge
+            v-if="choice.featured"
+            tone="primary"
+            size="sm"
+            data-testid="onboarding-media-recommended"
+          >
+            {{ t('overview.onboarding.recommendedBadge') }}
+          </BaseBadge>
+        </div>
         <h3>{{ t(`overview.onboarding.${choice.id}Title`) }}</h3>
         <p>{{ t(`overview.onboarding.${choice.id}Desc`) }}</p>
+        <ul class="scenario__pills" :data-testid="`onboarding-${choice.id}-pills`">
+          <li v-for="pillKey in choice.pills" :key="pillKey" class="scenario__pill">
+            <span class="i-ph-check scenario__pill-icon" aria-hidden="true"></span>
+            <span>{{ t(pillKey) }}</span>
+          </li>
+        </ul>
         <BaseButton
           :to="{ path: '/services/new', query: choice.query }"
-          :variant="choice.id === 'web' ? 'primary' : 'secondary'"
+          :variant="choice.variant"
           :data-testid="`onboarding-add-${choice.id}`"
         >
           {{ t(`overview.onboarding.${choice.id}Action`) }}
@@ -128,6 +150,7 @@
 import { computed, watch } from 'vue'
 import { useI18n } from '../../i18n'
 import { serviceAccessConfirmed } from './fleetQueries'
+import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import {
   dismissOnboardingChecklist,
@@ -147,9 +170,40 @@ const props = defineProps({
 })
 
 const scenarios = [
-  { id: 'web', icon: 'i-ph-globe', query: { kind: 'web' } },
-  { id: 'media', icon: 'i-ph-film-strip', query: { kind: 'web', template: 'webEmby' } },
-  { id: 'port', icon: 'i-ph-game-controller', query: { kind: 'port' } }
+  {
+    id: 'media',
+    icon: 'i-ph-film-strip',
+    featured: true,
+    variant: 'primary',
+    query: { kind: 'web', template: 'webEmby' },
+    pills: [
+      'overview.onboarding.mediaPills.https',
+      'overview.onboarding.mediaPills.redirect',
+      'overview.onboarding.mediaPills.accel'
+    ]
+  },
+  {
+    id: 'web',
+    icon: 'i-ph-globe',
+    featured: false,
+    variant: 'primary',
+    query: { kind: 'web' },
+    pills: [
+      'overview.onboarding.webPills.https',
+      'overview.onboarding.webPills.proxy'
+    ]
+  },
+  {
+    id: 'port',
+    icon: 'i-ph-game-controller',
+    featured: false,
+    variant: 'secondary',
+    query: { kind: 'port' },
+    pills: [
+      'overview.onboarding.portPills.proto',
+      'overview.onboarding.portPills.direct'
+    ]
+  }
 ]
 
 const { t } = useI18n()
@@ -257,7 +311,7 @@ function markVerifyDone() {
   border: 1px solid var(--color-border-subtle);
   container-type: inline-size;
   border-radius: var(--radius-container-lg);
-  background: radial-gradient(ellipse at 95% 5%, var(--color-primary-subtle), transparent 70%), var(--color-bg-surface);
+  background: radial-gradient(ellipse at 95% 5%, var(--color-primary-subtle), transparent 68%), var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
 }
 
@@ -346,10 +400,10 @@ function markVerifyDone() {
 }
 .onboarding__stage p {
   max-width: 36rem;
-  margin: var(--space-3) 0 var(--space-6);
+  margin: var(--space-3) 0 var(--space-5);
   font-size: var(--text-base);
   text-wrap: balance;
-  line-height: 1.7;
+  line-height: 1.65;
   color: var(--color-text-secondary);
 }
 .onboarding__actions { flex-wrap: wrap; }
@@ -375,11 +429,27 @@ function markVerifyDone() {
   border-radius: var(--radius-container);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
-  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
+}
+.scenario--featured {
+  border-color: color-mix(in srgb, var(--color-primary) 42%, var(--color-border-default));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--color-primary-50) 80%, var(--color-bg-surface)), var(--color-bg-surface) 60%);
+  box-shadow: var(--shadow-sm);
 }
 .scenario:is(:hover, :focus-within) {
   border-color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+.scenario__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
 }
 .scenario__icon {
   display: grid;
@@ -390,18 +460,55 @@ function markVerifyDone() {
   background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-size: 1.35rem;
+  flex-shrink: 0;
+}
+.scenario--featured .scenario__icon {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }
 .scenario h3 {
   margin: 0;
   font-size: var(--text-base);
-  line-height: 1.45;
+  font-weight: var(--font-semibold);
+  line-height: 1.4;
+  letter-spacing: -0.01em;
   color: var(--color-text-primary);
 }
 .scenario p {
-  margin: 0 0 var(--space-2);
+  margin: 0;
   font-size: var(--text-sm);
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--color-text-secondary);
+}
+.scenario__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  list-style: none;
+}
+.scenario__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-medium);
+}
+.scenario--featured .scenario__pill {
+  border-color: color-mix(in srgb, var(--color-primary) 24%, var(--color-border-subtle));
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+}
+.scenario__pill-icon {
+  color: var(--color-primary);
+  font-size: 0.75rem;
+  flex-shrink: 0;
 }
 .scenario :deep(.btn) {
   margin-top: auto;
@@ -415,22 +522,22 @@ function markVerifyDone() {
   gap: var(--space-2);
   flex-wrap: wrap;
   align-items: center;
+  padding: var(--space-2-5) var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.5;
 }
-.onboarding__remote > span:first-child { flex-shrink: 0; font-size: 1.125rem; }
+.onboarding__remote > span:first-child { flex-shrink: 0; font-size: 1.125rem; color: var(--color-primary); }
 .onboarding__remote > span:nth-child(2) { flex: 1 1 15rem; }
 @container (max-width: 665px) {
   .onboarding__choices { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .scenario {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--space-1) var(--space-3);
+    gap: var(--space-2-5);
   }
-  .scenario__icon { grid-row: 1 / 3; }
-  .scenario p { grid-column: 2; }
-  .scenario :deep(.btn) { grid-column: 1 / -1; min-height: 2.75rem; }
+  .scenario :deep(.btn) { width: 100%; min-height: 2.75rem; }
   .onboarding__stage p { margin-bottom: 0; }
   .onboarding__stage .onboarding__actions, .onboarding__stage p + :deep(.btn) { margin-top: var(--space-3); }
   .onboarding__map { display: none; }

@@ -6,6 +6,13 @@
     :lede="t('login.welcomeIntro')"
   >
     <template #highlights>
+      <div class="login-value-chips" role="list" :aria-label="t('login.valueChipsAria')" data-testid="login-value-chips">
+        <span v-for="chip in valueChips" :key="chip.key" class="login-value-chip" role="listitem">
+          <span :class="chip.icon" class="login-value-chip__icon" aria-hidden="true"></span>
+          <span>{{ t(chip.key) }}</span>
+        </span>
+      </div>
+
       <ul class="login-features">
         <li v-for="item in featureItems" :key="item.key" class="login-features__item">
           <span class="login-features__icon" aria-hidden="true">
@@ -21,6 +28,12 @@
         <span class="login-card__eyebrow" aria-hidden="true"><span class="i-ph-lock-key"></span></span>
         <h1 class="login-card__title">{{ t('login.title', { brand: BRAND_NAME }) }}</h1>
         <p class="login-card__subtitle">{{ t('login.subtitle') }}</p>
+        <div class="login-card__chips" aria-hidden="true">
+          <span v-for="chip in valueChips" :key="chip.key" class="login-value-chip login-value-chip--compact">
+            <span :class="chip.icon" class="login-value-chip__icon"></span>
+            <span>{{ t(chip.key) }}</span>
+          </span>
+        </div>
       </div>
 
       <form class="login-form" @submit.prevent="handleLogin">
@@ -70,7 +83,7 @@
         </BaseButton>
       </form>
 
-      <div class="token-help">
+      <div class="token-help" :class="{ 'token-help--open': showTokenHelp }" data-testid="login-token-help">
         <button
           type="button"
           class="token-help__toggle"
@@ -78,10 +91,25 @@
           aria-controls="token-help-panel"
           @click="showTokenHelp = !showTokenHelp"
         >
-          <span class="i-ph-question" aria-hidden="true"></span>
-          <span>{{ t('login.helpToggle') }}</span>
-          <span class="token-help__caret i-ph-caret-down" :class="{ 'token-help__caret--open': showTokenHelp }" aria-hidden="true"></span>
+          <span class="token-help__badge" aria-hidden="true">
+            <span class="i-ph-lifebuoy"></span>
+          </span>
+          <span class="token-help__heading">
+            <span class="token-help__title">{{ t('login.helpToggle') }}</span>
+            <span class="token-help__sub">{{ t('login.helpSubtitle') }}</span>
+          </span>
+          <span class="token-help__caret-wrap" aria-hidden="true">
+            <span class="token-help__caret i-ph-caret-down" :class="{ 'token-help__caret--open': showTokenHelp }"></span>
+          </span>
         </button>
+
+        <div class="token-help__quick">
+          <CommandSnippet
+            command="docker logs nginx-reverse-emby"
+            :label="t('login.helpDockerLabel')"
+            compact
+          />
+        </div>
 
         <div v-if="showTokenHelp" id="token-help-panel" class="token-help__panel">
           <ul>
@@ -89,7 +117,7 @@
             <li>{{ t('login.helpItem2Prefix') }}<code>.env</code>{{ t('login.helpItem2Mid') }}<code>API_TOKEN</code>{{ t('login.helpItem2Suffix') }}</li>
           </ul>
           <a class="token-help__docs" :href="getBrandDocsUrl(locale) + 'getting-started/deploy'" target="_blank" rel="noopener noreferrer">
-            {{ t('login.helpDocs') }}
+            <span>{{ t('login.helpDocs') }}</span>
             <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
           </a>
         </div>
@@ -103,7 +131,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { verifyToken } from '../api'
 import { useAuthState } from '../context/useAuthState'
-import { BaseButton, FieldError } from '../components/base'
+import { BaseButton, CommandSnippet, FieldError } from '../components/base'
 import AuthShell from '../components/layout/AuthShell.vue'
 import { BRAND_NAME, getBrandDocsUrl } from '../constants/brand'
 import { useI18n } from '../i18n'
@@ -112,6 +140,12 @@ const router = useRouter()
 const route = useRoute()
 const { clearCredentials, setToken } = useAuthState()
 const { t, locale } = useI18n()
+
+const valueChips = [
+  { key: 'login.valueChips.media', icon: 'i-ph-film-strip' },
+  { key: 'login.valueChips.https', icon: 'i-ph-lock-simple' },
+  { key: 'login.valueChips.relay', icon: 'i-ph-graph' }
+]
 
 const featureItems = [
   { key: 'login.welcomeSite', icon: 'i-ph-lightning' },
@@ -173,6 +207,42 @@ async function handleLogin() {
 </script>
 
 <style scoped>
+/* Trust / capability chips rendered in AuthShell #highlights and mobile card */
+.login-value-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.login-value-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2-5);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, var(--color-border-default));
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  box-shadow: var(--shadow-xs);
+}
+
+.login-value-chip--compact {
+  padding: 2px var(--space-2);
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  box-shadow: none;
+}
+
+.login-value-chip__icon {
+  color: var(--color-primary);
+  font-size: 0.875rem;
+  flex-shrink: 0;
+}
+
 /* Showcase capability list rendered inside AuthShell #highlights */
 .login-features {
   display: flex;
@@ -195,13 +265,14 @@ async function handleLogin() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-primary);
   font-size: 0.9375rem;
+  box-shadow: var(--shadow-xs);
   flex-shrink: 0;
 }
 
@@ -209,10 +280,10 @@ async function handleLogin() {
   line-height: 1.45;
 }
 
-/* Right-pane hairline authentication card */
+/* Right-pane architectural authentication card */
 .login-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 440px;
   padding: var(--space-8);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-container-lg);
@@ -234,10 +305,11 @@ async function handleLogin() {
   place-items: center;
   width: 2.75rem;
   height: 2.75rem;
-  font-size: 1.4rem;
+  font-size: 1.35rem;
   color: var(--color-primary);
   background: var(--color-primary-subtle);
-  margin-bottom: var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, transparent);
+  margin-bottom: var(--space-1);
   border-radius: var(--radius-lg);
 }
 
@@ -245,7 +317,7 @@ async function handleLogin() {
   margin: 0;
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   line-height: var(--leading-tight);
   color: var(--color-text-primary);
 }
@@ -255,6 +327,13 @@ async function handleLogin() {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
   line-height: 1.55;
+}
+
+.login-card__chips {
+  display: none;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
 }
 
 .login-form {
@@ -301,9 +380,10 @@ async function handleLogin() {
   outline: none;
   font-family: inherit;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease-default),
-              background-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .input--filled {
@@ -357,8 +437,9 @@ async function handleLogin() {
   color: var(--color-text-tertiary);
   font-size: 1rem;
   cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default),
-              background-color var(--duration-fast) var(--ease-default);
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
 }
 
 .reveal-btn:hover {
@@ -395,32 +476,41 @@ async function handleLogin() {
   transform: translateX(2px);
 }
 
+/* Visibly accessible Token Help card */
 .token-help {
   margin-top: var(--space-6);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-border-subtle);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  transition: border-color var(--duration-fast) var(--ease-default);
+}
+
+.token-help--open {
+  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-default));
 }
 
 .token-help__toggle {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2-5);
   width: 100%;
-  padding: var(--space-1) 0;
+  padding: var(--space-1);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
   text-align: left;
   cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .token-help__toggle:hover {
-  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
 }
 
 .token-help__toggle:focus-visible {
@@ -428,8 +518,52 @@ async function handleLogin() {
   box-shadow: var(--shadow-focus);
 }
 
+.token-help__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.token-help__heading {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.token-help__title {
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+  line-height: 1.35;
+}
+
+.token-help__sub {
+  font-size: var(--text-2xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.35;
+}
+
+.token-help__caret-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
 .token-help__caret {
-  margin-left: auto;
   transition: transform var(--duration-fast) var(--ease-default);
 }
 
@@ -437,15 +571,18 @@ async function handleLogin() {
   transform: rotate(180deg);
 }
 
+.token-help__quick {
+  min-width: 0;
+}
+
 .token-help__panel {
-  margin-top: var(--space-3);
-  padding: var(--space-3) var(--space-3-5);
+  padding: var(--space-3);
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  line-height: 1.7;
+  line-height: 1.65;
 }
 
 .token-help__panel ul {
@@ -462,13 +599,14 @@ async function handleLogin() {
   padding: 0.05em 0.35em;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xs);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-primary);
 }
 
 .token-help__docs {
   display: inline-flex;
   align-items: center;
+  gap: var(--space-1);
   margin-top: var(--space-2-5);
   color: var(--color-primary);
   font-weight: var(--font-medium);
@@ -477,6 +615,12 @@ async function handleLogin() {
 
 .token-help__docs:hover {
   text-decoration: underline;
+}
+
+@media (max-width: 959px) {
+  .login-card__chips {
+    display: flex;
+  }
 }
 
 @media (max-width: 640px) {

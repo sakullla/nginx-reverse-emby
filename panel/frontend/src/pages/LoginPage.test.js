@@ -64,4 +64,21 @@ describe('LoginPage verification failures', () => {
     expect(push).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+
+  it('shows product value chips and visibly accessible token help with a copyable docker logs snippet', async () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mount(LoginPage)
+    const chips = wrapper.get('[data-testid="login-value-chips"]')
+    expect(chips.text()).toContain('Emby / Jellyfin Ready')
+    expect(chips.text()).toContain('Auto HTTPS')
+    expect(chips.text()).toContain('Multi-Node Relay')
+
+    const tokenHelp = wrapper.get('[data-testid="login-token-help"]')
+    expect(tokenHelp.get('[data-testid="command-snippet"]').text()).toContain('docker logs nginx-reverse-emby')
+    expect(wrapper.find('#token-help-panel').exists()).toBe(false)
+
+    await wrapper.get('.token-help__toggle').trigger('click')
+    expect(wrapper.get('#token-help-panel').text()).toContain('API_TOKEN')
+    wrapper.unmount()
+  })
 })

@@ -25,13 +25,16 @@
             :class="{ 'health-stat--warn': stat.warn }"
             :data-testid="`health-stat-${stat.key}`"
           >
-            <span class="health-stat__label">
-              <span :class="stat.icon" aria-hidden="true"></span>
-              {{ stat.label }}
+            <span class="health-stat__head">
+              <span class="health-stat__label">
+                <span :class="stat.icon" aria-hidden="true"></span>
+                {{ stat.label }}
+              </span>
+              <span class="health-stat__chevron i-ph-arrow-up-right" aria-hidden="true"></span>
             </span>
-            <span class="health-stat__value">{{ stat.value }}</span>
+            <span class="health-stat__value tabular-nums">{{ stat.value }}</span>
             <!-- Each "label value" part stays on one line; narrow cells wrap only between parts. -->
-            <span class="health-stat__detail" data-testid="health-stat-detail"><template
+            <span class="health-stat__detail tabular-nums" data-testid="health-stat-detail"><template
               v-for="(part, index) in stat.detailParts"
               :key="index"
             ><template v-if="index"> · </template><span :class="{ 'health-stat__detail-part': stat.detailParts.length > 1 }">{{ part }}</span></template></span>
@@ -174,6 +177,8 @@ const baseStats = computed(() => {
 .health-hero {
   --hero-tone: var(--color-text-tertiary);
   --hero-tone-soft: var(--color-bg-subtle);
+  --hero-tone-border: var(--color-border-subtle);
+  position: relative;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--color-border-subtle);
@@ -183,33 +188,47 @@ const baseStats = computed(() => {
   overflow: hidden;
 }
 
+.health-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--hero-tone);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
 .health-hero--success {
   --hero-tone: var(--color-success-text, var(--color-success));
   --hero-tone-soft: var(--color-success-soft, var(--color-success-subtle));
+  --hero-tone-border: var(--color-success-border);
 }
 
 .health-hero--warning {
   --hero-tone: var(--color-warning-text, var(--color-warning));
   --hero-tone-soft: var(--color-warning-soft, var(--color-warning-subtle));
+  --hero-tone-border: var(--color-warning-border);
 }
 
 .health-hero--danger {
   --hero-tone: var(--color-danger-text, var(--color-danger));
   --hero-tone-soft: var(--color-danger-soft, var(--color-danger-subtle));
+  --hero-tone-border: var(--color-danger-border);
 }
 
 .health-hero--accent {
   --hero-tone: var(--color-primary);
   --hero-tone-soft: var(--color-primary-subtle);
+  --hero-tone-border: color-mix(in srgb, var(--color-primary) 26%, var(--color-border-subtle));
 }
 
 .health-hero__top {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
-  gap: var(--space-6);
-  padding: var(--space-6);
-  background: linear-gradient(115deg, color-mix(in srgb, var(--hero-tone-soft) 50%, transparent), transparent 55%);
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--hero-tone-soft) 58%, transparent), transparent 56%);
 }
 
 .health-hero__status {
@@ -227,13 +246,15 @@ const baseStats = computed(() => {
   height: 3.25rem;
   flex-shrink: 0;
   border-radius: var(--radius-container);
+  border: 1px solid var(--hero-tone-border);
   background: var(--hero-tone-soft);
   color: var(--hero-tone);
+  box-shadow: var(--shadow-xs);
 }
 
 .health-hero__badge > span {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.65rem;
+  height: 1.65rem;
 }
 
 .health-hero__text {
@@ -245,7 +266,8 @@ const baseStats = computed(() => {
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
   line-height: 1.25;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
 }
 
@@ -253,12 +275,13 @@ const baseStats = computed(() => {
   margin: var(--space-1) 0 0;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
+  line-height: 1.5;
 }
 
 .health-hero__stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -269,24 +292,48 @@ const baseStats = computed(() => {
   min-width: 0;
 }
 
-.health-hero__stat-cell + .health-hero__stat-cell {
-  border-left: 1px solid var(--color-border-subtle);
-}
-
 .health-stat {
   flex: 1;
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-control);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: inherit;
   text-decoration: none;
-  transition: background var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
 .health-stat:hover {
   background: var(--color-bg-hover);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-xs);
+  transform: translateY(-1px);
+}
+
+.health-stat:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.health-stat--warn {
+  border-color: var(--color-warning-border);
+  background: color-mix(in srgb, var(--color-warning-soft) 45%, var(--color-bg-surface));
+}
+
+.health-stat__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+  min-width: 0;
 }
 
 .health-stat__label {
@@ -302,12 +349,30 @@ const baseStats = computed(() => {
 .health-stat__label > span {
   width: 0.95rem;
   height: 0.95rem;
+  flex-shrink: 0;
+}
+
+.health-stat__chevron {
+  width: 0.85rem;
+  height: 0.85rem;
+  color: var(--color-text-muted);
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
+}
+
+.health-stat:hover .health-stat__chevron {
+  opacity: 1;
+  color: var(--color-primary);
+  transform: translate(1px, -1px);
 }
 
 .health-stat__value {
   margin: 0;
-  font-size: var(--text-xl);
+  font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
   overflow-wrap: anywhere;
@@ -317,6 +382,7 @@ const baseStats = computed(() => {
   margin: 0;
   min-height: 1.1em;
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-tertiary);
   overflow-wrap: anywhere;
 }
@@ -348,8 +414,8 @@ const baseStats = computed(() => {
   }
 
   .health-hero__badge > span {
-    width: 1.5rem;
-    height: 1.5rem;
+    width: 1.45rem;
+    height: 1.45rem;
   }
 
   .health-hero__headline {
@@ -362,7 +428,11 @@ const baseStats = computed(() => {
   }
 
   .health-stat {
-    padding: var(--space-2) var(--space-1);
+    padding: var(--space-2) var(--space-2);
+  }
+
+  .health-stat__chevron {
+    display: none;
   }
 
   .health-stat__value {

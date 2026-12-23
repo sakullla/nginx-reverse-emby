@@ -41,7 +41,10 @@
           :class="{ 'setup-progress__step--active': step.current, 'setup-progress__step--done': step.done }"
           :aria-current="step.current ? 'step' : undefined"
         >
-          <span class="setup-progress__num">{{ index + 1 }}</span>
+          <span class="setup-progress__num">
+            <span v-if="step.done" class="i-ph-check-bold" aria-hidden="true"></span>
+            <template v-else>{{ index + 1 }}</template>
+          </span>
           <span class="setup-progress__label">{{ step.label }}</span>
         </li>
       </ol>
@@ -65,9 +68,38 @@
             :aria-describedby="error ? 'setup-error' : 'setup-code-hint'"
             @input="error = ''"
           >
+          <CommandSnippet
+            command="docker logs nginx-reverse-emby"
+            :label="t('setup.dockerCmdLabel')"
+            compact
+            data-testid="setup-docker-snippet"
+          />
           <p id="setup-code-hint" class="setup-hint">
             {{ t('setup.codeHintPrefix') }}<code>docker logs nginx-reverse-emby</code>{{ t('setup.codeHintMid') }}<code>One-time Setup Code</code>{{ t('setup.codeHintSuffix') }}
           </p>
+        </div>
+
+        <!-- Plain-language visual explanation of Panel Token vs Register Token -->
+        <div class="token-roles" data-testid="setup-token-roles">
+          <p class="token-roles__heading">{{ t('setup.rolesTitle') }}</p>
+          <div class="token-roles__grid">
+            <div class="token-role">
+              <div class="token-role__head">
+                <span class="token-role__icon i-ph-user-circle-check" aria-hidden="true"></span>
+                <strong class="token-role__title">{{ t('setup.rolePanelTitle') }}</strong>
+                <span class="token-role__badge token-role__badge--primary">{{ t('setup.rolePanelBadge') }}</span>
+              </div>
+              <p class="token-role__desc">{{ t('setup.rolePanelDesc') }}</p>
+            </div>
+            <div class="token-role">
+              <div class="token-role__head">
+                <span class="token-role__icon i-ph-hard-drives" aria-hidden="true"></span>
+                <strong class="token-role__title">{{ t('setup.roleRegisterTitle') }}</strong>
+                <span class="token-role__badge">{{ t('setup.roleRegisterBadge') }}</span>
+              </div>
+              <p class="token-role__desc">{{ t('setup.roleRegisterDesc') }}</p>
+            </div>
+          </div>
         </div>
 
         <fieldset class="setup-mode">
@@ -178,10 +210,26 @@
         {{ t('setup.doneWarning') }}
       </BaseCallout>
 
+      <BaseButton
+        variant="secondary"
+        class="btn--full setup-copy-both"
+        data-testid="copy-both-tokens"
+        @click="copyBothTokens"
+      >
+        <span :class="copiedKey === 'both' ? 'i-ph-check-bold' : 'i-ph-copy-simple'" aria-hidden="true"></span>
+        <span>{{ copiedKey === 'both' ? t('setup.copiedBoth') : t('setup.copyBoth') }}</span>
+      </BaseButton>
+
       <div class="token-cards">
         <div class="token-card">
           <div class="token-card__head">
-            <span class="token-card__label">{{ t('setup.panelTokenLabel') }}</span>
+            <div class="token-card__meta">
+              <span class="token-card__label">
+                <span class="i-ph-user-circle-check token-card__icon" aria-hidden="true"></span>
+                <span>{{ t('setup.panelTokenLabel') }}</span>
+              </span>
+              <span class="token-card__hint">{{ t('setup.panelTokenHint') }}</span>
+            </div>
             <BaseButton
               variant="secondary"
               size="sm"
@@ -197,7 +245,13 @@
 
         <div class="token-card">
           <div class="token-card__head">
-            <span class="token-card__label">{{ t('setup.registerTokenLabel') }}</span>
+            <div class="token-card__meta">
+              <span class="token-card__label">
+                <span class="i-ph-hard-drives token-card__icon" aria-hidden="true"></span>
+                <span>{{ t('setup.registerTokenLabel') }}</span>
+              </span>
+              <span class="token-card__hint">{{ t('setup.registerTokenHint') }}</span>
+            </div>
             <BaseButton
               variant="secondary"
               size="sm"
@@ -212,6 +266,26 @@
         </div>
       </div>
 
+      <div
+        class="save-checklist"
+        :class="{ 'save-checklist--ready': bothTokensSaved }"
+        data-testid="setup-saved-checklist"
+      >
+        <p class="save-checklist__title">{{ t('setup.checklistTitle') }}</p>
+        <label class="save-checklist__item">
+          <input v-model="savedChecklist.panel" type="checkbox" data-testid="checklist-panel-saved">
+          <span>{{ t('setup.checklistPanel') }}</span>
+        </label>
+        <label class="save-checklist__item">
+          <input v-model="savedChecklist.register" type="checkbox" data-testid="checklist-register-saved">
+          <span>{{ t('setup.checklistRegister') }}</span>
+        </label>
+        <p class="save-checklist__note">
+          <span :class="bothTokensSaved ? 'i-ph-check-circle' : 'i-ph-info'" aria-hidden="true"></span>
+          <span>{{ bothTokensSaved ? t('setup.checklistAllSaved') : t('setup.checklistReminder') }}</span>
+        </p>
+      </div>
+
       <BaseButton
         variant="primary"
         size="lg"
@@ -220,20 +294,21 @@
         @click="enterPanel"
       >
         {{ t('setup.enterPanel') }}
+        <span class="i-ph-arrow-right" aria-hidden="true"></span>
       </BaseButton>
     </section>
   </AuthShell>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { completeSetup, fetchSetupStatus } from '../api/setup'
 import { markSetupCompleted } from '../router'
 import { useAuthState } from '../context/useAuthState'
 import { copyText } from '../utils/clipboard'
 import { messageStore } from '../stores/messages'
-import { BaseButton, BaseCallout, FieldError } from '../components/base'
+import { BaseButton, BaseCallout, CommandSnippet, FieldError } from '../components/base'
 import AuthShell from '../components/layout/AuthShell.vue'
 import { useI18n } from '../i18n'
 
@@ -254,8 +329,10 @@ const submitting = ref(false)
 const error = ref('')
 const completedTokens = ref(null)
 const copiedKey = ref('')
+const savedChecklist = reactive({ panel: false, register: false })
+const bothTokensSaved = computed(() => savedChecklist.panel && savedChecklist.register)
 const progressSteps = computed(() => [
-  { id: 'code', label: t('setup.progressCode'), done: Boolean(completedTokens.value), current: !setupCode.value.trim() && !completedTokens.value },
+  { id: 'code', label: t('setup.progressCode'), done: Boolean(completedTokens.value) || Boolean(setupCode.value.trim()), current: !setupCode.value.trim() && !completedTokens.value },
   { id: 'tokens', label: t('setup.progressTokens'), done: Boolean(completedTokens.value), current: Boolean(setupCode.value.trim()) && !completedTokens.value },
   { id: 'enter', label: t('setup.progressEnter'), done: false, current: Boolean(completedTokens.value) }
 ])
@@ -330,6 +407,8 @@ async function handleSubmit() {
     if (res?.panel_token) {
       setToken(res.panel_token)
     }
+    savedChecklist.panel = false
+    savedChecklist.register = false
     completedTokens.value = {
       panel_token: res?.panel_token || '',
       register_token: res?.register_token || ''
@@ -343,17 +422,42 @@ async function handleSubmit() {
   }
 }
 
+function scheduleCopyReset() {
+  if (copyResetTimer) clearTimeout(copyResetTimer)
+  copyResetTimer = setTimeout(() => {
+    copiedKey.value = ''
+    copyResetTimer = null
+  }, 1800)
+}
+
 async function copyTokenValue(key, value) {
   if (!value) return
   const result = await copyText(value)
   if (result.ok) {
     copiedKey.value = key
+    if (key === 'panel') savedChecklist.panel = true
+    if (key === 'register') savedChecklist.register = true
     messageStore.success(t('common.copiedToClipboard'))
-    if (copyResetTimer) clearTimeout(copyResetTimer)
-    copyResetTimer = setTimeout(() => {
-      copiedKey.value = ''
-      copyResetTimer = null
-    }, 1800)
+    scheduleCopyReset()
+    return
+  }
+  messageStore.error(result.error || t('common.copyFailed'))
+}
+
+async function copyBothTokens() {
+  const tokens = completedTokens.value
+  if (!tokens?.panel_token && !tokens?.register_token) return
+  const lines = [
+    `${t('setup.panelTokenLabel')}: ${tokens.panel_token || ''}`,
+    `${t('setup.registerTokenLabel')}: ${tokens.register_token || ''}`
+  ].join('\n')
+  const result = await copyText(lines)
+  if (result.ok) {
+    copiedKey.value = 'both'
+    savedChecklist.panel = true
+    savedChecklist.register = true
+    messageStore.success(t('common.copiedToClipboard'))
+    scheduleCopyReset()
     return
   }
   messageStore.error(result.error || t('common.copyFailed'))
@@ -397,6 +501,8 @@ async function enterPanel() {
   font-family: var(--font-mono);
   font-size: 0.7rem;
   font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-xs);
   flex-shrink: 0;
   margin-top: 1px;
 }
@@ -405,10 +511,10 @@ async function enterPanel() {
   line-height: 1.5;
 }
 
-/* Right-pane hairline setup card */
+/* Right-pane architectural setup card */
 .setup-card {
   width: 100%;
-  max-width: 480px;
+  max-width: 512px;
   padding: var(--space-8);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-container-lg);
@@ -429,28 +535,21 @@ async function enterPanel() {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-default);
+  padding: var(--space-1) var(--space-2-5);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, var(--color-border-default));
   border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.setup-card__eyebrow code {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.03em;
-  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
 }
 
 .setup-done-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border: 1px solid var(--color-success-border);
   border-radius: var(--radius-lg);
   background: var(--color-success-soft);
@@ -462,7 +561,7 @@ async function enterPanel() {
   margin: 0;
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   line-height: var(--leading-tight);
   color: var(--color-text-primary);
 }
@@ -485,26 +584,36 @@ async function enterPanel() {
   color: var(--color-text-primary);
 }
 
+/* Connected stepper progress indicator */
 .setup-progress {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3-5);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
   margin: 0 0 var(--space-5);
-  padding: var(--space-2-5) var(--space-3);
+  padding: var(--space-2);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--color-bg-subtle);
   list-style: none;
 }
 
 .setup-progress__step {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
+  min-width: 0;
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-md);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.setup-progress__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .setup-progress__num {
@@ -520,11 +629,14 @@ async function enterPanel() {
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
 .setup-progress__step--active {
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
+  box-shadow: var(--shadow-xs);
 }
 
 .setup-progress__step--active .setup-progress__num {
@@ -552,7 +664,7 @@ async function enterPanel() {
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
 }
 
 .setup-label {
@@ -566,6 +678,85 @@ async function enterPanel() {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: 1.6;
+}
+
+/* Plain-language token roles comparison */
+.token-roles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+}
+
+.token-roles__heading {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-secondary);
+}
+
+.token-roles__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.token-role {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  min-width: 0;
+}
+
+.token-role__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.token-role__icon {
+  color: var(--color-primary);
+  font-size: 0.95rem;
+  flex-shrink: 0;
+}
+
+.token-role__title {
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.token-role__badge {
+  margin-left: auto;
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-tertiary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
+.token-role__badge--primary {
+  background: var(--color-primary-50);
+  border-color: color-mix(in srgb, var(--color-primary) 24%, var(--color-border-subtle));
+  color: var(--color-primary);
+}
+
+.token-role__desc {
+  margin: 0;
+  font-size: var(--text-2xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.5;
 }
 
 .input-wrap {
@@ -584,9 +775,10 @@ async function enterPanel() {
   outline: none;
   font-family: inherit;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease-default),
-              background-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .input::placeholder {
@@ -679,9 +871,10 @@ async function enterPanel() {
   border-radius: var(--radius-lg);
   background: var(--color-bg-canvas);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default),
-              background-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .setup-mode__option:hover {
@@ -741,14 +934,18 @@ async function enterPanel() {
 }
 
 .setup-warning {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-3-5);
+}
+
+.setup-copy-both {
+  margin-bottom: var(--space-3-5);
 }
 
 .token-cards {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 
 .token-card {
@@ -757,21 +954,41 @@ async function enterPanel() {
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--color-bg-subtle);
 }
 
 .token-card__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
 }
 
+.token-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .token-card__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
+}
+
+.token-card__icon {
+  color: var(--color-primary);
+  font-size: 0.95rem;
+}
+
+.token-card__hint {
+  font-size: var(--text-2xs);
+  color: var(--color-text-tertiary);
 }
 
 .token-card__value {
@@ -786,6 +1003,61 @@ async function enterPanel() {
   user-select: all;
 }
 
+/* Pre-enter confirmation checklist */
+.save-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+}
+
+.save-checklist--ready {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+}
+
+.save-checklist__title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.save-checklist__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.save-checklist__item input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.save-checklist__note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: var(--space-0-5) 0 0;
+  font-size: var(--text-2xs);
+  color: var(--color-text-tertiary);
+}
+
+.save-checklist--ready .save-checklist__note {
+  color: var(--color-success-text);
+  font-weight: var(--font-medium);
+}
+
 .btn--full {
   width: 100%;
 }
@@ -797,6 +1069,15 @@ async function enterPanel() {
 
   .setup-card__title {
     font-size: var(--text-xl);
+  }
+
+  .setup-progress {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .token-roles__grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

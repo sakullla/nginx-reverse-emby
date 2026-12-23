@@ -32,7 +32,14 @@
       >
         <template #action>
           <BaseButton
+            :to="{ path: '/services/new', query: { kind: 'web', template: 'webEmby' } }"
+            data-testid="dashboard-empty-add-media"
+          >
+            {{ t('overview.emptyServicesMedia') }}
+          </BaseButton>
+          <BaseButton
             :to="{ path: '/services/new', query: { kind: 'web' } }"
+            variant="secondary"
             data-testid="dashboard-empty-add-web"
           >
             {{ t('overview.emptyServicesWeb') }}
@@ -93,6 +100,9 @@
         />
       </HealthHero>
 
+      <!-- Compact 1-click template publishing bar when services exist or checklist was dismissed -->
+      <QuickLaunchBar v-if="showQuickLaunch" />
+
       <!-- Only the nodes that need attention, or a one-line summary -->
       <NodeHealthPanel
         :agents="attentionCandidates"
@@ -122,6 +132,7 @@ import AttentionList from '../components/dashboard/AttentionList.vue'
 import HealthHero from '../components/dashboard/HealthHero.vue'
 import NodeHealthPanel from '../components/dashboard/NodeHealthPanel.vue'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist.vue'
+import QuickLaunchBar from '../components/dashboard/QuickLaunchBar.vue'
 import DashboardTrafficModule from '../components/traffic/DashboardTrafficModule.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -259,6 +270,12 @@ const detailsVisible = computed(() => !zeroServices.value || onboardingState.val
 
 const showEmptyServicesGuide = computed(() =>
   zeroServices.value && onboardingState.value.dismissed
+)
+
+const showQuickLaunch = computed(() =>
+  !agentsLoadError.value
+  && !nodeIssue.value
+  && ((attentionServicesTotal.value || 0) > 0 || onboardingState.value.dismissed)
 )
 
 // ---- Health hero ----

@@ -156,6 +156,18 @@ describe('OnboardingChecklist', () => {
     expect(reopened.find('[data-testid="onboarding-completed-banner"]').exists()).toBe(true)
   })
 
+  it('highlights Emby/Jellyfin HTTPS streaming with a Recommended badge and smart-defaults preview pills', () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mountChecklist()
+    const mediaCard = wrapper.get('[data-testid="onboarding-scenario-media"]')
+    expect(mediaCard.get('[data-testid="onboarding-media-recommended"]').text()).toBe('Recommended')
+    const pills = mediaCard.get('[data-testid="onboarding-media-pills"]').text()
+    expect(pills).toContain('Auto HTTPS')
+    expect(pills).toContain('301 Redirect')
+    expect(pills).toContain('Streaming Accel')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
   it('renders cleanly in en-US with zero leaked Chinese', () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountChecklist()
