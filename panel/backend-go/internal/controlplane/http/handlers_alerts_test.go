@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
@@ -567,5 +569,133 @@ func TestAlertHandlersDraftTestMutePaginationRetryAndAudit(t *testing.T) {
 	}
 	if _, _, _, ok := classifyCRUDAuditRoute(http.MethodPost, "/panel-api/telegram/webhook/tgbot_1"); ok {
 		t.Fatalf("expected webhook ingress skipped by CRUD audit middleware")
+	}
+}
+
+func TestAlertDeliveryRetryDeniesNonAdminForMCPClientEvents(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store, err := newHTTPTestSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatalf("newHTTPTestSQLiteStore failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	key := bytes.Repeat([]byte{0x63}, 32)
+	vault, err := secrets.NewVault(store, secrets.Keyring{
+		CurrentKeyID: "k1",
+		Keys:         map[string][]byte{"k1": key},
+	})
+	if err != nil {
+		t.Fatalf("NewVault failed: %v", err)
+	}
+
+	accessMgr := authz.NewManager(store, authz.Options{})
+	if err := accessMgr.EnsureDefaults(ctx); err != nil {
+		t.Fatalf("EnsureDefaults failed: %v", err)
+	}
+	opUser, err := accessMgr.CreateUser(ctx, "ops_non_admin", "Ops Non Admin", "VeryStrongPass123!", []string{authz.RoleOperator})
+	if err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+	opLogin, err := accessMgr.Login(ctx, opUser.Username, "VeryStrongPass123!")
+	if err != nil {
+		t.Fatalf("Login operator failed: %v", err)
+	}
+
+	var hitCount atomic.Int32
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitCount.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer targetSrv.Close()
+
+	alertSvc := service.NewAlertService(store, vault, service.AlertServiceOptions{
+		AllowPrivateTargets: true,
+	})
+	defer func() { _ = alertSvc.Close() }()
+
+	ch, err := alertSvc.CreateChannel(ctx, service.AlertChannelInput{
+		Name:   "MCP Admin Channel",
+		Type:   service.AlertChannelTypeWebhook,
+		Events: []string{service.AlertEventMCPClientRevoked, service.AlertEventMCPClientRotated},
+		Config: map[string]any{"url": targetSrv.URL},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	for _, ev := range []struct {
+		eventType string
+		title     string
+	}{
+		{service.AlertEventMCPClientRevoked, "MCP client revoked secret summary"},
+		{service.AlertEventMCPClientRotated, "MCP client rotated secret summary"},
+	} {
+		if _, err := store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
+			ChannelID: ch.ID,
+			EventType: ev.eventType,
+			Severity:  "warning",
+			TargetID:  "mcp_client_1",
+			Title:     ev.title,
+			Summary:   ev.title,
+			Status:    "failed",
+			CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("RecordAlertDelivery(%s) failed: %v", ev.eventType, err)
+		}
+	}
+	page, err := alertSvc.QueryDeliveries(ctx, service.AlertDeliveryQuery{Unbounded: true})
+	if err != nil || len(page.Deliveries) != 2 {
+		t.Fatalf("QueryDeliveries failed: len=%d err=%v", len(page.Deliveries), err)
+	}
+
+	cfg := config.Default()
+	cfg.DataDir = newWritableTestDataDir(t)
+	cfg.PanelToken = "panel-admin-token"
+	handler, err := NewRouter(Dependencies{
+		Config:        cfg,
+		AlertService:  alertSvc,
+		AccessManager: accessMgr,
+		AuditStore:    store,
+		SecretVault:   vault,
+	})
+	if err != nil {
+		t.Fatalf("NewRouter failed: %v", err)
+	}
+	if closer, ok := handler.(interface{ Close() error }); ok {
+		defer func() { _ = closer.Close() }()
+	}
+
+	for _, del := range page.Deliveries {
+		path := "/panel-api/alerts/deliveries/" + strconv.FormatUint(del.ID, 10) + "/retry"
+
+		// Non-system.admin operator with resource.write must get 403 Forbidden and must NOT trigger delivery.
+		reqOp := httptest.NewRequest(http.MethodPost, path, nil)
+		reqOp.Header.Set("Authorization", "Bearer "+opLogin.Token)
+		recOp := httptest.NewRecorder()
+		handler.ServeHTTP(recOp, reqOp)
+		if recOp.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for non-admin retry of %s, got %d: %s", del.EventType, recOp.Code, recOp.Body.String())
+		}
+		if strings.Contains(recOp.Body.String(), "secret summary") {
+			t.Fatalf("403 response leaked hidden delivery title: %s", recOp.Body.String())
+		}
+	}
+	if hitCount.Load() != 0 {
+		t.Fatalf("expected 0 outbound webhook hits from forbidden retries, got %d", hitCount.Load())
+	}
+
+	// Admin (bootstrap token with system.admin) can retry successfully.
+	adminPath := "/panel-api/alerts/deliveries/" + strconv.FormatUint(page.Deliveries[0].ID, 10) + "/retry"
+	reqAdmin := httptest.NewRequest(http.MethodPost, adminPath, nil)
+	reqAdmin.Header.Set("X-Panel-Token", cfg.PanelToken)
+	recAdmin := httptest.NewRecorder()
+	handler.ServeHTTP(recAdmin, reqAdmin)
+	if recAdmin.Code != http.StatusOK {
+		t.Fatalf("expected 200 for admin retry of %s, got %d: %s", page.Deliveries[0].EventType, recAdmin.Code, recAdmin.Body.String())
+	}
+	if hitCount.Load() != 1 {
+		t.Fatalf("expected 1 outbound webhook hit from admin retry, got %d", hitCount.Load())
 	}
 }

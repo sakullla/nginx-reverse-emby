@@ -230,6 +230,11 @@ func (d Dependencies) handleAlertDeliveryRetry(w http.ResponseWriter, r *http.Re
 			writeJSON(w, status, payload)
 			return
 		}
+		actor, _ := actorFromRequest(r)
+		if (orig.EventType == service.AlertEventMCPClientRevoked || orig.EventType == service.AlertEventMCPClientRotated) && !actor.Has(authz.PermissionSystemAdmin) {
+			writeJSON(w, http.StatusForbidden, errorPayloadCode("forbidden", "forbidden"))
+			return
+		}
 		hadAffected := len(orig.AffectedServices) > 0
 		checked := []service.AlertDelivery{orig}
 		if err := d.filterAlertDeliveryServices(r.Context(), checked); err != nil {

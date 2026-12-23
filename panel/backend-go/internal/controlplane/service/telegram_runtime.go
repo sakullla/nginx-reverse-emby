@@ -176,9 +176,7 @@ func (s *TelegramBotService) Start() {
 			s.setRuntimeWebhookReady(row.ID, s.botWebhookURL(row))
 			rowCopy := row
 			secCopy := cloneStringMap(sec)
-			s.wg.Add(1)
-			go func() {
-				defer s.wg.Done()
+			if !s.spawnBackground(func() {
 				defer clearStringMap(secCopy)
 				syncCtx, cancel := context.WithTimeout(rootCtx, s.requestTimeout)
 				defer cancel()
@@ -187,7 +185,9 @@ func (s *TelegramBotService) Start() {
 					code, hint := classifyTelegramError(err)
 					s.setRuntimeError(rowCopy.ID, code, redactTelegramString(err.Error(), secCopy), hint)
 				}
-			}()
+			}) {
+				clearStringMap(secCopy)
+			}
 		} else {
 			s.startPollingWorker(row, sec)
 		}
@@ -268,6 +268,21 @@ func (s *TelegramBotService) stopBotWorker(botID string) {
 	}
 }
 
+func (s *TelegramBotService) spawnBackground(fn func()) bool {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return false
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		fn()
+	}()
+	return true
+}
+
 func (s *TelegramBotService) startPollingWorker(row storage.TelegramBotRow, resolvedSecrets map[string]string) {
 	s.mu.Lock()
 	if s.closed {
@@ -291,10 +306,10 @@ func (s *TelegramBotService) startPollingWorker(row storage.TelegramBotRow, reso
 	s.runtimeStatus[row.ID] = TelegramBotRuntimeStatus{
 		State: "running",
 	}
+	s.wg.Add(1)
 	s.mu.Unlock()
 
 	secCopy := cloneStringMap(resolvedSecrets)
-	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		defer close(done)

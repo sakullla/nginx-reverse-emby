@@ -387,7 +387,46 @@ func renderConfirmCard(tok telegramCallbackToken, confirmID string) telegramCard
 	}
 }
 
+func (s *TelegramBotService) telegramMutationContext(ctx context.Context, botID string, access telegramEffectiveAccess) context.Context {
+	actor := access.Actor
+	userID := strings.TrimSpace(actor.ID)
+	if userID == "" {
+		userID = "telegram:" + strings.TrimSpace(botID)
+	}
+	ctx = storage.WithQuotaActor(ctx, storage.QuotaActor{
+		UserID:        userID,
+		SessionID:     actor.SessionID,
+		CorrelationID: "telegram:" + strings.TrimSpace(botID),
+		Bootstrap:     actor.Bootstrap,
+	})
+	ctx = WithServiceChangeSource(ctx, "telegram", strings.TrimSpace(botID))
+	ctx = WithResourceAuthorizer(ctx, func(checkCtx context.Context, kind, id string) error {
+		if !access.CanOperate {
+			return authz.ErrForbidden
+		}
+		if s.accessManager != nil {
+			groupID, err := s.accessManager.ResourceGroup(checkCtx, kind, id)
+			if err != nil {
+				return err
+			}
+			if !access.CanAccessGroup(groupID) {
+				return authz.ErrForbidden
+			}
+			if !actor.Bootstrap {
+				return s.accessManager.AuthorizeResource(checkCtx, actor, authz.PermissionResourceWrite, kind, id)
+			}
+			return nil
+		}
+		if access.RestrictGroups && !access.CanAccessGroup(authz.DefaultResourceGroup) {
+			return authz.ErrForbidden
+		}
+		return nil
+	})
+	return ctx
+}
+
 func (s *TelegramBotService) executeConfirmedAction(ctx context.Context, botID string, access telegramEffectiveAccess, tok telegramConfirmToken) (telegramCard, error) {
+	mutCtx := s.telegramMutationContext(ctx, botID, access)
 	switch tok.Kind {
 	case tgActServiceEnable, tgActServiceDisable:
 		if s.services == nil {
@@ -397,12 +436,12 @@ func (s *TelegramBotService) executeConfirmedAction(ctx context.Context, botID s
 		if err != nil || svcID <= 0 {
 			return telegramCard{Text: "❌ 无效的服务 ID。"}, ErrInvalidArgument
 		}
-		view, err := s.services.Get(ctx, svcID)
-		if err != nil || !s.isServiceVisible(ctx, access, view) {
+		view, err := s.services.Get(mutCtx, svcID)
+		if err != nil || !s.isServiceVisible(mutCtx, access, view) {
 			return telegramCard{Text: "⛔ 服务不存在或无权操作。"}, ErrTelegramForbidden
 		}
 		enabled := tok.Kind == tgActServiceEnable
-		if _, err := s.services.Patch(ctx, svcID, ServicePatch{Enabled: &enabled}); err != nil {
+		if _, err := s.services.Patch(mutCtx, svcID, ServicePatch{Enabled: &enabled}); err != nil {
 			return telegramCard{
 				Text: fmt.Sprintf("❌ 更新服务 #%d 失败：%s", svcID, html.EscapeString(err.Error())),
 				Buttons: [][]TelegramInlineButton{
@@ -429,11 +468,11 @@ func (s *TelegramBotService) executeConfirmedAction(ctx context.Context, botID s
 		if err != nil || svcID <= 0 {
 			return telegramCard{Text: "❌ 无效的服务 ID。"}, ErrInvalidArgument
 		}
-		view, err := s.services.Get(ctx, svcID)
-		if err != nil || !s.isServiceVisible(ctx, access, view) {
+		view, err := s.services.Get(mutCtx, svcID)
+		if err != nil || !s.isServiceVisible(mutCtx, access, view) {
 			return telegramCard{Text: "⛔ 服务不存在或无权操作。"}, ErrTelegramForbidden
 		}
-		if _, err := s.services.Retry(ctx, svcID); err != nil {
+		if _, err := s.services.Retry(mutCtx, svcID); err != nil {
 			return telegramCard{
 				Text: fmt.Sprintf("❌ 重试应用服务 #%d 失败：%s", svcID, html.EscapeString(err.Error())),
 				Buttons: [][]TelegramInlineButton{
@@ -453,7 +492,7 @@ func (s *TelegramBotService) executeConfirmedAction(ctx context.Context, botID s
 		if alerts == nil {
 			return telegramCard{Text: "⚠️ 告警服务不可用。"}, errors.New("alert service unavailable")
 		}
-		state, err := alerts.SetMute(ctx, AlertMuteInput{
+		state, err := alerts.SetMute(mutCtx, AlertMuteInput{
 			DurationSeconds: tok.DurationSeconds,
 			Reason:          "Telegram Bot 快捷静默",
 		})
@@ -472,7 +511,7 @@ func (s *TelegramBotService) executeConfirmedAction(ctx context.Context, botID s
 		if alerts == nil {
 			return telegramCard{Text: "⚠️ 告警服务不可用。"}, errors.New("alert service unavailable")
 		}
-		if _, err := alerts.ClearMute(ctx); err != nil {
+		if _, err := alerts.ClearMute(mutCtx); err != nil {
 			return telegramCard{Text: fmt.Sprintf("❌ 解除静默失败：%s", html.EscapeString(err.Error()))}, err
 		}
 		return telegramCard{
@@ -557,9 +596,7 @@ func (s *TelegramBotService) startAsyncServiceDiagnose(
 	}
 
 	secCopy := cloneStringMap(sec)
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	if !s.spawnBackground(func() {
 		defer clearStringMap(secCopy)
 
 		started := s.now()
@@ -612,7 +649,9 @@ func (s *TelegramBotService) startAsyncServiceDiagnose(
 			"service_id":  view.ID,
 			"duration_ms": s.now().Sub(started).Milliseconds(),
 		})
-	}()
+	}) {
+		clearStringMap(secCopy)
+	}
 }
 
 func buildTelegramDiagnoseTask(view ServiceView) (TaskCreateRequest, error) {

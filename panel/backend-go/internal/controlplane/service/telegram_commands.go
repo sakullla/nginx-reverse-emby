@@ -732,21 +732,56 @@ func (s *TelegramBotService) renderAlertsCard(ctx context.Context, botID string,
 		}
 	}
 
+	filteringActive := access.RestrictGroups || !access.Actor.Has(authz.PermissionAll)
 	res, err := alerts.QueryDeliveries(ctx, AlertDeliveryQuery{
-		Page:     page,
-		PageSize: telegramPageSize,
+		Page:      page,
+		PageSize:  telegramPageSize,
+		Unbounded: filteringActive,
 	})
 	if err != nil {
 		b.WriteString("❌ 获取告警历史失败。")
 		return telegramCard{Text: b.String()}
 	}
 
-	visible := s.filterVisibleDeliveries(ctx, access, res.Deliveries)
-	totalPages := int((res.Total + telegramPageSize - 1) / telegramPageSize)
-	if totalPages < 1 {
-		totalPages = 1
+	var visible []AlertDelivery
+	var totalPages int
+	var currentPage int
+	var hasMore bool
+	if filteringActive {
+		allVisible := s.filterVisibleDeliveries(ctx, access, res.Deliveries)
+		total := int64(len(allVisible))
+		totalPages = int((total + telegramPageSize - 1) / telegramPageSize)
+		if totalPages < 1 {
+			totalPages = 1
+		}
+		currentPage = page
+		if currentPage > totalPages {
+			currentPage = totalPages
+		}
+		start := (currentPage - 1) * telegramPageSize
+		if start > len(allVisible) {
+			start = len(allVisible)
+		}
+		end := start + telegramPageSize
+		if end > len(allVisible) {
+			end = len(allVisible)
+		}
+		visible = allVisible[start:end]
+		hasMore = int64(end) < total
+	} else {
+		visible = res.Deliveries
+		currentPage = res.Page
+		if currentPage < 1 {
+			currentPage = page
+		}
+		totalPages = int((res.Total + telegramPageSize - 1) / telegramPageSize)
+		if totalPages < 1 {
+			totalPages = 1
+		}
+		hasMore = res.HasMore
 	}
-	b.WriteString(fmt.Sprintf("<b>近期投递</b>（第 %d/%d 页）\n", res.Page, totalPages))
+
+	b.WriteString(fmt.Sprintf("<b>近期投递</b>（第 %d/%d 页）\n", currentPage, totalPages))
 	if len(visible) == 0 {
 		b.WriteString("暂无可见告警记录。")
 	} else {
@@ -764,12 +799,12 @@ func (s *TelegramBotService) renderAlertsCard(ctx context.Context, botID string,
 	}
 
 	navRow := make([]TelegramInlineButton, 0, 3)
-	if res.Page > 1 {
-		navRow = append(navRow, TelegramInlineButton{Text: "⬅️ 上一页", CallbackData: fmt.Sprintf("n:al:%d", res.Page-1)})
+	if currentPage > 1 {
+		navRow = append(navRow, TelegramInlineButton{Text: "⬅️ 上一页", CallbackData: fmt.Sprintf("n:al:%d", currentPage-1)})
 	}
-	navRow = append(navRow, TelegramInlineButton{Text: "🔄 刷新", CallbackData: fmt.Sprintf("n:al:%d", res.Page)})
-	if res.HasMore {
-		navRow = append(navRow, TelegramInlineButton{Text: "下一页 ➡️", CallbackData: fmt.Sprintf("n:al:%d", res.Page+1)})
+	navRow = append(navRow, TelegramInlineButton{Text: "🔄 刷新", CallbackData: fmt.Sprintf("n:al:%d", currentPage)})
+	if hasMore {
+		navRow = append(navRow, TelegramInlineButton{Text: "下一页 ➡️", CallbackData: fmt.Sprintf("n:al:%d", currentPage+1)})
 	}
 
 	buttons := [][]TelegramInlineButton{navRow}
@@ -1045,22 +1080,26 @@ func (s *TelegramBotService) filterVisibleDeliveries(ctx context.Context, access
 	out := make([]AlertDelivery, 0, len(items))
 	for _, item := range items {
 		switch {
-		case item.EventType == AlertEventBackendUnhealthy || item.EventType == AlertEventBackendRecovered:
+		case item.EventType == AlertEventBackendUnhealthy || item.EventType == AlertEventBackendRecovered || item.EventType == AlertEventMCPServiceChanged:
 			if len(item.AffectedServices) == 0 {
 				continue
 			}
-			visible := false
+			visibleServices := make([]ServiceReference, 0, len(item.AffectedServices))
 			for _, ref := range item.AffectedServices {
 				kind := "http_rule"
 				if ref.Kind == storage.ServiceKindPort {
 					kind = "l4_rule"
 				}
 				if s.canAccessResource(ctx, access, kind, fmt.Sprintf("%s:%d", ref.EntryAgentID, ref.ID)) {
-					visible = true
-					break
+					visibleServices = append(visibleServices, ref)
 				}
 			}
-			if !visible {
+			if len(visibleServices) == 0 {
+				continue
+			}
+			item.AffectedServices = visibleServices
+		case item.EventType == AlertEventMCPClientRevoked || item.EventType == AlertEventMCPClientRotated:
+			if !access.Actor.Has(authz.PermissionSystemAdmin) {
 				continue
 			}
 		case strings.HasPrefix(item.EventType, "node.") || strings.HasPrefix(item.EventType, "traffic."):

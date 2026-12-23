@@ -71,7 +71,7 @@ var (
 	ErrTelegramForbidden           = errors.New("telegram operation forbidden")
 
 	telegramWebhookSecretRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,256}$`)
-	telegramBotPathTokenRe  = regexp.MustCompile(`(?i)/bot[0-9]+:[A-Za-z0-9_-]+`)
+	telegramBotPathTokenRe  = regexp.MustCompile(`(?i)/bot[0-9]+(?::|%3a)[A-Za-z0-9_-]+`)
 	telegramURLUserInfoRe   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@:]+):([^/\s@]+)@`)
 )
 
@@ -779,6 +779,9 @@ func (s *TelegramBotService) SyncBotCommands(ctx context.Context, botID string) 
 
 	if err := s.callSetMyCommands(ctx, row.APIBaseURL, sec["bot_token"], sec["proxy_url"]); err != nil {
 		return TelegramBot{}, fmt.Errorf("sync commands failed: %s", redactTelegramString(err.Error(), sec))
+	}
+	if row.Mode == TelegramModePolling {
+		_ = s.callDeleteWebhook(ctx, row.APIBaseURL, sec["bot_token"], sec["proxy_url"])
 	}
 	if row.Enabled && row.Mode == TelegramModeWebhook {
 		webhookURL := s.botWebhookURL(row)

@@ -2241,3 +2241,73 @@ func TestAlertTelegramManagedBotTopicHTMLFallbackInlineButtonsAndMCPEvents(t *te
 	}
 }
 
+type failingRoundTripper struct {
+	err error
+}
+
+func (f failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.err
+}
+
+func TestAlertServiceTelegramProxyAndEscapedTokenRedaction(t *testing.T) {
+	t.Parallel()
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+	admin := authz.BootstrapActor()
+
+	// Simulate a Go net/http url.Error where proxy_url lost its trailing slash / default port
+	// AND the endpoint path contains URL-escaped bot token (%3A).
+	rawErr := errors.New(`Post "https://api.telegram.org/bot555123%3AAA_SuperSecretBotToken_77/sendMessage": proxyconnect tcp: dial tcp 127.0.0.1:80: connect: connection refused via http://proxyuser:UltraSecretProxyPass99@127.0.0.1`)
+	alertSvc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		HTTPClient:          &http.Client{Transport: failingRoundTripper{err: rawErr}},
+	})
+	defer func() { _ = alertSvc.Close() }()
+
+	tgSvc := NewTelegramBotService(store, vault, TelegramBotServiceOptions{
+		Alerts:              alertSvc,
+		AllowPrivateTargets: true,
+	})
+	defer func() { _ = tgSvc.Close() }()
+	alertSvc.SetTelegramBotResolver(tgSvc)
+
+	bot, err := tgSvc.CreateBot(ctx, admin, TelegramBotInput{
+		Name:       "ProxiedBot",
+		Mode:       TelegramModePolling,
+		APIBaseURL: "https://api.telegram.org",
+		Secrets: map[string]string{
+			"bot_token": "555123:AA_SuperSecretBotToken_77",
+			"proxy_url": "http://proxyuser:UltraSecretProxyPass99@127.0.0.1:80/",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateBot failed: %v", err)
+	}
+
+	ch, err := alertSvc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Proxied TG Alert",
+		Type:   AlertChannelTypeTelegram,
+		Config: map[string]any{"bot_id": bot.ID, "chat_id": "12345"},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	del, err := alertSvc.TestChannel(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("TestChannel returned unexpected error: %v", err)
+	}
+	if del.Status != "failed" {
+		t.Fatalf("expected failed delivery, got %+v", del)
+	}
+	if strings.Contains(del.ErrorMessage, "UltraSecretProxyPass99") {
+		t.Fatalf("AlertDelivery.ErrorMessage leaked proxy password: %q", del.ErrorMessage)
+	}
+	if strings.Contains(del.ErrorMessage, "AA_SuperSecretBotToken_77") {
+		t.Fatalf("AlertDelivery.ErrorMessage leaked URL-escaped bot token: %q", del.ErrorMessage)
+	}
+	if !strings.Contains(del.ErrorMessage, "[REDACTED]") {
+		t.Fatalf("expected [REDACTED] markers in error message, got: %q", del.ErrorMessage)
+	}
+}
+

@@ -2459,7 +2459,7 @@ func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, sec
 		if err == nil {
 			return nil
 		}
-		return errors.New(redactSecretStrings(err.Error(), redactMap))
+		return errors.New(redactTelegramString(err.Error(), redactMap))
 	}
 
 	client := s.httpClient

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
@@ -1072,4 +1074,502 @@ func findButtonCallbackByLabel(t *testing.T, payload map[string]any, labelSubstr
 	}
 	t.Fatalf("button containing %q not found in reply_markup: %+v", labelSubstr, rm)
 	return ""
+}
+
+func TestTelegramBotRealServiceServiceMutations(t *testing.T) {
+	store, vault, mgr := newTelegramTestEnv(t)
+	fakeAPI := newFakeTelegramAPIServer(t)
+	ctx := context.Background()
+	admin := authz.BootstrapActor()
+
+	sysCtx := WithSystemMutationPrincipal(ctx, "system:test")
+	if err := store.EnsureServicesSchema(sysCtx); err != nil {
+		t.Fatalf("EnsureServicesSchema failed: %v", err)
+	}
+	teamB, err := mgr.CreateResourceGroup(ctx, "team-b", "Team B")
+	if err != nil {
+		t.Fatalf("CreateResourceGroup failed: %v", err)
+	}
+	if err := store.SaveAgent(sysCtx, storage.AgentRow{ID: "local", Name: "local"}); err != nil {
+		t.Fatalf("SaveAgent local failed: %v", err)
+	}
+	if err := store.SaveAgent(sysCtx, storage.AgentRow{ID: "edge-b", Name: "edge-b"}); err != nil {
+		t.Fatalf("SaveAgent edge-b failed: %v", err)
+	}
+	for _, rb := range []storage.ResourceBindingRow{
+		{ID: "rb_real_a1", ResourceKind: "agent", ResourceID: "local", ResourceGroupID: authz.DefaultResourceGroup, UpdatedAt: time.Now().UTC()},
+		{ID: "rb_real_a2", ResourceKind: "agent", ResourceID: "edge-b", ResourceGroupID: teamB.ID, UpdatedAt: time.Now().UTC()},
+	} {
+		if err := store.BindResource(ctx, rb); err != nil {
+			t.Fatalf("BindResource %s failed: %v", rb.ID, err)
+		}
+	}
+
+	agents := &scAgents{agents: map[string]AgentSummary{
+		"local":  {ID: "local", Name: "local", IsLocal: true, Status: "online"},
+		"edge-b": {ID: "edge-b", Name: "edge-b", Status: "online"},
+	}}
+	realServices := NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{
+		Store:  store,
+		Agents: agents,
+	})
+
+	svc1Res, err := realServices.Create(sysCtx, webInput("local", "", "http://media.example.com", "http://127.0.0.1:8096"))
+	if err != nil {
+		t.Fatalf("Create service 1 failed: %v", err)
+	}
+	svc2Res, err := realServices.Create(sysCtx, webInput("edge-b", "", "http://teamb.example.com", "http://127.0.0.1:8097"))
+	if err != nil {
+		t.Fatalf("Create service 2 failed: %v", err)
+	}
+	for _, rb := range []storage.ResourceBindingRow{
+		{ID: "rb_real_s1", ResourceKind: "http_rule", ResourceID: "local:" + strconv.Itoa(svc1Res.Service.ID), ResourceGroupID: authz.DefaultResourceGroup, ParentResourceID: "local", UpdatedAt: time.Now().UTC()},
+		{ID: "rb_real_s2", ResourceKind: "http_rule", ResourceID: "edge-b:" + strconv.Itoa(svc2Res.Service.ID), ResourceGroupID: teamB.ID, ParentResourceID: "edge-b", UpdatedAt: time.Now().UTC()},
+	} {
+		if err := store.BindResource(ctx, rb); err != nil {
+			t.Fatalf("BindResource %s failed: %v", rb.ID, err)
+		}
+	}
+
+	// Non-bootstrap operator user scoped to default group.
+	opUser, err := mgr.CreateUser(ctx, "realops", "Real Ops", "VerySecurePass123!", []string{authz.RoleOperator})
+	if err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+	opActor, err := mgr.ResolveIssuer(ctx, opUser.ID)
+	if err != nil {
+		t.Fatalf("ResolveIssuer failed: %v", err)
+	}
+
+	tgSvc := NewTelegramBotService(store, vault, TelegramBotServiceOptions{
+		AccessManager:       mgr,
+		AuditStore:          store,
+		Services:            realServices,
+		AllowPrivateTargets: true,
+	})
+	defer func() { _ = tgSvc.Close() }()
+
+	bot, err := tgSvc.CreateBot(ctx, admin, TelegramBotInput{
+		Name:           "RealSvcBot",
+		Mode:           TelegramModeWebhook,
+		APIBaseURL:     fakeAPI.server.URL,
+		WebhookBaseURL: "https://panel.example.com",
+		Secrets:        map[string]string{"bot_token": "901:REAL_SVC_TOKEN"},
+	})
+	if err != nil {
+		t.Fatalf("CreateBot failed: %v", err)
+	}
+	fakeAPI.mu.Lock()
+	webhookSecret := fakeAPI.setWebhookSec
+	fakeAPI.mu.Unlock()
+
+	if _, err := tgSvc.CreateBinding(ctx, opActor, bot.ID, TelegramBotBindingInput{
+		ChatID:         "505050",
+		ChatType:       TelegramChatTypePrivate,
+		Role:           TelegramRoleOperator,
+		ResourceGroups: []string{authz.DefaultResourceGroup},
+	}); err != nil {
+		t.Fatalf("CreateBinding failed: %v", err)
+	}
+
+	sendUpdate := func(u telegramUpdate) {
+		t.Helper()
+		raw, _ := json.Marshal(u)
+		// Deliberately use raw context.Background() without ResourceAuthorizer or QuotaActor,
+		// matching real polling/webhook ingress.
+		if err := tgSvc.HandleWebhook(context.Background(), bot.ID, webhookSecret, raw); err != nil {
+			t.Fatalf("HandleWebhook failed: %v", err)
+		}
+	}
+
+	// Open service #1 detail -> Disable -> Confirm.
+	sendUpdate(telegramUpdate{
+		UpdateID: 1,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_d1",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    "n:sd:" + strconv.Itoa(svc1Res.Service.ID),
+		},
+	})
+	detailCard, _ := fakeAPI.lastCall("editMessageText")
+	disableCB := findButtonCallbackByLabel(t, detailCard.Payload, "停用服务")
+	retryCB := findButtonCallbackByLabel(t, detailCard.Payload, "重试应用")
+
+	sendUpdate(telegramUpdate{
+		UpdateID: 2,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_dis_prompt",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    disableCB,
+		},
+	})
+	disConfirmCard, _ := fakeAPI.lastCall("editMessageText")
+	disConfirmCB := findButtonCallbackByLabel(t, disConfirmCard.Payload, "确认执行")
+
+	sendUpdate(telegramUpdate{
+		UpdateID: 3,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_dis_exec",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    disConfirmCB,
+		},
+	})
+	afterDisable, err := realServices.Get(ctx, svc1Res.Service.ID)
+	if err != nil || afterDisable.Enabled {
+		t.Fatalf("expected real service #1 disabled after Telegram confirmation, got enabled=%v err=%v", afterDisable.Enabled, err)
+	}
+
+	// Open service #1 detail -> Enable -> Confirm.
+	sendUpdate(telegramUpdate{
+		UpdateID: 4,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_d2",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    "n:sd:" + strconv.Itoa(svc1Res.Service.ID),
+		},
+	})
+	detailCard2, _ := fakeAPI.lastCall("editMessageText")
+	enableCB := findButtonCallbackByLabel(t, detailCard2.Payload, "启用服务")
+
+	sendUpdate(telegramUpdate{
+		UpdateID: 5,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_en_prompt",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    enableCB,
+		},
+	})
+	enConfirmCard, _ := fakeAPI.lastCall("editMessageText")
+	enConfirmCB := findButtonCallbackByLabel(t, enConfirmCard.Payload, "确认执行")
+
+	sendUpdate(telegramUpdate{
+		UpdateID: 6,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_en_exec",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    enConfirmCB,
+		},
+	})
+	afterEnable, err := realServices.Get(ctx, svc1Res.Service.ID)
+	if err != nil || !afterEnable.Enabled {
+		t.Fatalf("expected real service #1 re-enabled after Telegram confirmation, got enabled=%v err=%v", afterEnable.Enabled, err)
+	}
+
+	// Retry service #1 -> Confirm -> must succeed against real ServiceService (no ErrMutationPrincipalRequired).
+	sendUpdate(telegramUpdate{
+		UpdateID: 7,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_retry_prompt",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    retryCB,
+		},
+	})
+	retryConfirmCard, _ := fakeAPI.lastCall("editMessageText")
+	retryConfirmCB := findButtonCallbackByLabel(t, retryConfirmCard.Payload, "确认执行")
+
+	sendUpdate(telegramUpdate{
+		UpdateID: 8,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_retry_exec",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    retryConfirmCB,
+		},
+	})
+	retryResultCard, _ := fakeAPI.lastCall("editMessageText")
+	retryText := stringConfigValue(retryResultCard.Payload, "text")
+	if !strings.Contains(retryText, "已触发服务") || strings.Contains(retryText, "mutation principal") {
+		t.Fatalf("expected real service Retry to succeed, got card text: %q", retryText)
+	}
+
+	// Out-of-group service #2 cannot be opened/mutated by default-group binding.
+	sendUpdate(telegramUpdate{
+		UpdateID: 9,
+		CallbackQuery: &telegramCallbackQuery{
+			ID:      "cb_denied_svc2",
+			From:    telegramUser{ID: 505050, Username: "realops"},
+			Message: &telegramMessage{MessageID: 10, Chat: telegramChat{ID: 505050, Type: "private"}},
+			Data:    "n:sd:" + strconv.Itoa(svc2Res.Service.ID),
+		},
+	})
+	deniedCard, _ := fakeAPI.lastCall("editMessageText")
+	if !strings.Contains(stringConfigValue(deniedCard.Payload, "text"), "无权") {
+		t.Fatalf("expected team-b service denied for default-group binding, got: %+v", deniedCard.Payload)
+	}
+}
+
+func TestTelegramBotAlertsCardMCPFilteringAndPagination(t *testing.T) {
+	store, vault, mgr := newTelegramTestEnv(t)
+	fakeAPI := newFakeTelegramAPIServer(t)
+	ctx := context.Background()
+	admin := authz.BootstrapActor()
+
+	sysCtx := WithSystemMutationPrincipal(ctx, "system:test")
+	if err := store.EnsureServicesSchema(sysCtx); err != nil {
+		t.Fatalf("EnsureServicesSchema failed: %v", err)
+	}
+	teamB, err := mgr.CreateResourceGroup(ctx, "team-b", "Team B")
+	if err != nil {
+		t.Fatalf("CreateResourceGroup failed: %v", err)
+	}
+	if err := store.SaveAgent(sysCtx, storage.AgentRow{ID: "local", Name: "local"}); err != nil {
+		t.Fatalf("SaveAgent local failed: %v", err)
+	}
+	if err := store.SaveAgent(sysCtx, storage.AgentRow{ID: "edge-b", Name: "edge-b"}); err != nil {
+		t.Fatalf("SaveAgent edge-b failed: %v", err)
+	}
+	for _, rb := range []storage.ResourceBindingRow{
+		{ID: "rb_al_a1", ResourceKind: "agent", ResourceID: "local", ResourceGroupID: authz.DefaultResourceGroup, UpdatedAt: time.Now().UTC()},
+		{ID: "rb_al_a2", ResourceKind: "agent", ResourceID: "edge-b", ResourceGroupID: teamB.ID, UpdatedAt: time.Now().UTC()},
+	} {
+		if err := store.BindResource(ctx, rb); err != nil {
+			t.Fatalf("BindResource %s failed: %v", rb.ID, err)
+		}
+	}
+	agents := &scAgents{agents: map[string]AgentSummary{
+		"local":  {ID: "local", Name: "local", IsLocal: true, Status: "online"},
+		"edge-b": {ID: "edge-b", Name: "edge-b", Status: "online"},
+	}}
+	realServices := NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{
+		Store:  store,
+		Agents: agents,
+	})
+	svcDefault, err := realServices.Create(sysCtx, webInput("local", "", "http://default-svc.example.com", "http://127.0.0.1:8096"))
+	if err != nil {
+		t.Fatalf("Create default svc failed: %v", err)
+	}
+	svcTeamB, err := realServices.Create(sysCtx, webInput("edge-b", "", "http://teamb-svc.example.com", "http://127.0.0.1:8097"))
+	if err != nil {
+		t.Fatalf("Create team-b svc failed: %v", err)
+	}
+	for _, rb := range []storage.ResourceBindingRow{
+		{ID: "rb_al_s1", ResourceKind: "http_rule", ResourceID: "local:" + strconv.Itoa(svcDefault.Service.ID), ResourceGroupID: authz.DefaultResourceGroup, ParentResourceID: "local", UpdatedAt: time.Now().UTC()},
+		{ID: "rb_al_s2", ResourceKind: "http_rule", ResourceID: "edge-b:" + strconv.Itoa(svcTeamB.Service.ID), ResourceGroupID: teamB.ID, ParentResourceID: "edge-b", UpdatedAt: time.Now().UTC()},
+	} {
+		if err := store.BindResource(ctx, rb); err != nil {
+			t.Fatalf("BindResource %s failed: %v", rb.ID, err)
+		}
+	}
+
+	alertSvc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer func() { _ = alertSvc.Close() }()
+
+	baseTime := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	saveDel := func(offsetSec int, eventType, targetID, dedupKey, title string) {
+		t.Helper()
+		if _, err := store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
+			ChannelID: "ch_1",
+			EventType: eventType,
+			Severity:  "warning",
+			TargetID:  targetID,
+			DedupKey:  dedupKey,
+			Title:     title,
+			Summary:   title,
+			Status:    "sent",
+			CreatedAt: baseTime.Add(time.Duration(offsetSec) * time.Second),
+		}); err != nil {
+			t.Fatalf("RecordAlertDelivery(%s) failed: %v", title, err)
+		}
+	}
+
+	defaultGen, _, _ := strings.Cut(svcDefault.Service.ConfigVersion, ".")
+	// Oldest 2 deliveries belong to default group; newest 6 belong to team-b or admin-only MCP lifecycle!
+	// If renderAlertsCard paginates (pageSize=5) BEFORE filtering, page 1 would be completely empty.
+	saveDel(1, AlertEventBackendUnhealthy, strconv.Itoa(svcDefault.Service.ID), AlertEventBackendUnhealthy+":"+defaultGen+":1", "Default Backend Down")
+	saveDel(2, AlertEventMCPServiceChanged, strconv.Itoa(svcDefault.Service.ID), "", "Default MCP Service Changed")
+	saveDel(3, AlertEventMCPServiceChanged, strconv.Itoa(svcTeamB.Service.ID), "", "TeamB MCP Changed 1")
+	saveDel(4, AlertEventMCPServiceChanged, strconv.Itoa(svcTeamB.Service.ID), "", "TeamB MCP Changed 2")
+	saveDel(5, AlertEventMCPServiceChanged, strconv.Itoa(svcTeamB.Service.ID), "", "TeamB MCP Changed 3")
+	saveDel(6, AlertEventMCPServiceChanged, strconv.Itoa(svcTeamB.Service.ID), "", "TeamB MCP Changed 4")
+	saveDel(7, AlertEventMCPClientRevoked, "mcp_c1", "", "AdminOnly MCP Client Revoked")
+	saveDel(8, AlertEventMCPClientRotated, "mcp_c2", "", "AdminOnly MCP Client Rotated")
+
+	opUser, err := mgr.CreateUser(ctx, "scoped_op", "Scoped Op", "VerySecurePass123!", []string{authz.RoleOperator})
+	if err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+	opActor, err := mgr.ResolveIssuer(ctx, opUser.ID)
+	if err != nil {
+		t.Fatalf("ResolveIssuer failed: %v", err)
+	}
+
+	tgSvc := NewTelegramBotService(store, vault, TelegramBotServiceOptions{
+		AccessManager:       mgr,
+		AuditStore:          store,
+		Services:            realServices,
+		Alerts:              alertSvc,
+		AllowPrivateTargets: true,
+	})
+	defer func() { _ = tgSvc.Close() }()
+
+	bot, err := tgSvc.CreateBot(ctx, admin, TelegramBotInput{
+		Name:           "AlertsFilterBot",
+		Mode:           TelegramModeWebhook,
+		APIBaseURL:     fakeAPI.server.URL,
+		WebhookBaseURL: "https://panel.example.com",
+		Secrets:        map[string]string{"bot_token": "902:ALERTS_TOKEN"},
+	})
+	if err != nil {
+		t.Fatalf("CreateBot failed: %v", err)
+	}
+	fakeAPI.mu.Lock()
+	webhookSecret := fakeAPI.setWebhookSec
+	fakeAPI.mu.Unlock()
+
+	// Scoped non-admin binding
+	if _, err := tgSvc.CreateBinding(ctx, opActor, bot.ID, TelegramBotBindingInput{
+		ChatID:         "601",
+		ChatType:       TelegramChatTypePrivate,
+		Role:           TelegramRoleReadonly,
+		ResourceGroups: []string{authz.DefaultResourceGroup},
+	}); err != nil {
+		t.Fatalf("CreateBinding scoped failed: %v", err)
+	}
+	// Unrestricted system.admin binding
+	if _, err := tgSvc.CreateBinding(ctx, admin, bot.ID, TelegramBotBindingInput{
+		ChatID:   "602",
+		ChatType: TelegramChatTypePrivate,
+		Role:     TelegramRoleOperator,
+	}); err != nil {
+		t.Fatalf("CreateBinding admin failed: %v", err)
+	}
+
+	// 1. Non-admin scoped binding calls /alerts -> sees both default alerts on page 1/1, zero TeamB or MCP client lifecycle alerts!
+	rawOp, _ := json.Marshal(telegramUpdate{
+		UpdateID: 1,
+		Message: &telegramMessage{
+			MessageID: 1,
+			Chat:      telegramChat{ID: 601, Type: "private"},
+			From:      &telegramUser{ID: 601, Username: "scoped_op"},
+			Text:      "/alerts",
+		},
+	})
+	if err := tgSvc.HandleWebhook(ctx, bot.ID, webhookSecret, rawOp); err != nil {
+		t.Fatalf("HandleWebhook /alerts op failed: %v", err)
+	}
+	opMsg, _ := fakeAPI.lastCall("sendMessage")
+	opText := stringConfigValue(opMsg.Payload, "text")
+	if !strings.Contains(opText, "第 1/1 页") {
+		t.Fatalf("expected accurate post-filter pagination 1/1, got: %q", opText)
+	}
+	if !strings.Contains(opText, "Default Backend Down") || !strings.Contains(opText, "Default MCP Service Changed") {
+		t.Fatalf("expected default group deliveries visible on page 1, got: %q", opText)
+	}
+	if strings.Contains(opText, "TeamB MCP Changed") || strings.Contains(opText, "AdminOnly MCP Client") {
+		t.Fatalf("leaked cross-group or admin-only MCP alerts to scoped non-admin: %q", opText)
+	}
+
+	// 2. System admin binding calls /alerts -> sees admin-only MCP client lifecycle alerts on page 1.
+	rawAdmin, _ := json.Marshal(telegramUpdate{
+		UpdateID: 2,
+		Message: &telegramMessage{
+			MessageID: 2,
+			Chat:      telegramChat{ID: 602, Type: "private"},
+			From:      &telegramUser{ID: 602, Username: "admin"},
+			Text:      "/alerts",
+		},
+	})
+	if err := tgSvc.HandleWebhook(ctx, bot.ID, webhookSecret, rawAdmin); err != nil {
+		t.Fatalf("HandleWebhook /alerts admin failed: %v", err)
+	}
+	adminMsg, _ := fakeAPI.lastCall("sendMessage")
+	adminText := stringConfigValue(adminMsg.Payload, "text")
+	if !strings.Contains(adminText, "AdminOnly MCP Client Revoked") || !strings.Contains(adminText, "AdminOnly MCP Client Rotated") {
+		t.Fatalf("expected admin to see MCP client lifecycle alerts, got: %q", adminText)
+	}
+}
+
+func TestTelegramBotSyncCommandsPollingDeletesWebhook(t *testing.T) {
+	store, vault, mgr := newTelegramTestEnv(t)
+	fakeAPI := newFakeTelegramAPIServer(t)
+	ctx := context.Background()
+	admin := authz.BootstrapActor()
+
+	svc := NewTelegramBotService(store, vault, TelegramBotServiceOptions{
+		AccessManager:       mgr,
+		AuditStore:          store,
+		AllowPrivateTargets: true,
+		PollTimeoutSeconds:  1,
+	})
+	defer func() { _ = svc.Close() }()
+
+	disabled := false
+	bot, err := svc.CreateBot(ctx, admin, TelegramBotInput{
+		Name:       "PollingSyncBot",
+		Enabled:    &disabled,
+		Mode:       TelegramModePolling,
+		APIBaseURL: fakeAPI.server.URL,
+		Secrets:    map[string]string{"bot_token": "903:POLL_SYNC_TOKEN"},
+	})
+	if err != nil {
+		t.Fatalf("CreateBot failed: %v", err)
+	}
+	beforeDel := fakeAPI.countCalls("deleteWebhook")
+	beforeCmds := fakeAPI.countCalls("setMyCommands")
+	if _, err := svc.SyncBotCommands(ctx, bot.ID); err != nil {
+		t.Fatalf("SyncBotCommands failed: %v", err)
+	}
+	if fakeAPI.countCalls("setMyCommands") <= beforeCmds {
+		t.Fatalf("expected setMyCommands called during SyncBotCommands")
+	}
+	if fakeAPI.countCalls("deleteWebhook") <= beforeDel {
+		t.Fatalf("expected deleteWebhook called during polling-mode SyncBotCommands to clear 409 conflicts")
+	}
+}
+
+func TestTelegramBotConcurrentCloseAndBackgroundSpawns(t *testing.T) {
+	store, vault, mgr := newTelegramTestEnv(t)
+	fakeAPI := newFakeTelegramAPIServer(t)
+	ctx := context.Background()
+	admin := authz.BootstrapActor()
+
+	svcStub := &stubTelegramServices{
+		views: map[int]ServiceView{
+			1: {
+				Service: storage.Service{ID: 1, Kind: storage.ServiceKindWeb, Name: "Race Svc", EntryAgentID: "edge-1", Enabled: true},
+				Status:  ServiceStatusActive,
+			},
+		},
+	}
+	taskStub := &stubTelegramTasks{result: map[string]any{"summary": "ok"}}
+	svc := NewTelegramBotService(store, vault, TelegramBotServiceOptions{
+		AccessManager:       mgr,
+		AuditStore:          store,
+		Services:            svcStub,
+		Tasks:               taskStub,
+		AllowPrivateTargets: true,
+		PollTimeoutSeconds:  1,
+	})
+	bot, err := svc.CreateBot(ctx, admin, TelegramBotInput{
+		Name:       "RaceBot",
+		Mode:       TelegramModePolling,
+		APIBaseURL: fakeAPI.server.URL,
+		Secrets:    map[string]string{"bot_token": "904:RACE_TOKEN"},
+	})
+	if err != nil {
+		t.Fatalf("CreateBot failed: %v", err)
+	}
+	row, _, _ := store.GetTelegramBot(ctx, bot.ID)
+	access := telegramEffectiveAccess{Actor: admin, CanRead: true, CanOperate: true}
+
+	var callers sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		callers.Add(1)
+		go func(i int) {
+			defer callers.Done()
+			svc.startAsyncServiceDiagnose(ctx, row, map[string]string{"bot_token": "904:RACE_TOKEN"}, access, "cb_"+strconv.Itoa(i), "100", "100", 1, telegramCallbackToken{TargetID: "1"})
+			svc.startPollingWorker(row, map[string]string{"bot_token": "904:RACE_TOKEN"})
+		}(i)
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	callers.Wait()
 }
