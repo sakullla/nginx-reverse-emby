@@ -22,6 +22,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/controltunnel"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/app"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	httpapi "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/http"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/localagent"
@@ -1091,10 +1092,15 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 
 	var runtimeStore *storage.GormStore
 	var alertSvc *service.AlertService
+	var telegramSvc *service.TelegramBotService
 	var serviceReconciler *service.ServiceReconciler
 	var bandwidthRefresher *service.TrafficBandwidthRefresher
 	closeServices := func() error {
 		service.SetDefaultCertificateAlertEmitter(nil)
+		var telegramErr error
+		if telegramSvc != nil {
+			telegramErr = telegramSvc.Close()
+		}
 		var alertErr error
 		if alertSvc != nil {
 			alertErr = alertSvc.Close()
@@ -1115,11 +1121,17 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 		}
 		rpcErr := closeRuntimeWithRetry(rpcRuntimeHost)
 		storeErr := serviceStore.Close()
-		return errors.Join(alertErr, pkiErr, taskErr, runtimeErr, rpcErr, storeErr)
+		return errors.Join(telegramErr, alertErr, pkiErr, taskErr, runtimeErr, rpcErr, storeErr)
 	}
 
+	var accessManager *authz.Manager
 	var secretVault *secrets.Vault
 	if serviceStore.SecurityStoreAvailable() {
+		accessManager = authz.NewManager(serviceStore, authz.Options{})
+		if err := accessManager.EnsureDefaults(context.Background()); err != nil {
+			_ = closeServices()
+			return nil, fmt.Errorf("bootstrap access control: %w", err)
+		}
 		if keyring, keyErr := secrets.KeyringFromConfig(cfg.VaultMasterKey, cfg.PanelToken); keyErr == nil {
 			vault, vaultErr := secrets.NewVault(serviceStore, keyring)
 			if vaultErr != nil {
@@ -1214,6 +1226,18 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 		DNSCredential:         dnsTokenResolver.ResolveCredential,
 	})
 	serviceReconciler = service.NewServiceReconciler(serviceCenter, serviceReconcileInterval, logger.Printf)
+	telegramSvc = service.NewTelegramBotService(serviceStore, secretVault, service.TelegramBotServiceOptions{
+		AccessManager: accessManager,
+		AuditStore:    serviceStore,
+		Services:      serviceCenter,
+		Agents:        agentSvc,
+		Certificates:  certSvc,
+		Tasks:         taskSvc,
+		Alerts:        alertSvc,
+		PanelToken:    cfg.PanelToken,
+		Logger:        logger,
+	})
+	alertSvc.SetTelegramBotResolver(telegramSvc)
 	controlMigration := service.NewControlMigration(migrationOptions, migrationState)
 	var agentControlHandler, agentTunnelHandler http.Handler
 	var agentTunnel *controltunnel.Listener
@@ -1225,8 +1249,10 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 		VersionPolicyService:    versionSvc,
 		EgressProfileService:    egressSvc,
 		AlertService:            alertSvc,
+		TelegramBotService:      telegramSvc,
 		RelayListenerService:    relaySvc,
 		CertificateService:      certSvc,
+		AccessManager:           accessManager,
 		AuditStore:              serviceStore,
 		SecretVault:             secretVault,
 		BackupService:           service.NewBackupService(cfg, serviceStore),
@@ -1269,6 +1295,7 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	ddnsSvc.Start()
 	revisionReconciler.Start()
 	alertSvc.Start()
+	telegramSvc.Start()
 	serviceReconciler.Start()
 	// Summary reads no longer refresh the resource-group bandwidth usage;
 	// heartbeats and this job keep it current (stale contributions expire).

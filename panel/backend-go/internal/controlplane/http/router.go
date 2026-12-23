@@ -445,6 +445,23 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		}
 	}
 
+	if resolved.TelegramBotService != nil && resolved.AlertService != nil {
+		if resolver, ok := resolved.TelegramBotService.(service.TelegramBotResolver); ok {
+			if alertTarget, ok := resolved.AlertService.(interface {
+				SetTelegramBotResolver(service.TelegramBotResolver)
+			}); ok {
+				alertTarget.SetTelegramBotResolver(resolver)
+			}
+		}
+		if tgAlerts, ok := resolved.AlertService.(service.TelegramAlertAPI); ok {
+			if tgTarget, ok := resolved.TelegramBotService.(interface {
+				SetAlertAPI(service.TelegramAlertAPI)
+			}); ok {
+				tgTarget.SetAlertAPI(tgAlerts)
+			}
+		}
+	}
+
 	mux := http.NewServeMux()
 	resolved.mountMCP(mux)
 	mux.Handle("/healthz", http.HandlerFunc(resolved.handleHealth))
@@ -716,11 +733,17 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 		return d, nil
 	}
 
-	store, err := openConfiguredStore(d.Config)
-	if err != nil {
-		return Dependencies{}, err
+	var store *storage.GormStore
+	if existing, ok := d.AuditStore.(*storage.GormStore); ok && existing != nil {
+		store = existing
+	} else {
+		var err error
+		store, err = openConfiguredStore(d.Config)
+		if err != nil {
+			return Dependencies{}, err
+		}
+		d.cleanup = joinCleanup(d.cleanup, store.Close)
 	}
-	d.cleanup = joinCleanup(d.cleanup, store.Close)
 	initializing := true
 	defer func() {
 		if initializing && d.cleanup != nil {

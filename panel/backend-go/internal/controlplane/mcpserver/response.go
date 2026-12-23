@@ -81,7 +81,11 @@ var allowedFields = func() map[string]bool {
  plan_token sent succeeded avg_latency_ms samples loss_rate plan no_op replayed pending failed confirmed summary next_step
  platform capabilities current_revision last_apply_status last_seen_at
  certificate_id issuer_mode scope self_signed not_before days_remaining target_agent_ids used_by_services
- event_type target_id title attempts channel_type affected_services`)
+ event_type target_id title attempts channel_type affected_services
+ bot_id bot_user_id bot_username bot_display_name binding_count pending_pairings alert_channel_count
+ has_proxy webhook_active error_code last_error diagnostic_hint last_activity_at
+ channel_id uses_managed_bot target_summary cooldown_seconds event_count events
+ delivery_health last_delivery_status last_delivery_at reachable`)
 	out := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		out[k] = true

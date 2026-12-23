@@ -405,8 +405,8 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 	if settings.Enabled || settings.Endpoint != "/mcp" || len(settings.Actions) != len(actions) {
 		t.Fatalf("unexpected settings compatibility fields: %+v", settings)
 	}
-	if len(settings.Tools) != 20 {
-		t.Fatalf("expected 20 tools in settings catalog, got %d", len(settings.Tools))
+	if len(settings.Tools) != 23 {
+		t.Fatalf("expected 23 tools in settings catalog, got %d", len(settings.Tools))
 	}
 	byName := make(map[string]ToolSummary, len(settings.Tools))
 	for i, item := range settings.Tools {
@@ -418,7 +418,7 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 		}
 		byName[item.Name] = item
 	}
-	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		item, ok := byName[name]
 		if !ok || item.Action != Read || item.Write || item.Network {
 			t.Fatalf("unexpected catalog entry for %s: %+v", name, item)
@@ -427,12 +427,15 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 	if diag := byName["service_diagnose"]; diag.Action != Diagnose || diag.Write || !diag.Network {
 		t.Fatalf("unexpected service_diagnose entry: %+v", diag)
 	}
+	if tgDiag := byName["telegram_bot_test"]; tgDiag.Action != Diagnose || tgDiag.Write || !tgDiag.Network {
+		t.Fatalf("unexpected telegram_bot_test entry: %+v", tgDiag)
+	}
 	if upd := byName["service_update"]; upd.Action != Update || !upd.Write || !upd.Network {
 		t.Fatalf("unexpected service_update entry: %+v", upd)
 	}
 
 	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
-	reader, err := s.Issue(t.Context(), "user", Grant{Name: "obs-reader", Actions: []string{Read}, ServiceIDs: []int{7}, RequestsPerMinute: 3})
+	reader, err := s.Issue(t.Context(), "user", Grant{Name: "obs-reader", Actions: []string{Read}, ServiceIDs: []int{7}, RequestsPerMinute: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,22 +448,25 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{"alerts_list", "nodes_list", "certificates_list", "services_list", "service_get", "service_history", "operation_get"} {
+	for _, want := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list", "services_list", "service_get", "service_history", "operation_get"} {
 		if !slices.Contains(names, want) {
 			t.Fatalf("read-only client missing tool %s in %v", want, names)
 		}
 	}
-	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+	if slices.Contains(names, "telegram_bot_test") {
+		t.Fatalf("read-only client should not discover telegram_bot_test: %v", names)
+	}
+	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		res := invoke(t, session, name, map[string]any{})
 		if res.Status != "healthy" || res.Code != "" {
 			t.Fatalf("%s failed: %+v", name, res)
 		}
 	}
-	// 4th call within 1 minute hits RPM=3 rate limit
+	// 6th call within 1 minute hits RPM=5 rate limit
 	if limited := invoke(t, session, "alerts_list", map[string]any{}); limited.Code != "rate_limited" {
-		t.Fatalf("expected rate_limited on 4th call, got %+v", limited)
+		t.Fatalf("expected rate_limited on 6th call, got %+v", limited)
 	}
-	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		var count int64
 		if err := s.db.Model(&auditRow{}).Where("client_id = ? AND tool = ?", reader.Client.ID, name).Count(&count).Error; err != nil || count < 1 {
 			t.Fatalf("missing audit rows for %s: err=%v count=%d", name, err, count)
@@ -481,13 +487,187 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range creatorList.Tools {
-		if tool.Name == "alerts_list" || tool.Name == "nodes_list" || tool.Name == "certificates_list" {
+		if tool.Name == "alerts_list" || tool.Name == "alert_channels_list" || tool.Name == "telegram_bots_list" || tool.Name == "telegram_bot_test" || tool.Name == "nodes_list" || tool.Name == "certificates_list" {
 			t.Fatalf("create-only client should not see %s", tool.Name)
 		}
 	}
-	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		if res := invoke(t, creatorSession, name, map[string]any{}); res.Code != "permission_denied" {
 			t.Fatalf("create-only client calling %s expected permission_denied, got %+v", name, res)
 		}
+	}
+	if res := invoke(t, creatorSession, "telegram_bot_test", map[string]any{"bot_id": "tgbot_1"}); res.Code != "permission_denied" {
+		t.Fatalf("create-only client calling telegram_bot_test expected permission_denied, got %+v", res)
+	}
+}
+
+func TestMCPDiagnoseConcurrencyQuotaCoversTelegramBotTest(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	b := &testBackend{}
+	s := testServer(t, ":memory:", &blockingDiagnoseBackend{
+		base:    b,
+		started: started,
+		release: release,
+	})
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	diagClient, err := s.Issue(t.Context(), "user", Grant{
+		Name:              "diag-only",
+		Actions:           []string{Diagnose},
+		ServiceIDs:        []int{7},
+		AgentIDs:          []string{"local"},
+		RequestsPerMinute: 10,
+		MaxDiagnostics:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	firstDone := make(chan Result, 1)
+	go func() {
+		out := s.invoke(t.Context(), identity{diagClient.Client, digest(diagClient.Token)}, catalog["telegram_bot_test"], []byte(`{"bot_id":"tgbot_1"}`))
+		firstDone <- out.StructuredContent.(Result)
+	}()
+
+	<-started
+	// Second concurrent Diagnose call must hit MaxDiagnostics=1 limit.
+	second := s.invoke(t.Context(), identity{diagClient.Client, digest(diagClient.Token)}, catalog["telegram_bot_test"], []byte(`{"bot_id":"tgbot_2"}`))
+	if r := second.StructuredContent.(Result); r.Code != "rate_limited" {
+		close(release)
+		t.Fatalf("expected second concurrent telegram_bot_test to be rate_limited, got %+v", r)
+	}
+	// Concurrent service_diagnose shares the same diagnostic concurrency budget.
+	third := s.invoke(t.Context(), identity{diagClient.Client, digest(diagClient.Token)}, catalog["service_diagnose"], []byte(`{"service_id":7}`))
+	if r := third.StructuredContent.(Result); r.Code != "rate_limited" {
+		close(release)
+		t.Fatalf("expected concurrent service_diagnose to be rate_limited, got %+v", r)
+	}
+
+	close(release)
+	if r := <-firstDone; r.Code != "" || r.Status != "reachable" {
+		t.Fatalf("first telegram_bot_test failed: %+v", r)
+	}
+
+	// After first probe finishes, quota is released and a new probe succeeds.
+	after := s.invoke(t.Context(), identity{diagClient.Client, digest(diagClient.Token)}, catalog["telegram_bot_test"], []byte(`{"bot_id":"tgbot_1"}`))
+	if r := after.StructuredContent.(Result); r.Code != "" || r.Status != "reachable" {
+		t.Fatalf("post-release telegram_bot_test failed: %+v", r)
+	}
+}
+
+type blockingDiagnoseBackend struct {
+	base    *testBackend
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingDiagnoseBackend) AllowedActions(ctx context.Context, c Client) ([]string, error) {
+	return b.base.AllowedActions(ctx, c)
+}
+
+func (b *blockingDiagnoseBackend) Authorize(ctx context.Context, c Client, call Call) error {
+	return b.base.Authorize(ctx, c, call)
+}
+
+func (b *blockingDiagnoseBackend) Execute(ctx context.Context, c Client, call Call) (Result, error) {
+	if call.Tool == "telegram_bot_test" {
+		b.once.Do(func() {
+			close(b.started)
+			<-b.release
+		})
+		return Result{Status: "reachable", Summary: "ok", Data: map[string]any{"bot_id": call.BotID, "reachable": true}}, nil
+	}
+	return b.base.Execute(ctx, c, call)
+}
+
+func TestMCPAdminExportsAndLifecycleCallbacks(t *testing.T) {
+	s := testServer(t, ":memory:", new(testBackend))
+	var eventsMu sync.Mutex
+	var events []LifecycleEvent
+	s.OnLifecycleEvent = func(evt LifecycleEvent) {
+		eventsMu.Lock()
+		events = append(events, evt)
+		eventsMu.Unlock()
+	}
+
+	if err := s.SetEnabled(t.Context(), "admin-a", true); err != nil {
+		t.Fatal(err)
+	}
+	cliA, err := s.Issue(t.Context(), "admin-a", Grant{Name: "alpha-ai", Actions: []string{Read}, ServiceIDs: []int{7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliB, err := s.Issue(t.Context(), "admin-b", Grant{Name: "beta-ai", Actions: []string{Read}, ServiceIDs: []int{7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Scoped snapshot sees only own client; wildcard snapshot sees all clients.
+	snapScoped, err := s.AdminSnapshot(t.Context(), "admin-a", false)
+	if err != nil || !snapScoped.Enabled || len(snapScoped.Clients) != 1 || snapScoped.Clients[0].ID != cliA.Client.ID {
+		t.Fatalf("unexpected scoped snapshot: %+v err=%v", snapScoped, err)
+	}
+	snapAll, err := s.AdminSnapshot(t.Context(), "admin-a", true)
+	if err != nil || !snapAll.Enabled || len(snapAll.Clients) != 2 {
+		t.Fatalf("unexpected wildcard snapshot: %+v err=%v", snapAll, err)
+	}
+
+	// Invoke a tool as cliB to populate audit rows.
+	sessB := connect(t, s, cliB.Token)
+	if res := invoke(t, sessB, "service_get", map[string]any{"service_id": 7}); res.Status != "healthy" {
+		t.Fatalf("cliB service_get failed: %+v", res)
+	}
+
+	// Audit query respects actor boundary and enriches ClientName.
+	auditsA, err := s.QueryAuditForActor(t.Context(), "admin-a", false, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range auditsA {
+		if entry.ClientID == cliB.Client.ID {
+			t.Fatalf("scoped audit leaked admin-b client: %+v", entry)
+		}
+	}
+	auditsAll, err := s.QueryAuditForActor(t.Context(), "admin-a", true, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBTool := false
+	for _, entry := range auditsAll {
+		if entry.ClientID == cliB.Client.ID && entry.Tool == "service_get" && entry.ClientName == "beta-ai" {
+			foundBTool = true
+		}
+	}
+	if !foundBTool {
+		t.Fatalf("wildcard audit missing beta-ai service_get entry: %+v", auditsAll)
+	}
+
+	// Non-wildcard admin-a cannot revoke admin-b's client, and no lifecycle callback fires.
+	if _, err := s.RevokeClientByActor(t.Context(), "admin-a", false, cliB.Client.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden revoking foreign client without wildcard, got %v", err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("lifecycle event unexpectedly fired on denied revoke: %+v", events)
+	}
+
+	// Rotate cliA emits rotate lifecycle event (without token).
+	if _, err := s.change(t.Context(), "admin-a", cliA.Client.ID, "rotate", Grant{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wildcard admin-a revokes admin-b's client -> emits revoke event & kills cliB token immediately.
+	revoked, err := s.RevokeClientByActor(t.Context(), "admin-a", true, cliB.Client.ID)
+	if err != nil || revoked.RevokedAt == nil || revoked.ID != cliB.Client.ID {
+		t.Fatalf("wildcard revoke failed: %+v err=%v", revoked, err)
+	}
+	if _, err := sessB.ListTools(t.Context(), nil); err == nil {
+		t.Fatal("revoked cliB token remained valid")
+	}
+
+	eventsMu.Lock()
+	defer eventsMu.Unlock()
+	if len(events) != 2 || events[0].Action != "rotate" || events[0].Client.ID != cliA.Client.ID || events[1].Action != "revoke" || events[1].Client.ID != cliB.Client.ID {
+		t.Fatalf("unexpected lifecycle events: %+v", events)
 	}
 }

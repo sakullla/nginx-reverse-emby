@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,31 @@ import (
 	"strings"
 	"time"
 )
+
+// AuditEntry is a read-only projection of an MCP audit record for control-plane
+// consumers such as the Telegram /mcp workbench.
+type AuditEntry struct {
+	ID              string    `json:"id"`
+	CreatedAt       time.Time `json:"created_at"`
+	ActorID         string    `json:"actor_id"`
+	ClientID        string    `json:"client_id"`
+	ClientName      string    `json:"client_name,omitempty"`
+	ServiceID       int       `json:"service_id,omitempty"`
+	Tool            string    `json:"tool"`
+	Action          string    `json:"action"`
+	ReceiptID       string    `json:"receipt_id,omitempty"`
+	OperationID     string    `json:"operation_id,omitempty"`
+	Decision        string    `json:"decision"`
+	Status          string    `json:"status"`
+	Fields          string    `json:"fields,omitempty"`
+	SourceReceiptID string    `json:"source_receipt_id,omitempty"`
+}
+
+// Snapshot summarizes global MCP enablement and visible clients for an actor.
+type Snapshot struct {
+	Enabled bool     `json:"enabled"`
+	Clients []Client `json:"clients"`
+}
 
 func actionNames(grant Grant) string { return strings.Join(grant.Actions, ",") }
 
@@ -96,27 +122,9 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 		}
 		return s.Issue(ctx, actor, grant)
 	case path == "clients" && method == http.MethodGet:
-		var rows []clientRow
-		if err := db.Where("issuer_id = ?", actor).Order("created_at desc, id").Find(&rows).Error; err != nil {
+		items, err := s.listClients(ctx, actor, false)
+		if err != nil {
 			return nil, err
-		}
-		items := make([]Client, 0, len(rows))
-		for _, row := range rows {
-			client, err := row.client()
-			if err != nil {
-				return nil, err
-			}
-			client.EffectiveActions = []string{}
-			if client.RevokedAt == nil && (client.ExpiresAt == nil || client.ExpiresAt.After(time.Now())) {
-				allowed, err := s.backend.AllowedActions(ctx, client)
-				if err != nil && !errors.Is(err, ErrForbidden) {
-					return nil, err
-				}
-				if err == nil {
-					client.EffectiveActions = append(client.EffectiveActions, intersection(client.Actions, allowed)...)
-				}
-			}
-			items = append(items, client)
 		}
 		return map[string]any{"items": items}, nil
 	case strings.HasPrefix(path, "clients/"):
@@ -180,4 +188,135 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 		return map[string]any{"items": rows, "total": total, "page": page, "page_size": limit}, err
 	}
 	return nil, ErrInvalid
+}
+
+func (s *Server) listClients(ctx context.Context, actor string, allActors bool) ([]Client, error) {
+	if actor == "" {
+		return nil, ErrForbidden
+	}
+	q := s.db.WithContext(ctx)
+	if !allActors {
+		q = q.Where("issuer_id = ?", actor)
+	}
+	var rows []clientRow
+	if err := q.Order("created_at desc, id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	items := make([]Client, 0, len(rows))
+	now := time.Now()
+	for _, row := range rows {
+		client, err := row.client()
+		if err != nil {
+			return nil, err
+		}
+		client.EffectiveActions = []string{}
+		if client.RevokedAt == nil && (client.ExpiresAt == nil || client.ExpiresAt.After(now)) {
+			allowed, err := s.backend.AllowedActions(ctx, client)
+			if err != nil && !errors.Is(err, ErrForbidden) {
+				return nil, err
+			}
+			if err == nil {
+				client.EffectiveActions = append(client.EffectiveActions, intersection(client.Actions, allowed)...)
+			}
+		}
+		items = append(items, client)
+	}
+	return items, nil
+}
+
+// AdminSnapshot returns global MCP enablement and clients visible to actor.
+// Wildcard administrators (allActors=true) see all clients; scoped
+// administrators only see clients they issued.
+func (s *Server) AdminSnapshot(ctx context.Context, actor string, allActors bool) (Snapshot, error) {
+	if actor == "" {
+		return Snapshot{}, ErrForbidden
+	}
+	enabled, err := s.Enabled(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	clients, err := s.listClients(ctx, actor, allActors)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Enabled: enabled, Clients: clients}, nil
+}
+
+// QueryAuditForActor returns recent MCP audit records visible to actor.
+func (s *Server) QueryAuditForActor(ctx context.Context, actor string, allActors bool, limit int) ([]AuditEntry, error) {
+	if actor == "" {
+		return nil, ErrForbidden
+	}
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	q := s.db.WithContext(ctx)
+	if !allActors {
+		q = q.Where("actor_id = ?", actor)
+	}
+	var rows []auditRow
+	if err := q.Order("created_at desc, id").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	clientIDs := make([]string, 0, len(rows))
+	seen := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		if row.ClientID != "" {
+			if _, ok := seen[row.ClientID]; !ok {
+				seen[row.ClientID] = struct{}{}
+				clientIDs = append(clientIDs, row.ClientID)
+			}
+		}
+	}
+	clientNames := make(map[string]string, len(clientIDs))
+	if len(clientIDs) > 0 {
+		var clients []clientRow
+		if err := s.db.WithContext(ctx).Where("id IN ?", clientIDs).Find(&clients).Error; err == nil {
+			for _, cr := range clients {
+				if parsed, parseErr := cr.client(); parseErr == nil && parsed.Name != "" {
+					clientNames[cr.ID] = parsed.Name
+				}
+			}
+		}
+	}
+	out := make([]AuditEntry, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, AuditEntry{
+			ID:              row.ID,
+			CreatedAt:       row.CreatedAt,
+			ActorID:         row.ActorID,
+			ClientID:        row.ClientID,
+			ClientName:      clientNames[row.ClientID],
+			ServiceID:       row.ServiceID,
+			Tool:            row.Tool,
+			Action:          row.Action,
+			ReceiptID:       row.ReceiptID,
+			OperationID:     row.OperationID,
+			Decision:        row.Decision,
+			Status:          row.Status,
+			Fields:          row.Fields,
+			SourceReceiptID: row.SourceReceiptID,
+		})
+	}
+	return out, nil
+}
+
+// RevokeClientByActor revokes clientID on behalf of actor. Wildcard
+// administrators (allActors=true) may revoke any active client; scoped
+// administrators may only revoke clients they issued.
+func (s *Server) RevokeClientByActor(ctx context.Context, actor string, allActors bool, clientID string) (Client, error) {
+	if actor == "" {
+		return Client{}, ErrForbidden
+	}
+	if !strings.HasPrefix(clientID, "cli_") {
+		return Client{}, ErrInvalid
+	}
+	issued, err := s.changeClient(ctx, actor, allActors, clientID, "revoke", Grant{})
+	if err != nil {
+		return Client{}, err
+	}
+	return issued.Client, nil
 }

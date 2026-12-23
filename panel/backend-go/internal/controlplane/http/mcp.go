@@ -3,12 +3,14 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	m "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/mcpserver"
@@ -36,8 +38,66 @@ func (d *Dependencies) mountMCP(mux *http.ServeMux) {
 	server.TrustedHTTPS = func(r *http.Request) bool {
 		return d.Config.TrustForwardedHeaders && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	}
+	if emitter, ok := d.AlertService.(service.AlertEmitter); ok {
+		server.OnLifecycleEvent = func(evt m.LifecycleEvent) {
+			emitMCPLifecycleAlert(emitter, evt)
+		}
+	}
+	if target, ok := d.TelegramBotService.(interface {
+		SetMCPController(service.TelegramMCPController)
+	}); ok {
+		target.SetMCPController(newTelegramMCPAdapter(server))
+	}
 	d.mcp = server
 	mux.Handle("/mcp", server)
+}
+
+func emitMCPLifecycleAlert(emitter service.AlertEmitter, evt m.LifecycleEvent) {
+	if emitter == nil {
+		return
+	}
+	clientLabel := strings.TrimSpace(evt.Client.Name)
+	if clientLabel == "" {
+		clientLabel = evt.Client.ID
+	}
+	actorLabel := strings.TrimSpace(evt.ActorID)
+	if actorLabel == "" {
+		actorLabel = "system"
+	}
+	occurredAt := evt.OccurredAt
+	if occurredAt.IsZero() {
+		occurredAt = time.Now().UTC()
+	}
+	var eventType, severity, title, summary string
+	switch evt.Action {
+	case "revoke":
+		eventType = service.AlertEventMCPClientRevoked
+		severity = "warning"
+		title = "MCP 客户端已撤销"
+		summary = fmt.Sprintf("MCP 客户端 %s (%s) 已被管理员 %s 撤销，原有访问授权已立即失效。", clientLabel, evt.Client.ID, actorLabel)
+	case "rotate":
+		eventType = service.AlertEventMCPClientRotated
+		severity = "info"
+		title = "MCP 客户端访问密钥已轮换"
+		summary = fmt.Sprintf("MCP 客户端 %s (%s) 的访问密钥已被管理员 %s 轮换，旧授权已失效。", clientLabel, evt.Client.ID, actorLabel)
+	default:
+		return
+	}
+	emitter.Emit(service.AlertEvent{
+		EventType: eventType,
+		Severity:  severity,
+		TargetID:  evt.Client.ID,
+		DedupKey:  eventType + ":" + evt.Client.ID,
+		Title:     title,
+		Summary:   summary,
+		Details: map[string]any{
+			"client_id":   evt.Client.ID,
+			"client_name": clientLabel,
+			"actor_id":    actorLabel,
+			"action":      evt.Action,
+		},
+		OccurredAt: occurredAt,
+	})
 }
 
 func (d Dependencies) handleMCPAdmin(w http.ResponseWriter, r *http.Request) {

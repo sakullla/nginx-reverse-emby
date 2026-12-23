@@ -94,7 +94,11 @@ type Call struct {
 	Tool        string                      `json:"-"`
 	Action      string                      `json:"-"`
 	Check       func(context.Context) error `json:"-"`
+	AfterFinish func(func())                `json:"-"`
 	ServiceID   int                         `json:"service_id,omitempty"`
+	BotID       string                      `json:"bot_id,omitempty"`
+	ChannelType string                      `json:"channel_type,omitempty"`
+	Mode        string                      `json:"mode,omitempty"`
 	Version     string                      `json:"version,omitempty"`
 	RequestID   string                      `json:"request_id,omitempty"`
 	OperationID string                      `json:"operation_id,omitempty"`

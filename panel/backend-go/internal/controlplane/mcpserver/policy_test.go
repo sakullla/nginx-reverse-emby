@@ -49,10 +49,10 @@ func TestGrantNarrowingAndTargetPolicy(t *testing.T) {
 }
 
 func TestToolInputBoundaries(t *testing.T) {
-	if len(catalog) != 20 {
-		t.Fatalf("expected 20 tools in catalog, got %d", len(catalog))
+	if len(catalog) != 23 {
+		t.Fatalf("expected 23 tools in catalog, got %d", len(catalog))
 	}
-	for _, name := range []string{"alerts_list", "nodes_list", "certificates_list"} {
+	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		spec, ok := catalog[name]
 		if !ok {
 			t.Fatalf("missing tool %s", name)
@@ -65,9 +65,17 @@ func TestToolInputBoundaries(t *testing.T) {
 			t.Fatalf("unexpected annotations for %s: %+v", name, ann)
 		}
 	}
+	if tgTest, ok := catalog["telegram_bot_test"]; !ok || tgTest.action != Diagnose || tgTest.write || !tgTest.network {
+		t.Fatalf("unexpected spec for telegram_bot_test: %+v %v", tgTest, ok)
+	} else {
+		ann := tgTest.tool.Annotations
+		if ann == nil || ann.ReadOnlyHint || ann.DestructiveHint == nil || *ann.DestructiveHint || ann.OpenWorldHint == nil || !*ann.OpenWorldHint {
+			t.Fatalf("unexpected annotations for telegram_bot_test: %+v", ann)
+		}
+	}
 	summary := toolCatalogSummary()
-	if len(summary) != 20 {
-		t.Fatalf("expected 20 tool summaries, got %d", len(summary))
+	if len(summary) != 23 {
+		t.Fatalf("expected 23 tool summaries, got %d", len(summary))
 	}
 	for i := 1; i < len(summary); i++ {
 		if summary[i-1].Name >= summary[i].Name {
@@ -89,10 +97,29 @@ func TestToolInputBoundaries(t *testing.T) {
 		{"nodes_list", `{"agent_url":"http://internal"}`},
 		{"certificates_list", `{"private_key_pem":"bad"}`},
 		{"certificates_list", `{"page_size":101}`},
+		{"telegram_bots_list", `{"bot_token":"secret"}`},
+		{"telegram_bots_list", `{"mode":"grpc"}`},
+		{"telegram_bots_list", `{"page_size":101}`},
+		{"alert_channels_list", `{"channel_type":"sms"}`},
+		{"alert_channels_list", `{"secrets":{"bot_token":"x"}}`},
+		{"alert_channels_list", `{"page_size":101}`},
+		{"telegram_bot_test", `{}`},
+		{"telegram_bot_test", `{"bot_id":""}`},
+		{"telegram_bot_test", `{"bot_id":"bad id"}`},
+		{"telegram_bot_test", `{"bot_id":"tgbot_1","bot_token":"secret"}`},
 	} {
 		if _, err := catalog[test.tool].parse([]byte(test.input)); err == nil {
 			t.Errorf("accepted %s %s", test.tool, test.input)
 		}
+	}
+	if call, err := catalog["telegram_bots_list"].parse([]byte(`{"query":"ops","status":"running","mode":"polling","page":2,"page_size":10}`)); err != nil || call.Mode != "polling" || call.Status != "running" || call.Page != 2 || call.PageSize != 10 {
+		t.Fatalf("valid telegram_bots_list parse failed: %+v %v", call, err)
+	}
+	if call, err := catalog["alert_channels_list"].parse([]byte(`{"query":"ops","channel_type":"telegram","status":"enabled","page":1,"page_size":25}`)); err != nil || call.ChannelType != "telegram" || call.Status != "enabled" || call.PageSize != 25 {
+		t.Fatalf("valid alert_channels_list parse failed: %+v %v", call, err)
+	}
+	if call, err := catalog["telegram_bot_test"].parse([]byte(`{"bot_id":"tgbot_abc123"}`)); err != nil || call.BotID != "tgbot_abc123" {
+		t.Fatalf("valid telegram_bot_test parse failed: %+v %v", call, err)
 	}
 	if call, err := catalog["alerts_list"].parse([]byte(`{"status":"failed","event_type":"node.offline","service_id":7,"query":"edge","page":2,"page_size":10}`)); err != nil || call.EventType != "node.offline" || call.ServiceID != 7 || call.Page != 2 || call.PageSize != 10 {
 		t.Fatalf("valid alerts_list parse failed: %+v %v", call, err)
@@ -126,6 +153,15 @@ func TestProjectionOmitsSensitiveMaterial(t *testing.T) {
 		"private_key_pem": "-----BEGIN PRIVATE KEY-----\nmarked\n-----END PRIVATE KEY-----",
 		"channel_config":  map[string]any{"url": "https://hook.marked"},
 		"error_message":   "marked-error",
+		"bot_token":       "123456:marked-bot-token",
+		"webhook_secret":  "marked-webhook-secret",
+		"proxy_url":       "http://user:marked@proxy.internal:8080",
+		"proxy_summary":   "http://proxy.marked:8080",
+		"secret_ref":      "sec_marked",
+		"secret_fields":   []string{"marked"},
+		"secrets":         map[string]any{"bot_token": "marked"},
+		"chat_id":         "marked-chat-id",
+		"allowed_user_ids": []string{"marked-user"},
 		"items": []any{
 			map[string]any{
 				"id": 1, "name": "https://example.invalid?a=marked", "raw": "marked",
@@ -138,6 +174,14 @@ func TestProjectionOmitsSensitiveMaterial(t *testing.T) {
 				"used_by_services": []any{map[string]any{"id": 7, "name": "media", "kind": "web", "entry_agent_id": "edge-1"}},
 				"event_type": "node.offline", "target_id": "edge-1", "attempts": 1, "channel_type": "webhook",
 				"affected_services": []any{map[string]any{"id": 7, "name": "media", "kind": "web", "entry_agent_id": "edge-1"}},
+				"bot_id": "tgbot_1", "bot_user_id": 9001, "bot_username": "ops_bot", "bot_display_name": "Ops Bot",
+				"binding_count": 2, "pending_pairings": 1, "alert_channel_count": 3, "has_proxy": true,
+				"webhook_active": false, "error_code": "conflict_409", "last_error": "polling conflict",
+				"diagnostic_hint": "check duplicate instance", "last_activity_at": "2026-12-23T00:00:00Z",
+				"channel_id": "ch_1", "uses_managed_bot": true, "target_summary": "chat:**1234",
+				"cooldown_seconds": 300, "event_count": 2, "events": []string{"mcp.service_changed"},
+				"delivery_health": "healthy", "last_delivery_status": "sent", "last_delivery_at": "2026-12-23T00:00:00Z",
+				"reachable": true,
 			},
 		},
 	}})
@@ -153,6 +197,14 @@ func TestProjectionOmitsSensitiveMaterial(t *testing.T) {
 		`"days_remaining":45`, `"target_agent_ids":["edge-1"]`, `"used_by_services":[`,
 		`"event_type":"node.offline"`, `"target_id":"edge-1"`, `"attempts":1`, `"channel_type":"webhook"`,
 		`"affected_services":[`,
+		`"bot_id":"tgbot_1"`, `"bot_user_id":9001`, `"bot_username":"ops_bot"`, `"bot_display_name":"Ops Bot"`,
+		`"binding_count":2`, `"pending_pairings":1`, `"alert_channel_count":3`, `"has_proxy":true`,
+		`"webhook_active":false`, `"error_code":"conflict_409"`, `"last_error":"polling conflict"`,
+		`"diagnostic_hint":"check duplicate instance"`, `"last_activity_at":"2026-12-23T00:00:00Z"`,
+		`"channel_id":"ch_1"`, `"uses_managed_bot":true`, `"target_summary":"chat:**1234"`,
+		`"cooldown_seconds":300`, `"event_count":2`, `"events":["mcp.service_changed"]`,
+		`"delivery_health":"healthy"`, `"last_delivery_status":"sent"`, `"last_delivery_at":"2026-12-23T00:00:00Z"`,
+		`"reachable":true`,
 	} {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("missing expected projected field %s in %s", want, raw)
@@ -161,6 +213,8 @@ func TestProjectionOmitsSensitiveMaterial(t *testing.T) {
 	for _, forbidden := range []string{
 		"agent_url", "outbound_proxy_url", "ddns_config", "last_apply_message",
 		"certificate_pem", "private_key_pem", "channel_config", "error_message",
+		"bot_token", "webhook_secret", "proxy_url", "proxy_summary",
+		"secret_ref", "secret_fields", "secrets", "chat_id", "allowed_user_ids",
 	} {
 		if strings.Contains(raw, forbidden) {
 			t.Fatalf("disallowed field %s penetrated output firewall: %s", forbidden, raw)

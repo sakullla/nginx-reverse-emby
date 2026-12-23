@@ -180,7 +180,7 @@ func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []
 	if spec.tool != nil {
 		call.Tool = spec.tool.Name
 	}
-	done, err := s.limit(c, call.Tool == "service_diagnose")
+	done, err := s.limit(c, spec.action == Diagnose)
 	if err != nil {
 		return s.denied(ctx, c, call, err)
 	}
@@ -253,6 +253,12 @@ func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []
 		}
 		return s.backend.Authorize(ctx, live, original)
 	}
+	var afterFinish []func()
+	call.AfterFinish = func(fn func()) {
+		if fn != nil {
+			afterFinish = append(afterFinish, fn)
+		}
+	}
 	var result Result
 	if err = call.Check(ctx); err == nil {
 		result, err = s.backend.Execute(ctx, c, call)
@@ -288,6 +294,9 @@ func (s *Server) invoke(ctx context.Context, who identity, spec toolSpec, raw []
 			return response(failure(call.ID, ErrUnknown))
 		}
 		return response(failure(call.ID, ErrUnavailable))
+	}
+	for _, fn := range afterFinish {
+		fn()
 	}
 	return response(result)
 }

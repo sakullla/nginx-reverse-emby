@@ -56,8 +56,11 @@ func toolCatalog() map[string]toolSpec {
 	entry := object(schema{"entry_agent_id": id, "cutover_mode": config["properties"].(schema)["cutover_mode"]}, "entry_agent_id", "cutover_mode")
 	properties := schema{
 		"plan_token": text, "action": schema{"type": "string", "enum": []string{"enable", "disable", "retry", "cutover_complete", "cutover_cancel", "restore"}}, "query": text, "kind": kind, "status": id, "event_type": id, "tag": text, "from": text, "to": text,
-		"service_id": schema{"type": "integer", "minimum": 1},
-		"version":    text, "request_id": id, "operation_id": id, "task_id": id, "history_id": id,
+		"service_id":   schema{"type": "integer", "minimum": 1},
+		"bot_id":       id,
+		"channel_type": schema{"type": "string", "enum": []string{"webhook", "telegram", "smtp", "bark"}},
+		"mode":         schema{"type": "string", "enum": []string{"polling", "webhook"}},
+		"version":      text, "request_id": id, "operation_id": id, "task_id": id, "history_id": id,
 		"config": config, "page": schema{"type": "integer", "minimum": 1, "maximum": 1000000},
 		"page_size": schema{"type": "integer", "minimum": 1, "maximum": 100},
 	}
@@ -90,7 +93,7 @@ func toolCatalog() map[string]toolSpec {
 		if err != nil {
 			panic(err)
 		}
-		network := write || name == "service_diagnose"
+		network := write || name == "service_diagnose" || name == "telegram_bot_test"
 		hint := "No network probes or configuration changes."
 		if network {
 			hint = "Dispatches a constrained probe. No configuration changes."
@@ -107,10 +110,13 @@ func toolCatalog() map[string]toolSpec {
 	add("service_get", Read, "Read service version, nodes, certificate, traffic and health. Page through backends and health targets together (default 20, max 50) until backend_count. Target indices are zero-based.", "service_id", "page page_size", false)
 	add("service_history", Read, "Read safe change summaries.", "service_id", "page page_size", false)
 	add("alerts_list", Read, "Read visible recent alert deliveries. Filter by status, event_type, service_id or query.", "", "query status event_type service_id page page_size", false)
+	add("alert_channels_list", Read, "Read configured alert channel summaries, redacted targets, cooldowns, event counts and recent delivery health without credentials.", "", "query channel_type status page page_size", false)
+	add("telegram_bots_list", Read, "Read managed Telegram bot status, mode, binding counts and alert references without credentials or chat details.", "", "query status mode page page_size", false)
 	add("nodes_list", Read, "Read visible nodes with status, version, capabilities and revision sync state.", "", "query status tag page page_size", false)
 	add("certificates_list", Read, "Read visible certificate metadata, expiration and service bindings without certificate or key material.", "", "query status tag service_id page page_size", false)
 	add("service_logs", Logs, "Read bounded, sanitized evidence. Times use RFC3339.", "service_id from to", "page page_size", false)
 	add("service_diagnose", Diagnose, "Diagnose the configured service targets.", "service_id", "", false)
+	add("telegram_bot_test", Diagnose, "Run a read-only getMe connectivity probe for a managed Telegram bot without changing configuration or sending messages.", "bot_id", "", false)
 	add("diagnosis_get", Diagnose, "Read diagnostic status for this service.", "service_id task_id", "", false)
 	add("service_preview", Preview, "Offline preview. Supply config for publish/update, or action and service_id for lifecycle actions. Return plan_token to bind the write to this plan.", "", "config service_id version action history_id", false)
 	add("service_create", Create, "Publish web or port. Include kind, resource_group_id, entry_agent_id, backends and frontend_url or protocol/listen_port.", "config", "", true)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,6 +105,15 @@ func audit(tx *gorm.DB, a auditRow) error {
 	return tx.Create(&a).Error
 }
 
+// LifecycleEvent reports committed MCP client lifecycle mutations (revoke/rotate)
+// without exposing plaintext credentials.
+type LifecycleEvent struct {
+	Action     string    `json:"action"`
+	ActorID    string    `json:"actor_id"`
+	Client     Client    `json:"client"`
+	OccurredAt time.Time `json:"occurred_at"`
+}
+
 type Server struct {
 	db        *gorm.DB
 	backend   Backend
@@ -113,6 +123,9 @@ type Server struct {
 	// TrustedHTTPS may attest TLS termination by a configured trusted proxy.
 	// A forwarded header alone is never sufficient.
 	TrustedHTTPS func(*http.Request) bool
+	// OnLifecycleEvent is invoked after a client revoke or rotate commits.
+	// It receives only redacted metadata and never plaintext tokens.
+	OnLifecycleEvent func(LifecycleEvent)
 }
 
 func New(db *gorm.DB, backend Backend) (*Server, error) {
@@ -136,11 +149,43 @@ func (s *Server) Enabled(ctx context.Context) (bool, error) {
 	return row.Enabled, err
 }
 
+func isSQLiteBusyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "sqlite_busy") || strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked")
+}
+
+// writeTx retries SQLite deferred-transaction read->write upgrade conflicts
+// (SQLITE_BUSY returned immediately without honoring busy_timeout).
+func (s *Server) writeTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	var err error
+	delay := 10 * time.Millisecond
+	for attempt := 0; attempt < 6; attempt++ {
+		err = s.db.WithContext(ctx).Transaction(fn)
+		if err == nil || !isSQLiteBusyErr(err) || attempt == 5 {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if delay < 200*time.Millisecond {
+			delay *= 2
+		}
+	}
+	return err
+}
+
 func (s *Server) SetEnabled(ctx context.Context, actor string, enabled bool) error {
 	if actor == "" {
 		return ErrForbidden
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.writeTx(ctx, func(tx *gorm.DB) error {
 		if err := tx.Model(&settingRow{}).Where("id = ?", 1).Update("enabled", enabled).Error; err != nil {
 			return err
 		}
@@ -188,7 +233,7 @@ func (s *Server) Issue(ctx context.Context, actor string, grant Grant) (Issued, 
 	}
 	secret := token()
 	row := clientRow{Generations: pins, ID: newID("cli_"), IssuerID: actor, Digest: digest(secret), Scope: string(scope)}
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.writeTx(ctx, func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
@@ -202,6 +247,10 @@ func (s *Server) Issue(ctx context.Context, actor string, grant Grant) (Issued, 
 }
 
 func (s *Server) change(ctx context.Context, actor, id, action string, next Grant) (Issued, error) {
+	return s.changeClient(ctx, actor, false, id, action, next)
+}
+
+func (s *Server) changeClient(ctx context.Context, actor string, allowAnyIssuer bool, id, action string, next Grant) (Issued, error) {
 	if actor == "" {
 		return Issued{}, ErrForbidden
 	}
@@ -217,10 +266,12 @@ func (s *Server) change(ctx context.Context, actor, id, action string, next Gran
 		}
 	}
 	var result Issued
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var occurredAt time.Time
+	err := s.writeTx(ctx, func(tx *gorm.DB) error {
+		result = Issued{}
 		var row clientRow
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&row).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) || row.RevokedAt != nil || err == nil && row.IssuerID != actor {
+		if errors.Is(err, gorm.ErrRecordNotFound) || row.RevokedAt != nil || err == nil && !allowAnyIssuer && row.IssuerID != actor {
 			return ErrForbidden
 		}
 		if err != nil {
@@ -231,6 +282,7 @@ func (s *Server) change(ctx context.Context, actor, id, action string, next Gran
 			return err
 		}
 		now := time.Now().UTC()
+		occurredAt = now
 		updates := map[string]any{}
 		switch action {
 		case "revoke":
@@ -283,13 +335,21 @@ func (s *Server) change(ctx context.Context, actor, id, action string, next Gran
 	if err != nil {
 		return Issued{}, err
 	}
+	if (action == "revoke" || action == "rotate") && s.OnLifecycleEvent != nil {
+		s.OnLifecycleEvent(LifecycleEvent{
+			Action:     action,
+			ActorID:    actor,
+			Client:     result.Client,
+			OccurredAt: occurredAt,
+		})
+	}
 	return result, nil
 }
 
 // RevokeIssuer can also be called by the panel at account-disable time.
 // Re-enabling an account must not bring an old client back to life.
 func (s *Server) RevokeIssuer(ctx context.Context, issuer string) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.writeTx(ctx, func(tx *gorm.DB) error {
 		rows := tx.Model(&clientRow{}).Where("issuer_id = ? AND revoked_at IS NULL", issuer).Update("revoked_at", time.Now().UTC())
 		if rows.Error != nil || rows.RowsAffected == 0 {
 			return rows.Error

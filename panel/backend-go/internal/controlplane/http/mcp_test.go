@@ -1,13 +1,16 @@
 package http
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -536,14 +539,14 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	}
 	h := serviceRouterHarness{t: t, store: store, handler: handler}
 
-	// Verify GET /panel-api/mcp/settings returns sorted 20-tool catalog.
+	// Verify GET /panel-api/mcp/settings returns sorted 23-tool catalog.
 	status, settingsData := h.do("GET", "/panel-api/mcp/settings", nil, nil)
 	if status != 200 {
 		t.Fatalf("GET settings: %d %v", status, settingsData)
 	}
 	toolsList, ok := settingsData["tools"].([]any)
-	if !ok || len(toolsList) != 20 {
-		t.Fatalf("expected 20 tools in GET /mcp/settings, got %#v", settingsData["tools"])
+	if !ok || len(toolsList) != 23 {
+		t.Fatalf("expected 23 tools in GET /mcp/settings, got %#v", settingsData["tools"])
 	}
 	if status, _ := h.do("PUT", "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
 		t.Fatalf("enable mcp: %d", status)
@@ -737,5 +740,336 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	}
 	if afterAlerts := callMCP(t, pinnedAfterRestart, "alerts_list", map[string]any{}, ""); afterAlerts.Data["total"] != float64(0) {
 		t.Fatalf("pinned client retained alert access after service ID reuse: %+v", afterAlerts.Data)
+	}
+}
+
+func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite MCP tool tests")
+	}
+	ctx := t.Context()
+	root := newWritableTestDataDir(t)
+	store, err := newHTTPTestSQLiteStore(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	key := bytes.Repeat([]byte{0x44}, 32)
+	vault, err := secrets.NewVault(store, secrets.Keyring{CurrentKeyID: "v1", Keys: map[string][]byte{"v1": key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := authz.NewManager(store, authz.Options{})
+	if err := manager.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeTG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		method := parts[len(parts)-1]
+		switch method {
+		case "getMe":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"id":         778899,
+					"is_bot":     true,
+					"first_name": "NRE Ops Bot",
+					"username":   "nre_ops_bot",
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": true})
+		}
+	}))
+	defer fakeTG.Close()
+
+	cfg := config.Default()
+	cfg.DataDir = root
+	cfg.PanelToken = "panel-admin-secret-token-123"
+	cfg.LocalAgentID = "local"
+	cfg.EnableLocalAgent = true
+
+	if err := store.SaveAgent(ctx, storage.AgentRow{
+		ID:               "edge-1",
+		Name:             "edge-1",
+		AgentToken:       "edge-1-token",
+		LastSeenAt:       time.Now().UTC().Format(time.RFC3339),
+		CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	visibleGroup, err := manager.CreateResourceGroup(ctx, "visible-mcp-grp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hiddenGroup, err := manager.CreateResourceGroup(ctx, "hidden-mcp-grp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := authz.BootstrapActor()
+	if err := manager.BindResource(ctx, admin, "agent", "edge-1", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	svcVisible := storage.Service{
+		ID: 201, Kind: storage.ServiceKindWeb, Name: "VisibleSvc", EntryAgentID: "edge-1", Enabled: true,
+		Entry: storage.ServiceEntryPoint{FrontendURL: "https://vis.example.com"}, Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8096"}},
+		ConfigVersion: "genV.1",
+	}
+	svcHidden := storage.Service{
+		ID: 202, Kind: storage.ServiceKindWeb, Name: "HiddenSvc", EntryAgentID: "edge-1", Enabled: true,
+		Entry: storage.ServiceEntryPoint{FrontendURL: "https://hid.example.com"}, Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8097"}},
+		ConfigVersion: "genH.1",
+	}
+	if err := store.SaveServices(ctx, []storage.Service{svcVisible, svcHidden}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, admin, "http_rule", "edge-1:201", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, admin, "http_rule", "edge-1:202", hiddenGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	alertSvc := service.NewAlertService(store, vault, service.AlertServiceOptions{AllowPrivateTargets: true})
+	t.Cleanup(func() { _ = alertSvc.Close() })
+	tgSvc := service.NewTelegramBotService(store, vault, service.TelegramBotServiceOptions{
+		AccessManager:       manager,
+		AuditStore:          store,
+		Alerts:              alertSvc,
+		PanelToken:          cfg.PanelToken,
+		AllowPrivateTargets: true,
+		PollTimeoutSeconds:  1,
+	})
+	t.Cleanup(func() { _ = tgSvc.Close() })
+	alertSvc.SetTelegramBotResolver(tgSvc)
+
+	enabledTrue := true
+	enabledFalse := false
+	activeBot, err := tgSvc.CreateBot(ctx, admin, service.TelegramBotInput{
+		Name:       "Ops Active Bot",
+		Enabled:    &enabledTrue,
+		Mode:       service.TelegramModeWebhook,
+		APIBaseURL: fakeTG.URL,
+		WebhookBaseURL: "https://panel.example.com",
+		Secrets: map[string]string{
+			"bot_token":      "123456:SECRET_ACTIVE_BOT_TOKEN_XYZ",
+			"webhook_secret": "SECRET_WEBHOOK_TOKEN_1234567890",
+			"proxy_url":      "http://proxyuser:SECRET_PROXY_PASS@127.0.0.1:18080",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create active bot: %v", err)
+	}
+	// Clear proxy_url on activeBot after checking creation? Actually keep proxy_url only on disabled bot so getMe reaches fakeTG directly without hitting closed 18080!
+	activeBot, err = tgSvc.UpdateBot(ctx, admin, activeBot.ID, service.TelegramBotInput{
+		Name:           "Ops Active Bot",
+		Enabled:        &enabledTrue,
+		Mode:           service.TelegramModeWebhook,
+		APIBaseURL:     fakeTG.URL,
+		WebhookBaseURL: "https://panel.example.com",
+		ClearSecrets:   []string{"proxy_url"},
+	})
+	if err != nil {
+		t.Fatalf("update active bot: %v", err)
+	}
+	if _, err := tgSvc.CreateBinding(ctx, admin, activeBot.ID, service.TelegramBotBindingInput{
+		ChatID:   "-1009988776655",
+		ChatType: service.TelegramChatTypeSupergroup,
+		Role:     service.TelegramRoleOperator,
+		Enabled:  &enabledTrue,
+	}); err != nil {
+		t.Fatalf("create binding: %v", err)
+	}
+
+	disabledBot, err := tgSvc.CreateBot(ctx, admin, service.TelegramBotInput{
+		Name:       "Standby Polling Bot",
+		Enabled:    &enabledFalse,
+		Mode:       service.TelegramModePolling,
+		APIBaseURL: fakeTG.URL,
+		Secrets: map[string]string{
+			"bot_token": "654321:SECRET_DISABLED_BOT_TOKEN_ABC",
+			"proxy_url": "http://proxyuser:SECRET_PROXY_PASS@127.0.0.1:18080",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create disabled bot: %v", err)
+	}
+
+	// Create alert channels: managed-bot Telegram, webhook with secret path, SMTP with password.
+	tgCh, err := alertSvc.CreateChannel(ctx, service.AlertChannelInput{
+		Name:    "Ops Managed TG",
+		Type:    service.AlertChannelTypeTelegram,
+		Enabled: &enabledTrue,
+		Events:  []string{service.AlertEventBackendUnhealthy, service.AlertEventMCPServiceChanged, service.AlertEventMCPClientRevoked},
+		Config: map[string]any{
+			"bot_id":  activeBot.ID,
+			"chat_id": "-1009988776655",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create tg alert channel: %v", err)
+	}
+	if _, err := alertSvc.CreateChannel(ctx, service.AlertChannelInput{
+		Name:    "Ops Secret Webhook",
+		Type:    service.AlertChannelTypeWebhook,
+		Enabled: &enabledTrue,
+		Events:  []string{service.AlertEventNodeOffline},
+		Config: map[string]any{
+			"url": "https://hooks.example.com/services/SECRET_WEBHOOK_PATH?key=SECRET_QUERY_VAL",
+		},
+		Secrets: map[string]string{
+			"secret": "SECRET_SIGNING_KEY_999",
+		},
+	}); err != nil {
+		t.Fatalf("create webhook alert channel: %v", err)
+	}
+	if _, err := alertSvc.CreateChannel(ctx, service.AlertChannelInput{
+		Name:    "Ops SMTP",
+		Type:    service.AlertChannelTypeSMTP,
+		Enabled: &enabledFalse,
+		Events:  []string{service.AlertEventCertExpiring},
+		Config: map[string]any{
+			"host":     "smtp.example.com",
+			"port":     587,
+			"username": "smtp-secret-user",
+			"from":     "alerts@example.com",
+			"to":       []string{"ops@example.com"},
+		},
+		Secrets: map[string]string{
+			"password": "SECRET_SMTP_PASSWORD",
+		},
+	}); err != nil {
+		t.Fatalf("create smtp alert channel: %v", err)
+	}
+
+	// Seed deliveries for channel health and mcp.* alerts_list projection checks.
+	now := time.Now().UTC()
+	for _, row := range []storage.AlertDeliveryRow{
+		{ChannelID: tgCh.ID, ChannelName: tgCh.Name, ChannelType: "telegram", EventType: service.AlertEventMCPServiceChanged, TargetID: "201", DedupKey: "mcp.service_changed:201:service_update", Severity: "info", Title: "MCP 服务变更：service_update", Summary: "MCP 客户端 ai-ops 变更了服务 #201 (VisibleSvc)", Status: "sent", Attempts: 1, CreatedAt: now.Add(-1 * time.Minute)},
+		{ChannelID: tgCh.ID, ChannelName: tgCh.Name, ChannelType: "telegram", EventType: service.AlertEventMCPServiceChanged, TargetID: "202", DedupKey: "mcp.service_changed:202:service_update", Severity: "info", Title: "MCP 服务变更：service_update", Summary: "MCP 客户端 ai-ops 变更了服务 #202 (HiddenSvc)", Status: "sent", Attempts: 1, CreatedAt: now.Add(-2 * time.Minute)},
+		{ChannelID: tgCh.ID, ChannelName: tgCh.Name, ChannelType: "telegram", EventType: service.AlertEventMCPClientRevoked, TargetID: "cli_revoked_1", DedupKey: "mcp.client_revoked:cli_revoked_1", Severity: "warning", Title: "MCP 客户端已撤销", Summary: "MCP 客户端 old-bot (cli_revoked_1) 已被管理员撤销", Status: "sent", Attempts: 1, CreatedAt: now.Add(-3 * time.Minute)},
+		{ChannelID: tgCh.ID, ChannelName: tgCh.Name, ChannelType: "telegram", EventType: service.AlertEventMCPClientRotated, TargetID: "cli_rotated_1", DedupKey: "mcp.client_rotated:cli_rotated_1", Severity: "info", Title: "MCP 客户端访问密钥已轮换", Summary: "MCP 客户端 rot-bot (cli_rotated_1) 的访问密钥已轮换", Status: "sent", Attempts: 1, CreatedAt: now.Add(-4 * time.Minute)},
+	} {
+		if _, err := store.RecordAlertDelivery(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	handler, err := NewRouter(Dependencies{
+		Config:             cfg,
+		AccessManager:      manager,
+		AuditStore:         store,
+		SecretVault:        vault,
+		AlertService:       alertSvc,
+		TelegramBotService: tgSvc,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closer, ok := handler.(interface{ Close() error }); ok {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
+	h := serviceRouterHarness{t: t, store: store, handler: handler}
+	if status, _ := h.do("PUT", "/panel-api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
+		t.Fatalf("enable mcp: %d", status)
+	}
+
+	// Read-only client: discovers telegram_bots_list & alert_channels_list, NOT telegram_bot_test.
+	readClient, _ := connectMCP(t, h, m.Grant{Name: "obs-read", Actions: []string{m.Read}, ResourceGroups: []string{visibleGroup.ID}})
+	toolsResp, err := readClient.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolNames := make([]string, 0, len(toolsResp.Tools))
+	for _, tl := range toolsResp.Tools {
+		toolNames = append(toolNames, tl.Name)
+	}
+	if !slices.Contains(toolNames, "telegram_bots_list") || !slices.Contains(toolNames, "alert_channels_list") {
+		t.Fatalf("read client missing new read tools: %v", toolNames)
+	}
+	if slices.Contains(toolNames, "telegram_bot_test") {
+		t.Fatalf("read client should not discover telegram_bot_test: %v", toolNames)
+	}
+	callMCP(t, readClient, "telegram_bot_test", map[string]any{"bot_id": activeBot.ID}, "permission_denied")
+
+	// 1) telegram_bots_list with zero secret leakage.
+	botsRes := callMCP(t, readClient, "telegram_bots_list", map[string]any{}, "")
+	botsRawBytes, _ := json.Marshal(botsRes)
+	botsRaw := string(botsRawBytes)
+	if botsRes.Data["total"] != float64(2) || !strings.Contains(botsRaw, `"bot_username":"nre_ops_bot"`) || !strings.Contains(botsRaw, `"binding_count":1`) || !strings.Contains(botsRaw, `"alert_channel_count":1`) {
+		t.Fatalf("unexpected telegram_bots_list result: %s", botsRaw)
+	}
+	for _, secret := range []string{"SECRET_ACTIVE_BOT_TOKEN_XYZ", "SECRET_DISABLED_BOT_TOKEN_ABC", "SECRET_WEBHOOK_TOKEN_1234567890", "SECRET_PROXY_PASS", "proxyuser", "-1009988776655", "bot_token", "webhook_secret", "proxy_url"} {
+		if strings.Contains(botsRaw, secret) {
+			t.Fatalf("telegram_bots_list leaked %q: %s", secret, botsRaw)
+		}
+	}
+	// Filter by mode=polling.
+	pollingOnly := callMCP(t, readClient, "telegram_bots_list", map[string]any{"mode": "polling", "status": "disabled"}, "")
+	if pollingOnly.Data["total"] != float64(1) {
+		t.Fatalf("expected 1 disabled polling bot, got %+v", pollingOnly.Data)
+	}
+
+	// 2) alert_channels_list with zero secret leakage.
+	chRes := callMCP(t, readClient, "alert_channels_list", map[string]any{}, "")
+	chRawBytes, _ := json.Marshal(chRes)
+	chRaw := string(chRawBytes)
+	if chRes.Data["total"] != float64(3) || !strings.Contains(chRaw, `"uses_managed_bot":true`) || !strings.Contains(chRaw, `"target_summary":"chat:**6655"`) || !strings.Contains(chRaw, `"target_summary":"https://hooks.example.com"`) || !strings.Contains(chRaw, `"target_summary":"smtp.example.com:587"`) || !strings.Contains(chRaw, `"delivery_health":"healthy"`) {
+		t.Fatalf("unexpected alert_channels_list result: %s", chRaw)
+	}
+	for _, secret := range []string{"SECRET_WEBHOOK_PATH", "SECRET_QUERY_VAL", "SECRET_SIGNING_KEY_999", "SECRET_SMTP_PASSWORD", "smtp-secret-user", "-1009988776655", "alerts@example.com", "ops@example.com"} {
+		if strings.Contains(chRaw, secret) {
+			t.Fatalf("alert_channels_list leaked %q: %s", secret, chRaw)
+		}
+	}
+	tgOnlyCh := callMCP(t, readClient, "alert_channels_list", map[string]any{"channel_type": "telegram", "status": "enabled"}, "")
+	if tgOnlyCh.Data["total"] != float64(1) {
+		t.Fatalf("expected 1 enabled telegram channel, got %+v", tgOnlyCh.Data)
+	}
+
+	// 3) alerts_list exposes visible mcp.service_changed (201) + mcp.client_revoked + mcp.client_rotated, hides hidden service 202.
+	alertsRes := callMCP(t, readClient, "alerts_list", map[string]any{}, "")
+	alertsRawBytes, _ := json.Marshal(alertsRes)
+	alertsRaw := string(alertsRawBytes)
+	if alertsRes.Data["total"] != float64(3) || !strings.Contains(alertsRaw, "VisibleSvc") || !strings.Contains(alertsRaw, "cli_revoked_1") || !strings.Contains(alertsRaw, "cli_rotated_1") || strings.Contains(alertsRaw, "HiddenSvc") {
+		t.Fatalf("unexpected alerts_list mcp.* projection: %s", alertsRaw)
+	}
+	// Strictly service-pinned client (ServiceIDs=[201]) sees only service 201 mcp.service_changed, NOT global client lifecycle alerts.
+	pinnedClient, _ := connectMCP(t, h, m.Grant{Name: "svc201-only", Actions: []string{m.Read}, ServiceIDs: []int{201}})
+	pinnedAlerts := callMCP(t, pinnedClient, "alerts_list", map[string]any{}, "")
+	if pinnedAlerts.Data["total"] != float64(1) {
+		t.Fatalf("expected 1 alert for service-pinned client, got %+v", pinnedAlerts.Data)
+	}
+
+	// 4) telegram_bot_test with diagnose permission: reachable / disabled / not_found + audit recorded.
+	diagClient, diagClientID := connectMCP(t, h, m.Grant{Name: "diag-client", Actions: []string{m.Read, m.Diagnose}, ResourceGroups: []string{visibleGroup.ID}})
+	testOK := callMCP(t, diagClient, "telegram_bot_test", map[string]any{"bot_id": activeBot.ID}, "")
+	testOKRawBytes, _ := json.Marshal(testOK)
+	testOKRaw := string(testOKRawBytes)
+	if testOK.Status != "reachable" || testOK.Data["reachable"] != true || testOK.Data["bot_username"] != "nre_ops_bot" {
+		t.Fatalf("expected reachable telegram_bot_test, got %s", testOKRaw)
+	}
+	if strings.Contains(testOKRaw, "SECRET_ACTIVE_BOT_TOKEN_XYZ") {
+		t.Fatalf("telegram_bot_test leaked bot token: %s", testOKRaw)
+	}
+	testDisabled := callMCP(t, diagClient, "telegram_bot_test", map[string]any{"bot_id": disabledBot.ID}, "")
+	if testDisabled.Status != "disabled" || testDisabled.Data["reachable"] != false {
+		t.Fatalf("expected structured disabled status, got %+v", testDisabled)
+	}
+	testMissing := callMCP(t, diagClient, "telegram_bot_test", map[string]any{"bot_id": "tgbot_does_not_exist"}, "")
+	if testMissing.Status != "not_found" || testMissing.Data["reachable"] != false {
+		t.Fatalf("expected structured not_found status, got %+v", testMissing)
+	}
+
+	// Verify telegram_bot_test calls were recorded in MCP audit.
+	auditStatus, auditData := h.do("GET", "/panel-api/mcp/audit?client_id="+diagClientID, nil, nil)
+	if auditStatus != 200 {
+		t.Fatalf("GET mcp audit: %d %v", auditStatus, auditData)
+	}
+	auditBytes, _ := json.Marshal(auditData)
+	if !strings.Contains(string(auditBytes), `"tool":"telegram_bot_test"`) {
+		t.Fatalf("missing telegram_bot_test in MCP audit: %s", auditBytes)
 	}
 }

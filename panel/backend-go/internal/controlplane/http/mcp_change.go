@@ -3,7 +3,10 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	m "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/mcpserver"
@@ -263,5 +266,50 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 	}
 	data["nodes"] = result.Service.Nodes
 	data["cutover"] = result.Service.Cutover
+	if emitter, ok := b.d.AlertService.(service.AlertEmitter); ok {
+		emit := func() { emitMCPServiceChangedAlert(emitter, c, call, result, out) }
+		if call.AfterFinish != nil {
+			call.AfterFinish(emit)
+		} else {
+			emit()
+		}
+	}
 	return out, nil
+}
+
+func emitMCPServiceChangedAlert(emitter service.AlertEmitter, c m.Client, call m.Call, result service.ServiceMutationResult, out m.Result) {
+	if emitter == nil {
+		return
+	}
+	clientLabel := strings.TrimSpace(c.Name)
+	if clientLabel == "" {
+		clientLabel = c.ID
+	}
+	svcName := strings.TrimSpace(result.Service.Name)
+	if svcName == "" {
+		svcName = fmt.Sprintf("#%d", result.Service.ID)
+	}
+	severity := "info"
+	if call.Tool == "service_disable" || call.Tool == "cutover_complete" {
+		severity = "warning"
+	}
+	emitter.Emit(service.AlertEvent{
+		EventType: service.AlertEventMCPServiceChanged,
+		Severity:  severity,
+		TargetID:  strconv.Itoa(result.Service.ID),
+		DedupKey:  fmt.Sprintf("%s:%d:%s", service.AlertEventMCPServiceChanged, result.Service.ID, call.Tool),
+		Title:     fmt.Sprintf("MCP 服务变更：%s", call.Tool),
+		Summary:   fmt.Sprintf("MCP 客户端 %s (%s) 通过 %s 变更了服务 #%d (%s)，操作 %s", clientLabel, c.ID, call.Tool, result.Service.ID, svcName, out.OperationID),
+		Details: map[string]any{
+			"client_id":    c.ID,
+			"client_name":  clientLabel,
+			"tool":         call.Tool,
+			"action":       call.Action,
+			"service_id":   result.Service.ID,
+			"service_name": svcName,
+			"operation_id": out.OperationID,
+			"version":      out.Version,
+		},
+		OccurredAt: time.Now().UTC(),
+	})
 }
