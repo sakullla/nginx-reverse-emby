@@ -116,7 +116,7 @@
         </div>
       </div>
 
-      <SkeletonList v-if="loading && !events.length" :rows="3" />
+      <SkeletonList v-if="loading && !events.length" :count="3" />
       <div v-else-if="events.length" class="tg-audit__list">
         <article
           v-for="item in events"

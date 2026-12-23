@@ -305,7 +305,7 @@
           </div>
         </form>
 
-        <SkeletonList v-if="loading && !bindings.length" :rows="2" />
+        <SkeletonList v-if="loading && !bindings.length" :count="2" />
         <div v-else-if="bindings.length" class="tg-whitelist-list">
           <article
             v-for="item in bindings"

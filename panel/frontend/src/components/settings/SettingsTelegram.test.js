@@ -53,9 +53,14 @@ const uiStubs = {
     template: '<div v-if="modelValue" :data-testid="dataTestid || undefined"><h3>{{ title }}</h3><p v-if="subtitle">{{ subtitle }}</p><slot /><div class="drawer-footer"><slot name="footer" /></div></div>'
   },
   BaseModal: {
-    props: ['modelValue', 'title', 'dataTest'],
+    props: {
+      modelValue: { type: Boolean, default: false },
+      title: { type: String, default: '' },
+      showFooter: { type: Boolean, default: false },
+      dataTest: { type: String, default: '' }
+    },
     emits: ['update:modelValue'],
-    template: '<div v-if="modelValue" :data-test="dataTest || undefined"><h3>{{ title }}</h3><slot /><div class="modal-footer"><slot name="footer" /></div></div>'
+    template: '<div v-if="modelValue" :data-test="dataTest || undefined"><h3>{{ title }}</h3><slot /><div v-if="showFooter" class="modal-footer"><slot name="footer" /></div></div>'
   },
   ConfirmDialog: {
     props: ['modelValue', 'title', 'message', 'confirmText', 'loading', 'error', 'dataTest'],

@@ -196,6 +196,7 @@
         :model-value="Boolean(deletingBot)"
         :title="t('telegramCenter.deleteDialog.title')"
         :prevent-close="deleting"
+        show-footer
         data-test="telegram-delete-modal"
         @update:model-value="closeDeleteDialog"
       >
