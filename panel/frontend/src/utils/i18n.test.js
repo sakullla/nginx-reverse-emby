@@ -674,8 +674,8 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await wrapper.get('[data-testid="setup-mode-custom"]').setValue(true)
     await nextTick()
 
-    expect(wrapper.text()).toContain('Set Up Your Console')
-    expect(wrapper.text()).toContain('Complete Setup')
+    expect(wrapper.text()).toContain('Set up your console')
+    expect(wrapper.text()).toContain('Create access tokens')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 

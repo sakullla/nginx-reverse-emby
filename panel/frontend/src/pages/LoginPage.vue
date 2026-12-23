@@ -161,8 +161,11 @@ async function handleLogin() {
     }
     await router.push(next || { name: 'dashboard' })
   } catch (e) {
-    if ((e?.status ?? e?.response?.status) === 401) return showInvalidToken()
-    error.value = t('login.errorFailed')
+    const status = e?.status ?? e?.response?.status
+    if (status === 401) return showInvalidToken()
+    const message = e?.response?.data?.message
+    const reason = typeof message === 'string' ? message.trim() : ''
+    error.value = status >= 500 || !reason ? t('login.errorFailed') : reason
   } finally {
     loading.value = false
   }

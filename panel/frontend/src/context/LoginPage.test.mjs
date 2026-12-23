@@ -37,7 +37,7 @@ describe('LoginPage', () => {
     expect(wrapper.find('.login-mode').exists()).toBe(false)
     expect(wrapper.findAll('button').some((button) => button.text() === '账号密码')).toBe(false)
     expect(wrapper.get('#token-input').attributes('type')).toBe('password')
-    expect(wrapper.get('button[type="submit"]').text()).toBe('连接')
+    expect(wrapper.get('button[type="submit"]').text()).toBe('登录控制台')
   })
 
   it('reveals where the access token comes from without changing the login flow', async () => {
@@ -51,13 +51,14 @@ describe('LoginPage', () => {
 
     expect(toggle.attributes('aria-expanded')).toBe('true')
     const panel = wrapper.get('#token-help-panel')
-    expect(panel.text()).toContain('部署脚本')
+    expect(panel.text()).toContain('Linux 脚本')
+    expect(panel.text()).toContain('安装码只在首次设置时使用')
     expect(panel.text()).toContain('.env')
     expect(panel.text()).toContain('API_TOKEN')
     const docsLink = panel.get('a')
     expect(docsLink.attributes('href')).toBe(DOC_LINKS.deploy)
     expect(docsLink.attributes('target')).toBe('_blank')
-    expect(docsLink.attributes('rel')).toBe('noopener')
+    expect(docsLink.attributes('rel').split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']))
     expect(verifyToken).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
   })
@@ -102,7 +103,8 @@ describe('LoginPage', () => {
     expect(login).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
     expect(localStorage.getItem('panel_token')).toBeNull()
-    expect(wrapper.get('.login-error').text()).toBe('令牌无效')
+    expect(wrapper.get('.login-error').text()).toContain('令牌无效')
+    expect(wrapper.get('.token-help__toggle').attributes('aria-expanded')).toBe('true')
   })
 
   it('shows the API error message when token verification fails', async () => {
