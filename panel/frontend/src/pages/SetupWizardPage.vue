@@ -15,7 +15,15 @@
       </ol>
     </template>
 
-    <section v-if="!completedTokens" class="setup-card" data-testid="setup-form-card">
+    <section v-if="setupStatus !== 'ready'" class="setup-card" aria-live="polite" data-testid="setup-status">
+      <h1 class="setup-card__title">{{ t('setup.title') }}</h1>
+      <p class="setup-hint">{{ t(setupStatus === 'failed' ? 'setup.statusError' : 'setup.statusLoading') }}</p>
+      <BaseButton v-if="setupStatus === 'failed'" data-testid="retry-setup-status" @click="checkSetupStatus">
+        {{ t('setup.statusRetry') }}
+      </BaseButton>
+    </section>
+
+    <section v-else-if="!completedTokens" class="setup-card" data-testid="setup-form-card">
       <div class="setup-card__header">
         <span class="setup-card__eyebrow">
           <span class="i-ph-shield-check" aria-hidden="true"></span>
@@ -30,7 +38,8 @@
           v-for="(step, index) in progressSteps"
           :key="step.id"
           class="setup-progress__step"
-          :class="{ 'setup-progress__step--active': index < 2 }"
+          :class="{ 'setup-progress__step--active': step.current, 'setup-progress__step--done': step.done }"
+          :aria-current="step.current ? 'step' : undefined"
         >
           <span class="setup-progress__num">{{ index + 1 }}</span>
           <span class="setup-progress__label">{{ step.label }}</span>
@@ -48,7 +57,7 @@
             :class="{ 'input--error': error }"
             data-testid="setup-code-input"
             :placeholder="t('setup.codePlaceholder')"
-            :disabled="submitting"
+            :disabled="submitting || alreadyCompleted"
             autocomplete="off"
             spellcheck="false"
             autofocus
@@ -124,7 +133,11 @@
 
         <FieldError v-if="error" id="setup-error" class="setup-error" data-testid="setup-error">{{ error }}</FieldError>
 
+        <BaseButton v-if="alreadyCompleted" class="btn--full" @click="goToLogin">
+          {{ t('setup.openLogin') }}
+        </BaseButton>
         <BaseButton
+          v-else
           type="submit"
           variant="primary"
           size="lg"
@@ -230,6 +243,8 @@ const { t } = useI18n()
 
 const heroStepKeys = ['setup.step1', 'setup.step2', 'setup.step3']
 
+const setupStatus = ref('loading')
+const alreadyCompleted = ref(false)
 const setupCode = ref('')
 const tokenMode = ref('auto')
 const customPanelToken = ref('')
@@ -240,8 +255,8 @@ const error = ref('')
 const completedTokens = ref(null)
 const copiedKey = ref('')
 const progressSteps = computed(() => [
-  { id: 'code', label: t('setup.progressCode'), done: Boolean(completedTokens.value) },
-  { id: 'tokens', label: t('setup.progressTokens'), done: Boolean(completedTokens.value) },
+  { id: 'code', label: t('setup.progressCode'), done: Boolean(completedTokens.value), current: !setupCode.value.trim() && !completedTokens.value },
+  { id: 'tokens', label: t('setup.progressTokens'), done: Boolean(completedTokens.value), current: Boolean(setupCode.value.trim()) && !completedTokens.value },
   { id: 'enter', label: t('setup.progressEnter'), done: false, current: Boolean(completedTokens.value) }
 ])
 let copyResetTimer = null
@@ -253,16 +268,28 @@ onBeforeUnmount(() => {
   }
 })
 
-onMounted(async () => {
-  const status = await fetchSetupStatus()
-  if (status?.ok && !status.setup_required && !completedTokens.value) {
-    markSetupCompleted()
-    router.replace({ name: 'login' }).catch(() => {})
-  }
-})
+onMounted(checkSetupStatus)
 
-function formatSetupError(err) {
-  const code = err?.code || err?.response?.data?.code
+function goToLogin() {
+  markSetupCompleted()
+  router.replace({ name: 'login' }).catch(() => {})
+}
+
+async function checkSetupStatus() {
+  setupStatus.value = 'loading'
+  const status = await fetchSetupStatus().catch(() => null)
+  if (!status?.ok) {
+    setupStatus.value = 'failed'
+    return
+  }
+  if (!status.setup_required) {
+    goToLogin()
+    return
+  }
+  setupStatus.value = 'ready'
+}
+
+function formatSetupError(err, code) {
   if (code === 'invalid_setup_code') return t('setup.errorInvalidCode')
   if (code === 'too_many_attempts') return t('setup.errorTooManyAttempts')
   if (code === 'setup_already_completed') return t('setup.errorAlreadyCompleted')
@@ -270,7 +297,7 @@ function formatSetupError(err) {
 }
 
 async function handleSubmit() {
-  if (submitting.value) return
+  if (submitting.value || alreadyCompleted.value || setupStatus.value !== 'ready') return
   error.value = ''
 
   const code = setupCode.value.trim()
@@ -308,7 +335,9 @@ async function handleSubmit() {
       register_token: res?.register_token || ''
     }
   } catch (err) {
-    error.value = formatSetupError(err)
+    const errorCode = err?.response?.data?.code || err?.code
+    alreadyCompleted.value = errorCode === 'setup_already_completed'
+    error.value = formatSetupError(err, errorCode)
   } finally {
     submitting.value = false
   }
@@ -384,7 +413,7 @@ async function enterPanel() {
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-container-lg);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
 }
 
@@ -763,7 +792,7 @@ async function enterPanel() {
 
 @media (max-width: 640px) {
   .setup-card {
-    padding: var(--space-6) var(--space-5);
+    padding: var(--space-5) var(--space-4);
   }
 
   .setup-card__title {

@@ -72,13 +72,37 @@ describe('SetupWizardPage', () => {
     setLocale('zh-CN', { persist: false })
   })
 
+  it('shows a retry when setup status is unavailable and renders the form only after confirmation', async () => {
+    fetchSetupStatus.mockResolvedValueOnce({ ok: false, setup_required: false })
+    const wrapper = mount(SetupWizardPage)
+    expect(wrapper.find('form').exists()).toBe(false)
+    await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(markSetupCompleted).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="retry-setup-status"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(true)
+  })
+
+  it('offers sign-in when setup was completed from another browser', async () => {
+    completeSetup.mockRejectedValueOnce({ code: 'ERR_BAD_REQUEST', response: { data: { code: 'setup_already_completed' } } })
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    await wrapper.get('#setup-code-input').setValue('old-code')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="setup-submit"]').exists()).toBe(false)
+    await wrapper.get('form .btn--full').trigger('click')
+    expect(routerReplace).toHaveBeenCalledWith({ name: 'login' })
+  })
+
   it('requires setup_code before submitting', async () => {
     const wrapper = mount(SetupWizardPage)
     await flushPromises()
 
     await wrapper.get('form').trigger('submit')
     expect(completeSetup).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="setup-error"]').text()).toContain('初始化码')
+    expect(wrapper.get('[data-testid="setup-error"]').text()).toContain('安装码')
   })
 
   it('completes setup with auto-generated tokens, displays them once with copy buttons, and enters dashboard', async () => {
@@ -158,7 +182,7 @@ describe('SetupWizardPage', () => {
     await wrapper.get('[data-testid="setup-code-input"]').setValue('badcode')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(wrapper.get('[data-testid="setup-error"]').text()).toContain('初始化码无效')
+    expect(wrapper.get('[data-testid="setup-error"]').text()).toContain('安装码无效')
 
     const throttleErr = new Error('Too many attempts')
     throttleErr.code = 'too_many_attempts'
@@ -229,6 +253,7 @@ describe('LoginPage', () => {
     expect(clearCredentials).toHaveBeenCalledTimes(1)
     expect(setToken).not.toHaveBeenCalled()
     expect(wrapper.get('#login-error').text()).toContain('令牌无效')
+    expect(wrapper.get('#token-help-panel').text()).toContain('API_TOKEN')
 
     routeState.query = { return: '/services' }
     verifyToken.mockResolvedValueOnce(true)
@@ -245,6 +270,7 @@ describe('LoginPage', () => {
     await wrapper.get('.token-help__toggle').trigger('click')
     await wrapper.get('form').trigger('submit')
 
+    expect(wrapper.get('.token-help__docs').attributes('href')).toMatch(/\/en\/getting-started\/deploy$/)
     expect(wrapper.text()).toContain('Sign in to NRE')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

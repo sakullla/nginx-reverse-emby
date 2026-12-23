@@ -11,6 +11,7 @@
           <li
             v-for="item in stepItems"
             :key="item.step"
+            :aria-current="item.current ? 'step' : undefined"
             class="onboarding__step-pill"
             :class="{
               'onboarding__step-pill--done': item.done,
@@ -44,30 +45,16 @@
       <div v-else-if="currentStep === 2" data-testid="onboarding-step-service">
         <h2>{{ t('overview.onboarding.stepServiceTitle') }}</h2>
         <p>{{ t('overview.onboarding.stepServiceHint') }}</p>
-        <div class="onboarding__actions">
-          <BaseButton :to="{ path: '/services/new', query: { kind: 'web' } }" data-testid="onboarding-add-web">
-            <span class="i-ph-globe" aria-hidden="true"></span>
-            {{ t('overview.onboarding.stepServiceWeb') }}
-          </BaseButton>
-          <BaseButton
-            :to="{ path: '/services/new', query: { kind: 'port' } }"
-            variant="secondary"
-            data-testid="onboarding-add-port"
-          >
-            <span class="i-ph-plugs-connected" aria-hidden="true"></span>
-            {{ t('overview.onboarding.stepServicePort') }}
-          </BaseButton>
-        </div>
       </div>
       <div v-else-if="currentStep === 3" data-testid="onboarding-step-verify">
         <h2>{{ t('overview.onboarding.stepVerifyTitle') }}</h2>
-        <p>{{ t('overview.onboarding.stepVerifyHint') }}</p>
+        <p>{{ t(firstService?.kind === 'port' ? 'overview.onboarding.verifyPort' : 'overview.onboarding.stepVerifyHint') }}</p>
         <div class="onboarding__actions">
           <BaseButton
             v-if="firstWebUrl"
             :href="firstWebUrl"
             target="_blank"
-            rel="noopener"
+            rel="noopener noreferrer"
             data-testid="onboarding-open-entry"
           >
             {{ t('overview.onboarding.stepVerifyOpen') }}
@@ -80,7 +67,7 @@
           >
             {{ t('overview.onboarding.stepVerifyInspect') }}
           </BaseButton>
-          <BaseButton variant="ghost" data-testid="onboarding-verify-done" @click="markVerifyDone">
+          <BaseButton v-if="firstServiceId" variant="ghost" data-testid="onboarding-verify-done" @click="markVerifyDone">
             {{ t('overview.onboarding.stepVerifyConfirm') }}
           </BaseButton>
         </div>
@@ -110,6 +97,30 @@
         </g>
       </svg>
     </div>
+
+    <div v-if="currentStep === 2" class="onboarding__choices">
+      <article v-for="choice in scenarios" :key="choice.id" class="scenario">
+        <span class="scenario__icon" aria-hidden="true"><span :class="choice.icon"></span></span>
+        <h3>{{ t(`overview.onboarding.${choice.id}Title`) }}</h3>
+        <p>{{ t(`overview.onboarding.${choice.id}Desc`) }}</p>
+        <BaseButton
+          :to="{ path: '/services/new', query: choice.query }"
+          :variant="choice.id === 'web' ? 'primary' : 'secondary'"
+          :data-testid="`onboarding-add-${choice.id}`"
+        >
+          {{ t(`overview.onboarding.${choice.id}Action`) }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </article>
+      <div class="onboarding__remote">
+        <span class="i-ph-hard-drives" aria-hidden="true"></span>
+        <span>{{ t('overview.onboarding.remoteHint') }}</span>
+        <BaseButton to="/agents" variant="ghost" size="sm" data-testid="dashboard-quick-nodes">
+          {{ t('overview.onboarding.joinAction') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -134,6 +145,12 @@ const props = defineProps({
   nodeIssue: { type: String, default: '' },
   loaded: { type: Boolean, default: false }
 })
+
+const scenarios = [
+  { id: 'web', icon: 'i-ph-globe', query: { kind: 'web' } },
+  { id: 'media', icon: 'i-ph-film-strip', query: { kind: 'web', template: 'webEmby' } },
+  { id: 'port', icon: 'i-ph-game-controller', query: { kind: 'port' } }
+]
 
 const { t } = useI18n()
 const pref = useOnboardingPreference()
@@ -236,15 +253,16 @@ function markVerifyDone() {
 
 <style scoped>
 .onboarding {
-  padding: var(--space-5) clamp(1.25rem, 3vw, 2.5rem) clamp(2rem, 4vw, 3rem);
+  padding: var(--space-5) clamp(1.25rem, 3vw, 2.5rem);
+  border: 1px solid var(--color-border-subtle);
+  container-type: inline-size;
   border-radius: var(--radius-container-lg);
-  background: linear-gradient(112deg, transparent 48%, var(--color-primary-subtle)), var(--color-bg-surface);
+  background: radial-gradient(ellipse at 95% 5%, var(--color-primary-subtle), transparent 70%), var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
 }
 
 .onboarding__header,
 .onboarding__progress,
-.onboarding__track,
 .onboarding__stage,
 .onboarding__actions {
   display: flex;
@@ -336,15 +354,93 @@ function markVerifyDone() {
 }
 .onboarding__actions { flex-wrap: wrap; }
 .onboarding__map {
-  width: 30%;
-  max-width: 18rem;
+  width: 27%;
+  max-width: 14rem;
   flex-shrink: 0;
   color: var(--color-primary);
+}
+.onboarding__choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.scenario {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: clamp(1rem, 2.5cqi, 1.5rem);
+  border-radius: var(--radius-container);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+.scenario:is(:hover, :focus-within) {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+.scenario__icon {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-size: 1.35rem;
+}
+.scenario h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  color: var(--color-text-primary);
+}
+.scenario p {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+}
+.scenario :deep(.btn) {
+  margin-top: auto;
+  white-space: normal;
+  height: auto;
+  min-height: var(--control-height-md, 2.25rem);
+}
+.onboarding__remote {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.onboarding__remote > span:first-child { flex-shrink: 0; font-size: 1.125rem; }
+.onboarding__remote > span:nth-child(2) { flex: 1 1 15rem; }
+@container (max-width: 665px) {
+  .onboarding__choices { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .scenario {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+  }
+  .scenario__icon { grid-row: 1 / 3; }
+  .scenario p { grid-column: 2; }
+  .scenario :deep(.btn) { grid-column: 1 / -1; min-height: 2.75rem; }
+  .onboarding__stage p { margin-bottom: 0; }
+  .onboarding__stage .onboarding__actions, .onboarding__stage p + :deep(.btn) { margin-top: var(--space-3); }
+  .onboarding__map { display: none; }
+  .onboarding__count { display: none; }
+  .onboarding__header { flex-wrap: wrap; }
+  .onboarding__header :deep(.btn) { margin-left: auto; }
 }
 @media (max-width: 640px) {
   .onboarding { padding: var(--space-4) var(--space-4) var(--space-6); }
   .onboarding__stage { flex-direction: column-reverse; align-items: stretch; }
-  .onboarding__map { width: 54%; max-width: 10rem; align-self: center; margin-bottom: var(--space-2); }
   .onboarding__actions { align-items: stretch; flex-direction: column; gap: var(--space-2); }
   .onboarding__actions :deep(.btn) { min-height: 2.75rem; white-space: normal; }
 }

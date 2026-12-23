@@ -8,8 +8,33 @@
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="help-drawer">
+      <section class="help-section help-section--hero" data-testid="help-context">
+        <div class="help-section__head">
+          <span class="help-section__icon" aria-hidden="true"><span class="i-ph-compass"></span></span>
+          <div class="help-section__heading">
+            <h3 class="help-section__title">{{ t(`help.topics.${topic.key}.title`) }}</h3>
+            <p class="help-section__desc">{{ t(`help.topics.${topic.key}.hint`) }}</p>
+          </div>
+        </div>
+        <div class="help-section__actions">
+          <BaseButton
+            :href="docsUrl + topic.path"
+            size="sm"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="help-context-guide"
+          >
+            {{ t('help.openGuide') }}
+            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+          </BaseButton>
+          <BaseButton variant="ghost" size="sm" data-testid="help-return" @click="closeDrawer">
+            {{ t('help.continueHere') }}
+          </BaseButton>
+        </div>
+      </section>
+
       <!-- Onboarding section -->
-      <section class="help-section help-section--hero" data-testid="help-onboarding-section">
+      <section class="help-section help-section--onboarding" data-testid="help-onboarding-section">
         <div class="help-section__head">
           <span class="help-section__icon" aria-hidden="true"><span class="i-ph-rocket-launch"></span></span>
           <div class="help-section__heading">
@@ -25,7 +50,7 @@
         </div>
         <div class="help-section__actions">
           <BaseButton
-            variant="primary"
+            variant="secondary"
             size="sm"
             data-testid="help-reopen-onboarding"
             @click="handleReopenOnboarding"
@@ -33,6 +58,7 @@
             {{ t('help.reopenOnboarding') }}
           </BaseButton>
           <BaseButton
+            v-if="route.path !== '/services/new'"
             to="/services/new"
             variant="secondary"
             size="sm"
@@ -59,7 +85,7 @@
             v-for="(guide, idx) in guides"
             :key="guide.id"
             class="help-guide"
-            :open="idx === 0"
+            :open="idx === 0 && Boolean(topic.issue)"
             :data-testid="`help-guide-${guide.id}`"
           >
             <summary class="help-guide__summary">
@@ -84,7 +110,7 @@
                 <a
                   :href="guide.docUrl"
                   target="_blank"
-                  rel="noopener"
+                  rel="noopener noreferrer"
                   class="help-guide__link help-guide__link--muted"
                 >
                   {{ t('ui.field.learnMore') }}
@@ -130,7 +156,7 @@
           <a
             :href="docsUrl"
             target="_blank"
-            rel="noopener"
+            rel="noopener noreferrer"
             class="help-link-card"
             data-testid="help-docs-link"
           >
@@ -153,7 +179,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BaseDrawer from '../base/BaseDrawer.vue'
 import BaseButton from '../base/BaseButton.vue'
 import StatusPill from '../base/StatusPill.vue'
-import { listCommonTroubleshootingGuides } from '../../utils/troubleshooting'
+import { getTroubleshootingGuide, listCommonTroubleshootingGuides } from '../../utils/troubleshooting'
 import { reopenOnboardingChecklist, useOnboardingPreference } from '../dashboard/onboardingState'
 import { getBrandDocsUrl } from '../../constants/brand'
 import { useI18n } from '../../i18n'
@@ -170,7 +196,40 @@ const route = useRoute()
 const { locale, t } = useI18n()
 const onboardingPref = useOnboardingPreference()
 
-const guides = computed(() => listCommonTroubleshootingGuides({ t, locale: locale.value }))
+// Only local topic identifiers enter the URL. Never forward panel paths, IDs or query strings.
+const topics = {
+  dashboard: { path: 'getting-started/quickstart' },
+  services: { path: 'guides/services', issue: 'conflict' },
+  web: { path: 'guides/services-web', issue: 'dns' },
+  media: { path: 'guides/emby-jellyfin', issue: 'dns' },
+  port: { path: 'guides/services-port', issue: 'port' },
+  agents: { path: 'guides/agents', issue: 'offline' },
+  certs: { path: 'guides/certificates', issue: 'certificate' },
+  logs: { path: 'guides/observability' },
+  notifications: { path: 'guides/alerts' },
+  plugins: { path: 'guides/plugins' },
+  'relay-listeners': { path: 'guides/relay', issue: 'port' },
+  'egress-profiles': { path: 'guides/egress-profiles' },
+  pki: { path: 'operations/internal-pki' },
+  settings: { path: 'operations/backup-restore' }
+}
+
+const topic = computed(() => {
+  const area = route.path?.split('/')[1]
+  let key = Object.hasOwn(topics, area) ? area : 'dashboard'
+  if (area === 'services') {
+    if (route.query?.kind === 'port') key = 'port'
+    else if (route.query?.template === 'webEmby') key = 'media'
+    else if (route.query?.kind === 'web') key = 'web'
+  }
+  return { key, ...topics[key] }
+})
+const guides = computed(() => {
+  const options = { t, locale: locale.value }
+  const common = listCommonTroubleshootingGuides(options)
+  const primary = topic.value.issue && getTroubleshootingGuide(topic.value.issue, options)
+  return primary ? [primary, ...common.filter((guide) => guide.id !== primary.id)] : common
+})
 const docsUrl = computed(() => getBrandDocsUrl(locale.value))
 
 const onboardingProgressText = computed(() => {
@@ -209,6 +268,18 @@ function handleReopenOnboarding() {
   padding: var(--space-4);
   border-radius: var(--radius-container);
   background: linear-gradient(135deg, var(--color-primary-subtle), var(--color-bg-subtle));
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
+}
+
+.help-section--hero .help-section__desc {
+  margin-top: var(--space-2);
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+}
+
+.help-section--onboarding {
+  padding-bottom: var(--space-5);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .help-section__head {

@@ -76,6 +76,10 @@ describe('OnboardingChecklist', () => {
       path: '/services/new',
       query: { kind: 'port' }
     })
+    expect(wrapper.findComponent('[data-testid="onboarding-add-media"]').props('to')).toEqual({
+      path: '/services/new',
+      query: { kind: 'web', template: 'webEmby' }
+    })
     // No manual override button for step 2; step 3 waits until a service exists
     expect(wrapper.find('[data-testid="onboarding-service-done"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="onboarding-verify-done"]').exists()).toBe(false)

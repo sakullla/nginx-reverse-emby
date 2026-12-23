@@ -1,9 +1,9 @@
 <template>
   <AuthShell
     variant="login"
-    :headline-line1="t('login.heroHeadlineLine1')"
-    :headline-line2="t('login.heroHeadlineLine2')"
-    :lede="t('login.heroLede')"
+    :headline-line1="t('login.welcomeStart')"
+    :headline-line2="t('login.welcomeEnd')"
+    :lede="t('login.welcomeIntro')"
   >
     <template #highlights>
       <ul class="login-features">
@@ -18,10 +18,7 @@
 
     <section class="login-card" :aria-label="t('login.title', { brand: BRAND_NAME })">
       <div class="login-card__header">
-        <span class="login-card__eyebrow">
-          <span class="i-ph-key" aria-hidden="true"></span>
-          <code>API_TOKEN</code>
-        </span>
+        <span class="login-card__eyebrow" aria-hidden="true"><span class="i-ph-lock-key"></span></span>
         <h1 class="login-card__title">{{ t('login.title', { brand: BRAND_NAME }) }}</h1>
         <p class="login-card__subtitle">{{ t('login.subtitle') }}</p>
       </div>
@@ -91,7 +88,10 @@
             <li>{{ t('login.helpItem1') }}</li>
             <li>{{ t('login.helpItem2Prefix') }}<code>.env</code>{{ t('login.helpItem2Mid') }}<code>API_TOKEN</code>{{ t('login.helpItem2Suffix') }}</li>
           </ul>
-          <a class="token-help__docs" :href="DOC_LINKS.deploy" target="_blank" rel="noopener">{{ t('login.helpDocs') }}</a>
+          <a class="token-help__docs" :href="getBrandDocsUrl(locale) + 'getting-started/deploy'" target="_blank" rel="noopener noreferrer">
+            {{ t('login.helpDocs') }}
+            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+          </a>
         </div>
       </div>
     </section>
@@ -105,19 +105,18 @@ import { verifyToken } from '../api'
 import { useAuthState } from '../context/useAuthState'
 import { BaseButton, FieldError } from '../components/base'
 import AuthShell from '../components/layout/AuthShell.vue'
-import { DOC_LINKS } from '../constants/docLinks'
-import { BRAND_NAME } from '../constants/brand'
+import { BRAND_NAME, getBrandDocsUrl } from '../constants/brand'
 import { useI18n } from '../i18n'
 
 const router = useRouter()
 const route = useRoute()
 const { clearCredentials, setToken } = useAuthState()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const featureItems = [
-  { key: 'login.featureRules', icon: 'i-ph-lightning' },
-  { key: 'login.featureCerts', icon: 'i-ph-shield-check' },
-  { key: 'login.featureAgents', icon: 'i-ph-hard-drives' }
+  { key: 'login.welcomeSite', icon: 'i-ph-lightning' },
+  { key: 'login.welcomeCheck', icon: 'i-ph-shield-check' },
+  { key: 'login.welcomeWatch', icon: 'i-ph-hard-drives' }
 ]
 
 const tokenInput = ref('')
@@ -150,6 +149,7 @@ async function handleLogin() {
     const valid = await verifyToken(token)
     if (!valid) {
       error.value = t('login.errorInvalid')
+      showTokenHelp.value = true
       return
     }
     setToken(token)
@@ -212,7 +212,7 @@ async function handleLogin() {
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-container-lg);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
 }
 
@@ -225,23 +225,15 @@ async function handleLogin() {
 }
 
 .login-card__eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.login-card__eyebrow code {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.03em;
-  color: var(--color-text-primary);
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  font-size: 1.4rem;
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-lg);
 }
 
 .login-card__title {

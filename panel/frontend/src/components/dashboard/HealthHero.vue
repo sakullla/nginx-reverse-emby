@@ -205,11 +205,11 @@ const baseStats = computed(() => {
 
 .health-hero__top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
   gap: var(--space-6);
   padding: var(--space-6);
-  background: var(--color-bg-surface);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--hero-tone-soft) 50%, transparent), transparent 55%);
 }
 
 .health-hero__status {
@@ -257,7 +257,7 @@ const baseStats = computed(() => {
 
 .health-hero__stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(7.5rem, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
   margin: 0;
   padding: 0;
@@ -279,7 +279,7 @@ const baseStats = computed(() => {
   gap: 2px;
   min-width: 0;
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-container);
+  border-radius: var(--radius-control);
   color: inherit;
   text-decoration: none;
   transition: background var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
@@ -296,7 +296,7 @@ const baseStats = computed(() => {
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   color: var(--color-text-tertiary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .health-stat__label > span {
@@ -310,7 +310,7 @@ const baseStats = computed(() => {
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .health-stat__detail {
@@ -318,9 +318,7 @@ const baseStats = computed(() => {
   min-height: 1.1em;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .health-stat--warn .health-stat__detail {
@@ -364,7 +362,7 @@ const baseStats = computed(() => {
   }
 
   .health-stat {
-    padding: var(--space-2-5) var(--space-2-5);
+    padding: var(--space-2) var(--space-1);
   }
 
   .health-stat__value {
@@ -376,7 +374,7 @@ const baseStats = computed(() => {
   }
 
   .health-stat__detail-part {
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 }
 </style>

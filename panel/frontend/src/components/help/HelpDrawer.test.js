@@ -9,11 +9,12 @@ import { collectLeakedChinese } from '../../test/zeroLeak'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
-  routePath: '/'
+  routePath: '/',
+  query: {}
 }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ path: mocks.routePath }),
+  useRoute: () => ({ path: mocks.routePath, query: mocks.query }),
   useRouter: () => ({ push: mocks.push }),
   RouterLink: { props: ['to'], template: '<a :data-to="typeof to === \'string\' ? to : JSON.stringify(to)"><slot /></a>' }
 }))
@@ -43,6 +44,7 @@ beforeEach(() => {
   __resetPreferenceCacheForTests()
   mocks.push.mockReset()
   mocks.routePath = '/'
+  mocks.query = {}
   setLocale('zh-CN', { persist: false })
 })
 
@@ -54,6 +56,37 @@ afterEach(() => {
 })
 
 describe('HelpDrawer', () => {
+  it.each([
+    ['/services/new', { kind: 'port' }, 'guides/services-port', 'port'],
+    ['/services/new', { kind: 'web', template: 'webEmby' }, 'guides/emby-jellyfin', 'dns'],
+    ['/agents/host-id', {}, 'guides/agents', 'offline'],
+    ['/certs', {}, 'guides/certificates', 'certificate'],
+    ['/plugins/marketplace', {}, 'guides/plugins', null],
+    ['/settings', {}, 'operations/backup-restore', null]
+  ])('links to a localized guide for %s without forwarding private inputs or navigating away', async (path, query, documentPath, issue) => {
+    mocks.routePath = path
+    mocks.query = { ...query, token: 'private-value' }
+    setLocale('en-US', { persist: false })
+    wrapper = mount(HelpHarness, {
+      attachTo: document.body,
+      global: { stubs: { RouterLink: RouterLinkStub } }
+    })
+    await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    await nextTick()
+    const drawer = document.body.querySelector('[data-testid="help-drawer"]')
+    const link = drawer.querySelector('[data-testid="help-context-guide"]')
+    expect(link.href.endsWith('/en/' + documentPath)).toBe(true)
+    expect(link.target).toBe('_blank')
+    expect(link.rel).toContain('noreferrer')
+    expect(drawer.textContent).not.toContain('private-value')
+    expect(drawer.textContent).not.toContain('help.topics.')
+    if (issue) expect(drawer.querySelector('details[open]')?.dataset.testid).toBe('help-guide-' + issue)
+    drawer.querySelector('[data-testid="help-return"]').click()
+    await flushPromises()
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.query.token).toBe('private-value')
+  })
+
   it('opens the help drawer, lists common troubleshooting guides, and reopens onboarding', async () => {
     localStorage.setItem(`pref:${ONBOARDING_CHECKLIST_KEY}`, JSON.stringify({
       started: true,
