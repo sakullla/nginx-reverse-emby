@@ -431,7 +431,7 @@
         <BaseButton
           variant="secondary"
           size="sm"
-          :to="{ path: '/notifications', query: { service_id: String(service.id), ...timeContext } }"
+          :to="{ path: '/notifications', query: { view: 'channels', service_id: String(service.id), ...timeContext } }"
           data-testid="overview-alert-setup-link"
         >
           <span class="i-ph-bell" aria-hidden="true" />
@@ -626,9 +626,8 @@ const alertCoverage = computed(() => {
   }
   const covered = props.alertChannels.filter((ch) => {
     if (!ch || ch.enabled === false) return false
-    if (!Array.isArray(ch.events)) return true
-    if (ch.events.length === 0) return false
-    return ch.events.some((ev) => relevantEvents.has(ev))
+    if (!Array.isArray(ch.events) || ch.events.length === 0) return true
+    return ch.events.some((ev) => ev === '*' || relevantEvents.has(ev))
   })
   const telegramCount = covered.filter((ch) => String(ch.type || '').toLowerCase() === 'telegram').length
   return {

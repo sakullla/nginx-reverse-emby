@@ -370,4 +370,36 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.find('[data-testid="preflight-expected"]').exists()).toBe(true)
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
+
+  it('tracks single-sided quick check loading state on the quick check button and blocks re-entry while in flight', async () => {
+    let resolveDns
+    const pendingDns = new Promise((resolve) => { resolveDns = resolve })
+    preflightService.mockReturnValueOnce(pendingDns)
+
+    const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
+    draft.frontend_host = 'only-domain.example.com'
+    draft.web_backends = [{ url: '' }]
+
+    const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-run-all-btn"]').trigger('click')
+    await nextTick()
+
+    // Main quick-check button displays loading and is disabled even though only DNS is checked
+    const quickBtn = wrapper.get('[data-testid="preflight-run-all-btn"]')
+    const dnsBtn = wrapper.get('[data-testid="preflight-check-dns-btn"]')
+    expect(quickBtn.attributes('disabled')).toBeDefined()
+    expect(quickBtn.text()).toContain('检查中')
+    expect(dnsBtn.attributes('disabled')).toBeDefined()
+    expect(dnsBtn.text()).not.toContain('查询 DNS')
+
+    resolveDns({
+      entry_agent_id: 'local',
+      dns: { checked: true, domain: 'only-domain.example.com', status: 'matched', resolved_ips: ['198.51.100.10'] }
+    })
+    await flushPromises()
+
+    expect(quickBtn.attributes('disabled')).toBeUndefined()
+    expect(quickBtn.text()).toContain('快速检查')
+    expect(wrapper.get('[data-testid="preflight-dns-result"]').text()).toContain('only-domain.example.com')
+  })
 })

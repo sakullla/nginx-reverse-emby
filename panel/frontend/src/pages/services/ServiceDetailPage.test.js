@@ -547,13 +547,37 @@ describe('ServiceDetailPage', () => {
     const alertsCard = wrapper.get('[data-testid="overview-alerts-card"]')
     expect(alertsCard.get('[data-testid="overview-alerts-coverage-badge"]').text()).toContain('1')
     expect(alertsCard.get('[data-testid="overview-alerts-telegram-badge"]').text()).toContain('Telegram')
-    expect(alertsCard.get('[data-testid="overview-alert-setup-link"]').attributes('href')).toContain('/notifications?service_id=1')
+    const setupHref = alertsCard.get('[data-testid="overview-alert-setup-link"]').attributes('href')
+    expect(setupHref).toContain('/notifications?')
+    expect(setupHref).toContain('view=channels')
+    expect(setupHref).toContain('service_id=1')
     expect(alertsCard.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
   })
 
-  it('shows uncovered alert prompt when no enabled channels match and falls back gracefully when alert channels API is unavailable', async () => {
+  it('treats empty events [] and wildcard * as full-event alert coverage, excludes unrelated-only channels, and falls back gracefully on error', async () => {
+    // Default control-plane channels use events: [] (subscribe all) or ['*']
     mocks.fetchAlertChannels.mockResolvedValueOnce([
-      { id: 'ch-off', name: 'Disabled Webhook', type: 'webhook', enabled: false, events: ['service.backend_unhealthy'] }
+      { id: 'ch-tg-all', name: 'Default Telegram', type: 'telegram', enabled: true, events: [] },
+      { id: 'ch-wh-star', name: 'Wildcard Webhook', type: 'webhook', enabled: true, events: ['*'] },
+      { id: 'ch-pki-only', name: 'PKI Only', type: 'webhook', enabled: true, events: ['pki.alert'] },
+      { id: 'ch-off', name: 'Disabled All', type: 'telegram', enabled: false, events: [] }
+    ])
+    const allEventsWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(allEventsWrapper.get('[data-testid="overview-alerts-coverage-badge"]').text()).toContain('2')
+    expect(allEventsWrapper.get('[data-testid="overview-alerts-telegram-badge"]').text()).toContain('1')
+    const setupHref = allEventsWrapper.get('[data-testid="overview-alert-setup-link"]').attributes('href')
+    expect(setupHref).toContain('view=channels')
+    expect(setupHref).toContain('service_id=1')
+    allEventsWrapper.unmount()
+    mounted.pop()
+
+    // Uncovered: only disabled or unrelated-event channels exist
+    mocks.fetchAlertChannels.mockResolvedValueOnce([
+      { id: 'ch-off', name: 'Disabled Webhook', type: 'webhook', enabled: false, events: ['service.backend_unhealthy'] },
+      { id: 'ch-pki', name: 'PKI Only', type: 'telegram', enabled: true, events: ['pki.alert'] }
     ])
     const uncoveredWrapper = mountPage()
     await flushPromises()
@@ -561,10 +585,12 @@ describe('ServiceDetailPage', () => {
 
     expect(uncoveredWrapper.get('[data-testid="overview-alerts-coverage-badge"]').text()).toContain('未配置提醒')
     expect(uncoveredWrapper.find('[data-testid="overview-alerts-telegram-badge"]').exists()).toBe(false)
+    expect(uncoveredWrapper.get('[data-testid="overview-alert-setup-link"]').attributes('href')).toContain('view=channels')
     expect(uncoveredWrapper.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
     uncoveredWrapper.unmount()
     mounted.pop()
 
+    // Graceful fallback when alert channels API is unavailable (e.g. 403)
     mocks.fetchAlertChannels.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }))
     const fallbackWrapper = mountPage()
     await flushPromises()
@@ -572,7 +598,7 @@ describe('ServiceDetailPage', () => {
 
     expect(fallbackWrapper.find('[data-testid="overview-alerts-card"]').exists()).toBe(true)
     expect(fallbackWrapper.find('[data-testid="overview-alerts-coverage-badge"]').exists()).toBe(false)
-    expect(fallbackWrapper.get('[data-testid="overview-alert-setup-link"]').attributes('href')).toContain('/notifications')
+    expect(fallbackWrapper.get('[data-testid="overview-alert-setup-link"]').attributes('href')).toContain('/notifications?view=channels')
     expect(fallbackWrapper.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
   })
 

@@ -13,7 +13,7 @@
           variant="secondary"
           size="sm"
           :loading="quickCheckLoading"
-          :disabled="quickCheckLoading || (!hasBackendInput && !hasDomainInput) || (hasBackendInput && !validExpected)"
+          :disabled="backendLoading || dnsLoading || (!hasBackendInput && !hasDomainInput) || (hasBackendInput && !validExpected)"
           data-testid="preflight-run-all-btn"
           @click="runQuickCheck"
         >
@@ -26,13 +26,13 @@
           type="button"
           :variant="draft.kind === 'web' ? 'ghost' : 'secondary'"
           size="sm"
-          :loading="backendLoading && !quickCheckLoading"
+          :loading="backendLoading && !quickCheckActive"
           :disabled="backendLoading || !hasBackendInput || !validExpected"
           data-testid="preflight-test-backend-btn"
           @click="runPreflight({ checkBackend: true, checkDns: false })"
         >
           <span class="i-ph-plugs-connected" aria-hidden="true"></span>
-          {{ backendLoading ? t('serviceWizard.workbench.preflight.testingBackend') : label(targets.length > 1 ? 'testAll' : 'testBackend') }}
+          {{ backendLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.testingBackend') : label(targets.length > 1 ? 'testAll' : 'testBackend') }}
         </BaseButton>
 
         <BaseButton
@@ -40,13 +40,13 @@
           type="button"
           :variant="canTestBackend ? 'ghost' : 'secondary'"
           size="sm"
-          :loading="dnsLoading && !quickCheckLoading"
+          :loading="dnsLoading && !quickCheckActive"
           :disabled="dnsLoading || !hasDomainInput"
           data-testid="preflight-check-dns-btn"
           @click="runPreflight({ checkBackend: false, checkDns: true })"
         >
           <span class="i-ph-globe-hemisphere-west" aria-hidden="true"></span>
-          {{ dnsLoading ? t('serviceWizard.workbench.preflight.checkingDns') : t('serviceWizard.workbench.preflight.checkDns') }}
+          {{ dnsLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.checkingDns') : t('serviceWizard.workbench.preflight.checkDns') }}
         </BaseButton>
       </div>
       <div class="preflight__meta">
@@ -240,9 +240,10 @@ function label(key, params) {
 
 const backendLoading = ref(false)
 const dnsLoading = ref(false)
+const quickCheckActive = ref(false)
 const optionsOpen = ref(false)
 const expected = ref('')
-const quickCheckLoading = computed(() => backendLoading.value && dnsLoading.value)
+const quickCheckLoading = computed(() => quickCheckActive.value && (backendLoading.value || dnsLoading.value))
 const validExpected = computed(() => props.draft.kind !== 'web' || !expected.value || /^[1-5][0-9]{2}$/.test(expected.value))
 const rows = ref([])
 const results = computed(() => rows.value.filter(Boolean))
@@ -278,6 +279,7 @@ const requestError = ref('')
 
 let backendSeq = 0
 let dnsSeq = 0
+let quickCheckSeq = 0
 let backendController = null
 let dnsController = null
 
@@ -290,6 +292,8 @@ function abortControllerRef(ctrl) {
 onBeforeUnmount(() => {
   backendSeq += 1
   dnsSeq += 1
+  quickCheckSeq += 1
+  quickCheckActive.value = false
   abortControllerRef(backendController)
   abortControllerRef(dnsController)
 })
@@ -369,6 +373,7 @@ watch(backendKey, () => {
   abortControllerRef(backendController)
   backendController = null
   backendLoading.value = false
+  if (!dnsLoading.value) quickCheckActive.value = false
   rows.value = []
   requestError.value = ''
 })
@@ -385,6 +390,7 @@ watch(dnsKey, () => {
   abortControllerRef(dnsController)
   dnsController = null
   dnsLoading.value = false
+  if (!backendLoading.value) quickCheckActive.value = false
   dnsResult.value = null
   requestError.value = ''
 })
@@ -406,11 +412,17 @@ watch(firewallKey, () => {
   serverEntryPlatform.value = ''
 })
 
-function runQuickCheck() {
+async function runQuickCheck() {
   const checkBackend = canTestBackend.value && hasBackendInput.value
   const checkDns = props.draft.kind === 'web' && hasDomainInput.value
   if (!checkBackend && !checkDns) return
-  return runPreflight({ checkBackend, checkDns })
+  const seq = ++quickCheckSeq
+  quickCheckActive.value = true
+  try {
+    await runPreflight({ checkBackend, checkDns })
+  } finally {
+    if (seq === quickCheckSeq) quickCheckActive.value = false
+  }
 }
 
 async function runPreflight({ checkBackend = false, checkDns = false, index = null } = {}) {
