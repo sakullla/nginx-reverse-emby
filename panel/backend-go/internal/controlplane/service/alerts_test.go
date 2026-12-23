@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -2020,3 +2021,223 @@ func TestAlertDeliveryServiceIDFilterAndPagination(t *testing.T) {
 		t.Fatalf("unexpected service_id=202 page: %+v err=%v", pB, err)
 	}
 }
+
+func TestAlertTelegramManagedBotTopicHTMLFallbackInlineButtonsAndMCPEvents(t *testing.T) {
+	store, vault, mgr := newTelegramTestEnv(t)
+	ctx := context.Background()
+	admin := authz.BootstrapActor()
+
+	var (
+		mu             sync.Mutex
+		requests       []map[string]any
+		failParseOnce  atomic.Bool
+	)
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		method := parts[len(parts)-1]
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if method == "getMe" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"id": 1001, "username": "managed_alert_bot", "first_name": "Managed"}})
+			return
+		}
+		if method == "sendMessage" {
+			mu.Lock()
+			requests = append(requests, payload)
+			mu.Unlock()
+			if failParseOnce.CompareAndSwap(true, false) && payload["parse_mode"] == "HTML" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities: Unsupported start tag"}`))
+				return
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 1}})
+	}))
+	defer tgSrv.Close()
+
+	alertSvc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		RetryBaseDelay:      5 * time.Millisecond,
+	})
+	defer func() { _ = alertSvc.Close() }()
+
+	tgSvc := NewTelegramBotService(store, vault, TelegramBotServiceOptions{
+		AccessManager:       mgr,
+		AuditStore:          store,
+		Alerts:              alertSvc,
+		AllowPrivateTargets: true,
+	})
+	defer func() { _ = tgSvc.Close() }()
+	alertSvc.SetTelegramBotResolver(tgSvc)
+
+	// Create managed bot (webhook mode so no background polling hits tgSrv).
+	bot, err := tgSvc.CreateBot(ctx, admin, TelegramBotInput{
+		Name:           "Shared Alert Bot",
+		Mode:           TelegramModeWebhook,
+		APIBaseURL:     tgSrv.URL,
+		WebhookBaseURL: "https://panel.example.com",
+		Secrets:        map[string]string{"bot_token": "888:MANAGED_ALERT_SECRET"},
+	})
+	if err != nil {
+		t.Fatalf("CreateBot failed: %v", err)
+	}
+
+	// Whitelist chat -100777 as operator so inline_actions attaches buttons.
+	if _, err := tgSvc.CreateBinding(ctx, admin, bot.ID, TelegramBotBindingInput{
+		ChatID:   "-100777",
+		ChatType: TelegramChatTypeSupergroup,
+		Role:     TelegramRoleOperator,
+	}); err != nil {
+		t.Fatalf("CreateBinding failed: %v", err)
+	}
+
+	// Invalid message_thread_id rejected.
+	if _, err := alertSvc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Bad Thread",
+		Type:   AlertChannelTypeTelegram,
+		Config: map[string]any{"bot_id": bot.ID, "chat_id": "-100777", "message_thread_id": -5},
+	}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected negative message_thread_id rejected, got %v", err)
+	}
+
+	// inline_actions without bot_id rejected.
+	if _, err := alertSvc.CreateChannel(ctx, AlertChannelInput{
+		Name:    "Bad Inline",
+		Type:    AlertChannelTypeTelegram,
+		Config:  map[string]any{"chat_id": "-100777", "inline_actions": true},
+		Secrets: map[string]string{"bot_token": "999:LEGACY"},
+	}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected inline_actions without bot_id rejected, got %v", err)
+	}
+
+	// Create managed-bot channel with NO secrets.bot_token, Forum topic, HTML, silent, inline buttons, and mcp.* events!
+	ch, err := alertSvc.CreateChannel(ctx, AlertChannelInput{
+		Name: "Managed Ops Topic",
+		Type: AlertChannelTypeTelegram,
+		Events: []string{
+			AlertEventBackendUnhealthy,
+			AlertEventMCPServiceChanged,
+			AlertEventMCPClientRevoked,
+			AlertEventMCPClientRotated,
+		},
+		Config: map[string]any{
+			"bot_id":                   bot.ID,
+			"chat_id":                  "-100777",
+			"message_thread_id":        42,
+			"parse_mode":               "html",
+			"disable_notification":     true,
+			"disable_web_page_preview": true,
+			"inline_actions":           true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel managed telegram failed: %v", err)
+	}
+
+	// 1. Test draft without secrets.bot_token works when bot_id is set.
+	draftDel, err := alertSvc.TestChannelDraft(ctx, AlertChannelTestInput{
+		AlertChannelInput: AlertChannelInput{
+			Name: "Draft Managed",
+			Type: AlertChannelTypeTelegram,
+			Config: map[string]any{
+				"bot_id":            bot.ID,
+				"chat_id":           "-100777",
+				"message_thread_id": 42,
+				"parse_mode":        "html",
+				"inline_actions":    true,
+			},
+		},
+	})
+	if err != nil || draftDel.Status != "sent" {
+		t.Fatalf("TestChannelDraft managed bot failed: del=%+v err=%v", draftDel, err)
+	}
+
+	// 2. Emit mcp.service_changed event with HTML special chars; verify HTML escaping, topic ID, silent, inline keyboard!
+	mu.Lock()
+	requests = nil
+	mu.Unlock()
+	alertSvc.Emit(AlertEvent{
+		EventType: AlertEventMCPServiceChanged,
+		Severity:  "warning",
+		TargetID:  "7",
+		Title:     "MCP 修改服务 <script>&alert</script>",
+		Summary:   "客户端 Claude 修改了服务 #7",
+		Details: map[string]any{
+			"service_id":  7,
+			"client_id":   "mcp_1",
+			"client_name": "Claude",
+			"tool":        "service_update",
+		},
+	})
+	if err := alertSvc.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle failed: %v", err)
+	}
+	mu.Lock()
+	if len(requests) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 telegram sendMessage for mcp.service_changed, got %d", len(requests))
+	}
+	req := requests[0]
+	mu.Unlock()
+	if req["parse_mode"] != "HTML" || req["disable_notification"] != true || req["disable_web_page_preview"] != true {
+		t.Fatalf("unexpected telegram options: %+v", req)
+	}
+	if int(req["message_thread_id"].(float64)) != 42 {
+		t.Fatalf("expected message_thread_id=42, got %v", req["message_thread_id"])
+	}
+	text, _ := req["text"].(string)
+	if strings.Contains(text, "<script>") || !strings.Contains(text, "&lt;script&gt;") {
+		t.Fatalf("expected HTML escaped title, got %q", text)
+	}
+	if req["reply_markup"] == nil {
+		t.Fatalf("expected inline keyboard attached for whitelisted chat, got nil")
+	}
+
+	// 3. HTML 400 parse entities triggers single-shot plain-text fallback (exactly 2 HTTP requests, no storm).
+	mu.Lock()
+	requests = nil
+	mu.Unlock()
+	failParseOnce.Store(true)
+	del, err := alertSvc.TestChannel(ctx, ch.ID)
+	if err != nil || del.Status != "sent" {
+		t.Fatalf("expected HTML fallback to succeed, got del=%+v err=%v", del, err)
+	}
+	mu.Lock()
+	reqCount := len(requests)
+	firstPM := requests[0]["parse_mode"]
+	secondPM := requests[1]["parse_mode"]
+	mu.Unlock()
+	if reqCount != 2 || firstPM != "HTML" || secondPM != nil {
+		t.Fatalf("expected single-shot plain fallback (2 requests, HTML then plain), got count=%d first=%v second=%v", reqCount, firstPM, secondPM)
+	}
+
+	// 4. Deleting managed bot referenced by alert channel returns TelegramBotInUseError (409) with affected channels.
+	err = tgSvc.DeleteBot(ctx, admin, bot.ID, false)
+	var inUse *TelegramBotInUseError
+	if !errors.As(err, &inUse) || len(inUse.Channels) != 1 || inUse.Channels[0].ID != ch.ID {
+		t.Fatalf("expected TelegramBotInUseError listing ch.ID=%s, got %v", ch.ID, err)
+	}
+
+	// 5. Disabled managed bot produces clear redacted error on delivery.
+	disabled := false
+	if _, err := tgSvc.ToggleBot(ctx, admin, bot.ID, &disabled); err != nil {
+		t.Fatalf("ToggleBot disable failed: %v", err)
+	}
+	disabledDel, err := alertSvc.TestChannel(ctx, ch.ID)
+	if err != nil || disabledDel.Status != "failed" || !strings.Contains(disabledDel.ErrorMessage, "停用") {
+		t.Fatalf("expected clear disabled-bot error, got del=%+v err=%v", disabledDel, err)
+	}
+	if strings.Contains(disabledDel.ErrorMessage, "MANAGED_ALERT_SECRET") {
+		t.Fatalf("error leaked managed bot token: %q", disabledDel.ErrorMessage)
+	}
+
+	// 6. Force delete detaches & disables referencing channel and removes bot.
+	if err := tgSvc.DeleteBot(ctx, admin, bot.ID, true); err != nil {
+		t.Fatalf("force DeleteBot failed: %v", err)
+	}
+	afterCh, err := alertSvc.GetChannel(ctx, ch.ID)
+	if err != nil || afterCh.Enabled || stringConfigValue(afterCh.Config, "bot_id") != "" {
+		t.Fatalf("expected referencing channel disabled and detached after force delete, got %+v err=%v", afterCh, err)
+	}
+}
+

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 )
 
@@ -235,7 +236,7 @@ func (d Dependencies) handleAlertDeliveryRetry(w http.ResponseWriter, r *http.Re
 			writeAccessError(w, err)
 			return
 		}
-		if ((orig.EventType == service.AlertEventBackendUnhealthy || orig.EventType == service.AlertEventBackendRecovered) && len(checked[0].AffectedServices) == 0) ||
+		if ((orig.EventType == service.AlertEventBackendUnhealthy || orig.EventType == service.AlertEventBackendRecovered || orig.EventType == service.AlertEventMCPServiceChanged) && len(checked[0].AffectedServices) == 0) ||
 			(hadAffected && len(checked[0].AffectedServices) == 0) {
 			writeJSON(w, http.StatusForbidden, errorPayloadCode("forbidden", "forbidden"))
 			return
@@ -364,11 +365,15 @@ func (d Dependencies) handleAlertDeliveries(w http.ResponseWriter, r *http.Reque
 				writeAccessError(w, err)
 				return
 			}
-			// A backend delivery's target and summary identify its service even
+			// A backend/MCP-service delivery's target and summary identify its service even
 			// when all of its references have been filtered out.
+			actor, _ := actorFromRequest(r)
 			visible := make([]service.AlertDelivery, 0, len(deliveries))
 			for _, item := range deliveries {
-				if (item.EventType == service.AlertEventBackendUnhealthy || item.EventType == service.AlertEventBackendRecovered) && len(item.AffectedServices) == 0 {
+				if (item.EventType == service.AlertEventBackendUnhealthy || item.EventType == service.AlertEventBackendRecovered || item.EventType == service.AlertEventMCPServiceChanged) && len(item.AffectedServices) == 0 {
+					continue
+				}
+				if (item.EventType == service.AlertEventMCPClientRevoked || item.EventType == service.AlertEventMCPClientRotated) && !actor.Has(authz.PermissionSystemAdmin) {
 					continue
 				}
 				if serviceID > 0 && !alertDeliveryContainsService(item, serviceID) {

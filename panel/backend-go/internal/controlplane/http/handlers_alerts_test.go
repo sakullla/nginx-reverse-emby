@@ -554,11 +554,18 @@ func TestAlertHandlersDraftTestMutePaginationRetryAndAudit(t *testing.T) {
 		{http.MethodPost, "/panel-api/alerts/deliveries/42/retry", "alert_delivery.retry", "alert_delivery", "42"},
 		{http.MethodPut, "/api/alerts/mute", "alert_mute.update", "alert_mute", "global"},
 		{http.MethodDelete, "/panel-api/alerts/mute", "alert_mute.clear", "alert_mute", "global"},
+		{http.MethodPost, "/panel-api/telegram/bots", "telegram.bot.create", "telegram_bot", ""},
+		{http.MethodPost, "/panel-api/telegram/bots/verify", "telegram.bot.verify", "telegram_bot", "draft"},
+		{http.MethodPost, "/panel-api/telegram/bots/tgbot_1/sync-commands", "telegram.bot.sync_commands", "telegram_bot", "tgbot_1"},
+		{http.MethodPost, "/panel-api/telegram/bots/tgbot_1/pairing-codes/ABCD1234/approve", "telegram.pairing.approve", "telegram_bot", "tgbot_1"},
 	} {
 		action, kind, id, ok := classifyCRUDAuditRoute(tc.method, tc.path)
 		if !ok || action != tc.wantAction || kind != tc.wantKind || id != tc.wantID {
 			t.Fatalf("classifyCRUDAuditRoute(%s, %s) = (%q, %q, %q, %v), want (%q, %q, %q, true)",
 				tc.method, tc.path, action, kind, id, ok, tc.wantAction, tc.wantKind, tc.wantID)
 		}
+	}
+	if _, _, _, ok := classifyCRUDAuditRoute(http.MethodPost, "/panel-api/telegram/webhook/tgbot_1"); ok {
+		t.Fatalf("expected webhook ingress skipped by CRUD audit middleware")
 	}
 }

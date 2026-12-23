@@ -280,6 +280,9 @@ func bootstrapSchemaModels() []any {
 		&AlertDeliveryRow{},
 		&AlertTrafficThresholdRow{},
 		&AlertNodeStateRow{},
+		&TelegramBotRow{},
+		&TelegramBotBindingRow{},
+		&TelegramPairingCodeRow{},
 	}
 }
 

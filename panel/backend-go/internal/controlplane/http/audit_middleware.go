@@ -39,6 +39,7 @@ var (
 		"apikey",
 		"webhook_secret",
 		"bot_token",
+		"proxy_url",
 		"device_key",
 		"smtp_pass",
 		"vault_master",
@@ -299,6 +300,39 @@ func classifyCRUDAuditRoute(method, rawPath string) (action, targetKind, targetI
 			return "alert_mute." + verb, "alert_mute", "global", true
 		}
 		return "alert." + verb, "alert", strings.Join(parts[1:], "/"), true
+
+	case "telegram":
+		if len(parts) >= 2 && parts[1] == "webhook" {
+			return "", "", "", false
+		}
+		if len(parts) >= 2 && parts[1] == "bots" {
+			if len(parts) == 3 && parts[2] == "verify" {
+				return "telegram.bot.verify", "telegram_bot", "draft", true
+			}
+			id := ""
+			if len(parts) >= 3 {
+				id = parts[2]
+			}
+			if len(parts) >= 4 {
+				switch parts[3] {
+				case "test":
+					return "telegram.bot.test", "telegram_bot", id, true
+				case "sync-commands":
+					return "telegram.bot.sync_commands", "telegram_bot", id, true
+				case "toggle":
+					return "telegram.bot.toggle", "telegram_bot", id, true
+				case "bindings":
+					return "telegram.binding." + verb, "telegram_bot", id, true
+				case "pairing-codes":
+					if len(parts) >= 6 && (parts[5] == "approve" || parts[5] == "reject") {
+						return "telegram.pairing." + parts[5], "telegram_bot", id, true
+					}
+					return "telegram.pairing." + verb, "telegram_bot", id, true
+				}
+			}
+			return "telegram.bot." + verb, "telegram_bot", id, true
+		}
+		return "telegram." + verb, "telegram_bot", strings.Join(parts[1:], "/"), true
 
 	case "version-policies":
 		id := ""

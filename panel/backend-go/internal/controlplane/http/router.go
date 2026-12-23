@@ -217,6 +217,7 @@ type Dependencies struct {
 	VersionPolicyService         VersionPolicyService
 	EgressProfileService         EgressProfileService
 	AlertService                 AlertService
+	TelegramBotService           TelegramBotAPI
 	RelayListenerService         RelayListenerService
 	CertificateService           CertificateService
 	TaskService                  TaskService
@@ -547,6 +548,19 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/alerts/deliveries", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertDeliveries)))
 		mux.Handle(prefix+"/alerts/deliveries/{id}/retry", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertDeliveryRetry)))
 		mux.Handle(prefix+"/alerts/mute", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertMute)))
+		mux.Handle(prefix+"/telegram/bots", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBots)))
+		mux.Handle(prefix+"/telegram/bots/verify", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBotVerify)))
+		mux.Handle(prefix+"/telegram/bots/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBot)))
+		mux.Handle(prefix+"/telegram/bots/{id}/test", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBotTest)))
+		mux.Handle(prefix+"/telegram/bots/{id}/sync-commands", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBotSyncCommands)))
+		mux.Handle(prefix+"/telegram/bots/{id}/toggle", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBotToggle)))
+		mux.Handle(prefix+"/telegram/bots/{id}/bindings", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBindings)))
+		mux.Handle(prefix+"/telegram/bots/{id}/bindings/{bindingID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramBinding)))
+		mux.Handle(prefix+"/telegram/bots/{id}/pairing-codes", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramPairingCodes)))
+		mux.Handle(prefix+"/telegram/bots/{id}/pairing-codes/{code}/approve", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramPairingApprove)))
+		mux.Handle(prefix+"/telegram/bots/{id}/pairing-codes/{code}/reject", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramPairingReject)))
+		mux.Handle(prefix+"/telegram/audit", resolved.requirePanelToken(http.HandlerFunc(resolved.handleTelegramAudit)))
+		mux.Handle(prefix+"/telegram/webhook/{id}", http.HandlerFunc(resolved.handleTelegramWebhook))
 		mux.Handle(prefix+"/agents/{agentID}/http-backend-providers", resolved.requirePanelToken(http.HandlerFunc(resolved.handleHTTPBackendProviders)))
 		mux.Handle(prefix+"/agents/{agentID}/http-backend-providers/{instanceID}/{providerID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleHTTPBackendProvider)))
 		mux.Handle(prefix+"/agents/{agentID}/tasks/{taskID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentTask)))
@@ -923,6 +937,40 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 			d.cleanup = joinDependentCleanup(reconciler.Close, d.cleanup)
 		}
 	}
+	if d.TelegramBotService == nil {
+		var tgTasks service.TelegramTaskAPI
+		if typed, ok := d.TaskService.(service.TelegramTaskAPI); ok {
+			tgTasks = typed
+		}
+		var tgAlerts service.TelegramAlertAPI
+		if typed, ok := d.AlertService.(service.TelegramAlertAPI); ok {
+			tgAlerts = typed
+		}
+		tgSvc := service.NewTelegramBotService(store, d.SecretVault, service.TelegramBotServiceOptions{
+			AccessManager: d.AccessManager,
+			AuditStore:    d.AuditStore,
+			Services:      d.ServiceService,
+			Agents:        d.AgentService,
+			Certificates:  d.CertificateService,
+			Tasks:         tgTasks,
+			Alerts:        tgAlerts,
+			PanelToken:    d.Config.PanelToken,
+		})
+		if alertTarget, ok := d.AlertService.(interface {
+			SetTelegramBotResolver(service.TelegramBotResolver)
+		}); ok {
+			alertTarget.SetTelegramBotResolver(tgSvc)
+		}
+		tgSvc.Start()
+		d.TelegramBotService = tgSvc
+		d.cleanup = joinDependentCleanup(tgSvc.Close, d.cleanup)
+	} else if resolver, ok := d.TelegramBotService.(service.TelegramBotResolver); ok {
+		if alertTarget, ok := d.AlertService.(interface {
+			SetTelegramBotResolver(service.TelegramBotResolver)
+		}); ok {
+			alertTarget.SetTelegramBotResolver(resolver)
+		}
+	}
 
 	initializing = false
 	return d, nil
@@ -998,10 +1046,19 @@ func (d Dependencies) canOpenConfiguredStore() bool {
 func mapServiceError(err error) (int, map[string]any) {
 	var trafficErr service.TrafficServiceError
 	var referenceErr *service.ServiceReferenceError
+	var tgInUseErr *service.TelegramBotInUseError
 	if status := revision.HTTPStatus(err); status != http.StatusInternalServerError && status != 0 {
 		return status, errorPayload(err.Error())
 	}
 	switch {
+	case errors.As(err, &tgInUseErr):
+		payload := errorPayloadCode("telegram_bot_in_use", tgInUseErr.Error())
+		channels := tgInUseErr.Channels
+		if channels == nil {
+			channels = []service.AlertChannelReference{}
+		}
+		payload["channels"] = channels
+		return http.StatusConflict, payload
 	case errors.As(err, &referenceErr):
 		// A resource still used by services: name them so the panel can
 		// link to each service.
@@ -1070,6 +1127,20 @@ func mapServiceError(err error) (int, map[string]any) {
 		return http.StatusConflict, errorPayload("alert channel is disabled")
 	case errors.Is(err, service.ErrAlertVaultUnavailable):
 		return http.StatusServiceUnavailable, errorPayload("alert secret vault is unavailable")
+	case errors.Is(err, service.ErrTelegramBotNotFound):
+		return http.StatusNotFound, errorPayloadCode("telegram_bot_not_found", "telegram bot not found")
+	case errors.Is(err, service.ErrTelegramBindingNotFound):
+		return http.StatusNotFound, errorPayloadCode("telegram_binding_not_found", "telegram binding not found")
+	case errors.Is(err, service.ErrTelegramPairingNotFound):
+		return http.StatusNotFound, errorPayloadCode("telegram_pairing_not_found", "telegram pairing code not found")
+	case errors.Is(err, service.ErrTelegramVaultUnavailable):
+		return http.StatusServiceUnavailable, errorPayloadCode("telegram_vault_unavailable", "telegram secret vault is unavailable")
+	case errors.Is(err, service.ErrTelegramWebhookUnauthorized):
+		return http.StatusUnauthorized, errorPayloadCode("telegram_webhook_unauthorized", "invalid telegram webhook secret token")
+	case errors.Is(err, service.ErrTelegramWebhookNotActive):
+		return http.StatusNotFound, errorPayloadCode("telegram_webhook_not_active", "telegram bot webhook mode is not active")
+	case errors.Is(err, service.ErrTelegramForbidden):
+		return http.StatusForbidden, errorPayloadCode("forbidden", err.Error())
 	case errors.Is(err, service.ErrRelayListenerNotFound):
 		return http.StatusNotFound, errorPayload("relay listener not found")
 	case errors.Is(err, service.ErrCertificateNotFound):

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"mime"
@@ -44,6 +45,9 @@ const (
 	AlertEventCertExpiring          = "cert.expiring"
 	AlertEventCertRenewalFailed     = "cert.renewal_failed"
 	AlertEventPKIAlert              = "pki.alert"
+	AlertEventMCPServiceChanged     = "mcp.service_changed"
+	AlertEventMCPClientRevoked      = "mcp.client_revoked"
+	AlertEventMCPClientRotated      = "mcp.client_rotated"
 	AlertEventTest                  = "alert.test"
 
 	alertDefaultCooldownSeconds = 300
@@ -84,6 +88,9 @@ var validAlertEventTypes = map[string]struct{}{
 	AlertEventCertExpiring:          {},
 	AlertEventCertRenewalFailed:     {},
 	AlertEventPKIAlert:              {},
+	AlertEventMCPServiceChanged:     {},
+	AlertEventMCPClientRevoked:      {},
+	AlertEventMCPClientRotated:      {},
 }
 
 // AlertEmitter publishes non-blocking operational alert events.
@@ -233,12 +240,46 @@ type AlertPKIProvider interface {
 	Alerts(context.Context) ([]PKIDerivedAlert, error)
 }
 
+// ResolvedTelegramBot carries the decrypted runtime credentials and outbound
+// settings of a managed Telegram Bot for AlertService reuse.
+type ResolvedTelegramBot struct {
+	BotID       string
+	Name        string
+	BotUsername string
+	Enabled     bool
+	BotToken    string
+	APIBaseURL  string
+	ProxyURL    string
+}
+
+// TelegramInlineButton represents a Telegram InlineKeyboardButton.
+type TelegramInlineButton struct {
+	Text         string `json:"text"`
+	CallbackData string `json:"callback_data,omitempty"`
+	URL          string `json:"url,omitempty"`
+}
+
+// TelegramBotResolver lets AlertService reuse managed Telegram Bots and attach
+// contextual inline buttons for whitelisted chats without circular dependency.
+type TelegramBotResolver interface {
+	ResolveBotForAlert(ctx context.Context, botID string) (ResolvedTelegramBot, error)
+	BuildAlertInlineKeyboard(ctx context.Context, botID, chatID string, event AlertEvent) [][]TelegramInlineButton
+}
+
+// AlertChannelReference identifies an alert channel referencing a managed resource.
+type AlertChannelReference struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+}
+
 type AlertSMTPSender func(ctx context.Context, cfg smtpChannelConfig, password string, subject string, body string) error
 
 type AlertServiceOptions struct {
 	Agents              AlertAgentLister
 	Certificates        AlertCertificateLister
 	PKI                 AlertPKIProvider
+	TelegramBots        TelegramBotResolver
 	HTTPClient          *http.Client
 	SMTPSender          AlertSMTPSender
 	AllowPrivateTargets bool
@@ -257,7 +298,9 @@ type AlertService struct {
 	agents              AlertAgentLister
 	certificates        AlertCertificateLister
 	pki                 AlertPKIProvider
+	telegramBots        TelegramBotResolver
 	httpClient          *http.Client
+	customHTTPClient    bool
 	smtpSender          AlertSMTPSender
 	allowPrivateTargets bool
 	now                 func() time.Time
@@ -334,6 +377,7 @@ func NewAlertService(store AlertStore, vault *secrets.Vault, opts AlertServiceOp
 		agents:              opts.Agents,
 		certificates:        opts.Certificates,
 		pki:                 opts.PKI,
+		telegramBots:        opts.TelegramBots,
 		smtpSender:          opts.SMTPSender,
 		allowPrivateTargets: opts.AllowPrivateTargets,
 		now:                 now,
@@ -353,6 +397,7 @@ func NewAlertService(store AlertStore, vault *secrets.Vault, opts AlertServiceOp
 	}
 	if opts.HTTPClient != nil {
 		svc.httpClient = opts.HTTPClient
+		svc.customHTTPClient = true
 	} else {
 		svc.httpClient = svc.newHTTPClient()
 	}
@@ -807,6 +852,114 @@ func (s *AlertService) CheckPKIAlerts(ctx context.Context) error {
 	return nil
 }
 
+// SetTelegramBotResolver attaches or replaces the managed Telegram Bot resolver.
+func (s *AlertService) SetTelegramBotResolver(resolver TelegramBotResolver) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.telegramBots = resolver
+	s.mu.Unlock()
+}
+
+func (s *AlertService) getTelegramBotResolver() TelegramBotResolver {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.telegramBots
+}
+
+// ListTelegramBotReferences returns all alert channels referencing the given
+// managed Telegram Bot ID.
+func (s *AlertService) ListTelegramBotReferences(ctx context.Context, botID string) ([]AlertChannelReference, error) {
+	botID = strings.TrimSpace(botID)
+	if botID == "" || s == nil || s.store == nil {
+		return []AlertChannelReference{}, nil
+	}
+	rows, err := s.store.ListAlertChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]AlertChannelReference, 0)
+	for _, row := range rows {
+		if row.Type != AlertChannelTypeTelegram {
+			continue
+		}
+		cfg := parseStoredChannelConfig(row.ConfigJSON)
+		if strings.TrimSpace(stringConfigValue(cfg, "bot_id")) == botID {
+			refs = append(refs, AlertChannelReference{
+				ID:      row.ID,
+				Name:    row.Name,
+				Enabled: row.Enabled,
+			})
+		}
+	}
+	return refs, nil
+}
+
+// CountChannelsByTelegramBot returns the number of alert channels referencing
+// each managed Telegram Bot ID.
+func (s *AlertService) CountChannelsByTelegramBot(ctx context.Context) (map[string]int, error) {
+	counts := map[string]int{}
+	if s == nil || s.store == nil {
+		return counts, nil
+	}
+	rows, err := s.store.ListAlertChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.Type != AlertChannelTypeTelegram {
+			continue
+		}
+		cfg := parseStoredChannelConfig(row.ConfigJSON)
+		if botID := strings.TrimSpace(stringConfigValue(cfg, "bot_id")); botID != "" {
+			counts[botID]++
+		}
+	}
+	return counts, nil
+}
+
+// DetachTelegramBotChannels disables and detaches all alert channels referencing
+// botID so forced deletion of a managed bot never leaves dangling active channels.
+func (s *AlertService) DetachTelegramBotChannels(ctx context.Context, botID string) (int, error) {
+	botID = strings.TrimSpace(botID)
+	if botID == "" || s == nil || s.store == nil {
+		return 0, nil
+	}
+	rows, err := s.store.ListAlertChannels(ctx)
+	if err != nil {
+		return 0, err
+	}
+	detached := 0
+	now := s.now().UTC().Truncate(time.Microsecond)
+	for _, row := range rows {
+		if row.Type != AlertChannelTypeTelegram {
+			continue
+		}
+		cfg := parseStoredChannelConfig(row.ConfigJSON)
+		if strings.TrimSpace(stringConfigValue(cfg, "bot_id")) != botID {
+			continue
+		}
+		delete(cfg, "bot_id")
+		cfg["inline_actions"] = false
+		encoded, err := json.Marshal(cfg)
+		if err != nil {
+			return detached, err
+		}
+		row.Enabled = false
+		row.ConfigJSON = string(encoded)
+		row.UpdatedAt = now
+		if err := s.store.SaveAlertChannel(ctx, row); err != nil {
+			return detached, err
+		}
+		detached++
+	}
+	return detached, nil
+}
+
 // ListChannels returns all configured alert channels with secrets redacted
 // along with each channel's latest delivery health summary.
 func (s *AlertService) ListChannels(ctx context.Context) ([]AlertChannel, error) {
@@ -966,7 +1119,7 @@ func (s *AlertService) TestChannelDraft(ctx context.Context, input AlertChannelT
 		name = channelType
 	}
 
-	sanitizedConfig, err := s.validateAndNormalizeChannelConfig(channelType, input.Config)
+	sanitizedConfig, err := s.validateAndNormalizeChannelConfig(ctx, channelType, input.Config)
 	if err != nil {
 		return AlertDelivery{}, err
 	}
@@ -983,8 +1136,8 @@ func (s *AlertService) TestChannelDraft(ctx context.Context, input AlertChannelT
 
 	switch channelType {
 	case AlertChannelTypeTelegram:
-		if strings.TrimSpace(effectiveSecrets["bot_token"]) == "" {
-			return AlertDelivery{}, fmt.Errorf("%w: telegram channel requires secrets.bot_token", ErrInvalidArgument)
+		if strings.TrimSpace(stringConfigValue(sanitizedConfig, "bot_id")) == "" && strings.TrimSpace(effectiveSecrets["bot_token"]) == "" {
+			return AlertDelivery{}, fmt.Errorf("%w: telegram channel requires config.bot_id or secrets.bot_token", ErrInvalidArgument)
 		}
 	case AlertChannelTypeBark:
 		if strings.TrimSpace(effectiveSecrets["device_key"]) == "" {
@@ -1345,6 +1498,15 @@ func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []
 					break
 				}
 			}
+		case delivery.EventType == AlertEventMCPServiceChanged:
+			if svcID, convErr := strconv.Atoi(target); convErr == nil && svcID > 0 {
+				for _, svc := range services {
+					if svc.ID == svcID {
+						delivery.AffectedServices = []ServiceReference{serviceReferenceOf(svc)}
+						break
+					}
+				}
+			}
 		case strings.HasPrefix(delivery.EventType, "node."), strings.HasPrefix(delivery.EventType, "traffic."):
 			if refs := servicesOnAgent(services, target); len(refs) > 0 {
 				delivery.AffectedServices = refs
@@ -1423,12 +1585,12 @@ func (s *AlertService) prepareChannelRow(ctx context.Context, channelID string, 
 		return storage.AlertChannelRow{}, err
 	}
 
-	sanitizedConfig, err := s.validateAndNormalizeChannelConfig(channelType, input.Config)
+	sanitizedConfig, err := s.validateAndNormalizeChannelConfig(ctx, channelType, input.Config)
 	if err != nil {
 		return storage.AlertChannelRow{}, err
 	}
 
-	secretRef, configuredSecretFields, err := s.syncChannelSecrets(ctx, channelID, channelType, existing, input.Secrets, input.ClearSecrets)
+	secretRef, configuredSecretFields, err := s.syncChannelSecrets(ctx, channelID, channelType, sanitizedConfig, existing, input.Secrets, input.ClearSecrets)
 	if err != nil {
 		return storage.AlertChannelRow{}, err
 	}
@@ -1465,6 +1627,7 @@ func (s *AlertService) syncChannelSecrets(
 	ctx context.Context,
 	channelID string,
 	channelType string,
+	sanitizedConfig map[string]any,
 	existing *storage.AlertChannelRow,
 	incoming map[string]string,
 	clearKeys []string,
@@ -1504,7 +1667,7 @@ func (s *AlertService) syncChannelSecrets(
 	}
 
 	if len(cleanedIncoming) == 0 && (len(clearSet) == 0 || existingRef == "") {
-		if err := validateRequiredChannelSecrets(channelType, existingFields); err != nil {
+		if err := validateRequiredChannelSecrets(channelType, sanitizedConfig, existingFields); err != nil {
 			return "", nil, err
 		}
 		return existingRef, existingFields, nil
@@ -1538,7 +1701,7 @@ func (s *AlertService) syncChannelSecrets(
 	}
 	sort.Strings(fieldNames)
 
-	if err := validateRequiredChannelSecrets(channelType, fieldNames); err != nil {
+	if err := validateRequiredChannelSecrets(channelType, sanitizedConfig, fieldNames); err != nil {
 		return "", nil, err
 	}
 
@@ -1570,11 +1733,11 @@ func (s *AlertService) syncChannelSecrets(
 	return meta.ID, fieldNames, nil
 }
 
-func validateRequiredChannelSecrets(channelType string, configuredFields []string) error {
+func validateRequiredChannelSecrets(channelType string, sanitizedConfig map[string]any, configuredFields []string) error {
 	switch channelType {
 	case AlertChannelTypeTelegram:
-		if !stringSliceContains(configuredFields, "bot_token") {
-			return fmt.Errorf("%w: telegram channel requires secrets.bot_token", ErrInvalidArgument)
+		if strings.TrimSpace(stringConfigValue(sanitizedConfig, "bot_id")) == "" && !stringSliceContains(configuredFields, "bot_token") {
+			return fmt.Errorf("%w: telegram channel requires config.bot_id or secrets.bot_token", ErrInvalidArgument)
 		}
 	case AlertChannelTypeBark:
 		if !stringSliceContains(configuredFields, "device_key") {
@@ -1666,7 +1829,7 @@ func (s *AlertService) resolveChannelSecrets(ctx context.Context, secretRef stri
 	return out, nil
 }
 
-func (s *AlertService) validateAndNormalizeChannelConfig(channelType string, raw map[string]any) (map[string]any, error) {
+func (s *AlertService) validateAndNormalizeChannelConfig(ctx context.Context, channelType string, raw map[string]any) (map[string]any, error) {
 	if raw == nil {
 		raw = map[string]any{}
 	}
@@ -1721,6 +1884,20 @@ func (s *AlertService) validateAndNormalizeChannelConfig(channelType string, raw
 		if chatID == "" {
 			return nil, fmt.Errorf("%w: telegram config.chat_id is required", ErrInvalidArgument)
 		}
+		botID := strings.TrimSpace(stringConfigValue(raw, "bot_id"))
+		if len(botID) > 64 {
+			return nil, fmt.Errorf("%w: telegram config.bot_id is too long", ErrInvalidArgument)
+		}
+		if botID != "" {
+			if resolver := s.getTelegramBotResolver(); resolver != nil {
+				if _, err := resolver.ResolveBotForAlert(ctx, botID); err != nil {
+					if errors.Is(err, ErrTelegramBotNotFound) {
+						return nil, fmt.Errorf("%w: referenced telegram bot %q not found", ErrInvalidArgument, botID)
+					}
+					return nil, err
+				}
+			}
+		}
 		apiBase := strings.TrimRight(strings.TrimSpace(stringConfigValue(raw, "api_base_url")), "/")
 		if apiBase == "" {
 			apiBase = "https://api.telegram.org"
@@ -1728,10 +1905,44 @@ func (s *AlertService) validateAndNormalizeChannelConfig(channelType string, raw
 		if err := s.validateOutboundURL(apiBase); err != nil {
 			return nil, err
 		}
-		return map[string]any{
-			"chat_id":      chatID,
-			"api_base_url": apiBase,
-		}, nil
+
+		parseMode := strings.ToLower(strings.TrimSpace(stringConfigValue(raw, "parse_mode")))
+		if parseMode == "" {
+			parseMode = "html"
+		}
+		if parseMode != "html" && parseMode != "plain" {
+			return nil, fmt.Errorf("%w: telegram config.parse_mode must be html or plain", ErrInvalidArgument)
+		}
+
+		threadID, hasThreadID, err := parsePositiveOptionalInt64(raw, "message_thread_id")
+		if err != nil {
+			return nil, fmt.Errorf("%w: telegram config.message_thread_id must be a positive integer", ErrInvalidArgument)
+		}
+
+		disableNotification := boolConfigValue(raw, "disable_notification", false)
+		muteLowSeverity := boolConfigValue(raw, "mute_low_severity", false)
+		disableWebPagePreview := boolConfigValue(raw, "disable_web_page_preview", true)
+		inlineActions := boolConfigValue(raw, "inline_actions", false)
+		if inlineActions && botID == "" {
+			return nil, fmt.Errorf("%w: telegram config.inline_actions requires a managed bot (config.bot_id)", ErrInvalidArgument)
+		}
+
+		out := map[string]any{
+			"chat_id":                  chatID,
+			"api_base_url":             apiBase,
+			"parse_mode":               parseMode,
+			"disable_notification":     disableNotification,
+			"mute_low_severity":        muteLowSeverity,
+			"disable_web_page_preview": disableWebPagePreview,
+			"inline_actions":           inlineActions,
+		}
+		if botID != "" {
+			out["bot_id"] = botID
+		}
+		if hasThreadID {
+			out["message_thread_id"] = threadID
+		}
+		return out, nil
 
 	case AlertChannelTypeSMTP:
 		smtpCfg, err := parseSMTPChannelConfig(raw)
@@ -1831,17 +2042,79 @@ func isDisallowedAlertIP(ip net.IP) bool {
 }
 
 func (s *AlertService) newHTTPClient() *http.Client {
+	client, _ := newOutboundHTTPClient(s.requestTimeout, s.allowPrivateTargets, "")
+	return client
+}
+
+func validateOutboundHTTPURL(rawURL string, allowPrivateTargets bool) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("%w: invalid outbound URL: %v", ErrInvalidArgument, err)
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "https" && scheme != "http" {
+		return fmt.Errorf("%w: outbound URL scheme must be http or https", ErrInvalidArgument)
+	}
+	host := strings.TrimSpace(parsed.Hostname())
+	if host == "" {
+		return fmt.Errorf("%w: outbound URL host is required", ErrInvalidArgument)
+	}
+	if allowPrivateTargets {
+		return nil
+	}
+	return validatePublicAlertHost(host)
+}
+
+func validateOutboundProxyURL(rawProxyURL string, allowPrivateTargets bool) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawProxyURL)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if strings.ContainsAny(trimmed, "\r\n") {
+		return nil, fmt.Errorf("%w: invalid proxy_url", ErrInvalidArgument)
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid proxy_url", ErrInvalidArgument)
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	switch scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, fmt.Errorf("%w: proxy_url scheme must be http, https, socks5, or socks5h", ErrInvalidArgument)
+	}
+	host := strings.TrimSpace(parsed.Hostname())
+	if host == "" {
+		return nil, fmt.Errorf("%w: proxy_url host is required", ErrInvalidArgument)
+	}
+	if !allowPrivateTargets {
+		if err := validatePublicAlertHost(host); err != nil {
+			return nil, fmt.Errorf("%w: proxy_url host %q is blocked by SSRF guard", ErrInvalidArgument, host)
+		}
+	}
+	return parsed, nil
+}
+
+func newOutboundHTTPClient(timeout time.Duration, allowPrivateTargets bool, proxyURL string) (*http.Client, error) {
+	proxyFunc := http.ProxyFromEnvironment
+	if strings.TrimSpace(proxyURL) != "" {
+		parsedProxy, err := validateOutboundProxyURL(proxyURL, allowPrivateTargets)
+		if err != nil {
+			return nil, err
+		}
+		proxyFunc = http.ProxyURL(parsedProxy)
+	}
 	dialer := &net.Dialer{
 		Timeout:   5 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
 	transport := &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
+		Proxy:               proxyFunc,
 		MaxIdleConns:        16,
 		IdleConnTimeout:     60 * time.Second,
 		TLSHandshakeTimeout: 5 * time.Second,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if s.allowPrivateTargets {
+			if allowPrivateTargets {
 				return dialer.DialContext(ctx, network, addr)
 			}
 			host, port, err := net.SplitHostPort(addr)
@@ -1881,15 +2154,15 @@ func (s *AlertService) newHTTPClient() *http.Client {
 		},
 	}
 	return &http.Client{
-		Timeout:   s.requestTimeout,
+		Timeout:   timeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= alertMaxRedirects {
 				return errors.New("too many redirects")
 			}
-			return s.validateOutboundURL(req.URL.String())
+			return validateOutboundHTTPURL(req.URL.String(), allowPrivateTargets)
 		},
-	}
+	}, nil
 }
 
 func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
@@ -2139,36 +2412,145 @@ func (s *AlertService) sendOnce(ctx context.Context, row storage.AlertChannelRow
 }
 
 func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
-	botToken := strings.TrimSpace(secretValues["bot_token"])
-	if botToken == "" {
-		return errors.New("telegram bot_token is not configured")
-	}
 	chatID := strings.TrimSpace(stringConfigValue(cfg, "chat_id"))
 	if chatID == "" {
 		return errors.New("telegram chat_id is not configured")
 	}
+
+	botID := strings.TrimSpace(stringConfigValue(cfg, "bot_id"))
+	botToken := strings.TrimSpace(secretValues["bot_token"])
 	apiBase := strings.TrimRight(strings.TrimSpace(stringConfigValue(cfg, "api_base_url")), "/")
+	proxyURL := ""
+	resolver := s.getTelegramBotResolver()
+
+	if botID != "" {
+		if resolver == nil {
+			return errors.New("关联的 Telegram Bot 服务不可用 (managed telegram bot service is unavailable)")
+		}
+		resolved, err := resolver.ResolveBotForAlert(ctx, botID)
+		if err != nil {
+			return fmt.Errorf("无法加载关联的 Telegram Bot: %w", err)
+		}
+		if !resolved.Enabled {
+			return errors.New("关联的 Telegram Bot 已停用 (managed telegram bot is disabled)")
+		}
+		botToken = strings.TrimSpace(resolved.BotToken)
+		if strings.TrimSpace(resolved.APIBaseURL) != "" {
+			apiBase = strings.TrimRight(strings.TrimSpace(resolved.APIBaseURL), "/")
+		}
+		proxyURL = strings.TrimSpace(resolved.ProxyURL)
+	}
+
+	if botToken == "" {
+		return errors.New("telegram bot_token is not configured")
+	}
 	if apiBase == "" {
 		apiBase = "https://api.telegram.org"
 	}
 	if err := s.validateOutboundURL(apiBase); err != nil {
 		return err
 	}
-	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", apiBase, url.PathEscape(botToken))
-	text := formatAlertPlainText(event)
-	body, err := json.Marshal(map[string]any{
+
+	redactMap := map[string]string{"bot_token": botToken}
+	if proxyURL != "" {
+		redactMap["proxy_url"] = proxyURL
+	}
+	redactErr := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		return errors.New(redactSecretStrings(err.Error(), redactMap))
+	}
+
+	client := s.httpClient
+	if proxyURL != "" && !s.customHTTPClient {
+		proxiedClient, err := newOutboundHTTPClient(s.requestTimeout, s.allowPrivateTargets, proxyURL)
+		if err != nil {
+			return redactErr(err)
+		}
+		client = proxiedClient
+	}
+
+	parseMode := strings.ToLower(strings.TrimSpace(stringConfigValue(cfg, "parse_mode")))
+	if parseMode == "" {
+		parseMode = "html"
+	}
+	threadID, hasThreadID, _ := parsePositiveOptionalInt64(cfg, "message_thread_id")
+	disableNotification := boolConfigValue(cfg, "disable_notification", false) ||
+		(boolConfigValue(cfg, "mute_low_severity", false) && strings.EqualFold(strings.TrimSpace(event.Severity), "info"))
+	disableWebPagePreview := boolConfigValue(cfg, "disable_web_page_preview", true)
+
+	payload := map[string]any{
 		"chat_id": chatID,
-		"text":    text,
-	})
-	if err != nil {
-		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return err
+	if hasThreadID && threadID > 0 {
+		payload["message_thread_id"] = threadID
 	}
-	req.Header.Set("Content-Type", "application/json")
-	return s.doHTTPAlertRequest(req)
+	if disableNotification {
+		payload["disable_notification"] = true
+	}
+	if disableWebPagePreview {
+		payload["disable_web_page_preview"] = true
+	}
+	if botID != "" && boolConfigValue(cfg, "inline_actions", false) && resolver != nil {
+		if keyboard := resolver.BuildAlertInlineKeyboard(ctx, botID, chatID, event); len(keyboard) > 0 {
+			payload["reply_markup"] = map[string]any{
+				"inline_keyboard": keyboard,
+			}
+		}
+	}
+
+	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", apiBase, url.PathEscape(botToken))
+	sendPayload := func(p map[string]any) (int, string, error) {
+		body, err := json.Marshal(p)
+		if err != nil {
+			return 0, "", err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return 0, "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, alertMaxResponseBodyRead))
+		msg := strings.TrimSpace(string(snippet))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			if msg != "" {
+				return resp.StatusCode, msg, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
+			}
+			return resp.StatusCode, "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		return resp.StatusCode, msg, nil
+	}
+
+	if parseMode == "html" {
+		payload["parse_mode"] = "HTML"
+		payload["text"] = formatAlertTelegramHTML(event)
+		statusCode, bodyMsg, err := sendPayload(payload)
+		if err == nil {
+			return nil
+		}
+		// Single-shot plain-text fallback strictly for Telegram 400 parse-entities errors.
+		if statusCode == http.StatusBadRequest && strings.Contains(strings.ToLower(bodyMsg), "parse entities") {
+			delete(payload, "parse_mode")
+			payload["text"] = formatAlertPlainText(event)
+			if _, _, fallbackErr := sendPayload(payload); fallbackErr != nil {
+				return redactErr(fallbackErr)
+			}
+			return nil
+		}
+		return redactErr(err)
+	}
+
+	payload["text"] = formatAlertPlainText(event)
+	if _, _, err := sendPayload(payload); err != nil {
+		return redactErr(err)
+	}
+	return nil
 }
 
 func (s *AlertService) sendBark(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
@@ -2389,6 +2771,96 @@ func formatAlertPlainText(event AlertEvent) string {
 	}
 	b.WriteString(fmt.Sprintf("触发时间: %s", event.OccurredAt.UTC().Format(time.RFC3339)))
 	return b.String()
+}
+
+func formatAlertTelegramHTML(event AlertEvent) string {
+	icon := "ℹ️"
+	switch strings.ToLower(strings.TrimSpace(event.Severity)) {
+	case "critical":
+		icon = "🔴"
+	case "warning":
+		icon = "🟡"
+	case "info":
+		if strings.HasSuffix(event.EventType, "recovered") {
+			icon = "🟢"
+		}
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("%s <b>%s</b>\n", icon, html.EscapeString(strings.TrimSpace(event.Title))))
+	if summary := strings.TrimSpace(event.Summary); summary != "" {
+		b.WriteString(html.EscapeString(summary))
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+	b.WriteString(fmt.Sprintf("<b>事件:</b> <code>%s</code>\n", html.EscapeString(strings.TrimSpace(event.EventType))))
+	if target := strings.TrimSpace(event.TargetID); target != "" {
+		b.WriteString(fmt.Sprintf("<b>目标:</b> <code>%s</code>\n", html.EscapeString(target)))
+	}
+	if clientName := strings.TrimSpace(stringConfigValue(event.Details, "client_name")); clientName != "" {
+		b.WriteString(fmt.Sprintf("<b>MCP 客户端:</b> <code>%s</code>\n", html.EscapeString(clientName)))
+	}
+	if toolName := strings.TrimSpace(stringConfigValue(event.Details, "tool")); toolName != "" {
+		b.WriteString(fmt.Sprintf("<b>调用工具:</b> <code>%s</code>\n", html.EscapeString(toolName)))
+	}
+	b.WriteString(fmt.Sprintf("<b>时间:</b> <code>%s</code>", html.EscapeString(event.OccurredAt.UTC().Format(time.RFC3339))))
+	return truncateRunes(b.String(), 3800)
+}
+
+func parsePositiveOptionalInt64(cfg map[string]any, key string) (int64, bool, error) {
+	raw, ok := cfg[key]
+	if !ok || raw == nil {
+		return 0, false, nil
+	}
+	switch v := raw.(type) {
+	case int:
+		if v == 0 {
+			return 0, false, nil
+		}
+		if v < 0 {
+			return 0, false, errors.New("must be positive")
+		}
+		return int64(v), true, nil
+	case int64:
+		if v == 0 {
+			return 0, false, nil
+		}
+		if v < 0 {
+			return 0, false, errors.New("must be positive")
+		}
+		return v, true, nil
+	case float64:
+		if v == 0 {
+			return 0, false, nil
+		}
+		if v < 0 || v != float64(int64(v)) {
+			return 0, false, errors.New("must be a positive integer")
+		}
+		return int64(v), true, nil
+	case json.Number:
+		parsed, err := v.Int64()
+		if err != nil {
+			return 0, false, err
+		}
+		if parsed == 0 {
+			return 0, false, nil
+		}
+		if parsed < 0 {
+			return 0, false, errors.New("must be positive")
+		}
+		return parsed, true, nil
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return 0, false, nil
+		}
+		parsed, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil || parsed <= 0 {
+			return 0, false, errors.New("must be a positive integer")
+		}
+		return parsed, true, nil
+	default:
+		return 0, false, errors.New("must be a positive integer")
+	}
 }
 
 func formatAlertBody(event AlertEvent) string {
