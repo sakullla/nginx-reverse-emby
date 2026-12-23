@@ -36,7 +36,7 @@ export default {
       }
     },
     actions: {
-      read: '只读观测（服务/告警/节点/证书）',
+      read: '只读观测（服务/告警/渠道/节点/证书/Bot）',
       logs: '脱敏日志',
       diagnose: '主动诊断',
       preview: '离线预览',
@@ -180,6 +180,11 @@ export default {
           desc: '纯只读巡检，快速汇总故障服务、离线节点、临期证书与失败告警。',
           body: '请使用 NRE MCP 只读工具依次检查 services_list、nodes_list、certificates_list 与 alerts_list，按严重程度汇总异常服务、离线或配置同步失败的节点、30 天内到期的证书以及最近 24 小时内的告警记录，并给出优先处理建议（不要执行任何变更操作）。'
         },
+        inspectNotifications: {
+          title: '巡检 Telegram Bot 与告警通知渠道',
+          desc: '只读盘点托管 Bot 在线态与通知渠道健康，并对异常 Bot 发起无副作用连通自检。',
+          body: '请依次调用 telegram_bots_list、alert_channels_list 与 alerts_list 盘点所有托管 Telegram Bot 的运行模式、在线状态与错误摘要，以及各通知渠道的启用状态和近期投递失败记录；如发现状态异常或报错的托管 Bot，可使用 telegram_bot_test 做只读 getMe 连通自检并汇总排查建议（不要修改任何配置）。'
+        },
         diagnoseBackend: {
           title: '定位某服务后端故障原因',
           desc: '结合服务详情、脱敏日志、近期告警与主动诊断，输出根因分析。',
@@ -196,6 +201,9 @@ export default {
         service_get: '查看单个服务的版本、节点、证书、流量、健康状态与分页后端明细。',
         service_history: '读取服务的安全变更历史摘要与可恢复版本列表。',
         alerts_list: '查询授权范围内的近期告警投递记录（不含渠道配置与密钥）。',
+        alert_channels_list: '只读分页查询通知渠道概览、脱敏目标、冷却周期、订阅事件数与近期投递健康态（不含任何密钥或明文凭据）。',
+        telegram_bots_list: '只读分页查询托管 Telegram Bot 状态、运行模式、在线健康态、白名单数与告警引用（不含 Token 或会话私密明细）。',
+        telegram_bot_test: '对指定托管 Telegram Bot 发起无副作用只读连通性自检（getMe），返回脱敏身份与延迟，不修改配置或发消息。',
         nodes_list: '查询授权可见节点的在线状态、版本、能力与配置同步进度（脱敏投影）。',
         certificates_list: '查询授权可见公网证书的健康状态、到期剩余天数与关联服务（绝不返回私钥或 PEM）。',
         operation_get: '按 request_id 或 operation_id/receipt_id 查询本客户端发起的写入任务进度。',

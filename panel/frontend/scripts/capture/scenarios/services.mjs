@@ -445,10 +445,11 @@ export const steps = [
         await attentionBtn.click()
         await page.locator('[data-testid="service-row-1"]').waitFor({ timeout: 5000 })
 
-        // 1c. Slide-Over Workbench Drawer: Create
+        // 1c. Slide-Over Workbench Drawer: Create (first-screen optional service name + compact preflight bar)
         await page.locator('[data-testid="services-create"]').click()
         await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="wizard-service-name-input"]').waitFor({ timeout: 5000 })
         await capture('services-workbench-create')
         await closeWorkbenchDrawer()
 
@@ -521,18 +522,19 @@ export const steps = [
         await capture('services-port')
 
         // 5. Filtered Empty State
-        await open('/services?q=nonexistent-service-xyz', L('未找到与 “nonexistent-service-xyz” 匹配的服务', 'No services matching “nonexistent-service-xyz”'))
+        await open('/services?q=nonexistent-service-xyz', L('未找到与「nonexistent-service-xyz」匹配的服务', 'No services matching “nonexistent-service-xyz”'))
         await capture('services-filtered-empty')
 
         // 6. Legacy /rules redirect check
         await open('/rules', 'Emby 家庭影院')
         await page.waitForURL(/kind=web/)
 
-        // 7. Service Detail: Overview tab (id=2 Jellyfin parallel cutover + unified runtime path)
+        // 7. Service Detail: Overview tab (id=2 Jellyfin parallel cutover + unified runtime path + alerts/Telegram linkage)
         await open('/services/2', 'Jellyfin 平滑切换')
         await page.locator('[data-testid="service-health-strip"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="overview-runtime-card"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="service-topology-diagram"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="overview-alerts-card"]').waitFor({ timeout: 5000 })
         await capture('service-detail-overview')
 
         // 7b. Detail top "Edit Configuration" button opens unified slide-over workbench

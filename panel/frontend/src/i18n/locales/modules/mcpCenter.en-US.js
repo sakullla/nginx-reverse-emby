@@ -36,7 +36,7 @@ export default {
       }
     },
     actions: {
-      read: 'Read-only (services/alerts/nodes/certs)',
+      read: 'Read-only (services/alerts/channels/nodes/certs/bots)',
       logs: 'Redacted logs',
       diagnose: 'Run diagnostics',
       preview: 'Offline preview',
@@ -180,6 +180,11 @@ export default {
           desc: 'Pure read-only health sweep across services, nodes, certificates and alerts.',
           body: 'Using NRE MCP read-only tools (services_list, nodes_list, certificates_list, alerts_list), summarize any degraded/failed services, offline or unsynced nodes, certificates expiring within 30 days, and recent alert deliveries from the last 24 hours. Prioritize findings without making any changes.'
         },
+        inspectNotifications: {
+          title: 'Audit Telegram bots & alert channels',
+          desc: 'Inspect managed bot status and alert channel health, then run a read-only getMe probe on failing bots.',
+          body: 'Use telegram_bots_list, alert_channels_list and alerts_list to audit all managed Telegram bots (mode, runtime health and recent errors) plus configured alert channels and recent delivery failures. For any bot reporting errors, run a read-only telegram_bot_test getMe probe and summarize actionable remediation steps without changing any configuration.'
+        },
         diagnoseBackend: {
           title: 'Root-cause a service backend failure',
           desc: 'Combine service details, redacted logs, alerts and live diagnostics.',
@@ -196,6 +201,9 @@ export default {
         service_get: 'Inspect service version, nodes, certificate, traffic, health and paged backends.',
         service_history: 'Read safe historical change summaries and restorable versions for a service.',
         alerts_list: 'List scoped recent alert deliveries without exposing channel configs or secrets.',
+        alert_channels_list: 'List alert channel summaries, redacted targets, cooldowns, subscribed event counts and recent delivery health without credentials.',
+        telegram_bots_list: 'List managed Telegram bot status, runtime mode, health, binding counts and alert references without tokens or chat details.',
+        telegram_bot_test: 'Run a read-only getMe connectivity probe for a managed Telegram bot returning redacted identity and latency without changing config or sending messages.',
         nodes_list: 'Inspect visible node online state, version, capabilities and revision sync status.',
         certificates_list: 'Inspect visible certificate health, remaining days and service bindings (no PEM or private keys).',
         operation_get: 'Look up a write operation initiated by this client using request_id or operation_id/receipt_id.',

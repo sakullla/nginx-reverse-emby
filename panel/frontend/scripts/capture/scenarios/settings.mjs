@@ -67,13 +67,276 @@ const sampleMigrationRecord = {
   }
 }
 
-export function createFixtureState() {
+function createTelegramFixtureBots() {
+  return [
+    {
+      id: 'tg-ops-main',
+      name: 'Ops Primary Bot',
+      bot_username: 'nre_ops_bot',
+      bot_display_name: 'NRE Ops Bot',
+      enabled: true,
+      mode: 'polling',
+      has_bot_token: true,
+      has_webhook_secret: false,
+      has_proxy_url: false,
+      api_base_url: 'https://api.telegram.org',
+      unauthorized_reply: false,
+      binding_count: 2,
+      pending_pairings: 1,
+      alert_channel_count: 1,
+      runtime: {
+        state: 'running',
+        last_activity_at: '2026-12-23T09:12:00Z'
+      }
+    },
+    {
+      id: 'tg-webhook-edge',
+      name: 'Edge Webhook Bot',
+      bot_username: 'nre_edge_webhook_bot',
+      bot_display_name: 'NRE Edge Alert',
+      enabled: true,
+      mode: 'webhook',
+      has_bot_token: true,
+      has_webhook_secret: true,
+      has_proxy_url: true,
+      proxy_summary: 'socks5://10.0.0.2:1080',
+      api_base_url: 'https://api.telegram.org',
+      webhook_base_url: 'https://panel.example.com',
+      unauthorized_reply: true,
+      binding_count: 1,
+      pending_pairings: 0,
+      alert_channel_count: 0,
+      runtime: {
+        state: 'webhook_ready',
+        webhook_url: 'https://panel.example.com/panel-api/telegram/webhook/tg-webhook-edge',
+        last_activity_at: '2026-12-23T08:40:00Z'
+      }
+    }
+  ]
+}
+
+function createTelegramFixtureBindings() {
   return {
-    setupRequired: false
+    'tg-ops-main': [
+      {
+        id: 'bind-1',
+        bot_id: 'tg-ops-main',
+        chat_id: '-1001928374650',
+        chat_type: 'supergroup',
+        chat_title: 'SRE On-Call Group',
+        role: 'operator',
+        resource_groups: ['default'],
+        allowed_user_ids: ['100200300'],
+        enabled: true
+      },
+      {
+        id: 'bind-2',
+        bot_id: 'tg-ops-main',
+        chat_id: '551029384',
+        chat_type: 'private',
+        chat_title: '@alice_ops',
+        role: 'readonly',
+        resource_groups: [],
+        allowed_user_ids: [],
+        enabled: true
+      }
+    ],
+    'tg-webhook-edge': [
+      {
+        id: 'bind-3',
+        bot_id: 'tg-webhook-edge',
+        chat_id: '882910334',
+        chat_type: 'private',
+        chat_title: '@edge_watch',
+        role: 'readonly',
+        resource_groups: ['default'],
+        allowed_user_ids: [],
+        enabled: true
+      }
+    ]
   }
 }
 
-export function handleApi({ route, pathname, method, json, state }) {
+function createTelegramFixturePairings() {
+  return {
+    'tg-ops-main': [
+      {
+        code: 'NRE-7429',
+        bind_command: '/bind NRE-7429',
+        status: 'pending',
+        expires_at: '2030-01-01T10:10:00Z'
+      },
+      {
+        code: 'NRE-5810',
+        status: 'claimed',
+        claimed_chat_id: '-1002049581122',
+        claimed_chat_type: 'supergroup',
+        claimed_chat_title: 'Homelab Media Ops',
+        claimed_user_id: '7741209',
+        claimed_username: 'bob_homelab',
+        expires_at: '2030-01-01T10:05:00Z'
+      }
+    ],
+    'tg-webhook-edge': []
+  }
+}
+
+function createTelegramFixtureAudit() {
+  return [
+    {
+      id: 'tgaud-1',
+      action: 'telegram.bot.command',
+      result: 'allowed',
+      target_id: 'tg-ops-main',
+      actor_id: 'tg:100200300',
+      created_at: '2026-12-23T09:12:00Z',
+      metadata: { command: '/status', chat_id: '-1001928374650' }
+    },
+    {
+      id: 'tgaud-2',
+      action: 'telegram.bot.confirm_executed',
+      result: 'allowed',
+      target_id: 'tg-ops-main',
+      actor_id: 'tg:100200300',
+      created_at: '2026-12-23T09:05:00Z',
+      metadata: { op: 'mcp.revoke', client_id: 'cli_legacy_codex' }
+    },
+    {
+      id: 'tgaud-3',
+      action: 'telegram.bot.pairing_claimed',
+      result: 'allowed',
+      target_id: 'tg-ops-main',
+      actor_id: 'tg:7741209',
+      created_at: '2026-12-23T08:50:00Z',
+      metadata: { code: 'NRE-5810', chat_title: 'Homelab Media Ops' }
+    },
+    {
+      id: 'tgaud-4',
+      action: 'telegram.bot.unauthorized',
+      result: 'denied',
+      error_class: 'not_whitelisted',
+      target_id: 'tg-webhook-edge',
+      actor_id: 'tg:999111222',
+      created_at: '2026-12-23T08:15:00Z',
+      metadata: { command: '/services' }
+    }
+  ]
+}
+
+function buildTelegramOverview(bots) {
+  return {
+    total_bots: bots.length,
+    running_bots: bots.filter((b) => b.enabled && ['running', 'webhook_ready'].includes(b.runtime?.state)).length,
+    error_bots: bots.filter((b) => b.runtime?.state === 'error').length,
+    total_bindings: bots.reduce((sum, b) => sum + (Number(b.binding_count) || 0), 0),
+    pending_pairings: bots.reduce((sum, b) => sum + (Number(b.pending_pairings) || 0), 0)
+  }
+}
+
+export function createFixtureState() {
+  return {
+    setupRequired: false,
+    telegramEmpty: false,
+    telegramBots: createTelegramFixtureBots(),
+    telegramBindings: createTelegramFixtureBindings(),
+    telegramPairings: createTelegramFixturePairings(),
+    telegramAudit: createTelegramFixtureAudit()
+  }
+}
+
+export function handleApi({ route, request, url, pathname, method, json, state }) {
+  if (pathname === '/telegram/bots' && method === 'GET') {
+    const bots = state?.telegramEmpty ? [] : (state?.telegramBots || [])
+    return json(route, { ok: true, bots, overview: buildTelegramOverview(bots) })
+  }
+  if (pathname === '/telegram/bots/verify' && method === 'POST') {
+    return json(route, {
+      ok: true,
+      result: {
+        ok: true,
+        bot_user_id: 718293045,
+        bot_username: 'nre_verified_bot',
+        bot_display_name: 'NRE Verified Bot',
+        latency_ms: 118
+      }
+    })
+  }
+  if (pathname === '/telegram/bots' && method === 'POST') {
+    const payload = request.postDataJSON() || {}
+    const created = {
+      id: `tg-bot-${(state?.telegramBots?.length || 0) + 1}`,
+      name: payload.name || 'New Telegram Bot',
+      bot_username: 'nre_new_bot',
+      bot_display_name: payload.name || 'New Telegram Bot',
+      enabled: payload.enabled !== false,
+      mode: payload.mode || 'polling',
+      has_bot_token: true,
+      has_webhook_secret: payload.mode === 'webhook',
+      has_proxy_url: Boolean(payload.secrets?.proxy_url),
+      api_base_url: payload.api_base_url || 'https://api.telegram.org',
+      webhook_base_url: payload.webhook_base_url || '',
+      binding_count: 0,
+      pending_pairings: 0,
+      alert_channel_count: 0,
+      runtime: { state: payload.mode === 'webhook' ? 'webhook_ready' : 'running', last_activity_at: new Date().toISOString() }
+    }
+    state?.telegramBots?.push(created)
+    return json(route, { ok: true, bot: created }, 201)
+  }
+  const tgBindingsMatch = pathname.match(/^\/telegram\/bots\/([^/]+)\/bindings$/)
+  if (tgBindingsMatch && method === 'GET') {
+    const botId = decodeURIComponent(tgBindingsMatch[1])
+    return json(route, { ok: true, bindings: state?.telegramBindings?.[botId] || [] })
+  }
+  const tgPairingsMatch = pathname.match(/^\/telegram\/bots\/([^/]+)\/pairing-codes$/)
+  if (tgPairingsMatch && method === 'GET') {
+    const botId = decodeURIComponent(tgPairingsMatch[1])
+    return json(route, { ok: true, pairing_codes: state?.telegramPairings?.[botId] || [] })
+  }
+  if (tgPairingsMatch && method === 'POST') {
+    const botId = decodeURIComponent(tgPairingsMatch[1])
+    const created = {
+      code: 'NRE-9031',
+      bind_command: '/bind NRE-9031',
+      status: 'pending',
+      expires_at: '2030-01-01T10:20:00Z'
+    }
+    if (state?.telegramPairings) {
+      state.telegramPairings[botId] = [created, ...(state.telegramPairings[botId] || [])]
+    }
+    return json(route, { ok: true, pairing_code: created }, 201)
+  }
+  const tgBotTestMatch = pathname.match(/^\/telegram\/bots\/([^/]+)\/test$/)
+  if (tgBotTestMatch && method === 'POST') {
+    const botId = decodeURIComponent(tgBotTestMatch[1])
+    const bot = state?.telegramBots?.find((b) => b.id === botId)
+    return json(route, {
+      ok: true,
+      result: {
+        ok: true,
+        bot_username: bot?.bot_username || 'nre_ops_bot',
+        latency_ms: 94
+      }
+    })
+  }
+  const tgBotSyncMatch = pathname.match(/^\/telegram\/bots\/([^/]+)\/sync-commands$/)
+  if (tgBotSyncMatch && method === 'POST') {
+    const botId = decodeURIComponent(tgBotSyncMatch[1])
+    const bot = state?.telegramBots?.find((b) => b.id === botId)
+    return json(route, { ok: true, bot: bot || { id: botId } })
+  }
+  if (pathname === '/telegram/audit' && method === 'GET') {
+    const botFilter = (url?.searchParams?.get('bot_id') || '').trim()
+    const actionFilter = (url?.searchParams?.get('action') || '').trim()
+    const resultFilter = (url?.searchParams?.get('result') || '').trim()
+    const events = (state?.telegramAudit || []).filter((item) => {
+      if (botFilter && item.target_id !== botFilter) return false
+      if (actionFilter && item.action !== actionFilter) return false
+      if (resultFilter && item.result !== resultFilter) return false
+      return true
+    })
+    return json(route, { ok: true, events, total: events.length, page: 1, limit: 20, total_pages: 1, has_more: false })
+  }
   if (pathname === '/setup/status' && method === 'GET') {
     const required = Boolean(state?.setupRequired)
     return json(route, { ok: true, setup_required: required, completed: !required })
@@ -112,6 +375,41 @@ export function handleApi({ route, pathname, method, json, state }) {
 
 export const steps = [
   {
+    name: 'telegram-settings',
+    order: 904,
+    async run({ page, state, capture, open, closeDialog, L }) {
+      state.settings.telegramEmpty = true
+      try {
+        await open('/settings?tab=telegram', L('系统设置', 'System Settings'))
+        await page.getByTestId('telegram-bots-empty').waitFor({ timeout: 8000 })
+        await capture('telegram-settings-empty')
+      } finally {
+        state.settings.telegramEmpty = false
+      }
+
+      await open('/settings?tab=telegram', L('系统设置', 'System Settings'))
+      await page.getByTestId('telegram-bot-card').first().waitFor({ timeout: 8000 })
+      await page.getByTestId('telegram-audit-row').first().waitFor({ timeout: 8000 })
+      await capture('telegram-settings')
+
+      // Create / Webhook Bot workbench drawer
+      await page.getByTestId('telegram-create-btn').click()
+      await page.getByTestId('telegram-bot-drawer').waitFor({ timeout: 4000 })
+      await page.getByTestId('telegram-mode-webhook').click()
+      await page.getByTestId('telegram-webhook-base-input').locator('input').fill('https://panel.example.com')
+      await capture('telegram-bot-drawer')
+      await closeDialog()
+
+      // Pairing wizard & authorized whitelist drawer
+      await page.getByTestId('telegram-bot-bindings-btn').first().click()
+      await page.getByTestId('telegram-bindings-drawer').waitFor({ timeout: 4000 })
+      await page.getByTestId('telegram-claimed-card').first().waitFor({ timeout: 4000 })
+      await page.getByTestId('telegram-binding-row').first().waitFor({ timeout: 4000 })
+      await capture('telegram-bindings-drawer')
+      await closeDialog()
+    }
+  },
+  {
     name: 'mcp-settings',
     order: 905,
     async run({ page, capture, open, closeDialog, L }) {
@@ -130,9 +428,13 @@ export const steps = [
       await wizard.locator('[data-test="mcp-wizard-tab-cursor"]').click()
       await capture('mcp-connect-wizard')
 
-      // 20-tool capability catalog & prompt starters
+      // 23-tool capability catalog & prompt starters (including Telegram & alert channel tools)
       const catalog = page.getByTestId('mcp-tool-catalog')
       await catalog.scrollIntoViewIfNeeded()
+      await page.getByTestId('mcp-tool-telegram_bots_list').waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-tool-alert_channels_list').waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-tool-telegram_bot_test').waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-prompt-inspectNotifications').waitFor({ timeout: 4000 })
       await capture('mcp-tool-catalog')
 
       // Wide visual authorization builder drawer (role preset + service selector + auto-fill boundaries)

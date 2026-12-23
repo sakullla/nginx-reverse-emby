@@ -151,11 +151,13 @@ export const WIZARD_CLIENTS = Object.freeze([
 
 export const PROMPT_STARTER_IDS = Object.freeze([
   'inspectHealth',
+  'inspectNotifications',
   'diagnoseBackend',
   'safeChange'
 ])
 
 export const DEFAULT_TOOL_CATALOG = Object.freeze([
+  { name: 'alert_channels_list', action: 'read', write: false, network: false },
   { name: 'alerts_list', action: 'read', write: false, network: false },
   { name: 'certificates_list', action: 'read', write: false, network: false },
   { name: 'cutover_cancel', action: 'cutover', write: true, network: true },
@@ -175,7 +177,9 @@ export const DEFAULT_TOOL_CATALOG = Object.freeze([
   { name: 'service_restore', action: 'restore', write: true, network: true },
   { name: 'service_retry', action: 'retry', write: true, network: true },
   { name: 'service_update', action: 'update', write: true, network: true },
-  { name: 'services_list', action: 'read', write: false, network: false }
+  { name: 'services_list', action: 'read', write: false, network: false },
+  { name: 'telegram_bot_test', action: 'diagnose', write: false, network: true },
+  { name: 'telegram_bots_list', action: 'read', write: false, network: false }
 ])
 
 // Retained as key-driven maps sourced from i18n modules for backward compatibility.

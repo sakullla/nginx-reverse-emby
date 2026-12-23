@@ -274,7 +274,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 
 .mcp-catalog__prompt-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
   min-width: 0;
 }
@@ -320,6 +320,12 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   color: var(--color-text-primary);
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .mcp-catalog__prompt-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 640px) {

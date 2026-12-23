@@ -33,19 +33,25 @@ function createAlertFixtureChannels() {
       type: 'telegram',
       enabled: true,
       cooldown_seconds: 60,
-      has_secret: true,
-      secret_fields: ['bot_token'],
-      events: [],
+      has_secret: false,
+      secret_fields: [],
+      events: ['service.backend_unhealthy', 'node.offline', 'mcp.service_changed', 'mcp.client_revoked'],
       config: {
+        bot_id: 'tg-ops-main',
         chat_id: '-1001928374650',
-        api_base_url: 'https://api.telegram.org'
+        message_thread_id: 42,
+        parse_mode: 'HTML',
+        disable_notification: false,
+        mute_low_severity: true,
+        disable_web_page_preview: true,
+        inline_actions: true
       },
       last_delivery: {
         id: 103,
         status: 'sent',
-        event_type: 'traffic.quota_warning',
-        title: L('流量配额预警: edge-1', 'Traffic Quota Warning: edge-1'),
-        created_at: '2026-12-22T08:05:19Z'
+        event_type: 'mcp.service_changed',
+        title: L('MCP 服务写变更: Emby 家庭影院', 'MCP Service Changed: Emby Media'),
+        created_at: '2026-12-23T08:05:19Z'
       }
     },
     {
@@ -134,18 +140,17 @@ function createAlertFixtureDeliveries() {
       channel_id: 'ch-telegram',
       channel_name: 'SRE Telegram Group',
       channel_type: 'telegram',
-      event_type: 'traffic.quota_warning',
-      target_id: 'edge-1',
-      severity: 'warning',
+      event_type: 'mcp.service_changed',
+      target_id: 'service:1',
+      severity: 'info',
       status: 'sent',
       attempts: 1,
-      title: L('流量配额预警: edge-1', 'Traffic Quota Warning: edge-1'),
-      summary: L('节点 edge-1 本周期流量已达月度配额 85.4% (1.71 TiB / 2.00 TiB)', 'Node edge-1 reached 85.4% of monthly quota (1.71 TiB / 2.00 TiB)'),
+      title: L('MCP 服务写变更: Emby 家庭影院', 'MCP Service Changed: Emby Media'),
+      summary: L('客户端 Claude Code Ops 调用 service_update 更新了服务 #1 的上游策略（已附带快捷运维按钮）', 'Client Claude Code Ops invoked service_update on service #1 (sent with quick action buttons)'),
       affected_services: [
-        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'edge-1' },
-        { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'edge-1' }
+        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'edge-1' }
       ],
-      created_at: '2026-12-22T08:05:19Z'
+      created_at: '2026-12-23T08:05:19Z'
     },
     {
       id: 104,
@@ -433,6 +438,17 @@ export const steps = [
       await page.locator('[data-testid="alert-channel-drawer"]').waitFor({ timeout: 4000 })
       await page.locator('[data-testid="webhook-preset-card"][data-preset="feishu"]').click()
       await capture('notifications-create')
+
+      // Switch to Telegram managed Bot mode + expand MCP event subscriptions
+      await page.locator('[data-testid="channel-type-card"][data-channel-type="telegram"]').click()
+      await page.locator('[data-testid="telegram-source-managed"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="telegram-managed-bot-select"]').waitFor({ timeout: 4000 })
+      const receiveAll = page.locator('[data-testid="alert-receive-all-toggle"] button[role="switch"]')
+      if ((await receiveAll.getAttribute('aria-checked')) === 'true') {
+        await receiveAll.click()
+      }
+      await page.locator('[data-testid="alert-event-group"]').last().waitFor({ timeout: 4000 })
+      await capture('notifications-create-telegram')
       await closeDialog()
 
       // Failed delivery detail inspector drawer

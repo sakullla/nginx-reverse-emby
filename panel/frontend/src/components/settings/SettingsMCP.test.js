@@ -223,7 +223,7 @@ describe('MCP access', () => {
     expect(wrapper.find('[data-testid="mcp-revoke"]').exists()).toBe(false)
   })
 
-  it('supports 7-client setup wizard, 20-tool catalog filtering and auto-filling grant boundaries from services', async () => {
+  it('supports 7-client setup wizard, 23-tool catalog filtering and auto-filling grant boundaries from services', async () => {
     permission.mockReturnValue(true)
     stubPickerDefaults()
     let submitted = null
@@ -247,13 +247,21 @@ describe('MCP access', () => {
       expect(snippet).toContain('/mcp')
     }
 
-    // Verify 20-tool catalog renders alerts_list, nodes_list, certificates_list
+    // Verify 23-tool catalog renders alerts_list, nodes_list, certificates_list and new Telegram/Alert channel tools
     expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-tool-alert_channels_list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-tool-telegram_bots_list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-tool-telegram_bot_test"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-tool-nodes_list"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-tool-certificates_list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-prompt-inspectNotifications"]').exists()).toBe(true)
 
     // Filter catalog by search
     const catalogSearch = wrapper.get('[data-testid="mcp-catalog-search"] input')
+    await catalogSearch.setValue('telegram')
+    expect(wrapper.find('[data-testid="mcp-tool-telegram_bots_list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-tool-telegram_bot_test"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(false)
     await catalogSearch.setValue('certificates')
     expect(wrapper.find('[data-testid="mcp-tool-certificates_list"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(false)
@@ -670,13 +678,23 @@ describe('MCP access', () => {
     expect(wrapper.get('[data-testid="mcp-audit-time-presets"] [data-value="all"]').attributes('aria-checked')).toBe('true')
   })
 
-  it('serves 20 tools, seeded clients, and paginated/filtered audit from devMocks', async () => {
+  it('serves 23 tools, seeded clients, and paginated/filtered audit from devMocks', async () => {
     const { mcpAdmin: mockAdmin } = await import('../../api/devMocks/areas/mcp.js')
     const settings = await mockAdmin('settings')
-    expect(settings.tools).toHaveLength(20)
+    expect(settings.tools).toHaveLength(23)
+    expect(DEFAULT_TOOL_CATALOG).toHaveLength(23)
     expect(settings.tools.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(['alerts_list', 'nodes_list', 'certificates_list'])
+      expect.arrayContaining([
+        'alert_channels_list',
+        'alerts_list',
+        'nodes_list',
+        'certificates_list',
+        'telegram_bots_list',
+        'telegram_bot_test'
+      ])
     )
+    const botTestTool = settings.tools.find((tool) => tool.name === 'telegram_bot_test')
+    expect(botTestTool).toMatchObject({ action: 'diagnose', write: false, network: true })
 
     const clientList = await mockAdmin('clients')
     expect(clientList.items.length).toBeGreaterThanOrEqual(3)

@@ -1,6 +1,7 @@
 const actions = ['read', 'logs', 'diagnose', 'preview', 'create', 'update', 'enable', 'disable', 'retry', 'cutover', 'restore']
 
 const tools = [
+  { name: 'alert_channels_list', action: 'read', write: false, network: false, description: 'Read configured alert channel summaries, redacted targets, cooldowns, event counts and recent delivery health without credentials. Permission: read. No network probes or configuration changes.' },
   { name: 'alerts_list', action: 'read', write: false, network: false, description: 'Read visible recent alert deliveries. Filter by status, event_type, service_id or query. Permission: read. No network probes or configuration changes.' },
   { name: 'certificates_list', action: 'read', write: false, network: false, description: 'Read visible certificate metadata, expiration and service bindings without certificate or key material. Permission: read. No network probes or configuration changes.' },
   { name: 'cutover_cancel', action: 'cutover', write: true, network: true, description: 'Cancel a parallel migration. Permission: cutover. Direct change, may contact agents.' },
@@ -20,7 +21,9 @@ const tools = [
   { name: 'service_restore', action: 'restore', write: true, network: true, description: 'Apply an accessible historical configuration as a new change. Permission: restore. Direct change, may contact agents.' },
   { name: 'service_retry', action: 'retry', write: true, network: true, description: 'Retry applying the same configuration. Permission: retry. Direct change, may contact agents.' },
   { name: 'service_update', action: 'update', write: true, network: true, description: 'Update supplied fields only. Use service_migrate to move the entry. Permission: update. Direct change, may contact agents.' },
-  { name: 'services_list', action: 'read', write: false, network: false, description: 'Search visible services. Disambiguate names by service_id. Permission: read. No network probes or configuration changes.' }
+  { name: 'services_list', action: 'read', write: false, network: false, description: 'Search visible services. Disambiguate names by service_id. Permission: read. No network probes or configuration changes.' },
+  { name: 'telegram_bot_test', action: 'diagnose', write: false, network: true, description: 'Run a read-only getMe connectivity probe for a managed Telegram bot without changing configuration or sending messages. Permission: diagnose. Dispatches a constrained probe. No configuration changes.' },
+  { name: 'telegram_bots_list', action: 'read', write: false, network: false, description: 'Read managed Telegram bot status, mode, binding counts and alert references without credentials or chat details. Permission: read. No network probes or configuration changes.' }
 ]
 
 let enabled = true

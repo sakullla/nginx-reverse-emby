@@ -127,6 +127,8 @@ const t5UpgradeScenario = {
           await page.locator('[data-testid="add-web-backend"]').click()
           await page.locator(`[data-testid="web-backend-url-${index}"] input`).fill(`https://${host}.example.com`)
         }
+        await page.locator('[data-testid="preflight-options-toggle"]').click()
+        await page.locator('[data-testid="preflight-expected"]').waitFor({ timeout: 4000 })
         await page.locator('[data-testid="preflight-expected"]').fill('200')
         await page.locator('[data-testid="preflight-test-backend-btn"]').press('Enter')
         await page.locator('[data-testid="preflight-backend-result"]').nth(2).waitFor({ timeout: 8000 })
@@ -203,6 +205,7 @@ const steps = scenarioModules
 
 const METRIC_STEP = 'service-first-screen'
 const failures = []
+const consoleErrors = []
 const serviceFirstScreen = []
 const stepRecords = []
 const browser = await launchBrowser()
@@ -246,10 +249,17 @@ try {
         })
       }
       const page = await context.newPage()
-      page.on('pageerror', (error) => failures.push({ theme: theme.slug, width, message: error.message }))
+      let activeStepName = ''
+      page.on('pageerror', (error) => failures.push({ step: activeStepName, theme: theme.slug, width, message: error.message }))
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') {
+          consoleErrors.push({ step: activeStepName, theme: theme.slug, width, text: msg.text() })
+        }
+      })
       const ctx = { ...createHelpers({ page, theme, width, failures }), state }
 
-      const beginStep = () => {
+      const beginStep = (name = '') => {
+        activeStepName = name
         collector.start()
         longTasks.length = 0
       }
@@ -266,7 +276,7 @@ try {
 
       for (const step of steps) {
         if (onlySteps.size && !onlySteps.has(step.name)) continue
-        beginStep()
+        beginStep(step.name)
         try {
           await step.run(ctx)
         } catch (error) {
@@ -277,7 +287,7 @@ try {
       }
 
       if (!onlySteps.size || onlySteps.has(METRIC_STEP)) {
-        beginStep()
+        beginStep(METRIC_STEP)
         try {
           const metric = await measureServiceFirstScreen(page)
           const problems = serviceFirstScreenProblems(metric, width)
@@ -322,7 +332,8 @@ fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({
     longTaskMs: stepRecords.reduce((sum, entry) => sum + entry.longTasks.totalMs, 0)
   },
   stepRecords,
+  consoleErrors,
   failures
 }, null, 2))
-console.log(JSON.stringify({ failures }, null, 2))
+console.log(JSON.stringify({ failures, consoleErrorCount: consoleErrors.length }, null, 2))
 if (failures.length) process.exitCode = 1
