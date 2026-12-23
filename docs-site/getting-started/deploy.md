@@ -1,13 +1,17 @@
-# 安装与登录
+# 安装与部署
 
-先选与你的主机相符的一种方法。每种方法都带一个 `local` 节点，可直接处理同机流量，不需要额外安装 Nginx 或 Agent。
+NRE 默认运行在 **纯 Go 控制面 + 内置 `local` Agent** 架构下，**不需要额外安装 Nginx**。先根据你的机器与场景选定最合适的一种安装方式：
 
-| 使用环境 | 建议路线 | 首次进入 |
-| --- | --- | --- |
-| Linux 服务器，能使用 Docker Host 网络 | [脚本安装](#linux) | 用脚本输出的 Panel token 登录 |
-| Windows 电脑或服务器，不装 Docker | [Windows 原生](#windows) | 用终端的 Setup Code 初始化 |
-| Docker Desktop 或需要限定端口 | [Bridge Compose](#bridge) | 用容器日志中的一次性安装码初始化 |
-| 手动管理环境变量的 Linux 主机 | [手动 Host Compose](#manual) | 使用自备的 `API_TOKEN` |
+| 使用场景与环境 | 推荐路线 | 首次进入方式 | 适合人群 |
+| --- | --- | --- | --- |
+| **Linux 服务器**，支持 Docker Host 网络 | [一键脚本安装](#linux)（推荐） | 用脚本输出的 `Panel token` 登录 | 绝大多数 VPS / 家庭 Linux 服务器新手 |
+| **Linux 服务器**，希望自己掌控 Compose 与 `.env` | [手动 Host Compose](#manual) | 使用自备 `API_TOKEN` + SSH 隧道 | 熟悉 Docker Compose / 运维自动化 |
+| **Docker Desktop（macOS/Windows）** 或需要显式限定开放端口 | [Bridge Compose](#bridge) | 容器日志一次性 `Setup Code` 进入 Web 初始化向导 | 本地试用、NAS 桥接网络或严格端口映射环境 |
+| **Windows 电脑或服务器**，不想装 Docker | [Windows 原生服务](#windows) | 终端 `Setup Code` 进入 Web 初始化向导 | Windows 宿主机直接部署 |
+
+::: info 关于旧版独立 Nginx 模式（Legacy）
+仓库根目录保留的 `deploy.sh`、`legacy/conf.d/` 与 `nginx.conf` 仅服务于传统宿主机独立 Nginx 工作流，不属于本文介绍的纯 Go 控制面运行时。新用户无需接触它们。
+:::
 
 已有运行中的实例请先[备份](../operations/backup-restore.md)，并核对[升级说明](../operations/upgrade-service-center.md)。首次安装与升级使用不同步骤。以下示例域名、IP 和主机账户都要替换为自己的值。
 

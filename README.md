@@ -1,83 +1,262 @@
-# Nginx-Reverse-Emby
+<div align="center">
 
-**简体中文** · [English](./README_EN.md) · [帮助中心](https://sakullla.github.io/nginx-reverse-emby/) · [下载发行版](https://github.com/sakullla/nginx-reverse-emby/releases) · [升级前必读](https://sakullla.github.io/nginx-reverse-emby/operations/upgrade-service-center)
+# Nginx-Reverse-Emby (NRE)
 
-**给网站配上 HTTPS，把家里的媒体库连到手机，或者邀请朋友加入游戏。** NRE 是一个开源、自托管的反向代理和端口转发面板。用浏览器管理一台或多台机器，面板和转发程序都用 Go 编写，无需安装 Nginx。
+**开源、轻量、纯 Go 驱动的反向代理与多节点端口转发面板**
 
-| 我想做什么 | 准备好 | 从这里开始 |
-| --- | --- | --- |
-| 在外面看 Emby / Jellyfin | 能打开的媒体库、域名和公网入口 | [从域名登录到播放](https://sakullla.github.io/nginx-reverse-emby/guides/emby-jellyfin) |
-| 发布博客、网站或 API | 已运行的网站、域名和公网入口 | [用 HTTPS 打开网站](https://sakullla.github.io/nginx-reverse-emby/getting-started/quickstart#website) |
-| 转发游戏端口 | 公网 IP、空闲端口和游戏协议 | [用 IP 加入游戏](https://sakullla.github.io/nginx-reverse-emby/getting-started/quickstart#port) |
+5 分钟为 **Emby / Jellyfin 媒体库**、网站、API 或游戏服务器配上 **自动 HTTPS** 与 **多节点加密中继** —— 无需安装和手写 Nginx 配置。
 
-[**安装面板**](#安装面板) · [已经装好了](#发布一个服务) · [访问失败](https://sakullla.github.io/nginx-reverse-emby/operations/troubleshooting)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-2563eb.svg)](./LICENSE)
+[![Runtime: Pure Go](https://img.shields.io/badge/Runtime-Pure%20Go-00ADD8.svg)](https://go.dev/)
+[![Docker Hub](https://img.shields.io/docker/v/sakullla/nginx-reverse-emby?sort=semver&label=Docker%20Hub&color=2496ED)](https://hub.docker.com/r/sakullla/nginx-reverse-emby)
+[![Releases](https://img.shields.io/github/v/release/sakullla/nginx-reverse-emby?label=Release&color=16a34a)](https://github.com/sakullla/nginx-reverse-emby/releases)
+[![Docs](https://img.shields.io/badge/Docs-帮助中心-7c3aed.svg)](https://sakullla.github.io/nginx-reverse-emby/)
 
-[![面板中的服务列表，可查看每个服务的地址和当前状态](./docs-site/public/screenshots/panel-services-list.png)](./docs-site/public/screenshots/panel-services-list.png)
+**简体中文** · [English](./README_EN.md) · [在线文档](https://sakullla.github.io/nginx-reverse-emby/) · [5 分钟快速开始](#-5-分钟快速开始) · [场景选择](#-部署场景选择) · [常见问题](#-新手-faq-与排障)
 
-*实际界面使用示例数据。点击图片可看大图。*
+<br />
 
-## 安装面板
+<a href="./docs-site/public/screenshots/panel-services-list.png">
+  <img src="./docs-site/public/screenshots/panel-services-list.png" alt="NRE 服务中心界面预览" width="920" />
+</a>
 
-只选一种安装方式。面板自带 `local` 节点，同机运行的应用可以直接使用它。要从公网访问，入口机器必须能接收相应端口的连接。家里没有公网 IP 时，可用云服务器做入口，再[接入家庭节点](https://sakullla.github.io/nginx-reverse-emby/guides/agents)。管理连接和转发流量有各自的网络要求，发布前检查两端的连通性。
+<sub>*NRE 现代 Web 控制台（服务中心视图，使用示例数据；点击图片可查看大图）。*</sub>
 
-> 旧版用户请先[备份](https://sakullla.github.io/nginx-reverse-emby/operations/backup-restore)并查看[迁移与节点升级说明](https://sakullla.github.io/nginx-reverse-emby/operations/upgrade-service-center)。旧规则会迁移到服务中心，旧版节点可能需要升级。请保留原数据和凭据。
+</div>
 
-### Linux 服务器 · Docker
+---
 
-在服务器的 SSH 终端运行[部署脚本](./scripts/deploy-compose.sh)。如果还没有面板域名，先在云防火墙限制公网访问 TCP `8080`。暂时使用 HTTP 时，脚本会监听公网。
+## 架构一览
+
+NRE 由 **纯 Go 控制面（Control Plane）** 与 **Go 转发节点（`go-agent`）** 组成。默认容器内置 `local` 节点，单机零配置即可开始反代；需要跨机器中继时，在远端或家庭设备一键接入更多节点即可。
+
+```mermaid
+flowchart LR
+    Client["📱 手机 / 浏览器 / Emby / 游戏客户端"]
+    subgraph CP["NRE 控制面容器（纯 Go · 默认端口 8080）"]
+        UI["🖥️ Web 面板 & REST / MCP API"]
+        Local["⚡ 内置 local Agent（单机即用）"]
+        UI -.->|下发 Snapshot v2 配置| Local
+    end
+    subgraph Remote["远端 / 家庭 Agent（可选 · Linux / macOS / Windows）"]
+        Agent["🛰️ nre-agent（主动出站连接控制面）"]
+    end
+    Backend1["🎬 同机 Emby / 网站 / 游戏服<br/>127.0.0.1:8096"]
+    Backend2["🏠 家庭内网媒体库 / NAS<br/>192.168.1.20:8096"]
+
+    Client -->|"HTTPS (443) / HTTP3 / TCP / UDP"| Local
+    Local -->|"单机直连"| Backend1
+    Local -->|"自动 / 多跳 mTLS Relay 隧道"| Agent
+    Agent -->|"内网直达"| Backend2
+    Agent -.->|"心跳 & 拉取配置（无需开放入站管理口）"| UI
+```
+
+---
+
+## 为什么选择 NRE？
+
+| 亮点 | 为你解决什么问题 |
+| :--- | :--- |
+| 🎬 **专为 Emby / Jellyfin 流媒体优化** | 内置 **Rillight 播放加速**、基于 `Range` 的**断流自动续传**、WebSocket 透传、302/307 重定向智能改写与 HTTP/3 (QUIC)，大幅减少外出看片卡顿与拖动进度失败。 |
+| ⚡ **5 分钟 Docker / Windows 原生部署** | 单容器自带控制面 + 内置 `local` 节点 + SQLite，**无需安装 Nginx**；Windows 同样提供免 Docker 一键原生服务脚本。 |
+| 🔒 **零门槛自动 HTTPS / ACME** | 填写域名自动复用或签发 Let's Encrypt 证书，支持 **HTTP-01** 与 **DNS-01**（Cloudflare 及 `cloudflare-dns` 插件覆盖 10 家 DNS 服务商），自动续期，签发失败绝不静默降级为明文 HTTP。 |
+| 🖥️ **现代 Web UI 与统一服务中心** | 网站反代（HTTP/HTTPS）与 L4 端口转发（TCP/UDP/端口段/TLS SNI 共享 443）全部集中在**服务**页面：向导式创建、发布前预览、实时连通诊断、流量统计、Telegram/Webhook 告警与历史回滚。 |
+| 🌐 **多节点编排与加密 Relay 中继** | 支持 Linux / macOS / Windows 远程节点，节点**主动出站**连接控制面（友好适配 NAT）；跨节点访问内网后端时自动建立或手动编排多跳 **内部 PKI mTLS Relay** 加密隧道。 |
+| 🪶 **轻量纯 Go 运行时与插件生态** | 单静态二进制、低内存占用；支持 WASM 安全策略（WAF / IP 黑白名单 / 限速）、官方插件市场、Prometheus 指标、REST API 与 **MCP** 自动化授权。 |
+
+---
+
+## 🚀 5 分钟快速开始
+
+> [!TIP]
+> **旧版本用户升级前**：请先[备份数据](https://sakullla.github.io/nginx-reverse-emby/operations/backup-restore)并阅读[服务中心升级与迁移指南](https://sakullla.github.io/nginx-reverse-emby/operations/upgrade-service-center)。
+
+### 第 1 步：启动 NRE 面板（三选一）
+
+#### 方式 A：Linux 服务器一键脚本（推荐，自动准备 Docker 与 HTTPS）
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
 ```
 
-- **有面板域名**可填已解析到服务器的 `panel.example.com`，请替换为自己的域名。默认验证需要公网 TCP 80，HTTPS 访问需要 TCP 443。Cloudflare 凭据可选。
-- **没有域名**可跳过，按输出的 SSH 隧道命令在自己电脑上连接。打开“本机备用”下的完整本地网址，保留随机路径。请勿通过公网明文 HTTP 发送令牌。
-- 用脚本打印的 **Panel token** 登录，妥善保存。注册令牌留给节点接入使用。若证书尚未就绪，先用隧道登录。
+- **已有面板域名**（如 `panel.example.com`）：提前把域名解析到本机，放行 TCP `80` / `443`，脚本会自动为面板配置 HTTPS 与随机令牌。
+- **暂时没有域名**：直接回车跳过（建议先在云防火墙限制公网访问 TCP `8080`），安装完成后按输出命令建立 SSH 隧道访问本机地址。
 
-### Windows · 免 Docker
+#### 方式 B：复制粘贴 Docker Compose 手动启动（Linux Host 网络）
 
-在目标机器的管理员 PowerShell 运行[安装脚本](./scripts/deploy-panel.ps1)。以下命令注册开机启动的服务，仅允许从本机直接打开管理面板。
+```sh
+mkdir -p nginx-reverse-emby/data && cd nginx-reverse-emby
+curl -fsSLO https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.yaml
+
+# 生成两个互不相同的 32+ 位随机令牌并写入 .env
+cat > .env <<EOF
+API_TOKEN=$(openssl rand -hex 32)
+MASTER_REGISTER_TOKEN=$(openssl rand -hex 32)
+NRE_TIMEZONE=Asia/Shanghai
+EOF
+chmod 600 .env
+
+docker compose up -d
+# 查看刚刚生成的面板登录令牌（请妥善保存，切勿泄露）
+grep '^API_TOKEN=' .env
+```
+
+默认 `docker-compose.yaml` 仅监听本机 `127.0.0.1:8080`，请在**自己电脑的终端**打开 SSH 隧道后访问 `http://127.0.0.1:8080`：
+
+```sh
+ssh -L 8080:127.0.0.1:8080 user@your-server-ip
+```
+
+> 使用 **Docker Desktop（macOS / Windows）或受限端口映射**？请下载 [`docker-compose.bridge.yaml`](./docker-compose.bridge.yaml) 启动，空目录首次启动会自动进入 **Web 初始化向导**，执行 `docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"` 获取一次性安装码。详见 [Bridge 部署指南](https://sakullla.github.io/nginx-reverse-emby/getting-started/deploy#bridge)。
+
+#### 方式 C：Windows 免 Docker 原生安装
+
+在目标 Windows 机器的**管理员 PowerShell** 中运行：
 
 ```powershell
 Invoke-WebRequest 'https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-panel.ps1' -OutFile .\deploy-panel.ps1
 .\deploy-panel.ps1 -InstallService -ListenAddr '127.0.0.1:8080' -SkipFirewall
 ```
 
-打开终端打印的 **Web UI URL**，在首次设置中输入 **Setup Code**，保存生成的访问令牌供以后登录。业务端口需要单独放行。[安装、升级、日志和卸载](https://sakullla.github.io/nginx-reverse-emby/getting-started/deploy#windows)
+打开终端输出的 **Web UI URL**（默认 `http://127.0.0.1:8080`），输入 **Setup Code** 完成初始化并保存生成的面板令牌。
 
-### Docker Desktop 或固定端口映射
+---
 
-使用 [Bridge 部署教程](https://sakullla.github.io/nginx-reverse-emby/getting-started/deploy#bridge)。先绑定本机管理端口，再启动容器，从日志读取一次性安装码。转发游戏时还要在 Compose 中映射对应协议的外部端口。
+### 第 2 步：登录面板
 
-## 发布一个服务
+- **脚本 / 手动 Compose 部署**：在登录页粘贴你的 **`API_TOKEN`（Panel token）** 登录。
+- **Windows 原生 / Bridge 首次启动**：在初始化向导输入终端或日志中的 **One-time Setup Code**，系统会自动生成并展示面板令牌（请立即保存）。
+- 登录后进入 **概览**，确认内置节点 `local` 显示为 **在线**。
 
-登录后从概览开始，或进入**服务**新建。选一条路线，把示例地址换成自己的。
+---
 
-- **发布网站**。假设媒体库和 Linux Host 模式的面板在同一台机器，原地址是 `http://127.0.0.1:8096`，希望通过 `https://media.example.com` 访问。把域名指向入口节点，填写这两个网址，预览路径和证书，再确认发布。用手机切换到移动数据，登录并播放。管理面板和媒体库应使用不同域名。
-- **转发游戏端口**。假设同机游戏服监听 TCP `25565`，选择单端口转发，对外端口填空闲的 `25566`，目标填 `127.0.0.1:25565`。放行入口 TCP `25566`，使用另一网络的游戏客户端连接 `公网IP:25566`。其他游戏请核对 TCP 或 UDP。
+### 第 3 步：发布你的第一个 Emby / Jellyfin 反代服务
 
-`127.0.0.1` 指实际连接应用的那台机器或容器。Bridge 容器要访问宿主机可用 `host.docker.internal`，前提是宿主应用允许该连接。节点生效后仍需用真实客户端验证。[逐步图解](https://sakullla.github.io/nginx-reverse-emby/getting-started/quickstart) · [排障清单](https://sakullla.github.io/nginx-reverse-emby/operations/troubleshooting)
+假设 Emby / Jellyfin 与 NRE 位于同一台 Linux 主机（原地址 `http://127.0.0.1:8096`），希望通过 `https://media.example.com` 外网访问：
 
-## 接下来可以做什么
+1. **解析域名**：在 DNS 服务商处将 `media.example.com` 指向服务器公网 IP，并放行服务器/云安全组的 TCP `80` 和 `443`（如需 HTTP/3 再放行 UDP `443`）。
+2. **打开向导**：在面板左侧点击 **服务 → 发布服务**，选择 **网站服务（HTTP / HTTPS）** → **Emby / Jellyfin 媒体库** 模板。
+3. **填写两个地址**：
+   - **应用现在的地址（后端）**：`http://127.0.0.1:8096`（Docker Bridge 模式连接宿主机填 `http://host.docker.internal:8096`；跨节点填服务侧节点能访问的内网地址）
+   - **对外访问域名**：选择 `HTTPS`，填写 `media.example.com`（请勿与面板域名重复）
+   - **入口节点**：单机保持 `local`；跨节点将入口选为公网 VPS、服务侧节点选为家庭节点。
+4. **预览并发布**：保持路径模式为 **自动判断（`auto`）**，预览连接链路、HTTPS 跳转与证书计划后点击 **确认发布**。
+5. **实测播放**：等待服务状态变为 **运行中**，手机断开 Wi-Fi 用移动数据访问 `https://media.example.com`，测试登录、起播与拖动进度条！
 
-| 目标 | 帮助 |
-| --- | --- |
-| 管理多个应用 | [网站与访问控制](https://sakullla.github.io/nginx-reverse-emby/guides/services-web) · [端口段与 TLS 分流](https://sakullla.github.io/nginx-reverse-emby/guides/services-port) · [高级字段](https://sakullla.github.io/nginx-reverse-emby/guides/services-advanced) |
-| 接入其他机器 | [Linux / macOS / Windows 节点](https://sakullla.github.io/nginx-reverse-emby/guides/agents) · [Relay](https://sakullla.github.io/nginx-reverse-emby/guides/relay) · [内部 PKI](https://sakullla.github.io/nginx-reverse-emby/operations/internal-pki) |
-| 管理证书与策略 | [HTTPS](https://sakullla.github.io/nginx-reverse-emby/guides/certificates) · [DNS 与 DDNS](https://sakullla.github.io/nginx-reverse-emby/guides/multi-dns-ddns) · [插件](https://sakullla.github.io/nginx-reverse-emby/guides/plugins) |
-| 维护服务 | [日志与 Prometheus](https://sakullla.github.io/nginx-reverse-emby/guides/observability) · [告警](https://sakullla.github.io/nginx-reverse-emby/guides/alerts) · [流量额度](https://sakullla.github.io/nginx-reverse-emby/guides/traffic-quota) · [恢复](https://sakullla.github.io/nginx-reverse-emby/operations/backup-restore) |
-| 自动化 | [API、MCP 授权和单服务恢复](https://sakullla.github.io/nginx-reverse-emby/reference/api) · [环境变量](https://sakullla.github.io/nginx-reverse-emby/reference/environment-variables) |
+> 想转发 **Minecraft / 幻兽帕鲁等游戏端口** 或 **SSH / TCP / UDP**？在 **发布服务** 中选择 **端口转发（TCP / UDP）**，填入空闲公网端口与目标 `IP:端口` 即可，无需域名。详见 [5 分钟快速上手图解](https://sakullla.github.io/nginx-reverse-emby/getting-started/quickstart)。
 
-网站和 TCP 后端的周期检查、异常隔离默认关闭。升级入口节点后可先开检查，观察结果再决定是否隔离。编辑冲突时可比较改动，从历史预览并恢复单项配置。调用写接口前读取版本并发送 `If-Match`。
+---
 
-使用 MCP 时为每个客户端单独签发凭据，先限制在测试服务和只读权限。将面板的 `/mcp` 地址配置为 Streamable HTTP，凭据通过 Bearer 传递。授予写权限后客户端可直接更改配置，管理员可查审计、撤销授权。
+## 🧭 部署场景选择
 
-请保护 `.env`、`data/`、私钥和备份。手动部署时用两个独立的 32 位以上随机值设置 `API_TOKEN` 与 `MASTER_REGISTER_TOKEN`，给监控单独设置只读 `NRE_METRICS_TOKEN`。[安全与凭据](https://sakullla.github.io/nginx-reverse-emby/reference/security)
+| 你的场景 | 推荐架构 | 入口与节点 | 适用文档 |
+| :--- | :--- | :--- | :--- |
+| **单机新手（1 台 VPS 或家庭服务器）** | Docker Compose（Host / Bridge）或 Windows 原生 | 仅使用内置 `local` 节点直连同机应用 | [5 分钟快速上手](https://sakullla.github.io/nginx-reverse-emby/getting-started/quickstart) · [安装与部署](https://sakullla.github.io/nginx-reverse-emby/getting-started/deploy) |
+| **云端公网入口 + 家庭内网媒体库（多节点中继）** | 云 VPS 部署控制面，家庭主机 / NAS 运行远程 `nre-agent` | 公网 VPS 为入口节点，家庭节点为服务侧节点，自动单跳或多跳 mTLS Relay（仅出站 NAT 可评估 `reverse-l4` 插件） | [多节点 Agent](https://sakullla.github.io/nginx-reverse-emby/guides/agents) · [Relay 隧道](https://sakullla.github.io/nginx-reverse-emby/guides/relay) · [Agent 示例](./AGENT_EXAMPLES.md) |
+| **传统单机独立 Nginx 模式（Legacy）** | 仅保留给仍需宿主机直接管理 Nginx 的旧环境 | 使用仓库根目录下 [`deploy.sh`](./deploy.sh)、[`legacy/conf.d/`](./legacy/conf.d/) 与 [`nginx.conf`](./nginx.conf)（**非默认控制面运行时**） | — |
 
-## 参与项目
+---
 
-[开发与构建](https://sakullla.github.io/nginx-reverse-emby/reference/development) · [测试分层](./TESTING.md) · [转发性能测试](./scripts/http-relay-perf/README.md) · [Docker Hub](https://hub.docker.com/r/sakullla/nginx-reverse-emby)
+## ⚙️ 环境变量速查（基础 vs 高级）
 
-欢迎提交 [Issue](https://github.com/sakullla/nginx-reverse-emby/issues) 或 [Pull Request](https://github.com/sakullla/nginx-reverse-emby/pulls)。反馈时请提供版本、部署方式、复现步骤和脱敏日志。
+> 完整示例见 [`.env.example`](./.env.example)，全部变量与默认值见 [环境变量完整参考](https://sakullla.github.io/nginx-reverse-emby/reference/environment-variables)。
 
-本项目采用 [GNU GPL v3.0](./LICENSE) 许可。
+### 基础变量（绝大多数用户只需关注这几项）
+
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `API_TOKEN`（别名 `NRE_PANEL_TOKEN`） | 条件必填 | 面板登录与 API 令牌（建议 32+ 位随机字符）。Bridge 空目录留空时自动进入 Web 初始化向导。 |
+| `MASTER_REGISTER_TOKEN`（别名 `NRE_REGISTER_TOKEN`） | 条件必填 | 远程 Agent 注册令牌，**必须与 `API_TOKEN` 不同**。 |
+| `PANEL_BACKEND_HOST` / `PANEL_BACKEND_PORT` | `127.0.0.1` / `8080`（Host Compose） | 控制面监听地址与端口（二进制默认 `0.0.0.0:8080`，可用 `NRE_CONTROL_PLANE_ADDR` 一步指定）。 |
+| `NRE_PUBLIC_URL` | 空 | 面板公网 HTTPS 地址（如 `https://panel.example.com`），用于生成正确的 Agent 一键加入脚本地址。 |
+| `NRE_PANEL_PUBLIC_PATH` | 空 | 无域名临时 HTTP 模式的随机路径前缀（如 `/panel-a1b2c3d4`），不可替代 HTTPS。 |
+| `NRE_TIMEZONE` | `Asia/Shanghai`（Compose） / `UTC`（二进制） | 面板统一时区（IANA 格式），决定流量日/月汇总与计费周期边界。 |
+| `ACME_DNS_PROVIDER` + `CF_TOKEN` | 空 | 填 `ACME_DNS_PROVIDER=cf` 与受限 Cloudflare API Token 可启用 DNS-01 证书验证（支持通配符证书与无 80 端口环境）。 |
+
+### 高级变量（生产加固、多节点、数据库与传输调优）
+
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `PANEL_VAULT_MASTER_KEY` / `PANEL_VAULT_KEY_ID` | 留空由 `API_TOKEN` 派生 / `primary` | Secret Vault 32-byte 主密钥与稳定 Key ID（生产环境建议显式固定并独立备份）。 |
+| `NRE_TRUST_FORWARDED_HEADERS` | `false` | 仅当面板前存在会清洗并重写 `X-Forwarded-*` 的受信任反代（包括 NRE 自代理）时设为 `true`。 |
+| `NRE_METRICS_TOKEN` | 空 | 专用于 `/api/metrics` 的只读 Prometheus 抓取令牌，严格拒绝访问其他管理接口。 |
+| `NRE_DATABASE_DRIVER` / `NRE_DATABASE_DSN` | `sqlite` / `<DataDir>/panel.db` | 支持切换 `postgres` 或 `mysql`（MySQL 8.0.17+，不支持 MariaDB）。 |
+| `NRE_ENABLE_LOCAL_AGENT` | `true`（Compose 中 `"1"`） | 是否在控制面进程内运行内置 `local` 节点。 |
+| `NRE_HTTP3_ENABLED` / `NRE_HTTP2_ENABLED` | `false` / `true` | 全局 HTTP/3 (QUIC) 默认开关（推荐在单个网站服务里按需开启）；`NRE_HTTP2_ENABLED=false` 强制上游回退 HTTP/1.1。 |
+| `NRE_HTTP_STREAM_RESUME_ENABLED` / `..._MAX_ATTEMPTS` | `true` / `2` | 媒体流与大文件下载中断时的 Range 自动续传策略。 |
+| `NRE_PKI_MASTER_KEY_FILE` | `<DataDir>/pki/master.key` | 外置内部 tunnel-PKI 主密钥的容器内绝对路径（父目录须私有可写，权限 `0700` / 文件 `0600`）。 |
+| `NRE_AGENT_CONTROL_LISTEN` / `NRE_CONTROL_TRANSPORT_MODE` | 空 / `compat` | 可选的远程 Agent 专用 TLS 控制入口与传输策略（`compat` / `strict`）。 |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | 空 / `localhost,127.0.0.1,::1` | 控制面出站代理（用于插件市场 Git 刷新等）。 |
+
+---
+
+## ❓ 新手 FAQ 与排障
+
+<details>
+<summary><strong>1. 项目名字叫 Nginx-Reverse-Emby，我还需要自己安装 Nginx 吗？</strong></summary>
+
+**不需要！** 现在的默认运行时已经完全重写为 **纯 Go 控制面 + Go 转发节点（`go-agent`）**，一个容器或单二进制文件即可完成 HTTP/HTTPS 反代、HTTP/3、ACME 证书申请与 TCP/UDP 转发。仓库里的 `deploy.sh`、`legacy/conf.d/` 和根目录 `nginx.conf` 仅保留给旧版独立 Nginx 模式。
+</details>
+
+<details>
+<summary><strong>2. 面板令牌（<code>API_TOKEN</code>）和注册令牌（<code>MASTER_REGISTER_TOKEN</code>）有什么区别？</strong></summary>
+
+- `API_TOKEN`（Panel token）：用于登录 Web 面板与调用管理 API，权限最高，请严格保密。
+- `MASTER_REGISTER_TOKEN`：用于远程节点注册，**不能与 `API_TOKEN` 相同**。生产推荐直接在面板 **节点 → 加入节点** 生成**一次性 PKI 登记令牌**。
+</details>
+
+<details>
+<summary><strong>3. 为什么发布网站后出现 502 / 连接被拒绝？</strong></summary>
+
+最常见原因是搞混了 `127.0.0.1` 的视角——**后端地址永远从「服务侧节点」出发解析**：
+- 同机 Linux Host 网络 / Windows 原生：填 `http://127.0.0.1:8096`
+- Docker Bridge 容器访问宿主机：填 `http://host.docker.internal:8096`（并确认宿主机应用允许容器网段连接）
+- 同 Docker 网络另一容器：填 `http://<容器服务名>:8096`
+- 跨节点访问家里的 NAS：先在家里接入 Agent，把**服务侧节点**选为家庭节点，再填家庭内网地址 `http://192.168.1.20:8096`。
+</details>
+
+<details>
+<summary><strong>4. 为什么 HTTPS 证书一直显示等待或签发失败？</strong></summary>
+
+NRE 在证书签发失败时**绝不会静默降级为明文 HTTP**。请检查：
+1. 域名 DNS（A / AAAA 记录）是否已正确指向入口节点公网 IP；
+2. 默认 **HTTP-01** 验证需要入口节点公网开放 **TCP 80**，HTTPS 访问需要 **TCP 443**；
+3. 如果无法开放 80 端口或需要通配符证书（`*.example.com`），请使用 **DNS-01**（配置 Cloudflare Token 或安装 `cloudflare-dns` 多 DNS 插件）。
+</details>
+
+<details>
+<summary><strong>5. 家里没有公网 IP，能用 NRE 在外面看家里的 Emby 吗？</strong></summary>
+
+可以，但要注意两段网络：
+- **管理连接**：家庭节点（`nre-agent`）主动出站连向云 VPS 上的控制面，无需公网 IP。
+- **数据转发**：若云 VPS 能连到家庭节点的 Relay 端口，选择自动 Relay 即可；若家庭宽带**仅能向外发起连接**（严苛 NAT），可使用官方 [`reverse-l4`](https://sakullla.github.io/nginx-reverse-emby/guides/plugins#reverse-l4) 反向穿透插件。
+</details>
+
+<details>
+<summary><strong>6. 面板打不开、忘记登录地址或遇到其他故障怎么办？</strong></summary>
+
+- 先检查容器/服务状态：`docker compose ps` 或 `docker compose logs -f`。
+- Linux 无域名临时模式生成的地址带有 `/panel-…` 随机路径，需保持 SSH 隧道并打开终端打印的**完整本地网址**。
+- 可直接在服务详情页的 **诊断** 标签运行在线探测，或在入口节点执行只读检测脚本 [`scripts/check-proxy.sh`](./scripts/check-proxy.sh)。
+- 更多症状排查见 [排障指南与新手 FAQ](https://sakullla.github.io/nginx-reverse-emby/operations/troubleshooting)。
+</details>
+
+---
+
+## 📚 文档地图与进阶能力
+
+| 分类 | 直达文档 |
+| :--- | :--- |
+| **快速开始** | [5 分钟快速上手](https://sakullla.github.io/nginx-reverse-emby/getting-started/quickstart) · [安装与部署](https://sakullla.github.io/nginx-reverse-emby/getting-started/deploy) · [核心概念（图解）](https://sakullla.github.io/nginx-reverse-emby/getting-started/core-concepts) |
+| **实战指南** | [Emby / Jellyfin 媒体反代](https://sakullla.github.io/nginx-reverse-emby/guides/emby-jellyfin) · [HTTP/HTTPS 网站服务](https://sakullla.github.io/nginx-reverse-emby/guides/services-web) · [L4 端口转发](https://sakullla.github.io/nginx-reverse-emby/guides/services-port) · [自动 HTTPS 与 ACME](https://sakullla.github.io/nginx-reverse-emby/guides/certificates) |
+| **多节点与告警** | [多节点 Agent 接入](https://sakullla.github.io/nginx-reverse-emby/guides/agents) · [Relay 中继隧道](https://sakullla.github.io/nginx-reverse-emby/guides/relay) · [告警通知（Telegram / Webhook）](https://sakullla.github.io/nginx-reverse-emby/guides/alerts) · [多 DNS 与 DDNS](https://sakullla.github.io/nginx-reverse-emby/guides/multi-dns-ddns) |
+| **运维与扩展** | [备份与恢复](https://sakullla.github.io/nginx-reverse-emby/operations/backup-restore) · [官方插件生态](https://sakullla.github.io/nginx-reverse-emby/guides/plugins) · [日志与 Prometheus](https://sakullla.github.io/nginx-reverse-emby/guides/observability) · [内部 PKI 运维](https://sakullla.github.io/nginx-reverse-emby/operations/internal-pki) |
+| **开发与自动化** | [REST API 与 MCP 授权](https://sakullla.github.io/nginx-reverse-emby/reference/api) · [安全最佳实践](https://sakullla.github.io/nginx-reverse-emby/reference/security) · [开发与构建](https://sakullla.github.io/nginx-reverse-emby/reference/development) · [测试分层](./TESTING.md) |
+
+---
+
+## 安全提醒与参与贡献
+
+- **请妥善保护敏感文件**：切勿将 `.env`、`data/`、私钥、备份包或面板令牌提交到 Git 或发布在工单中；监控采集请使用独立的只读 `NRE_METRICS_TOKEN`；MCP 客户端请按需发放独立凭据并从只读权限起步。
+- **参与项目**：欢迎提交 [Issue](https://github.com/sakullla/nginx-reverse-emby/issues) 或 [Pull Request](https://github.com/sakullla/nginx-reverse-emby/pulls)（反馈问题请附版本号、部署方式、复现步骤与脱敏日志）。
+- **开源协议**：本项目基于 [GNU GPL v3.0](./LICENSE) 开源发布。

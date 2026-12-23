@@ -1,76 +1,119 @@
 ---
-description: "Understand the building blocks of Nginx-Reverse-Emby: Control Plane, Agents, Unified Services (Web & Port), Entry vs. Service Nodes, Auto Paths & Relay, Certificates & Internal PKI, Protocol v2 gating, and Plugins."
+description: "Plain-language visual guide to Nginx-Reverse-Emby core concepts: Pure-Go Control Plane & Agents, Unified Services, Entry vs. Service Nodes, Auto Relay, Certificate Isolation, and the 4-Layer Truth Model."
 ---
 
-# Core Concepts
+# Core Concepts (Visual Guide)
 
-Suppose your phone opens `https://media.example.com`. An entry node receives the request and either connects to the media library directly or forwards traffic through another machine. The addresses and rules you save together in the panel form a **service**.
+New to reverse proxies or multi-node relays? Skip the jargon — this page explains every NRE building block in plain English using a real-world media streaming example.
 
-## Control Plane and Agent Nodes
+## 1. Control Plane vs. Agent Nodes: Brain and Hands
 
-| Component | Where it runs | What it does |
-| --- | --- | --- |
-| Control plane | Docker container, Windows service or scheduled task | Lets you save configuration, manage certificates and read status reports and logs in a browser |
-| Agent node | Built-in `local` node or a remote process | Accepts connections, reaches the app, performs probes and reports results |
+NRE is written in pure Go and **requires no Nginx installation** in its default runtime. It consists of just two roles:
 
-Choose `local` for a single machine. Remote agents run on Linux, macOS or Windows and initiate outbound connections to fetch configuration. An online node has a working management connection. Websites, games and Relay still require their own network path and listener ports.
+```mermaid
+flowchart TB
+    User["👤 You (Web Browser Admin)"]
+    subgraph Control["🧠 Control Plane (Port 8080)"]
+        API["Web UI / Config DB / ACME Scheduler"]
+        Local["⚡ Embedded local Agent (Single-Host Ready)"]
+        API -.->|In-Process Sync| Local
+    end
+    Remote1["🛰️ Remote Agent A (Cloud VPS · nre-agent)"]
+    Remote2["🏠 Remote Agent B (Home NAS · nre-agent)"]
 
-## Services: The Single Source of Truth
-
-Choose a service type based on how the client connects.
-
-| Service Kind (`kind`) | Purpose | Key Capabilities |
-| --- | --- | --- |
-| **Web Service (`web`)** | Browser & HTTP/HTTPS apps (Emby / Jellyfin, NAS, blogs, APIs) | Domain routing, automatic ACME HTTPS, HTTP→HTTPS redirect, HTTP/3, Basic Auth, response/security header presets, CORS, upstream TLS/SNI/timeouts, Rillight acceleration, WASM policies |
-| **Port Service (`port`)** | TCP / UDP non-Web traffic (SSH, game servers, databases, TLS passthrough, proxy entry) | Single port or bounded port range (up to 1,000 ports, `offset`/`fixed`), shared-443 TCP TLS SNI passthrough, SOCKS/HTTP proxy entry with auth, PROXY Protocol, WASM policies |
-
-Lists, detail views, global search, traffic accounting, access logs, audit events, certificate usage, Relay references, and plugin policy attachments all share the same numeric **Service ID**.
-
-## Entry Node vs. Service Node
-
-Every service separates two node roles:
-
-- **Entry Node (`entry_agent_id`)**: The public-facing node clients connect to (binds the domain or public port).
-- **Service Node (`service_agent_id`)**: The node that actually dials your backend. Leave blank on a single host (same as Entry Node).
-
-```text
-Single-host direct: Client → Entry Node (local) ──→ Backend
-Cross-node Relay:   Client → Entry Node A ──(Relay mTLS)──→ Service Node B ──→ Private Backend
+    User --> API
+    Remote1 -.->|Outbound Heartbeat & Snapshot v2 Pull| API
+    Remote2 -.->|Outbound Heartbeat & Snapshot v2 Pull| API
 ```
 
-**Localhost and private IP semantics**: Addresses like `127.0.0.1`, `localhost`, or `192.168.x.x` are always interpreted in the **Service Node's** network — never accidentally dialed on the Entry Node itself.
+| Role | Where it runs | What it does |
+| --- | --- | --- |
+| **Control Plane** | Docker container or native Windows service | The "brain": serves the Web UI, stores services, schedules ACME HTTPS certificates, aggregates logs and alerts. |
+| **Agent Node (`go-agent`)** | Embedded `local` or remote Linux / macOS / Windows hosts | The "hands": listens on 80/443 or custom ports, forwards traffic, runs health probes, and reports status. |
 
-## Automatic Paths and Managed Relay Listeners
+::: tip Single-Host Zero Friction
+The default container ships with an embedded **`local` node**. If your apps run on the same host, just select `local` — no separate agent setup needed.
+:::
 
-Services support four path modes (`routing.path_mode`):
+::: info Current Pure-Go Runtime vs. Legacy Standalone Nginx
+`deploy.sh`, `legacy/conf.d/`, and repo-root `nginx.conf` are kept strictly for legacy standalone Nginx workflows and are **not** the default Go control-plane runtime. New deployments should always use the pure-Go control plane + `go-agent`.
+:::
+
+---
+
+## 2. Services: One Unified Configuration Model
+
+Under **Services (`/services`)**, everything you expose falls into one of two clean types:
+
+| Service Kind (`kind`) | Best For | Key Capabilities |
+| --- | --- | --- |
+| **Web Service (`web`)** | Browsers & HTTP/HTTPS apps (Emby / Jellyfin, NAS, blogs, APIs) | Domain routing, auto ACME HTTPS, HTTP→HTTPS redirect, HTTP/3 (QUIC), Rillight media boost, stream resume, Basic Auth, CORS, security headers, WASM policies |
+| **Port Service (`port`)** | Non-web TCP / UDP traffic (game servers, SSH, databases, TLS passthrough, proxy entry) | Single port or port ranges (up to 1,000 ports, `offset`/`fixed`), shared-443 TCP TLS SNI passthrough, SOCKS/HTTP proxy entry, PROXY Protocol, WASM policies |
+
+Lists, detail views, global search, traffic stats, access logs, audit events, certificate usage, Relay references, and WASM policies all tie cleanly to the same numeric **Service ID**.
+
+---
+
+## 3. Entry Node vs. Service Node & Automatic Relay
+
+When your app lives on a different machine than your public entry (for instance, a home NAS behind a cloud VPS), NRE splits the route into two intuitive roles:
+
+- **Entry Node (`entry_agent_id`)**: Public-facing node clients connect to (binds your domain or public port).
+- **Service Node (`service_agent_id`)**: The node that dials your actual backend. Leave blank on a single host (defaults to the Entry Node).
+
+```mermaid
+flowchart LR
+    subgraph Single["Single-Host Direct (Entry = Service = local)"]
+        C1["📱 Client"] --> E1["⚡ local Agent"] --> B1["🎬 127.0.0.1:8096"]
+    end
+    subgraph Multi["Cross-Node Relay (Cloud Entry + Home Service Node)"]
+        C2["📱 Client"] --> E2["☁️ Entry Node A (Public VPS)"]
+        E2 -->|"🔒 Encrypted mTLS Relay"| S2["🏠 Service Node B (Home NAS)"]
+        S2 --> B2["🎬 192.168.1.20:8096"]
+    end
+```
+
+**Important semantics**: Addresses like `127.0.0.1`, `localhost`, or `192.168.1.20` are always dialed from the **Service Node's** network — never mistakenly dialed on the Entry Node itself.
+
+### Four Path Modes (`routing.path_mode`)
 
 1. **Auto (`auto`, recommended default)**:
-   - Loopback/private backends: direct when Entry Node == Service Node, automatic single-hop Relay otherwise.
-   - Public backends: HTTP probe for Web services and TCP connect probe for TCP Port services; direct when the entry node reaches the backend (no listener created), automatic single-hop Relay when only the service node reaches it.
-   - UDP Port services cannot be reliably probed, so they default to direct with an explicit "undetermined" notice; you can switch to Relay manually.
+   - Loopback/private backends: direct when Entry == Service; automatic single-hop Relay otherwise.
+   - Public backends: HTTP probe (Web) or TCP connect probe (TCP Port); direct if entry reaches backend, automatic single-hop Relay if only Service Node reaches it.
+   - UDP Port services cannot be auto-probed, so they default to direct with an explicit notice; switch manually to `relay` for private cross-node backends.
 2. **Direct (`direct`)**: Entry node connects directly to the backend without Relay.
-3. **Auto Single-Hop Relay (`relay`)**: Routes through the Service Node; the control plane reuses a dedicated listener, reuses a matching shared listener, or creates a dedicated listener automatically — and never mutates shared listeners.
-4. **Custom Multi-Hop Relay (`custom`)**: Advanced mode allowing hand-authored `relay_layers` (up to 32 expanded paths).
+3. **Auto Single-Hop Relay (`relay`)**: Routes via the Service Node; reuses a dedicated listener, reuses a matching shared listener, or creates a dedicated listener automatically — **never mutating shared listeners**.
+4. **Custom Multi-Hop Relay (`custom`)**: Advanced mode allowing hand-crafted `relay_layers` (up to 32 expanded paths).
 
-Standalone Relay listener management lives under **Advanced → Relay Listeners** (collapsed by default). Service-created listeners carry `managed_by_service_id` and are cleaned up automatically when the owning service is deleted and no other service references them.
+Service-created listeners carry `managed_by_service_id` and clean up automatically when the service is deleted and unreferenced.
 
-## Configuration State vs. Real-World Availability
+---
 
-Saving a service does not immediately prove clients can reach it. The Service Center separates four layers of truth:
+## 4. Four Layers of Truth: Saved ≠ Publicly Reachable
 
-1. **Saved (Revision Created)**: Write APIs return `202 Accepted` once persisted into an immutable revision.
-2. **Applied on Nodes (`applied`)**: Every involved node has applied its required revision. Remote nodes running older binaries without the `service_snapshot_v2` capability are gated as **Needs Upgrade (`blocked`)** and keep running their last applied configuration until upgraded.
-3. **Certificates & System Probes**: Live HTTPS certificate status plus node-side reachability checks with location and timestamp; probes are marked **Stale** when a node goes offline or configuration changes.
-4. **Client Access Confirmation (`client_check`)**: A separate user-recorded check confirming access from a real external client — never conflated with node-side probes.
+NRE separates four distinct verification milestones so you always know *where* a setup stands:
 
-## Certificates, Internal PKI, and Panel Navigation
+```mermaid
+flowchart LR
+    S1["1️⃣ Saved<br/>Immutable Revision Created"] --> S2["2️⃣ Applied on Nodes<br/>Listeners Started"]
+    S2 --> S3["3️⃣ Cert & Node Probes<br/>HTTPS Valid + Backend Reachable"]
+    S3 --> S4["4️⃣ Client Confirmed<br/>Verified Over External Network"]
+```
 
-- **Public Certificates (Sidebar: Certificates)**: Automated ACME (HTTP-01 / DNS-01) or manual PEM upload for Web Services, showing which services use each certificate.
-- **Internal PKI (Sidebar: Advanced → Internal PKI)**: Dedicated to Agent control tunnels and Relay mTLS data plane, strictly isolated from public website certificates.
-- **Task-oriented navigation**: **Overview · Services · Nodes · Certificates · Observe (Logs / Notifications) · Extend (Plugins / Marketplace) · Advanced (Relay Listeners / Egress Profiles / Internal PKI) · Settings**. Mobile bottom bar: **Overview · Services · Nodes · More**.
+1. **Saved (Revision Created)**: Config persisted into an immutable revision (`202 Accepted`).
+2. **Applied on Nodes (`applied`)**: Every involved node applied the revision. Older agents lacking `service_snapshot_v2` are gated as **Needs Upgrade (`blocked`)** and keep running their last working config without outage.
+3. **Certificates & System Probes**: Live HTTPS certificate state plus timestamped node-side probes (marked **Stale** if a node goes offline or config changes).
+4. **Client Access Confirmation (`client_check`)**: Your manual confirmation after testing from a real external device — never conflated with node-internal probes.
+
+---
+
+## 5. Public Certificates vs. Internal PKI
+
+- **Public Certificates (Sidebar: Certificates)**: ACME HTTPS and manual PEM certificates presented to browsers and media clients, showing every referencing service.
+- **Internal PKI (Sidebar: Advanced → Internal PKI)**: Isolated security domain exclusively for Agent control tunnels and Relay mTLS data links.
 
 ## Next Steps
 
-- [Quick Start](./quickstart.md) — Publish your first Web and Port services in 5 minutes
-- [Service Center Overview](../guides/services.md) — List management, detail tabs, entry cutover, and safe deletion
-- [Architecture & Design](../reference/architecture.md) — Full data flow from `/api/services` to Snapshot v2
+- [5-Minute Quick Start](./quickstart.md) — Publish your first Web or Port service right now
+- [First Emby / Jellyfin Proxy](../guides/emby-jellyfin.md) — Media streaming preset and verification checklist
+- [Architecture & Design](../reference/architecture.md) — Deep dive into the compiler and Snapshot v2 sync flow

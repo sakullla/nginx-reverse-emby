@@ -2,9 +2,21 @@
 description: "Troubleshooting guide for Nginx-Reverse-Emby Service Center: unreachable Web/Port services, needs_upgrade nodes, pending/deleting states, ACME certificate errors, Relay/localhost semantics, redirect rewriting, and connectivity checks."
 ---
 
-# Where did the connection fail?
+# Troubleshooting & Newbie FAQ
 
-Start with the last step that worked. **Saved** means the panel received the configuration. **Applied** means the node applied it. A backend probe starts at a node. Verify access from a real device on the intended network separately.
+Start from the **last step that worked** and walk down the request path: **Saved** means the panel stored your config, **Applied** means nodes loaded it, and external access must always be verified from a real device outside your server.
+
+```mermaid
+flowchart LR
+    A{"Can you open & sign in to the panel?"} -->|"No"| F1["Check container/service, SSH tunnel & API_TOKEN"]
+    A -->|"Yes"| B{"Entry node online & service Active?"}
+    B -->|"No"| F2["Check node status, needs_upgrade gate, or ACME cert"]
+    B -->|"Yes"| C{"Can an external device reach your domain/IP?"}
+    C -->|"No"| F3["Check DNS records, cloud firewall & Bridge ports"]
+    C -->|"Yes"| D{"Getting 502 or Connection Refused?"}
+    D -->|"Yes"| F4["Verify Service Node target URL & Relay path"]
+    D -->|"No"| OK["✅ Click Confirm Client Access on Overview"]
+```
 
 | Symptom | Check first |
 | --- | --- |
@@ -13,6 +25,7 @@ Start with the last step that worked. **Saved** means the panel received the con
 | Timeout, 502 or the wrong website | [Domain, entry and backend](#website) |
 | HTTPS pending or issuance failed | [Certificate validation](#certificate) |
 | Game client cannot connect | [Ports and protocol](#port) |
+| Common beginner questions | [Newbie FAQ](#faq) |
 
 ## Panel unavailable or sign-in rejected {#login}
 
@@ -101,3 +114,28 @@ The Service Center never presents outdated checks as current proof. Whenever a n
 ## Startup Migration Failure
 
 The one-time Service Center migration executes in a single transaction with an equivalence self-check and rolls back cleanly on failure, leaving pre-migration backups in `data/backups/`. See [Service Center Upgrade & Migration Guide](./upgrade-service-center.md#rollback-recovery-steps).
+
+## Newbie FAQ {#faq}
+
+### 1. Do I still need to install or configure Nginx?
+
+**No.** The default runtime is pure Go (control plane + `go-agent`). One Docker container or static binary handles HTTP/HTTPS reverse proxying, HTTP/3, ACME certificates, and TCP/UDP forwarding. `deploy.sh`, `legacy/conf.d/`, and repo-root `nginx.conf` remain only for legacy standalone Nginx setups.
+
+### 2. What is the difference between `API_TOKEN` and `MASTER_REGISTER_TOKEN`?
+
+- **`API_TOKEN`**: Signs you into the Web UI and management API — keep it strictly private.
+- **`MASTER_REGISTER_TOKEN`**: Registers remote agents and must differ from `API_TOKEN`. For production, prefer one-time PKI enrollment tokens generated in **Nodes → Join Node**.
+
+### 3. Do remote Agents need an open inbound management port?
+
+No. Every remote Agent connects **outbound** to the control plane (heartbeat + Snapshot v2 pull). Only open inbound firewall ports for public services (80/443 or custom ports) or Relay listeners that receive upstream traffic.
+
+### 4. Should I use `127.0.0.1` or `host.docker.internal` for a local app?
+
+- **Linux Host networking** or **Native Windows**: use `http://127.0.0.1:<port>`.
+- **Docker Bridge mode** (e.g. Docker Desktop): `127.0.0.1` points inside the container; use `http://host.docker.internal:<port>` to reach the host and confirm the host app accepts container connections.
+
+### 5. How do I recover from a traffic quota block or switch databases?
+
+- **Traffic quota exceeded**: Blocked nodes recover automatically on the next billing cycle, or raise/disable the quota under **Nodes → Traffic Policy** (see [Traffic Accounting & Quotas](../guides/traffic-quota.md)).
+- **Switch database**: Configure `NRE_DATABASE_DRIVER` and `NRE_DATABASE_DSN` and migrate via `migrate-storage` (see [Storage & Agent Migration](./migration.md)).

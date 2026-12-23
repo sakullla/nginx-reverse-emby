@@ -8,17 +8,16 @@ Nginx-Reverse-Emby is a **Service Center**-driven pure Go reverse proxy and port
 
 ## High-Level Data Flow
 
-```text
-                  ┌──────────────── Control Plane ────────────────┐
- Browser ──► /api/services ─► ServiceService ─► services table (sole source of truth)
-                            │          │  validate / plan (path, listener, cert, conflicts)
-                            │          ▼
-                            │   Compiler (pure function)
-                            │     service → ServiceEntry(kind=http|l4) [+ managed Relay listener]
-                            │          ▼
-                            │   Revision / Snapshot v2 ──► Remote Agents (cap: service_snapshot_v2)
-                            │                          └──► Embedded local Agent (in-process projection)
-                            └── Traffic / Logs / Plugin Policies / Audit: keyed by (agent_id, service_id)
+```mermaid
+flowchart TB
+    Browser["🖥️ Browser / API / MCP Client"] -->|"/api/services"| Svc["ServiceService<br/>Validate · Path Plan · Listener & Cert Orchestration"]
+    Svc --> DB[("services table<br/>Sole Source of Truth")]
+    DB --> Comp["Pure Compiler<br/>Service → ServiceEntry (http / l4) + Managed Relay Listener"]
+    Comp --> Snap["Immutable Revision / Snapshot v2"]
+    Snap -->|"Heartbeat + Pull (cap: service_snapshot_v2)"| Remote["🛰️ Remote go-agent Nodes"]
+    Snap -->|"In-Process Projection"| Local["⚡ Embedded local Agent"]
+    Remote -.->|"Traffic · Access Logs · Probes · Audit (agent_id, service_id)"| Obs["📊 Observe / Alerts / Policies"]
+    Local -.-> Obs
 ```
 
 - **Single source of truth**: The `services` table (`kind: web | port`) is the sole business configuration store; no duplicate rule tables exist.

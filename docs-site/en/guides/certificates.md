@@ -16,7 +16,16 @@ Internal tunnel identities, CA rotation, revocation, one-time enrollment tokens,
 
 ![Create Certificate Form](/screenshots/panel-certificate-form.png)
 
-## Three Public Certificate Sources
+## Three Public Certificate Sources (How to Choose)
+
+```mermaid
+flowchart TD
+    Q1{"Need wildcard certs (*.example.com)<br/>or is public TCP 80 unavailable?"}
+    Q1 -->|"No (standard domain + ports 80/443 open)"| H1["✅ ACME HTTP-01 (Zero-Config Default)<br/>Auto-issued and auto-renewed on publish"]
+    Q1 -->|"Yes"| Q2{"Already have commercial / self-signed PEM files?"}
+    Q2 -->|"No (want auto-renewal)"| D1["✅ ACME DNS-01<br/>Install cloudflare-dns Multi-DNS plugin<br/>or set ACME_DNS_PROVIDER=cf + CF_TOKEN"]
+    Q2 -->|"Yes"| M1["📄 Manual PEM Upload<br/>Renew manually before expiry"]
+```
 
 | Source | Best For |
 | --- | --- |

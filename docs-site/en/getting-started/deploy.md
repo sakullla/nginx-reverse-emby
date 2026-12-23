@@ -1,13 +1,17 @@
-# Install and sign in
+# Install & Deploy
 
-Choose the method that fits your machine. Each installation includes a `local` node. No separate Nginx or Agent installation is needed on that host.
+NRE runs on a **pure-Go Control Plane + embedded `local` Agent** architecture — **no Nginx installation required**. Pick the deployment path that best matches your host:
 
-| Environment | Method | First visit |
-| --- | --- | --- |
-| Linux server with Docker host networking | [Installer](#linux) | Sign in with the printed Panel token |
-| Windows without Docker | [Native Windows](#windows) | Enter the Setup Code printed in PowerShell |
-| Docker Desktop or explicit port mapping | [Bridge Compose](#bridge) | Enter the one-time code from container logs |
-| Linux with manually managed settings | [Manual Host Compose](#manual) | Use your own `API_TOKEN` |
+| Environment | Recommended Method | First Sign-In | Best For |
+| --- | --- | --- | --- |
+| **Linux server** with Docker Host networking | [One-Command Installer](#linux) (Recommended) | Printed `Panel token` | Most VPS and Linux home-server beginners |
+| **Linux server** with full Compose / `.env` control | [Manual Host Compose](#manual) | Self-generated `API_TOKEN` + SSH tunnel | Docker Compose & ops automation users |
+| **Docker Desktop (macOS/Windows)** or explicit port limits | [Bridge Compose](#bridge) | One-time `Setup Code` from container logs | Local trials, NAS bridge mode, strict port maps |
+| **Windows host** without Docker | [Native Windows Service](#windows) | `Setup Code` printed in PowerShell | Direct Windows installations |
+
+::: info Note on Legacy Standalone Nginx Mode
+`deploy.sh`, `legacy/conf.d/`, and repo-root `nginx.conf` are retained only for legacy standalone Nginx host-mode setups and are not part of the default Go control-plane runtime. New users do not need them.
+:::
 
 For an existing installation, [back up](../operations/backup-restore.md) and [read the upgrade notes](../operations/upgrade-service-center.md) first. Replace all domain names, IPs and account names in these examples.
 

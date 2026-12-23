@@ -6,6 +6,18 @@ description: 配置 Secret Vault 加密的告警通知中心（Webhook、Telegra
 
 控制面内置非阻塞 **告警通知中心**（配置渠道位于 **设置 → 告警通知**，告警事件与投递历史位于 **观测 → 通知**），支持主动监控节点在线状态、流量额度、公网证书有效期与内部 PKI 健康状态，并将告警通过 Webhook、Telegram、SMTP 或 Bark 推送到你的运维渠道。每条告警事件会自动关联并展示**受影响的服务**（按节点或证书域名匹配），方便直接跳转到对应服务排查。
 
+## 3 分钟接入 Telegram 告警（新手实战）
+
+最受欢迎的运维告警方式是 Telegram Bot，免费且秒级触达手机：
+
+1. **创建机器人并获取 `bot_token`**：在 Telegram 中搜索官方 `@BotFather`，发送 `/newbot`，按提示起名后会收到形如 `123456:ABC-DEF...` 的 Bot Token。
+2. **获取 `chat_id`**：先向刚创建的机器人发送任意一条消息（例如 `hi`），或在浏览器打开 `https://api.telegram.org/bot<你的Token>/getUpdates` 读取 `"chat":{"id": ...}` 中的数字（个人聊天为正数，群组为负数 `-100...`）。
+3. **在面板添加渠道**：打开 **设置 → 告警通知 → 新建渠道**，类型选 **Telegram**：
+   - 填入 **Bot Token**（加密保存在 Secret Vault，保存后不再回显明文）与 **Chat ID**；
+   - 勾选需要关注的事件（新手推荐：`node.offline`、`node.recovered`、`cert.expiring`、`cert.renewal_failed`、`traffic.quota_warning`）；
+   - 设置冷却时间（默认 `300` 秒避免故障刷屏）。
+4. **一键测试**：保存后点击该渠道的 **测试发送**，手机收到 `alert.test` 推送即大功告成！可在 **观测 → 通知** 查看所有历史告警与受影响服务。
+
 ## 支持的通知渠道（4 类）
 
 所有渠道的敏感凭据（签名密钥、Bearer Token、Bot Token、SMTP 密码、Bark Device Key）在保存时都会加密写入宿主 **Secret Vault**，数据库与 API 响应中仅保留脱敏后的 `has_secret` 与 `secret_fields` 字段名列表，绝不回显明文。更新渠道时若未传入新密钥，会自动保留 Vault 中已有密钥。

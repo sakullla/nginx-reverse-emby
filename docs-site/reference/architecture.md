@@ -8,17 +8,16 @@ Nginx-Reverse-Emby 是一个以 **服务中心（Services）** 为核心的纯 G
 
 ## 总体数据流
 
-```text
-                ┌────────────────── 控制面 ──────────────────┐
- 浏览器 ──► /api/services ─► ServiceService ─► services 表（唯一事实）
-                           │          │  validate / plan（路径、监听器、证书、冲突）
-                           │          ▼
-                           │   Compiler（纯函数）
-                           │     service → ServiceEntry(kind=http|l4) [+ 自动 Relay 监听器]
-                           │          ▼
-                           │   Revision / Snapshot v2 ──► 远程 Agent（cap: service_snapshot_v2）
-                           │                          └──► 内置 local Agent（进程内投影）
-                           └── 流量 / 访问日志 / 插件策略 / 审计：统一以 (agent_id, service_id) 为键
+```mermaid
+flowchart TB
+    Browser["🖥️ 浏览器 / API / MCP 客户端"] -->|"/api/services"| Svc["ServiceService<br/>校验 · 路径规划 · 监听器与证书编排"]
+    Svc --> DB[("services 表<br/>唯一配置事实来源")]
+    DB --> Comp["纯函数 Compiler<br/>Service → ServiceEntry (http / l4) + 托管 Relay 监听器"]
+    Comp --> Snap["不可变 Revision / Snapshot v2"]
+    Snap -->|"心跳感知 + 拉取 (cap: service_snapshot_v2)"| Remote["🛰️ 远程 go-agent 节点"]
+    Snap -->|"进程内零拷贝投影"| Local["⚡ 内置 local Agent"]
+    Remote -.->|"流量 · 访问日志 · 探测 · 审计 (agent_id, service_id)"| Obs["📊 观测 / 告警 / 策略中心"]
+    Local -.-> Obs
 ```
 
 - **唯一配置事实来源**：控制面只维护一张 `services` 表（区分 `kind: web | port`），不再保留彼此重复的规则表。

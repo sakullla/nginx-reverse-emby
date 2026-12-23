@@ -2,21 +2,35 @@
 
 控制面和 Agent 通过环境变量配置。时间值使用 Go duration 格式（`500ms`、`5s`、`2m`）。大多数 `NRE_*` 变量有旧版别名，旧配置可以继续使用。
 
-## 快速索引
+## 新手分层速查（基础 vs 高级）
+
+::: tip 刚上手只需要看「基础常用」
+如果你只是单机部署 Emby / 网站反代，90% 的高级调优变量直接保持默认值即可。
+:::
+
+### 基础常用（首次部署重点关注）
+
+| 你想做的事 | 对应变量 | 推荐设置 |
+| --- | --- | --- |
+| 设置面板登录令牌 | `API_TOKEN`（别名 `NRE_PANEL_TOKEN`） | 32+ 位随机字符（Bridge 空目录留空可进 Web 初始化向导） |
+| 设置 Agent 注册令牌 | `MASTER_REGISTER_TOKEN`（别名 `NRE_REGISTER_TOKEN`） | 另一个不同的 32+ 位随机字符 |
+| 设置时区（影响流量统计口径） | `NRE_TIMEZONE` | 国内填 `Asia/Shanghai` |
+| 设置面板公网 HTTPS 地址 | `NRE_PUBLIC_URL` | 如 `https://panel.example.com`（让 Agent 加入命令自动带 HTTPS） |
+| 无域名临时 HTTP 随机路径 | `NRE_PANEL_PUBLIC_PATH` | 如 `/panel-a1b2c3d4`（不可替代 HTTPS） |
+| 开启 Cloudflare DNS-01 证书 | `ACME_DNS_PROVIDER` + `CF_TOKEN` | `ACME_DNS_PROVIDER=cf` + 受限区域 API Token |
+
+### 高级运维（生产加固 / 多节点 / 调优）
 
 | 你想做的事 | 对应变量 |
-|---|---|
-| 设置面板密码 | `API_TOKEN`（首次空目录留空可进 Web 初始化向导） |
+| --- | --- |
+| 固定 Secret Vault 加密主密钥 | `PANEL_VAULT_MASTER_KEY` + `PANEL_VAULT_KEY_ID` |
 | 只读 Prometheus 指标令牌 | `NRE_METRICS_TOKEN` |
-| 控制节点访问日志默认开关 | `NRE_ACCESS_LOG_ENABLED` |
-| 设置时区 | `NRE_TIMEZONE`（国内填 `Asia/Shanghai`） |
-| 设置公网访问地址 | `NRE_PUBLIC_URL` |
-| 设置 HTTP 临时随机面板入口 | `NRE_PANEL_PUBLIC_PATH` |
-| 切换数据库 | `NRE_DATABASE_DRIVER` + `NRE_DATABASE_DSN` |
-| 开启 Cloudflare DNS 验证 | `ACME_DNS_PROVIDER=cf` +（`CF_TOKEN` 或按域名映射） |
-| 使用外部内部-PKI master key | `NRE_PKI_MASTER_KEY_FILE` |
-| 关闭流量统计 | `NRE_TRAFFIC_STATS_ENABLED=false` |
-| Agent 注册令牌 | `MASTER_REGISTER_TOKEN` |
+| 切换 PostgreSQL / MySQL | `NRE_DATABASE_DRIVER` + `NRE_DATABASE_DSN` |
+| 外置内部 PKI 主密钥路径 | `NRE_PKI_MASTER_KEY_FILE` |
+| 远程 Agent 专用 TLS 控制入口 | `NRE_AGENT_CONTROL_LISTEN` + `NRE_CONTROL_TRANSPORT_MODE` |
+| 上游 HTTP/2、超时与断流续传调优 | `NRE_HTTP2_ENABLED` / `NRE_HTTP_STREAM_RESUME_ENABLED` |
+| 控制节点访问日志与全局 HTTP/3 默认开关 | `NRE_ACCESS_LOG_ENABLED` / `NRE_HTTP3_ENABLED` |
+| 关闭流量统计模块 | `NRE_TRAFFIC_STATS_ENABLED=false` |
 
 ---
 

@@ -6,6 +6,36 @@ description: Complete environment variables reference for the Nginx-Reverse-Emby
 
 Durations use Go duration syntax (e.g., `500ms`, `5s`, `2m`, `24h`). Most `NRE_*` variables also accept legacy aliases.
 
+## Quick Index (Basic vs. Advanced)
+
+::: tip Beginners only need the Basic section
+For a standard single-host Emby or website deployment, leave the advanced tuning variables at their defaults.
+:::
+
+### Basic Variables (First-Run Setup)
+
+| Goal | Variable | Recommended Value |
+| --- | --- | --- |
+| Panel sign-in token | `API_TOKEN` (alias `NRE_PANEL_TOKEN`) | 32+ random chars (leave empty on fresh Bridge dir for Setup Wizard) |
+| Agent register token | `MASTER_REGISTER_TOKEN` (alias `NRE_REGISTER_TOKEN`) | A different 32+ random string |
+| Timezone for traffic rollups | `NRE_TIMEZONE` | IANA timezone (e.g., `UTC`, `Asia/Shanghai`, `America/New_York`) |
+| Public HTTPS panel URL | `NRE_PUBLIC_URL` | e.g., `https://panel.example.com` (used in Agent join commands) |
+| Random path for temp HTTP | `NRE_PANEL_PUBLIC_PATH` | e.g., `/panel-a1b2c3d4` (does not replace HTTPS) |
+| Cloudflare DNS-01 issuance | `ACME_DNS_PROVIDER` + `CF_TOKEN` | `ACME_DNS_PROVIDER=cf` + scoped Cloudflare API Token |
+
+### Advanced Variables (Production, Multi-Node & Tuning)
+
+| Goal | Variable |
+| --- | --- |
+| Pin Secret Vault master key | `PANEL_VAULT_MASTER_KEY` + `PANEL_VAULT_KEY_ID` |
+| Dedicated read-only Prometheus token | `NRE_METRICS_TOKEN` |
+| Switch to PostgreSQL / MySQL | `NRE_DATABASE_DRIVER` + `NRE_DATABASE_DSN` |
+| External Internal PKI master key | `NRE_PKI_MASTER_KEY_FILE` |
+| Dedicated Agent TLS control listener | `NRE_AGENT_CONTROL_LISTEN` + `NRE_CONTROL_TRANSPORT_MODE` |
+| Upstream HTTP/2 & stream resume tuning | `NRE_HTTP2_ENABLED` / `NRE_HTTP_STREAM_RESUME_ENABLED` |
+| Access log & global HTTP/3 defaults | `NRE_ACCESS_LOG_ENABLED` / `NRE_HTTP3_ENABLED` |
+| Disable traffic stats module | `NRE_TRAFFIC_STATS_ENABLED=false` |
+
 ## Control Plane
 
 | Variable | Default | Description |

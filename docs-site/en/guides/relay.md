@@ -53,8 +53,12 @@ Open a service's **Settings → Routing & Relay**:
    - Total expanded paths across all layers must not exceed **32**.
 3. Optionally enable **Relay Traffic Obfs (`relay_obfs`)** for Web or TCP Port services.
 
-```text
-Client → Entry Node ──(Hop 1 Relay)──→ Transit Node ──(Hop 2 Relay)──→ Service Node → Backend
+```mermaid
+flowchart LR
+    C["📱 Client"] --> E["☁️ Entry Node"]
+    E -->|"Hop 1 mTLS / QUIC Relay"| T["🔁 Transit Node (Optional Multi-Hop / Per-Hop HA)"]
+    T -->|"Hop 2 mTLS Relay"| S["🏠 Service Node"]
+    S -->|"LAN Direct"| B["🎬 Backend Service"]
 ```
 
 ## Choosing the Right Path Mode
