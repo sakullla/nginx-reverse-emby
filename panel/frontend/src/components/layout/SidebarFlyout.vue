@@ -351,8 +351,8 @@ onUnmounted(() => {
   left: 0;
   top: 0.4375rem;
   bottom: 0.4375rem;
-  width: 2px;
-  border-radius: var(--radius-full);
+  width: 2.5px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
   background: var(--color-nav-indicator);
 }
 

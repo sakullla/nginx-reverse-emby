@@ -55,15 +55,15 @@
   --icon-size-btn: 1rem;
   --icon-size-btn-sm: 0.875rem;
 
-  /* Radius — containers 12px, controls 8px, badges are pills */
+  /* Radius — refined architectural softness: cards 14px, controls 8px, badges are pills */
   --radius-none: 0;
   --radius-xs: 0.25rem;    /* 4px  tiny inner marks */
   --radius-sm: 0.375rem;   /* 6px  small inner elements, menu items */
   --radius-md: 0.5rem;     /* 8px  controls */
   --radius-lg: 0.625rem;   /* 10px large controls, inner panels, popovers */
-  --radius-xl: 0.75rem;    /* 12px cards / containers */
-  --radius-2xl: 1rem;      /* 16px dialogs, hero blocks */
-  --radius-3xl: 1.25rem;   /* 20px illustration plates */
+  --radius-xl: 0.875rem;   /* 14px cards / containers */
+  --radius-2xl: 1.125rem;  /* 18px dialogs, hero blocks */
+  --radius-3xl: 1.375rem;  /* 22px illustration plates */
   --radius-full: 9999px;
   --radius-pill: var(--radius-full);
   --radius-dense: 0.375rem;
@@ -130,48 +130,51 @@
   --border-width-thick: 1px;
   --focus-outline-width: 2px;
 
-  /* Shadows — geometry shared, intensity per scheme. Kept faint: hierarchy
-     comes from hairlines and lightness, shadows only lift floating layers. */
-  --shadow-color: 24 33 56;
+  /* Shadows — crisp architectural depth with subtle hairline separation. */
+  --shadow-color: 15 27 45;
   --shadow-alpha-xs: 0.04;
-  --shadow-alpha-sm: 0.08;
+  --shadow-alpha-sm: 0.07;
   --shadow-alpha-sm-2: 0.03;
-  --shadow-alpha-md: 0.07;
-  --shadow-alpha-md-2: 0.03;
-  --shadow-alpha-lg: 0.09;
-  --shadow-alpha-lg-2: 0.04;
-  --shadow-alpha-xl: 0.12;
-  --shadow-alpha-xl-2: 0.05;
-  --shadow-alpha-2xl: 0.16;
+  --shadow-alpha-md: 0.08;
+  --shadow-alpha-md-2: 0.035;
+  --shadow-alpha-lg: 0.1;
+  --shadow-alpha-lg-2: 0.045;
+  --shadow-alpha-xl: 0.14;
+  --shadow-alpha-xl-2: 0.06;
+  --shadow-alpha-2xl: 0.18;
   --shadow-alpha-inner: 0.04;
+  --surface-highlight: inset 0 1px 0 rgb(255 255 255 / 0.72);
 
   --shadow-xs: 0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-xs));
   --shadow-sm:
     0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-sm)),
-    0 1px 3px -1px rgb(var(--shadow-color) / var(--shadow-alpha-sm-2));
+    0 2px 4px -1px rgb(var(--shadow-color) / var(--shadow-alpha-sm-2));
   --shadow-md:
-    0 4px 12px -4px rgb(var(--shadow-color) / var(--shadow-alpha-md)),
-    0 2px 4px -1px rgb(var(--shadow-color) / var(--shadow-alpha-md-2));
+    0 6px 16px -4px rgb(var(--shadow-color) / var(--shadow-alpha-md)),
+    0 2px 6px -2px rgb(var(--shadow-color) / var(--shadow-alpha-md-2));
   --shadow-lg:
-    0 12px 28px -8px rgb(var(--shadow-color) / var(--shadow-alpha-lg)),
-    0 4px 10px -2px rgb(var(--shadow-color) / var(--shadow-alpha-lg-2));
+    0 14px 32px -8px rgb(var(--shadow-color) / var(--shadow-alpha-lg)),
+    0 4px 12px -2px rgb(var(--shadow-color) / var(--shadow-alpha-lg-2));
   --shadow-xl:
-    0 24px 48px -14px rgb(var(--shadow-color) / var(--shadow-alpha-xl)),
-    0 8px 18px -6px rgb(var(--shadow-color) / var(--shadow-alpha-xl-2));
-  --shadow-2xl: 0 32px 64px -18px rgb(var(--shadow-color) / var(--shadow-alpha-2xl));
-  /* One outline and a diffused shadow separate the work surface. */
+    0 24px 52px -12px rgb(var(--shadow-color) / var(--shadow-alpha-xl)),
+    0 10px 20px -6px rgb(var(--shadow-color) / var(--shadow-alpha-xl-2));
+  --shadow-2xl: 0 32px 68px -16px rgb(var(--shadow-color) / var(--shadow-alpha-2xl));
+  /* Crisp hairline outline + soft ambient lift for primary work surfaces. */
   --shadow-surface:
     0 0 0 1px var(--color-border-subtle),
-    0 2px 3px -1px rgb(var(--shadow-color) / var(--shadow-alpha-xs)),
-    0 10px 26px -12px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
+    var(--surface-highlight),
+    0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-xs)),
+    0 8px 22px -12px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
   --shadow-surface-hover:
     0 0 0 1px var(--color-border-strong),
-    0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
+    var(--surface-highlight),
+    0 4px 12px -4px rgb(var(--shadow-color) / var(--shadow-alpha-md));
   --shadow-card: var(--shadow-surface);
   --shadow-popover:
     0 0 0 1px var(--color-border-default),
-    0 12px 28px -8px rgb(var(--shadow-color) / var(--shadow-alpha-lg)),
-    0 4px 10px -4px rgb(var(--shadow-color) / var(--shadow-alpha-md));
+    var(--surface-highlight),
+    0 14px 34px -8px rgb(var(--shadow-color) / var(--shadow-alpha-lg)),
+    0 4px 12px -4px rgb(var(--shadow-color) / var(--shadow-alpha-md));
 
   /* Focus — accent ring, always visible against surfaces */
   --color-focus-ring: var(--color-primary);
@@ -261,29 +264,29 @@
 }
 
 /* =============================================
-   Light scheme — slate text and white surfaces
+   Light scheme — Nordic Studio Daylight: cool alabaster canvas & crisp white surfaces
    ============================================= */
 [data-theme="light"] {
   color-scheme: light;
 
-  --color-text-primary: #12223d;
-  --color-text-secondary: #384c67;
-  --color-text-tertiary: #4c6079;
-  --color-text-muted: #596d85;
+  --color-text-primary: #0f1b2d;
+  --color-text-secondary: #334761;
+  --color-text-tertiary: #495e79;
+  --color-text-muted: #566b85;
   --color-text-inverse: #ffffff;
 
-  --color-bg-canvas: #fafafa;
-  --color-bg-sidebar: #eef3fb;
+  --color-bg-canvas: #f6f8fc;
+  --color-bg-sidebar: #eef3fa;
   --color-bg-surface: #ffffff;
   --color-bg-surface-raised: #ffffff;
-  --color-bg-sunken: #edf2f9;
-  --color-bg-subtle: #f1f5fb;
-  --color-bg-hover: #ecf2fb;
-  --color-bg-active: #dce4f0;
+  --color-bg-sunken: #edf2f8;
+  --color-bg-subtle: #f2f6fc;
+  --color-bg-hover: #e8eff9;
+  --color-bg-active: #dce6f4;
 
-  --color-border-default: #dce4f0;
-  --color-border-subtle: #e4ebf4;
-  --color-border-strong: #bdcce0;
+  --color-border-default: #d5e0ee;
+  --color-border-subtle: #e5ecf5;
+  --color-border-strong: #b8c8de;
 
   --color-success: #166534;
   --color-success-50: rgba(22, 163, 74, 0.07);
@@ -333,37 +336,37 @@
   --color-primary-300: rgba(37, 99, 235, 0.42);
   --color-border-focus: rgba(37, 99, 235, 0.55);
 
-  --color-bg-chrome: rgba(255, 255, 255, 0.94);
+  --color-bg-chrome: rgba(255, 255, 255, 0.86);
   --color-bg-atmosphere: var(--color-bg-canvas);
-  --color-overlay: rgb(9 9 11 / 0.32);
+  --color-overlay: rgb(15 27 45 / 0.34);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);
 }
 
 /* =============================================
-   Dark scheme — deep blue canvas with raised surfaces
+   Dark scheme — Obsidian Slate Studio: deep ink canvas with crisp raised layers
    ============================================= */
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --color-text-primary: #f0f5ff;
-  --color-text-secondary: #bdcce0;
-  --color-text-tertiary: #acbdd3;
-  --color-text-muted: #99aec7;
+  --color-text-primary: #f1f5fe;
+  --color-text-secondary: #c1d0e5;
+  --color-text-tertiary: #a5b8d2;
+  --color-text-muted: #96acc8;
   --color-text-inverse: #09090b;
 
-  --color-bg-canvas: #0b1220;
-  --color-bg-sidebar: #101b2e;
-  --color-bg-surface: #131e32;
-  --color-bg-surface-raised: #1b2940;
-  --color-bg-sunken: #0a111c;
-  --color-bg-subtle: #1b2940;
-  --color-bg-hover: #20314c;
-  --color-bg-active: #2a3b56;
+  --color-bg-canvas: #090e1a;
+  --color-bg-sidebar: #0d1424;
+  --color-bg-surface: #111a2d;
+  --color-bg-surface-raised: #18243c;
+  --color-bg-sunken: #070c16;
+  --color-bg-subtle: #162138;
+  --color-bg-hover: #1c2a46;
+  --color-bg-active: #233352;
 
-  --color-border-default: rgba(255, 255, 255, 0.08);
-  --color-border-subtle: rgba(255, 255, 255, 0.06);
-  --color-border-strong: rgba(255, 255, 255, 0.14);
+  --color-border-default: rgba(226, 236, 255, 0.11);
+  --color-border-subtle: rgba(226, 236, 255, 0.07);
+  --color-border-strong: rgba(226, 236, 255, 0.19);
 
   --color-success: #4ade80;
   --color-success-50: rgba(34, 197, 94, 0.08);
@@ -402,17 +405,18 @@
   --color-chart-7: #a78bfa;
 
   --shadow-color: 0 0 0;
-  --shadow-alpha-xs: 0.2;
-  --shadow-alpha-sm: 0.24;
-  --shadow-alpha-sm-2: 0.16;
-  --shadow-alpha-md: 0.32;
-  --shadow-alpha-md-2: 0.2;
-  --shadow-alpha-lg: 0.4;
-  --shadow-alpha-lg-2: 0.22;
-  --shadow-alpha-xl: 0.46;
-  --shadow-alpha-xl-2: 0.26;
-  --shadow-alpha-2xl: 0.56;
-  --shadow-alpha-inner: 0.3;
+  --shadow-alpha-xs: 0.24;
+  --shadow-alpha-sm: 0.28;
+  --shadow-alpha-sm-2: 0.18;
+  --shadow-alpha-md: 0.36;
+  --shadow-alpha-md-2: 0.22;
+  --shadow-alpha-lg: 0.44;
+  --shadow-alpha-lg-2: 0.24;
+  --shadow-alpha-xl: 0.5;
+  --shadow-alpha-xl-2: 0.28;
+  --shadow-alpha-2xl: 0.6;
+  --shadow-alpha-inner: 0.32;
+  --surface-highlight: inset 0 1px 0 rgb(255 255 255 / 0.05);
 
   /* Accent — blue (default) */
   --color-primary: #60a5fa;
@@ -425,9 +429,9 @@
   --color-primary-300: rgba(96, 165, 250, 0.5);
   --color-border-focus: rgba(96, 165, 250, 0.6);
 
-  --color-bg-chrome: rgba(19, 30, 50, 0.96);
-  --color-bg-atmosphere: color-mix(in srgb, var(--color-bg-canvas) 62%, var(--color-bg-subtle));
-  --color-overlay: rgb(0 0 0 / 0.62);
+  --color-bg-chrome: rgba(13, 20, 36, 0.86);
+  --color-bg-atmosphere: var(--color-bg-canvas);
+  --color-overlay: rgb(2 6 14 / 0.68);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);
 

@@ -39,3 +39,6 @@ export { default as ResourceRow } from './ResourceRow.vue'
 export { default as SectionCard } from './SectionCard.vue'
 export { default as SplitLayout } from './SplitLayout.vue'
 export { default as EmptyIllustration } from './EmptyIllustration.vue'
+// Beginner-friendly UX building blocks.
+export { default as CommandSnippet } from './CommandSnippet.vue'
+export { default as BeginnerTip } from './BeginnerTip.vue'

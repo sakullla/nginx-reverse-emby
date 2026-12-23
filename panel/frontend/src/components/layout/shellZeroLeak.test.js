@@ -8,6 +8,8 @@ import Sidebar from './Sidebar.vue'
 import BottomNav from './BottomNav.vue'
 import TopBar from './TopBar.vue'
 import ThemeSelector from '../base/ThemeSelector.vue'
+import CommandSnippet from '../base/CommandSnippet.vue'
+import BeginnerTip from '../base/BeginnerTip.vue'
 import ServicesListPage from '../../pages/services/ServicesListPage.vue'
 import ServiceCreatePage from '../../pages/services/ServiceCreatePage.vue'
 import ServiceDetailPage from '../../pages/services/ServiceDetailPage.vue'
@@ -106,11 +108,15 @@ describe('en-US shell, theme menu and service placeholders render with zero leak
     }
   })
 
-  it('renders the design system preview with its drawer open', async () => {
+  it('renders the design system preview and beginner primitives with zero leaked Chinese', async () => {
     const preview = track(defineComponent({ setup: () => () => h(ThemeProvider, null, { default: () => h(DesignSystemPreview) }) }))
+    const snippet = track(CommandSnippet, { props: { command: 'docker logs nginx-reverse-emby', label: 'Logs' } })
+    const tip = track(BeginnerTip, { props: { title: 'Auto HTTPS', description: 'Handled automatically.', badge: true, dismissible: true } })
     await flushPromises()
     await preview.get('[data-testid="ds-open-drawer"]').trigger('click')
     await flushPromises()
+    expect(snippet.text()).toContain('Copy')
+    expect(tip.text()).toContain('Quick Tip')
     expect(collectLeakedChinese(document.body)).toEqual([])
   })
 })

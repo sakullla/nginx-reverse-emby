@@ -24,8 +24,12 @@ body {
 }
 
 h1, h2, h3, h4 {
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   font-weight: var(--font-semibold);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 code, kbd, pre, samp {

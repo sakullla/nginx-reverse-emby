@@ -364,8 +364,9 @@ onMounted(() => {
 }
 
 .nav-item.active .nav-item__icon {
-  background: var(--color-button-bg);
-  color: var(--color-on-primary);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 26%, transparent);
 }
 
 /* ---------- More drawer (bottom sheet) ---------- */
