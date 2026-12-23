@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RelayListenerForm from './RelayListenerForm.vue'
 import { getSelectOptions, selectOption } from '../test/selectHelpers'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 const mountedWrappers = []
 
@@ -226,7 +227,7 @@ describe('RelayListenerForm transport behavior', () => {
     expect(wrapper.text()).toContain('证书中心 → 内部 PKI')
     expect(wrapper.text()).not.toContain('绑定监听证书')
     expect(wrapper.text()).not.toContain('信任策略')
-    expect(wrapper.find('.advanced-toggle').exists()).toBe(false)
+    expect(wrapper.find('[data-test="relay-form-trust-section"]').exists()).toBe(false)
     expect(wrapper.emitted('success')).toHaveLength(1)
   })
 
@@ -333,7 +334,7 @@ describe('RelayListenerForm transport behavior', () => {
     await chooseByLabel(wrapper, '信任策略', 'custom')
     await flushPromises()
     // Collapse advanced panel manually before submit.
-    await wrapper.get('.advanced-toggle').trigger('click')
+    await wrapper.get('[data-test="relay-form-trust-section"] .workbench-section__trigger').trigger('click')
     expect(wrapper.find('.advanced-panel').exists()).toBe(false)
 
     await submit(wrapper)
@@ -362,5 +363,19 @@ describe('RelayListenerForm transport behavior', () => {
     expect(wrapper.get('.relay-listener-form__submit-error').text()).toContain('监听端口已被占用')
     expect(wrapper.get('.relay-listener-form__submit').find('.spinner').exists()).toBe(false)
     expect(wrapper.emitted('success')).toBeUndefined()
+  })
+})
+
+describe('RelayListenerForm en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders Basic and WorkbenchSection Advanced disclosures without Chinese leaks', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+    expect(wrapper.find('[data-test="relay-form-transport-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="relay-form-trust-section"]').exists()).toBe(true)
+    await wrapper.get('[data-test="relay-form-trust-section"] .workbench-section__trigger').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

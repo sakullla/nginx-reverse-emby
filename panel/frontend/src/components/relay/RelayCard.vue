@@ -371,6 +371,7 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;

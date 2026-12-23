@@ -54,6 +54,26 @@
 
     <OperationStatusList />
 
+    <BeginnerTip
+      v-if="hasNodes && !showListError && listeners.length > 0"
+      badge
+      dismissible
+      storage-key="nre.tip.relay.autoManaged"
+      icon="i-ph-arrows-left-right"
+      tone="accent"
+      class="relay-page__tip"
+      :title="t('infra.relay.beginnerTipTitle')"
+      :description="t('infra.relay.beginnerTipDesc')"
+      data-testid="relay-beginner-tip"
+    >
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" to="/services" data-testid="relay-tip-services">
+          <span class="i-ph-stack" aria-hidden="true"></span>
+          {{ t('infra.relay.goToServicesCta') }}
+        </BaseButton>
+      </template>
+    </BeginnerTip>
+
     <InfraListToolbar
       v-if="hasNodes"
       :search="searchQuery"
@@ -111,9 +131,19 @@
       illustration="generic"
       :title="t('infra.relay.emptyTitle')"
       :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.relay.emptyHint')"
+      data-testid="relay-empty"
     >
       <template v-if="canCreate" #action>
-        <BaseButton variant="primary" @click="startCreate">{{ t('infra.relay.emptyCreateCta') }}</BaseButton>
+        <div class="relay-page__empty-actions">
+          <BaseButton variant="primary" to="/services" data-testid="relay-empty-services">
+            <span class="i-ph-stack" aria-hidden="true"></span>
+            {{ t('infra.relay.goToServicesCta') }}
+          </BaseButton>
+          <BaseButton variant="secondary" data-testid="relay-empty-create" @click="startCreate">
+            <span class="i-ph-plus-bold" aria-hidden="true"></span>
+            {{ t('infra.relay.emptyCreateCta') }}
+          </BaseButton>
+        </div>
       </template>
     </EmptyState>
 
@@ -262,6 +292,7 @@ import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForReso
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
+import BeginnerTip from '../components/base/BeginnerTip.vue'
 import InfoTip from '../components/base/InfoTip.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
@@ -821,6 +852,18 @@ async function confirmBulkDelete() {
 .relay-page__docs {
   width: var(--control-height-md);
   padding: 0;
+}
+
+.relay-page__tip {
+  margin-bottom: var(--space-3);
+}
+
+.relay-page__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
 }
 
 .relay-grid {

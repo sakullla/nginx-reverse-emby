@@ -298,6 +298,13 @@ const canDelete = computed(() => !isSystemRelayCA(props.cert))
   box-shadow: 0 0 0 2px var(--color-primary), var(--shadow-surface);
 }
 
+:deep(.base-list-card) {
+  border-radius: var(--radius-card);
+  transition:
+    transform var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
 .cert-card__select {
   width: 16px;
   height: 16px;

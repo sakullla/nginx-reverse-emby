@@ -1,7 +1,7 @@
 <template>
   <form ref="formRef" class="relay-listener-form" @submit.prevent="handleSubmit">
     <div class="relay-listener-form__body">
-      <!-- Basic info -->
+      <!-- Basic configuration: Name, Listen Port, Public Endpoint, Enable & Tags -->
       <section class="settings-card">
         <div class="section-header">
           <div>
@@ -11,7 +11,10 @@
         </div>
 
         <div class="form-group">
-          <label class="form-label form-label--required">{{ t('infra.relayForm.nameLabel') }}</label>
+          <div class="form-label-row">
+            <label for="relay-name" class="form-label form-label--required">{{ t('infra.relayForm.nameLabel') }}</label>
+            <InfoTip :label="t('infra.relayForm.nameLabel')" :content="t('infra.relayForm.nameTip')" />
+          </div>
           <input
             id="relay-name"
             v-model="form.name"
@@ -23,6 +26,47 @@
             :aria-describedby="errors.name ? 'relay-name-error' : undefined"
           >
           <FieldError v-if="errors.name" id="relay-name-error">{{ errors.name }}</FieldError>
+        </div>
+
+        <div class="listen-grid">
+          <div class="form-group">
+            <div class="form-label-row">
+              <label for="relay-endpoint" class="form-label">{{ publicEndpointLabel }}</label>
+              <InfoTip :label="publicEndpointLabel" :content="t('infra.relayForm.publicEndpointTip')" />
+            </div>
+            <input
+              id="relay-endpoint"
+              v-model="form.public_endpoint"
+              class="input input--mono"
+              :class="{ 'input--error': errors.public_endpoint }"
+              :placeholder="publicEndpointPlaceholder"
+              spellcheck="false"
+              :aria-invalid="errors.public_endpoint ? 'true' : undefined"
+              :aria-describedby="errors.public_endpoint ? 'relay-endpoint-error' : undefined"
+            >
+            <FieldError v-if="errors.public_endpoint" id="relay-endpoint-error">{{ errors.public_endpoint }}</FieldError>
+            <p v-else class="field-hint">{{ publicEndpointHint }}</p>
+          </div>
+
+          <div class="form-group">
+            <div class="form-label-row">
+              <label for="relay-port" class="form-label form-label--required">{{ t('infra.relayForm.listenPortLabel') }}</label>
+              <InfoTip :label="t('infra.relayForm.listenPortLabel')" :content="t('infra.relayForm.listenPortTip')" />
+            </div>
+            <input
+              id="relay-port"
+              v-model.number="form.listen_port"
+              class="input input--mono tabular-nums"
+              type="number"
+              min="1"
+              max="65535"
+              :class="{ 'input--error': errors.listen_port }"
+              placeholder="7443"
+              :aria-invalid="errors.listen_port ? 'true' : undefined"
+              :aria-describedby="errors.listen_port ? 'relay-port-error' : undefined"
+            >
+            <FieldError v-if="errors.listen_port" id="relay-port-error">{{ errors.listen_port }}</FieldError>
+          </div>
         </div>
 
         <div class="form-group">
@@ -60,82 +104,57 @@
             </div>
           </div>
         </div>
+
+        <label class="option-row option-row--compact" :class="{ 'option-row--active': form.enabled }">
+          <input v-model="form.enabled" type="checkbox" class="toggle__input">
+          <span class="toggle__slider"></span>
+          <span class="option-row__content">
+            <span class="option-row__label">{{ t('infra.relayForm.enableTitle') }}</span>
+            <span class="option-row__desc">{{ isEdit ? t('infra.relayForm.enableDescEdit') : t('infra.relayForm.enableDescCreate') }}</span>
+          </span>
+        </label>
       </section>
 
-      <!-- Listen entry -->
-      <section class="settings-card">
-        <div class="section-header">
-          <div>
-            <h3 class="section-title">{{ t('infra.relayForm.listenTitle') }}</h3>
-            <p class="section-description">{{ t('infra.relayForm.listenDesc') }}</p>
-          </div>
-        </div>
-
-        <div class="listen-grid">
-          <div class="form-group listen-grid__hosts">
-            <label class="form-label form-label--required">{{ t('infra.relayForm.bindHostsLabel') }}</label>
-            <textarea
-              id="relay-bind-hosts"
-              v-model="form.bind_hosts_text"
-              class="input textarea textarea--hosts"
-              :class="{ 'input--error': errors.bind_hosts }"
-              placeholder="0.0.0.0"
-              rows="2"
-              spellcheck="false"
-              :aria-invalid="errors.bind_hosts ? 'true' : undefined"
-              :aria-describedby="errors.bind_hosts ? 'relay-bind-hosts-error' : undefined"
-            ></textarea>
-            <FieldError v-if="errors.bind_hosts" id="relay-bind-hosts-error">{{ errors.bind_hosts }}</FieldError>
-            <p v-else class="field-hint">{{ t('infra.relayForm.bindHostsHint') }}</p>
-          </div>
-
-          <div class="form-group listen-grid__port">
-            <label class="form-label form-label--required">{{ t('infra.relayForm.listenPortLabel') }}</label>
-            <input
-              id="relay-port"
-              v-model.number="form.listen_port"
-              class="input"
-              type="number"
-              min="1"
-              max="65535"
-              :class="{ 'input--error': errors.listen_port }"
-              placeholder="7443"
-              :aria-invalid="errors.listen_port ? 'true' : undefined"
-              :aria-describedby="errors.listen_port ? 'relay-port-error' : undefined"
-            >
-            <FieldError v-if="errors.listen_port" id="relay-port-error">{{ errors.listen_port }}</FieldError>
-          </div>
-        </div>
+      <!-- Advanced: Transport/QUIC, Obfuscation, Bind Hosts & Certificates -->
+      <WorkbenchSection
+        v-model="showTransportSection"
+        :title="t('infra.relayForm.transportTitle')"
+        :summary="transportSectionSummary"
+        :configured="hasNonDefaultTransport"
+        :has-error="Boolean(errors.bind_hosts || errors.certificate_id)"
+        section-id="relay-transport"
+        data-test="relay-form-transport-section"
+      >
+        <template #icon>
+          <span class="i-ph-sliders-horizontal"></span>
+        </template>
 
         <div class="form-group">
-          <label class="form-label">{{ publicEndpointLabel }}</label>
-          <input
-            id="relay-endpoint"
-            v-model="form.public_endpoint"
-            class="input"
-            :class="{ 'input--error': errors.public_endpoint }"
-            :placeholder="publicEndpointPlaceholder"
-            spellcheck="false"
-            :aria-invalid="errors.public_endpoint ? 'true' : undefined"
-            :aria-describedby="errors.public_endpoint ? 'relay-endpoint-error' : undefined"
-          >
-          <FieldError v-if="errors.public_endpoint" id="relay-endpoint-error">{{ errors.public_endpoint }}</FieldError>
-          <p v-else class="field-hint">{{ publicEndpointHint }}</p>
-        </div>
-      </section>
-
-      <!-- Transport & certificate -->
-      <section class="settings-card">
-        <div class="section-header">
-          <div>
-            <h3 class="section-title">{{ t('infra.relayForm.transportTitle') }}</h3>
-            <p class="section-description">{{ isPkiManaged ? t('infra.relayForm.transportDescPki') : t('infra.relayForm.transportDescAuto') }}</p>
+          <div class="form-label-row">
+            <label for="relay-bind-hosts" class="form-label form-label--required">{{ t('infra.relayForm.bindHostsLabel') }}</label>
+            <InfoTip :label="t('infra.relayForm.bindHostsLabel')" :content="t('infra.relayForm.bindHostsTip')" />
           </div>
+          <textarea
+            id="relay-bind-hosts"
+            v-model="form.bind_hosts_text"
+            class="input textarea textarea--hosts"
+            :class="{ 'input--error': errors.bind_hosts }"
+            placeholder="0.0.0.0"
+            rows="2"
+            spellcheck="false"
+            :aria-invalid="errors.bind_hosts ? 'true' : undefined"
+            :aria-describedby="errors.bind_hosts ? 'relay-bind-hosts-error' : undefined"
+          ></textarea>
+          <FieldError v-if="errors.bind_hosts" id="relay-bind-hosts-error">{{ errors.bind_hosts }}</FieldError>
+          <p v-else class="field-hint">{{ t('infra.relayForm.bindHostsHint') }}</p>
         </div>
 
         <div class="form-row">
           <div class="form-group">
-            <label class="form-label">{{ t('infra.relayForm.transportLabel') }}</label>
+            <div class="form-label-row">
+              <label class="form-label">{{ t('infra.relayForm.transportLabel') }}</label>
+              <InfoTip :label="t('infra.relayForm.transportLabel')" :content="t('infra.relayForm.transportTip')" />
+            </div>
             <BaseSelect
               v-model="form.transport_mode"
               name="transport-mode"
@@ -146,7 +165,10 @@
           </div>
 
           <div v-if="form.transport_mode === 'tls_tcp'" class="form-group">
-            <label class="form-label">{{ t('infra.relayForm.obfsLabel') }}</label>
+            <div class="form-label-row">
+              <label class="form-label">{{ t('infra.relayForm.obfsLabel') }}</label>
+              <InfoTip :label="t('infra.relayForm.obfsLabel')" :content="t('infra.relayForm.obfsTip')" />
+            </div>
             <BaseSelect
               v-model="form.obfs_mode"
               name="obfs-mode"
@@ -181,14 +203,16 @@
           </span>
         </label>
 
-        <div v-if="isPkiManaged" class="path-chip">
-          <span class="path-chip__dot"></span>
-          <span>{{ t('infra.relayForm.pkiManagedBanner') }}</span>
-        </div>
+        <BaseCallout v-if="isPkiManaged" tone="info" compact>
+          {{ t('infra.relayForm.pkiManagedBanner') }}
+        </BaseCallout>
 
         <div v-else class="form-row">
           <div class="form-group">
-            <label class="form-label">{{ t('infra.relayForm.certSourceLabel') }}</label>
+            <div class="form-label-row">
+              <label class="form-label">{{ t('infra.relayForm.certSourceLabel') }}</label>
+              <InfoTip :label="t('infra.relayForm.certSourceLabel')" :content="t('infra.relayForm.certSourceTip')" />
+            </div>
             <BaseSelect
               v-model="form.certificate_source"
               name="certificate-source"
@@ -199,7 +223,10 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">{{ t('infra.relayForm.trustSourceLabel') }}</label>
+            <div class="form-label-row">
+              <label class="form-label">{{ t('infra.relayForm.trustSourceLabel') }}</label>
+              <InfoTip :label="t('infra.relayForm.trustSourceLabel')" :content="t('infra.relayForm.trustSourceTip')" />
+            </div>
             <BaseSelect
               v-model="form.trust_mode_source"
               name="trust-mode-source"
@@ -236,41 +263,26 @@
           <span class="path-chip__dot"></span>
           <span>{{ t('infra.relayForm.defaultPathBanner') }}</span>
         </div>
-      </section>
+      </WorkbenchSection>
 
-      <section class="settings-card settings-card--compact">
-        <label class="option-row option-row--compact" :class="{ 'option-row--active': form.enabled }">
-          <input v-model="form.enabled" type="checkbox" class="toggle__input">
-          <span class="toggle__slider"></span>
-          <span class="option-row__content">
-            <span class="option-row__label">{{ t('infra.relayForm.enableTitle') }}</span>
-            <span class="option-row__desc">{{ isEdit ? t('infra.relayForm.enableDescEdit') : t('infra.relayForm.enableDescCreate') }}</span>
-          </span>
-        </label>
-      </section>
+      <!-- Advanced: Custom TLS Pinning & Trusted CAs -->
+      <WorkbenchSection
+        v-if="!isPkiManaged"
+        v-model="showAdvanced"
+        :title="t('infra.relayForm.advancedToggle')"
+        :summary="trustSectionSummary"
+        :configured="form.trust_mode_source === 'custom'"
+        :configured-text="form.trust_mode_source === 'custom' ? t('infra.relayForm.advancedCustomBadge') : ''"
+        :has-error="Boolean(errors.trust_material)"
+        :keep-mounted="false"
+        section-id="relay-trust"
+        data-test="relay-form-trust-section"
+      >
+        <template #icon>
+          <span class="i-ph-shield-check"></span>
+        </template>
 
-      <!-- Advanced settings -->
-      <section v-if="!isPkiManaged" class="settings-card settings-card--compact">
-        <button type="button" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
-          <svg
-            class="advanced-toggle__arrow"
-            :class="{ 'advanced-toggle__arrow--open': showAdvanced }"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <polyline points="6 9 12 15 18 9"/>
-          </svg>
-          {{ t('infra.relayForm.advancedToggle') }}
-          <span v-if="form.trust_mode_source === 'custom'" class="advanced-toggle__badge">{{ t('infra.relayForm.advancedCustomBadge') }}</span>
-        </button>
-
-        <div v-if="showAdvanced" class="advanced-panel">
+        <div class="advanced-panel">
           <p class="field-hint advanced-panel__hint">
             {{ form.trust_mode_source === 'auto'
               ? t('infra.relayForm.advancedHintAuto')
@@ -311,11 +323,11 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">{{ t('infra.relayForm.pinSetLabel') }}</label>
+            <label for="relay-pin-set" class="form-label">{{ t('infra.relayForm.pinSetLabel') }}</label>
             <textarea
               id="relay-pin-set"
               v-model="pinSetText"
-              class="input textarea"
+              class="input textarea input--mono"
               :class="{ 'input--error': errors.trust_material }"
               placeholder="spki_sha256:abc123"
               :disabled="form.trust_mode_source === 'auto'"
@@ -347,7 +359,7 @@
             </div>
           </div>
         </div>
-      </section>
+      </WorkbenchSection>
     </div>
 
     <div class="relay-listener-form__footer">
@@ -357,23 +369,24 @@
       <FieldError v-if="errors.submit" block class="relay-listener-form__submit-error">
         {{ errors.submit }}
       </FieldError>
-      <button
+      <BaseButton
         type="button"
-        class="btn btn--secondary"
+        variant="secondary"
         :disabled="isLoading"
         @click="emit('cancel')"
       >
         {{ t('infra.common.cancel') }}
-      </button>
-      <button
+      </BaseButton>
+      <BaseButton
         type="submit"
-        class="btn btn--primary relay-listener-form__submit"
+        variant="primary"
+        class="relay-listener-form__submit"
         :disabled="isLoading"
         :aria-busy="isLoading ? 'true' : undefined"
       >
         <span v-if="isLoading" class="spinner spinner--sm" aria-hidden="true"></span>
         <span>{{ isEdit ? t('infra.relayForm.submitSave') : t('infra.relayForm.submitCreate') }}</span>
-      </button>
+      </BaseButton>
     </div>
   </form>
 </template>
@@ -384,8 +397,12 @@ import { useCreateRelayListener, useUpdateRelayListener } from '../hooks/useRela
 import { useCertificates } from '../hooks/useCertificates'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
 import { useI18n } from '../i18n'
+import BaseButton from './base/BaseButton.vue'
+import BaseCallout from './base/BaseCallout.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
+import InfoTip from './base/InfoTip.vue'
+import WorkbenchSection from './base/WorkbenchSection.vue'
 import {
   parsePublicEndpoint,
   buildPublicEndpoint,
@@ -455,11 +472,33 @@ const publicEndpointPlaceholder = computed(() => 'relay.example.com:7443')
 const publicEndpointHint = computed(() => t('infra.relayForm.publicEndpointHint'))
 
 const form = ref(createDefaultForm())
+const showTransportSection = ref(true)
 const showAdvanced = ref(false)
 const tagInput = ref('')
 const pinSetText = ref('')
 const trustedCaSet = ref(new Set())
 const errors = ref(createEmptyErrors())
+
+const transportSectionSummary = computed(() => {
+  if (isPkiManaged.value) return t('infra.relayForm.transportDescPki')
+  const transport = form.value.transport_mode === 'quic' ? 'QUIC' : 'TLS/TCP'
+  const cert = CERTIFICATE_SOURCE_OPTIONS.value.find((o) => o.value === form.value.certificate_source)?.label || ''
+  const trust = TRUST_MODE_SOURCE_OPTIONS.value.find((o) => o.value === form.value.trust_mode_source)?.label || ''
+  return t('infra.relayForm.transportSummary', { transport, cert, trust })
+})
+
+const hasNonDefaultTransport = computed(() => (
+  form.value.transport_mode !== 'tls_tcp'
+  || form.value.obfs_mode !== 'off'
+  || form.value.relay_acceleration === true
+  || (!isPkiManaged.value && (form.value.certificate_source !== 'auto_relay_ca' || form.value.trust_mode_source !== 'auto'))
+))
+
+const trustSectionSummary = computed(() => {
+  if (form.value.trust_mode_source !== 'custom') return t('infra.relayForm.advancedSummaryAuto')
+  const tlsLabel = TLS_MODE_OPTIONS.value.find((o) => o.value === form.value.tls_mode)?.label || form.value.tls_mode
+  return t('infra.relayForm.advancedSummaryCustom', { tlsMode: tlsLabel })
+})
 
 const certificateIdModel = computed({
   get() {
@@ -510,6 +549,9 @@ function describeSubmitError(err) {
 }
 
 async function focusFirstInvalidField() {
+  if ((errors.value.bind_hosts || errors.value.certificate_id) && !showTransportSection.value) {
+    showTransportSection.value = true
+  }
   if (errors.value.trust_material && !showAdvanced.value) {
     showAdvanced.value = true
   }
@@ -526,6 +568,7 @@ watch(
   () => props.initialData,
   (value) => {
     form.value = createFormState(value)
+    showTransportSection.value = true
     showAdvanced.value = form.value.trust_mode_source === 'custom'
     tagInput.value = ''
     pinSetText.value = (form.value.pin_set || [])
@@ -911,13 +954,13 @@ async function handleSubmit() {
 .relay-listener-form__body {
   display: flex;
   flex-direction: column;
-  gap: 0.7rem;
+  gap: var(--space-3);
   flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0.15rem 0.05rem 0.15rem;
+  padding: 0.15rem 0.05rem;
 }
 
 .relay-listener-form__footer {
@@ -929,8 +972,8 @@ async function handleSubmit() {
   flex: 0 0 auto;
   margin-top: 0.35rem;
   padding: 0.75rem 0.05rem 0.05rem;
-  border-top: 1px solid color-mix(in srgb, var(--color-border-default) 88%, transparent);
-  background: var(--color-bg-surface-raised);
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface-raised, var(--color-bg-surface));
   z-index: 2;
 }
 
@@ -942,25 +985,16 @@ async function handleSubmit() {
 
 .relay-listener-form__submit {
   min-width: 8.5rem;
-  min-height: 2.35rem;
-  padding: 0.55rem 1.15rem;
-  border-radius: var(--radius-control);
-  font-weight: var(--font-semibold);
 }
 
 .settings-card {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: var(--space-3);
   padding: var(--space-4);
   background: var(--color-bg-subtle);
-  border-radius: var(--radius-lg);
-}
-
-.settings-card--compact {
-  gap: 0.4rem;
-  padding: 0.65rem 0.75rem;
-  justify-content: flex-start;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
 }
 
 .section-header {
@@ -989,33 +1023,39 @@ async function handleSubmit() {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 .form-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem;
+  gap: var(--space-3);
   align-items: start;
 }
 
 .listen-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(7.5rem, 0.55fr);
-  gap: 0.65rem;
+  grid-template-columns: minmax(0, 1.55fr) minmax(8rem, 0.55fr);
+  gap: var(--space-3);
   align-items: start;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: var(--space-1-5);
   min-width: 0;
 }
 
+.form-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
 .form-label {
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
   line-height: 1.35;
 }
@@ -1027,16 +1067,16 @@ async function handleSubmit() {
 
 .field-hint {
   margin: 0;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .input {
   width: 100%;
   min-width: 0;
-  min-height: 2.35rem;
-  padding: 0.5rem 0.75rem;
+  min-height: var(--control-height-md);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
@@ -1045,6 +1085,13 @@ async function handleSubmit() {
   box-sizing: border-box;
   font-family: inherit;
   line-height: 1.35;
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.input--mono {
+  font-family: var(--font-mono);
 }
 
 .input::placeholder {
@@ -1078,20 +1125,21 @@ async function handleSubmit() {
   min-height: 2.75rem;
   height: 2.75rem;
   resize: vertical;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.8125rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .path-chip {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.7rem;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, var(--color-border-subtle));
   border-radius: var(--radius-md);
   background: var(--color-primary-50);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .path-chip__dot {
@@ -1106,16 +1154,16 @@ async function handleSubmit() {
 .option-row {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
-  min-height: 2.35rem;
-  padding: 0.55rem 0.7rem;
+  gap: var(--space-2-5);
+  min-height: var(--control-height-md);
+  padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   cursor: pointer;
   transition:
     border-color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default);
+    background-color var(--duration-fast) var(--ease-default);
 }
 
 .option-row--acceleration .option-row__content {
@@ -1132,13 +1180,12 @@ async function handleSubmit() {
 }
 
 .option-row--compact {
-  min-height: 2.35rem;
-  white-space: nowrap;
+  min-height: var(--control-height-md);
 }
 
 .option-row--active {
   border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-default));
-  background: color-mix(in srgb, var(--color-primary-subtle) 42%, var(--color-bg-surface));
+  background: color-mix(in srgb, var(--color-primary-50) 55%, var(--color-bg-surface));
 }
 
 .option-row--disabled {
@@ -1150,24 +1197,22 @@ async function handleSubmit() {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
-  flex-wrap: nowrap;
-  gap: 0.45rem;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.45rem;
   min-width: 0;
 }
 
 .option-row__label {
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   line-height: 1.35;
-  white-space: nowrap;
 }
 
 .option-row__desc {
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: 1.35;
-  white-space: nowrap;
 }
 
 .option-row__desc::before {
@@ -1221,8 +1266,8 @@ async function handleSubmit() {
 
 .toggle__slider {
   position: relative;
-  width: 44px;
-  height: 24px;
+  width: 40px;
+  height: 22px;
   background: var(--color-border-strong);
   border-radius: var(--radius-full);
   flex-shrink: 0;
@@ -1232,14 +1277,14 @@ async function handleSubmit() {
 .toggle__slider::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 2px;
+  left: 2px;
   width: 18px;
   height: 18px;
   border-radius: var(--radius-full);
   background: var(--color-on-primary);
   transition: transform var(--duration-fast) var(--ease-default);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
 }
 
 .toggle__input:checked + .toggle__slider {
@@ -1247,7 +1292,7 @@ async function handleSubmit() {
 }
 
 .toggle__input:checked + .toggle__slider::after {
-  transform: translateX(20px);
+  transform: translateX(18px);
 }
 
 .toggle__input:focus-visible + .toggle__slider {
@@ -1258,51 +1303,10 @@ async function handleSubmit() {
   opacity: 0.7;
 }
 
-.advanced-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  align-self: flex-start;
-  border: none;
-  background: none;
-  padding: 0.15rem 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default);
-}
-
-.advanced-toggle:hover {
-  color: var(--color-text-primary);
-}
-
-.advanced-toggle__arrow {
-  transition: transform var(--duration-fast) var(--ease-default);
-  flex-shrink: 0;
-}
-
-.advanced-toggle__arrow--open {
-  transform: rotate(180deg);
-}
-
-.advanced-toggle__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-primary-subtle) 70%, transparent);
-  color: var(--color-primary);
-  font-size: 0.6875rem;
-  font-weight: 650;
-  line-height: 1.3;
-}
-
 .advanced-panel {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
-  padding-top: 0.35rem;
+  gap: var(--space-3);
 }
 
 .advanced-panel__hint {
@@ -1313,10 +1317,12 @@ async function handleSubmit() {
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
-  transition: all var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
   max-width: 100%;
   overflow: hidden;
-  min-height: 2.35rem;
+  min-height: var(--control-height-md);
 }
 
 .tag-input:focus-within {
@@ -1327,10 +1333,10 @@ async function handleSubmit() {
 .tag-input__container {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   padding: 0.3rem 0.5rem;
   align-items: center;
-  min-height: 2.35rem;
+  min-height: var(--control-height-md);
 }
 
 .tag-input__field {
@@ -1384,7 +1390,7 @@ async function handleSubmit() {
 @media (max-width: 720px) {
   .form-row,
   .listen-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .textarea--hosts {

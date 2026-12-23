@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import CertificateForm from './CertificateForm.vue'
 import { getSelectValue, selectOption } from '../test/selectHelpers'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
@@ -73,7 +74,7 @@ describe('CertificateForm', () => {
 
   it('replaces all native selects with BaseSelect and switches issuer mode when scope changes to IP', async () => {
     const wrapper = mountForm()
-    await wrapper.get('.advanced-toggle').trigger('click')
+    await wrapper.get('[data-test="cert-form-advanced"] .workbench-section__trigger').trigger('click')
     await flushPromises()
 
     expect(wrapper.findAll('select')).toHaveLength(0)
@@ -177,7 +178,7 @@ describe('CertificateForm', () => {
     expect(wrapper.get('[data-test="plugin-capability-providers-cloudflare-dns"]').text()).toContain('AWS Route 53')
 
     // Switching to local_http01 hides the DNS-01 capability card
-    await wrapper.get('.advanced-toggle').trigger('click')
+    await wrapper.get('[data-test="cert-form-advanced"] .workbench-section__trigger').trigger('click')
     await selectOption(wrapper, '[data-name="issuer-mode"]', 'local_http01')
     await flushPromises()
     expect(wrapper.find('[data-test="cert-dns-plugin-capabilities"]').exists()).toBe(false)
@@ -192,5 +193,38 @@ describe('CertificateForm', () => {
     await offlineWrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches between all four issuance mode cards cleanly', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="cert-mode-http01"]').trigger('click')
+    await flushPromises()
+    expect(getSelectValue(wrapper, '[data-name="issuer-mode"]')).toBe('local_http01')
+    expect(getSelectValue(wrapper, '[data-name="certificate-type"]')).toBe('acme')
+
+    await wrapper.get('[data-testid="cert-mode-uploaded"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#cert-pem').exists()).toBe(true)
+    expect(getSelectValue(wrapper, '[data-name="certificate-type"]')).toBe('uploaded')
+
+    await wrapper.get('[data-testid="cert-mode-internal_ca"]').trigger('click')
+    await flushPromises()
+    expect(getSelectValue(wrapper, '[data-name="certificate-type"]')).toBe('internal_ca')
+    expect(getSelectValue(wrapper, '[data-name="usage"]')).toBe('relay_tunnel')
+  })
+})
+
+describe('CertificateForm en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders without leaking Chinese', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({ marketplace_available: true, capabilities: [] })
+    const wrapper = mountForm()
+    await flushPromises()
+    await wrapper.get('[data-test="cert-form-advanced"] .workbench-section__trigger').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

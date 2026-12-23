@@ -45,6 +45,29 @@
 
     <OperationStatusList />
 
+    <BeginnerTip
+      v-if="!isError && !noAgentsAtAll"
+      badge
+      dismissible
+      storage-key="nre.tip.agents.localVsRemote"
+      icon="i-ph-hard-drives"
+      tone="accent"
+      :title="t('agents.page.beginnerTipTitle')"
+      :description="t('agents.page.beginnerTipDesc')"
+      data-testid="agents-beginner-tip"
+    >
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" data-testid="agents-tip-publish" @click="router.push('/services/new')">
+          <span class="i-ph-rocket-launch" aria-hidden="true"></span>
+          {{ t('agents.page.beginnerTipPublishCta') }}
+        </BaseButton>
+        <BaseButton variant="ghost" size="sm" data-testid="agents-tip-join" @click="openJoinModal">
+          <span class="i-ph-plus" aria-hidden="true"></span>
+          {{ t('agents.page.beginnerTipAddRemoteCta') }}
+        </BaseButton>
+      </template>
+    </BeginnerTip>
+
     <BaseCallout
       v-if="needsUpgradeAgents.length && !upgradeNoticeDismissed"
       tone="warning"
@@ -266,6 +289,7 @@ import BulkActionBar from '../components/common/BulkActionBar.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseCallout from '../components/base/BaseCallout.vue'
 import BaseIconButton from '../components/base/BaseIconButton.vue'
+import BeginnerTip from '../components/base/BeginnerTip.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
