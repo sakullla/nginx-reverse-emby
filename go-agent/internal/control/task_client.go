@@ -23,7 +23,6 @@ import (
 
 const (
 	maxTaskMessageLineBytes       = 4 * 1024 * 1024
-	maxConcurrentTaskExecutions   = 4
 	taskStreamMessageWriteTimeout = 15 * time.Second
 	// Keep the application-level stream active before common 60-second proxy
 	// and NAT idle cutoffs. Sending the first ping at the cutoff races teardown
@@ -186,7 +185,9 @@ func (c *TaskClient) run(ctx context.Context, report func(string, ...any)) error
 		c.sessionMu.Lock()
 		c.cancelSession = cancel
 		c.sessionMu.Unlock()
+		started := time.Now()
 		err := c.runStreamSession(attemptCtx, ready)
+		stable := state == "ready" && time.Since(started) >= c.cfg.TaskStreamPingInterval
 		fallback := err != nil && attemptCtx.Err() == nil && isStreamUnavailable(err)
 		if !fallback || state == "ready" {
 			disconnected("ndjson", err)
@@ -206,12 +207,19 @@ func (c *TaskClient) run(ctx context.Context, report func(string, ...any)) error
 				c.rotateTransport()
 			}
 		}
+		explicitReconnect := attemptCtx.Err() != nil
 		cancel()
 		c.sessionMu.Lock()
 		c.cancelSession = nil
 		c.sessionMu.Unlock()
 		if ctx.Err() == nil {
-			timer := time.NewTimer(c.cfg.ReconnectWait)
+			// Recover a previously healthy link promptly. Repeated failures
+			// retain the normal retry interval, as do unsupported transports.
+			wait := c.cfg.ReconnectWait
+			if !fallback && (stable || explicitReconnect) {
+				wait = min(wait, 100*time.Millisecond)
+			}
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -356,7 +364,11 @@ func (c *TaskClient) runStreamSession(ctx context.Context, ready func(string)) e
 		if ctx.Err() != nil {
 			return nil
 		}
-		if err := writeMessage(ctx, msg); err != nil {
+		// A canceled RPC must not close the pipe during an in-progress write.
+		if sessionCtx.Err() != nil {
+			return c.postUpdate(ctx, taskID, payload)
+		}
+		if err := writeMessage(sessionCtx, msg); err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -365,19 +377,24 @@ func (c *TaskClient) runStreamSession(ctx context.Context, ready func(string)) e
 		return nil
 	}
 
-	executions := newTaskExecutionGroup(ctx, cancelSession)
+	executions := newTaskExecutionGroup(ctx, cancelSession, c.handleTaskMessage, update)
 	scanner := newTaskMessageScanner(resp.Body)
 	for scanner.Scan() {
 		if sessionCtx.Err() != nil {
 			break
 		}
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
 			continue
 		}
 		var msg Message
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
-			return err
+		if err := json.Unmarshal(line, &msg); err != nil {
+			cancelSession()
+			return errors.Join(err, executions.Wait())
+		}
+		if msg.Type == "cancel" && msg.Cancel != nil {
+			executions.cancelCall(msg.Cancel.TaskID)
+			continue
 		}
 		if msg.Type == "ping" && msg.Ping != nil {
 			if _, err := time.Parse(time.RFC3339Nano, msg.Ping.SentAt); err == nil {
@@ -391,10 +408,10 @@ func (c *TaskClient) runStreamSession(ctx context.Context, ready func(string)) e
 		}
 		lastReceived.Store(time.Now().UnixNano())
 		ready("ndjson")
-		task := *msg.Task
-		executions.Start(func(taskCtx context.Context) error {
-			return c.handleTaskMessage(taskCtx, task, update)
-		})
+		if err := executions.submit(*msg.Task); err != nil {
+			cancelSession()
+			return errors.Join(err, executions.Wait())
+		}
 	}
 	scanErr := scanner.Err()
 	cancelSession()
@@ -515,7 +532,7 @@ func (c *TaskClient) runSSESession(ctx context.Context, ready func(string)) erro
 		return streamStatusError{statusCode: resp.StatusCode, status: resp.Status}
 	}
 
-	executions := newTaskExecutionGroup(ctx, cancelSession)
+	executions := newTaskExecutionGroup(ctx, cancelSession, c.handleTaskMessage, c.postUpdate)
 	scanner := newTaskMessageScanner(resp.Body)
 	eventName := ""
 	dataLines := make([]string, 0, 1)
@@ -533,9 +550,10 @@ func (c *TaskClient) runSSESession(ctx context.Context, ready func(string)) erro
 				}
 				if validTask(task) {
 					ready("sse")
-					executions.Start(func(taskCtx context.Context) error {
-						return c.handleTaskMessage(taskCtx, task, c.postUpdate)
-					})
+					if err := executions.submit(task); err != nil {
+						cancelSession()
+						return errors.Join(err, executions.Wait())
+					}
 				}
 			}
 			eventName = ""
@@ -571,58 +589,6 @@ func (c *TaskClient) runSSESession(ctx context.Context, ready func(string)) erro
 		return scanErr
 	}
 	return nil
-}
-
-type taskExecutionGroup struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	slots  chan struct{}
-
-	wg       sync.WaitGroup
-	errMu    sync.Mutex
-	firstErr error
-}
-
-func newTaskExecutionGroup(ctx context.Context, cancel context.CancelFunc) *taskExecutionGroup {
-	return &taskExecutionGroup{
-		ctx:    ctx,
-		cancel: cancel,
-		slots:  make(chan struct{}, maxConcurrentTaskExecutions),
-	}
-}
-
-func (g *taskExecutionGroup) Start(run func(context.Context) error) {
-	if g == nil || run == nil {
-		return
-	}
-	g.wg.Add(1)
-	go func() {
-		defer g.wg.Done()
-		select {
-		case g.slots <- struct{}{}:
-			defer func() { <-g.slots }()
-		case <-g.ctx.Done():
-			return
-		}
-		if err := run(g.ctx); err != nil && g.ctx.Err() == nil {
-			g.errMu.Lock()
-			if g.firstErr == nil {
-				g.firstErr = err
-				g.cancel()
-			}
-			g.errMu.Unlock()
-		}
-	}()
-}
-
-func (g *taskExecutionGroup) Wait() error {
-	if g == nil {
-		return nil
-	}
-	g.wg.Wait()
-	g.errMu.Lock()
-	defer g.errMu.Unlock()
-	return g.firstErr
 }
 
 func writeTaskStreamPayload(ctx context.Context, writer *io.PipeWriter, payload []byte) error {
@@ -711,7 +677,9 @@ func (c *TaskClient) handleTaskMessage(ctx context.Context, task TaskMessage, up
 		result map[string]any
 		err    error
 	)
-	if taskType == TaskTypePluginGenerationRevoke {
+	if taskType == TaskTypePluginCall && taskCtx.Err() != nil {
+		err = taskCtx.Err()
+	} else if taskType == TaskTypePluginGenerationRevoke {
 		revoker, _ := c.cfg.PluginCaller.(PluginGenerationRevoker)
 		result, err = HandlePluginGenerationRevokeTask(taskCtx, revoker, task)
 	} else if taskType == TaskTypePluginCall {
