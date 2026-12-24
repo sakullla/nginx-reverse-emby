@@ -1,43 +1,61 @@
 <template>
-  <div class="mcp-picker">
-    <div v-if="selectedList.length" class="mcp-picker__chips">
-      <span v-for="id in selectedList" :key="id" class="mcp-picker__chip">
+  <div class="mcp-picker" :data-testid="dataTestid">
+    <div v-if="selectedList.length && !actions" class="mcp-picker__chips">
+      <span v-for="id in selectedList.slice(0, chipLimit)" :key="id" class="mcp-picker__chip">
         <span class="mcp-picker__chip-label">{{ displayLabel(id) }}</span>
         <button
           type="button"
           class="mcp-picker__chip-remove"
           :disabled="disabled"
-          :aria-label="t('mcpCenter.grant.tagRemoveAria', { value: id })"
+          :aria-label="t('mcpCenter.grant.tagRemoveAria', { value: displayLabel(id) })"
           @click="toggleId(id)"
         >
           ×
         </button>
       </span>
+      <button
+        v-if="selectedList.length > 3"
+        type="button"
+        class="mcp-picker__chip mcp-picker__expand"
+        :aria-expanded="chipLimit > 3"
+        @click="chipLimit = chipLimit < selectedList.length ? chipLimit + 60 : 3"
+      >
+        {{ chipLimit < selectedList.length ? t('mcpCenter.grant.remaining', { count: selectedList.length - chipLimit }) : t('mcpCenter.grant.collapse') }}
+      </button>
     </div>
 
     <div v-if="loading" class="mcp-picker__status">
       {{ t('mcpCenter.grant.loadingOptions') }}
     </div>
 
-    <div v-else-if="visibleOptions.length" class="mcp-picker__box">
+    <div v-else class="mcp-picker__box">
       <div class="mcp-picker__search-bar">
         <BaseInput
           v-model="search"
           input-type="search"
           size="sm"
+          :aria-label="searchPlaceholder"
           :placeholder="searchPlaceholder || t('mcpCenter.grant.visualPickerSearch')"
         />
         <span class="mcp-picker__count">{{ t('mcpCenter.grant.selectedCount', { count: selectedList.length }) }}</span>
       </div>
 
-      <div v-if="filteredOptions.length" class="mcp-picker__list" role="listbox" aria-multiselectable="true">
+      <div class="mcp-picker__batch">
+        <BaseButton data-testid="mcp-picker-select-all" size="sm" variant="ghost" :disabled="disabled || !filteredOptions.length" @click="selectMatching">
+          {{ t('mcpCenter.grant.selectMatching', { count: filteredOptions.length }) }}
+        </BaseButton>
+        <BaseButton data-testid="mcp-picker-clear" size="sm" variant="ghost" :disabled="disabled || !selectedList.length" @click="emit('update:modelValue', [])">
+          {{ t('mcpCenter.grant.clear') }}
+        </BaseButton>
+      </div>
+      <div v-if="filteredOptions.length" class="mcp-picker__list" :class="{ 'mcp-picker__list--actions': actions }">
         <button
-          v-for="item in filteredOptions"
+          v-for="item in filteredOptions.slice(0, limit)"
           :key="item.id"
           type="button"
           class="mcp-picker__option"
           :class="{ 'mcp-picker__option--selected': isSelected(item.id) }"
-          :aria-selected="isSelected(item.id) ? 'true' : 'false'"
+          :aria-pressed="isSelected(item.id) ? 'true' : 'false'"
           :disabled="disabled"
           @click="toggleId(item.id)"
         >
@@ -45,7 +63,7 @@
           <span class="mcp-picker__option-main">
             <span class="mcp-picker__option-title">
               <strong>{{ item.label }}</strong>
-              <code class="mcp-picker__option-id">{{ numeric ? '#' + item.id : item.id }}</code>
+              <code v-if="!actions && item.id !== item.label" class="mcp-picker__option-id">{{ numeric ? '#' + item.id : item.id }}</code>
             </span>
             <span v-if="item.meta" class="mcp-picker__option-meta">{{ item.meta }}</span>
           </span>
@@ -53,40 +71,27 @@
             {{ item.statusLabel }}
           </BaseBadge>
         </button>
+        <BaseButton v-if="filteredOptions.length > limit" size="sm" variant="ghost" @click="limit += 80">{{ t('mcpCenter.grant.more') }}</BaseButton>
       </div>
       <div v-else class="mcp-picker__empty">{{ t('mcpCenter.grant.noMatches') }}</div>
-    </div>
-
-    <div class="mcp-picker__manual">
-      <span class="mcp-picker__manual-label">{{ t('mcpCenter.grant.manualMode') }}</span>
-      <BaseInput
-        :model-value="modelValue"
-        size="sm"
-        mono
-        :placeholder="manualPlaceholder"
-        :disabled="disabled"
-        :data-testid="dataTestid || undefined"
-        @update:model-value="$emit('update:modelValue', $event)"
-      />
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { BaseBadge, BaseInput } from '../base'
+import { computed, ref, watch } from 'vue'
+import { BaseBadge, BaseInput, BaseButton } from '../base'
 import { useI18n } from '../../i18n'
-import { splitList } from '../settings/mcpModel'
 
 const props = defineProps({
-  modelValue: { type: String, default: '' },
+  modelValue: { type: Array, default: () => [] },
   options: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
   numeric: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   restrictTo: { type: Array, default: null },
   searchPlaceholder: { type: String, default: '' },
-  manualPlaceholder: { type: String, default: '' },
+  actions: { type: Boolean, default: false },
   dataTestid: { type: String, default: '' }
 })
 
@@ -94,7 +99,10 @@ const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
 const search = ref('')
 
-const selectedList = computed(() => splitList(props.modelValue))
+const chipLimit = ref(3)
+const limit = ref(80)
+watch(search, () => { limit.value = 80 })
+const selectedList = computed(() => props.modelValue)
 const selectedSet = computed(() => new Set(selectedList.value))
 
 const optionMap = computed(() => {
@@ -123,7 +131,7 @@ const filteredOptions = computed(() => {
       return text.includes(needle)
     })
     : visibleOptions.value
-  return list.slice(0, 60)
+  return list
 })
 
 function isSelected(id) {
@@ -136,13 +144,18 @@ function displayLabel(id) {
   return props.numeric ? `${hit.label} (#${id})` : `${hit.label} (${id})`
 }
 
+function selectMatching() {
+  const ids = filteredOptions.value.map((item) => String(item.id))
+  emit('update:modelValue', [...new Set([...selectedList.value, ...ids])])
+}
+
 function toggleId(rawId) {
   if (props.disabled) return
   const id = String(rawId)
   const next = isSelected(id)
     ? selectedList.value.filter((item) => item !== id)
     : [...selectedList.value, id]
-  emit('update:modelValue', next.join(', '))
+  emit('update:modelValue', next)
 }
 </script>
 
@@ -171,6 +184,12 @@ function toggleId(rawId) {
   color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
+}
+
+.mcp-picker__expand {
+  border: 0;
+  cursor: pointer;
+  min-height: 1.5rem;
 }
 
 .mcp-picker__chip-label {
@@ -265,7 +284,7 @@ function toggleId(rawId) {
 }
 
 .mcp-picker__option--selected {
-  background: var(--color-primary-50);
+  background: var(--color-primary-subtle);
 }
 
 .mcp-picker__check {
@@ -323,14 +342,29 @@ function toggleId(rawId) {
   color: var(--color-text-muted);
 }
 
-.mcp-picker__manual {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
+.mcp-picker__batch {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 0 var(--space-1);
 }
 
-.mcp-picker__manual-label {
-  font-size: var(--text-2xs);
-  color: var(--color-text-tertiary);
+.mcp-picker__chips {
+  max-height: 8rem;
+  overflow-y: auto;
+}
+
+.mcp-picker__list--actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  max-height: none;
+}
+
+.mcp-picker__option {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-picker__chip-remove {
+  flex: none;
 }
 </style>

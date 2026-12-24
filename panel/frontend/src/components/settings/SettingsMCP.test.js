@@ -12,31 +12,23 @@ import {
   buildClientConfig,
   buildEnvExportCommand,
   checkMcp,
-  deriveBoundariesFromServices,
   grantDraft,
   grantInput,
   isGrantNarrowing,
   mcpTemplate,
-  validateDestinationEntry,
-  validateDomainEntry,
-  validateGrant,
-  validatePortEntry
+  validateGrant
 } from './mcpModel'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const admin = vi.hoisted(() => vi.fn())
 const fetchServicesPage = vi.hoisted(() => vi.fn())
 const fetchAgentOptions = vi.hoisted(() => vi.fn())
-const fetchResourceGroups = vi.hoisted(() => vi.fn())
 const permission = vi.hoisted(() => vi.fn())
 
 vi.mock('../../api', () => ({
   mcpAdmin: admin,
   fetchServicesPage,
   fetchAgentOptions
-}))
-vi.mock('../../api/access', () => ({
-  fetchResourceGroups
 }))
 vi.mock('../../context/useAccessControl', () => ({
   useAccessControl: () => ({ actor: { value: {} }, can: permission })
@@ -75,11 +67,6 @@ const SAMPLE_AGENTS = [
   { id: 'edge-1', name: 'HK Edge', status: 'online', address: '203.0.113.10' }
 ]
 
-const SAMPLE_GROUPS = [
-  { id: 'default', name: 'Default Group', description: 'Primary resources' },
-  { id: 'media-grp', name: 'Media Group', description: 'Media services' }
-]
-
 const SAMPLE_AUDIT = [
   {
     id: 'aud_1',
@@ -103,7 +90,6 @@ const SAMPLE_AUDIT = [
 function stubPickerDefaults() {
   fetchServicesPage.mockResolvedValue({ items: SAMPLE_SERVICES, total: SAMPLE_SERVICES.length })
   fetchAgentOptions.mockResolvedValue({ items: SAMPLE_AGENTS, total: SAMPLE_AGENTS.length })
-  fetchResourceGroups.mockResolvedValue(SAMPLE_GROUPS)
 }
 
 const RouterLinkStub = {
@@ -193,11 +179,11 @@ describe('MCP access', () => {
       input.dispatchEvent(new Event('input'))
     }
     enter('name', 'Local Codex')
-    enter('service_ids', '2, 3')
+    document.querySelector('[data-testid="mcp-preset-readonly"]').click()
     document.querySelector('[data-testid="mcp-grant-save"]').click()
     await flushPromises()
 
-    expect(client).toMatchObject({ name: 'Local Codex', actions: ['read'], service_ids: [2, 3] })
+    expect(client).toMatchObject({ name: 'Local Codex', actions: ['read'], resource_scope: 'all', service_ids: [] })
     expect(document.body.textContent).toContain('fake-value-for-this-test')
     expect(wrapper.get('[data-testid="mcp-template"]').text()).not.toContain('fake-value-for-this-test')
     expect(document.querySelector('[data-testid="mcp-issued-config"]').textContent).not.toContain('fake-value-for-this-test')
@@ -223,7 +209,7 @@ describe('MCP access', () => {
     expect(wrapper.find('[data-testid="mcp-revoke"]').exists()).toBe(false)
   })
 
-  it('supports 7-client setup wizard, 23-tool catalog filtering and auto-filling grant boundaries from services', async () => {
+  it('supports client setup, catalog filtering, multi-select across searches and resource restrictions', async () => {
     permission.mockReturnValue(true)
     stubPickerDefaults()
     let submitted = null
@@ -240,9 +226,18 @@ describe('MCP access', () => {
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="beginner-tip"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-status-badge"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-hero-card"] [data-testid="command-snippet"]').text()).toContain('claude mcp add')
+    for (const name of ['connect', 'catalog', 'audit']) {
+      const toggle = wrapper.get(`[data-testid="mcp-${name}-toggle"]`)
+      expect(toggle.element.parentElement.open).toBe(false)
+      toggle.element.click()
+      expect(toggle.element.parentElement.open).toBe(true)
+    }
+
+    // A denied clipboard write leaves a visible, manually selectable snippet.
+    await wrapper.get('[data-testid="mcp-template-copy"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-connect-wizard"] [role="alert"]').text()).toMatch(/手动复制|manually/)
+    expect(wrapper.get('[data-testid="mcp-template"]').text()).toContain('/mcp')
 
     // Switch through wizard client tabs
     for (const spec of WIZARD_CLIENTS) {
@@ -270,7 +265,6 @@ describe('MCP access', () => {
     expect(wrapper.find('[data-testid="mcp-tool-certificates_list"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(false)
 
-    // Open grant builder, apply diagnostics preset, select service 1, auto-fill boundaries, choose 7d expiry
     await wrapper.get('[data-testid="mcp-add"]').trigger('click')
     await flushPromises()
 
@@ -278,16 +272,30 @@ describe('MCP access', () => {
     nameInput.value = 'Diag Bot'
     nameInput.dispatchEvent(new Event('input'))
 
-    document.querySelector('[data-testid="mcp-preset-diagnostics"]').click()
+    const get = (id) => document.querySelector(`[data-testid="mcp-${id}"]`)
+    get('preset-custom').click()
     await flushPromises()
-
-    const svcInput = document.querySelector('[data-testid="mcp-service_ids"] input')
-    svcInput.value = '1'
-    svcInput.dispatchEvent(new Event('input'))
+    get('scope-selected').click()
     await flushPromises()
-
-    document.querySelector('[data-testid="mcp-autofill-boundaries"]').click()
+    get('grant-save').click()
     await flushPromises()
+    expect(submitted).toBeNull()
+    const search = get('service_ids').querySelector('input')
+    for (const value of ['Emby', 'Minecraft']) {
+      search.value = value
+      search.dispatchEvent(new Event('input'))
+      await flushPromises()
+      get('service_ids').querySelector('[data-testid="mcp-picker-select-all"]').click()
+      await flushPromises()
+    }
+    expect(get('service_ids').querySelectorAll('.mcp-picker__chip')).toHaveLength(2)
+    get('service_ids').querySelectorAll('.mcp-picker__chip-remove')[1].click()
+    get('agent_ids').querySelector('[data-testid="mcp-picker-select-all"]').click()
+    get('actions').querySelector('[data-testid="mcp-picker-clear"]').click()
+    await flushPromises()
+    get('actions').querySelector('.mcp-picker__option').click()
+    await flushPromises()
+    expect(get('actions').querySelectorAll('[aria-pressed="true"]')).toHaveLength(1)
 
     // Choose 7d expiry preset
     document.querySelector('[data-testid="mcp-expiry-presets"] [data-value="d7"]').click()
@@ -298,12 +306,10 @@ describe('MCP access', () => {
 
     expect(submitted).toMatchObject({
       name: 'Diag Bot',
-      actions: ['read', 'logs', 'diagnose', 'preview'],
+      actions: ['read'],
+      resource_scope: 'selected',
       service_ids: [1],
-      agent_ids: ['local', 'edge-1'],
-      domains: ['media.example.com'],
-      ports: ['8443'],
-      destinations: ['127.0.0.1:8096', '[2001:db8::1]:8096']
+      agent_ids: ['local', 'edge-1']
     })
     expect(submitted.expires_at).toBeTruthy()
   })
@@ -334,59 +340,56 @@ describe('MCP access', () => {
     expect(drawer.querySelector('[data-testid="mcp-audit-detail-restore"]')).toBeTruthy()
   })
 
-  it('requires explicit groups, nodes, targets and domains or ports for creation', () => {
-    const draft = grantDraft()
-    Object.assign(draft, { name: 'Test', service_ids: '2', actions: ['create'] })
-    expect(validateGrant(grantInput(draft), true)).toMatch(/group/)
-    draft.resource_groups = 'default'
-    expect(validateGrant(grantInput(draft), true)).toMatch(/nodes/)
-    Object.assign(draft, { agent_ids: 'edge-1', domains: '*.example.com', destinations: '127.0.0.1:8080' })
-    expect(validateGrant(grantInput(draft), true)).toBe('')
-    expect(mcpTemplate('https://panel.example.com/mcp')).toContain('bearer_token_env_var = "NRE_MCP_TOKEN"')
+  it('issues all permitted actions by default with no resource lookups and preserves a failed draft', async () => {
+    permission.mockReturnValue(true)
+    const attempts = []
+    admin.mockImplementation(async (path, options) => {
+      if (path === 'settings') return { enabled: true, actions: ALL_ACTIONS }
+      if (path === 'clients' && options?.method === 'POST') {
+        attempts.push(options.data)
+        if (attempts.length === 1) throw new Error('try again')
+        return { token: 'example-only' }
+      }
+      return { items: [], total: 0 }
+    })
+    wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    await flushPromises()
+    const save = document.querySelector('[data-testid="mcp-grant-save"]')
+    save.click()
+    save.click()
+    await flushPromises()
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0]).toMatchObject({ actions: ALL_ACTIONS, resource_scope: 'all', service_ids: [], agent_ids: [] })
+    expect(attempts[0].name).toBeTruthy()
+    expect(attempts[0]).not.toHaveProperty('resource_groups')
+    expect(fetchServicesPage).not.toHaveBeenCalled()
+    expect(fetchAgentOptions).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="mcp-name"] input').value).toBe(attempts[0].name)
+    save.click()
+    await flushPromises()
+    expect(attempts[1]).toEqual(attempts[0])
+    expect(document.querySelector('[data-testid="mcp-issued"]')).toBeTruthy()
   })
 
-  it('validates domain, port, destination syntax, service boundary derivation (including offset port range), and restriction narrowing', () => {
-    expect(validateDomainEntry('media.example.com')).toBe(true)
-    expect(validateDomainEntry('*.example.com')).toBe(true)
-    expect(validateDomainEntry('127.0.0.1')).toBe(false)
-
-    expect(validatePortEntry('8096')).toBe(true)
-    expect(validatePortEntry('8000-8100')).toBe(true)
-    expect(validatePortEntry('9000-8000')).toBe(false)
-    expect(validatePortEntry('70000')).toBe(false)
-
-    expect(validateDestinationEntry('127.0.0.1:8096')).toBe(true)
-    expect(validateDestinationEntry('10.0.0.0/24:8000-8100')).toBe(true)
-    expect(validateDestinationEntry('[2001:db8::1]:8096')).toBe(true)
-    expect(validateDestinationEntry('not-a-dest')).toBe(false)
-
-    const derived = deriveBoundariesFromServices(SAMPLE_SERVICES)
-    expect(derived.agent_ids).toEqual(['local', 'edge-1'])
-    expect(derived.resource_groups).toEqual(['media-grp'])
-    expect(derived.domains).toEqual(['media.example.com'])
-    expect(derived.ports).toEqual(['8443', '25565-25570'])
-    expect(derived.destinations).toEqual(['127.0.0.1:8096', '[2001:db8::1]:8096', '10.0.0.15:25565'])
-
-    const derivedOffset = deriveBoundariesFromServices([
-      {
-        id: 9,
-        kind: 'port',
-        entry_agent_id: 'edge-1',
-        entry: { protocol: 'tcp', listen_port: 25565, listen_port_end: 25570, backend_port_mode: 'offset' },
-        backends: [
-          { host: '10.0.0.15', port: 25565 },
-          { host: '10.0.0.16', port: 65533 }
-        ]
-      }
-    ])
-    expect(derivedOffset.ports).toEqual(['25565-25570'])
-    expect(derivedOffset.destinations).toEqual(['10.0.0.15:25565-25570', '10.0.0.16:65533-65535'])
+  it('distinguishes dynamic scope, pinned services, selected nodes and narrowing', () => {
+    const draft = grantDraft()
+    draft.name = 'Test'
+    expect(validateGrant(grantInput(draft), true)).toBe('')
+    draft.resource_scope = 'selected'
+    expect(validateGrant(grantInput(draft), true)).toMatch(/Select/)
+    draft.agent_ids = ['local']
+    expect(validateGrant(grantInput(draft), true)).toBe('')
+    draft.service_ids = ['1']
+    expect(validateGrant(grantInput(draft), true)).toMatch(/creation/)
+    expect(mcpTemplate('https://panel.example.com/mcp')).toContain('bearer_token_env_var = "NRE_MCP_TOKEN"')
 
     const baseClient = {
       name: 'Ops',
       actions: ['read', 'diagnose'],
       service_ids: [1, 2],
-      resource_groups: ['default'],
+      resource_scope: 'selected',
       agent_ids: ['local', 'edge-1'],
       domains: ['media.example.com'],
       ports: [],
@@ -557,7 +560,6 @@ describe('MCP access', () => {
       ],
       total: 2
     })
-    fetchResourceGroups.mockResolvedValue(SAMPLE_GROUPS)
 
     const readOnlyClient = {
       id: 'cli_ro_empty_agents',
@@ -566,7 +568,7 @@ describe('MCP access', () => {
       actions: ['read'],
       effective_actions: ['read'],
       service_ids: [],
-      resource_groups: ['default'],
+      resource_scope: 'all',
       agent_ids: [],
       domains: [],
       ports: [],
@@ -583,15 +585,15 @@ describe('MCP access', () => {
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
 
-    // Create mode: partial failure shows fallback notice, and online:true with status:'pending' renders Online
     await wrapper.get('[data-testid="mcp-add"]').trigger('click')
     await flushPromises()
     const drawer = document.querySelector('[data-testid="mcp-grant-drawer"]')
-    expect(drawer.textContent).toMatch(/部分可选资源未能加载|Some resource lists could not be loaded/)
-
-    // Apply diagnostics preset to reveal agent picker
-    document.querySelector('[data-testid="mcp-preset-diagnostics"]').click()
+    drawer.querySelector('[data-testid="mcp-preset-custom"]').click()
     await flushPromises()
+    drawer.querySelector('[data-testid="mcp-scope-selected"]').click()
+    await flushPromises()
+    expect(drawer.querySelector('[data-testid="mcp-reload"]')).toBeTruthy()
+    expect(drawer.querySelector('[data-testid="mcp-grant-save"]').disabled).toBe(true)
     const agentOptions = [...drawer.querySelectorAll('.mcp-picker__option')]
     const syncingOption = agentOptions.find((el) => el.textContent.includes('Edge Syncing'))
     expect(syncingOption).toBeTruthy()
@@ -603,13 +605,42 @@ describe('MCP access', () => {
     await wrapper.get('[data-testid="mcp-restrict"]').trigger('click')
     await flushPromises()
     const restrictDrawer = document.querySelector('[data-testid="mcp-grant-drawer"]')
-    // Expand optional Network boundaries section
-    const advBtn = [...restrictDrawer.querySelectorAll('button')].find((btn) => /高级|Advanced/.test(btn.textContent))
-    expect(advBtn).toBeTruthy()
-    advBtn.click()
+    restrictDrawer.querySelector('[data-testid="mcp-scope-selected"]').click()
     await flushPromises()
-    const agentPickerWrap = restrictDrawer.querySelector('[data-testid="mcp-agent_ids"]').closest('.mcp-picker')
-    expect(agentPickerWrap.querySelectorAll('.mcp-picker__option')).toHaveLength(0)
+    fetchServicesPage.mockResolvedValue({ items: SAMPLE_SERVICES, total: 2 })
+    restrictDrawer.querySelector('[data-testid="mcp-reload"]').click()
+    await flushPromises()
+    const agentPickerWrap = restrictDrawer.querySelector('[data-testid="mcp-agent_ids"]')
+    expect(agentPickerWrap.querySelectorAll('.mcp-picker__option')).toHaveLength(2)
+    expect(restrictDrawer.querySelector('[data-testid="mcp-grant-save"]').disabled).toBe(false)
+  })
+
+  it('loads all pages and blocks stale or empty selections without widening access', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    const pinned = { id: 'cli_pinned', name: 'Pinned', resource_scope: 'selected', service_ids: [2, 99], actions: ['read'] }
+    fetchServicesPage.mockImplementation(async ({ page }) => ({ total: 2, items: [SAMPLE_SERVICES[page - 1]] }))
+    admin.mockImplementation(async (path) => path === 'settings'
+      ? { enabled: true, actions: ALL_ACTIONS }
+      : { items: path === 'clients' ? [pinned] : [], total: 0 })
+    wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-restrict"]').trigger('click')
+    await flushPromises()
+    const save = document.querySelector('[data-testid="mcp-grant-save"]')
+    const picker = document.querySelector('[data-testid="mcp-service_ids"]')
+    expect(fetchServicesPage).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('[data-testid="mcp-scope-all"]').disabled).toBe(true)
+    expect(picker.textContent).toContain('Minecraft')
+    expect(save.disabled).toBe(true)
+    picker.querySelectorAll('.mcp-picker__chip-remove')[1].click()
+    await flushPromises()
+    expect(save.disabled).toBe(false)
+    picker.querySelector('[data-testid="mcp-picker-clear"]').click()
+    await flushPromises()
+    save.click()
+    await flushPromises()
+    expect(admin).not.toHaveBeenCalledWith('clients/cli_pinned', expect.objectContaining({ method: 'PATCH' }))
   })
 
   it('blocks expanding scope in restrict mode and validates audit filters', async () => {
@@ -622,7 +653,7 @@ describe('MCP access', () => {
       actions: ['read'],
       effective_actions: ['read'],
       service_ids: [1],
-      resource_groups: ['default'],
+      resource_scope: 'selected',
       agent_ids: ['local'],
       domains: ['media.example.com'],
       ports: [],
@@ -756,7 +787,7 @@ describe('SettingsMCP en-US zeroLeak', () => {
               actions: ['read', 'diagnose'],
               effective_actions: ['read', 'diagnose'],
               service_ids: [1],
-              resource_groups: ['default'],
+              resource_scope: 'selected',
               agent_ids: ['local'],
               domains: ['media.example.com'],
               ports: [],
@@ -790,9 +821,6 @@ describe('SettingsMCP en-US zeroLeak', () => {
     const nameInput = document.querySelector('[data-testid="mcp-name"] input')
     nameInput.value = 'En Bot'
     nameInput.dispatchEvent(new Event('input'))
-    const svcInput = document.querySelector('[data-testid="mcp-service_ids"] input')
-    svcInput.value = '1'
-    svcInput.dispatchEvent(new Event('input'))
     document.querySelector('[data-testid="mcp-grant-save"]').click()
     await flushPromises()
     expect(collectLeakedChinese(document.body)).toEqual([])

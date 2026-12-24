@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -129,7 +128,10 @@ func TestIntegrationMCPEmbeddedAgent(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	frontend := fmt.Sprintf("http://localhost:%d", port)
-	grant := m.Grant{Name: "integration", RequestsPerMinute: 200, Actions: []string{m.Read, m.Create, m.Update, m.Restore}, ResourceGroups: []string{"default"}, AgentIDs: []string{cfg.LocalAgentID}, Domains: []string{"localhost"}, Ports: []string{fmt.Sprint(port)}, Destinations: []string{strings.TrimPrefix(first.URL, "http://"), strings.TrimPrefix(second.URL, "http://")}}
+	grant := m.Grant{Name: "integration", ResourceScope: m.ResourceScopeAll}
+	for _, action := range admin("GET", "mcp/settings", nil)["actions"].([]any) {
+		grant.Actions = append(grant.Actions, action.(string))
+	}
 	issued := admin("POST", "mcp/clients", grant)
 	token := issued["token"].(string)
 	connect := func(token string) *mcp.ClientSession {
@@ -176,7 +178,7 @@ func TestIntegrationMCPEmbeddedAgent(t *testing.T) {
 		state := call("service_get", map[string]any{"service_id": id})
 		t.Fatalf("wanted %s, got %s, state %v", want, last, state)
 	}
-	args := map[string]any{"request_id": "first", "config": map[string]any{"kind": "web", "name": "first", "entry_agent_id": cfg.LocalAgentID, "resource_group_id": "default", "frontend_url": frontend, "backends": []m.Target{{URL: first.URL}}, "path_mode": "direct"}}
+	args := map[string]any{"request_id": "first", "config": map[string]any{"kind": "web", "name": "first", "entry_agent_id": cfg.LocalAgentID, "frontend_url": frontend, "backends": []m.Target{{URL: first.URL}}, "path_mode": "direct"}}
 	created := call("service_create", args)
 	probe("first", created.ServiceID)
 	_ = session.Close()
@@ -252,7 +254,7 @@ func TestIntegrationMCPEmbeddedAgent(t *testing.T) {
 	if otherID == 0 {
 		t.Fatal("missing migrated service")
 	}
-	viewer := admin("POST", "mcp/clients", m.Grant{Name: "viewer", ServiceIDs: []int{created.ServiceID}})
+	viewer := admin("POST", "mcp/clients", m.Grant{Name: "viewer", ResourceScope: m.ResourceScopeSelected, Actions: []string{m.Read}, ServiceIDs: []int{created.ServiceID}})
 	read := connect(viewer["token"].(string))
 	defer read.Close()
 	tools, err := read.ListTools(t.Context(), nil)

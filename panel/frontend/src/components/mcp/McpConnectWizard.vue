@@ -37,6 +37,7 @@
               {{ copied ? t('common.copied') : t('common.copy') }}
             </BaseButton>
           </div>
+          <p v-if="copyFailed" role="alert">{{ t('mcpCenter.copyError') }}</p>
           <pre class="mcp-wizard__pre" data-testid="mcp-template"><code>{{ snippet }}</code></pre>
         </div>
 
@@ -85,6 +86,7 @@ const props = defineProps({
 
 const { t } = useI18n()
 const activeClient = ref('claude-code')
+const copyFailed = ref(false)
 const copied = ref(false)
 let resetTimer = null
 
@@ -111,7 +113,9 @@ const currentClientMeta = computed(() => {
 const snippet = computed(() => buildClientConfig(activeClient.value, props.endpoint))
 
 async function copySnippet() {
-  const result = await copyText(snippet.value)
+  const result = await copyText(snippet.value).catch(() => null)
+  copyFailed.value = !result?.ok
+  copied.value = false
   if (result?.ok) {
     copied.value = true
     clearTimeout(resetTimer)

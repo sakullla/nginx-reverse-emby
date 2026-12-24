@@ -70,6 +70,7 @@
                 {{ copiedPromptId === prompt.id ? t('mcpCenter.catalog.copiedPrompt') : t('mcpCenter.catalog.copyPrompt') }}
               </BaseButton>
             </div>
+            <p v-if="failedPromptId === prompt.id" role="alert">{{ t('mcpCenter.copyError') }}</p>
             <p class="mcp-catalog__prompt-summary">{{ prompt.desc }}</p>
             <blockquote class="mcp-catalog__prompt-body">{{ prompt.body }}</blockquote>
           </article>
@@ -94,6 +95,7 @@ const { t } = useI18n()
 const category = ref('all')
 const search = ref('')
 const copiedPromptId = ref('')
+const failedPromptId = ref('')
 let resetTimer = null
 
 const counts = computed(() => {
@@ -149,7 +151,9 @@ const promptStarters = computed(() =>
 )
 
 async function copyPrompt(prompt) {
-  const result = await copyText(prompt.body)
+  const result = await copyText(prompt.body).catch(() => null)
+  failedPromptId.value = result?.ok ? '' : prompt.id
+  copiedPromptId.value = ''
   if (result?.ok) {
     copiedPromptId.value = prompt.id
     clearTimeout(resetTimer)

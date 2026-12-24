@@ -106,7 +106,11 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 	switch {
 	case path == "settings" && method == http.MethodGet:
 		enabled, err := s.Enabled(ctx)
-		return map[string]any{"enabled": enabled, "actions": actions, "endpoint": "/mcp", "tools": toolCatalogSummary()}, err
+		if err != nil {
+			return nil, err
+		}
+		allowed, err := s.backend.AllowedActions(ctx, Client{IssuerID: actor})
+		return map[string]any{"enabled": enabled, "actions": intersection(actions, allowed), "endpoint": "/mcp", "tools": toolCatalogSummary()}, err
 	case path == "settings" && method == http.MethodPut:
 		var input struct {
 			Enabled *bool `json:"enabled"`

@@ -44,10 +44,17 @@ type Backend interface {
 	Execute(context.Context, Client, Call) (Result, error)
 }
 
-// Grant defines upper bounds. A non-empty service or group selection is
-// required for existing-service access. When both are set they intersect.
-// Creation is independent of access to the resulting service.
+// ResourceScopeAll follows the issuer's live access. ResourceScopeSelected
+// intersects nonempty node and service filters. Neither grants any action.
+const (
+	ResourceScopeAll      = "all"
+	ResourceScopeSelected = "selected"
+)
+
+// Grant defines upper bounds. Explicit resource scopes and network allowlists
+// are mutually exclusive so a restriction can never be silently ignored.
 type Grant struct {
+	ResourceScope     string     `json:"resource_scope,omitempty"`
 	Name              string     `json:"name"`
 	Actions           []string   `json:"actions"`
 	ServiceIDs        []int      `json:"service_ids"`
@@ -72,11 +79,13 @@ type Client struct {
 	RevokedAt        *time.Time     `json:"revoked_at,omitempty"`
 }
 
-func (c Client) Allows(action string) bool  { return slices.Contains(c.Actions, action) }
-func (c Client) AllowsAgent(id string) bool { return slices.Contains(c.AgentIDs, id) }
+func (c Client) Allows(action string) bool { return slices.Contains(c.Actions, action) }
+func (c Client) AllowsAgent(id string) bool {
+	return plain(id, 128) && id != "*" && ((c.dynamicTargets() && len(c.AgentIDs) == 0) || slices.Contains(c.AgentIDs, id))
+}
 func (c Client) AllowsGroup(id string) bool { return slices.Contains(c.ResourceGroups, id) }
 func (c Client) AllowsService(id int, group string) bool {
-	return id > 0 && (len(c.ServiceIDs) > 0 || len(c.ResourceGroups) > 0) &&
+	return id > 0 && (c.dynamicTargets() || len(c.ServiceIDs) > 0 || len(c.ResourceGroups) > 0) &&
 		(len(c.ServiceIDs) == 0 || slices.Contains(c.ServiceIDs, id)) &&
 		(len(c.ResourceGroups) == 0 || c.AllowsGroup(group))
 }
@@ -119,20 +128,19 @@ type Call struct {
 // Unspecified fields in updates keep existing values. No opaque options,
 // secrets, arbitrary headers or raw HTTP requests enter this contract.
 type ServiceConfig struct {
-	Kind            string    `json:"kind,omitempty"`
-	Name            *string   `json:"name,omitempty"`
-	Tags            *[]string `json:"tags,omitempty"`
-	ResourceGroupID string    `json:"resource_group_id,omitempty"`
-	EntryAgentID    string    `json:"entry_agent_id,omitempty"`
-	ServiceAgentID  string    `json:"service_agent_id,omitempty"`
-	FrontendURL     string    `json:"frontend_url,omitempty"`
-	Protocol        string    `json:"protocol,omitempty"`
-	ListenPort      int       `json:"listen_port,omitempty"`
-	ListenPortEnd   int       `json:"listen_port_end,omitempty"`
-	Backends        []Target  `json:"backends,omitempty"`
-	Strategy        string    `json:"strategy,omitempty"`
-	PathMode        string    `json:"path_mode,omitempty"`
-	CutoverMode     string    `json:"cutover_mode,omitempty"`
+	Kind           string    `json:"kind,omitempty"`
+	Name           *string   `json:"name,omitempty"`
+	Tags           *[]string `json:"tags,omitempty"`
+	EntryAgentID   string    `json:"entry_agent_id,omitempty"`
+	ServiceAgentID string    `json:"service_agent_id,omitempty"`
+	FrontendURL    string    `json:"frontend_url,omitempty"`
+	Protocol       string    `json:"protocol,omitempty"`
+	ListenPort     int       `json:"listen_port,omitempty"`
+	ListenPortEnd  int       `json:"listen_port_end,omitempty"`
+	Backends       []Target  `json:"backends,omitempty"`
+	Strategy       string    `json:"strategy,omitempty"`
+	PathMode       string    `json:"path_mode,omitempty"`
+	CutoverMode    string    `json:"cutover_mode,omitempty"`
 }
 
 type Target struct {

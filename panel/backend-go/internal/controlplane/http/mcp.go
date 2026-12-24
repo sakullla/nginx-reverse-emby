@@ -181,6 +181,24 @@ func (b *mcpBackend) BindGrant(ctx context.Context, issuer string, g m.Grant) (m
 			return nil, m.ErrForbidden
 		}
 	}
+	if g.ResourceScope == m.ResourceScopeSelected && len(g.AgentIDs) > 0 {
+		if b.d.AgentService == nil {
+			return nil, m.ErrUnavailable
+		}
+		list, err := b.d.AgentService.List(ctx)
+		if err != nil {
+			return nil, m.ErrUnavailable
+		}
+		available := make(map[string]bool, len(list))
+		for _, agent := range list {
+			available[agent.ID] = true
+		}
+		for _, id := range g.AgentIDs {
+			if !available[id] {
+				return nil, m.ErrForbidden
+			}
+		}
+	}
 	for _, agent := range g.AgentIDs {
 		if _, err := b.group(ctx, a, c, "agent", agent); err != nil {
 			return nil, err
@@ -282,7 +300,7 @@ func (b *mcpBackend) Authorize(ctx context.Context, c m.Client, call m.Call) err
 	if !c.Allows(call.Action) || !a.Has(authz.PermissionSystemAdmin) {
 		return m.ErrForbidden
 	}
-	if call.ReceiptAction == m.Create {
+	if call.ReceiptAction == m.Create && c.ResourceScope == "" {
 		c.ServiceIDs = nil
 	}
 	if call.ServiceID > 0 {
@@ -306,12 +324,8 @@ func (b *mcpBackend) Authorize(ctx context.Context, c m.Client, call m.Call) err
 			if id == "" {
 				continue
 			}
-			g, err := b.group(ctx, a, c, "agent", id)
-			if err != nil {
+			if _, err := b.group(ctx, a, c, "agent", id); err != nil {
 				return err
-			}
-			if id == cfg.EntryAgentID && cfg.ResourceGroupID != "" && g != cfg.ResourceGroupID {
-				return m.ErrForbidden
 			}
 		}
 	}

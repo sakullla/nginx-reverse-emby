@@ -45,7 +45,7 @@ func toolCatalog() map[string]toolSpec {
 	target := object(schema{"host": text, "port": number, "url": schema{"type": "string", "maxLength": 2048, "minLength": 1}})
 	config := object(schema{
 		"kind": kind, "name": text, "tags": schema{"type": "array", "items": text, "maxItems": 64},
-		"resource_group_id": id, "entry_agent_id": id, "service_agent_id": id,
+		"entry_agent_id": id, "service_agent_id": id,
 		"frontend_url": text, "listen_port": number, "listen_port_end": number,
 		"protocol": schema{"type": "string", "enum": []string{"tcp", "udp", "tcp_udp"}},
 		"backends": schema{"type": "array", "minItems": 1, "maxItems": 100, "items": target},
@@ -119,7 +119,7 @@ func toolCatalog() map[string]toolSpec {
 	add("telegram_bot_test", Diagnose, "Run a read-only getMe connectivity probe for a managed Telegram bot without changing configuration or sending messages.", "bot_id", "", false)
 	add("diagnosis_get", Diagnose, "Read diagnostic status for this service.", "service_id task_id", "", false)
 	add("service_preview", Preview, "Offline preview. Supply config for publish/update, or action and service_id for lifecycle actions. Return plan_token to bind the write to this plan.", "", "config service_id version action history_id", false)
-	add("service_create", Create, "Publish web or port. Include kind, resource_group_id, entry_agent_id, backends and frontend_url or protocol/listen_port.", "config", "", true)
+	add("service_create", Create, "Publish web or port. Include kind, entry_agent_id, backends and frontend_url or protocol/listen_port.", "config", "", true)
 	add("service_update", Update, "Update supplied fields only. Use service_migrate to move the entry.", "service_id config", "", true)
 	add("service_enable", Enable, "Enable an existing service.", "service_id", "", true)
 	add("service_disable", Disable, "Stop publishing. Active connections may end.", "service_id", "", true)

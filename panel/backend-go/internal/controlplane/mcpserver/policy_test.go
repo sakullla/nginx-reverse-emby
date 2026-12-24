@@ -130,7 +130,7 @@ func TestToolInputBoundaries(t *testing.T) {
 	if call, err := catalog["certificates_list"].parse([]byte(`{"status":"active","tag":"edge","service_id":7,"query":"example.com"}`)); err != nil || call.ServiceID != 7 {
 		t.Fatalf("valid certificates_list parse failed: %+v %v", call, err)
 	}
-	call, err := catalog["service_create"].parse([]byte(`{"request_id":"create-1","config":{"kind":"web","resource_group_id":"home","entry_agent_id":"local","frontend_url":"https://site.example","backends":[{"url":"http://media:8096"}]}}`))
+	call, err := catalog["service_create"].parse([]byte(`{"request_id":"create-1","config":{"kind":"web","entry_agent_id":"local","frontend_url":"https://site.example","backends":[{"url":"http://media:8096"}]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,32 +149,32 @@ func TestProjectionOmitsSensitiveMaterial(t *testing.T) {
 		"headers": []string{"marked"}, "notes": "marked", "private_key": "marked",
 		"agent_url": "https://agent.marked", "outbound_proxy_url": "http://proxy.marked",
 		"ddns_config": map[string]any{"api_token": "marked"}, "last_apply_message": "marked",
-		"certificate_pem": "-----BEGIN CERTIFICATE-----\nmarked\n-----END CERTIFICATE-----",
-		"private_key_pem": "-----BEGIN PRIVATE KEY-----\nmarked\n-----END PRIVATE KEY-----",
-		"channel_config":  map[string]any{"url": "https://hook.marked"},
-		"error_message":   "marked-error",
-		"bot_token":       "123456:marked-bot-token",
-		"webhook_secret":  "marked-webhook-secret",
-		"proxy_url":       "http://user:marked@proxy.internal:8080",
-		"proxy_summary":   "http://proxy.marked:8080",
-		"secret_ref":      "sec_marked",
-		"secret_fields":   []string{"marked"},
-		"secrets":         map[string]any{"bot_token": "marked"},
-		"chat_id":         "marked-chat-id",
+		"certificate_pem":  "-----BEGIN CERTIFICATE-----\nmarked\n-----END CERTIFICATE-----",
+		"private_key_pem":  "-----BEGIN PRIVATE KEY-----\nmarked\n-----END PRIVATE KEY-----",
+		"channel_config":   map[string]any{"url": "https://hook.marked"},
+		"error_message":    "marked-error",
+		"bot_token":        "123456:marked-bot-token",
+		"webhook_secret":   "marked-webhook-secret",
+		"proxy_url":        "http://user:marked@proxy.internal:8080",
+		"proxy_summary":    "http://proxy.marked:8080",
+		"secret_ref":       "sec_marked",
+		"secret_fields":    []string{"marked"},
+		"secrets":          map[string]any{"bot_token": "marked"},
+		"chat_id":          "marked-chat-id",
 		"allowed_user_ids": []string{"marked-user"},
 		"items": []any{
 			map[string]any{
 				"id": 1, "name": "https://example.invalid?a=marked", "raw": "marked",
-				"summary":    "-----BEGIN PRIVATE KEY-----marked",
-				"title":      "-----BEGIN CERTIFICATE-----\nmarked\n-----END CERTIFICATE-----",
-				"agent_id":   "edge-1", "platform": "linux-amd64", "capabilities": []string{"http_rules"},
+				"summary":  "-----BEGIN PRIVATE KEY-----marked",
+				"title":    "-----BEGIN CERTIFICATE-----\nmarked\n-----END CERTIFICATE-----",
+				"agent_id": "edge-1", "platform": "linux-amd64", "capabilities": []string{"http_rules"},
 				"current_revision": 3, "desired_revision": 3, "last_apply_status": "applied", "last_seen_at": "2026-12-22T00:00:00Z",
 				"certificate_id": 9, "issuer_mode": "acme", "scope": "domain", "self_signed": false, "days_remaining": 45,
 				"target_agent_ids": []string{"edge-1"},
 				"used_by_services": []any{map[string]any{"id": 7, "name": "media", "kind": "web", "entry_agent_id": "edge-1"}},
-				"event_type": "node.offline", "target_id": "edge-1", "attempts": 1, "channel_type": "webhook",
+				"event_type":       "node.offline", "target_id": "edge-1", "attempts": 1, "channel_type": "webhook",
 				"affected_services": []any{map[string]any{"id": 7, "name": "media", "kind": "web", "entry_agent_id": "edge-1"}},
-				"bot_id": "tgbot_1", "bot_user_id": 9001, "bot_username": "ops_bot", "bot_display_name": "Ops Bot",
+				"bot_id":            "tgbot_1", "bot_user_id": 9001, "bot_username": "ops_bot", "bot_display_name": "Ops Bot",
 				"binding_count": 2, "pending_pairings": 1, "alert_channel_count": 3, "has_proxy": true,
 				"webhook_active": false, "error_code": "conflict_409", "last_error": "polling conflict",
 				"diagnostic_hint": "check duplicate instance", "last_activity_at": "2026-12-23T00:00:00Z",
@@ -244,5 +244,46 @@ func TestClientLimits(t *testing.T) {
 	c.ID = "two"
 	if _, err = s.limit(c, false); err != nil {
 		t.Fatal("unrelated client throttled")
+	}
+}
+
+func TestExplicitResourceScope(t *testing.T) {
+	full := Grant{Name: "all", ResourceScope: ResourceScopeAll, Actions: actions}
+	if err := full.normalize(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c := Client{Grant: full}
+	if !c.AllowsService(12, "visible") || !c.AllowsAgent("new") || !c.AllowsDestination("edge.local", 443) || !c.AllowsFrontend("https://media.example:8443") || !c.AllowsFrontend("http://[::1]:8096") {
+		t.Fatal("dynamic resources were not available")
+	}
+	if c.AllowsAgent("*") || c.AllowsAgent("") || c.AllowsDestination("localhost", 0) || c.AllowsPorts(8443, 443) || c.AllowsTarget(Target{URL: "https://secret@edge.local"}) || c.AllowsTarget(Target{URL: "file:///tmp"}) {
+		t.Fatal("malformed target accepted")
+	}
+	selected := full
+	selected.ResourceScope = ResourceScopeSelected
+	selected.AgentIDs = []string{"edge"}
+	if err := selected.normalize(time.Now()); err != nil || !selected.narrows(full) || full.narrows(selected) {
+		t.Fatal("node restriction", err)
+	}
+	pinned := selected
+	pinned.ServiceIDs = []int{12}
+	if pinned.normalize(time.Now()) == nil {
+		t.Fatal("pinned grant allows create")
+	}
+	pinned.Actions = []string{Read}
+	if err := pinned.normalize(time.Now()); err != nil || !pinned.narrows(selected) || selected.narrows(pinned) {
+		t.Fatal("pinned restriction", err)
+	}
+	for _, invalid := range []Grant{
+		{Name: "missing", Actions: actions},
+		{Name: "no actions", ResourceScope: ResourceScopeAll},
+		{Name: "empty", ResourceScope: ResourceScopeSelected, Actions: actions},
+		{Name: "mixed", ResourceScope: ResourceScopeAll, Actions: actions, AgentIDs: []string{"edge"}},
+		{Name: "ambiguous", ResourceScope: ResourceScopeAll, Actions: actions, Ports: []string{"443"}},
+		{Name: "invalid", ResourceScope: "*", Actions: actions},
+	} {
+		if invalid.normalize(time.Now()) == nil {
+			t.Errorf("accepted %s", invalid.Name)
+		}
 	}
 }

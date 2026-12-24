@@ -40,6 +40,7 @@
           :tabs="clientTabs"
           :aria-label="t('mcpCenter.issued.clientPreviewTitle')"
         />
+        <p v-if="copyFailed" role="alert">{{ t('mcpCenter.copyError') }}</p>
         <pre class="mcp-issued__pre" data-testid="mcp-issued-config"><code>{{ previewSnippet }}</code></pre>
       </div>
 
@@ -109,6 +110,7 @@ defineEmits(['forget', 'verify'])
 
 const { t } = useI18n()
 const previewClient = ref('claude-code')
+const copyFailed = ref(false)
 const copiedConfig = ref(false)
 let copyTimer = null
 
@@ -124,7 +126,9 @@ const envCommand = computed(() => (props.secret ? buildEnvExportCommand(props.se
 const previewSnippet = computed(() => buildClientConfig(previewClient.value, props.endpoint))
 
 async function copyConfig() {
-  const result = await copyText(previewSnippet.value)
+  const result = await copyText(previewSnippet.value).catch(() => null)
+  copyFailed.value = !result?.ok
+  copiedConfig.value = false
   if (result?.ok) {
     copiedConfig.value = true
     clearTimeout(copyTimer)

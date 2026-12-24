@@ -1,15 +1,12 @@
 export default {
   mcpCenter: {
     denied: 'Only system administrators can manage AI and MCP client grants.',
-    beginnerTip: {
-      title: 'Optional: connect Claude Code, Cursor, or Codex for AI-assisted ops',
-      desc: 'Leave this off if you do not use AI coding assistants. When enabled, you can issue scoped read-only credentials so AI tools inspect services, nodes, and logs safely without your admin token.'
-    },
+    copyError: 'Copy failed. Select and copy the text manually.',
     errors: {
       forbidden: 'Permission denied. Review your role permissions and grant scope.',
       invalidScope: 'Check the grant scope and format. Existing permissions and boundaries cannot be expanded when restricting.',
       requestFailed: 'Request failed. Check control plane connectivity and storage.',
-      loadOptionsFallback: 'Some resource lists could not be loaded. You can still enter IDs manually below.',
+      loadOptionsFallback: 'Some resources could not be loaded. Retry before saving.',
       invalidAuditServiceId: 'Service ID must be a positive integer.',
       invalidAuditTimeRange: 'Start time must be earlier than end time.',
       checkTimeout: 'Endpoint check timed out after 10s. Verify control plane reachability, reverse proxy timeouts and TLS handshake.',
@@ -20,7 +17,7 @@ export default {
       checkFailed: 'Endpoint check failed. Verify HTTPS, Origin, Bearer credential and reverse proxy path.'
     },
     hero: {
-      subtitle: 'Connect external AI tools via MCP with dedicated least-privilege credentials and full audit logging.',
+      subtitle: 'Enable MCP to let AI clients manage services with separate credentials.',
       enabled: 'Enabled',
       disabled: 'Disabled',
       globalSwitchReadOnly: 'Toggling the global MCP switch requires full permissions (*). You can still review setup guides, manage your own clients, and inspect audit logs.',
@@ -42,7 +39,7 @@ export default {
       }
     },
     actions: {
-      read: 'Read-only (services/alerts/channels/nodes/certs/bots)',
+      read: 'View resources',
       logs: 'Redacted logs',
       diagnose: 'Run diagnostics',
       preview: 'Offline preview',
@@ -60,43 +57,12 @@ export default {
       mutations: 'Configuration changes (write)'
     },
     scope: {
-      service_ids: {
-        label: 'Service scope',
-        placeholder: 'Search service name, domain or enter IDs (e.g. 12, 34)',
-        manualPlaceholder: 'Comma-separated service IDs, e.g. 12, 34',
-        hint: 'Restrict access to specific services. Set services or resource groups; setting both intersects them.'
-      },
-      resource_groups: {
-        label: 'Resource groups',
-        placeholder: 'Search resource group name or ID',
-        manualPlaceholder: 'Comma-separated resource group IDs, e.g. default',
-        hint: 'Restrict access to specific resource groups. Required when Create service is granted.'
-      },
-      agent_ids: {
-        label: 'Node scope',
-        placeholder: 'Search node name or ID',
-        manualPlaceholder: 'Comma-separated node IDs, e.g. local, edge-1',
-        hint: 'Diagnostics, previews and write operations require explicit allowed nodes.'
-      },
-      domains: {
-        label: 'Allowed entry domains',
-        placeholder: 'Type a domain and press Enter, e.g. *.example.com',
-        hint: 'Supports exact hostnames or wildcard prefixes (e.g. media.example.com, *.example.com).'
-      },
-      ports: {
-        label: 'Allowed entry ports',
-        placeholder: 'Type a port or range and press Enter, e.g. 8000-8100',
-        hint: 'Single port or range (1–65535), e.g. 8096, 8000-8100.'
-      },
-      destinations: {
-        label: 'Backend destinations',
-        placeholder: 'Type host:port or CIDR:port and press Enter',
-        hint: 'Restrict upstream targets to explicit hosts or CIDRs with ports, e.g. 127.0.0.1:8096, 10.0.0.0/24:8000-8100.'
-      }
+      service_ids: { label: 'Services', placeholder: 'Search by name, domain or port' },
+      agent_ids: { label: 'Nodes', placeholder: 'Search by name or address' }
     },
     wizard: {
       title: 'Client setup guide',
-      description: 'Pick your AI client to copy a ready-to-use configuration snippet. Credentials are always passed via NRE_MCP_TOKEN and never written in plaintext.',
+      description: 'Choose a client and copy its configuration. Set the credential through NRE_MCP_TOKEN.',
       envBadge: 'Env var: NRE_MCP_TOKEN',
       envExportLabel: 'Step 1: Export your token in the shell',
       configLabel: 'Configuration snippet',
@@ -218,7 +184,7 @@ export default {
         service_diagnose: 'Dispatch a constrained connectivity and upstream health probe for a service.',
         diagnosis_get: 'Read status and structured results of a service diagnostic task.',
         service_preview: 'Preview the impact of create, update, or lifecycle actions without changing configuration.',
-        service_create: 'Publish a new web or port service inside the granted resource group and network bounds.',
+        service_create: 'Publish a new web or port service on an authorized node.',
         service_update: 'Apply incremental field updates directly with audit trail and version history.',
         service_enable: 'Enable an existing service and push configuration to target nodes.',
         service_disable: 'Disable a service and stop publishing (active connections may close).',
@@ -230,11 +196,11 @@ export default {
       }
     },
     clients: {
-      title: 'Client grants',
-      description: 'Each AI client uses a dedicated Bearer credential. Effective access is always the intersection of the grant and the issuer’s current permissions and quotas.',
+      title: 'Clients',
+      description: 'Each client has a separate credential, limited by the current permissions of its issuer.',
       addBtn: 'New client',
       emptyEnabledTitle: 'No AI client grants yet',
-      emptyEnabledDesc: 'Create a least-privilege client (starts read-only) to connect Claude, Cursor or Codex in under a minute.',
+      emptyEnabledDesc: 'Add a client, then copy its credential and connection settings.',
       emptyDisabledTitle: 'MCP server is currently disabled',
       emptyDisabledDesc: 'Enable the global switch above to issue or rotate credentials. Audit records remain searchable while disabled.',
       states: {
@@ -258,15 +224,11 @@ export default {
       diagUnit: '{count} concurrent checks',
       scopeSummary: 'Grant scope',
       servicesCount: '{count} services',
-      groupsCount: '{count} groups',
       nodesCount: '{count} nodes',
-      domainsCount: '{count} domains',
-      portsCount: '{count} port ranges',
-      destinationsCount: '{count} destinations',
       toggleScopeShow: 'Inspect full scope',
       toggleScopeHide: 'Hide scope details',
       auditBtn: 'Audit log',
-      restrictBtn: 'Restrict',
+      restrictBtn: 'Restrict access',
       rotateBtn: 'Rotate',
       revokeBtn: 'Revoke',
       confirmRotateTitle: 'Rotate credential · {name}',
@@ -277,58 +239,36 @@ export default {
     grant: {
       createTitle: 'New MCP client',
       restrictTitle: 'Restrict client access',
-      createSubtitle: 'Pick a role preset and narrow visible resources to grant least-privilege access.',
-      restrictSubtitle: 'Restrictions can only remove actions, narrow resource or network scope, shorten expiry, or lower limits.',
+      createSubtitle: 'Copy the credential and configuration after issuing. The credential is shown once.',
+      restrictSubtitle: 'Only reduce access, shorten expiry or lower limits. Create a new client to grant more access.',
       nameLabel: 'Client name',
       namePlaceholder: 'e.g. Claude Code / Cursor Ops',
-      presetsTitle: 'Role presets',
-      presetsDesc: 'Start from a common role and fine-tune individual permissions below.',
-      presets: {
-        readonly: {
-          title: 'Read-only',
-          badge: 'Recommended',
-          desc: 'Inspect services, alerts, nodes, certificates, and history without probes or changes.'
-        },
-        diagnostics: {
-          title: 'Diagnostics',
-          badge: 'With probes',
-          desc: 'Adds redacted logs, live diagnostics, and change previews on top of read-only access.'
-        },
-        operations: {
-          title: 'Operations',
-          badge: 'With writes',
-          desc: 'Allows enable/disable, updates, retries, and history restore without service creation or cutover.'
-        },
-        restrictedAdmin: {
-          title: 'Scoped Admin',
-          badge: 'Elevated',
-          desc: 'Full lifecycle access including creation and entry cutover within strict scope boundaries.'
-        }
-      },
-      actionsTitle: 'Allowed actions',
-      writeWarningTitle: 'Write permissions selected',
-      writeWarningBody: 'Changes within this grant apply directly to nodes without a manual approval prompt. Every change is audited and restorable from service history. Keep service, node and destination boundaries tight.',
-      scopeTitle: 'Visible resource scope',
-      scopeDesc: 'Specify services or resource groups. When both are set, only the intersection is accessible.',
-      visualPickerSearch: 'Filter options…',
+      defaultName: 'My MCP client',
+      reissue: 'Reissue required',
+      full: 'Full access',
+      readonly: 'Read only',
+      custom: 'Custom',
+      fullHint: 'All MCP actions you can grant on current and future resources available to you.',
+      readonlyHint: 'View current and future services, nodes, certificates and alerts. No changes or active probes.',
+      writeHint: 'Includes write access. The client can change settings without further confirmation.',
+      actionsTitle: 'Permissions',
+      scopeTitle: 'Resource access',
+      all: 'All available resources',
+      selected: 'Selected services or nodes',
+      selectedHint: 'Select at least one service or node. When both are set, services must match both. Selecting specific services removes creation access.',
+      allHint: 'Includes current and future resources available to you.',
+      stale: 'Some selections are unavailable. Remove them and select again.',
+      findActions: 'Search actions',
+      visualPickerSearch: 'Search',
       loadingOptions: 'Loading resources…',
-      manualMode: 'Manual ID input',
-      noMatches: 'No matching items',
+      noMatches: 'No matches',
       selectedCount: '{count} selected',
-      networkTitle: 'Network & target boundaries',
-      networkDesc: 'Diagnostics, previews and write actions require explicit allowed nodes, entry domains or ports, and backend destinations.',
-      networkOptionalNote: 'Only read-only or log actions are selected, so network boundaries are optional.',
-      autoFillBtn: 'Auto-fill boundaries from selected services',
-      autoFillSuccess: 'Extracted node, entry and backend boundaries from {count} selected service(s).',
-      autoFillEmpty: 'Select at least one loaded service above before auto-filling boundaries.',
-      autoFillNoBoundary: 'No new boundary values could be derived from the selected services.',
-      tagAddPlaceholder: 'Type a value and press Enter or comma',
-      tagAddBtn: 'Add',
+      remaining: 'Show more ({count} left)',
+      collapse: 'Collapse selection',
+      selectMatching: 'Select all matches ({count})',
+      clear: 'Clear selection',
+      more: 'Show more',
       tagRemoveAria: 'Remove {value}',
-      invalidTagPrefix: 'Invalid: ',
-      invalidDomain: 'Invalid domain (use example.com or *.example.com; IP literals are not allowed)',
-      invalidPort: 'Invalid port or range (1–65535, e.g. 8096 or 8000-8100)',
-      invalidDestination: 'Invalid destination (use host:port, [IPv6]:port or CIDR:port)',
       quotasTitle: 'Rate quotas & expiry',
       rpmLabel: 'Requests per minute (RPM)',
       rpmHint: '1–6000, recommended 60',
@@ -344,21 +284,16 @@ export default {
         custom: 'Custom'
       },
       expiryCustomLabel: 'Custom expiry (local time)',
-      restrictNotice: 'Restriction rules: you may only remove actions, narrow scope, shorten expiry or reduce limits. Issue a new client to broaden access.',
       saveCreate: 'Issue credential',
-      saveRestrict: 'Save restrictions',
+      saveRestrict: 'Save access',
       validation: {
         nameAndAction: 'Enter a client name and select at least one action.',
-        scopeRequired: 'Select at least one service or resource group.',
+        scopeRequired: 'Select at least one service or node.',
         serviceIdsPositive: 'Service IDs must be positive integers.',
-        createNeedsGroup: 'Creation requires at least one resource group.',
-        networkRequired: 'Diagnostics, previews and writes require nodes, backend destinations and allowed entry domains or ports.',
-        invalidDomain: 'Invalid entry domain: {value}',
-        invalidPort: 'Invalid entry port: {value}',
-        invalidDestination: 'Invalid backend destination: {value}',
+        pinnedCreate: 'Specific services cannot include creation access.',
         futureExpiry: 'Choose a future expiry time.',
         limitsRange: 'Check limits: RPM must be 1–6000 and concurrent diagnostics 1–16.',
-        cannotExpand: 'Restrictions cannot expand actions, resource/network scope, limits or expiry.'
+        cannotExpand: 'Access cannot be expanded. Keep existing limits or create a new client.',
       }
     },
     issued: {

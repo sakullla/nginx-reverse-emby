@@ -27,10 +27,18 @@ func (g *Grant) normalize(now time.Time) error {
 	if g.RequestsPerMinute < 1 || g.RequestsPerMinute > 6000 || g.MaxDiagnostics < 1 || g.MaxDiagnostics > 16 {
 		return ErrInvalid
 	}
-	if len(g.Actions) == 0 {
+	if g.ResourceScope != "" {
+		if !g.dynamicTargets() || len(g.Actions) == 0 ||
+			len(g.ResourceGroups)+len(g.Domains)+len(g.Ports)+len(g.Destinations) > 0 {
+			return ErrInvalid
+		}
+		if len(g.ServiceIDs) > 0 && slices.Contains(g.Actions, Create) {
+			return ErrInvalid
+		}
+	} else if len(g.Actions) == 0 {
 		g.Actions = []string{Read}
 	}
-	if !subset(g.Actions, actions) || len(g.ServiceIDs)+len(g.ResourceGroups) == 0 {
+	if !subset(g.Actions, actions) || g.ResourceScope == "" && len(g.ServiceIDs)+len(g.ResourceGroups) == 0 {
 		return ErrInvalid
 	}
 	for _, id := range g.ServiceIDs {
@@ -63,11 +71,16 @@ func (g *Grant) normalize(now time.Time) error {
 			return ErrInvalid
 		}
 	}
-	if slices.Contains(g.Actions, Create) && (len(g.AgentIDs) == 0 || len(g.ResourceGroups) == 0 ||
+	if g.ResourceScope == "" && slices.Contains(g.Actions, Create) && (len(g.AgentIDs) == 0 || len(g.ResourceGroups) == 0 ||
 		len(g.Destinations) == 0 || len(g.Domains)+len(g.Ports) == 0) {
 		return ErrInvalid
 	}
 	return nil
+}
+
+func (g Grant) dynamicTargets() bool {
+	selected := len(g.ServiceIDs)+len(g.AgentIDs) > 0
+	return g.ResourceScope == ResourceScopeAll && !selected || g.ResourceScope == ResourceScopeSelected && selected
 }
 
 func plain(s string, max int) bool {
@@ -86,12 +99,20 @@ func subset[T comparable](values, allowed []T) bool {
 // Scope edits cannot broaden access. For the two optional intersecting
 // filters an empty slice removes a restriction, so it needs special handling.
 func (g Grant) narrows(old Grant) bool {
+	if g.ResourceScope != "" || old.ResourceScope != "" {
+		if !g.dynamicTargets() || !old.dynamicTargets() {
+			return false
+		}
+	} else if !subset(g.AgentIDs, old.AgentIDs) {
+		return false
+	}
 	return subset(g.Actions, old.Actions) &&
 		(len(old.ServiceIDs) == 0 || len(g.ServiceIDs) > 0 && subset(g.ServiceIDs, old.ServiceIDs)) &&
 		(len(old.ResourceGroups) == 0 || len(g.ResourceGroups) > 0 && subset(g.ResourceGroups, old.ResourceGroups)) &&
 		// A grant without a group cannot start creating in a new group.
 		(!slices.Contains(g.Actions, Create) || subset(g.ResourceGroups, old.ResourceGroups)) &&
-		(len(old.AgentIDs) == 0 || len(g.AgentIDs) > 0) && subset(g.AgentIDs, old.AgentIDs) && subset(g.Domains, old.Domains) &&
+		(len(old.AgentIDs) == 0 || len(g.AgentIDs) > 0 && subset(g.AgentIDs, old.AgentIDs)) &&
+		subset(g.Domains, old.Domains) &&
 		subset(g.Ports, old.Ports) && subset(g.Destinations, old.Destinations) &&
 		g.RequestsPerMinute <= old.RequestsPerMinute && g.MaxDiagnostics <= old.MaxDiagnostics &&
 		(old.ExpiresAt == nil || g.ExpiresAt != nil && !g.ExpiresAt.After(*old.ExpiresAt))
@@ -133,6 +154,12 @@ func (c Client) AllowsPorts(first, last int) bool {
 	if last == 0 {
 		last = first
 	}
+	if first < 1 || last < first || last > 65535 {
+		return false
+	}
+	if c.dynamicTargets() {
+		return true
+	}
 	for _, entry := range c.Ports {
 		lo, hi, ok := portRange(entry)
 		if ok && first >= lo && last >= first && last <= hi {
@@ -144,6 +171,9 @@ func (c Client) AllowsPorts(first, last int) bool {
 
 func (c Client) AllowsDomain(host string) bool {
 	host = strings.ToLower(host)
+	if c.dynamicTargets() {
+		return domain(host) || literalIP(host)
+	}
 	if !domain(host) {
 		return false
 	}
@@ -161,8 +191,11 @@ func (c Client) AllowsDomain(host string) bool {
 // Domain adapters must enforce the same bounds on actual checked targets
 // and disallow implicit redirects, too.
 func (c Client) AllowsDestination(host string, port int) bool {
-	if !domain(host) && !literalIP(host) {
+	if port < 1 || port > 65535 || !domain(host) && !literalIP(host) {
 		return false
+	}
+	if c.dynamicTargets() {
+		return true
 	}
 	ip, _ := netip.ParseAddr(host)
 	for _, rule := range c.Destinations {
@@ -232,7 +265,7 @@ func (c Client) permitsTool(tool, action string) bool {
 
 func (c Client) permitInput(call Call) error {
 	if !c.permitsTool(call.Tool, call.Action) ||
-		call.ReceiptAction != Create && call.ServiceID > 0 && len(c.ServiceIDs) > 0 && !slices.Contains(c.ServiceIDs, call.ServiceID) {
+		(c.ResourceScope != "" || call.ReceiptAction != Create) && call.ServiceID > 0 && len(c.ServiceIDs) > 0 && !slices.Contains(c.ServiceIDs, call.ServiceID) {
 		return ErrForbidden
 	}
 	cfg := call.Config
@@ -240,16 +273,15 @@ func (c Client) permitInput(call Call) error {
 		return nil
 	}
 	if cfg.EntryAgentID != "" && !c.AllowsAgent(cfg.EntryAgentID) ||
-		cfg.ServiceAgentID != "" && !c.AllowsAgent(cfg.ServiceAgentID) ||
-		cfg.ResourceGroupID != "" && !c.AllowsGroup(cfg.ResourceGroupID) {
+		cfg.ServiceAgentID != "" && !c.AllowsAgent(cfg.ServiceAgentID) {
 		return ErrForbidden
 	}
-	if call.Tool == "service_create" && (cfg.EntryAgentID == "" || cfg.ResourceGroupID == "" ||
+	if call.Tool == "service_create" && (cfg.EntryAgentID == "" ||
 		len(cfg.Backends) == 0 || cfg.Kind != "web" && cfg.Kind != "port" ||
 		cfg.Kind == "web" && cfg.FrontendURL == "" || cfg.Kind == "port" && (cfg.ListenPort == 0 || cfg.Protocol == "")) {
 		return ErrInvalid
 	}
-	if call.Tool == "service_update" && (cfg.EntryAgentID != "" || cfg.CutoverMode != "" || cfg.ResourceGroupID != "" || cfg.Kind != "") {
+	if call.Tool == "service_update" && (cfg.EntryAgentID != "" || cfg.CutoverMode != "" || cfg.Kind != "") {
 		return ErrForbidden
 	}
 	if cfg.FrontendURL != "" {

@@ -98,7 +98,7 @@ func TestMCPAuditAndRecoveryFailure(t *testing.T) {
 	limited := grant
 	limited.Actions = []string{m.Create}
 	writer, _ := connectMCP(t, h, limited)
-	args := map[string]any{"request_id": "mutation", "config": map[string]any{"kind": "web", "resource_group_id": "default", "name": "original", "entry_agent_id": "edge", "frontend_url": "http://fault.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}}
+	args := map[string]any{"request_id": "mutation", "config": map[string]any{"kind": "web", "name": "original", "entry_agent_id": "edge", "frontend_url": "http://fault.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}}
 	db, err := sql.Open("sqlite", root+"/panel.db?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestMCPServiceLifecycle(t *testing.T) {
 	if err := h.tasks.RegisterSession(service.TaskSessionRegistration{AgentID: "edge-v", SessionID: "real", Session: session}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := map[string]any{"kind": "web", "resource_group_id": group.ResourceGroupID, "name": "Shared", "entry_agent_id": "edge-v", "frontend_url": "http://a.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}
+	cfg := map[string]any{"kind": "web", "name": "Shared", "entry_agent_id": "edge-v", "frontend_url": "http://a.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}
 	preview := callMCP(t, c, "service_preview", map[string]any{"config": cfg}, "")
 	if preview.Data["plan_token"] == nil {
 		t.Fatal("missing preview binding")
@@ -252,7 +252,7 @@ func TestMCPServiceLifecycle(t *testing.T) {
 	callMCP(t, c, "diagnosis_get", map[string]any{"service_id": id, "task_id": task.TaskID}, "")
 	var other int
 	for i, protocol := range []string{"tcp", "udp", "tcp_udp"} {
-		port := map[string]any{"kind": "port", "resource_group_id": group.ResourceGroupID, "entry_agent_id": "edge-v", "listen_port": 19820 + i, "protocol": protocol, "path_mode": "direct", "backends": []any{map[string]any{"host": "127.0.0.1", "port": 8096}}}
+		port := map[string]any{"kind": "port", "entry_agent_id": "edge-v", "listen_port": 19820 + i, "protocol": protocol, "path_mode": "direct", "backends": []any{map[string]any{"host": "127.0.0.1", "port": 8096}}}
 		other = callMCP(t, c, "service_create", map[string]any{"config": port, "request_id": "port-" + strconv.Itoa(i)}, "").ServiceID
 	}
 	forbidden := map[string]any{"service_id": id, "request_id": "forbidden", "version": restored.Version, "config": map[string]any{"backends": []any{map[string]any{"url": "http://127.0.0.1:9999"}}}}
@@ -848,10 +848,10 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 	enabledTrue := true
 	enabledFalse := false
 	activeBot, err := tgSvc.CreateBot(ctx, admin, service.TelegramBotInput{
-		Name:       "Ops Active Bot",
-		Enabled:    &enabledTrue,
-		Mode:       service.TelegramModeWebhook,
-		APIBaseURL: fakeTG.URL,
+		Name:           "Ops Active Bot",
+		Enabled:        &enabledTrue,
+		Mode:           service.TelegramModeWebhook,
+		APIBaseURL:     fakeTG.URL,
 		WebhookBaseURL: "https://panel.example.com",
 		Secrets: map[string]string{
 			"bot_token":      "123456:SECRET_ACTIVE_BOT_TOKEN_XYZ",
@@ -875,10 +875,11 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 		t.Fatalf("update active bot: %v", err)
 	}
 	if _, err := tgSvc.CreateBinding(ctx, admin, activeBot.ID, service.TelegramBotBindingInput{
-		ChatID:   "-1009988776655",
-		ChatType: service.TelegramChatTypeSupergroup,
-		Role:     service.TelegramRoleOperator,
-		Enabled:  &enabledTrue,
+		ChatID:         "-1009988776655",
+		AllowedUserIDs: []string{"101"},
+		ChatType:       service.TelegramChatTypeSupergroup,
+		Role:           service.TelegramRoleOperator,
+		Enabled:        &enabledTrue,
 	}); err != nil {
 		t.Fatalf("create binding: %v", err)
 	}
@@ -1071,5 +1072,54 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 	auditBytes, _ := json.Marshal(auditData)
 	if !strings.Contains(string(auditBytes), `"tool":"telegram_bot_test"`) {
 		t.Fatalf("missing telegram_bot_test in MCP audit: %s", auditBytes)
+	}
+}
+
+func TestMCPDynamicScopeLifecycle(t *testing.T) {
+	h := newServiceRouterHarness(t)
+	if status, _ := h.do("PUT", "/panel-api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
+		t.Fatal("enable:", status)
+	}
+	status, data := h.do("GET", "/panel-api/mcp/settings", nil, nil)
+	if status != 200 {
+		t.Fatal(status)
+	}
+	var allowed []string
+	for _, action := range data["actions"].([]any) {
+		allowed = append(allowed, action.(string))
+	}
+	if !slices.Contains(allowed, m.Create) || !slices.Contains(allowed, m.Update) {
+		t.Fatal(allowed)
+	}
+	grant := m.Grant{Name: "Codex", ResourceScope: m.ResourceScopeAll, Actions: allowed}
+	c, id := connectMCP(t, h, grant)
+	cfg := map[string]any{"kind": "web", "entry_agent_id": "edge-v", "name": "Dynamic", "frontend_url": "http://dynamic.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}
+	preview := callMCP(t, c, "service_preview", map[string]any{"config": cfg}, "")
+	created := callMCP(t, c, "service_create", map[string]any{"config": cfg, "request_id": "dynamic-new", "plan_token": preview.Data["plan_token"]}, "")
+	callMCP(t, c, "service_get", map[string]any{"service_id": created.ServiceID}, "")
+	args := map[string]any{"service_id": created.ServiceID, "version": created.Version, "request_id": "dynamic-edit", "config": map[string]any{"name": "Edited"}}
+	updated := callMCP(t, c, "service_update", args, "")
+	cfg["frontend_url"] = "http://second.example.com"
+	other := callMCP(t, c, "service_create", map[string]any{"config": cfg, "request_id": "second"}, "")
+	narrow := m.Grant{Name: "Codex", ResourceScope: m.ResourceScopeSelected, Actions: []string{m.Read}, ServiceIDs: []int{created.ServiceID}, AgentIDs: []string{"edge-v"}}
+	path := "/panel-api/mcp/clients/" + id
+	if status, _ := h.do("PATCH", path, narrow, nil); status != 200 {
+		t.Fatal("restrict", status)
+	}
+	if status, _ := h.do("PATCH", path, grant, nil); status != 403 {
+		t.Fatal("widen", status)
+	}
+	callMCP(t, c, "service_get", map[string]any{"service_id": other.ServiceID}, "permission_denied")
+	callMCP(t, c, "operation_get", map[string]any{"request_id": "second"}, "permission_denied")
+	callMCP(t, c, "operation_get", map[string]any{"request_id": "dynamic-new"}, "")
+	args["request_id"] = "denied-edit"
+	args["version"] = updated.Version
+	callMCP(t, c, "service_update", args, "permission_denied")
+	callMCP(t, c, "service_get", map[string]any{"service_id": created.ServiceID}, "")
+	if status, _ := h.do("POST", path+"/revoke", nil, nil); status != 200 {
+		t.Fatal("revoke", status)
+	}
+	if _, err := c.ListTools(t.Context(), nil); err == nil {
+		t.Fatal("revoked connection survived")
 	}
 }

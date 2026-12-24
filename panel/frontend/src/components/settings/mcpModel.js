@@ -16,23 +16,10 @@ export const ACTION_KEYS = Object.freeze([
   'restore'
 ])
 
-export const ACTION_GROUPS = Object.freeze([
-  { id: 'observation', actions: ['read', 'logs'] },
-  { id: 'diagnostics', actions: ['diagnose', 'preview'] },
-  { id: 'mutations', actions: ['create', 'update', 'enable', 'disable', 'retry', 'cutover', 'restore'] }
-])
-
 export const READ_ONLY_ACTIONS = new Set(['read', 'logs'])
 export const NON_WRITE_ACTIONS = new Set(['read', 'logs', 'diagnose', 'preview'])
 
-export const SCOPE_KEYS = Object.freeze([
-  'service_ids',
-  'resource_groups',
-  'agent_ids',
-  'domains',
-  'ports',
-  'destinations'
-])
+export const SCOPE_KEYS = Object.freeze(['service_ids', 'agent_ids'])
 
 export const AUDIT_STATUS_KEYS = Object.freeze([
   'ok',
@@ -108,37 +95,6 @@ export function auditStatusTone(status) {
   return 'neutral'
 }
 
-export const ROLE_PRESETS = Object.freeze([
-  {
-    id: 'readonly',
-    i18nKey: 'readonly',
-    actions: ['read'],
-    requests_per_minute: 60,
-    max_diagnostics: 2
-  },
-  {
-    id: 'diagnostics',
-    i18nKey: 'diagnostics',
-    actions: ['read', 'logs', 'diagnose', 'preview'],
-    requests_per_minute: 120,
-    max_diagnostics: 4
-  },
-  {
-    id: 'operations',
-    i18nKey: 'operations',
-    actions: ['read', 'logs', 'diagnose', 'preview', 'update', 'enable', 'disable', 'retry', 'restore'],
-    requests_per_minute: 120,
-    max_diagnostics: 4
-  },
-  {
-    id: 'restrictedAdmin',
-    i18nKey: 'restrictedAdmin',
-    actions: ['read', 'logs', 'diagnose', 'preview', 'create', 'update', 'enable', 'disable', 'retry', 'cutover', 'restore'],
-    requests_per_minute: 180,
-    max_diagnostics: 6
-  }
-])
-
 export const WIZARD_CLIENTS = Object.freeze([
   { id: 'claude-code', i18nKey: 'claudeCode' },
   { id: 'claude-desktop', i18nKey: 'claudeDesktop' },
@@ -182,25 +138,6 @@ export const DEFAULT_TOOL_CATALOG = Object.freeze([
   { name: 'telegram_bots_list', action: 'read', write: false, network: false }
 ])
 
-// Retained as key-driven maps sourced from i18n modules for backward compatibility.
-export const actionNames = Object.fromEntries(
-  ACTION_KEYS.map((key) => [
-    key,
-    [mcpCenterZh.mcpCenter.actions[key], mcpCenterEn.mcpCenter.actions[key]]
-  ])
-)
-
-export const scopeLabels = Object.fromEntries(
-  SCOPE_KEYS.map((key) => [
-    key,
-    [
-      mcpCenterZh.mcpCenter.scope[key].label,
-      mcpCenterEn.mcpCenter.scope[key].label,
-      mcpCenterEn.mcpCenter.scope[key].placeholder
-    ]
-  ])
-)
-
 export function isLoopbackHost(hostname) {
   return ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(String(hostname || '').toLowerCase())
 }
@@ -211,10 +148,8 @@ export function isSecureOrigin(loc = typeof location !== 'undefined' ? location 
 }
 
 export function splitList(value) {
-  if (Array.isArray(value)) {
-    return [...new Set(value.map((item) => String(item ?? '').trim()).filter(Boolean))]
-  }
-  return [...new Set(String(value ?? '').split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean))]
+  const entries = Array.isArray(value) ? value : String(value ?? '').split(/[,，\s]+/)
+  return [...new Set(entries.map((item) => String(item ?? '').trim()).filter(Boolean))]
 }
 
 export function localTime(iso) {
@@ -224,118 +159,35 @@ export function localTime(iso) {
   return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-export function grantDraft(grant) {
-  const draft = {
+export function grantDraft(grant, allowed = ACTION_KEYS) {
+  return {
     name: grant?.name || '',
-    actions: [...(grant?.actions || ['read'])],
+    actions: [...(grant?.actions || allowed)],
+    resource_scope: grant ? grant.resource_scope : 'all',
+    service_ids: (grant?.service_ids || []).map(String),
+    agent_ids: [...(grant?.agent_ids || [])],
     requests_per_minute: grant?.requests_per_minute || 60,
     max_diagnostics: grant?.max_diagnostics || 2,
     expires_at: localTime(grant?.expires_at)
   }
-  for (const key of SCOPE_KEYS) {
-    draft[key] = (grant?.[key] || []).join(', ')
-  }
-  return draft
 }
 
 export function grantInput(draft) {
+  const selected = draft.resource_scope === 'selected'
   const result = {
-    name: String(draft?.name || '').trim(),
-    actions: [...new Set(Array.isArray(draft?.actions) ? draft.actions : [])],
-    requests_per_minute: Number(draft?.requests_per_minute),
-    max_diagnostics: Number(draft?.max_diagnostics)
+    name: String(draft.name || '').trim(),
+    actions: [...new Set(draft.actions)],
+    resource_scope: draft.resource_scope,
+    service_ids: selected ? [...new Set(draft.service_ids.map(Number))] : [],
+    agent_ids: selected ? [...new Set(draft.agent_ids)] : [],
+    requests_per_minute: Number(draft.requests_per_minute),
+    max_diagnostics: Number(draft.max_diagnostics)
   }
-  for (const key of SCOPE_KEYS) {
-    const list = splitList(draft?.[key])
-    result[key] = key === 'service_ids' ? list.map(Number) : list
-  }
-  if (draft?.expires_at) {
+  if (draft.expires_at) {
     const parsed = new Date(draft.expires_at)
-    if (!Number.isNaN(parsed.getTime())) {
-      result.expires_at = parsed.toISOString()
-    }
+    if (!Number.isNaN(parsed.getTime())) result.expires_at = parsed.toISOString()
   }
   return result
-}
-
-function isIPv4(host) {
-  const parts = host.split('.')
-  if (parts.length !== 4) return false
-  return parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
-}
-
-function isIPv6(host) {
-  if (!host.includes(':') || /[^0-9a-fA-F:.]/.test(host)) return false
-  try {
-    const u = new URL(`http://[${host}]`)
-    return Boolean(u.hostname)
-  } catch {
-    return false
-  }
-}
-
-export function isLiteralIP(host) {
-  return isIPv4(host) || isIPv6(host)
-}
-
-export function isValidDomainHost(host) {
-  if (!host || host.length > 253 || isLiteralIP(host)) return false
-  const labels = host.split('.')
-  return labels.every(
-    (label) => label.length >= 1 && label.length <= 63 && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label)
-  )
-}
-
-export function validateDomainEntry(raw) {
-  const value = String(raw || '').trim()
-  if (!value) return false
-  const stripped = value.startsWith('*.') ? value.slice(2) : value
-  return isValidDomainHost(stripped)
-}
-
-export function validatePortEntry(raw) {
-  const value = String(raw || '').trim()
-  if (!value) return false
-  const parts = value.split('-')
-  if (parts.length > 2) return false
-  const left = parts[0]
-  const right = parts.length === 2 ? parts[1] : left
-  if (!/^[1-9]\d{0,4}$/.test(left) || !/^[1-9]\d{0,4}$/.test(right)) return false
-  const from = Number(left)
-  const to = Number(right)
-  return from >= 1 && to >= from && to <= 65535
-}
-
-function isValidCIDR(host) {
-  const idx = host.indexOf('/')
-  if (idx <= 0 || idx !== host.lastIndexOf('/')) return false
-  const addr = host.slice(0, idx)
-  const bitsRaw = host.slice(idx + 1)
-  if (!/^(0|[1-9]\d{0,2})$/.test(bitsRaw)) return false
-  const bits = Number(bitsRaw)
-  if (isIPv4(addr)) return bits >= 0 && bits <= 32
-  if (isIPv6(addr)) return bits >= 0 && bits <= 128
-  return false
-}
-
-export function validateDestinationEntry(raw) {
-  const value = String(raw || '').trim()
-  if (!value) return false
-  let host = ''
-  let ports = ''
-  if (value.startsWith('[')) {
-    const close = value.indexOf(']:')
-    if (close < 2) return false
-    host = value.slice(1, close)
-    ports = value.slice(close + 2)
-  } else {
-    const colon = value.lastIndexOf(':')
-    if (colon <= 0) return false
-    host = value.slice(0, colon)
-    ports = value.slice(colon + 1)
-  }
-  if (!validatePortEntry(ports)) return false
-  return isValidDomainHost(host) || isLiteralIP(host) || isValidCIDR(host)
 }
 
 function isSubset(values, allowed) {
@@ -345,23 +197,13 @@ function isSubset(values, allowed) {
 
 export function isGrantNarrowing(nextGrant, existingClient) {
   if (!existingClient) return true
-  const oldActions = existingClient.actions || []
-  const oldServices = existingClient.service_ids || []
-  const oldGroups = existingClient.resource_groups || []
-  const oldAgents = existingClient.agent_ids || []
-  const oldDomains = existingClient.domains || []
-  const oldPorts = existingClient.ports || []
-  const oldDestinations = existingClient.destinations || []
-
-  if (!isSubset(nextGrant.actions, oldActions)) return false
-  if (oldServices.length > 0 && (!nextGrant.service_ids.length || !isSubset(nextGrant.service_ids, oldServices))) return false
-  if (oldGroups.length > 0 && (!nextGrant.resource_groups.length || !isSubset(nextGrant.resource_groups, oldGroups))) return false
-  if (nextGrant.actions.includes('create') && !isSubset(nextGrant.resource_groups, oldGroups)) return false
-  if (oldAgents.length > 0 && !nextGrant.agent_ids.length) return false
-  if (!isSubset(nextGrant.agent_ids, oldAgents)) return false
-  if (!isSubset(nextGrant.domains, oldDomains)) return false
-  if (!isSubset(nextGrant.ports, oldPorts)) return false
-  if (!isSubset(nextGrant.destinations, oldDestinations)) return false
+  if (!isSubset(nextGrant.actions, existingClient.actions || [])) return false
+  if (existingClient.resource_scope === 'selected' && nextGrant.resource_scope !== 'selected') return false
+  for (const key of SCOPE_KEYS) {
+    const previous = existingClient[key] || []
+    const selected = nextGrant[key] || []
+    if (previous.length && (!selected.length || !isSubset(selected, previous))) return false
+  }
   if (nextGrant.requests_per_minute > (existingClient.requests_per_minute || 60)) return false
   if (nextGrant.max_diagnostics > (existingClient.max_diagnostics || 2)) return false
   if (existingClient.expires_at) {
@@ -389,26 +231,10 @@ function resolveValidationMessage(key, params, translatorOrEn) {
 export function validateGrant(g, translatorOrEn, existingClient = null) {
   const msg = (key, params) => resolveValidationMessage(key, params, translatorOrEn)
   if (!g.name || !g.actions.length) return msg('nameAndAction')
-  if (!g.service_ids.length && !g.resource_groups.length) return msg('scopeRequired')
+  if (!['selected', 'all'].includes(g.resource_scope)) return msg('scopeRequired')
+  if (g.resource_scope === 'selected' && !g.service_ids.length && !g.agent_ids.length) return msg('scopeRequired')
   if (g.service_ids.some((id) => !Number.isSafeInteger(id) || id < 1)) return msg('serviceIdsPositive')
-  if (g.actions.includes('create') && !g.resource_groups.length) return msg('createNeedsGroup')
-
-  for (const domain of g.domains) {
-    if (!validateDomainEntry(domain)) return msg('invalidDomain', { value: domain })
-  }
-  for (const port of g.ports) {
-    if (!validatePortEntry(port)) return msg('invalidPort', { value: port })
-  }
-  for (const dest of g.destinations) {
-    if (!validateDestinationEntry(dest)) return msg('invalidDestination', { value: dest })
-  }
-
-  if (
-    g.actions.some((action) => !READ_ONLY_ACTIONS.has(action)) &&
-    (!g.agent_ids.length || !g.destinations.length || !(g.domains.length + g.ports.length))
-  ) {
-    return msg('networkRequired')
-  }
+  if (g.service_ids.length && g.actions.includes('create')) return msg('pinnedCreate')
   if (g.expires_at && new Date(g.expires_at) <= new Date()) return msg('futureExpiry')
   if (
     ![g.requests_per_minute, g.max_diagnostics].every((n) => Number.isInteger(n) && n > 0) ||
@@ -421,101 +247,6 @@ export function validateGrant(g, translatorOrEn, existingClient = null) {
     return msg('cannotExpand')
   }
   return ''
-}
-
-function formatHostForDestination(rawHost) {
-  const clean = String(rawHost || '').trim().replace(/^\[|\]$/g, '')
-  if (!clean) return ''
-  return clean.includes(':') ? `[${clean}]` : clean
-}
-
-export function deriveBoundariesFromServices(services = []) {
-  const agentIds = new Set()
-  const resourceGroups = new Set()
-  const domains = new Set()
-  const ports = new Set()
-  const destinations = new Set()
-
-  for (const service of services) {
-    if (!service || typeof service !== 'object') continue
-    if (service.entry_agent_id) agentIds.add(String(service.entry_agent_id).trim())
-    if (service.service_agent_id) agentIds.add(String(service.service_agent_id).trim())
-    if (Array.isArray(service.nodes)) {
-      for (const node of service.nodes) {
-        if (node?.agent_id) agentIds.add(String(node.agent_id).trim())
-      }
-    }
-    if (service.resource_group_id) resourceGroups.add(String(service.resource_group_id).trim())
-
-    const entry = service.entry || {}
-    if (entry.frontend_url) {
-      try {
-        const parsed = new URL(entry.frontend_url)
-        const host = parsed.hostname.replace(/^\[|\]$/g, '')
-        if (isValidDomainHost(host)) domains.add(host)
-        if (parsed.port) {
-          const p = Number(parsed.port)
-          if (Number.isInteger(p) && p > 0 && p <= 65535 && p !== 80 && p !== 443) {
-            ports.add(String(p))
-          }
-        }
-      } catch {
-        // ignore unparseable frontend URL
-      }
-    }
-    const listenPort = Number(entry.listen_port)
-    const listenPortEnd = Number(entry.listen_port_end)
-    const hasPortRange =
-      Number.isInteger(listenPort) &&
-      listenPort > 0 &&
-      Number.isInteger(listenPortEnd) &&
-      listenPortEnd > listenPort &&
-      listenPortEnd <= 65535
-    const isOffsetPortRange = hasPortRange && entry.backend_port_mode === 'offset'
-    const offsetSpan = isOffsetPortRange ? listenPortEnd - listenPort : 0
-
-    if (Number.isInteger(listenPort) && listenPort > 0 && listenPort <= 65535) {
-      if (hasPortRange) {
-        ports.add(`${listenPort}-${listenPortEnd}`)
-      } else {
-        ports.add(String(listenPort))
-      }
-    }
-
-    if (Array.isArray(service.backends)) {
-      for (const backend of service.backends) {
-        if (!backend || typeof backend !== 'object') continue
-        if (backend.url) {
-          try {
-            const parsed = new URL(backend.url)
-            const host = formatHostForDestination(parsed.hostname)
-            const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80')
-            const candidate = `${host}:${port}`
-            if (validateDestinationEntry(candidate)) destinations.add(candidate)
-          } catch {
-            // ignore unparseable backend URL
-          }
-        } else if (backend.host && backend.port) {
-          const host = formatHostForDestination(backend.host)
-          const basePort = Number(backend.port)
-          let candidate = `${host}:${backend.port}`
-          if (isOffsetPortRange && Number.isInteger(basePort) && basePort > 0 && basePort <= 65535) {
-            const endPort = Math.min(65535, basePort + offsetSpan)
-            candidate = endPort > basePort ? `${host}:${basePort}-${endPort}` : `${host}:${basePort}`
-          }
-          if (validateDestinationEntry(candidate)) destinations.add(candidate)
-        }
-      }
-    }
-  }
-
-  return {
-    agent_ids: [...agentIds],
-    resource_groups: [...resourceGroups],
-    domains: [...domains],
-    ports: [...ports],
-    destinations: [...destinations]
-  }
 }
 
 export function classifyToolCategory(tool) {

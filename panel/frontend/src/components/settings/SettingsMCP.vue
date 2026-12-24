@@ -5,17 +5,6 @@
     </BaseCallout>
 
     <template v-else>
-      <BeginnerTip
-        :title="t('mcpCenter.beginnerTip.title')"
-        :description="t('mcpCenter.beginnerTip.desc')"
-        :badge="true"
-        icon="i-ph-sparkle"
-        tone="accent"
-        compact
-        dismissible
-        storage-key="nre:tip:mcp"
-      />
-
       <BaseCallout v-if="error && !editing && !pending" tone="danger" live>
         <div class="mcp-center__error-row">
           <span>{{ error }}</span>
@@ -30,15 +19,6 @@
       >
         <template #actions>
           <div class="mcp-hero__header-actions">
-            <BaseBadge
-              v-if="settings"
-              :tone="settings.enabled ? 'success' : 'neutral'"
-              dot
-              size="md"
-              data-testid="mcp-status-badge"
-            >
-              {{ settings.enabled ? t('mcpCenter.hero.enabled') : t('mcpCenter.hero.disabled') }}
-            </BaseBadge>
             <BaseSwitch
               :model-value="settings?.enabled === true"
               :disabled="busy || !settings || !can('*')"
@@ -50,25 +30,6 @@
         </template>
 
         <div class="mcp-hero">
-          <div class="mcp-hero__metrics">
-            <div class="mcp-hero__metric">
-              <span class="mcp-hero__metric-label">{{ t('mcpCenter.hero.metrics.activeClients') }}</span>
-              <strong class="mcp-hero__metric-value">{{ activeClientsCount }}</strong>
-            </div>
-            <div class="mcp-hero__metric">
-              <span class="mcp-hero__metric-label">{{ t('mcpCenter.hero.metrics.inactiveClients') }}</span>
-              <strong class="mcp-hero__metric-value">{{ inactiveClientsCount }}</strong>
-            </div>
-            <div class="mcp-hero__metric">
-              <span class="mcp-hero__metric-label">{{ t('mcpCenter.hero.metrics.toolsCount') }}</span>
-              <strong class="mcp-hero__metric-value">{{ catalogTools.length }}</strong>
-            </div>
-            <div class="mcp-hero__metric">
-              <span class="mcp-hero__metric-label">{{ t('mcpCenter.hero.metrics.recentCalls') }}</span>
-              <strong class="mcp-hero__metric-value">{{ total }}</strong>
-            </div>
-          </div>
-
           <BaseCallout v-if="settings && !can('*')" tone="info" compact>
             {{ t('mcpCenter.hero.globalSwitchReadOnly') }}
           </BaseCallout>
@@ -93,15 +54,6 @@
                 {{ checking && !secret ? t('mcpCenter.hero.checking') : t('mcpCenter.hero.checkEndpoint') }}
               </BaseButton>
             </div>
-          </div>
-
-          <div class="mcp-hero__quick-connect">
-            <CommandSnippet
-              :command="quickConnectCommand"
-              :label="t('mcpCenter.hero.quickConnectLabel')"
-              wrap
-            />
-            <p class="mcp-hero__quick-hint">{{ t('mcpCenter.hero.quickConnectHint') }}</p>
           </div>
 
           <BaseCallout
@@ -131,7 +83,7 @@
         <template #actions>
           <BaseButton
             variant="primary"
-            :disabled="!settings?.enabled || !secure || busy"
+            :disabled="!settings?.enabled || !settings?.actions?.length || !secure || busy"
             data-testid="mcp-add"
             @click="edit(null)"
           >
@@ -140,7 +92,10 @@
         </template>
 
         <SkeletonList v-if="initialLoading" :rows="2" />
-        <div v-else-if="clients.length" class="mcp-center__clients">
+        <BaseCallout v-else-if="settings?.enabled && !settings.actions?.length" tone="warning">
+          {{ t('mcpCenter.errors.forbidden') }}
+        </BaseCallout>
+        <div v-if="clients.length" class="mcp-center__clients">
           <McpClientCard
             v-for="client in clients"
             :key="client.id"
@@ -155,18 +110,23 @@
           />
         </div>
         <EmptyState
-          v-else
+          v-else-if="!initialLoading && settings"
           :title="settings?.enabled ? t('mcpCenter.clients.emptyEnabledTitle') : t('mcpCenter.clients.emptyDisabledTitle')"
           :description="settings?.enabled ? t('mcpCenter.clients.emptyEnabledDesc') : t('mcpCenter.clients.emptyDisabledDesc')"
           compact
         />
       </SectionCard>
 
-      <McpConnectWizard :endpoint="endpoint" />
-
-      <McpToolCatalog :tools="catalogTools" />
-
-      <section ref="auditSection" class="mcp-center__audit-wrap">
+      <details class="mcp-secondary">
+        <summary data-testid="mcp-connect-toggle">{{ t('mcpCenter.wizard.title') }}</summary>
+        <McpConnectWizard :endpoint="endpoint" />
+      </details>
+      <details class="mcp-secondary">
+        <summary data-testid="mcp-catalog-toggle">{{ t('mcpCenter.catalog.title') }} · {{ catalogTools.length }}</summary>
+        <McpToolCatalog :tools="catalogTools" />
+      </details>
+      <details ref="auditSection" class="mcp-secondary">
+        <summary data-testid="mcp-audit-toggle">{{ t('mcpCenter.audit.title') }}</summary>
         <McpAuditPanel
           :settings="settings"
           :clients="clients"
@@ -183,7 +143,7 @@
           @page="query"
           @reset="resetAudit"
         />
-      </section>
+      </details>
 
       <McpGrantDialog
         v-if="editing"
@@ -220,7 +180,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, BaseSwitch, BeginnerTip, CommandSnippet, ConfirmDialog, CopyField, EmptyState, SectionCard, SkeletonList } from '../base'
+import { BaseBadge, BaseButton, BaseCallout, BaseSwitch, ConfirmDialog, CopyField, EmptyState, SectionCard, SkeletonList } from '../base'
 import McpConnectWizard from '../mcp/McpConnectWizard.vue'
 import McpToolCatalog from '../mcp/McpToolCatalog.vue'
 import McpClientCard from '../mcp/McpClientCard.vue'
@@ -230,7 +190,7 @@ import McpGrantDialog from './McpGrantDialog.vue'
 import { mcpAdmin } from '../../api'
 import { useAccessControl } from '../../context/useAccessControl'
 import { useI18n } from '../../i18n'
-import { buildClientConfig, checkMcp, isSecureOrigin, toolCatalogList } from './mcpModel'
+import { checkMcp, isSecureOrigin, toolCatalogList } from './mcpModel'
 
 const AUDIT_PAGE_SIZE = 20
 
@@ -261,18 +221,10 @@ const auditSyncRevision = ref(0)
 const auditSection = ref(null)
 
 const endpoint = new URL('/mcp', location.origin).href
-const quickConnectCommand = buildClientConfig('claude-code', endpoint)
 const isHttpsOrigin = location.protocol === 'https:'
 const secure = isSecureOrigin(location)
 
 const catalogTools = computed(() => toolCatalogList(settings.value))
-
-function isClientInactive(client) {
-  return Boolean(client.revoked_at || (client.expires_at && new Date(client.expires_at) <= new Date()))
-}
-
-const activeClientsCount = computed(() => clients.value.filter((client) => !isClientInactive(client)).length)
-const inactiveClientsCount = computed(() => clients.value.length - activeClientsCount.value)
 
 const pendingTitle = computed(() => {
   const name = selected.value?.name || ''
@@ -339,6 +291,7 @@ function auditClient(id) {
   params.value = { client_id: id }
   auditSyncRevision.value += 1
   query(1, params.value)
+  if (auditSection.value) auditSection.value.open = true
   auditSection.value?.scrollIntoView?.({ behavior: 'smooth' })
 }
 
@@ -510,49 +463,6 @@ onBeforeUnmount(() => {
   gap: var(--space-2-5);
 }
 
-.mcp-hero__metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
-  gap: var(--space-2-5);
-  min-width: 0;
-}
-
-.mcp-hero__metric {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  min-width: 0;
-}
-
-.mcp-hero__quick-connect {
-  display: grid;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-
-.mcp-hero__quick-hint {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.5;
-}
-
-.mcp-hero__metric-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.mcp-hero__metric-value {
-  font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-}
-
 .mcp-hero__endpoint-block {
   display: grid;
   gap: var(--space-1-5);
@@ -592,7 +502,22 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.mcp-center__audit-wrap {
+.mcp-secondary {
   min-width: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.mcp-secondary summary {
+  padding: var(--space-4);
+  font-weight: var(--font-semibold);
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.mcp-secondary summary:hover {
+  color: var(--color-primary);
 }
 </style>

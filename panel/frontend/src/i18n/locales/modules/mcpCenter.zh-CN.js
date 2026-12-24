@@ -1,15 +1,12 @@
 export default {
   mcpCenter: {
     denied: '只有系统管理员可管理 AI 与 MCP 客户端授权。',
-    beginnerTip: {
-      title: '可选功能：让 Claude Code / Cursor / Codex 安全协助排查与运维',
-      desc: '如果你不使用 AI 编程工具，保持关闭即可。开启后可为 AI 客户端签发只读凭据，自动汇总故障服务、节点状态与日志，无需暴露面板管理员 Token。'
-    },
+    copyError: '复制失败，请手动复制下方内容。',
     errors: {
       forbidden: '没有权限，请核对角色授权与访问范围。',
       invalidScope: '请检查授权范围与参数格式；缩权模式下已有权限与范围不能扩大。',
       requestFailed: '请求失败，请检查控制面连接与存储状态。',
-      loadOptionsFallback: '部分可选资源未能加载，仍可使用下方手动输入模式填写 ID。',
+      loadOptionsFallback: '部分资源未能加载，请重试后再保存。',
       invalidAuditServiceId: '服务 ID 必须为正整数。',
       invalidAuditTimeRange: '开始时间不能晚于结束时间。',
       checkTimeout: '连接检查超时（10 秒）：请检查控制面网络可达性、反代超时配置及 TLS 握手。',
@@ -20,7 +17,7 @@ export default {
       checkFailed: '连接检查失败：请核对 HTTPS、Origin 来源、Bearer 凭据及反代路径。'
     },
     hero: {
-      subtitle: '通过 MCP 协议接入外部 AI 工具，按独立凭据分配最小权限并记录每次调用。',
+      subtitle: '开启后，AI 客户端可以通过独立凭据管理服务。',
       enabled: '已启用',
       disabled: '已关闭',
       globalSwitchReadOnly: '切换全局 MCP 开关需要全部权限（*）。你仍可查看接入指引、管理自己签发的客户端及查阅调用记录。',
@@ -42,7 +39,7 @@ export default {
       }
     },
     actions: {
-      read: '只读观测（服务/告警/渠道/节点/证书/Bot）',
+      read: '查看资源',
       logs: '脱敏日志',
       diagnose: '主动诊断',
       preview: '离线预览',
@@ -60,43 +57,12 @@ export default {
       mutations: '配置变更（写操作）'
     },
     scope: {
-      service_ids: {
-        label: '服务范围',
-        placeholder: '搜索服务名称、域名或输入 ID（如 12, 34）',
-        manualPlaceholder: '输入逗号分隔的服务 ID，例如 12, 34',
-        hint: '限定可访问的具体服务。服务与资源组至少设置其一；两者同时设置时取交集。'
-      },
-      resource_groups: {
-        label: '资源组范围',
-        placeholder: '搜索资源组名称或 ID',
-        manualPlaceholder: '输入逗号分隔的资源组 ID，例如 default',
-        hint: '限定可访问的资源组。启用「创建服务」时必须指定资源组。'
-      },
-      agent_ids: {
-        label: '节点范围',
-        placeholder: '搜索节点名称或 ID',
-        manualPlaceholder: '输入逗号分隔的节点 ID，例如 local, edge-1',
-        hint: '诊断、预览与写入操作必须限定可执行节点。'
-      },
-      domains: {
-        label: '允许的入口域名',
-        placeholder: '输入域名后按回车，如 *.example.com',
-        hint: '支持精确域名或通配符前缀（如 media.example.com、*.example.com）。'
-      },
-      ports: {
-        label: '允许的入口端口',
-        placeholder: '输入端口或区间后按回车，如 8000-8100',
-        hint: '支持单端口或范围（1–65535），如 8096、8000-8100。'
-      },
-      destinations: {
-        label: '后端目的范围',
-        placeholder: '输入 host:port 或 CIDR:port 后按回车',
-        hint: '仅允许指向指定主机/网段与端口，如 127.0.0.1:8096、10.0.0.0/24:8000-8100。'
-      }
+      service_ids: { label: '服务', placeholder: '搜索名称、域名或端口' },
+      agent_ids: { label: '节点', placeholder: '搜索节点名称或地址' }
     },
     wizard: {
       title: '客户端接入指引',
-      description: '选择你使用的 AI 客户端复制配置片段。凭据始终通过环境变量 NRE_MCP_TOKEN 传入，切勿明文写入配置文件或提交至代码仓库。',
+      description: '选择客户端并复制配置。通过 NRE_MCP_TOKEN 环境变量传入凭据。',
       envBadge: '环境变量：NRE_MCP_TOKEN',
       envExportLabel: '步骤 1：在终端注入凭据环境变量',
       configLabel: '配置片段',
@@ -218,7 +184,7 @@ export default {
         service_diagnose: '对指定服务的配置目标发起受控网络连通性与上游探测任务。',
         diagnosis_get: '查询已发起服务诊断任务的执行状态与结构化诊断结果。',
         service_preview: '预览新建、修改或启停操作的影响范围，不直接修改配置。',
-        service_create: '在指定资源组与边界内发布新的 Web 或端口服务（需携带唯一 request_id）。',
+        service_create: '在授权节点上发布新的 Web 或端口服务。',
         service_update: '增量修改服务配置字段，变更直接生效并留痕可回滚。',
         service_enable: '启用已存在的服务并下发至关联节点。',
         service_disable: '停用服务并停止对外发布（可能中断现有连接）。',
@@ -230,11 +196,11 @@ export default {
       }
     },
     clients: {
-      title: '客户端授权管理',
-      description: '每个 AI 客户端使用独立 Bearer 凭据，实际生效能力始终取「客户端授权 ∩ 签发人当前权限与配额」的交集。',
+      title: '客户端',
+      description: '每个客户端使用独立凭据，权限随签发人的可用权限同步收紧。',
       addBtn: '添加客户端',
       emptyEnabledTitle: '尚未签发 AI 客户端凭据',
-      emptyEnabledDesc: '创建一个最小权限客户端（默认只读观测），即可在 1 分钟内连接 Claude、Cursor 或 Codex。',
+      emptyEnabledDesc: '添加客户端后，复制凭据和对应的连接配置。',
       emptyDisabledTitle: 'MCP 服务当前已关闭',
       emptyDisabledDesc: '启用顶部全局开关后即可签发与轮换凭据；关闭期间仍可完整查阅历史审计记录。',
       states: {
@@ -258,15 +224,11 @@ export default {
       diagUnit: '{count} 并发诊断',
       scopeSummary: '授权范围',
       servicesCount: '{count} 个服务',
-      groupsCount: '{count} 个资源组',
       nodesCount: '{count} 个节点',
-      domainsCount: '{count} 个域名',
-      portsCount: '{count} 个端口段',
-      destinationsCount: '{count} 个目的范围',
       toggleScopeShow: '展开完整范围',
       toggleScopeHide: '收起范围详情',
       auditBtn: '调用记录',
-      restrictBtn: '缩权',
+      restrictBtn: '限制权限',
       rotateBtn: '轮换凭据',
       revokeBtn: '撤销',
       confirmRotateTitle: '轮换凭据 · {name}',
@@ -277,58 +239,36 @@ export default {
     grant: {
       createTitle: '新建 MCP 客户端',
       restrictTitle: '缩小客户端权限',
-      createSubtitle: '选择角色预设并限定可见资源范围，按需授予最小权限。',
-      restrictSubtitle: '缩权仅支持移除操作、收窄资源或网络范围、缩短有效期或降低配额。',
+      createSubtitle: '签发后可复制凭据和客户端配置。凭据仅显示一次。',
+      restrictSubtitle: '只能减少权限、缩短有效期或降低额度。需要更多权限时，请新建客户端。',
       nameLabel: '客户端名称',
       namePlaceholder: '例如：Claude Code / Cursor 运维助手',
-      presetsTitle: '角色预设',
-      presetsDesc: '选择常见角色快速填充推荐权限与配额，随后可按需微调。',
-      presets: {
-        readonly: {
-          title: '只读查看',
-          badge: '推荐起步',
-          desc: '查看服务、告警、节点、证书与变更历史，不发起探测或修改配置。'
-        },
-        diagnostics: {
-          title: '排查诊断',
-          badge: '含探测',
-          desc: '在只读基础上增加脱敏日志、主动诊断与变更预览。'
-        },
-        operations: {
-          title: '日常运维',
-          badge: '含写入',
-          desc: '允许启停、修改配置、重试同步与版本恢复，不支持新建服务或切换入口。'
-        },
-        restrictedAdmin: {
-          title: '受限运维管理员',
-          badge: '高权限',
-          desc: '在限定范围内拥有完整生命周期权限（含创建服务与入口切换）。'
-        }
-      },
+      defaultName: '我的 MCP 客户端',
+      reissue: '需要重新授权',
+      full: '全部权限',
+      readonly: '只读',
+      custom: '自定义',
+      fullHint: '使用你可授权的全部 MCP 操作，覆盖当前和今后可访问的资源。',
+      readonlyHint: '可以查看当前和今后可访问的服务、节点、证书与告警，不能修改配置或主动探测。',
+      writeHint: '包含写入权限。客户端可直接变更配置，无需逐次确认。',
       actionsTitle: '操作权限',
-      writeWarningTitle: '已勾选配置变更（写操作）权限',
-      writeWarningBody: '授权范围内的写操作会直接生效并下发至节点（无二次人工审批弹窗），所有变更均写入审计日志并可通过服务版本历史恢复。请务必收紧服务、节点与目的边界。',
-      scopeTitle: '可见资源范围',
-      scopeDesc: '至少选择服务或资源组之一；两者同时设置时仅允许同时命中的交集资源。',
-      visualPickerSearch: '输入关键词筛选…',
-      loadingOptions: '正在加载资源列表…',
-      manualMode: '手动输入 / ID 列表',
-      noMatches: '无匹配项',
+      scopeTitle: '资源范围',
+      all: '全部可访问资源',
+      selected: '指定服务或节点',
+      selectedHint: '至少选择一个服务或节点。两者都选时仅授权同时匹配的服务。选定具体服务后将移除创建权限。',
+      allHint: '包含你当前及今后可访问的资源。',
+      stale: '有资源已失效，请移除后重选。',
+      findActions: '搜索操作',
+      visualPickerSearch: '搜索',
+      loadingOptions: '正在加载资源…',
+      noMatches: '没有匹配项',
       selectedCount: '已选 {count} 项',
-      networkTitle: '网络与目标边界',
-      networkDesc: '诊断、预览与写入操作必须显式指定允许的节点、入口域名或端口以及后端目的范围。',
-      networkOptionalNote: '当前仅勾选了只读/日志操作，网络边界为可选项；如需后续诊断或变更可提前配置。',
-      autoFillBtn: '按已选服务自动填充边界',
-      autoFillSuccess: '已从 {count} 个已选服务提取节点、入口与后端边界。',
-      autoFillEmpty: '请先在上方选择至少一个已加载的服务，再执行自动填充。',
-      autoFillNoBoundary: '所选服务未包含可自动推导的新边界项（或已全部包含）。',
-      tagAddPlaceholder: '输入值后按回车或逗号添加',
-      tagAddBtn: '添加',
+      remaining: '还有 {count} 项，展开',
+      collapse: '收起已选',
+      selectMatching: '全选匹配项（{count}）',
+      clear: '清空已选',
+      more: '显示更多',
       tagRemoveAria: '移除 {value}',
-      invalidTagPrefix: '格式有误：',
-      invalidDomain: '域名格式无效（支持 example.com 或 *.example.com，不可为 IP）',
-      invalidPort: '端口格式无效（支持 1–65535 单端口或 start-end 区间）',
-      invalidDestination: '目的格式无效（需 host:port、[IPv6]:port 或 CIDR:port）',
       quotasTitle: '速率配额与有效期',
       rpmLabel: '每分钟请求上限（RPM）',
       rpmHint: '范围 1–6000，推荐 60',
@@ -344,21 +284,16 @@ export default {
         custom: '自定义时间'
       },
       expiryCustomLabel: '自定义到期时间（本地时间）',
-      restrictNotice: '缩权校验：仅可移除既有操作、缩小资源与网络范围、提前到期时间或调低配额；如需扩权请签发新客户端。',
       saveCreate: '签发凭据',
-      saveRestrict: '保存缩权配置',
+      saveRestrict: '保存权限',
       validation: {
         nameAndAction: '请填写客户端名称并至少选择一个允许的操作。',
-        scopeRequired: '请至少指定一个服务或资源组。',
+        scopeRequired: '请至少选择一个服务或节点。',
         serviceIdsPositive: '服务 ID 必须为正整数。',
-        createNeedsGroup: '勾选「创建服务」时必须指定至少一个资源组。',
-        networkRequired: '诊断、预览和写入操作需要填写节点、后端目的范围以及至少一个入口域名或端口。',
-        invalidDomain: '入口域名格式不正确：{value}',
-        invalidPort: '入口端口格式不正确：{value}',
-        invalidDestination: '后端目的范围格式不正确：{value}',
+        pinnedCreate: '指定服务时无法创建新服务。',
         futureExpiry: '到期时间必须晚于当前时间。',
         limitsRange: '请核对配额范围：RPM 需为 1–6000，并发诊断需为 1–16。',
-        cannotExpand: '缩权模式下不能扩大既有操作、资源/网络范围、配额或延长到期时间。'
+        cannotExpand: '不能扩大已有权限。请保留原有限制，或为更多权限新建客户端。',
       }
     },
     issued: {

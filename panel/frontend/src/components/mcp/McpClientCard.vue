@@ -27,6 +27,7 @@
         </BaseButton>
         <template v-if="!isInactive">
           <BaseButton
+            v-if="client.resource_scope"
             size="sm"
             variant="secondary"
             :disabled="busy"
@@ -38,7 +39,7 @@
           <BaseButton
             size="sm"
             variant="secondary"
-            :disabled="busy || !secure"
+            :disabled="busy || !secure || !client.resource_scope"
             data-testid="mcp-rotate"
             @click="$emit('rotate', client)"
           >
@@ -59,7 +60,10 @@
 
     <div class="mcp-client__effective">
       <span class="mcp-client__meta-label">{{ t('mcpCenter.clients.effectiveActions') }}</span>
-      <div class="mcp-client__badges">
+      <BaseBadge v-if="ACTION_KEYS.every((key) => effectiveActions.includes(key))" tone="primary">
+        {{ t('mcpCenter.grant.full') }}
+      </BaseBadge>
+      <div v-else class="mcp-client__badges">
         <BaseBadge
           v-for="action in effectiveActions"
           :key="action"
@@ -113,7 +117,7 @@
         <span class="mcp-client__meta-label">{{ t('mcpCenter.clients.quotas') }}</span>
         <span>{{ t('mcpCenter.clients.rpmUnit', { count: client.requests_per_minute || 60 }) }} · {{ t('mcpCenter.clients.diagUnit', { count: client.max_diagnostics || 2 }) }}</span>
       </div>
-      <div v-for="key in SCOPE_KEYS" :key="key" class="mcp-client__detail-row">
+      <div v-for="key in SCOPE_KEYS.filter((key) => client[key]?.length)" :key="key" class="mcp-client__detail-row">
         <span class="mcp-client__meta-label">{{ t(`mcpCenter.scope.${key}.label`) }}</span>
         <code class="mcp-client__mono">{{ formatScopeValues(client[key]) }}</code>
       </div>
@@ -125,7 +129,7 @@
 import { computed, ref } from 'vue'
 import { BaseBadge, BaseButton, CopyField } from '../base'
 import { useI18n } from '../../i18n'
-import { NON_WRITE_ACTIONS, READ_ONLY_ACTIONS, SCOPE_KEYS } from '../settings/mcpModel'
+import { ACTION_KEYS, NON_WRITE_ACTIONS, READ_ONLY_ACTIONS, SCOPE_KEYS } from '../settings/mcpModel'
 
 const props = defineProps({
   client: { type: Object, required: true },
@@ -195,11 +199,9 @@ const scopeSummaryPills = computed(() => {
   const pills = []
   const c = props.client
   if (c.service_ids?.length) pills.push(t('mcpCenter.clients.servicesCount', { count: c.service_ids.length }))
-  if (c.resource_groups?.length) pills.push(t('mcpCenter.clients.groupsCount', { count: c.resource_groups.length }))
+  if (c.resource_scope === 'all') pills.push(t('mcpCenter.grant.all'))
   if (c.agent_ids?.length) pills.push(t('mcpCenter.clients.nodesCount', { count: c.agent_ids.length }))
-  if (c.domains?.length) pills.push(t('mcpCenter.clients.domainsCount', { count: c.domains.length }))
-  if (c.ports?.length) pills.push(t('mcpCenter.clients.portsCount', { count: c.ports.length }))
-  if (c.destinations?.length) pills.push(t('mcpCenter.clients.destinationsCount', { count: c.destinations.length }))
+  if (!pills.length) pills.push(t('mcpCenter.grant.reissue'))
   return pills
 })
 

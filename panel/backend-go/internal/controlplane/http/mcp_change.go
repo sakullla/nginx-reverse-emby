@@ -167,7 +167,7 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 			if err != nil {
 				return m.Result{}, mcpError(err)
 			}
-		} else if call.Config.ResourceGroupID == "" || call.Config.EntryAgentID == "" {
+		} else if call.Config.EntryAgentID == "" {
 			return m.Result{}, m.ErrInvalid
 		}
 		if err := mergeMCPConfig(&input, *call.Config); err != nil {
