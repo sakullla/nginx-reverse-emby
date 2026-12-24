@@ -149,7 +149,11 @@ func (manager *PluginCapabilityManager) dispatchPluginHostResource(ctx context.C
 	}
 	if err != nil {
 		code, message, retryable := pluginsdk.ErrorUnavailable, "host resource operation failed", true
-		if errors.Is(err, errPluginHostL4ACLUnsupported) {
+		if errors.Is(err, errPluginCallBusy) {
+			code, message, retryable = pluginsdk.ErrorResourceExhausted, "target agent is busy", true
+		} else if errors.Is(err, errPluginCallInterrupted) {
+			code, message, retryable = pluginsdk.ErrorUnavailable, "agent call interrupted; outcome unknown", false
+		} else if errors.Is(err, errPluginHostL4ACLUnsupported) {
 			code, message, retryable = pluginsdk.ErrorInvalidArgument, "target agent does not support l4.rule.acl.v1; upgrade target agent", false
 		} else if errors.Is(err, errPluginHostChannelMultiBackendUnsupported) {
 			code, message, retryable = pluginsdk.ErrorInvalidArgument, "exit agent does not support channel.reverse.v2 multi-backend failover; upgrade exit agent", false
@@ -1028,6 +1032,7 @@ func firstNonEmpty(values ...string) string {
 }
 
 type pluginHostTaskDispatcher interface {
+	CallPlugin(context.Context, string, map[string]any) (map[string]any, error)
 	HasSession(string) bool
 	CreateAndDispatchContext(context.Context, TaskCreateRequest) (TaskRecord, error)
 	WaitForTask(context.Context, string) (TaskRecord, error)
@@ -1196,9 +1201,6 @@ func (manager *PluginCapabilityManager) pluginHostPluginCall(ctx context.Context
 	if decodePluginHostPayload(raw, &input) != nil || input.Validate() != nil {
 		return nil, errPluginHostInvalid
 	}
-	if err := manager.authorizePluginCallCaller(ctx, candidate); err != nil {
-		return nil, err
-	}
 	target, err := manager.resolvePluginCallTarget(ctx, candidate.Identity.PluginID, input.AgentID)
 	if err != nil {
 		return nil, err
@@ -1210,14 +1212,6 @@ func (manager *PluginCapabilityManager) pluginHostPluginCall(ctx context.Context
 	if tasks == nil {
 		return nil, errPluginHostUnavailable
 	}
-	sessionWaiter, hasSessionWaiter := tasks.(interface {
-		WaitForSession(context.Context, string, time.Duration) bool
-	})
-	if !tasks.HasSession(input.AgentID) {
-		if !hasSessionWaiter || !sessionWaiter.WaitForSession(ctx, input.AgentID, 4*time.Second) {
-			return nil, errPluginHostUnavailable
-		}
-	}
 	payload := map[string]any{
 		"plugin_id":   candidate.Identity.PluginID,
 		"instance_id": target.InstanceID,
@@ -1227,46 +1221,14 @@ func (manager *PluginCapabilityManager) pluginHostPluginCall(ctx context.Context
 	if len(input.Payload) > 0 {
 		payload["payload"] = input.Payload
 	}
-	record, err := tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{
-		AgentID: input.AgentID,
-		Type:    TaskTypePluginCall,
-		Payload: payload,
-	})
-	if err != nil && errors.Is(err, errTaskSessionUnavailable) && hasSessionWaiter && sessionWaiter.WaitForSession(ctx, input.AgentID, 4*time.Second) {
-		record, err = tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{
-			AgentID: input.AgentID,
-			Type:    TaskTypePluginCall,
-			Payload: payload,
-		})
-	}
+	result, err := tasks.CallPlugin(ctx, input.AgentID, payload)
 	if err != nil {
-		if errors.Is(err, errTaskSessionUnavailable) {
-			return nil, errPluginHostUnavailable
-		}
 		return nil, err
 	}
-	record, err = tasks.WaitForTask(ctx, record.ID)
-	if err != nil {
-		reason := "task_failed"
-		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			reason = "deadline_exceeded"
-		case errors.Is(err, context.Canceled):
-			reason = "canceled"
-		case errors.Is(err, ErrTaskNotFound):
-			reason = "task_not_found"
-		}
-		detail := strings.TrimSpace(record.Error)
-		if len(detail) > 200 {
-			detail = detail[:200]
-		}
-		log.Printf("[plugin.call] task failed plugin=%q agent=%q name=%q task=%q reason=%q detail=%q", candidate.Identity.PluginID, input.AgentID, input.Name, record.ID, reason, detail)
-		return nil, errors.Join(err, errPluginHostUnavailable)
-	}
-	if record.Result == nil {
+	if result == nil {
 		return nil, errPluginHostUnavailable
 	}
-	encoded, err := json.Marshal(record.Result["payload"])
+	encoded, err := json.Marshal(result["payload"])
 	if err != nil || (len(encoded) > 0 && !json.Valid(encoded)) || len(encoded) > pluginsdk.PluginHostPayloadMaxBytes {
 		return nil, errPluginHostUnavailable
 	}
@@ -1443,32 +1405,22 @@ func decodePolicyStateManageResult(raw map[string]any, action, prefix string) (p
 	return response, nil
 }
 
-func (manager *PluginCapabilityManager) authorizePluginCallCaller(ctx context.Context, candidate pluginhost.Candidate) error {
-	store, ok := manager.store.(pluginCallLookupStore)
-	if !ok {
-		return nil
-	}
-	installed, found, err := store.GetInstalledPlugin(ctx, candidate.Identity.PluginID)
-	if err != nil {
-		return err
-	}
-	if found && strings.TrimSpace(installed.HostScope) != "" && strings.TrimSpace(installed.HostScope) != "control-plane" {
-		return errPluginHostDenied
-	}
-	return nil
-}
-
 func (manager *PluginCapabilityManager) resolvePluginCallTarget(ctx context.Context, pluginID, agentID string) (pluginCallTarget, error) {
+	store, ok := manager.store.(pluginCallLookupStore)
+	var installed storage.InstalledPluginRow
+	var found bool
+	if ok {
+		var err error
+		installed, found, err = store.GetInstalledPlugin(ctx, pluginID)
+		if err != nil {
+			return pluginCallTarget{}, err
+		}
+		if found && strings.TrimSpace(installed.HostScope) != "" && strings.TrimSpace(installed.HostScope) != "control-plane" {
+			return pluginCallTarget{}, errPluginHostDenied
+		}
+	}
 	if lookup := pluginHostState(manager).pluginCallLookup(); lookup != nil {
 		return lookup(ctx, pluginID, agentID)
-	}
-	store, ok := manager.store.(pluginCallLookupStore)
-	if !ok {
-		return pluginCallTarget{}, errPluginHostUnavailable
-	}
-	installed, found, err := store.GetInstalledPlugin(ctx, pluginID)
-	if err != nil {
-		return pluginCallTarget{}, err
 	}
 	if !found {
 		return pluginCallTarget{}, errPluginHostUnavailable

@@ -120,10 +120,15 @@ func (s *LocalTaskSession) SendTaskContext(ctx context.Context, envelope service
 		defer s.wg.Done()
 		taskCtx, cancel := contextWithTaskDeadline(s.lifecycle, envelope.Deadline)
 		defer cancel()
-		// The caller context bounds delivery into this in-process session. Once
-		// accepted, task execution follows the durable envelope deadline and the
-		// session lifecycle, matching a remote task stream after its response is
-		// written.
+		// Only synchronous calls share the caller lifetime. Durable tasks
+		// continue independently after delivery.
+		if service.IsPluginCallRPC(envelope.ID) {
+			stop := context.AfterFunc(ctx, cancel)
+			defer stop()
+			if ctx.Err() != nil {
+				return
+			}
+		}
 		s.handleTask(taskCtx, envelope)
 	}()
 	return nil

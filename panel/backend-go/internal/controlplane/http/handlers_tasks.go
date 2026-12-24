@@ -2,6 +2,7 @@ package http
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,21 +84,22 @@ func (d Dependencies) handleAgentTaskUpdate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var payload struct {
-		State  string         `json:"state"`
-		Result map[string]any `json:"result"`
-		Error  string         `json:"error"`
-	}
+	var payload taskStreamUpdate
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorPayload("invalid JSON body"))
 		return
 	}
 
-	err := d.TaskService.ApplyUpdate(r.Context(), service.TaskUpdateInput{
+	result, err := payload.decodeResult(r.PathValue("taskID"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid task result"))
+		return
+	}
+	err = d.TaskService.ApplyUpdate(r.Context(), service.TaskUpdateInput{
 		AgentID: agent.ID,
 		TaskID:  r.PathValue("taskID"),
 		State:   strings.TrimSpace(payload.State),
-		Result:  payload.Result,
+		Result:  result,
 		Error:   strings.TrimSpace(payload.Error),
 	})
 	if err != nil {
@@ -244,6 +246,11 @@ func (d Dependencies) handleAgentTaskStream(w http.ResponseWriter, r *http.Reque
 		log.Printf("[tasks] unregistered stream session agent=%q session=%q", agent.ID, sessionID)
 	}()
 
+	// Prove server push immediately after registration, even when the
+	// connection is idle and no work is queued for the first heartbeat.
+	if err := session.SendPingContext(sessionCtx, time.Now().UTC()); err != nil {
+		return
+	}
 	if err := d.readTaskStreamUpdatesFromScanner(r, scanner, agent.ID, session); sessionCtx.Err() == nil {
 		if err == nil {
 			log.Printf("[tasks] stream request body reached EOF for agent %q", agent.ID)
@@ -265,8 +272,8 @@ func newTaskStreamScanner(body io.Reader) *bufio.Scanner {
 
 func (d Dependencies) readTaskStreamUpdatesFromScanner(r *http.Request, scanner *bufio.Scanner, agentID string, session *ndjsonTaskSession) error {
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
 			continue
 		}
 		if session != nil && session.authorize != nil {
@@ -275,7 +282,7 @@ func (d Dependencies) readTaskStreamUpdatesFromScanner(r *http.Request, scanner 
 			}
 		}
 		var message taskStreamMessage
-		if err := json.Unmarshal([]byte(line), &message); err != nil {
+		if err := json.Unmarshal(line, &message); err != nil {
 			return err
 		}
 		if message.Type == "ping" {
@@ -290,11 +297,16 @@ func (d Dependencies) readTaskStreamUpdatesFromScanner(r *http.Request, scanner 
 		if message.Type != "update" || message.Update == nil {
 			continue
 		}
+		result, err := message.Update.decodeResult(message.Update.TaskID)
+		if err != nil {
+			return err
+		}
 		if err := d.TaskService.ApplyUpdate(r.Context(), service.TaskUpdateInput{
 			AgentID: agentID,
+			Session: session,
 			TaskID:  strings.TrimSpace(message.Update.TaskID),
 			State:   strings.TrimSpace(message.Update.State),
-			Result:  message.Update.Result,
+			Result:  result,
 			Error:   strings.TrimSpace(message.Update.Error),
 		}); err != nil {
 			return err
@@ -309,10 +321,33 @@ type taskStreamMessage struct {
 }
 
 type taskStreamUpdate struct {
-	TaskID string         `json:"task_id"`
-	State  string         `json:"state"`
-	Result map[string]any `json:"result"`
-	Error  string         `json:"error"`
+	TaskID string          `json:"task_id"`
+	State  string          `json:"state"`
+	Result json.RawMessage `json:"result"`
+	Error  string          `json:"error"`
+}
+
+func (u taskStreamUpdate) decodeResult(taskID string) (map[string]any, error) {
+	if len(u.Result) == 0 {
+		return nil, nil
+	}
+	if service.IsPluginCallRPC(taskID) {
+		// Forward the opaque payload without building a result tree or losing
+		// integer precision when the plugin returns Docker statistics.
+		var result struct {
+			Payload json.RawMessage `json:"payload"`
+		}
+		if err := json.Unmarshal(u.Result, &result); err != nil {
+			return nil, err
+		}
+		if len(result.Payload) == 0 {
+			return nil, nil
+		}
+		return map[string]any{"payload": result.Payload}, nil
+	}
+	var result map[string]any
+	err := json.Unmarshal(u.Result, &result)
+	return result, err
 }
 
 func (d Dependencies) authenticateAgentRequest(w http.ResponseWriter, r *http.Request) (service.AgentSummary, bool) {
@@ -331,11 +366,19 @@ func (d Dependencies) authenticateAgentRequest(w http.ResponseWriter, r *http.Re
 	return agent, true
 }
 
+func flushTaskFrame(f http.Flusher) error {
+	if writer, ok := f.(interface{ FlushError() error }); ok {
+		return writer.FlushError()
+	}
+	f.Flush()
+	return nil
+}
+
 type sseTaskSession struct {
 	writer       http.ResponseWriter
 	flusher      http.Flusher
 	stateMu      sync.Mutex
-	writeMu      sync.Mutex
+	writeSlot    chan struct{}
 	activeWrites sync.WaitGroup
 	cancel       context.CancelFunc
 	authorize    func() error
@@ -347,9 +390,10 @@ const taskSessionWriteTimeout = 15 * time.Second
 
 func newSSETaskSession(writer http.ResponseWriter, flusher http.Flusher, cancel context.CancelFunc) *sseTaskSession {
 	return &sseTaskSession{
-		writer:  writer,
-		flusher: flusher,
-		cancel:  cancel,
+		writer:    writer,
+		writeSlot: make(chan struct{}, 1),
+		flusher:   flusher,
+		cancel:    cancel,
 	}
 }
 
@@ -373,7 +417,7 @@ func (s *sseTaskSession) SendTaskContext(ctx context.Context, task service.TaskE
 		"task_id":    task.ID,
 		"task_type":  task.Type,
 		"payload":    task.Payload,
-		"deadline":   task.Deadline.UTC().Format(time.RFC3339),
+		"deadline":   task.Deadline.UTC().Format(time.RFC3339Nano),
 		"created_at": task.CreatedAt.UTC().Format(time.RFC3339),
 	})
 	if err != nil {
@@ -399,8 +443,15 @@ func (s *sseTaskSession) writeFrameContext(ctx context.Context, frame string) er
 	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
 		deadline = contextDeadline
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	select {
+	case s.writeSlot <- struct{}{}:
+		defer func() { <-s.writeSlot }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.stateMu.Lock()
 	if s.closed {
 		s.stateMu.Unlock()
@@ -416,8 +467,7 @@ func (s *sseTaskSession) writeFrameContext(ctx context.Context, frame string) er
 	if _, err := io.WriteString(s.writer, frame); err != nil {
 		return err
 	}
-	s.flusher.Flush()
-	return nil
+	return flushTaskFrame(s.flusher)
 }
 
 func (s *sseTaskSession) Close() error {
@@ -470,7 +520,7 @@ type ndjsonTaskSession struct {
 	writer       http.ResponseWriter
 	flusher      http.Flusher
 	stateMu      sync.Mutex
-	writeMu      sync.Mutex
+	writeSlot    chan struct{}
 	activeWrites sync.WaitGroup
 	cancel       context.CancelFunc
 	authorize    func() error
@@ -482,10 +532,11 @@ type ndjsonTaskSession struct {
 
 func newNDJSONTaskSession(writer http.ResponseWriter, flusher http.Flusher, cancel context.CancelFunc, body io.Closer) *ndjsonTaskSession {
 	return &ndjsonTaskSession{
-		writer:  writer,
-		flusher: flusher,
-		cancel:  cancel,
-		body:    body,
+		writer:    writer,
+		writeSlot: make(chan struct{}, 1),
+		flusher:   flusher,
+		cancel:    cancel,
+		body:      body,
 	}
 }
 
@@ -510,7 +561,7 @@ func (s *ndjsonTaskSession) SendTaskContext(ctx context.Context, task service.Ta
 		"task": map[string]any{
 			"task_id":   task.ID,
 			"task_type": task.Type,
-			"deadline":  task.Deadline.UTC().Format(time.RFC3339),
+			"deadline":  task.Deadline.UTC().Format(time.RFC3339Nano),
 			"payload":   task.Payload,
 		},
 	})
@@ -518,6 +569,18 @@ func (s *ndjsonTaskSession) SendTaskContext(ctx context.Context, task service.Ta
 		return err
 	}
 	return s.sendPayloadContext(ctx, payload)
+}
+
+// CancelPluginCall is best effort. The envelope deadline remains authoritative
+// on older agents and when the stream is congested.
+func (s *ndjsonTaskSession) CancelPluginCall(id string) {
+	payload, err := json.Marshal(map[string]any{"type": "cancel", "cancel": map[string]string{"task_id": id}})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	_ = s.sendPayloadContext(ctx, payload)
 }
 
 func (s *ndjsonTaskSession) SendPingContext(ctx context.Context, sentAt time.Time) error {
@@ -543,8 +606,15 @@ func (s *ndjsonTaskSession) sendPayloadContext(ctx context.Context, payload []by
 	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
 		deadline = contextDeadline
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	select {
+	case s.writeSlot <- struct{}{}:
+		defer func() { <-s.writeSlot }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.stateMu.Lock()
 	if s.closed {
 		s.stateMu.Unlock()
@@ -558,8 +628,7 @@ func (s *ndjsonTaskSession) sendPayloadContext(ctx context.Context, payload []by
 	if _, err := s.writer.Write(append(payload, '\n')); err != nil {
 		return err
 	}
-	s.flusher.Flush()
-	return nil
+	return flushTaskFrame(s.flusher)
 }
 
 func (s *ndjsonTaskSession) Close() error {

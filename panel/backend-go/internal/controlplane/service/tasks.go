@@ -116,6 +116,7 @@ type TaskRecord struct {
 }
 
 type TaskUpdateInput struct {
+	Session TaskSession // Set for replies received on a bidirectional stream.
 	AgentID string
 	TaskID  string
 	State   string
@@ -124,6 +125,8 @@ type TaskUpdateInput struct {
 }
 
 type taskSessionState struct {
+	calls map[string]chan TaskUpdateInput
+
 	id         string
 	remoteAddr string
 	session    TaskSession
@@ -280,8 +283,10 @@ func (s *TaskService) RegisterSession(reg TaskSessionRegistration) error {
 	}
 	if existing, ok := s.sessions[agentID]; ok && existing.session != nil {
 		existingSession = existing.session
+		existing.disconnectCalls()
 	}
 	s.sessions[agentID] = taskSessionState{
+		calls:      make(map[string]chan TaskUpdateInput),
 		id:         strings.TrimSpace(reg.SessionID),
 		remoteAddr: strings.TrimSpace(reg.RemoteAddr),
 		session:    reg.Session,
@@ -309,6 +314,7 @@ func (s *TaskService) UnregisterSession(agentID string, session TaskSession) {
 	}
 	s.mu.Lock()
 	if current, ok := s.sessions[agentID]; ok && current.session == session {
+		current.disconnectCalls()
 		delete(s.sessions, agentID)
 		s.lastSessionAt[agentID] = s.now().UTC()
 	}
@@ -388,6 +394,7 @@ func (s *TaskService) CloseAgentSessionsContext(ctx context.Context, agentID str
 	}
 	if current, ok := s.sessions[agentID]; ok {
 		session = current.session
+		current.disconnectCalls()
 		delete(s.sessions, agentID)
 		if _, contextual := session.(ContextCloseTaskSession); !contextual && legacyClose == nil {
 			legacyClose = &taskSessionCloseState{done: make(chan struct{})}
@@ -553,6 +560,7 @@ func (s *TaskService) CreateAndDispatchContext(ctx context.Context, req TaskCrea
 		if callerErr == nil {
 			current, stillPresent := s.sessions[agentID]
 			if stillPresent && current.session == sessionState.session {
+				current.disconnectCalls()
 				delete(s.sessions, agentID)
 			}
 		}
@@ -774,6 +782,21 @@ func (s *TaskService) ApplyUpdate(_ context.Context, input TaskUpdateInput) erro
 	defer s.mu.Unlock()
 	if _, revoked := s.revoked[agentID]; revoked {
 		return ErrAgentNotFound
+	}
+
+	if IsPluginCallRPC(taskID) {
+		// Canceled or superseded calls may still receive a reply. Discard it
+		// without breaking the stream carrying unrelated requests.
+		state := s.sessions[agentID]
+		if input.Session != nil && state.session != input.Session {
+			return nil
+		}
+		calls := state.calls
+		if result := calls[taskID]; result != nil && isTerminalTaskState(input.State) {
+			delete(calls, taskID)
+			result <- input
+		}
+		return nil
 	}
 
 	record, ok := s.tasks[taskID]
