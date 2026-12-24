@@ -7,12 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
-
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -416,7 +417,12 @@ func TestTaskClientRestoresServerPushAfterHTTP2StreamEnds(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- client.Run(ctx) }()
+	var logs []string
+	go func() {
+		done <- client.run(ctx, func(format string, args ...any) {
+			logs = append(logs, fmt.Sprintf(format, args...))
+		})
+	}()
 
 	select {
 	case <-received:
@@ -432,6 +438,52 @@ func TestTaskClientRestoresServerPushAfterHTTP2StreamEnds(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("task client did not stop")
+	}
+	if len(logs) != 2 || logs[1] != "[agent] task stream recovered protocol=ndjson" {
+		t.Fatalf("expected disconnect then server push recovery, got %q", logs)
+	}
+}
+
+func TestTaskStreamLogsOnlyVerifiedTransitions(t *testing.T) {
+	var attempt atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch attempt.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+		case 2:
+			io.WriteString(w, ": task-session-open invalid\n\nevent: task\ndata: {}\n\n")
+		default:
+			io.WriteString(w, ": task-session-open 2026-01-01T00:00:00Z\n\n: task-session-open 2026-01-01T00:00:01Z\n\n")
+		}
+	}))
+	defer server.Close()
+	client := NewTaskClient(TaskClientConfig{
+		MasterURL: server.URL, HTTPClient: server.Client(), ReconnectWait: time.Millisecond,
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var got []string
+	err := client.run(ctx, func(format string, args ...any) {
+		got = append(got, fmt.Sprintf(format, args...))
+		if len(got) == 3 {
+			cancel()
+		}
+	})
+	want := []string{
+		"[agent] task stream disconnected protocol=sse reason=http_502",
+		"[agent] task stream recovered protocol=sse",
+		"[agent] task stream disconnected protocol=sse reason=eof",
+	}
+	if err != nil || !slices.Equal(got, want) || attempt.Load() != 3 {
+		t.Fatalf("attempts=%d logs=%q err=%v", attempt.Load(), got, err)
+	}
+	if reason := taskStreamReason(fmt.Errorf("secret URL: %w", io.ErrClosedPipe)); reason != "closed_pipe" {
+		t.Fatalf("unexpected reason %s", reason)
 	}
 }
 

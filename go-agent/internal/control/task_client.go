@@ -153,6 +153,31 @@ func (c *TaskClient) resolvedPolicyStateManager() PolicyStateManager {
 }
 
 func (c *TaskClient) Run(ctx context.Context) error {
+	return c.run(ctx, log.Printf)
+}
+
+// Only the session reader advances link state. A successful HTTP probe does
+// not establish that the server can push a task over the new connection.
+func (c *TaskClient) run(ctx context.Context, report func(string, ...any)) error {
+	state := "starting"
+	ready := func(protocol string) {
+		if state == "ready" || ctx.Err() != nil {
+			return
+		}
+		event := "ready"
+		if state == "disconnected" {
+			event = "recovered"
+		}
+		state = "ready"
+		report("[agent] task stream %s protocol=%s", event, protocol)
+	}
+	disconnected := func(protocol string, err error) {
+		if state == "disconnected" || ctx.Err() != nil {
+			return
+		}
+		state = "disconnected"
+		report("[agent] task stream disconnected protocol=%s reason=%s", protocol, taskStreamReason(err))
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -161,9 +186,10 @@ func (c *TaskClient) Run(ctx context.Context) error {
 		c.sessionMu.Lock()
 		c.cancelSession = cancel
 		c.sessionMu.Unlock()
-		err := c.runStreamSession(attemptCtx)
-		if err != nil && ctx.Err() == nil {
-			log.Printf("[agent] task stream session ended: %v", err)
+		err := c.runStreamSession(attemptCtx, ready)
+		fallback := err != nil && attemptCtx.Err() == nil && isStreamUnavailable(err)
+		if !fallback || state == "ready" {
+			disconnected("ndjson", err)
 		}
 		if ctx.Err() == nil {
 			// A completed stream is no proof that its underlying HTTP/2
@@ -173,8 +199,9 @@ func (c *TaskClient) Run(ctx context.Context) error {
 			// closing idle connections is racy while HTTP/2 retires the stream.
 			c.rotateTransport()
 		}
-		if err != nil && attemptCtx.Err() == nil && isStreamUnavailable(err) {
-			err = c.runSSESession(attemptCtx)
+		if fallback && attemptCtx.Err() == nil {
+			err = c.runSSESession(attemptCtx, ready)
+			disconnected("sse", err)
 			if ctx.Err() == nil && (c.cfg.AgentTLS != nil || c.cfg.AgentTransport != nil) {
 				c.rotateTransport()
 			}
@@ -183,7 +210,7 @@ func (c *TaskClient) Run(ctx context.Context) error {
 		c.sessionMu.Lock()
 		c.cancelSession = nil
 		c.sessionMu.Unlock()
-		if err != nil && ctx.Err() == nil {
+		if ctx.Err() == nil {
 			timer := time.NewTimer(c.cfg.ReconnectWait)
 			select {
 			case <-ctx.Done():
@@ -196,7 +223,31 @@ func (c *TaskClient) Run(ctx context.Context) error {
 	}
 }
 
-func (c *TaskClient) runStreamSession(ctx context.Context) error {
+var errTaskStreamLiveness = errors.New("task stream liveness timeout")
+
+// Do not log remote status text, task contents or request URLs.
+func taskStreamReason(err error) string {
+	var status streamStatusError
+	var timeout interface{ Timeout() bool }
+	switch {
+	case err == nil, errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, errTaskStreamLiveness):
+		return "heartbeat_timeout"
+	case errors.Is(err, io.ErrClosedPipe):
+		return "closed_pipe"
+	case errors.As(err, &status):
+		return fmt.Sprintf("http_%d", status.statusCode)
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "session_error"
+	}
+}
+
+func (c *TaskClient) runStreamSession(ctx context.Context, ready func(string)) error {
 	sessionID := c.nextSessionID()
 	if !c.streamSupported.Load() {
 		if err := c.probeStreamSession(ctx, sessionID); err != nil {
@@ -324,14 +375,22 @@ func (c *TaskClient) runStreamSession(ctx context.Context) error {
 		if line == "" {
 			continue
 		}
-		lastReceived.Store(time.Now().UnixNano())
 		var msg Message
 		if err := json.Unmarshal([]byte(line), &msg); err != nil {
 			return err
 		}
-		if msg.Type != "task" || msg.Task == nil {
+		if msg.Type == "ping" && msg.Ping != nil {
+			if _, err := time.Parse(time.RFC3339Nano, msg.Ping.SentAt); err == nil {
+				lastReceived.Store(time.Now().UnixNano())
+				ready("ndjson")
+			}
 			continue
 		}
+		if msg.Type != "task" || msg.Task == nil || !validTask(*msg.Task) {
+			continue
+		}
+		lastReceived.Store(time.Now().UnixNano())
+		ready("ndjson")
 		task := *msg.Task
 		executions.Start(func(taskCtx context.Context) error {
 			return c.handleTaskMessage(taskCtx, task, update)
@@ -395,7 +454,7 @@ func (c *TaskClient) monitorTaskStream(
 		case now := <-livenessTicker.C:
 			last := time.Unix(0, lastReceived.Load())
 			if now.Sub(last) >= c.cfg.TaskStreamLivenessTimeout {
-				report(errors.New("task stream liveness timeout"))
+				report(errTaskStreamLiveness)
 				return
 			}
 		}
@@ -434,7 +493,7 @@ func (c *TaskClient) probeStreamSession(ctx context.Context, sessionID string) e
 	return nil
 }
 
-func (c *TaskClient) runSSESession(ctx context.Context) error {
+func (c *TaskClient) runSSESession(ctx context.Context, ready func(string)) error {
 	sessionID := c.nextSessionID()
 	sessionCtx, cancelSession := context.WithCancel(ctx)
 	defer cancelSession()
@@ -453,7 +512,7 @@ func (c *TaskClient) runSSESession(ctx context.Context) error {
 
 	if resp.StatusCode != http.StatusOK {
 		c.discardConnections()
-		return fmt.Errorf("task session failed: %s", resp.Status)
+		return streamStatusError{statusCode: resp.StatusCode, status: resp.Status}
 	}
 
 	executions := newTaskExecutionGroup(ctx, cancelSession)
@@ -466,16 +525,29 @@ func (c *TaskClient) runSSESession(ctx context.Context) error {
 		}
 		line := scanner.Text()
 		if line == "" {
-			currentEvent := eventName
-			currentData := strings.Join(dataLines, "\n")
-			executions.Start(func(taskCtx context.Context) error {
-				return c.handleSSEEvent(taskCtx, currentEvent, currentData)
-			})
+			if eventName == "task" && len(dataLines) > 0 {
+				var task TaskMessage
+				if err := json.Unmarshal([]byte(strings.Join(dataLines, "\n")), &task); err != nil {
+					cancelSession()
+					return errors.Join(err, executions.Wait())
+				}
+				if validTask(task) {
+					ready("sse")
+					executions.Start(func(taskCtx context.Context) error {
+						return c.handleTaskMessage(taskCtx, task, c.postUpdate)
+					})
+				}
+			}
 			eventName = ""
 			dataLines = dataLines[:0]
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
+			if stamp, ok := strings.CutPrefix(line, ": task-session-open "); ok {
+				if _, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+					ready("sse")
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "event:") {
@@ -611,20 +683,8 @@ func newTaskMessageScanner(r io.Reader) *bufio.Scanner {
 	return scanner
 }
 
-func (c *TaskClient) handleSSEEvent(ctx context.Context, eventName string, data string) error {
-	if strings.TrimSpace(eventName) != "task" || strings.TrimSpace(data) == "" {
-		return nil
-	}
-
-	var task TaskMessage
-	if err := json.Unmarshal([]byte(data), &task); err != nil {
-		return err
-	}
-	if strings.TrimSpace(task.TaskID) == "" || strings.TrimSpace(task.TaskType) == "" {
-		return nil
-	}
-
-	return c.handleTaskMessage(ctx, task, c.postUpdate)
+func validTask(task TaskMessage) bool {
+	return strings.TrimSpace(task.TaskID) != "" && strings.TrimSpace(task.TaskType) != ""
 }
 
 type taskUpdateFunc func(context.Context, string, map[string]any) error

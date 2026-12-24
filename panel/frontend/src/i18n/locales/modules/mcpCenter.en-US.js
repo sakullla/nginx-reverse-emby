@@ -255,7 +255,7 @@ export default {
       scopeTitle: 'Resource access',
       all: 'All available resources',
       selected: 'Selected services or nodes',
-      selectedHint: 'Select at least one service or node. When both are set, services must match both. Selecting specific services removes creation access.',
+      selectedHint: 'Select at least one service or node. If you select both, include every node used by each selected service to save the grant. Selecting specific services prevents service creation.',
       allHint: 'Includes current and future resources available to you.',
       stale: 'Some selections are unavailable. Remove them and select again.',
       findActions: 'Search actions',

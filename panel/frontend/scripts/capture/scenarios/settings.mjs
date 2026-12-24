@@ -125,7 +125,6 @@ function createTelegramFixtureBindings() {
         chat_type: 'supergroup',
         chat_title: 'SRE On-Call Group',
         role: 'operator',
-        resource_groups: ['default'],
         allowed_user_ids: ['100200300'],
         enabled: true
       },
@@ -136,7 +135,6 @@ function createTelegramFixtureBindings() {
         chat_type: 'private',
         chat_title: '@alice_ops',
         role: 'readonly',
-        resource_groups: [],
         allowed_user_ids: [],
         enabled: true
       }
@@ -149,7 +147,6 @@ function createTelegramFixtureBindings() {
         chat_type: 'private',
         chat_title: '@edge_watch',
         role: 'readonly',
-        resource_groups: ['default'],
         allowed_user_ids: [],
         enabled: true
       }
@@ -389,12 +386,16 @@ export const steps = [
 
       await open('/settings?tab=telegram', L('系统设置', 'System Settings'))
       await page.getByTestId('telegram-bot-card').first().waitFor({ timeout: 8000 })
-      await page.getByTestId('telegram-audit-row').first().waitFor({ timeout: 8000 })
       await capture('telegram-settings')
+      await page.getByTestId('telegram-audit-toggle').click()
+      await page.getByTestId('telegram-audit-row').first().waitFor({ timeout: 8000 })
+      await page.getByTestId('telegram-audit-toggle').click()
 
       // Create / Webhook Bot workbench drawer
       await page.getByTestId('telegram-create-btn').click()
       await page.getByTestId('telegram-bot-drawer').waitFor({ timeout: 4000 })
+      await capture('telegram-bot-quick-start')
+      await page.getByTestId('telegram-advanced-toggle').click()
       await page.getByTestId('telegram-mode-webhook').click()
       await page.getByTestId('telegram-webhook-base-input').locator('input').fill('https://panel.example.com')
       await capture('telegram-bot-drawer')
@@ -406,6 +407,11 @@ export const steps = [
       await page.getByTestId('telegram-claimed-card').first().waitFor({ timeout: 4000 })
       await page.getByTestId('telegram-binding-row').first().waitFor({ timeout: 4000 })
       await capture('telegram-bindings-drawer')
+      await page.getByTestId('telegram-approve-role-operator').first().check()
+      const people = page.getByTestId('telegram-approve-allowed-users').locator('input')
+      await people.fill('10312, 10315')
+      await people.press('Enter')
+      await capture('telegram-group-operators')
       await closeDialog()
     }
   },
@@ -423,12 +429,15 @@ export const steps = [
       await capture('mcp-settings')
 
       // Interactive multi-client connection wizard
+      await page.getByTestId('mcp-connect-toggle').click()
       const wizard = page.getByTestId('mcp-connect-wizard')
       await wizard.scrollIntoViewIfNeeded()
       await wizard.locator('[data-test="mcp-wizard-tab-cursor"]').click()
       await capture('mcp-connect-wizard')
+      await page.getByTestId('mcp-connect-toggle').click()
 
       // 23-tool capability catalog & prompt starters (including Telegram & alert channel tools)
+      await page.getByTestId('mcp-catalog-toggle').click()
       const catalog = page.getByTestId('mcp-tool-catalog')
       await catalog.scrollIntoViewIfNeeded()
       await page.getByTestId('mcp-tool-telegram_bots_list').waitFor({ timeout: 4000 })
@@ -436,19 +445,21 @@ export const steps = [
       await page.getByTestId('mcp-tool-telegram_bot_test').waitFor({ timeout: 4000 })
       await page.getByTestId('mcp-prompt-inspectNotifications').waitFor({ timeout: 4000 })
       await capture('mcp-tool-catalog')
+      await page.getByTestId('mcp-catalog-toggle').click()
 
-      // Wide visual authorization builder drawer (role preset + service selector + auto-fill boundaries)
+      // Default grant and selection of a fixed set of services.
       const add = page.getByTestId('mcp-add')
       await add.scrollIntoViewIfNeeded()
       await add.click()
       const grantDrawer = page.getByTestId('mcp-grant-drawer')
       await grantDrawer.waitFor({ timeout: 4000 })
-      await grantDrawer.locator('.mcp-picker__option').first().waitFor({ timeout: 4000 })
+      await capture('mcp-default-grant')
       await page.getByTestId('mcp-name').locator('input').fill('Codex Diagnostics')
-      await page.getByTestId('mcp-preset-diagnostics').click()
-      await page.getByTestId('mcp-service_ids').locator('input').fill('1, 2')
-      const autoFill = page.getByTestId('mcp-autofill-boundaries')
-      await autoFill.click()
+      await page.getByTestId('mcp-preset-custom').click()
+      await page.getByTestId('mcp-scope-selected').click()
+      const services = grantDrawer.getByTestId('mcp-service_ids')
+      await services.locator('.mcp-picker__option').first().waitFor({ timeout: 4000 })
+      await services.getByTestId('mcp-picker-select-all').click()
       await capture('mcp-new-grant')
       await page.getByTestId('mcp-grant-save').click()
       // Never capture a one-time credential.
@@ -460,6 +471,7 @@ export const steps = [
       await capture('mcp-clients')
 
       // Structured audit detail drawer (prefer rich service_update diff row)
+      await page.getByTestId('mcp-audit-toggle').click()
       const richInspect = page.getByTestId('mcp-audit-row-aud_001').getByTestId('mcp-audit-inspect')
       const inspectBtn = (await richInspect.count()) ? richInspect : page.getByTestId('mcp-audit-inspect').first()
       await inspectBtn.scrollIntoViewIfNeeded()

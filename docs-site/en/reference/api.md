@@ -174,13 +174,15 @@ url = "https://panel.example.com/mcp"
 bearer_token_env_var = "NRE_MCP_TOKEN"
 ```
 
-Inject the token shown once into the Codex client environment. If a system proxy interferes with loopback requests, include `localhost,127.0.0.1` in the client’s `NO_PROXY`. Start with a read-only client and inspect `services_list`. Defaults are 60 requests per minute and two concurrent diagnostics per client, configurable from 1–6000 and 1–16 respectively. Explicit service selections bind to their original identities. Group membership is dynamic. Both filters apply if combined. Scope diagnostics and writes by agent, entry domain or port and destinations such as `media.example.com:8096`. Creation requires an explicit resource group. Dynamic proxies, new Relay listeners and secret inputs are unavailable.
+**The panel selects full access by default for new clients.** Anyone with the credential can create, change, disable and restore services within the issuer’s permissions. All resources includes future resources visible to the issuer. Choose read-only before issuing a credential for monitoring. To limit actions or resources, choose custom access and select services or nodes by name. Selecting all search results grants access to that selection only. A grant for specific services excludes service creation and does not follow a deleted service if you recreate it under the same name.
+
+Inject the token shown once into the Codex client environment. If a system proxy interferes with loopback requests, include `localhost,127.0.0.1` in the client’s `NO_PROXY`. Check access with `services_list`. Defaults are 60 requests per minute and two concurrent diagnostics per client, configurable from 1–6000 and 1–16 respectively. Dynamic proxies, new Relay listeners and secret inputs are unavailable.
 
 | Permission | Tools |
 | --- | --- |
-| read | services_list, service_get, service_history |
+| read | services_list, service_get, service_history, operation_get, nodes_list, certificates_list, alerts_list, alert_channels_list, telegram_bots_list |
 | logs | service_logs with RFC3339 from and to, up to 24 hours |
-| diagnose | service_diagnose, diagnosis_get. Requires scoped_diagnosis_v1 |
+| diagnose | service_diagnose and diagnosis_get require scoped_diagnosis_v1. telegram_bot_test checks bot identity only |
 | preview | service_preview for offline impact review |
 | create, update | service_create, service_update |
 | enable, disable, retry | service_enable, service_disable, service_retry |

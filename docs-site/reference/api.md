@@ -174,13 +174,15 @@ url = "https://panel.example.com/mcp"
 bearer_token_env_var = "NRE_MCP_TOKEN"
 ```
 
-在启动 Codex 的环境中注入一次性显示的凭据。如本地连接受系统代理影响，可在客户端将 `localhost,127.0.0.1` 加入 `NO_PROXY`。该变量只供客户端使用。先用 `services_list` 核对可见范围，再授予必要操作。客户端默认只读，每分钟 60 次，最多同时运行 2 个诊断任务。可分别设为 1–6000 和 1–16。选中的服务绑定创建代次，资源组动态包含组内服务，二者同时设置取交集。诊断与写入还要明确节点、入口域名或端口及后端目的地，例如 `media.example.com:8096`。创建需明确资源组。动态代理、需要新建 Relay 监听器的操作和秘密输入均不开放。
+**面板新建客户端时默认选择全部权限。** 持有凭据的客户端可在签发者的权限内创建、修改、停用和恢复服务。全部资源包含后续新增的可访问资源。只需查看状态时，签发前选择只读。要限制具体操作或资源，选择自定义，按名称多选服务或节点。全选筛选结果只选中当前集合。指定服务后无法新建服务，删除后同名重建的服务也不会继承授权。
+
+在启动 Codex 的环境中注入一次性显示的凭据。若系统代理影响本地连接，在客户端将 `localhost,127.0.0.1` 加入 `NO_PROXY`。连接后先用 `services_list` 核对可见范围。默认每分钟 60 次请求，最多同时运行 2 个诊断任务，可分别设为 1–6000 和 1–16。动态代理、需要新建 Relay 监听器的操作和秘密输入均不开放。
 
 | 权限 | 工具 |
 | --- | --- |
-| read | services_list、service_get、service_history |
+| read | services_list、service_get、service_history、operation_get、nodes_list、certificates_list、alerts_list、alert_channels_list、telegram_bots_list |
 | logs | service_logs，提供 RFC3339 的 from 和 to，最多 24 小时 |
-| diagnose | service_diagnose、diagnosis_get，节点须支持 scoped_diagnosis_v1 |
+| diagnose | service_diagnose、diagnosis_get（节点须支持 scoped_diagnosis_v1）、telegram_bot_test（只校验身份） |
 | preview | service_preview，离线核对影响 |
 | create、update | service_create、service_update |
 | enable、disable、retry | service_enable、service_disable、service_retry |

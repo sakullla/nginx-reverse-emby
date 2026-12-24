@@ -243,6 +243,14 @@ NRE 在证书签发失败时**绝不会静默降级为明文 HTTP**。请检查�
 
 ---
 
+### 节点热更新后出现两个 Agent 进程，如何排查？
+
+在 Linux 节点的仓库目录执行 `sh scripts/diagnose-agent.sh`。脚本只读，默认查找 `nre-agent.service`，也可在命令末尾指定一个 PID。建议在传输开始、持续播放、连接结束后各采样一次。
+
+- 热更新时原主进程可能继续负责监督。结合 `tcp_listen`、`tcp_established` 与 `udp_sockets` 判断各进程的职责，避免单独结束主进程。
+- `rss_kib` 按进程统计，`cgroup_v2` 按整个控制组统计，即使只指定一个 PID 也是如此。`sock_bytes` 为内核记账，收发队列为采样时各进程持有的套接字队列，多个进程可能共享套接字。请勿直接相加或用单次读数判断泄漏。缺少数据时显示 `n/a`。
+- `task stream disconnected` 表示任务流断开，`recovered` 表示重连后已收到有效协议消息。`control sync ready` 单独表示配置同步就绪。实际任务执行情况可从面板的任务结果核对。
+
 ## 📚 文档地图与进阶能力
 
 | 分类 | 直达文档 |
