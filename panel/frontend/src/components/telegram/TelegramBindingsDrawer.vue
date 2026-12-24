@@ -4,6 +4,7 @@
     :title="t('telegramCenter.bindings.drawerTitle')"
     :subtitle="bot ? t('telegramCenter.bindings.drawerSubtitle', { name: bot.name }) : ''"
     size="lg"
+    :prevent-close="mutating"
     data-testid="telegram-bindings-drawer"
     @update:model-value="handleOpenUpdate"
   >
@@ -33,7 +34,8 @@
               size="sm"
               :loading="loading"
               data-testid="telegram-bindings-refresh-btn"
-              @click="loadAll"
+              :disabled="mutating"
+              @click="loadAll()"
             >
               <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
               <span>{{ t('telegramCenter.bindings.refreshBtn') }}</span>
@@ -42,6 +44,7 @@
               variant="primary"
               size="sm"
               :loading="generatingCode"
+              :disabled="mutating || loading || pendingCodes.length + claimedCodes.length >= 5"
               data-testid="telegram-generate-pairing-btn"
               @click="handleGenerateCode"
             >
@@ -52,9 +55,9 @@
         </div>
 
         <!-- Active pending codes -->
-        <div class="tg-pairing-box">
+        <div v-if="pendingCodes.length" class="tg-pairing-box">
           <span class="tg-pairing-box__label">{{ t('telegramCenter.bindings.activeCodesTitle') }}</span>
-          <div v-if="pendingCodes.length" class="tg-pairing-list">
+          <div class="tg-pairing-list">
             <div
               v-for="item in pendingCodes"
               :key="item.code"
@@ -62,7 +65,6 @@
               data-testid="telegram-pairing-code-item"
             >
               <div class="tg-pairing-code-card__meta">
-                <BaseBadge tone="primary" size="sm">{{ item.code }}</BaseBadge>
                 <span class="tg-pairing-code-card__expiry">
                   {{ t('telegramCenter.bindings.codeExpiresAt', { time: formatTelegramDateTime(item.expires_at, locale) }) }}
                 </span>
@@ -70,14 +72,15 @@
               <CopyField
                 :value="item.bind_command || `/bind ${item.code}`"
                 :label="t('telegramCenter.bindings.bindCommandLabel')"
+                @error="feedback = { ok: false, message: t('telegramCenter.bindings.copyFailed') }"
               />
             </div>
           </div>
-          <p v-else class="tg-bindings__muted">{{ t('telegramCenter.bindings.noActiveCodes') }}</p>
         </div>
 
         <!-- Claimed requests waiting for approval -->
-        <div class="tg-pairing-box" data-testid="telegram-claimed-pairings">
+        <p v-if="expired" class="tg-bindings__muted" role="status">{{ t('telegramCenter.bindings.expired') }}</p>
+        <div v-if="claimedCodes.length" class="tg-pairing-box" data-testid="telegram-claimed-pairings">
           <div class="tg-pairing-box__head">
             <span class="tg-pairing-box__label">{{ t('telegramCenter.bindings.pendingTitle') }}</span>
             <BaseBadge v-if="claimedCodes.length" tone="warning" size="sm">
@@ -85,13 +88,12 @@
             </BaseBadge>
           </div>
 
-          <div v-if="claimedCodes.length" class="tg-claimed-list">
+          <div class="tg-claimed-list">
             <article
               v-for="item in claimedCodes"
               :key="item.code"
               class="tg-claimed-card"
               data-testid="telegram-claimed-card"
-              :data-code="item.code"
             >
               <div class="tg-claimed-card__header">
                 <div class="tg-claimed-card__identity">
@@ -112,54 +114,24 @@
                 </span>
               </div>
 
-              <div class="tg-claimed-card__controls">
-                <BaseField :label="t('telegramCenter.bindings.pendingRoleLabel')">
-                  <BaseSelect
-                    :model-value="approvalDraftFor(item.code).role"
-                    :options="roleOptions"
-                    size="sm"
-                    data-testid="telegram-approve-role-select"
-                    @update:model-value="updateApprovalDraft(item.code, 'role', $event)"
-                  />
-                </BaseField>
-
-                <BaseField
-                  v-if="item.claimed_chat_type !== 'private'"
-                  :label="t('telegramCenter.bindings.pendingAllowedUsersLabel')"
-                  optional
-                >
-                  <BaseInput
-                    :model-value="approvalDraftFor(item.code).allowed_user_ids_text"
-                    size="sm"
-                    mono
-                    :placeholder="t('telegramCenter.bindings.pendingAllowedUsersPlaceholder')"
-                    data-testid="telegram-approve-allowed-users"
-                    @update:model-value="updateApprovalDraft(item.code, 'allowed_user_ids_text', $event)"
-                  />
-                </BaseField>
-              </div>
-
-              <div v-if="resourceGroups.length" class="tg-group-chips-field">
-                <span class="tg-group-chips-field__label">{{ t('telegramCenter.bindings.pendingGroupsLabel') }}</span>
-                <div class="tg-group-chips">
-                  <label v-for="grp in resourceGroups" :key="grp.id" class="tg-group-chip">
-                    <input
-                      type="checkbox"
-                      :checked="approvalDraftFor(item.code).resource_groups.includes(grp.id)"
-                      @change="toggleApprovalGroup(item.code, grp.id)"
-                    />
-                    <span>{{ grp.name || grp.id }}</span>
-                  </label>
-                </div>
-                <span class="tg-group-chips-field__hint">{{ t('telegramCenter.bindings.pendingGroupsHint') }}</span>
-              </div>
-
+              <BaseCallout v-if="!validOperators([item.claimed_user_id || ''])" tone="warning" compact>
+                {{ t('telegramCenter.bindings.missingClaimant') }}
+              </BaseCallout>
+              <TelegramPermissions
+                v-else
+                v-model:role="approvalDrafts[item.code].role"
+                v-model:users="approvalDrafts[item.code].allowed_user_ids"
+                v-model:pending="approvalDrafts[item.code].pending"
+                :group="item.claimed_chat_type !== 'private'"
+                :claimant="item.claimed_user_id"
+                test-prefix="telegram-approve"
+              />
               <div class="tg-claimed-card__actions">
                 <BaseButton
                   variant="primary"
                   size="sm"
                   :loading="actingCode === item.code && actingKind === 'approve'"
-                  :disabled="actingCode === item.code"
+                  :disabled="mutating || !canApprove(item)"
                   data-testid="telegram-approve-pairing-btn"
                   @click="handleApprove(item)"
                 >
@@ -170,7 +142,7 @@
                   variant="ghost"
                   size="sm"
                   :loading="actingCode === item.code && actingKind === 'reject'"
-                  :disabled="actingCode === item.code"
+                  :disabled="mutating"
                   data-testid="telegram-reject-pairing-btn"
                   @click="handleReject(item)"
                 >
@@ -180,7 +152,6 @@
               </div>
             </article>
           </div>
-          <p v-else class="tg-bindings__muted">{{ t('telegramCenter.bindings.pendingEmpty') }}</p>
         </div>
       </section>
 
@@ -195,6 +166,7 @@
             variant="secondary"
             size="sm"
             data-testid="telegram-manual-binding-toggle"
+            :disabled="mutating"
             @click="toggleManualForm"
           >
             <span :class="showManualForm ? 'i-ph-x' : 'i-ph-plus'" aria-hidden="true"></span>
@@ -217,6 +189,8 @@
             <BaseField :label="t('telegramCenter.bindings.chatIdLabel')" required>
               <BaseInput
                 v-model="manualForm.chat_id"
+                :disabled="Boolean(editingBinding)"
+                @update:model-value="suggestChatType"
                 mono
                 required
                 :placeholder="t('telegramCenter.bindings.chatIdPlaceholder')"
@@ -227,6 +201,7 @@
             <BaseField :label="t('telegramCenter.bindings.chatTypeLabel')">
               <BaseSelect
                 v-model="manualForm.chat_type"
+                :disabled="Boolean(editingBinding)"
                 :options="chatTypeOptions"
                 data-testid="telegram-binding-chat-type-select"
               />
@@ -240,46 +215,16 @@
               />
             </BaseField>
 
-            <BaseField :label="t('telegramCenter.bindings.roleLabel')">
-              <BaseSelect
-                v-model="manualForm.role"
-                :options="roleOptions"
-                data-testid="telegram-binding-role-select"
-              />
-            </BaseField>
           </div>
 
-          <BaseCallout tone="info" compact>
-            {{ manualForm.role === 'operator' ? t('telegramCenter.bindings.roles.operatorDesc') : t('telegramCenter.bindings.roles.readonlyDesc') }}
-          </BaseCallout>
-
-          <BaseField
-            v-if="manualForm.chat_type !== 'private'"
-            :label="t('telegramCenter.bindings.allowedUsersLabel')"
-            optional
-          >
-            <BaseInput
-              v-model="manualForm.allowed_user_ids_text"
-              mono
-              :placeholder="t('telegramCenter.bindings.allowedUsersPlaceholder')"
-              data-testid="telegram-binding-allowed-users-input"
-            />
-          </BaseField>
-
-          <div v-if="resourceGroups.length" class="tg-group-chips-field">
-            <span class="tg-group-chips-field__label">{{ t('telegramCenter.bindings.resourceGroupsLabel') }}</span>
-            <div class="tg-group-chips">
-              <label v-for="grp in resourceGroups" :key="grp.id" class="tg-group-chip">
-                <input
-                  v-model="manualForm.resource_groups"
-                  type="checkbox"
-                  :value="grp.id"
-                />
-                <span>{{ grp.name || grp.id }}</span>
-              </label>
-            </div>
-            <span class="tg-group-chips-field__hint">{{ t('telegramCenter.bindings.pendingGroupsHint') }}</span>
-          </div>
+          <TelegramPermissions
+            :key="editingBinding?.id || 'manual'"
+            v-model:role="manualForm.role"
+            v-model:users="manualForm.allowed_user_ids"
+            v-model:pending="manualForm.pending"
+            :group="manualForm.chat_type !== 'private'"
+            test-prefix="telegram-binding"
+          />
 
           <div class="tg-manual-form__bottom">
             <BaseSwitch
@@ -289,7 +234,7 @@
               data-testid="telegram-binding-enabled-switch"
             />
             <div class="tg-manual-form__actions">
-              <BaseButton type="button" variant="ghost" size="sm" @click="closeManualForm">
+              <BaseButton type="button" variant="ghost" size="sm" :disabled="mutating" @click="closeManualForm">
                 {{ t('common.cancel') }}
               </BaseButton>
               <BaseButton
@@ -297,6 +242,7 @@
                 variant="primary"
                 size="sm"
                 :loading="savingBinding"
+                :disabled="mutating || manualForm.pending"
                 data-testid="telegram-binding-save-btn"
               >
                 {{ savingBinding ? t('telegramCenter.bindings.savingBindingBtn') : t('telegramCenter.bindings.saveBindingBtn') }}
@@ -328,14 +274,8 @@
               </div>
               <div class="tg-binding-row__meta">
                 <code>{{ item.chat_id }}</code>
-                <span v-if="item.resource_groups?.length" class="tg-binding-row__groups">
-                  {{ item.resource_groups.join(', ') }}
-                </span>
-                <span v-else class="tg-binding-row__groups">
-                  {{ t('telegramCenter.bindings.allGroupsBadge') }}
-                </span>
-                <span v-if="item.allowed_user_ids?.length">
-                  · {{ t('telegramCenter.bindings.allowedUsersCount', { count: item.allowed_user_ids.length }) }}
+                <span v-if="item.chat_type !== 'private' && item.role === 'operator'">
+                  {{ t('telegramCenter.bindings.allowedUsersCount', { count: item.allowed_user_ids?.length || 0 }) }}
                 </span>
               </div>
             </div>
@@ -345,6 +285,7 @@
                 variant="ghost"
                 size="sm"
                 data-testid="telegram-binding-edit-btn"
+                :disabled="mutating"
                 @click="startEditBinding(item)"
               >
                 <span class="i-ph-pencil-simple" aria-hidden="true"></span>
@@ -355,6 +296,7 @@
                 size="sm"
                 class="tg-binding-row__delete"
                 data-testid="telegram-binding-delete-btn"
+                :disabled="mutating"
                 @click="deletingBinding = item"
               >
                 <span class="i-ph-trash" aria-hidden="true"></span>
@@ -370,7 +312,7 @@
     <ConfirmDialog
       :model-value="Boolean(deletingBinding)"
       :title="t('telegramCenter.bindings.deleteConfirmTitle')"
-      :message="t('telegramCenter.bindings.deleteConfirmMessage')"
+      :message="t('telegramCenter.bindings.deleteConfirmMessage', { name: deletingBinding?.chat_title || deletingBinding?.chat_id })"
       :confirm-text="t('telegramCenter.bindings.deleteConfirmBtn')"
       tone="danger"
       :loading="deletingInFlight"
@@ -393,7 +335,7 @@ import {
   rejectTelegramPairingCode,
   updateTelegramBinding
 } from '../../api/telegram'
-import { fetchResourceGroups } from '../../api/access'
+import TelegramPermissions from './TelegramPermissions.vue'
 import {
   BaseBadge,
   BaseButton,
@@ -413,7 +355,7 @@ import {
   buildBindingPayload,
   createBindingFormState,
   formatTelegramDateTime,
-  parseUserIdList
+  validOperators
 } from './telegramModel'
 
 const props = defineProps({
@@ -427,12 +369,12 @@ const { locale, t } = useI18n()
 const loading = ref(false)
 const bindings = ref([])
 const pairingCodes = ref([])
-const resourceGroups = ref([])
 const feedback = ref(null)
 const generatingCode = ref(false)
 const actingCode = ref('')
 const actingKind = ref('')
 const approvalDrafts = reactive({})
+const expired = ref(false)
 
 const showManualForm = ref(false)
 const editingBinding = ref(null)
@@ -445,10 +387,12 @@ const deletingInFlight = ref(false)
 const pendingCodes = computed(() => pairingCodes.value.filter((item) => item.status === 'pending'))
 const claimedCodes = computed(() => pairingCodes.value.filter((item) => item.status === 'claimed'))
 
-const roleOptions = computed(() => [
-  { value: 'readonly', label: t('telegramCenter.bindings.roles.readonly') },
-  { value: 'operator', label: t('telegramCenter.bindings.roles.operator') }
-])
+const mutating = computed(() => Boolean(generatingCode.value || actingCode.value || savingBinding.value || deletingInFlight.value))
+
+function suggestChatType(value) {
+  const id = value.trim()
+  manualForm.chat_type = id.startsWith('-100') ? 'supergroup' : id.startsWith('-') ? 'group' : 'private'
+}
 
 const chatTypeOptions = computed(() => [
   { value: 'private', label: t('telegramCenter.bindings.chatTypes.private') },
@@ -462,91 +406,96 @@ function chatTypeLabel(type) {
   return translated !== key ? translated : (type || 'private')
 }
 
-function approvalDraftFor(code) {
-  if (!approvalDrafts[code]) {
-    approvalDrafts[code] = {
+function canApprove(item) {
+  const draft = approvalDrafts[item.code]
+  return draft && !draft.pending && validOperators([item.claimed_user_id || '']) &&
+    (draft.role !== 'operator' || item.claimed_chat_type === 'private' || validOperators(draft.allowed_user_ids))
+}
+
+function updateCodes(list) {
+  const previous = [...pendingCodes.value, ...claimedCodes.value]
+  const active = list.filter((item) => ['pending', 'claimed'].includes(item.status) && Date.parse(item.expires_at) > Date.now())
+  expired.value ||= previous.some((old) => Date.parse(old.expires_at) <= Date.now() ||
+    list.some((item) => item.code === old.code && item.status === 'expired'))
+  for (const code of Object.keys(approvalDrafts)) {
+    if (!active.some((item) => item.code === code)) delete approvalDrafts[code]
+  }
+  for (const item of active) {
+    if (item.status !== 'claimed') continue
+    approvalDrafts[item.code] ||= {
       role: 'readonly',
-      resource_groups: [],
-      allowed_user_ids_text: ''
+      allowed_user_ids: item.claimed_user_id ? [item.claimed_user_id] : [],
+      pending: false
     }
   }
-  return approvalDrafts[code]
+  pairingCodes.value = active
 }
 
-function updateApprovalDraft(code, field, value) {
-  const draft = approvalDraftFor(code)
-  draft[field] = value
-}
+let sequence = 0
+let polling = false
 
-function toggleApprovalGroup(code, groupId) {
-  const draft = approvalDraftFor(code)
-  if (draft.resource_groups.includes(groupId)) {
-    draft.resource_groups = draft.resource_groups.filter((g) => g !== groupId)
-  } else {
-    draft.resource_groups = [...draft.resource_groups, groupId]
-  }
-}
-
-async function loadResourceGroupList() {
-  try {
-    const groups = await fetchResourceGroups()
-    resourceGroups.value = Array.isArray(groups) ? groups : []
-  } catch {
-    resourceGroups.value = []
-  }
-}
-
-async function loadAll() {
-  if (!props.bot?.id) return
-  loading.value = true
+async function loadAll(background = false) {
+  const botId = props.bot?.id
+  if (!botId) return
+  const request = ++sequence
+  if (background) polling = true
+  else loading.value = true
   try {
     const [bindingList, codeList] = await Promise.all([
-      fetchTelegramBindings(props.bot.id),
-      fetchTelegramPairingCodes(props.bot.id)
+      background ? bindings.value : fetchTelegramBindings(botId),
+      fetchTelegramPairingCodes(botId)
     ])
+    if (request !== sequence) return
     bindings.value = bindingList
-    pairingCodes.value = codeList
+    const previous = claimedCodes.value.length
+    updateCodes(codeList)
+    if (background && previous !== claimedCodes.value.length) emit('changed')
   } catch (err) {
-    feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    if (request === sequence) feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
   } finally {
-    loading.value = false
+    if (background) polling = false
+    else if (request === sequence) loading.value = false
   }
 }
 
 watch(
   () => props.bot?.id,
-  (botId) => {
+  (botId, _, onCleanup) => {
     feedback.value = null
+    expired.value = false
     showManualForm.value = false
     editingBinding.value = null
     deletingBinding.value = null
-    if (botId) {
-      loadAll()
-      loadResourceGroupList()
-    } else {
-      bindings.value = []
-      pairingCodes.value = []
-    }
+    bindings.value = []
+    pairingCodes.value = []
+    for (const code of Object.keys(approvalDrafts)) delete approvalDrafts[code]
+    if (!botId) return
+    loadAll()
+    const timer = setInterval(() => {
+      if (!pairingCodes.value.length || mutating.value || loading.value) return
+      updateCodes(pairingCodes.value)
+      if (!polling && !document.hidden && pairingCodes.value.length) loadAll(true)
+    }, 3000)
+    onCleanup(() => {
+      sequence++
+      clearInterval(timer)
+    })
   },
   { immediate: true }
 )
 
 function handleOpenUpdate(open) {
-  if (!open) emit('close')
+  if (!open && !mutating.value) emit('close')
 }
 
 async function handleGenerateCode() {
-  if (!props.bot?.id || generatingCode.value) return
+  if (!props.bot?.id || mutating.value) return
   generatingCode.value = true
   feedback.value = null
   try {
     const code = await createTelegramPairingCode(props.bot.id)
-    feedback.value = {
-      ok: true,
-      message: t('telegramCenter.bindings.feedbackCodeCreated', {
-        cmd: code?.bind_command || `/bind ${code?.code || ''}`
-      })
-    }
+    expired.value = false
+    if (code?.code) updateCodes([code, ...pairingCodes.value.filter((item) => item.code !== code.code)])
     await loadAll()
     emit('changed')
   } catch (err) {
@@ -557,16 +506,19 @@ async function handleGenerateCode() {
 }
 
 async function handleApprove(item) {
-  if (!props.bot?.id || actingCode.value) return
-  const draft = approvalDraftFor(item.code)
+  if (!props.bot?.id || mutating.value || !canApprove(item)) return
+  if (Date.parse(item.expires_at) <= Date.now()) {
+    updateCodes(pairingCodes.value)
+    return
+  }
+  const draft = approvalDrafts[item.code]
   actingCode.value = item.code
   actingKind.value = 'approve'
   feedback.value = null
   try {
     const payload = {
       role: draft.role || 'readonly',
-      resource_groups: [...(draft.resource_groups || [])],
-      allowed_user_ids: parseUserIdList(draft.allowed_user_ids_text),
+      ...(draft.role === 'operator' && item.claimed_chat_type !== 'private' ? { allowed_user_ids: [...draft.allowed_user_ids] } : {}),
       chat_title: item.claimed_chat_title || item.claimed_username || ''
     }
     await approveTelegramPairingCode(props.bot.id, item.code, payload)
@@ -587,7 +539,7 @@ async function handleApprove(item) {
 }
 
 async function handleReject(item) {
-  if (!props.bot?.id || actingCode.value) return
+  if (!props.bot?.id || mutating.value) return
   actingCode.value = item.code
   actingKind.value = 'reject'
   feedback.value = null
@@ -626,7 +578,7 @@ function startEditBinding(item) {
 }
 
 async function submitManualBinding() {
-  if (!props.bot?.id || savingBinding.value) return
+  if (!props.bot?.id || mutating.value || manualForm.pending) return
   const { error, payload } = buildBindingPayload(manualForm, { t })
   if (error) {
     feedback.value = { ok: false, message: error }
@@ -652,7 +604,7 @@ async function submitManualBinding() {
 }
 
 async function executeDeleteBinding() {
-  if (!props.bot?.id || !deletingBinding.value || deletingInFlight.value) return
+  if (!props.bot?.id || !deletingBinding.value || mutating.value) return
   deletingInFlight.value = true
   feedback.value = null
   try {
@@ -671,6 +623,8 @@ async function executeDeleteBinding() {
 
 <style scoped>
 .tg-bindings {
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--space-5);
 }
@@ -725,10 +679,6 @@ async function executeDeleteBinding() {
 .tg-pairing-box {
   display: grid;
   gap: var(--space-2-5);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
 }
 
 .tg-pairing-box__head {
@@ -803,7 +753,6 @@ async function executeDeleteBinding() {
   color: var(--color-text-tertiary);
 }
 
-.tg-claimed-card__controls,
 .tg-manual-form__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -815,41 +764,6 @@ async function executeDeleteBinding() {
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-}
-
-.tg-group-chips-field {
-  display: grid;
-  gap: var(--space-1-5);
-}
-
-.tg-group-chips-field__label {
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
-}
-
-.tg-group-chips-field__hint {
-  font-size: 0.72rem;
-  color: var(--color-text-tertiary);
-}
-
-.tg-group-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.tg-group-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-surface);
-  font-size: var(--text-xs);
-  color: var(--color-text-primary);
-  cursor: pointer;
 }
 
 .tg-manual-form {
@@ -943,7 +857,6 @@ async function executeDeleteBinding() {
 }
 
 @media (max-width: 640px) {
-  .tg-claimed-card__controls,
   .tg-manual-form__grid {
     grid-template-columns: minmax(0, 1fr);
   }

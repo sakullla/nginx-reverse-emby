@@ -74,6 +74,22 @@ func (s *TelegramBotService) issueActionToken(tok telegramCallbackToken, ttl tim
 	return id
 }
 
+// A new grant for the same chat must not revive earlier buttons or confirmations.
+func (s *TelegramBotService) invalidateChatActions(botID, chatID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, tok := range s.callbackTokens {
+		if tok.BotID == botID && tok.ChatID == chatID {
+			delete(s.callbackTokens, id)
+		}
+	}
+	for id, tok := range s.confirmTokens {
+		if tok.BotID == botID && tok.ChatID == chatID {
+			delete(s.confirmTokens, id)
+		}
+	}
+}
+
 func (s *TelegramBotService) lookupActionToken(id string) (telegramCallbackToken, bool) {
 	now := s.now().UTC()
 	s.mu.Lock()
@@ -151,7 +167,7 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 	}
 
 	bindingRow, found, err := s.store.GetTelegramBotBindingByChat(ctx, bot.ID, chatID)
-	if err != nil || !found || !bindingRow.Enabled {
+	if err != nil || !found || !bindingRow.Enabled || cb.From.IsBot || bindingRow.ChatType != cb.Message.Chat.Type || !validTelegramIdentity(cb.Message.Chat.Type, chatID, userID) {
 		s.auditTelegram(ctx, authz.Actor{ID: "telegram:" + userID, Username: username}, "telegram.bot.unauthorized", bot.ID, "denied", "not_whitelisted", map[string]any{
 			"chat_id": maskTelegramID(chatID),
 			"user_id": maskTelegramID(userID),
@@ -172,6 +188,8 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 		return
 	}
 
+	access.CanOperate = access.CanUserWrite(userID)
+	access.CanRevokeMCP = access.CanOperate && access.CanRevokeMCP
 	switch {
 	case strings.HasPrefix(data, "n:"):
 		card := s.handleNavigationCallback(ctx, bot, access, data)

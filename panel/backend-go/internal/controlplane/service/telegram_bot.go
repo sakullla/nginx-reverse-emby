@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -106,6 +107,7 @@ type TelegramStore interface {
 	CountActiveTelegramPairingCodes(context.Context, string, time.Time) (int64, error)
 	CountClaimedTelegramPairingCodesByBot(context.Context, time.Time) (map[string]int, error)
 	ClaimTelegramPairingCode(context.Context, string, string, storage.TelegramPairingClaim, time.Time) (storage.TelegramPairingCodeRow, bool, error)
+	ApproveTelegramPairing(context.Context, string, storage.TelegramBotBindingRow, time.Time) (bool, error)
 	UpdateTelegramPairingCodeStatus(context.Context, string, string, string) (bool, error)
 	ExpireTelegramPairingCodes(context.Context, time.Time) (int64, error)
 }
@@ -363,18 +365,18 @@ type TelegramBotService struct {
 	diagnoseTimeout     time.Duration
 	logger              *log.Logger
 
-	mu                sync.Mutex
-	rootCtx           context.Context
-	rootCancel        context.CancelFunc
-	started           bool
-	closed            bool
-	workers           map[string]*botWorkerHandle
-	runtimeStatus     map[string]TelegramBotRuntimeStatus
-	wg                sync.WaitGroup
-	bindAttempts      map[string][]time.Time
-	unauthReplyMemo   map[string]time.Time
-	callbackTokens    map[string]telegramCallbackToken
-	confirmTokens     map[string]telegramConfirmToken
+	mu              sync.Mutex
+	rootCtx         context.Context
+	rootCancel      context.CancelFunc
+	started         bool
+	closed          bool
+	workers         map[string]*botWorkerHandle
+	runtimeStatus   map[string]TelegramBotRuntimeStatus
+	wg              sync.WaitGroup
+	bindAttempts    map[string][]time.Time
+	unauthReplyMemo map[string]time.Time
+	callbackTokens  map[string]telegramCallbackToken
+	confirmTokens   map[string]telegramConfirmToken
 }
 
 func NewTelegramBotService(store TelegramStore, vault *secrets.Vault, opts TelegramBotServiceOptions) *TelegramBotService {
@@ -862,6 +864,7 @@ func (s *TelegramBotService) CreateBinding(ctx context.Context, actor authz.Acto
 	if err := s.store.SaveTelegramBotBinding(ctx, row); err != nil {
 		return TelegramBotBinding{}, err
 	}
+	s.invalidateChatActions(botID, row.ChatID)
 	return telegramBindingFromRow(row), nil
 }
 
@@ -876,6 +879,9 @@ func (s *TelegramBotService) UpdateBinding(ctx context.Context, actor authz.Acto
 	if strings.TrimSpace(input.ChatID) == "" {
 		input.ChatID = existing.ChatID
 	}
+	if strings.TrimSpace(input.ChatID) != existing.ChatID {
+		return TelegramBotBinding{}, fmt.Errorf("%w: chat ID cannot be changed", ErrInvalidArgument)
+	}
 	row, err := s.prepareBindingRow(actor, existing.BotID, &existing, input)
 	if err != nil {
 		return TelegramBotBinding{}, err
@@ -883,6 +889,7 @@ func (s *TelegramBotService) UpdateBinding(ctx context.Context, actor authz.Acto
 	if err := s.store.SaveTelegramBotBinding(ctx, row); err != nil {
 		return TelegramBotBinding{}, err
 	}
+	s.invalidateChatActions(botID, row.ChatID)
 	return telegramBindingFromRow(row), nil
 }
 
@@ -901,6 +908,7 @@ func (s *TelegramBotService) DeleteBinding(ctx context.Context, botID, bindingID
 	if !deleted {
 		return ErrTelegramBindingNotFound
 	}
+	s.invalidateChatActions(botID, existing.ChatID)
 	return nil
 }
 
@@ -991,6 +999,13 @@ func (s *TelegramBotService) ApprovePairingCode(ctx context.Context, actor authz
 	if title == "" && pair.ClaimedUsername != "" {
 		title = "@" + pair.ClaimedUsername
 	}
+	if !validTelegramIdentity(pair.ClaimedChatType, pair.ClaimedChatID, pair.ClaimedUserID) {
+		return TelegramBotBinding{}, TelegramPairingCode{}, fmt.Errorf("%w: invalid pairing identity", ErrInvalidArgument)
+	}
+	// Retain the verified claimant on read-only groups for a later promotion.
+	if pair.ClaimedChatType != TelegramChatTypePrivate && input.AllowedUserIDs == nil {
+		input.AllowedUserIDs = []string{pair.ClaimedUserID}
+	}
 	enabled := true
 	bindingInput := TelegramBotBindingInput{
 		ChatID:         pair.ClaimedChatID,
@@ -1012,20 +1027,16 @@ func (s *TelegramBotService) ApprovePairingCode(ctx context.Context, actor authz
 		bindingRow.CreatedAt = existing.CreatedAt
 	}
 
-	ok, err := s.store.UpdateTelegramPairingCodeStatus(ctx, pair.Code, TelegramPairingClaimed, TelegramPairingApproved)
+	ok, err := s.store.ApproveTelegramPairing(ctx, pair.Code, bindingRow, s.now().UTC())
 	if err != nil {
 		return TelegramBotBinding{}, TelegramPairingCode{}, err
 	}
 	if !ok {
 		return TelegramBotBinding{}, TelegramPairingCode{}, fmt.Errorf("%w: pairing code already processed", ErrConflict)
 	}
-	if err := s.store.SaveTelegramBotBinding(ctx, bindingRow); err != nil {
-		return TelegramBotBinding{}, TelegramPairingCode{}, err
-	}
-
+	s.invalidateChatActions(botID, bindingRow.ChatID)
 	pair.Status = TelegramPairingApproved
 	s.auditTelegram(ctx, actor, "telegram.bot.pairing_approved", botID, "succeeded", "", map[string]any{
-		"code":       pair.Code,
 		"chat_id":    maskTelegramID(pair.ClaimedChatID),
 		"role":       bindingRow.Role,
 		"binding_id": bindingRow.ID,
@@ -1034,9 +1045,12 @@ func (s *TelegramBotService) ApprovePairingCode(ctx context.Context, actor authz
 	// Best-effort notify the Telegram chat that pairing was approved.
 	if botRow, ok, _ := s.store.GetTelegramBot(ctx, botID); ok && botRow.Enabled {
 		if sec, err := s.resolveBotSecrets(ctx, botRow.SecretRef); err == nil {
-			roleLabel := "只读观察 (readonly)"
+			roleLabel := "只读"
 			if bindingRow.Role == TelegramRoleOperator {
-				roleLabel = "运维操作 (operator)"
+				roleLabel = "运维"
+				if bindingRow.ChatType != TelegramChatTypePrivate {
+					roleLabel = "仅选定成员可运维，其余成员只读"
+				}
 			}
 			msg := fmt.Sprintf("✅ 配对已核准！当前会话权限：<b>%s</b>。\n发送 /status 或 /help 开始使用。", roleLabel)
 			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1075,7 +1089,6 @@ func (s *TelegramBotService) RejectPairingCode(ctx context.Context, actor authz.
 	}
 	pair.Status = TelegramPairingRejected
 	s.auditTelegram(ctx, actor, "telegram.bot.pairing_rejected", botID, "succeeded", "", map[string]any{
-		"code":    pair.Code,
 		"chat_id": maskTelegramID(pair.ClaimedChatID),
 	})
 	return telegramPairingFromRow(pair, now), nil
@@ -1084,13 +1097,13 @@ func (s *TelegramBotService) RejectPairingCode(ctx context.Context, actor authz.
 // --- Real-Time Authorization & Resource-Group Intersection ---
 
 type telegramEffectiveAccess struct {
-	Actor             authz.Actor
-	Binding           TelegramBotBinding
-	RestrictGroups    bool
-	AllowedGroupSet   map[string]struct{}
-	CanRead           bool
-	CanOperate        bool
-	CanRevokeMCP      bool
+	Actor           authz.Actor
+	Binding         TelegramBotBinding
+	RestrictGroups  bool
+	AllowedGroupSet map[string]struct{}
+	CanRead         bool
+	CanOperate      bool
+	CanRevokeMCP    bool
 }
 
 func (a telegramEffectiveAccess) CanAccessGroup(groupID string) bool {
@@ -1101,16 +1114,29 @@ func (a telegramEffectiveAccess) CanAccessGroup(groupID string) bool {
 	return a.Actor.CanAccessGroup(groupID)
 }
 
-func (a telegramEffectiveAccess) CanUserWrite(userID string) bool {
-	if !a.CanOperate {
+func validTelegramUserID(id string) bool {
+	n, err := strconv.ParseInt(id, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
+}
+
+func validTelegramIdentity(kind, chatID, userID string) bool {
+	if !validTelegramUserID(userID) {
 		return false
 	}
-	if a.Binding.ChatType == TelegramChatTypeGroup || a.Binding.ChatType == TelegramChatTypeSupergroup {
-		if len(a.Binding.AllowedUserIDs) > 0 {
-			return slices.Contains(a.Binding.AllowedUserIDs, strings.TrimSpace(userID))
-		}
+	switch kind {
+	case TelegramChatTypePrivate:
+		return chatID == userID
+	case TelegramChatTypeGroup, TelegramChatTypeSupergroup:
+		return strings.HasPrefix(chatID, "-") && validTelegramUserID(chatID[1:])
 	}
-	return true
+	return false
+}
+
+func (a telegramEffectiveAccess) CanUserWrite(userID string) bool {
+	if !a.CanOperate || !validTelegramIdentity(a.Binding.ChatType, a.Binding.ChatID, userID) {
+		return false
+	}
+	return a.Binding.ChatType == TelegramChatTypePrivate || slices.Contains(a.Binding.AllowedUserIDs, userID)
 }
 
 func (s *TelegramBotService) resolveBindingAccess(ctx context.Context, binding TelegramBotBinding) (telegramEffectiveAccess, error) {
@@ -1526,6 +1552,13 @@ func (s *TelegramBotService) prepareBindingRow(
 		return storage.TelegramBotBindingRow{}, fmt.Errorf("%w: issuer lacks resource.write to grant operator role", ErrTelegramForbidden)
 	}
 
+	// The simplified editor omits resource scopes. Editing the role must not
+	// widen access for chats with an existing server-side restriction.
+	if existing != nil && input.ResourceGroups == nil && existing.ResourceGroupsJSON != "" {
+		if err := json.Unmarshal([]byte(existing.ResourceGroupsJSON), &input.ResourceGroups); err != nil {
+			return storage.TelegramBotBindingRow{}, fmt.Errorf("%w: invalid stored chat scope", ErrInvalidArgument)
+		}
+	}
 	cleanGroups := normalizeStringList(input.ResourceGroups)
 	for _, g := range cleanGroups {
 		if !actor.CanAccessGroup(g) {
@@ -1534,6 +1567,24 @@ func (s *TelegramBotService) prepareBindingRow(
 	}
 
 	cleanUsers := normalizeStringList(input.AllowedUserIDs)
+	if chatType == TelegramChatTypePrivate {
+		if !validTelegramUserID(chatID) {
+			return storage.TelegramBotBindingRow{}, fmt.Errorf("%w: private chat requires a positive user ID", ErrInvalidArgument)
+		}
+		cleanUsers = nil
+	} else {
+		if !strings.HasPrefix(chatID, "-") || !validTelegramUserID(chatID[1:]) {
+			return storage.TelegramBotBindingRow{}, fmt.Errorf("%w: group chat requires a negative chat ID", ErrInvalidArgument)
+		}
+		if role == TelegramRoleOperator && len(cleanUsers) == 0 {
+			return storage.TelegramBotBindingRow{}, fmt.Errorf("%w: select at least one group operator", ErrInvalidArgument)
+		}
+		for _, id := range cleanUsers {
+			if !validTelegramUserID(id) {
+				return storage.TelegramBotBindingRow{}, fmt.Errorf("%w: invalid group operator ID", ErrInvalidArgument)
+			}
+		}
+	}
 	enabled := true
 	if existing != nil {
 		enabled = existing.Enabled

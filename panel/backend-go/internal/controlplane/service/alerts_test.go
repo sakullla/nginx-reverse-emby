@@ -2028,9 +2028,9 @@ func TestAlertTelegramManagedBotTopicHTMLFallbackInlineButtonsAndMCPEvents(t *te
 	admin := authz.BootstrapActor()
 
 	var (
-		mu             sync.Mutex
-		requests       []map[string]any
-		failParseOnce  atomic.Bool
+		mu            sync.Mutex
+		requests      []map[string]any
+		failParseOnce atomic.Bool
 	)
 	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -2084,9 +2084,10 @@ func TestAlertTelegramManagedBotTopicHTMLFallbackInlineButtonsAndMCPEvents(t *te
 
 	// Whitelist chat -100777 as operator so inline_actions attaches buttons.
 	if _, err := tgSvc.CreateBinding(ctx, admin, bot.ID, TelegramBotBindingInput{
-		ChatID:   "-100777",
-		ChatType: TelegramChatTypeSupergroup,
-		Role:     TelegramRoleOperator,
+		ChatID:         "-100777",
+		AllowedUserIDs: []string{"101"},
+		ChatType:       TelegramChatTypeSupergroup,
+		Role:           TelegramRoleOperator,
 	}); err != nil {
 		t.Fatalf("CreateBinding failed: %v", err)
 	}
@@ -2310,4 +2311,3 @@ func TestAlertServiceTelegramProxyAndEscapedTokenRedaction(t *testing.T) {
 		t.Fatalf("expected [REDACTED] markers in error message, got: %q", del.ErrorMessage)
 	}
 }
-

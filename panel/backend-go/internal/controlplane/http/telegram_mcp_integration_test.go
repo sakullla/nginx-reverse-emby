@@ -307,7 +307,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		"update_id": 1001,
 		"message": map[string]any{
 			"message_id": 10,
-			"from":       map[string]any{"id": 5001, "username": "ops_admin"},
+			"from":       map[string]any{"id": 777001, "username": "ops_admin"},
 			"chat":       map[string]any{"id": 777001, "type": "private"},
 			"text":       "/mcp",
 		},
@@ -330,7 +330,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		"update_id": 1002,
 		"callback_query": map[string]any{
 			"id":   "cb-audit",
-			"from": map[string]any{"id": 5001, "username": "ops_admin"},
+			"from": map[string]any{"id": 777001, "username": "ops_admin"},
 			"message": map[string]any{
 				"message_id": 42,
 				"chat":       map[string]any{"id": 777001, "type": "private"},
@@ -352,7 +352,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		"update_id": 1003,
 		"callback_query": map[string]any{
 			"id":   "cb-revoke-prompt",
-			"from": map[string]any{"id": 5001, "username": "ops_admin"},
+			"from": map[string]any{"id": 777001, "username": "ops_admin"},
 			"message": map[string]any{
 				"message_id": 42,
 				"chat":       map[string]any{"id": 777001, "type": "private"},
@@ -390,7 +390,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		"update_id": 1005,
 		"callback_query": map[string]any{
 			"id":   "cb-confirm-ok",
-			"from": map[string]any{"id": 5001, "username": "ops_admin"},
+			"from": map[string]any{"id": 777001, "username": "ops_admin"},
 			"message": map[string]any{
 				"message_id": 42,
 				"chat":       map[string]any{"id": 777001, "type": "private"},
@@ -567,13 +567,12 @@ func TestMCPServiceWriteAndRotateEmitTelegramAlertsWithInlineActions(t *testing.
 	created := callMCP(t, session, "service_create", map[string]any{
 		"request_id": "tg-notify-create-1",
 		"config": map[string]any{
-			"kind":              "web",
-			"name":              "MediaApp",
-			"resource_group_id": "default",
-			"entry_agent_id":    "edge-1",
-			"frontend_url":      "http://demo.example.com",
-			"path_mode":         "direct",
-			"backends":          []any{map[string]any{"url": "http://127.0.0.1:8096"}},
+			"kind":           "web",
+			"name":           "MediaApp",
+			"entry_agent_id": "edge-1",
+			"frontend_url":   "http://demo.example.com",
+			"path_mode":      "direct",
+			"backends":       []any{map[string]any{"url": "http://127.0.0.1:8096"}},
 		},
 	}, "")
 	if created.ServiceID <= 0 {

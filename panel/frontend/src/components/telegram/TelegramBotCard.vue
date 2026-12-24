@@ -23,7 +23,7 @@
           <div class="tg-bot-card__handle">
             <code v-if="bot.bot_username" class="tg-bot-card__username">@{{ bot.bot_username }}</code>
             <span v-else class="tg-bot-card__unverified">{{ t('telegramCenter.card.unverified') }}</span>
-            <span v-if="bot.bot_display_name" class="tg-bot-card__display-name">· {{ bot.bot_display_name }}</span>
+            <span v-if="bot.bot_display_name && bot.bot_display_name !== bot.name" class="tg-bot-card__display-name">· {{ bot.bot_display_name }}</span>
           </div>
         </div>
       </div>
@@ -52,7 +52,7 @@
       </BaseBadge>
       <BaseBadge v-if="bot.has_proxy_url || bot.proxy_summary" tone="neutral" size="sm">
         <span class="i-ph-funnel" aria-hidden="true"></span>
-        <span>{{ bot.proxy_summary || t('telegramCenter.card.proxyConfigured') }}</span>
+        <span>{{ t('telegramCenter.card.proxyConfigured') }}</span>
       </BaseBadge>
     </div>
 
@@ -105,36 +105,7 @@
         @click="$emit('bindings', bot)"
       >
         <span class="i-ph-user-plus" aria-hidden="true"></span>
-        <span>{{ t('telegramCenter.card.actionBindings') }}</span>
-      </BaseButton>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        :loading="testing"
-        data-testid="telegram-bot-test-btn"
-        @click="$emit('test', bot)"
-      >
-        <span class="i-ph-heartbeat" aria-hidden="true"></span>
-        <span>{{ testing ? t('telegramCenter.card.actionTesting') : t('telegramCenter.card.actionTest') }}</span>
-      </BaseButton>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        :loading="syncing"
-        data-testid="telegram-bot-sync-btn"
-        @click="$emit('sync', bot)"
-      >
-        <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
-        <span>{{ syncing ? t('telegramCenter.card.actionSyncing') : t('telegramCenter.card.actionSync') }}</span>
-      </BaseButton>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        data-testid="telegram-bot-audit-btn"
-        @click="$emit('audit', bot)"
-      >
-        <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
-        <span>{{ t('telegramCenter.card.actionAudit') }}</span>
+        <span>{{ t(bot.pending_pairings ? 'telegramCenter.card.review' : bot.binding_count ? 'telegramCenter.card.actionBindings' : 'telegramCenter.card.pair') }}</span>
       </BaseButton>
       <BaseButton
         variant="ghost"
@@ -145,25 +116,59 @@
         <span class="i-ph-pencil-simple" aria-hidden="true"></span>
         <span>{{ t('telegramCenter.card.actionEdit') }}</span>
       </BaseButton>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        data-testid="telegram-bot-clone-btn"
-        @click="$emit('clone', bot)"
-      >
-        <span class="i-ph-copy" aria-hidden="true"></span>
-        <span>{{ t('telegramCenter.card.actionClone') }}</span>
-      </BaseButton>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        class="tg-bot-card__delete"
-        data-testid="telegram-bot-delete-btn"
-        @click="$emit('delete', bot)"
-      >
-        <span class="i-ph-trash" aria-hidden="true"></span>
-        <span>{{ t('telegramCenter.card.actionDelete') }}</span>
-      </BaseButton>
+      <details class="tg-bot-card__more">
+        <summary>{{ t('telegramCenter.card.more') }}</summary>
+        <div class="tg-bot-card__other-actions">
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            :loading="testing"
+            data-testid="telegram-bot-test-btn"
+            @click="$emit('test', bot)"
+          >
+            <span class="i-ph-heartbeat" aria-hidden="true"></span>
+            <span>{{ testing ? t('telegramCenter.card.actionTesting') : t('telegramCenter.card.actionTest') }}</span>
+          </BaseButton>
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            :loading="syncing"
+            data-testid="telegram-bot-sync-btn"
+            @click="$emit('sync', bot)"
+          >
+            <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+            <span>{{ syncing ? t('telegramCenter.card.actionSyncing') : t('telegramCenter.card.actionSync') }}</span>
+          </BaseButton>
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            data-testid="telegram-bot-audit-btn"
+            @click="$emit('audit', bot)"
+          >
+            <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
+            <span>{{ t('telegramCenter.card.actionAudit') }}</span>
+          </BaseButton>
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            data-testid="telegram-bot-clone-btn"
+            @click="$emit('clone', bot)"
+          >
+            <span class="i-ph-copy" aria-hidden="true"></span>
+            <span>{{ t('telegramCenter.card.actionClone') }}</span>
+          </BaseButton>
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            class="tg-bot-card__delete"
+            data-testid="telegram-bot-delete-btn"
+            @click="$emit('delete', bot)"
+          >
+            <span class="i-ph-trash" aria-hidden="true"></span>
+            <span>{{ t('telegramCenter.card.actionDelete') }}</span>
+          </BaseButton>
+        </div>
+      </details>
     </div>
   </li>
 </template>
@@ -199,6 +204,25 @@ const hasCustomApiBase = computed(() => {
 </script>
 
 <style scoped>
+.tg-bot-card__more {
+  min-width: 0;
+}
+.tg-bot-card__more[open] {
+  flex-basis: 100%;
+}
+.tg-bot-card__more summary {
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  padding: var(--space-2);
+}
+.tg-bot-card__other-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
 .tg-bot-card {
   display: flex;
   flex-direction: column;
@@ -293,6 +317,8 @@ const hasCustomApiBase = computed(() => {
 }
 
 .tg-bot-card__username {
+  overflow-wrap: anywhere;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);

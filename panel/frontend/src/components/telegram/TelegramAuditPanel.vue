@@ -1,9 +1,5 @@
 <template>
-  <SectionCard
-    :title="t('telegramCenter.audit.title')"
-    :description="t('telegramCenter.audit.description')"
-    data-testid="telegram-audit-panel"
-  >
+  <section data-testid="telegram-audit-panel">
     <div class="tg-audit">
       <form class="tg-audit__filters" @submit.prevent="submitSearch">
         <div class="tg-audit__filter-grid">
@@ -147,7 +143,7 @@
       </div>
       <EmptyState v-else :title="t('telegramCenter.audit.empty')" description="" compact />
     </div>
-  </SectionCard>
+  </section>
 </template>
 
 <script setup>
@@ -161,7 +157,6 @@ import {
   BaseSegmented,
   BaseSelect,
   EmptyState,
-  SectionCard,
   SkeletonList
 } from '../base'
 import { useI18n } from '../../i18n'

@@ -175,9 +175,21 @@ func TestTelegramStoreBotBindingAndPairingLifecycle(t *testing.T) {
 		t.Fatalf("expected 1 claimed pairing code, got %+v err=%v", claimedCounts, err)
 	}
 
-	// Status transition approve
-	if ok, err := store.UpdateTelegramPairingCodeStatus(ctx, "ABCD2345", "claimed", "approved"); err != nil || !ok {
-		t.Fatalf("expected approve transition, got ok=%v err=%v", ok, err)
+	// A stale or misdirected approval does not consume the pending claim.
+	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, b1, now); err != nil || ok {
+		t.Fatalf("approval for different chat: ok=%v err=%v", ok, err)
+	}
+	approved := b1
+	approved.ID = "tgb_3"
+	approved.ChatID = claimed.ClaimedChatID
+	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, approved, activeCode.ExpiresAt); err != nil || ok {
+		t.Fatalf("expired approval: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, approved, now); err != nil || !ok {
+		t.Fatalf("approval failed: ok=%v err=%v", ok, err)
+	}
+	if got, found, err := store.GetTelegramBotBindingByChat(ctx, approved.BotID, approved.ChatID); err != nil || !found || got.ID != approved.ID {
+		t.Fatalf("missing approved binding: got=%+v found=%v err=%v", got, found, err)
 	}
 	if ok, err := store.UpdateTelegramPairingCodeStatus(ctx, "ABCD2345", "claimed", "rejected"); err != nil || ok {
 		t.Fatalf("expected second transition rejected, got ok=%v err=%v", ok, err)

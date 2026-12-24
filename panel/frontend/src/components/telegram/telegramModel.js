@@ -191,14 +191,18 @@ export function buildBotVerifyPayload(form, { editingBot = null, t } = {}) {
   return { error: '', payload }
 }
 
+export function validOperators(users) {
+  return users.length > 0 && users.every((id) => /^[1-9]\d{0,18}$/.test(id))
+}
+
 export function createBindingFormState(binding = null) {
   return {
     chat_id: binding?.chat_id || '',
     chat_type: binding?.chat_type || 'private',
     chat_title: binding?.chat_title || '',
     role: binding?.role === 'operator' ? 'operator' : 'readonly',
-    resource_groups: Array.isArray(binding?.resource_groups) ? [...binding.resource_groups] : [],
-    allowed_user_ids_text: Array.isArray(binding?.allowed_user_ids) ? binding.allowed_user_ids.join(', ') : '',
+    allowed_user_ids: parseUserIdList(binding?.allowed_user_ids),
+    pending: false,
     enabled: binding ? binding.enabled !== false : true
   }
 }
@@ -206,16 +210,19 @@ export function createBindingFormState(binding = null) {
 export function buildBindingPayload(form, { t } = {}) {
   const translate = t || ((k) => k)
   const chatId = String(form.chat_id || '').trim()
-  if (!chatId) {
+  if (!(form.chat_type === 'private' ? /^[1-9]\d*$/ : /^-[1-9]\d*$/).test(chatId)) {
     return { error: translate('telegramCenter.bindings.chatIdRequired'), payload: null }
+  }
+  const users = form.chat_type !== 'private' ? parseUserIdList(form.allowed_user_ids) : []
+  if (form.role === 'operator' && form.chat_type !== 'private' && !validOperators(users)) {
+    return { error: translate('telegramCenter.bindings.usersRequired'), payload: null }
   }
   const payload = {
     chat_id: chatId,
     chat_type: form.chat_type || 'private',
     chat_title: String(form.chat_title || '').trim(),
     role: form.role === 'operator' ? 'operator' : 'readonly',
-    resource_groups: [...new Set((form.resource_groups || []).map((g) => String(g || '').trim()).filter(Boolean))],
-    allowed_user_ids: parseUserIdList(form.allowed_user_ids_text),
+    allowed_user_ids: users,
     enabled: Boolean(form.enabled)
   }
   return { error: '', payload }

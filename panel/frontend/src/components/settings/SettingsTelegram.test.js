@@ -172,7 +172,7 @@ describe('SettingsTelegram', () => {
     expect(telegramApi.fetchTelegramAudit).not.toHaveBeenCalled()
   })
 
-  it('renders empty state with 3-step quickstart and creates a bot after pre-save getMe verification', async () => {
+  it('verifies a token, suggests the bot name and opens pairing after saving', async () => {
     telegramApi.fetchTelegramBots.mockResolvedValue({
       bots: [],
       overview: { total_bots: 0, running_bots: 0, error_bots: 0, total_bindings: 0, pending_pairings: 0 }
@@ -195,14 +195,12 @@ describe('SettingsTelegram', () => {
     wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="beginner-tip"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="telegram-status-badge"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="telegram-bots-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="command-snippet"]').text()).toContain('/newbot')
     await wrapper.get('[data-testid="telegram-empty-create-btn"]').trigger('click')
     await flushPromises()
 
-    await wrapper.get('[data-testid="telegram-bot-name-input"] input').setValue('Homelab Bot')
     await wrapper.get('[data-testid="telegram-bot-token-input"] input').setValue('123456:TEST-TOKEN')
 
     // Pre-save getMe verify
@@ -216,6 +214,9 @@ describe('SettingsTelegram', () => {
     )
     expect(wrapper.get('[data-testid="telegram-bot-verify-result"]').text()).toContain('@homelab_bot')
 
+    const name = wrapper.get('[data-testid="telegram-bot-name-input"] input')
+    expect(name.element.value).toBe('Homelab Ops')
+    await name.setValue('Homelab Bot')
     // Negative test: webhook mode rejects non-HTTPS base URL
     await wrapper.get('[data-testid="telegram-mode-webhook"]').trigger('click')
     await wrapper.get('[data-testid="telegram-webhook-base-input"] input').setValue('http://insecure.local')
@@ -238,6 +239,32 @@ describe('SettingsTelegram', () => {
       })
     )
     expect(wrapper.get('[data-testid="telegram-feedback"]').text()).toContain('Homelab Bot')
+    expect(telegramApi.fetchTelegramPairingCodes).toHaveBeenCalledWith('tgbot_new')
+    expect(wrapper.find('[data-testid="telegram-bindings-drawer"]').exists()).toBe(true)
+  })
+
+  it('retains a failed draft and discards stale verification after credentials change', async () => {
+    let resolveVerification
+    telegramApi.verifyTelegramBotDraft.mockReturnValueOnce(new Promise((resolve) => { resolveVerification = resolve }))
+      .mockResolvedValue({ ok: true, bot_display_name: 'Verified bot' })
+    telegramApi.createTelegramBot.mockRejectedValueOnce(new Error('Save failed'))
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-create-btn"]').trigger('click')
+    const token = wrapper.get('[data-testid="telegram-bot-token-input"] input')
+    await token.setValue('test-first')
+    await wrapper.get('[data-testid="telegram-bot-submit-btn"]').trigger('click')
+    await token.setValue('test-second')
+    resolveVerification({ ok: true, bot_display_name: 'Stale bot' })
+    await flushPromises()
+    expect(telegramApi.createTelegramBot).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('Stale bot')
+    await token.trigger('keydown.enter')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-bot-form-error"]').text()).toContain('Save failed')
+    expect(wrapper.get('[data-testid="telegram-bot-name-input"] input').element.value).toBe('Verified bot')
+    expect(token.element.value).toBe('test-second')
+    expect(wrapper.text()).not.toContain('test-second')
   })
 
   it('supports card actions (toggle, test, sync commands, edit without secret echo, clone without secrets) and 409 delete conflict', async () => {
@@ -314,7 +341,7 @@ describe('SettingsTelegram', () => {
         bot_id: 'tgbot_1',
         status: 'pending',
         bind_command: '/bind PAIR-111',
-        expires_at: '2026-12-23T11:00:00Z'
+        expires_at: new Date(Date.now() + 600000).toISOString()
       },
       {
         code: 'PAIR-222',
@@ -326,7 +353,7 @@ describe('SettingsTelegram', () => {
         claimed_chat_title: 'SRE On-Call',
         claimed_user_id: '777',
         claimed_username: 'alice',
-        expires_at: '2026-12-23T11:00:00Z'
+        expires_at: new Date(Date.now() + 600000).toISOString()
       }
     ])
     telegramApi.fetchTelegramBindings.mockResolvedValue([
@@ -346,7 +373,7 @@ describe('SettingsTelegram', () => {
       code: 'PAIR-333',
       bind_command: '/bind PAIR-333',
       status: 'pending',
-      expires_at: '2026-12-23T11:10:00Z'
+      expires_at: new Date(Date.now() + 600000).toISOString()
     })
     telegramApi.approveTelegramPairingCode.mockResolvedValue({
       binding: { id: 'bind_2', chat_id: '-100888', role: 'operator' },
@@ -374,9 +401,18 @@ describe('SettingsTelegram', () => {
     expect(telegramApi.createTelegramPairingCode).toHaveBeenCalledWith('tgbot_1')
 
     // Select operator role and approve claimed pairing
-    const roleSelect = wrapper.findComponent('[data-testid="telegram-approve-role-select"]')
-    roleSelect.vm.$emit('update:modelValue', 'operator')
-    await wrapper.get('[data-testid="telegram-approve-allowed-users"] input').setValue('777, 888')
+    expect(fetchResourceGroups).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="telegram-approve-role-readonly"]').element.checked).toBe(true)
+    await wrapper.get('[data-testid="telegram-approve-role-operator"]').setValue()
+    const selected = wrapper.get('[data-testid="telegram-claimed-card"] input[type="checkbox"]')
+    expect(selected.element.checked).toBe(true)
+    await selected.setValue(false)
+    expect(wrapper.get('[data-testid="telegram-approve-pairing-btn"]').attributes('disabled')).toBeDefined()
+    await selected.setValue(true)
+    const others = wrapper.get('[data-testid="telegram-approve-allowed-users"] input')
+    await others.setValue('777, 888')
+    await others.trigger('keydown.enter')
+    expect(wrapper.findAll('[data-testid="telegram-claimed-card"] input[type="checkbox"]')).toHaveLength(2)
     await wrapper.get('[data-testid="telegram-approve-pairing-btn"]').trigger('click')
     await flushPromises()
 
@@ -407,6 +443,33 @@ describe('SettingsTelegram', () => {
     )
   })
 
+  it('refreshes a pending code, preserves the draft, then expires it without an approval', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const code = { code: 'TEST1111', status: 'pending', expires_at: new Date(Date.now() + 8000).toISOString() }
+      telegramApi.fetchTelegramPairingCodes.mockResolvedValueOnce([code]).mockResolvedValue([{
+        ...code, status: 'claimed', claimed_chat_type: 'group', claimed_chat_id: '-34', claimed_user_id: '99'
+      }])
+      wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+      await flushPromises()
+      await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="telegram-pairing-code-item"]').exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(3000)
+      await wrapper.get('[data-testid="telegram-approve-role-operator"]').setValue()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(wrapper.get('[data-testid="telegram-approve-role-operator"]').element.checked).toBe(true)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(wrapper.find('[data-testid="telegram-approve-pairing-btn"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('已过期')
+      expect(telegramApi.approveTelegramPairingCode).not.toHaveBeenCalled()
+    } finally {
+      wrapper?.unmount()
+      wrapper = null
+      vi.useRealTimers()
+    }
+  })
+
   it('filters Telegram audit records and renders en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     telegramApi.fetchTelegramPairingCodes.mockResolvedValue([
@@ -420,13 +483,16 @@ describe('SettingsTelegram', () => {
         claimed_chat_title: 'Ops Group',
         claimed_user_id: '42',
         claimed_username: 'opsadmin',
-        expires_at: '2026-12-23T11:00:00Z'
+        expires_at: new Date(Date.now() + 600000).toISOString()
       }
     ])
 
     wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
     await flushPromises()
 
+    expect(telegramApi.fetchTelegramAudit).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="telegram-bot-audit-btn"]').trigger('click')
+    await flushPromises()
     expect(wrapper.findAll('[data-testid="telegram-audit-row"]')).toHaveLength(2)
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 

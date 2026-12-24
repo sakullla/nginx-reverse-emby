@@ -91,6 +91,10 @@ func (s *TelegramBotService) handleIncomingMessage(ctx context.Context, bot stor
 		return
 	}
 
+	if msg.From == nil || msg.From.IsBot || msg.SenderChat != nil || !validTelegramIdentity(msg.Chat.Type, chatID, userID) {
+		s.handleUnauthorizedMessage(ctx, bot, sec, chatID, userID, "/"+cmd)
+		return
+	}
 	if cmd == "bind" {
 		s.handleBindCommand(ctx, bot, sec, msg, chatID, userID, username, arg)
 		return
@@ -98,7 +102,7 @@ func (s *TelegramBotService) handleIncomingMessage(ctx context.Context, bot stor
 
 	started := s.now()
 	bindingRow, found, err := s.store.GetTelegramBotBindingByChat(ctx, bot.ID, chatID)
-	if err != nil || !found || !bindingRow.Enabled {
+	if err != nil || !found || !bindingRow.Enabled || bindingRow.ChatType != msg.Chat.Type {
 		s.handleUnauthorizedMessage(ctx, bot, sec, chatID, userID, "/"+cmd)
 		return
 	}
@@ -116,6 +120,8 @@ func (s *TelegramBotService) handleIncomingMessage(ctx context.Context, bot stor
 		return
 	}
 
+	access.CanOperate = access.CanUserWrite(userID)
+	access.CanRevokeMCP = access.CanOperate && access.CanRevokeMCP
 	var card telegramCard
 	switch cmd {
 	case "start":
@@ -191,15 +197,9 @@ func (s *TelegramBotService) handleBindCommand(
 		return
 	}
 
-	chatType := strings.ToLower(strings.TrimSpace(msg.Chat.Type))
-	switch chatType {
-	case TelegramChatTypePrivate, TelegramChatTypeGroup, TelegramChatTypeSupergroup:
-	default:
-		chatType = TelegramChatTypePrivate
-	}
-
+	chatType := msg.Chat.Type
 	now := s.now().UTC()
-	claimed, ok, err := s.store.ClaimTelegramPairingCode(ctx, code, bot.ID, storage.TelegramPairingClaim{
+	_, ok, err := s.store.ClaimTelegramPairingCode(ctx, code, bot.ID, storage.TelegramPairingClaim{
 		ChatID:    chatID,
 		ChatType:  chatType,
 		ChatTitle: msg.Chat.DisplayTitle(),
@@ -218,13 +218,12 @@ func (s *TelegramBotService) handleBindCommand(
 	}
 
 	s.auditTelegram(ctx, actor, "telegram.bot.pairing_claimed", bot.ID, "succeeded", "", map[string]any{
-		"code":      claimed.Code,
 		"chat_id":   maskTelegramID(chatID),
 		"chat_type": chatType,
 		"user_id":   maskTelegramID(userID),
 	})
 	_ = s.sendCard(ctx, bot, sec, chatID, telegramCard{
-		Text: "✅ 已收到配对请求！\n请回到面板「系统设置 → Telegram Bot → 管理授权会话」中核准该会话并分配角色权限。",
+		Text: "✅ 已收到配对请求！\n请回到面板的「系统设置 → Telegram Bot」，核对申请人并确认权限。",
 	})
 }
 
@@ -279,12 +278,12 @@ func (s *TelegramBotService) handleUnauthorizedMessage(ctx context.Context, bot 
 // --- Card Renderers ---
 
 func (s *TelegramBotService) renderStartCard(bot storage.TelegramBotRow, access telegramEffectiveAccess) telegramCard {
-	roleLabel := "只读观察 (readonly)"
+	roleLabel := "只读"
 	if access.CanOperate {
-		roleLabel = "运维操作 (operator)"
+		roleLabel = "运维"
 	}
 	text := fmt.Sprintf(
-		"🤖 <b>%s</b>\n欢迎使用 NRE 控制面运维助手。\n当前会话权限：<code>%s</code>\n\n点击下方按钮快速进入各项巡检与运维面板：",
+		"🤖 <b>%s</b>\n欢迎使用 NRE 控制面运维助手。\n本次请求的权限：<code>%s</code>\n\n点击下方按钮快速进入各项巡检与运维面板：",
 		html.EscapeString(bot.Name),
 		roleLabel,
 	)
@@ -301,7 +300,11 @@ func (s *TelegramBotService) renderStartCard(bot storage.TelegramBotRow, access 
 func (s *TelegramBotService) renderHelpCard(bot storage.TelegramBotRow, access telegramEffectiveAccess) telegramCard {
 	roleDesc := "只读观察：可查看总览、服务、节点、证书、告警与 MCP 状态（不可执行写操作）。"
 	if access.CanOperate {
-		roleDesc = "运维操作：可查看全部授权资源，并对服务执行诊断/重试/启停、设置告警静默及应急撤销 MCP 客户端（高危写操作需 60 秒原发起人二次确认）。"
+		roleDesc = "运维：可以诊断、重试、启停服务及设置告警静默。"
+		if access.CanRevokeMCP {
+			roleDesc += "也可以撤销 MCP 客户端。"
+		}
+		roleDesc += "变更需要原发起人在 60 秒内确认。"
 	}
 	text := fmt.Sprintf(
 		"❓ <b>%s 使用帮助</b>\n\n"+

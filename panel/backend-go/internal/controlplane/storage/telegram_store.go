@@ -230,21 +230,44 @@ func (s *GormStore) SaveTelegramBotBinding(ctx context.Context, row TelegramBotB
 		row.ResourceGroupsJSON = "[]"
 	}
 	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
-		return tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "id"}},
-			DoUpdates: clause.Assignments(map[string]any{
-				"chat_id":               row.ChatID,
-				"chat_type":             row.ChatType,
-				"chat_title":            row.ChatTitle,
-				"allowed_user_ids_json": row.AllowedUserIDsJSON,
-				"role":                  row.Role,
-				"resource_groups_json":  row.ResourceGroupsJSON,
-				"issuer_id":             row.IssuerID,
-				"enabled":               row.Enabled,
-				"updated_at":            row.UpdatedAt,
-			}),
-		}).Create(&row).Error
+		return saveTelegramBotBinding(tx, row)
 	})
+}
+
+func saveTelegramBotBinding(tx *gorm.DB, row TelegramBotBindingRow) error {
+	return tx.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"chat_id":               row.ChatID,
+			"chat_type":             row.ChatType,
+			"chat_title":            row.ChatTitle,
+			"allowed_user_ids_json": row.AllowedUserIDsJSON,
+			"role":                  row.Role,
+			"resource_groups_json":  row.ResourceGroupsJSON,
+			"issuer_id":             row.IssuerID,
+			"enabled":               row.Enabled,
+			"updated_at":            row.UpdatedAt,
+		}),
+	}).Create(&row).Error
+}
+
+// ApproveTelegramPairing consumes the claim and grants access atomically.
+func (s *GormStore) ApproveTelegramPairing(ctx context.Context, code string, row TelegramBotBindingRow, now time.Time) (bool, error) {
+	approved := false
+	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		res := tx.Model(&TelegramPairingCodeRow{}).
+			Where("code = ? AND bot_id = ? AND claimed_chat_id = ? AND status = ? AND expires_at > ?", code, row.BotID, row.ChatID, "claimed", now).
+			Update("status", "approved")
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		if err := saveTelegramBotBinding(tx, row); err != nil {
+			return err
+		}
+		approved = true
+		return nil
+	})
+	return approved && err == nil, err
 }
 
 // DeleteTelegramBotBinding deletes a binding by ID.

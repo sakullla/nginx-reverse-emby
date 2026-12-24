@@ -5,26 +5,15 @@
     </BaseCallout>
 
     <template v-else>
-      <BeginnerTip
-        :title="t('telegramCenter.beginnerTip.title')"
-        :description="t('telegramCenter.beginnerTip.desc')"
-        :badge="true"
-        icon="i-ph-paper-plane-tilt"
-        tone="info"
-        compact
-        dismissible
-        storage-key="nre:tip:telegram"
-      />
-
-      <!-- Hero & Runtime Overview -->
       <SectionCard
         :title="t('telegramCenter.hero.title')"
-        :description="t('telegramCenter.hero.subtitle')"
+        :description="bots.length ? '' : t('telegramCenter.hero.subtitle')"
         data-testid="telegram-hero-card"
       >
         <template #actions>
           <div class="tg-center__hero-actions">
             <BaseBadge
+              v-if="!loadingBots && !botsError"
               :tone="workspaceStatus.tone"
               dot
               size="md"
@@ -36,13 +25,15 @@
               variant="ghost"
               size="sm"
               :loading="loadingBots"
+              :aria-label="t('telegramCenter.hero.refreshBtn')"
               data-testid="telegram-refresh-btn"
               @click="loadAll"
             >
               <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
-              <span>{{ t('telegramCenter.hero.refreshBtn') }}</span>
+              <span class="tg-center__refresh-label">{{ t('telegramCenter.hero.refreshBtn') }}</span>
             </BaseButton>
             <BaseButton
+              v-if="bots.length || botsError"
               variant="primary"
               data-testid="telegram-create-btn"
               @click="openCreate"
@@ -53,59 +44,19 @@
           </div>
         </template>
 
-        <dl
-          class="tg-center__metrics"
-          :aria-label="t('telegramCenter.hero.statsAria')"
-          data-testid="telegram-overview-metrics"
+        <!-- Action Feedback Banner -->
+        <BaseCallout
+          v-if="feedbackBanner"
+          :tone="feedbackBanner.ok ? 'success' : 'danger'"
+          compact
+          live
+          dismissible
+          data-testid="telegram-feedback"
+          @dismiss="feedbackBanner = null"
         >
-          <div class="tg-center__metric">
-            <dt class="tg-center__metric-label">{{ t('telegramCenter.hero.metrics.totalBots') }}</dt>
-            <dd class="tg-center__metric-value">{{ overview.total_bots }}</dd>
-          </div>
-          <div class="tg-center__metric">
-            <dt class="tg-center__metric-label">{{ t('telegramCenter.hero.metrics.runningBots') }}</dt>
-            <dd class="tg-center__metric-value" :class="{ 'tg-center__metric-value--success': overview.running_bots > 0 }">
-              {{ overview.running_bots }}
-            </dd>
-          </div>
-          <div class="tg-center__metric">
-            <dt class="tg-center__metric-label">{{ t('telegramCenter.hero.metrics.errorBots') }}</dt>
-            <dd class="tg-center__metric-value" :class="{ 'tg-center__metric-value--danger': overview.error_bots > 0 }">
-              {{ overview.error_bots }}
-            </dd>
-          </div>
-          <div class="tg-center__metric">
-            <dt class="tg-center__metric-label">{{ t('telegramCenter.hero.metrics.totalBindings') }}</dt>
-            <dd class="tg-center__metric-value">{{ overview.total_bindings }}</dd>
-          </div>
-          <div class="tg-center__metric">
-            <dt class="tg-center__metric-label">{{ t('telegramCenter.hero.metrics.pendingPairings') }}</dt>
-            <dd class="tg-center__metric-value" :class="{ 'tg-center__metric-value--warning': overview.pending_pairings > 0 }">
-              {{ overview.pending_pairings }}
-            </dd>
-          </div>
-        </dl>
-      </SectionCard>
+          {{ feedbackBanner.message }}
+        </BaseCallout>
 
-      <!-- Action Feedback Banner -->
-      <BaseCallout
-        v-if="feedbackBanner"
-        :tone="feedbackBanner.ok ? 'success' : 'danger'"
-        compact
-        live
-        dismissible
-        data-testid="telegram-feedback"
-        @dismiss="feedbackBanner = null"
-      >
-        {{ feedbackBanner.message }}
-      </BaseCallout>
-
-      <!-- Managed Bots Section -->
-      <SectionCard
-        :title="t('telegramCenter.bots.sectionTitle')"
-        :description="t('telegramCenter.bots.sectionDesc')"
-        data-testid="telegram-bots-section"
-      >
         <SkeletonList
           v-if="loadingBots && !bots.length"
           variant="rows"
@@ -148,23 +99,6 @@
             />
           </div>
 
-          <div class="tg-empty__steps">
-            <div class="tg-empty__step">
-              <span class="tg-empty__step-num" aria-hidden="true">1</span>
-              <strong>{{ t('telegramCenter.bots.quickSteps.step1Title') }}</strong>
-              <p>{{ t('telegramCenter.bots.quickSteps.step1Desc') }}</p>
-            </div>
-            <div class="tg-empty__step">
-              <span class="tg-empty__step-num" aria-hidden="true">2</span>
-              <strong>{{ t('telegramCenter.bots.quickSteps.step2Title') }}</strong>
-              <p>{{ t('telegramCenter.bots.quickSteps.step2Desc') }}</p>
-            </div>
-            <div class="tg-empty__step">
-              <span class="tg-empty__step-num" aria-hidden="true">3</span>
-              <strong>{{ t('telegramCenter.bots.quickSteps.step3Title') }}</strong>
-              <p>{{ t('telegramCenter.bots.quickSteps.step3Desc') }}</p>
-            </div>
-          </div>
         </div>
 
         <ul v-else class="tg-bot-grid" role="list">
@@ -224,20 +158,33 @@
 
       <!-- Audit Panel -->
       <section ref="auditSectionRef" class="tg-center__audit-wrap">
-        <TelegramAuditPanel
-          :bots="bots"
-          :events="auditEvents"
-          :total="auditTotal"
-          :page="auditPage"
-          :total-pages="auditTotalPages"
-          :loading="loadingAudit"
-          :error="auditError"
-          :filters="auditFilters"
-          @update:filters="auditFilters = $event"
-          @search="searchAudit"
-          @page="loadAudit"
-          @reset="resetAudit"
-        />
+        <WorkbenchSection
+          :model-value="auditOpen"
+          :title="t('telegramCenter.audit.title')"
+          @update:model-value="toggleAudit"
+        >
+          <template #icon>
+            <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
+          </template>
+          <template #summary>
+            <span data-testid="telegram-audit-toggle">{{ t('telegramCenter.audit.description') }}</span>
+          </template>
+          <TelegramAuditPanel
+            v-if="auditOpen"
+            :bots="bots"
+            :events="auditEvents"
+            :total="auditTotal"
+            :page="auditPage"
+            :total-pages="auditTotalPages"
+            :loading="loadingAudit"
+            :error="auditError"
+            :filters="auditFilters"
+            @update:filters="auditFilters = $event"
+            @search="searchAudit"
+            @page="loadAudit"
+            @reset="resetAudit"
+          />
+        </WorkbenchSection>
       </section>
 
       <!-- Create / Edit / Clone Bot Drawer -->
@@ -357,7 +304,6 @@ import {
   BaseButton,
   BaseCallout,
   BaseModal,
-  BeginnerTip,
   CommandSnippet,
   EmptyState,
   ErrorState,
@@ -463,8 +409,17 @@ async function loadBots() {
   }
 }
 
+const auditOpen = ref(false)
+let auditSequence = 0
+
+function toggleAudit(open) {
+  auditOpen.value = open
+  if (auditOpen.value) loadAudit(1)
+}
+
 async function loadAudit(nextPage = 1, overrideFilters = null) {
-  if (denied.value) return
+  if (denied.value || !auditOpen.value) return
+  const sequence = ++auditSequence
   loadingAudit.value = true
   auditError.value = ''
   try {
@@ -480,14 +435,16 @@ async function loadAudit(nextPage = 1, overrideFilters = null) {
       page: nextPage,
       limit: AUDIT_PAGE_SIZE
     })
+    if (auditSequence !== sequence) return
     auditEvents.value = res.events
     auditTotal.value = res.total
     auditPage.value = res.page
     auditTotalPages.value = Math.max(1, res.total_pages)
   } catch (err) {
+    if (auditSequence !== sequence) return
     auditError.value = err?.message || t('telegramCenter.feedback.actionFailed')
   } finally {
-    loadingAudit.value = false
+    if (auditSequence === sequence) loadingAudit.value = false
   }
 }
 
@@ -508,6 +465,7 @@ function resetAudit() {
 
 function filterAuditByBot(bot) {
   if (!bot?.id) return
+  auditOpen.value = true
   auditFilters.value = { ...auditFilters.value, bot_id: bot.id }
   loadAudit(1, auditFilters.value)
   auditSectionRef.value?.scrollIntoView?.({ behavior: 'smooth' })
@@ -552,7 +510,8 @@ async function submitBotForm(payload) {
       await updateTelegramBot(editingBot.value.id, payload)
       feedbackBanner.value = { ok: true, message: t('telegramCenter.feedback.updated', { name: payload.name }) }
     } else {
-      await createTelegramBot(payload)
+      const created = await createTelegramBot(payload)
+      if (payload.enabled && created?.id) openBindings(created)
       feedbackBanner.value = { ok: true, message: t('telegramCenter.feedback.created', { name: payload.name }) }
     }
     showBotDrawer.value = false
@@ -712,48 +671,6 @@ onMounted(async () => {
   max-width: 100%;
 }
 
-.tg-center__metrics {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--space-2-5);
-  margin: 0;
-}
-
-.tg-center__metric {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  min-width: 0;
-}
-
-.tg-center__metric-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.tg-center__metric-value {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.tg-center__metric-value--success {
-  color: var(--color-success-text);
-}
-
-.tg-center__metric-value--danger {
-  color: var(--color-danger-text);
-}
-
-.tg-center__metric-value--warning {
-  color: var(--color-warning-text);
-}
-
 .tg-bot-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -772,49 +689,6 @@ onMounted(async () => {
   max-width: 24rem;
   width: 100%;
   margin: 0 auto;
-}
-
-.tg-empty__steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.tg-empty__step {
-  display: grid;
-  align-content: start;
-  gap: var(--space-1-5);
-  padding: var(--space-3-5);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-}
-
-.tg-empty__step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-}
-
-.tg-empty__step strong {
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.tg-empty__step p {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.5;
 }
 
 .tg-guide {
@@ -856,6 +730,7 @@ onMounted(async () => {
 
 .tg-center__audit-wrap {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .tg-delete-dialog {
@@ -894,27 +769,23 @@ onMounted(async () => {
 }
 
 @media (max-width: 960px) {
-  .tg-center__metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .tg-bot-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 640px) {
+  .tg-center__refresh-label {
+    display: none;
+  }
+
   .tg-center__hero-actions {
     width: 100%;
     justify-content: flex-start;
   }
 
-  .tg-center__metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .tg-empty__steps {
-    grid-template-columns: minmax(0, 1fr);
+  .tg-center__hero-actions > :last-child {
+    margin-inline-start: auto;
   }
 }
 </style>

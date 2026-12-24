@@ -61,11 +61,12 @@ func (c telegramChat) DisplayTitle() string {
 }
 
 type telegramMessage struct {
-	MessageID int64         `json:"message_id"`
-	From      *telegramUser `json:"from,omitempty"`
-	Chat      telegramChat  `json:"chat"`
-	Date      int64         `json:"date"`
-	Text      string        `json:"text"`
+	SenderChat *telegramChat `json:"sender_chat,omitempty"`
+	MessageID  int64         `json:"message_id"`
+	From       *telegramUser `json:"from,omitempty"`
+	Chat       telegramChat  `json:"chat"`
+	Date       int64         `json:"date"`
+	Text       string        `json:"text"`
 }
 
 type telegramCallbackQuery struct {

@@ -176,8 +176,8 @@ func (c *stubTelegramCerts) List(_ context.Context, _ string) ([]ManagedCertific
 }
 
 type stubTelegramTasks struct {
-	mu       sync.Mutex
-	result   map[string]any
+	mu         sync.Mutex
+	result     map[string]any
 	dispatched int
 }
 
@@ -206,16 +206,16 @@ type recordedTelegramCall struct {
 type fakeTelegramAPIServer struct {
 	server *httptest.Server
 
-	mu              sync.Mutex
-	calls           []recordedTelegramCall
-	updatesQueue    [][]telegramUpdate
-	getUpdatesErr   *telegramAPIError
-	getMeResp       telegramUser
-	setWebhookURL   string
-	setWebhookSec   string
-	deleteWebhookN  int
-	setMyCommandsN  int
-	messageSeq      int64
+	mu             sync.Mutex
+	calls          []recordedTelegramCall
+	updatesQueue   [][]telegramUpdate
+	getUpdatesErr  *telegramAPIError
+	getMeResp      telegramUser
+	setWebhookURL  string
+	setWebhookSec  string
+	deleteWebhookN int
+	setMyCommandsN int
+	messageSeq     int64
 }
 
 func newFakeTelegramAPIServer(t *testing.T) *fakeTelegramAPIServer {
@@ -745,16 +745,21 @@ func TestTelegramBotPairingCommandsConfirmationAsyncDiagnoseAndAuthz(t *testing.
 		t.Fatalf("expected duplicate /bind rejected, got %+v", lastMsg.Payload)
 	}
 
-	// Approve as operator restricted to "default" group and allowed_user_ids=["101"].
+	// The operator list defaults to the authenticated claimant.
 	binding, _, err := svc.ApprovePairingCode(ctx, admin, bot.ID, pair.Code, TelegramPairingApproveInput{
 		Role:           TelegramRoleOperator,
 		ResourceGroups: []string{authz.DefaultResourceGroup},
-		AllowedUserIDs: []string{"101"},
 	})
 	if err != nil || binding.ChatID != "-100555" {
 		t.Fatalf("ApprovePairingCode failed: binding=%+v err=%v", binding, err)
 	}
 
+	if len(binding.AllowedUserIDs) != 1 || binding.AllowedUserIDs[0] != "101" {
+		t.Fatalf("unexpected operators: %v", binding.AllowedUserIDs)
+	}
+	if _, _, err := svc.ApprovePairingCode(ctx, admin, bot.ID, pair.Code, TelegramPairingApproveInput{}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate approval: %v", err)
+	}
 	// 3. /services shows only default group service #1 (hides Team B service #2).
 	sendUpdate(telegramUpdate{
 		UpdateID: 4,
@@ -952,6 +957,27 @@ func TestTelegramBotPairingCommandsConfirmationAsyncDiagnoseAndAuthz(t *testing.
 	})
 	if len(mcpStub.revoked) != 1 || mcpStub.revoked[0] != "mcp_c1" {
 		t.Fatalf("expected mcp_c1 revoked, got %+v", mcpStub.revoked)
+	}
+
+	// Deleting and reauthorizing the same chat cannot revive a confirmation.
+	actionID := svc.issueActionToken(telegramCallbackToken{BotID: bot.ID, ChatID: binding.ChatID}, time.Minute)
+	confirmID := svc.issueConfirmToken(telegramConfirmToken{BotID: bot.ID, ChatID: binding.ChatID, RequesterUserID: "101"})
+	if err := svc.DeleteBinding(ctx, bot.ID, binding.ID); err != nil {
+		t.Fatal(err)
+	}
+	manual := TelegramBotBindingInput{ChatID: binding.ChatID, ChatType: binding.ChatType, Role: TelegramRoleOperator}
+	if _, err := svc.CreateBinding(ctx, admin, bot.ID, manual); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("operator group without users: %v", err)
+	}
+	manual.AllowedUserIDs = []string{"101", "202"}
+	if _, err := svc.CreateBinding(ctx, admin, bot.ID, manual); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := svc.lookupActionToken(actionID); ok {
+		t.Fatal("action survived reauthorization")
+	}
+	if _, reason := svc.consumeConfirmToken(confirmID, bot.ID, binding.ChatID, "101"); reason != "not_found" {
+		t.Fatalf("confirmation survived reauthorization: %q", reason)
 	}
 
 	// 7. Real-time ResolveIssuer: create a real user, issue a binding, then disable the user -> immediately denied!
@@ -1572,4 +1598,34 @@ func TestTelegramBotConcurrentCloseAndBackgroundSpawns(t *testing.T) {
 		t.Fatalf("Close failed: %v", err)
 	}
 	callers.Wait()
+}
+
+func TestTelegramWriteRequiresNamedPersonAndMatchingChat(t *testing.T) {
+	group := telegramEffectiveAccess{
+		CanOperate: true,
+		Binding:    TelegramBotBinding{ChatType: TelegramChatTypeGroup, ChatID: "-1001"},
+	}
+	if group.CanUserWrite("12") {
+		t.Fatal("empty operator list granted write access")
+	}
+	group.Binding.AllowedUserIDs = []string{"12", "13", "0", "-2", ""}
+	for _, id := range []string{"", "0", "-2", "123", "012"} {
+		if group.CanUserWrite(id) {
+			t.Fatalf("unexpected permission for %q", id)
+		}
+	}
+	if !group.CanUserWrite("12") || !group.CanUserWrite("13") {
+		t.Fatal("named operators denied")
+	}
+	private := telegramEffectiveAccess{
+		CanOperate: true,
+		Binding:    TelegramBotBinding{ChatType: TelegramChatTypePrivate, ChatID: "123"},
+	}
+	if private.CanUserWrite("12") || !private.CanUserWrite("123") {
+		t.Fatal("private chat identity mismatch")
+	}
+	private.CanOperate = false
+	if private.CanUserWrite("123") {
+		t.Fatal("read-only private user can write")
+	}
 }
