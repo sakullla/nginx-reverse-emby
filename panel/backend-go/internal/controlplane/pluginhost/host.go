@@ -553,7 +553,7 @@ func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidat
 			return nil, err
 		}
 	}
-	response, err := retryControlHandshake(attemptCtx, candidate.Deadline, process, client, handshake)
+	response, err := performControlHandshake(attemptCtx, candidate.Deadline, instance.done, client, handshake)
 	if err != nil {
 		return nil, controlLifecycleError(candidate, "handshake", err)
 	}
@@ -609,27 +609,20 @@ func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidat
 	return instance, nil
 }
 
-func retryControlHandshake(ctx context.Context, deadline time.Duration, _ Process, client RPCClient, request pluginsdk.RPCHandshakeRequest) (pluginsdk.RPCHandshakeResponse, error) {
+func performControlHandshake(ctx context.Context, deadline time.Duration, done <-chan struct{}, client RPCClient, request pluginsdk.RPCHandshakeRequest) (pluginsdk.RPCHandshakeResponse, error) {
 	if deadline <= 0 {
 		deadline = 5 * time.Second
 	}
-	retryCtx, cancel := context.WithTimeout(ctx, deadline)
+	callCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
-	var lastErr error
-	for {
-		response, err := client.Handshake(retryCtx, request)
-		if err == nil {
-			return response, nil
-		}
-		lastErr = err
-		timer := time.NewTimer(20 * time.Millisecond)
+	go func() {
 		select {
-		case <-retryCtx.Done():
-			timer.Stop()
-			return pluginsdk.RPCHandshakeResponse{}, fmt.Errorf("control-plane plugin handshake: %w", errors.Join(lastErr, retryCtx.Err()))
-		case <-timer.C:
+		case <-done:
+			cancel()
+		case <-callCtx.Done():
 		}
-	}
+	}()
+	return client.Handshake(callCtx, request)
 }
 
 func (h *Host) Publish(instance *Instance) error {

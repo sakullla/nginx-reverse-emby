@@ -85,12 +85,8 @@ func (GRPCDialer) Dial(_ context.Context, endpoint Endpoint, deadline time.Durat
 			transport = credentials.NewTLS(config)
 		}
 	}
-	conn, err := grpc.NewClient("passthrough:///nre-control-plane-plugin", grpc.WithTransportCredentials(transport), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-		if err := endpoint.checkTransportPolicy(); err != nil {
-			return nil, err
-		}
-		return (&net.Dialer{}).DialContext(ctx, network, endpoint.Address)
-	}))
+	conn, err := grpc.NewClient("passthrough:///nre-control-plane-plugin", grpc.WithTransportCredentials(transport),
+		grpc.WithContextDialer(pkicrypto.PluginSocketDialer(network, endpoint.Address, endpoint.checkTransportPolicy)))
 	if err != nil {
 		return nil, nil, err
 	}

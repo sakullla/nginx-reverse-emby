@@ -234,7 +234,7 @@ func (h *Host) observeActiveRPC(ctx context.Context, active *Instance, candidate
 		return nil, err
 	}
 	defer closer.Close()
-	response, err := retryControlHandshake(ctx, candidate.Deadline, active.process, client, active.rpcHandshake)
+	response, err := performControlHandshake(ctx, candidate.Deadline, active.done, client, active.rpcHandshake)
 	if err != nil {
 		return nil, err
 	}

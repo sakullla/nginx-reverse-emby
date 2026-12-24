@@ -119,13 +119,8 @@ func Dial(ctx context.Context, cfg DialConfig) (*Client, func() error, error) {
 			transport = credentials.NewTLS(config)
 		}
 	}
-	dialer := func(ctx context.Context, _ string) (net.Conn, error) {
-		if err := cfg.checkTransportPolicy(); err != nil {
-			return nil, err
-		}
-		return (&net.Dialer{}).DialContext(ctx, network, cfg.Address)
-	}
-	conn, err := grpc.NewClient("passthrough:///nre-plugin", grpc.WithTransportCredentials(transport), grpc.WithContextDialer(dialer))
+	conn, err := grpc.NewClient("passthrough:///nre-plugin", grpc.WithTransportCredentials(transport),
+		grpc.WithContextDialer(pkicrypto.PluginSocketDialer(network, cfg.Address, cfg.checkTransportPolicy)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("create RPC plugin gRPC client: %w", err)
 	}

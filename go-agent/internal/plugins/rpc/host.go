@@ -834,7 +834,7 @@ func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidat
 		Generation:       candidate.Generation,
 		RequiredFeatures: candidateRPCFeatures(candidate),
 	}
-	response, err := retryAgentHandshake(ctx, candidate.Dial.Deadline, handle, client, handshake)
+	response, err := performAgentHandshake(ctx, candidate.Dial.Deadline, handle, client, handshake)
 	if err != nil {
 		return attempt, pluginLifecycleCallError("handshake", candidateHasSecretCapability(candidate), err)
 	}
@@ -1125,30 +1125,20 @@ func decodePluginConfigPointerToken(token string) (string, error) {
 	return result.String(), nil
 }
 
-func retryAgentHandshake(ctx context.Context, deadline time.Duration, handle *pluginprocess.Handle, client LifecycleClient, request pluginsdk.RPCHandshakeRequest) (pluginsdk.RPCHandshakeResponse, error) {
+func performAgentHandshake(ctx context.Context, deadline time.Duration, handle *pluginprocess.Handle, client LifecycleClient, request pluginsdk.RPCHandshakeRequest) (pluginsdk.RPCHandshakeResponse, error) {
 	if deadline <= 0 {
 		deadline = 5 * time.Second
 	}
-	retryCtx, cancel := context.WithTimeout(ctx, deadline)
+	callCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
-	var lastErr error
-	for {
-		response, err := client.Handshake(retryCtx, request)
-		if err == nil {
-			return response, nil
-		}
-		lastErr = err
-		if processErr := processAttemptError(handle); processErr != nil {
-			return pluginsdk.RPCHandshakeResponse{}, errors.Join(fmt.Errorf("Agent RPC plugin handshake: %w", lastErr), processErr)
-		}
-		timer := time.NewTimer(20 * time.Millisecond)
+	go func() {
 		select {
-		case <-retryCtx.Done():
-			timer.Stop()
-			return pluginsdk.RPCHandshakeResponse{}, fmt.Errorf("Agent RPC plugin handshake: %w", errors.Join(lastErr, retryCtx.Err()))
-		case <-timer.C:
+		case <-handle.ProcessDone():
+			cancel()
+		case <-callCtx.Done():
 		}
-	}
+	}()
+	return client.Handshake(callCtx, request)
 }
 
 func processAttemptError(handle *pluginprocess.Handle) error {

@@ -265,7 +265,7 @@ func (h *Host) observeActiveRPC(ctx context.Context, active *hostAttempt) (*rpcT
 		return nil, err
 	}
 	defer closeClient.Close()
-	response, err := retryAgentHandshake(ctx, active.dialConfig.Deadline, active.handle, client, active.handshake)
+	response, err := performAgentHandshake(ctx, active.dialConfig.Deadline, active.handle, client, active.handshake)
 	if err != nil {
 		return nil, err
 	}
