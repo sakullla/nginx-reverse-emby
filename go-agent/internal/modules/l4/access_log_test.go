@@ -2,6 +2,7 @@ package l4
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -119,6 +120,13 @@ func TestL4AccessLogsBytesUpstreamUDPHostAndProxyErrorOutcome(t *testing.T) {
 		t.Fatalf("dial proxy 403: %v", err)
 	}
 	_, _ = c3.Write([]byte("NOT_A_VALID_PROXY_HEADER\r\n\r\n"))
+	_ = c3.SetReadDeadline(time.Now().Add(time.Second))
+	if _, readErr := io.ReadAll(c3); readErr != nil {
+		var netErr net.Error
+		if errors.As(readErr, &netErr) && netErr.Timeout() {
+			t.Fatalf("timed out waiting for proxy rule 403 to reject connection: %v", readErr)
+		}
+	}
 	_ = c3.Close()
 
 	// Test UDP rule (404) -> listen host:port & bytes recorded when server closes session.

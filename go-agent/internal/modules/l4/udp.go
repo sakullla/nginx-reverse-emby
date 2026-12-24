@@ -566,7 +566,9 @@ func (s *Server) handleReceivedUDPPacket(
 }
 
 func (s *Server) forwardEstablishedUDPPacket(session *udpSession, payload []byte) {
+	session.bytesIn.Add(int64(len(payload)))
 	if err := s.writeUDPSessionPacket(session, payload); err != nil {
+		session.bytesIn.Add(-int64(len(payload)))
 		s.observeCandidateFailure(l4Candidate{
 			address:               session.targetAddr,
 			backoffKey:            session.backoffKey,
@@ -578,7 +580,6 @@ func (s *Server) forwardEstablishedUDPPacket(session *udpSession, payload []byte
 	}
 	session.trafficRecorder.Add(int64(len(payload)), 0)
 	session.trafficRecorder.FlushIfPendingBelow(32 * 1024)
-	session.bytesIn.Add(int64(len(payload)))
 	s.markUDPSessionWrite(session)
 }
 
@@ -594,7 +595,9 @@ func (s *Server) proxyUDPPacket(listener udpListener, rule model.L4Rule, payload
 	if err != nil || session == nil {
 		return
 	}
+	session.bytesIn.Add(int64(len(payload)))
 	if err := s.writeUDPSessionPacket(session, payload); err != nil {
+		session.bytesIn.Add(-int64(len(payload)))
 		s.observeCandidateFailure(l4Candidate{
 			address:               session.targetAddr,
 			backoffKey:            session.backoffKey,
@@ -606,7 +609,6 @@ func (s *Server) proxyUDPPacket(listener udpListener, rule model.L4Rule, payload
 	}
 	session.trafficRecorder.Add(int64(len(payload)), 0)
 	session.trafficRecorder.FlushIfPendingBelow(32 * 1024)
-	session.bytesIn.Add(int64(len(payload)))
 	s.markUDPSessionWrite(session)
 }
 
@@ -622,7 +624,9 @@ func (s *Server) proxySOCKS5UDPPacket(listener udpListener, rule model.L4Rule, p
 	if err != nil || session == nil {
 		return
 	}
+	session.bytesIn.Add(int64(len(packet.Payload)))
 	if err := s.writeUDPSessionPacket(session, packet.Payload); err != nil {
+		session.bytesIn.Add(-int64(len(packet.Payload)))
 		s.observeCandidateFailure(l4Candidate{
 			address:               session.targetAddr,
 			backoffKey:            session.backoffKey,
@@ -634,7 +638,6 @@ func (s *Server) proxySOCKS5UDPPacket(listener udpListener, rule model.L4Rule, p
 	}
 	session.trafficRecorder.Add(int64(len(packet.Payload)), 0)
 	session.trafficRecorder.FlushIfPendingBelow(32 * 1024)
-	session.bytesIn.Add(int64(len(packet.Payload)))
 	s.markUDPSessionWrite(session)
 }
 
