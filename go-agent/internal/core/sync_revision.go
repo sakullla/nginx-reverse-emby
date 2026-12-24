@@ -739,19 +739,20 @@ func (c *SyncController) reportCompletedGenerationDrains(
 	var pending error
 	for index := 0; index < len(journal.Draining); {
 		predecessor := journal.Draining[index]
+		fs, _ := store.(*Filesystem)
+		if fs != nil && predecessor.DrainResult == nil && managed {
+			result, err := fs.readDrainHandoff(journal.AgentID, predecessor)
+			if err != nil {
+				return err
+			}
+			predecessor.DrainResult = result
+		}
 		status, terminal := completedRuntimeDrain(runtimeDrains, managed, predecessor, *journal.Active)
 		if !terminal {
 			index++
 			continue
 		}
-		if predecessor.AppliedReportRejected {
-			journal.Draining = append(journal.Draining[:index], journal.Draining[index+1:]...)
-			if err := store.SaveGenerationJournal(*journal); err != nil {
-				return err
-			}
-			continue
-		}
-		if predecessor.DrainResult == nil {
+		if journal.Draining[index].DrainResult == nil {
 			// Persist before dispatch. A lost response must be replayable even
 			// if the next attempt is made by a different process.
 			status.GenerationID = predecessor.GenerationID
@@ -761,20 +762,29 @@ func (c *SyncController) reportCompletedGenerationDrains(
 				return err
 			}
 		}
-		report := status.RevisionReport(lease)
-		// Runtime generation IDs are derived from the snapshot hash; the
-		// coordinator tracks the lease-derived protocol generation ID instead.
-		report.GenerationID = predecessor.GenerationID
-		if err := client.ReportRevision(ctx, report); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+		if fs != nil {
+			// Only the authoritative owner can remove the handoff, and only
+			// after a durable copy exists for report retries.
+			if err := fs.forgetDrainHandoff(journal.AgentID, predecessor); err != nil {
+				return err
 			}
-			// Keep this predecessor, but allow newer receipts to converge.
-			if pending == nil {
-				pending = &drainReportError{err}
+		}
+		if !predecessor.AppliedReportRejected {
+			report := status.RevisionReport(lease)
+			// Runtime generation IDs are derived from the snapshot hash; the
+			// coordinator tracks the lease-derived protocol generation ID instead.
+			report.GenerationID = predecessor.GenerationID
+			if err := client.ReportRevision(ctx, report); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				// Keep this predecessor, but allow newer receipts to converge.
+				if pending == nil {
+					pending = &drainReportError{err}
+				}
+				index++
+				continue
 			}
-			index++
-			continue
 		}
 		journal.Draining = append(journal.Draining[:index], journal.Draining[index+1:]...)
 		if err := store.SaveGenerationJournal(*journal); err != nil {

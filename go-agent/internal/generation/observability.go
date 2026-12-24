@@ -32,7 +32,8 @@ func (c *DrainController) RetireActive(ctx context.Context, id string, timeout t
 }
 
 func (c *DrainController) observeDrainCompletion(entry *drainEntry, err error) {
-	if entry == nil {
+	if entry == nil || err == nil && entry.finalState == model.GenerationDrainStateForced {
+		// Selective force already emitted the exact number of interrupted sessions.
 		return
 	}
 	outcome := "drained"

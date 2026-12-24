@@ -101,14 +101,19 @@ func (c *DrainController) startIdleTimer(ctx context.Context, entry *drainEntry,
 		if remaining > 0 {
 			entry.timer = c.clock.AfterFunc(remaining, expire)
 			c.mu.Unlock()
-			c.expireIdleSessions(ctx, entry, now.Add(-timeout))
+			c.forceExpiredSessions(ctx, entry, now.Add(-timeout), false)
 			return
+		}
+		if progressive && now.Before(hard) {
+			entry.timer = c.clock.AfterFunc(hard.Sub(now), func() {
+				_ = c.force(ctx, id, model.GenerationForceReasonDrainLimit)
+			})
 		}
 		c.mu.Unlock()
 		if !now.Before(hard) {
 			_ = c.force(ctx, id, model.GenerationForceReasonDrainLimit)
 		} else if progressive {
-			_ = c.forceNonProviderSessions(ctx, id, hard)
+			c.forceExpiredSessions(ctx, entry, now.Add(-timeout), true)
 		} else {
 			_ = c.force(ctx, id, model.GenerationForceReasonTimeout)
 		}
@@ -116,25 +121,47 @@ func (c *DrainController) startIdleTimer(ctx context.Context, entry *drainEntry,
 	entry.timer = c.clock.AfterFunc(timeout, expire)
 }
 
-// Only independently closeable streams opt in. A shared relay parent, plugin
-// dependency or bond lane can be quiet while still carrying an active flow.
-func (c *DrainController) expireIdleSessions(ctx context.Context, entry *drainEntry, cutoff time.Time) {
+// A ForceClose can synchronously release the final handle. Hold the lifecycle
+// gate until its outcome has been recorded so asynchronous cleanup cannot
+// publish a natural drain receipt before the force count and reason are known.
+func (c *DrainController) forceExpiredSessions(ctx context.Context, entry *drainEntry, cutoff time.Time, exceptProgressive bool) {
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return
+	}
+	defer entry.unlockLifecycle()
 	id := entry.generation.ID
-	count, err := c.registry.force(ctx, id, true, func(rec *sessionRecord) (string, bool) {
-		s, ok := rec.session.(interface {
-			trackedTransfer
-			TryCommitIdleExpiry() bool
+	c.mu.Lock()
+	current := !c.closed && c.entries[id] == entry && entry.status.State == model.GenerationDrainStateDraining
+	c.mu.Unlock()
+	if !current {
+		return
+	}
+	var count int
+	var err error
+	if exceptProgressive {
+		count, err = c.registry.ForceGenerationExceptProgressive(ctx, id, model.GenerationForceReasonTimeout)
+	} else {
+		// Shared relay parents and plugin dependencies can be quiet while a
+		// sibling stream is still carrying traffic.
+		count, err = c.registry.force(ctx, id, true, func(rec *sessionRecord) (string, bool) {
+			s, ok := rec.session.(interface {
+				trackedTransfer
+				TryCommitIdleExpiry() bool
+			})
+			if !ok || s.LastTransfer().After(cutoff) {
+				return "", false
+			}
+			return model.GenerationForceReasonTimeout, s.TryCommitIdleExpiry()
 		})
-		if !ok || s.LastTransfer().After(cutoff) {
-			return "", false
-		}
-		return model.GenerationForceReasonTimeout, s.TryCommitIdleExpiry()
-	})
+	}
 	if count == 0 && err == nil {
 		return
 	}
 	c.mu.Lock()
 	entry.status.ForcedSessionCount += count
+	if entry.status.State == model.GenerationDrainStateDrained {
+		entry.finalState = model.GenerationDrainStateForced
+	}
 	if entry.status.ForceReason == "" {
 		entry.status.ForceReason = model.GenerationForceReasonTimeout
 	}

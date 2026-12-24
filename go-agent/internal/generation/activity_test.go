@@ -2,6 +2,7 @@ package generation
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -159,4 +160,80 @@ func TestDrainIdleAndActiveSiblings(t *testing.T) {
 		t.Fatalf("status=%+v", status)
 	}
 	h.Finish()
+}
+
+type protectedStream struct{ retentionSession }
+
+func (s *protectedStream) TryCommitSelectiveForce() bool { return false }
+
+type closeAndFinish struct {
+	finish func()
+	err    error
+}
+
+func (s *closeAndFinish) ForceClose(context.Context, string) error { s.finish(); return s.err }
+
+func TestSelectiveTimeoutReportedBeforeFinalCleanup(t *testing.T) {
+	for _, name := range []string{"protected sibling", "ordinary only", "close failed"} {
+		t.Run(name, func(t *testing.T) {
+			clock := newCleanupRetryClock(time.Unix(100, 0))
+			c := NewDrainController(clock)
+			events := make(chan observability.Event, 3)
+			ctx := observability.WithObserver(t.Context(), observability.ObserverFunc(func(_ context.Context, e observability.Event) { events <- e }))
+			if err := c.Activate(ctx, Generation{ID: "old", Revision: 1, Resource: &retentionResource{}}, nil, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			e := EntityKey{Module: "http", ID: "1"}
+			s := &closeAndFinish{}
+			want := "forced"
+			if name == "close failed" {
+				s.err = errors.New("injected failure")
+				want = "failed"
+			}
+			h, err := c.RegisterSession("old", e, "ordinary", s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.finish = h.Finish
+			var other *SessionHandle
+			if name == "protected sibling" {
+				other, err = c.RegisterSession("old", e, "provider", &protectedStream{})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.Activate(ctx, Generation{ID: "new", Revision: 2, Resource: &retentionResource{}}, nil, -time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(time.Minute)
+			select {
+			case event := <-events:
+				if event.Outcome != want || event.Reason != "timeout" || event.ForcedSessions != 1 || event.GenerationID != "old" {
+					t.Fatalf("force event %+v", event)
+				}
+			default:
+				t.Fatal("missing force event")
+			}
+			if other != nil {
+				if s := c.Snapshot().Generations[0]; s.SessionCount != 1 || s.State != model.GenerationDrainStateDraining {
+					t.Fatalf("protected session released %+v", s)
+				}
+				other.Finish()
+			}
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				status := c.Snapshot().Generations[0]
+				if status.CompletedAt.IsZero() {
+					time.Sleep(time.Millisecond)
+					continue
+				}
+				report := status.RevisionReport(model.RevisionLease{Revision: 2})
+				if !report.Forced || report.Status != "forced" || report.ForceReason != "timeout" || status.ForcedSessionCount != 1 {
+					t.Fatalf("lost forced outcome %+v %+v", report, status)
+				}
+				return
+			}
+			t.Fatal("cleanup did not finish")
+		})
+	}
 }

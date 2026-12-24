@@ -280,42 +280,62 @@ func (a *App) hotRestartContext() context.Context {
 	return ctx
 }
 
-func (a *App) drainHotRestartParent(ctx context.Context, _ hotrestart.Identity) error {
+func (a *App) drainHotRestartParent(ctx context.Context, identity hotrestart.Identity) error {
 	if a.generations == nil || a.generations.DrainController() == nil {
 		return nil
 	}
 	controller := a.generations.DrainController()
 	activeID := controller.Snapshot().ActiveGenerationID
-	if activeID == "" {
-		return nil
-	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	drainTimeout := a.hotRestartDrainTimeout
 	if drainTimeout <= 0 {
 		drainTimeout = hotRestartDrainTimeout
 	}
-	if err := controller.RetireActive(ctx, activeID, drainTimeout); err != nil {
-		return fmt.Errorf("retire hot restart parent generation %s: %w", activeID, err)
+	if activeID != "" {
+		if err := controller.RetireActive(ctx, activeID, drainTimeout); err != nil {
+			return fmt.Errorf("retire hot restart parent generation %s: %w", activeID, err)
+		}
 	}
+	transferred := identity.GenerationID
+	if transferred == "" {
+		transferred = activeID
+	}
+	published := make(map[string]bool)
 	for {
 		// A config cutover may have left an older view with live requests.
 		// Retiring the latest view alone must not close that view underneath it.
 		pending := false
-		for _, status := range controller.Snapshot().Generations {
+		var cleanupErr error
+		var handoff model.GenerationDrainSnapshot
+		snapshot := controller.Snapshot()
+		for _, status := range snapshot.Generations {
 			switch status.State {
 			case model.GenerationDrainStateCleanupFailed:
-				return fmt.Errorf("generation %s cleanup failed: %s", status.GenerationID, status.CleanupError)
+				cleanupErr = fmt.Errorf("generation %s cleanup failed: %s", status.GenerationID, status.CleanupError)
+				continue
 			case model.GenerationDrainStateDrained, model.GenerationDrainStateForced:
 				if !status.CompletedAt.IsZero() {
+					if status.GenerationID != transferred && !published[status.GenerationID] {
+						handoff.Generations = append(handoff.Generations, status)
+					}
 					continue
 				}
 			}
 			// A zero session count alone does not prove asynchronous cleanup.
 			pending = true
 		}
+		if fs, ok := a.store.(*core.Filesystem); ok && len(handoff.Generations) != 0 {
+			if err := fs.PublishDrainHandoff(handoff, transferred); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+			} else {
+				for _, status := range handoff.Generations {
+					published[status.GenerationID] = true
+				}
+			}
+		}
 		if !pending {
-			return nil
+			return cleanupErr
 		}
 		select {
 		case <-ctx.Done():

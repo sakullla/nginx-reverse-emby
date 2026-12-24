@@ -183,26 +183,6 @@ func (c *DrainController) activate(ctx context.Context, next Generation, changes
 	return errors.Join(drainErr, c.enforceLimit(ctx))
 }
 
-func (c *DrainController) forceNonProviderSessions(ctx context.Context, id string, hard time.Time) error {
-	c.mu.Lock()
-	entry := c.entries[id]
-	if c.closed || entry == nil || entry.released || entry.status.State != model.GenerationDrainStateDraining {
-		c.mu.Unlock()
-		return nil
-	}
-	entry.timer = c.clock.AfterFunc(hard.Sub(c.clock.Now()), func() {
-		_ = c.force(ctx, id, model.GenerationForceReasonDrainLimit)
-	})
-	c.mu.Unlock()
-	count, err := c.registry.ForceGenerationExceptProgressive(ctx, id, model.GenerationForceReasonTimeout)
-	c.mu.Lock()
-	entry.status.ForcedSessionCount += count
-	entry.status.SessionCount = c.registry.GenerationCount(id)
-	c.mu.Unlock()
-	c.onSessionEmpty(id)
-	return err
-}
-
 func (c *DrainController) retireActive(ctx context.Context, id string, timeout time.Duration) error {
 	if c == nil || strings.TrimSpace(id) == "" {
 		return errors.New("active generation id is required")
@@ -292,6 +272,9 @@ func (c *DrainController) onSessionEmpty(id string) {
 	entry.status.State = model.GenerationDrainStateDrained
 	entry.status.SessionCount = 0
 	entry.finalState = model.GenerationDrainStateDrained
+	if entry.status.ForcedSessionCount > 0 {
+		entry.finalState = model.GenerationDrainStateForced
+	}
 	c.mu.Unlock()
 	// Resource cleanup may gracefully stop the server handling this session. Let
 	// Finish return first so server shutdown never waits on its own request stack.

@@ -5,11 +5,13 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/core"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/generation"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/hotrestart"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
@@ -169,5 +171,61 @@ func TestHotRestartIntermediateWorkerDoesNotBecomeSupervisor(t *testing.T) {
 	}}
 	if err := app.hotRestartReplacement(t.Context(), "/staged/nre-agent", nil, nil); !errors.Is(err, core.ErrRestartRequested) {
 		t.Fatal(err)
+	}
+}
+
+type retirementSession struct{}
+
+func (retirementSession) ForceClose(context.Context, string) error { return nil }
+func (retirementSession) Destroy(context.Context) error            { return nil }
+
+func TestHotRestartWaitsForOlderDrainAndPublishesReceipt(t *testing.T) {
+	root := t.TempDir()
+	store, err := core.NewFilesystem(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(id string, revision int64) model.GenerationRecord {
+		return model.GenerationRecord{GenerationID: id, RuntimeGenerationID: "runtime-" + id, RuntimeSnapshotHash: "hash-" + id, Revision: revision, Acknowledged: true, Phase: model.GenerationPhaseActive, Lease: model.RevisionLease{LeaseID: "lease-" + id, Revision: revision, AgentID: "node"}}
+	}
+	a, b := record("a", 1), record("b", 2)
+	if err := store.SaveGenerationJournal(model.GenerationJournal{Version: 1, AgentID: "node", Active: &b, Draining: []model.GenerationRecord{a}}); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{store: store, generations: core.NewManagedGenerationManager(nil, nil, time.Minute)}
+	c := app.generations.DrainController()
+	if err := c.Activate(t.Context(), generation.Generation{ID: a.RuntimeGenerationID, Revision: 1, Resource: retirementSession{}}, nil, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := c.RegisterSession(a.RuntimeGenerationID, generation.EntityKey{Module: "l4", ID: "1"}, "stream", retirementSession{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Activate(t.Context(), generation.Generation{ID: b.RuntimeGenerationID, Revision: 2, Resource: retirementSession{}}, nil, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- app.drainHotRestartParent(ctx, hotrestart.Identity{GenerationID: b.RuntimeGenerationID})
+	}()
+	waitForAppCondition(t, time.Second, func() bool { return !c.Snapshot().Generations[1].CompletedAt.IsZero() })
+	select {
+	case err := <-done:
+		t.Fatalf("returned with A still serving: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	handle.Finish()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(root, "generation-drain-*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected one predecessor receipt: %v %v", files, err)
+	}
+	j, err := store.LoadGenerationJournal()
+	if err != nil || j.Active.GenerationID != "b" || len(j.Draining) != 1 || j.Draining[0].DrainResult != nil {
+		t.Fatalf("retiring process mutated journal: %+v %v", j, err)
 	}
 }

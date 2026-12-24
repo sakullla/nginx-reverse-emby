@@ -99,3 +99,78 @@ func TestDrainEvidenceSurvivesDroppedAckAndRuntimeHistoryEviction(t *testing.T) 
 		t.Fatalf("bad replay: %+v", client.reports)
 	}
 }
+
+func TestRetiredWorkerHandsOffPredecessorOnlyAcrossLostReply(t *testing.T) {
+	dir := t.TempDir()
+	parent, err := NewFilesystem(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := NewFilesystem(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(id string, revision int64) model.GenerationRecord {
+		return model.GenerationRecord{GenerationID: id, RuntimeGenerationID: "runtime-" + id, RuntimeSnapshotHash: "hash-" + id, Revision: revision, Acknowledged: true, Phase: model.GenerationPhaseActive, Lease: model.RevisionLease{LeaseID: "lease-" + id, Revision: revision, AgentID: "node"}}
+	}
+	a, b, c := record("a", 1), record("b", 2), record("c", 3)
+	j := model.GenerationJournal{Version: 1, AgentID: "node", Active: &b, Draining: []model.GenerationRecord{a}}
+	if err := child.SaveGenerationJournal(j); err != nil {
+		t.Fatal(err)
+	}
+	controller := &SyncController{Runtime: NewRuntimeWithGenerationManager(NewManagedGenerationManager(nil, nil, time.Minute))}
+	client := &revisionClientStub{}
+	snapshot := model.GenerationDrainSnapshot{Generations: []model.GenerationDrainStatus{
+		{GenerationID: "runtime-a", Revision: 1, State: model.GenerationDrainStateDraining, SessionCount: 1},
+		{GenerationID: "runtime-b", Revision: 2, State: model.GenerationDrainStateDrained, CompletedAt: time.Now()},
+	}}
+	if err := parent.PublishDrainHandoff(snapshot, "runtime-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.reportCompletedGenerationDrains(t.Context(), client, child, &j); err != nil || len(client.reports) != 0 {
+		t.Fatalf("premature report %v %+v", err, client.reports)
+	}
+	// Child already moved to C. The old worker cannot close its copy of B
+	// on behalf of the new worker, even if B is now a predecessor too.
+	j.Active = &c
+	j.Draining = append(j.Draining, b)
+	if err := child.SaveGenerationJournal(j); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Generations[0] = model.GenerationDrainStatus{GenerationID: "runtime-a", Revision: 1, State: model.GenerationDrainStateForced, ForceReason: "timeout", ForcedSessionCount: 1, CompletedAt: time.Now()}
+	if err := parent.PublishDrainHandoff(snapshot, "runtime-b"); err != nil {
+		t.Fatal(err)
+	}
+	j, err = child.LoadGenerationJournal()
+	if err != nil || j.Active.GenerationID != "c" || j.Draining[0].DrainResult != nil {
+		t.Fatalf("parent overwrote journal: %+v %v", j, err)
+	}
+	wrong := a
+	wrong.Lease.LeaseID = "other"
+	if got, err := child.readDrainHandoff(j.AgentID, wrong); err != nil || got != nil {
+		t.Fatalf("accepted other identity: %+v %v", got, err)
+	}
+	client.reportErr = errors.New("lost response")
+	if err := controller.reportCompletedGenerationDrains(t.Context(), client, child, &j); !errors.Is(err, client.reportErr) {
+		t.Fatal(err)
+	}
+	if got, err := child.readDrainHandoff(j.AgentID, a); err != nil || got != nil {
+		t.Fatalf("receipt not consumed: %+v %v", got, err)
+	}
+	j, err = child.LoadGenerationJournal()
+	if err != nil || len(j.Draining) != 2 || j.Draining[0].DrainResult == nil || j.Draining[1].DrainResult != nil {
+		t.Fatalf("wrong durable result: %+v %v", j, err)
+	}
+	client.reportErr = nil
+	if err := controller.reportCompletedGenerationDrains(t.Context(), client, child, &j); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.reports) != 2 || len(j.Draining) != 1 || j.Draining[0].GenerationID != "b" {
+		t.Fatalf("wrong retry: %+v %+v", client.reports, j)
+	}
+	for _, report := range client.reports {
+		if report.GenerationID != "a" || report.LeaseID != "lease-c" || !report.Forced || report.ForceReason != "timeout" {
+			t.Fatalf("wrong report: %+v", report)
+		}
+	}
+}
