@@ -480,10 +480,19 @@ func runLinuxLauncherChild(protocolFD int, final bool) error {
 	if protocol.ArtifactFD != 3 || protocol.TempFD < 4 || protocol.LauncherFD < 4 || !distinctLinuxProtocolFDs(protocol, protocolFD) {
 		return errors.New("launcher protocol descriptor binding is invalid")
 	}
-	launcher := os.NewFile(uintptr(protocol.LauncherFD), "plugin-host-launcher")
-	if launcher == nil {
-		return errors.New("launcher image descriptor is invalid")
+	// Own each inherited descriptor exactly once until exec. Re-wrapping
+	// an fd with os.NewFile lets an earlier wrapper's cleanup close it
+	// during mount setup, before the final namespace can inherit it.
+	if protocol.LauncherFD != protocolFD-1 {
+		return errors.New("launcher descriptor must precede the protocol")
 	}
+	inherited := make([]*os.File, 0, protocolFD-2)
+	for fd := 3; fd < protocolFD; fd++ {
+		inherited = append(inherited, os.NewFile(uintptr(fd), "plugin-launcher-inherited"))
+	}
+	inherited = append(inherited, protocolFile)
+	defer runtime.KeepAlive(inherited)
+	launcher := inherited[protocol.LauncherFD-3]
 	launcherIdentity, err := linuxFileIdentity(launcher)
 	if err != nil || launcherIdentity != protocol.Launcher || launcherIdentity.Mode&unix.S_IFMT != unix.S_IFREG {
 		return errors.New("launcher image descriptor identity mismatch")
@@ -492,10 +501,7 @@ func runLinuxLauncherChild(protocolFD int, final bool) error {
 	if err != nil || launcherDigest != protocol.LauncherDigest {
 		return errors.New("launcher image descriptor digest mismatch")
 	}
-	artifact := os.NewFile(uintptr(protocol.ArtifactFD), "plugin-artifact")
-	if artifact == nil {
-		return errors.New("artifact descriptor is invalid")
-	}
+	artifact := inherited[protocol.ArtifactFD-3]
 	identity, err := linuxFileIdentity(artifact)
 	if err != nil || identity != protocol.Artifact || identity.Mode&unix.S_IFMT != unix.S_IFREG || identity.Mode&0o222 != 0 {
 		return errors.New("artifact descriptor identity mismatch")
@@ -554,13 +560,13 @@ func runLinuxLauncherChild(protocolFD int, final bool) error {
 	execPath := "/proc/self/fd/3"
 	if protocol.Namespaces {
 		if !final {
-			if err := prepareLinuxMinimalRoot(protocol); err != nil {
+			if err := prepareLinuxMinimalRoot(protocol, inherited); err != nil {
 				return err
 			}
 			if _, err := protocolFile.Seek(0, 0); err != nil {
 				return fmt.Errorf("rewind immutable launcher protocol for final stage: %w", err)
 			}
-			return runLinuxLauncherFinal(protocol, protocolFD)
+			return runLinuxLauncherFinal(protocol, protocolFD, inherited)
 		}
 		if err := enterLinuxMinimalRoot(protocol); err != nil {
 			return err
@@ -589,13 +595,10 @@ func runLinuxLauncherChild(protocolFD int, final bool) error {
 	return syscall.Exec(argv[0], argv, protocol.Environment)
 }
 
-func runLinuxLauncherFinal(protocol linuxLaunchProtocol, protocolFD int) error {
+func runLinuxLauncherFinal(protocol linuxLaunchProtocol, protocolFD int, inherited []*os.File) error {
 	launcherPath := "/proc/self/fd/" + strconv.Itoa(protocol.LauncherFD)
 	command := exec.Command(launcherPath, linuxLauncherFinalArg, strconv.Itoa(protocolFD))
-	command.ExtraFiles = make([]*os.File, 0, protocolFD-2)
-	for fd := 3; fd <= protocolFD; fd++ {
-		command.ExtraFiles = append(command.ExtraFiles, os.NewFile(uintptr(fd), "plugin-launcher-inherited"))
-	}
+	command.ExtraFiles = inherited
 	command.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "HOME=/nonexistent", "TMPDIR=/tmp", "GOMAXPROCS=1"}
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	hostUID, err := linuxFinalNamespaceHostUID(protocol)
@@ -857,8 +860,13 @@ func validSHA256(value string) bool {
 }
 
 func linuxFileIdentity(file *os.File) (linuxFDIdentity, error) {
+	defer runtime.KeepAlive(file)
+	return linuxDescriptorIdentity(int(file.Fd()))
+}
+
+func linuxDescriptorIdentity(fd int) (linuxFDIdentity, error) {
 	var stat unix.Stat_t
-	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
+	if err := unix.Fstat(fd, &stat); err != nil {
 		return linuxFDIdentity{}, err
 	}
 	return linuxFDIdentity{Device: uint64(stat.Dev), Inode: stat.Ino, Mode: stat.Mode, Size: stat.Size}, nil
@@ -868,11 +876,7 @@ func verifyLinuxDirectoryFD(fd int, expected linuxFDIdentity) error {
 	if fd < 3 {
 		return errors.New("descriptor is outside the inherited range")
 	}
-	file := os.NewFile(uintptr(fd), "plugin-directory")
-	if file == nil {
-		return errors.New("descriptor is invalid")
-	}
-	actual, err := linuxFileIdentity(file)
+	actual, err := linuxDescriptorIdentity(fd)
 	if err != nil || actual != expected || actual.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return errors.New("descriptor identity mismatch")
 	}

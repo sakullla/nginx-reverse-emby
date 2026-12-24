@@ -134,9 +134,12 @@ func linuxChildEnvironmentForIsolation(environment []string, endpointFD, credent
 	return result
 }
 
-func prepareLinuxMinimalRoot(protocol linuxLaunchProtocol) error {
+func prepareLinuxMinimalRoot(protocol linuxLaunchProtocol, inherited []*os.File) error {
 	openMount := func(fd int, identity linuxFDIdentity, name string) (*os.File, error) {
-		source := os.NewFile(uintptr(fd), name)
+		if fd < 3 || fd >= protocol.LauncherFD {
+			return nil, errors.New("mount descriptor outside inherited range")
+		}
+		source := inherited[fd-3]
 		mountFile, err := openLinuxDetachedMount(source, identity)
 		if err != nil {
 			return nil, fmt.Errorf("clone %s descriptor mount: %w", name, err)

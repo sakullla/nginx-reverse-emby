@@ -426,10 +426,19 @@ func runBackendLauncherChild(protocolFD int, final bool) error {
 	if protocol.ArtifactFD != 3 || protocol.TempFD < 4 || protocol.LauncherFD < 4 || !distinctBackendFDs(protocol.ArtifactFD, protocol.EndpointFD, protocol.CredentialFD, protocol.TempFD, protocol.LauncherFD, protocolFD) {
 		return errors.New("control launcher descriptor binding is invalid")
 	}
-	launcher := os.NewFile(uintptr(protocol.LauncherFD), "control-host-launcher")
-	if launcher == nil {
-		return errors.New("control launcher image descriptor is invalid")
+	// Own each inherited descriptor exactly once until exec. Re-wrapping
+	// an fd with os.NewFile lets an earlier wrapper's cleanup close it
+	// during mount setup, before the final namespace can inherit it.
+	if protocol.LauncherFD != protocolFD-1 {
+		return errors.New("launcher descriptor must precede the protocol")
 	}
+	inherited := make([]*os.File, 0, protocolFD-2)
+	for fd := 3; fd < protocolFD; fd++ {
+		inherited = append(inherited, os.NewFile(uintptr(fd), "plugin-launcher-inherited"))
+	}
+	inherited = append(inherited, protocolFile)
+	defer runtime.KeepAlive(inherited)
+	launcher := inherited[protocol.LauncherFD-3]
 	launcherIdentity, err := backendFileIdentity(launcher)
 	if err != nil || launcherIdentity != protocol.Launcher || launcherIdentity.Mode&unix.S_IFMT != unix.S_IFREG {
 		return errors.New("control launcher image descriptor identity mismatch")
@@ -438,7 +447,7 @@ func runBackendLauncherChild(protocolFD int, final bool) error {
 	if err != nil || launcherDigest != protocol.LauncherDigest {
 		return errors.New("control launcher image descriptor digest mismatch")
 	}
-	artifact := os.NewFile(uintptr(protocol.ArtifactFD), "control-plugin-artifact")
+	artifact := inherited[protocol.ArtifactFD-3]
 	identity, err := backendFileIdentity(artifact)
 	if err != nil || identity != protocol.Artifact || identity.Mode&unix.S_IFMT != unix.S_IFREG || identity.Mode&0o222 != 0 {
 		return errors.New("control launcher artifact descriptor identity mismatch")
@@ -489,13 +498,13 @@ func runBackendLauncherChild(protocolFD int, final bool) error {
 	execPath := "/proc/self/fd/3"
 	if protocol.Namespaces {
 		if !final {
-			if err := prepareBackendMinimalRoot(protocol); err != nil {
+			if err := prepareBackendMinimalRoot(protocol, inherited); err != nil {
 				return err
 			}
 			if _, err := protocolFile.Seek(0, 0); err != nil {
 				return fmt.Errorf("rewind immutable control launcher protocol for final stage: %w", err)
 			}
-			return runBackendLauncherFinal(protocol, protocolFD)
+			return runBackendLauncherFinal(protocol, protocolFD, inherited)
 		}
 		if err := enterBackendMinimalRoot(protocol); err != nil {
 			return err
@@ -524,13 +533,10 @@ func runBackendLauncherChild(protocolFD int, final bool) error {
 	return syscall.Exec(argv[0], argv, protocol.Environment)
 }
 
-func runBackendLauncherFinal(protocol backendLaunchProtocol, protocolFD int) error {
+func runBackendLauncherFinal(protocol backendLaunchProtocol, protocolFD int, inherited []*os.File) error {
 	launcherPath := "/proc/self/fd/" + strconv.Itoa(protocol.LauncherFD)
 	command := exec.Command(launcherPath, backendLauncherFinalArg, strconv.Itoa(protocolFD))
-	command.ExtraFiles = make([]*os.File, 0, protocolFD-2)
-	for fd := 3; fd <= protocolFD; fd++ {
-		command.ExtraFiles = append(command.ExtraFiles, os.NewFile(uintptr(fd), "control-plugin-launcher-inherited"))
-	}
+	command.ExtraFiles = inherited
 	command.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "HOME=/nonexistent", "TMPDIR=/tmp", "GOMAXPROCS=1"}
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	hostUID, err := backendFinalNamespaceHostUID(protocol)
@@ -693,8 +699,13 @@ func backendFileIdentity(file *os.File) (backendFDIdentity, error) {
 	if file == nil {
 		return backendFDIdentity{}, errors.New("descriptor is invalid")
 	}
+	defer runtime.KeepAlive(file)
+	return backendDescriptorIdentity(int(file.Fd()))
+}
+
+func backendDescriptorIdentity(fd int) (backendFDIdentity, error) {
 	var stat unix.Stat_t
-	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
+	if err := unix.Fstat(fd, &stat); err != nil {
 		return backendFDIdentity{}, err
 	}
 	return backendFDIdentity{Device: uint64(stat.Dev), Inode: stat.Ino, Mode: stat.Mode, Size: stat.Size}, nil
@@ -704,7 +715,7 @@ func verifyBackendDirectoryFD(fd int, expected backendFDIdentity) error {
 	if fd < 3 {
 		return errors.New("descriptor is outside the inherited range")
 	}
-	actual, err := backendFileIdentity(os.NewFile(uintptr(fd), "control-plugin-directory"))
+	actual, err := backendDescriptorIdentity(fd)
 	if err != nil || actual != expected || actual.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return errors.New("descriptor identity mismatch")
 	}

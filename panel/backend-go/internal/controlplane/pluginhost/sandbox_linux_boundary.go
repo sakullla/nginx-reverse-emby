@@ -120,9 +120,12 @@ func backendChildEnvironmentForIsolation(environment []string, endpointFD, crede
 	return result
 }
 
-func prepareBackendMinimalRoot(protocol backendLaunchProtocol) error {
+func prepareBackendMinimalRoot(protocol backendLaunchProtocol, inherited []*os.File) error {
 	openMount := func(fd int, identity backendFDIdentity, name string) (*os.File, error) {
-		source := os.NewFile(uintptr(fd), name)
+		if fd < 3 || fd >= protocol.LauncherFD {
+			return nil, errors.New("mount descriptor outside inherited range")
+		}
+		source := inherited[fd-3]
 		mountFile, err := openBackendDetachedMount(source, identity)
 		if err != nil {
 			return nil, fmt.Errorf("clone %s descriptor mount: %w", name, err)
