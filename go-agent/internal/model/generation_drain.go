@@ -9,6 +9,7 @@ const (
 	GenerationDrainStateForced           = "forced"
 	GenerationDrainStateCleanupFailed    = "cleanup_failed"
 	GenerationForceReasonTimeout         = "timeout"
+	GenerationForceReasonDrainLimit      = "drain_limit"
 	GenerationForceReasonGenerationLimit = "generation_limit"
 	GenerationForceReasonEntityDeleted   = "entity_deleted"
 	GenerationForceReasonEntityDisabled  = "entity_disabled"

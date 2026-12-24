@@ -1030,6 +1030,7 @@ type httpSessionTracker struct {
 }
 
 type httpRequestSession struct {
+	generation.TransferActivity
 	tracker   *httpSessionTracker
 	module    string
 	entity    string
@@ -1095,6 +1096,10 @@ func (s *httpRequestSession) ProgressiveDrainActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.finished && s.progressiveRefs > 0
+}
+
+func (s *httpRequestSession) TryCommitIdleExpiry() bool {
+	return s.TryCommitSelectiveForce()
 }
 
 func (s *httpRequestSession) TryCommitSelectiveForce() bool {

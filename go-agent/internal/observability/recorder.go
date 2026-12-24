@@ -65,6 +65,7 @@ type Event struct {
 	PolicyID         string
 	PolicyStage      string
 	Reason           string
+	ForcedSessions   int
 	RequestID        string
 	Source           string
 	SourceKind       string
@@ -220,6 +221,9 @@ func (r *Recorder) Observe(ctx context.Context, event Event) {
 			"security_action", clean(event.SecurityAction), "security_template", clean(event.SecurityTemplate),
 		)
 		return
+	}
+	if name == GenerationDrain {
+		logger = logger.With("forced_sessions", event.ForcedSessions)
 	}
 	logger.InfoContext(ctx, "agent lifecycle event",
 		"event", name, "outcome", outcome,

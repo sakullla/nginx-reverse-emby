@@ -17,6 +17,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/neterr"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
@@ -769,6 +770,7 @@ type relaySessionTracker struct {
 }
 
 type relayTrackedSession struct {
+	generation.TransferActivity
 	tracker  *relaySessionTracker
 	entity   string
 	kind     string
@@ -913,6 +915,18 @@ func (t *relaySessionTracker) parentsToCloseLocked() []*relayTrackedSession {
 		}
 	}
 	return parents
+}
+
+func (s *relayTrackedSession) TryCommitIdleExpiry() bool {
+	return !s.parent && s.kind != "bond-lane"
+}
+
+func (s *relayTrackedSession) recorder(listener Listener) *traffic.Recorder {
+	recorder := traffic.NewRelayListenerRecorder(listener.ID)
+	if s != nil {
+		recorder.OnTransfer(s.RecordTransfer)
+	}
+	return recorder
 }
 
 func (s *relayTrackedSession) Finish() {

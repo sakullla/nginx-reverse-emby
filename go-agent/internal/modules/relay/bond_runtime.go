@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/bond"
-	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
 
 const (
@@ -293,13 +292,13 @@ func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.Conne
 			return
 		}
 		close(l.ready)
-		s.serveBondCommit(c, listener)
+		s.serveBondCommit(c, listener, tracked)
 	}
 }
 
 // Exactly one goroutine reads the one commit frame for this logical stream.
 // All lanes, including the prepare lane, carry sequenced bond data thereafter.
-func (s *Server) serveBondCommit(c *bond.Conn, listener Listener) {
+func (s *Server) serveBondCommit(c *bond.Conn, listener Listener, tracked *relayTrackedSession) {
 	var req relayOpenFrame
 	err := withConnDeadline(c, relayOpenTimeout(1), func() error {
 		var err error
@@ -346,7 +345,7 @@ func (s *Server) serveBondCommit(c *bond.Conn, listener Listener) {
 	}); err != nil {
 		return
 	}
-	recorder := traffic.NewRelayListenerRecorder(listener.ID)
+	recorder := tracked.recorder(listener)
 	recorder.Add(int64(len(req.InitialData)), 0)
 	recorder.Flush()
 	left, right := wrapIdleConn(c), wrapIdleConn(up)

@@ -193,6 +193,9 @@ func (e *routeEntry) writeMediaInterval(w http.ResponseWriter, ctx context.Conte
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
 	recorder := traffic.NewHTTPRuleRecorder(e.rule.ID)
+	if session := httpRequestSessionFromContext(ctx); session != nil {
+		recorder.OnTransfer(session.RecordTransfer)
+	}
 	defer recorder.Close()
 	deadlineRefresh := s.route.idle / 4
 	var lastDeadline time.Time

@@ -46,7 +46,11 @@ func CoordinatorDrainDeadline(appliedAt time.Time, drainTimeoutSeconds int) time
 	if drainTimeoutSeconds <= 0 {
 		return time.Time{}
 	}
-	return appliedAt.Add(time.Duration(drainTimeoutSeconds) * time.Second)
+	// The Agent can renew a busy drain until the hard limit in
+	// generation.DrainController.startIdleTimer. Reconciliation must not
+	// declare those sessions forced while traffic is still flowing.
+	idle := time.Duration(drainTimeoutSeconds) * time.Second
+	return appliedAt.Add(idle).Add(min(idle, 10*time.Minute) * 5)
 }
 
 var (

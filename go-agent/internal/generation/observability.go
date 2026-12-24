@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
@@ -55,17 +56,20 @@ func (c *DrainController) force(ctx context.Context, id, reason string) error {
 	if err != nil {
 		outcome = "failed"
 	}
-	revision := int64(0)
+	var completed model.GenerationDrainStatus
 	for _, status := range c.Snapshot().Generations {
 		if status.GenerationID == id {
-			revision = status.Revision
+			completed = status
 			break
 		}
 	}
-	observability.Observe(ctx, observability.Event{
-		Name: observability.GenerationDrain, Outcome: outcome, Revision: revision,
-		GenerationID: id, Duration: time.Since(started),
-	})
+	if err != nil || completed.State == model.GenerationDrainStateForced && completed.ForceReason == reason {
+		observability.Observe(ctx, observability.Event{
+			Name: observability.GenerationDrain, Outcome: outcome, Revision: completed.Revision,
+			Reason: reason, ForcedSessions: completed.ForcedSessionCount,
+			GenerationID: id, Duration: time.Since(started),
+		})
+	}
 	c.mu.Lock()
 	entry := c.entries[id]
 	c.mu.Unlock()

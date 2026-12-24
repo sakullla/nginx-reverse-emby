@@ -12,7 +12,7 @@ func listenerUsesEarlyWindowMask(listener Listener) bool {
 		strings.EqualFold(strings.TrimSpace(listener.ObfsMode), RelayObfsModeEarlyWindowV2)
 }
 
-func (s *Server) handleUDPRelayStream(clientConn net.Conn, listener Listener, target string, chain []Hop, options DialOptions) {
+func (s *Server) handleUDPRelayStream(clientConn net.Conn, listener Listener, target string, chain []Hop, options DialOptions, tracked *relayTrackedSession) {
 	upstream, selectedAddress, err := s.openUDPPeerWithResultOptions(target, chain, options)
 	if err != nil {
 		_ = withFrameDeadline(clientConn, func() error {
@@ -33,7 +33,7 @@ func (s *Server) handleUDPRelayStream(clientConn net.Conn, listener Listener, ta
 		relayClientConn = wrapConnWithEarlyWindowMask(clientConn, defaultEarlyWindowMaskConfig())
 	}
 
-	pipeUDPPackets(relayClientConn, upstream, traffic.NewRelayListenerRecorder(listener.ID))
+	pipeUDPPackets(relayClientConn, upstream, tracked.recorder(listener))
 }
 
 func pipeUDPPackets(clientConn net.Conn, upstream udpPacketPeer, recorder *traffic.Recorder) {

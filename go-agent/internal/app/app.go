@@ -849,11 +849,28 @@ func (a *App) snapshotDiagnosticModule(ctx context.Context, snapshot Snapshot) (
 }
 
 func (a *App) Run(ctx context.Context) (runErr error) {
+	// A successful replacement must unwind control sync and package activation
+	// before waiting for the worker. Those frames retain snapshots, the module
+	// graph and the package lock for the entire supervisor lifetime otherwise.
+	handoff := &supervisorHandoff{}
 	defer func() {
-		runErr = errors.Join(runErr, a.Close())
+		closeErr := a.Close()
+		runErr = errors.Join(runErr, closeErr)
+		if handoff.wait != nil {
+			if closeErr == nil {
+				a.releaseRetiredRuntime()
+			}
+			handoff.wait()
+		}
 	}()
 	a.setRunContext(ctx)
 	a.bindRelayTunnelCredentialProvider()
+	if store, ok := a.store.(core.GenerationJournalStore); ok && soleServiceProcess() {
+		// Only a verified cold start can account for interrupted drains.
+		if err := core.RecordInterruptedDrains(store); err != nil {
+			return fmt.Errorf("record interrupted generation drains: %w", err)
+		}
+	}
 
 	applied, err := a.store.LoadAppliedSnapshot()
 	if err != nil {
@@ -885,7 +902,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
-	return a.runControlLoop(ctx, applied)
+	return a.runControlLoop(context.WithValue(ctx, supervisorHandoffKey{}, handoff), applied)
 }
 
 func (a *App) RunHotRestartChild(ctx context.Context, child *hotrestart.ChildSession) (runErr error) {
@@ -1131,9 +1148,10 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 		a.taskRunDone = taskDone
 		a.taskRunMu.Unlock()
 		defer a.stopTaskClient()
+		client := a.taskClient
 		go func() {
 			defer close(taskDone)
-			if err := a.taskClient.Run(taskCtx); err != nil && taskCtx.Err() == nil {
+			if err := client.Run(taskCtx); err != nil && taskCtx.Err() == nil {
 				log.Printf("[agent] task client error: %v", err)
 			}
 		}()
@@ -1240,6 +1258,9 @@ func (a *App) performSync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if a.restartRequested.Load() {
+		return core.ErrRestartRequested
+	}
 	controller := a.syncController()
 	plan, err := controller.BuildSyncPlan(ctx, applied)
 	if err != nil {
@@ -1253,10 +1274,16 @@ func (a *App) SyncNow(ctx context.Context) error {
 }
 
 func (a *App) GenerationDrainSnapshot() model.GenerationDrainSnapshot {
-	if a == nil || a.runtime == nil {
+	if a == nil {
 		return model.GenerationDrainSnapshot{}
 	}
-	snapshot, _ := a.runtime.GenerationDrainSnapshot()
+	a.runCtxMu.RLock()
+	rt := a.runtime
+	a.runCtxMu.RUnlock()
+	if rt == nil {
+		return model.GenerationDrainSnapshot{}
+	}
+	snapshot, _ := rt.GenerationDrainSnapshot()
 	return snapshot
 }
 

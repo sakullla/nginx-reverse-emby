@@ -504,6 +504,9 @@ func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open
 		}
 	}
 	recorder := traffic.NewHTTPRuleRecorder(e.rule.ID)
+	if session := httpRequestSessionFromContext(req.Context()); session != nil {
+		recorder.OnTransfer(session.RecordTransfer)
+	}
 	body, err := prepareReusableBody(req, e.sameBackendRetryMaxAttempts(req), recorder)
 	if err != nil {
 		log.Printf("[proxy] read body error for %s: %v", e.rule.FrontendURL, err)

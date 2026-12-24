@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -89,18 +90,51 @@ func (a *App) hotRestartReplacement(activationCtx context.Context, binary string
 	// stable supervisor while every authoritative hot-restart child remains a
 	// replaceable worker. Intermediate children exit after their own handoff,
 	// preventing parent/child/grandchild chains from accumulating.
-	if err := a.closeDataPlaneRuntimes(); err != nil {
-		log.Printf("[agent] hot restart retired parent cleanup ended with error: %v", err)
-	}
 	journalPath := filepath.Join(a.cfg.DataDir, "hot-restart", "authority.json")
 	supervise := a.hotRestartSupervise
 	if supervise == nil {
 		supervise = a.superviseHotRestartLineage
 	}
-	if superviseErr := supervise(ctx, process, journalPath, identity); superviseErr != nil && !errors.Is(superviseErr, context.Canceled) {
-		log.Printf("[agent] hot restart authority lineage ended: %v", superviseErr)
+	wait := func() {
+		if superviseErr := supervise(ctx, process, journalPath, identity); superviseErr != nil && !errors.Is(superviseErr, context.Canceled) {
+			log.Printf("[agent] hot restart authority lineage ended: %v", superviseErr)
+		}
+	}
+	if handoff, ok := activationCtx.Value(supervisorHandoffKey{}).(*supervisorHandoff); ok {
+		handoff.wait = wait
+	} else {
+		// Standalone activation has no outer Run frame. Closing the package
+		// coordinator inside its own callback would deadlock.
+		if err := a.closeDataPlaneRuntimes(); err != nil {
+			log.Printf("[agent] hot restart retired parent cleanup ended with error: %v", err)
+		}
+		wait()
 	}
 	return core.ErrRestartRequested
+}
+
+type supervisorHandoffKey struct{}
+type supervisorHandoff struct{ wait func() }
+
+// The task client is stopped and Close joined package activation and shut down
+// all modules. Drop their remaining roots before the one-time heap scavenging.
+func (a *App) releaseRetiredRuntime() {
+	a.syncMu.Lock()
+	a.restartRequested.Store(true)
+	a.runCtxMu.Lock()
+	a.runtime = nil
+	a.runCtxMu.Unlock()
+	a.taskClient = nil
+	a.syncClient = nil
+	a.updater = nil
+	a.rpcGeneration = nil
+	a.diagnosticModule = nil
+	a.certReports = nil
+	a.ddns = nil
+	a.hostMetricsReports = nil
+	a.trafficReports = nil
+	a.syncMu.Unlock()
+	debug.FreeOSMemory()
 }
 
 func (a *App) hotRestartLaunchIdentity() (hotrestart.Identity, error) {
@@ -265,27 +299,22 @@ func (a *App) drainHotRestartParent(ctx context.Context, _ hotrestart.Identity) 
 		return fmt.Errorf("retire hot restart parent generation %s: %w", activeID, err)
 	}
 	for {
-		found := false
+		// A config cutover may have left an older view with live requests.
+		// Retiring the latest view alone must not close that view underneath it.
+		pending := false
 		for _, status := range controller.Snapshot().Generations {
-			if status.GenerationID != activeID {
-				continue
-			}
-			found = true
 			switch status.State {
+			case model.GenerationDrainStateCleanupFailed:
+				return fmt.Errorf("generation %s cleanup failed: %s", status.GenerationID, status.CleanupError)
 			case model.GenerationDrainStateDrained, model.GenerationDrainStateForced:
 				if !status.CompletedAt.IsZero() {
-					return nil
+					continue
 				}
-			case model.GenerationDrainStateCleanupFailed:
-				return fmt.Errorf("generation %s cleanup failed: %s", activeID, status.CleanupError)
 			}
-			if status.SessionCount == 0 && status.State == model.GenerationDrainStateDraining {
-				// Natural cleanup is asynchronous when the final request releases its
-				// session. Wait for its terminal state before retiring this process.
-				continue
-			}
+			// A zero session count alone does not prove asynchronous cleanup.
+			pending = true
 		}
-		if !found {
+		if !pending {
 			return nil
 		}
 		select {

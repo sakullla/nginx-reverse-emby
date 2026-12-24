@@ -206,6 +206,7 @@ func (owner *Owner) scopes() []string {
 }
 
 type resource struct {
+	generation.TransferActivity
 	packetMu                sync.Mutex
 	owner                   *Owner
 	handle                  sdk.ManagedNetworkHandle
@@ -260,6 +261,7 @@ func (owner *Owner) newResource(kind, protocol, permission string, parent *resou
 	return resource, nil
 }
 func (resource *resource) touch() {
+	resource.RecordTransfer()
 	if resource.idle <= 0 {
 		return
 	}

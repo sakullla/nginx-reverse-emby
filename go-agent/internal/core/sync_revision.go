@@ -50,7 +50,13 @@ func (c *SyncController) performRevisionSyncPlan(
 	acknowledgementErr := c.recoverActiveRevisionAcknowledgement(ctx, client, store, &journal)
 	if acknowledgementErr == nil {
 		if err := c.reportCompletedGenerationDrains(ctx, client, store, &journal); err != nil {
-			return c.recordRuntimeError(err)
+			var pending *drainReportError
+			if !errors.As(err, &pending) {
+				return c.recordRuntimeError(err)
+			}
+			// A stale lease or dropped report response must not prevent the
+			// heartbeat from obtaining a newer authoritative revision.
+			acknowledgementErr = err
 		}
 	}
 	plan.Request.RevisionMode = true
@@ -677,6 +683,44 @@ func appendDrainingGeneration(draining []model.GenerationRecord, previous *model
 	return append(draining, *previous)
 }
 
+// RecordInterruptedDrains is called before hydration only when the caller
+// verified that no earlier service process remains. Recovered records still
+// need acknowledgement under the current lease before they may be removed.
+func RecordInterruptedDrains(store GenerationJournalStore) error {
+	journal, err := store.LoadGenerationJournal()
+	if err != nil {
+		return err
+	}
+	if err := validateGenerationJournal(journal); err != nil {
+		return err
+	}
+	if journal.Active == nil {
+		return nil
+	}
+	changed := false
+	now := time.Now().UTC()
+	for i := range journal.Draining {
+		old := &journal.Draining[i]
+		if old.DrainResult != nil || old.Revision >= journal.Active.Revision || old.GenerationID == "" ||
+			old.GenerationID == journal.Active.GenerationID || old.RuntimeGenerationID != "" && old.RuntimeGenerationID == journal.Active.RuntimeGenerationID {
+			continue
+		}
+		old.DrainResult = &model.GenerationDrainStatus{
+			GenerationID: old.GenerationID, Revision: old.Revision, State: model.GenerationDrainStateForced,
+			ForceReason: "service_restart", CompletedAt: now,
+		}
+		changed = true
+	}
+	if changed {
+		return store.SaveGenerationJournal(journal)
+	}
+	return nil
+}
+
+type drainReportError struct{ error }
+
+func (e *drainReportError) Unwrap() error { return e.error }
+
 func (c *SyncController) reportCompletedGenerationDrains(
 	ctx context.Context,
 	client RevisionSyncClient,
@@ -692,6 +736,7 @@ func (c *SyncController) reportCompletedGenerationDrains(
 	}
 
 	runtimeDrains, managed := c.Runtime.GenerationDrainSnapshot()
+	var pending error
 	for index := 0; index < len(journal.Draining); {
 		predecessor := journal.Draining[index]
 		status, terminal := completedRuntimeDrain(runtimeDrains, managed, predecessor, *journal.Active)
@@ -706,19 +751,37 @@ func (c *SyncController) reportCompletedGenerationDrains(
 			}
 			continue
 		}
+		if predecessor.DrainResult == nil {
+			// Persist before dispatch. A lost response must be replayable even
+			// if the next attempt is made by a different process.
+			status.GenerationID = predecessor.GenerationID
+			journal.Draining[index].DrainResult = &status
+			if err := store.SaveGenerationJournal(*journal); err != nil {
+				journal.Draining[index].DrainResult = nil
+				return err
+			}
+		}
 		report := status.RevisionReport(lease)
 		// Runtime generation IDs are derived from the snapshot hash; the
 		// coordinator tracks the lease-derived protocol generation ID instead.
 		report.GenerationID = predecessor.GenerationID
 		if err := client.ReportRevision(ctx, report); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// Keep this predecessor, but allow newer receipts to converge.
+			if pending == nil {
+				pending = &drainReportError{err}
+			}
+			index++
+			continue
 		}
 		journal.Draining = append(journal.Draining[:index], journal.Draining[index+1:]...)
 		if err := store.SaveGenerationJournal(*journal); err != nil {
 			return err
 		}
 	}
-	return nil
+	return pending
 }
 
 func completedRuntimeDrain(
@@ -729,14 +792,6 @@ func completedRuntimeDrain(
 ) (model.GenerationDrainStatus, bool) {
 	if predecessor.Revision >= active.Revision {
 		return model.GenerationDrainStatus{}, false
-	}
-	if !managed {
-		return model.GenerationDrainStatus{
-			GenerationID: predecessor.GenerationID,
-			Revision:     predecessor.Revision,
-			State:        model.GenerationDrainStateDrained,
-			CompletedAt:  time.Now().UTC(),
-		}, true
 	}
 	for _, status := range snapshot.Generations {
 		matchesRuntimeID := predecessor.RuntimeGenerationID != "" && status.GenerationID == predecessor.RuntimeGenerationID
@@ -752,10 +807,22 @@ func completedRuntimeDrain(
 		}
 		return model.GenerationDrainStatus{}, false
 	}
-	// Absence is not terminal evidence: during hot restart the stable supervisor
-	// may still own the predecessor and its live sessions. The coordinator's
-	// drain deadline provides the bounded recovery path when no runtime owner can
-	// report a natural completion.
+	// A live matching owner always wins over older on-disk evidence.
+	if result := predecessor.DrainResult; result != nil {
+		return *result, result.GenerationID == predecessor.GenerationID &&
+			result.Revision == predecessor.Revision && !result.CompletedAt.IsZero() &&
+			result.SessionCount == 0 && result.CleanupError == "" &&
+			(result.State == model.GenerationDrainStateDrained || result.State == model.GenerationDrainStateForced)
+	}
+	if !managed {
+		return model.GenerationDrainStatus{
+			GenerationID: predecessor.GenerationID,
+			Revision:     predecessor.Revision,
+			State:        model.GenerationDrainStateDrained,
+			CompletedAt:  time.Now().UTC(),
+		}, true
+	}
+	// A hot-restart parent may still own a session absent from this worker.
 	return model.GenerationDrainStatus{}, false
 }
 

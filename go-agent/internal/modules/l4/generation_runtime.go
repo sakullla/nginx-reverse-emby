@@ -490,6 +490,7 @@ type l4SessionTracker struct {
 }
 
 type l4TrackedSession struct {
+	generation.TransferActivity
 	tracker  *l4SessionTracker
 	entity   string
 	id       string
@@ -636,6 +637,15 @@ func (t *l4SessionTracker) force(entities map[string]struct{}) {
 	for _, session := range sessions {
 		_ = session.ForceClose(context.Background(), model.GenerationForceReasonEntityDeleted)
 	}
+}
+
+func (s *l4TrackedSession) TryCommitIdleExpiry() bool { return true }
+
+func (s *l4TrackedSession) LastTransfer() time.Time {
+	if udp, ok := s.delegate.(l4UDPSession); ok && udp.session != nil {
+		return udp.session.lastActiveTime()
+	}
+	return s.TransferActivity.LastTransfer()
 }
 
 func (s *l4TrackedSession) Finish() {

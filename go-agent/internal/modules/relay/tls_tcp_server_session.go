@@ -7,8 +7,6 @@ import (
 	"io"
 	"net"
 	"strings"
-
-	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
 
 type serverTLSTCPSession struct {
@@ -86,7 +84,7 @@ func (s *serverTLSTCPSession) run(listener Listener) {
 			s.tunnel.registerStream(stream)
 			s.server.wg.Add(1)
 			go func() {
-				s.handleStream(listener, stream, request)
+				s.handleStream(listener, stream, request, tracked)
 				s.server.wg.Done()
 				tracked.Finish()
 			}()
@@ -112,7 +110,7 @@ func (s *serverTLSTCPSession) run(listener Listener) {
 	}
 }
 
-func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogicalStream, request relayOpenFrame) {
+func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogicalStream, request relayOpenFrame, tracked *relayTrackedSession) {
 	options := relayDialOptionsFromMetadata(request.Kind, request.Metadata)
 	if strings.EqualFold(request.Kind, relayOpenKindProbe) {
 		timings, err := s.server.probeRelayPath(s.server.ctx, relayProbeNetworkFromMetadata(request.Metadata), request.Target, request.Chain, options)
@@ -137,7 +135,7 @@ func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogi
 		return
 	}
 	if strings.EqualFold(request.Kind, "udp") {
-		s.handleUDPStream(listener, stream, request)
+		s.handleUDPStream(listener, stream, request, tracked)
 		return
 	}
 
@@ -173,12 +171,12 @@ func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogi
 		return
 	}
 
-	recorder := traffic.NewRelayListenerRecorder(listener.ID)
+	recorder := tracked.recorder(listener)
 	pipeBothWaysWithInitialRelayRX(wrapIdleConn(stream), wrapIdleConn(upstream), int64(len(request.InitialData)), recorder)
 	s.tunnel.removeStream(stream.streamID)
 }
 
-func (s *serverTLSTCPSession) handleUDPStream(listener Listener, stream *tlsTCPLogicalStream, request relayOpenFrame) {
+func (s *serverTLSTCPSession) handleUDPStream(listener Listener, stream *tlsTCPLogicalStream, request relayOpenFrame, tracked *relayTrackedSession) {
 	upstream, selectedAddress, err := s.server.openUDPPeerWithResultOptions(
 		request.Target,
 		request.Chain,
@@ -196,7 +194,7 @@ func (s *serverTLSTCPSession) handleUDPStream(listener Listener, stream *tlsTCPL
 		return
 	}
 
-	pipeUDPPackets(stream, upstream, traffic.NewRelayListenerRecorder(listener.ID))
+	pipeUDPPackets(stream, upstream, tracked.recorder(listener))
 	s.tunnel.removeStream(stream.streamID)
 }
 

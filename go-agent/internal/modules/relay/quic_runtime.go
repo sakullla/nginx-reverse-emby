@@ -13,7 +13,6 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
-	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
 
 const (
@@ -170,14 +169,14 @@ func (s *Server) handleQUICConn(conn *quic.Conn, listener Listener) {
 		}
 		s.wg.Add(1)
 		go func(stream *quic.Stream, tracked *relayTrackedSession) {
-			s.handleQUICStream(conn, stream, listener)
+			s.handleQUICStream(conn, stream, listener, tracked)
 			s.wg.Done()
 			tracked.Finish()
 		}(stream, tracked)
 	}
 }
 
-func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener Listener) {
+func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener Listener, tracked *relayTrackedSession) {
 	clientConn := &quicStreamConn{conn: conn, stream: stream}
 	cancelStream := true
 	defer func() {
@@ -238,7 +237,7 @@ func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener
 		return
 	}
 	if strings.EqualFold(request.Kind, "udp") {
-		s.handleUDPRelayStream(clientConn, listener, request.Target, request.Chain, relayDialOptionsFromMetadata(request.Kind, request.Metadata))
+		s.handleUDPRelayStream(clientConn, listener, request.Target, request.Chain, relayDialOptionsFromMetadata(request.Kind, request.Metadata), tracked)
 		return
 	}
 	var peer tls.ConnectionState
@@ -286,7 +285,7 @@ func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener
 	}
 	cancelStream = false
 
-	recorder := traffic.NewRelayListenerRecorder(listener.ID)
+	recorder := tracked.recorder(listener)
 	pipeBothWaysWithInitialRelayRX(wrapIdleConn(clientConn), wrapIdleConn(upstream), int64(len(request.InitialData)), recorder)
 }
 

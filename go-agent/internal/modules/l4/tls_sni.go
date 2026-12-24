@@ -490,5 +490,8 @@ func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
 	}
 
 	recorder := traffic.NewL4RuleRecorder(rule.ID)
+	if sessionHandle != nil {
+		recorder.OnTransfer(sessionHandle.RecordTransfer)
+	}
 	outcome, upstreamAddr, errMsg, bytesIn, bytesOut = s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
 }

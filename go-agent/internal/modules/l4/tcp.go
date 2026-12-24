@@ -141,6 +141,9 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 	defer releaseLimit()
 
 	recorder := traffic.NewL4RuleRecorder(rule.ID)
+	if sessionHandle != nil {
+		recorder.OnTransfer(sessionHandle.RecordTransfer)
+	}
 	if isProxyEntryRule(rule) {
 		outcome, upstreamAddr, errMsg, bytesIn, bytesOut = s.handleProxyEntryConnection(client, rule, recorder)
 		return

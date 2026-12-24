@@ -249,9 +249,9 @@ func (r *SessionRegistry) force(ctx context.Context, generation string, terminal
 	r.mu.Lock()
 	for _, sessions := range r.generations[generation] {
 		for _, rec := range sessions {
-			if _, ok := selectReason(rec); ok {
-				records = append(records, rec)
-			}
+			// Selection may commit a progressive stream to force-close. Run it
+			// exactly once, outside the registry lock, just before claiming it.
+			records = append(records, rec)
 		}
 	}
 	r.mu.Unlock()

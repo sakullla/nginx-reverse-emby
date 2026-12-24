@@ -54,6 +54,7 @@ type drainEntry struct {
 	status           model.GenerationDrainStatus
 	revoked          map[EntityKey]string
 	timer            Timer
+	activity         *transferClock
 	cleanupRetry     Timer
 	cleanupAttempts  int
 	lifecycleMu      chan struct{}
@@ -118,6 +119,11 @@ func (c *DrainController) RegisterSession(g string, e EntityKey, id string, s Se
 	if reason := entry.revoked[e]; reason != "" {
 		return nil, errors.New("entity no longer accepts sessions: " + reason)
 	}
+	if entry.activity != nil {
+		if session, ok := s.(trackedTransfer); ok {
+			session.trackTransfers(entry.activity)
+		}
+	}
 	return c.registry.Register(g, e, id, s)
 }
 
@@ -156,19 +162,12 @@ func (c *DrainController) activate(ctx context.Context, next Generation, changes
 			timeout = time.Minute
 		}
 		previous.cleanupTimeout = timeout
-		id := previous.generation.ID
 		forceCtx := previous.observabilityCtx
 		if forceCtx == nil {
 			forceCtx = context.Background()
 		}
 		forceCtx = context.WithoutCancel(forceCtx)
-		previous.timer = c.clock.AfterFunc(timeout, func() {
-			if progressiveProviderDrain {
-				_ = c.forceNonProviderSessions(forceCtx, id)
-				return
-			}
-			_ = c.force(forceCtx, id, model.GenerationForceReasonTimeout)
-		})
+		c.startIdleTimer(forceCtx, previous, progressiveProviderDrain)
 	}
 	c.mu.Unlock()
 	var drainErr error
@@ -184,14 +183,16 @@ func (c *DrainController) activate(ctx context.Context, next Generation, changes
 	return errors.Join(drainErr, c.enforceLimit(ctx))
 }
 
-func (c *DrainController) forceNonProviderSessions(ctx context.Context, id string) error {
+func (c *DrainController) forceNonProviderSessions(ctx context.Context, id string, hard time.Time) error {
 	c.mu.Lock()
 	entry := c.entries[id]
-	if entry == nil || entry.released || entry.status.State != model.GenerationDrainStateDraining {
+	if c.closed || entry == nil || entry.released || entry.status.State != model.GenerationDrainStateDraining {
 		c.mu.Unlock()
 		return nil
 	}
-	entry.timer = nil
+	entry.timer = c.clock.AfterFunc(hard.Sub(c.clock.Now()), func() {
+		_ = c.force(ctx, id, model.GenerationForceReasonDrainLimit)
+	})
 	c.mu.Unlock()
 	count, err := c.registry.ForceGenerationExceptProgressive(ctx, id, model.GenerationForceReasonTimeout)
 	c.mu.Lock()
@@ -232,7 +233,7 @@ func (c *DrainController) retireActive(ctx context.Context, id string, timeout t
 	entry.cleanupTimeout = timeout
 	c.active = ""
 	forceCtx := context.WithoutCancel(ctx)
-	entry.timer = c.clock.AfterFunc(timeout, func() { _ = c.force(forceCtx, id, model.GenerationForceReasonTimeout) })
+	c.startIdleTimer(forceCtx, entry, false)
 	c.mu.Unlock()
 	c.onSessionEmpty(id)
 	return nil
@@ -380,7 +381,7 @@ func (c *DrainController) forceGeneration(ctx context.Context, id, reason string
 	// concurrent final Finish then observes cleanup_failed in onSessionEmpty,
 	// instead of slipping between this decision and the state transition.
 	remaining := c.registry.GenerationCount(id)
-	entry.status.ForcedSessionCount = count
+	entry.status.ForcedSessionCount += count
 	entry.status.SessionCount = remaining
 	if remaining != 0 {
 		err := fmt.Errorf("generation still owns %d sessions after terminal force", remaining)
@@ -461,6 +462,7 @@ func (c *DrainController) completeCleanup(ctx context.Context, entry *drainEntry
 	entry.status.CompletedAt = c.clock.Now()
 	entry.released = true
 	entry.generation.Resource = nil
+	entry.activity = nil
 	entry.revoked = nil
 	entry.timer = nil
 	if entry.cleanupRetry != nil {

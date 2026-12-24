@@ -28,6 +28,7 @@ type counterState struct {
 }
 
 type Recorder struct {
+	onTransfer func()
 	counter    *counters
 	scoped     *counters
 	rx         atomic.Uint64
@@ -122,7 +123,16 @@ func newRecorder(counter *counters, scoped *counters) *Recorder {
 	return recorder
 }
 
+// OnTransfer connects a session's idle clock before the recorder is published
+// to either copy loop. It is independent of optional traffic accounting.
+func (r *Recorder) OnTransfer(fn func()) {
+	r.onTransfer = fn
+}
+
 func (r *Recorder) Add(rxBytes, txBytes int64) {
+	if r != nil && r.onTransfer != nil && (rxBytes > 0 || txBytes > 0) {
+		r.onTransfer()
+	}
 	collectionMu.RLock()
 	defer collectionMu.RUnlock()
 	if r == nil || r.counter == nil || !Enabled() {
