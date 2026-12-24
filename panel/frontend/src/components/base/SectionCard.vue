@@ -126,6 +126,8 @@ h4.section-block__title {
   justify-content: flex-end;
   gap: var(--space-2);
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .section-block__body {
@@ -153,6 +155,11 @@ h4.section-block__title {
 
   .section-block__header {
     flex-wrap: wrap;
+  }
+
+  .section-block__actions {
+    flex-shrink: 1;
+    justify-content: flex-start;
   }
 }
 </style>

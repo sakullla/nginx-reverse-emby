@@ -61,7 +61,7 @@ import { computed } from 'vue'
 import { useI18n } from '../../i18n'
 
 // Section navigation for the settings page: categorized vertical studio rail on
-// desktop and a clean horizontal scrollable pill bar on narrow screens.
+// desktop and a clean wrapping pill bar on narrow screens.
 const props = defineProps({
   activeTab: { type: String, required: true },
   tabs: { type: Array, required: true },
@@ -210,31 +210,22 @@ const groupedTabs = computed(() => {
     position: static;
     width: 100%;
     max-width: 100%;
-    overflow: hidden;
   }
 
   .settings-nav__groups,
   .settings-nav > .settings-nav__list {
     display: flex;
     flex-direction: row;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1-5);
-    padding: 4px;
+    width: 100%;
+    max-width: 100%;
+    padding: var(--space-1-5);
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-control-lg);
     background: var(--color-bg-subtle);
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity;
-    scrollbar-width: none;
-    max-width: 100%;
     box-sizing: border-box;
-  }
-
-  .settings-nav__groups::-webkit-scrollbar,
-  .settings-nav > .settings-nav__list::-webkit-scrollbar {
-    display: none;
   }
 
   .settings-nav__group,
@@ -248,14 +239,15 @@ const groupedTabs = computed(() => {
 
   .settings-nav__item {
     width: auto;
-    flex: 0 0 auto;
+    max-width: 100%;
+    min-width: 0;
+    flex: 0 1 auto;
     justify-content: center;
     gap: var(--space-1-5);
-    min-height: calc(var(--control-height-md) - 4px);
-    padding: 0 var(--space-3);
+    min-height: 2rem;
+    padding: 0 var(--space-2-5);
     border-radius: var(--radius-control);
     font-size: var(--text-xs);
-    scroll-snap-align: start;
   }
 
   .settings-nav__item.active::before {

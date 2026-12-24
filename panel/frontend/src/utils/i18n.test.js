@@ -868,7 +868,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     })
     await flushPromises()
     await nextTick()
-    expect(certForm.text()).toContain('Purpose Template')
+    expect(certForm.text()).toContain('Issuance Mode')
     expect(certForm.text()).toContain('Domain / IP')
     expect(collectLeakedChinese(certForm.element)).toEqual([])
 

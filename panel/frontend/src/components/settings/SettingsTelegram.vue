@@ -708,6 +708,8 @@ onMounted(async () => {
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .tg-center__metrics {
@@ -902,6 +904,11 @@ onMounted(async () => {
 }
 
 @media (max-width: 640px) {
+  .tg-center__hero-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
   .tg-center__metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

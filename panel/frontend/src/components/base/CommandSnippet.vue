@@ -144,10 +144,20 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   user-select: all;
 }
 
+.cmd-snippet--wrap .cmd-snippet__row {
+  align-items: flex-start;
+}
+
+.cmd-snippet--wrap .cmd-snippet__prompt {
+  line-height: 1.5;
+  padding-top: 0.25rem;
+}
+
 .cmd-snippet--wrap .cmd-snippet__code {
   white-space: pre-wrap;
   word-break: break-all;
   overflow-x: visible;
+  padding: 0.25rem 0;
 }
 
 .cmd-snippet__copy {
