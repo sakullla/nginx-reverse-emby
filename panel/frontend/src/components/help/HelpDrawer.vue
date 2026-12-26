@@ -2,8 +2,8 @@
   <BaseDrawer
     :model-value="modelValue"
     :title="t('help.drawerTitle')"
-    :subtitle="t('help.drawerSubtitle')"
     size="md"
+    flush
     data-testid="help-drawer"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -27,7 +27,7 @@
           :aria-controls="`help-panel-${tab.id}`"
           :tabindex="activeTab === tab.id ? 0 : -1"
           :data-testid="`help-tab-${tab.id}`"
-          @click="activeTab = tab.id"
+          @click="selectTab(tab.id)"
         >
           <span :class="tab.icon" class="help-tab__icon" aria-hidden="true"></span>
           <span class="help-tab__label">{{ t(`help.tabs.${tab.id}`) }}</span>
@@ -110,7 +110,7 @@
           type="button"
           class="help-glossary-teaser"
           data-testid="help-jump-glossary"
-          @click="activeTab = 'glossary'"
+          @click="selectTab('glossary')"
         >
           <span class="help-glossary-teaser__icon i-ph-book-bookmark" aria-hidden="true"></span>
           <span class="help-glossary-teaser__body">
@@ -188,21 +188,23 @@
           </div>
 
           <div class="glossary-list">
-            <article
-              v-for="card in glossaryCards"
+            <details
+              v-for="(card, index) in glossaryCards"
               :key="card.id"
+              :open="index === 0"
               class="glossary-card"
               :data-testid="`help-glossary-${card.id}`"
             >
-              <div class="glossary-card__head">
+              <summary class="glossary-card__head">
                 <span class="glossary-card__icon" aria-hidden="true">
                   <span :class="card.icon"></span>
                 </span>
-                <div class="glossary-card__title-wrap">
-                  <h4 class="glossary-card__title">{{ t(`help.glossary.${card.id}.title`) }}</h4>
+                <span class="glossary-card__title-wrap">
+                  <strong class="glossary-card__title">{{ t(`help.glossary.${card.id}.title`) }}</strong>
                   <span class="glossary-card__tag">{{ t(`help.glossary.${card.id}.tag`) }}</span>
-                </div>
-              </div>
+                </span>
+                <span class="help-guide__chevron i-ph-caret-down" aria-hidden="true"></span>
+              </summary>
               <p class="glossary-card__summary">{{ t(`help.glossary.${card.id}.summary`) }}</p>
               <div class="glossary-card__example">
                 <code>{{ t(`help.glossary.${card.id}.example`) }}</code>
@@ -216,7 +218,7 @@
                 <span>{{ t(`help.glossary.${card.id}.cta`) }}</span>
                 <span class="i-ph-arrow-right" aria-hidden="true"></span>
               </RouterLink>
-            </article>
+            </details>
           </div>
         </section>
       </div>
@@ -239,12 +241,36 @@
             </div>
           </div>
 
+          <div class="help-search" role="search">
+            <span class="i-ph-magnifying-glass" aria-hidden="true"></span>
+            <input
+              ref="searchField"
+              v-model="query"
+              type="search"
+              :placeholder="t('help.searchPlaceholder')"
+              :aria-label="t('help.searchPlaceholder')"
+              aria-describedby="help-search-hint"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              maxlength="1200"
+              data-testid="help-search"
+              @keydown.esc="onSearchEscape"
+            />
+            <button v-if="query" type="button" :aria-label="t('help.clearSearch')" @click="clearSearch">
+              <span class="i-ph-x" aria-hidden="true"></span>
+            </button>
+          </div>
+          <p id="help-search-hint" class="help-search__hint">{{ t('help.searchHint') }}</p>
+          <span v-if="query.trim()" role="status" :class="guides.length ? 'visually-hidden' : 'help-search__empty'">
+            {{ guides.length ? t('help.searchCount', { count: guides.length }) : t('help.noResults') }}
+          </span>
           <div class="help-guides">
             <details
               v-for="(guide, idx) in guides"
               :key="guide.id"
               class="help-guide"
-              :open="idx === 0 && Boolean(topic.issue)"
+              :open="idx === 0 && Boolean(topic.issue || query.trim())"
               :data-testid="`help-guide-${guide.id}`"
             >
               <summary class="help-guide__summary">
@@ -286,12 +312,12 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BaseDrawer from '../base/BaseDrawer.vue'
 import BaseButton from '../base/BaseButton.vue'
 import StatusPill from '../base/StatusPill.vue'
-import { getTroubleshootingGuide, listCommonTroubleshootingGuides } from '../../utils/troubleshooting'
+import { TROUBLESHOOTING_CATEGORIES, classifyTroubleshootingCategories, getTroubleshootingGuide } from '../../utils/troubleshooting'
 import { reopenOnboardingChecklist, useOnboardingPreference } from '../dashboard/onboardingState'
 import { getBrandDocsUrl } from '../../constants/brand'
 import { useI18n } from '../../i18n'
@@ -314,10 +340,30 @@ const tabs = [
   { id: 'troubleshooting', icon: 'i-ph-first-aid-kit' }
 ]
 const activeTab = ref('quickstart')
+const query = ref('')
+const searchField = ref(null)
 
 watch(() => props.modelValue, (open) => {
   if (open) activeTab.value = 'quickstart'
+  else query.value = ''
 })
+
+function onSearchEscape(event) {
+  if (!query.value || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  clearSearch()
+}
+
+function clearSearch() {
+  query.value = ''
+  searchField.value?.focus({ preventScroll: true })
+}
+
+async function selectTab(id) {
+  activeTab.value = id
+  await nextTick()
+  document.getElementById(`help-tab-${id}`)?.focus({ preventScroll: true })
+}
 
 function onTabsKeydown(event) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -327,11 +373,10 @@ function onTabsKeydown(event) {
   if (event.key === 'Home') nextIdx = 0
   else if (event.key === 'End') nextIdx = tabs.length - 1
   else nextIdx = (idx + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
-  activeTab.value = tabs[nextIdx].id
-  document.getElementById(`help-tab-${tabs[nextIdx].id}`)?.focus()
+  selectTab(tabs[nextIdx].id)
 }
 
-const glossaryCards = [
+const concepts = [
   {
     id: 'reverseProxy',
     icon: 'i-ph-arrows-merge',
@@ -387,11 +432,31 @@ const topic = computed(() => {
   }
   return { key, ...topics[key] }
 })
+const glossaryCards = computed(() => {
+  const first = ({
+    agents: 'localVsRemote',
+    certs: 'autoHttps',
+    port: 'webVsPort',
+    'relay-listeners': 'relayChain'
+  })[topic.value.key]
+  return first ? [...concepts].sort((a, b) => Number(b.id === first) - Number(a.id === first)) : concepts
+})
+
+// The search stays in memory. Nothing from pasted errors is included in
+// documentation URLs, router queries or stored preferences.
 const guides = computed(() => {
   const options = { t, locale: locale.value }
-  const common = listCommonTroubleshootingGuides(options)
-  const primary = topic.value.issue && getTroubleshootingGuide(topic.value.issue, options)
-  return primary ? [primary, ...common.filter((guide) => guide.id !== primary.id)] : common
+  const text = query.value.trim().toLowerCase()
+  const matches = classifyTroubleshootingCategories(text)
+  const ids = new Set([...matches, topic.value.issue, ...TROUBLESHOOTING_CATEGORIES])
+  const result = [...ids].filter(Boolean).map(id => getTroubleshootingGuide(id, options))
+  if (!text) return result
+  const keywords = text.split(/\s+/)
+  return result.filter(guide => {
+    if (matches.includes(guide.id)) return true
+    const content = [guide.id, guide.title, guide.summary, ...guide.steps].join(' ').toLowerCase()
+    return keywords.every(keyword => content.includes(keyword))
+  })
 })
 const docsUrl = computed(() => getBrandDocsUrl(locale.value))
 
@@ -416,494 +481,287 @@ function handleReopenOnboarding() {
 
 <style scoped>
 .help-drawer {
+  --help-pad: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-}
-
-/* Segmented navigation tabs */
-.help-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.help-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1-5);
   min-width: 0;
-  min-height: 2.125rem;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid transparent;
-  border-radius: calc(var(--radius-lg) - 3px);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.help-tab:hover {
+  min-height: 0;
+  flex: 1 1 auto;
+  background: var(--color-bg-surface-raised);
   color: var(--color-text-primary);
+  overflow-wrap: anywhere;
 }
 
-.help-tab--active {
-  background: var(--color-bg-surface);
-  border-color: var(--color-border-subtle);
-  color: var(--color-primary);
-  font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-xs);
-}
-
-.help-tab:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.help-tab__icon {
-  font-size: 0.95rem;
+.help-tabs {
   flex-shrink: 0;
-}
-
-.help-tab__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.help-panel {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.help-section {
-  display: flex;
-  flex-direction: column;
+  padding-inline: var(--help-pad);
   gap: var(--space-3);
-}
-
-.help-section--hero {
-  padding: var(--space-4);
-  border-radius: var(--radius-container);
-  background: linear-gradient(135deg, var(--color-primary-subtle), var(--color-bg-subtle));
-  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-border-subtle));
-}
-
-.help-section--hero .help-section__desc {
-  margin-top: var(--space-2);
-  line-height: 1.65;
-  color: var(--color-text-secondary);
-}
-
-.help-section--onboarding {
-  padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
-.help-section__head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.help-section__icon {
+.help-tab {
+  position: relative;
   display: inline-flex;
+  flex: 1 0 auto;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-control);
+  gap: var(--space-1-5);
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  min-height: 2.875rem;
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+  transition: color var(--duration-fast);
+}
+
+.help-tab:focus-visible { outline-offset: -3px; }
+.help-tab:hover, .help-tab--active { color: var(--color-primary); }
+.help-tab--active::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  inset-inline: 0;
+  height: 2px;
+  background: currentColor;
+}
+.help-tab__icon { font-size: 1rem; }
+.help-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  padding: var(--help-pad);
+  padding-bottom: max(var(--help-pad), env(safe-area-inset-bottom, 0px));
+  scroll-padding-block: var(--space-4);
+  scrollbar-gutter: stable;
+}
+
+.help-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.help-section--hero {
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
   background: var(--color-primary-subtle);
+}
+.help-section__head { display: flex; align-items: flex-start; gap: var(--space-2-5); }
+.help-section__icon {
+  display: grid;
+  place-items: center;
+  height: 1.5rem;
   color: var(--color-primary);
+  font-size: 1.25rem;
 }
-
-.help-section--hero .help-section__icon {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-}
-
-.help-section__icon > span {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-.help-section__heading {
-  flex: 1;
-  min-width: 0;
-}
-
+.help-section__heading { flex: 1; min-width: 0; }
 .help-section__title {
   margin: 0;
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.help-section__desc {
-  margin: 2px 0 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
   line-height: 1.5;
 }
-
-.help-section__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding-left: calc(2rem + var(--space-3));
-}
-
-/* Glossary teaser banner inside Quick Start tab */
-.help-glossary-teaser {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-container);
-  background: var(--color-bg-subtle);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
-}
-
-.help-glossary-teaser:hover {
-  border-color: var(--color-primary);
-  background: var(--color-primary-50);
-}
-
-.help-glossary-teaser:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.help-glossary-teaser__icon {
-  font-size: 1.25rem;
-  color: var(--color-primary);
-  flex-shrink: 0;
-}
-
-.help-glossary-teaser__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.help-glossary-teaser__title {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.help-glossary-teaser__desc {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.45;
-}
-
-.help-glossary-teaser__arrow {
-  color: var(--color-primary);
-  flex-shrink: 0;
-}
-
-/* Beginner Glossary cards */
-.glossary-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.glossary-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  padding: var(--space-3-5) var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-container);
-  background: var(--color-bg-subtle);
-  transition: border-color var(--duration-fast) var(--ease-default);
-}
-
-.glossary-card:hover {
-  border-color: var(--color-border-strong);
-}
-
-.glossary-card__head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2-5);
-}
-
-.glossary-card__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-surface);
-  color: var(--color-primary);
-  font-size: 1.05rem;
-  flex-shrink: 0;
-}
-
-.glossary-card__title-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  flex: 1;
-}
-
-.glossary-card__title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  line-height: 1.4;
-}
-
-.glossary-card__tag {
-  display: inline-flex;
-  align-items: center;
-  height: 1.2rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, var(--color-border-subtle));
-  color: var(--color-primary);
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  white-space: nowrap;
-}
-
-.glossary-card__summary {
-  margin: 0;
+.help-section__desc {
+  margin: var(--space-1) 0 0;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
   line-height: 1.6;
 }
-
-.glossary-card__example {
-  padding: var(--space-1-5) var(--space-2-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  overflow-x: auto;
-}
-
-.glossary-card__example code {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-primary);
-  word-break: break-word;
-}
-
-.glossary-card__cta {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-primary);
-  text-decoration: none;
-}
-
-.glossary-card__cta:hover {
-  text-decoration: underline;
-}
-
-.help-guides {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.help-guide {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-container);
-  background: var(--color-bg-surface);
-  transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
-}
-
-.help-guide[open] {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
-}
-
-.help-guide__summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-container);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-  cursor: pointer;
-  list-style: none;
-}
-
-.help-guide__summary:hover {
-  background: var(--color-bg-hover);
-}
-
-.help-guide__summary::-webkit-details-marker {
-  display: none;
-}
-
-.help-guide__chevron {
-  width: 1rem;
-  height: 1rem;
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-  transition: transform var(--duration-fast) var(--ease-default);
-}
-
-.help-guide[open] .help-guide__chevron {
-  transform: rotate(180deg);
-}
-
-.help-guide__body {
-  padding: 0 var(--space-3) var(--space-3);
-}
-
-.help-guide__desc {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: 1.55;
-}
-
-.help-guide__steps {
-  margin: 0;
-  padding-left: 1.15rem;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: 1.55;
-}
-
-.help-guide__footer {
+.help-section__actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-4);
-  margin-top: var(--space-3);
+  gap: var(--space-2);
+  padding-left: 1.875rem;
 }
+.help-section--onboarding { gap: var(--space-2); }
+.help-section--onboarding .help-section__head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2-5); }
+.help-section--onboarding .help-section__heading { display: contents; }
+.help-section--onboarding .help-section__desc { grid-area: 2 / 2 / 3 / 4; margin: 0; }
 
-.help-guide__link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-primary);
-  text-decoration: none;
-}
-
-.help-guide__link > span {
-  width: 0.875rem;
-  height: 0.875rem;
-}
-
-.help-guide__link:hover {
-  text-decoration: underline;
-}
-
-.help-guide__link--muted {
-  color: var(--color-text-tertiary);
-}
-
-.help-links {
-  display: grid;
-  gap: var(--space-1-5);
-}
-
-.help-link-card {
+.help-link-card,
+.help-glossary-teaser {
   display: flex;
+  box-sizing: border-box;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-container);
-  background: var(--color-bg-surface);
+  width: 100%;
+  padding: var(--space-3) var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  text-align: left;
   text-decoration: none;
-  transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
+  cursor: pointer;
+  transition: background-color var(--duration-fast);
 }
-
-.help-link-card:hover {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
-}
-
-.help-link-card__icon {
-  width: 1.25rem;
-  height: 1.25rem;
+.help-glossary-teaser { background: var(--color-bg-subtle); }
+.help-links { display: grid; gap: var(--space-1); }
+.help-link-card:hover, .help-glossary-teaser:hover { background: var(--color-bg-hover); }
+.help-link-card__icon, .help-glossary-teaser__icon, .glossary-card__icon {
   flex-shrink: 0;
+  font-size: 1.25rem;
   color: var(--color-primary);
 }
-
-.help-link-card__text {
-  display: flex;
-  flex-direction: column;
+.help-link-card__text, .help-glossary-teaser__body {
+  display: grid;
   gap: 2px;
   flex: 1;
   min-width: 0;
 }
+.help-link-card__title, .help-glossary-teaser__title { font-size: var(--text-sm); font-weight: var(--font-semibold); }
+.help-link-card__desc, .help-glossary-teaser__desc { font-size: var(--text-xs); color: var(--color-text-tertiary); line-height: 1.5; }
+.help-link-card__external, .help-glossary-teaser__arrow { color: var(--color-text-tertiary); flex-shrink: 0; font-size: 1rem; }
 
-.help-link-card__title {
+.glossary-list, .help-guides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.glossary-card, .help-guide { border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
+.glossary-card__head, .help-guide__summary {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-3-5);
+  min-height: 3rem;
+  border-radius: inherit;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+  line-height: 1.5;
+}
+summary::-webkit-details-marker { display: none; }
+summary:hover { color: var(--color-primary); }
+.glossary-card__icon { display: flex; font-size: 1.125rem; }
+.glossary-card__title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+.glossary-card__title { font-weight: var(--font-medium); }
+.glossary-card__tag { font-size: var(--text-xs); color: var(--color-text-tertiary); font-weight: var(--font-normal); }
+.glossary-card__summary, .help-guide__desc {
+  margin: 0;
   font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  color: var(--color-text-secondary);
+  line-height: 1.65;
+}
+.glossary-card__summary, .glossary-card__example, .glossary-card__cta {
+  margin-inline: var(--space-3-5);
+}
+.glossary-card__example {
+  padding: var(--space-2) var(--space-2-5);
+  margin-block: var(--space-2-5) var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  font-size: var(--text-xs);
+}
+.glossary-card__example code { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.help-guide__chevron {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-size: 1rem;
+  transition: transform var(--duration-fast);
+}
+details[open] .help-guide__chevron { transform: rotate(180deg); }
+.help-guide__body { padding: 0 var(--space-3-5) var(--space-2); }
+.help-guide__steps {
+  padding-left: 1.2rem;
+  display: grid;
+  gap: var(--space-1-5);
+  margin-block: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.help-guide__steps > li::marker { color: var(--color-text-tertiary); }
+.help-guide__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.help-guide__link, .glossary-card__cta {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+}
+.glossary-card__cta { margin-bottom: var(--space-2); }
+.help-guide__link:hover, .glossary-card__cta:hover { text-decoration: underline; text-underline-offset: 3px; }
+.help-guide__link--muted { color: var(--color-text-secondary); }
+
+.help-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-xs);
+  border-radius: var(--radius-control);
+  color: var(--color-text-tertiary);
+  background: var(--color-bg-surface);
+  font-size: 1.125rem;
+}
+.help-search:focus-within { box-shadow: var(--shadow-focus); border-color: var(--color-border-focus); }
+.help-search input {
+  min-width: 0;
+  flex: 1;
+  min-height: 2.5rem;
+  outline: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--text-base);
   color: var(--color-text-primary);
 }
-
-.help-link-card__desc {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+.help-search input::-webkit-search-cancel-button { display: none; }
+.help-search button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font-size: 0.9375rem;
+  cursor: pointer;
 }
-
-.help-link-card__external {
-  width: 1rem;
-  height: 1rem;
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-}
+.help-search button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.help-search__hint { margin: calc(-1 * var(--space-1)) 0 0; font-size: var(--text-xs); color: var(--color-text-tertiary); }
+.help-search__empty { padding-block: var(--space-5); text-align: center; font-size: var(--text-sm); color: var(--color-text-secondary); }
 
 @media (max-width: 640px) {
-  .help-section__actions {
-    padding-left: 0;
-  }
-
-  .help-tab__icon {
-    display: none;
-  }
+  .help-drawer { --help-pad: var(--space-4); height: calc(var(--overlay-height, 100dvh) - 7rem); }
+  .help-tabs { gap: var(--space-1); padding-inline: var(--space-2); }
+  .help-tab { font-size: var(--text-xs); padding: 0 var(--space-1); }
+  .help-tab__icon { display: none; }
+  .help-panel { scrollbar-gutter: auto; }
+  .help-section__actions { padding-left: 0; }
+  .help-section__actions .btn { white-space: normal; min-height: 2.5rem; padding: var(--space-2); }
+  .help-search input { font-size: 1rem; }
+  .help-guide__link, .glossary-card__cta { min-height: 2.5rem; }
+}
+@media (max-height: 480px) {
+  .help-tab { min-height: 2.375rem; }
+  .help-panel { padding-block: var(--space-3); }
 }
 </style>

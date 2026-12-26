@@ -2,7 +2,6 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import GlobalSearch from './GlobalSearch.vue'
-import globalSearchSource from './GlobalSearch.vue?raw'
 import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack'
 import { setLocale } from '../i18n'
 import { collectLeakedChinese } from '../test/zeroLeak'
@@ -415,20 +414,75 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
   })
 
-  it('uses semantic --color-success for online dots, preserves 80vh/80dvh max-height, and drops legacy rule APIs', () => {
-    expect(globalSearchSource).toContain('.result-group__dot--online { background: var(--color-success); }')
-    expect(globalSearchSource).toContain('max-height: 80vh; max-height: 80dvh;')
-    expect(globalSearchSource).not.toContain('v-html')
-    expect(globalSearchSource).not.toContain('fetchAccessServices')
-    expect(globalSearchSource).not.toContain('fetchAllAgentsRules')
-    expect(globalSearchSource).not.toContain('fetchAllAgentsL4Rules')
-    expect(globalSearchSource).not.toContain('fetchAllAgentsCertificates')
-    expect(globalSearchSource).not.toContain('fetchAllAgentsRelayListeners')
-    expect(globalSearchSource).not.toContain('fetchAllServices')
+  it('includes quick actions in the scope total and opens a filtered action without another request', async () => {
+    mocks.services = [sampleServices[0]]
+    const wrapper = mountSearch()
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    const counts = wrapper.findAll('[data-testid="global-search-scopes"] .gs-scope-pill__count')
+    expect(counts.map(count => Number(count.text()))).toEqual([2, 1, 1])
+    await wrapper.get('[data-testid="gs-scope-command"]').trigger('click')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(1)
+    expect(input.attributes('aria-activedescendant')).toBe('gs-item-0')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith('/services/new?kind=web&template=webEmby')
+    expect(mocks.fetchServicesPage).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAgentOptions).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick actions, recents, shortcut)', () => {
+  it('filters local actions immediately, with no resource lookups even when a previous query was pending', async () => {
+    const wrapper = mountSearch()
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('edge')
+    await input.setValue('＞ 日志')
+    expect(wrapper.text()).toContain('日志中心')
+    await vi.advanceTimersByTimeAsync(300)
+    for (const fn of [mocks.fetchAgentOptions, mocks.fetchServicesPage, mocks.fetchPlugins, mocks.fetchCertificatesPage, mocks.fetchRelayListenerOptions]) {
+      expect(fn).not.toHaveBeenCalled()
+    }
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(mocks.push).not.toHaveBeenCalled()
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith('/logs')
+  })
+
+  it.each([['node', 'agents'], ['cert', 'certs']])('opens %s creation from its quick action without encoding it in history', async (id, page) => {
+    const wrapper = mountSearch()
+    await wrapper.get(`[data-testid="gs-quick-action-${id}"]`).trigger('click')
+    expect(wrapper.emitted('create-resource')).toEqual([[page]])
+    expect(wrapper.emitted('update:open')).toEqual([[false]])
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('navigates result groups from the keyboard and can recover from denied clipboard access', async () => {
+    mocks.services = [{ ...sampleServices[0], name: 'edge media' }]
+    mocks.copyText.mockResolvedValueOnce({ ok: false })
+    const wrapper = mountSearch()
+    const input = () => wrapper.get('input[name="global-search"]')
+    await input().setValue('edge')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.findAll('.result-group')).toHaveLength(2)
+    expect(input().attributes('aria-activedescendant')).toBe('gs-item-0')
+    await input().trigger('keydown', { key: 'PageDown' })
+    expect(input().attributes('aria-activedescendant')).toBe('gs-item-1')
+    await input().trigger('keydown', { key: 'PageUp' })
+    expect(input().attributes('aria-activedescendant')).toBe('gs-item-0')
+    await wrapper.get('[data-testid="gs-action-copy"]').trigger('click')
+    await flushPromises()
+    const manual = wrapper.get('input[readonly]')
+    expect(manual.element.value).toBe('https://emby.example.com')
+    expect(manual.element.selectionEnd).toBe(manual.element.value.length)
+    await manual.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).not.toHaveBeenCalled()
+    await input().setValue('')
+    expect(wrapper.find('input[readonly]').exists()).toBe(false)
+  })
+
   it('resolves human node names instead of raw 32-char hex UUIDs, avoids duplicate domain subtitles, formats ddns_domain, and shows status dots', async () => {
     const rawUuid = '5c2b3da7c826794ad6d1b6742fc80926'
     const unknownUuid = 'abcdef0123456789abcdef0123456789'
@@ -580,9 +634,31 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     await flushPromises()
     expect(wrapper.find('[data-testid="gs-action-copy"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="gs-action-open"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="gs-action-copy"]').attributes('aria-label')).toBe('复制端口')
     await wrapper.get('[data-testid="gs-action-copy"]').trigger('click')
     await flushPromises()
-    expect(mocks.copyText).toHaveBeenLastCalledWith('TCP 0.0.0.0:25565')
+    expect(mocks.copyText).toHaveBeenLastCalledWith('25565')
+    expect(wrapper.text()).not.toContain('0.0.0.0')
+  })
+
+  it('copies a client-ready IPv6 entry range and keeps backend credentials out of the result', async () => {
+    mocks.agents = [{ id: 'edge-1', name: 'edge', public_host: '2001:db8::1' }]
+    mocks.services = [{
+      ...sampleServices[1],
+      name: 'edge',
+      entry: { ...sampleServices[1].entry, listen_port_end: 25570 },
+      backends: [{ url: 'http://test:private@example.net:1234?token=hidden' }]
+    }]
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue('edge')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    const row = wrapper.get('.result-item--service')
+    expect(row.get('.result-item__backend').attributes('title')).not.toMatch(/private|hidden/)
+    expect(row.text()).not.toMatch(/private|hidden/)
+    await row.get('[data-testid="gs-action-copy"]').trigger('click')
+    expect(mocks.copyText).toHaveBeenCalledWith('[2001:db8::1]:25565-25570')
+    expect(mocks.fetchAgentOptions).toHaveBeenCalledTimes(1)
   })
 
   it('navigates to /services?q=... from the Services group filter button while keeping header click -> /services', async () => {

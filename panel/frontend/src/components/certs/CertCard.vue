@@ -1,10 +1,10 @@
 <template>
   <BaseListCard
-    :status="statusTone"
+    class="cert-card"
+    :status="certCardStatusTone(cert)"
     :disabled="!cert.enabled"
-    :class="{ 'cert-card--selectable': selectable, 'cert-card--selected': selectable && selected }"
-    :aria-selected="selectable ? (selected ? 'true' : 'false') : null"
-    @click="onCardClick"
+    :class="{ 'cert-card--selected': selectable && selected }"
+    @click="selectable ? $emit('select', cert) : $emit('edit', cert)"
   >
     <template #header-left>
       <input
@@ -13,422 +13,176 @@
         class="cert-card__select"
         :checked="selected"
         :aria-label="t('infra.certs.selectCertAria', { id: cert.id })"
-        @click.stop="$emit('select', cert)"
-        @keydown.enter.stop
-        @keydown.space.stop
+        @change="$emit('select', cert)"
       />
-      <BaseBadge tone="neutral" subtone="secondary" mono>#{{ cert.id }}</BaseBadge>
-      <span v-if="cert.domain" class="cert-card__name-group">
-        <span
-          class="cert-card__name"
-          :title="cert.domain"
-        ><template v-for="(part, index) in domainParts" :key="index">{{ part }}<wbr v-if="index < domainParts.length - 1" /></template></span>
-        <CopyButton
-          class="cert-card__copy"
-          :value="cert.domain"
-          :label="t('infra.certs.copyDomainLabel')"
-          :success-message="t('infra.certs.copyDomainSuccess')"
-          data-testid="cert-copy-domain"
-        />
-      </span>
-      <BaseBadge
-        class="cert-card__scope"
-        tone="neutral"
-        subtone="secondary"
-        shape="square"
-        mono
-      >
-        {{ scopeLabel }}
-      </BaseBadge>
-      <BaseBadge :tone="badgeTone" dot>{{ statusLabel }}</BaseBadge>
-      <AgentBadge v-if="showAgentBadge" :item="cert" :agent="agent" />
+      <StatusPill :status="row.status" :label="row.label" size="sm" />
+      <AgentBadge v-if="!agent" class="cert-card__agent" :item="cert" plain />
     </template>
-    <template #header-right>
-      <BaseIconButton
-        v-if="cert.status === 'issuing'"
-        tone="default"
-        :title="t('infra.certs.statusIssuing')"
-        disabled
-      >
-        <span class="i-ph-circle-notch cert-card__spin" aria-hidden="true"></span>
-      </BaseIconButton>
-      <BaseIconButton
-        v-else-if="cert.status === 'pending' || cert.status === 'error'"
-        tone="success"
-        :title="t('infra.certs.actionIssue')"
-        :disabled="selectable"
-        @click="$emit('issue', cert)"
-      >
-        <span class="i-ph-seal-check" aria-hidden="true"></span>
-      </BaseIconButton>
-      <BaseIconButton :title="t('infra.common.edit')" :disabled="selectable" @click="$emit('edit', cert)">
-        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-      </BaseIconButton>
-      <BaseIconButton v-if="canDelete" tone="danger" :title="t('infra.common.delete')" :disabled="selectable" @click="$emit('delete', cert)">
-        <span class="i-ph-trash" aria-hidden="true"></span>
-      </BaseIconButton>
+    <template v-if="!selectable" #header-right>
+      <BaseButton v-if="row.canIssue" variant="ghost" size="sm" @click="$emit('issue', cert)">
+        {{ t('infra.certs.actionIssue') }}
+      </BaseButton>
+      <BaseActionMenu
+        :items="row.actions.filter(item => item.id !== 'issue')"
+        :label="`${t('common.moreActions')} · ${cert.domain || cert.id}`"
+        @select="item => $emit(item.id, cert)"
+      />
     </template>
 
-    <div v-if="metaChips.length || formattedDate" class="cert-card__meta">
-      <BaseBadge
-        v-for="chip in metaChips"
-        :key="chip.key"
-        :tone="chip.tone"
-        :subtone="chip.subtone"
-        size="sm"
-        :shape="chip.shape || 'pill'"
-        :mono="!!chip.mono"
-        :title="chip.title || undefined"
-      >
-        {{ chip.label }}
-      </BaseBadge>
-      <span v-if="formattedDate" class="cert-card__date" :title="t('infra.certs.issuedAtTitle', { time: formattedDate })">{{ formattedDate }}</span>
-    </div>
-
-    <div v-if="expiry" class="cert-card__expiry">
-      <BaseBadge :tone="expiry.tone" size="sm">{{ expiry.remainingLabel }}</BaseBadge>
-      <span class="cert-card__expiry-date" :title="t('infra.certs.expiresAtTitle', { time: expiry.dateLabel })">{{ t('infra.certs.expiresAtLabel', { time: expiry.dateLabel }) }}</span>
-    </div>
-
-    <div v-if="showServiceUsage" class="cert-card__services" data-testid="cert-used-by-services">
-      <ServiceRefLinks
-        :services="usedByServices"
-        :label="t('infra.certs.usedByLabel')"
-        :empty-text="t('infra.certs.unusedByServices')"
-        compact
+    <div class="cert-card__name-group">
+      <strong class="cert-card__name">{{ cert.domain || `#${cert.id}` }}</strong>
+      <CopyButton
+        :value="cert.domain"
+        :label="t('infra.certs.copyDomainLabel')"
+        :success-message="t('infra.certs.copyDomainSuccess')"
+        data-testid="cert-copy-domain"
       />
     </div>
+    <p class="cert-card__meta">
+      <span v-if="cert.domain">#{{ cert.id }}</span>
+      <span v-if="cert.scope === 'ip'">{{ t('infra.certs.scopeIp') }}</span>
+      {{ row.meta }}
+    </p>
 
-    <div v-if="cert.last_error" class="cert-card__error">
+    <div v-if="cert.last_error || row.retry" class="cert-card__error">
       <div class="cert-card__error-text">
-        <span class="cert-card__error-reason">{{ cert.last_error }}</span>
-        <span v-if="nextRetryLabel" class="cert-card__retry">{{ nextRetryLabel }}</span>
+        <span v-if="cert.last_error" class="cert-card__error-reason">{{ cert.last_error }}</span>
+        <span v-if="row.retry" class="cert-card__retry">{{ row.retry }}</span>
       </div>
       <CopyButton
+        v-if="cert.last_error"
         :value="cert.last_error"
         :label="t('infra.certs.copyErrorLabel')"
         data-testid="cert-copy-error"
       />
     </div>
 
-    <template v-if="hasFooter" #footer>
-      <BaseBadge v-if="isSystemRelayCA(cert)" tone="primary">{{ t('infra.certs.systemRelayCaBadge') }}</BaseBadge>
-      <BaseBadge v-if="cert.self_signed" tone="warning">{{ t('infra.certs.selfSignedBadge') }}</BaseBadge>
-      <BaseBadge v-for="tag in visibleTags" :key="tag" tone="neutral" subtone="secondary" class="tag-badge">{{ tag }}</BaseBadge>
+    <dl v-if="row.issued || row.expiry || row.showUsage" class="cert-card__facts">
+      <div v-if="row.expiry">
+        <dt>{{ t('infra.certs.colExpiresAt') }}</dt>
+        <dd>
+          <span v-if="!row.expiry.expired" :data-tone="row.expiry.tone">{{ row.remaining }}</span>
+          <time :datetime="cert.not_after">{{ row.expiry.dateLabel }}</time>
+        </dd>
+      </div>
+      <div v-if="row.issued">
+        <dt>{{ t('infra.certs.colIssuedAt') }}</dt>
+        <dd><time :datetime="cert.last_issue_at">{{ row.issued }}</time></dd>
+      </div>
+      <div v-if="row.showUsage" data-testid="cert-used-by-services">
+        <dt>{{ t('infra.certs.usedByLabel') }}</dt>
+        <dd>
+          <ServiceRefLinks
+            :services="row.services"
+            :empty-text="t('infra.certs.unusedByServices')"
+            compact
+          />
+        </dd>
+      </div>
+    </dl>
+    <template v-if="row.tags.length && !selectable" #footer>
+      <ResourceTags :tags="row.tags" card @select="$emit('select-tag', $event)" />
     </template>
   </BaseListCard>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import BaseActionMenu from '../base/BaseActionMenu.vue'
+import BaseButton from '../base/BaseButton.vue'
 import BaseListCard from '../base/BaseListCard.vue'
-import BaseBadge from '../base/BaseBadge.vue'
+import StatusPill from '../base/StatusPill.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import CopyButton from '../common/CopyButton.vue'
-import BaseIconButton from '../base/BaseIconButton.vue'
+import ResourceTags from '../common/ResourceTags.vue'
 import ServiceRefLinks from './ServiceRefLinks.vue'
-import {
-  isSystemManagedRelayListenerCertificate,
-  isSystemRelayCA,
-} from '../../utils/certificateTemplates'
-import { certCardStatusTone } from '../../utils/resourceCardStatus.js'
-import { certExpiryInfo } from '../../utils/certExpiry.js'
-import { softBreakParts } from '../../utils/softBreak.js'
-import { resolveCertificateServiceLinks } from '../relay/serviceReferences.js'
+import { presentCertificate } from './certificatePresentation'
+import { certCardStatusTone } from '../../utils/resourceCardStatus'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
   cert: { type: Object, required: true },
   agent: { type: Object, default: null },
   selectable: { type: Boolean, default: false },
-  selected: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['edit', 'delete', 'issue', 'select'])
+defineEmits(['edit', 'delete', 'issue', 'select', 'select-tag'])
 const { locale, t } = useI18n()
-
-function onCardClick() {
-  if (props.selectable) {
-    emit('select', props.cert)
-    return
-  }
-  emit('edit', props.cert)
-}
-
-const showAgentBadge = computed(() => !props.agent)
-const domainParts = computed(() => softBreakParts(props.cert.domain))
-
-const BADGE_TONE = {
-  active: 'success',
-  pending: 'warning',
-  issuing: 'primary',
-  error: 'danger',
-}
-
-const statusTone = computed(() => certCardStatusTone(props.cert))
-const statusLabel = computed(() => {
-  if (!props.cert.enabled) return t('infra.certs.statusDisabled')
-  const map = {
-    active: t('infra.certs.statusActive'),
-    pending: t('infra.certs.statusPending'),
-    issuing: t('infra.certs.statusIssuing'),
-    error: t('infra.certs.statusError'),
-  }
-  return map[props.cert.status] || t('infra.common.unknown')
-})
-const badgeTone = computed(() => {
-  if (!props.cert.enabled) return 'neutral'
-  return BADGE_TONE[props.cert.status] || 'neutral'
-})
-
-const scopeLabel = computed(() => (props.cert.scope === 'ip' ? t('infra.certs.scopeIp') : t('infra.certs.scopeDomain')))
-
-function formatUnixSeconds(unix) {
-  if (!unix || unix <= 0) return ''
-  try {
-    return new Date(unix * 1000).toLocaleString(locale.value, {
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return ''
-  }
-}
-
-const nextRetryLabel = computed(() => {
-  const ts = props.cert.next_retry_at_unix
-  if (!ts || ts <= 0) return ''
-  const formatted = formatUnixSeconds(ts)
-  if (!formatted) return ''
-  const retryCount = Number(props.cert.retry_count) || 0
-  return retryCount > 0
-    ? t('infra.certs.nextRetryCount', { time: formatted, count: retryCount })
-    : t('infra.certs.nextRetry', { time: formatted })
-})
-
-const usageChip = computed(() => {
-  const usage = props.cert?.usage
-  if (usage === 'https') {
-    return { key: 'usage-https', label: t('infra.certs.usageHttps'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-  }
-  if (usage === 'relay_tunnel') {
-    return { key: 'usage-relay', label: t('infra.certs.usageRelay'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-  }
-  if (usage === 'relay_ca') {
-    return { key: 'usage-relay-ca', label: t('infra.certs.usageRelayCa'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-  }
-  if (usage === 'mixed') {
-    return { key: 'usage-mixed', label: t('infra.certs.usageMixed'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-  }
-  return usage
-    ? { key: 'usage-other', label: String(usage), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-    : null
-})
-
-const issuerChip = computed(() => {
-  if (isSystemManagedRelayListenerCertificate(props.cert)) {
-    return {
-      key: 'issuer-system',
-      label: t('infra.certs.issuerSystem'),
-      tone: 'neutral',
-      subtone: 'secondary',
-      shape: 'square',
-      mono: true,
-      title: t('infra.certs.issuerSystemTitle')
-    }
-  }
-  if (props.cert?.certificate_type === 'acme') {
-    return { key: 'issuer-acme', label: t('infra.certs.issuerAcme'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-  }
-  if (props.cert?.certificate_type === 'uploaded') {
-    return { key: 'issuer-upload', label: t('infra.certs.issuerUpload'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-  }
-  if (props.cert?.certificate_type === 'internal_ca') {
-    return { key: 'issuer-internal', label: t('infra.certs.issuerInternal'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-  }
-  return props.cert?.certificate_type
-    ? { key: 'issuer-other', label: String(props.cert.certificate_type), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true }
-    : null
-})
-
-const metaChips = computed(() => [usageChip.value, issuerChip.value].filter(Boolean))
-
-const formattedDate = computed(() => {
-  const dateStr = props.cert.last_issue_at
-  if (!dateStr) return ''
-  try {
-    return new Date(dateStr).toLocaleString(locale.value, {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return dateStr
-  }
-})
-
-const expiry = computed(() => certExpiryInfo(props.cert.not_after))
-
-const usedByServices = computed(() => resolveCertificateServiceLinks(props.cert))
-const isInternalRelayCert = computed(() => (
-  props.cert?.usage === 'relay_ca' || props.cert?.usage === 'relay_tunnel'
-))
-const showServiceUsage = computed(() => usedByServices.value.length > 0 || !isInternalRelayCert.value)
-
-const visibleTags = computed(() => {
-  const tags = Array.isArray(props.cert.tags) ? props.cert.tags : []
-  return tags.filter((tag) => !String(tag || '').startsWith('system:'))
-})
-
-const hasFooter = computed(() =>
-  isSystemRelayCA(props.cert) ||
-  props.cert.self_signed ||
-  visibleTags.value.length > 0
-)
-
-const canDelete = computed(() => !isSystemRelayCA(props.cert))
+const row = computed(() => presentCertificate(props.cert, locale.value, t))
 </script>
 
 <style scoped>
-.cert-card--selected {
-  box-shadow: 0 0 0 2px var(--color-primary), var(--shadow-surface);
-}
-
-:deep(.base-list-card) {
-  border-radius: var(--radius-card);
-  transition:
-    transform var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
+.cert-card { min-width: 0; }
+.cert-card.cert-card--selected { box-shadow: 0 0 0 2px var(--color-primary); }
 .cert-card__select {
-  width: 16px;
-  height: 16px;
-  margin: 0 0.15rem 0 0;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
   accent-color: var(--color-primary);
-  cursor: pointer;
-  flex-shrink: 0;
 }
 
-.cert-card__name-group {
-  display: inline-flex;
+.cert-card__agent,
+.cert-card__meta,
+.cert-card__facts,
+.cert-card__error {
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.cert-card__name-group,
+.cert-card__meta,
+.cert-card__error {
+  display: flex;
   align-items: center;
-  gap: 0.15rem;
+  gap: var(--space-2);
   min-width: 0;
-  max-width: min(20rem, 100%);
 }
 
 .cert-card__name {
-  min-width: 0;
-  max-width: min(18rem, 100%);
-  margin-right: 0.1rem;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  font-size: var(--text-base);
   color: var(--color-text-primary);
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  white-space: normal;
-  overflow-wrap: break-word;
-  word-break: normal;
-}
-
-.cert-card__scope {
-  flex-shrink: 0;
-  letter-spacing: 0.02em;
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+  letter-spacing: -0.015em;
 }
 
 .cert-card__meta {
-  display: flex;
-  align-items: center;
-  gap: 0.28rem;
   flex-wrap: wrap;
-  min-width: 0;
+  color: var(--color-text-tertiary);
+  margin-top: calc(-1 * var(--space-1));
 }
 
-.cert-card__date {
-  font-size: 0.6875rem;
-  color: var(--color-text-muted);
-  margin-left: auto;
+.cert-card__facts {
+  display: grid;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
   font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-  white-space: nowrap;
 }
 
-.cert-card__expiry {
+.cert-card__facts > div {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.cert-card__facts dt { color: var(--color-text-tertiary); }
+.cert-card__facts dd {
   display: flex;
-  align-items: center;
-  gap: 0.28rem;
+  align-items: baseline;
   flex-wrap: wrap;
-  min-width: 0;
+  gap: 2px var(--space-2);
+  margin: 0;
 }
 
-.cert-card__expiry-date {
-  font-size: 0.6875rem;
-  color: var(--color-text-muted);
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-
-.cert-card__services {
-  padding-top: 0.15rem;
-  min-width: 0;
-}
-
-.cert-card__error {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1);
-  font-size: 0.75rem;
-  color: var(--color-danger-text);
-  background: var(--color-danger-soft);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  line-height: 1.5;
-}
-
-.cert-card__error-text {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.cert-card__error-reason {
-  white-space: pre-wrap;
-}
-
-.cert-card__retry {
-  display: block;
-  margin-top: var(--space-1);
-  color: var(--color-text-secondary);
-}
-
-.cert-card__spin {
-  animation: cert-card-spin 0.9s linear infinite;
-}
-
-@keyframes cert-card-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (max-width: 640px) {
-  :deep(.base-icon-button) {
-    width: 36px;
-    height: 36px;
-  }
-
-  .cert-card__name {
-    font-size: 0.875rem;
-  }
-}
+.cert-card__facts [data-tone="danger"],
+.cert-card__error { color: var(--color-danger-text); }
+.cert-card__facts [data-tone="warning"] { color: var(--color-warning-text); }
+.cert-card__error { align-items: flex-start; }
+.cert-card__error-text { flex: 1; min-width: 0; }
+.cert-card__error-reason { white-space: pre-wrap; }
+.cert-card__retry { display: block; color: var(--color-text-secondary); }
 </style>

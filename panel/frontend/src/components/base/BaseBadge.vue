@@ -49,9 +49,9 @@ defineProps({
   line-height: 1;
   font-weight: var(--font-medium);
   white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
   box-sizing: border-box;
-  border: 1px solid transparent;
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
@@ -64,35 +64,30 @@ defineProps({
   flex-shrink: 0;
 }
 
-/* Status tones: soft fill + hairline + AA text (fg/bg/border tokens) */
+/* Status colours pair a soft fill with its matching text. */
 .base-badge--success {
   background: var(--color-success-soft);
-  border-color: var(--color-success-border);
   color: var(--color-success-text);
 }
 
 .base-badge--warning {
   background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
   color: var(--color-warning-text);
 }
 
 .base-badge--danger {
   background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
   color: var(--color-danger-text);
 }
 
 .base-badge--primary {
   background: var(--color-primary-subtle);
-  border-color: color-mix(in srgb, var(--color-primary) 26%, transparent);
   color: var(--color-primary);
 }
 
-/* Neutral: the default for labels and tags — no colour, just a hairline */
+/* Default for labels and tags */
 .base-badge--neutral {
   background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
   color: var(--color-text-secondary);
 }
 

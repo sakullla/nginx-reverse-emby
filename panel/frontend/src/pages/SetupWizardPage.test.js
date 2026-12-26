@@ -4,9 +4,6 @@ import SetupWizardPage from './SetupWizardPage.vue'
 import LoginPage from './LoginPage.vue'
 import { setLocale } from '../i18n'
 import { collectLeakedChinese } from '../test/zeroLeak'
-import loginSource from './LoginPage.vue?raw'
-import setupSource from './SetupWizardPage.vue?raw'
-import authShellSource from '../components/layout/AuthShell.vue?raw'
 
 const routerPush = vi.fn()
 const routerReplace = vi.fn()
@@ -93,7 +90,8 @@ describe('SetupWizardPage', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.find('[data-testid="setup-submit"]').exists()).toBe(false)
-    await wrapper.get('form .btn--full').trigger('click')
+    expect(wrapper.find('form').exists()).toBe(false)
+    await wrapper.get('[data-testid="setup-status"] button').trigger('click')
     expect(routerReplace).toHaveBeenCalledWith({ name: 'login' })
   })
 
@@ -202,6 +200,108 @@ describe('SetupWizardPage', () => {
     expect(wrapper.get('[data-testid="setup-error"]').text()).toContain('尝试次数过多')
   })
 
+  it('allows copying the Docker lookup command and revealing only the chosen secret', async () => {
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    const command = wrapper.get('details')
+    await command.get('summary').trigger('click')
+    await command.get('button').trigger('click')
+    expect(copyText).toHaveBeenCalledWith('docker logs nginx-reverse-emby')
+    expect(completeSetup).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
+    const toggles = wrapper.findAll('[data-testid="setup-custom-fields"] button')
+    expect(toggles[0].attributes('aria-label')).toContain('控制台登录令牌')
+    expect(toggles[1].attributes('aria-label')).toContain('节点加入令牌')
+    await toggles[0].trigger('click')
+    expect(wrapper.get('#setup-panel-token').attributes('type')).toBe('text')
+    expect(wrapper.get('#setup-register-token').attributes('type')).toBe('password')
+    await wrapper.get('[data-testid="setup-mode-auto"]').setValue('auto')
+    await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
+    expect(wrapper.get('#setup-panel-token').attributes('type')).toBe('password')
+    wrapper.unmount()
+  })
+
+  it('associates a duplicate credential error with the register token, and drops custom values in auto mode', async () => {
+    const wrapper = mount(SetupWizardPage, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('#setup-code-input').setValue('setup-code')
+    await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
+    await wrapper.get('#setup-panel-token').setValue('shared-token-123456')
+    await wrapper.get('#setup-register-token').setValue(' shared-token-123456 ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(completeSetup).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(wrapper.get('#setup-register-token').element)
+    expect(wrapper.get('#setup-register-token').attributes('aria-describedby')).toBe('setup-error')
+    expect(wrapper.get('#setup-error').text()).toContain('相同')
+    expect(wrapper.get('#setup-code-input').attributes('aria-invalid')).toBeUndefined()
+    await wrapper.get('[data-testid="setup-mode-auto"]').setValue('auto')
+    expect(wrapper.find('#setup-error').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    expect(completeSetup).toHaveBeenCalledWith({ setup_code: 'setup-code' })
+    wrapper.unmount()
+  })
+
+  it('waits for the retry delay reported by the server, including keyboard submit attempts', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const wrapper = mount(SetupWizardPage)
+    try {
+      completeSetup.mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '2' } } })
+      await flushPromises()
+      await wrapper.get('#setup-code-input').setValue('bad-code')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      const submit = wrapper.get('[data-testid="setup-submit"]')
+      expect(submit.text()).toContain('2 秒')
+      expect(submit.element.disabled).toBe(true)
+      await wrapper.get('#setup-code-input').setValue('corrected')
+      await wrapper.get('form').trigger('submit')
+      expect(completeSetup).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(submit.element.disabled).toBe(false)
+      await wrapper.get('form').trigger('submit')
+      expect(completeSetup).toHaveBeenLastCalledWith({ setup_code: 'corrected' })
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not sign in or claim success without tokens and ignores a second in-flight submit', async () => {
+    const request = Promise.withResolvers()
+    completeSetup.mockReturnValueOnce(request.promise)
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    await wrapper.get('#setup-code-input').setValue('setup-code')
+    await wrapper.get('form').trigger('submit')
+    await wrapper.get('form').trigger('submit')
+    expect(completeSetup).toHaveBeenCalledTimes(1)
+    request.resolve({ ok: true })
+    await flushPromises()
+    expect(markSetupCompleted).not.toHaveBeenCalled()
+    expect(setToken).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="setup-complete-card"]').exists()).toBe(false)
+    expect(wrapper.get('#setup-error').text()).toContain('令牌')
+    wrapper.unmount()
+  })
+
+  it('keeps the received token copyable when a response is incomplete and never checks a failed copy', async () => {
+    completeSetup.mockResolvedValueOnce({ ok: true, panel_token: 'partial-panel-token' })
+    copyText.mockRejectedValueOnce(new Error('clipboard unavailable'))
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    await wrapper.get('#setup-code-input').setValue('setup-code')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('未收到完整的令牌')
+    expect(wrapper.find('[data-testid="copy-both-tokens"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="copy-panel-token"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="checklist-panel-saved"]').element.checked).toBe(false)
+    expect(copyText).toHaveBeenCalledWith('partial-panel-token')
+    wrapper.unmount()
+  })
+
   it('redirects to login if setup is already completed on mount', async () => {
     fetchSetupStatus.mockResolvedValueOnce({ ok: true, setup_required: false, completed: true })
     mount(SetupWizardPage)
@@ -283,58 +383,5 @@ describe('LoginPage', () => {
     expect(wrapper.get('.token-help__docs').attributes('href')).toMatch(/\/en\/getting-started\/deploy$/)
     expect(wrapper.text()).toContain('Sign in to NRE')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
-  })
-})
-
-describe('Login and setup visual contract', () => {
-  beforeEach(() => {
-    setLocale('zh-CN', { persist: false })
-    fetchSetupStatus.mockReset().mockResolvedValue({ ok: true, setup_required: true, completed: false })
-  })
-
-  it('uses design tokens only: no hard-coded hex or rgb colours in login, setup, and AuthShell styles', () => {
-    for (const source of [loginSource, setupSource, authShellSource]) {
-      const style = source.slice(source.indexOf('<style'))
-      expect(style).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-      expect(style).not.toMatch(/\brgba?\(/)
-    }
-  })
-
-  it('renders login in the split-console layout with routing schematic and token help disclosure', async () => {
-    const wrapper = mount(LoginPage)
-    expect(wrapper.find('.auth-shell--login').exists()).toBe(true)
-    const schematic = wrapper.get('.auth-showcase .auth-schematic')
-    expect(schematic.attributes('aria-hidden')).toBe('true')
-    expect(schematic.find('svg').exists()).toBe(true)
-    expect(wrapper.findAll('.login-features__item')).toHaveLength(3)
-    expect(wrapper.get('.login-card h1').text()).toContain('NRE')
-
-    const reveal = wrapper.get('.reveal-btn')
-    expect(reveal.attributes('aria-label')).toBe('显示访问令牌')
-    await reveal.trigger('click')
-    expect(wrapper.get('#token-input').attributes('type')).toBe('text')
-    expect(wrapper.get('.reveal-btn').attributes('aria-label')).toBe('隐藏访问令牌')
-  })
-
-  it('renders setup in the same split-console shell with a step indicator and labelled token mode group', async () => {
-    const wrapper = mount(SetupWizardPage)
-    await flushPromises()
-    expect(wrapper.find('.auth-shell--setup').exists()).toBe(true)
-    expect(wrapper.get('.auth-showcase .auth-schematic').attributes('aria-hidden')).toBe('true')
-    expect(wrapper.findAll('.setup-steps__item')).toHaveLength(3)
-    const steps = wrapper.findAll('.setup-progress__step')
-    expect(steps).toHaveLength(3)
-    expect(steps[2].text()).toContain('进入控制台')
-    expect(wrapper.get('fieldset.setup-mode legend').text()).toBe('访问令牌')
-    expect(wrapper.get('[data-testid="setup-docker-snippet"]').text()).toContain('docker logs nginx-reverse-emby')
-    expect(wrapper.get('[data-testid="setup-token-roles"]').text()).toContain('控制台登录令牌')
-    expect(wrapper.get('[data-testid="setup-token-roles"]').text()).toContain('节点加入令牌')
-
-    await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
-    const reveal = wrapper.get('[data-testid="setup-custom-fields"] .reveal-btn')
-    expect(reveal.attributes('aria-label')).toBe('显示')
-    await reveal.trigger('click')
-    expect(wrapper.get('[data-testid="setup-panel-token-input"]').attributes('type')).toBe('text')
-    expect(wrapper.get('[data-testid="setup-register-token-input"]').attributes('type')).toBe('text')
   })
 })

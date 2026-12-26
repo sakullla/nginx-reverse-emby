@@ -40,6 +40,9 @@ export function auditActionLabel(action, t) {
 
 export function auditResultLabel(result, t) {
   const normalized = String(result || '').toLowerCase()
+  if (['allowed', 'ok'].includes(normalized)) return t('telegramCenter.audit.results.succeeded')
+  if (normalized === 'rejected') return t('telegramCenter.audit.results.denied')
+  if (normalized === 'error') return t('telegramCenter.audit.results.failed')
   const key = `telegramCenter.audit.results.${normalized}`
   const translated = t(key)
   return translated !== key ? translated : (result || '-')
@@ -231,19 +234,12 @@ export function buildBindingPayload(form, { t } = {}) {
 export function summarizeAuditMetadata(metadata) {
   if (!metadata || typeof metadata !== 'object') return ''
   const parts = []
-  const priorityKeys = ['command', 'action', 'chat_id', 'chat_type', 'role', 'service_id', 'client_id', 'code', 'reason', 'duration_ms']
-  const seen = new Set()
-  for (const key of priorityKeys) {
-    if (metadata[key] !== undefined && metadata[key] !== null && metadata[key] !== '') {
-      parts.push(`${key}=${String(metadata[key])}`)
-      seen.add(key)
-    }
-  }
-  for (const [key, value] of Object.entries(metadata)) {
-    if (seen.has(key) || value === undefined || value === null || value === '') continue
-    if (parts.length >= 6) break
-    const formatted = typeof value === 'object' ? JSON.stringify(value) : String(value)
-    parts.push(`${key}=${formatted}`)
+  const keys = ['command', 'action', 'chat_id', 'chat_type', 'role', 'service_id', 'client_id', 'reason', 'duration_ms']
+  for (const key of keys) {
+    const value = metadata[key]
+    if (value == null || value === '' || typeof value === 'object') continue
+    const display = key === 'command' ? String(value).trim().split(/\s+/)[0] : value
+    parts.push(key + '=' + display)
   }
   return parts.join(' · ')
 }

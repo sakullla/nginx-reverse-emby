@@ -5,15 +5,48 @@
       to="/services"
       variant="ghost"
       size="sm"
-      style="align-self: flex-start"
+      style="justify-self: start"
       data-testid="agents-resume-publish"
     >
       <span class="i-ph-arrow-left" aria-hidden="true"></span>
       {{ t('serviceWizard.backToServices') }}
     </BaseButton>
-    <PageHeader :title="t('agents.page.title')">
-      <template #description>
-        <span data-testid="agents-subtitle">{{ subtitleText }}</span>
+    <PageHeader :title="t('agents.page.title')" compact inline-actions>
+      <template #badge>
+        <a
+          class="agents-page__docs-link"
+          :href="DOC_LINKS.agents"
+          target="_blank"
+          rel="noopener"
+          :aria-label="t('agents.page.docs')"
+          :title="t('agents.page.docs')"
+        >
+          <span class="i-ph-book-open" aria-hidden="true" />
+        </a>
+      </template>
+      <template v-if="data && !noAgentsAtAll" #description>
+        <span class="agents-page__counts" data-testid="agents-subtitle">
+          {{ subtitleText }}
+          <span v-if="upgradeCount && !statusFilter" class="agents-page__upgrade-link" data-testid="agents-upgrade-banner">
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              class="agents-page__upgrade"
+              :title="upgradeBannerNodesText || t('agents.upgrade.openGuide')"
+              :aria-label="t('agents.upgrade.openGuide')"
+              aria-describedby="agents-upgrade-description"
+              data-testid="agents-upgrade-guide-btn"
+              @click="upgradeGuideOpen = true"
+            >
+              {{ t('agents.page.subtitleUpgradeSuffix', { count: upgradeCount }) }}
+              <span class="i-ph-caret-right" aria-hidden="true" />
+            </button>
+            <span id="agents-upgrade-description" class="visually-hidden">
+              {{ t('agents.upgrade.bannerTitle', { count: upgradeTotal }) }}
+              <span data-testid="agents-upgrade-banner-nodes">{{ upgradeBannerNodesText }}</span>
+            </span>
+          </span>
+        </span>
       </template>
       <template #actions>
         <BaseIconButton
@@ -23,21 +56,10 @@
           :title="isFetching ? t('agents.page.refreshing') : t('agents.page.refreshTitle')"
           @click="refreshAgents"
         >
-          <span class="i-ph-arrow-clockwise" :class="{ 'agents-page__spin': isFetching }" aria-hidden="true"></span>
+          <span class="i-ph-arrow-clockwise" :class="{ 'agents-page__spin': isFetching }" aria-hidden="true" />
         </BaseIconButton>
-        <BaseButton
-          variant="ghost"
-          class="agents-page__docs-link"
-          :href="DOC_LINKS.agents"
-          target="_blank"
-          rel="noopener"
-          :title="t('agents.page.docs')"
-        >
-          <span class="i-ph-book-open" aria-hidden="true"></span>
-          <span class="agents-page__btn-text">{{ t('agents.page.docs') }}</span>
-        </BaseButton>
-        <BaseButton variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
-          <span class="i-ph-plus" aria-hidden="true"></span>
+        <BaseButton v-if="!noAgentsAtAll" variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
+          <span class="i-ph-plus" aria-hidden="true" />
           {{ t('agents.page.addNode') }}
         </BaseButton>
       </template>
@@ -45,57 +67,8 @@
 
     <OperationStatusList />
 
-    <BeginnerTip
-      v-if="!isError && !noAgentsAtAll"
-      badge
-      dismissible
-      storage-key="nre.tip.agents.localVsRemote"
-      icon="i-ph-hard-drives"
-      tone="accent"
-      :title="t('agents.page.beginnerTipTitle')"
-      :description="t('agents.page.beginnerTipDesc')"
-      data-testid="agents-beginner-tip"
-    >
-      <template #actions>
-        <BaseButton variant="secondary" size="sm" data-testid="agents-tip-publish" @click="router.push('/services/new')">
-          <span class="i-ph-rocket-launch" aria-hidden="true"></span>
-          {{ t('agents.page.beginnerTipPublishCta') }}
-        </BaseButton>
-        <BaseButton variant="ghost" size="sm" data-testid="agents-tip-join" @click="openJoinModal">
-          <span class="i-ph-plus" aria-hidden="true"></span>
-          {{ t('agents.page.beginnerTipAddRemoteCta') }}
-        </BaseButton>
-      </template>
-    </BeginnerTip>
-
-    <BaseCallout
-      v-if="needsUpgradeAgents.length && !upgradeNoticeDismissed"
-      tone="warning"
-      compact
-      dismissible
-      class="agents-page__upgrade"
-      data-testid="agents-upgrade-banner"
-      :title="t('agents.upgrade.bannerTitle', { count: upgradeTotal })"
-      @dismiss="dismissUpgradeNotice"
-    >
-      <p data-testid="agents-upgrade-banner-nodes">{{ upgradeBannerNodesText }}</p>
-      <template #actions>
-        <BaseButton variant="secondary" size="sm" data-testid="agents-upgrade-guide-btn" @click="upgradeGuideOpen = true">
-          {{ t('agents.upgrade.openGuide') }}
-        </BaseButton>
-        <BaseButton
-          v-if="upgradeTotal === 1 && needsUpgradeAgents.length === 1"
-          variant="ghost"
-          size="sm"
-          data-testid="agents-upgrade-view-node"
-          @click="router.push(`/agents/${needsUpgradeAgents[0].id}`)"
-        >
-          {{ t('agents.upgrade.viewNode') }}
-        </BaseButton>
-      </template>
-    </BaseCallout>
-
     <AgentFilterBar
+      v-if="!noAgentsAtAll"
       v-model:view="view"
       v-model:search-query="searchQuery"
       v-model:status-filter="statusFilter"
@@ -112,11 +85,12 @@
       <template #actions>
         <BaseButton
           v-if="canBulk"
-          variant="secondary"
+          variant="ghost"
           class="agents-page__bulk-toggle"
           :class="{ 'is-active': bulkMode }"
           :aria-pressed="bulkMode ? 'true' : 'false'"
           :title="t('agents.page.bulkTitle')"
+          :aria-label="bulkMode ? t('agents.page.exitBulk') : t('agents.page.bulkTitle')"
           data-testid="agents-bulk-toggle"
           @click="toggleBulkMode"
         >
@@ -169,27 +143,14 @@
       class="agent-grid"
       data-testid="agent-monitor-grid"
     >
-      <div
+      <AgentMonitorCard
         v-for="agent in pagedAgents"
         :key="agent.id"
-        class="agent-grid__item"
-        :class="{ 'agent-grid__item--selected': bulkMode && bulk.isSelected(String(agent.id)) }"
-      >
-        <label v-if="bulkMode" class="agent-grid__select" @click.stop>
-          <input
-            type="checkbox"
-            class="agent-grid__checkbox"
-            :aria-label="t('agents.page.selectNodeAria', { name: agent.name })"
-            :checked="bulk.isSelected(String(agent.id))"
-            @change="onSelectAgent(agent)"
-          />
-          <span>{{ t('agents.page.selectShort') }}</span>
-        </label>
-        <AgentMonitorCard
-          :agent="agent"
-          @details="agent => (bulkMode ? onSelectAgent(agent) : router.push(`/agents/${agent.id}`))"
-        />
-      </div>
+        :agent="agent"
+        :selectable="bulkMode"
+        :selected="bulkMode && bulk.isSelected(String(agent.id))"
+        @details="bulkMode ? onSelectAgent(agent) : router.push(`/agents/${agent.id}`)"
+      />
     </transition-group>
 
     <ListPagination
@@ -248,15 +209,17 @@
       :message="t('agents.page.deleteMessage')"
       :name="deletingAgent?.name"
       :confirm-text="t('agents.page.deleteConfirm')"
-      :loading="deleteAgent.isPending?.value"
+      :loading="deleting"
+      :error="deleteError"
       @confirm="confirmDelete"
-      @cancel="deletingAgent = null"
+      @cancel="cancelDelete"
     />
 
     <DeleteConfirmDialog
       :show="bulkDeleteOpen"
       :title="t('agents.page.bulkDeleteTitle')"
       :message="t('agents.page.bulkDeleteMessage', { count: bulk.selectedCount.value })"
+      :name="bulkDeleteOpen ? selectedAgentsList().map(item => item.name || item.id).join(', ') : ''"
       :confirm-text="t('agents.page.deleteConfirm')"
       :loading="bulkBusy"
       :error="bulkDeleteError"
@@ -270,7 +233,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
-import { useDeleteAgent } from '../hooks/useAgents'
+import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
+import { canDeleteAgent, connectedAgentCount } from '../utils/agentHelpers.js'
 import { useAgentsPage } from '../hooks/useAgentsPage'
 import { tagFilterOptions } from '../hooks/useListTagFacets'
 import { tagFacetEntries } from '../api/listContracts.js'
@@ -287,9 +251,7 @@ import { isAgentNeedsUpgrade } from '../components/agent/agentUpgrade.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import BaseButton from '../components/base/BaseButton.vue'
-import BaseCallout from '../components/base/BaseCallout.vue'
 import BaseIconButton from '../components/base/BaseIconButton.vue'
-import BeginnerTip from '../components/base/BeginnerTip.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
@@ -335,7 +297,7 @@ const { data, isLoading, isError, isFetching, refetch } = useAgentsPage({
   facets: ['tags'],
   refetchInterval: 10_000,
 })
-const deleteAgent = useDeleteAgent()
+const { deletingAgent, deleting, deleteError, startDelete, cancelDelete, confirmDelete } = useAgentDeletion()
 
 const monitorStreamEnabled = ref(false)
 const { data: monitorAgents, active: monitorStreamActive } = useAgentMonitorStream({ enabled: monitorStreamEnabled })
@@ -375,7 +337,7 @@ watch(() => Math.ceil(filteredTotal.value / AGENT_PAGE_SIZE), (totalPages) => {
   if (data.value && page.value > totalPages) page.value = Math.max(1, totalPages)
 })
 
-// ---- Needs-upgrade notice (dismissible for the session per affected count) ----
+// Upgrade guidance is linked from the list counts.
 // The server counts nodes that need an upgrade; their names come from one
 // small status=upgrade page, fetched only when there is any.
 const upgradeCount = computed(() => Number(counts.value.upgrade) || 0)
@@ -383,7 +345,7 @@ const { data: upgradeData } = useAgentsPage({
   page: 1,
   pageSize: 100,
   status: 'upgrade',
-  enabled: computed(() => upgradeCount.value > 0),
+  enabled: computed(() => upgradeCount.value > 0 && !statusFilter.value),
 })
 const needsUpgradeAgents = computed(() => {
   if (!upgradeCount.value) return []
@@ -391,31 +353,7 @@ const needsUpgradeAgents = computed(() => {
 })
 // The server count; the loaded page (≤100) only supplies names and links.
 const upgradeTotal = computed(() => Math.max(upgradeCount.value, needsUpgradeAgents.value.length))
-const UPGRADE_NOTICE_KEY = 'nre_agents_upgrade_notice_dismissed'
 const upgradeGuideOpen = ref(false)
-const upgradeNoticeDismissedCount = ref(readDismissedCount())
-
-function readDismissedCount() {
-  try {
-    return Number(sessionStorage.getItem(UPGRADE_NOTICE_KEY)) || 0
-  } catch {
-    return 0
-  }
-}
-
-const upgradeNoticeDismissed = computed(() => (
-  upgradeNoticeDismissedCount.value > 0 && upgradeNoticeDismissedCount.value === upgradeTotal.value
-))
-
-function dismissUpgradeNotice() {
-  upgradeNoticeDismissedCount.value = upgradeTotal.value
-  try {
-    sessionStorage.setItem(UPGRADE_NOTICE_KEY, String(upgradeTotal.value))
-  } catch {
-    // Storage unavailable: dismissal lasts for this page only.
-  }
-}
-
 const upgradeBannerNodesText = computed(() => {
   const list = needsUpgradeAgents.value
   if (!list.length) return ''
@@ -439,9 +377,9 @@ const bulkDeleteError = ref('')
 const bulkActions = computed(() => [
   { id: 'delete', label: t('agents.page.bulkDeleteAction'), variant: 'danger-soft' },
 ])
-const pageAgentIds = computed(() => pagedAgents.value.map((agent) => String(agent.id)))
+const pageAgentIds = computed(() => pagedAgents.value.filter(canDeleteAgent).map((agent) => String(agent.id)))
 const bulk = useBulkSelection(pageAgentIds)
-const canBulk = computed(() => hasResult.value)
+const canBulk = computed(() => pageAgentIds.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
@@ -458,11 +396,13 @@ function exitBulkMode() {
 }
 
 function onSelectAgent(agent) {
-  if (!bulkMode.value || !agent?.id) return
+  if (!bulkMode.value || bulkBusy.value || !canDeleteAgent(agent)) return
   bulk.toggle(String(agent.id))
 }
 
 watch([listParams, view, page], () => {
+  if (bulkBusy.value) return
+  closeBulkDelete()
   bulk.clear()
   bulkDeleteError.value = ''
 })
@@ -471,7 +411,10 @@ watch(pageAgentIds, (ids) => {
   if (bulkBusy.value || !bulk.hasSelection.value) return
   const visible = new Set(ids)
   const kept = bulk.selectedList.value.filter((id) => visible.has(id))
-  if (kept.length !== bulk.selectedCount.value) bulk.setSelection(kept)
+  if (kept.length !== bulk.selectedCount.value) {
+    bulk.setSelection(kept)
+    closeBulkDelete()
+  }
 })
 
 watch(canBulk, (available) => {
@@ -518,10 +461,10 @@ function closeBulkDelete() {
 
 async function confirmBulkDelete() {
   const targets = selectedAgentsList()
-  if (!targets.length || bulkBusy.value) return
+  if (!bulkDeleteOpen.value || !targets.length || bulkBusy.value) return
   bulkDeleteError.value = ''
   const result = await executeBulk(targets, (agent) => {
-    if (agent.is_local) {
+    if (!canDeleteAgent(agent)) {
       throw new Error(t('agents.page.localNodeCannotDelete'))
     }
     return apiDeleteAgent(agent.id)
@@ -532,7 +475,7 @@ async function confirmBulkDelete() {
     bulkDeleteError.value = summary
     return
   }
-  bulkDeleteOpen.value = false
+  exitBulkMode()
   messageStore.success(summary)
 }
 
@@ -541,21 +484,16 @@ const subtitleText = computed(() => {
   const params = {
     total: Number(counts.value.all) || 0,
     shown: filteredTotal.value,
-    online: Number(counts.value.online) || 0,
+    online: connectedAgentCount(counts.value) ?? 0,
   }
-  const base = hasActiveFilters.value
+  return hasActiveFilters.value
     ? t('agents.page.subtitleFiltered', params)
     : t('agents.page.subtitleTotal', params)
-  if (upgradeCount.value > 0) {
-    return `${base}${t('agents.page.subtitleUpgradeSuffix', { count: upgradeCount.value })}`
-  }
-  return base
 })
 
 // ---- Join / edit / delete ----
 const showJoinModal = ref(false)
 const editingAgent = ref(null)
-const deletingAgent = ref(null)
 const joinModalMounted = ref(false)
 
 function openJoinModal() {
@@ -563,34 +501,74 @@ function openJoinModal() {
   showJoinModal.value = true
 }
 
+defineExpose({ startCreate: openJoinModal })
+
 function startEdit(agent) {
   editingAgent.value = agent
 }
 
-function startDelete(agent) {
-  deletingAgent.value = agent
-}
-
-function confirmDelete() {
-  if (deletingAgent.value) {
-    deleteAgent.mutate(deletingAgent.value.id)
-  }
-  deletingAgent.value = null
-}
 </script>
 
 <style scoped>
 .agents-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
   margin: 0 auto;
-  animation: fadeInUp var(--duration-normal) var(--ease-default) both;
 }
 
 .agents-page :deep(.page-header) {
   margin-bottom: 0;
 }
+
+.agents-page__docs-link {
+  display: inline-grid;
+  place-items: center;
+  color: var(--color-text-tertiary);
+  font-size: 1rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-sm);
+}
+
+.agents-page__docs-link:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-primary);
+}
+
+.agents-page__counts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.agents-page__upgrade-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.agents-page__upgrade {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-1) 0;
+  margin-block: calc(-1 * var(--space-1));
+  font: inherit;
+  font-weight: var(--font-medium);
+  color: var(--color-warning-text);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.agents-page__upgrade:hover { text-decoration: underline; }
 
 .agents-page__spin {
   animation: agents-page-spin 0.9s linear infinite;
@@ -620,7 +598,7 @@ function confirmDelete() {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: var(--space-4);
-  align-items: start;
+  align-items: stretch;
 }
 
 @media (min-width: 1280px) {
@@ -629,45 +607,16 @@ function confirmDelete() {
   }
 }
 
-.agent-grid__item {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-1-5);
-  width: 100%;
-  min-width: 0;
-}
-
-.agent-grid__item--selected {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-  border-radius: var(--radius-card);
-}
-
-.agent-grid__select {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-0-5) var(--space-1);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  user-select: none;
-}
-
-.agent-grid__checkbox {
-  width: 1rem;
-  height: 1rem;
-  accent-color: var(--color-primary);
-  cursor: pointer;
-}
-
 .agents-page--bulk-active {
   padding-bottom: 4.5rem;
 }
 
 @media (max-width: 640px) {
+  .agents-page { gap: var(--space-3); }
+  .agents-page__bulk-toggle { width: 2.5rem; padding-inline: 0; }
+  .agents-page__bulk-toggle > span:first-child { font-size: 1.125rem; }
+  .agents-page__upgrade { padding-block: var(--space-2); margin-block: calc(-1 * var(--space-2)); }
+
   .agents-page__btn-text {
     display: none;
   }

@@ -1,25 +1,39 @@
 <template>
-  <div class="copy-field" :class="{ 'copy-field--inline': inline, 'copy-field--mono': mono }">
-    <span class="copy-field__value" :title="displayValue">{{ displayValue }}</span>
+  <div class="copy-field" :class="{ 'copy-field--inline': inline, 'copy-field--mono': mono, 'copy-field--manual': state === 'error' }">
+    <textarea
+      v-if="state === 'error'"
+      ref="manualField"
+      class="copy-field__manual"
+      readonly
+      rows="2"
+      :value="text"
+      :aria-label="label || t('ui.copy.failed')"
+      spellcheck="false"
+      @focus="$event.target.select()"
+      @keydown.esc.prevent.stop="cancelManual"
+      @click.stop
+    ></textarea>
+    <span v-else class="copy-field__value" :title="displayValue">{{ displayValue }}</span>
     <button
+      ref="copyButton"
       type="button"
       class="copy-field__button"
       :aria-label="buttonLabel"
       :title="buttonLabel"
       :disabled="!copyable"
       :data-state="state"
-      @click="copy"
+      @click.stop="copy"
     >
       <svg v-if="state === 'copied'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7" /></svg>
       <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
     </button>
-    <span class="visually-hidden" aria-live="polite">{{ announcement }}</span>
+    <span :class="state === 'error' ? 'copy-field__hint' : 'visually-hidden'" aria-live="polite">{{ announcement }}</span>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
-import { copyText, isCopyableText } from '../../utils/clipboard.js'
+import { computed, nextTick, ref } from 'vue'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
@@ -33,11 +47,11 @@ const props = defineProps({
 const emit = defineEmits(['copied', 'error'])
 const { t } = useI18n()
 
-const state = ref('idle')
-let resetTimer = null
+const manualField = ref(null)
+const copyButton = ref(null)
 
 const text = computed(() => (props.value === null || props.value === undefined ? '' : String(props.value)))
-const copyable = computed(() => isCopyableText(text.value))
+const { copyable, state, copy: copyValue, reset } = useCopyFeedback(text)
 const displayValue = computed(() => (copyable.value ? text.value : props.placeholder))
 const buttonLabel = computed(() => {
   if (state.value === 'copied') return t('ui.copy.copied')
@@ -50,20 +64,24 @@ const announcement = computed(() => {
 })
 
 async function copy() {
-  if (!copyable.value) return
-  const result = await copyText(text.value)
-  clearTimeout(resetTimer)
-  if (result?.ok) {
-    state.value = 'copied'
-    emit('copied', text.value)
+  const result = await copyValue()
+  if (!result || result.value !== text.value) return
+  if (result.ok) {
+    emit('copied', result.value)
   } else {
-    state.value = 'error'
-    emit('error', result?.error)
+    emit('error', result.error)
+    await nextTick()
+    if (document.activeElement === copyButton.value || document.activeElement === document.body) {
+      manualField.value?.focus({ preventScroll: true })
+      manualField.value?.select()
+    }
   }
-  resetTimer = setTimeout(() => { state.value = 'idle' }, 1600)
 }
 
-onBeforeUnmount(() => clearTimeout(resetTimer))
+function cancelManual() {
+  reset()
+  copyButton.value?.focus({ preventScroll: true })
+}
 </script>
 
 <style scoped>
@@ -89,6 +107,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 }
 
 .copy-field__value {
+  user-select: all;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -135,5 +154,37 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 .copy-field__button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.copy-field--manual {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.copy-field__manual {
+  width: 100%;
+  resize: vertical;
+  min-width: 0;
+  padding: var(--space-1-5);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
+  color: var(--color-text-primary);
+  font: var(--text-xs)/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.copy-field__hint {
+  grid-column: 1 / -1;
+  font-size: var(--text-xs);
+  color: var(--color-warning);
+  white-space: normal;
+}
+@media (pointer: coarse) {
+  .copy-field__button { min-width: 2.25rem; min-height: 2.25rem; }
+  .copy-field__manual { font-size: 1rem; }
 }
 </style>

@@ -5,8 +5,32 @@
     :class="{ 'traffic-trend-chart--loading': loading }"
     :style="hostStyle"
   >
+    <div
+      v-if="asTable && hasData && !loading"
+      class="traffic-trend-chart__data"
+      tabindex="0"
+      role="region"
+      :aria-label="t('overview.traffic.table')"
+    >
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{{ t('overview.traffic.period') }}</th>
+            <th v-for="column in series" :key="column.name" scope="col">{{ column.name }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in dataRows" :key="row.key">
+            <th scope="row">{{ row.label }}</th>
+            <td v-for="(value, columnIndex) in row.values" :key="columnIndex" :title="value == null ? undefined : value + ' B'">
+              {{ formatChartBytes(value) || '—' }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
     <apexchart
-      v-if="hasData && !loading && canRender"
+      v-else-if="hasData && !loading && canRender && (explicitHeight || measured)"
       :key="chartKey"
       type="area"
       :options="chartOptions"
@@ -15,13 +39,13 @@
       width="100%"
     />
     <div
-      v-else-if="loading || !hasData"
+      v-else
       class="traffic-trend-chart__empty"
-      :data-testid="loading ? 'traffic-trend-loading' : 'traffic-trend-empty'"
-      :role="loading ? 'status' : undefined"
-      :aria-live="loading ? 'polite' : undefined"
+      :data-testid="loading || hasData ? 'traffic-trend-loading' : 'traffic-trend-empty'"
+      :role="loading || hasData ? 'status' : undefined"
+      :aria-live="loading || hasData ? 'polite' : undefined"
     >
-      <span v-if="loading" class="traffic-trend-chart__empty-text">加载中…</span>
+      <span v-if="loading || hasData" class="traffic-trend-chart__empty-text">{{ t('common.loading') }}</span>
       <EmptyState
         v-else
         compact
@@ -42,18 +66,20 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { formatBytes } from '../../utils/trafficStats.js'
-import { locale } from '../../i18n'
+import { formatBytes, formatTrafficPeriod } from '../../utils/trafficStats.js'
+import { useI18n } from '../../i18n'
 import EmptyState from '../base/EmptyState.vue'
 
 const SHORT_EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 defineOptions({ name: 'TrafficTrendChart' })
+const { locale, t } = useI18n()
 
 const DEFAULT_CHART_HEIGHT = 260
 const MIN_OBSERVED_HEIGHT = 120
 
 const props = defineProps({
+  asTable: { type: Boolean, default: false },
   deferUntilVisible: { type: Boolean, default: false },
   points: { type: Array, default: () => [] },
   /**
@@ -86,7 +112,12 @@ const canRender = ref(!props.deferUntilVisible || typeof IntersectionObserver !=
 let visibilityObserver
 let deferRenderHandle = null
 const observedHeight = ref(0)
+const observedWidth = ref(0)
 let resizeObserver = null
+// The chart wrapper defers its first render until the next tick. Mounting
+// at the fallback height and immediately changing its key leaves that render
+// pointing at a detached element when the user switches tabs.
+const measured = ref(typeof ResizeObserver !== 'function')
 
 function parseExplicitHeight(value) {
   if (value == null || value === '') return null
@@ -117,6 +148,7 @@ function readHostHeight() {
 
 function syncObservedHeight() {
   const next = readHostHeight()
+  observedWidth.value = rootEl.value?.clientWidth || 0
   if (next > 0) {
     observedHeight.value = next
   }
@@ -152,6 +184,9 @@ onMounted(() => {
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent', 'class'] })
   }
   if (!canRender.value) {
+    // The shell scrolls its own main element. Start drawing a little before
+    // the chart reaches the screen so it is ready during a fast scroll.
+    const scrollRoot = rootEl.value?.closest('main')
     visibilityObserver = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
         visibilityObserver.disconnect()
@@ -164,10 +199,11 @@ onMounted(() => {
           canRender.value = true
         }
       }
-    })
+    }, { root: scrollRoot, rootMargin: '420px 0px' })
     visibilityObserver.observe(rootEl.value)
   }
   syncObservedHeight()
+  measured.value = true
   if (typeof ResizeObserver !== 'function' || !rootEl.value) return
   resizeObserver = new ResizeObserver(() => {
     syncObservedHeight()
@@ -376,7 +412,7 @@ const series = computed(() => {
     return categorySeries.value.map((item) => {
       const aligned = alignToBuckets(bucketStarts.value, item.points || [])
       return {
-        name: item.name || item.category || '系列',
+        name: item.name || item.category || t('overview.traffic.categoryFallback'),
         data: aligned.map((point) => point?.accounted_bytes ?? null)
       }
     })
@@ -418,11 +454,31 @@ const series = computed(() => {
   return datasets
 })
 
+const dataRows = computed(() => labelSourcePoints.value.map((point, index) => ({
+  key: bucketStarts.value[index],
+  label: formatTrafficPeriod(point, props.granularity) || '—',
+  values: series.value.map(item => item.data[index])
+})).reverse())
+
+// Apex measures categorical labels against every single data point. Space
+// the labels independently so the first and latest periods remain legible.
+const tickIndices = computed(() => {
+  const last = labels.value.length - 1
+  if (last <= 0) return new Set([0])
+  const room = Math.max(1, (observedWidth.value || 620) - 98)
+  const spacing = props.granularity === 'hour' ? 48 : 60
+  const stride = Math.ceil(spacing * last / room)
+  const intervals = Math.max(1, Math.floor(last / stride))
+  return new Set(Array.from({ length: intervals + 1 }, (_, i) => Math.round(i * last / intervals)))
+})
+
 // `token` is the theme chart colour token. Outside a themed document (no
 // computed value) the token reference itself is used, so no colour is hard-coded.
 const seriesStyles = {
   '用量': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
   Usage: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  '服务': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  Services: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
   RX: { token: '--color-chart-2', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
   TX: { token: '--color-chart-3', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
   '上期': { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
@@ -446,11 +502,14 @@ const chartSeriesStyles = computed(() => {
 })
 
 const chartOptions = computed(() => {
+  const narrow = observedWidth.value > 0 && observedWidth.value < 430
+  const ticks = tickIndices.value
   return {
     chart: {
       type: 'area',
       toolbar: { show: false },
       animations: { enabled: false },
+      parentHeightOffset: 0,
       fontFamily: 'inherit',
       foreColor: 'var(--color-text-secondary)'
     },
@@ -467,42 +526,54 @@ const chartOptions = computed(() => {
     dataLabels: { enabled: false },
     legend: {
       position: 'top',
+      horizontalAlign: 'left',
       fontSize: '12px',
-      markers: { width: 12, height: 12, radius: 2 }
+      itemMargin: { horizontal: 8, vertical: 2 },
+      markers: { size: 4, strokeWidth: 0, offsetX: -2 }
     },
     tooltip: {
       shared: true,
       intersect: false,
+      x: {
+        formatter: (value, options) => {
+          const point = labelSourcePoints.value[options?.dataPointIndex]
+          return formatTrafficPeriod(point, props.granularity) || value
+        }
+      },
       y: {
         formatter: formatChartBytes
       }
     },
     xaxis: {
-      categories: labels.value,
+      categories: labels.value.map((label, index) => ticks.has(index) ? label : ''),
       tooltip: { enabled: false },
       labels: {
         style: { fontSize: '11px' },
-        rotate: labels.value.length > 12 ? -45 : 0,
-        rotateAlways: labels.value.length > 12,
-        hideOverlappingLabels: true
+        rotate: 0,
+        trim: false,
+        hideOverlappingLabels: false
       },
       axisBorder: { show: false },
       axisTicks: { show: false }
     },
     yaxis: {
+      tickAmount: narrow ? 3 : 4,
+      min: 0,
       labels: {
         style: { fontSize: '11px' },
+        offsetX: -5,
         formatter: formatChartBytes
       }
     },
     grid: {
       borderColor: 'var(--color-border-subtle)',
-      strokeDashArray: 0,
+      strokeDashArray: 3,
+      padding: { top: 0, right: 6, left: 5, bottom: 0 },
       xaxis: { lines: { show: false } }
     },
     markers: {
-      size: 0,
-      hover: { size: 0 }
+      size: labels.value.length === 1 ? 4 : 0,
+      hover: { size: 4 }
     }
   }
 })
@@ -556,4 +627,38 @@ const chartOptions = computed(() => {
   font-size: 0.875rem;
   color: var(--color-text-muted);
 }
+
+.traffic-trend-chart__data {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-md);
+}
+
+.traffic-trend-chart__data:focus-visible { outline-offset: -2px; }
+.traffic-trend-chart__data table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: right;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.traffic-trend-chart__data :is(th, td) {
+  padding: var(--space-2-5) var(--space-2);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.traffic-trend-chart__data th { font-weight: var(--font-medium); }
+.traffic-trend-chart__data thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-bg-sunken);
+  color: var(--color-text-secondary);
+}
+.traffic-trend-chart__data tr > th:first-child { position: sticky; left: 0; text-align: left; }
+.traffic-trend-chart__data thead th:first-child { z-index: 2; }
+.traffic-trend-chart__data tbody th { background: var(--color-bg-surface); color: var(--color-text-secondary); }
+.traffic-trend-chart__data tbody tr:hover :is(th, td) { background: var(--color-bg-hover); }
 </style>

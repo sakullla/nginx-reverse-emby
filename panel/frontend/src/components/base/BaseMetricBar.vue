@@ -7,7 +7,7 @@
         <span v-if="hasPercent" class="base-metric-bar__percent">{{ percentLabel }}</span>
       </div>
     </div>
-    <div class="base-metric-bar__track">
+    <div v-if="hasPercent" class="base-metric-bar__track">
       <div
         class="base-metric-bar__fill"
         :class="`base-metric-bar__fill--${safeTone}`"
@@ -91,7 +91,7 @@ const formattedValue = computed(() => {
 
 .base-metric-bar__value {
   font-size: var(--text-sm);
-  font-weight: var(--font-bold);
+  font-weight: var(--font-medium);
   color: var(--color-text-primary);
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -102,14 +102,14 @@ const formattedValue = computed(() => {
 .base-metric-bar__percent {
   flex-shrink: 0;
   font-size: var(--text-xs);
-  font-weight: 650;
+  font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
 
 .base-metric-bar__track {
-  height: 6px;
+  height: 5px;
   background: var(--color-bg-subtle);
   border-radius: var(--radius-full);
   overflow: hidden;
@@ -120,7 +120,6 @@ const formattedValue = computed(() => {
   border-radius: var(--radius-full);
   transition: width var(--duration-slow) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default);
-  min-width: 2px;
 }
 
 .base-metric-bar__fill--success {

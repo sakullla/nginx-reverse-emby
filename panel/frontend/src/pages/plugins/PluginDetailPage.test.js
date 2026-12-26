@@ -44,7 +44,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 'official.waf' }, query: mocks.routeQuery }),
   useRouter: () => ({ push: mocks.push, replace: mocks.replace })
 }))
-vi.mock('../../utils/clipboard.js', () => ({ copyText: mocks.copyText }))
+vi.mock('../../utils/clipboard.js', async importOriginal => ({ ...await importOriginal(), copyText: mocks.copyText }))
 vi.mock('../../api', () => ({
   // Nodes resolve through /agents/options over the test fleet (listFleet).
   fetchAgentOptions: async (params) => {
@@ -269,6 +269,7 @@ async function openTab(wrapper, tabId) {
   await flushPromises()
   if (tabId === 'nodes') return wrapper.get('[data-test="plugin-agent-status-panel"]')
   if (tabId === 'logs') return wrapper.get('[data-test="plugin-logs-panel"]')
+  if (tabId === 'audit') return wrapper.get('[data-test="plugin-audit-panel"]')
   if (tabId === 'maintenance') return wrapper.get('[data-test="plugin-maintenance-panel"]')
   return wrapper.get('[data-test="plugin-overview-panel"]')
 }
@@ -290,10 +291,9 @@ function firstScreenButtons(wrapper) {
   })
 }
 
-function expectMaintenanceOnlyInMaintenanceTab(wrapper, { allowUninstall = false, expectAgentStatus = true } = {}) {
+function expectMaintenanceOnlyInMaintenanceTab(wrapper, { expectAgentStatus = true } = {}) {
   const screen = firstScreenText(wrapper)
-  const hidden = allowUninstall ? maintenanceLabels.filter((label) => label !== '卸载') : maintenanceLabels
-  for (const label of hidden) {
+  for (const label of maintenanceLabels) {
     expect(firstScreenButtons(wrapper).some((button) => button.text() === label)).toBe(false)
   }
   expect(screen).not.toContain('导出脱敏诊断')
@@ -378,6 +378,48 @@ describe('PluginDetailPage', () => {
     }
   })
 
+  it('keeps the chosen instance while a poll completes and accepts a single confirmation', async () => {
+    vi.useFakeTimers()
+    try {
+      const original = makeDetail({ instances: [makeInstance({ id: 'waf-a', bindings: [] })] })
+      const wrapper = await mountPage(original)
+      let resolvePoll
+      mocks.fetchPluginDetail.mockImplementationOnce(() => new Promise(resolve => { resolvePoll = resolve }))
+      await vi.advanceTimersByTimeAsync(5000)
+      await wrapper.get('[data-test="plugin-delete-instance"]').trigger('click')
+      resolvePoll(makeDetail({ instances: [makeInstance({ id: 'new-instance', bindings: [] })] }))
+      await flushPromises()
+      const confirm = wrapper.get('.delete-dialog-confirm')
+      await Promise.all([confirm.trigger('click'), confirm.trigger('click')])
+      await flushPromises()
+      expect(mocks.deletePluginInstance).toHaveBeenCalledTimes(1)
+      expect(mocks.deletePluginInstance).toHaveBeenCalledWith('official.waf', 'waf-a')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores an older poll when manual refresh has already shown a newer version', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountPage()
+      let resolvePoll
+      mocks.fetchPluginDetail.mockImplementationOnce(() => new Promise(resolve => { resolvePoll = resolve }))
+      await vi.advanceTimersByTimeAsync(5000)
+      const fresh = makeDetail()
+      fresh.package.version = '2.7.0'
+      mocks.fetchPluginDetail.mockResolvedValueOnce(fresh)
+      await wrapper.get('[data-test="plugin-detail-refresh"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.plugin-detail-summary').text()).toContain('v2.7.0')
+      resolvePoll(makeDetail())
+      await flushPromises()
+      expect(wrapper.get('.plugin-detail-summary').text()).toContain('v2.7.0')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('retries the newest target revision when the Agent projection is stale', async () => {
     const detail = makeDetail({ agent_statuses: [{
       instance_id: 'waf-a', agent_id: 'edge-a', target_scope: 'active', runtime_state: 'failed',
@@ -404,7 +446,7 @@ describe('PluginDetailPage', () => {
     }))
     expect(wrapper.get('.page-header').text()).toContain('升级中')
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('正在升级')
-    expect(wrapper.get('.plugin-task__hint').text()).toContain('新版本正在应用到节点')
+    expect(wrapper.get('[data-test="plugin-task-center"] .plugin-task__hint').text()).toContain('新版本正在应用到节点')
     expect(wrapper.find('[data-test="plugin-task-primary"]').exists()).toBe(false)
     expect(pagePrimaryButtons(wrapper)).toHaveLength(0)
   })
@@ -415,15 +457,15 @@ describe('PluginDetailPage', () => {
     expect(wrapper.find('.page-header').exists()).toBe(true)
     expect(wrapper.find('h1').text()).toBe('WAF')
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
-    expect(wrapper.get('.plugin-task__purpose').text()).toContain('把插件部署到所选节点后即可在这些节点上使用')
+    expect(wrapper.get('.plugin-task__hint').text()).toContain('选择节点即可开始部署')
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])
-    expect(wrapper.find('[data-test="plugin-task-uninstall"]').exists()).toBe(true)
-    expect(wrapper.get('[data-test="plugin-task-uninstall"]').classes()).toContain('btn--danger-soft')
+    expect(wrapper.find('[data-test="plugin-task-uninstall"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="plugin-instances"]').exists()).toBe(false)
     expect(firstScreenText(wrapper)).not.toContain('模式')
     expect(wrapper.find('[data-test="plugin-task-center"] .declarative-field').exists()).toBe(false)
-    expectMaintenanceOnlyInMaintenanceTab(wrapper, { allowUninstall: true })
+    expectMaintenanceOnlyInMaintenanceTab(wrapper)
     expect(wrapper.get('[data-test="plugin-lifecycle-enable"]').classes()).not.toContain('btn--primary')
-    expect(wrapper.get('[data-test="plugin-lifecycle-disable"]').classes()).not.toContain('btn--primary')
+    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(false)
     const maint = await openTab(wrapper, 'maintenance')
     expect(buttonByText(maint, '回滚')?.classes() || []).not.toContain('btn--primary')
     expect(buttonByText(maint, '导出脱敏诊断')?.classes() || []).not.toContain('btn--primary')
@@ -614,7 +656,7 @@ describe('PluginDetailPage', () => {
   it('prompts for a domain when an HTTP-backend plugin is deployed but unpublished', async () => {
     const wrapper = await mountPage(unpublishedHTTPDetail())
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
-    expect(wrapper.text()).toContain('还差发布')
+    expect(wrapper.get('.plugin-task__hint').text()).toContain('填写入口域名')
     expect(wrapper.text()).not.toContain('已可用')
     expect(pagePrimaryButtons(wrapper).some((button) => button.text() === '发布到域名')).toBe(true)
     const guide = await openGuide(wrapper, '发布到域名')
@@ -661,7 +703,6 @@ describe('PluginDetailPage', () => {
     const entries = wrapper.get('[data-test="plugin-published-entries"]')
     expect(entries.text()).toContain('HTTP 入口')
     expect(entries.get('[data-test="plugin-published-entry"]').text()).toContain('https://media.example.com')
-    expect(entries.get('[data-test="plugin-published-entry"]').text()).toContain('已启用')
     expect(entries.get('[data-test="plugin-published-entry"]').text()).toContain('可访问')
     expect(entries.get('[data-test="plugin-published-entry"]').text()).toContain('Edge A')
     expect(entries.get('[data-test="plugin-published-entry"]').text()).not.toContain('edge-a')
@@ -684,7 +725,7 @@ describe('PluginDetailPage', () => {
 
   it('publishes another domain as a separate entry without requiring the rules page', async () => {
     const wrapper = await mountPage(publishedHTTPDetail())
-    await buttonByText(wrapper, '再发布一条域名').trigger('click')
+    await buttonByText(wrapper, '发布新域名').trigger('click')
     await flushPromises()
     const guide = taskGuide(wrapper)
     // Publish offers only the installed node; NodePicker disables the others.
@@ -704,7 +745,7 @@ describe('PluginDetailPage', () => {
   it('confirms deletion of one published HTTP entry without opening the rules page', async () => {
     const wrapper = await mountPage(publishedHTTPDetail())
     mocks.fetchPluginDetail.mockResolvedValue(unpublishedHTTPDetail())
-    await buttonByText(wrapper, '删除入口').trigger('click')
+    await wrapper.get('[data-test="plugin-delete-entry"]').trigger('click')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认删除入口')
     expect(wrapper.find('.delete-dialog-stub').text()).toContain('https://media.example.com')
     expect(mocks.unpublishPlugin).not.toHaveBeenCalled()
@@ -745,14 +786,14 @@ describe('PluginDetailPage', () => {
     expect(mocks.push).toHaveBeenCalledWith('/plugins')
   })
 
-  it('uninstalls an undeployed applying plugin from the task card without disabling first', async () => {
+  it('uninstalls an undeployed applying plugin from maintenance without disabling first', async () => {
     const wrapper = await mountPage(makeDetail({
       plugin: { ...makeDetail().plugin, current_lifecycle: 'applying', desired_lifecycle: 'enabled' },
       instances: [],
       published_entries: [],
       agent_statuses: []
     }))
-    const uninstall = wrapper.get('[data-test="plugin-task-uninstall"]')
+    const uninstall = (await openTab(wrapper, 'maintenance')).get('[data-test="plugin-uninstall"]')
     expect(uninstall.attributes('disabled')).toBeUndefined()
     await uninstall.trigger('click')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认卸载插件')
@@ -831,7 +872,7 @@ describe('PluginDetailPage', () => {
         makeInstance({ id: 'waf-b', targets: ['edge-b'], bindings: [], config: { mode: 'block' } })
       ]
     }))
-    await buttonByText(wrapper, '删除实例').trigger('click')
+    await wrapper.get('[data-test="plugin-delete-instance"]').trigger('click')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认删除部署实例')
     await wrapper.find('.delete-dialog-confirm').trigger('click')
     await flushPromises()
@@ -846,13 +887,13 @@ describe('PluginDetailPage', () => {
     })
     const wrapper = await mountPage(disabledDetail)
     expect(wrapper.get('[data-test="plugin-lifecycle-enable"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.get('[data-test="plugin-lifecycle-disable"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(false)
 
     mocks.fetchPluginDetail.mockResolvedValue(makeDetail())
     await wrapper.get('[data-test="plugin-lifecycle-enable"]').trigger('click')
     await flushPromises()
     expect(mocks.enablePlugin).toHaveBeenCalledWith('official.waf')
-    expect(wrapper.get('[data-test="plugin-lifecycle-enable"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="plugin-lifecycle-disable"]').attributes('disabled')).toBeUndefined()
 
     await wrapper.get('[data-test="plugin-lifecycle-disable"]').trigger('click')
@@ -874,7 +915,7 @@ describe('PluginDetailPage', () => {
     expect(mocks.disablePlugin).not.toHaveBeenCalled()
     expect(wrapper.find('.delete-dialog-stub').exists()).toBe(false)
 
-    await buttonByText(wrapper, '删除实例').trigger('click')
+    await wrapper.get('[data-test="plugin-delete-instance"]').trigger('click')
     await wrapper.find('.delete-dialog-cancel').trigger('click')
     expect(mocks.deletePluginInstance).not.toHaveBeenCalled()
 
@@ -914,12 +955,12 @@ describe('PluginDetailPage', () => {
   it('promotes lifecycle controls in header and organizes nodes, logs, and maintenance into workbench tabs', async () => {
     const wrapper = await mountPage(undeployedDetail())
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])
-    expectMaintenanceOnlyInMaintenanceTab(wrapper, { allowUninstall: true })
+    expectMaintenanceOnlyInMaintenanceTab(wrapper)
     expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(false)
 
     const nodes = await openTab(wrapper, 'nodes')
-    expect(nodes.text()).toMatch(/Agent 执行面状态/)
+    expect(nodes.text()).toMatch(/节点执行状态/)
 
     const logs = await openTab(wrapper, 'logs')
     expect(logs.text()).toMatch(/运行日志|操作时间线|生命周期/)
@@ -955,7 +996,7 @@ describe('PluginDetailPage', () => {
     const wrapper = await mountPage(undeployedDetail({ instances: [], agent_statuses: [] }))
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
     expect(deployModal(wrapper).exists()).toBe(false)
-    expectMaintenanceOnlyInMaintenanceTab(wrapper, { allowUninstall: true })
+    expectMaintenanceOnlyInMaintenanceTab(wrapper)
     const modal = await openGuide(wrapper)
     expect(modal.exists()).toBe(true)
     expect(modal.attributes('data-test')).toBe('plugin-deploy-modal')
@@ -993,7 +1034,7 @@ describe('PluginDetailPage', () => {
     mocks.actor = { permissions: ['resource.write'], visible_resource_groups: ['group-a'] }
     const unpublished = await mountPage(unpublishedHTTPDetail())
     expect(unpublished.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
-    expect(unpublished.text()).toContain('当前身份可以看懂下一步，但不能提交部署或发布')
+    expect(unpublished.text()).toContain('需要管理员权限才能部署或发布')
     const publish = buttonByText(unpublished, '发布到域名')
     expect(publish.attributes('disabled')).toBeDefined()
     await publish.trigger('click')
@@ -1003,8 +1044,8 @@ describe('PluginDetailPage', () => {
     const published = await mountPage(publishedHTTPDetail())
     expect(published.get('[data-test="plugin-published-entry"]').text()).toContain('https://media.example.com')
     expect(buttonByText(published, '修改入口')).toBeUndefined()
-    expect(buttonByText(published, '删除入口')).toBeUndefined()
-    expect(buttonByText(published, '再发布一条域名')).toBeUndefined()
+    expect(published.find('[data-test="plugin-delete-entry"]').exists()).toBe(false)
+    expect(buttonByText(published, '发布新域名')).toBeUndefined()
     const modal = await openConfigModal(published)
     expect(modal.find('[data-test="plugin-publish-needed"]').exists()).toBe(false)
     expect(modal.find('[data-test="plugin-publish-submit"]').exists()).toBe(false)
@@ -1066,7 +1107,7 @@ describe('PluginDetailPage', () => {
     mocks.actor = { permissions: ['resource.read'], visible_resource_groups: ['group-a'] }
     const undeployed = await mountPage(withHTTPBackend(undeployedDetail()))
     expect(undeployed.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
-    expect(undeployed.text()).toContain('当前身份可以看懂下一步，但不能提交部署或发布')
+    expect(undeployed.text()).toContain('需要管理员权限才能部署或发布')
     const start = buttonByText(undeployed, '开始部署')
     if (start) {
       expect(start.attributes('disabled')).toBeDefined()
@@ -1077,7 +1118,7 @@ describe('PluginDetailPage', () => {
 
     const unpublished = await mountPage(unpublishedHTTPDetail())
     expect(unpublished.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
-    expect(unpublished.text()).toContain('当前身份可以看懂下一步，但不能提交部署或发布')
+    expect(unpublished.text()).toContain('需要管理员权限才能部署或发布')
     const publish = buttonByText(unpublished, '发布到域名')
     if (publish) {
       expect(publish.attributes('disabled')).toBeDefined()
@@ -1188,12 +1229,33 @@ describe('PluginDetailPage', () => {
     }))
   })
 
+  it('opens the requested deployment once, without submitting or leaving an action in the URL', async () => {
+    mocks.routeQuery = { action: 'deploy', source: 'list' }
+    const wrapper = await mountPage(undeployedDetail())
+    expect(deployModal(wrapper).exists()).toBe(true)
+    expect(mocks.replace).toHaveBeenCalledWith({ query: { source: 'list' } })
+    expect(mocks.configurePlugin).not.toHaveBeenCalled()
+    expect(mocks.publishPlugin).not.toHaveBeenCalled()
+  })
+
+  it('ignores stale publish shortcuts and requests without deployment rights', async () => {
+    mocks.routeQuery = { action: 'publish' }
+    const first = await mountPage(undeployedDetail())
+    expect(deployModal(first).exists()).toBe(false)
+    mocks.actor = { permissions: ['resource.read'], visible_resource_groups: ['group-a'] }
+    mocks.routeQuery = { action: 'deploy' }
+    const viewer = await mountPage(undeployedDetail())
+    expect(deployModal(viewer).exists()).toBe(false)
+    expect(mocks.configurePlugin).not.toHaveBeenCalled()
+    expect(mocks.publishPlugin).not.toHaveBeenCalled()
+  })
+
   it('opens the undeployed primary action into the deploy modal instead of an inline config form', async () => {
     const wrapper = await mountPage(undeployedDetail())
     expect(deployModal(wrapper).exists()).toBe(false)
     expect(wrapper.find('[data-test="plugin-task-guide"]').exists()).toBe(false)
     expect(wrapper.find('.declarative-field').exists()).toBe(false)
-    expect(firstScreenText(wrapper)).toContain('把插件部署到所选节点后即可在这些节点上使用')
+    expect(firstScreenText(wrapper)).toContain('选择节点即可开始部署')
     expect(firstScreenText(wrapper)).toContain('还没部署')
 
     const guide = await openGuide(wrapper)
@@ -1235,7 +1297,7 @@ describe('PluginDetailPage', () => {
       { id: 'hidden', name: '隐藏组' }
     ])
     const writerPage = await mountPage(undeployedDetail())
-    expect(writerPage.text()).toContain('当前身份可以看懂下一步，但不能提交部署或发布')
+    expect(writerPage.text()).toContain('需要管理员权限才能部署或发布')
     expect(buttonByText(writerPage, '开始部署')?.attributes('disabled') || 'missing').not.toBeUndefined()
     writerPage.unmount()
 
@@ -1371,16 +1433,19 @@ describe('PluginDetailPage', () => {
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('已部署')
     expect(firstScreenButtons(wrapper).some((button) => button.text() === '编辑配置')).toBe(true)
     expect(wrapper.find('[data-test="plugin-task-center"] .declarative-field').exists()).toBe(false)
-    expect(wrapper.get('[data-test="plugin-delete-instance"]').classes()).toContain('btn--danger-soft')
+    expect(wrapper.get('[data-test="plugin-delete-instance"]').attributes('aria-label')).toBe('删除实例')
     expectMaintenanceOnlyInMaintenanceTab(wrapper)
 
     const nodes = await openTab(wrapper, 'nodes')
-    expect(nodes.text()).toContain('Agent 执行面状态')
+    expect(nodes.text()).toContain('节点执行状态')
 
     const logs = await openTab(wrapper, 'logs')
     expect(logs.text()).toMatch(/运行日志/)
-    expect(logs.text()).toContain('每次加载最近 50 条')
-    expect(logs.text()).toMatch(/生命周期操作与审计/)
+    expect(wrapper.find('[data-test="plugin-audit-panel"]').exists()).toBe(false)
+    const audit = await openTab(wrapper, 'audit')
+    expect(audit.attributes('role')).toBe('tabpanel')
+    expect(mocks.replace).toHaveBeenLastCalledWith({ query: { tab: 'audit' } })
+    expect(wrapper.find('[data-test="plugin-logs-panel"]').exists()).toBe(false)
 
     const maint = await openTab(wrapper, 'maintenance')
     expect(buttonByText(maint, '导出脱敏诊断')).toBeTruthy()
@@ -1754,7 +1819,7 @@ describe('PluginDetailPage', () => {
     }))
     expect(wrapper.get('[data-test="plugin-tab-overview"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.get('[data-test="plugin-tab-nodes"]').text()).toContain('1')
-    expect(wrapper.get('[data-test="plugin-tab-logs"]').text()).toContain('1 进行中')
+    expect(wrapper.get('[data-test="plugin-tab-audit"]').text()).toContain('1')
     expect(wrapper.get('[data-test="plugin-available-update"]').text()).toContain('可升级至 v2.0.0')
 
     await openTab(wrapper, 'nodes')
@@ -1794,6 +1859,19 @@ describe('PluginDetailPage', () => {
     expect(nodes.findAll('[data-test="plugin-agent-execution-status"]')).toHaveLength(2)
     expect(nodes.text()).toContain('Edge A')
     expect(nodes.text()).toContain('Edge B')
+  })
+
+  it('provides a manual copy field on clipboard failure without changing another entry', async () => {
+    mocks.copyText.mockResolvedValueOnce({ ok: false })
+    const wrapper = await mountPage(publishedHTTPDetail())
+    const entries = wrapper.get('[data-test="plugin-published-entries"]')
+    await entries.get('[data-test="plugin-copy-entry"]').trigger('click')
+    await flushPromises()
+    expect(entries.get('textarea[readonly]').element.value).toBe('https://media.example.com')
+    mocks.copyText.mockResolvedValueOnce({ ok: true })
+    await entries.get('[data-test="plugin-copy-entry"]').trigger('click')
+    await flushPromises()
+    expect(entries.find('textarea').exists()).toBe(false)
   })
 
   it('copies published HTTP entry URL and avoids legacy btn-* classes across workbench tabs', async () => {

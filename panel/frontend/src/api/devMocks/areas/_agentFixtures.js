@@ -150,6 +150,10 @@ if (mockScenario.allHealthy) mockAgents.forEach(makeAgentHealthy)
 mockAgents.forEach((agent, index) => {
   const rxBytes = 1024 * 1024 * (120 + index * 17)
   const txBytes = 1024 * 1024 * (48 + index * 9)
+  const memoryPercent = (index * 5 + 42) % 92
+  const diskPercent = (index * 3 + 35) % 88
+  const memoryTotal = 16 * 1024 ** 3
+  const diskTotal = 512 * 1024 ** 3
   agent.monitor = {
     id: agent.id,
     name: agent.name,
@@ -165,12 +169,12 @@ mockAgents.forEach((agent, index) => {
       cpu_usage_percent: agent.status === 'offline' ? null : (index * 7 + 18) % 86,
       cpu_used_cores: agent.status === 'offline' ? null : Number((((index * 7 + 18) % 86) / 100 * 8).toFixed(2)),
       cpu_total_cores: agent.status === 'offline' ? null : 8,
-      memory_usage_percent: agent.status === 'offline' ? null : (index * 5 + 42) % 92,
-      memory_used_bytes: agent.status === 'offline' ? null : 1024 * 1024 * 1024 * (4 + index),
-      memory_total_bytes: agent.status === 'offline' ? null : 1024 * 1024 * 1024 * 16,
-      disk_usage_percent: (index * 3 + 35) % 88,
-      disk_used_bytes: 1024 * 1024 * 1024 * (80 + index * 12),
-      disk_total_bytes: 1024 * 1024 * 1024 * 512,
+      memory_usage_percent: agent.status === 'offline' ? null : memoryPercent,
+      memory_used_bytes: agent.status === 'offline' ? null : Math.round(memoryTotal * memoryPercent / 100),
+      memory_total_bytes: agent.status === 'offline' ? null : memoryTotal,
+      disk_usage_percent: diskPercent,
+      disk_used_bytes: Math.round(diskTotal * diskPercent / 100),
+      disk_total_bytes: diskTotal,
       network: {
         rx_bytes: rxBytes,
         tx_bytes: txBytes,

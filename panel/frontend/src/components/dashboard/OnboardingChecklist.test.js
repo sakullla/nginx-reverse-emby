@@ -19,6 +19,8 @@ const onlineAgentWithServices = [
 ]
 const sampleWebService = {
   id: 11,
+  status: 'active',
+  certificate: { state: 'ready' },
   kind: 'web',
   name: 'Emby',
   entry: { frontend_url: 'https://emby.example.com' },
@@ -48,6 +50,34 @@ afterEach(() => {
 })
 
 describe('OnboardingChecklist', () => {
+  it('rechecks an unavailable node and offers templates once a node can accept the service', async () => {
+    const wrapper = mountChecklist({ agents: offlineAgentNoServices })
+    await wrapper.get('[data-testid="onboarding-refresh"]').trigger('click')
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+    await wrapper.setProps({ refreshing: true })
+    expect(wrapper.get('[data-testid="onboarding-refresh"]').attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ agents: onlineAgentNoServices, refreshing: false })
+    expect(wrapper.find('[data-testid="onboarding-refresh"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="onboarding-step-label-2"]').attributes('aria-current')).toBe('step')
+    expect(wrapper.find('[data-testid="onboarding-add-web"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('offers a usable entry address but never presents a wildcard listen address as a client destination', async () => {
+    const wrapper = mountChecklist()
+    const service = { id: 'game-1', status: 'active', name: 'Game', kind: 'port', entry_agent_id: 'local', entry: { listen_host: '0.0.0.0', listen_port: 25565 } }
+    await wrapper.setProps({ services: [service] })
+    const entry = wrapper.get('[data-testid="onboarding-entry"]')
+    expect(entry.text()).toContain('25565')
+    expect(entry.text()).not.toContain('0.0.0.0')
+    expect(entry.find('button').exists()).toBe(false)
+    await wrapper.setProps({ agents: [{ ...onlineAgentNoServices[0], public_host: 'game.example.com' }] })
+    expect(entry.text()).toContain('game.example.com:25565')
+    expect(entry.find('button').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="onboarding-open-entry"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('skips completed steps and leads with publishing once a node is ready', () => {
     const wrapper = mountChecklist()
 
@@ -55,7 +85,7 @@ describe('OnboardingChecklist', () => {
     expect(wrapper.find('[data-testid="onboarding-step-node"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="onboarding-step-service"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="onboarding-step-verify"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="onboarding-progress"]').text()).toContain('1 / 3')
+    expect(wrapper.get('[aria-current="step"]').attributes('data-testid')).toBe('onboarding-step-label-2')
     expect(storedState().started).toBe(true)
   })
 
@@ -156,16 +186,28 @@ describe('OnboardingChecklist', () => {
     expect(reopened.find('[data-testid="onboarding-completed-banner"]').exists()).toBe(true)
   })
 
-  it('highlights Emby/Jellyfin HTTPS streaming with a Recommended badge and smart-defaults preview pills', () => {
-    setLocale('en-US', { persist: false })
+  it('routes to progress, recovery or client verification without recording a result on navigation', async () => {
     const wrapper = mountChecklist()
-    const mediaCard = wrapper.get('[data-testid="onboarding-scenario-media"]')
-    expect(mediaCard.get('[data-testid="onboarding-media-recommended"]').text()).toBe('Recommended')
-    const pills = mediaCard.get('[data-testid="onboarding-media-pills"]').text()
-    expect(pills).toContain('Auto HTTPS')
-    expect(pills).toContain('301 Redirect')
-    expect(pills).toContain('Streaming Accel')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    const target = () => wrapper.findComponent('[data-testid="onboarding-inspect-service"]').props('to')
+    await wrapper.setProps({ servicesTotal: 1 })
+    expect(target()).toBe('/services')
+    await wrapper.setProps({ services: [{ ...sampleWebService, status: 'pending' }] })
+    expect(wrapper.get('[aria-current="step"]').attributes('data-testid')).toBe('onboarding-step-label-3')
+    expect(target()).toEqual({ name: 'service-detail', params: { id: '11' } })
+    expect(wrapper.find('[data-testid="onboarding-verify-done"]').exists()).toBe(false)
+    const failed = { ...sampleWebService, status: 'failed' }
+    await wrapper.setProps({ services: [failed] })
+    expect(target().query).toEqual({ tab: 'diagnostics' })
+    expect(wrapper.find('[data-testid="onboarding-open-entry"]').exists()).toBe(false)
+    await wrapper.setProps({ services: [failed, { ...sampleWebService, id: 'service/2' }] })
+    expect(target()).toEqual({
+      name: 'service-detail', params: { id: 'service/2' }, query: { tab: 'diagnostics', check: 'client' }
+    })
+    expect(storedState().verifyDone).toBe(false)
+    await wrapper.setProps({ services: [{ ...sampleWebService, certificate: null }] })
+    expect(target().query).toBeUndefined()
+    expect(wrapper.find('[data-testid="onboarding-verify-done"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('renders cleanly in en-US with zero leaked Chinese', () => {

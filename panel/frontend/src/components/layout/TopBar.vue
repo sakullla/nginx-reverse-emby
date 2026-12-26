@@ -1,6 +1,6 @@
 <template>
   <header class="topbar" :class="{ 'topbar--compact': compact }">
-    <div class="topbar__left" :class="{ 'visually-hidden': !compact && !crumbs.ancestors.length }">
+    <div class="topbar__left" :class="{ 'visually-hidden': !compact && !hasParentLink }">
       <RouterLink v-if="compact" to="/" class="topbar__brand" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })">
         <span class="topbar__logo"><BrandMark /></span>
         <span class="topbar__name">{{ BRAND_NAME }}</span>
@@ -19,7 +19,7 @@
       </nav>
     </div>
 
-    <div class="topbar__actions" :class="{ 'topbar__actions--wide': !compact && !crumbs.ancestors.length }">
+    <div class="topbar__actions" :class="{ 'topbar__actions--wide': !compact && !hasParentLink }">
       <button
         type="button"
         class="topbar__search"
@@ -49,14 +49,14 @@
         type="button"
         class="topbar__icon-btn topbar__help"
         :aria-label="t('help.buttonLabel')"
-        :title="t('help.buttonLabel')"
+        :title="t('help.buttonLabel') + '  (?)'"
+        aria-keyshortcuts="?"
         aria-haspopup="dialog"
         :aria-expanded="helpOpen ? 'true' : 'false'"
         data-testid="help-entry-btn"
         @click="helpOpen = true"
       >
         <span class="i-ph-question" aria-hidden="true"></span>
-        <span v-if="!compact" class="topbar__help-label">{{ t('help.buttonLabel') }}</span>
       </button>
 
       <div ref="accountMenuRef" class="topbar__account">
@@ -75,8 +75,12 @@
           @keydown.arrow-down.prevent="openAccountMenu(false)"
           @keydown.arrow-up.prevent="openAccountMenu(true)"
         >
-          <span v-if="accountInitial" aria-hidden="true">{{ accountInitial }}</span>
-          <span v-else class="i-ph-user" aria-hidden="true"></span>
+          <span class="topbar__initial" aria-hidden="true">
+            <span v-if="accountInitial">{{ accountInitial }}</span>
+            <span v-else class="i-ph-user"></span>
+          </span>
+          <span v-if="!compact" class="topbar__account-label">{{ accountLabel }}</span>
+          <span v-if="!compact" class="i-ph-caret-down topbar__caret" aria-hidden="true"></span>
         </button>
 
         <Transition name="dropdown">
@@ -205,6 +209,7 @@ import { createPanelQueryClient } from '../../api/queryClient'
 import { onboardingNodeIssue, agentsPageQueryOptions, ATTENTION_NODES_PAGE_SIZE, fleetCountsQueryOptions, onboardingServicesQueryOptions, serviceAccessConfirmed } from '../dashboard/fleetQueries'
 import { logout } from '../../api/access'
 import { useAccessControl } from '../../context/useAccessControl'
+import { hasOpenModal } from '../../composables/useModalStack'
 import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../../context/ThemeContext'
 import BrandMark from '../base/BrandMark.vue'
 import HelpDrawer from '../help/HelpDrawer.vue'
@@ -263,6 +268,8 @@ const ROUTE_TITLE_KEYS = {
   'design-system': 'routes.designSystem'
 }
 
+// Keep search anchored on first-level pages. Only nested routes need a
+// visible path back to a parent list. Screen readers retain the full trail.
 const crumbs = computed(() => {
   const ancestors = navBreadcrumbs(route.name, t)
   // The desktop brand lives in the Sidebar; a route without a title shows no crumbs.
@@ -276,6 +283,7 @@ const crumbs = computed(() => {
   const title = String(rawTitle || '').split(' · ')[0]
   return { ancestors, title }
 })
+const hasParentLink = computed(() => crumbs.value.ancestors.some(item => item.to))
 
 const helpOpen = ref(false)
 
@@ -393,8 +401,16 @@ function onDocumentClick(event) {
 }
 
 function onDocumentKeydown(event) {
+  if (event.defaultPrevented || event.isComposing) return
   if (event.key === 'Escape' && accountMenuOpen.value) closeAccountMenu(true)
+  if (event.key !== '?' || event.ctrlKey || event.altKey || event.metaKey || hasOpenModal()) return
+  if (event.target?.isContentEditable || event.target?.closest?.('input, textarea, select, [role="textbox"], [role="combobox"]')) return
+  event.preventDefault()
+  closeAccountMenu()
+  helpOpen.value = true
 }
+
+watch(() => route.path, () => closeAccountMenu())
 
 onMounted(() => {
   document.addEventListener('click', onDocumentClick)
@@ -421,10 +437,8 @@ async function handleLogout() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: 0 var(--space-8);
+  padding-inline: var(--content-gutter);
   background: var(--color-bg-chrome);
-  backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
   border-bottom: 1px solid var(--color-border-subtle);
   position: sticky;
   top: 0;
@@ -434,9 +448,10 @@ async function handleLogout() {
 }
 
 .topbar--compact {
-  height: 54px;
-  gap: var(--space-1);
-  padding: 0 var(--space-3) 0 var(--space-4);
+  height: calc(3.5rem + env(safe-area-inset-top, 0px));
+  gap: var(--space-2);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-inline: max(var(--content-gutter), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
 }
 
 .topbar__left {
@@ -456,18 +471,18 @@ async function handleLogout() {
 
 .topbar__logo {
   display: flex;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-md);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
   flex-shrink: 0;
 }
 
 .topbar__name {
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.01em;
+  font-size: var(--text-xl);
+  font-weight: var(--font-bold);
+  letter-spacing: -0.035em;
   white-space: nowrap;
 }
 
@@ -523,36 +538,30 @@ a.topbar__crumb--muted:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: clamp(15rem, 30vw, 25rem);
+  width: clamp(17rem, 27vw, 22rem);
   height: var(--control-height-icon);
-  padding: 0 var(--space-1-5) 0 var(--space-3);
-  margin-right: var(--space-1);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  margin-right: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
-  box-shadow: var(--shadow-xs);
   font: inherit;
   cursor: pointer;
   transition:
-    border-color var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .topbar__search:hover {
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
+  border-color: var(--color-border-default);
+  color: var(--color-text-primary);
 }
 
 .topbar__search-icon {
-  width: 1rem;
-  height: 1rem;
+  width: 1.125rem;
+  height: 1.125rem;
   flex-shrink: 0;
-  color: var(--color-text-tertiary);
 }
 
 .topbar__search-label {
@@ -566,16 +575,16 @@ a.topbar__crumb--muted:hover {
 }
 
 .topbar__search-kbd {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  color: var(--color-text-tertiary);
-  background: var(--color-bg-subtle);
+  padding: 2px var(--space-1-5);
   border: 1px solid var(--color-border-default);
-  border-bottom-width: 2px;
   border-radius: var(--radius-xs);
-  padding: 1px var(--space-1-5);
-  line-height: 1.3;
+  background: var(--color-bg-surface);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 .topbar__icon-btn {
@@ -584,33 +593,12 @@ a.topbar__crumb--muted:hover {
   justify-content: center;
   width: var(--control-height-icon);
   height: var(--control-height-icon);
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-control);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.topbar:not(.topbar--compact) .topbar__help {
-  width: auto;
-  gap: var(--space-1-5);
-  padding-inline: var(--space-2-5);
-  margin-right: var(--space-1-5);
-  border-color: var(--color-border-subtle);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-}
-
-.topbar:not(.topbar--compact) .topbar__help:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
-  background: var(--color-primary-50);
-  color: var(--color-primary);
+  transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .topbar__icon-btn:focus-visible,
@@ -630,31 +618,76 @@ a.topbar__crumb--muted:hover {
 }
 
 .topbar__account {
+  display: flex;
+  align-items: center;
   position: relative;
+}
+
+.topbar:not(.topbar--compact) .topbar__account::before {
+  content: '';
+  width: 1px;
+  height: 1.5rem;
+  background: var(--color-border-default);
+  margin: 0 var(--space-3) 0 var(--space-1-5);
 }
 
 .topbar__avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-left: var(--space-1);
-  border-radius: var(--radius-full);
+  gap: var(--space-2);
+  min-height: 2.5rem;
+  padding: var(--space-1) var(--space-1-5);
+  margin-right: calc(-1 * var(--space-1-5));
   border: 0;
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px var(--color-primary-200);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text-secondary);
   font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
   cursor: pointer;
-  transition: box-shadow var(--duration-fast) var(--ease-default);
+  transition: background var(--duration-fast) var(--ease-default);
 }
 
 .topbar__avatar:hover,
 .topbar__avatar--open {
-  box-shadow: 0 0 0 3px var(--color-bg-hover), 0 0 0 4px var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
+.topbar__initial,
+.topbar__menu-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
+}
+
+.topbar__account-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: clamp(4rem, 9vw, 10rem);
+}
+
+.topbar__account-label:empty {
+  display: none;
+}
+
+.topbar__caret {
+  width: 0.875rem;
+  height: 0.875rem;
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.topbar__avatar--open .topbar__caret {
+  transform: rotate(180deg);
 }
 
 .topbar__avatar:focus-visible {
@@ -667,13 +700,13 @@ a.topbar__crumb--muted:hover {
   top: calc(100% + var(--space-2));
   right: 0;
   z-index: var(--z-dropdown);
-  width: 16rem;
+  width: 18rem;
   max-width: calc(100vw - var(--space-6));
   max-height: calc(100dvh - var(--header-height) - var(--space-4));
   overflow-y: auto;
-  padding: var(--space-1-5);
+  padding: var(--space-2);
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-popover, var(--shadow-lg));
   box-sizing: border-box;
@@ -685,20 +718,6 @@ a.topbar__crumb--muted:hover {
   gap: var(--space-2-5);
   min-width: 0;
   padding: var(--space-2) var(--space-2);
-}
-
-.topbar__menu-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-active);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  flex-shrink: 0;
 }
 
 .topbar__menu-identity-text {
@@ -747,7 +766,7 @@ a.topbar__crumb--muted:hover {
   justify-content: center;
   gap: var(--space-1);
   min-width: 0;
-  min-height: 1.875rem;
+  min-height: 2rem;
   padding: 0 var(--space-1-5);
   border: 0;
   border-radius: calc(var(--radius-control) - 2px);
@@ -759,6 +778,14 @@ a.topbar__crumb--muted:hover {
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.topbar__segment-item[data-theme-option="system"] {
+  flex: 1.5;
+}
+
+.topbar__segment-item > [aria-hidden] {
+  flex-shrink: 0;
 }
 
 .topbar__segment-item:hover {
@@ -862,9 +889,9 @@ a.topbar__crumb--muted:hover {
   transform: translateY(-4px) scale(0.98);
 }
 
-@media (max-width: 1279px) {
-  .topbar:not(.topbar--compact) {
-    padding: 0 var(--space-6);
+@media (max-width: 1179px) {
+  .topbar__account-label {
+    display: none;
   }
 }
 
@@ -873,20 +900,49 @@ a.topbar__crumb--muted:hover {
     gap: var(--space-0-5);
   }
 
-  .topbar__search-label,
+  .topbar__avatar {
+    margin-right: 0;
+  }
+
+  .topbar__icon-btn,
+  .topbar__avatar,
+  .topbar__search {
+    min-width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .topbar__search {
+    width: clamp(14rem, 35vw, 20rem);
+    padding-right: var(--space-2);
+  }
+
   .topbar__search-kbd {
     display: none;
   }
 
+  .topbar__menu {
+    max-height: calc(100dvh - var(--header-height) - var(--space-4) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .topbar__segment-item,
+  .topbar__swatch-btn,
+  .topbar__menu-item {
+    min-height: 2.5rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .topbar__search-label {
+    display: none;
+  }
+
   .topbar__search {
-    width: var(--control-height-icon);
+    width: 2.75rem;
     padding: 0;
-    margin-right: 0;
+    margin: 0;
     justify-content: center;
-    border-color: transparent;
-    border-radius: var(--radius-control);
     background: transparent;
-    color: var(--color-text-secondary);
+    color: var(--color-text-tertiary);
   }
 
   .topbar__search-icon {

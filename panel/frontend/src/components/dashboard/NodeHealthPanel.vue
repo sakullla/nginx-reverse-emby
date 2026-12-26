@@ -1,7 +1,8 @@
 <template>
   <SectionCard
     class="node-health"
-    :title="t('overview.nodesTitle')"
+    :title="attentionAgents.length ? t('overview.nodes.title') : t('overview.nodesTitle')"
+    :class="{ 'node-health--healthy': healthy }"
     data-testid="dashboard-nodes"
     padding="sm"
   >
@@ -43,7 +44,12 @@
       </template>
     </EmptyState>
 
-    <div v-else-if="!attentionAgents.length" class="node-health__ok" data-testid="dashboard-nodes-healthy">
+    <div v-else-if="!attentionAgents.length && pending" class="node-health__sync" data-testid="dashboard-nodes-syncing">
+      <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+      {{ t('overview.nodes.syncing', { count: pending }) }}
+    </div>
+
+    <div v-else-if="!attentionAgents.length && !attentionTotal" class="node-health__ok" data-testid="dashboard-nodes-healthy">
       <span class="node-health__ok-badge" aria-hidden="true">
         <span class="node-health__ok-icon i-ph-check-circle"></span>
       </span>
@@ -85,6 +91,7 @@ const MAX_ATTENTION_NODES = 6
 const props = defineProps({
   agents: { type: Array, default: () => [] },
   total: { type: Number, default: null },
+  pending: { type: Number, default: 0 },
   attentionTotal: { type: Number, default: null },
   loading: { type: Boolean, default: false },
   error: { type: Boolean, default: false },
@@ -113,6 +120,8 @@ const attentionAgents = computed(() =>
 )
 
 const nodeTotal = computed(() => (props.total == null ? (Array.isArray(props.agents) ? props.agents.length : 0) : props.total))
+const healthy = computed(() => !props.error && !props.loading && nodeTotal.value > 0 &&
+  !attentionAgents.value.length && !props.attentionTotal && !props.pending)
 const shownAgents = computed(() => attentionAgents.value.slice(0, MAX_ATTENTION_NODES))
 const hiddenCount = computed(() => {
   const all = props.attentionTotal == null ? attentionAgents.value.length : Math.max(props.attentionTotal, attentionAgents.value.length)
@@ -121,61 +130,52 @@ const hiddenCount = computed(() => {
 </script>
 
 <style scoped>
-.node-health__arrow {
-  width: 0.875rem;
-  height: 0.875rem;
+.node-health {
+  --section-pad: var(--space-4);
+  gap: var(--space-2);
+  container-type: inline-size;
 }
-
-.node-health__ok {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2-5) var(--space-3-5);
-  border: 1px solid var(--color-success-border);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-success-soft) 55%, var(--color-bg-surface));
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-}
-
-.node-health__ok-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-success-border);
-  flex-shrink: 0;
-}
-
-.node-health__ok-icon {
-  width: 1.125rem;
-  height: 1.125rem;
-  color: var(--color-success-text, var(--color-success));
-}
-
-.node-health__ok-text {
-  min-width: 0;
-}
-
-.node-health__more {
-  margin: var(--space-2-5) var(--space-1) 0;
-  font-size: var(--text-sm);
-}
-
+.node-health :deep(.section-block__header) { align-items: center; }
+.node-health :deep(.section-block__actions .btn) { padding-inline: var(--space-1); color: var(--color-text-secondary); }
+.node-health :deep(.section-block__actions .btn:hover) { color: var(--color-primary); }
+.node-health__arrow { font-size: 0.875rem; }
+.node-health__more { margin: var(--space-2) 0 0; }
 .node-health__more a {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
   color: var(--color-primary);
-  text-decoration: none;
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
+  text-decoration: none;
+  min-height: 2rem;
 }
-
-.node-health__more a:hover {
-  text-decoration: underline;
+.node-health__more a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.node-health__ok,
+.node-health__sync {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2rem;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.node-health__ok-badge { color: var(--color-success); display: flex; font-size: 1.25rem; }
+.node-health__sync > span { color: var(--color-primary); font-size: 1.125rem; }
+.node-health--healthy {
+  padding-block: var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--space-4);
+}
+.node-health--healthy :deep(.section-block__header),
+.node-health--healthy :deep(.section-block__body) { grid-column: 1 / -1; }
+@container (min-width: 600px) {
+  .node-health--healthy :deep(.section-block__header) { display: contents; }
+  .node-health--healthy :deep(.section-block__heading) { grid-area: 1 / 1; align-self: center; }
+  .node-health--healthy :deep(.section-block__body) { grid-area: 1 / 2; }
+  .node-health--healthy :deep(.section-block__actions) { grid-area: 1 / 3; }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .node-health__more a { min-height: 2.625rem; }
 }
 </style>

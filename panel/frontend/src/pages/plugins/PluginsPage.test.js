@@ -186,7 +186,8 @@ describe('PluginsPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('已安装插件')
-    expect(wrapper.find('.page-header__description').text()).toMatch(/部署|发布/)
+    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toMatch(/部署|发布/)
     expect(wrapper.get('[data-test="plugins-open-marketplace"]').attributes('href')).toBe('/plugins/marketplace')
     expect(wrapper.find('.plugins-toolbar [data-testid="filter-toolbar"]').exists() || wrapper.find('[data-testid="filter-toolbar"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="filter-toolbar"] .view-toggle').exists()).toBe(true)
@@ -216,8 +217,7 @@ describe('PluginsPage', () => {
     expect(wrapper.find('.error-state-container').exists()).toBe(true)
     expect(wrapper.text()).toContain('读取失败')
     expect(wrapper.text()).toContain('backend unavailable')
-    expect(wrapper.text()).toContain('下一步：重试读取已安装列表')
-    expect(wrapper.find('[role="alert"] a').attributes('href')).toBe('/plugins/marketplace')
+    expect(wrapper.get('[data-test="plugins-open-marketplace"]').attributes('href')).toBe('/plugins/marketplace')
     expect(wrapper.findAll('button').some((button) => button.text().includes('重试'))).toBe(true)
     expect(wrapper.text()).not.toContain('Cloudflare DNS')
   })
@@ -247,9 +247,7 @@ describe('PluginsPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.text()).toContain('还没有已安装的插件')
-    expect(wrapper.text()).toContain('下一步：到插件市场安装一个插件')
-    expect(wrapper.find('[data-test="plugins-empty-onboarding"]').exists()).toBe(true)
-    expect(wrapper.findAll('.plugins-unlock__card')).toHaveLength(3)
+    expect(wrapper.get('[data-test="plugins-empty-onboarding"] a').attributes('href')).toBe('/plugins/marketplace')
     expect(wrapper.find('a[href="/plugins/marketplace"]').exists()).toBe(true)
   })
 
@@ -395,7 +393,7 @@ describe('PluginsPage', () => {
     expect(wrapper.text()).toContain('alpha')
     expect(wrapper.text()).toContain('beta')
 
-    expect(searchInput(wrapper).attributes('placeholder')).toBe('搜索插件名称')
+    expect(searchInput(wrapper).attributes('placeholder')).toBe('搜索插件或域名')
     await searchInput(wrapper).setValue('alpha')
     expect(wrapper.text()).toContain('alpha')
     expect(wrapper.text()).not.toContain('beta')
@@ -773,7 +771,7 @@ describe('PluginsPage', () => {
     expect(wrapper.find('[data-test="plugin-task-status-available"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="plugin-task-status-undeployed"]').text()).toBe('尚未部署')
     expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('异常')
-    expect(wrapper.text()).toContain('已停用，打开详情可重新启用')
+    expect(wrapper.findAll('[data-test="plugin-task-status-disabled"]').map(item => item.text())).toEqual(['已停用', '已停用'])
     await openFilters(wrapper)
     expect(wrapper.get('[data-test="plugins-filter-count-disabled"]').text()).toBe('2')
     expect(wrapper.get('[data-test="plugins-filter-count-available"]').text()).toBe('0')
@@ -901,7 +899,43 @@ describe('PluginsPage', () => {
     expect(refreshBtn.attributes('disabled')).toBeUndefined()
   })
 
-  it('renders overview status summary, updates banner, v-prefixed version, and filters updatable plugins', async () => {
+  it('shows every actionable plugin in the attention count, including searchable published domains', async () => {
+    routeState.query = { scope: 'attention' }
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('needs-deploy', { summary: { instance_count: 0 } }),
+      summaryItem('needs-publish', { summary: { instance_count: 1, has_http_backend: true } }),
+      summaryItem('degraded', { summary: { instance_count: 1, abnormal_agent_count: 1, first_published_url: 'https://unavailable.example.org' } }),
+      summaryItem('ready', { summary: { instance_count: 1, has_http_backend: false } })
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    const matches = () => wrapper.findAll('[data-test="plugin-row"]')
+    expect(wrapper.get('.filter-toolbar__segments [data-value="attention"]').text()).toContain('3')
+    expect(matches()).toHaveLength(3)
+    expect(wrapper.find('[data-test="plugin-task-status-available"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="plugin-quick-action"]').attributes('href')).toBe('/plugins/needs-deploy')
+    await searchInput(wrapper).setValue('unavailable.example')
+    expect(matches()).toHaveLength(1)
+    expect(matches()[0].text()).toContain('degraded')
+  })
+
+  it('keeps the installed list usable if a manual refresh fails and recovers on retry', async () => {
+    mocks.fetchPlugins.mockResolvedValueOnce([summaryItem('original')])
+      .mockRejectedValueOnce(new Error('Temporary error'))
+      .mockResolvedValueOnce([summaryItem('replacement')])
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-test="plugins-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Temporary error')
+    expect(wrapper.get('[data-test="plugin-row"]').text()).toContain('original')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-row"]').text()).toContain('replacement')
+  })
+
+  it('filters updates from the status selector, keeps v-prefixed versions and links to deployment', async () => {
+    mocks.actor = { permissions: ['*'] }
     mocks.fetchPlugins.mockResolvedValue([
       summaryItem('official.media', {
         active_version: '1.4.0',
@@ -930,21 +964,21 @@ describe('PluginsPage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.get('[data-test="plugins-summary-total"]').text()).toContain('2')
-    expect(wrapper.get('[data-test="plugins-summary-available"]').text()).toContain('1')
-    expect(wrapper.get('[data-test="plugins-summary-attention"]').text()).toContain('1')
-    expect(wrapper.get('[data-test="plugins-summary-updates"]').text()).toContain('1')
-    expect(wrapper.get('[data-test="plugins-updates-banner"]').text()).toContain('1 个插件有新版本可升级')
+    const overview = (key) => wrapper.get(`.filter-toolbar__segments [data-value="${key}"]`)
+    expect(overview('all').text()).toContain('2')
+    expect(overview('attention').text()).toContain('1')
+    expect(overview('updates').text()).toContain('1')
     expect(wrapper.findAll('.plugin-row__version').map((el) => el.text())).toEqual(['v1.4.0', 'v2.0.0'])
     expect(wrapper.get('[data-test="plugin-quick-action"]').text()).toBe('去部署')
 
-    await wrapper.get('[data-test="plugins-filter-updates-btn"]').trigger('click')
+    expect(wrapper.get('[data-test="plugin-quick-action"]').attributes('href')).toBe('/plugins/official.waf?action=deploy')
+    await overview('updates').trigger('click')
+    expect(routeState.query.scope).toBe('updates')
     expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('Emby 助手')
     expect(wrapper.text()).not.toContain('网站防火墙')
-    expect(wrapper.get('[data-testid="filter-chip-updates"]').text()).toContain('仅看可升级')
-
-    await wrapper.get('[data-testid="filter-chip-updates"] button').trigger('click')
+    await overview('all').trigger('click')
+    expect(routeState.query.scope).toBeUndefined()
     expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(2)
   })
 })

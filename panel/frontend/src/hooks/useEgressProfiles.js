@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { t } from '../i18n'
 import * as api from '../api'
 import { messageStore } from '../stores/messages'
 
@@ -20,10 +21,7 @@ export function useCreateEgressProfile() {
     mutationFn: (payload) => api.createEgressProfile(payload),
     onSuccess: () => {
       invalidateEgressProfiles(qc)
-      messageStore.success('Egress Profile 创建成功')
-    },
-    onError: (error) => {
-      messageStore.error(error, '创建 Egress Profile 失败')
+      messageStore.success(t('infra.egress.created'))
     }
   })
 }
@@ -34,10 +32,7 @@ export function useUpdateEgressProfile() {
     mutationFn: ({ id, ...payload }) => api.updateEgressProfile(id, payload),
     onSuccess: () => {
       invalidateEgressProfiles(qc)
-      messageStore.success('Egress Profile 更新成功')
-    },
-    onError: (error) => {
-      messageStore.error(error, '更新 Egress Profile 失败')
+      messageStore.success(t('infra.egress.saved'))
     }
   })
 }
@@ -48,10 +43,7 @@ export function useDeleteEgressProfile() {
     mutationFn: (id) => api.deleteEgressProfile(id),
     onSuccess: () => {
       invalidateEgressProfiles(qc)
-      messageStore.success('Egress Profile 已删除')
-    },
-    onError: (error) => {
-      messageStore.error(error, '删除 Egress Profile 失败')
+      messageStore.success(t('infra.egress.deleted'))
     }
   })
 }

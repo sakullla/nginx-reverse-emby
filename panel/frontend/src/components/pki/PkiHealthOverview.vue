@@ -1,155 +1,72 @@
 <template>
-  <section class="pki-health" :aria-label="t('infra.pki.healthAria')">
-    <StatCard
-      :tone="domainTone"
-      :value="domainValue"
-      :label="t('infra.pki.statTrustLabel')"
-      :sub-label="domainSub"
-    >
-      <template #icon>
-        <span class="i-ph-shield-check pki-health__icon" aria-hidden="true"></span>
-      </template>
-    </StatCard>
-
-    <StatCard
-      tone="primary"
-      :value="versionValue"
-      :label="t('infra.pki.statVersionLabel')"
-      :sub-label="t('infra.pki.statVersionSub')"
-    >
-      <template #icon>
-        <span class="i-ph-arrows-clockwise pki-health__icon" aria-hidden="true"></span>
-      </template>
-    </StatCard>
-
-    <StatCard
-      tone="primary"
-      :value="countsValue"
-      :label="t('infra.pki.statCertsLabel')"
-      :sub-label="countsSub"
-    >
-      <template #icon>
-        <span class="i-ph-identification-badge pki-health__icon" aria-hidden="true"></span>
-      </template>
-    </StatCard>
-
-    <StatCard
-      :tone="runtimeTone"
-      :value="runtimeLabel"
-      :label="t('infra.pki.statRuntimeLabel')"
-      :sub-label="t('infra.pki.statRuntimeSub')"
-    >
-      <template #icon>
-        <span class="i-ph-pulse pki-health__icon" aria-hidden="true"></span>
-      </template>
-    </StatCard>
-  </section>
+  <dl class="pki-health" :aria-label="t('infra.pki.healthAria')">
+    <div>
+      <dt>{{ t('infra.pki.statTrustLabel') }}</dt>
+      <dd>{{ t(overview.pki_domain_id ? 'infra.pki.statTrustEnabled' : 'infra.pki.statTrustNotInit') }}</dd>
+    </div>
+    <div v-if="overview.pki_domain_id" class="pki-health__domain">
+      <dt>{{ t('infra.pki.domainId') }}</dt>
+      <dd>{{ overview.pki_domain_id }}</dd>
+    </div>
+    <div>
+      <dt>{{ t('infra.pki.statVersionLabel') }}</dt>
+      <dd>{{ overview.security_revision ?? overview.pki_epoch ?? '—' }}</dd>
+    </div>
+    <div>
+      <dt>{{ t('infra.pki.identityCount') }}</dt>
+      <dd>{{ overview.identity_count ?? identityCount }}</dd>
+    </div>
+    <div>
+      <dt>{{ t('infra.pki.statCertsLabel') }}</dt>
+      <dd>{{ overview.certificate_count ?? certificateCount }}</dd>
+    </div>
+  </dl>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import StatCard from '../base/StatCard.vue'
-import { useI18n } from '../../i18n/index.js'
+import { useI18n } from '../../i18n'
 
-const props = defineProps({
+defineProps({
   overview: { type: Object, default: () => ({}) },
   identityCount: { type: Number, default: 0 },
-  certificateCount: { type: Number, default: 0 },
-  runtimeStatusLabel: { type: Function, required: true },
+  certificateCount: { type: Number, default: 0 }
 })
 
 const { t } = useI18n()
-
-const domainValue = computed(() => (
-  props.overview.pki_domain_id ? t('infra.pki.statTrustEnabled') : t('infra.pki.statTrustNotInit')
-))
-const domainTone = computed(() => (props.overview.pki_domain_id ? 'success' : 'warning'))
-const domainSub = computed(() => (
-  props.overview.pki_domain_id ? t('infra.pki.statTrustEnabledSub') : t('infra.pki.statTrustNotInitSub')
-))
-const versionValue = computed(() => props.overview.security_revision ?? props.overview.pki_epoch ?? '—')
-const identityTotal = computed(() => props.overview.identity_count ?? props.identityCount)
-const certificateTotal = computed(() => props.overview.certificate_count ?? props.certificateCount)
-const countsValue = computed(() => identityTotal.value ?? 0)
-const countsSub = computed(() => t('infra.pki.statCertsSub', { count: certificateTotal.value ?? 0 }))
-const runtimeLabel = computed(() => props.runtimeStatusLabel(props.overview.runtime_status))
-const runtimeTone = computed(() => {
-  const value = String(props.overview.runtime_status || '').toLowerCase()
-  if (value === 'healthy') return 'success'
-  if (value === 'degraded') return 'warning'
-  if (value === 'unavailable') return 'danger'
-  return 'primary'
-})
 </script>
 
 <style scoped>
 .pki-health {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
+  display: flex;
+  align-items: start;
+  gap: var(--space-4) var(--space-6);
+  flex-wrap: wrap;
+  margin: 0;
 }
 
-.pki-health :deep(.stat-card) {
-  min-width: 0;
-}
-
-.pki-health__icon {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-.pki-health :deep(.stat-card__value) {
-  font-size: 1.35rem;
+.pki-health > div { min-width: 0; }
+.pki-health__domain { flex: 1 1 14rem; }
+.pki-health dt { font-size: var(--text-xs); color: var(--color-text-tertiary); }
+.pki-health dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-  word-break: break-word;
-  max-width: 100%;
 }
 
-@media (min-width: 1920px) {
-  .pki-health {
-    gap: var(--space-4);
-  }
-
-  .pki-health :deep(.stat-card) {
-    padding: var(--space-6);
-  }
-}
-
-@media (max-width: 960px) {
-  .pki-health {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.pki-health__domain dd {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 640px) {
   .pki-health {
+    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
+    gap: var(--space-3);
   }
-
-  .pki-health :deep(.stat-card) {
-    padding: var(--space-3);
-  }
-
-  .pki-health :deep(.stat-card__icon) {
-    width: 2rem;
-    height: 2rem;
-    margin-bottom: var(--space-2);
-  }
-
-  .pki-health :deep(.stat-card__value) {
-    font-size: 1.05rem;
-  }
-
-  .pki-health :deep(.stat-card__label),
-  .pki-health :deep(.stat-card__sub-label) {
-    font-size: 0.7rem;
-  }
-}
-
-@media (max-width: 380px) {
-  .pki-health {
-    grid-template-columns: 1fr;
-  }
+  .pki-health__domain { grid-column: 1 / -1; order: 2; }
 }
 </style>

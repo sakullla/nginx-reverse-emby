@@ -92,6 +92,7 @@ const AGENT_RESULT_STATE_LABELS_EN = {
 }
 
 const props = defineProps({
+  compact: { type: Boolean, default: false },
   operations: { type: Array, default: () => [] },
   agents: { type: Array, default: () => [] }
 })
@@ -222,7 +223,7 @@ function formatStamp(value) {
 <template>
   <div class="plugin-operation-timeline-wrap">
     <div
-      v-if="sortedOperations.length"
+      v-if="!compact && sortedOperations.length"
       class="plugin-operation-timeline__filters"
       role="group"
       :aria-label="t('plugins.operations.timeline.filterAria')"

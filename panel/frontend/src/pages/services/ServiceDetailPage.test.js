@@ -495,8 +495,10 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="overview-access-card"]').exists()).toBe(false)
     const runtimeCard = wrapper.get('[data-testid="overview-runtime-card"]')
     expect(runtimeCard.find('[data-testid="service-topology-diagram"]').exists()).toBe(true)
-    expect(runtimeCard.get('[data-testid="topology-entry-copy"]').text()).toContain('https://jf.example.com')
-    expect(runtimeCard.get('[data-testid="topology-open-entry"]').attributes('href')).toBe('https://jf.example.com')
+    expect(wrapper.get('[data-testid="detail-entry-copy"]').text()).toContain('https://jf.example.com')
+    const links = wrapper.findAll('a[href="https://jf.example.com"]')
+    expect(links).toHaveLength(1)
+    expect(links[0].attributes('rel')).toContain('noopener')
     expect(runtimeCard.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
     expect(runtimeCard.find('[data-testid="overview-cert-status"]').exists()).toBe(true)
     // The only probe in this payload belongs to a previous revision.
@@ -516,14 +518,13 @@ describe('ServiceDetailPage', () => {
     expect(metaCard.text()).not.toContain('http://192.168.10.24:8096')
     expect(metaCard.text()).not.toContain('Edge HK')
 
-    // Health strip above the tabs: reachable? traffic? needs attention? (no duplicate transport/RTT badge)
+    // The summary presents access and traffic together.
     const strip = wrapper.get('[data-testid="service-health-strip"]')
     expect(strip.find('[data-testid="health-strip-transport"]').exists()).toBe(false)
     expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('入口并行切换中')
     expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('新旧入口均在提供服务')
     expect(strip.get('[data-testid="health-traffic-total"]').text()).toContain('10.0 KiB')
-    // Cutover banner is already shown on the Overview tab, so the top strip does not duplicate it.
-    expect(strip.find('[data-testid="health-attention-cutover"]').exists()).toBe(false)
+    expect(strip.findAll('[data-testid="overview-cutover-banner"]')).toHaveLength(1)
     expect(strip.find('[data-testid="health-attention-client-check"]').exists()).toBe(true)
     // The 14-day sparkline loads after the first paint.
     expect(mocks.fetchTrafficTrend).not.toHaveBeenCalled()
@@ -649,6 +650,7 @@ describe('ServiceDetailPage', () => {
     mocks.fetchService.mockResolvedValueOnce({
       ...baseWebService,
       status: 'deleting',
+      nodes: [{ agent_id: 'edge-old', state: 'blocked', blocked: 'needs_upgrade' }],
       cutover: null,
       deletion: {
         pending: true,
@@ -660,6 +662,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
 
     expect(deletingWrapper.find('[data-testid="overview-deleting-banner"]').exists()).toBe(true)
+    expect(deletingWrapper.find('[data-testid="overview-upgrade-link"]').exists()).toBe(false)
     expect(deletingWrapper.text()).toContain('shared listener is used by other services')
     expect(deletingWrapper.find('[data-testid="detail-enable-switch"]').exists()).toBe(false)
     expect(deletingWrapper.find('[data-testid="detail-edit-btn"]').exists()).toBe(false)
@@ -735,10 +738,12 @@ describe('ServiceDetailPage', () => {
     expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('请从外部网络验证访问')
     expect(result.get('[data-testid="wizard-open-entry"]').attributes('href')).toBe('https://emby.example.com')
     await result.get('[data-testid="wizard-view-service"]').trigger('click')
-    expect(result.emitted('view-service')).toEqual([[initial.id]])
+    expect(result.emitted('view-service')).toEqual([[initial.id, 'diagnostics', 'client']])
     await result.setProps({ liveService: { ...healthyWebService, id: initial.id } })
     expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('上次确认时间')
     expect(result.get('[data-testid="wizard-next-steps"]').text()).toContain('2026')
+    await result.get('[data-testid="wizard-view-service"]').trigger('click')
+    expect(result.emitted('view-service').at(-1)).toEqual([initial.id])
   })
 
   it('keeps a missing entry address non-copyable and avoids an invented verification command', async () => {
@@ -990,7 +995,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
 
     expect(wrapper.find('[data-testid="overview-cert-status"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="topology-open-entry"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="detail-open-entry"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="overview-summary-card"]').text()).toContain('UDP')
 
     await openTab(wrapper, 3)
@@ -1017,6 +1022,264 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="resources-cert-section"]').text()).toContain('ACME challenge failed')
+  })
+
+  it('runs the overview diagnostic shortcut once and keeps manual tab navigation passive', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const shortcut = wrapper.get('[data-testid="overview-diagnostics-shortcut"]')
+    shortcut.element.focus()
+    await shortcut.trigger('click')
+    await flushPromises()
+    expect(route.query.tab).toBe('diagnostics')
+    expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(wrapper.get('[role="tab"][aria-selected="true"]').element)
+    await openTab(wrapper, 0)
+    await openTab(wrapper, 3)
+    expect(route.query.run).toBeUndefined()
+    expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the last diagnostic through tab switches but clears it after a revision changes', async () => {
+    route.query = { tab: 'diagnostics', run: '1', alert_at: '2026-12-16T08:00:00Z' }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(route.query).toEqual({ tab: 'diagnostics', alert_at: '2026-12-16T08:00:00Z' })
+    await wrapper.get('[data-testid="diagnostic-toggle-samples"]').trigger('click')
+    await openTab(wrapper, 0)
+    expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(false)
+    await openTab(wrapper, 3)
+    expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="diagnostic-toggle-samples"]').attributes('aria-expanded')).toBe('true')
+    expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAgentTask).toHaveBeenCalledTimes(1)
+    const cache = queryClients.at(-1)
+    cache.setQueryData(['service', '1'], { ...baseWebService, revision: 99 })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(false)
+    expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries reading the same task when the connection recovers and never dispatches another probe', async () => {
+    route.query = { tab: 'diagnostics', run: '1' }
+    mocks.fetchAgentTask.mockRejectedValueOnce(new Error('disconnected'))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="diagnostic-running"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="diagnostic-read-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="diagnostic-retry-read"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="diagnostic-read-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(true)
+    expect(mocks.fetchAgentTask).toHaveBeenCalledTimes(2)
+    expect(mocks.fetchAgentTask).toHaveBeenLastCalledWith('edge-1', 'diag-1')
+    expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([403, 404])('stops polling rejected task reads (%i)', async status => {
+    route.query = { tab: 'diagnostics', run: '1' }
+    mocks.fetchAgentTask.mockRejectedValueOnce({ status })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(6000)
+      const notice = wrapper.get('[data-testid="diagnostic-read-error"]')
+      expect(notice.text()).toContain(status === 403 ? '无权' : '已过期')
+      expect(wrapper.find('[data-testid="diagnostic-running"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="diagnostic-retry-read"]').exists()).toBe(false)
+      expect(mocks.fetchAgentTask).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows incomplete dispatch responses and clears previous findings when re-running fails', async () => {
+    route.query = { tab: 'diagnostics' }
+    const wrapper = mountPage()
+    await flushPromises()
+    const run = () => wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
+    mocks.diagnoseService.mockResolvedValueOnce({ ok: true, task: { state: 'pending' } })
+    await run()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="diagnostic-start-error"]').exists()).toBe(true)
+    expect(mocks.fetchAgentTask).not.toHaveBeenCalled()
+    mocks.diagnoseService.mockResolvedValueOnce({ task: { state: 'completed', result: { summary: { sent: 2, succeeded: 2, failed: 0 } } } })
+    await run()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(true)
+    expect(mocks.fetchAgentTask).not.toHaveBeenCalled()
+    mocks.diagnoseService.mockRejectedValueOnce({ status: 403 })
+    await run()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="diagnostic-start-error"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="diagnostic-run-btn"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="diagnostic-stats"]').exists()).toBe(false)
+  })
+
+  it.each([
+    { status: 'deleting' },
+    { status: 'disabled', enabled: false },
+    { kind: 'port', entry: { protocol: 'udp', listen_port: 9000 } }
+  ])('never starts unavailable diagnostics via a deep link (%o)', async overrides => {
+    mocks.fetchService.mockResolvedValueOnce({ ...baseWebService, ...overrides })
+    route.query = { tab: 'diagnostics', run: '1' }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="diagnostic-run-btn"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="diagnostic-idle"]').exists()).toBe(false)
+    expect(mocks.diagnoseService).not.toHaveBeenCalled()
+    expect(mocks.fetchAgentTask).not.toHaveBeenCalled()
+  })
+
+  it('keeps optional commands collapsed until there is a relevant failure and follows node progress', async () => {
+    const service = {
+      ...healthyWebService, id: 1,
+      nodes: [{ ...healthyWebService.nodes[0], required_revision: 4 }],
+      remediations: [{ id: 'copy_firewall_command', action: 'copy_command', command: 'example' }]
+    }
+    mocks.fetchService.mockResolvedValueOnce(service)
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="health-sync-progress"]').trigger('click')
+    await flushPromises()
+    const recommendations = () => wrapper.get('[data-testid="diagnostics-remediations"]').element.open
+    const sync = () => wrapper.get('[data-testid="overview-node-local"]').text()
+    expect(sync()).toContain('待生效')
+    expect(recommendations()).toBe(false)
+    const update = async (node) => {
+      queryClients.at(-1).setQueryData(['service', '1'], { ...service, nodes: [{ ...service.nodes[0], ...node }] })
+      await flushPromises()
+    }
+    await update({ online: false })
+    expect(sync()).toContain('离线')
+    expect(recommendations()).toBe(true)
+    await update({ applied_revision: 4 })
+    expect(sync()).toContain('已生效')
+    expect(recommendations()).toBe(false)
+    await wrapper.get('[data-testid="diagnostics-remediations"] summary').trigger('click')
+    expect(recommendations()).toBe(true)
+    expect(mocks.diagnoseService).not.toHaveBeenCalled()
+  })
+
+  it('opens the manual access check once after publishing without sending a probe or confirming access', async () => {
+    mocks.fetchService.mockResolvedValueOnce({ ...healthyWebService, id: 1, client_check: null })
+    route.query = { tab: 'diagnostics', check: 'client', alert_at: '2026-12-16T08:00:00Z' }
+    const wrapper = mountPage()
+    await flushPromises()
+    const client = wrapper.get('[data-testid="diagnostics-client-check-section"] button')
+    expect(client.attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(client.element)
+    expect(route.query).toEqual({ tab: 'diagnostics', alert_at: '2026-12-16T08:00:00Z' })
+    expect(mocks.diagnoseService).not.toHaveBeenCalled()
+    expect(mocks.patchService).not.toHaveBeenCalled()
+  })
+
+  it('shows sync progress or client verification without running an unrelated probe', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 1,
+      nodes: [{ agent_id: 'local', state: 'pending', online: true, required_revision: 3 }]
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="health-sync-progress"]').trigger('click')
+    await flushPromises()
+    const sync = wrapper.get('[data-testid="diagnostics-sync-section"] button')
+    expect(sync.attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(sync.element)
+    await openTab(wrapper, 0)
+    queryClients.at(-1).setQueryData(['service', '1'], { ...healthyWebService, id: 1, client_check: null })
+    await flushPromises()
+    await wrapper.get('[data-testid="health-attention-verify"] button').trigger('click')
+    await flushPromises()
+    const client = wrapper.get('[data-testid="diagnostics-client-check-section"] button')
+    expect(client.attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(client.element)
+    expect(mocks.diagnoseService).not.toHaveBeenCalled()
+    expect(mocks.patchService).not.toHaveBeenCalled()
+  })
+
+  it('keeps cycle usage available on a trend failure and retries only the selected service range', async () => {
+    route.query = { tab: 'activity' }
+    mocks.fetchTrafficTrend.mockRejectedValueOnce(new Error('timeout'))
+    const wrapper = mountPage()
+    await flushPromises()
+    const traffic = wrapper.get('[data-testid="service-traffic-tab"]')
+    expect(traffic.get('[data-testid="service-traffic-accounted"]').text()).toBe('10.0 KiB')
+    expect(traffic.get('[data-testid="service-traffic-error"]').text()).toContain('流量趋势加载失败')
+    expect(traffic.find('[data-testid="traffic-trend-empty"]').exists()).toBe(false)
+    await traffic.get('[data-testid="service-traffic-retry"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchTrafficSummary).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchTrafficTrend).toHaveBeenCalledTimes(2)
+    expect(traffic.find('[data-testid="service-traffic-error"]').exists()).toBe(false)
+    await traffic.get('[data-testid="service-traffic-table"]').trigger('click')
+    expect(traffic.get('table').text()).toContain('2026-12-15')
+    await traffic.get('[data-value="hour"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchTrafficTrend).toHaveBeenLastCalledWith('edge-1', expect.objectContaining({
+      granularity: 'hour', scope_type: 'service', scope_id: '1'
+    }))
+    expect(traffic.get('table').text()).toContain('2026-12-15 00:00')
+  })
+
+  it('reveals additional targets and opens the affected health report without losing another report', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 1,
+      backends: Array.from({ length: 4 }, (_, index) => ({ url: `https://nas-${index}.example.com` })),
+      options: { health_check: { interval_seconds: 10, timeout_seconds: 2, path: '/health' } },
+      health: {
+        healthy: 3,
+        unhealthy: 1,
+        agent_id: 'local',
+        targets: [
+          { backend: 0, state: 'healthy', last_failure: '0001-01-01T00:00:00Z' },
+          { backend: 3, state: 'unhealthy', isolated: true, reason: 'unexpected_status', status_code: 503 }
+        ]
+      }
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    const list = wrapper.get('[data-testid="topology-backend-node"]')
+    expect(list.text()).not.toContain('nas-3')
+    await list.get('button').trigger('click')
+    expect(list.text()).toContain('nas-3')
+    await list.get('button').trigger('click')
+    expect(list.text()).not.toContain('nas-3')
+
+    const monitoring = wrapper.get('[data-testid="service-monitoring"]')
+    const [affected, healthy] = monitoring.findAll('details')
+    expect(affected.get('summary').text()).toContain('nas-3')
+    expect(affected.get('summary').text()).toContain('#4')
+    expect(healthy.get('summary').text()).toContain('nas-0')
+    healthy.element.open = true
+    expect(affected.element.open).toBe(false)
+    await monitoring.get('[data-testid="monitoring-policy-toggle"]').trigger('click')
+    expect(monitoring.get('.monitoring__summary').isVisible()).toBe(true)
+    expect(monitoring.get('.monitoring__summary').text()).toContain('/health')
+    await wrapper.get('[data-testid="health-attention-backend-health"] button').trigger('click')
+    expect(affected.element.open).toBe(true)
+    expect(healthy.element.open).toBe(true)
+    expect(document.activeElement).toBe(affected.get('summary').element)
+    expect(document.activeElement.textContent).toContain('503')
+    expect(monitoring.text()).not.toMatch(/Invalid Date|0001|undefined/)
+    expect(mocks.diagnoseService).not.toHaveBeenCalled()
+  })
+
+  it('does not report a disabled service as healthy or load overview-only data on settings', async () => {
+    route.query = { tab: 'settings' }
+    mocks.fetchService.mockResolvedValueOnce({ ...healthyWebService, id: 1, enabled: false, status: 'disabled' })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(mocks.fetchAlertChannels).not.toHaveBeenCalled()
+    expect(mocks.fetchTrafficSummary).not.toHaveBeenCalled()
+    await openTab(wrapper, 0)
+    expect(wrapper.get('[data-testid="service-health-strip"]').text()).not.toContain('运行正常')
+    expect(mocks.fetchAlertChannels).toHaveBeenCalledOnce()
   })
 
   it('runs diagnostics from the more menu', async () => {

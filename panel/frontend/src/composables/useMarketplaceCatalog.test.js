@@ -93,12 +93,7 @@ describe('useMarketplaceCatalog i18n behavior', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    expect(state.downloadSteps.value.map((s) => s.label)).toEqual([
-      '连接市场源',
-      '下载签名包',
-      '校验完整性',
-      '读取权限'
-    ])
+    expect(state.downloadLabel.value).toBe('正在准备签名包')
 
     await state.refreshCatalog()
     expect(mocks.messageSuccess).toHaveBeenLastCalledWith('市场目录已更新')
@@ -146,13 +141,8 @@ describe('useMarketplaceCatalog i18n behavior', () => {
     await state.refreshCatalog()
     expect(mocks.messageSuccess).toHaveBeenLastCalledWith('Marketplace catalog updated')
 
-    // 5. Reactive downloadSteps
-    expect(state.downloadSteps.value.map((s) => s.label)).toEqual([
-      'Connect to marketplace source',
-      'Download signed package',
-      'Verify integrity',
-      'Read permissions'
-    ])
+    // 5. Preparation label before the package response
+    expect(state.downloadLabel.value).toBe('Preparing signed package')
 
     // 6. humanLoadError scenarios on download
     const downloadErrors = [

@@ -449,7 +449,9 @@ export const steps = [
       }
       await page.locator('[data-testid="alert-event-group"]').last().waitFor({ timeout: 4000 })
       await capture('notifications-create-telegram')
-      await closeDialog()
+      await page.keyboard.press('Escape')
+      await page.locator('[data-test="alert-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').click({ timeout: 4000 })
+      await page.locator('[data-testid="alert-channel-drawer"]').waitFor({ state: 'hidden', timeout: 4000 })
 
       // Failed delivery detail inspector drawer
       await page.locator('[data-testid="alert-delivery-row"].alert-delivery-row--failed').first().click()

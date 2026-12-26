@@ -10,7 +10,6 @@
     </div>
     <div class="traffic-history-manager__actions">
       <div class="traffic-history-manager__action-block">
-        <div class="traffic-history-manager__action-label">{{ t('agents.trafficTools.history.routineLabel') }}</div>
         <div class="traffic-history-manager__action-group" data-testid="traffic-history-actions-main">
           <button class="btn btn--secondary" type="button" :disabled="calibrating" @click="$emit('calibrate')">{{ t('agents.trafficTools.history.calibrate') }}</button>
           <button class="btn btn--secondary" type="button" :disabled="calibrating" @click="$emit('calibrate-zero')">{{ t('agents.trafficTools.history.calibrateZero') }}</button>
@@ -20,8 +19,6 @@
         class="traffic-history-manager__action-block traffic-history-manager__action-block--danger"
         data-testid="traffic-history-danger-block"
       >
-        <div class="traffic-history-manager__action-label traffic-history-manager__action-label--danger">{{ t('agents.trafficTools.history.dangerLabel') }}</div>
-        <p class="traffic-history-manager__action-hint">{{ t('agents.trafficTools.history.dangerHint') }}</p>
         <div class="traffic-history-manager__action-group traffic-history-manager__action-group--danger" data-testid="traffic-history-actions-danger">
           <button class="btn btn--danger-soft" type="button" :disabled="cleaning" @click="$emit('cleanup')">{{ t('agents.trafficTools.history.cleanup') }}</button>
         </div>
@@ -64,89 +61,29 @@ const monthlyRetentionLabel = computed(() => {
 .traffic-history-manager {
   display: grid;
   gap: var(--space-4);
+  container-type: inline-size;
 }
-
-.traffic-history-manager__summary {
+.traffic-history-manager__summary,
+.traffic-history-manager__summary-body,
+.traffic-history-manager__actions,
+.traffic-history-manager__action-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
+  min-width: 0;
 }
-
-.traffic-history-manager__summary-title {
+.traffic-history-manager__summary {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  font-weight: var(--font-medium);
 }
-
-.traffic-history-manager__summary-body {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.traffic-history-manager__chip {
-  display: inline-flex;
-  align-items: center;
-  height: 1.625rem;
-  padding: 0 var(--space-2-5);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.traffic-history-manager__actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.traffic-history-manager__action-block {
-  display: grid;
-  align-content: start;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.traffic-history-manager__action-block--danger {
-  background: var(--color-danger-50);
-}
-
-.traffic-history-manager__action-label {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-}
-
-.traffic-history-manager__action-label--danger {
-  color: var(--color-danger-text, var(--color-danger));
-}
-
-.traffic-history-manager__action-hint {
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
-
-.traffic-history-manager__action-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-@media (max-width: 720px) {
-  .traffic-history-manager__actions {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .traffic-history-manager__action-group .btn {
-    flex: 1;
-  }
+.traffic-history-manager__summary-body { font-variant-numeric: tabular-nums; }
+.traffic-history-manager__summary-title { font-weight: var(--font-medium); }
+.traffic-history-manager__actions { justify-content: space-between; gap: var(--space-3); }
+.traffic-history-manager__action-group { gap: var(--space-2); }
+@container (max-width: 32rem) {
+  .traffic-history-manager__action-block { width: 100%; }
+  .traffic-history-manager__action-group > button { flex: 1 1 7rem; white-space: normal; }
+  .traffic-history-manager__summary-body { font-size: var(--text-xs); }
 }
 </style>

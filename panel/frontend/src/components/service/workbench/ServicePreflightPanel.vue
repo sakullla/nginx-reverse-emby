@@ -2,6 +2,7 @@
   <section
     v-if="showPanel"
     class="preflight"
+    :class="{ 'preflight--port': draft.kind === 'port' }"
     :aria-label="t('serviceWizard.workbench.preflight.title')"
     data-testid="service-preflight-panel"
   >
@@ -49,24 +50,21 @@
           {{ dnsLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.checkingDns') : t('serviceWizard.workbench.preflight.checkDns') }}
         </BaseButton>
       </div>
-      <div class="preflight__meta">
-        <button
-          v-if="draft.kind === 'web' && canTestBackend && targets.length"
-          type="button"
-          class="preflight__options-toggle"
-          :class="{ 'preflight__options-toggle--active': optionsOpen || Boolean(expected) }"
-          :aria-expanded="optionsOpen ? 'true' : 'false'"
-          data-testid="preflight-options-toggle"
-          @click="optionsOpen = !optionsOpen"
-        >
-          <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
-          <span>{{ optionsOpen ? label('optionsHide') : label('optionsToggle') }}</span>
-          <span v-if="expected && !optionsOpen" class="preflight__expected-pill" :class="{ 'preflight__expected-pill--invalid': !validExpected }">
-            HTTP {{ expected }}
-          </span>
-        </button>
-        <span class="preflight__caption">{{ t('serviceWizard.workbench.preflight.title') }}</span>
-      </div>
+      <button
+        v-if="draft.kind === 'web' && canTestBackend && targets.length"
+        type="button"
+        class="preflight__options-toggle"
+        :class="{ 'preflight__options-toggle--active': optionsOpen || Boolean(expected) }"
+        :aria-expanded="optionsOpen"
+        data-testid="preflight-options-toggle"
+        @click="optionsOpen = !optionsOpen"
+      >
+        <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
+        <span>{{ optionsOpen ? label('optionsHide') : label('optionsToggle') }}</span>
+        <span v-if="expected && !optionsOpen" :class="{ 'preflight__invalid': !validExpected }">
+          HTTP {{ expected }}
+        </span>
+      </button>
     </div>
 
     <div
@@ -191,29 +189,24 @@
     </p>
 
     <!-- OS-aware firewall command for port forwarding (or returned by preflight) -->
-    <div
+    <details
       v-if="firewallCommand"
       class="preflight__firewall"
       data-testid="preflight-firewall-hint"
     >
-      <div class="preflight__firewall-head">
+      <summary class="preflight__firewall-head">
         <span class="i-ph-shield-check preflight__icon" aria-hidden="true"></span>
-        <span class="preflight__firewall-title">
-          {{ entryIsWindows
-            ? t('serviceWizard.workbench.preflight.firewallTitleWindows')
-            : t('serviceWizard.workbench.preflight.firewallTitleLinux') }}
-        </span>
-      </div>
+        {{ firewallTitle }}
+        <span class="i-ph-caret-down" aria-hidden="true"></span>
+      </summary>
       <p class="preflight__sub">{{ t('serviceWizard.workbench.preflight.firewallDesc') }}</p>
       <CopyField
         :value="firewallCommand"
-        :label="entryIsWindows
-          ? t('serviceWizard.workbench.preflight.firewallTitleWindows')
-          : t('serviceWizard.workbench.preflight.firewallTitleLinux')"
+        :label="firewallTitle"
         mono
         data-testid="preflight-firewall-command"
       />
-    </div>
+    </details>
   </section>
 </template>
 
@@ -326,13 +319,16 @@ const entryPlatform = computed(() => (
 ))
 
 const entryIsWindows = computed(() => String(entryPlatform.value || '').toLowerCase().startsWith('windows'))
+const firewallTitle = computed(() => label(entryIsWindows.value ? 'firewallTitleWindows' : 'firewallTitleLinux'))
 
 const localPortFirewallCommand = computed(() => {
   if (props.draft.kind !== 'port') return ''
   const start = Number(props.draft.listen_port)
   if (!Number.isInteger(start) || start < 1 || start > 65535) return ''
-  const end = props.draft.listen_mode === 'tcp' && props.draft.port_range_enabled ? Number(props.draft.listen_port_end) : 0
-  const ports = end > start && end <= 65535 ? `${start}-${end}` : String(start)
+  const range = props.draft.listen_mode === 'tcp' && props.draft.port_range_enabled
+  const end = range ? Number(props.draft.listen_port_end) : 0
+  if (range && (!Number.isInteger(end) || end <= start || end > 65535)) return ''
+  const ports = end ? `${start}-${end}` : String(start)
   const proto = String(props.draft.protocol || 'tcp').toLowerCase()
   const specs = proto === 'udp'
     ? [{ proto: 'UDP', ports }]
@@ -349,7 +345,10 @@ const localPortFirewallCommand = computed(() => {
     .join(' && ')
 })
 
-const firewallCommand = computed(() => serverFirewallCommand.value || localPortFirewallCommand.value)
+const firewallCommand = computed(() => {
+  if (props.draft.kind === 'port' && !localPortFirewallCommand.value) return ''
+  return serverFirewallCommand.value || localPortFirewallCommand.value
+})
 
 const showPanel = computed(() => (
   !canTestBackend.value || hasBackendInput.value || results.value.length > 0 || hasDomainInput.value || Boolean(dnsResult.value) || Boolean(firewallCommand.value)
@@ -399,6 +398,7 @@ watch(dnsKey, () => {
 const firewallKey = computed(() => JSON.stringify([
   props.input?.kind,
   props.input?.entry_agent_id,
+  props.draft.port_range_enabled,
   props.input?.entry?.frontend_url,
   props.input?.entry?.protocol,
   props.input?.entry?.listen_port,
@@ -427,6 +427,7 @@ async function runQuickCheck() {
 
 async function runPreflight({ checkBackend = false, checkDns = false, index = null } = {}) {
   requestError.value = ''
+  const entryAtRequest = firewallKey.value
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
   let myBackendSeq = backendSeq
   let myDnsSeq = dnsSeq
@@ -466,8 +467,11 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
     )
     if (checkBackend && myBackendSeq !== backendSeq) return
     if (checkDns && myDnsSeq !== dnsSeq) return
-    if (res.entry_agent_platform) serverEntryPlatform.value = res.entry_agent_platform
-    if (res.firewall_command) serverFirewallCommand.value = res.firewall_command
+    // The public port can change while the independent backend probe is running.
+    if (entryAtRequest === firewallKey.value) {
+      serverEntryPlatform.value = res.entry_agent_platform || ''
+      serverFirewallCommand.value = res.firewall_command || ''
+    }
     if (checkBackend) {
       const received = res.backends?.length ? res.backends : (res.backend ? [res.backend] : [])
       for (const row of received) {
@@ -590,11 +594,20 @@ const hasNonBlockingFailure = computed(() => (
 .preflight {
   display: grid;
   gap: var(--space-2-5);
-  padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+}
+
+.preflight--port:has(> .preflight__firewall:nth-child(2):not([open])) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.preflight__actions:empty,
+.preflight__bar:has(.preflight__actions:empty):not(:has(button)) {
+  display: none;
 }
 
 .preflight__results {
@@ -641,67 +654,34 @@ const hasNonBlockingFailure = computed(() => (
   gap: var(--space-1-5);
 }
 
-.preflight__meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.preflight__options-toggle {
+.preflight__options-toggle,
+.preflight__firewall-head {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-full);
+  gap: var(--space-1-5);
   background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: var(--control-height-sm);
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
-.preflight__options-toggle:hover {
-  border-color: var(--color-border-default);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-}
-
-.preflight__options-toggle--active {
-  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
-  background: var(--color-bg-surface);
+.preflight__options-toggle:hover,
+.preflight__options-toggle--active,
+.preflight__firewall-head:hover,
+.preflight__firewall[open] .preflight__firewall-head {
   color: var(--color-primary);
 }
 
-.preflight__options-toggle:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.preflight__expected-pill {
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-}
-
-.preflight__expected-pill--invalid {
-  background: var(--color-danger-50);
-  color: var(--color-danger-text);
-}
-
-.preflight__options {
-  padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-border-subtle);
-}
-
-.preflight__caption {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
+.preflight__options-toggle:focus-visible,
+.preflight__firewall-head:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .preflight__item {
@@ -775,19 +755,18 @@ const hasNonBlockingFailure = computed(() => (
 }
 
 .preflight__firewall {
-  display: grid;
-  gap: var(--space-1-5);
-  padding-top: var(--space-2);
-  border-top: 1px dashed var(--color-border-subtle);
   min-width: 0;
 }
 
-.preflight__firewall-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--color-text-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+.preflight__firewall-head::-webkit-details-marker { display: none; }
+.preflight__firewall[open] .i-ph-caret-down { transform: rotate(180deg); }
+.preflight__firewall p { margin: var(--space-1) 0 var(--space-2); }
+.preflight__firewall :deep(.copy-field) {
+  padding-block: var(--space-1-5);
+  border: 0;
+}
+.preflight__firewall :deep(.copy-field__value) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 </style>

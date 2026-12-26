@@ -8,7 +8,7 @@
       :class="{ active: isActive(item) }"
       :aria-current="isActive(item) ? 'page' : undefined"
     >
-      <span class="nav-item__icon"><NavIcon :name="item.icon" /></span>
+      <span class="nav-item__icon"><NavIcon :name="item.icon" :filled="isActive(item)" /></span>
       <span class="nav-item__label">{{ item.label }}</span>
     </RouterLink>
     <button
@@ -23,7 +23,7 @@
       data-testid="bottom-nav-more"
       @click="toggleMore"
     >
-      <span class="nav-item__icon"><NavIcon name="more" /></span>
+      <span class="nav-item__icon"><NavIcon name="more" :filled="isMoreActive" /></span>
       <span class="nav-item__label">{{ t('common.more') }}</span>
     </button>
   </nav>
@@ -42,8 +42,12 @@
           data-testid="more-drawer"
           @keydown="handleSheetKeydown"
         >
-          <div class="more-sheet__grip" aria-hidden="true"></div>
-          <header class="more-sheet__header">
+          <header
+            class="more-sheet__header"
+            @touchstart.passive="startSwipe"
+            @touchend.passive="finishSwipe"
+            @touchcancel="swipeY = null"
+          >
             <h2 :id="sheetTitleId" class="more-sheet__title">{{ t('shell.more.title') }}</h2>
             <button
               type="button"
@@ -70,68 +74,32 @@
                 </span>
               </div>
 
-              <!-- Short-label primary grid (4-up compact tiles) -->
-              <ul v-if="group.layout === 'tiles'" class="more-sheet__grid">
+              <ul class="more-sheet__list" :class="{ 'more-sheet__list--apps': group.externalList }">
                 <li v-for="item in group.items" :key="item.key">
+                  <a
+                    v-if="item.external || item.href"
+                    :href="item.href"
+                    class="more-sheet__item more-sheet__row more-sheet__row--app"
+                    :title="item.title || item.label"
+                    @click="closeMore()"
+                  >
+                    <NavIcon :name="item.icon || 'pluginApps'" />
+                    <span class="more-sheet__row-label">{{ item.label }}</span>
+                    <span class="more-sheet__row-trail i-ph-arrow-up-right" aria-hidden="true"></span>
+                  </a>
                   <RouterLink
+                    v-else
                     :to="item.to"
-                    class="more-sheet__item more-sheet__tile"
+                    class="more-sheet__item more-sheet__row"
                     :class="{ 'more-sheet__item--active': isActive(item) }"
                     :aria-current="isActive(item) ? 'page' : undefined"
                     @click="closeMore()"
                   >
-                    <span class="more-sheet__item-icon"><NavIcon :name="item.icon" /></span>
-                    <span class="more-sheet__item-label">{{ item.label }}</span>
+                    <NavIcon :name="item.icon" />
+                    <span class="more-sheet__row-label">{{ item.label }}</span>
                   </RouterLink>
                 </li>
               </ul>
-
-              <!-- 2-column horizontal pills for Observe -->
-              <ul v-else-if="group.layout === 'compact'" class="more-sheet__pair">
-                <li v-for="item in group.items" :key="item.key">
-                  <RouterLink
-                    :to="item.to"
-                    class="more-sheet__item more-sheet__pill"
-                    :class="{ 'more-sheet__item--active': isActive(item) }"
-                    :aria-current="isActive(item) ? 'page' : undefined"
-                    @click="closeMore()"
-                  >
-                    <span class="more-sheet__item-icon"><NavIcon :name="item.icon" /></span>
-                    <span class="more-sheet__item-label">{{ item.label }}</span>
-                  </RouterLink>
-                </li>
-              </ul>
-
-              <!-- Full-width readable list rows for domain groups, Plugin Apps & System -->
-              <div v-else class="more-sheet__card">
-                <ul class="more-sheet__list" :class="{ 'more-sheet__list--apps': group.externalList }">
-                  <li v-for="item in group.items" :key="item.key">
-                    <a
-                      v-if="item.external || item.href"
-                      :href="item.href"
-                      class="more-sheet__item more-sheet__row more-sheet__row--app"
-                      :title="item.title || item.label"
-                      @click="closeMore()"
-                    >
-                      <span class="more-sheet__item-icon"><NavIcon :name="item.icon || 'pluginApps'" /></span>
-                      <span class="more-sheet__row-label">{{ item.label }}</span>
-                      <span class="more-sheet__row-trail i-ph-arrow-up-right" aria-hidden="true"></span>
-                    </a>
-                    <RouterLink
-                      v-else
-                      :to="item.to"
-                      class="more-sheet__item more-sheet__row"
-                      :class="{ 'more-sheet__item--active': isActive(item) }"
-                      :aria-current="isActive(item) ? 'page' : undefined"
-                      @click="closeMore()"
-                    >
-                      <span class="more-sheet__item-icon"><NavIcon :name="item.icon" /></span>
-                      <span class="more-sheet__row-label">{{ item.label }}</span>
-                      <span class="more-sheet__row-trail i-ph-caret-right" aria-hidden="true"></span>
-                    </RouterLink>
-                  </li>
-                </ul>
-              </div>
             </section>
           </nav>
         </div>
@@ -141,8 +109,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { useModalStack } from '../../composables/useModalStack'
 import { useAccessControl } from '../../context/useAccessControl'
 import { usePluginUIRoutes } from '../../hooks/usePluginUIRoutes'
 import { useI18n } from '../../i18n'
@@ -157,8 +126,10 @@ import {
 const { t } = useI18n()
 const route = useRoute()
 const moreOpen = ref(false)
+const sheet = useModalStack('navigation')
 const sheetRef = ref(null)
 const moreTriggerRef = ref(null)
+let swipeY = null
 const sheetTitleId = 'mobile-more-drawer-title'
 const { refreshActor } = useAccessControl()
 const { routes: pluginUIRoutes } = usePluginUIRoutes(moreOpen)
@@ -171,39 +142,17 @@ const barItems = computed(() => {
   return BOTTOM_NAV_KEYS.map((key) => all.find((item) => item.key === key)).filter(Boolean)
 })
 
-// Mirror the domain-grouped sidebar: 2-column pills for compact two-item groups
-// (primary, observe) and full-width readable list rows for Network, Security,
-// Plugins, Plugin Apps and System so longer labels never wrap awkwardly.
-const drawerGroups = computed(() => {
-  const groupLabels = {
-    primary: t('shell.more.groups.primary'),
-    network: t('shell.nav.network'),
-    security: t('shell.nav.security'),
-    observe: t('shell.more.groups.observe'),
-    plugins: t('shell.nav.plugins'),
-    pluginApps: t('shell.nav.pluginApps')
+const drawerGroups = computed(() => [
+  ...sections.value.map((section) => ({
+    ...section,
+    label: section.label || t('shell.more.groups.primary')
+  })),
+  {
+    key: 'system',
+    label: t('shell.more.groups.system'),
+    items: footerItems.value
   }
-  const groupLayouts = {
-    primary: 'compact',
-    observe: 'compact'
-  }
-  return [
-    ...sections.value.map((section) => ({
-      key: section.key,
-      label: groupLabels[section.key] || section.label,
-      layout: groupLayouts[section.key] || 'list',
-      externalList: Boolean(section.externalList),
-      items: section.items
-    })),
-    {
-      key: 'system',
-      label: t('shell.more.groups.system'),
-      layout: 'list',
-      externalList: false,
-      items: footerItems.value
-    }
-  ].filter((group) => group.items.length)
-})
+].filter((group) => group.items.length))
 
 function isActive(item) {
   return isNavItemActive(item, route)
@@ -224,17 +173,29 @@ function navLinks() {
 }
 
 async function openMore() {
+  sheet.register()
   moreOpen.value = true
   await nextTick()
   const links = navLinks()
   const current = links.find((link) => link.getAttribute('aria-current') === 'page')
-  ;(current || links[0] || sheetRef.value)?.focus?.()
+  const target = current || links[0] || sheetRef.value
+  target?.focus?.()
 }
 
 function closeMore(restoreFocus = false) {
   if (!moreOpen.value) return
+  sheet.unregister()
   moreOpen.value = false
   if (restoreFocus) nextTick(() => moreTriggerRef.value?.focus())
+}
+
+function startSwipe(event) {
+  swipeY = event.touches.length === 1 ? event.touches[0].clientY : null
+}
+
+function finishSwipe(event) {
+  if (swipeY !== null && event.changedTouches[0]?.clientY - swipeY > 48) closeMore(true)
+  swipeY = null
 }
 
 function toggleMore() {
@@ -243,6 +204,7 @@ function toggleMore() {
 }
 
 function handleSheetKeydown(event) {
+  if (!sheet.isTopModal()) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -279,6 +241,7 @@ function handleSheetKeydown(event) {
 }
 
 watch(() => route.fullPath, () => closeMore())
+onUnmounted(sheet.unregister)
 
 onMounted(() => {
   refreshActor().catch(() => undefined)
@@ -288,23 +251,19 @@ onMounted(() => {
 <style scoped>
 .bottom-nav {
   display: none;
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  position: relative;
+  flex-shrink: 0;
   height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
   padding: 0 var(--space-2) env(safe-area-inset-bottom, 0);
+  padding-inline: max(var(--space-2), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
   background: var(--color-bg-chrome);
   border-top: 1px solid var(--color-border-default);
-  box-shadow: 0 -4px 24px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
-  backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
   z-index: var(--z-fixed);
   box-sizing: border-box;
 }
 
 @media (max-width: 1023px) {
-  .bottom-nav { display: flex; }
+  .bottom-nav { display: flex; justify-content: space-evenly; }
 }
 
 .nav-item {
@@ -339,8 +298,8 @@ onMounted(() => {
 }
 
 .nav-item__icon :deep(.nav-icon-glyph) {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.375rem;
+  height: 1.375rem;
 }
 
 .nav-item__label {
@@ -364,9 +323,20 @@ onMounted(() => {
 }
 
 .nav-item.active .nav-item__icon {
-  background: var(--color-primary-subtle);
   color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 26%, transparent);
+}
+
+@media (min-width: 641px) {
+  .nav-item {
+    flex-direction: row;
+    max-width: 12rem;
+    font-size: var(--text-base);
+    gap: var(--space-2);
+  }
+
+  .nav-item__icon {
+    width: 1.5rem;
+  }
 }
 
 /* ---------- More drawer (bottom sheet) ---------- */
@@ -383,7 +353,7 @@ onMounted(() => {
 .more-sheet {
   width: 100%;
   max-width: 40rem;
-  max-height: min(85dvh, 46rem);
+  max-height: min(90dvh, 46rem);
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-container-lg, var(--radius-container)) var(--radius-container-lg, var(--radius-container)) 0 0;
@@ -394,20 +364,26 @@ onMounted(() => {
   outline: none;
 }
 
-.more-sheet__grip {
+.more-sheet__header::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: var(--space-2);
+  transform: translateX(-50%);
   width: 2.5rem;
   height: 4px;
-  margin: var(--space-2) auto 0;
   border-radius: var(--radius-pill);
   background: var(--color-border-strong);
 }
 
 .more-sheet__header {
+  position: relative;
+  touch-action: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-4) var(--space-1) var(--space-5);
+  padding: var(--space-4) var(--space-3) 0 var(--space-5);
 }
 
 .more-sheet__title {
@@ -421,8 +397,8 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--control-height-icon);
-  height: var(--control-height-icon);
+  width: 2.75rem;
+  height: 2.75rem;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -441,10 +417,11 @@ onMounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-2) var(--space-4) var(--space-5);
+  scroll-padding-block: var(--space-3);
 }
 
 .more-sheet__group + .more-sheet__group {
-  margin-top: var(--space-4);
+  margin-top: var(--space-3-5);
 }
 
 .more-sheet__group-head {
@@ -469,18 +446,7 @@ onMounted(() => {
   color: var(--color-text-muted);
 }
 
-/* Primary 4-column compact tiles */
-.more-sheet__grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* Observe 2-column horizontal pills */
-.more-sheet__pair {
+.more-sheet__list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
@@ -489,105 +455,27 @@ onMounted(() => {
   list-style: none;
 }
 
-.more-sheet__tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1-5);
-  min-height: 4.25rem;
-  padding: var(--space-2) var(--space-1);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  text-align: center;
-  text-decoration: none;
-  box-sizing: border-box;
-  transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+.more-sheet__list--apps,
+.more-sheet__list:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.more-sheet__pill {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  text-decoration: none;
-  box-sizing: border-box;
-  transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-/* Full-width grouped list for Plugins, Advanced & System */
-.more-sheet__card {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  overflow: hidden;
-}
-
-.more-sheet__list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.more-sheet__list > li + li {
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.more-sheet__row {
-  position: relative;
+.more-sheet__item {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  min-height: 2.75rem;
-  padding: 0 var(--space-3-5);
+  height: 100%;
+  min-height: 2.875rem;
+  padding: var(--space-2) var(--space-3);
+  box-sizing: border-box;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 1.35;
   font-weight: var(--font-medium);
   text-decoration: none;
-  box-sizing: border-box;
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.more-sheet__row--app {
-  min-height: 2.5rem;
-  font-weight: var(--font-normal);
-}
-
-.more-sheet__row-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.more-sheet__row-trail {
-  width: 0.875rem;
-  height: 0.875rem;
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-  opacity: 0.65;
-}
-
-.more-sheet__subhead {
-  padding: var(--space-1-5) var(--space-3-5);
-  border-top: 1px solid var(--color-border-default);
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: color-mix(in srgb, var(--color-text-primary) 2.5%, transparent);
-  color: var(--color-text-muted);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
 }
 
 .more-sheet__item:hover {
@@ -595,49 +483,47 @@ onMounted(() => {
   color: var(--color-text-primary);
 }
 
-.more-sheet__item:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--color-primary);
-  color: var(--color-text-primary);
+.more-sheet__row-label {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
 }
 
-.more-sheet__item-icon {
-  display: inline-flex;
-  color: var(--color-text-tertiary);
+.more-sheet__row-trail {
+  width: 1rem;
+  height: 1rem;
   flex-shrink: 0;
+  color: var(--color-text-muted);
 }
 
-.more-sheet__tile .more-sheet__item-icon :deep(.nav-icon-glyph) {
-  width: 1.25rem;
-  height: 1.25rem;
-}
-
-.more-sheet__item-label {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.more-sheet__item--active {
-  background: var(--color-nav-selected);
-  color: var(--color-text-primary);
+.more-sheet__item--active,
+.more-sheet__item--active:hover {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
 
-.more-sheet__item--active .more-sheet__item-icon {
-  color: var(--color-primary);
+.more-sheet__item--active::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
 }
 
-.more-sheet__row.more-sheet__item--active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.5rem;
-  bottom: 0.5rem;
-  width: 2px;
-  border-radius: var(--radius-full);
-  background: var(--color-nav-indicator);
+@media (max-width: 359px) {
+  .more-sheet__item {
+    font-size: var(--text-sm);
+    padding-inline: var(--space-2);
+    gap: var(--space-2);
+  }
+}
+
+@media (min-width: 640px) {
+  .more-sheet__list:not(.more-sheet__list--apps):has(> :nth-child(3)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .more-sheet-enter-active,

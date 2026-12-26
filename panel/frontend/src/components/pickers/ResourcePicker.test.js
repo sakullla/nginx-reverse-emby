@@ -62,6 +62,19 @@ afterEach(() => {
 })
 
 describe('ResourcePicker single mode', () => {
+  it('returns focus and keeps selected rows when Done closes the multi-select sheet', async () => {
+    mountPicker({ multiple: true, modelValue: [], sheetBreakpoint: 2000, total: 2, items: makeItems(2) })
+    await openPicker()
+    optionByKey('n-1').click()
+    await nextTick()
+    expect(panel().querySelector('.resource-picker__footer')).toBeNull()
+    panel().querySelector('.resource-picker__done').click()
+    await nextTick()
+    expect(panel()).toBeNull()
+    expect(wrapper.props('modelValue')).toEqual(['n-1'])
+    expect(document.activeElement).toBe(wrapper.get('.resource-picker__trigger').element)
+  })
+
   it('opens a listbox popover, selects one item, closes and remembers it as recent', async () => {
     mountPicker({ modelValue: '' })
     const trigger = wrapper.get('.resource-picker__trigger')
@@ -231,6 +244,43 @@ describe('ResourcePicker keyboard and ARIA', () => {
 })
 
 describe('ResourcePicker data states', () => {
+  it('does not send partial input or pick the previous option while composing text', async () => {
+    mountPicker()
+    await openPicker()
+    const input = search()
+    input.dispatchEvent(new Event('compositionstart'))
+    input.value = 'bei'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }))
+    expect(wrapper.emitted('update:search')).toBeUndefined()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    input.value = '北'
+    input.dispatchEvent(new Event('compositionend'))
+    await nextTick()
+    expect(wrapper.emitted('update:search')).toEqual([['北']])
+    expect(panel()).not.toBeNull()
+  })
+
+  it.each(['clear', 'close', 'search'])('discards a slow select-all response after %s', async (action) => {
+    let resolve
+    mountPicker({
+      modelValue: ['n-1'],
+      multiple: true,
+      fetchAllIds: () => new Promise(done => { resolve = done })
+    })
+    await openPicker()
+    panel().querySelector('[data-action=select-all-matching]').click()
+    if (action === 'clear') panel().querySelector('[data-action=clear]').click()
+    if (action === 'close') await key('Escape')
+    if (action === 'search') {
+      search().value = 'n-2'
+      search().dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    resolve({ ids: ['n-2', 'n-3'] })
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')).toEqual(action === 'clear' ? [[[]]] : undefined)
+  })
+
   it('shows loading, empty and error states with retry', async () => {
     mountPicker({ items: [], total: 0, loading: true })
     await openPicker()
@@ -354,6 +404,28 @@ describe('ResourcePicker bottom sheet', () => {
     await openPicker()
     expect(panel().classList.contains('resource-picker__panel--sheet')).toBe(true)
     expect(document.body.querySelector('.resource-picker__backdrop')).not.toBeNull()
+  })
+
+  it('keeps a live search above a soft keyboard and releases viewport listeners on close', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 780, scale: 1, offsetTop: 0 })
+    const remove = vi.spyOn(viewport, 'removeEventListener')
+    vi.stubGlobal('visualViewport', viewport)
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+      mountPicker()
+      await openPicker()
+      viewport.height = 335
+      viewport.offsetTop = 22
+      viewport.dispatchEvent(new Event('resize'))
+      await nextTick()
+      expect(parseFloat(panel().style.bottom)).toBe(window.innerHeight - 357)
+      expect(parseFloat(panel().style.maxHeight)).toBeLessThanOrEqual(335)
+      expect(document.activeElement).toBe(search())
+      await key('Escape')
+      expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('stays a popover at desktop widths', async () => {

@@ -1,6 +1,7 @@
 <template>
-  <PkiSection
+  <SectionCard
     v-if="migration || loadError"
+    class="migration-panel"
     :title="title"
     :aria-label="title"
     :description="migration && !migration.enabled ? t('infra.pki.autoMigrationDesc') : ''"
@@ -37,13 +38,13 @@
         </li>
       </ul>
     </template>
-  </PkiSection>
+  </SectionCard>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
-import PkiSection from './PkiSection.vue'
+import SectionCard from '../base/SectionCard.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
 import { api } from '../../api/client'
 import { useI18n } from '../../i18n/index.js'
@@ -52,6 +53,7 @@ defineProps({
   agentDisplayName: { type: Function, default: (id) => id }
 })
 
+const emit = defineEmits(['attention'])
 const { locale, t } = useI18n()
 
 const migration = ref(null)
@@ -64,6 +66,15 @@ const title = computed(() => strictActive.value ? t('infra.pki.transportStatusTi
 const busy = ref(false)
 const error = ref('')
 const loadError = ref('')
+const attention = computed(() => {
+  if (error.value || loadError.value) return t('infra.pki.autoMigrationRefreshError')
+  const count = migration.value?.blockers?.length
+  if (count) return t('infra.pki.migrationProblem', { count })
+  if (migration.value?.enabled && !strictActive.value) return phaseLabel(migration.value.phase)
+  return ''
+})
+watch(attention, text => emit('attention', text))
+
 let timer = 0
 let refreshing = false
 const requests = new AbortController()
@@ -122,6 +133,7 @@ async function refresh() {
 }
 
 async function enable() {
+  if (busy.value || migration.value?.enabled) return
   busy.value = true
   error.value = ''
   try {
@@ -136,6 +148,8 @@ async function enable() {
   }
 }
 
+defineExpose({ refresh })
+
 onMounted(refresh)
 onUnmounted(() => {
   requests.abort()
@@ -144,6 +158,8 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.migration-panel :deep(.section-block__body:empty) { display: none; }
+
 .migration-progress {
   align-items: center;
   display: flex;
@@ -161,7 +177,7 @@ onUnmounted(() => {
   display: grid;
   gap: 8px;
   list-style: none;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
 }
 
@@ -170,9 +186,8 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 14px;
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }

@@ -6,7 +6,6 @@ import { ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import SettingsNetworkEgress from './SettingsNetworkEgress.vue'
 import EgressProfileForm from '../egress/EgressProfileForm.vue'
-import { getSelectOptions, selectOption } from '../../test/selectHelpers'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 // fetchAllServices holds each test's services; the page reads them only
@@ -90,7 +89,6 @@ function mountEgress({ withQuery = false, stubActionMenu = false } = {}) {
         // BaseActionMenu (design-system component) carries a zh trigger title that the
         // runtime phrase dictionary translates; en-US checks stub it to cover this area's strings.
         ...(stubActionMenu ? { BaseActionMenu: { props: ['items'], template: '<button type="button" aria-label="More actions" />' } } : {}),
-        EgressProfileForm: true,
         RouterLink: {
           props: ['to'],
           template: '<a :href="typeof to === \'string\' ? to : JSON.stringify(to)"><slot /></a>'
@@ -165,7 +163,7 @@ describe('SettingsNetworkEgress', () => {
     const wrapper = mountEgress()
     await flushPromises()
 
-    const deleteBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '删除')
+    const deleteBtn = wrapper.get('[data-testid="egress-row-delete"]')
     await deleteBtn.trigger('click')
     await flushPromises()
 
@@ -239,7 +237,7 @@ describe('SettingsNetworkEgress', () => {
     expect(refsBlock.text()).not.toContain('Other App')
     expect(refsBlock.find('a').attributes('href')).toBe('/services/21')
 
-    const deleteBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '删除')
+    const deleteBtn = wrapper.get('[data-testid="egress-row-delete"]')
     await deleteBtn.trigger('click')
     await flushPromises()
     document.body.querySelector('.delete-dialog__btn--confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -297,6 +295,83 @@ describe('SettingsNetworkEgress list pattern', () => {
     expect(segmentCount('enabled')).toContain('1')
     expect(segmentCount('disabled')).toContain('0')
   })
+
+  it('shows a usable endpoint without exposing account, password, path or query in the list or search', async () => {
+    egressState.data.value = [
+      { id: 9, name: 'Office', type: 'http', proxy_url: 'http://alice:xxxxx@[::1]:80/path?token=demo' },
+      { id: 10, name: 'Remote', type: 'socks', proxy_url: 'socks5://bob:xxxxx@bad:99999' }
+    ]
+    const wrapper = mountEgress()
+    const rows = wrapper.get('[data-testid="egress-list"]')
+    expect(rows.text()).toContain('http://[::1]:80')
+    for (const value of ['alice', 'xxxxx', 'path?', 'token=demo', 'bob']) {
+      expect(rows.html()).not.toContain(value)
+    }
+    const search = wrapper.get('[data-testid="filter-toolbar-search"]')
+    await search.setValue('alice')
+    expect(wrapper.find('[data-testid="egress-card"]').exists()).toBe(false)
+    await search.setValue('[::1]:80')
+    expect(wrapper.findAll('[data-testid="egress-card"]')).toHaveLength(1)
+  })
+
+  it('preserves existing rows on refresh failure and lets users retry in place', async () => {
+    const wrapper = mountEgress()
+    egressState.refetch.mockReset()
+    egressState.isError.value = true
+    egressState.error.value = new Error('offline')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('offline')
+    expect(wrapper.findAll('[data-testid="egress-card"]')).toHaveLength(2)
+    await wrapper.get('[role="alert"] button').trigger('click')
+    expect(egressState.refetch).toHaveBeenCalledOnce()
+  })
+
+  it('opens the row from the keyboard, protects changes on exit and clears the discarded draft', async () => {
+    const wrapper = mountEgress()
+    await wrapper.get('[data-testid="egress-card"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const form = wrapper.getComponent(EgressProfileForm)
+    await form.get('[name="name"]').setValue('Unpublished')
+    document.body.querySelector('.modal__close').click()
+    await flushPromises()
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeTruthy()
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(form.get('[name="name"]').element.value).toBe('Unpublished')
+    await form.get('button.btn--secondary').trigger('click')
+    await flushPromises()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await wrapper.get('.settings-egress__create-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(EgressProfileForm).get('[name="name"]').element.value).toBe('')
+    document.body.querySelector('.modal__close').click()
+    await flushPromises()
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('keeps failed submissions editable and saves the corrected profile without a discard warning', async () => {
+    egressState.updateMutateAsync.mockReset().mockRejectedValueOnce(new Error('Name already exists')).mockResolvedValueOnce({})
+    const wrapper = mountEgress()
+    await wrapper.get('[data-testid="egress-row-edit"]').trigger('click')
+    await flushPromises()
+    const form = wrapper.getComponent(EgressProfileForm)
+    await form.get('[name="name"]').setValue('Draft')
+    await form.get('form').trigger('submit')
+    await flushPromises()
+    expect(form.get('[role="alert"]').text()).toContain('Name already exists')
+    expect(form.get('[name="name"]').element.value).toBe('Draft')
+    await form.get('[name="name"]').setValue('Corrected')
+    await flushPromises()
+    expect(form.find('[role="alert"]').exists()).toBe(false)
+    await form.get('form').trigger('submit')
+    await flushPromises()
+    expect(egressState.updateMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, name: 'Corrected' }))
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+  })
 })
 
 describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
@@ -348,9 +423,9 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
       }
     })
     mountedWrappers.push(form)
-    const options = await getSelectOptions(form, '[data-name="type"]')
-    expect(options.map((option) => option.label)).toEqual(['Direct', 'SOCKS', 'HTTP CONNECT'])
-    await selectOption(form, '[data-name="type"]', 'direct')
+    const options = form.findAll('[role="radio"]')
+    expect(options.map((option) => option.text())).toEqual(['Direct', 'SOCKS', 'HTTP CONNECT'])
+    await form.get('[data-value="direct"]').trigger('click')
     await form.get('form').trigger('submit')
     expect(form.emitted('submit')[0][0]).toMatchObject({
       name: 'Office SOCKS',

@@ -84,7 +84,8 @@ const describedBy = computed(() => {
 
 .base-field__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-2);
   min-width: 0;
 }
@@ -92,6 +93,7 @@ const describedBy = computed(() => {
 .base-field__label {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
   font-weight: var(--font-medium);
 }
 

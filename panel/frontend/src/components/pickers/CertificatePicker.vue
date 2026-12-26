@@ -4,6 +4,8 @@
     v-model:search="search"
     class="certificate-picker"
     :kind="kind"
+    :multiple="multiple"
+    :max-chips="maxChips"
     :model-value="value"
     :items="source.items.value"
     :total="source.total.value"
@@ -46,19 +48,22 @@
 </template>
 
 <script setup>
-// Single certificate picker over the paged GET /certificates: server-side
+// Certificate picker over the paged GET /certificates: server-side
 // search ("#id=N" exact), optional node scope, infinite pages of 50, and an
 // exact id lookup for the selected chip. Values are certificate ids as
-// strings ('' when nothing is picked).
+// strings, or arrays of strings in multiple mode.
 import { computed, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import ResourcePicker from './ResourcePicker.vue'
 import { pickerText } from './pickerMessages.js'
-import { prefetchCertificateOptions, useCertificateOptionById, useCertificateOptions } from '../../hooks/useCertificateOptions'
+import { prefetchCertificateOptions, useCertificateOptions, useSelectedCertificates } from '../../hooks/useCertificateOptions'
 import { useAuthState } from '../../context/useAuthState'
+import { useI18n } from '../../i18n'
+import { usageLabel } from '../certs/certificatePresentation'
 
 const props = defineProps({
-  modelValue: { type: [Number, String], default: '' },
+  modelValue: { type: [Number, String, Array], default: '' },
+  multiple: { type: Boolean, default: false },
   kind: { type: String, default: 'certificate' },
   // Node scope (agent id); empty lists the certificates of every node.
   agentId: { type: String, default: '' },
@@ -81,10 +86,15 @@ const pickerRef = ref(null)
 const open = ref(false)
 const search = ref('')
 
-const value = computed(() => (props.modelValue === null || props.modelValue === undefined ? '' : String(props.modelValue)))
+const maxChips = 3
+const value = computed(() => {
+  if (props.multiple) return Array.isArray(props.modelValue) ? props.modelValue.map(String) : []
+  return props.modelValue == null ? '' : String(props.modelValue)
+})
 
 const queryClient = useQueryClient()
 const { hasToken } = useAuthState()
+const { t } = useI18n()
 
 const source = useCertificateOptions({
   q: search,
@@ -102,8 +112,8 @@ function prefetch() {
     pageSize: props.pageSize
   })
 }
-const selectedLookup = useCertificateOptionById(value)
-const knownItems = computed(() => (selectedLookup.data.value ? [selectedLookup.data.value] : []))
+const selectedIds = computed(() => props.multiple ? value.value : [value.value])
+const knownItems = useSelectedCertificates(selectedIds, source.items, maxChips)
 
 function itemKey(item) {
   return item?.id === undefined || item?.id === null ? '' : String(item.id)
@@ -115,10 +125,14 @@ function itemLabel(item) {
 }
 
 function metaOf(item) {
-  return [item?.usage, item?.agent_name || item?.agent_id].filter(Boolean).join(' · ')
+  return [usageLabel(item, t), !props.agentId && (item.agent_name || item.agent_id)].filter(Boolean).join(' · ')
 }
 
 function onUpdate(next) {
+  if (props.multiple) {
+    emit('update:modelValue', Array.isArray(next) ? next.map(String) : [])
+    return
+  }
   emit('update:modelValue', next === null || next === undefined ? props.emptyValue : String(next))
 }
 

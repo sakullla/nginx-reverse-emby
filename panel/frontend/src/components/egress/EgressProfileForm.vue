@@ -1,59 +1,78 @@
 <template>
-  <form class="egress-form" @submit.prevent="handleSubmit">
-    <FieldError v-if="error" block>{{ error }}</FieldError>
-
-    <div class="form-grid">
+  <form ref="formEl" class="egress-form resource-form" novalidate @submit.prevent="handleSubmit">
+    <div class="resource-form__body" :inert="isLoading">
       <div class="form-group">
-        <label class="form-label form-label--required">{{ t('infra.egressForm.nameLabel') }}</label>
-        <input v-model="form.name" name="name" class="input" :placeholder="t('infra.egressForm.namePlaceholder')">
+        <label :for="uid + '-name'" class="form-label form-label--required">{{ t('infra.egressForm.nameLabel') }}</label>
+        <input
+          :id="uid + '-name'"
+          v-model="form.name"
+          name="name"
+          class="input"
+          :class="{ 'input--error': errors.name }"
+          :placeholder="t('infra.egressForm.namePlaceholder')"
+          :aria-invalid="Boolean(errors.name)"
+          :aria-describedby="errors.name ? uid + '-name-error' : undefined"
+          required
+          autocomplete="off"
+          @input="errors.name = ''"
+        >
+        <FieldError v-if="errors.name" :id="uid + '-name-error'">{{ t('infra.egressForm.' + errors.name) }}</FieldError>
       </div>
 
       <div class="form-group">
-        <label class="form-label form-label--required">{{ t('infra.egressForm.typeLabel') }}</label>
-        <BaseSelect
+        <span class="form-label">{{ t('infra.egressForm.typeLabel') }}</span>
+        <BaseSegmented
           v-model="form.type"
-          name="type"
           :aria-label="t('infra.egressForm.typeLabel')"
-          class="egress-form__select"
           :options="profileTypeOptions"
-          @update:model-value="error = ''"
+          block
+          @change="errors.proxy = ''"
         />
       </div>
+
+      <div v-if="usesProxy" class="form-group">
+        <label :for="uid + '-proxy'" class="form-label form-label--required">{{ t('infra.egressForm.proxyUrlLabel') }}</label>
+        <input
+          :id="uid + '-proxy'"
+          v-model="form.proxies[form.type]"
+          name="proxy_url"
+          class="input input--mono"
+          :class="{ 'input--error': errors.proxy }"
+          :placeholder="form.type === 'http' ? 'http://127.0.0.1:8080' : 'socks5://127.0.0.1:1080'"
+          :aria-invalid="Boolean(errors.proxy)"
+          :aria-describedby="errors.proxy || isRedacted ? uid + '-proxy-hint' : undefined"
+          required
+          inputmode="url"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          @input="errors.proxy = ''"
+        >
+        <FieldError v-if="errors.proxy" :id="uid + '-proxy-hint'">{{ t('infra.egressForm.' + errors.proxy) }}</FieldError>
+        <p v-else-if="isRedacted" :id="uid + '-proxy-hint'" class="field-hint">{{ t('infra.egressForm.proxyPasswordHint') }}</p>
+      </div>
+      <p v-else-if="initialData?.proxy_url" class="field-hint">{{ t('infra.egressForm.directHint') }}</p>
+
+      <div class="form-group">
+        <label :for="uid + '-description'" class="form-label">{{ t('infra.egressForm.descriptionLabel') }}</label>
+        <textarea
+          :id="uid + '-description'"
+          v-model="form.description"
+          name="description"
+          rows="2"
+          class="input egress-form__description"
+          :placeholder="t('infra.egressForm.descriptionPlaceholder')"
+        ></textarea>
+      </div>
+      <BaseSwitch v-model="form.enabled" :label="t('infra.egressForm.enabledLabel')" />
     </div>
 
-    <div v-if="usesProxyURL" class="form-group">
-      <label class="form-label form-label--required">{{ t('infra.egressForm.proxyUrlLabel') }}</label>
-      <input
-        v-model="form.proxy_url"
-        name="proxy_url"
-        class="input input--mono"
-        :placeholder="form.type === 'http' ? 'http://127.0.0.1:8080' : 'socks5://127.0.0.1:1080'"
-        autocomplete="off"
-        @input="error = ''"
-      >
-    </div>
-
-    <label class="toggle-row">
-      <input v-model="form.enabled" name="enabled" type="checkbox" class="toggle__input">
-      <span class="toggle__slider"></span>
-      <span class="toggle__label">{{ t('infra.egressForm.enabledLabel') }}</span>
-    </label>
-
-    <div class="form-group">
-      <label class="form-label">{{ t('infra.egressForm.descriptionLabel') }}</label>
-      <textarea
-        v-model="form.description"
-        name="description"
-        class="textarea textarea--short"
-        :placeholder="t('infra.egressForm.descriptionPlaceholder')"
-      ></textarea>
-    </div>
-
-    <div class="form-actions">
-      <BaseButton type="button" variant="secondary" :disabled="isLoading" @click="emit('cancel')">
+    <div class="resource-form__footer">
+      <FieldError v-if="submitError" class="resource-form__submit-error">{{ submitError }}</FieldError>
+      <BaseButton variant="secondary" :disabled="isLoading" @click="emit('cancel')">
         {{ t('infra.common.cancel') }}
       </BaseButton>
-      <BaseButton type="submit" variant="primary" :disabled="isLoading" :loading="isLoading">
+      <BaseButton type="submit" class="resource-form__submit" :loading="isLoading">
         {{ initialData ? t('infra.common.save') : t('infra.common.create') }}
       </BaseButton>
     </div>
@@ -61,215 +80,96 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, useId, watch } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
-import BaseSelect from '../base/BaseSelect.vue'
+import BaseSegmented from '../base/BaseSegmented.vue'
+import BaseSwitch from '../base/BaseSwitch.vue'
 import FieldError from '../base/FieldError.vue'
+import { focusInvalidField } from '../common/focusInvalidField'
+import { useDirtySnapshot } from '../../composables/useUnsavedGuard'
 import { useI18n } from '../../i18n'
+import { parseProxyAddress, proxyAddressError } from './proxyAddress'
 
 const props = defineProps({
   initialData: { type: Object, default: null },
-  isLoading: { type: Boolean, default: false }
+  isLoading: { type: Boolean, default: false },
+  submitError: { type: String, default: '' }
 })
 
-const emit = defineEmits(['submit', 'cancel'])
+const emit = defineEmits(['submit', 'cancel', 'dirty-change', 'clear-error'])
 const { t } = useI18n()
-
+const uid = useId()
+const formEl = ref(null)
 const profileTypeOptions = computed(() => [
   { value: 'direct', label: t('infra.egressForm.typeDirect') },
   { value: 'socks', label: t('infra.egressForm.typeSocks') },
   { value: 'http', label: t('infra.egressForm.typeHttp') }
 ])
 
-const error = ref('')
-const form = ref(createFormState(props.initialData))
-const usesProxyURL = computed(() => form.value.type === 'socks' || form.value.type === 'http')
-
-watch(() => props.initialData, (value) => {
-  form.value = createFormState(value)
-  error.value = ''
-}, { immediate: true })
-
-function createFormState(initialData) {
+function createFormState(data) {
+  const type = data?.type || 'direct'
   return {
-    name: initialData?.name || '',
-    type: initialData?.type || 'direct',
-    proxy_url: initialData?.proxy_url || '',
-    enabled: initialData?.enabled !== false,
-    description: initialData?.description || ''
+    name: data?.name || '',
+    type,
+    proxies: {
+      socks: type === 'socks' ? data.proxy_url || '' : '',
+      http: type === 'http' ? data.proxy_url || '' : ''
+    },
+    enabled: data?.enabled !== false,
+    description: data?.description || ''
   }
 }
 
-function validate() {
-  error.value = ''
-  if (!form.value.name.trim()) {
-    error.value = t('infra.egressForm.nameRequired')
-    return false
-  }
-  if (usesProxyURL.value) {
-    const proxyURL = form.value.proxy_url.trim()
-    if (!proxyURL) {
-      error.value = t('infra.egressForm.proxyUrlRequired')
-      return false
+const form = ref(createFormState(props.initialData))
+const errors = reactive({ name: '', proxy: '' })
+const usesProxy = computed(() => form.value.type !== 'direct')
+const proxyUrl = computed(() => (form.value.proxies[form.value.type] || '').trim())
+const isRedacted = computed(() => parseProxyAddress(proxyUrl.value)?.redacted)
+const { isDirty, markClean } = useDirtySnapshot(form)
+watch(isDirty, dirty => emit('dirty-change', dirty), { immediate: true })
+watch(form, () => {
+  if (props.submitError) emit('clear-error')
+}, { deep: true })
+
+watch(() => props.initialData, data => {
+  form.value = createFormState(data)
+  markClean()
+  errors.name = ''
+  errors.proxy = ''
+})
+
+async function handleSubmit() {
+  if (props.isLoading) return
+  const { name, type, enabled, description } = form.value
+  errors.name = name.trim() ? '' : 'nameRequired'
+  errors.proxy = usesProxy.value ? proxyAddressError(type, proxyUrl.value, props.initialData?.proxy_url) : ''
+  if (errors.name || errors.proxy) {
+    const invalid = await focusInvalidField(formEl.value)
+    if (errors.proxy === 'proxyPasswordRequired' && !errors.name && invalid) {
+      const start = invalid.value.indexOf(':xxxxx@')
+      if (start >= 0) invalid.setSelectionRange(start + 1, start + 6)
     }
+    return
   }
-  return true
-}
-
-function handleSubmit() {
-  if (!validate()) return
-
-  const payload = {
-    name: form.value.name.trim(),
-    type: form.value.type,
-    proxy_url: '',
-    enabled: form.value.enabled,
-    description: form.value.description.trim()
-  }
-
-  if (usesProxyURL.value) {
-    payload.proxy_url = form.value.proxy_url.trim()
-  }
-
-  emit('submit', payload)
+  emit('submit', {
+    name: name.trim(),
+    type,
+    proxy_url: usesProxy.value ? proxyUrl.value : '',
+    enabled,
+    description: description.trim()
+  })
 }
 </script>
 
+<style scoped src="../common/resource-form.css"></style>
 <style scoped>
-.egress-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.egress-form__select {
-  width: 100%;
-}
-
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.form-label {
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
-}
-
-.form-label--required::after {
-  content: ' *';
-  color: var(--color-danger);
-}
-
-.input,
-.textarea {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-family: inherit;
-}
-
-.input {
-  height: var(--control-height-md);
-}
-
-.input--mono {
-  font-family: var(--font-mono);
-}
-
-.textarea {
-  min-height: 86px;
+.egress-form__description {
   resize: vertical;
+  line-height: 1.55;
 }
 
-.textarea--short {
-  min-height: 64px;
-}
-
-.input:focus,
-.textarea:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.toggle-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  cursor: pointer;
-}
-
-.toggle__input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.toggle__slider {
-  position: relative;
-  width: 40px;
-  height: 22px;
-  background: var(--color-border-strong);
-  border-radius: var(--radius-full);
-  transition: background var(--duration-fast) var(--ease-default);
-  flex-shrink: 0;
-}
-
-.toggle__slider::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  background: var(--color-on-primary);
-  border-radius: var(--radius-full);
-  transition: transform var(--duration-fast) var(--ease-default);
-  box-shadow: var(--shadow-xs);
-}
-
-.toggle__input:checked + .toggle__slider {
-  background: var(--color-primary);
-}
-
-.toggle__input:checked + .toggle__slider::after {
-  transform: translateX(18px);
-}
-
-.toggle__input:focus-visible + .toggle__slider {
-  box-shadow: var(--shadow-focus);
-}
-
-.toggle__label {
-  font-size: var(--text-sm);
-  color: var(--color-text-primary);
-}
-
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-@media (max-width: 640px) {
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
+.egress-form :deep(.base-segmented__item) {
+  padding-inline: var(--space-1-5);
+  flex-basis: auto;
 }
 </style>

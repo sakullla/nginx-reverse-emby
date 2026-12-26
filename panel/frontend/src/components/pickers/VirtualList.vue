@@ -60,13 +60,18 @@ function keyOf(item, index) {
   return index
 }
 
+// The enclosing popover may shrink when a soft keyboard opens.
+function visibleHeight() {
+  return viewportRef.value?.clientHeight || viewportHeight.value
+}
+
 function maxScrollTop() {
-  return Math.max(0, totalHeight.value - viewportHeight.value)
+  return Math.max(0, totalHeight.value - visibleHeight())
 }
 
 function checkEnd() {
   if (!props.items.length) return
-  const bottom = scrollTop.value + viewportHeight.value
+  const bottom = scrollTop.value + visibleHeight()
   if (bottom >= totalHeight.value - props.endThreshold * props.itemHeight) emit('reach-end')
 }
 
@@ -89,7 +94,7 @@ function scrollToIndex(index) {
   const top = index * props.itemHeight
   const bottom = top + props.itemHeight
   if (top < scrollTop.value) applyScrollTop(top)
-  else if (bottom > scrollTop.value + viewportHeight.value) applyScrollTop(bottom - viewportHeight.value)
+  else if (bottom > scrollTop.value + visibleHeight()) applyScrollTop(bottom - visibleHeight())
 }
 
 function scrollToTop() {

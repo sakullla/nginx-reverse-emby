@@ -181,7 +181,7 @@ export const steps = [
       await open('/services/1?tab=overview', 'Emby')
       if (!await page.locator('script[src$="/@vite/client"]').count()) return
       const monitor = page.getByTestId('service-monitoring')
-      await monitor.locator('summary').last().press('Enter')
+      await monitor.locator('details[data-attention] summary').first().press('Enter')
       await monitor.scrollIntoViewIfNeeded()
       await capture('service-monitoring')
       await page.locator('[role="tab"]').nth(4).press('Enter')
@@ -200,7 +200,9 @@ export const steps = [
       const target = page.getByTestId('web-backend-url-1').locator('input')
       await target.fill('http://draft.example.com:8096')
       await page.evaluate(async () => {
-        const mock = await import('/src/api/devMocks/areas/services.js')
+        // Use the app's DEV runtime. A direct import of the leaf module after
+        // Vite HMR can create a second in-memory service store without ?t=.
+        const mock = await import('/src/api/devRuntime.js')
         const { serviceInputFromView } = await import('/src/api/serviceModel.js')
         const current = await mock.fetchService(1)
         const input = serviceInputFromView(current)
@@ -547,8 +549,8 @@ export const steps = [
         await page.locator('[data-testid="service-settings-editor"]').waitFor({ timeout: 5000 })
         await capture('service-detail-settings')
 
-        // 8b. Settings: open 后端连接 from the mini-nav (TLS, timeouts in seconds)
-        await page.locator('[data-testid="workbench-nav-backendConnection"]').click()
+        // 8b. Settings: open 后端连接 (TLS, timeouts in seconds)
+        await page.locator('[data-test="workbench-section-backend-connection"] .workbench-section__trigger').click()
         await page.locator('[data-testid="upstream-timeouts-section"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="upstream-tls-section"]').scrollIntoViewIfNeeded()
         await page.waitForTimeout(300)

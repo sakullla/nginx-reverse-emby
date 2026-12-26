@@ -16,7 +16,7 @@ const state = reactive({
 function startTimer(id) {
   const message = state.messages.find((m) => m.id === id)
   if (!message) return
-  if (message.timerId) {
+  if (message.timerId != null) {
     clearTimeout(message.timerId)
   }
   message.endTime = Date.now() + message.remaining
@@ -34,11 +34,23 @@ function startTimer(id) {
  * @param {number} options.duration - 显示时长（毫秒），默认 error 8000ms，其他 5000ms
  */
 function addMessage({ type = 'info', title = '', text = '', duration } = {}) {
+  const brief = !title && Boolean(text) && (type === 'success' || type === 'info')
+  // A repeated copy should refresh one confirmation, including while the
+  // pointer or keyboard has paused it. Keep distinct warnings and errors.
+  if (brief && type === 'success' && !duration) {
+    const existing = state.messages.find(item => item.brief && item.type === type && item.text === text && item.duration === 5000)
+    if (existing) {
+      existing.remaining = existing.duration
+      if (existing.timerId != null) startTimer(existing.id)
+      return existing.id
+    }
+  }
   const id = ++idCounter
   const message = {
     id,
     type,
     title: title || getDefaultTitle(type),
+    brief,
     text,
     duration: duration || (type === 'error' ? 8000 : 5000),
     timerId: null,
@@ -56,7 +68,7 @@ function addMessage({ type = 'info', title = '', text = '', duration } = {}) {
  */
 function pauseTimer(id) {
   const message = state.messages.find((m) => m.id === id)
-  if (!message || !message.timerId) return
+  if (!message || message.timerId == null) return
   clearTimeout(message.timerId)
   message.timerId = null
   message.remaining = Math.max(0, message.endTime - Date.now())
@@ -67,7 +79,11 @@ function pauseTimer(id) {
  */
 function resumeTimer(id) {
   const message = state.messages.find((m) => m.id === id)
-  if (!message || message.timerId || message.remaining <= 0) return
+  if (!message || message.timerId != null) return
+  if (message.remaining <= 0) {
+    removeMessage(id)
+    return
+  }
   startTimer(id)
 }
 
@@ -91,7 +107,7 @@ function removeMessage(id) {
   const index = state.messages.findIndex((m) => m.id === id)
   if (index > -1) {
     const message = state.messages[index]
-    if (message.timerId) {
+    if (message.timerId != null) {
       clearTimeout(message.timerId)
     }
     state.messages.splice(index, 1)
@@ -156,7 +172,7 @@ function showWarning(text, title = '') {
  */
 function clearAll() {
   state.messages.forEach((m) => {
-    if (m.timerId) {
+    if (m.timerId != null) {
       clearTimeout(m.timerId)
     }
   })

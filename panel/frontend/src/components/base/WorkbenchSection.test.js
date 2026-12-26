@@ -154,7 +154,7 @@ describe('Modular i18n locale deep-merge wiring', () => {
     expect(t('nav.httpRules')).toBe('HTTP 规则')
     expect(t('settings.tabs.alerts')).toBe('告警通知')
     expect(t('settings.alerts.vaultBadge')).toBe('密钥已加密存 Vault')
-    expect(t('logs.tabAccess')).toBe('代理访问日志')
+    expect(t('logs.colClientIp')).toBe('客户端 IP')
 
     // Newly merged modular keys resolve in zh-CN
     expect(t('serviceCenter.status.blocked')).toBe('需升级')
@@ -162,7 +162,7 @@ describe('Modular i18n locale deep-merge wiring', () => {
     expect(t('routes.notifications')).toBe('通知中心')
     expect(t('nav.notifications')).toBe('通知中心')
     expect(t('settings.alerts.clearHistoryBtn')).toBe('清空历史')
-    expect(t('logs.tabRuntime')).toBe('节点运行日志')
+    expect(t('logs.tabRuntime')).toBe('运行日志')
 
     // Newly merged modular keys resolve in en-US
     setLocale('en-US', { persist: false })
@@ -171,7 +171,7 @@ describe('Modular i18n locale deep-merge wiring', () => {
     expect(t('routes.notifications')).toBe('Notifications')
     expect(t('nav.notifications')).toBe('Notifications')
     expect(t('settings.alerts.clearHistoryBtn')).toBe('Clear History')
-    expect(t('logs.tabRuntime')).toBe('Node Runtime Logs')
+    expect(t('logs.tabRuntime')).toBe('Runtime')
   })
 
   it('maintains 100% key symmetry between zh-CN and en-US with zero CJK leaks in en-US', () => {

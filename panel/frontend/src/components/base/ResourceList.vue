@@ -39,10 +39,10 @@ defineProps({
 
 /* Single-level rule: inside a SectionCard the list drops its own surface
    and keeps hairlines between rows only. */
-:global(.section-block) .resource-list {
-  border-radius: var(--radius-lg);
+:global(.section-block) .resource-list:not(.resource-list--flush) {
+  border-radius: 0;
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+  box-shadow: none;
 }
 
 .resource-list__header {

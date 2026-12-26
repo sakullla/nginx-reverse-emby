@@ -1,7 +1,7 @@
 <template>
   <BaseModal
     :model-value="modelValue"
-    :title="t('settings.alerts.muteModalTitle')"
+    :title="t(currentMute?.active ? 'settings.alerts.adjustMuteTitle' : 'settings.alerts.muteModalTitle')"
     :subtitle="t('settings.alerts.muteModalSubtitle')"
     size="md"
     show-footer
@@ -9,9 +9,9 @@
     data-test="alert-mute-modal"
     @update:model-value="handleClose"
   >
-    <div class="mute-modal">
-      <BaseCallout v-if="localError || error" tone="danger" compact live data-testid="mute-error">
-        {{ localError || error }}
+    <form class="mute-modal" @submit.prevent="submit">
+      <BaseCallout v-if="error && !localError" tone="danger" compact live data-testid="mute-error">
+        {{ error }}
       </BaseCallout>
 
       <BaseField :label="t('settings.alerts.muteDurationLabel')" required>
@@ -46,13 +46,17 @@
       <BaseField
         v-if="selectedMode === 'custom'"
         :label="t('settings.alerts.muteCustomUntilLabel')"
-        :description="t('settings.alerts.muteCustomUntilHint')"
+        :description="!localError ? t('settings.alerts.muteCustomUntilHint') : ''"
+        :error="localError"
+        :data-testid="localError ? 'mute-error' : undefined"
         required
       >
         <template #default="{ id, describedBy, invalid }">
           <input
             :id="id"
+            ref="untilField"
             v-model="customUntil"
+            @input="localError = ''"
             type="datetime-local"
             class="mute-modal__datetime"
             :aria-describedby="describedBy"
@@ -62,18 +66,18 @@
         </template>
       </BaseField>
 
-      <BaseField :label="t('settings.alerts.muteReasonLabel')" optional>
+      <BaseField v-slot="{ id }" :label="t('settings.alerts.muteReasonLabel')" optional>
         <BaseInput
+          :id="id"
           v-model="reason"
+          :maxlength="200"
           :placeholder="t('settings.alerts.muteReasonPlaceholder')"
           data-testid="mute-reason-input"
         />
       </BaseField>
 
-      <BaseCallout tone="info" compact>
-        {{ t('settings.alerts.muteNoteManualAllowed') }}
-      </BaseCallout>
-    </div>
+      <p class="mute-modal__note">{{ t('settings.alerts.muteNoteManualAllowed') }}</p>
+    </form>
 
     <template #footer>
       <BaseButton variant="secondary" :disabled="saving" @click="handleClose(false)">
@@ -85,14 +89,14 @@
         data-testid="mute-confirm-btn"
         @click="submit"
       >
-        {{ saving ? t('settings.alerts.muteSavingBtn') : t('settings.alerts.muteConfirmBtn') }}
+        {{ saving ? t('settings.alerts.muteSavingBtn') : t(currentMute?.active ? 'common.save' : 'settings.alerts.muteConfirmBtn') }}
       </BaseButton>
     </template>
   </BaseModal>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { BaseButton, BaseCallout, BaseField, BaseInput, BaseModal } from '../base'
 import { MUTE_DURATION_PRESETS } from './alertModel'
 import { useI18n } from '../../i18n'
@@ -113,6 +117,8 @@ const presets = MUTE_DURATION_PRESETS
 
 const selectedMode = ref('3600')
 const customUntil = ref('')
+const untilField = ref(null)
+const originalDeadline = ref(null)
 const reason = ref('')
 const localError = ref('')
 
@@ -126,13 +132,13 @@ watch(
   (open) => {
     if (!open) return
     localError.value = ''
-    selectedMode.value = '3600'
-    const defaultCustom = new Date(Date.now() + 2 * 3600 * 1000)
-    customUntil.value = props.currentMute?.active && props.currentMute?.muted_until
-      ? toLocalDateTimeValue(new Date(props.currentMute.muted_until))
-      : toLocalDateTimeValue(defaultCustom)
+    const until = new Date(props.currentMute?.muted_until || '')
+    originalDeadline.value = props.currentMute?.active && Number.isFinite(until.getTime()) ? until : null
+    selectedMode.value = originalDeadline.value ? 'custom' : '3600'
+    customUntil.value = toLocalDateTimeValue(originalDeadline.value || new Date(Date.now() + 2 * 3600 * 1000))
     reason.value = props.currentMute?.reason || ''
-  }
+  },
+  { immediate: true }
 )
 
 function selectPreset(mode) {
@@ -146,27 +152,36 @@ function handleClose(open) {
   }
 }
 
+function failTime(key) {
+  localError.value = t(key)
+  nextTick(() => {
+    untilField.value?.focus({ preventScroll: true })
+    untilField.value?.closest('.base-field')?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
 function submit() {
+  if (props.saving) return
   localError.value = ''
   const trimmedReason = String(reason.value || '').trim().slice(0, 200)
   if (selectedMode.value === 'custom') {
     if (!customUntil.value) {
-      localError.value = t('settings.alerts.muteErrorInvalid')
-      return
+      return failTime('settings.alerts.muteErrorInvalid')
     }
-    const parsed = new Date(customUntil.value)
+    // The editor shows minutes. Preserve exact seconds when only the reason changes.
+    const original = originalDeadline.value
+    const parsed = original && customUntil.value === toLocalDateTimeValue(original)
+      ? original
+      : new Date(customUntil.value)
     if (Number.isNaN(parsed.getTime())) {
-      localError.value = t('settings.alerts.muteErrorInvalid')
-      return
+      return failTime('settings.alerts.muteErrorInvalid')
     }
     const now = Date.now()
     if (parsed.getTime() <= now) {
-      localError.value = t('settings.alerts.muteErrorPast')
-      return
+      return failTime('settings.alerts.muteErrorPast')
     }
     if (parsed.getTime() - now > MAX_MUTE_MS) {
-      localError.value = t('settings.alerts.muteErrorMax')
-      return
+      return failTime('settings.alerts.muteErrorMax')
     }
     emit('submit', {
       muted_until: parsed.toISOString(),
@@ -196,11 +211,12 @@ function submit() {
 }
 
 .mute-preset {
-  min-height: var(--control-height-sm);
+  flex: 1 1 auto;
+  min-height: var(--control-height-md);
   padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
@@ -218,8 +234,8 @@ function submit() {
 }
 
 .mute-preset--active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-50);
+  font-weight: var(--font-semibold);
   color: var(--color-primary);
 }
 
@@ -227,6 +243,15 @@ function submit() {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
+
+.mute-modal__note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.mute-modal__datetime[aria-invalid="true"] { border-color: var(--color-danger); }
 
 .mute-modal__datetime {
   width: 100%;

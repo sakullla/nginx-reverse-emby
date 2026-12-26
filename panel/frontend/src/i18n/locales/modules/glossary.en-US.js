@@ -3,9 +3,9 @@ export default {
   help: {
     tabsAria: 'Help sections',
     tabs: {
-      quickstart: 'Current Page & Start',
-      glossary: 'Beginner Glossary',
-      troubleshooting: 'Troubleshooting'
+      quickstart: 'This page',
+      glossary: 'Glossary',
+      troubleshooting: 'Troubleshoot'
     },
     glossaryTitle: 'Key Concepts in Plain Language',
     glossaryDesc: 'No networking jargon required—each card explains what it does and where to use it.',

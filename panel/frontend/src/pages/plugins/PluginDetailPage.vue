@@ -22,9 +22,9 @@ import { enrichDeclarativeUIDocument, safePluginExport, sanitizePluginText, sche
 import { retryRevision } from '../../api/operations'
 import { filterPluginDetailForActor, resourceGroupDisplayName, useAccessControl, visibleResourceGroupsForActor } from '../../context/useAccessControl'
 import { messageStore } from '../../stores/messages'
-import { copyText } from '../../utils/clipboard.js'
 import { describePluginPermission } from '../../utils/pluginPermissions'
-import { pluginVisual } from '../../utils/pluginPresentation.js'
+import PluginPublishedEntry from '../../components/plugins/PluginPublishedEntry.vue'
+import PluginPermissionList from '../../components/plugins/PluginPermissionList.vue'
 import {
   bindServiceOptionsToDocument,
   documentNeedsServiceOptions,
@@ -40,14 +40,14 @@ import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
+import { executionState, executionTone, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
 import PluginAgentStatusTable from '../../components/plugins/PluginAgentStatusTable.vue'
 import PluginDeployModal from '../../components/plugins/PluginDeployModal.vue'
 import PluginInstanceConfigModal from '../../components/plugins/PluginInstanceConfigModal.vue'
 import PluginLogViewer from '../../components/plugins/PluginLogViewer.vue'
 import PluginOperationTimeline from '../../components/operations/PluginOperationTimeline.vue'
 
-const WORKBENCH_TAB_IDS = ['overview', 'nodes', 'logs', 'maintenance']
-const FAILED_OPERATION_STATUSES = new Set(['failed', 'error', 'cancelled', 'canceled', 'rejected'])
+const WORKBENCH_TAB_IDS = ['overview', 'nodes', 'logs', 'audit', 'maintenance']
 const IN_PROGRESS_OPERATION_STATUSES = new Set(['pending', 'running', 'applying', 'in_progress', 'queued'])
 const KNOWN_LIFECYCLES = new Set(['installed', 'active', 'enabled', 'degraded', 'disabled', 'upgrading', 'applying', 'rolling_back'])
 const KNOWN_LOCAL_STATES = new Set(['active', 'ready', 'applying', 'degraded', 'disabled', 'failed', 'crashed', 'pending', 'undeployed'])
@@ -71,13 +71,12 @@ const selectedInstanceID = ref('')
 const selectedFaceID = ref('')
 const agentStatusScope = ref('instance')
 const retryingAgent = ref('')
-const copiedEntryKey = ref('')
 const deployModalOpen = ref(false)
 const configModalOpen = ref(false)
 const deployIntent = ref('deploy')
 const deployPublishedEntry = ref(null)
 
-let copiedEntryTimer = 0
+const agentsById = computed(() => new Map(agents.value.map(agent => [String(agent.id).trim(), agent])))
 
 function normalizeWorkbenchTab(raw, allowNodes = true) {
   const value = String(Array.isArray(raw) ? raw[0] : (raw ?? '')).trim()
@@ -149,9 +148,6 @@ const availableUpdateHref = computed(() => {
   return sourceID ? `${base}?source=${encodeURIComponent(sourceID)}` : base
 })
 
-const deploymentStatusLabel = computed(() => (
-  (detail.value?.instances || []).length ? t('plugins.detail.deployed') : t('plugins.detail.undeployed')
-))
 const declaredFaces = computed(() => Array.isArray(detail.value?.faces) ? detail.value.faces : [])
 const hasDeclaredFaceProjection = computed(() => declaredFaces.value.length > 0)
 const hasLocalManagementFace = computed(() => declaredFaces.value.some((face) => face?.face_id === 'local-management'))
@@ -164,6 +160,8 @@ const canonicalLocalTargetID = computed(() => String(targetEligibility.value?.ca
 const refreshIntervalMs = 5000
 let refreshTimer = 0
 let refreshInFlight = false
+let requestId = 0
+let disposed = false
 
 function formatVersionTag(version) {
   const text = String(version || '').trim()
@@ -171,49 +169,14 @@ function formatVersionTag(version) {
   return /^v/i.test(text) ? text : `v${text}`
 }
 
-function isAgentStatusFailure(value) {
-  const normalized = String(value || '').trim().toLowerCase()
-  return ['failed', 'degraded', 'crashed'].includes(normalized) || /(?:fail|error|crash)/.test(normalized)
-}
+const abnormalAgentCount = computed(() => uniqueAgentStatuses(detail.value?.agent_statuses).filter(status => {
+  const agent = agentsById.value.get(String(status.agent_id || '').trim())
+  return executionTone(executionState(status, agent)) === 'danger'
+}).length)
 
-function isAgentStatusAbnormal(status) {
-  const agent = agents.value.find((item) => String(item?.id || '') === String(status?.agent_id || '').trim())
-  const agentState = String(agent?.status || '').trim().toLowerCase()
-  if (status?.available === false || ['offline', 'unreachable', 'disconnected'].includes(agentState)) return true
-  if (isAgentStatusFailure(status?.runtime_state)) return true
-  if (isAgentStatusFailure(status?.operation_status)) return true
-  if (isAgentStatusFailure(status?.last_apply_status)) return true
-  return false
-}
-
-const abnormalAgentCount = computed(() => {
-  const byTarget = new Map()
-  for (const status of detail.value?.agent_statuses || []) {
-    const key = `${String(status?.instance_id || '').trim()}\u0000${String(status?.agent_id || '').trim()}`
-    const current = byTarget.get(key)
-    const priority = String(status?.target_scope || '').trim().toLowerCase() === 'pending' ? 1 : 0
-    const currentPriority = String(current?.target_scope || '').trim().toLowerCase() === 'pending' ? 1 : 0
-    if (!current || priority >= currentPriority) byTarget.set(key, status)
-  }
-  let count = 0
-  for (const status of byTarget.values()) {
-    if (isAgentStatusAbnormal(status)) count += 1
-  }
-  return count
-})
-
-const logsTabBadge = computed(() => {
-  let inProgress = 0
-  let failed = 0
-  for (const op of operations.value || []) {
-    const status = String(op?.status || '').trim().toLowerCase()
-    if (IN_PROGRESS_OPERATION_STATUSES.has(status)) inProgress += 1
-    else if (FAILED_OPERATION_STATUSES.has(status)) failed += 1
-  }
-  if (inProgress > 0) return { text: t('plugins.detail.tabs.inProgressBadge', { count: inProgress }), tone: 'warning' }
-  if (failed > 0) return { text: t('plugins.detail.tabs.failedBadge', { count: failed }), tone: 'danger' }
-  return null
-})
+const pendingOperations = computed(() => operations.value.filter(operation =>
+  IN_PROGRESS_OPERATION_STATUSES.has(String(operation?.status || '').trim().toLowerCase())
+))
 
 const workbenchTabs = computed(() => {
   const tabs = [
@@ -231,9 +194,14 @@ const workbenchTabs = computed(() => {
   tabs.push({
     id: 'logs',
     label: t('plugins.detail.tabs.logs'),
-    badge: logsTabBadge.value?.text,
-    badgeTone: logsTabBadge.value?.tone,
     dataTest: 'plugin-tab-logs'
+  })
+  tabs.push({
+    id: 'audit',
+    label: t('plugins.detail.tabs.audit'),
+    badge: !hasPendingOperation.value && pendingOperations.value.length ? pendingOperations.value.length : undefined,
+    badgeTone: 'warning',
+    dataTest: 'plugin-tab-audit'
   })
   tabs.push({
     id: 'maintenance',
@@ -374,9 +342,8 @@ const rollbackPermissionCopy = computed(() => rollbackPermissionItems.value.leng
   })
   : t('plugins.detail.rollbackNoPermissions'))
 const pluginName = computed(() => detail.value?.package?.manifest?.name || detail.value?.plugin?.plugin_id || '')
-const detailVisual = computed(() => pluginVisual(detail.value))
 const confirmName = computed(() => {
-  if (confirmDialog.value.action === 'delete-instance') return selectedInstance.value?.id || ''
+  if (confirmDialog.value.action === 'delete-instance') return confirmDialog.value.entry?.id || ''
   if (confirmDialog.value.action === 'delete-entry') return sanitizePluginText(confirmDialog.value.entry?.frontend_url || '')
   if (confirmDialog.value.action === 'uninstall-agent') return agentLabel(confirmDialog.value.entry?.agent_id)
   return pluginName.value
@@ -424,19 +391,13 @@ const manageHref = computed(() => {
   })
   return String(routeMatch?.href || '').trim()
 })
-const pluginPurpose = computed(() => {
-  const description = String(detail.value?.package?.manifest?.description || '').trim()
-  if (description) return description
-  return hasHTTPBackend.value
-    ? t('plugins.detail.purposeDefaultHttp')
-    : t('plugins.detail.purposeDefaultOther')
-})
+const pluginPurpose = computed(() => sanitizePluginText(detail.value?.package?.manifest?.description).trim())
 const taskHint = computed(() => {
   switch (taskState.value) {
     case 'upgrading':
       return t('plugins.detail.taskHints.upgrading')
     case 'undeployed':
-      return ownsSingletonControlPlaneSurface.value
+      return ownsSingletonControlPlaneSurface.value || !canCreateInstance.value
         ? t('plugins.detail.taskHints.undeployedSingleton')
         : t('plugins.detail.taskHints.undeployedDefault')
     case 'unpublished':
@@ -483,7 +444,6 @@ const canCreateInstance = computed(() => {
     runtimeHostScope.value !== 'control-plane'
   )
 })
-const showUninstallOnTask = computed(() => admin.value && !hasInstances.value)
 const uninstallNeedsDisable = computed(() => hasInstances.value && detail.value?.plugin?.current_lifecycle !== 'disabled' && detail.value?.plugin?.desired_lifecycle !== 'disabled')
 
 const confirmCopy = computed(() => {
@@ -539,17 +499,48 @@ const confirmCopy = computed(() => {
   }
 })
 
+function editingOrConfirming() {
+  return configModalOpen.value || deployModalOpen.value || confirmDialog.value.visible
+}
+
+function poll() {
+  if (document.hidden || !detail.value || busy.value || retryingAgent.value || editingOrConfirming()) return
+  void load({ background: true })
+}
+
+async function enterPlugin() {
+  if (await load()) openRequestedAction()
+}
+
+// Different plugin URLs can reuse this same router view.
+watch(() => route.params.id, id => {
+  if (!id || disposed) return
+  detail.value = null
+  operations.value = []
+  agents.value = []
+  services.value = []
+  servicesCache = { kind: null, at: 0, request: null }
+  selectedInstanceID.value = ''
+  selectedFaceID.value = ''
+  agentStatusScope.value = 'instance'
+  activeTab.value = normalizeWorkbenchTab(route.query?.tab)
+  configModalOpen.value = false
+  deployModalOpen.value = false
+  cancelConfirm()
+  void enterPlugin()
+}, { flush: 'post' })
+
 onMounted(() => {
-  void load()
-  refreshTimer = window.setInterval(() => {
-    if (busy.value || configModalOpen.value || deployModalOpen.value || confirmDialog.value.visible) return
-    void load({ background: true })
-  }, refreshIntervalMs)
+  void enterPlugin()
+  refreshTimer = window.setInterval(poll, refreshIntervalMs)
+  document.addEventListener('visibilitychange', poll)
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  requestId++
   if (refreshTimer) window.clearInterval(refreshTimer)
-  if (copiedEntryTimer) window.clearTimeout(copiedEntryTimer)
+  document.removeEventListener('visibilitychange', poll)
 })
 
 // The kind the package's service selects filter on, so the seeded page holds
@@ -580,11 +571,14 @@ async function refreshServices(pkg = detail.value?.package) {
   }
   const request = (async () => {
     try {
-      services.value = await fetchVisibleServices({ kind })
-      if (servicesCache.request === request) servicesCache = { kind, at: Date.now(), request: null }
+      const options = await fetchVisibleServices({ kind })
+      if (disposed || servicesCache.request !== request) return
+      services.value = options
+      servicesCache = { kind, at: Date.now(), request: null }
     } catch {
+      if (disposed || servicesCache.request !== request) return
       services.value = []
-      if (servicesCache.request === request) servicesCache = { kind: null, at: 0, request: null }
+      servicesCache = { kind: null, at: 0, request: null }
     }
   })()
   servicesCache = { kind, at: 0, request }
@@ -595,27 +589,33 @@ async function refreshServices(pkg = detail.value?.package) {
 const loadPluginUIRoutes = usePluginUIRoutesLoader()
 
 async function load({ background = false, notifyOnError = false } = {}) {
-  if (refreshInFlight) return
+  if (disposed || (refreshInFlight && background && !notifyOnError)) return false
+  const request = ++requestId
+  const pluginID = String(route.params.id || '')
+  const stale = () => disposed || request !== requestId || pluginID !== String(route.params.id || '')
+    || (background && (editingOrConfirming() || busy.value))
   refreshInFlight = true
   if (!background) {
-    loading.value = true
+    loading.value = !detail.value
     error.value = ''
   }
   try {
     if (!actor.value) await refreshActor()
-    const pluginID = String(route.params.id || '')
+    if (stale()) return false
     const [nextDetail, nextOperations, nextGroups, nextRoutes] = await Promise.all([
       fetchPluginDetail(pluginID),
       fetchPluginOperations(pluginID),
       fetchResourceGroups().catch(() => []),
       loadPluginUIRoutes()
     ])
+    if (stale()) return false
     // Node names and states only for the nodes this plugin mentions (one
     // /agents/options?ids= request), never the full node list.
     const [nextAgents] = await Promise.all([
       loadReferencedAgents(nextDetail, nextOperations),
       refreshServices(nextDetail?.package)
     ])
+    if (stale()) return false
     const visibleDetail = filterPluginDetailForActor(nextDetail, actor.value)
     if (!visibleDetail) throw new Error(t('plugins.detail.noPermissionView'))
     const previousInstanceID = selectedInstanceID.value
@@ -636,7 +636,9 @@ async function load({ background = false, notifyOnError = false } = {}) {
     if (!showAgentExecutionStatus.value && activeTab.value === 'nodes') {
       selectWorkbenchTab('overview')
     }
+    return true
   } catch (cause) {
+    if (stale()) return false
     const message = humanLoadError(cause, t('plugins.detail.loadErrorDefault'))
     if (!detail.value) {
       error.value = message
@@ -648,8 +650,10 @@ async function load({ background = false, notifyOnError = false } = {}) {
       messageStore.error(message)
     }
   } finally {
-    refreshInFlight = false
-    if (!background) loading.value = false
+    if (request === requestId) {
+      refreshInFlight = false
+      loading.value = false
+    }
   }
 }
 
@@ -680,6 +684,17 @@ async function openDeployModal(intent = 'deploy', entry = null) {
 async function openConfigModal() {
   configModalOpen.value = true
   await refreshServices()
+}
+
+function openRequestedAction() {
+  const action = route.query?.action
+  if (action !== 'deploy' && action !== 'publish') return
+  const query = { ...route.query }
+  delete query.action
+  router.replace({ query })
+  if (!detail.value || !admin.value || busy.value || hasPendingOperation.value || !showPrimaryTask.value) return
+  const expected = taskState.value === 'unpublished' ? 'publish' : 'deploy'
+  if (action === expected) startPrimaryTask()
 }
 
 function startPrimaryTask() {
@@ -714,26 +729,6 @@ function publishedEntryKey(entry) {
   return `${entry?.agent_id || ''}:${publishedEntryServiceID(entry) || ''}`
 }
 
-function publishedEntryHref(entry) {
-  const url = String(entry?.frontend_url || '').trim()
-  return /^https?:\/\//i.test(url) ? url : ''
-}
-
-async function copyPublishedEntry(entry) {
-  const url = sanitizePluginText(entry?.frontend_url || '').trim()
-  if (!url) return
-  const result = await copyText(url)
-  if (result.ok) {
-    copiedEntryKey.value = publishedEntryKey(entry)
-    if (copiedEntryTimer) window.clearTimeout(copiedEntryTimer)
-    copiedEntryTimer = window.setTimeout(() => { copiedEntryKey.value = '' }, 2000)
-    messageStore.success(t('plugins.detail.entryCopied'))
-  } else {
-    messageStore.error(result.error || t('plugins.detail.entryCopyFailed'))
-  }
-}
-
-// Node ids the plugin's detail and operations mention.
 function referencedAgentIDs(nextDetail, nextOperations) {
   const ids = new Set()
   const add = (value) => {
@@ -770,7 +765,7 @@ async function loadReferencedAgents(nextDetail, nextOperations) {
 
 function agentLabel(agentID) {
   const id = String(agentID || '').trim()
-  const agent = agents.value.find((item) => String(item?.id || '') === id)
+  const agent = agentsById.value.get(id)
   const name = String(agent?.name || '').trim()
   return name || id
 }
@@ -796,7 +791,7 @@ const logViewerAgents = computed(() => instanceTargetIDs(selectedInstance.value)
   .map((id) => {
     const key = String(id || '').trim()
     if (!key) return null
-    const match = agents.value.find((item) => String(item?.id || '').trim() === key)
+    const match = agentsById.value.get(key)
     return { id: key, name: String(match?.name || '').trim() }
   })
   .filter(Boolean))
@@ -908,6 +903,7 @@ async function uninstallPluginWithPrep() {
 
 async function confirmAction() {
   const action = confirmDialog.value.action
+  if (!confirmDialog.value.visible || confirmDialog.value.loading || busy.value) return
   if (action === 'delete-instance' ? !canWrite.value : !admin.value) return
   confirmDialog.value.loading = true
   try {
@@ -917,7 +913,7 @@ async function confirmAction() {
       messageStore.success(t('plugins.detail.toast.uninstalled'))
       await router.push('/plugins')
     } else if (action === 'delete-instance') {
-      await deletePluginInstance(detail.value.plugin.plugin_id, selectedInstance.value.id)
+      await deletePluginInstance(detail.value.plugin.plugin_id, confirmDialog.value.entry.id)
       confirmDialog.value = { visible: false, loading: false, action: '', entry: null }
       await load()
       messageStore.success(t('plugins.detail.toast.instanceDeleted'))
@@ -991,8 +987,12 @@ function startUninstallAgentExecution(status) {
 async function uninstallAgentExecutionFace(status) {
   const agentID = String(status?.agent_id || '').trim()
   const instanceID = String(status?.instance_id || '').trim()
-  const instance = (detail.value?.instances || []).find((item) => item.id === instanceID) || selectedInstance.value
-  if (!instance?.id || !agentID) throw new Error(t('plugins.detail.toast.invalidAgentTarget'))
+  const instance = instanceID
+    ? (detail.value?.instances || []).find((item) => item.id === instanceID)
+    : selectedInstance.value
+  if (!instance?.id || !agentID || !(instance.targets || []).includes(agentID)) {
+    throw new Error(t('plugins.detail.toast.invalidAgentTarget'))
+  }
   const remaining = [...new Set((instance.targets || [])
     .map((id) => String(id || '').trim())
     .filter((id) => id && id !== agentID))]
@@ -1047,28 +1047,24 @@ async function retryAgent(status) {
     </ErrorState>
 
     <template v-else-if="detail">
-      <PageHeader class="plugin-detail-header" :title="pluginName">
-        <template #eyebrow>
-          <RouterLink to="/plugins" class="back-link">{{ t('plugins.detail.backToList') }}</RouterLink>
-        </template>
+      <PageHeader class="plugin-detail-header" :title="pluginName" inline-actions>
         <template #leading>
-          <span
-            class="plugin-detail-icon"
-            :class="`plugin-detail-icon--${detailVisual.tone}`"
-            aria-hidden="true"
-          ><span :class="detailVisual.icon"></span></span>
-        </template>
-        <template #badge>
-          <BaseBadge :tone="lifecycleTone" size="sm" dot>{{ lifecycleLabel }}</BaseBadge>
+          <RouterLink
+            to="/plugins"
+            class="back-link"
+            :aria-label="t('plugins.detail.backToListBtn')"
+            :title="t('plugins.detail.backToListBtn')"
+          >
+            <span class="i-ph-arrow-left" aria-hidden="true"></span>
+          </RouterLink>
         </template>
         <template #meta>
           <div class="plugin-detail-summary">
-            <span v-if="pluginVersion" class="plugin-detail-summary__version">{{ pluginVersion }}</span>
-            <span>{{ sourceLabel }}</span>
-            <span>{{ deploymentStatusLabel }}</span>
+            <span :data-tone="lifecycleTone">{{ lifecycleLabel }}</span>
+            <span v-if="pluginVersion">{{ pluginVersion }}</span>
+            <span :class="{ 'is-unofficial': source.kind !== 'official' }">{{ sourceLabel }}</span>
             <RouterLink
-              v-if="availableUpdate && availableUpdateHref"
-              class="plugin-upgrade-pill"
+              v-if="availableUpdate && availableUpdateHref && !isUpgrading"
               data-test="plugin-available-update"
               :to="availableUpdateHref"
             >
@@ -1079,35 +1075,36 @@ async function retryAgent(status) {
         <template #actions>
           <div class="plugin-lifecycle-controls" data-test="plugin-lifecycle-controls">
             <BaseButton
-              variant="secondary"
-              size="sm"
+              variant="ghost"
+              class="plugin-detail-refresh"
               data-test="plugin-detail-refresh"
+              :title="t('plugins.common.refresh')"
+              :aria-label="t('plugins.common.refresh')"
               :loading="manualRefreshing"
-              :disabled="manualRefreshing"
+              :disabled="manualRefreshing || !!busy"
               @click="handleManualRefresh"
             >
-              <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
-              <span>{{ t('plugins.common.refresh') }}</span>
+              <span v-if="!manualRefreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
             </BaseButton>
-            <template v-if="admin">
+            <template v-if="admin && !hasPendingOperation">
               <BaseButton
+                v-if="!isAlreadyEnabled"
                 variant="secondary"
-                size="sm"
                 data-test="plugin-lifecycle-enable"
                 :loading="busy === 'enable'"
-                :disabled="Boolean(busy) || isAlreadyEnabled"
-                :title="isAlreadyEnabled ? t('plugins.detail.alreadyEnabledTitle') : t('plugins.detail.enableTitle')"
+                :disabled="Boolean(busy)"
+                :title="t('plugins.detail.enableTitle')"
                 @click="handleLifecycleAction('enable')"
               >
                 {{ t('plugins.common.enable') }}
               </BaseButton>
               <BaseButton
+                v-if="!isAlreadyDisabled && (isAlreadyEnabled || desiredLifecycle === 'enabled')"
                 variant="secondary"
-                size="sm"
                 data-test="plugin-lifecycle-disable"
                 :loading="busy === 'disable'"
-                :disabled="Boolean(busy) || isAlreadyDisabled"
-                :title="isAlreadyDisabled ? t('plugins.detail.alreadyDisabledTitle') : t('plugins.detail.disableTitle')"
+                :disabled="Boolean(busy)"
+                :title="t('plugins.detail.disableTitle')"
                 @click="handleLifecycleAction('disable')"
               >
                 {{ t('plugins.common.disable') }}
@@ -1145,27 +1142,17 @@ async function retryAgent(status) {
         data-test="plugin-pending-progress"
         :aria-label="t('plugins.detail.pendingProgressAria')"
       >
-        <header class="plugin-ops-panel__head">
-          <div>
-            <h2>{{ t('plugins.detail.pendingProgressTitle') }}</h2>
-            <p>{{ t('plugins.detail.pendingProgressDesc') }}</p>
-          </div>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            :loading="manualRefreshing"
-            :disabled="manualRefreshing"
-            @click="handleManualRefresh"
-          >
-            {{ t('plugins.common.refreshStatus') }}
-          </BaseButton>
-        </header>
-        <PluginOperationTimeline :operations="operations" :agents="agents" />
+        <div class="plugin-section-heading">
+          <h2>{{ t('plugins.detail.pendingProgressTitle') }}</h2>
+          <span class="plugin-task__hint" role="status">{{ t('plugins.detail.pendingProgressDesc') }}</span>
+        </div>
+        <PluginOperationTimeline v-if="pendingOperations.length" compact :operations="pendingOperations" :agents="agents" />
       </section>
 
       <div class="plugin-workbench">
         <BaseTabs
           class="plugin-workbench__tabs"
+          page-navigation
           :tabs="workbenchTabs"
           :model-value="activeTab"
           :aria-label="t('plugins.detail.workbenchTabsAria')"
@@ -1176,148 +1163,77 @@ async function retryAgent(status) {
         <div
           v-if="activeTab === 'overview'"
           id="tab-panel-overview"
+          :aria-label="t('plugins.detail.tabs.overview')"
           class="plugin-workbench__panel"
           role="tabpanel"
           data-test="plugin-overview-panel"
         >
           <section class="plugin-task" data-test="plugin-task-center" :aria-label="t('plugins.detail.taskAria')">
             <div class="plugin-task__head">
-              <p class="plugin-task__purpose">{{ pluginPurpose }}</p>
-              <p class="plugin-task__status" data-test="plugin-task-status">
-                <BaseBadge :tone="taskStateTone(taskState)" dot>{{ taskStateLabel }}</BaseBadge>
-              </p>
-            </div>
-            <p v-if="taskHint" class="plugin-task__hint">{{ taskHint }}</p>
-            <p v-if="!admin && showPrimaryTask" class="plugin-task__hint">
-              {{ t('plugins.detail.readonlyNextHint') }}
-            </p>
-
-            <div v-if="manageHref" class="plugin-task__cta" data-test="plugin-manage-open">
-              <a class="btn btn--primary" data-test="plugin-open-manage" :href="manageHref">{{ t('plugins.common.openManagePage') }}</a>
-              <p>{{ t('plugins.detail.openManageDesc') }}</p>
+              <div class="plugin-task__body">
+                <h2 data-test="plugin-task-status" :data-tone="taskStateTone(taskState)">{{ taskStateLabel }}</h2>
+                <p v-if="pluginPurpose" class="plugin-task__purpose">{{ pluginPurpose }}</p>
+                <p v-if="taskHint" class="plugin-task__hint">{{ taskHint }}</p>
+                <p v-if="!admin && showPrimaryTask" class="plugin-task__hint">{{ t('plugins.detail.readonlyNextHint') }}</p>
+              </div>
+              <div v-if="manageHref || showPrimaryTask" class="plugin-task__actions">
+                <div v-if="manageHref" data-test="plugin-manage-open">
+                  <a
+                    class="btn"
+                    :class="showPrimaryTask ? 'btn--secondary' : 'btn--primary'"
+                    data-test="plugin-open-manage"
+                    :href="manageHref"
+                  >{{ t('plugins.common.openManagePage') }}</a>
+                </div>
+                <BaseButton
+                  v-if="showPrimaryTask"
+                  variant="primary"
+                  data-test="plugin-task-primary"
+                  :disabled="!!busy || !admin || hasPendingOperation"
+                  @click="startPrimaryTask"
+                >
+                  {{ primaryTaskLabel }}
+                </BaseButton>
+              </div>
             </div>
 
             <div v-if="publishedEntries.length" class="plugin-http-entries" data-test="plugin-published-entries">
-              <header class="plugin-http-entries__head">
-                <div>
-                  <h2>{{ t('plugins.detail.httpEntriesTitle') }}</h2>
-                  <p>{{ t('plugins.detail.httpEntriesDesc') }}</p>
-                </div>
-                <span class="plugin-http-entries__count">{{ t('plugins.detail.httpEntriesCount', { count: publishedEntries.length }) }}</span>
+              <header class="plugin-section-heading">
+                <h2>{{ t('plugins.detail.httpEntriesTitle') }}</h2>
+                <BaseButton
+                  v-if="admin && hasHTTPBackend"
+                  variant="secondary"
+                  size="sm"
+                  data-test="plugin-publish-entry"
+                  :disabled="!!busy"
+                  @click="startExtraDomain"
+                >
+                  <span class="i-ph-plus" aria-hidden="true"></span>
+                  {{ t('plugins.detail.addEntry') }}
+                </BaseButton>
               </header>
               <ul class="plugin-http-entries__list">
-                <li
+                <PluginPublishedEntry
                   v-for="entry in publishedEntries"
                   :key="publishedEntryKey(entry)"
-                  class="plugin-http-entry"
-                  data-test="plugin-published-entry"
-                >
-                  <div class="plugin-http-entry__main">
-                    <a
-                      v-if="publishedEntryHref(entry)"
-                      class="plugin-http-entry__url"
-                      :href="publishedEntryHref(entry)"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <span>{{ sanitizePluginText(entry.frontend_url) }}</span>
-                      <span class="i-ph-arrow-square-out plugin-http-entry__url-icon" aria-hidden="true"></span>
-                    </a>
-                    <strong v-else class="plugin-http-entry__url">{{ sanitizePluginText(entry.frontend_url) }}</strong>
-                    <div class="plugin-http-entry__meta">
-                      <BaseBadge :tone="entry.enabled ? 'success' : 'neutral'" size="sm" dot>
-                        {{ entry.enabled ? t('plugins.common.enabled') : t('plugins.common.disabled') }}
-                      </BaseBadge>
-                      <BaseBadge :tone="entry.accessible ? 'success' : 'warning'" size="sm" dot>
-                        {{ entry.accessible ? t('plugins.common.accessible') : t('plugins.common.notAccessible') }}
-                      </BaseBadge>
-                      <span class="plugin-http-entry__node">{{ t('plugins.common.nodePrefix', { name: agentLabel(entry.agent_id) }) }}</span>
-                      <RouterLink
-                        v-if="publishedEntryServiceID(entry)"
-                        :to="`/services/${publishedEntryServiceID(entry)}`"
-                        class="plugin-http-entry__service-link"
-                        data-test="plugin-entry-service-link"
-                      >
-                        {{ t('plugins.common.servicePrefix', { id: publishedEntryServiceID(entry) }) }}
-                      </RouterLink>
-                    </div>
-                  </div>
-                  <div class="plugin-http-entry__actions">
-                    <BaseButton
-                      variant="ghost"
-                      size="sm"
-                      data-test="plugin-copy-entry"
-                      @click="copyPublishedEntry(entry)"
-                    >
-                      {{ copiedEntryKey === publishedEntryKey(entry) ? t('plugins.common.copied') : t('plugins.common.copyLink') }}
-                    </BaseButton>
-                    <BaseButton
-                      v-if="admin"
-                      variant="secondary"
-                      size="sm"
-                      :disabled="!!busy"
-                      @click="startEditEntry(entry)"
-                    >
-                      {{ t('plugins.detail.editEntry') }}
-                    </BaseButton>
-                    <BaseButton
-                      v-if="admin"
-                      variant="danger-soft"
-                      size="sm"
-                      data-test="plugin-delete-entry"
-                      :disabled="!!busy"
-                      @click="startDeleteEntry(entry)"
-                    >
-                      {{ t('plugins.detail.deleteEntry') }}
-                    </BaseButton>
-                  </div>
-                </li>
+                  :entry="entry"
+                  :agent="agentLabel(entry.agent_id)"
+                  :service-id="publishedEntryServiceID(entry)"
+                  :editable="admin"
+                  :busy="!!busy"
+                  @edit="startEditEntry"
+                  @remove="startDeleteEntry"
+                />
               </ul>
-              <button
-                v-if="admin && hasHTTPBackend"
-                class="plugin-http-entries__add"
-                type="button"
-                :disabled="!!busy"
-                @click="startExtraDomain"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                {{ t('plugins.detail.addEntry') }}
-              </button>
-            </div>
-
-            <div v-if="showPrimaryTask || showUninstallOnTask" class="plugin-task__actions">
-              <BaseButton
-                v-if="showPrimaryTask"
-                variant="primary"
-                data-test="plugin-task-primary"
-                :disabled="!!busy || !admin"
-                @click="startPrimaryTask"
-              >
-                {{ primaryTaskLabel }}
-              </BaseButton>
-              <BaseButton
-                v-if="showUninstallOnTask"
-                variant="danger-soft"
-                data-test="plugin-task-uninstall"
-                :disabled="!!busy"
-                @click="handleLifecycleAction('uninstall')"
-              >
-                {{ t('plugins.common.uninstall') }}
-              </BaseButton>
             </div>
           </section>
 
-          <section class="plugin-section plugin-instances" data-test="plugin-instances">
-            <div class="plugin-section-heading">
-              <div>
-                <h2>{{ t('plugins.detail.instancesTitle') }}</h2>
-                <p v-if="showInstanceTabs">{{ t('plugins.detail.instancesSubtitleMulti') }}</p>
-                <p v-else-if="selectedInstance">{{ instanceTabLabel(selectedInstance) }}</p>
-                <p v-else>{{ t('plugins.detail.instancesEmptySubtitle') }}</p>
-              </div>
+          <section v-if="hasInstances || hasLocalManagementFace" class="plugin-section plugin-instances" data-test="plugin-instances">
+            <div v-if="hasInstances" class="plugin-section-heading">
+              <h2>
+                {{ t('plugins.detail.instancesTitle') }}
+                <span v-if="!showInstanceTabs && selectedInstance">{{ instanceTabLabel(selectedInstance) }}</span>
+              </h2>
               <BaseButton
                 v-if="admin && canCreateInstance"
                 variant="secondary"
@@ -1387,11 +1303,11 @@ async function retryAgent(status) {
               </section>
             </div>
             <div v-if="selectedInstance" class="instance-facts">
-              <div class="instance-facts__chips">
-                <span class="instance-facts__chip">{{ t('plugins.detail.configVersionLabel', { version: selectedInstance.config_version }) }}</span>
+              <div class="instance-facts__details">
+                <span v-if="selectedInstance.config_version != null">{{ t('plugins.detail.configVersionLabel', { version: selectedInstance.config_version }) }}</span>
                 <template v-if="!hasDeclaredFaceProjection">
-                  <span class="instance-facts__chip">{{ t('plugins.detail.targetLabel', { targets: instanceTargetLabels(selectedInstance) }) }}</span>
-                  <span class="instance-facts__chip instance-facts__chip--status">{{ t('plugins.detail.statusLabel', { status: localManagementStateLabel(selectedInstance) }) }}</span>
+                  <span>{{ t('plugins.detail.targetLabel', { targets: instanceTargetLabels(selectedInstance) }) }}</span>
+                  <span>{{ t('plugins.detail.statusLabel', { status: localManagementStateLabel(selectedInstance) }) }}</span>
                 </template>
                 <span v-if="selectedInstance.bindings?.length" class="instance-facts__bindings" data-test="plugin-instance-bindings-count">
                   {{ t('plugins.detail.boundServicesLabel', { count: selectedInstance.bindings.length }) }}
@@ -1400,17 +1316,19 @@ async function retryAgent(status) {
               <div v-if="canWrite" class="instance-actions">
                 <BaseButton v-if="!formEmpty" variant="secondary" size="sm" @click="openConfigModal">{{ t('plugins.detail.editConfig') }}</BaseButton>
                 <BaseButton
-                  variant="danger-soft"
+                  variant="ghost"
                   size="sm"
+                  class="plugin-delete-instance"
+                  :aria-label="t('plugins.detail.deleteInstance')"
+                  :title="t('plugins.detail.deleteInstance')"
                   data-test="plugin-delete-instance"
                   :disabled="!!busy"
-                  @click="confirmDialog = { visible: true, loading: false, action: 'delete-instance', entry: null }"
+                  @click="confirmDialog = { visible: true, loading: false, action: 'delete-instance', entry: selectedInstance }"
                 >
-                  {{ t('plugins.detail.deleteInstance') }}
+                  <span class="i-ph-trash" aria-hidden="true"></span>
                 </BaseButton>
               </div>
             </div>
-            <p v-else class="plugin-config-empty">{{ t('plugins.detail.notDeployed') }}</p>
             <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">{{ t('plugins.detail.readonlyInstance') }}</p>
           </section>
         </div>
@@ -1426,7 +1344,6 @@ async function retryAgent(status) {
           <header class="plugin-ops-panel__head plugin-status-section__head">
             <div>
               <h2>{{ t('plugins.detail.nodesPanelTitle') }}</h2>
-              <p>{{ t('plugins.detail.nodesPanelDesc') }}</p>
             </div>
             <div
               v-if="showInstanceTabs"
@@ -1478,17 +1395,13 @@ async function retryAgent(status) {
         <div
           v-else-if="activeTab === 'logs'"
           id="tab-panel-logs"
+          :aria-label="t('plugins.detail.tabs.logs')"
           class="plugin-workbench__panel"
           role="tabpanel"
           data-test="plugin-logs-panel"
         >
           <section class="plugin-ops-panel" data-test="plugin-instance-logs-panel">
-            <header class="plugin-ops-panel__head">
-              <div>
-                <h2>{{ t('plugins.detail.logsPanelTitle') }}</h2>
-                <p>{{ t('plugins.detail.logsPanelDesc') }}</p>
-              </div>
-            </header>
+            <h2>{{ t('plugins.detail.logsPanelTitle') }}</h2>
             <BaseTabs
               v-if="showInstanceTabs"
               :tabs="instanceTabs"
@@ -1505,36 +1418,43 @@ async function retryAgent(status) {
             />
             <p v-else class="plugin-config-empty">{{ t('plugins.detail.logsNoInstance') }}</p>
           </section>
-
-          <section class="plugin-ops-panel" data-test="plugin-audit-panel">
-            <header class="plugin-ops-panel__head">
-              <div>
-                <h2>{{ t('plugins.detail.auditPanelTitle') }}</h2>
-                <p>{{ t('plugins.detail.auditPanelDesc') }}</p>
-              </div>
-            </header>
-            <PluginOperationTimeline :operations="operations" :agents="agents" />
-          </section>
         </div>
+
+        <section
+          v-else-if="activeTab === 'audit'"
+          id="tab-panel-audit"
+          class="plugin-ops-panel"
+          role="tabpanel"
+          :aria-label="t('plugins.detail.auditPanelTitle')"
+          data-test="plugin-audit-panel"
+        >
+          <PluginOperationTimeline :operations="operations" :agents="agents" />
+        </section>
 
         <div
           v-else-if="activeTab === 'maintenance'"
           id="tab-panel-maintenance"
+          :aria-label="t('plugins.detail.tabs.maintenance')"
           class="plugin-workbench__panel"
           role="tabpanel"
           data-test="plugin-maintenance-tab-panel"
         >
           <section class="plugin-ops-panel" data-test="plugin-maintenance-panel">
-            <header class="plugin-ops-panel__head">
-              <div>
-                <h2>{{ t('plugins.detail.maintenanceTitle') }}</h2>
-                <p>{{ t('plugins.detail.maintenanceDesc') }}</p>
-              </div>
-            </header>
-            <div class="plugin-detail-actions">
+            <div class="plugin-section-heading">
+              <h2>{{ t('plugins.detail.maintenanceTitle') }}</h2>
               <BaseButton variant="secondary" size="sm" @click="exportSafeDiagnostics">{{ t('plugins.detail.exportDiagnostics') }}</BaseButton>
+            </div>
+            <div v-if="admin" class="plugin-rollback">
+              <div>
+                <strong>{{ t('plugins.common.rollback') }}</strong>
+                <p v-if="!detail.plugin.rollback_package_digest">{{ t('plugins.detail.noRollback') }}</p>
+                <details v-else class="plugin-rollback-preview" data-test="plugin-rollback-permissions">
+                  <summary>{{ t('plugins.detail.rollbackPermissionsTitle') }}</summary>
+                  <PluginPermissionList v-if="rollbackPermissions.length" :permissions="rollbackPermissions" />
+                  <p v-else>{{ t('plugins.detail.rollbackNoPermissions') }}</p>
+                </details>
+              </div>
               <BaseButton
-                v-if="admin"
                 variant="secondary"
                 size="sm"
                 :loading="busy === 'rollback'"
@@ -1543,21 +1463,6 @@ async function retryAgent(status) {
               >
                 {{ t('plugins.common.rollback') }}
               </BaseButton>
-            </div>
-
-            <div
-              v-if="admin && detail.plugin.rollback_package_digest"
-              class="plugin-rollback-preview"
-              data-test="plugin-rollback-permissions"
-            >
-              <strong>{{ t('plugins.detail.rollbackPermissionsTitle') }}</strong>
-              <ul v-if="rollbackPermissionItems.length" class="plugin-rollback-preview__list">
-                <li v-for="item in rollbackPermissionItems" :key="item.code">
-                  <span>{{ item.label }}</span>
-                  <code>{{ item.code }}</code>
-                </li>
-              </ul>
-              <p v-else>{{ t('plugins.detail.rollbackNoPermissions') }}</p>
             </div>
 
             <div v-if="admin" class="plugin-danger-zone" data-test="plugin-danger-zone">
@@ -1643,538 +1548,194 @@ async function retryAgent(status) {
 </template>
 
 <style scoped>
-.plugin-detail-page { max-width: var(--page-max-width); display: grid; gap: var(--space-4); margin: 0 auto; min-width: 0; }
-
-.plugin-detail-page :deep(.page-header) {
-  margin-bottom: 0;
-}
-
-.plugin-detail-icon {
+.plugin-detail-page,
+.plugin-workbench,
+.plugin-workbench__panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.plugin-detail-page {
+  width: 100%;
+  max-width: min(1120px, var(--page-max-width));
+  margin: 0 auto;
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+  container: plugin-page / inline-size;
+}
+
+.plugin-detail-header { margin-bottom: 0; }
+
+.back-link {
+  display: inline-grid;
   place-items: center;
-  width: 2.5rem;
+  flex: none;
+  width: 1.75rem;
   height: 2.5rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  background: var(--gradient-accent-soft, var(--color-primary-50));
-  color: var(--color-primary);
-  font-size: 1.375rem;
+  color: var(--color-text-secondary);
+  font-size: 1.125rem;
+  text-decoration: none;
 }
 
-.plugin-detail-icon--warning {
-  background: var(--color-warning-50, var(--color-warning-subtle));
-  color: var(--color-warning-text, var(--color-warning));
-}
-
-.plugin-detail-icon--success {
-  background: var(--color-success-50, var(--color-success-subtle));
-  color: var(--color-success-text, var(--color-success));
-}
-
-.plugin-detail-icon--info {
-  background: color-mix(in srgb, var(--color-info, var(--color-primary)) 12%, transparent);
-  color: var(--color-info, var(--color-primary));
+.back-link:hover { color: var(--color-primary); }
+.plugin-detail-empty-actions,
+.plugin-detail-summary,
+.plugin-lifecycle-controls,
+.plugin-task__actions,
+.instance-actions,
+.plugin-scope-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .plugin-detail-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2-5);
+  gap: var(--space-1) var(--space-3);
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
-.plugin-detail-summary > span:not(:last-of-type)::after {
-  content: '·';
-  margin-left: var(--space-2-5);
-  color: var(--color-text-muted);
-}
-
-.plugin-detail-summary__version {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.plugin-upgrade-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  text-decoration: none;
-}
-
-.plugin-upgrade-pill:hover {
-  background: var(--color-primary-100);
-}
-
-.plugin-upgrade-pill:focus-visible,
-.back-link:focus-visible {
-  outline: none;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-focus);
-}
-
-.plugin-lifecycle-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
+.plugin-detail-summary a { color: var(--color-primary); font-weight: var(--font-medium); text-decoration: none; }
+.plugin-detail-summary a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.plugin-detail-summary [data-tone="success"] { color: var(--color-success); }
+.plugin-detail-summary .is-unofficial,
+.plugin-detail-summary [data-tone="warning"] { color: var(--color-warning); }
+.plugin-detail-summary [data-tone="danger"], .plugin-task h2[data-tone="danger"] { color: var(--color-danger); }
+.plugin-detail-refresh, .plugin-delete-instance { font-size: 1.125rem; padding-inline: var(--space-2); min-width: var(--control-height-md); }
+.plugin-delete-instance { color: var(--color-text-secondary); }
+.plugin-delete-instance:hover { color: var(--color-danger); }
 
 .plugin-workbench {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
+  container: plugin-content / inline-size;
 }
 
-.plugin-workbench__panel {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.plugin-scope-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding: 0.2rem;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-}
-
-.plugin-scope-toggle__btn {
-  min-height: 1.9rem;
-  padding: 0.25rem 0.7rem;
-  border: none;
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-}
-
-.plugin-scope-toggle__btn.is-active {
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  box-shadow: var(--shadow-xs);
-}
-
-.plugin-scope-toggle__btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.plugin-detail-empty-actions {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.back-link {
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  text-decoration: none;
-  transition: color var(--duration-fast) var(--ease-default);
-}
-.back-link:hover { color: var(--color-primary); }
-
-.plugin-detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-
-.plugin-rollback-preview {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.plugin-rollback-preview strong {
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-}
-
-.plugin-rollback-preview p {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.plugin-rollback-preview__list {
-  display: grid;
-  gap: 0.4rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.plugin-rollback-preview__list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.35rem 0.75rem;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-.plugin-rollback-preview__list code {
-  padding: 0.1rem 0.4rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-}
-
+.plugin-workbench__panel,
+.plugin-ops-panel,
 .plugin-status-section {
-  padding: var(--space-5);
-  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
+  border-radius: var(--radius-card);
   box-shadow: var(--shadow-surface);
+  min-width: 0;
+  padding: clamp(1rem, 2cqi, 1.5rem);
 }
 
+.plugin-workbench__panel > .plugin-ops-panel { padding: 0; box-shadow: none; border-radius: 0; }
+.plugin-workbench__panel { gap: var(--space-5); }
+.plugin-ops-panel,
+.plugin-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.plugin-detail-page h2 {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  line-height: 1.45;
+}
+
+.plugin-section-heading h2 span {
+  margin-inline-start: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--font-normal);
+  color: var(--color-text-secondary);
+}
+
+.plugin-section-heading,
+.plugin-task__head,
+.plugin-ops-panel__head,
+.plugin-face__heading,
+.instance-facts,
+.plugin-rollback,
 .plugin-danger-zone {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-50);
-}
-
-.plugin-danger-zone__copy {
-  display: grid;
-  gap: 0.15rem;
   min-width: 0;
 }
 
-.plugin-danger-zone__copy strong {
-  color: var(--color-danger-text, var(--color-danger));
+.plugin-task__body { display: grid; gap: var(--space-1-5); flex: 1 1 17rem; }
+.plugin-task__head h2 { font-size: var(--text-lg); }
+.plugin-task__actions { flex: 0 1 auto; }
+.plugin-task__hint,
+.plugin-task p,
+.plugin-face p,
+.plugin-danger-zone p,
+.plugin-rollback p,
+.plugin-config-empty {
+  margin: 0;
   font-size: var(--text-sm);
-}
-
-.plugin-danger-zone__copy p {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.plugin-ops-panel {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-  overflow: hidden;
-  padding: var(--space-5);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
-}
-.plugin-ops-panel__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.plugin-ops-panel__head h2 {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.01em;
-}
-.plugin-ops-panel__head p {
-  margin: 0.2rem 0 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-.plugin-config-empty { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
-
-.plugin-task {
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-5);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
-}
-.plugin-task__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.plugin-task__purpose,
-.plugin-task__hint { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.5; }
-.plugin-task__status { margin: 0; flex-shrink: 0; }
-.plugin-task__cta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-.plugin-task__cta p {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-.plugin-task__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-
-.plugin-http-entries {
-  display: grid;
-  gap: 0.75rem;
-  padding-top: 0.15rem;
-}
-.plugin-http-entries__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.plugin-http-entries__head h2 {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-.plugin-http-entries__head p {
-  margin: 0.2rem 0 0;
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  line-height: 1.45;
-}
-.plugin-http-entries__count {
-  flex-shrink: 0;
-  color: var(--color-text-tertiary);
-  font-size: 0.75rem;
   line-height: 1.6;
 }
-.plugin-http-entries__list {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-radius: var(--radius-lg);
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
-  overflow: hidden;
-}
-.plugin-http-entry {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem 1rem;
-  min-width: 0;
-  padding: var(--space-3) var(--space-4);
-}
-.plugin-http-entry + .plugin-http-entry {
+
+.plugin-http-entries { margin-top: var(--space-5); }
+.plugin-http-entries__list { padding: 0; margin: 0; list-style: none; }
+.plugin-instances, .plugin-rollback, .plugin-danger-zone {
   border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-4);
 }
-.plugin-http-entry__main {
-  display: grid;
-  gap: 0.4rem;
-  min-width: 0;
-  flex: 1 1 16rem;
-}
-.plugin-http-entry__url {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: 0.875rem;
-  font-weight: 650;
-  color: var(--color-text-primary);
-  text-decoration: none;
-  line-height: 1.35;
-}
-.plugin-http-entry__url-icon {
-  flex-shrink: 0;
-  font-size: 0.85rem;
-  color: var(--color-text-tertiary);
-}
-a.plugin-http-entry__url:hover,
-a.plugin-http-entry__url:hover .plugin-http-entry__url-icon {
-  color: var(--color-primary);
-}
-.plugin-http-entry__meta {
+
+.plugin-face { display: grid; gap: var(--space-2); }
+.plugin-face small { color: var(--color-text-secondary); margin-inline-start: var(--space-2); font-size: var(--text-xs); }
+.instance-facts__details {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.5rem;
-}
-.plugin-http-entry__node {
-  color: var(--color-text-tertiary);
-  font-size: 0.75rem;
-}
-.plugin-http-entry__service-link {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  font-weight: var(--font-medium);
-  text-decoration: none;
-}
-.plugin-http-entry__service-link:hover {
-  background: var(--color-primary-100);
-}
-.plugin-http-entry__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-left: auto;
-}
-.plugin-http-entries__add {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  width: 100%;
-  min-height: 2.5rem;
-  padding: 0.55rem 1rem;
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: transparent;
+  gap: var(--space-1-5) var(--space-4);
   color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+.instance-actions { margin-inline-start: auto; }
+.plugin-scope-toggle { gap: var(--space-1); }
+.plugin-scope-toggle__btn {
   font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 600;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  min-height: 2.25rem;
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
-.plugin-http-entries__add:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary-subtle) 55%, transparent);
-}
-.plugin-http-entries__add:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
+.plugin-scope-toggle__btn:hover { background: var(--color-bg-hover); }
+.plugin-scope-toggle__btn.is-active { background: var(--color-primary-50); color: var(--color-primary); font-weight: var(--font-medium); }
 
-.plugin-section { display: grid; gap: var(--space-4); }
-.plugin-instances {
-  padding: var(--space-5);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
-}
-.plugin-section h2 { margin: 0; font-size: var(--text-lg); }
-.plugin-section-heading { display: flex; align-items: start; justify-content: space-between; gap: var(--space-4); }
-.plugin-section-heading > div { display: grid; gap: var(--space-1); }
-.plugin-section-heading p { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
-.instance-facts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3-5, 0.875rem);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-}
-.instance-facts__chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.instance-facts__chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.18rem 0.6rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-.instance-facts__chip--status {
-  color: var(--color-text-primary);
-}
-.instance-facts__bindings {
-  padding: 0.18rem 0.6rem;
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-.plugin-face-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--space-3); width: 100%; }
-.plugin-face {
+.plugin-rollback > div, .plugin-danger-zone__copy {
   display: grid;
-  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  gap: var(--space-1-5);
+  flex: 1 1 14rem;
 }
-.plugin-face__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
-.plugin-face__heading > div { display: grid; gap: 0.15rem; min-width: 0; }
-.plugin-face__heading strong { color: var(--color-text-primary); font-size: var(--text-sm); }
-.plugin-face__heading small { color: var(--color-text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); }
-.plugin-face p { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); line-height: 1.5; }
-.instance-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
 
-@media (max-width: 640px) {
-  .plugin-workbench__tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-1-5);
-    overflow-x: visible;
-    border-bottom: none;
-  }
-  .plugin-workbench__tabs :deep(.base-tabs__tab) {
-    min-width: 0;
-    padding: 0.5rem 0.55rem;
-    border-radius: var(--radius-lg);
-    background: var(--color-bg-surface);
-    box-shadow: var(--shadow-xs);
-    font-size: var(--text-xs);
-    white-space: normal;
-    line-height: 1.3;
-  }
-  .plugin-workbench__tabs :deep(.base-tabs__tab--active) {
-    background: var(--color-primary-50);
-    color: var(--color-primary);
-  }
-  .plugin-workbench__tabs :deep(.base-tabs__tab--active::after) {
-    display: none;
-  }
-  .plugin-task__head,
-  .plugin-task__cta { align-items: stretch; flex-direction: column; }
-  .plugin-task__cta .btn { width: 100%; }
-  .plugin-section-heading { align-items: stretch; flex-direction: column; }
-  .plugin-section-heading .btn { width: 100%; }
-  .instance-actions { margin-left: 0; }
-  .plugin-ops-panel,
-  .plugin-task,
-  .plugin-instances,
-  .plugin-status-section { padding: var(--space-4); }
-  .plugin-lifecycle-controls { width: 100%; }
-  .plugin-lifecycle-controls .btn { flex: 1 1 auto; }
-  .plugin-detail-actions .btn { flex: 1 1 auto; }
-  .plugin-http-entry { align-items: stretch; flex-direction: column; }
-  .plugin-http-entry__main { flex: 0 0 auto; width: 100%; }
-  .plugin-http-entry__actions { margin-left: 0; }
-  .plugin-http-entry__actions .btn { flex: 1 1 auto; }
+.plugin-rollback .btn, .plugin-danger-zone .btn { min-width: 5rem; }
+.plugin-rollback-preview { max-width: 38rem; }
+.plugin-rollback-preview summary { cursor: pointer; color: var(--color-text-secondary); line-height: 1.7; }
+.plugin-rollback-preview summary:hover { color: var(--color-primary); }
+.plugin-rollback-preview[open] summary { margin-bottom: var(--space-3); }
+
+@container plugin-page (max-width: 640px) {
+  .plugin-lifecycle-controls { gap: var(--space-1); }
+  .plugin-lifecycle-controls .btn { padding-inline: var(--space-2-5); }
+  .plugin-workbench__tabs :deep(.base-tabs__tab) { padding-inline: var(--space-2); }
+  .plugin-workbench__tabs :deep(.base-tabs__badge) { padding-inline: var(--space-1); }
+  .plugin-task__actions { flex-basis: 100%; }
+  .plugin-task__actions > * { flex: 1; }
+  .plugin-task__actions a { width: 100%; }
+}
+
+@container plugin-page (max-width: 380px) {
+  .plugin-workbench__tabs :deep(.base-tabs__tab) { padding-inline: var(--space-1-5); }
+  .plugin-workbench__tabs:lang(en) :deep(.base-tabs__tab) { font-size: 0.8125rem; }
+  .plugin-scope-toggle__btn { padding-inline: var(--space-2); }
 }
 </style>

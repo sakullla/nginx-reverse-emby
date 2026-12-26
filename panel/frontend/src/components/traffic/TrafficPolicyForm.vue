@@ -1,15 +1,12 @@
 <template>
-  <div class="traffic-policy-form">
+  <form class="traffic-policy-form" novalidate @submit.prevent="submit">
     <section class="traffic-policy-form__group" data-testid="traffic-policy-card-quota">
-      <header class="traffic-policy-form__group-head">
-        <h3 class="traffic-policy-form__group-title">{{ t('agents.trafficTools.policy.quotaTitle') }}</h3>
-        <p class="traffic-policy-form__group-lead">{{ t('agents.trafficTools.policy.quotaLead') }}</p>
-      </header>
       <div class="traffic-policy-form__grid">
-        <div class="traffic-policy-form__field traffic-policy-form__field--span-2">
+        <div class="traffic-policy-form__field">
           <label :for="ids.quota" class="traffic-policy-form__label">{{ t('agents.trafficTools.policy.monthlyQuota') }}</label>
           <div class="traffic-policy-form__quota">
             <input
+              :disabled="saving"
               :id="ids.quota"
               :value="modelValue.monthly_quota_value"
               class="input-base traffic-policy-form__input"
@@ -19,6 +16,7 @@
               @input="updateField('monthly_quota_value', $event.target.value)"
             >
             <BaseSelect
+              :disabled="saving"
               :model-value="modelValue.monthly_quota_unit"
               :options="quotaUnits"
               :aria-label="t('agents.trafficTools.policy.quotaUnitAria')"
@@ -28,20 +26,21 @@
           </div>
         </div>
         <div class="traffic-policy-form__field" data-testid="traffic-policy-block-direction">
-          <span class="traffic-policy-form__label">{{ t('agents.trafficTools.policy.blockLabel') }}</span>
           <label class="traffic-policy-form__toggle">
             <input
+              :disabled="saving"
               :checked="modelValue.block_when_exceeded"
               class="traffic-policy-form__checkbox"
               type="checkbox"
               @change="updateField('block_when_exceeded', $event.target.checked)"
             >
-            <span>{{ modelValue.block_when_exceeded ? t('agents.trafficTools.policy.blockOn') : t('agents.trafficTools.policy.blockOff') }}</span>
+            <span>{{ t('agents.trafficTools.policy.blockOn') }}</span>
           </label>
         </div>
         <div class="traffic-policy-form__field">
           <span class="traffic-policy-form__label">{{ t('agents.trafficTools.policy.direction') }}</span>
           <BaseSelect
+            :disabled="saving"
             :model-value="modelValue.direction"
             :options="directionOptions"
             :aria-label="t('agents.trafficTools.policy.direction')"
@@ -52,13 +51,14 @@
         <div class="traffic-policy-form__field">
           <label :for="ids.cycle" class="traffic-policy-form__label">{{ t('agents.trafficTools.policy.cycleDay') }}</label>
           <input
+            :disabled="saving"
             :id="ids.cycle"
             :value="modelValue.cycle_start_day"
             class="input-base traffic-policy-form__input"
             type="number"
             min="1"
             max="28"
-            @input="updateField('cycle_start_day', Number($event.target.value))"
+            @input="updateField('cycle_start_day', $event.target.valueAsNumber)"
           >
         </div>
       </div>
@@ -74,7 +74,7 @@
             {{ t('agents.trafficTools.policy.hourlyRetention') }}
             <span class="traffic-policy-form__unit-tag">{{ t('agents.trafficTools.policy.unitDays') }}</span>
           </span>
-          <input :value="modelValue.hourly_retention_days" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('hourly_retention_days', Number($event.target.value))">
+          <input :value="modelValue.hourly_retention_days" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('hourly_retention_days', $event.target.valueAsNumber)">
           <span class="traffic-policy-form__hint">{{ formatRetentionHint(modelValue.hourly_retention_days, 'days') }}</span>
         </label>
         <label class="traffic-policy-form__field">
@@ -82,7 +82,7 @@
             {{ t('agents.trafficTools.policy.dailyRetention') }}
             <span class="traffic-policy-form__unit-tag">{{ t('agents.trafficTools.policy.unitMonths') }}</span>
           </span>
-          <input :value="modelValue.daily_retention_months" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('daily_retention_months', Number($event.target.value))">
+          <input :value="modelValue.daily_retention_months" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('daily_retention_months', $event.target.valueAsNumber)">
           <span class="traffic-policy-form__hint">{{ formatRetentionHint(modelValue.daily_retention_months, 'months') }}</span>
         </label>
         <label class="traffic-policy-form__field">
@@ -91,6 +91,7 @@
             <span class="traffic-policy-form__unit-tag">{{ t('agents.trafficTools.policy.unitMonths') }}</span>
           </span>
           <input
+            :disabled="saving"
             :value="modelValue.monthly_retention_months"
             class="input-base traffic-policy-form__input"
             type="number"
@@ -103,13 +104,11 @@
       </div>
     </section>
 
-    <section class="traffic-policy-form__group" data-testid="traffic-policy-card-advanced">
-      <header class="traffic-policy-form__group-head">
-        <h3 class="traffic-policy-form__group-title">{{ t('agents.trafficTools.policy.advancedTitle') }}</h3>
-      </header>
+    <section v-if="showInterval" class="traffic-policy-form__group" data-testid="traffic-policy-card-advanced">
       <label class="traffic-policy-form__field">
         <span class="traffic-policy-form__label">{{ t('agents.trafficTools.policy.interval') }}</span>
         <input
+          :disabled="saving"
           :value="modelValue.traffic_stats_interval"
           class="input-base traffic-policy-form__input"
           type="text"
@@ -120,11 +119,13 @@
     </section>
 
     <div class="traffic-policy-form__footer">
-      <BaseButton variant="primary" class="traffic-policy-form__save" :loading="saving" :disabled="saving" @click="$emit('save')">
+      <span v-if="error" role="alert" class="traffic-policy-form__error">{{ error }}</span>
+      <BaseButton v-if="dirty" variant="ghost" :disabled="saving" @click="emit('reset')">{{ t('agents.detail.traffic.restore') }}</BaseButton>
+      <BaseButton type="submit" variant="primary" class="traffic-policy-form__save" :loading="saving" :disabled="saving || dirty === false" @click.prevent="submit">
         {{ t('agents.trafficTools.policy.save') }}
       </BaseButton>
     </div>
-  </div>
+  </form>
 </template>
 
 <script setup>
@@ -137,9 +138,16 @@ import { useI18n } from '../../i18n/index.js'
 const props = defineProps({
   modelValue: { type: Object, required: true },
   saving: { type: Boolean, default: false },
+  showInterval: { type: Boolean, default: true },
+  dirty: { type: Boolean, default: null },
+  error: { type: String, default: '' },
 })
 
-const emit = defineEmits(['update:modelValue', 'save'])
+const emit = defineEmits(['update:modelValue', 'save', 'reset'])
+
+function submit() {
+  if (!props.saving && props.dirty !== false) emit('save')
+}
 
 const { t } = useI18n()
 const uid = useId()
@@ -166,7 +174,7 @@ const directionOptions = computed(() => [
 function updateField(key, value) {
   emit('update:modelValue', {
     ...props.modelValue,
-    [key]: value,
+    [key]: Number.isNaN(value) ? '' : value,
   })
 }
 </script>
@@ -174,6 +182,7 @@ function updateField(key, value) {
 <style scoped>
 .traffic-policy-form {
   display: grid;
+  container-type: inline-size;
   gap: var(--space-5);
 }
 
@@ -183,27 +192,11 @@ function updateField(key, value) {
   min-width: 0;
 }
 
-.traffic-policy-form__group + .traffic-policy-form__group {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.traffic-policy-form__group-head {
-  display: grid;
-  gap: 2px;
-}
-
 .traffic-policy-form__group-title {
   margin: 0;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-}
-
-.traffic-policy-form__group-lead {
-  margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
 }
 
 .traffic-policy-form__grid {
@@ -223,9 +216,7 @@ function updateField(key, value) {
   min-width: 0;
 }
 
-.traffic-policy-form__field--span-2 {
-  grid-column: 1 / -1;
-}
+.traffic-policy-form__field:has(.traffic-policy-form__toggle) { align-content: end; }
 
 .traffic-policy-form__label {
   display: inline-flex;
@@ -237,16 +228,15 @@ function updateField(key, value) {
 }
 
 .traffic-policy-form__unit-tag {
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
-  font-size: var(--text-2xs, 0.6875rem);
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
 }
 
 .traffic-policy-form__input {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .traffic-policy-form__hint {
@@ -293,17 +283,27 @@ function updateField(key, value) {
 
 .traffic-policy-form__footer {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
   justify-content: flex-end;
 }
 
-@media (max-width: 720px) {
-  .traffic-policy-form__grid,
-  .traffic-policy-form__grid--three {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.traffic-policy-form__error {
+  color: var(--color-danger-text);
+  font-size: var(--text-sm);
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
 
-  .traffic-policy-form__quota {
-    max-width: none;
-  }
+@container (max-width: 38rem) {
+  .traffic-policy-form__grid { column-gap: var(--space-3); }
+  .traffic-policy-form__field:has(.traffic-policy-form__quota, .traffic-policy-form__toggle) { grid-column: 1 / -1; }
+  .traffic-policy-form__quota { max-width: none; }
+  .traffic-policy-form__label { flex-wrap: wrap; gap: 2px var(--space-1); font-size: var(--text-xs); }
+  .traffic-policy-form__error { flex-basis: 100%; }
+}
+@container (max-width: 18.5rem) {
+  .traffic-policy-form__grid--three { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

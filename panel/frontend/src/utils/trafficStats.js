@@ -138,16 +138,57 @@ export function normalizeTrafficTrendPoint(point = {}, direction = 'both') {
     bucket_local_start: String(point.bucket_local_start || ''),
     rx_bytes: bucket.rx_bytes,
     tx_bytes: bucket.tx_bytes,
-    accounted_bytes: Number.isFinite(Number(point.accounted_bytes))
+    accounted_bytes: hasByteField(point, 'accounted_bytes') && Number.isFinite(Number(point.accounted_bytes))
       ? normalizeBytes(point.accounted_bytes)
       : accountedBytes(bucket, direction)
   }
 }
 
+// Keep the node's local calendar boundaries when a bucket supplies them.
+export function formatTrafficPeriod(point, granularity = 'day') {
+  const iso = String(point?.bucket_local_start || point?.bucket_start || '')
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)) return ''
+  const end = granularity === 'hour' ? 16 : granularity === 'month' ? 7 : 10
+  return iso.slice(0, end).replace('T', ' ')
+}
+
 export function normalizeTrafficTrendPoints(points = [], direction = 'both') {
   return Array.isArray(points)
-    ? points.map((point) => normalizeTrafficTrendPoint(point, direction))
+    ? points.filter((point) => point && typeof point === 'object').map((point) => normalizeTrafficTrendPoint(point, direction))
     : []
+}
+
+// Traffic totals include every node. Only nodes with a quota participate
+// in the percentage and remaining capacity, including a zero-byte limit.
+export function summarizeTrafficUsage(agents = []) {
+  if (!Array.isArray(agents) || !agents.length) return null
+  let used = 0
+  let limitedUsed = 0
+  let limited = 0
+  let exceeded = 0
+  let quota = 0
+  let remaining = 0
+  for (const agent of agents) {
+    const bytes = normalizeBytes(agent.used_bytes)
+    used += bytes
+    const limit = normalizeNullableBytes(agent.quota_bytes)
+    if (limit == null) continue
+    limited++
+    if (bytes > limit) exceeded++
+    quota += limit
+    limitedUsed += bytes
+    remaining += normalizeNullableBytes(agent.remaining_bytes) ?? Math.max(0, limit - bytes)
+  }
+  return {
+    used,
+    limitedUsed,
+    limited,
+    exceeded,
+    mixed: limited > 0 && limited < agents.length,
+    quota: limited ? quota : null,
+    remaining: limited ? remaining : null,
+    percent: limited ? usagePercent(limitedUsed, quota) : null
+  }
 }
 
 export function usagePercent(used, quota) {
@@ -155,7 +196,7 @@ export function usagePercent(used, quota) {
   const q = normalizeNullableBytes(quota)
   if (q == null) return null
   if (q === 0) return u > 0 ? 100 : 0
-  return Math.min(100, Math.round((u / q) * 100))
+  return Math.min(100, (u / q) * 100)
 }
 
 export function dailyBudget(quotaBytes, cycleDays) {
@@ -178,6 +219,8 @@ export function formatPercentage(value, fallback = '—') {
   if (value == null) return fallback
   const p = Number(value)
   if (!Number.isFinite(p)) return fallback
+  if (p > 0 && p < 1) return '<1%'
+  if (p > 99 && p < 100) return '>99%'
   return `${Math.round(p)}%`
 }
 

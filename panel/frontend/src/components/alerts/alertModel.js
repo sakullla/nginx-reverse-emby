@@ -187,6 +187,7 @@ export function formatRemainingDuration(remainingSeconds, t) {
   const totalMin = Math.ceil(totalSec / 60)
   const hours = Math.floor(totalMin / 60)
   const minutes = totalMin % 60
+  if (hours && !minutes) return t('settings.alerts.muteDurationHours', { hours })
   if (hours > 0) {
     return t('settings.alerts.muteDurationHoursMinutes', { hours, minutes })
   }
@@ -225,32 +226,34 @@ export function validateTelegramThreadId(raw, t) {
   return { error: '', value: num }
 }
 
+// Webhook paths, credentials and query strings may contain access tokens.
+// Only the host belongs in a list, including its tooltips.
+function destinationHost(value) {
+  try {
+    const parsed = new URL(String(value || ''))
+    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.host : ''
+  } catch {
+    return ''
+  }
+}
+
 export function channelTargetSummary(channel, t, managedBots = []) {
   const cfg = channel?.config || {}
   switch (channel?.type) {
-    case 'webhook': {
-      const preset = cfg.preset && cfg.preset !== 'generic' ? `[${webhookPresetLabel(cfg.preset, t)}] ` : ''
-      return `${preset}${cfg.url || '-'}`
-    }
+    case 'webhook':
+      return destinationHost(cfg.url)
     case 'telegram': {
-      const parts = []
-      if (cfg.bot_id) {
-        parts.push(t('settings.alerts.telegram.managedBotSummary', {
-          name: resolveManagedBotLabel(cfg.bot_id, managedBots)
-        }))
-      }
-      parts.push(`Chat ${cfg.chat_id || '-'}`)
-      if (cfg.message_thread_id) {
-        parts.push(t('settings.alerts.telegram.topicSummary', { id: cfg.message_thread_id }))
-      }
-      return parts.join(' · ')
+      const bot = cfg.bot_id ? resolveManagedBotLabel(cfg.bot_id, managedBots) : ''
+      const chat = cfg.chat_id ? String(cfg.chat_id) : ''
+      const topic = cfg.message_thread_id ? '#' + cfg.message_thread_id : ''
+      return [bot, chat, topic].filter(Boolean).join(' · ')
     }
     case 'smtp':
-      return `${cfg.host || '-'}:${cfg.port || 587} → ${(cfg.to || []).join(', ')}`
+      return Array.isArray(cfg.to) ? cfg.to.join(', ') : (cfg.host || '')
     case 'bark':
-      return `${cfg.server_url || cfg.server || 'https://api.day.app'} (${cfg.group || 'NRE'})`
+      return cfg.group || destinationHost(cfg.server_url || cfg.server || 'https://api.day.app')
     default:
-      return '-'
+      return ''
   }
 }
 
@@ -276,7 +279,7 @@ export function createChannelFormState(
   const botsList = Array.isArray(managedBots) ? managedBots : []
   const existingBotId = type === 'telegram' ? String(cfg.bot_id || '').trim() : ''
   const defaultBot = botsList.find((b) => b?.enabled) || botsList[0] || null
-  const telegramCredentialMode = channel
+  const telegramCredentialMode = channel && type === 'telegram'
     ? (existingBotId ? 'managed' : 'standalone')
     : (defaultBot ? 'managed' : 'standalone')
   const telegramBotId = existingBotId || (telegramCredentialMode === 'managed' && defaultBot ? defaultBot.id : '')
@@ -332,32 +335,101 @@ export function createChannelFormState(
   }
 }
 
-export function validateWebhookHeaders(rows, t) {
-  const headers = {}
+export function validateWebhookHeaders(rows, t = (key) => key) {
+  const entries = []
+  const seen = new Set()
   for (const row of rows || []) {
-    const key = String(row?.key ?? '').trim()
-    const value = String(row?.value ?? '').trim()
+    const key = String(row.key ?? '').trim()
+    const value = String(row.value ?? '').trim()
     if (!key && !value) continue
-    if (!key && value) {
-      return { error: t('settings.alerts.webhookHeaderKeyRequired'), headers: null }
-    }
-    if (/[\r\n]/.test(key) || /[\r\n]/.test(value)) {
-      return { error: t('settings.alerts.webhookHeaderInvalidChars'), headers: null }
-    }
-    if (key.toLowerCase() === 'authorization') {
-      return { error: t('settings.alerts.webhookHeaderAuthForbidden'), headers: null }
-    }
-    headers[key] = value
+    const invalid = (error, field = 'key') => ({
+      error: t('settings.alerts.' + error),
+      rowId: row.id,
+      field,
+      headers: null
+    })
+    if (!key) return invalid('webhookHeaderKeyRequired')
+    if (/[\r\n]/.test(row.key)) return invalid('webhookHeaderInvalidChars')
+    if (/[\r\n]/.test(row.value)) return invalid('webhookHeaderInvalidChars', 'value')
+    if (!/^[!#$%&'*+.^_`|~0-9a-z-]+$/i.test(key)) return invalid('webhookHeaderInvalidName')
+    const name = key.toLowerCase()
+    if (name === 'authorization') return invalid('webhookHeaderAuthForbidden')
+    if (seen.has(name)) return invalid('webhookHeaderDuplicate')
+    if (!value) return invalid('webhookHeaderValueRequired', 'value')
+    seen.add(name)
+    entries.push([key, value])
   }
-  return { error: '', headers }
+  return { error: '', headers: Object.fromEntries(entries) }
 }
 
-export function buildChannelPayload(form, { channelId = '', t } = {}) {
+function validUrl(raw) {
+  const value = String(raw || '').trim()
+  return /^https?:\/\/[^/\s]/i.test(value) && Boolean(destinationHost(value))
+}
+
+function validInteger(raw, min, max) {
+  return /^\d+$/.test(String(raw ?? '').trim()) && Number(raw) >= min && Number(raw) <= max
+}
+
+function recipients(value) {
+  return String(value || '').split(/[,，]/).map((item) => item.trim()).filter(Boolean)
+}
+
+function validMailbox(value) {
+  const address = String(value || '').trim()
+  return /^[^\s@<>]+@[^\s@<>]+$/.test(address) || /^[^<>]*<[^\s@<>]+@[^\s@<>]+>$/.test(address)
+}
+
+export function validateChannelForm(form, { t = (key) => key, storedSecrets = [] } = {}) {
+  const errors = {}
+  const message = (key) => t('settings.alerts.' + key)
+  const name = String(form.name || '').trim()
+  if (!name) errors.name = message('channelNameRequired')
+  else if (new TextEncoder().encode(name).length > 120) errors.name = message('channelNameTooLong')
+
+  if (form.type === 'webhook') {
+    if (!validUrl(form.webhook.url)) errors.url = message('urlInvalid')
+    const header = validateWebhookHeaders(form.webhook.headers, t)
+    if (header.error) errors.header = header
+  } else if (form.type === 'telegram') {
+    const tg = form.telegram
+    if (tg.credential_mode === 'managed') {
+      if (!tg.bot_id?.trim()) errors.bot = message('telegram.managedBotRequired')
+    } else {
+      if (!storedSecrets.includes('bot_token') && !form.secrets.bot_token.trim()) errors.botToken = message('botTokenRequired')
+      if (tg.api_base_url.trim() && !validUrl(tg.api_base_url)) errors.apiBase = message('urlInvalid')
+    }
+    if (!String(tg.chat_id || '').trim()) errors.chat = message('chatRequired')
+    const thread = validateTelegramThreadId(tg.message_thread_id, t)
+    if (thread.error) errors.thread = thread.error
+  } else if (form.type === 'smtp') {
+    const smtp = form.smtp
+    if (!smtp.host.trim() || /\s/.test(smtp.host.trim())) errors.host = message('smtpHostRequired')
+    if (!validInteger(smtp.port, 1, 65535)) errors.port = message('smtpPortInvalid')
+    if (!validMailbox(smtp.from)) errors.from = message('smtpFromInvalid')
+    const addresses = recipients(smtp.to)
+    if (!addresses.length || !addresses.every(validMailbox)) errors.to = message('smtpToInvalid')
+  } else if (form.type === 'bark') {
+    if (!storedSecrets.includes('device_key') && !form.secrets.device_key.trim()) errors.deviceKey = message('deviceKeyRequired')
+    if (form.bark.server_url.trim() && !validUrl(form.bark.server_url)) errors.server = message('urlInvalid')
+  }
+
+  if (!validInteger(form.cooldown_seconds, 0, 86400)) errors.cooldown = message('cooldownInvalid')
+  // The API treats an empty subscription list as a wildcard.
+  if (!form.receiveAllEvents && !form.events?.length) errors.events = message('eventsRequired')
+  return errors
+}
+
+export function buildChannelPayload(form, { channelId = '', t, storedSecrets } = {}) {
+  const errors = validateChannelForm(form, { t, storedSecrets })
+  const [first] = Object.values(errors)
+  if (first) return { error: first.error || first, payload: null }
+
   const payload = {
     name: String(form.name || '').trim(),
     type: form.type,
     enabled: Boolean(form.enabled),
-    cooldown_seconds: Math.max(0, Number(form.cooldown_seconds) || 0),
+    cooldown_seconds: Number(form.cooldown_seconds),
     events: form.receiveAllEvents ? [] : [...(form.events || [])],
     config: {},
     secrets: {}
@@ -371,10 +443,7 @@ export function buildChannelPayload(form, { channelId = '', t } = {}) {
   const clearSecrets = (form.clear_secrets || []).filter((field) => allowedClear.has(field))
 
   if (form.type === 'webhook') {
-    const { error, headers } = validateWebhookHeaders(form.webhook.headers, t || ((k) => k))
-    if (error) {
-      return { error, payload: null }
-    }
+    const { headers } = validateWebhookHeaders(form.webhook.headers, t)
     const preset = WEBHOOK_PRESETS.includes(form.webhook.preset) ? form.webhook.preset : 'generic'
     payload.config = {
       url: String(form.webhook.url || '').trim(),
@@ -391,16 +460,9 @@ export function buildChannelPayload(form, { channelId = '', t } = {}) {
       payload.secrets.bearer_token = String(form.secrets.bearer_token).trim()
     }
   } else if (form.type === 'telegram') {
-    const translate = t || ((k) => k)
-    const { error: threadErr, value: threadId } = validateTelegramThreadId(form.telegram.message_thread_id, translate)
-    if (threadErr) {
-      return { error: threadErr, payload: null }
-    }
+    const { value: threadId } = validateTelegramThreadId(form.telegram.message_thread_id, t)
     const isManaged = form.telegram.credential_mode === 'managed'
-    const botId = isManaged ? String(form.telegram.bot_id || '').trim() : ''
-    if (isManaged && !botId) {
-      return { error: translate('settings.alerts.telegram.managedBotRequired'), payload: null }
-    }
+    const botId = isManaged ? form.telegram.bot_id.trim() : ''
     const cfg = {
       chat_id: String(form.telegram.chat_id || '').trim(),
       parse_mode: form.telegram.parse_mode === 'plain' ? 'plain' : 'html',
@@ -424,13 +486,10 @@ export function buildChannelPayload(form, { channelId = '', t } = {}) {
   } else if (form.type === 'smtp') {
     payload.config = {
       host: String(form.smtp.host || '').trim(),
-      port: Number(form.smtp.port) || 587,
+      port: Number(form.smtp.port),
       username: String(form.smtp.username || '').trim(),
       from: String(form.smtp.from || '').trim(),
-      to: String(form.smtp.to || '')
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean),
+      to: recipients(form.smtp.to),
       use_tls: Boolean(form.smtp.use_tls),
       starttls: Boolean(form.smtp.starttls)
     }

@@ -99,6 +99,35 @@ describe('CertificateForm', () => {
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['203.0.113.10', 'https', 'ip', 'local_http01'],
+    ['2001:db8::1', 'https', 'ip', 'local_http01'],
+    ['*.example.com', 'http01', 'domain', 'master_cf_dns']
+  ])('offers a targeted correction for %s without overwriting other fields', async (domain, initialPreset, scope, issuerMode) => {
+    const wrapper = mountForm({ initialPreset })
+    await wrapper.get('#cert-tags').setValue('edge')
+    await wrapper.get('#cert-domain').setValue(domain)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('#cert-domain').element)
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    await wrapper.get('#cert-domain-error button').trigger('click')
+    expect(wrapper.find('#cert-domain-error').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      domain, scope, issuer_mode: issuerMode, tags: ['edge']
+    }))
+  })
+
+  it('protects the system CA even when the system tag was not returned by the list API', async () => {
+    const wrapper = mountForm({ initialData: { id: 5, usage: 'relay_ca', domain: '__relay-ca.internal', certificate_type: 'internal_ca' } })
+    expect(wrapper.get('#cert-domain').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.cert-form__submit').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('surfaces API submit errors inline in the footer', async () => {
     mocks.createMutateAsync.mockRejectedValue({
       response: { data: { message: '域名证书已存在' } }
@@ -110,6 +139,9 @@ describe('CertificateForm', () => {
 
     expect(wrapper.get('.cert-form__submit-error').text()).toContain('域名证书已存在')
     expect(wrapper.emitted('success')).toBeUndefined()
+
+    await wrapper.get('#cert-domain').setValue('new.example.com')
+    expect(wrapper.find('.cert-form__submit-error').exists()).toBe(false)
   })
 
   it('shows a loading spinner and disables submit while saving', async () => {
@@ -122,12 +154,14 @@ describe('CertificateForm', () => {
 
     const submit = wrapper.get('.cert-form__submit')
     expect(submit.attributes('disabled')).toBeDefined()
+    expect(wrapper.emitted('saving-change').at(-1)).toEqual([true])
     expect(submit.find('.spinner').exists()).toBe(true)
 
     resolveCreate({})
     await flushPromises()
     expect(wrapper.get('.cert-form__submit').find('.spinner').exists()).toBe(false)
     expect(wrapper.emitted('success')).toHaveLength(1)
+    expect(wrapper.emitted('saving-change').at(-1)).toEqual([false])
   })
 
   it('syncs form fields and dirty state when initialData prop changes', async () => {
@@ -195,7 +229,78 @@ describe('CertificateForm', () => {
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
   })
 
-  it('switches between all four issuance mode cards cleanly', async () => {
+  it('keeps mode selection and DNS availability in sync with advanced settings and keyboard input', async () => {
+    const wrapper = mountForm()
+    await wrapper.get('[data-test="cert-form-advanced"] .workbench-section__trigger').trigger('click')
+    await selectOption(wrapper, '[data-name="certificate-type"]', 'uploaded')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="cert-mode-uploaded"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-test="cert-dns-plugin-capabilities"]').exists()).toBe(false)
+    expect(getSelectValue(wrapper, '[data-name="issuer-mode"]')).toBe('local_http01')
+    await wrapper.get('[data-testid="cert-mode-uploaded"]').trigger('keydown', { key: 'Home' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="cert-mode-https"]').attributes('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="cert-mode-https"]').element)
+    expect(wrapper.find('[data-test="cert-dns-plugin-capabilities"]').exists()).toBe(true)
+  })
+
+  it.each(['https', 'http01', 'internal_ca'])('keeps the upload draft locally but excludes it from a %s request', async (mode) => {
+    const wrapper = mountForm({ initialPreset: 'uploaded' })
+    await wrapper.get('#cert-domain').setValue('example.com')
+    await wrapper.get('#cert-pem').setValue('draft-cert')
+    await wrapper.get('#cert-key').setValue('draft-key')
+    await wrapper.get('#cert-ca').setValue('draft-chain')
+    await wrapper.get(`[data-testid="cert-mode-${mode}"]`).trigger('click')
+    expect(wrapper.find('#cert-key').exists()).toBe(false)
+    await wrapper.get('[data-testid="cert-mode-uploaded"]').trigger('click')
+    expect(wrapper.get('#cert-key').element.value).toBe('draft-key')
+    await wrapper.get(`[data-testid="cert-mode-${mode}"]`).trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const [payload] = mocks.createMutateAsync.mock.calls[0]
+    for (const name of ['certificate_pem', 'private_key_pem', 'ca_pem']) {
+      expect(payload).not.toHaveProperty(name)
+    }
+  })
+
+  it('requires both fields when converting a certificate to an upload', async () => {
+    const wrapper = mountForm({ initialData: { id: 3, domain: 'example.com', certificate_type: 'acme' } })
+    await wrapper.get('[data-testid="cert-mode-uploaded"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(wrapper.get('#cert-pem').element)
+    await wrapper.get('#cert-pem').setValue(' sample ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('#cert-key').element)
+    await wrapper.get('#cert-key').setValue(' sample-key ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      id: 3, certificate_type: 'uploaded', certificate_pem: 'sample', private_key_pem: 'sample-key', ca_pem: ''
+    }))
+  })
+
+  it('retains existing uploaded material on metadata edits and prevents an unsupported source switch', async () => {
+    const wrapper = mountForm({ initialData: {
+      id: 5, domain: 'example.com', issuer_mode: 'local_http01', certificate_type: 'uploaded', tags: ['one,two']
+    } })
+    expect(wrapper.find('[data-testid="cert-mode-https"]').exists()).toBe(false)
+    expect(wrapper.get('[data-name="certificate-type"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('#cert-tags').setValue('edge')
+    expect(wrapper.vm.isDirty).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const [payload] = mocks.updateMutateAsync.mock.calls[0]
+    expect(payload.tags).toEqual(['one,two', 'edge'])
+    expect(payload).not.toHaveProperty('certificate_pem')
+    expect(payload).not.toHaveProperty('private_key_pem')
+    expect(payload).not.toHaveProperty('ca_pem')
+    expect(wrapper.vm.isDirty).toBe(false)
+  })
+
+  it('switches between all four issuance modes', async () => {
     const wrapper = mountForm()
     await flushPromises()
 

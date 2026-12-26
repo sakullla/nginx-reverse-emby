@@ -23,6 +23,20 @@ body {
   min-height: 100dvh;
 }
 
+:where(input, textarea, select, button) {
+  font-family: inherit;
+  font-feature-settings: inherit;
+  color: inherit;
+}
+
+:where(input[type="checkbox"], input[type="radio"], progress) {
+  accent-color: var(--color-primary);
+}
+
+:where(a, button, [role="button"], summary) {
+  touch-action: manipulation;
+}
+
 h1, h2, h3, h4 {
   letter-spacing: -0.02em;
   font-weight: var(--font-semibold);
@@ -67,7 +81,7 @@ html[data-theme] .apexcharts-tooltip .apexcharts-tooltip-text {
 /* Gentle fade when a new route mounts — animation only runs on element
    insertion, so async blocks appearing later get the same soft entry. */
 .content__inner > * {
-  animation: fadeIn var(--duration-normal) var(--ease-default);
+  animation: fadeIn var(--duration-fast) var(--ease-default);
 }
 
 /* Visually hidden but available to assistive tech */

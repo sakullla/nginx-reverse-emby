@@ -1,11 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { serviceBackendCounts, serviceIssues } from './serviceHealth'
+import { nodeSyncState, serviceBackendCounts, serviceIssues } from './serviceHealth'
 import { deliveryServiceLink, serviceTimeContext } from './serviceContext'
 import { normalizeServicePreflight } from '../../../api/serviceModel'
 
 describe('service evidence', () => {
   it('allows the detail page to wait for the service response', () => {
     expect(serviceIssues(null)).toEqual([])
+  })
+
+  it('follows a node from an old revision through a disconnect, upgrade and successful sync', () => {
+    const node = { state: 'applied', applied_revision: 5, required_revision: 6, online: true }
+    const service = { nodes: [node] }
+    expect(nodeSyncState(node)).toBe('pending')
+    expect(serviceIssues(service)).toMatchObject([{ state: 'pending' }])
+    node.online = false
+    expect(nodeSyncState(node)).toBe('offline')
+    expect(serviceIssues(service)).toMatchObject([{ state: 'failed' }])
+    node.online = true
+    node.blocked = 'needs_upgrade'
+    expect(nodeSyncState(node)).toBe('blocked')
+    delete node.blocked
+    node.applied_revision = 6
+    expect(nodeSyncState(node)).toBe('applied')
+    expect(serviceIssues(service)).toEqual([])
   })
 
   it('uses ongoing evidence instead of old reachability checks', () => {

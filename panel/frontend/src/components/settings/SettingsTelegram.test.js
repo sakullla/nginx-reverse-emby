@@ -47,6 +47,7 @@ vi.mock('../../api/telegram', async (importOriginal) => {
 })
 
 const uiStubs = {
+  teleport: true,
   BaseDrawer: {
     props: ['modelValue', 'title', 'subtitle', 'dataTestid'],
     emits: ['update:modelValue'],
@@ -67,6 +68,11 @@ const uiStubs = {
     emits: ['update:modelValue', 'confirm', 'cancel'],
     template: '<div v-if="modelValue" :data-test="dataTest"><p>{{ message }}</p><button type="button" data-test="confirm-dialog-confirm" @click="$emit(\'confirm\')">{{ confirmText }}</button><button type="button" data-test="confirm-dialog-cancel" @click="$emit(\'cancel\')">Cancel</button></div>'
   }
+}
+
+async function chooseBotAction(view, id) {
+  await view.get('[data-testid="telegram-bot-actions"] button').trigger('click')
+  await view.get('[data-testid="base-action-menu-item-' + id + '"]').trigger('click')
 }
 
 const SAMPLE_BOT = {
@@ -195,7 +201,6 @@ describe('SettingsTelegram', () => {
     wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="telegram-status-badge"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="telegram-bots-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="command-snippet"]').text()).toContain('/newbot')
     await wrapper.get('[data-testid="telegram-empty-create-btn"]').trigger('click')
@@ -287,8 +292,11 @@ describe('SettingsTelegram', () => {
     await flushPromises()
 
     expect(wrapper.findAll('[data-testid="telegram-bot-card"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="telegram-bot-vault-badge"]').text()).toContain('Vault')
-    expect(wrapper.get('[data-testid="telegram-bot-pending-badge"]').text()).toContain('1')
+    expect(wrapper.get('[data-testid="telegram-bot-bindings-btn"]').text()).toContain('1')
+    expect(wrapper.find('[data-testid="telegram-bot-connection"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="telegram-bot-details"]').trigger('click')
+    expect(wrapper.get('[data-testid="telegram-bot-connection"]').text()).toContain('Vault')
+    await wrapper.get('[data-testid="telegram-bot-details"]').trigger('click')
 
     // Toggle
     await wrapper.get('[data-testid="telegram-bot-toggle"] [role="switch"]').trigger('click')
@@ -296,13 +304,13 @@ describe('SettingsTelegram', () => {
     expect(telegramApi.toggleTelegramBot).toHaveBeenCalledWith('tgbot_1', false)
 
     // Test
-    await wrapper.get('[data-testid="telegram-bot-test-btn"]').trigger('click')
+    await chooseBotAction(wrapper, 'test')
     await flushPromises()
     expect(telegramApi.testTelegramBot).toHaveBeenCalledWith('tgbot_1')
     expect(wrapper.get('[data-testid="telegram-feedback"]').text()).toContain('@nre_ops_bot')
 
     // Sync commands
-    await wrapper.get('[data-testid="telegram-bot-sync-btn"]').trigger('click')
+    await chooseBotAction(wrapper, 'sync')
     await flushPromises()
     expect(telegramApi.syncTelegramBotCommands).toHaveBeenCalledWith('tgbot_1')
 
@@ -313,14 +321,14 @@ describe('SettingsTelegram', () => {
     expect(wrapper.get('[data-testid="telegram-bot-token-input"] input').element.value).toBe('')
 
     // Clone: copies non-sensitive fields, clears secrets & no Vault badge
-    await wrapper.get('[data-testid="telegram-bot-clone-btn"]').trigger('click')
+    await chooseBotAction(wrapper, 'clone')
     await flushPromises()
     expect(wrapper.find('[data-testid="telegram-drawer-vault-badge"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="telegram-bot-name-input"] input').element.value).toBe('Ops Main Bot (副本)')
     expect(wrapper.get('[data-testid="telegram-bot-token-input"] input').element.value).toBe('')
 
     // Delete 409 conflict displays affected alert channels and supports force delete
-    await wrapper.get('[data-testid="telegram-bot-delete-btn"]').trigger('click')
+    await chooseBotAction(wrapper, 'delete')
     await flushPromises()
     await wrapper.get('[data-testid="telegram-confirm-delete-btn"]').trigger('click')
     await flushPromises()
@@ -470,6 +478,103 @@ describe('SettingsTelegram', () => {
     }
   })
 
+  it('preserves a custom name but drops a suggestion when replacing the verified bot', async () => {
+    telegramApi.verifyTelegramBotDraft.mockResolvedValue({ ok: true, bot_display_name: 'Suggested' })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-create-btn"]').trigger('click')
+    const token = wrapper.get('[data-testid="telegram-bot-token-input"] input')
+    const name = wrapper.get('[data-testid="telegram-bot-name-input"] input')
+    await token.setValue('first')
+    await wrapper.get('[data-testid="telegram-bot-verify-btn"]').trigger('click')
+    await flushPromises()
+    expect(name.element.value).toBe('Suggested')
+    await token.setValue('second')
+    expect(name.element.value).toBe('')
+    await name.setValue('Team bot')
+    await token.setValue('third')
+    expect(name.element.value).toBe('Team bot')
+    expect(wrapper.find('[data-testid="telegram-bot-verify-result"]').exists()).toBe(false)
+  })
+
+  it('discards a stale verification when the drawer is closed and reopened', async () => {
+    let finish
+    telegramApi.verifyTelegramBotDraft.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-create-btn"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-bot-token-input"] input').setValue('first')
+    await wrapper.get('[data-testid="telegram-bot-submit-btn"]').trigger('click')
+    await wrapper.get('.drawer-footer button').trigger('click')
+    await wrapper.get('[data-testid="telegram-create-btn"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-bot-token-input"] input').setValue('second')
+    finish({ ok: true, bot_display_name: 'Stale bot' })
+    await flushPromises()
+    expect(telegramApi.createTelegramBot).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="telegram-bot-name-input"] input').element.value).toBe('')
+    expect(wrapper.get('[data-testid="telegram-bot-token-input"] input').element.value).toBe('second')
+  })
+
+  it('keeps the most recent bot refresh when an older request finishes last', async () => {
+    let resolveRefresh
+    const old = { ...SAMPLE_BOT, name: 'Previous' }
+    const next = { ...SAMPLE_BOT, name: 'Updated' }
+    telegramApi.fetchTelegramBots.mockResolvedValueOnce({ bots: [old] })
+      .mockReturnValueOnce(new Promise(resolve => { resolveRefresh = resolve }))
+      .mockResolvedValueOnce({ bots: [next] })
+    telegramApi.toggleTelegramBot.mockResolvedValueOnce(next)
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-refresh-btn"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-bot-toggle"] [role="switch"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-bot-details"]').text()).toBe('Updated')
+    resolveRefresh({ bots: [old] })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-bot-details"]').text()).toBe('Updated')
+  })
+
+  it('resets a claimed code to read-only if the chat or requester changes during refresh', async () => {
+    const claim = {
+      code: 'PAIR-A',
+      status: 'claimed',
+      claimed_chat_type: 'group',
+      claimed_chat_id: '-483',
+      claimed_user_id: '777',
+      expires_at: new Date(Date.now() + 120000).toISOString()
+    }
+    telegramApi.fetchTelegramPairingCodes.mockResolvedValueOnce([claim])
+      .mockResolvedValueOnce([{ ...claim, claimed_user_id: '999' }])
+      .mockResolvedValueOnce([{ ...claim, claimed_user_id: '999', claimed_chat_id: '-300' }])
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    const refresh = wrapper.get('[data-testid="telegram-bindings-refresh-btn"]')
+    for (const field of ['999', '-300']) {
+      await wrapper.get('[data-testid="telegram-approve-role-operator"]').setValue()
+      await refresh.trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-testid="telegram-claimed-card"]').text()).toContain(field)
+      expect(wrapper.get('[data-testid="telegram-approve-role-readonly"]').element.checked).toBe(true)
+      expect(wrapper.get('[data-testid="telegram-claimed-card"]').text()).not.toContain('777')
+    }
+  })
+
+  it('retries a failed binding load without showing an empty authorization list', async () => {
+    telegramApi.fetchTelegramBindings.mockRejectedValueOnce(new Error('Temporary failure'))
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-bindings-error"]').text()).toContain('Temporary failure')
+    expect(wrapper.get('[data-testid="telegram-generate-pairing-btn"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="telegram-bindings-error"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="telegram-bindings-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="telegram-generate-pairing-btn"]').element.disabled).toBe(false)
+  })
+
   it('filters Telegram audit records and renders en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     telegramApi.fetchTelegramPairingCodes.mockResolvedValue([
@@ -487,16 +592,17 @@ describe('SettingsTelegram', () => {
       }
     ])
 
-    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    wrapper = mount(SettingsTelegram, { attachTo: document.body, global: { stubs: uiStubs } })
     await flushPromises()
 
     expect(telegramApi.fetchTelegramAudit).not.toHaveBeenCalled()
-    await wrapper.get('[data-testid="telegram-bot-audit-btn"]').trigger('click')
+    await chooseBotAction(wrapper, 'audit')
     await flushPromises()
     expect(wrapper.findAll('[data-testid="telegram-audit-row"]')).toHaveLength(2)
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     // Filter audit by result=denied and keyword
+    await wrapper.get('[data-testid="telegram-audit-filter-toggle"]').trigger('click')
     const resultSelect = wrapper.findComponent('[data-testid="telegram-audit-result-select"]')
     resultSelect.vm.$emit('update:modelValue', 'denied')
     await flushPromises()

@@ -11,7 +11,7 @@
       :aria-label="ariaLabel || undefined"
       :title="variant === 'icon' ? (ariaLabel || label) : undefined"
       :disabled="disabled"
-      @click="toggle"
+      @click.stop="toggle"
     >
       <slot name="trigger" :open="open">
         <svg v-if="variant === 'icon'" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
@@ -28,6 +28,7 @@
         ref="panelRef"
         class="base-menu__panel"
         :class="`base-menu__panel--${align}`"
+        :style="panelStyle"
         role="menu"
         :aria-label="ariaLabel || label || undefined"
       >
@@ -41,7 +42,7 @@
             :disabled="Boolean(item.disabled)"
             :data-menu-item="item.id"
             tabindex="-1"
-            @click="choose(item)"
+            @click.stop="choose(item)"
           >
             <span v-if="item.icon" class="base-menu__icon" aria-hidden="true">{{ item.icon }}</span>
             <span class="base-menu__text">
@@ -57,7 +58,8 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { ref, useId } from 'vue'
+import { useActionMenu } from '../../composables/useActionMenu'
 
 const props = defineProps({
   items: {
@@ -85,82 +87,14 @@ const emit = defineEmits(['select', 'open', 'close'])
 const rootRef = ref(null)
 const triggerRef = ref(null)
 const panelRef = ref(null)
-const open = ref(false)
 const menuId = `base-menu-${useId()}`
-
-function enabledItems() {
-  return Array.from(panelRef.value?.querySelectorAll('[role="menuitem"]:not(:disabled)') || [])
-}
-
-function focusAt(index) {
-  const items = enabledItems()
-  if (!items.length) return
-  const normalized = ((index % items.length) + items.length) % items.length
-  items[normalized].focus()
-}
-
-async function openMenu(focus = 'first') {
-  if (props.disabled) return
-  open.value = true
-  emit('open')
-  await nextTick()
-  focusAt(focus === 'last' ? -1 : 0)
-}
-
-function closeMenu({ restoreFocus = false } = {}) {
-  if (!open.value) return
-  open.value = false
-  emit('close')
-  if (restoreFocus) triggerRef.value?.focus()
-}
-
-function toggle() {
-  if (open.value) closeMenu()
-  else openMenu('first')
-}
-
-function choose(item) {
-  if (item.disabled) return
-  emit('select', item)
-  closeMenu({ restoreFocus: true })
-}
-
-function onKeydown(event) {
-  if (event.key === 'Escape' && open.value) {
-    event.preventDefault()
-    event.stopPropagation()
-    closeMenu({ restoreFocus: true })
-    return
-  }
-  if (event.key === 'Tab' && open.value) {
-    closeMenu()
-    return
-  }
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-  event.preventDefault()
-  if (!open.value) {
-    openMenu(event.key === 'ArrowUp' || event.key === 'End' ? 'last' : 'first')
-    return
-  }
-  const items = enabledItems()
-  const current = items.indexOf(document.activeElement)
-  if (event.key === 'Home') focusAt(0)
-  else if (event.key === 'End') focusAt(-1)
-  else focusAt(current + (event.key === 'ArrowDown' ? 1 : -1))
-}
-
-function onFocusOut(event) {
-  if (open.value && event.relatedTarget && !rootRef.value?.contains(event.relatedTarget)) {
-    closeMenu()
-  }
-}
-
-function onDocumentPointer(event) {
-  if (open.value && rootRef.value && !rootRef.value.contains(event.target)) closeMenu()
-}
-
-onMounted(() => document.addEventListener('mousedown', onDocumentPointer))
-onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentPointer))
+const { open, panelStyle, openMenu, closeMenu, toggle, choose, onKeydown, onFocusOut } = useActionMenu({
+  root: rootRef,
+  trigger: triggerRef,
+  panel: panelRef,
+  props,
+  emit
+})
 
 defineExpose({ open: openMenu, close: closeMenu })
 </script>
@@ -233,6 +167,10 @@ defineExpose({ open: openMenu, close: closeMenu })
 
 .base-menu__panel {
   position: absolute;
+  width: max-content;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   top: calc(100% + var(--space-1));
   z-index: var(--z-dropdown);
   min-width: 11rem;
@@ -290,6 +228,11 @@ defineExpose({ open: openMenu, close: closeMenu })
   display: grid;
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .base-menu__item { min-height: 2.625rem; }
 }
 
 .base-menu__description {
@@ -309,14 +252,16 @@ defineExpose({ open: openMenu, close: closeMenu })
   background: var(--color-border-subtle);
 }
 
+.base-menu-pop-leave-active { pointer-events: none; }
+
+/* Open at the final coordinates so a quick click hits the intended row. */
 .base-menu-pop-enter-active,
 .base-menu-pop-leave-active {
-  transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
+  transition: opacity var(--duration-fast) var(--ease-default);
 }
 
 .base-menu-pop-enter-from,
 .base-menu-pop-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
 }
 </style>

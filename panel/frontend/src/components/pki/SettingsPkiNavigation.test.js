@@ -27,6 +27,6 @@ describe('Settings internal PKI navigation', () => {
     })
 
     expect(wrapper.find('.pki-backup-boundary a').attributes('href'))
-      .toBe('/control-panel/random-base/pki')
+      .toBe('/control-panel/random-base/pki?tab=backup')
   })
 })

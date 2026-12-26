@@ -1,5 +1,6 @@
 <template>
   <details
+    ref="root"
     class="wiz-modes"
     :class="{ 'wiz-modes--custom': activePortMode !== 'single' }"
     :open="Boolean(error) || activePortMode !== 'single'"
@@ -14,11 +15,14 @@
       </span>
       <span class="wiz-modes__chevron i-ph-caret-down" aria-hidden="true" />
     </summary>
-    <BaseField
-      :label="t('serviceWizard.entryStep.portModeLabel')"
-      :error="error"
-    >
-      <div class="wiz-port-modes" role="radiogroup" :aria-label="t('serviceWizard.entryStep.portModeLabel')">
+    <div class="wiz-modes__panel">
+      <div
+        class="wiz-port-modes"
+        role="radiogroup"
+        :aria-label="t('serviceWizard.entryStep.portModeLabel')"
+        :aria-invalid="Boolean(error)"
+        @keydown="onModeKey"
+      >
         <button
           v-for="mode in portModeCards"
           :key="mode.id"
@@ -27,6 +31,9 @@
           class="wiz-mode-card"
           :class="{ 'wiz-mode-card--active': activePortMode === mode.id }"
           :aria-checked="activePortMode === mode.id ? 'true' : 'false'"
+          :tabindex="activePortMode === mode.id ? 0 : -1"
+          :title="mode.desc"
+          :aria-describedby="`${groupId}-${mode.id}`"
           :data-testid="`wizard-port-mode-${mode.id}`"
           @click="selectPortMode(mode.id)"
         >
@@ -34,13 +41,25 @@
             <span class="wiz-mode-card__dot" aria-hidden="true"></span>
             <span class="wiz-mode-card__title">{{ mode.title }}</span>
           </span>
-          <span class="wiz-mode-card__desc">{{ mode.desc }}</span>
-          <span class="wiz-mode-card__example" :data-testid="`wizard-port-mode-example-${mode.id}`">{{ mode.example }}</span>
         </button>
       </div>
-    </BaseField>
+      <div aria-live="polite">
+        <p
+          v-for="mode in portModeCards"
+          v-show="activePortMode === mode.id"
+          :id="`${groupId}-${mode.id}`"
+          :key="mode.id"
+          class="wiz-mode-card__desc"
+        >
+          {{ mode.desc }}
+          <span class="wiz-mode-card__example" :data-testid="`wizard-port-mode-example-${mode.id}`">{{ mode.example }}</span>
+        </p>
+      </div>
+      <p v-if="error" class="wiz-modes__error" role="alert">{{ error }}</p>
+    </div>
     <BaseCallout
       v-if="pendingSwitch"
+      role="alert"
       tone="warning"
       compact
       class="wiz-modes__notice"
@@ -92,8 +111,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { BaseButton, BaseCallout, BaseField } from '../../base'
+import { computed, nextTick, ref, useId, watch } from 'vue'
+import { BaseButton, BaseCallout } from '../../base'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -102,6 +121,8 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+const root = ref(null)
+const groupId = useId()
 const pendingSwitch = ref(null)
 const modeSwitchNotice = ref('')
 const lastSwitchSnapshot = ref(null)
@@ -169,6 +190,36 @@ function applyPortMode(id) {
   }
 }
 
+function focusSelection() {
+  nextTick(() => {
+    const panel = root.value
+    const target = panel?.open ? panel.querySelector('[aria-checked="true"]') : panel?.querySelector('summary')
+    target?.focus({ preventScroll: true })
+  })
+}
+
+function onModeKey(event) {
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return
+  const modes = portModeCards.value
+  const index = modes.findIndex(mode => mode.id === activePortMode.value)
+  let next
+  if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = modes.length - 1
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index + modes.length - 1) % modes.length
+  else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % modes.length
+  else return
+  event.preventDefault()
+  selectPortMode(modes[next].id)
+}
+
+watch(() => props.draft.protocol, () => {
+  if (pendingSwitch.value && pendingSwitch.value.snapshot.protocol !== props.draft.protocol) pendingSwitch.value = null
+  if (lastSwitchSnapshot.value && props.draft.protocol !== 'tcp') {
+    lastSwitchSnapshot.value = null
+    modeSwitchNotice.value = ''
+  }
+})
+
 function selectPortMode(id) {
   pendingSwitch.value = null
   modeSwitchNotice.value = ''
@@ -190,26 +241,31 @@ function selectPortMode(id) {
         listen_port: props.draft.listen_port
       }
     }
+    nextTick(() => root.value?.querySelector('[data-testid="port-mode-switch-cancel-btn"]')?.focus())
     return
   }
 
   applyPortMode(id)
+  focusSelection()
 }
 
 function confirmModeSwitch() {
   const pending = pendingSwitch.value
   if (!pending) return
+  pending.snapshot.listen_port = props.draft.listen_port
   applyPortMode(pending.id)
-  lastSwitchSnapshot.value = pending.snapshot
+  lastSwitchSnapshot.value = { ...pending.snapshot, appliedPort: props.draft.listen_port }
   modeSwitchNotice.value = t('serviceWizard.workbench.portModeSwitch.incompatibleNotice', {
     mode: pending.modeTitle,
     protocol: pending.protocolLabel
   })
   pendingSwitch.value = null
+  focusSelection()
 }
 
 function cancelModeSwitch() {
   pendingSwitch.value = null
+  focusSelection()
 }
 
 function undoModeSwitch() {
@@ -218,9 +274,10 @@ function undoModeSwitch() {
   props.draft.protocol = snap.protocol
   props.draft.listen_mode = snap.listen_mode
   props.draft.port_range_enabled = snap.port_range_enabled
-  props.draft.listen_port = snap.listen_port
+  if (props.draft.listen_port === snap.appliedPort) props.draft.listen_port = snap.listen_port
   lastSwitchSnapshot.value = null
   modeSwitchNotice.value = ''
+  focusSelection()
 }
 </script>
 
@@ -229,19 +286,20 @@ function undoModeSwitch() {
   min-width: 0;
 }
 
-.wiz-modes__notice {
-  margin-top: var(--space-2-5);
+.wiz-modes[open] {
+  width: 100%;
 }
 
 .wiz-modes__summary {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
+  box-sizing: border-box;
   max-width: 100%;
-  padding: 0.3125rem var(--space-3);
+  min-height: var(--control-height-sm);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
+  border-radius: var(--radius-control);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -249,163 +307,105 @@ function undoModeSwitch() {
   cursor: pointer;
   list-style: none;
   user-select: none;
-  transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
-.wiz-modes__summary::-webkit-details-marker {
-  display: none;
-}
-
-.wiz-modes__summary:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-}
+.wiz-modes__summary::-webkit-details-marker { display: none; }
+.wiz-modes__summary:hover,
+.wiz-mode-card:hover { background: var(--color-bg-hover); }
 
 .wiz-modes--custom .wiz-modes__summary,
 .wiz-modes[open] .wiz-modes__summary {
-  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border-default));
-  background: var(--color-primary-50);
   color: var(--color-primary);
+  border-color: var(--color-primary-300);
 }
 
-.wiz-modes[open] .wiz-modes__summary {
-  margin-bottom: var(--space-3);
-}
-
-.wiz-modes__summary:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.wiz-modes__icon,
-.wiz-modes__chevron {
-  flex-shrink: 0;
-  width: 0.875rem;
-  height: 0.875rem;
-}
-
-.wiz-modes__icon {
-  opacity: 0.8;
-}
-
-.wiz-modes__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wiz-modes__badge {
-  flex-shrink: 0;
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  color: var(--color-primary);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-}
-
-.wiz-modes__chevron {
-  transition: transform var(--duration-fast) var(--ease-default);
-}
-
-.wiz-modes[open] .wiz-modes__chevron {
-  transform: rotate(180deg);
-}
-
-.wiz-port-modes {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.wiz-mode-card {
-  display: grid;
-  align-content: start;
-  gap: 3px;
-  min-width: 0;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default);
-}
-
-.wiz-mode-card:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-hover);
-}
-
-.wiz-mode-card--active,
-.wiz-mode-card--active:hover {
-  border-color: var(--color-primary);
-  background: var(--color-primary-50);
-}
-
+.wiz-modes__summary:focus-visible,
 .wiz-mode-card:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
 
+.wiz-modes__icon, .wiz-modes__chevron {
+  flex-shrink: 0;
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+.wiz-modes__label { overflow-wrap: anywhere; }
+.wiz-modes__badge { font-weight: var(--font-semibold); }
+.wiz-modes[open] .wiz-modes__chevron { transform: rotate(180deg); }
+.wiz-modes__notice, .wiz-modes__panel { margin-top: var(--space-2-5); }
+
+.wiz-port-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1-5);
+}
+
+.wiz-mode-card {
+  min-height: var(--control-height-md);
+  min-width: 0;
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+}
+
+.wiz-mode-card--active,
+.wiz-mode-card--active:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+}
+
 .wiz-mode-card__head {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .wiz-mode-card__dot {
   flex-shrink: 0;
-  width: 0.75rem;
-  height: 0.75rem;
+  width: 0.8125rem;
+  height: 0.8125rem;
   border: 1.5px solid var(--color-border-strong);
-  border-radius: var(--radius-full);
+  border-radius: 50%;
   background: var(--color-bg-surface);
   box-sizing: border-box;
 }
 
 .wiz-mode-card--active .wiz-mode-card__dot {
-  border-color: var(--color-primary);
-  border-width: 4px;
+  border: 4px solid var(--color-primary);
 }
 
-.wiz-mode-card__title {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.wiz-mode-card--active .wiz-mode-card__title {
-  color: var(--color-primary);
-}
-
-.wiz-mode-card__desc {
-  font-size: var(--text-xs);
+.wiz-mode-card__desc, .wiz-modes__error {
+  margin: var(--space-2) 0 0;
   color: var(--color-text-secondary);
-  line-height: 1.45;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .wiz-mode-card__example {
-  font-size: 0.7rem;
+  display: block;
   color: var(--color-text-tertiary);
-  line-height: 1.4;
 }
 
-@media (max-width: 1279px) {
-  .wiz-port-modes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+.wiz-modes__error { color: var(--color-danger-text); }
 
+@container publisher (width < 36rem) {
+  .wiz-port-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wiz-mode-card { min-height: var(--control-height-lg); }
+}
 @media (max-width: 640px) {
-  .wiz-port-modes {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .wiz-port-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
 </style>

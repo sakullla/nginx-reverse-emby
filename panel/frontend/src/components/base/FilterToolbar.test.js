@@ -32,6 +32,19 @@ function mountToolbar(props = {}, slots = {}) {
 }
 
 describe('FilterToolbar', () => {
+  it('waits for an IME selection before searching and leaves Escape to the input method', async () => {
+    mountToolbar({ search: '节点' })
+    const input = wrapper.get('[data-testid="filter-toolbar-search"]')
+    await input.trigger('compositionstart')
+    input.element.value = '节点bei'
+    await input.trigger('input', { isComposing: true })
+    await input.trigger('keydown', { key: 'Escape', isComposing: true })
+    expect(wrapper.emitted('update:search')).toBeUndefined()
+    input.element.value = '节点北京'
+    await input.trigger('compositionend')
+    expect(wrapper.emitted('update:search')).toEqual([['节点北京']])
+  })
+
   it('emits search updates and clears the search with the clear button or Escape', async () => {
     mountToolbar({ search: 'emby' })
     const input = wrapper.get('[data-testid="filter-toolbar-search"]')
@@ -128,9 +141,9 @@ describe('FilterToolbar', () => {
     expect(document.body.querySelector('[data-testid="filter-toolbar-drawer"]')).toBeNull()
   })
 
-  it('picks the drawer automatically on phone widths', async () => {
+  it.each(['width', 'height'])('uses the drawer when available screen %s is limited', async (axis) => {
     vi.stubGlobal('matchMedia', vi.fn((query) => ({
-      matches: query === '(max-width: 640px)',
+      matches: query.startsWith('(max-' + axis + ':'),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     })))

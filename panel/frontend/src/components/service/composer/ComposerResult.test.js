@@ -9,8 +9,10 @@ import { setLocale } from '../../../i18n'
 import { collectLeakedChinese } from '../../../test/zeroLeak'
 
 const retryService = vi.fn()
+const previewService = vi.fn()
 
 vi.mock('../../../api', () => ({
+  previewService: (...args) => previewService(...args),
   retryService: (...args) => retryService(...args)
 }))
 
@@ -23,6 +25,7 @@ const mounted = []
 beforeEach(() => {
   setLocale('zh-CN', { persist: false })
   retryService.mockReset().mockResolvedValue({ service: { id: 10 } })
+  previewService.mockReset().mockResolvedValue({ valid: true, plan_token: 'retry-bound' })
 })
 
 afterEach(() => {
@@ -76,6 +79,42 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     await wrapper.setProps({ liveService: { ...service, entry: { protocol: 'tcp_udp', listen_port: 25566 } } })
     expect(verify()).toContain('TCP 连通不代表 UDP')
     expect(verify()).not.toContain('起点和终点')
+  })
+
+  it('keeps the last status on refresh failure and reviews a versioned retry before sending it', async () => {
+    const service = {
+      id: 12,
+      version: 'failed-v2',
+      kind: 'web',
+      entry: { frontend_url: 'https://failed.example.com' },
+      status: 'failed',
+      nodes: [{ agent_id: 'local', state: 'failed', online: true }]
+    }
+    const wrapper = mount(ComposerResult, { props: { result: { service }, refreshFailed: true }, attachTo: document.body })
+    mounted.push(wrapper)
+    expect(wrapper.get('[role="alert"]').text()).toContain('上次获取')
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('failed')
+    await wrapper.get('[data-testid="composer-refresh"]').trigger('click')
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+    await wrapper.get('[data-testid="composer-result-edit-btn"]').trigger('click')
+    expect(wrapper.emitted('view-service')).toEqual([[12, 'settings']])
+    await wrapper.get('[data-testid="composer-result-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(previewService).toHaveBeenCalledWith({}, expect.objectContaining({ id: 12, version: 'failed-v2', action: 'retry' }))
+    expect(retryService).not.toHaveBeenCalled()
+    document.querySelector('[data-testid="apply-service-action"]').click()
+    await flushPromises()
+    expect(retryService).toHaveBeenCalledWith(12, expect.objectContaining({
+      planToken: 'retry-bound', version: 'failed-v2', idempotencyKey: expect.any(String)
+    }))
+  })
+
+  it('offers a return to the list when the response does not include a service', async () => {
+    const wrapper = mount(ComposerResult, { props: { result: {} } })
+    mounted.push(wrapper)
+    expect(wrapper.find('[data-testid="wizard-submit-result"]').exists()).toBe(false)
+    await wrapper.get('[role="alert"] button').trigger('click')
+    expect(wrapper.emitted('back-to-list')).toHaveLength(1)
   })
 
   it('progresses from pending to active and surfaces inline retry + listen error when blocked', async () => {
@@ -132,7 +171,10 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     expect(wrapper.get('[data-testid="composer-result-listen-error"]').text()).toContain('HTTP.sys')
     expect(wrapper.get('[data-testid="composer-result-listen-error"]').text()).not.toContain('already in use on Windows')
     expect(wrapper.get('[data-testid="composer-step-nodes"]').text()).not.toContain('already in use on Windows')
+    expect(wrapper.find('[data-testid="composer-result-firewall"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="composer-troubleshoot-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="composer-result-firewall"]').text()).toContain('New-NetFirewallRule')
+    await wrapper.get('[data-testid="composer-troubleshoot-toggle"]').trigger('click')
 
     await wrapper.get('[data-testid="composer-result-retry-btn"]').trigger('click')
     await flushPromises()
@@ -156,9 +198,6 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     expect(wrapper.get('[data-testid="composer-step-cert"]').attributes('data-step-state')).toBe('done')
     expect(wrapper.get('[data-testid="composer-step-ready"]').attributes('data-step-state')).toBe('done')
 
-    // Readiness checklist reflects active certificate and ready-to-verify state
-    expect(wrapper.find('[data-testid="composer-readiness-checklist"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="composer-checklist-cert"]').attributes('data-checklist-state')).toBe('done')
     expect(wrapper.get('[data-testid="composer-checklist-verify"]').attributes('data-checklist-state')).toBe('ready')
 
     // "Can't open it?" quick help is collapsed by default and opens on click
@@ -168,10 +207,15 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     expect(wrapper.get('[data-testid="composer-troubleshoot-toggle"]').attributes('aria-expanded')).toBe('true')
     expect(wrapper.find('[data-testid="composer-troubleshoot-panel"]').exists()).toBe(true)
     await wrapper.get('[data-testid="composer-troubleshoot-diagnostics-btn"]').trigger('click')
-    expect(wrapper.emitted('view-service')).toEqual([[10]])
+    expect(wrapper.emitted('view-service')).toEqual([[10, 'diagnostics']])
+    await wrapper.get('[data-testid="result-details-toggle"]').trigger('click')
+    expect(wrapper.find('[data-testid="composer-troubleshoot-panel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="result-details-toggle"]').attributes('aria-expanded')).toBe('true')
+    await wrapper.get('[data-testid="composer-troubleshoot-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="result-details-toggle"]').attributes('aria-expanded')).toBe('false')
   })
 
-  it('renders ComposerResult timeline, checklist, and troubleshooting cleanly in en-US without leaked Chinese', async () => {
+  it('renders ComposerResult timeline and troubleshooting cleanly in en-US without leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mount(ComposerResult, {
       props: {
@@ -190,8 +234,8 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     })
     mounted.push(wrapper)
 
-    expect(wrapper.get('[data-testid="composer-step-cert"]').attributes('data-step-state')).toBe('skipped')
-    expect(wrapper.get('[data-testid="composer-checklist-sync"]').attributes('data-checklist-state')).toBe('done')
+    expect(wrapper.find('[data-testid="composer-step-cert"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('done')
     await wrapper.get('[data-testid="composer-troubleshoot-toggle"]').trigger('click')
     expect(wrapper.text()).toContain('TCP+UDP')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
@@ -199,6 +243,34 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
 })
 
 describe('Port TCP+UDP support and incompatible mode switch confirmation', () => {
+  it('navigates access modes from the keyboard and preserves later port edits on undo', async () => {
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.protocol = 'udp'
+    const wrapper = mount(PortAccessModeCards, { props: { draft }, attachTo: document.body })
+    mounted.push(wrapper)
+    await wrapper.get('summary').trigger('click')
+    const single = wrapper.get('[data-testid="wizard-port-mode-single"]')
+    const range = wrapper.get('[data-testid="wizard-port-mode-range"]')
+    await single.trigger('keydown', { key: 'ArrowRight', isComposing: true })
+    expect(draft.port_range_enabled).toBe(false)
+    await single.trigger('keydown', { key: 'ArrowRight' })
+    await nextTick()
+    expect(draft.port_range_enabled).toBe(true)
+    expect(document.activeElement).toBe(range.element)
+    await range.trigger('keydown', { key: 'ArrowRight' })
+    await nextTick()
+    expect(draft.protocol).toBe('udp')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="port-mode-switch-cancel-btn"]').element)
+    await wrapper.get('[data-testid="port-mode-switch-confirm-btn"]').trigger('click')
+    expect(draft.protocol).toBe('tcp')
+    expect(draft.listen_mode).toBe('tls_sni')
+    draft.listen_port = '8443'
+    await wrapper.get('[data-testid="port-mode-switch-undo-btn"]').trigger('click')
+    expect(draft.protocol).toBe('udp')
+    expect(draft.port_range_enabled).toBe(true)
+    expect(draft.listen_port).toBe('8443')
+  })
+
   it('supports tcp_udp for single port & range, prompts before switching to proxy, supports undo, and labels UDP accurately for tls_sni', async () => {
     const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
     draft.protocol = 'tcp_udp'

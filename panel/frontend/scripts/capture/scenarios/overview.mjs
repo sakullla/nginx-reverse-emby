@@ -30,7 +30,7 @@ export const steps = [
       await withMockFlags({ allHealthy: true }, async () => {
         await page.locator('[data-testid="health-hero"][data-state="clear"]').waitFor({ timeout: 15000 })
         await page.getByTestId('health-hero').getByText(L('运行正常', 'All healthy'), { exact: true }).waitFor({ timeout: 5000 })
-        await page.locator('[data-testid="dashboard-nodes-healthy"]').waitFor({ timeout: 5000 })
+        await page.getByTestId('health-stat-nodes').getByText(L('全部在线并已同步', 'All online and synced')).waitFor({ timeout: 5000 })
         await capture('dashboard-healthy')
       }, { urlPath: '/' })
     }

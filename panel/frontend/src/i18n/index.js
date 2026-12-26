@@ -255,6 +255,11 @@ function lookupPath(dict, key) {
 
 function interpolate(template, params) {
   if (!params || typeof params !== 'object') return template
+  // Optional singular | plural forms in English messages with a count.
+  if (params.count != null && template.includes(' | ')) {
+    const [one, other] = template.split(' | ')
+    template = Number(params.count) === 1 ? one : other
+  }
   return template.replace(/\{(\w+)\}/g, (match, token) => (
     Object.prototype.hasOwnProperty.call(params, token) && params[token] !== undefined
       ? String(params[token])

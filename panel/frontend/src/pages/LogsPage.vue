@@ -1,113 +1,91 @@
 <template>
   <div class="logs-page">
     <ServiceReturnLink />
-    <PageHeader :title="t('logs.title')" :description="t('logs.desc')">
+    <PageHeader :title="t('logs.title')" compact inline-actions>
+      <template #badge>
+        <InfoTip :content="t('logs.help', { count: LOG_WINDOW_LIMIT })" :label="t('logs.helpLabel')" />
+      </template>
       <template #actions>
-        <button
-          type="button"
+        <BaseButton
+          variant="ghost"
           class="logs-auto-refresh"
-          :class="{
-            'logs-auto-refresh--active': autoRefreshEnabled,
-            'logs-auto-refresh--paused': autoRefreshPaused && !autoRefreshEnabled
-          }"
-          :aria-pressed="autoRefreshEnabled ? 'true' : 'false'"
+          :aria-pressed="autoRefreshEnabled"
+          :disabled="activeTab !== 'audit' && Boolean(targetError || !selectedAgentId)"
+          :title="t(autoRefreshEnabled ? 'logs.pauseRefresh' : 'logs.startRefresh')"
           data-testid="logs-auto-refresh-toggle"
           @click="toggleAutoRefresh"
         >
-          <span class="logs-auto-refresh__dot" aria-hidden="true" />
-          <span class="logs-auto-refresh__label">{{ autoRefreshLabel }}</span>
-        </button>
+          <span :class="autoRefreshEnabled ? 'i-ph-pause' : 'i-ph-play'" aria-hidden="true"></span>
+          {{ autoRefreshLabel }}
+        </BaseButton>
       </template>
     </PageHeader>
 
-    <BeginnerTip
-      :title="t('logs.beginnerTip.title')"
-      :description="t('logs.beginnerTip.desc')"
-      :badge="true"
-      icon="i-ph-magnifying-glass"
-      tone="info"
-      compact
-      dismissible
-      storage-key="nre:tip:logs"
-    />
-
-    <!-- Log category tabs (same look as BaseTabs) -->
-    <div
-      class="logs-tabs"
-      role="tablist"
+    <BaseTabs
+      :model-value="activeTab"
+      :tabs="tabItems"
       :aria-label="t('logs.tabsAria')"
-      @keydown="handleTabsKeydown"
+      page-navigation
+      @update:model-value="selectTab"
+    />
+    <div
+      :id="`tab-panel-${activeTab}`"
+      role="tabpanel"
+      :aria-label="tabItems.find(tab => tab.id === activeTab)?.label"
     >
-      <button
-        v-for="(tab, index) in tabItems"
-        :key="tab.id"
-        :ref="(el) => setTabRef(el, index)"
-        type="button"
-        role="tab"
-        class="logs-tabs__item"
-        :class="{ 'logs-tabs__item--active': activeTab === tab.id }"
-        :aria-selected="activeTab === tab.id ? 'true' : 'false'"
-        :tabindex="activeTab === tab.id ? 0 : -1"
-        :data-testid="`logs-tab-${tab.id}`"
-        @click="selectTab(tab.id)"
-      >
-        <span :class="tab.icon" class="logs-tabs__icon" aria-hidden="true"></span>
-        <span>{{ tab.label }}</span>
-      </button>
+      <ErrorState
+        v-if="targetError && activeTab !== 'audit'"
+        data-testid="logs-target-error"
+        :title="targetError"
+        :retry-label="t('common.retry')"
+        @retry="handleRetryAgents"
+      />
+      <AccessLogsPanel
+        v-else-if="activeTab === 'access'"
+        :key="JSON.stringify([routeAgentId, initialServiceId, route.query?.since, route.query?.until])"
+        :initial-time="route.query"
+        ref="accessPanelRef"
+        :agents="agents"
+        :agents-error="agentsError"
+        :resolving="resolvingAgent"
+        :agent-id="selectedAgentId"
+        node-picker
+        :services="services"
+        :service-map="serviceMap"
+        :initial-service-id="initialServiceId"
+        :manage-drawer="false"
+        @update:agent-id="handleAgentChange"
+        @retry-agents="handleRetryAgents"
+        @inspect="handleInspect"
+        @poll-pause="handlePollPause"
+      />
+
+      <RuntimeLogsPanel
+        v-else-if="activeTab === 'runtime'"
+        :key="routeAgentId"
+        ref="runtimePanelRef"
+        :agents="agents"
+        :agents-error="agentsError"
+        :resolving="resolvingAgent"
+        :agent-id="selectedAgentId"
+        node-picker
+        :manage-drawer="false"
+        @update:agent-id="handleAgentChange"
+        @retry-agents="handleRetryAgents"
+        @inspect="handleInspect"
+        @poll-pause="handlePollPause"
+      />
+
+      <AuditLogsPanel
+        v-else
+        ref="auditPanelRef"
+        :service-map="serviceMap"
+        :manage-drawer="false"
+        @inspect="handleInspect"
+        @poll-pause="handlePollPause"
+      />
     </div>
 
-    <!-- Active Panel -->
-    <ErrorState
-      v-if="targetError && activeTab !== 'audit'"
-      data-testid="logs-target-error"
-      :title="targetError"
-      :retry-label="t('common.retry')"
-      @retry="handleRetryAgents"
-    />
-    <AccessLogsPanel
-      v-else-if="activeTab === 'access'"
-      :key="JSON.stringify([routeAgentId, initialServiceId, route.query?.since, route.query?.until])"
-      :initial-time="route.query"
-      ref="accessPanelRef"
-      :agents="agents"
-      :agents-error="agentsError"
-      :agent-id="selectedAgentId"
-      node-picker
-      :services="services"
-      :service-map="serviceMap"
-      :initial-service-id="initialServiceId"
-      :manage-drawer="false"
-      @update:agent-id="handleAgentChange"
-      @retry-agents="handleRetryAgents"
-      @inspect="handleInspect"
-      @poll-pause="handlePollPause"
-    />
-
-    <RuntimeLogsPanel
-      v-else-if="activeTab === 'runtime'"
-      :key="routeAgentId"
-      ref="runtimePanelRef"
-      :agents="agents"
-      :agents-error="agentsError"
-      :agent-id="selectedAgentId"
-      node-picker
-      :manage-drawer="false"
-      @update:agent-id="handleAgentChange"
-      @retry-agents="handleRetryAgents"
-      @inspect="handleInspect"
-      @poll-pause="handlePollPause"
-    />
-
-    <AuditLogsPanel
-      v-else
-      ref="auditPanelRef"
-      :service-map="serviceMap"
-      :manage-drawer="false"
-      @inspect="handleInspect"
-      @poll-pause="handlePollPause"
-    />
-
-    <!-- Shared Log Detail Inspector Drawer -->
     <LogDetailDrawer
       v-model="detailOpen"
       :kind="detailKind"
@@ -119,10 +97,13 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUpdate, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
-import BeginnerTip from '../components/base/BeginnerTip.vue'
+import BaseButton from '../components/base/BaseButton.vue'
+import BaseTabs from '../components/base/BaseTabs.vue'
+import InfoTip from '../components/base/InfoTip.vue'
+import { LOG_WINDOW_LIMIT } from '../components/logs/logHelpers.js'
 import ErrorState from '../components/base/ErrorState.vue'
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import {
@@ -164,33 +145,10 @@ const routeAgentId = computed(() => {
 })
 
 const tabItems = computed(() => [
-  { id: 'access', icon: 'i-ph-globe', label: t('logs.tabAccess') },
-  { id: 'runtime', icon: 'i-ph-terminal-window', label: t('logs.tabRuntime') },
-  { id: 'audit', icon: 'i-ph-clock-counter-clockwise', label: t('logs.tabAudit') }
+  { id: 'access', testId: 'logs-tab-access', label: t('logs.tabAccess') },
+  { id: 'runtime', testId: 'logs-tab-runtime', label: t('logs.tabRuntime') },
+  { id: 'audit', testId: 'logs-tab-audit', label: t('logs.tabAudit') }
 ])
-
-const tabRefs = ref([])
-onBeforeUpdate(() => {
-  tabRefs.value = []
-})
-function setTabRef(el, index) {
-  if (el) tabRefs.value[index] = el
-}
-
-function handleTabsKeydown(event) {
-  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End']
-  if (!keys.includes(event.key)) return
-  const ids = tabItems.value.map((item) => item.id)
-  const current = Math.max(0, ids.indexOf(activeTab.value))
-  let next = current
-  if (event.key === 'ArrowRight') next = (current + 1) % ids.length
-  else if (event.key === 'ArrowLeft') next = (current - 1 + ids.length) % ids.length
-  else if (event.key === 'Home') next = 0
-  else if (event.key === 'End') next = ids.length - 1
-  event.preventDefault()
-  selectTab(ids[next])
-  tabRefs.value[next]?.focus?.()
-}
 
 // Node and service lookups. Nodes are picked with NodePicker (server-side
 // search); the page only resolves the selected node (name, status) through
@@ -281,11 +239,11 @@ function activePanelRef() {
 
 function runAutoRefreshTick() {
   const panel = activePanelRef()
-  if (!panel) return
-  const isLoading = panel.loading?.value ?? panel.loading
-  if (!isLoading) {
-    panel.refresh({ fromPoll: true })
-  }
+  if (!panel || panel.loading || panel.pollBlocked || detailOpen.value || document.hidden) return
+  if (document.activeElement?.closest?.('.logs-panel input, .logs-row, [aria-expanded="true"]')) return
+  const selection = window.getSelection?.()
+  if (selection && !selection.isCollapsed) return
+  panel.refresh({ fromPoll: true })
 }
 
 function handlePollPause() {
@@ -310,8 +268,18 @@ watch(
   }
 )
 
-function handleAgentChange(nextId) {
-  selectAgent(String(nextId || ''))
+let requestedAgentId = ''
+const resolvingAgent = ref(true)
+async function handleAgentChange(nextId) {
+  const id = String(nextId || '')
+  if (id === selectedAgentId.value && !agentsError.value) return
+  const request = ++targetRequest
+  resolvingAgent.value = true
+  requestedAgentId = id
+  agentsError.value = ''
+  selectAgent('')
+  await selectAgent(id)
+  if (request === targetRequest) resolvingAgent.value = false
 }
 
 let nodeRequest = 0
@@ -335,7 +303,8 @@ async function selectAgent(id, row = null) {
     try {
       const [found] = await fetchLogNodes(panelApi, [id], nodeLookup)
       if (request !== nodeRequest) return false
-      next = found || { id, name: id, status: 'online', is_local: id === 'local' }
+      if (!found || found.id !== id) throw new Error(t('logs.missingNode'))
+      next = found
     } catch (err) {
       if (request !== nodeRequest) return false
       agentsError.value = agentErrorMessage(err)
@@ -350,6 +319,7 @@ async function selectAgent(id, row = null) {
 
 async function loadNodeServices(agentId) {
   const request = ++servicesRequest
+  nodeServices.value = []
   const fetchServicesPage = safeApiFn(panelApi, 'fetchServicesPage')
   if (!agentId || !fetchServicesPage) {
     nodeServices.value = []
@@ -375,6 +345,8 @@ const targetError = ref('')
 let targetRequest = 0
 async function resolveInitialAgent() {
   const request = ++targetRequest
+  resolvingAgent.value = true
+  requestedAgentId = ''
   const serviceId = initialServiceId.value
   const requestedNode = routeAgentId.value
   let missingTarget = 'logs.missingService'
@@ -383,10 +355,7 @@ async function resolveInitialAgent() {
   targetError.value = ''
   deepLinkedService.value = null
   detailOpen.value = false
-  if (linked) {
-    selectAgent('')
-    nodeServices.value = []
-  }
+  selectAgent('')
   try {
     if (linked) {
       const service = serviceId ? await panelApi.fetchService(serviceId) : null
@@ -405,7 +374,8 @@ async function resolveInitialAgent() {
     }
     const preferred = await resolvePreferredLogNode(panelApi, nodeLookup)
     if (request !== targetRequest) return false
-    return selectAgent(preferred?.id || '', preferred)
+    if (!preferred) throw new Error(t('logs.noAgents'))
+    return selectAgent(preferred.id, preferred)
   } catch (err) {
     if (request !== targetRequest) return false
     if (linked) targetError.value = [403, 404].includes(err?.response?.status ?? err?.status)
@@ -414,207 +384,60 @@ async function resolveInitialAgent() {
     else agentsError.value = agentErrorMessage(err)
     handlePollPause()
     return false
+  } finally {
+    if (request === targetRequest) resolvingAgent.value = false
   }
 }
 
 watch([routeAgentId, () => route.query?.service_id], resolveInitialAgent)
 
-async function handleRetryAgents() {
-  const prevId = selectedAgentId.value
-  const ok = await resolveInitialAgent()
-  if (ok && !initialServiceId.value && !routeAgentId.value && selectedAgentId.value && selectedAgentId.value === prevId) {
-    activePanelRef()?.refresh?.()
+async function handleRetryAgents(offlineId) {
+  if (offlineId && selectedAgentId.value === offlineId) {
+    const request = ++nodeRequest
+    resolvingAgent.value = true
+    try {
+      // A user-initiated reconnect must bypass the cached offline state.
+      const [node] = await fetchLogNodes(panelApi, [offlineId])
+      if (request !== nodeRequest) return
+      if (!node || node.id !== offlineId) throw new Error(t('logs.missingNode'))
+      selectedNode.value = node
+      agentsError.value = ''
+      await nextTick()
+      if (request === nodeRequest && activeTab.value !== 'audit') activePanelRef()?.refresh?.()
+    } catch (err) {
+      if (request === nodeRequest) agentsError.value = agentErrorMessage(err)
+    } finally {
+      if (request === nodeRequest) resolvingAgent.value = false
+    }
+    return
   }
+  if (requestedAgentId && agentsError.value) {
+    handleAgentChange(requestedAgentId)
+    return
+  }
+  await resolveInitialAgent()
 }
 
 onMounted(resolveInitialAgent)
 
 onUnmounted(() => {
   targetRequest++
+  nodeRequest++
+  servicesRequest++
   clearAutoRefreshTimer()
 })
 </script>
 
 <style scoped>
 .logs-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
   min-width: 0;
 }
 
-.logs-page :deep(.page-header) {
-  margin-bottom: 0;
+.logs-page [role="tabpanel"] {
+  margin-top: var(--space-4);
 }
 
-/* Auto-refresh toggle button */
-.logs-auto-refresh {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--control-height-md);
-  padding: 0 var(--space-3-5, 0.875rem);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.logs-auto-refresh:hover {
-  background: var(--color-bg-hover);
-  border-color: var(--color-border-strong);
-  color: var(--color-text-primary);
-}
-
-.logs-auto-refresh:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.logs-auto-refresh__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-text-muted);
-  flex-shrink: 0;
-}
-
-.logs-auto-refresh--active {
-  background: var(--color-success-50);
-  border-color: transparent;
-  color: var(--color-success-text, var(--color-success));
-}
-
-.logs-auto-refresh--active .logs-auto-refresh__dot {
-  background: var(--color-success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 24%, transparent);
-  animation: logs-pulse 1.6s ease-in-out infinite;
-}
-
-.logs-auto-refresh--paused {
-  background: var(--color-warning-50);
-  border-color: transparent;
-  color: var(--color-warning-text, var(--color-warning));
-}
-
-.logs-auto-refresh--paused .logs-auto-refresh__dot {
-  background: var(--color-warning);
-}
-
-@keyframes logs-pulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.85);
-  }
-}
-
-/* v2 Underline Tabs (matches BaseTabs visual language) */
-.logs-tabs {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  border-bottom: 1px solid var(--color-border-subtle);
-  padding: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.logs-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.logs-tabs__item {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1-5);
-  padding: var(--space-2-5) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  background: transparent;
-  color: var(--color-text-tertiary);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default);
-}
-
-.logs-tabs__icon {
-  font-size: 0.95rem;
-  opacity: 0.85;
-  flex-shrink: 0;
-}
-
-.logs-tabs__item--active .logs-tabs__icon {
+.logs-auto-refresh[aria-pressed="true"] {
   color: var(--color-primary);
-  opacity: 1;
-}
-
-.logs-tabs__item:hover:not(.logs-tabs__item--active) {
-  color: var(--color-text-primary);
-}
-
-.logs-tabs__item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.logs-tabs__item--active {
-  color: var(--color-text-primary);
-}
-
-.logs-tabs__item--active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: var(--space-2);
-  right: var(--space-2);
-  height: 2px;
-  background: var(--color-primary);
-  border-radius: var(--radius-full) var(--radius-full) 0 0;
-}
-
-@media (max-width: 640px) {
-  /* Three equal tabs that wrap their labels instead of scrolling sideways. */
-  .logs-tabs {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    overflow-x: visible;
-  }
-
-  .logs-tabs__item {
-    min-width: 0;
-    padding: var(--space-2) var(--space-1-5);
-    font-size: var(--text-xs);
-    line-height: 1.3;
-    text-align: center;
-    white-space: normal;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .logs-auto-refresh--active .logs-auto-refresh__dot {
-    animation: none;
-  }
 }
 </style>

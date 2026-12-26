@@ -25,6 +25,34 @@ afterEach(() => {
 })
 
 describe('BaseModal', () => {
+  it('skips hidden, inert and non-tabbable controls and leaves consumed Escape presses to the field', async () => {
+    const close = vi.fn()
+    track(mount(BaseModal, {
+      attachTo: document.body,
+      props: { modelValue: true, title: 'Edit', 'onUpdate:modelValue': close },
+      slots: {
+        default: `<input id="editable">
+          <div hidden><button>hidden</button></div>
+          <input type="hidden">
+          <div inert><input></div>
+          <button tabindex="-1">skip</button>`
+      }
+    }))
+    await nextTick()
+    const field = document.getElementById('editable')
+    const dialog = document.querySelector('[role="dialog"]')
+    dialog.focus()
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(field)
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+    const consumed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    consumed.preventDefault()
+    field.dispatchEvent(consumed)
+    expect(close).not.toHaveBeenCalled()
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(dialog.querySelector('.modal__close'))
+  })
+
   it('isolates Escape and Tab focus trapping to the top-most stacked modal', async () => {
     const outerClose = vi.fn()
     const innerClose = vi.fn()

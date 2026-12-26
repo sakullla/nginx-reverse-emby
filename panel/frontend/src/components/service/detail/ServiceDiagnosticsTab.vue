@@ -1,115 +1,74 @@
 <template>
   <div class="svc-diag" data-testid="service-diagnostics-tab">
     <ServiceActionPreview ref="actionPreview" />
-    <section class="svc-diag__hero">
+    <header class="svc-diag__hero">
       <div class="svc-diag__hero-info">
-        <span class="svc-diag__eyebrow">{{ kindTitle }}</span>
-        <h4 class="svc-diag__headline">{{ serviceName }}</h4>
+        <div class="svc-diag__title-row">
+          <h3>{{ kindTitle }}</h3>
+          <StatusPill
+            v-if="task && !readFailed"
+            :status="pillStatus"
+            :label="stateLabel"
+            data-testid="diagnostic-state"
+          />
+        </div>
         <p class="svc-diag__sub">
-          <code class="svc-diag__mono">{{ entryAddress }}</code>
-          <span> · {{ t('serviceCenter.diagnostics.entryNode', { node: entryAgentLabel }) }}</span>
+          <span>{{ t('serviceCenter.diagnostics.entryNode', { node: entryAgentLabel }) }}</span>
+          <time v-if="finished && task.updated_at" :datetime="task.updated_at">{{ formatServiceTimestamp(task.updated_at, locale) }}</time>
         </p>
       </div>
 
       <div class="svc-diag__hero-actions">
-        <StatusPill
-          v-if="hasStarted"
-          :status="pillStatus"
-          :label="stateLabel"
-          data-testid="diagnostic-state"
-        />
-        <BaseButton
+        <CopyButton
           v-if="!busy"
-          variant="secondary"
-          size="sm"
+          :value="safeSummary"
+          :label="t('serviceCenter.diagnostics.summarySafe')"
+          :success-message="t('serviceCenter.diagnostics.copiedSummary')"
+          show-label
           data-testid="diagnostic-copy-summary"
-          @click="handleCopySummary"
-        >
-          {{ summaryCopied ? t('serviceCenter.diagnostics.copiedSummary') : t('serviceCenter.diagnostics.summarySafe') }}
-        </BaseButton>
+        />
         <BaseButton
           variant="primary"
           size="sm"
-          :loading="busy || starting"
-          :disabled="busy || starting || forbidden || isUdpService || service.status === 'deleting'"
+          :loading="busy"
+          :disabled="busy || runBlocked || retryingRead"
           data-testid="diagnostic-run-btn"
           @click="runDiagnostics"
         >
-          {{ hasStarted ? t('serviceCenter.diagnostics.rerun') : t('serviceCenter.diagnostics.run') }}
+          <span v-if="!busy" :class="task ? 'i-ph-arrow-clockwise' : 'i-ph-pulse'" aria-hidden="true" />
+          {{ t(busy ? 'serviceCenter.diagnostics.running' : task ? 'serviceCenter.diagnostics.rerun' : 'serviceCenter.diagnostics.run') }}
         </BaseButton>
       </div>
-    </section>
+    </header>
 
     <BaseCallout
-      v-if="isUdpService"
+      v-if="unavailableReason"
+      tone="neutral"
+      compact
+      data-testid="diagnostic-unavailable"
+    >
+      {{ unavailableReason }}
+    </BaseCallout>
+    <BaseCallout
+      v-else-if="isUdpService"
       tone="info"
+      compact
       :title="t('serviceCenter.diagnostics.udpUnsupportedTitle')"
       data-testid="diagnostic-udp-notice"
     >
       {{ t('serviceCenter.diagnostics.udpUnsupportedDesc') }}
     </BaseCallout>
-
     <BaseCallout
       v-else-if="isTcpUdpService"
       tone="info"
       compact
-      :title="t('serviceCenter.diagnostics.udpNoteTitle')"
       data-testid="diagnostic-tcp-udp-note"
     >
       {{ t('serviceCenter.diagnostics.udpNoteBody') }}
     </BaseCallout>
 
     <BaseCallout
-      v-if="activeListenError"
-      tone="danger"
-      :title="t('serviceCenter.diagnostics.listenErrorTitle')"
-      data-testid="diagnostic-listen-error"
-    >
-      <p class="svc-diag__callout-text">{{ activeListenErrorText }}</p>
-      <CopyField
-        v-if="activeListenError.command"
-        :value="activeListenError.command"
-        :label="t('serviceCenter.diagnostics.actions.copyCommand')"
-        mono
-      />
-    </BaseCallout>
-
-    <!-- One-click structured remediations (cert retry, re-push, edit field, copy firewall cmd, switch QUIC/accel) -->
-    <section
-      v-if="remediations.length"
-      class="svc-diag__remediations"
-      data-testid="diagnostics-remediations"
-    >
-      <h5 class="svc-diag__section-title">{{ t('serviceCenter.diagnostics.remediationsTitle') }}</h5>
-      <div class="svc-diag__remediation-list">
-        <div
-          v-for="item in remediations"
-          :key="item.id"
-          class="svc-diag__remediation-item"
-          :data-testid="`diagnostic-remediation-${item.id}`"
-        >
-          <div class="svc-diag__remediation-copy">
-            <strong>{{ remediationLabel(item) }}</strong>
-            <span v-if="deniedActions.includes(item.id)" class="svc-diag__remediation-desc">{{ t('serviceCenter.guide.forbiddenAction') }}</span>
-            <span v-if="remediationDesc(item)" class="svc-diag__remediation-desc">{{ remediationDesc(item) }}</span>
-            <code v-if="item.command" class="svc-diag__mono svc-diag__remediation-cmd">{{ item.command }}</code>
-          </div>
-          <BaseButton
-            :variant="item.priority === 'primary' ? 'primary' : 'secondary'"
-            size="sm"
-            :loading="runningRemediationId === item.id"
-            :disabled="Boolean(runningRemediationId) || deniedActions.includes(item.id)"
-            :data-testid="`diagnostic-remediation-btn-${item.id}`"
-            @click="executeRemediation(item)"
-          >
-            {{ runningRemediationId === item.id ? t('serviceCenter.diagnostics.actionRunning') : remediationActionText(item) }}
-          </BaseButton>
-        </div>
-      </div>
-    </section>
-
-    <BaseCallout
-      v-if="!isUdpService && startError"
+      v-if="startError"
       tone="danger"
       live
       data-testid="diagnostic-start-error"
@@ -117,26 +76,45 @@
       {{ startError }}
     </BaseCallout>
 
-    <EmptyState
-      v-if="!hasStarted && !isUdpService && !startError"
-      compact
-      :title="t('serviceCenter.diagnostics.idleTitle')"
-      :description="t('serviceCenter.diagnostics.idleDesc')"
-      data-testid="diagnostic-idle"
-    />
+    <BaseCallout
+      v-else-if="readFailed"
+      tone="warning"
+      live
+      :title="t('serviceCenter.diagnostics.readFailed')"
+      data-testid="diagnostic-read-error"
+    >
+      {{ readErrorDescription }}
+      <template v-if="canRetryRead" #actions>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :loading="retryingRead"
+          :disabled="retryingRead"
+          data-testid="diagnostic-retry-read"
+          @click="retryRead"
+        >
+          {{ t('serviceCenter.diagnostics.retryRead') }}
+        </BaseButton>
+      </template>
+    </BaseCallout>
 
-    <div v-else-if="busy" class="svc-diag__running" role="status" aria-live="polite" data-testid="diagnostic-running">
-      <span class="svc-diag__pulse" aria-hidden="true"></span>
+    <p v-else-if="!busy && !task && !runBlocked && !isTcpUdpService" class="svc-diag__idle" data-testid="diagnostic-idle">
+      {{ t('serviceCenter.diagnostics.idleDesc') }}
+    </p>
+
+    <div v-else-if="busy" class="svc-diag__running" role="status" data-testid="diagnostic-running">
+      <span class="svc-diag__pulse" aria-hidden="true" />
       <div>
-        <div class="svc-diag__running-title">{{ t('serviceCenter.diagnostics.runningTitle') }}</div>
-        <div class="svc-diag__running-desc">{{ t('serviceCenter.diagnostics.runningDesc') }}</div>
+        <strong>{{ t('serviceCenter.diagnostics.runningTitle') }}</strong>
+        <p>{{ t('serviceCenter.diagnostics.runningDesc') }}</p>
       </div>
     </div>
 
-    <template v-else-if="hasStarted">
+    <template v-else-if="finished">
       <!-- Conclusion Banner -->
       <BaseCallout
         :tone="conclusionTone"
+        live
         :title="conclusion.headline"
         data-testid="diagnostic-conclusion"
       >
@@ -148,7 +126,7 @@
 
       <details v-if="task?.error" class="svc-diag__callout-text">
         <summary>{{ t('serviceCenter.guide.techReason') }}</summary>
-        {{ task.error }}
+        {{ safeChangeText(task.error) }}
       </details>
 
       <BaseCallout
@@ -172,7 +150,7 @@
           <span class="svc-diag__stat-label">{{ hasRelayPaths ? t('serviceCenter.diagnostics.successPaths') : t('serviceCenter.diagnostics.succeeded') }}</span>
           <strong class="svc-diag__stat-value">{{ hasRelayPaths ? pathStats.success : (summary.succeeded ?? 0) }}</strong>
         </div>
-        <div class="svc-diag__stat svc-diag__stat--danger">
+        <div class="svc-diag__stat" :class="{ 'svc-diag__stat--danger': (hasRelayPaths ? pathStats.failed : summary.failed) > 0 }">
           <span class="svc-diag__stat-label">{{ hasRelayPaths ? t('serviceCenter.diagnostics.failedPaths') : t('serviceCenter.diagnostics.failed') }}</span>
           <strong class="svc-diag__stat-value">{{ hasRelayPaths ? pathStats.failed : (summary.failed ?? 0) }}</strong>
         </div>
@@ -182,7 +160,70 @@
         </div>
       </div>
 
-      <!-- Relay Paths -->
+    </template>
+
+    <BaseCallout
+      v-if="activeListenError"
+      tone="danger"
+      :title="t('serviceCenter.diagnostics.listenErrorTitle')"
+      data-testid="diagnostic-listen-error"
+    >
+      <p class="svc-diag__callout-text">{{ activeListenErrorText }}</p>
+      <CopyField
+        v-if="activeListenError.command"
+        :value="activeListenError.command"
+        :label="t('serviceCenter.diagnostics.actions.copyCommand')"
+        mono
+      />
+    </BaseCallout>
+
+    <details
+      v-if="remediations.length"
+      class="svc-diag__remediations"
+      :open="expandRemediations"
+      data-testid="diagnostics-remediations"
+    >
+      <summary class="svc-diag__collapse">
+        <span>{{ t('serviceCenter.diagnostics.remediationsTitle') }}</span>
+        <span class="svc-diag__caret i-ph-caret-down" aria-hidden="true" />
+      </summary>
+      <div class="svc-diag__remediation-list">
+        <div
+          v-for="item in remediations"
+          :key="item.id"
+          class="svc-diag__remediation-item"
+          :data-testid="`diagnostic-remediation-${item.id}`"
+        >
+          <div class="svc-diag__remediation-copy">
+            <strong>{{ remediationLabel(item) }}</strong>
+            <span v-if="deniedActions.includes(item.id)" class="svc-diag__error-text">{{ t('serviceCenter.guide.forbiddenAction') }}</span>
+            <span v-else-if="remediationDesc(item)" class="svc-diag__remediation-desc">{{ remediationDesc(item) }}</span>
+            <code v-if="item.command" class="svc-diag__mono">{{ item.command }}</code>
+          </div>
+          <CopyButton
+            v-if="item.action === 'copy_command' && item.command"
+            :label="remediationActionText(item)"
+            :value="item.command"
+            :success-message="t('serviceCenter.diagnostics.commandCopied')"
+            show-label
+            :data-testid="`diagnostic-remediation-btn-${item.id}`"
+          />
+          <BaseButton
+            v-else
+            :variant="item.priority === 'primary' ? 'primary' : 'secondary'"
+            size="sm"
+            :loading="runningRemediationId === item.id"
+            :disabled="Boolean(runningRemediationId) || deniedActions.includes(item.id) || busy"
+            :data-testid="`diagnostic-remediation-btn-${item.id}`"
+            @click="executeRemediation(item)"
+          >
+            {{ runningRemediationId === item.id ? t('serviceCenter.diagnostics.actionRunning') : remediationActionText(item) }}
+          </BaseButton>
+        </div>
+      </div>
+    </details>
+
+    <template v-if="finished">
       <section v-if="hasRelayPaths" class="svc-diag__section" data-testid="diagnostic-relay-paths">
         <h5 class="svc-diag__section-title">{{ t('serviceCenter.diagnostics.relayPathsTitle') }}</h5>
         <div v-for="(pathReport, pathIndex) in relayPaths" :key="pathIndex" class="svc-diag__path-card">
@@ -211,7 +252,7 @@
               </div>
             </div>
           </div>
-          <p v-if="pathReport.error" class="svc-diag__error-text">{{ pathReport.error }}</p>
+          <p v-if="pathReport.error" class="svc-diag__error-text">{{ safeChangeText(pathReport.error) }}</p>
         </div>
       </section>
 
@@ -235,7 +276,7 @@
         <div v-if="showBackends" class="svc-diag__backend-list">
           <article v-for="backend in backendSummaries" :key="backend.backend" class="svc-diag__backend">
             <div class="svc-diag__backend-head">
-              <code class="svc-diag__mono">{{ backend.backend }}</code>
+              <code class="svc-diag__mono">{{ safeChangeText(backend.backend) }}</code>
               <div class="svc-diag__backend-badges">
                 <BaseBadge v-if="backend.adaptive?.preferred" tone="primary" size="sm">
                   {{ t('serviceCenter.diagnostics.preferred') }}
@@ -290,11 +331,11 @@
               <BaseBadge v-if="isHttp && sample.status_code" :tone="httpStatusTone(sample.status_code)" size="sm" mono>
                 {{ sample.status_code }}
               </BaseBadge>
-              <code class="svc-diag__mono">{{ sample.backend || '—' }}</code>
+              <code class="svc-diag__mono">{{ safeChangeText(sample.backend) || '—' }}</code>
             </div>
             <div class="svc-diag__sample-right">
-              <span v-if="sample.success" class="svc-diag__mono">{{ sample.latency_ms }} ms</span>
-              <span v-else class="svc-diag__error-text">{{ sample.error || t('serviceCenter.diagnostics.fail') }}</span>
+              <span v-if="sample.success" class="svc-diag__mono">{{ formatLatency(sample.latency_ms) }}</span>
+              <span v-else class="svc-diag__error-text">{{ safeChangeText(sample.error) || t('serviceCenter.diagnostics.fail') }}</span>
             </div>
           </div>
         </div>
@@ -306,9 +347,11 @@
 <script setup>
 import ServiceActionPreview from '../editor/ServiceActionPreview.vue'
 import { serviceActionInput } from '../editor/serviceChanges'
-import { computed, onUnmounted, ref, watch } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, CopyField, EmptyState, StatusPill } from '../../base'
+import { computed, ref, watch } from 'vue'
+import { BaseBadge, BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
+import CopyButton from '../../common/CopyButton.vue'
 import {
+  diagnosticFinished,
   diagnosticStateLabel,
   useDiagnoseService,
   useDiagnosticTask
@@ -317,7 +360,7 @@ import { useRetryService } from '../../../hooks/useServices.js'
 import { issueCertificate, updateRelayListener } from '../../../api'
 import { buildDiagnosticConclusion } from '../../../utils/diagnosticConclusion.js'
 import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
-import { copyText } from '../../../utils/clipboard.js'
+import { safeChangeText } from '../editor/serviceDiff.js'
 import { messageStore } from '../../../stores/messages.js'
 import { useI18n } from '../../../i18n'
 import {
@@ -326,12 +369,11 @@ import {
   formatRemediationTitle
 } from '../serviceBackendMessages.js'
 import { serviceIssues } from './serviceHealth.js'
-import { findAgentName, serviceDisplayName, serviceClientAddress } from '../list/servicePresenter.js'
+import { findAgentName, formatServiceTimestamp, serviceCanDiagnose } from '../list/servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
-  agents: { type: Array, default: () => [] },
-  autoRun: { type: Boolean, default: false }
+  agents: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['edit-service', 'refresh'])
@@ -349,10 +391,8 @@ async function retryApply() {
   await retryMutation.mutateAsync(serviceActionInput(target, token))
   return true
 }
-const activeTaskId = ref('')
-const activeAgentId = ref('')
 const initialTask = ref(null)
-const diagnoseRemediations = ref([])
+const diagnoseRemediations = ref(null)
 const diagnoseListenError = ref(null)
 const runningRemediationId = ref('')
 const forbidden = ref(false)
@@ -360,33 +400,53 @@ const deniedActions = ref([])
 const startError = ref('')
 const showBackends = ref(true)
 const showSamples = ref(false)
-const summaryCopied = ref(false)
-let copyTimer = null
 
-const taskQuery = useDiagnosticTask(activeAgentId, activeTaskId)
-const task = computed(() => taskQuery.data.value?.task || initialTask.value)
-
-const isHttp = computed(() => props.service?.kind === 'web')
-const portProtocol = computed(() => String(props.service?.entry?.protocol || '').toLowerCase())
-const isUdpService = computed(() => props.service?.kind === 'port' && portProtocol.value === 'udp')
-const isTcpUdpService = computed(() => props.service?.kind === 'port' && portProtocol.value === 'tcp_udp')
-const activeListenError = computed(() => diagnoseListenError.value || props.service?.listen_error || null)
+const isHttp = computed(() => props.service.kind === 'web')
+const portProtocol = computed(() => String(props.service.entry?.protocol || '').toLowerCase())
+const isUdpService = computed(() => !isHttp.value && portProtocol.value === 'udp')
+const isTcpUdpService = computed(() => !isHttp.value && portProtocol.value === 'tcp_udp')
+const unavailableReason = computed(() => {
+  if (props.service.status === 'deleting' || props.service.deletion?.pending) return t('serviceCenter.diagnostics.deleting')
+  if (props.service.enabled === false || props.service.status === 'disabled') return t('serviceCenter.diagnostics.disabled')
+  return ''
+})
+const runBlocked = computed(() => forbidden.value || !serviceCanDiagnose(props.service))
+const activeListenError = computed(() => diagnoseListenError.value || props.service.listen_error || null)
 const activeListenErrorText = computed(() => formatListenErrorSummary(activeListenError.value, t))
-const activePerformanceHint = computed(() => props.service?.performance_hint || props.service?.path?.performance_hint || null)
+const activePerformanceHint = computed(() => props.service.performance_hint || props.service.path?.performance_hint || null)
 const remediations = computed(() => {
-  const source = diagnoseRemediations.value.length ? diagnoseRemediations.value : (props.service?.remediations || [])
+  if (unavailableReason.value) return []
+  const source = diagnoseRemediations.value ?? props.service.remediations
   return Array.isArray(source) ? source : []
 })
 const diagnosticKind = computed(() => (isHttp.value ? 'http' : 'l4_tcp'))
-const kindTitle = computed(() => (isHttp.value ? t('serviceCenter.diagnostics.httpKind') : t('serviceCenter.diagnostics.tcpKind')))
-const serviceName = computed(() => serviceDisplayName(props.service, t))
-const entryAddress = computed(() => serviceClientAddress(props.service, props.agents, t).display)
-const entryAgentLabel = computed(() => findAgentName(props.service?.entry_agent_id, props.agents) || '—')
+const kindTitle = computed(() => {
+  if (isUdpService.value) return t('serviceCenter.diagnostics.udpKind')
+  return t(isHttp.value ? 'serviceCenter.diagnostics.httpKind' : 'serviceCenter.diagnostics.tcpKind')
+})
+const entryAgentLabel = computed(() => findAgentName(props.service.entry_agent_id, props.agents) || '—')
 
-const hasStarted = computed(() => Boolean(activeTaskId.value || initialTask.value))
+// A task may already be terminal in the dispatch response. Only poll pending work.
+const pollTaskId = computed(() => diagnosticFinished(initialTask.value) ? '' : initialTask.value?.id)
+const taskQuery = useDiagnosticTask(computed(() => initialTask.value?.agent_id), pollTaskId)
+const task = computed(() => taskQuery.data.value?.task || initialTask.value)
+const finished = computed(() => diagnosticFinished(task.value))
+const readFailed = computed(() => Boolean(initialTask.value && !finished.value && taskQuery.isError.value))
+const readStatus = computed(() => Number(taskQuery.error.value?.status || taskQuery.error.value?.response?.status))
+const canRetryRead = computed(() => ![401, 403, 404, 410].includes(readStatus.value))
+const readErrorDescription = computed(() => {
+  if ([401, 403].includes(readStatus.value)) return t('serviceCenter.diagnostics.readForbidden')
+  if ([404, 410].includes(readStatus.value)) return t('serviceCenter.diagnostics.readExpired')
+  return t('serviceCenter.diagnostics.readInterrupted')
+})
+const retryingRead = computed(() => readFailed.value && taskQuery.isFetching.value)
 const starting = computed(() => diagnoseMutation.isPending.value)
 const taskState = computed(() => task.value?.state || 'pending')
-const busy = computed(() => hasStarted.value && !['completed', 'failed'].includes(taskState.value))
+const busy = computed(() => starting.value || Boolean(task.value && !finished.value && !readFailed.value))
+
+function retryRead() {
+  if (readFailed.value && canRetryRead.value && !retryingRead.value) taskQuery.refetch()
+}
 
 const pillStatus = computed(() => {
   if (taskState.value === 'completed') return 'active'
@@ -429,6 +489,16 @@ const conclusionTone = computed(() => {
   return 'warning'
 })
 
+const currentIssues = computed(() => serviceIssues(props.service))
+const expandRemediations = computed(() => {
+  if (busy.value) return false
+  if (activeListenError.value) return true
+  if (finished.value) return conclusionTone.value !== 'success'
+  return ['failed', 'blocked', 'degraded'].includes(props.service.status)
+    || currentIssues.value.some(issue => issue.kind !== 'backend_health' && issue.state === 'failed')
+    || remediations.value.some(item => item.priority === 'primary' && item.action !== 'copy_command')
+})
+
 const troubleshootingGuide = computed(() => {
   if (!task.value) return null
   const sampleErr = samples.value.find((s) => !s.success && s.error)?.error || ''
@@ -437,18 +507,30 @@ const troubleshootingGuide = computed(() => {
   }, { t, locale: locale.value })
 })
 
-async function runDiagnostics() {
-  if (forbidden.value || isUdpService.value || !props.service?.id || busy.value || starting.value) return
-  const serviceId = props.service.id
+function clearDiagnostic() {
+  initialTask.value = null
+  diagnoseRemediations.value = null
+  diagnoseListenError.value = null
   startError.value = ''
-  summaryCopied.value = false
+  showBackends.value = true
+  showSamples.value = false
+}
+
+async function runDiagnostics() {
+  if (runBlocked.value || busy.value || retryingRead.value) return
+  const serviceId = props.service.id
+  clearDiagnostic()
   try {
     const res = await diagnoseMutation.mutateAsync(serviceId)
     if (props.service.id !== serviceId) return
-    activeTaskId.value = res.task_id || res.task?.id || ''
-    activeAgentId.value = res.agent_id || props.service.entry_agent_id || ''
-    initialTask.value = res.task || { id: activeTaskId.value, agent_id: activeAgentId.value, state: 'pending' }
-    diagnoseRemediations.value = Array.isArray(res.remediations) ? res.remediations : []
+    const id = res?.task_id || res?.task?.id
+    const agent = res?.agent_id || res?.task?.agent_id || props.service.entry_agent_id
+    if (!diagnosticFinished(res?.task) && (!id || !agent)) {
+      startError.value = t('serviceCenter.diagnostics.taskMissing')
+      return
+    }
+    initialTask.value = { state: 'pending', ...res?.task, id, agent_id: agent }
+    diagnoseRemediations.value = Array.isArray(res.remediations) ? res.remediations : null
     diagnoseListenError.value = res.listen_error || null
   } catch (err) {
     if (props.service.id !== serviceId) return
@@ -491,13 +573,7 @@ function remediationDesc(item) {
 }
 
 async function executeRemediation(item) {
-  if (!item || runningRemediationId.value) return
-  if (item.action === 'copy_command' && item.command) {
-    const res = await copyText(item.command)
-    if (res?.ok) messageStore.success(t('serviceCenter.diagnostics.commandCopied'))
-    else messageStore.error(t('common.copyFailed'))
-    return
-  }
+  if (!item || runningRemediationId.value || busy.value || deniedActions.value.includes(item.id)) return
   if (item.action === 'edit_service') {
     emit('edit-service', { field: item.target_field || '' })
     return
@@ -540,30 +616,11 @@ async function executeRemediation(item) {
 watch(
   () => props.service?.id,
   () => {
-    activeTaskId.value = ''
-    activeAgentId.value = ''
-    initialTask.value = null
-    diagnoseRemediations.value = []
-    diagnoseListenError.value = null
-    startError.value = ''
+    clearDiagnostic()
     forbidden.value = false
     deniedActions.value = []
   }
 )
-
-watch(
-  () => props.autoRun,
-  (shouldRun) => {
-    if (shouldRun && !hasStarted.value && !starting.value && !isUdpService.value) {
-      runDiagnostics()
-    }
-  },
-  { immediate: true }
-)
-
-onUnmounted(() => {
-  if (copyTimer) clearTimeout(copyTimer)
-})
 
 const QUALITY_KEY_MAP = {
   '极佳': 'excellent',
@@ -619,7 +676,7 @@ function formatHopLabel(hop) {
     ? t('serviceCenter.diagnostics.hopEntry')
     : (hop?.from_listener_name || (hop?.from_listener_id ? `#${hop.from_listener_id}` : (hop?.from || '—')))
   const to = hop?.to_listener_name
-    || (hop?.to_listener_id ? `#${hop.to_listener_id}` : (hop?.to || '—'))
+    || (hop?.to_listener_id ? `#${hop.to_listener_id}` : (safeChangeText(hop?.to) || '—'))
   return `${from} → ${to}`
 }
 
@@ -630,28 +687,22 @@ function httpStatusTone(code) {
   return 'danger'
 }
 
-async function handleCopySummary() {
+const safeSummary = computed(() => {
   // Deliberately exclude names, URLs, sample text, and backend errors. They
   // can contain authorization material even when the URL itself looks safe.
-  const issues = serviceIssues(props.service)
+  const issues = currentIssues.value
   const pending = issues.filter(issue => issue.state === 'pending').length
   const lines = [
     t('serviceCenter.diagnostics.summaryId', { id: Number(props.service.id), revision: Number(props.service.revision) || 0 }),
     t('serviceCenter.diagnostics.summaryFailures', { failed: issues.length - pending, pending })
   ]
-  if (summary.value) {
+  if (finished.value && summary.value) {
     lines.push(t('serviceCenter.diagnostics.summaryProbes', {
       ok: Number(summary.value.succeeded) || 0, failed: Number(summary.value.failed) || 0
     }))
   }
-  const result = await copyText(lines.join('\n'))
-  if (result?.ok) {
-    summaryCopied.value = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => { summaryCopied.value = false }, 1600)
-    messageStore.success(t('serviceCenter.diagnostics.copiedSummary'))
-  }
-}
+  return lines.join('\n')
+})
 
 defineExpose({ runDiagnostics })
 </script>
@@ -659,97 +710,75 @@ defineExpose({ runDiagnostics })
 <style scoped>
 .svc-diag {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
+  container: diagnostics / inline-size;
+  overflow-wrap: anywhere;
 }
 
-.svc-diag__hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.svc-diag__hero-info {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.svc-diag__eyebrow {
-  font-size: var(--text-2xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-primary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.svc-diag__headline {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.svc-diag__sub {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.svc-diag__hero-actions {
+.svc-diag__hero,
+.svc-diag__title-row,
+.svc-diag__sub,
+.svc-diag__hero-actions,
+.svc-diag__running {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-.svc-diag__running {
-  display: flex;
-  align-items: center;
+.svc-diag__hero {
+  justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border-radius: var(--radius-lg);
+}
+
+.svc-diag__hero-info { min-width: 0; }
+
+.svc-diag__title-row h3 {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  font-size: var(--text-base);
+}
+
+.svc-diag__sub,
+.svc-diag__idle,
+.svc-diag__running p {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  margin: var(--space-1) 0 0;
+}
+
+.svc-diag__sub {
+  gap: 0 var(--space-3);
+}
+
+.svc-diag__sub time { font-variant-numeric: tabular-nums; }
+.svc-diag__idle { margin-top: calc(-1 * var(--space-2)); }
+
+.svc-diag__running {
+  flex-wrap: nowrap;
+  gap: var(--space-3);
   background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
 }
 
 .svc-diag__pulse {
-  position: relative;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--radius-full);
-  background: var(--color-primary);
   flex-shrink: 0;
+  width: 0.65rem;
+  height: 0.65rem;
+  border: 2px solid var(--color-primary);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: svc-diag-spin 0.8s linear infinite;
 }
 
-.svc-diag__pulse::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: inherit;
-  background: var(--color-primary);
-  opacity: 0.35;
-  animation: svc-diag-pulse 1.5s var(--ease-default) infinite;
-}
-
-@keyframes svc-diag-pulse {
-  0% { transform: scale(0.65); opacity: 0.45; }
-  75%, 100% { transform: scale(1.8); opacity: 0; }
-}
-
-.svc-diag__running-title {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.svc-diag__running-desc {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+@keyframes svc-diag-spin {
+  to { transform: rotate(1turn); }
 }
 
 .svc-diag__callout-text {
@@ -768,76 +797,87 @@ defineExpose({ runDiagnostics })
 .svc-diag__stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-3) 0;
 }
 
 .svc-diag__stat {
   display: grid;
-  gap: 2px;
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  align-content: space-between;
+  gap: var(--space-1);
+  padding-inline: var(--space-4);
+  border-inline-start: 1px solid var(--color-border-subtle);
+}
+
+.svc-diag__stat:first-child {
+  padding-inline-start: 0;
+  border: 0;
 }
 
 .svc-diag__stat-label {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
 }
 
 .svc-diag__stat-value {
-  font-family: var(--font-mono);
   font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
 }
 
-.svc-diag__stat--success .svc-diag__stat-value {
-  color: var(--color-success);
-}
+.svc-diag__stat--success .svc-diag__stat-value { color: var(--color-success-text); }
+.svc-diag__stat--danger .svc-diag__stat-value { color: var(--color-danger-text); }
 
-.svc-diag__stat--danger .svc-diag__stat-value {
-  color: var(--color-danger);
+.svc-diag__section,
+.svc-diag__remediations {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-diag__section {
   display: grid;
-  gap: var(--space-2-5);
-  padding: var(--space-4) 0 0;
-  border-radius: 0;
-  background: transparent;
-  border-top: 1px solid var(--color-border-subtle);
+  gap: var(--space-2);
+  min-width: 0;
 }
 
-.svc-diag__section-title {
+.svc-diag__section-title,
+.svc-diag__collapse {
   margin: 0;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
+  min-height: var(--control-height-sm);
+  display: flex;
+  align-items: center;
 }
 
 .svc-diag__collapse {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  list-style: none;
+  text-align: start;
   cursor: pointer;
 }
 
+.svc-diag__collapse::-webkit-details-marker { display: none; }
+.svc-diag__collapse:hover { color: var(--color-primary); }
+.svc-diag__collapse:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 .svc-diag__caret {
-  width: 1rem;
-  height: 1rem;
+  flex-shrink: 0;
+  font-size: 1rem;
   color: var(--color-text-muted);
   transition: transform var(--duration-fast) var(--ease-default);
 }
 
-.svc-diag__caret--open {
-  transform: rotate(180deg);
-}
+.svc-diag__remediations[open] .svc-diag__caret,
+.svc-diag__caret--open { transform: rotate(180deg); }
 
 .svc-diag__lat--good { color: var(--color-success-text); }
 .svc-diag__lat--warning { color: var(--color-warning-text); }
@@ -913,21 +953,7 @@ defineExpose({ runDiagnostics })
 .svc-diag__error-text {
   margin: 0;
   font-size: var(--text-xs);
-  color: var(--color-danger);
-}
-
-.svc-diag__remediations {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.svc-diag__remediation-list {
-  display: grid;
-  gap: var(--space-2);
+  color: var(--color-danger-text);
 }
 
 .svc-diag__remediation-item {
@@ -935,43 +961,71 @@ defineExpose({ runDiagnostics })
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-2-5);
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  gap: var(--space-2);
+  padding-block: var(--space-2-5);
+}
+
+.svc-diag__remediation-item:last-child { padding-bottom: 0; }
+.svc-diag__remediation-item + .svc-diag__remediation-item {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-diag__remediation-copy {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
   flex: 1 1 14rem;
-  font-size: var(--text-xs);
-  color: var(--color-text-primary);
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
 }
 
 .svc-diag__remediation-desc {
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
+  line-height: 1.6;
 }
 
-.svc-diag__remediation-cmd {
-  color: var(--color-text-tertiary);
-}
-
-@media (max-width: 760px) {
-  .svc-diag__stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container diagnostics (min-width: 46rem) {
+  .svc-diag__section:has(.svc-diag__path-card),
+  .svc-diag__backend-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
   }
+
+  .svc-diag__section-title { grid-column: 1 / -1; }
+  .svc-diag__path-card { align-content: start; }
+}
+
+@container diagnostics (max-width: 34rem) {
+  .svc-diag__hero-actions {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    width: 100%;
+  }
+  .svc-diag__hero-actions > :only-child { grid-column: 1 / -1; }
+  .svc-diag__hero-actions > :deep(.btn) {
+    white-space: normal;
+    text-align: center;
+    padding-inline: var(--space-2);
+    line-height: 1.4;
+  }
+  .svc-diag__backend-metrics,
+  .svc-diag__adaptive {
+    gap: var(--space-1-5) var(--space-3);
+  }
+  .svc-diag__stat { padding-inline: var(--space-2); }
+  .svc-diag__stat:last-child { padding-inline-end: 0; }
+  .svc-diag__stat-value { font-size: var(--text-base); }
+  .svc-diag__path-head { justify-content: flex-start; }
+}
+
+@container diagnostics (width < 19rem) {
+  .svc-diag__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .svc-diag__stat:nth-child(odd) { padding-inline-start: 0; border: 0; }
+  .svc-diag__hero-actions { grid-template-columns: minmax(0, 1fr); }
+  .svc-diag__hero-actions > :last-child { grid-row: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .svc-diag__pulse::after,
-  .svc-diag__caret {
-    animation: none;
-    transition: none;
-  }
+  .svc-diag__pulse { animation: none; }
+  .svc-diag__caret { transition: none; }
 }
 </style>

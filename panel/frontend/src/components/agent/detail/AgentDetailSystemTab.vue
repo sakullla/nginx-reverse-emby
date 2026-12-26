@@ -1,16 +1,36 @@
 <template>
   <div class="agent-system" data-testid="detail-tab-system">
+    <SectionCard
+      v-if="showSyncEvents"
+      :title="t('agents.detail.sections.syncEvents')"
+      heading-tag="h2"
+      class="agent-system__sync"
+      data-testid="detail-sync-events"
+    >
+      <template #actions>
+        <span v-if="agent.last_apply_at" class="agent-system__time">{{ formatDateTime(agent.last_apply_at) }}</span>
+        <span v-if="agent.last_apply_status" :class="['agent-system__status', 'is-' + syncTone]">{{ syncLabel }}</span>
+      </template>
+      <p v-if="agent.last_apply_message" class="agent-system__message">{{ agent.last_apply_message }}</p>
+    </SectionCard>
+
     <SectionCard :title="t('agents.detail.sections.systemInfo')" heading-tag="h2" data-testid="detail-system-info">
+      <template v-if="!showSyncEvents && agent.last_apply_status" #actions>
+        <span class="agent-system__status">{{ syncLabel }}</span>
+      </template>
       <div class="agent-system__groups">
         <section class="agent-system__group" data-testid="detail-system-package">
           <h3 class="agent-system__group-title">{{ t('agents.detail.system.packageTitle') }}</h3>
           <dl class="agent-system__kv">
             <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.version') }}</dt><dd>{{ version }}</dd></div>
-            <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.platform') }}</dt><dd>{{ agent.runtime_package_platform || agent.platform || '—' }}</dd></div>
-            <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.arch') }}</dt><dd>{{ agent.runtime_package_arch || '—' }}</dd></div>
-            <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.runningSha') }}</dt><dd class="agent-system__mono" :title="runningSha">{{ shortSha(runningSha) }}</dd></div>
-            <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.desiredSha') }}</dt><dd class="agent-system__mono" :title="agent.desired_package_sha256 || ''">{{ shortSha(agent.desired_package_sha256) }}</dd></div>
-            <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.packageStatus') }}</dt><dd>{{ packageStatusLabel }}</dd></div>
+            <div v-if="platform" class="agent-system__kv-row">
+              <dt>{{ t('agents.detail.system.platform') }}</dt>
+              <dd>{{ platform }}</dd>
+            </div>
+            <div v-if="packageStatus" class="agent-system__kv-row">
+              <dt>{{ t('agents.detail.system.packageStatus') }}</dt>
+              <dd :class="{ 'is-warning': packageStatus === 'pending' }">{{ packageStatusLabel }}</dd>
+            </div>
           </dl>
         </section>
 
@@ -18,7 +38,7 @@
           <h3 class="agent-system__group-title">{{ t('agents.detail.system.identityTitle') }}</h3>
           <dl class="agent-system__kv">
             <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.role') }}</dt><dd>{{ agentModeLabel(agent.mode, t) }}</dd></div>
-            <div class="agent-system__kv-row" data-testid="detail-identity-ipv4">
+            <div v-if="ipv4" class="agent-system__kv-row" data-testid="detail-identity-ipv4">
               <dt>IPv4</dt>
               <dd class="agent-system__copy">
                 <code class="agent-system__mono">{{ ipv4 || '—' }}</code>
@@ -30,7 +50,7 @@
                 />
               </dd>
             </div>
-            <div class="agent-system__kv-row" data-testid="detail-identity-ipv6">
+            <div v-if="ipv6" class="agent-system__kv-row" data-testid="detail-identity-ipv6">
               <dt>IPv6</dt>
               <dd class="agent-system__copy">
                 <code class="agent-system__mono">{{ ipv6 || '—' }}</code>
@@ -42,72 +62,75 @@
                 />
               </dd>
             </div>
-            <div class="agent-system__kv-row" data-testid="detail-identity-domain"><dt>{{ t('agents.detail.system.domain') }}</dt><dd>{{ agent.ddns_domain || '—' }}</dd></div>
-            <div class="agent-system__kv-row" data-testid="detail-identity-ddns-status">
+            <div v-if="agent.ddns_domain" class="agent-system__kv-row" data-testid="detail-identity-domain"><dt>{{ t('agents.detail.system.domain') }}</dt><dd>{{ agent.ddns_domain || '—' }}</dd></div>
+            <div v-if="agent.ddns_domain && ddnsBadge.label !== '—'" class="agent-system__kv-row" data-testid="detail-identity-ddns-status">
               <dt>{{ t('agents.detail.system.ddnsStatus') }}</dt>
-              <dd><BaseBadge :tone="ddnsBadge.tone" size="sm">{{ ddnsBadge.label }}</BaseBadge></dd>
+              <dd :class="{ 'is-danger': ddnsBadge.tone === 'danger' }">{{ ddnsBadge.label }}</dd>
             </div>
-            <div class="agent-system__kv-row"><dt>{{ t('agents.detail.system.lastSeen') }}</dt><dd>{{ formatDateTime(agent.last_seen_at) }}</dd></div>
+            <div v-if="agent.last_seen_at" class="agent-system__kv-row"><dt>{{ t('agents.detail.system.lastSeen') }}</dt><dd>{{ formatDateTime(agent.last_seen_at) }}</dd></div>
           </dl>
         </section>
       </div>
-    </SectionCard>
 
-    <SectionCard :title="t('agents.detail.capabilities.title')" heading-tag="h2" data-testid="detail-system-capabilities">
+      <details class="agent-system__more" data-testid="detail-system-capabilities">
+        <summary>{{ t('agents.detail.capabilities.title') }}<span class="i-ph-caret-down" aria-hidden="true" /></summary>
+        <dl class="agent-system__kv">
+          <div class="agent-system__kv-row">
+            <dt>{{ t('agents.detail.capabilities.coreForwarding') }}</dt>
+            <dd>{{ t('agents.detail.capabilities.supported') }}</dd>
+          </div>
+          <div class="agent-system__kv-row">
+            <dt>{{ t('agents.detail.capabilities.wasmPolicy') }}</dt>
+            <dd>{{ t('agents.detail.capabilities.supported') }}</dd>
+          </div>
+          <div class="agent-system__kv-row">
+            <dt>{{ t('agents.detail.capabilities.processPlugin') }}</dt>
+            <dd :class="{ 'is-warning': !linuxNode }">
+              {{ linuxNode ? t('agents.detail.capabilities.supported') : t('agents.detail.capabilities.linuxOnly') }}
+            </dd>
+          </div>
+          <div v-for="item in signatures" :key="item.label" class="agent-system__kv-row">
+            <dt>{{ item.label }}</dt>
+            <dd class="agent-system__copy">
+              <code class="agent-system__mono">{{ item.value }}</code>
+              <CopyButton :value="item.value" :label="t('agents.detail.system.copyValue', { name: item.label })" />
+            </dd>
+          </div>
+        </dl>
+      </details>
       <BaseCallout
         v-if="isWindowsNode"
         tone="warning"
         compact
         :title="t('agents.detail.capabilities.windowsSandboxTitle')"
-        class="agent-system__cap-callout"
         data-testid="detail-windows-sandbox-notice"
       >
         {{ t('agents.detail.capabilities.windowsSandboxDesc') }}
       </BaseCallout>
-      <dl class="agent-system__kv agent-system__kv--single">
-        <div class="agent-system__kv-row">
-          <dt>{{ t('agents.detail.capabilities.coreForwarding') }}</dt>
-          <dd><BaseBadge tone="success" size="sm">{{ t('agents.detail.capabilities.supported') }}</BaseBadge></dd>
-        </div>
-        <div class="agent-system__kv-row">
-          <dt>{{ t('agents.detail.capabilities.wasmPolicy') }}</dt>
-          <dd><BaseBadge tone="success" size="sm">{{ t('agents.detail.capabilities.supported') }}</BaseBadge></dd>
-        </div>
-        <div class="agent-system__kv-row">
-          <dt>{{ t('agents.detail.capabilities.processPlugin') }}</dt>
-          <dd>
-            <BaseBadge :tone="isWindowsNode ? 'warning' : 'success'" size="sm">
-              {{ isWindowsNode ? t('agents.detail.capabilities.linuxOnly') : t('agents.detail.capabilities.supported') }}
-            </BaseBadge>
-          </dd>
-        </div>
-      </dl>
-    </SectionCard>
-
-    <SectionCard :title="t('agents.detail.sections.syncEvents')" heading-tag="h2" data-testid="detail-sync-events">
-      <template #actions>
-        <BaseBadge :tone="syncTone" size="sm">{{ syncLabel }}</BaseBadge>
-      </template>
-      <dl class="agent-system__kv agent-system__kv--single">
-        <div class="agent-system__kv-row">
-          <dt>{{ t('agents.detail.sync.status') }}</dt>
-          <dd><BaseBadge :tone="syncTone" size="sm">{{ syncLabel }}</BaseBadge></dd>
-        </div>
-        <div class="agent-system__kv-row"><dt>{{ t('agents.detail.sync.message') }}</dt><dd class="agent-system__wrap">{{ agent.last_apply_message || '—' }}</dd></div>
-        <div class="agent-system__kv-row"><dt>{{ t('agents.detail.sync.time') }}</dt><dd>{{ formatDateTime(agent.last_apply_at) }}</dd></div>
-      </dl>
     </SectionCard>
 
     <SectionCard
       :title="t('agents.detail.sections.runtimeLogs')"
-      :description="runtimeLogsSubtitle"
       heading-tag="h2"
       data-testid="detail-runtime-logs-section"
     >
-      <div class="runtime-logs" data-testid="detail-runtime-logs-panel">
+      <template #actions>
+        <BaseButton
+          :to="{ path: '/logs', query: { tab: 'runtime', agent_id: agentId } }"
+          variant="ghost"
+          size="sm"
+          data-testid="detail-runtime-logs-all"
+        >
+          {{ t('agents.detail.runtimeLogs.openFull') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
+      <p v-if="nodeOffline" class="runtime-logs__empty" data-testid="detail-runtime-logs-offline">{{ t('agents.detail.runtimeLogs.offlineNotice') }}</p>
+      <div v-else class="runtime-logs" data-testid="detail-runtime-logs-panel" :aria-busy="loading">
         <form class="runtime-logs__toolbar" @submit.prevent="loadRuntimeLogs">
           <BaseSelect
             v-model="level"
+            :disabled="loading"
             class="runtime-logs__select"
             :options="levelOptions"
             :aria-label="t('agents.detail.runtimeLogs.levelAria')"
@@ -115,7 +138,8 @@
             @update:model-value="loadRuntimeLogs"
           />
           <input
-            v-model.trim="keyword"
+            v-model="keyword"
+            :disabled="loading"
             type="search"
             class="input-base runtime-logs__search"
             :aria-label="t('agents.detail.runtimeLogs.searchPlaceholder')"
@@ -125,7 +149,7 @@
           <BaseButton
             type="submit"
             variant="secondary"
-            :disabled="loading"
+            :loading="loading"
             data-testid="detail-runtime-logs-refresh"
           >
             {{ loading ? t('agents.detail.runtimeLogs.loading') : (loaded ? t('agents.detail.runtimeLogs.refresh') : t('agents.detail.runtimeLogs.fetch')) }}
@@ -134,34 +158,32 @@
 
         <BaseCallout v-if="offline" tone="warning" compact data-testid="detail-runtime-logs-offline">{{ offline }}</BaseCallout>
         <BaseCallout v-else-if="error" tone="danger" compact data-testid="detail-runtime-logs-error">{{ error }}</BaseCallout>
-        <div v-else-if="entries.length" class="runtime-logs__list" data-testid="detail-runtime-logs-list">
+        <p v-else-if="!logsEnabled" class="runtime-logs__empty" role="status">{{ t('agents.detail.runtimeLogs.disabled') }}</p>
+        <p v-else-if="loaded && !entries.length" class="runtime-logs__empty" role="status">{{ t('agents.detail.runtimeLogs.emptyLoaded') }}</p>
+        <p v-else-if="loaded" class="runtime-logs__count" role="status">{{ runtimeLogsSubtitle }}</p>
+        <div v-if="entries.length" tabindex="0" role="region" :aria-label="t('agents.detail.sections.runtimeLogs')" class="runtime-logs__list" data-testid="detail-runtime-logs-list">
           <div v-for="(entry, idx) in entries" :key="`${entry.timestamp}-${idx}`" class="runtime-logs__row">
             <span class="runtime-logs__time">{{ formatLogTime(entry.timestamp) }}</span>
-            <BaseBadge :tone="levelTone(entry.level)" size="sm">{{ (entry.level || 'info').toUpperCase() }}</BaseBadge>
+            <span :class="'is-' + levelTone(entry.level)">{{ (entry.level || 'info').toUpperCase() }}</span>
             <span class="runtime-logs__msg">{{ entry.message }}</span>
           </div>
         </div>
-        <p v-else class="runtime-logs__empty">
-          {{ loaded ? t('agents.detail.runtimeLogs.emptyLoaded') : t('agents.detail.runtimeLogs.emptyIdle') }}
-        </p>
       </div>
     </SectionCard>
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from '../../../i18n/index.js'
 import { fetchAgentRuntimeLogs } from '../../../api/logs'
 import { getAgentStatus } from '../../../utils/agentHelpers.js'
-import BaseBadge from '../../base/BaseBadge.vue'
 import BaseButton from '../../base/BaseButton.vue'
 import BaseCallout from '../../base/BaseCallout.vue'
 import BaseSelect from '../../base/BaseSelect.vue'
 import SectionCard from '../../base/SectionCard.vue'
 import CopyButton from '../../common/CopyButton.vue'
 import { agentModeLabel } from '../agentEdit.js'
-import { shortSha } from './agentDetailFormat.js'
 
 const props = defineProps({
   agent: { type: Object, required: true },
@@ -178,10 +200,29 @@ const props = defineProps({
 
 const { t, locale } = useI18n()
 
+const showSyncEvents = computed(() => Boolean(props.agent.last_apply_message || props.agent.last_apply_at ||
+  (props.agent.last_apply_status && props.agent.last_apply_status !== 'success')))
+
 const packageStatusLabel = computed(() => {
   if (props.packageStatus === 'aligned') return t('agents.detail.system.packageAligned')
   if (props.packageStatus === 'pending') return t('agents.detail.system.packagePending')
-  return '—'
+  return props.packageStatus || '—'
+})
+
+const platform = computed(() => {
+  const os = props.agent.runtime_package_platform || props.agent.platform || ''
+  const arch = props.agent.runtime_package_arch || ''
+  return !arch || os.includes(arch) ? os : [os, arch].filter(Boolean).join(' / ')
+})
+const linuxNode = computed(() => platform.value.toLowerCase().startsWith('linux'))
+const signatures = computed(() => {
+  const rows = []
+  const desired = props.agent.desired_package_sha256?.trim()
+  if (props.runningSha) rows.push({ label: t('agents.detail.system.runningSha'), value: props.runningSha })
+  if (desired && desired.toLowerCase() !== props.runningSha.toLowerCase()) {
+    rows.push({ label: t('agents.detail.system.desiredSha'), value: desired })
+  }
+  return rows
 })
 
 const isWindowsNode = computed(() => {
@@ -190,7 +231,8 @@ const isWindowsNode = computed(() => {
 })
 
 function formatDateTime(value) {
-  return value ? new Date(value).toLocaleString(locale.value) : '—'
+  const date = new Date(value)
+  return value && Number.isFinite(date.getTime()) ? date.toLocaleString(locale.value) : '—'
 }
 
 // ---- Runtime logs (fetched on demand through the task channel) ----
@@ -210,45 +252,49 @@ const levelOptions = computed(() => [
   { value: 'debug', label: 'DEBUG' },
 ])
 
-const runtimeLogsSubtitle = computed(() => {
-  if (offline.value) return t('agents.detail.runtimeLogs.subtitleOffline')
-  if (!loaded.value) return t('agents.detail.runtimeLogs.subtitleIdle')
-  return t('agents.detail.runtimeLogs.subtitleCount', { count: entries.value.length })
-})
+const nodeOffline = computed(() => !props.agent.is_local && getAgentStatus(props.agent) === 'offline')
+const logsEnabled = ref(true)
+const truncated = ref(false)
+const runtimeLogsSubtitle = computed(() => t(
+  truncated.value ? 'agents.detail.runtimeLogs.limited' : 'agents.detail.runtimeLogs.subtitleCount',
+  { count: entries.value.length }
+))
 
+let request = 0
+onBeforeUnmount(() => { request++ })
 watch(() => props.agentId, () => {
+  request++
+  level.value = ''
+  keyword.value = ''
   entries.value = []
-  loaded.value = false
-  error.value = ''
-  offline.value = ''
+  loading.value = loaded.value = false
+  logsEnabled.value = true
+  error.value = offline.value = ''
 })
 
 async function loadRuntimeLogs() {
-  if (!props.agentId) return
+  const id = props.agentId
+  if (!id || loading.value || nodeOffline.value) return
+  const run = ++request
   loading.value = true
-  error.value = ''
-  offline.value = ''
-  if (props.agent && !props.agent.is_local && getAgentStatus(props.agent) !== 'online') {
-    entries.value = []
-    loaded.value = true
-    offline.value = t('agents.detail.runtimeLogs.offlineNotice')
-    loading.value = false
-    return
-  }
+  error.value = offline.value = ''
   try {
-    const res = await fetchAgentRuntimeLogs(props.agentId, { level: level.value, q: keyword.value, limit: 200 })
-    entries.value = res.entries || []
+    const res = await fetchAgentRuntimeLogs(id, { level: level.value, q: keyword.value.trim(), limit: 200 })
+    if (run !== request || props.agentId !== id) return
+    logsEnabled.value = res.enabled !== false
+    entries.value = logsEnabled.value && Array.isArray(res.entries) ? res.entries : []
+    truncated.value = Boolean(res.truncated)
     loaded.value = true
   } catch (err) {
+    if (run !== request || props.agentId !== id) return
     entries.value = []
-    loaded.value = true
     if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
       offline.value = err?.serverMessage || t('agents.detail.runtimeLogs.offlineFallback')
     } else {
       error.value = err?.serverMessage || err?.message || t('agents.detail.runtimeLogs.errorFallback')
     }
   } finally {
-    loading.value = false
+    if (run === request) loading.value = false
   }
 }
 
@@ -275,153 +321,114 @@ function levelTone(value) {
 <style scoped>
 .agent-system {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
+  min-width: 0;
+  container-type: inline-size;
 }
 
-.agent-system__cap-callout {
-  margin-bottom: var(--space-3);
+.agent-system :deep(.section-block__header) { align-items: center; }
+.agent-system__sync :deep(.section-block__body:empty) { display: none; }
+.agent-system__time,
+.runtime-logs__count { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.agent-system__status { color: var(--color-text-secondary); font-size: var(--text-sm); font-weight: var(--font-medium); }
+.agent-system .is-danger { color: var(--color-danger-text); }
+.agent-system .is-warning { color: var(--color-warning-text); }
+
+.agent-system__message {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  max-height: 12rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .agent-system__groups {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-5);
+  gap: var(--space-5) var(--space-10);
 }
 
-.agent-system__group {
-  display: grid;
-  align-content: start;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.agent-system__group-title {
-  margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-}
-
-.agent-system__kv {
-  display: grid;
-  margin: 0;
-}
-
+.agent-system__group { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }
+.agent-system__group-title { margin: 0; color: var(--color-text-primary); font-size: var(--text-sm); font-weight: var(--font-semibold); }
+.agent-system__kv { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; gap: var(--space-1); }
 .agent-system__kv-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
-  min-height: 2.25rem;
-  padding: var(--space-1-5) 0;
-  border-bottom: 1px solid var(--color-border-subtle);
-  font-size: var(--text-sm);
-}
-
-.agent-system__kv-row:last-child {
-  border-bottom: 0;
-}
-
-.agent-system__kv-row dt {
-  flex-shrink: 0;
-  color: var(--color-text-secondary);
-}
-
-.agent-system__kv-row dd {
+  min-height: 1.75rem;
   min-width: 0;
-  margin: 0;
-  color: var(--color-text-primary);
-  font-weight: var(--font-medium);
-  text-align: right;
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 
-.agent-system__mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
+.agent-system__kv-row dt { min-width: 0; color: var(--color-text-secondary); }
+.agent-system__kv-row dd { min-width: 0; margin: 0; color: var(--color-text-primary); text-align: right; }
+.agent-system__mono { min-width: 0; color: inherit; font-family: var(--font-mono); font-size: var(--text-xs); }
+.agent-system__copy { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
 
-.agent-system__copy {
-  display: inline-flex;
+.agent-system__more > summary {
+  display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: 100%;
+  min-height: 2rem;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--color-primary);
+  list-style: none;
+  overflow-wrap: anywhere;
 }
-
-.agent-system__wrap {
-  white-space: pre-wrap;
-}
+.agent-system__more > summary::-webkit-details-marker { display: none; }
+.agent-system__more[open] > summary span { transform: rotate(180deg); }
+.agent-system__more .agent-system__kv { margin-top: var(--space-2); gap: var(--space-2); }
 
 .runtime-logs {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
-
-.runtime-logs__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.runtime-logs__select {
-  width: auto;
-  min-width: 8rem;
-}
-
-.runtime-logs__search {
-  flex: 1 1 12rem;
-  width: auto;
-}
-
+.runtime-logs__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.runtime-logs__select { width: 8rem; max-width: 100%; }
+.runtime-logs__search { flex: 1 1 12rem; min-width: 0; width: auto; }
 .runtime-logs__list {
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
   max-height: 24rem;
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   overflow-y: auto;
 }
-
 .runtime-logs__row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  line-height: 1.5;
-  word-break: break-word;
+  display: grid;
+  grid-template-columns: auto 3.25rem minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-1) var(--space-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
+.runtime-logs__time { color: var(--color-text-tertiary); }
+.runtime-logs__msg { color: var(--color-text-primary); white-space: pre-wrap; }
+.runtime-logs__count,
+.runtime-logs__empty { margin: 0; }
+.runtime-logs__empty { color: var(--color-text-secondary); font-size: var(--text-sm); }
 
-.runtime-logs__time {
-  flex-shrink: 0;
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
+@container (max-width: 42rem) {
+  .agent-system__groups { grid-template-columns: minmax(0, 1fr); }
+  .agent-system__more .agent-system__kv-row { grid-template-columns: minmax(0, 1fr) minmax(0, 40%); }
+  .agent-system__more .agent-system__kv-row:has(code) { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .agent-system__more .agent-system__copy { justify-content: space-between; text-align: left; }
 }
-
-.runtime-logs__msg {
-  flex: 1;
-  color: var(--color-text-primary);
-}
-
-.runtime-logs__empty {
-  margin: 0;
-  padding: var(--space-6) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
-  font-size: var(--text-sm);
-  text-align: center;
-}
-
-@media (max-width: 1023px) {
-  .agent-system__cap-callout {
-  margin-bottom: var(--space-3);
-}
-
-.agent-system__groups {
-    grid-template-columns: minmax(0, 1fr);
-  }
+@container (max-width: 32rem) {
+  .runtime-logs__search { flex-basis: 100%; order: -1; }
+  .runtime-logs__select { flex: 1 1 6.5rem; width: auto; }
+  .runtime-logs__row { grid-template-columns: auto 1fr; }
+  .runtime-logs__msg { grid-column: 1 / -1; }
 }
 </style>

@@ -18,7 +18,7 @@ export function serviceEntryAddress(service) {
   const end = service?.entry?.listen_port_end
   if (!start) return ''
   const portText = end && Number(end) > Number(start) ? `${start}-${end}` : String(start)
-  return `${protocol}://${host}:${portText}`
+  return `${protocol}://${hostPort(host, portText)}`
 }
 
 export function servicePrimary(service) {
@@ -39,7 +39,7 @@ export function serviceBackend(service) {
   const first = backends[0]
   let addr = ''
   if (first?.url) addr = String(first.url).trim()
-  else if (first?.host && first?.port) addr = `${first.host}:${first.port}`
+  else if (first?.host && first?.port) addr = hostPort(first.host, first.port)
   else if (first?.provider_id) addr = String(first.provider_id).trim()
   if (!addr) return ''
   return backends.length > 1 ? `${addr} +${backends.length - 1}` : addr
@@ -50,7 +50,7 @@ export function serviceStatus(service) {
   return service?.enabled === false ? 'disabled' : 'active'
 }
 
-// Roles this node plays for a service (entry / service side / retiring / deleting).
+// Roles this node plays for a service.
 export function serviceNodeRoles(service, agentId, t) {
   const id = String(agentId || '')
   const roles = new Set()
@@ -66,6 +66,9 @@ export function serviceNodeRoles(service, agentId, t) {
   }
   if (roles.has('service')) {
     result.push({ key: 'service', label: t('agents.detail.services.roleService'), tone: 'success' })
+  }
+  if (roles.has('relay')) {
+    result.push({ key: 'relay', label: t('agents.detail.services.roleRelay'), tone: 'neutral' })
   }
   if (roles.has('retiring')) {
     result.push({ key: 'retiring', label: t('agents.detail.services.roleRetiring'), tone: 'warning' })
@@ -145,7 +148,10 @@ function resolveListenerBindHosts(listener) {
 }
 
 function hostPort(host, port) {
-  if (host && port) return `${host}:${port}`
+  if (host && port) {
+    const address = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+    return `${address}:${port}`
+  }
   if (host) return host
   if (port) return `:${port}`
   return ''
@@ -289,7 +295,7 @@ export function quotaInputToBytes(value, unitValue) {
   const unit = QUOTA_UNITS.find((item) => item.value === unitValue)
   if (!Number.isFinite(number) || number < 0 || !unit) return undefined
   const bytes = number * unit.factor
-  if (!Number.isFinite(bytes) || bytes < 0) return undefined
+  if (!Number.isSafeInteger(Math.round(bytes)) || bytes < 0) return undefined
   return Math.round(bytes)
 }
 

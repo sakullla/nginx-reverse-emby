@@ -113,6 +113,11 @@ export function createHelpers({ page, theme, width, failures }) {
   // this browser context until changed, so scenarios should reset them;
   // prefer withMockFlags() which always does.
   async function setMockFlags(flags = {}, { reload = true, urlPath = '' } = {}) {
+    // A filtered run can start directly with an empty or healthy dashboard.
+    // about:blank has no storage origin until the first navigation.
+    if (page.url() === 'about:blank') {
+      await page.goto(baseURL + (urlPath || '/'), { waitUntil: 'domcontentloaded' })
+    }
     const active = Object.fromEntries(Object.entries(flags || {}).filter(([, value]) => value != null && value !== false))
     await page.evaluate(({ key, value }) => {
       if (value) localStorage.setItem(key, value)

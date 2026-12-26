@@ -20,6 +20,13 @@ export function serviceTimeContext(query = {}) {
   return result
 }
 
+export function serviceDetailLocation(id, tab, check) {
+  const location = { name: 'service-detail', params: { id: String(id) } }
+  if (tab) location.query = { tab }
+  if (tab === 'diagnostics' && check === 'client') location.query.check = check
+  return location
+}
+
 export function deliveryServiceLink(id, delivery) {
   const path = '/services/' + encodeURIComponent(id)
   const context = serviceTimeContext({ alert_at: delivery?.first_seen_at || delivery?.created_at })

@@ -1,12 +1,12 @@
 <template>
-  <header class="page-header" :class="{ 'page-header--compact': compact }">
+  <header class="page-header" :class="{ 'page-header--compact': compact, 'page-header--inline': inlineActions }">
     <div class="page-header__main">
       <div v-if="$slots.eyebrow || eyebrow" class="page-header__eyebrow">
         <slot name="eyebrow">{{ eyebrow }}</slot>
       </div>
       <div class="page-header__title-row">
         <slot name="leading" />
-        <h1 class="page-header__title">{{ title }}</h1>
+        <component :is="headingTag" class="page-header__title">{{ title }}</component>
         <slot name="badge" />
       </div>
       <p v-if="$slots.description || description" class="page-header__description">
@@ -23,9 +23,11 @@
 // primary actions. Longer explanations belong in an InfoTip or help link.
 defineProps({
   title: { type: String, required: true },
+  headingTag: { type: String, default: 'h1', validator: value => ['h1', 'h2', 'h3'].includes(value) },
   description: { type: String, default: '' },
   eyebrow: { type: String, default: '' },
   compact: { type: Boolean, default: false },
+  inlineActions: { type: Boolean, default: false },
 })
 </script>
 
@@ -34,6 +36,7 @@ defineProps({
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-4);
   margin-bottom: var(--space-5);
 }
@@ -73,13 +76,13 @@ defineProps({
 }
 
 .page-header--compact .page-header__title {
-  font-size: clamp(1.1875rem, 1.6vw, var(--text-2xl));
+  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
 }
 
 .page-header__description {
   margin: 0;
   max-width: 44rem;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-sm);
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -105,14 +108,14 @@ defineProps({
 
 @media (max-width: 640px) {
   .page-header {
-    flex-direction: column;
-    align-items: stretch;
+    flex-direction: row;
+    align-items: center;
     gap: var(--space-3);
     margin-bottom: var(--space-4);
   }
 
   .page-header__title {
-    font-size: var(--text-xl);
+    font-size: 1.25rem;
     white-space: normal;
   }
 
@@ -120,6 +123,21 @@ defineProps({
 
   .page-header__actions {
     justify-content: flex-start;
+  }
+
+  .page-header--inline:has(.page-header__actions) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .page-header--inline .page-header__main { display: contents; }
+  .page-header--inline .page-header__title-row { gap: var(--space-1-5); }
+  .page-header--inline .page-header__description,
+  .page-header--inline .page-header__meta { grid-column: 1 / -1; }
+  .page-header--inline .page-header__actions {
+    grid-area: 1 / 2;
+    gap: var(--space-1);
   }
 }
 </style>

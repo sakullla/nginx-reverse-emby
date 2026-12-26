@@ -1,5 +1,9 @@
 import { locale } from '../i18n/index.js'
 
+export function canDeleteAgent(agent) {
+  return Boolean(agent?.id) && !agent.is_local && agent.mode !== 'local'
+}
+
 export function isRevisionReportAckFailure(message) {
   const text = String(message || '').toLowerCase()
   return text.includes('/api/agent-revisions/') && text.includes('/report failed')
@@ -15,6 +19,14 @@ export function agentApplyFailed(agent) {
     if (lastApply <= current) return false
   }
   return true
+}
+
+// The server's online bucket excludes connected nodes with pending or failed sync.
+export function connectedAgentCount(counts) {
+  if (Number.isFinite(counts?.all) && Number.isFinite(counts?.offline)) {
+    return Math.max(0, counts.all - Math.max(0, counts.offline))
+  }
+  return Number.isFinite(counts?.online) ? counts.online : null
 }
 
 export function getAgentStatus(agent) {
@@ -110,6 +122,7 @@ export function getAgentEndpointDisplay(agent) {
 export function timeAgo(date) {
   if (!date) return '—'
   const seconds = Math.floor((Date.now() - new Date(date)) / 1000)
+  if (!Number.isFinite(seconds)) return '—'
   if (seconds < 60) return locale.value === 'en-US' ? 'Just now' : '刚刚'
   const m = Math.floor(seconds / 60)
   if (m < 60) return `${m}m`
@@ -122,6 +135,7 @@ export function timeAgoLong(date) {
   if (!date) return '—'
   const en = locale.value === 'en-US'
   const seconds = Math.floor((Date.now() - new Date(date)) / 1000)
+  if (!Number.isFinite(seconds)) return '—'
   if (seconds < 60) return en ? 'Just now' : '刚刚'
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return en ? `${minutes}m ago` : `${minutes} 分钟前`

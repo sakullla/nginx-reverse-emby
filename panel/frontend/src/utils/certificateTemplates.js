@@ -33,7 +33,9 @@ function getCertificateTags(certificate) {
 }
 
 export function isSystemRelayCA(certificate) {
-  return getCertificateTags(certificate).includes(SYSTEM_RELAY_CA_TAG)
+  return certificate?.usage === 'relay_ca'
+    || String(certificate?.domain || '').trim().toLowerCase() === '__relay-ca.internal'
+    || getCertificateTags(certificate).includes(SYSTEM_RELAY_CA_TAG)
 }
 
 export function isSystemManagedRelayListenerCertificate(certificate) {

@@ -2,8 +2,9 @@
 // Keeps formatting, traffic no-data rules, delete-impact computation and
 // connectivity hints deterministic and testable without Vue or transport.
 import { formatServiceProtocol, serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
-import { formatBytes } from '../../../utils/trafficStats.js'
-import { serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
+import { accountedBytes, agentTrafficBytes, formatBytes } from '../../../utils/trafficStats.js'
+import { nodeSyncState, serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
+import { safeChangeText } from '../editor/serviceDiff.js'
 
 export { serviceNeedsAttention }
 
@@ -63,7 +64,7 @@ const REDUNDANT_SERVICE_TAGS = new Set([
  * service name) so compact rows keep service names readable.
  */
 export function serviceDisplayTags(service = {}, max = 1) {
-  const raw = Array.isArray(service?.tags) ? service.tags.map(text).filter(Boolean) : []
+  const raw = Array.isArray(service?.tags) ? [...new Set(service.tags.map(text).filter(Boolean))] : []
   const lowerName = text(service?.name).toLowerCase()
   const filtered = raw.filter((tag) => {
     const lower = tag.toLowerCase()
@@ -140,12 +141,21 @@ export function serviceClientAddress(service = {}, agents = [], t) {
   const host = clientHost(wildcard ? agent?.public_host : listen)
   const start = Number(entry.listen_port) || 0
   const end = Number(entry.listen_port_end) || 0
-  const ports = end > start ? `${start}-${end}` : String(start)
+  if (!Number.isInteger(start) || start < 1 || start > 65535) return { display: '', copy: '', host: '' }
+  const ports = Number.isInteger(end) && end > start && end <= 65535 ? `${start}-${end}` : String(start)
   const copy = host && start ? `${host}:${ports}` : ''
   const fallback = t ? t('serviceCenter.guide.missingHost', { ports }) : ports
   const names = entry.listen_mode === 'tls_sni' && Array.isArray(entry.sni_hosts) ? entry.sni_hosts.filter(Boolean) : []
   const suffix = names.length ? ` (${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''})` : ''
-  return { display: (copy || fallback) + suffix, copy, host }
+  return { display: (copy || fallback) + suffix, copy, host, ports }
+}
+
+// List and search shortcuts may copy the port alone. Never use this value
+// as a working client URL or for a connectivity check.
+export function serviceListAccess(service, agents) {
+  const address = serviceClientAddress(service, agents)
+  if (!address.copy && address.ports) return { ...address, copy: address.ports, portOnly: true }
+  return address
 }
 
 export function serviceCertificateRoute(service, timeContext = {}) {
@@ -158,22 +168,24 @@ export function serviceAgentRoute(service, id) {
   return `/agents/${encodeURIComponent(id)}?service_id=${encodeURIComponent(service.id)}`
 }
 
+export function serviceBackendLabel(backend, t) {
+  if (!backend || typeof backend !== 'object') return ''
+  if (backend.kind === 'plugin_provider' || backend.plugin_provider) {
+    const provider = backend.plugin_provider || {}
+    const name = text(provider.provider_id) || (t ? t('serviceCenter.common.pluginBackend') : 'Plugin')
+    const instance = text(provider.instance_id)
+    return instance ? `${name} · ${instance}` : name
+  }
+  if (text(backend.url)) return safeChangeText(backend.url)
+  const host = text(backend.host)
+  if (!host || !backend.port) return host
+  const address = host.includes(':') ? `[${host.replace(/^\[|\]$/g, '')}]` : host
+  return `${address}:${backend.port}`
+}
+
 export function serviceBackendLabels(service = {}, t) {
   const backends = Array.isArray(service?.backends) ? service.backends : []
-  return backends.map((backend) => {
-    if (!backend || typeof backend !== 'object') return ''
-    if (backend.kind === 'plugin_provider' || backend.plugin_provider) {
-      const provider = backend.plugin_provider || {}
-      const name = text(provider.provider_id) || (t ? t('serviceCenter.common.pluginBackend') : 'Plugin')
-      const instance = text(provider.instance_id)
-      return instance ? `${name} · ${instance}` : name
-    }
-    if (text(backend.url)) return text(backend.url)
-    if (text(backend.host)) {
-      return backend.port ? `${text(backend.host)}:${backend.port}` : text(backend.host)
-    }
-    return ''
-  }).filter(Boolean)
+  return backends.map(backend => serviceBackendLabel(backend, t)).filter(Boolean)
 }
 
 export function serviceBackendsSummary(service = {}, t) {
@@ -183,7 +195,12 @@ export function serviceBackendsSummary(service = {}, t) {
   const labels = serviceBackendLabels(service, t)
   if (!labels.length) return t('serviceCenter.common.noBackend')
   if (labels.length === 1) return labels[0]
-  return t('serviceCenter.guide.backendCounts', serviceBackendCounts(service))
+  const { healthy, failed, unknown } = serviceBackendCounts(service)
+  const statuses = []
+  if (failed) statuses.push(t('serviceCenter.guide.failedCount', { count: failed }))
+  if (unknown) statuses.push(t('serviceCenter.guide.unknownCount', { count: unknown }))
+  if (healthy) statuses.push(t('serviceCenter.guide.healthyCount', { count: healthy }))
+  return statuses.join(' · ') || t('serviceCenter.guide.unknownCount', { count: labels.length })
 }
 
 export function findAgentName(agentId, agents = []) {
@@ -389,7 +406,7 @@ export function formatServiceTimestamp(iso, localeValue = 'zh-CN') {
 
 /**
  * Strictly distinguish missing/disabled traffic from a real 0-byte bucket (R10).
- * Returns null when traffic stats are globally disabled.
+ * Preserve missing directions when only a partial report is available.
  */
 export function resolveServiceTrafficState(rawSummary, serviceId, { enabled = true } = {}) {
   if (!enabled) return { state: 'disabled', bucket: null, nodeTotal: 0 }
@@ -398,29 +415,24 @@ export function resolveServiceTrafficState(rawSummary, serviceId, { enabled = tr
   }
   const buckets = Array.isArray(rawSummary.services) ? rawSummary.services : []
   const found = buckets.find((item) => String(item?.scope_id) === String(serviceId))
-  if (!found) {
-    return { state: 'no_data', bucket: null, nodeTotal: Number(rawSummary.used_bytes) || 0 }
+  const nodeTotal = agentTrafficBytes(rawSummary)
+  const bytes = value => text(value) && Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : null
+  const rx = bytes(found?.rx_bytes)
+  const tx = bytes(found?.tx_bytes)
+  const accounted = bytes(found?.accounted_bytes)
+  if (rx == null && tx == null && accounted == null) return { state: 'no_data', bucket: null, nodeTotal }
+
+  const bucket = { rx_bytes: rx, tx_bytes: tx, accounted_bytes: accounted }
+  const direction = rawSummary.policy?.direction || rawSummary.direction || 'both'
+  if (accounted == null && (rx != null || direction === 'tx') && (tx != null || direction === 'rx')) {
+    bucket.accounted_bytes = accountedBytes(bucket, direction)
   }
-  const rx = Number(found.rx_bytes)
-  const tx = Number(found.tx_bytes)
-  const accounted = Number(found.accounted_bytes)
-  const hasAny = Number.isFinite(accounted) || Number.isFinite(rx) || Number.isFinite(tx)
-  if (!hasAny) {
-    return { state: 'no_data', bucket: null, nodeTotal: Number(rawSummary.used_bytes) || 0 }
-  }
-  const rxBytes = Number.isFinite(rx) ? Math.max(0, rx) : 0
-  const txBytes = Number.isFinite(tx) ? Math.max(0, tx) : 0
-  const accountedBytes = Number.isFinite(accounted) ? Math.max(0, accounted) : rxBytes + txBytes
-  return {
-    state: 'ready',
-    bucket: { rx_bytes: rxBytes, tx_bytes: txBytes, accounted_bytes: accountedBytes },
-    nodeTotal: Number(rawSummary.used_bytes) || 0
-  }
+  return { state: 'ready', bucket, nodeTotal }
 }
 
 export function formatTrafficDisplay(trafficState, t) {
   if (!trafficState || trafficState.state === 'disabled') return ''
-  if (trafficState.state !== 'ready' || !trafficState.bucket) return t('serviceCenter.traffic.noData')
+  if (trafficState.state !== 'ready' || trafficState.bucket?.accounted_bytes == null) return t('serviceCenter.traffic.noData')
   return formatBytes(trafficState.bucket.accounted_bytes)
 }
 
@@ -465,7 +477,7 @@ export function serviceGuidance(service, t, locale) {
   if (cert.state === 'error' || (cert.state === 'ready' && daysUntil(cert.expiry) < 0)) return guide('certError', 'danger')
   if (cutover?.last_error) return guide('cutoverError', 'danger')
   if (status === 'failed' || status === 'blocked') return guide('failure', 'danger')
-  const waiting = nodes.find(n => n.state === 'pending')
+  const waiting = nodes.find(n => nodeSyncState(n) === 'pending')
   if (waiting) return guide('waiting', 'info', { node: waiting.name || waiting.agent_id })
   if (cert.state === 'pending') return guide('certificate', 'info')
   if (service.health?.unhealthy) return guide('backendHealth', 'danger', { count: service.health.unhealthy })
@@ -494,11 +506,31 @@ export function serviceGuidance(service, t, locale) {
   return guide('unverified', 'info')
 }
 
+// Only offer client verification after the current configuration has taken effect.
+// The setup guide and the publish result must agree, even on partial API responses.
+export function servicePublicationState(service, t, locale) {
+  const guide = serviceGuidance(service, t, locale)
+  if (!['confirmed', 'unverified', 'stale'].includes(guide.key)) return { guide, ready: false }
+  if (service.listen_error) {
+    return {
+      guide: { key: 'failure', tone: 'danger', title: t('serviceCenter.guide.failureTitle'), text: t('serviceCenter.guide.failureBody') },
+      ready: false
+    }
+  }
+  if (serviceCertificateInfo(service, t).state === 'unknown' || service.nodes?.some(node => nodeSyncState(node) !== 'applied')) {
+    return {
+      guide: { key: 'unknown', tone: 'info', title: t('serviceCenter.guide.unknownTitle'), text: t('serviceCenter.guide.unknownBody') },
+      ready: false
+    }
+  }
+  return { guide, ready: true }
+}
+
 export function serviceAttentionSummary(service = {}, t) {
   if (!service) return null
   const guide = serviceGuidance(service, t)
-  const notice = (key, label, reason = guide.title) => ({
-    tone: guide.tone, reason, action: key ? { key, label: t(label) } : null
+  const notice = (key, label, reason = guide.title, tab = '') => ({
+    tone: guide.tone, reason, action: key ? { key, label: t(label), ...(tab ? { tab } : {}) } : null
   })
   switch (guide.key) {
     case 'upgrade':
@@ -523,7 +555,7 @@ export function serviceAttentionSummary(service = {}, t) {
       return notice('detail', 'serviceWizard.actions.viewService', guide.text)
     case 'backendHealth':
     case 'backendUnknown':
-      return notice('detail', 'serviceCenter.detail.tabs.diagnostics', guide.text)
+      return notice('detail', 'serviceCenter.detail.tabs.diagnostics', guide.title, 'diagnostics')
     case 'timeout':
     case 'partial':
     case 'probe':
@@ -569,6 +601,12 @@ export function serviceCheckTone(check = {}) {
   if (status === 'blocked') return 'warning'
   if (status === 'pending' || status === 'http_status') return 'primary'
   return 'neutral'
+}
+
+export function serviceCanDiagnose(service) {
+  if (!service?.id || service.enabled === false || service.deletion?.pending || ['disabled', 'deleting'].includes(service.status)) return false
+  if (service.kind === 'web') return true
+  return service.kind === 'port' && ['tcp', 'tcp_udp'].includes(text(service.entry?.protocol).toLowerCase())
 }
 
 export function serviceConnectivityCommand(service = {}, agents = []) {

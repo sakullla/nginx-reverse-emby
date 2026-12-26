@@ -407,12 +407,17 @@ export const steps = [
     order: 610,
     async run({ page, L, capture, open, closeDialog }) {
       await open('/pki', L('内部 PKI', 'Internal PKI'))
+      await page.locator('[data-test="identity-row"]').first().waitFor()
+      await capture('pki')
+      await page.locator('[data-test="pki-tab-trust"]').click()
       const enableMigration = page.getByRole('button', { name: L('启用自动迁移', 'Enable Auto Migration') })
       await enableMigration.waitFor()
-      await capture('pki')
+      await capture('pki-trust')
       await enableMigration.click()
       await page.getByText(L('正在验证链路', 'Verifying Links'), { exact: true }).waitFor()
+      await page.locator('[data-test="authority-row"] summary').first().click()
       await capture('pki-automatic-migration')
+      await page.locator('[data-test="pki-tab-identities"]').click()
 
       const firstIdentity = page.locator('[data-test="identity-row"]').first()
       await firstIdentity.scrollIntoViewIfNeeded()
@@ -423,13 +428,24 @@ export const steps = [
       await details.focus()
       await page.keyboard.press('Enter')
       await page.locator('[data-test="identity-inspect"]').getByRole('dialog').or(page.getByRole('dialog')).first().waitFor()
+      await page.locator('.identity-inspect summary').click()
       await capture('pki-identity-inspect')
-      await closeDialog()
-
-      await page.locator('[data-test="identity-revoke"]').first().click()
+      await page.locator('[data-test="identity-revoke"]').click()
       await page.locator('[data-test="action-reason"]').waitFor()
       await capture('pki-action-dialog')
       await closeDialog()
+
+      await page.locator('[data-test="pki-tab-audit"]').click()
+      await page.locator('[data-test="event-row"] summary').first().click()
+      await capture('pki-audit')
+      await openFilters(page)
+      await capture('pki-audit-filters')
+      await closeFilters(page)
+      await page.locator('[data-test="pki-tab-backup"]').click()
+      await page.locator('[data-test="export-passphrase"]').waitFor()
+      await capture('pki-backup')
+      await page.locator('[data-test="pki-backup-mode"] [data-value="import"]').click()
+      await capture('pki-restore')
     }
   },
   {
@@ -477,8 +493,12 @@ export const steps = [
       await page.getByRole('button', { name: L('新建监听器', 'New Listener') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('relays-create')
-      await page.getByText(L('监听证书来源', 'Listener Certificate Source'), { exact: true }).scrollIntoViewIfNeeded()
+      await page.locator('[data-test="relay-form-transport-section"] .workbench-section__trigger').click()
+      await page.getByRole('button', { name: L('传输协议', 'Transport'), exact: true }).last().scrollIntoViewIfNeeded()
       await capture('relays-transport')
+      await page.locator('[data-test="relay-form-trust-section"] .workbench-section__trigger').click()
+      await page.getByText(L('监听证书来源', 'Listener Certificate Source'), { exact: true }).scrollIntoViewIfNeeded()
+      await capture('relays-trust')
       await closeDialog()
 
       await open('/relay-listeners?search=no-such-listener', L('没有匹配的 Relay 监听器', 'No matching Relay listeners'))
@@ -493,12 +513,12 @@ export const steps = [
       await page.locator('[data-testid="egress-card"]').first().waitFor()
       await capture('egress')
 
-      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '.settings-egress__btn:not(.settings-egress__btn--danger)', 'edit', capture, 'egress-row-menu')
+      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '[data-testid="egress-row-edit"]', 'edit', capture, 'egress-row-menu')
       await page.getByRole('dialog').waitFor()
       await capture('egress-edit')
       await closeDialog()
 
-      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '.settings-egress__btn--danger', 'delete', capture)
+      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '[data-testid="egress-row-delete"]', 'delete', capture)
       await page.locator('.delete-dialog').waitFor()
       await capture('egress-delete')
       await closeDeleteDialog(page)

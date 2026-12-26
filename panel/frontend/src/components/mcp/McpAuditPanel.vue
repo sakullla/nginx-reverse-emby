@@ -1,63 +1,59 @@
 <template>
-  <SectionCard
-    :title="t('mcpCenter.audit.title')"
-    :description="t('mcpCenter.audit.description')"
-    data-testid="mcp-audit-panel"
-  >
-    <div class="mcp-audit">
-      <BaseCallout v-if="settings && !settings.enabled" tone="info" compact>
-        {{ t('mcpCenter.audit.disabledNote') }}
-      </BaseCallout>
-
-      <form class="mcp-audit__filters" @submit.prevent="submitSearch">
-        <div class="mcp-audit__filter-grid">
-          <div class="mcp-audit__field">
-            <label class="mcp-audit__label">{{ t('mcpCenter.audit.clientLabel') }}</label>
-            <BaseSelect
-              :model-value="clientSelectValue"
-              :options="clientOptions"
-              size="sm"
-              :aria-label="t('mcpCenter.audit.clientLabel')"
-              data-testid="mcp-query-client_id-select"
-              @update:model-value="onClientSelect"
-            />
-            <BaseInput
-              v-if="manualClientMode"
-              :model-value="filters.client_id"
-              size="sm"
-              mono
-              :placeholder="t('mcpCenter.audit.manualClientPlaceholder')"
-              data-testid="mcp-query-client_id"
-              @update:model-value="updateFilter('client_id', $event)"
-            />
-          </div>
-
-          <div class="mcp-audit__field">
-            <label class="mcp-audit__label">{{ t('mcpCenter.audit.serviceIdLabel') }}</label>
-            <BaseInput
-              :model-value="filters.service_id"
-              size="sm"
-              mono
-              :placeholder="t('mcpCenter.audit.serviceIdPlaceholder')"
-              data-testid="mcp-query-service_id"
-              @update:model-value="updateFilter('service_id', $event)"
-            />
-          </div>
-
-          <div class="mcp-audit__field">
-            <label class="mcp-audit__label">{{ t('mcpCenter.audit.operationIdLabel') }}</label>
-            <BaseInput
-              :model-value="filters.operation_id"
-              size="sm"
-              mono
-              :placeholder="t('mcpCenter.audit.operationIdPlaceholder')"
-              data-testid="mcp-query-operation_id"
-              @update:model-value="updateFilter('operation_id', $event)"
-            />
-          </div>
-
-          <div class="mcp-audit__field">
-            <label class="mcp-audit__label">{{ t('mcpCenter.audit.actionLabel') }}</label>
+  <div class="mcp-audit" data-testid="mcp-audit-panel">
+    <p v-if="settings && !settings.enabled" class="audit-note">{{ t('mcpCenter.audit.disabledNote') }}</p>
+    <form class="audit-form" novalidate @submit.prevent="submitSearch">
+      <div class="audit-search">
+        <BaseSelect
+          :model-value="clientSelectValue"
+          :options="clientOptions"
+          :aria-label="t('mcpCenter.audit.clientLabel')"
+          data-testid="mcp-query-client_id-select"
+          @update:model-value="onClientSelect"
+        />
+        <BaseInput
+          :model-value="filters.operation_id"
+          input-type="search"
+          :aria-label="t('mcpCenter.audit.operationIdLabel')"
+          :placeholder="t('mcpCenter.audit.operationIdLabel')"
+          data-testid="mcp-query-operation_id"
+          @update:model-value="updateFilter('operation_id', $event)"
+        />
+        <BaseButton
+          variant="ghost"
+          :aria-expanded="advanced"
+          data-testid="mcp-audit-filter-toggle"
+          @click="advanced = !advanced"
+        >
+          <span class="i-ph-funnel" aria-hidden="true"></span>
+          {{ t('mcpCenter.audit.filters') }}
+          <span v-if="extraCount">({{ extraCount }})</span>
+        </BaseButton>
+        <BaseButton type="submit" variant="secondary" :loading="searching" data-testid="mcp-audit-search">
+          {{ t('mcpCenter.audit.searchBtn') }}
+        </BaseButton>
+      </div>
+      <BaseInput
+        v-if="manualClientMode"
+        :model-value="filters.client_id"
+        :aria-label="t('mcpCenter.audit.manualClientOption')"
+        :placeholder="t('mcpCenter.audit.manualClientPlaceholder')"
+        mono
+        data-testid="mcp-query-client_id"
+        @update:model-value="updateFilter('client_id', $event)"
+      />
+      <div v-show="advanced" class="filter-panel">
+        <div class="filter-grid">
+          <BaseInput
+            :model-value="filters.service_id"
+            size="sm"
+            :label="t('mcpCenter.audit.serviceIdLabel')"
+            inputmode="numeric"
+            :placeholder="t('mcpCenter.audit.serviceIdPlaceholder')"
+            data-testid="mcp-query-service_id"
+            @update:model-value="updateFilter('service_id', $event)"
+          />
+          <div class="audit-field">
+            <span>{{ t('mcpCenter.audit.actionLabel') }}</span>
             <BaseSelect
               :model-value="filters.action || ''"
               :options="actionOptions"
@@ -67,9 +63,8 @@
               @update:model-value="updateFilter('action', $event)"
             />
           </div>
-
-          <div class="mcp-audit__field">
-            <label class="mcp-audit__label">{{ t('mcpCenter.audit.statusLabel') }}</label>
+          <div class="audit-field">
+            <span>{{ t('mcpCenter.audit.statusLabel') }}</span>
             <BaseSelect
               :model-value="filters.status || ''"
               :options="statusOptions"
@@ -80,150 +75,94 @@
             />
           </div>
         </div>
-
-        <div class="mcp-audit__time-row">
-          <div class="mcp-audit__time-presets">
-            <span class="mcp-audit__label">{{ t('mcpCenter.audit.timeRangeLabel') }}</span>
-            <BaseSegmented
-              :model-value="timePreset"
-              :options="timePresetOptions"
-              size="sm"
-              :aria-label="t('mcpCenter.audit.timeRangeLabel')"
-              data-testid="mcp-audit-time-presets"
-              @update:model-value="selectTimePreset"
-            />
-          </div>
-
-          <div class="mcp-audit__filter-actions">
-            <BaseButton type="button" size="sm" variant="ghost" :disabled="searching" @click="resetFilters">
-              {{ t('mcpCenter.audit.resetBtn') }}
-            </BaseButton>
-            <BaseButton type="submit" size="sm" variant="secondary" :loading="searching" data-testid="mcp-audit-search">
-              {{ t('mcpCenter.audit.searchBtn') }}
-            </BaseButton>
-          </div>
-        </div>
-
-        <div v-if="timePreset === 'custom'" class="mcp-audit__custom-time">
-          <label class="mcp-audit__field">
-            <span class="mcp-audit__label">{{ t('mcpCenter.audit.fromLabel') }}</span>
+        <BaseSegmented
+          :model-value="timePreset"
+          :options="timePresetOptions"
+          size="sm"
+          :aria-label="t('mcpCenter.audit.timeRangeLabel')"
+          data-testid="mcp-audit-time-presets"
+          @update:model-value="selectTimePreset"
+        />
+        <div v-if="timePreset === 'custom'" class="custom-time">
+          <label v-for="field in ['from', 'to']" :key="field" class="audit-field">
+            {{ t('mcpCenter.audit.' + field + 'Label') }}
             <input
-              class="mcp-audit__datetime"
               type="datetime-local"
-              :value="filters.from || ''"
-              data-testid="mcp-query-from"
-              @input="updateFilter('from', $event.target.value)"
-            />
-          </label>
-          <label class="mcp-audit__field">
-            <span class="mcp-audit__label">{{ t('mcpCenter.audit.toLabel') }}</span>
-            <input
-              class="mcp-audit__datetime"
-              type="datetime-local"
-              :value="filters.to || ''"
-              data-testid="mcp-query-to"
-              @input="updateFilter('to', $event.target.value)"
-            />
+              :value="filters[field] || ''"
+              :data-testid="'mcp-query-' + field"
+              @input="updateFilter(field, $event.target.value)"
+            >
           </label>
         </div>
-      </form>
-
-      <BaseCallout v-if="validationError || error" tone="danger" compact live>
-        {{ validationError || error }}
-      </BaseCallout>
-
-      <div class="mcp-audit__bar">
-        <span class="mcp-audit__summary">
-          {{ t('mcpCenter.audit.totalResults', { total }) }} · {{ t('mcpCenter.audit.pageInfo', { page, totalPages }) }}
-        </span>
-        <div class="mcp-audit__pager">
-          <BaseButton
-            size="sm"
-            variant="ghost"
-            :disabled="page <= 1 || searching"
-            data-testid="mcp-audit-prev"
-            @click="$emit('page', page - 1)"
-          >
-            {{ t('mcpCenter.audit.prev') }}
-          </BaseButton>
-          <BaseButton
-            size="sm"
-            variant="ghost"
-            :disabled="page >= totalPages || searching"
-            data-testid="mcp-audit-next"
-            @click="$emit('page', page + 1)"
-          >
-            {{ t('mcpCenter.audit.next') }}
-          </BaseButton>
-        </div>
       </div>
-
-      <div v-if="records.length" class="mcp-audit__list">
-        <article
-          v-for="item in records"
-          :key="item.id || `${item.created_at}-${item.client_id}-${item.tool}`"
-          class="mcp-audit__row"
-          :data-testid="'mcp-audit-row-' + (item.id || item.receipt_id || item.action)"
-        >
-          <div class="mcp-audit__row-main" role="button" tabindex="0" @click="selectedRecord = item" @keydown.enter="selectedRecord = item" @keydown.space.prevent="selectedRecord = item">
-            <div class="mcp-audit__row-head">
-              <code class="mcp-audit__tool">{{ item.tool || item.action }}</code>
-              <BaseBadge :tone="statusTone(item.status)" dot size="sm">{{ item.status || '—' }}</BaseBadge>
-              <BaseBadge v-if="item.decision" :tone="item.decision === 'denied' ? 'danger' : 'neutral'" size="sm">
-                {{ item.decision }}
-              </BaseBadge>
-              <span class="mcp-audit__time">{{ formatDate(item.created_at) }}</span>
-            </div>
-
-            <div class="mcp-audit__row-meta">
-              <span v-if="item.client_id">{{ formatClient(item.client_id) }}</span>
-              <span v-if="item.actor_id">{{ item.actor_id }}</span>
-              <code v-if="item.receipt_id">{{ item.receipt_id }}</code>
-              <code v-else-if="item.operation_id">{{ item.operation_id }}</code>
-              <span v-if="item.fields">{{ item.fields }}</span>
-            </div>
-
-            <div v-if="item.before || item.after" class="mcp-audit__diff-inline">
-              <code>{{ item.before || '—' }} → {{ item.after || '—' }}</code>
-            </div>
-          </div>
-
-          <div class="mcp-audit__row-actions">
-            <BaseButton
-              size="sm"
-              variant="secondary"
-              data-testid="mcp-audit-inspect"
-              @click="selectedRecord = item"
-            >
-              {{ t('mcpCenter.audit.viewDetail') }}
-            </BaseButton>
-            <BaseButton
-              v-if="item.service_id"
-              size="sm"
-              variant="ghost"
-              :to="{ name: 'service-detail', params: { id: String(item.service_id) }, query: { tab: 'history' } }"
-            >
-              #{{ item.service_id }} · {{ t('mcpCenter.audit.restoreShort') }}
-            </BaseButton>
-          </div>
-        </article>
+      <div v-if="hasFilters || advanced" class="filter-footer">
+        <span v-if="validationError" role="alert">{{ validationError }}</span>
+        <BaseButton size="sm" variant="ghost" data-testid="mcp-audit-reset" @click="resetFilters">{{ t('mcpCenter.audit.resetBtn') }}</BaseButton>
       </div>
-      <EmptyState v-else :title="t('mcpCenter.audit.empty')" compact />
+    </form>
+
+    <div v-if="error" class="audit-error" role="alert">
+      {{ error }}
+      <BaseButton size="sm" variant="ghost" :loading="searching" @click="submitSearch">{{ t('common.retry') }}</BaseButton>
     </div>
+    <SkeletonList v-else-if="searching" :count="3" />
+    <div v-else-if="records.length" class="audit-rows">
+      <article
+        v-for="item in records"
+        :key="item.id || [item.created_at, item.client_id, item.tool].join('-')"
+        class="audit-row"
+        :data-testid="'mcp-audit-row-' + (item.id || item.receipt_id || item.action)"
+      >
+        <button type="button" class="audit-record" data-testid="mcp-audit-inspect" @click="selectedRecord = item">
+          <span class="audit-line">
+            <strong>{{ item.tool || actionLabel(item.action) }}</strong>
+            <span :data-tone="auditStatusTone(item.status)" :title="item.status">{{ auditStatusLabel(item.status, t) }}</span>
+            <span v-if="item.decision === 'denied' && item.status !== 'permission_denied'" data-tone="danger">
+              {{ t('mcpCenter.audit.denied') }}
+            </span>
+          </span>
+          <span class="audit-subject">
+            {{ [clientNameMap[item.client_id] || item.client_id, item.actor_id].filter(Boolean).join(' · ') }}
+          </span>
+          <time :datetime="item.created_at">{{ formatDate(item.created_at) }}</time>
+          <span class="i-ph-caret-right" aria-hidden="true"></span>
+        </button>
+        <BaseButton
+          v-if="item.service_id"
+          size="sm"
+          variant="ghost"
+          :to="{ name: 'service-detail', params: { id: String(item.service_id) }, query: { tab: 'history' } }"
+          :title="t('mcpCenter.audit.restoreShort')"
+        >
+          #{{ item.service_id }}
+          <span class="i-ph-arrow-up-right" aria-hidden="true"></span>
+        </BaseButton>
+      </article>
+    </div>
+    <p v-else class="audit-note" role="status">{{ t('mcpCenter.audit.empty') }}</p>
 
+    <div v-if="totalPages > 1 && !error" class="audit-pager">
+      <span>{{ t('mcpCenter.audit.totalResults', { total }) }} · {{ t('mcpCenter.audit.pageInfo', { page, totalPages }) }}</span>
+      <BaseButton size="sm" variant="ghost" :disabled="page <= 1 || searching" data-testid="mcp-audit-prev" @click="$emit('page', page - 1)">
+        {{ t('mcpCenter.audit.prev') }}
+      </BaseButton>
+      <BaseButton size="sm" variant="ghost" :disabled="page >= totalPages || searching" data-testid="mcp-audit-next" @click="$emit('page', page + 1)">
+        {{ t('mcpCenter.audit.next') }}
+      </BaseButton>
+    </div>
     <McpAuditDetailDrawer
       :record="selectedRecord"
       :client-name-map="clientNameMap"
       @close="selectedRecord = null"
     />
-  </SectionCard>
+  </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, BaseInput, BaseSegmented, BaseSelect, EmptyState, SectionCard } from '../base'
+import { BaseButton, BaseInput, BaseSegmented, BaseSelect, SkeletonList } from '../base'
 import { useI18n } from '../../i18n'
-import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, AUDIT_STATUS_KEYS, auditStatusTone, localTime } from '../settings/mcpModel'
+import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, AUDIT_STATUS_KEYS, auditStatusLabel, auditStatusTone, localTime } from '../settings/mcpModel'
 import McpAuditDetailDrawer from './McpAuditDetailDrawer.vue'
 
 const MANUAL_CLIENT = '__manual__'
@@ -244,6 +183,12 @@ const props = defineProps({
 const emit = defineEmits(['update:filters', 'search', 'page', 'reset'])
 
 const { t, locale } = useI18n()
+const advanced = ref(false)
+const extraCount = computed(() => {
+  const filters = props.filters
+  return [filters.service_id, filters.action, filters.status, filters.from || filters.to].filter(Boolean).length
+})
+const hasFilters = computed(() => Object.values(props.filters).some(Boolean) || manualClientSelected.value)
 const timePreset = ref('all')
 const manualClientSelected = ref(false)
 const validationError = ref('')
@@ -252,7 +197,7 @@ const selectedRecord = ref(null)
 const totalPages = computed(() => Math.max(1, Math.ceil((props.total || 0) / props.pageSize)))
 
 const clientNameMap = computed(() => {
-  const map = {}
+  const map = Object.create(null)
   for (const client of props.clients) {
     if (client?.id) map[client.id] = client.name || client.id
   }
@@ -269,6 +214,12 @@ const clientSelectValue = computed(() => {
   if (manualClientMode.value) return MANUAL_CLIENT
   return props.filters.client_id || ''
 })
+
+function actionLabel(key) {
+  if (ACTION_KEYS.includes(key)) return t('mcpCenter.actions.' + key)
+  if (AUDIT_ADMIN_ACTION_KEYS.includes(key)) return t('mcpCenter.audit.adminActions.' + key)
+  return key || '—'
+}
 
 const clientOptions = computed(() => [
   { value: '', label: t('mcpCenter.audit.allClients') },
@@ -316,10 +267,15 @@ function onClientSelect(value) {
   validationError.value = ''
   if (value === MANUAL_CLIENT) {
     manualClientSelected.value = true
+    emit('update:filters', { ...props.filters, client_id: '' })
     return
   }
   manualClientSelected.value = false
-  emit('update:filters', { ...props.filters, client_id: value })
+  const next = { ...props.filters, client_id: value }
+  emit('update:filters', next)
+  validationError.value = validateFilters(next)
+  if (validationError.value) advanced.value = true
+  else emit('search', next)
 }
 
 watch(
@@ -336,6 +292,7 @@ watch(
   () => {
     validationError.value = ''
     timePreset.value = 'all'
+    advanced.value = false
     manualClientSelected.value = false
   }
 )
@@ -366,6 +323,9 @@ function validateFilters(current) {
   if (sid && (!/^[1-9]\d*$/.test(sid) || !Number.isSafeInteger(Number(sid)))) {
     return t('mcpCenter.errors.invalidAuditServiceId')
   }
+  if ([current.from, current.to].some(value => value && !Number.isFinite(Date.parse(value)))) {
+    return t('mcpCenter.errors.invalidAuditDate')
+  }
   if (current.from && current.to && new Date(current.from) > new Date(current.to)) {
     return t('mcpCenter.errors.invalidAuditTimeRange')
   }
@@ -374,7 +334,10 @@ function validateFilters(current) {
 
 function submitSearch() {
   validationError.value = validateFilters(props.filters)
-  if (validationError.value) return
+  if (validationError.value) {
+    advanced.value = true
+    return
+  }
   emit('search', props.filters)
 }
 
@@ -385,11 +348,6 @@ function resetFilters() {
   emit('reset')
 }
 
-function formatClient(clientId) {
-  const name = clientNameMap.value[clientId]
-  return name ? `${name} (${clientId})` : clientId
-}
-
 function formatDate(iso) {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -397,233 +355,111 @@ function formatDate(iso) {
   return d.toLocaleString(locale.value === 'en-US' ? 'en-US' : 'zh-CN')
 }
 
-function statusTone(status) {
-  return auditStatusTone(status)
-}
 </script>
 
 <style scoped>
-.mcp-audit {
+.mcp-audit,
+.audit-form,
+.filter-panel {
   display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.mcp-audit__filters {
-  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  padding: var(--space-3-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
   min-width: 0;
+  font-size: var(--text-sm);
 }
 
-.mcp-audit__filter-grid {
+.audit-search,
+.filter-grid,
+.custom-time,
+.audit-field {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
-  gap: var(--space-2-5);
-  align-items: start;
+  align-items: end;
   min-width: 0;
-}
-
-.mcp-audit__field {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.mcp-audit__field :deep(.base-select) {
-  width: 100%;
-}
-
-.mcp-audit__label {
-  font-size: var(--text-2xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-tertiary);
-}
-
-.mcp-audit__time-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--color-border-subtle);
-  min-width: 0;
-}
-
-.mcp-audit__time-presets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.mcp-audit__time-presets :deep(.base-segmented) {
-  flex-wrap: wrap;
-  overflow-x: visible;
-}
-
-.mcp-audit__filter-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-2);
 }
-
-.mcp-audit__custom-time {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-  gap: var(--space-2-5);
-}
-
-.mcp-audit__datetime {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--control-height-sm);
-  padding: var(--space-1) var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-family: inherit;
-  font-size: var(--text-xs);
-  box-sizing: border-box;
-}
-
-.mcp-audit__datetime:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.mcp-audit__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.mcp-audit__summary {
+.audit-search { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; }
+.audit-search > *, .filter-grid > * { min-width: 0; }
+.filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.custom-time { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.audit-field { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.filter-panel > .base-segmented { justify-self: start; flex-wrap: wrap; max-width: 100%; }
+.audit-field, .audit-note, .audit-pager {
+  margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  font-variant-numeric: tabular-nums;
 }
-
-.mcp-audit__pager {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.mcp-audit__list {
-  display: grid;
-  gap: var(--space-2);
+.audit-field input {
   min-width: 0;
+  width: 100%;
+  min-height: var(--control-height-md);
+  padding-inline: var(--space-2);
+  font: inherit;
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
 }
 
-.mcp-audit__row {
+.audit-line,
+.audit-pager,
+.filter-footer {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  border: 1px solid transparent;
-  transition: border-color var(--duration-fast) var(--ease-default);
-  min-width: 0;
-}
-
-.mcp-audit__row:hover {
-  border-color: var(--color-border-default);
-}
-
-.mcp-audit__row-main {
-  flex: 1 1 280px;
-  display: grid;
+  align-items: center;
   gap: var(--space-1-5);
+}
+
+.filter-footer button { margin-inline-start: auto; }
+.audit-pager span { margin-inline-end: auto; }
+.audit-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.audit-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'title time arrow' 'subject time arrow';
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3) 0;
+  flex: 1;
   min-width: 0;
+  text-align: start;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
   cursor: pointer;
 }
 
-.mcp-audit__row-main:focus-visible {
-  outline: none;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-focus);
-}
+.audit-line { grid-area: title; }
+.audit-subject { grid-area: subject; }
+.audit-record time { grid-area: time; font-variant-numeric: tabular-nums; }
+.audit-record .i-ph-caret-right { grid-area: arrow; }
+.audit-record strong { color: var(--color-text-primary); font-weight: var(--font-semibold); font-size: var(--text-sm); }
+.audit-record:hover strong { color: var(--color-primary); }
+[data-tone="danger"], [role="alert"] { color: var(--color-danger-text); }
+[data-tone="warning"] { color: var(--color-warning-text); }
+[data-tone="success"] { color: var(--color-success-text); }
 
-.mcp-audit__row-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.mcp-audit__tool {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.mcp-audit__time {
-  font-size: var(--text-2xs);
-  color: var(--color-text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.mcp-audit__row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.mcp-audit__row-meta code {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--color-text-tertiary);
-}
-
-.mcp-audit__diff-inline {
-  font-size: var(--text-2xs);
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.mcp-audit__diff-inline code {
-  font-family: var(--font-mono);
-}
-
-.mcp-audit__row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  flex-shrink: 0;
-}
-
-@media (max-width: 640px) {
-  .mcp-audit__time-presets {
-    width: 100%;
+@container mcp (max-width: 630px) {
+  .audit-search { grid-template-columns: minmax(0, 1fr) auto; }
+  .audit-search > :nth-child(2) { grid-row: 2; }
+  .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filter-grid > :first-child { grid-column: 1 / -1; }
+  .audit-record {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title arrow' 'subject arrow' 'time arrow';
   }
+}
 
-  .mcp-audit__time-presets :deep(.base-segmented) {
-    display: flex;
-    width: 100%;
-  }
-
-  .mcp-audit__time-presets :deep(.base-segmented__item) {
-    flex: 1 1 auto;
-  }
+@container mcp (max-width: 470px) {
+  .custom-time { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

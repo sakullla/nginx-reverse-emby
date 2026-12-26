@@ -126,9 +126,10 @@ watch(
     await nextTick()
     const el = cancelBtnRef.value?.$el || cancelBtnRef.value
     if (el && typeof el.focus === 'function') {
-      el.focus()
+      el.focus({ preventScroll: true })
     }
   },
+  { immediate: true }
 )
 </script>
 

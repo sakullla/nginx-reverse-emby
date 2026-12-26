@@ -1,420 +1,264 @@
 <template>
-  <div class="settings-panel settings-general">
-    <SectionCard
-      :title="t('settings.general.themeTitle')"
-      :description="t('settings.general.themeDesc')"
-      data-testid="pref-appearance"
-    >
-      <div class="theme-grid" role="group" :aria-label="t('settings.general.themeTitle')" data-testid="pref-theme">
-        <button
-          v-for="theme in themes"
-          :key="theme.id"
-          type="button"
-          class="theme-card"
-          :class="{ active: currentTheme === theme.id }"
-          :aria-pressed="currentTheme === theme.id"
-          :data-testid="`theme-mode-${theme.id}`"
-          @click="setTheme(theme.id)"
-        >
-          <span class="theme-card__preview" aria-hidden="true">
-            <span
-              v-for="paneTheme in previewThemes(theme.id)"
-              :key="paneTheme"
-              class="theme-card__pane"
-              :data-theme="paneTheme"
-              :data-accent="currentAccent"
-            >
-              <span class="theme-card__side">
-                <span class="theme-card__logo"></span>
-                <span class="theme-card__nav"></span>
-                <span class="theme-card__nav"></span>
-              </span>
-              <span class="theme-card__main">
-                <span class="theme-card__line theme-card__line--title"></span>
-                <span class="theme-card__panel">
-                  <span class="theme-card__line"></span>
-                  <span class="theme-card__line theme-card__line--short"></span>
-                </span>
-                <span class="theme-card__btn"></span>
-              </span>
-            </span>
+  <SectionCard
+    class="settings-general"
+    :title="t('settings.general.themeTitle')"
+    data-testid="pref-appearance"
+  >
+    <div class="theme-options" role="group" :aria-label="t('settings.general.themeTitle')" data-testid="pref-theme">
+      <button
+        v-for="theme in themes"
+        :key="theme.id"
+        type="button"
+        class="theme-option"
+        :aria-pressed="currentThemeId === theme.id"
+        :data-testid="'theme-mode-' + theme.id"
+        @click="setTheme(theme.id)"
+      >
+        <span class="theme-preview" aria-hidden="true">
+          <span
+            v-for="scheme in previewThemes(theme.id)"
+            :key="scheme"
+            class="theme-preview__pane"
+            :data-theme="scheme"
+            :data-accent="currentAccent"
+          >
+            <span class="theme-preview__navigation"></span>
+            <span class="theme-preview__content"></span>
           </span>
-          <span class="theme-card__label">
-            <span class="theme-card__radio" aria-hidden="true"></span>
-            {{ themeLabel(theme.id) }}
+        </span>
+        <span>{{ t('themes.' + theme.id) }}</span>
+      </button>
+    </div>
+
+    <div class="preference-row" data-testid="pref-accent">
+      <h3>{{ t('settings.general.accentTitle') }}</h3>
+      <div class="accent-options" role="group" :aria-label="t('themes.accentGroup')">
+        <button
+          v-for="accent in accents"
+          :key="accent.id"
+          type="button"
+          class="accent-option"
+          :title="t('themes.accents.' + accent.id)"
+          :aria-label="t('themes.accents.' + accent.id)"
+          :aria-pressed="currentAccent === accent.id"
+          :data-accent-option="accent.id"
+          :data-testid="'accent-option-' + accent.id"
+          @click="setAccent(accent.id)"
+        >
+          <span class="accent-color" :data-theme="resolvedScheme" :data-accent="accent.id" aria-hidden="true">
+            <span v-if="currentAccent === accent.id" class="i-ph-check-bold"></span>
           </span>
         </button>
       </div>
+    </div>
 
-      <div class="settings-rows">
-        <div class="settings-row" data-testid="pref-accent">
-          <div class="settings-row__text">
-            <h3 class="settings-row__label">{{ t('settings.general.accentTitle') }}</h3>
-            <p class="settings-row__desc">{{ t('settings.general.accentDesc') }}</p>
-          </div>
-          <div class="accent-swatches" role="group" :aria-label="t('themes.accentGroup')">
-            <button
-              v-for="accent in accents"
-              :key="accent.id"
-              type="button"
-              class="accent-pill"
-              :class="{ 'accent-pill--active': currentAccent === accent.id }"
-              :aria-pressed="currentAccent === accent.id"
-              :data-accent-option="accent.id"
-              :data-testid="`accent-option-${accent.id}`"
-              @click="setAccent(accent.id)"
-            >
-              <span
-                class="accent-pill__dot"
-                :style="{ background: accentSwatchColor(accent.id) }"
-                aria-hidden="true"
-              ></span>
-              <span>{{ accentLabel(accent.id) }}</span>
-            </button>
-          </div>
-        </div>
+    <div class="preference-row" data-testid="pref-language">
+      <h3>{{ t('language.sectionTitle') }}</h3>
+      <BaseSegmented
+        :model-value="locale"
+        :options="languages"
+        :aria-label="t('language.switchAria')"
+        data-testid="settings-language-control"
+        @update:model-value="setLocale"
+      />
+    </div>
 
-        <div class="settings-row" data-testid="pref-language">
-          <div class="settings-row__text">
-            <h3 class="settings-row__label">{{ t('language.sectionTitle') }}</h3>
-            <p class="settings-row__desc">{{ t('settings.general.languageDesc') }}</p>
-          </div>
-          <div class="settings-choice" role="group" :aria-label="t('language.switchAria')" data-testid="settings-language-control">
-            <button
-              v-for="option in localeOptions"
-              :key="option.value"
-              type="button"
-              class="settings-choice__option"
-              :class="{ 'settings-choice__option--active': locale === option.value }"
-              :aria-pressed="locale === option.value"
-              :data-locale="option.value"
-              :data-testid="`settings-lang-${option.value}`"
-              @click="setLocale(option.value)"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </SectionCard>
-
-    <SectionCard
-      :title="t('settings.general.behaviorTitle')"
-      :description="t('settings.general.behaviorDesc')"
-      data-testid="pref-behavior"
-    >
-      <div class="settings-rows">
-        <div
-          v-for="pref in preferenceDefs"
-          :key="pref.key"
-          class="settings-row"
-          :data-testid="`pref-${pref.key}`"
-        >
-          <div class="settings-row__text">
-            <h3 class="settings-row__label">{{ prefLabel(pref) }}</h3>
-            <p v-if="pref.description" class="settings-row__desc">{{ prefDescription(pref) }}</p>
-          </div>
-          <div v-if="pref.type === 'enum'" class="settings-choice" role="group" :aria-label="prefLabel(pref)">
-            <button
-              v-for="option in pref.options"
-              :key="option.value"
-              type="button"
-              class="settings-choice__option"
-              :class="{ 'settings-choice__option--active': preferenceValues[pref.key] === option.value }"
-              :aria-pressed="preferenceValues[pref.key] === option.value"
-              @click="preferenceValues[pref.key] = option.value"
-            >
-              {{ prefOptionLabel(pref, option) }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </SectionCard>
-  </div>
+    <div v-for="pref in preferences" :key="pref.key" class="preference-row" :data-testid="'pref-' + pref.key">
+      <h3>{{ pref.label }}</h3>
+      <BaseSegmented
+        v-if="pref.type === 'enum'"
+        v-model="preferenceValues[pref.key]"
+        :options="pref.options"
+        :aria-label="pref.label"
+      />
+    </div>
+    <p class="settings-general__hint">{{ t('settings.general.behaviorDesc') }}</p>
+  </SectionCard>
 </template>
 
 <script setup>
-import { reactive } from 'vue'
-import { SectionCard } from '../base'
+import { computed, reactive } from 'vue'
+import { BaseSegmented, SectionCard } from '../base'
 import { SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, useTheme } from '../../context/ThemeContext'
 import { usePreference } from '../../hooks/usePreference'
 import { PREFERENCE_DEFINITIONS, normalizeTrafficView } from '../../preferences/definitions'
 import { useI18n } from '../../i18n'
 
-const {
-  currentThemeId: currentTheme,
-  currentAccent,
-  resolvedScheme,
-  setTheme,
-  setAccent,
-  themes,
-  accents
-} = useTheme()
+const { currentThemeId, currentAccent, resolvedScheme, setTheme, setAccent, themes, accents } = useTheme()
 const { locale, localeOptions, setLocale, t } = useI18n()
 
-// Swatches identify each accent option independently of the active accent,
-// so they cannot read --color-primary (which follows the page accent). The
-// values mirror the --color-primary tokens in styles/themes.css per scheme.
-// Keep in sync with the accent blocks in styles/themes.css and ThemeContext.
-const ACCENT_SWATCHES = Object.freeze({
-  light: { blue: '#2563eb', violet: '#6d4fd8', green: '#15803d', orange: '#c2410c' },
-  dark: { blue: '#60a5fa', violet: '#a78bfa', green: '#4ade80', orange: '#fb923c' }
-})
-
-function accentSwatchColor(id) {
-  const palette = ACCENT_SWATCHES[resolvedScheme?.value === 'dark' ? 'dark' : 'light']
-  return palette[id] || palette.blue
-}
-
-function themeLabel(id) {
-  return t(`themes.${id}`)
-}
-
-function accentLabel(id) {
-  return t(`themes.accents.${id}`)
-}
-
-function prefLabel(pref) {
-  if (pref.key === 'dashboard.trafficView') return t('settings.general.trafficViewLabel')
-  return pref.label
-}
-
-function prefDescription(pref) {
-  if (pref.key === 'dashboard.trafficView') return t('settings.general.trafficViewDesc')
-  return pref.description
-}
-
-function prefOptionLabel(pref, option) {
-  if (pref.key === 'dashboard.trafficView') {
-    if (option.value === 'nodes') return t('settings.general.trafficViewNodes')
-    if (option.value === 'rules') return t('settings.general.trafficViewRules')
+const languages = localeOptions.map(({ value, label }) => ({ value, label, locale: value, testId: 'settings-lang-' + value }))
+const preferences = computed(() => PREFERENCE_DEFINITIONS.map(pref => {
+  if (pref.key !== 'dashboard.trafficView') return pref
+  return {
+    ...pref,
+    label: t('settings.general.trafficViewLabel'),
+    options: pref.options.map(option => ({
+      ...option,
+      label: t(option.value === 'nodes' ? 'settings.general.trafficViewNodes' : 'settings.general.trafficViewRules')
+    }))
   }
-  return option.label
-}
+}))
 
 function previewThemes(id) {
   return id === 'system' ? [SYSTEM_LIGHT_THEME, SYSTEM_DARK_THEME] : [id]
 }
 
-const preferenceDefs = PREFERENCE_DEFINITIONS
-const preferenceValues = reactive(
-  Object.fromEntries(
-    preferenceDefs.map((pref) => {
-      const value = usePreference(pref.key, pref.defaultValue)
-      if (pref.key === 'dashboard.trafficView') {
-        value.value = normalizeTrafficView(value.value, pref.defaultValue)
-      }
-      return [pref.key, value]
-    })
-  )
-)
+const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(pref => {
+  const value = usePreference(pref.key, pref.defaultValue)
+  if (pref.key === 'dashboard.trafficView') {
+    value.value = normalizeTrafficView(value.value, pref.defaultValue)
+  }
+  return [pref.key, value]
+})))
 </script>
 
 <style scoped>
-.theme-grid {
+.settings-general { container: preferences / inline-size; }
+.settings-general :deep(.section-block__body) { gap: 0; }
+
+.theme-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
-  max-width: 600px;
+  gap: clamp(var(--space-2), 3cqi, var(--space-5));
+  margin: var(--space-1) 0 var(--space-4);
 }
 
-/* Option tiles: neutral hairline tiles; the selected one gets an accent ring. */
-.theme-card {
-  display: flex;
-  flex-direction: column;
+.theme-option {
+  display: grid;
+  align-content: start;
   gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-2) var(--space-2-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-sunken);
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
   cursor: pointer;
-  font-family: inherit;
-  text-align: left;
-  transition: background-color var(--duration-fast) var(--ease-default),
-              border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.theme-card:not(.active):hover {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-xs);
-}
+.theme-option[aria-pressed='true'] { color: var(--color-primary); font-weight: var(--font-semibold); }
+.theme-option:hover { color: var(--color-text-primary); }
 
-.theme-card:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.theme-card.active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-50);
-  box-shadow: 0 0 0 1px var(--color-primary);
-}
-
-.theme-card__preview {
+.theme-preview {
   display: flex;
-  height: 76px;
-  border-radius: var(--radius-lg);
+  height: clamp(3.5rem, 14cqi, 6.75rem);
+  border-radius: var(--radius-control);
   overflow: hidden;
-  box-shadow: 0 0 0 1px var(--color-border-default);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
-.theme-card__pane {
-  flex: 1;
+.theme-option:hover .theme-preview { box-shadow: 0 0 0 1px var(--color-border-strong); }
+.theme-option[aria-pressed='true'] .theme-preview {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.theme-preview__pane {
   display: flex;
+  flex: 1;
   min-width: 0;
   background: var(--color-bg-canvas);
 }
 
-.theme-card__side {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 26%;
-  padding: 7px 5px;
+.theme-preview__navigation {
+  width: 22%;
   background: var(--color-bg-sidebar);
-  border-right: 1px solid var(--color-border-subtle);
-  box-sizing: border-box;
 }
 
-.theme-card__logo {
-  width: 10px;
-  height: 10px;
-  margin-bottom: 2px;
-  border-radius: 3px;
-  background: var(--color-brand-bg);
-}
-
-.theme-card__nav {
-  height: 4px;
+.theme-preview__navigation::before {
+  content: '';
+  display: block;
+  width: 72%;
+  margin: 55% auto 0;
+  height: 16%;
+  background: var(--color-button-bg);
   border-radius: 2px;
-  background: var(--color-border-strong);
 }
 
-.theme-card__nav:first-of-type {
-  background: var(--color-primary);
-}
-
-.theme-card__main {
+.theme-preview__content {
+  position: relative;
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 7px;
-  min-width: 0;
-}
-
-.theme-card__panel {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 5px;
-  border-radius: 4px;
+  margin: 8%;
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  border-radius: var(--radius-xs);
 }
 
-.theme-card__line {
-  height: 4px;
+.theme-preview__content::before, .theme-preview__content::after {
+  content: '';
+  position: absolute;
+  left: 12%;
+  top: 24%;
+  width: 42%;
+  height: 9%;
   border-radius: 2px;
-  background: var(--color-border-strong);
-}
-
-.theme-card__line--title {
-  width: 50%;
-  height: 5px;
   background: var(--color-text-primary);
-  opacity: 0.8;
+  opacity: 0.75;
 }
 
-.theme-card__line--short {
-  width: 55%;
-}
+.theme-preview__content::after { top: 52%; width: 70%; opacity: 0.18; }
 
-.theme-card__btn {
-  align-self: flex-end;
-  width: 22px;
-  height: 7px;
-  border-radius: 3px;
-  background: var(--color-primary);
-}
-
-.theme-card__label {
+.preference-row {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-1);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-}
-
-.theme-card__radio {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1.5px solid var(--color-border-strong);
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-
-.theme-card.active .theme-card__radio {
-  border: 4px solid var(--color-primary);
-}
-
-.accent-swatches {
-  display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-2) var(--space-4);
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
-.accent-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: var(--control-height-sm);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font-family: inherit;
-  font-size: var(--text-xs);
+.preference-row h3 {
+  font-size: var(--text-base);
   font-weight: var(--font-medium);
+  margin: 0;
+}
+
+.preference-row :deep(.base-segmented__item) { min-width: 4.75rem; }
+.accent-options { display: flex; gap: 2px; }
+
+.accent-option {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  height: 2.5rem;
+  width: 2.5rem;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default),
-              color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+  border-radius: var(--radius-control);
 }
 
-.accent-pill:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
+.accent-color {
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  color: var(--color-on-primary);
+  background: var(--color-button-bg);
+  border-radius: 50%;
+  font-size: 1rem;
 }
 
-.accent-pill:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+.accent-option:hover .accent-color, .accent-option[aria-pressed='true'] .accent-color {
+  outline: 2px solid var(--color-button-bg);
+  outline-offset: 2px;
 }
 
-.accent-pill--active {
-  border-color: var(--color-primary);
-  color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
-  box-shadow: 0 0 0 1px var(--color-primary);
+.settings-general__hint {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
 }
 
-.accent-pill__dot {
-  width: 10px;
-  height: 10px;
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
-}
-
-@media (max-width: 560px) {
-  .theme-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
-  }
+@container preferences (max-width: 360px) {
+  .theme-option { font-size: var(--text-xs); }
+  .preference-row { padding-block: var(--space-3); }
+  .preference-row :deep(.base-segmented__item) { min-width: 3.5rem; padding-inline: var(--space-2); }
+  .preference-row:has(.base-segmented) { align-items: start; flex-direction: column; }
+  .preference-row .base-segmented { width: 100%; }
+  .preference-row :deep(.base-segmented__item) { flex: 1; }
 }
 </style>

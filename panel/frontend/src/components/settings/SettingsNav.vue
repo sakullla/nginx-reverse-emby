@@ -1,18 +1,27 @@
 <template>
   <nav class="settings-nav" :aria-label="resolvedLabel">
-    <div v-if="hasGroups" class="settings-nav__groups">
+    <BaseSelect
+      class="settings-nav__picker"
+      data-testid="settings-section-picker"
+      :aria-label="resolvedLabel + ' · ' + activeLabel"
+      :model-value="activeTab"
+      :options="options"
+      align="end"
+      @update:model-value="$emit('update:activeTab', $event)"
+    />
+    <div class="settings-nav__groups">
       <div
         v-for="group in groupedTabs"
         :key="group.id"
         class="settings-nav__group"
         role="group"
-        :aria-labelledby="`settings-nav-group-${group.id}`"
+        :aria-labelledby="group.label ? `settings-nav-group-${group.id}` : undefined"
         :data-testid="`settings-nav-group-${group.id}`"
       >
         <div
           v-if="group.label"
           :id="`settings-nav-group-${group.id}`"
-          class="settings-nav__group-label"
+          class="visually-hidden"
         >
           {{ group.label }}
         </div>
@@ -36,32 +45,14 @@
       </div>
     </div>
 
-    <div v-else class="settings-nav__list">
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        type="button"
-        class="settings-nav__item"
-        :class="{ active: activeTab === tab.id }"
-        :aria-current="activeTab === tab.id ? 'page' : undefined"
-        :data-testid="`settings-nav-${tab.id}`"
-        @click="$emit('update:activeTab', tab.id)"
-      >
-        <span v-if="$slots['tab-icon'] || tab.icon" class="settings-nav__icon" aria-hidden="true">
-          <slot name="tab-icon" :tab="tab"><span :class="tab.icon"></span></slot>
-        </span>
-        <span class="settings-nav__text">{{ tab.label }}</span>
-      </button>
-    </div>
   </nav>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { BaseSelect } from '../base'
 import { useI18n } from '../../i18n'
 
-// Section navigation for the settings page: categorized vertical studio rail on
-// desktop and a clean wrapping pill bar on narrow screens.
 const props = defineProps({
   activeTab: { type: String, required: true },
   tabs: { type: Array, required: true },
@@ -73,7 +64,8 @@ defineEmits(['update:activeTab'])
 const { t } = useI18n()
 const resolvedLabel = computed(() => props.label || t('settings.navLabel'))
 
-const hasGroups = computed(() => props.tabs.some((tab) => Boolean(tab?.group)))
+const options = computed(() => props.tabs.map(({ id, label }) => ({ value: id, label })))
+const activeLabel = computed(() => props.tabs.find(tab => tab.id === props.activeTab)?.label || '')
 
 const groupedTabs = computed(() => {
   const groups = []
@@ -94,65 +86,34 @@ const groupedTabs = computed(() => {
 
 <style scoped>
 .settings-nav {
-  position: sticky;
-  top: var(--space-4);
-  align-self: start;
   min-width: 0;
   max-width: 100%;
 }
 
-.settings-nav__groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
+.settings-nav__groups, .settings-nav__list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.settings-nav__group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.settings-nav__group-label {
-  padding: 0 var(--space-3) var(--space-1);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
-  user-select: none;
-}
-
-.settings-nav__list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
+.settings-nav__groups { gap: var(--space-4); }
+.settings-nav__list { gap: var(--space-1); }
+.settings-nav__picker { display: none; }
 
 .settings-nav__item {
-  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
   width: 100%;
-  min-height: var(--control-height-md);
-  padding: 0 var(--space-3);
-  border: 1px solid transparent;
+  min-height: 2.5rem;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
+  font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default),
-              background-color var(--duration-fast) var(--ease-default),
-              border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+  transition: color var(--duration-fast), background-color var(--duration-fast);
 }
 
 .settings-nav__item:hover {
@@ -160,103 +121,37 @@ const groupedTabs = computed(() => {
   background: var(--color-bg-hover);
 }
 
-.settings-nav__item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .settings-nav__item.active {
-  color: var(--color-text-primary);
+  color: var(--color-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-bg-surface);
-  border-color: var(--color-border-subtle);
-  box-shadow: var(--shadow-surface);
-}
-
-.settings-nav__item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--color-primary);
+  background: var(--color-primary-subtle);
 }
 
 .settings-nav__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-tertiary);
-  font-size: 1rem;
-  flex-shrink: 0;
-  transition: color var(--duration-fast) var(--ease-default);
+  display: flex;
+  font-size: 1.125rem;
+  flex: none;
 }
 
-.settings-nav__item.active .settings-nav__icon {
-  color: var(--color-primary);
+.settings-nav__text { overflow-wrap: anywhere; }
+
+@media (max-width: 839px) {
+  .settings-nav__groups { display: none; }
+  .settings-nav__picker {
+    display: block;
+    width: clamp(8.5rem, 42vw, 12.5rem);
+  }
+
+  .settings-nav__picker :deep(.base-select__trigger) {
+    background: var(--color-bg-surface);
+    border: 0;
+    box-shadow: var(--shadow-surface);
+    font-weight: var(--font-medium);
+  }
+  .settings-nav__picker :deep(.base-select__trigger:focus-visible) { box-shadow: var(--shadow-focus); }
 }
-
-.settings-nav__text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@media (max-width: 767px) {
-  .settings-nav {
-    position: static;
-    width: 100%;
-    max-width: 100%;
-  }
-
-  .settings-nav__groups,
-  .settings-nav > .settings-nav__list {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1-5);
-    width: 100%;
-    max-width: 100%;
-    padding: var(--space-1-5);
-    border: 1px solid var(--color-border-subtle);
-    border-radius: var(--radius-control-lg);
-    background: var(--color-bg-subtle);
-    box-sizing: border-box;
-  }
-
-  .settings-nav__group,
-  .settings-nav__groups .settings-nav__list {
-    display: contents;
-  }
-
-  .settings-nav__group-label {
-    display: none;
-  }
-
-  .settings-nav__item {
-    width: auto;
-    max-width: 100%;
-    min-width: 0;
-    flex: 0 1 auto;
-    justify-content: center;
-    gap: var(--space-1-5);
-    min-height: 2rem;
-    padding: 0 var(--space-2-5);
-    border-radius: var(--radius-control);
-    font-size: var(--text-xs);
-  }
-
-  .settings-nav__item.active::before {
-    display: none;
-  }
-
-  .settings-nav__item.active {
-    box-shadow: var(--shadow-sm);
-    border-color: var(--color-border-default);
-  }
+@media (max-width: 480px) {
+  .settings-nav:lang(en) { flex: 1 0 min(100%, 11rem); }
+  .settings-nav__picker:lang(en) { width: 100%; }
 }
 </style>

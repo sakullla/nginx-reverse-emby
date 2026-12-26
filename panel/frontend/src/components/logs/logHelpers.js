@@ -46,6 +46,24 @@ export function toRFC3339(raw) {
   return parsed.toISOString()
 }
 
+export function logTimeOptions(t) {
+  return [
+    { key: 'all', value: '', label: t('logs.timeShortAll') },
+    ...Object.keys(PRESET_MS).map(value => ({ key: value, value, label: t('logs.timeShort' + value) })),
+    { key: 'custom', value: 'custom', label: t('logs.timeShortCustom') }
+  ]
+}
+
+export function logTimeLabel(t, filter) {
+  if (filter.timeRange !== 'custom') {
+    return logTimeOptions(t).find(item => item.value === filter.timeRange)?.label || ''
+  }
+  const since = filter.since?.replace('T', ' ')
+  const until = filter.until?.replace('T', ' ')
+  if (since && until) return `${since} – ${until}`
+  return t(since ? 'logs.sinceTime' : 'logs.untilTime', { time: since || until })
+}
+
 export function resolveTimeWindow(filter) {
   const preset = String(filter?.timeRange || '').trim()
   if (!preset) return { since: '', until: '' }
@@ -69,6 +87,17 @@ export function formatLogTime(raw, locale) {
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) return String(raw)
   return date.toLocaleString(locale)
+}
+
+// Keep the list compact and unambiguous across locales. The full local
+// timestamp, including the year, is available in the inspector.
+export function shortLogTime(raw) {
+  if (!raw) return '—'
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return String(raw)
+  const two = n => String(n).padStart(2, '0')
+  const year = date.getFullYear() === new Date().getFullYear() ? '' : date.getFullYear() + '-'
+  return `${year}${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
 }
 
 export function formatBytes(n, { mbDecimals = 1 } = {}) {
@@ -108,6 +137,7 @@ export function accessStatusTone(entry) {
   const outcome = String(entry?.outcome || '').toLowerCase()
   if (status >= 500 || outcome === 'error') return 'danger'
   if (status >= 400 || outcome === 'denied' || outcome === 'blocked' || outcome === 'unauthorized') return 'warning'
+  if (entry?.error) return 'danger'
   if (status >= 200 && status < 400) return 'success'
   return outcome === 'ok' ? 'success' : 'neutral'
 }
@@ -325,6 +355,16 @@ export function resolveServiceHref(router, serviceId) {
 
 export function isInteractiveEventTarget(target) {
   return Boolean(target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]'))
+}
+
+export function shouldInspectRow(event) {
+  if (isInteractiveEventTarget(event.target)) return false
+  if (event.type === 'keydown') {
+    event.preventDefault()
+    return !event.repeat
+  }
+  const selection = window.getSelection?.()
+  return !selection || selection.isCollapsed || !event.currentTarget?.contains(selection.anchorNode)
 }
 
 export function navigateToService(router, event, serviceId) {

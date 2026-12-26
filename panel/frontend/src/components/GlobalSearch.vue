@@ -3,7 +3,7 @@
     <div
       v-if="open"
       class="global-search-overlay"
-      :style="overlayStyle"
+      :style="[overlayStyle, viewport]"
       role="dialog"
       aria-modal="true"
       :aria-label="t('globalSearch.dialogAria')"
@@ -20,9 +20,15 @@
             v-model="query"
             name="global-search"
             type="text"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            enterkeyhint="search"
             class="global-search-input"
-            :placeholder="t('globalSearch.placeholder')"
+            :placeholder="t(touchLayout ? 'globalSearch.placeholderShort' : 'globalSearch.placeholder')"
+            :aria-label="t('globalSearch.dialogAria')"
             role="combobox"
+            :aria-busy="isLoading"
             :aria-expanded="hasListbox ? 'true' : 'false'"
             :aria-controls="hasListbox ? 'global-search-results' : undefined"
             aria-autocomplete="list"
@@ -39,6 +45,9 @@
               <line x1="18" y1="6" x2="6" y2="18" />
               <line x1="6" y1="6" x2="18" y2="18" />
             </svg>
+          </button>
+          <button v-if="touchLayout" type="button" class="gs-close" @click="close">
+            {{ t('common.cancel') }}
           </button>
         </div>
 
@@ -64,7 +73,21 @@
           </button>
         </div>
 
-        <div class="global-search-body">
+        <span class="visually-hidden" role="status">
+          <template v-if="copiedServiceId != null">{{ t('globalSearch.actions.copied') }}</template>
+          <template v-else-if="hasQuery && hasListbox">{{ t('globalSearch.matchCount', { count: flatEntries.length }) }}</template>
+        </span>
+        <div v-if="manualCopy" class="gs-manual-copy" role="status">
+          <label for="gs-address">{{ t('ui.copy.failed') }}</label>
+          <input
+            id="gs-address"
+            ref="manualCopyRef"
+            :value="manualCopy"
+            readonly
+            @focus="$event.target.select()"
+          >
+        </div>
+        <div ref="bodyRef" class="global-search-body">
           <div v-if="hasFetchFailures" class="global-search-partial" role="status">
             <span class="global-search-partial__text">{{ t('globalSearch.partialWarning') }}</span>
             <button type="button" class="global-search-partial__retry" @click="refreshSearch">
@@ -149,11 +172,12 @@
                   @click="navigateToQuickNav(nav)"
                   @mousemove="activeIndex = idx"
                 >
-                  <div class="result-item__type-badge result-item__type-badge--nav">{{ t('globalSearch.navBadge') }}</div>
+                  <NavIcon :name="navIcons[nav.id] || nav.id" />
                   <div class="result-item__info">
                     <div class="result-item__url">{{ nav.label }}</div>
                     <div class="result-item__backend">{{ nav.description }}</div>
                   </div>
+                  <span class="result-item__enter i-ph-arrow-elbow-down-left" aria-hidden="true"></span>
                 </div>
               </div>
               <div v-if="pluginAppItems.length" class="result-group" data-testid="global-search-plugin-apps">
@@ -169,7 +193,7 @@
                   @click="navigateToPluginApp(app)"
                   @mousemove="activeIndex = quickNavItems.length + appIdx"
                 >
-                  <div class="result-item__type-badge result-item__type-badge--plugin">{{ t('globalSearch.types.plugin') }}</div>
+                  <NavIcon name="plugins" />
                   <div class="result-item__info">
                     <div class="result-item__url">{{ app.label }}</div>
                     <div class="result-item__backend">{{ app.href }}</div>
@@ -179,31 +203,26 @@
               </div>
             </div>
           </template>
-          <div v-else-if="!indexedResults.length" class="global-search-state" data-testid="global-search-empty">
+          <div v-else-if="!indexedResults.length" class="global-search-state" role="status" data-testid="global-search-empty">
             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <circle cx="11" cy="11" r="8" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <p class="global-search-state__title">{{ t('globalSearch.empty') }}</p>
-            <p class="global-search-state__hint">{{ t('globalSearch.emptyHint') }}</p>
+            <p class="global-search-state__hint">{{ t(commandsOnly ? 'globalSearch.commandEmpty' : 'globalSearch.emptyHint') }}</p>
+            <button class="gs-reset" type="button" @click="clearQuery">{{ t('globalSearch.clearAria') }}</button>
           </div>
           <div v-else id="global-search-results" class="global-search-results" role="listbox" :aria-label="t('globalSearch.resultsAria')">
             <div v-for="group in indexedResults" :key="group.key" class="result-group">
-              <div v-if="group.type === 'quick-nav'" class="result-group__title">{{ group.agentName }}</div>
+              <div v-if="group.type === 'quick-nav'" class="result-group__title">{{ group.label }}</div>
               <div v-else class="result-group__header-row">
                 <button
                   type="button"
                   class="result-group__header"
                   @click="navigateToResult(group)"
                 >
-                  <span
-                    v-if="group.online !== null"
-                    class="result-group__dot"
-                    :class="group.online ? 'result-group__dot--online' : 'result-group__dot--offline'"
-                    aria-hidden="true"
-                  ></span>
-                  <span class="result-group__name">{{ group.agentName }}</span>
-                  <span class="result-group__count">{{ t('globalSearch.countSuffix', { count: group.items.length }) }}</span>
+                  <span class="result-group__name">{{ group.label }}</span>
+                  <span v-if="!showScopeBar" class="result-group__count">{{ t('globalSearch.countSuffix', { count: group.items.length }) }}</span>
                 </button>
                 <button
                   v-if="group.type === 'service' && hasQuery"
@@ -220,38 +239,40 @@
                 :key="`${entry.item._type}-${entry.item.id}`"
                 :id="`gs-item-${entry.flatIndex}`"
                 class="result-item"
-                :class="{ 'result-item--active': entry.flatIndex === activeIndex }"
+                :class="{
+                  'result-item--active': entry.flatIndex === activeIndex,
+                  'result-item--command': group.type === 'quick-nav',
+                  'result-item--service': group.type === 'service'
+                }"
                 role="option"
                 :aria-selected="entry.flatIndex === activeIndex"
-                @click="navigateToItem(group.agentId, entry.item)"
+                @click="navigateToItem(entry.item)"
                 @mousemove="activeIndex = entry.flatIndex"
               >
-                <div class="result-item__type-badge" :class="badgeClass(entry.item)">
-                  {{ typeLabel(entry.item) }}
-                </div>
+                <NavIcon v-if="group.type === 'quick-nav'" :name="navIcons[entry.item.id] || entry.item.id" />
+                <span v-else class="visually-hidden">{{ typeLabel(entry.item) }}</span>
                 <div class="result-item__info">
                   <div class="result-item__top">
                     <span
-                      v-if="itemStatusDot(entry.item)"
+                      v-if="entry.status"
                       class="result-item__status-dot"
-                      :class="`result-item__status-dot--${itemStatusDot(entry.item).tone}`"
-                      :title="itemStatusDot(entry.item).label"
+                      :class="`result-item__status-dot--${entry.status.tone}`"
+                      :title="entry.status.label"
                       data-testid="gs-status-dot"
-                      aria-hidden="true"
-                    ></span>
-                    <div class="result-item__url" :title="itemPrimaryText(entry.item)">
-                      <template v-for="(seg, sIdx) in highlightSegments(itemPrimaryText(entry.item))" :key="sIdx">
+                    ><span class="visually-hidden">{{ entry.status.label }}</span></span>
+                    <div class="result-item__url" :title="entry.primary">
+                      <template v-for="(seg, sIdx) in highlightSegments(entry.primary)" :key="sIdx">
                         <mark v-if="seg.match" class="gs-mark">{{ seg.text }}</mark>
                         <template v-else>{{ seg.text }}</template>
                       </template>
                     </div>
                     <span
-                      v-if="serviceNodeBadge(entry.item)"
-                      class="result-item__node-pill"
-                      :title="serviceNodeBadge(entry.item)"
+                      v-if="entry.node"
+                      class="result-item__node"
+                      :title="entry.node"
                       data-testid="gs-node-pill"
                     >
-                      <template v-for="(seg, sIdx) in highlightSegments(serviceNodeBadge(entry.item))" :key="sIdx">
+                      <template v-for="(seg, sIdx) in highlightSegments(entry.node)" :key="sIdx">
                         <mark v-if="seg.match" class="gs-mark">{{ seg.text }}</mark>
                         <template v-else>{{ seg.text }}</template>
                       </template>
@@ -259,27 +280,27 @@
                   </div>
                   <div
                     class="result-item__backend"
-                    :title="itemSecondaryTitle(entry.item)"
+                    :title="entry.item._type === 'agent' ? formatAgentSecondary(entry.item).full : entry.secondary"
                   >
-                    <template v-for="(seg, sIdx) in highlightSegments(itemSecondaryText(entry.item))" :key="sIdx">
+                    <template v-for="(seg, sIdx) in highlightSegments(entry.secondary)" :key="sIdx">
                       <mark v-if="seg.match" class="gs-mark">{{ seg.text }}</mark>
                       <template v-else>{{ seg.text }}</template>
                     </template>
                   </div>
                 </div>
+                <span v-if="group.type === 'quick-nav'" class="result-item__enter i-ph-arrow-elbow-down-left" aria-hidden="true"></span>
                 <div
-                  v-if="entry.item._type === 'service' && (serviceCopyAddress(entry.item) || serviceOpenUrl(entry.item))"
+                  v-else-if="entry.copy"
                   class="result-item__actions"
                 >
                   <button
-                    v-if="serviceCopyAddress(entry.item)"
                     type="button"
                     class="result-item__action"
                     :class="{ 'result-item__action--copied': copiedServiceId === entry.item.id }"
-                    :aria-label="copiedServiceId === entry.item.id ? t('globalSearch.actions.copied') : t('globalSearch.actions.copyAddress')"
-                    :title="copiedServiceId === entry.item.id ? t('globalSearch.actions.copied') : t('globalSearch.actions.copyAddress')"
+                    :aria-label="copiedServiceId === entry.item.id ? t('globalSearch.actions.copied') : entry.copyLabel"
+                    :title="copiedServiceId === entry.item.id ? t('globalSearch.actions.copied') : entry.copyLabel"
                     data-testid="gs-action-copy"
-                    @click.stop="handleCopyService(entry.item)"
+                    @click.stop="handleCopyService(entry)"
                   >
                     <svg v-if="copiedServiceId === entry.item.id" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
                       <polyline points="20 6 9 17 4 12" />
@@ -290,8 +311,8 @@
                     </svg>
                   </button>
                   <a
-                    v-if="serviceOpenUrl(entry.item)"
-                    :href="serviceOpenUrl(entry.item)"
+                    v-if="entry.href"
+                    :href="entry.href"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="result-item__action"
@@ -312,10 +333,16 @@
           </div>
         </div>
 
-        <div class="global-search-footer">
+        <div v-if="!touchLayout" class="global-search-footer">
           <span class="gs-hint"><kbd>↑</kbd><kbd>↓</kbd> {{ t('globalSearch.hintSelect') }}</span>
           <span class="gs-hint"><kbd>Enter</kbd> {{ t('globalSearch.hintOpen') }}</span>
           <span class="gs-hint"><kbd>Esc</kbd> {{ t('globalSearch.hintClose') }}</span>
+          <button v-if="!hasQuery" class="gs-hint gs-command-hint" type="button" @click="applyRecentSearch('> ')">
+            <kbd>&gt;</kbd> {{ t('globalSearch.commandsOnly') }}
+          </button>
+          <span v-else-if="indexedResults.length > 1" class="gs-hint gs-group-hint">
+            <kbd>PgDn</kbd> {{ t('globalSearch.nextGroup') }}
+          </span>
         </div>
       </div>
     </div>
@@ -325,15 +352,21 @@
 <script setup>
 import { ref, computed, inject, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useMediaQuery } from '@vueuse/core'
 import { parseIdQuery } from '../hooks/useIdSearch'
 import { useModalStack, hasOpenModal } from '../composables/useModalStack'
+import { trapTab } from '../composables/useDialogFocus'
+import { useOverlayViewport } from '../composables/useOverlayViewport'
 import { getAgentEndpointLabel, splitDdnsDomains } from '../utils/agentHelpers.js'
 import { copyText } from '../utils/clipboard.js'
-import { serviceEntryLabel } from '../api/serviceModel'
+import { formatServiceProtocol } from '../api/serviceModel'
+import { serviceBackendLabels, serviceListAccess } from './service/list/servicePresenter'
+import { safeChangeText } from './service/editor/serviceDiff'
 import * as api from '../api'
 import { fetchPlugins } from '../api/plugins'
 import { useI18n } from '../i18n'
 import { normalizePluginAppItems } from './layout/navigation'
+import NavIcon from './layout/NavIcon.vue'
 
 const CACHE_TTL_MS = 30_000
 // Each resource type asks its own global endpoint with q for this many rows.
@@ -341,12 +374,10 @@ const SEARCH_LIMIT = 5
 const RECENT_STORAGE_KEY = 'nre_global_search_recent'
 const RECENT_MAX_ITEMS = 4
 const RAW_UUID_RE = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const SCOPE_ORDER = ['service', 'agent', 'cert', 'plugin', 'relay', 'command']
 
-const SCOPE_ORDER = ['service', 'agent', 'cert', 'plugin', 'relay']
-
-function makeResult(type, key, agentId, agentName, online, items) {
-  return { type, key, agentId, agentName, online, items }
+function makeResult(type, key, label, items) {
+  return { type, key, label, items }
 }
 
 function readRecentSearches() {
@@ -396,19 +427,6 @@ function extractUrlSchemeLabel(raw) {
   return ''
 }
 
-function safeHttpUrl(raw) {
-  const value = String(raw || '').trim()
-  try {
-    const parsed = new URL(value)
-    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
-      return value
-    }
-  } catch {
-    // Invalid URL.
-  }
-  return ''
-}
-
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -417,9 +435,11 @@ const props = defineProps({
   open: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['update:open', 'select', 'open-help'])
+const emit = defineEmits(['update:open', 'select', 'open-help', 'create-resource'])
 
 const router = useRouter()
+const touchLayout = useMediaQuery('(max-width: 640px), (pointer: coarse)')
+const viewport = useOverlayViewport(() => props.open)
 const { t } = useI18n()
 const { depth, register, unregister, isTopModal } = useModalStack('global-search')
 const queryClient = inject('VUE_QUERY_CLIENT', null)
@@ -430,10 +450,24 @@ const quickActions = [
   { id: 'media', icon: 'i-ph-film-strip', accent: true, to: '/services/new?kind=web&template=webEmby' },
   { id: 'web', icon: 'i-ph-globe', accent: false, to: '/services/new?kind=web' },
   { id: 'port', icon: 'i-ph-arrows-left-right', accent: false, to: '/services/new?kind=port' },
-  { id: 'node', icon: 'i-ph-hard-drives', accent: false, to: '/agents' },
-  { id: 'cert', icon: 'i-ph-shield-check', accent: false, to: '/certs' },
+  { id: 'node', icon: 'i-ph-hard-drives', accent: false, create: 'agents' },
+  { id: 'cert', icon: 'i-ph-shield-check', accent: false, create: 'certs' },
   { id: 'guide', icon: 'i-ph-book-bookmark', accent: false, action: 'help' }
 ]
+
+const navIcons = {
+  'service-create': 'create',
+  'plugin-repositories': 'plugins',
+  'relay-listeners': 'relay',
+  'egress-profiles': 'egress',
+  agents: 'nodes',
+  certs: 'certificates',
+  node: 'nodes',
+  cert: 'certificates',
+  web: 'egress',
+  port: 'relay',
+  proxy: 'advanced'
+}
 
 const quickNavItems = computed(() => [
   { id: 'overview', label: t('globalSearch.quickNav.overview'), description: t('globalSearch.quickNav.overviewDesc'), to: '/' },
@@ -464,21 +498,31 @@ const taskShortcuts = [
   ['guide', null, 'help guide glossary beginner 新手 指南 帮助 术语 词典', 'help']
 ]
 
-function navigationMatches(q) {
+function navigationMatches(q, commandsOnly = false) {
   const tasks = taskShortcuts.map(([id, to, keywords, action]) => ({
     id, to, keywords, action,
     label: t(`globalSearch.quickNav.${id}`),
     description: t(`globalSearch.quickNav.${id}Desc`)
   }))
-  return [...tasks, ...quickNavItems.value]
-    .filter((nav) => nav.label.toLowerCase().includes(q) || nav.keywords?.includes(q))
-    .slice(0, SEARCH_LIMIT)
+  const creation = quickActions.filter((item) => item.create).map((item) => ({
+    ...item,
+    label: t(`globalSearch.quickActions.${item.id}`),
+    description: t(`globalSearch.quickActions.${item.id}Desc`)
+  }))
+  const commands = [...tasks, ...creation, ...quickNavItems.value]
+  return commands
+    .filter((nav) => nav.label.toLowerCase().includes(q) || nav.keywords?.includes(q)
+      || (commandsOnly && (nav.id.includes(q) || nav.description.toLowerCase().includes(q))))
+    .slice(0, commandsOnly ? commands.length : SEARCH_LIMIT)
     .map((nav) => ({ ...nav, _type: 'quick-nav' }))
 }
 
 const query = ref('')
 const inputRef = ref(null)
 const panelRef = ref(null)
+const bodyRef = ref(null)
+const manualCopy = ref('')
+const manualCopyRef = ref(null)
 const results = ref([])
 const lastMatchedAgents = ref([])
 const activeScope = ref('all')
@@ -491,10 +535,12 @@ const copiedServiceId = ref(null)
 
 let searchCache = null
 let previousActiveElement = null
-let focusTimer = null
 let copiedResetTimer = null
+let copyRequest = 0
 
 const hasQuery = computed(() => Boolean(query.value?.trim()))
+const commandsOnly = computed(() => /^[>＞]/.test(query.value.trim()))
+const searchTerm = computed(() => query.value.trim().replace(/^[>＞]\s*/, ''))
 
 const overlayStyle = computed(() => {
   if (depth.value <= 0) return undefined
@@ -502,7 +548,7 @@ const overlayStyle = computed(() => {
 })
 
 const highlightTokens = computed(() => {
-  const trimmed = String(query.value || '').trim()
+  const trimmed = searchTerm.value
   if (!trimmed) return []
   const idQuery = parseIdQuery(trimmed)
   const rawTokens = idQuery ? [idQuery.id] : trimmed.split(/\s+/)
@@ -526,6 +572,7 @@ function highlightSegments(value) {
 
 function groupScopeId(group) {
   if (group.type === 'plugin-app') return 'plugin'
+  if (group.type === 'quick-nav') return 'command'
   return group.type
 }
 
@@ -554,11 +601,14 @@ const scopeOptions = computed(() => {
 const showScopeBar = computed(() => (
   hasQuery.value
   && !isLoading.value
-  && results.value.length > 1
-  && scopeOptions.value.length > 1
+  && scopeOptions.value.length > 2
 ))
 
 const filteredResults = computed(() => {
+  if (commandsOnly.value) {
+    const commands = navigationMatches(searchTerm.value.toLowerCase(), true)
+    return commands.length ? [makeResult('quick-nav', '__nav', t('globalSearch.quickNavTitle'), commands)] : []
+  }
   if (activeScope.value === 'all') return results.value
   return results.value.filter((group) => groupScopeId(group) === activeScope.value)
 })
@@ -567,7 +617,17 @@ const indexedResults = computed(() => {
   let cursor = 0
   return filteredResults.value.map((group) => ({
     ...group,
-    items: group.items.map((item) => ({ item, flatIndex: cursor++ }))
+    items: group.items.map(item => ({
+      item,
+      flatIndex: cursor++,
+      status: itemStatusDot(item),
+      node: serviceNodeLabel(item),
+      primary: itemPrimaryText(item),
+      secondary: itemSecondaryText(item),
+      copy: item._type === 'service' && item._access.copy,
+      href: item._type === 'service' && item.kind === 'web' && item._access.copy,
+      copyLabel: t(item._type === 'service' && item._access.portOnly ? 'common.copyPort' : 'globalSearch.actions.copyAddress')
+    }))
   }))
 })
 
@@ -579,7 +639,7 @@ const flatEntries = computed(() => {
     ]
   }
   return filteredResults.value.flatMap((group) =>
-    group.items.map((item) => ({ kind: 'result', agentId: group.agentId, item }))
+    group.items.map((item) => ({ kind: 'result', item }))
   )
 })
 
@@ -593,20 +653,10 @@ watch(flatEntries, (entries) => {
   }
 }, { immediate: true })
 
-watch(activeIndex, async (index) => {
-  if (index < 0) return
-  await nextTick()
-  document.getElementById(`gs-item-${index}`)?.scrollIntoView?.({ block: 'nearest' })
-})
-
-function clearFocusTimer() {
-  if (focusTimer !== null) {
-    clearTimeout(focusTimer)
-    focusTimer = null
-  }
-}
-
-function clearCopiedTimer() {
+function resetCopyFeedback() {
+  copyRequest += 1
+  copiedServiceId.value = null
+  manualCopy.value = ''
   if (copiedResetTimer !== null) {
     clearTimeout(copiedResetTimer)
     copiedResetTimer = null
@@ -621,7 +671,10 @@ defineExpose({ invalidateCache })
 
 function selectScope(scopeId) {
   activeScope.value = scopeId
+  resetCopyFeedback()
+  if (bodyRef.value) bodyRef.value.scrollTop = 0
   activeIndex.value = flatEntries.value.length ? 0 : -1
+  inputRef.value?.focus({ preventScroll: true })
 }
 
 function recordRecentSearch(rawTerm) {
@@ -646,30 +699,8 @@ function clearRecentSearches() {
   inputRef.value?.focus()
 }
 
-function trapFocusInPanel(e) {
-  if (!panelRef.value) return
-  const focusables = panelRef.value.querySelectorAll(FOCUSABLE_SELECTOR)
-  if (!focusables.length) {
-    e.preventDefault()
-    return
-  }
-  const first = focusables[0]
-  const last = focusables[focusables.length - 1]
-  const active = document.activeElement
-  if (!panelRef.value.contains(active)) {
-    e.preventDefault()
-    first.focus()
-  } else if (e.shiftKey && active === first) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && active === last) {
-    e.preventDefault()
-    first.focus()
-  }
-}
-
 function handlePanelKeydown(e) {
-  if (!isTopModal()) return
+  if (!isTopModal() || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
   if (e.key === 'Escape') {
     e.preventDefault()
     e.stopPropagation()
@@ -677,17 +708,23 @@ function handlePanelKeydown(e) {
     return
   }
   if (e.key === 'Tab') {
-    trapFocusInPanel(e)
+    trapTab(e, panelRef.value)
     return
   }
+  if (!hasListbox.value || e.target === manualCopyRef.value) return
   const count = flatEntries.value.length
-  if (!count) return
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     activeIndex.value = (activeIndex.value + 1) % count
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
     activeIndex.value = (activeIndex.value - 1 + count) % count
+  } else if ((e.key === 'PageDown' || e.key === 'PageUp') && indexedResults.value.length > 1) {
+    e.preventDefault()
+    const starts = indexedResults.value.map(group => group.items[0].flatIndex)
+    const index = starts.findLastIndex(start => start <= activeIndex.value)
+    const direction = e.key === 'PageDown' ? 1 : -1
+    activeIndex.value = starts[(index + direction + starts.length) % starts.length]
   } else if (e.key === 'Enter') {
     const isInteractiveTarget = e.target instanceof HTMLElement && Boolean(e.target.closest('button, a[href]'))
     if (isInteractiveTarget) return
@@ -699,10 +736,15 @@ function handlePanelKeydown(e) {
       } else if (entry.kind === 'plugin-app') {
         navigateToPluginApp(entry.item)
       } else {
-        navigateToItem(entry.agentId, entry.item)
+        navigateToItem(entry.item)
       }
     }
+    return
+  } else {
+    return
   }
+  inputRef.value?.focus({ preventScroll: true })
+  document.getElementById(`gs-item-${activeIndex.value}`)?.scrollIntoView?.({ block: 'nearest' })
 }
 
 function resolveNodeDisplayName(service, agentId) {
@@ -725,7 +767,7 @@ function resolveAgentLabel(agentName, agentId) {
   return resolveNodeDisplayName(null, agentId)
 }
 
-function serviceNodeBadge(item) {
+function serviceNodeLabel(item) {
   if (item._type !== 'service') return ''
   const entryName = resolveNodeDisplayName(item, item.entry_agent_id)
   const serviceName = item.service_agent_id && item.service_agent_id !== item.entry_agent_id
@@ -737,25 +779,18 @@ function serviceNodeBadge(item) {
   return entryName || serviceName
 }
 
+function searchAccess(service, agents) {
+  const access = serviceListAccess(service, agents)
+  const display = service.kind === 'port'
+    ? [formatServiceProtocol(service.entry?.protocol), access.display].filter(Boolean).join(' ')
+    : safeChangeText(access.display)
+  return { ...access, display }
+}
+
 function formatServiceBackend(service) {
-  const list = (Array.isArray(service?.backends) ? service.backends : [])
-    .map((backend) => {
-      if (backend?.kind === 'plugin_provider' || backend?.plugin_provider) {
-        const provider = backend.plugin_provider || {}
-        const providerId = String(provider.provider_id || '').trim()
-        const instanceId = String(provider.instance_id || '').trim()
-        return [providerId, instanceId].filter(Boolean).join(' · ')
-      }
-      const url = String(backend?.url || '').trim()
-      if (url) return url
-      const host = String(backend?.host || '').trim()
-      const port = Number(backend?.port)
-      return host && Number.isInteger(port) && port > 0 ? `${host}:${port}` : host
-    })
-    .filter(Boolean)
-  if (list.length === 0) return ''
-  if (list.length === 1) return list[0]
-  return `${list[0]} +${list.length - 1}`
+  const labels = serviceBackendLabels(service, t)
+  if (labels.length < 2) return labels[0] || ''
+  return labels[0] + ' +' + (labels.length - 1)
 }
 
 function formatAgentSecondary(item) {
@@ -804,7 +839,7 @@ function itemStatusDot(item) {
 function itemPrimaryText(item) {
   if (item._type === 'quick-nav') return item.label
   if (item._type === 'agent') return item.name || item.id
-  if (item._type === 'service') return item.name || serviceEntryLabel(item) || `#${item.id}`
+  if (item._type === 'service') return item.name || item._access.display || `#${item.id}`
   if (item._type === 'plugin') return item.name || item.manifest?.name || item.plugin_id || item.id
   if (item._type === 'plugin-app') return item.label || item.id
   return item.domain || item.name || `#${item.id}`
@@ -815,7 +850,7 @@ function itemSecondaryText(item) {
   if (item._type === 'plugin-app') return item.href || ''
   if (item._type === 'agent') return formatAgentSecondary(item).display
   if (item._type === 'service') {
-    const entry = serviceEntryLabel(item)
+    const entry = item._access.display
     const backend = formatServiceBackend(item)
     const primary = itemPrimaryText(item).trim().toLowerCase()
     if (item.kind === 'web') {
@@ -851,35 +886,22 @@ function itemSecondaryText(item) {
   return ''
 }
 
-function itemSecondaryTitle(item) {
-  if (item._type === 'agent') return formatAgentSecondary(item).full
-  return itemSecondaryText(item)
-}
-
-function serviceOpenUrl(item) {
-  if (item._type !== 'service' || item.kind !== 'web') return ''
-  return safeHttpUrl(item.entry?.frontend_url)
-}
-
-function serviceCopyAddress(item) {
-  if (item._type !== 'service') return ''
-  if (item.kind === 'web') {
-    return safeHttpUrl(item.entry?.frontend_url) || serviceEntryLabel(item)
-  }
-  return serviceEntryLabel(item)
-}
-
-async function handleCopyService(item) {
-  const address = serviceCopyAddress(item)
+async function handleCopyService({ item, copy: address }) {
   if (!address) return
+  resetCopyFeedback()
+  const request = copyRequest
   const result = await copyText(address)
+  if (!props.open || request !== copyRequest) return
   if (result?.ok) {
     copiedServiceId.value = item.id
-    clearCopiedTimer()
     copiedResetTimer = setTimeout(() => {
       copiedResetTimer = null
       copiedServiceId.value = null
     }, 1500)
+  } else {
+    manualCopy.value = address
+    await nextTick()
+    manualCopyRef.value?.focus()
   }
 }
 
@@ -916,21 +938,17 @@ watch(() => props.open, (isOpen) => {
     recentSearches.value = readRecentSearches()
     activeIndex.value = flatEntries.value.length ? 0 : -1
     void loadPluginApps()
-    clearFocusTimer()
-    focusTimer = setTimeout(() => {
-      focusTimer = null
-      if (props.open && isTopModal()) {
-        inputRef.value?.focus()
-      }
-    }, 50)
+    nextTick(() => {
+      if (props.open && isTopModal()) inputRef.value?.focus({ preventScroll: true })
+    })
   } else {
-    clearFocusTimer()
-    clearCopiedTimer()
-    copiedServiceId.value = null
+    searchId.value += 1
+    resetCopyFeedback()
+    query.value = ''
     clearTimeout(searchDebounceTimer.value)
     unregister()
     if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
-      previousActiveElement.focus()
+      previousActiveElement.focus({ preventScroll: true })
     }
     previousActiveElement = null
   }
@@ -942,10 +960,13 @@ watch(query, (val) => {
   // while the next request is debounced or in flight.
   searchId.value += 1
   results.value = []
+  resetCopyFeedback()
+  hasFetchFailures.value = false
+  if (bodyRef.value) bodyRef.value.scrollTop = 0
   lastMatchedAgents.value = []
   activeScope.value = 'all'
   activeIndex.value = flatEntries.value.length ? 0 : -1
-  if (!val?.trim()) {
+  if (!val?.trim() || commandsOnly.value) {
     isLoading.value = false
     hasFetchFailures.value = false
     return
@@ -963,6 +984,10 @@ function clearQuery() {
 
 function refreshSearch() {
   invalidateCache()
+  resetCopyFeedback()
+  activeScope.value = 'all'
+  activeIndex.value = 0
+  inputRef.value?.focus({ preventScroll: true })
   if (query.value?.trim()) {
     doSearch(query.value, { force: true })
   }
@@ -1036,16 +1061,16 @@ async function doSearch(val, { force = false } = {}) {
 
     const groupResults = []
     if (services.length) {
-      groupResults.push(makeResult('service', '__services', null, t('globalSearch.groups.services'), null,
-        services.map((service) => ({ ...service, _type: 'service' }))))
+      groupResults.push(makeResult('service', '__services', t('globalSearch.groups.services'),
+        services.map((service) => ({ ...service, _type: 'service', _access: searchAccess(service, agents) }))))
     }
     if (agents.length) {
-      groupResults.push(makeResult('agent', '__agents', null, t('globalSearch.groups.agents'), null,
+      groupResults.push(makeResult('agent', '__agents', t('globalSearch.groups.agents'),
         agents.map((agent) => ({ ...agent, _type: 'agent' }))))
     }
     const matchedPlugins = plugins.filter((plugin) => matchesPlugin(plugin, q, idQuery)).slice(0, SEARCH_LIMIT)
     if (matchedPlugins.length) {
-      groupResults.push(makeResult('plugin', '__plugins', null, t('globalSearch.groups.plugins'), null,
+      groupResults.push(makeResult('plugin', '__plugins', t('globalSearch.groups.plugins'),
         matchedPlugins.map((plugin) => ({ ...plugin, id: plugin.plugin_id || plugin.id, _type: 'plugin' }))))
     }
     const matchedPluginApps = pluginAppItems.value
@@ -1056,20 +1081,20 @@ async function doSearch(val, { force = false } = {}) {
       ))
       .slice(0, SEARCH_LIMIT)
     if (matchedPluginApps.length) {
-      groupResults.push(makeResult('plugin-app', '__plugin_apps', null, t('shell.nav.pluginApps'), null,
+      groupResults.push(makeResult('plugin-app', '__plugin_apps', t('shell.nav.pluginApps'),
         matchedPluginApps.map((app) => ({ ...app, id: app.id || app.href, _type: 'plugin-app' }))))
     }
     if (certs.length) {
-      groupResults.push(makeResult('cert', '__certs', null, t('globalSearch.groups.certs'), null,
+      groupResults.push(makeResult('cert', '__certs', t('globalSearch.groups.certs'),
         certs.map((cert) => ({ ...cert, _type: 'cert' }))))
     }
     if (relays.length) {
-      groupResults.push(makeResult('relay', '__relays', null, t('globalSearch.groups.relays'), null,
+      groupResults.push(makeResult('relay', '__relays', t('globalSearch.groups.relays'),
         relays.map((listener) => ({ ...listener, _type: 'relay' }))))
     }
     const commands = idQuery ? [] : navigationMatches(q)
     if (commands.length) {
-      groupResults.push(makeResult('quick-nav', '__nav', null, t('globalSearch.quickNavTitle'), null, commands))
+      groupResults.push(makeResult('quick-nav', '__nav', t('globalSearch.quickNavTitle'), commands))
     }
     results.value = groupResults
   } finally {
@@ -1099,18 +1124,15 @@ function runQuickAction(action) {
     return
   }
   close()
-  if (action.to) {
+  if (action.create) {
+    emit('create-resource', action.create)
+  } else if (action.to) {
     router.push(action.to)
   }
 }
 
 function navigateToQuickNav(nav) {
-  if (nav.action === 'help') {
-    openBeginnerGuide()
-    return
-  }
-  close()
-  router.push(nav.to)
+  runQuickAction(nav)
 }
 
 function navigateToPluginApp(app) {
@@ -1131,8 +1153,6 @@ function navigateToResult(group) {
     router.push('/certs')
   } else if (group.type === 'relay') {
     router.push('/relay-listeners')
-  } else if (group.agentId) {
-    router.push(`/agents/${encodeURIComponent(group.agentId)}`)
   }
   close()
 }
@@ -1144,7 +1164,7 @@ function filterInServicesPage() {
   close()
 }
 
-function navigateToItem(agentId, item) {
+function navigateToItem(item) {
   if (item._type === 'quick-nav') return navigateToQuickNav(item)
   if (hasQuery.value) recordRecentSearch(query.value)
   close()
@@ -1158,24 +1178,13 @@ function navigateToItem(agentId, item) {
   } else if (item._type === 'plugin-app') {
     if (item.href && typeof window !== 'undefined') window.location.assign(item.href)
   } else if (item._type === 'cert') {
-    router.push({ path: '/certs', query: { agentId: item.agent_id || agentId || '__all__', search: `#id=${item.id}` } })
+    router.push({ path: '/certs', query: { agentId: item.agent_id || '__all__', search: `#id=${item.id}` } })
   } else if (item._type === 'relay') {
-    router.push({ path: '/relay-listeners', query: { agentId: item.agent_id || agentId || '__all__', search: `#id=${item.id}` } })
+    router.push({ path: '/relay-listeners', query: { agentId: item.agent_id || '__all__', search: `#id=${item.id}` } })
   }
-}
-
-function badgeClass(item) {
-  if (item._type === 'quick-nav') return 'result-item__type-badge--nav'
-  if (item._type === 'service') {
-    if (item.kind === 'port') return 'result-item__type-badge--service-port'
-    return 'result-item__type-badge--service-web'
-  }
-  if (item._type === 'plugin-app') return 'result-item__type-badge--plugin'
-  return `result-item__type-badge--${item._type}`
 }
 
 function typeLabel(item) {
-  if (item._type === 'quick-nav') return t('globalSearch.navBadge')
   if (item._type === 'service') {
     if (item.kind === 'web') return t('globalSearch.types.webService')
     if (item.kind === 'port') return t('globalSearch.types.portService')
@@ -1194,11 +1203,12 @@ function getCertStatus(cert) {
 }
 
 function isEditableTarget(el) {
-  return !!el?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]')
+  return el?.isContentEditable || !!el?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"]')
 }
 
 function handleKeydown(e) {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+  if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+  if ((e.metaKey || e.ctrlKey) && e.key?.toLowerCase() === 'k' && !e.repeat) {
     if (props.open) {
       if (!isTopModal()) return
       e.preventDefault()
@@ -1221,15 +1231,15 @@ function handleKeydown(e) {
       e.preventDefault()
       close()
     } else if (e.key === 'Tab' && !e.defaultPrevented) {
-      trapFocusInPanel(e)
+      trapTab(e, panelRef.value)
     }
   }
 }
 
 onMounted(() => document.addEventListener('keydown', handleKeydown))
 onUnmounted(() => {
-  clearFocusTimer()
-  clearCopiedTimer()
+  searchId.value += 1
+  resetCopyFeedback()
   clearTimeout(searchDebounceTimer.value)
   unregister()
   document.removeEventListener('keydown', handleKeydown)
@@ -1237,104 +1247,502 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.global-search-overlay { position: fixed; inset: 0; background: var(--color-overlay); backdrop-filter: blur(4px); z-index: calc(var(--z-modal) + 20); display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; }
-.global-search-panel { width: min(680px, 92vw); max-height: 80vh; max-height: 80dvh; background: var(--color-bg-surface-raised); border: var(--border-width-thin) solid var(--color-border-default); border-radius: var(--radius-2xl); box-shadow: var(--shadow-modal-deep); display: flex; flex-direction: column; overflow: hidden; }
-.global-search-input-wrap { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3-5, 0.875rem) var(--space-4); border-bottom: var(--border-width-thin) solid var(--color-border-subtle); }
-.global-search-input-wrap svg { color: var(--color-text-muted); flex-shrink: 0; }
-.global-search-input { flex: 1; border: none; background: transparent; font-size: var(--text-base); color: var(--color-text-primary); outline: none; font-family: inherit; }
-.global-search-input::placeholder { color: var(--color-text-muted); }
-.clear-btn { position: static; transform: none; opacity: 1; pointer-events: auto; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex-shrink: 0; border: none; background: var(--color-bg-hover); border-radius: 50%; color: var(--color-text-secondary); cursor: pointer; }
-.clear-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.gs-scopes { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1-5); padding: var(--space-2) var(--space-4); border-bottom: var(--border-width-thin) solid var(--color-border-subtle); background: var(--color-bg-subtle); }
-.gs-scope-pill { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0.1875rem var(--space-2-5); border: var(--border-width-thin) solid var(--color-border-subtle); border-radius: var(--radius-full, 999px); background: var(--color-bg-surface-raised); color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--font-medium); font-family: inherit; cursor: pointer; transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default); }
-.gs-scope-pill:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.gs-scope-pill--active { background: var(--color-primary-subtle); border-color: color-mix(in srgb, var(--color-primary) 35%, transparent); color: var(--color-primary); }
-.gs-scope-pill:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.gs-scope-pill__count { font-size: var(--text-2xs); opacity: 0.8; font-variant-numeric: tabular-nums; }
-.global-search-body { flex: 1; overflow-y: auto; padding: var(--space-2); }
-.gs-recent { padding: var(--space-1) var(--space-2-5) var(--space-2); margin-bottom: var(--space-1); border-bottom: var(--border-width-thin) solid var(--color-border-subtle); }
-.gs-recent__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-1-5); }
-.gs-recent__title { font-size: var(--text-xs); font-weight: var(--font-medium); color: var(--color-text-tertiary); }
-.gs-recent__clear { border: 0; background: transparent; padding: 0 var(--space-1); font-size: var(--text-2xs); color: var(--color-text-muted); font-family: inherit; cursor: pointer; border-radius: var(--radius-xs); }
-.gs-recent__clear:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.gs-recent__clear:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.global-search-overlay,
+.global-search-overlay * { box-sizing: border-box; }
+
+.global-search-overlay {
+  position: fixed;
+  inset: var(--overlay-top, 0) 0 auto;
+  height: var(--overlay-height, 100dvh);
+  background: var(--color-overlay);
+  backdrop-filter: blur(3px);
+  z-index: calc(var(--z-modal) + 20);
+  display: flex;
+  justify-content: center;
+  padding-top: min(10vh, 6rem);
+  animation: fadeIn var(--duration-fast) var(--ease-default);
+}
+
+.global-search-panel {
+  width: min(720px, 94vw);
+  height: min(43rem, 100% - 2rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-2xl);
+  background: var(--color-bg-surface-raised);
+  box-shadow: var(--shadow-modal-deep);
+  animation: fadeInDown var(--duration-normal) var(--ease-default);
+}
+
+.global-search-panel button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+  color: inherit;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: color var(--duration-fast), background-color var(--duration-fast);
+}
+
+.global-search-input-wrap {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 3.875rem;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.global-search-input-wrap > svg {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--color-text-tertiary);
+}
+
+.global-search-input-wrap:focus-within > svg { color: var(--color-primary); }
+
+.global-search-input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: none;
+  padding: var(--space-2) 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+}
+
+.global-search-input-wrap .clear-btn {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+}
+
+.global-search-input-wrap .gs-close,
+.global-search-state .gs-reset,
+.result-group .result-group__filter-btn {
+  padding: var(--space-1-5) var(--space-2);
+  flex-shrink: 0;
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
+}
+
+.gs-scopes {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-inline: contain;
+}
+
+.gs-scopes .gs-scope-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2-5);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-medium);
+}
+
+.gs-scope-pill__count,
+.result-group__count {
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+}
+
+.gs-scopes .gs-scope-pill--active {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.gs-scope-pill--active .gs-scope-pill__count { color: inherit; }
+
+.gs-manual-copy,
+.global-search-partial {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-4);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--text-sm);
+}
+
+.gs-manual-copy input {
+  min-width: 0;
+  flex: 1;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  font: var(--text-sm)/1.5 var(--font-mono);
+  color: var(--color-text-primary);
+}
+
+.global-search-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2-5);
+  scroll-padding-block: var(--space-2-5);
+}
+
+.global-search-partial {
+  justify-content: space-between;
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+.global-search-partial .global-search-partial__retry {
+  flex-shrink: 0;
+  padding: var(--space-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.global-search-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 90%;
+  padding: var(--space-5);
+  color: var(--color-text-tertiary);
+  text-align: center;
+}
+
+.global-search-state p { margin: 0; }
+.global-search-state__title { font-weight: var(--font-semibold); color: var(--color-text-primary); }
+.global-search-state__hint { max-width: 28rem; font-size: var(--text-sm); }
+
+.gs-recent,
+.gs-quick-actions {
+  padding: var(--space-1) var(--space-2-5) var(--space-3);
+}
+
+.gs-quick-actions__title,
+.gs-recent__head,
+.result-group__title,
+.result-group__header-row {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-tertiary);
+}
+
+.gs-recent__head {
+  justify-content: space-between;
+  margin-bottom: var(--space-1);
+}
+
+.gs-recent__head .gs-recent__clear {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-medium);
+  padding: var(--space-1) var(--space-2);
+}
+
 .gs-recent__list { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.gs-recent__chip { display: inline-flex; align-items: center; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0.1875rem var(--space-2-5); border: var(--border-width-thin) solid var(--color-border-subtle); border-radius: var(--radius-full, 999px); background: var(--color-bg-subtle); color: var(--color-text-secondary); font-size: var(--text-xs); font-family: inherit; cursor: pointer; transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default); }
-.gs-recent__chip:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.gs-recent__chip:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.gs-quick-actions { padding: var(--space-1-5) var(--space-2) var(--space-2-5); margin-bottom: var(--space-1-5); border-bottom: var(--border-width-thin) solid var(--color-border-subtle); }
-.gs-quick-actions__title { padding: 0 var(--space-0-5) var(--space-2); font-size: var(--text-xs); font-weight: var(--font-semibold); color: var(--color-text-tertiary); }
-.gs-quick-actions__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1-5); }
-.gs-quick-action { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-2-5); border: var(--border-width-thin) solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-subtle); color: inherit; font-family: inherit; text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default); }
-.gs-quick-action:hover { background: var(--color-bg-hover); border-color: var(--color-border-strong); box-shadow: var(--shadow-xs); }
-.gs-quick-action:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.gs-quick-action--accent { background: var(--color-primary-50); border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-subtle)); }
-.gs-quick-action--accent:hover { border-color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-surface)); }
-.gs-quick-action__icon { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md); border: var(--border-width-thin) solid var(--color-border-subtle); background: var(--color-bg-surface); color: var(--color-primary); font-size: 0.95rem; flex-shrink: 0; }
-.gs-quick-action__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
-.gs-quick-action__label { font-size: var(--text-xs); font-weight: var(--font-semibold); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gs-quick-action__desc { font-size: 0.6875rem; color: var(--color-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 640px) { .gs-quick-actions__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 420px) { .gs-quick-actions__grid { grid-template-columns: minmax(0, 1fr); } }
-.global-search-partial { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3); border: var(--border-width-thin) solid var(--color-warning-subtle); border-radius: var(--radius-lg); background: var(--color-warning-subtle); color: var(--color-warning); font-size: var(--text-xs); }
-.global-search-partial__text { min-width: 0; }
-.global-search-partial__retry { flex-shrink: 0; padding: var(--space-0-5) var(--space-2); border: var(--border-width-thin) solid currentColor; border-radius: var(--radius-sm); background: transparent; color: inherit; font-size: var(--text-xs); font-weight: var(--font-medium); font-family: inherit; cursor: pointer; }
-.global-search-partial__retry:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-.global-search-partial__retry:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.global-search-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-12) var(--space-4); color: var(--color-text-muted); font-size: var(--text-sm); text-align: center; }
-.global-search-state__title { margin: 0; color: var(--color-text-secondary); font-weight: var(--font-medium); }
-.global-search-state__hint { margin: 0; max-width: 28rem; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5; }
-.global-search-results { display: flex; flex-direction: column; gap: var(--space-2); }
-.result-group__title { padding: var(--space-1-5) var(--space-2-5) var(--space-1); font-size: var(--text-xs); font-weight: var(--font-medium); color: var(--color-text-tertiary); }
-.result-group__header-row { display: flex; align-items: center; gap: var(--space-1-5); }
-.result-group__header { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: 0; border-radius: var(--radius-md); background: transparent; text-align: left; font-family: inherit; cursor: pointer; transition: background var(--duration-fast) var(--ease-default); }
-.result-group__header:hover { background: var(--color-bg-hover); }
-.result-group__header:focus-visible { outline: none; background: var(--color-bg-hover); box-shadow: var(--shadow-focus); }
-.result-group__filter-btn { flex-shrink: 0; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-primary); font-size: var(--text-xs); font-weight: var(--font-medium); font-family: inherit; cursor: pointer; white-space: nowrap; transition: background var(--duration-fast) var(--ease-default); }
-.result-group__filter-btn:hover { background: var(--color-primary-subtle); }
-.result-group__filter-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.result-group__dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-.result-group__dot--online { background: var(--color-success); }
-.result-group__dot--offline { background: var(--color-text-muted); }
-.result-group__name { font-size: var(--text-xs); font-weight: var(--font-medium); color: var(--color-text-tertiary); flex: 1; }
-.result-group__count { font-size: var(--text-2xs); color: var(--color-text-muted); }
-.result-item { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-2-5); background: transparent; border: 0; border-radius: var(--radius-md); cursor: pointer; transition: background var(--duration-fast) var(--ease-default); }
-.result-item:hover,
-.result-item--active { background: var(--color-bg-hover); box-shadow: inset 2px 0 0 var(--color-primary); }
-.result-item__type-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; height: 1.375rem; font-size: var(--text-2xs); font-weight: var(--font-semibold); padding: 0 var(--space-1-5); border-radius: var(--radius-xs); flex-shrink: 0; text-transform: uppercase; letter-spacing: 0.03em; }
-.result-item__type-badge--service-web { background: var(--color-primary-subtle); color: var(--color-primary); }
-.result-item__type-badge--service-port { background: var(--color-accent-subtle); color: var(--color-accent); }
-.result-item__type-badge--cert { background: var(--color-success-subtle); color: var(--color-success); }
-.result-item__type-badge--agent { background: var(--color-badge-agent-bg); color: var(--color-badge-agent-ink); }
-.result-item__type-badge--relay { background: var(--color-warning-subtle); color: var(--color-warning); }
-.result-item__type-badge--plugin { background: color-mix(in srgb, var(--color-chart-6) 14%, transparent); color: var(--color-chart-6); }
-.result-item__type-badge--nav { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
-.result-item__info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.result-item__top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
-.result-item__status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-.result-item__status-dot--ok { background: var(--color-success); }
-.result-item__status-dot--warn { background: var(--color-warning); }
-.result-item__status-dot--danger { background: var(--color-danger); }
+
+.gs-recent__list .gs-recent__chip {
+  max-width: min(15rem, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: var(--space-1-5) var(--space-2-5);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.gs-quick-actions__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.gs-quick-actions__grid .gs-quick-action {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  text-align: start;
+}
+
+.gs-quick-action__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--color-primary);
+  font-size: 1.25rem;
+}
+
+.gs-quick-action__text { display: grid; gap: var(--space-1); min-width: 0; }
+.gs-quick-action__label { font-size: var(--text-sm); line-height: 1.45; font-weight: var(--font-semibold); }
+.gs-quick-action__desc { font-size: var(--text-xs); color: var(--color-text-tertiary); }
+.gs-quick-action--accent .gs-quick-action__label { color: var(--color-primary); }
+
+.result-group + .result-group { margin-top: var(--space-2-5); }
+.result-group__title { padding-inline: var(--space-2-5); }
+.result-group__header-row { justify-content: space-between; gap: var(--space-1-5); }
+
+.result-group .result-group__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--control-height-sm);
+  padding-inline: var(--space-2-5);
+  text-align: start;
+  font-weight: var(--font-semibold);
+}
+
+.result-item__status-dot {
+  flex-shrink: 0;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
 .result-item__status-dot--muted { background: var(--color-text-muted); }
-.result-item__url { flex: 0 1 auto; min-width: 0; font-size: var(--text-sm); font-weight: var(--font-medium); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.result-item__node-pill { display: inline-flex; align-items: center; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; padding: 0 var(--space-1-5); height: 1.125rem; border: var(--border-width-thin) solid var(--color-border-subtle); border-radius: var(--radius-sm); background: var(--color-bg-subtle); color: var(--color-text-secondary); font-size: var(--text-2xs); font-weight: var(--font-medium); line-height: 1; }
-.result-item__backend { font-size: var(--text-xs); color: var(--color-text-tertiary); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.result-item--quick-nav .result-item__backend { font-family: var(--font-sans); }
-.result-item__actions { display: flex; align-items: center; gap: var(--space-1); flex-shrink: 0; opacity: 0; transition: opacity var(--duration-fast) var(--ease-default); }
-.result-item:hover .result-item__actions,
-.result-item--active .result-item__actions,
-.result-item:focus-within .result-item__actions { opacity: 1; }
-.result-item__action { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: var(--border-width-thin) solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); cursor: pointer; text-decoration: none; transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default); }
-.result-item__action:hover { background: var(--color-bg-surface-raised); border-color: var(--color-border-subtle); color: var(--color-text-primary); }
-.result-item__action--copied { color: var(--color-success); }
-.result-item__action:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.gs-mark { background: var(--color-primary-subtle); color: var(--color-primary); border-radius: 2px; padding: 0 1px; font-weight: inherit; }
-.result-item__ext { width: 0.875rem; height: 0.875rem; flex-shrink: 0; color: var(--color-text-muted); opacity: 0.65; }
-.global-search-footer { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-2) var(--space-5); border-top: var(--border-width-thin) solid var(--color-border-subtle); color: var(--color-text-secondary); font-size: var(--text-xs); }
+.result-item__status-dot--ok { background: var(--color-success-solid); }
+.result-item__status-dot--warn { background: var(--color-warning-solid); }
+.result-item__status-dot--danger { background: var(--color-danger-solid); }
+
+.result-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 3.75rem;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.result-item--active {
+  background: var(--color-primary-subtle);
+}
+
+.result-item__info { flex: 1; min-width: 0; }
+.result-item__top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+
+.result-item__url,
+.result-item__backend,
+.result-item__node,
+.result-group__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-item__url {
+  color: var(--color-text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+}
+
+.result-item__node {
+  flex-shrink: 0;
+  max-width: 44%;
+  margin-inline-start: var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.result-item__backend {
+  margin-top: 2px;
+  color: var(--color-text-tertiary);
+  font: var(--text-xs)/1.5 var(--font-mono);
+}
+
+.result-item--quick-nav,
+.result-item--command {
+  min-height: 2.75rem;
+  color: var(--color-text-secondary);
+}
+
+:is(.result-item--quick-nav, .result-item--command) .result-item__info {
+  display: grid;
+  grid-template-columns: minmax(9rem, 38%) 1fr;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+:is(.result-item--quick-nav, .result-item--command) .result-item__backend {
+  margin: 0;
+  font: var(--text-sm)/1.5 var(--font-sans);
+}
+
+.result-item__enter {
+  flex-shrink: 0;
+  visibility: hidden;
+  color: var(--color-primary);
+  font-size: 1rem;
+}
+
+.result-item--active .result-item__enter { visibility: visible; }
+.result-item--active .nav-icon-glyph { color: var(--color-primary); }
+
+.result-item__actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.result-item__actions .result-item__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-md);
+}
+
+.result-item__action svg { width: 1rem; height: 1rem; }
+.result-item__actions .result-item__action--copied { color: var(--color-success); }
+.gs-mark { color: var(--color-primary); background: transparent; font-weight: var(--font-semibold); }
+.result-item__ext { flex-shrink: 0; color: var(--color-text-tertiary); }
+
+.global-search-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-5);
+  min-height: 3rem;
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
 .gs-hint { display: inline-flex; align-items: center; gap: var(--space-1); }
-.gs-hint kbd { display: inline-flex; align-items: center; justify-content: center; min-width: var(--space-5); padding: var(--space-0-5) var(--space-1-5); border: var(--border-width-thin) solid var(--color-border-default); border-bottom-width: var(--focus-outline-width); border-radius: var(--radius-sm); background: var(--color-bg-subtle); font-family: inherit; font-size: var(--text-xs); color: var(--color-text-secondary); }
-@media (hover: none) { .result-item__actions { opacity: 1; } }
-@media (max-width: 640px) { .global-search-footer { display: none; } }
-.spinner { width: 20px; height: 20px; border: 2px solid var(--color-border-default); border-top-color: var(--color-primary); border-radius: 50%; animation: spin 1s linear infinite; }
+.gs-hint kbd {
+  min-width: var(--space-5);
+  padding: 1px var(--space-1);
+  text-align: center;
+  border: 1px solid var(--color-border-default);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-surface-raised);
+  font: inherit;
+}
+
+.global-search-footer .gs-command-hint,
+.gs-group-hint {
+  margin-inline-start: auto;
+  padding: var(--space-1) var(--space-2);
+}
+
+@media (hover: hover) {
+  .global-search-panel button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+  .gs-quick-actions__grid .gs-quick-action:hover {
+    border-color: color-mix(in srgb, var(--color-primary) 44%, var(--color-border-default));
+    background: var(--color-primary-subtle);
+  }
+  .result-item__actions .result-item__action:hover {
+    background: var(--color-bg-surface-raised);
+    color: var(--color-primary);
+    box-shadow: var(--shadow-sm);
+  }
+}
+
+@media (min-width: 641px) and (pointer: fine) {
+  .global-search-panel { max-height: 80vh; max-height: 80dvh; }
+}
+
+@media (max-width: 740px) {
+  .gs-quick-actions__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .global-search-overlay { padding: 0; align-items: center; }
+  .global-search-input-wrap { padding: var(--space-1) var(--space-3); min-height: 3.5rem; gap: var(--space-2); }
+  .global-search-input-wrap .clear-btn { width: 2.375rem; height: 2.375rem; }
+  .global-search-input-wrap .gs-close,
+  .result-group .result-group__filter-btn,
+  .result-group .result-group__header,
+  .gs-recent__head .gs-recent__clear,
+  .global-search-state .gs-reset { min-height: 2.5rem; }
+  .result-item__enter { display: none; }
+  .gs-scopes { padding: var(--space-1) var(--space-2); }
+  .gs-scopes .gs-scope-pill { min-height: 2.375rem; }
+  .result-item__actions .result-item__action { width: 2.5rem; height: 2.5rem; }
+  .result-item__action svg { width: 1.125rem; height: 1.125rem; }
+  .gs-manual-copy input { font-size: var(--text-md); }
+}
+
+@media (max-width: 640px) {
+  .global-search-panel {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+
+  .global-search-body { padding: var(--space-2); }
+  .gs-quick-actions, .gs-recent { padding-inline: var(--space-1-5); }
+  .gs-quick-actions__grid .gs-quick-action { padding: var(--space-2-5); gap: var(--space-2); align-items: center; min-height: 3.5rem; }
+  .gs-quick-action__icon { font-size: 1.125rem; }
+  .gs-quick-action__desc { display: none; }
+  .gs-quick-action__label { overflow-wrap: anywhere; }
+  .result-item { gap: var(--space-2); padding: var(--space-2-5) var(--space-2); }
+  .result-item--service {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+    padding-block: var(--space-1-5) var(--space-2-5);
+  }
+  .result-item--service .result-item__info { display: contents; }
+  .result-item--service .result-item__actions { grid-area: 1 / 2; }
+  .result-item--service .result-item__backend { grid-column: 1 / -1; }
+  .result-item__actions { gap: 0; }
+  .result-item__top { flex-wrap: wrap; row-gap: 2px; }
+  .result-item__url { max-width: 100%; }
+  .result-item__status-dot + .result-item__url { max-width: calc(100% - 14px); }
+  .result-item__node { max-width: 100%; margin: 0; }
+  .result-item__backend { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  :is(.result-item--quick-nav, .result-item--command) .result-item__info {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+  .gs-manual-copy { flex-wrap: wrap; gap: var(--space-1); }
+  .gs-manual-copy input { min-width: 11rem; }
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--color-border-default);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 </style>

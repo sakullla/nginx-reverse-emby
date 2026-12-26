@@ -1,87 +1,61 @@
 <template>
-  <BaseListCard
-    class="agent-monitor-card"
-    :status="statusTone"
-    @click="$emit('details', agent)"
-  >
-    <template #header-left>
-      <AgentStatusBadge :agent="agent" class="agent-monitor-card__status" />
-      <span class="agent-monitor-card__name" data-testid="monitor-card-name" :title="displayName">{{ displayName }}</span>
-      <StatusPill
-        v-if="needsUpgrade"
-        status="blocked"
-        size="sm"
-        class="agent-monitor-card__upgrade-pill"
-        data-testid="monitor-card-needs-upgrade"
-      />
-    </template>
-    <template #header-right>
-      <BaseIconButton
-        :title="t('agents.card.viewDetails')"
-        tone="primary"
-        class="agent-monitor-card__detail-btn"
+  <article class="agent-monitor-card" :class="{ 'is-selected': selectable && selected }">
+    <div class="agent-monitor-card__header">
+      <label v-if="selectable" class="agent-monitor-card__selection">
+        <input
+          type="checkbox"
+          :checked="selected"
+          :disabled="!canDeleteAgent(agent)"
+          :aria-label="canDeleteAgent(agent) ? t('agents.page.selectNodeAria', { name: displayName }) : t('agents.page.localNodeCannotDelete')"
+          @change="$emit('details', agent)"
+        />
+        <span class="agent-monitor-card__name" data-testid="monitor-card-name" :title="displayName">{{ displayName }}</span>
+      </label>
+      <button
+        v-else
+        type="button"
+        class="agent-monitor-card__open agent-monitor-card__name"
+        data-testid="monitor-card-name"
+        :aria-label="t('agents.table.viewRowAria', { name: displayName })"
+        :title="displayName"
         @click="$emit('details', agent)"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/>
-          <circle cx="12" cy="12" r="3"/>
-        </svg>
-      </BaseIconButton>
-    </template>
+      >{{ displayName }}</button>
+      <AgentStatusBadge :agent="agent" />
+    </div>
 
     <div class="agent-monitor-card__meta">
-      <div class="agent-monitor-card__meta-item">
-        <span class="agent-monitor-card__meta-label">{{ t('agents.card.address') }}</span>
-        <span class="agent-monitor-card__meta-value" data-testid="monitor-card-endpoint" :title="endpoint.full">{{ endpoint.primary }}</span>
+      <div v-if="endpoint.primary !== '—' || agent.is_local" class="agent-monitor-card__address">
+        <span data-testid="monitor-card-endpoint" :title="endpoint.full">
+          {{ endpoint.primary === '—' ? t('agents.table.localBadge') : endpoint.primary }}
+        </span>
         <span
-          v-if="endpoint.extraCount > 0"
-          class="agent-monitor-card__meta-more"
+          v-if="endpoint.extraCount"
           data-testid="monitor-card-endpoint-more"
           :title="endpoint.full"
         >+{{ endpoint.extraCount }}</span>
       </div>
-      <div class="agent-monitor-card__meta-item">
-        <span class="agent-monitor-card__meta-label">{{ t('agents.card.lastSeen') }}</span>
-        <span data-testid="monitor-card-last-seen">{{ lastSeenText }}</span>
-      </div>
+      <span v-if="!showOfflinePanel" data-testid="monitor-card-last-seen" :title="t('agents.card.lastSeen')">{{ lastSeenText }}</span>
     </div>
 
     <div
       v-if="needsUpgrade"
-      class="agent-monitor-card__upgrade-hint"
-      data-testid="monitor-card-upgrade-hint"
+      class="agent-monitor-card__upgrade"
+      data-testid="monitor-card-needs-upgrade"
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path d="M12 3 2.5 20h19L12 3z" />
-        <path d="M12 10v4M12 17h.01" />
-      </svg>
-      <span>{{ t('agents.card.upgradeHint') }}</span>
+      <span data-testid="monitor-card-upgrade-hint">{{ t('agents.card.upgradeHint') }}</span>
     </div>
 
-    <div
-      v-if="showOfflinePanel"
-      class="agent-monitor-card__offline"
-      data-testid="monitor-card-offline"
-    >
-      <svg class="agent-monitor-card__offline-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <line x1="1" y1="1" x2="23" y2="23"/>
-        <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/>
-        <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/>
-        <path d="M10.71 5.05A16 16 0 0 1 22.58 9"/>
-        <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/>
-        <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
-        <line x1="12" y1="20" x2="12.01" y2="20"/>
-      </svg>
-      <div class="agent-monitor-card__offline-text">
-        <span class="agent-monitor-card__offline-title" data-testid="monitor-card-offline-title">{{ offlineTitle }}</span>
-        <span class="agent-monitor-card__offline-sub" data-testid="monitor-card-offline-last-seen">{{ offlineSubtitle }}</span>
-      </div>
+    <div v-if="showOfflinePanel" class="agent-monitor-card__offline" data-testid="monitor-card-offline">
+      <span data-testid="monitor-card-offline-title">{{ offlineTitle }}</span>
+      <span data-testid="monitor-card-offline-last-seen">
+        <template v-if="hasLastSeen">{{ t('agents.card.lastOnline', { time: '' }) }}</template>
+        <span data-testid="monitor-card-last-seen">{{ lastSeenText }}</span>
+      </span>
     </div>
 
     <div v-else class="agent-monitor-card__metrics">
       <AgentMetricTile
         data-testid="monitor-card-cpu"
-        icon="i-mdi-cpu-64-bit"
         :label="t('agents.card.cpu')"
         variant="compact"
         display-mode="ring"
@@ -91,7 +65,6 @@
       />
       <AgentMetricTile
         data-testid="monitor-card-memory"
-        icon="i-mdi-memory"
         :label="t('agents.card.memory')"
         variant="compact"
         display-mode="ring"
@@ -101,7 +74,6 @@
       />
       <AgentMetricTile
         data-testid="monitor-card-disk"
-        icon="i-mdi-harddisk"
         :label="t('agents.card.disk')"
         variant="compact"
         display-mode="ring"
@@ -111,7 +83,6 @@
       />
       <AgentMetricTile
         data-testid="monitor-card-network"
-        icon="i-mdi-network"
         :label="t('agents.card.network')"
         variant="compact"
         :network-down="rate(network?.rx_bytes_per_second)"
@@ -119,32 +90,17 @@
       />
     </div>
 
-    <template v-if="hasFooter" #footer>
-      <div class="agent-monitor-card__footer-row">
-        <span
-          v-if="showServicesSummary"
-          class="agent-monitor-card__services"
-          data-testid="monitor-card-services-count"
-        >
-          {{ t('agents.card.servicesSummary', { web: webServicesCount, port: portServicesCount }) }}
-        </span>
-        <div v-if="hasTags" class="agent-monitor-card__tags">
-          <BaseBadge v-for="tag in agent.tags" :key="tag" tone="neutral" class="agent-monitor-card__tag">{{ tag }}</BaseBadge>
-        </div>
-      </div>
-    </template>
-  </BaseListCard>
+    <div v-if="showServicesSummary" class="agent-monitor-card__services" data-testid="monitor-card-services-count">
+      {{ t('agents.card.servicesSummary', { web: webServicesCount, port: portServicesCount }) }}
+    </div>
+  </article>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import AgentMetricTile from './AgentMetricTile.vue'
 import AgentStatusBadge from './AgentStatusBadge.vue'
-import BaseBadge from './base/BaseBadge.vue'
-import BaseIconButton from './base/BaseIconButton.vue'
-import BaseListCard from './base/BaseListCard.vue'
-import StatusPill from './base/StatusPill.vue'
-import { getAgentStatus, getAgentEndpointDisplay, timeAgoLong } from '../utils/agentHelpers.js'
+import { canDeleteAgent, getAgentStatus, getAgentEndpointDisplay, timeAgoLong } from '../utils/agentHelpers.js'
 import { barTone, bytesPair, cpuUsage, rate } from '../utils/agentMetrics.js'
 import {
   getAgentPortServiceCount,
@@ -154,26 +110,17 @@ import {
 import { useI18n } from '../i18n/index.js'
 
 const props = defineProps({
-  agent: { type: Object, required: true }
+  agent: { type: Object, required: true },
+  selectable: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false }
 })
 
 defineEmits(['details'])
 
 const { t } = useI18n()
 
-const STATUS_TONE = {
-  online: 'success',
-  offline: 'neutral',
-  failed: 'danger',
-  pending: 'warning',
-}
-
 const needsUpgrade = computed(() => isAgentNeedsUpgrade(props.agent))
 const displayName = computed(() => props.agent.name || props.agent.id || t('agents.page.unnamed'))
-const statusTone = computed(() => {
-  if (needsUpgrade.value && getAgentStatus(props.agent) === 'online') return 'warning'
-  return STATUS_TONE[getAgentStatus(props.agent)] || 'neutral'
-})
 const endpoint = computed(() => getAgentEndpointDisplay(props.agent))
 const metrics = computed(() => props.agent.monitor?.metrics || props.agent.metrics || {})
 const network = computed(() => metrics.value.network || null)
@@ -197,219 +144,101 @@ const metricsEmpty = computed(() => {
 })
 
 const showOfflinePanel = computed(() => isOffline.value || metricsEmpty.value)
-const lastSeenText = computed(() => (props.agent.last_seen_at ? timeAgoLong(props.agent.last_seen_at) : t('agents.card.neverReported')))
+const lastSeen = computed(() => timeAgoLong(props.agent.last_seen_at))
+const hasLastSeen = computed(() => lastSeen.value !== '—')
+const lastSeenText = computed(() => hasLastSeen.value ? lastSeen.value : t('agents.card.neverReported'))
 const offlineTitle = computed(() => (isOffline.value ? t('agents.card.offlineTitle') : t('agents.card.noMetricsTitle')))
-const offlineSubtitle = computed(() => (
-  props.agent.last_seen_at
-    ? t('agents.card.lastOnline', { time: timeAgoLong(props.agent.last_seen_at) })
-    : t('agents.card.neverReported')
-))
 
 const webServicesCount = computed(() => getAgentWebServiceCount(props.agent))
 const portServicesCount = computed(() => getAgentPortServiceCount(props.agent))
 const showServicesSummary = computed(() => (
   props.agent.services_count != null || webServicesCount.value > 0 || portServicesCount.value > 0
 ))
-const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.tags.length > 0)
-const hasFooter = computed(() => showServicesSummary.value || hasTags.value)
 </script>
 
 <style scoped>
-/* Always fill 100% of the grid column track (parent .agent-grid__item is a column flex container). */
 .agent-monitor-card {
-  width: 100%;
-  box-sizing: border-box;
-  height: auto;
-  align-self: stretch;
-  gap: var(--space-2-5);
+  position: relative;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  background: var(--color-bg-surface);
   border-radius: var(--radius-card);
-  transition:
-    transform var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
+  box-shadow: var(--shadow-surface);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  transition: box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.agent-monitor-card:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-md);
+.agent-monitor-card:has(:focus-visible),
+.agent-monitor-card.is-selected { box-shadow: var(--shadow-focus); }
+
+@media (hover: hover) {
+  .agent-monitor-card:has(.agent-monitor-card__open:hover) { box-shadow: var(--shadow-surface-hover); }
+  .agent-monitor-card__open:hover { color: var(--color-primary); }
 }
 
-.agent-monitor-card :deep(.base-list-card__body) {
-  flex: 0 0 auto;
-}
-
-.agent-monitor-card :deep(.base-list-card__header-left) {
-  flex-wrap: nowrap;
-  min-width: 0;
-  flex: 1;
-}
-
-.agent-monitor-card__status,
-.agent-monitor-card__upgrade-pill {
-  flex-shrink: 0;
-}
-
-.agent-monitor-card__name {
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  line-height: 1.35;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+.agent-monitor-card__header,
 .agent-monitor-card__meta {
   display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  column-gap: var(--space-3);
-  padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-monitor-card__meta-item {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-
-.agent-monitor-card__meta-item:last-child {
-  flex-shrink: 0;
-}
-
-.agent-monitor-card__meta-label {
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-
-.agent-monitor-card__meta-value {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-monitor-card__meta-more {
-  flex-shrink: 0;
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-full, 999px);
-  background: var(--color-primary-50);
-  color: var(--color-text-secondary);
-  font-size: var(--text-2xs);
-  line-height: 1.5;
-}
-
-.agent-monitor-card__upgrade-hint {
-  display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-warning-50);
-  color: var(--color-warning-text, var(--color-warning));
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  line-height: 1.35;
-}
-
-.agent-monitor-card__upgrade-hint svg {
-  flex-shrink: 0;
-}
-
-.agent-monitor-card__upgrade-hint span {
+  justify-content: space-between;
+  gap: var(--space-2);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
+
+.agent-monitor-card__selection,
+.agent-monitor-card__address {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.agent-monitor-card__selection:has(:disabled) { cursor: not-allowed; }
+.agent-monitor-card__selection input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--color-primary); }
+.agent-monitor-card__open {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.agent-monitor-card__selection::after,
+.agent-monitor-card__open::after { content: ''; position: absolute; inset: 0; z-index: 1; }
+
+.agent-monitor-card__address > :first-child,
+.agent-monitor-card__name { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; min-width: 0; }
+.agent-monitor-card__name { color: var(--color-text-primary); font-size: var(--text-md); font-weight: var(--font-semibold); }
+.agent-monitor-card__meta,
+.agent-monitor-card__services,
+.agent-monitor-card__upgrade { font-size: var(--text-xs); }
+.agent-monitor-card__meta { color: var(--color-text-tertiary); white-space: nowrap; }
+.agent-monitor-card__meta:empty { display: none; }
+.agent-monitor-card__address { font-family: var(--font-mono); gap: var(--space-1); }
+.agent-monitor-card__upgrade { color: var(--color-warning-text); }
 
 .agent-monitor-card__metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: 1fr;
-  gap: var(--space-1-5);
-  align-items: stretch;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-1);
+  margin: var(--space-3) 0 var(--space-1);
 }
+.agent-monitor-card__metrics > :last-child { grid-column: 1 / -1; }
+.agent-monitor-card__services { color: var(--color-text-tertiary); }
 
 .agent-monitor-card__offline {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
-}
-
-.agent-monitor-card__offline-icon {
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-}
-
-.agent-monitor-card__offline-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  min-width: 0;
-}
-
-.agent-monitor-card__offline-title {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
-}
-
-.agent-monitor-card__offline-sub {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.agent-monitor-card__footer-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  width: 100%;
-  min-width: 0;
-}
-
-.agent-monitor-card__services {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.agent-monitor-card__tags {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  flex: 1;
+  align-content: center;
   gap: var(--space-1);
-  min-width: 0;
+  font-size: var(--text-sm);
+  padding-block: var(--space-3);
 }
-
-.agent-monitor-card__tag {
-  font-size: var(--text-xs);
-}
-
-@media (max-width: 640px) {
-  .agent-monitor-card__name {
-    font-size: var(--text-sm);
-  }
-
-  .agent-monitor-card__metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-1);
-  }
-}
+.agent-monitor-card__offline > :last-child { font-size: var(--text-xs); color: var(--color-text-tertiary); }
 </style>

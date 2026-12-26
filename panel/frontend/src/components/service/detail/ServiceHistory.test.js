@@ -33,7 +33,53 @@ afterEach(() => {
 it('does not show recovery controls without restore access', async () => {
   await start(false)
   expect(wrapper.find('[data-testid="preview-restore"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="preview-unpublish"]').exists()).toBe(false)
+  expect(wrapper.find('[aria-expanded]').exists()).toBe(false)
   expect(wrapper.find('details').exists()).toBe(false)
+})
+
+it('distinguishes pausing from restoring and submits only the explicitly previewed pause', async () => {
+  await start(true)
+  restoreService.mockResolvedValueOnce({ valid: true, plan_token: 'pause', impact: { before: { enabled: true }, after: { enabled: false } } })
+  restoreService.mockResolvedValueOnce({ service: { version: 'C' } })
+  await wrapper.get('[data-testid="preview-unpublish"]').trigger('click')
+  await flushPromises()
+  const confirm = document.querySelector('[data-testid="apply-restore"]')
+  expect(confirm.textContent).toMatch(/暂停|pause/i)
+  expect(restoreService).toHaveBeenCalledWith(7, 'unpublished', { version: 'B', preview: true })
+  confirm.click()
+  confirm.click()
+  await flushPromises()
+  expect(restoreService).toHaveBeenCalledTimes(2)
+  expect(restoreService).toHaveBeenLastCalledWith(7, 'unpublished', expect.objectContaining({ version: 'B', planToken: 'pause' }))
+  expect(wrapper.emitted('refresh')).toHaveLength(1)
+  expect(wrapper.get('[role=status]').text()).toMatch(/暂停|pause/i)
+})
+
+it('keeps a late preview disabled if the service changed while it was loading', async () => {
+  await start(true)
+  let respond
+  restoreService.mockReturnValueOnce(new Promise(resolve => { respond = resolve }))
+  await wrapper.get('[data-testid="preview-restore"]').trigger('click')
+  await wrapper.setProps({ service: { id: 7, enabled: true, version: 'C' } })
+  respond({ valid: true, plan_token: 'obsolete' })
+  await flushPromises()
+  const confirm = document.querySelector('[data-testid="apply-restore"]')
+  expect(confirm.disabled).toBe(true)
+  expect(document.querySelector('[role=alert]').textContent).toMatch(/变化|changed/i)
+  confirm.click()
+  expect(restoreService).toHaveBeenCalledTimes(1)
+})
+
+it('compares on demand without requesting a restore preview or changing the current version', async () => {
+  await start(true)
+  const compare = wrapper.get('[aria-expanded=false]')
+  expect(wrapper.find('[data-testid="service-impact"]').exists()).toBe(false)
+  await compare.trigger('click')
+  expect(wrapper.get('[data-testid="service-impact"]').text()).toContain('prior')
+  await compare.trigger('click')
+  expect(wrapper.find('[data-testid="service-impact"]').exists()).toBe(false)
+  expect(restoreService).not.toHaveBeenCalled()
 })
 
 it.each(['preview', 'submit'])('explains a listen port conflict at %s without echoing server details', async stage => {

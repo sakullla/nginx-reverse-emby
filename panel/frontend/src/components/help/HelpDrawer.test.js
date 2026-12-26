@@ -56,6 +56,56 @@ afterEach(() => {
 })
 
 describe('HelpDrawer', () => {
+  it('matches pasted errors locally, clears first on Escape, and forgets the text on close', async () => {
+    wrapper = mount(HelpHarness, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    const open = () => wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    await open()
+    const find = id => document.querySelector(`[data-testid="help-${id}"]`)
+    find('tab-troubleshooting').click()
+    await nextTick()
+    const field = find('search')
+    const search = async query => {
+      field.value = query
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick()
+    }
+    await search('connect ECONNREFUSED private.example.test')
+    expect(find('guide-port').open).toBe(true)
+    expect(find('guide-dns')).toBeNull()
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect([...find('drawer').querySelectorAll('a')].some(link => link.href.includes('private.example.test'))).toBe(false)
+    expect(JSON.stringify(localStorage)).not.toContain('private.example.test')
+    field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' }))
+    await nextTick()
+    expect(field.value).toBe('')
+    expect(find('guide-offline')).toBeTruthy()
+    expect(find('guide-conflict')).toBeTruthy()
+    await search('unknown-symptom-for-local-search')
+    expect(find('troubleshooting-section').querySelector('[role="status"]').textContent).toContain('没有匹配')
+    field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape', isComposing: true }))
+    await nextTick()
+    expect(field.value).toBe('unknown-symptom-for-local-search')
+    find('drawer').querySelector('.drawer__close').click()
+    await flushPromises()
+    await open()
+    expect(find('search').value).toBe('')
+    expect(find('tab-quickstart').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('focuses the selected tab after using the glossary shortcut and forwards arrow navigation', async () => {
+    mocks.routePath = '/agents'
+    wrapper = mount(HelpHarness, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    document.querySelector('[data-testid="help-jump-glossary"]').click()
+    await flushPromises()
+    expect(document.activeElement.id).toBe('help-tab-glossary')
+    expect(document.querySelector('[data-testid="help-glossary-localVsRemote"]').open).toBe(true)
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
+    await flushPromises()
+    expect(document.activeElement.id).toBe('help-tab-troubleshooting')
+    expect(document.querySelector('[data-testid="help-guide-offline"]').open).toBe(true)
+  })
+
   it.each([
     ['/services/new', { kind: 'port' }, 'guides/services-port', 'port'],
     ['/services/new', { kind: 'web', template: 'webEmby' }, 'guides/emby-jellyfin', 'dns'],
@@ -80,7 +130,10 @@ describe('HelpDrawer', () => {
     expect(link.rel).toContain('noreferrer')
     expect(drawer.textContent).not.toContain('private-value')
     expect(drawer.textContent).not.toContain('help.topics.')
-    if (issue) expect(drawer.querySelector('details[open]')?.dataset.testid).toBe('help-guide-' + issue)
+    if (issue) {
+      const troubleshooting = drawer.querySelector('[data-testid="help-troubleshooting-section"]')
+      expect(troubleshooting.querySelector('details[open]')?.dataset.testid).toBe('help-guide-' + issue)
+    }
     drawer.querySelector('[data-testid="help-return"]').click()
     await flushPromises()
     expect(mocks.push).not.toHaveBeenCalled()

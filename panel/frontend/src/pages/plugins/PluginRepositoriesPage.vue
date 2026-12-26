@@ -1,33 +1,34 @@
 <template>
   <div class="plugin-repositories-page">
-    <PageHeader :title="t('plugins.repositories.title')" :description="t('plugins.repositories.subtitle')">
-      <template #eyebrow>
-        <RouterLink to="/plugins/marketplace" class="back-link">{{ t('plugins.marketplace.backToMarketplace') }}</RouterLink>
+    <PageHeader :title="t('plugins.repositories.title')" compact inline-actions>
+      <template #leading>
+        <RouterLink
+          to="/plugins/marketplace"
+          class="back-link"
+          :aria-label="t('plugins.marketplace.backToMarketplaceBtn')"
+          :title="t('plugins.marketplace.backToMarketplaceBtn')"
+          data-test="repositories-go-marketplace"
+        >
+          <span class="i-ph-arrow-left" aria-hidden="true"></span>
+        </RouterLink>
       </template>
       <template #badge>
-        <BaseBadge tone="neutral" size="sm" class="repository-advanced-label">{{ t('plugins.repositories.advancedLabel') }}</BaseBadge>
+        <InfoTip :label="t('plugins.repositories.title')" :content="t('plugins.repositories.subtitle')" />
       </template>
       <template #actions>
-        <BaseButton variant="secondary" to="/plugins/marketplace" data-test="repositories-go-marketplace">
-          {{ t('plugins.repositories.goMarketplaceInstall') }}
-        </BaseButton>
-        <BaseButton variant="primary" data-test="repositories-add-source" @click="openCreate">
+        <BaseButton
+          class="repository-add"
+          variant="primary"
+          data-test="repositories-add-source"
+          :aria-label="t('plugins.repositories.addSource')"
+          :title="t('plugins.repositories.addSource')"
+          @click="openCreate"
+        >
           <span class="i-ph-plus-bold" aria-hidden="true"></span>
-          <span>{{ t('plugins.repositories.addSource') }}</span>
+          <span class="repository-add__text">{{ t('plugins.repositories.addSource') }}</span>
         </BaseButton>
       </template>
     </PageHeader>
-
-    <BeginnerTip
-      :title="t('plugins.repositories.beginnerTip.title')"
-      :description="t('plugins.repositories.beginnerTip.desc')"
-      :badge="true"
-      icon="i-ph-git-branch"
-      tone="neutral"
-      compact
-      dismissible
-      storage-key="nre:tip:plugin-repos"
-    />
 
     <PluginRepositoriesBrowser
       ref="browserRef"
@@ -40,9 +41,8 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import BaseBadge from '../../components/base/BaseBadge.vue'
+import InfoTip from '../../components/base/InfoTip.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
-import BeginnerTip from '../../components/base/BeginnerTip.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
 import PluginRepositoriesBrowser from '../../components/plugins/PluginRepositoriesBrowser.vue'
 import { useI18n } from '../../i18n/index.js'
@@ -61,7 +61,8 @@ function openCreate() {
 
 <style scoped>
 .plugin-repositories-page {
-  max-width: var(--page-max-width);
+  max-width: min(1200px, var(--page-max-width));
+  grid-template-columns: minmax(0, 1fr);
   margin: 0 auto;
   display: grid;
   gap: var(--space-4);
@@ -76,7 +77,10 @@ function openCreate() {
   display: inline-flex;
   align-items: center;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  justify-content: center;
+  width: 2rem;
+  height: 2.5rem;
+  font-size: 1.125rem;
   font-weight: var(--font-medium);
   text-decoration: none;
   transition: color var(--duration-fast) var(--ease-default);
@@ -92,7 +96,13 @@ function openCreate() {
   box-shadow: var(--shadow-focus);
 }
 
-.repository-advanced-label {
-  flex-shrink: 0;
+@media (max-width: 475px) {
+  .plugin-repositories-page .repository-add { padding-inline: var(--space-2-5); min-width: 2.5rem; }
+  .plugin-repositories-page:lang(en) .repository-add__text { display: none; }
+  .back-link { width: 1.5rem; }
+}
+
+@media (max-width: 365px) {
+  .plugin-repositories-page .repository-add__text { display: none; }
 }
 </style>

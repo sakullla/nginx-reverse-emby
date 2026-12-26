@@ -3,14 +3,23 @@
     :model-value="modelValue"
     :title="drawerTitle"
     :subtitle="drawerSubtitle"
-    size="xl"
+    :size="activeMode === 'create' ? 'lg' : 'xl'"
     :flush="phase === 'form'"
+    mobile-full
     :before-close="handleBeforeClose"
     :prevent-close="saving"
     data-test="service-workbench-drawer"
     data-testid="service-workbench-drawer"
     @update:model-value="handleModelUpdate"
   >
+    <template v-if="phase === 'form' && activeMode === 'create'" #header-extra>
+      <InfoTip
+        :label="t('serviceWizard.workbench.createTipTitle')"
+        :content="t('serviceWizard.workbench.createTipBody')"
+        placement="bottom"
+      />
+    </template>
+
     <ServiceWorkbenchForm
       v-if="modelValue && phase === 'form'"
       ref="formRef"
@@ -28,6 +37,7 @@
       :preview="previewData"
       :confirm-preview="finalPreview"
       :preview-loading="previewLoading"
+      :preview-failed="previewFailed"
       in-drawer
       @draft-change="handleDraftChange"
       @submit="handleCreateSubmit"
@@ -42,8 +52,11 @@
       :submit-error="submitError"
       :result="createResult"
       :live-service="liveService"
+      :refreshing="liveServiceQuery.isFetching?.value"
+      :refresh-failed="liveServiceQuery.isError?.value"
       :agents="resultAgents"
       in-drawer
+      @refresh="liveServiceQuery.refetch?.()"
       @view-service="handleViewService"
       @create-another="handleCreateAnother"
       @done="forceClose"
@@ -59,28 +72,30 @@
     :cancel-text="t('serviceWizard.exitStay')"
     tone="danger"
     data-test="workbench-discard-dialog"
-    @confirm="resolveDiscard(true)"
-    @cancel="resolveDiscard(false)"
+    @confirm="confirmLeave"
+    @cancel="cancelLeave"
   />
 </template>
 
 <script setup>
+import { usePageDraftGuard } from '../../../composables/usePageDraftGuard'
+import { useServiceDraftPreview } from './useServiceDraftPreview'
 import { isUncertainPublish } from './publishError'
-import { computed, getCurrentInstance, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, inject, nextTick, ref, watch } from 'vue'
 import * as VueRouter from 'vue-router'
-import { BaseDrawer, ConfirmDialog } from '../../base'
+import { BaseDrawer, ConfirmDialog, InfoTip } from '../../base'
 import ServiceWorkbenchForm from './ServiceWorkbenchForm.vue'
 import ComposerResult from '../composer/ComposerResult.vue'
-import { PREVIEW_DEBOUNCE_MS, rememberEntryAgent } from '../composer/serviceTemplates'
+import { rememberEntryAgent } from '../composer/serviceTemplates'
 import { newServiceIdempotencyKey } from '../../../api/serviceModel'
 import { serviceDisplayName, serviceEntrySummary } from '../list/servicePresenter'
+import { serviceDetailLocation } from '../detail/serviceContext.js'
 import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../serviceAgents.js'
 import { useEgressProfiles } from '../../../hooks/useEgressProfiles'
 import {
   useCreateService,
   usePatchService,
   useService,
-  useServicePreview,
   useUpdateService
 } from '../../../hooks/useServices'
 import { messageStore } from '../../../stores/messages'
@@ -128,7 +143,7 @@ function resolveOptionalRouter() {
 const router = resolveOptionalRouter()
 
 const egressProfilesQuery = useEgressProfiles()
-const previewMutation = useServicePreview()
+const { previewData, previewLoading, previewFailed, schedulePreview, finalPreview, resetPreview } = useServiceDraftPreview()
 const createMutation = useCreateService({ notify: false })
 const updateMutation = useUpdateService({ notify: false })
 const patchMutation = usePatchService({ notify: false })
@@ -160,15 +175,8 @@ const saving = ref(false)
 const createResult = ref(null)
 const idempotencyKey = ref(newServiceIdempotencyKey())
 const formDirty = ref(false)
-let bypassDiscardGuard = false
+const bypassDiscardGuard = ref(false)
 let lastDraftChangeSig = ''
-
-// Non-blocking preview state
-const previewData = ref(null)
-const previewLoading = ref(false)
-let previewSeq = 0
-let previewTimer = null
-let lastPreviewInputKey = ''
 
 const createdServiceId = computed(() => createResult.value?.service?.id || '')
 const liveServiceQuery = useService(createdServiceId, {
@@ -187,12 +195,14 @@ const resultAgents = computed(() => mergeAgentLists(
 ))
 
 const drawerTitle = computed(() => {
+  if (phase.value === 'result') return t('serviceWizard.guide.resultTitle')
   if (activeMode.value === 'edit') return t('serviceWizard.workbench.editTitle')
   if (activeMode.value === 'clone') return t('serviceWizard.workbench.cloneTitle')
   return t('serviceWizard.workbench.createTitle')
 })
 
 const drawerSubtitle = computed(() => {
+  if (phase.value === 'result') return ''
   if ((activeMode.value === 'edit' || activeMode.value === 'clone') && activeService.value) {
     const name = serviceDisplayName(activeService.value, t)
     const entry = serviceEntrySummary(activeService.value)
@@ -201,31 +211,20 @@ const drawerSubtitle = computed(() => {
   return ''
 })
 
-function clearPreviewTimer() {
-  if (previewTimer) {
-    clearTimeout(previewTimer)
-    previewTimer = null
-  }
-}
-
 function clearErrors() {
   serverErrors.value = {}
   submitError.value = ''
 }
 
 function resetSession() {
-  clearPreviewTimer()
-  previewSeq += 1
-  previewData.value = null
-  previewLoading.value = false
-  lastPreviewInputKey = ''
+  resetPreview()
   clearErrors()
   saving.value = false
   createResult.value = null
   formDirty.value = false
   phase.value = 'form'
   overrideCreateAgain.value = false
-  bypassDiscardGuard = false
+  bypassDiscardGuard.value = false
   lastDraftChangeSig = ''
   idempotencyKey.value = newServiceIdempotencyKey()
   sessionCounter.value += 1
@@ -237,8 +236,8 @@ watch(
     if (open) {
       resetSession()
     } else {
-      clearPreviewTimer()
-      resolveDiscard(false)
+      resetPreview()
+      cancelLeave()
     }
   }
 )
@@ -262,35 +261,6 @@ watch(
   { immediate: true, flush: 'post' }
 )
 
-function scheduleNonBlockingPreview(input, ready) {
-  if (activeMode.value === 'edit' || phase.value !== 'form') return
-  const key = JSON.stringify(input)
-  if (key === lastPreviewInputKey && ready) return
-  lastPreviewInputKey = ready ? key : ''
-  clearPreviewTimer()
-  previewSeq += 1
-  previewData.value = null
-  if (!ready) {
-    previewLoading.value = false
-    return
-  }
-  const seq = ++previewSeq
-  previewLoading.value = true
-  previewTimer = setTimeout(async () => {
-    previewTimer = null
-    try {
-      const result = await previewMutation.mutateAsync({ input })
-      if (seq !== previewSeq) return
-      previewData.value = result
-    } catch {
-      if (seq !== previewSeq) return
-      previewData.value = null
-    } finally {
-      if (seq === previewSeq) previewLoading.value = false
-    }
-  }, PREVIEW_DEBOUNCE_MS)
-}
-
 function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
   if (phase.value !== 'form') return
@@ -305,18 +275,12 @@ function handleDraftChange(payload) {
   }
   lastDraftChangeSig = sig
   if (activeMode.value !== 'edit') {
-    scheduleNonBlockingPreview(payload?.input, Boolean(payload?.ready))
+    schedulePreview(payload?.input, Boolean(payload?.ready))
   }
-}
-
-function finalPreview(input) {
-  clearPreviewTimer()
-  return previewMutation.mutateAsync({ input })
 }
 
 async function handleCreateSubmit({ input, planToken }) {
   if (saving.value) return
-  clearPreviewTimer()
   saving.value = true
   clearErrors()
   try {
@@ -325,6 +289,7 @@ async function handleCreateSubmit({ input, planToken }) {
       ...(planToken && { planToken }),
       idempotencyKey: idempotencyKey.value
     })
+    resetPreview()
     createResult.value = result
     formDirty.value = false
     rememberEntryAgent(input.entry_agent_id)
@@ -336,9 +301,7 @@ async function handleCreateSubmit({ input, planToken }) {
       idempotencyKey.value = newServiceIdempotencyKey()
     } else {
       if (error?.conflict) {
-        previewSeq += 1
-        previewData.value = null
-        previewLoading.value = false
+        resetPreview()
         idempotencyKey.value = newServiceIdempotencyKey()
         submitError.value = protectionError(error, en.value)
         return
@@ -394,39 +357,28 @@ async function handleEditSave(payload) {
 
 // ---- Discard guard ----
 
-const discardOpen = ref(false)
-let discardResolver = null
-
-function askDiscard() {
-  discardOpen.value = true
-  return new Promise((resolve) => {
-    discardResolver = resolve
-  })
-}
-
-function resolveDiscard(allow) {
-  discardOpen.value = false
-  const resolve = discardResolver
-  discardResolver = null
-  resolve?.(allow)
-}
-
-async function handleBeforeClose() {
-  if (bypassDiscardGuard || phase.value !== 'form') return true
-  const dirty = Boolean(formRef.value?.isDirty ?? formDirty.value)
-  if (!dirty) return true
-  return askDiscard()
-}
+const {
+  confirmOpen: discardOpen,
+  confirmLeave,
+  cancelLeave,
+  requestClose: handleBeforeClose
+} = usePageDraftGuard({
+  router,
+  isDirty: () => props.modelValue && !bypassDiscardGuard.value && phase.value === 'form' &&
+    Boolean(formRef.value?.isDirty ?? formDirty.value),
+  saving,
+  keepsDraft: (to, from) => to.path === from.path
+})
 
 function forceClose() {
-  bypassDiscardGuard = true
+  bypassDiscardGuard.value = true
   emit('update:modelValue', false)
 }
 
 async function requestCloseDrawer() {
   const allowed = await handleBeforeClose()
   if (allowed) {
-    bypassDiscardGuard = true
+    bypassDiscardGuard.value = true
     emit('update:modelValue', false)
   }
 }
@@ -435,20 +387,16 @@ function handleModelUpdate(next) {
   emit('update:modelValue', next)
 }
 
-function handleViewService(id) {
+function handleViewService(id, tab, check) {
   forceClose()
   emit('view-service', id)
   if (id && router?.push) {
-    router.push({ name: 'service-detail', params: { id: String(id) } }).catch(() => {})
+    router.push(serviceDetailLocation(id, tab, check)).catch(() => {})
   }
 }
 
 function handleCreateAnother() {
-  clearPreviewTimer()
-  previewSeq += 1
-  previewData.value = null
-  previewLoading.value = false
-  lastPreviewInputKey = ''
+  resetPreview()
   clearErrors()
   createResult.value = null
   formDirty.value = false
@@ -458,9 +406,4 @@ function handleCreateAnother() {
   phase.value = 'form'
   sessionCounter.value += 1
 }
-
-onBeforeUnmount(() => {
-  clearPreviewTimer()
-  resolveDiscard(false)
-})
 </script>

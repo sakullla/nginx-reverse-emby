@@ -1,181 +1,106 @@
 <template>
-  <form ref="formRef" class="cert-form" @submit.prevent="handleSubmit">
-    <div class="cert-form__body">
-      <section class="form-section">
-        <div class="section-heading">
-          <h3>{{ t('infra.certForm.templateTitle') }}</h3>
-          <p v-if="isProtectedSystemRelayCA">{{ t('infra.certForm.templateLockedDesc') }}</p>
-          <p v-else>{{ t('infra.certForm.templateDesc') }}</p>
-        </div>
-        <div v-if="!isProtectedSystemRelayCA" class="template-grid" role="radiogroup" :aria-label="t('infra.certForm.templateTitle')">
-          <button
-            v-for="mode in modeCards"
-            :key="mode.id"
-            type="button"
-            class="template-card"
-            :class="{ 'template-card--active': selectedTemplate === mode.id }"
-            role="radio"
-            :aria-checked="selectedTemplate === mode.id ? 'true' : 'false'"
-            :data-testid="`cert-mode-${mode.id}`"
-            @click="selectTemplate(mode.id)"
-          >
-            <div class="template-card__head">
-              <span class="template-card__icon" aria-hidden="true">
-                <span :class="mode.icon"></span>
-              </span>
-              <BaseBadge
-                v-if="mode.badge"
-                :tone="selectedTemplate === mode.id ? 'primary' : 'neutral'"
-                size="sm"
-              >{{ mode.badge }}</BaseBadge>
-            </div>
-            <strong class="template-card__title">{{ mode.label }}</strong>
-            <span class="template-card__desc">{{ mode.description }}</span>
-          </button>
-        </div>
-        <BaseCallout v-else tone="info" compact>
-          {{ t('infra.certForm.templateProtectedBanner') }}
-        </BaseCallout>
-      </section>
-
-      <section class="form-section">
-        <div class="section-heading">
-          <h3>{{ t('infra.certForm.basicSectionTitle') }}</h3>
-          <p>{{ t('infra.certForm.basicSectionDesc') }}</p>
-        </div>
-
-        <div class="form-group">
-          <div class="form-label-row">
-            <label for="cert-domain" class="form-label form-label--required">{{ t('infra.certForm.domainLabel') }}</label>
-            <InfoTip :label="t('infra.certForm.domainLabel')" :content="t('infra.certForm.domainTip')" />
-          </div>
-          <input
-            id="cert-domain"
-            v-model="form.domain"
-            class="input input--mono"
-            :class="{ 'input--error': errors.domain }"
-            :placeholder="t('infra.certForm.domainPlaceholder')"
-            :disabled="isProtectedSystemRelayCA"
-            :aria-invalid="errors.domain ? 'true' : undefined"
-            :aria-describedby="errors.domain ? 'cert-domain-error' : undefined"
-            @input="errors.domain = ''"
-          >
-          <FieldError v-if="errors.domain" id="cert-domain-error">{{ errors.domain }}</FieldError>
-        </div>
-
-        <BaseCallout v-if="form.scope === 'ip'" tone="warning" compact>
-          {{ t('infra.certForm.ipBanner') }}
-        </BaseCallout>
-        <BaseCallout v-else-if="isProtectedSystemRelayCA" tone="info" compact>
-          {{ t('infra.certForm.systemCaBanner') }}
-        </BaseCallout>
-        <BaseCallout v-else-if="showRelayListenerAutoIssueBanner" tone="info" compact>
-          {{ t('infra.certForm.relayAutoBanner') }}
-        </BaseCallout>
-        <BaseCallout v-else-if="form.certificate_type === 'uploaded'" tone="info" compact>
-          {{ t('infra.certForm.uploadedBanner') }}
-        </BaseCallout>
-        <BaseCallout v-else-if="form.issuer_mode === 'master_cf_dns'" tone="info" compact>
-          {{ t('infra.certForm.masterDnsBanner') }}
-        </BaseCallout>
-        <BaseCallout v-else-if="form.issuer_mode === 'local_http01'" tone="info" compact>
-          {{ t('infra.certForm.localHttp01Banner') }}
-        </BaseCallout>
-
-        <InlinePluginCapabilityCard
-          v-if="showDnsCapabilityCard"
-          data-test="cert-dns-plugin-capabilities"
-          :title="t('infra.certForm.dnsCardTitle')"
-          :description="t('infra.certForm.dnsCardDesc')"
-          :plugin-ids="CERT_DNS_PLUGIN_IDS"
-          compact
+  <form ref="formRef" class="cert-form resource-form" @submit.prevent="handleSubmit">
+    <div class="cert-form__body resource-form__body" :inert="isLoading">
+      <p v-if="isProtectedSystemRelayCA" class="cert-form__note">{{ t('infra.certForm.systemCaBanner') }}</p>
+      <p v-else-if="editingUpload" class="cert-form__note">{{ t('infra.certForm.uploadEditDesc') }}</p>
+      <div v-else class="form-group">
+        <span class="form-label">{{ t('infra.certForm.templateTitle') }}</span>
+        <BaseSegmented
+          :model-value="selectedTemplate"
+          :options="modeOptions"
+          :aria-label="t('infra.certForm.templateTitle')"
+          class="cert-form__modes"
+          block
+          @update:model-value="selectTemplate"
         />
+        <p class="cert-form__note" aria-live="polite">{{ modeHint }}</p>
+      </div>
 
-        <div class="form-group">
-          <label class="form-label">{{ t('infra.certForm.tagsLabel') }}</label>
-          <div class="tag-input">
-            <div class="tag-input__container">
-              <span v-for="(tag, index) in form.tags" :key="tag" class="tag">
-                {{ tag }}
-                <button v-if="!isProtectedSystemRelayCA" type="button" class="tag__remove" @click="removeTag(index)">×</button>
-              </span>
-              <input
-                v-if="!isProtectedSystemRelayCA"
-                v-model="tagInput"
-                type="text"
-                class="tag-input__field"
-                :placeholder="t('infra.certForm.tagsPlaceholder')"
-                @keydown.enter.prevent="addTag"
-              >
-            </div>
-          </div>
+      <div class="form-group">
+        <div class="form-label-row">
+          <label for="cert-domain" class="form-label form-label--required">{{ t('infra.certForm.domainLabel') }}</label>
+          <InfoTip :label="t('infra.certForm.domainLabel')" :content="t('infra.certForm.domainTip')" />
         </div>
-
-        <label class="toggle-row" :class="{ 'toggle-row--active': form.enabled }">
-          <input v-model="form.enabled" type="checkbox" class="toggle__input" :disabled="isProtectedSystemRelayCA">
-          <span class="toggle__slider"></span>
-          <span class="toggle__label">{{ isProtectedSystemRelayCA ? t('infra.certForm.enabledProtected') : t('infra.certForm.enabledNormal') }}</span>
-        </label>
-      </section>
-
-      <section v-if="form.certificate_type === 'uploaded'" class="form-section">
-        <div class="section-heading">
-          <h3>{{ t('infra.certForm.uploadTitle') }}</h3>
-          <p>{{ isEdit ? t('infra.certForm.uploadEditDesc') : t('infra.certForm.uploadCreateDesc') }}</p>
+        <input
+          id="cert-domain"
+          v-model="form.domain"
+          class="input input--mono"
+          :class="{ 'input--error': errors.domain }"
+          :placeholder="form.scope === 'ip' ? '203.0.113.10' : selectedTemplate === 'https' ? t('infra.certForm.domainPlaceholder') : 'media.example.com'"
+          :disabled="isProtectedSystemRelayCA"
+          :aria-invalid="errors.domain ? 'true' : undefined"
+          :aria-describedby="domainFix || errors.domain ? 'cert-domain-error' : undefined"
+          aria-required="true"
+          autocapitalize="none"
+          autocomplete="off"
+          spellcheck="false"
+          @input="errors.domain = ''"
+        >
+        <div v-if="domainFix" id="cert-domain-error" class="cert-form__fix" role="status">
+          <span>{{ domainFix.reason }}</span>
+          <button type="button" @click="applyDomainFix">{{ domainFix.action }}</button>
         </div>
+        <FieldError v-else-if="errors.domain" id="cert-domain-error">{{ errors.domain }}</FieldError>
+      </div>
 
-        <div class="form-group">
-          <label for="cert-pem" class="form-label form-label--required">{{ t('infra.certForm.certPemLabel') }}</label>
+      <InlinePluginCapabilityCard
+        v-if="showDnsCapabilityCard"
+        data-test="cert-dns-plugin-capabilities"
+        :title="t('infra.certForm.dnsCardTitle')"
+        :plugin-ids="CERT_DNS_PLUGIN_IDS"
+        compact
+      />
+
+      <div v-if="form.certificate_type === 'uploaded'" class="form-row cert-form__upload">
+        <div v-for="field in uploadFields" :key="field.key" class="form-group">
+          <label
+            :for="field.id"
+            class="form-label"
+            :class="{ 'form-label--required': field.required }"
+          >{{ field.label }}</label>
           <textarea
-            id="cert-pem"
-            v-model="uploadedMaterial.certificate_pem"
+            :id="field.id"
+            v-model="uploadedMaterial[field.key]"
             class="input textarea"
-            :class="{ 'input--error': errors.certificate_pem }"
-            placeholder="-----BEGIN CERTIFICATE-----"
-            :aria-invalid="errors.certificate_pem ? 'true' : undefined"
-            :aria-describedby="errors.certificate_pem ? 'cert-pem-error' : undefined"
-            @input="errors.certificate_pem = ''; errors.submit = ''"
+            :class="{ 'input--error': errors[field.key] }"
+            :placeholder="field.placeholder"
+            :rows="field.key === 'ca_pem' ? 2 : 4"
+            :aria-required="field.required || undefined"
+            :aria-invalid="errors[field.key] ? 'true' : undefined"
+            :aria-describedby="errors[field.key] ? field.id + '-error' : undefined"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            @input="errors[field.key] = ''"
           ></textarea>
-          <FieldError v-if="errors.certificate_pem" id="cert-pem-error">{{ errors.certificate_pem }}</FieldError>
+          <FieldError v-if="errors[field.key]" :id="field.id + '-error'">{{ errors[field.key] }}</FieldError>
         </div>
+      </div>
 
-        <div class="form-group">
-          <label for="cert-key" class="form-label form-label--required">{{ t('infra.certForm.keyPemLabel') }}</label>
-          <textarea
-            id="cert-key"
-            v-model="uploadedMaterial.private_key_pem"
-            class="input textarea"
-            :class="{ 'input--error': errors.private_key_pem }"
-            placeholder="-----BEGIN PRIVATE KEY-----"
-            :aria-invalid="errors.private_key_pem ? 'true' : undefined"
-            :aria-describedby="errors.private_key_pem ? 'cert-key-error' : undefined"
-            @input="errors.private_key_pem = ''; errors.submit = ''"
-          ></textarea>
-          <FieldError v-if="errors.private_key_pem" id="cert-key-error">{{ errors.private_key_pem }}</FieldError>
-        </div>
+      <div v-if="!isProtectedSystemRelayCA || form.tags.length" class="form-group">
+        <label class="form-label" for="cert-tags">{{ t('infra.certForm.tagsLabel') }}</label>
+        <BaseTagsInput
+          id="cert-tags"
+          v-model="form.tags"
+          :key="initialData?.id || 'create'"
+          :aria-label="t('infra.certForm.tagsLabel')"
+          :disabled="isProtectedSystemRelayCA"
+        />
+      </div>
 
-        <div class="form-group">
-          <label class="form-label">{{ t('infra.certForm.caPemLabel') }}</label>
-          <textarea
-            v-model="uploadedMaterial.ca_pem"
-            class="input textarea textarea--compact"
-            placeholder="-----BEGIN CERTIFICATE-----"
-          ></textarea>
-        </div>
-      </section>
+      <BaseSwitch
+        v-if="!isProtectedSystemRelayCA"
+        v-model="form.enabled"
+        :label="t('infra.certForm.enabledNormal')"
+      />
 
       <WorkbenchSection
         v-model="advancedOpen"
         :title="t('infra.certForm.advancedSectionTitle')"
-        :summary="advancedSummary"
-        :configured="hasNonDefaultAdvanced"
+        :summary="advancedOpen ? '' : advancedSummary"
         section-id="cert-advanced"
         data-test="cert-form-advanced"
       >
-        <template #icon>
-          <span class="i-ph-sliders-horizontal"></span>
-        </template>
-
         <div class="advanced-panel">
           <div class="form-row">
             <div class="form-group">
@@ -187,10 +112,9 @@
                 v-model="form.scope"
                 name="scope"
                 :aria-label="t('infra.certForm.scopeLabel')"
-                class="cert-form__select"
                 :disabled="isProtectedSystemRelayCA"
                 :options="scopeOptions"
-                @update:model-value="handleScopeChange"
+                @update:model-value="normalizeIssuance"
               />
             </div>
             <div class="form-group">
@@ -202,8 +126,7 @@
                 v-model="form.issuer_mode"
                 name="issuer-mode"
                 :aria-label="t('infra.certForm.issuerModeLabel')"
-                class="cert-form__select"
-                :disabled="form.scope === 'ip' || isProtectedSystemRelayCA"
+                :disabled="form.scope === 'ip' || form.certificate_type !== 'acme' || isProtectedSystemRelayCA"
                 :options="issuerModeOptions"
               />
             </div>
@@ -219,7 +142,6 @@
                 v-model="form.usage"
                 name="usage"
                 :aria-label="t('infra.certForm.usageLabel')"
-                class="cert-form__select"
                 :disabled="isProtectedSystemRelayCA"
                 :options="usageOptions"
               />
@@ -233,40 +155,38 @@
                 v-model="form.certificate_type"
                 name="certificate-type"
                 :aria-label="t('infra.certForm.certTypeLabel')"
-                class="cert-form__select"
-                :disabled="isProtectedSystemRelayCA"
+                :disabled="isProtectedSystemRelayCA || editingUpload"
                 :options="certificateTypeOptions"
+                @update:model-value="normalizeIssuance"
               />
             </div>
           </div>
 
-          <label v-if="form.certificate_type !== 'acme'" class="toggle-row" :class="{ 'toggle-row--active': form.self_signed }">
-            <input v-model="form.self_signed" type="checkbox" class="toggle__input" :disabled="isProtectedSystemRelayCA">
-            <span class="toggle__slider"></span>
-            <span class="toggle__label">{{ t('infra.certForm.selfSignedLabel') }}</span>
-          </label>
+          <BaseSwitch
+            v-if="form.certificate_type !== 'acme'"
+            v-model="form.self_signed"
+            :disabled="isProtectedSystemRelayCA"
+            :label="t('infra.certForm.selfSignedLabel')"
+          />
         </div>
       </WorkbenchSection>
     </div>
 
-    <div class="cert-form__footer">
-      <FieldError v-if="errors.submit" block class="cert-form__submit-error">{{ errors.submit }}</FieldError>
-      <BaseCallout v-if="isProtectedSystemRelayCA" tone="info" compact class="cert-form__footer-note">
-        {{ t('infra.certForm.footerProtectedNote') }}
-      </BaseCallout>
+    <div class="cert-form__footer resource-form__footer">
+      <FieldError v-if="errors.submit" block class="cert-form__submit-error resource-form__submit-error">{{ errors.submit }}</FieldError>
       <BaseButton
         type="button"
         variant="secondary"
         :disabled="isLoading"
         @click="emit('cancel')"
       >
-        {{ t('infra.common.cancel') }}
+        {{ isProtectedSystemRelayCA ? t('infra.common.close') : t('infra.common.cancel') }}
       </BaseButton>
       <BaseButton
         v-if="!isProtectedSystemRelayCA"
         type="submit"
         variant="primary"
-        class="cert-form__submit"
+        class="cert-form__submit resource-form__submit"
         :disabled="isLoading"
         :aria-busy="isLoading ? 'true' : undefined"
       >
@@ -280,11 +200,13 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useCreateCertificate, useUpdateCertificate } from '../hooks/useCertificates'
+import { focusInvalidField } from './common/focusInvalidField'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
 import { useI18n } from '../i18n'
-import BaseBadge from './base/BaseBadge.vue'
+import BaseSegmented from './base/BaseSegmented.vue'
+import BaseSwitch from './base/BaseSwitch.vue'
+import BaseTagsInput from './base/BaseTagsInput.vue'
 import BaseButton from './base/BaseButton.vue'
-import BaseCallout from './base/BaseCallout.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
 import InfoTip from './base/InfoTip.vue'
@@ -300,8 +222,6 @@ const CERT_DNS_PLUGIN_IDS = ['cloudflare-dns']
 const ISSUANCE_MODES = [
   {
     id: 'https',
-    icon: 'i-ph-cloud-check',
-    badgeKey: 'infra.certForm.modeBadgeWildcard',
     defaults: {
       scope: 'domain',
       issuer_mode: 'master_cf_dns',
@@ -312,8 +232,6 @@ const ISSUANCE_MODES = [
   },
   {
     id: 'http01',
-    icon: 'i-ph-globe',
-    badgeKey: 'infra.certForm.modeBadgeLocal',
     defaults: {
       scope: 'domain',
       issuer_mode: 'local_http01',
@@ -324,8 +242,6 @@ const ISSUANCE_MODES = [
   },
   {
     id: 'uploaded',
-    icon: 'i-ph-upload-simple',
-    badgeKey: 'infra.certForm.modeBadgeManual',
     defaults: {
       scope: 'domain',
       issuer_mode: 'local_http01',
@@ -336,8 +252,6 @@ const ISSUANCE_MODES = [
   },
   {
     id: 'internal_ca',
-    icon: 'i-ph-shield-check',
-    badgeKey: 'infra.certForm.modeBadgeInternal',
     defaults: {
       scope: 'domain',
       issuer_mode: 'local_http01',
@@ -354,17 +268,22 @@ const props = defineProps({
   agentId: { type: [String, Object], required: true }
 })
 
-const emit = defineEmits(['success', 'cancel', 'dirty-change'])
+const emit = defineEmits(['success', 'cancel', 'dirty-change', 'saving-change'])
 const { t } = useI18n()
 
-const modeCards = computed(() =>
-  ISSUANCE_MODES.map((mode) => ({
-    ...mode,
-    label: t(`infra.certForm.templates.${mode.id}.label`),
-    description: t(`infra.certForm.templates.${mode.id}.description`),
-    badge: mode.badgeKey ? t(mode.badgeKey) : ''
-  }))
-)
+const modeOptions = computed(() => ISSUANCE_MODES.map(({ id }) => ({
+  value: id,
+  label: t(`infra.certForm.templates.${id}.label`),
+  testId: `cert-mode-${id}`
+})))
+
+const editingUpload = computed(() => isEdit.value && props.initialData?.certificate_type === 'uploaded')
+const needsUploadPair = computed(() => !editingUpload.value || Object.values(uploadedMaterial).some(value => value.trim()))
+const uploadFields = computed(() => [
+  { key: 'certificate_pem', id: 'cert-pem', label: t('infra.certForm.certPemLabel'), placeholder: '-----BEGIN CERTIFICATE-----', required: needsUploadPair.value },
+  { key: 'private_key_pem', id: 'cert-key', label: t('infra.certForm.keyPemLabel'), placeholder: '-----BEGIN PRIVATE KEY-----', required: needsUploadPair.value },
+  { key: 'ca_pem', id: 'cert-ca', label: t('infra.certForm.caPemLabel'), placeholder: '-----BEGIN CERTIFICATE-----', required: false }
+])
 
 const scopeOptions = computed(() => [
   { value: 'domain', label: t('infra.certForm.scopeDomain') },
@@ -396,17 +315,6 @@ const formRef = ref(null)
 const isProtectedSystemRelayCA = computed(() => isSystemRelayCA(props.initialData))
 const isSystemManagedRelayListener = computed(() => isSystemManagedRelayListenerCertificate(props.initialData))
 
-function inferModeFromData(certificate, preset = '') {
-  if (!certificate) {
-    return ISSUANCE_MODES.some((item) => item.id === preset) ? preset : 'https'
-  }
-  if (isSystemRelayCA(certificate)) return ''
-  if (certificate.certificate_type === 'uploaded') return 'uploaded'
-  if (certificate.certificate_type === 'internal_ca') return 'internal_ca'
-  if (certificate.issuer_mode === 'local_http01') return 'http01'
-  return 'https'
-}
-
 function createInitialForm(initialData = null, preset = '') {
   if (initialData) {
     return {
@@ -429,23 +337,47 @@ function createInitialForm(initialData = null, preset = '') {
   }
 }
 
-const selectedTemplate = ref(inferModeFromData(props.initialData, props.initialPreset))
-const showAdvanced = ref(!!props.initialData)
-const advancedOpen = computed({
-  get: () => Boolean(showAdvanced.value || isProtectedSystemRelayCA.value),
-  set: (value) => {
-    if (isProtectedSystemRelayCA.value) return
-    showAdvanced.value = Boolean(value)
-  }
-})
-
+const advancedOpen = ref(false)
 const form = ref(createInitialForm(props.initialData, props.initialPreset))
 const uploadedMaterial = reactive({
   certificate_pem: props.initialData?.certificate_pem || '',
   private_key_pem: props.initialData?.private_key_pem || '',
   ca_pem: props.initialData?.ca_pem || ''
 })
-const tagInput = ref('')
+const selectedTemplate = computed(() => {
+  if (form.value.certificate_type !== 'acme') return form.value.certificate_type
+  return form.value.issuer_mode === 'local_http01' ? 'http01' : 'https'
+})
+
+function isIpAddress(value) {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) return value.split('.').every(part => Number(part) < 256)
+  if (!value.includes(':') || !/^[a-f\d:.]+$/i.test(value)) return false
+  try {
+    return new URL(`http://[${value}]/`).hostname.startsWith('[')
+  } catch {
+    return false
+  }
+}
+
+const domainFix = computed(() => {
+  if (isProtectedSystemRelayCA.value) return null
+  const host = form.value.domain.trim()
+  if (form.value.scope === 'domain' && isIpAddress(host)) {
+    return { reason: t('infra.certForm.ipDetected'), action: t('infra.certForm.useIp'), scope: 'ip' }
+  }
+  if (host.startsWith('*.') && selectedTemplate.value === 'http01') {
+    return { reason: t('infra.certForm.wildcardDns'), action: t('infra.certForm.useDns'), scope: 'domain' }
+  }
+  return null
+})
+
+function applyDomainFix() {
+  const { scope } = domainFix.value
+  form.value.scope = scope
+  form.value.issuer_mode = scope === 'ip' ? 'local_http01' : 'master_cf_dns'
+  errors.domain = ''
+  formRef.value?.querySelector('#cert-domain')?.focus()
+}
 const errors = reactive({
   domain: '',
   certificate_pem: '',
@@ -466,38 +398,22 @@ const usageOptions = computed(() => {
 })
 
 const advancedSummary = computed(() => {
-  const scopeLabel = scopeOptions.value.find((o) => o.value === form.value.scope)?.label || form.value.scope
-  const issuerLabel = issuerModeOptions.value.find((o) => o.value === form.value.issuer_mode)?.label || form.value.issuer_mode
-  const usageLabel = usageOptions.value.find((o) => o.value === form.value.usage)?.label || form.value.usage
-  const sourceLabel = certificateTypeOptions.value.find((o) => o.value === form.value.certificate_type)?.label || form.value.certificate_type
-  return t('infra.certForm.advancedSummaryTemplate', {
-    scope: scopeLabel,
-    issuer: issuerLabel,
-    usage: usageLabel,
-    source: sourceLabel
-  })
+  const { scope, usage, self_signed } = form.value
+  return [
+    scope === 'ip' && t('infra.certForm.scopeIp'),
+    usage !== 'https' && usageOptions.value.find((o) => o.value === usage)?.label,
+    self_signed && t('infra.certForm.selfSignedLabel')
+  ].filter(Boolean).join(' · ')
 })
 
-const hasNonDefaultAdvanced = computed(() => (
-  form.value.scope !== 'domain'
-  || form.value.usage !== 'https'
-  || form.value.self_signed === true
-))
+const modeHint = computed(() => {
+  if (form.value.scope === 'ip' && form.value.certificate_type === 'acme') return t('infra.certForm.ipBanner')
+  if (isSystemManagedRelayListener.value && selectedTemplate.value === 'internal_ca') return t('infra.certForm.relayAutoBanner')
+  return t(`infra.certForm.templates.${selectedTemplate.value}.description`)
+})
 
-const isRelayListenerAutoIssueSelection = computed(() =>
-  !isEdit.value &&
-  form.value.usage === 'relay_tunnel' &&
-  form.value.certificate_type === 'internal_ca'
-)
-const showRelayListenerAutoIssueBanner = computed(() =>
-  isSystemManagedRelayListener.value || isRelayListenerAutoIssueSelection.value
-)
 const showDnsCapabilityCard = computed(() => (
-  form.value.scope !== 'ip'
-  && !isProtectedSystemRelayCA.value
-  && !showRelayListenerAutoIssueBanner.value
-  && form.value.certificate_type !== 'uploaded'
-  && form.value.issuer_mode === 'master_cf_dns'
+  !isProtectedSystemRelayCA.value && selectedTemplate.value === 'https' && form.value.scope === 'domain'
 ))
 
 const { isDirty, markClean } = useDirtySnapshot(() => ({
@@ -518,6 +434,15 @@ watch(isDirty, (dirty) => {
   emit('dirty-change', dirty)
 }, { immediate: true })
 
+watch(isLoading, (saving) => emit('saving-change', saving))
+watch(domainFix, () => { errors.domain = '' })
+
+watch(advancedOpen, async (open) => {
+  if (!open || isProtectedSystemRelayCA.value) return
+  await nextTick()
+  formRef.value?.querySelector('.workbench-section')?.scrollIntoView?.({ block: 'nearest' })
+})
+
 defineExpose({
   isDirty,
   markClean
@@ -526,13 +451,11 @@ defineExpose({
 watch(
   [() => props.initialData, () => props.initialPreset],
   ([value, preset]) => {
-    selectedTemplate.value = inferModeFromData(value, preset)
-    showAdvanced.value = !!value
+    advancedOpen.value = isSystemRelayCA(value)
     form.value = createInitialForm(value, preset)
     uploadedMaterial.certificate_pem = value?.certificate_pem || ''
     uploadedMaterial.private_key_pem = value?.private_key_pem || ''
     uploadedMaterial.ca_pem = value?.ca_pem || ''
-    tagInput.value = ''
     errors.domain = ''
     errors.certificate_pem = ''
     errors.private_key_pem = ''
@@ -542,53 +465,31 @@ watch(
   { immediate: true }
 )
 
+watch([form, uploadedMaterial], () => { errors.submit = '' }, { deep: true })
+
+watch(() => form.value.certificate_type, () => {
+  errors.certificate_pem = ''
+  errors.private_key_pem = ''
+})
+
 function describeSubmitError(err) {
   const message = err?.response?.data?.message || err?.message || (typeof err === 'string' ? err : '')
   return String(message || '').trim() || t('infra.common.saveFailed')
 }
 
-async function focusFirstInvalidField() {
-  await nextTick()
-  const field = formRef.value?.querySelector?.('[aria-invalid="true"]')
-  if (!field) return
-  if (typeof field.scrollIntoView === 'function') {
-    field.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  }
-  field.focus?.({ preventScroll: true })
-}
-
 function selectTemplate(templateId) {
-  selectedTemplate.value = templateId
-  const mode = ISSUANCE_MODES.find((item) => item.id === templateId) || ISSUANCE_MODES[0]
-  form.value = {
-    ...form.value,
-    ...mode.defaults
-  }
-  handleScopeChange()
+  if (isProtectedSystemRelayCA.value || editingUpload.value) return
+  const mode = ISSUANCE_MODES.find((item) => item.id === templateId)
+  if (!mode) return
+  form.value = { ...form.value, ...mode.defaults }
+  errors.domain = ''
 }
 
-function handleScopeChange() {
-  if (form.value.scope === 'ip') {
+function normalizeIssuance() {
+  if (form.value.scope === 'ip' || form.value.certificate_type !== 'acme') {
     form.value.issuer_mode = 'local_http01'
   }
-}
-
-function normalizeCertificateSource() {
-  if (form.value.certificate_type === 'acme') {
-    form.value.self_signed = false
-  }
-}
-
-function addTag() {
-  const tag = tagInput.value.trim()
-  if (tag && !form.value.tags.includes(tag)) {
-    form.value.tags.push(tag)
-  }
-  tagInput.value = ''
-}
-
-function removeTag(index) {
-  form.value.tags.splice(index, 1)
+  if (form.value.certificate_type === 'acme') form.value.self_signed = false
 }
 
 function validateUploadedFields() {
@@ -598,15 +499,10 @@ function validateUploadedFields() {
     return true
   }
 
-  const certificatePEM = uploadedMaterial.certificate_pem.trim()
-  const privateKeyPEM = uploadedMaterial.private_key_pem.trim()
-  const caPEM = uploadedMaterial.ca_pem.trim()
-  const hasAnyUploadValue = !!certificatePEM || !!privateKeyPEM || !!caPEM
-
-  if ((!isEdit.value || hasAnyUploadValue) && !certificatePEM) {
+  if (needsUploadPair.value && !uploadedMaterial.certificate_pem.trim()) {
     errors.certificate_pem = t('infra.certForm.certPemRequired')
   }
-  if ((!isEdit.value || hasAnyUploadValue) && !privateKeyPEM) {
+  if (needsUploadPair.value && !uploadedMaterial.private_key_pem.trim()) {
     errors.private_key_pem = t('infra.certForm.keyPemRequired')
   }
 
@@ -622,21 +518,27 @@ async function handleSubmit() {
 
   if (!form.value.domain.trim()) {
     errors.domain = t('infra.certForm.domainRequired')
+  } else if (domainFix.value) {
+    errors.domain = domainFix.value.reason
   }
   const uploadedValid = validateUploadedFields()
   if (errors.domain || !uploadedValid) {
-    await focusFirstInvalidField()
+    await focusInvalidField(formRef.value)
     return
   }
 
-  normalizeCertificateSource()
+  normalizeIssuance()
 
   const payload = {
     ...form.value,
-    domain: form.value.domain.trim(),
-    certificate_pem: uploadedMaterial.certificate_pem.trim(),
-    private_key_pem: uploadedMaterial.private_key_pem.trim(),
-    ca_pem: uploadedMaterial.ca_pem.trim()
+    tags: [...form.value.tags],
+    domain: form.value.domain.trim()
+  }
+  // Absent PEM fields preserve existing material. Never send drafts from a different mode.
+  if (form.value.certificate_type === 'uploaded' && needsUploadPair.value) {
+    payload.certificate_pem = uploadedMaterial.certificate_pem.trim()
+    payload.private_key_pem = uploadedMaterial.private_key_pem.trim()
+    payload.ca_pem = uploadedMaterial.ca_pem.trim()
   }
 
   submitting.value = true
@@ -656,381 +558,52 @@ async function handleSubmit() {
 }
 </script>
 
+<style scoped src="./common/resource-form.css"></style>
+
 <style scoped>
-.cert-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  min-height: 0;
-  flex: 1 1 auto;
-  width: 100%;
-  max-height: 100%;
-  margin: -0.1rem 0 0;
-}
-
-.cert-form__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0.15rem 0.05rem;
-}
-
-.cert-form__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.65rem 0.85rem;
-  flex: 0 0 auto;
-  margin-top: 0.35rem;
-  padding: 0.75rem 0.05rem 0.05rem;
-  border-top: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-surface-raised, var(--color-bg-surface));
-  z-index: 2;
-}
-
-.cert-form__submit-error {
-  margin: 0;
-  margin-right: auto;
-  max-width: min(100%, 28rem);
-}
-
-.cert-form__footer-note {
-  margin: 0;
-  margin-right: auto;
-  flex: 1 1 auto;
-}
-
-.cert-form__submit {
-  min-width: 8.5rem;
-}
-
-.form-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-subtle);
-}
-
-.section-heading h3 {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  letter-spacing: -0.01em;
-}
-
-.section-heading p {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.45;
-}
-
-.template-grid {
+.cert-form__modes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2-5);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.template-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+.cert-form__modes :deep(.base-segmented__item) {
   min-width: 0;
-  transition:
-    box-shadow var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
-}
-
-.template-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.template-card__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: 1rem;
-  flex-shrink: 0;
-}
-
-.template-card__title {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  line-height: 1.3;
-}
-
-.template-card__desc {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.45;
-}
-
-.template-card:hover {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
-}
-
-.template-card:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.template-card--active,
-.template-card--active:hover {
-  border-color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px var(--color-primary), var(--shadow-xs);
-  background: var(--color-primary-50);
-  transform: none;
-}
-
-.template-card--active .template-card__icon {
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-}
-
-.template-card--active:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--color-primary), var(--shadow-focus);
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-
-.form-label-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
-.form-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-  align-items: start;
-}
-
-.form-label {
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
-}
-
-.form-label--required::after {
-  content: ' *';
-  color: var(--color-danger);
-}
-
-.cert-form__select {
-  width: 100%;
-}
-
-.input {
-  width: 100%;
-  min-width: 0;
+  padding-inline: var(--space-1);
   min-height: var(--control-height-md);
-  padding: var(--space-2) var(--space-3);
+  white-space: normal;
+}
+
+.cert-form__note {
+  margin: 0;
   font-size: var(--text-sm);
-  color: var(--color-text-primary);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  box-sizing: border-box;
-  font-family: inherit;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.input--mono {
-  font-family: var(--font-mono);
-}
-
-.input:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.input--error {
-  border-color: var(--color-danger);
-}
-
-.textarea {
-  min-height: 120px;
-  resize: vertical;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
-.textarea--compact {
-  min-height: 88px;
+.cert-form__upload > :last-child {
+  grid-column: 1 / -1;
 }
 
-.tag-input {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.tag-input:focus-within {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.tag-input__container {
+.cert-form__fix {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2);
-  min-height: var(--control-height-md);
-  align-items: center;
-}
-
-.tag-input__field {
-  flex: 1;
-  min-width: 120px;
-  border: none;
-  background: transparent;
-  padding: var(--space-1);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
   font-size: var(--text-sm);
-  color: var(--color-text-primary);
-  outline: none;
+  color: var(--color-warning-text);
 }
 
-.tag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-.tag__remove {
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-
-.toggle-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
-}
-
-.toggle-row--active {
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-default));
-  background: color-mix(in srgb, var(--color-primary-50) 55%, var(--color-bg-surface));
-}
-
-.toggle__input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.toggle__slider {
-  position: relative;
-  width: 40px;
-  height: 22px;
-  background: var(--color-border-strong);
-  border-radius: var(--radius-full);
-  transition: background var(--duration-fast) var(--ease-default);
-  flex-shrink: 0;
-}
-
-.toggle__slider::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-full);
-  background: var(--color-on-primary);
-  box-shadow: var(--shadow-xs);
-  transition: transform var(--duration-fast) var(--ease-default);
-}
-
-.toggle__input:checked + .toggle__slider {
-  background: var(--color-primary);
-}
-
-.toggle__input:checked + .toggle__slider::after {
-  transform: translateX(18px);
-}
-
-.toggle__input:focus-visible + .toggle__slider {
-  box-shadow: var(--shadow-focus);
-}
-
-.toggle__label {
-  font-size: var(--text-sm);
+.cert-form__fix button {
+  padding: var(--space-1) 0;
+  background: none;
+  border: 0;
+  font: inherit;
   font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-}
-
-.advanced-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  color: var(--color-primary);
+  cursor: pointer;
 }
 
 @media (max-width: 640px) {
-  .template-grid,
-  .form-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .cert-form__modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

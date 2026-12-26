@@ -1,16 +1,18 @@
 <template>
   <div class="agent-metric-tile" :data-variant="variant" :data-display-mode="effectiveDisplayMode">
-    <div class="agent-metric-tile__header">
+    <div v-if="hasNetwork || isRingMode" class="agent-metric-tile__header">
       <i v-if="icon" :class="[icon, 'agent-metric-tile__icon']" />
       <span class="agent-metric-tile__label">{{ label }}</span>
     </div>
 
     <div v-if="hasNetwork" class="agent-metric-tile__network agent-metric-tile__network--stacked">
       <div class="agent-metric-tile__network-row" data-testid="agent-metric-tile-network-down" data-dir="down">
+        <span class="visually-hidden">{{ t('agents.card.receive') }} </span>
         <span class="agent-metric-tile__network-arrow" aria-hidden="true">↓</span>
         <span class="agent-metric-tile__network-value" :title="String(networkDownValue)">{{ networkDownValue }}</span>
       </div>
       <div class="agent-metric-tile__network-row" data-testid="agent-metric-tile-network-up" data-dir="up">
+        <span class="visually-hidden">{{ t('agents.card.send') }} </span>
         <span class="agent-metric-tile__network-arrow" aria-hidden="true">↑</span>
         <span class="agent-metric-tile__network-value" :title="String(networkUpValue)">{{ networkUpValue }}</span>
       </div>
@@ -22,8 +24,8 @@
       data-testid="agent-metric-tile-metric-ring"
       :data-tone="safeTone"
     >
-      <div class="agent-metric-tile__ring-visual" aria-hidden="true">
-        <svg class="agent-metric-tile__ring-svg" viewBox="0 0 36 36">
+      <div class="agent-metric-tile__ring-visual">
+        <svg class="agent-metric-tile__ring-svg" aria-hidden="true" viewBox="0 0 36 36">
           <circle
             class="agent-metric-tile__ring-track"
             cx="18"
@@ -63,8 +65,8 @@
 
     <BaseMetricBar
       v-else
-      :label="''"
-      :value="displayValue"
+      :label="label"
+      :value="hasPercent && String(displayValue).endsWith('%') ? null : displayValue"
       :unit="unit"
       :percent="percent"
       :tone="tone"
@@ -77,6 +79,9 @@
 <script setup>
 import { computed } from 'vue'
 import BaseMetricBar from './base/BaseMetricBar.vue'
+import { useI18n } from '../i18n/index.js'
+
+const { t } = useI18n()
 
 const RING_RADIUS = 14
 const RING_STROKE = 3.5
@@ -153,13 +158,6 @@ const ringDashOffset = computed(() => {
   flex-direction: column;
   gap: var(--space-1-5);
   min-width: 0;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
 }
 
 .agent-metric-tile__header {
@@ -310,132 +308,47 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile[data-variant="compact"] {
-  padding: var(--space-1) var(--space-2);
-  gap: var(--space-0-5);
-  height: 100%;
-  min-height: 0;
-  box-sizing: border-box;
-}
-
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__header {
-  padding-bottom: 0;
-  border-bottom: none;
+  text-align: center;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__label {
-  font-size: 0.6875rem;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-weight: var(--font-medium);
+  line-height: 1.4;
 }
 
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__network {
-  gap: 0.2rem;
-  justify-content: center;
-  flex: 1;
-  padding: 0.1rem 0;
-  min-height: 0;
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring { gap: var(--space-1); width: 100%; }
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual { width: 3.25rem; height: 3.25rem; }
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-track { stroke: var(--color-border-subtle); }
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-percent { font-size: var(--text-xs); }
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-value {
+  overflow-wrap: anywhere;
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-metric-tile[data-variant="compact"][data-display-mode='network'] {
-  justify-content: flex-start;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-row {
-  gap: 0.3rem;
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__network {
+  flex-flow: row wrap;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-3);
 }
 
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
 }
 
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring {
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-2);
-  flex: 1;
-  width: 100%;
-}
-
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-meta {
-  align-items: flex-start;
-  flex: 1;
-  min-width: 0;
-}
-
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual {
-  width: 2.4rem;
-  height: 2.4rem;
-}
-
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-percent {
-  font-size: 0.625rem;
-}
-
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-value {
-  font-size: 0.6875rem;
-  letter-spacing: -0.015em;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
-}
-
-/* Phone list density: smaller ring + tighter padding so 2×2 tiles fit narrow cards. */
-@media (max-width: 640px) {
-  .agent-metric-tile[data-variant="compact"] {
-    padding: var(--space-1) var(--space-1-5);
-    gap: 0.2rem;
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring {
-    gap: var(--space-1-5);
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual {
-    width: 2.35rem;
-    height: 2.35rem;
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-percent {
-    font-size: 0.5625rem;
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-value {
-    font-size: 0.625rem;
-    letter-spacing: -0.02em;
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-value {
-    font-size: 0.625rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__label {
-    font-size: 0.625rem;
-  }
-}
-
-/* Ultra-narrow phones (~320px): keep 2×2 but clip long cross-unit values (e.g. GiB/TiB). */
-@media (max-width: 360px) {
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring {
-    gap: var(--space-1);
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual {
-    width: 2.1rem;
-    height: 2.1rem;
-  }
-
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-value {
-    font-size: 0.5625rem;
-  }
+@container (max-width: 18rem) {
+  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network { column-gap: var(--space-1-5); }
+  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-value { font-size: 0.6875rem; }
 }
 </style>

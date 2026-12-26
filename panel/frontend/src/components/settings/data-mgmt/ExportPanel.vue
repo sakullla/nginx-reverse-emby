@@ -1,126 +1,78 @@
 <template>
-  <div class="export-panel">
-    <div class="export-panel__toolbar-row">
-      <div class="export-toolbar">
-        <div class="export-toolbar__actions">
-          <button type="button" class="text-button" @click="selectAll">{{ t('settings.backup.selectAll') }}</button>
-          <button type="button" class="text-button" @click="deselectAll">{{ t('settings.backup.deselectAll') }}</button>
-        </div>
-        <span class="export-toolbar__count">{{ selectedSummaryText }}</span>
-      </div>
-      <BaseButton
-        variant="primary"
-        :loading="exporting"
-        :disabled="!hasAnySelection"
-        data-testid="backup-export-btn"
-        @click="handleExport"
-      >
-        <span class="i-ph-download-simple" aria-hidden="true"></span>
-        <span>{{ exportButtonText }}</span>
-      </BaseButton>
-    </div>
-
-    <div class="resource-list">
-      <label
-        v-for="item in exportItems"
-        :key="item.key"
-        class="resource-list__item"
-        :class="{ active: exportSelection[item.key] }"
-        :data-resource="item.key"
-      >
+  <div class="backup-export">
+    <p class="export-hint">{{ t('settings.backup.exportHint') }}</p>
+    <div class="export-selection">
+      <label>
         <input
-          v-model="exportSelection[item.key]"
           type="checkbox"
-          class="resource-list__checkbox"
+          :checked="allSelected"
+          :indeterminate="selected.length > 0 && !allSelected"
+          :disabled="exporting"
+          data-testid="backup-select-all"
+          @change="selected = $event.target.checked ? [...BACKUP_EXPORT_KEYS] : []"
         >
-        <span class="resource-list__icon" aria-hidden="true"><span :class="resourceIcon(item.key)"></span></span>
-        <span class="resource-list__name">{{ item.label }}</span>
-        <BaseBadge :tone="exportSelection[item.key] ? 'primary' : 'neutral'" mono size="sm">
-          {{ resourceCount(item.key) }}
-        </BaseBadge>
+        {{ t('settings.backup.selectAll') }}
+      </label>
+      <span v-if="loading" role="status">{{ t('settings.backup.loadingCounts') }}</span>
+      <span v-else-if="failed" role="alert">
+        {{ t('settings.backup.countsFailed') }}
+        <button type="button" @click="$emit('retry')">{{ t('common.retry') }}</button>
+      </span>
+      <span v-else-if="!allSelected" role="status">
+        {{ selected.length ? t('settings.backup.selectedSummary', { selected: selected.length, total: BACKUP_EXPORT_KEYS.length }) : t('settings.backup.selectAtLeastOne') }}
+      </span>
+    </div>
+    <div class="resource-list">
+      <label v-for="key in BACKUP_EXPORT_KEYS" :key="key" :data-resource="key">
+        <input v-model="selected" type="checkbox" :value="key" :disabled="exporting">
+        <span>{{ t('settings.backup.resources.' + key) }}</span>
+        <span class="resource-list__count">{{ counts ? resourceCount(key) : '—' }}</span>
       </label>
     </div>
-
-    <p v-if="!hasAnySelection" class="export-hint">{{ t('settings.backup.selectAtLeastOne') }}</p>
+    <BaseButton
+      variant="primary"
+      :loading="exporting"
+      :disabled="!selected.length"
+      data-testid="backup-export-btn"
+      @click="handleExport"
+    >
+      <span class="i-ph-download-simple" aria-hidden="true"></span>
+      {{ exportButtonText }}
+    </BaseButton>
   </div>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { BaseBadge, BaseButton } from '../../base'
+import { BaseButton } from '../../base'
 import { useI18n } from '../../../i18n'
 import { exportBackup, exportBackupSelective } from '../../../api'
+import { BACKUP_EXPORT_KEYS } from '../../../api/serviceReferences'
 import { messageStore } from '../../../stores/messages'
 
 const props = defineProps({
-  counts: { type: Object, default: () => ({}) }
+  counts: { type: Object, default: null },
+  loading: Boolean,
+  failed: Boolean
 })
+defineEmits(['retry'])
 
 const { t } = useI18n()
-
-const EXPORT_KEYS = [
-  'agents',
-  'services',
-  'egress_profiles',
-  'relay_listeners',
-  'certificates',
-  'version_policies'
-]
-
-const exportSelection = ref({
-  agents: true,
-  services: true,
-  egress_profiles: true,
-  relay_listeners: true,
-  certificates: true,
-  version_policies: true
-})
+const selected = ref([...BACKUP_EXPORT_KEYS])
 const exporting = ref(false)
-
-const RESOURCE_ICONS = Object.freeze({
-  agents: 'i-ph-hard-drives',
-  services: 'i-ph-stack',
-  egress_profiles: 'i-ph-arrow-square-out',
-  relay_listeners: 'i-ph-plugs-connected',
-  certificates: 'i-ph-shield-check',
-  version_policies: 'i-ph-list-checks'
-})
-
-function resourceIcon(key) {
-  return RESOURCE_ICONS[key] || 'i-ph-list-checks'
-}
-
-const exportItems = computed(() => EXPORT_KEYS.map((key) => ({
-  key,
-  label: t(`settings.backup.resources.${key}`)
-})))
-
-function resourceCount(key) {
-  const c = props.counts || {}
-  if (key === 'services' && c.services === undefined && (c.http_rules !== undefined || c.l4_rules !== undefined)) {
-    return (Number(c.http_rules) || 0) + (Number(c.l4_rules) || 0)
-  }
-  return Number(c[key]) || 0
-}
-
-const hasAnySelection = computed(() => Object.values(exportSelection.value).some(Boolean))
-const selectedCount = computed(() => Object.values(exportSelection.value).filter(Boolean).length)
-const selectedSummaryText = computed(() => t('settings.backup.selectedSummary', {
-  selected: selectedCount.value,
-  total: exportItems.value.length
-}))
-const allSelected = computed(() => exportItems.value.every((item) => exportSelection.value[item.key]))
+const allSelected = computed(() => selected.value.length === BACKUP_EXPORT_KEYS.length)
 const exportButtonText = computed(() => {
   if (exporting.value) return t('settings.backup.exporting')
-  if (!hasAnySelection.value) return t('settings.backup.exportBtnEmpty')
+  if (!selected.value.length) return t('settings.backup.exportBtnEmpty')
   return allSelected.value ? t('settings.backup.exportBtnAll') : t('settings.backup.exportBtnSelected')
 })
 
-function selectAll() {
-  exportItems.value.forEach((item) => { exportSelection.value[item.key] = true })
-}
-function deselectAll() {
-  exportItems.value.forEach((item) => { exportSelection.value[item.key] = false })
+function resourceCount(key) {
+  const counts = props.counts
+  if (key === 'services' && counts.services === undefined) {
+    return (Number(counts.http_rules) || 0) + (Number(counts.l4_rules) || 0)
+  }
+  return Number(counts[key]) || 0
 }
 
 function downloadBlob(blob, filename) {
@@ -129,17 +81,21 @@ function downloadBlob(blob, filename) {
   link.href = url
   link.download = filename
   document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 }
 
 async function handleExport() {
-  const selected = Object.entries(exportSelection.value).filter(([, v]) => v).map(([k]) => k)
-  const isAll = selected.length === exportItems.value.length
+  if (exporting.value || !selected.value.length) return
   exporting.value = true
   try {
-    const result = isAll ? await exportBackup() : await exportBackupSelective(selected)
+    const result = allSelected.value
+      ? await exportBackup()
+      : await exportBackupSelective(BACKUP_EXPORT_KEYS.filter(key => selected.value.includes(key)))
     downloadBlob(result.blob, result.filename)
     messageStore.success(t('settings.backup.exportSuccess'))
   } catch (error) {
@@ -151,135 +107,79 @@ async function handleExport() {
 </script>
 
 <style scoped>
-.export-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.export-panel__toolbar-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.export-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.backup-export {
+  display: grid;
   gap: var(--space-3);
-  flex: 1;
-  min-width: 0;
-  padding: var(--space-1) 0;
-}
-
-.export-toolbar__actions {
-  display: flex;
-  gap: var(--space-3);
-}
-
-.text-button {
-  background: none;
-  border: none;
-  color: var(--color-primary);
   font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  padding: 0;
-  font-family: inherit;
 }
 
-.text-button:hover {
-  text-decoration: underline;
-}
-
-.text-button:focus-visible {
-  outline: none;
-  border-radius: var(--radius-xs);
-  box-shadow: var(--shadow-focus);
-}
-
-.export-toolbar__count {
-  font-size: var(--text-sm);
+.export-hint {
+  margin: 0;
   color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.export-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.export-selection label { font-weight: var(--font-semibold); }
+
+.export-selection > span,
+.resource-list__count {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+}
+
+.export-selection button {
+  background: none;
+  border: 0;
+  color: var(--color-primary);
+  padding: var(--space-2);
+  font: inherit;
+  cursor: pointer;
 }
 
 .resource-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2-5);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 0 var(--space-5);
 }
 
-.resource-list__item {
+label {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  padding: var(--space-2-5) var(--space-3-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  min-height: 42px;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.resource-list__item:hover {
-  background: var(--color-bg-hover);
-}
-
-.resource-list__item:focus-within {
-  box-shadow: var(--shadow-focus);
-}
-
-.resource-list__item.active {
-  background: var(--color-primary-subtle);
-}
-
-.resource-list__checkbox {
-  width: var(--space-4);
-  height: var(--space-4);
-  accent-color: var(--color-primary);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.resource-list__icon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--color-text-tertiary);
-  font-size: 1rem;
-  flex-shrink: 0;
-}
-
-.resource-list__item.active .resource-list__icon {
-  color: var(--color-primary);
-}
-
-.resource-list__name {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-}
-
-.export-hint {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  text-align: right;
+label:hover { color: var(--color-primary); }
+label:has(:disabled) { cursor: wait; }
+input {
+  flex: none;
+  width: 16px;
+  height: 16px;
   margin: 0;
+  accent-color: var(--color-primary);
+  cursor: inherit;
 }
 
-@media (max-width: 640px) {
-  .resource-list {
-    grid-template-columns: 1fr;
-  }
+.resource-list__count { margin-inline-start: auto; }
+.backup-export > .btn { justify-self: start; }
 
-  .export-panel__toolbar-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
+@media (min-width: 560px) {
+  .resource-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-10); }
+  .resource-list__count { margin-inline-start: 0; }
+}
+
+@media (max-width: 480px) {
+  .backup-export > .btn { justify-self: stretch; }
 }
 </style>

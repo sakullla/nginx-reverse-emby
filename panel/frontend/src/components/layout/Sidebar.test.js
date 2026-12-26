@@ -41,6 +41,8 @@ afterEach(() => {
   localStorage.removeItem('sidebar_collapsed')
   localStorage.removeItem('sidebar_collapsed_groups')
   document.body.innerHTML = ''
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('Sidebar navigation (domain-grouped flat sections)', () => {
@@ -191,6 +193,32 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
 
     const remount = mountSidebar()
     expect(remount.classes()).toContain('sidebar--collapsed')
+  })
+
+  it('uses a compact rail on narrow desktops until an explicit choice is made', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    })))
+    const sidebar = mountSidebar()
+    await nextTick()
+    expect(sidebar.classes()).toContain('sidebar--collapsed')
+    expect(localStorage.getItem('sidebar_collapsed')).toBeNull()
+    await sidebar.get('.sidebar__collapse-btn').trigger('click')
+    expect(localStorage.getItem('sidebar_collapsed')).toBe('false')
+    expect(mountSidebar().classes()).not.toContain('sidebar--collapsed')
+  })
+
+  it('allows in-memory navigation preferences when storage is blocked', async () => {
+    const blocked = () => { throw new Error('blocked') }
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    const sidebar = mountSidebar()
+    await groupHeader(sidebar, 'network').trigger('click')
+    expect(groupHeader(sidebar, 'network').attributes('aria-expanded')).toBe('false')
+    await sidebar.get('.sidebar__collapse-btn').trigger('click')
+    expect(sidebar.classes()).toContain('sidebar--collapsed')
   })
 
   it('opens the teleported Plugin Apps flyout from the collapsed rail with keyboard & click-outside support', async () => {

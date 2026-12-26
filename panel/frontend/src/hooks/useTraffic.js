@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, unref } from 'vue'
 import * as api from '../api'
-import { messageStore } from '../stores/messages'
 
 function trafficTrendKey(agentId, params = {}) {
   const id = unref(agentId)
@@ -74,44 +73,28 @@ export function useTrafficTrend(agentId, params) {
   })
 }
 
-export function useUpdateTrafficPolicy(agentId) {
+// Carry the target id with each request so an in-flight operation cannot
+// accidentally refresh or change a different node after navigation.
+export function useUpdateTrafficPolicy() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (patch) => api.updateTrafficPolicy(unref(agentId), patch),
-    onSuccess: () => {
-      invalidateTraffic(qc, agentId)
-      messageStore.success('流量策略已更新')
-    },
-    onError: (error) => {
-      messageStore.error(error, '更新流量策略失败')
-    }
+    mutationFn: ({ agentId, patch }) => api.updateTrafficPolicy(agentId, patch),
+    onSuccess: (_, { agentId }) => invalidateTraffic(qc, agentId)
   })
 }
 
-export function useCalibrateTraffic(agentId) {
+export function useCalibrateTraffic() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (payload) => api.calibrateTraffic(unref(agentId), payload),
-    onSuccess: () => {
-      invalidateTraffic(qc, agentId)
-      messageStore.success('流量统计已校准')
-    },
-    onError: (error) => {
-      messageStore.error(error, '校准流量统计失败')
-    }
+    mutationFn: ({ agentId, usedBytes }) => api.calibrateTraffic(agentId, { used_bytes: usedBytes }),
+    onSuccess: (_, { agentId }) => invalidateTraffic(qc, agentId)
   })
 }
 
-export function useCleanupTraffic(agentId) {
+export function useCleanupTraffic() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => api.cleanupTraffic(unref(agentId)),
-    onSuccess: () => {
-      invalidateTraffic(qc, agentId)
-      messageStore.success('流量历史已清理')
-    },
-    onError: (error) => {
-      messageStore.error(error, '清理流量历史失败')
-    }
+    mutationFn: ({ agentId }) => api.cleanupTraffic(agentId),
+    onSuccess: (_, { agentId }) => invalidateTraffic(qc, agentId)
   })
 }

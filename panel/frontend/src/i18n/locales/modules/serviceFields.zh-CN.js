@@ -209,9 +209,9 @@ export default {
         relay: '自动单跳 Relay',
         custom: '自定义多跳 Relay'
       },
-      relayPortLabel: '首选 Relay 监听端口（可选）',
+      relayPortLabel: '首选 Relay 监听端口',
       relayPortDesc: '仅在需要自动创建新监听器时生效，留空由系统自动分配。',
-      relayHostLabel: '首选 Relay 公网地址（可选）',
+      relayHostLabel: '首选 Relay 公网地址',
       relayHostDesc: '留空时优先取服务侧节点已知公网地址。',
       relayHostPlaceholder: '例如：relay.example.com 或公网 IP',
       relayLayersLabel: '多跳 Relay 层级配置',
@@ -254,39 +254,39 @@ export default {
       legacyUnmappedDesc: '以下字段来自旧版规则迁移，系统将原样保留以避免数据丢失：'
     },
     editor: {
-      groupChanged: '已改 {count} 项',
+      groupChanged: '已配置 {count} 项',
       http3NeedsHttps: 'HTTP/3 需要 HTTPS 访问地址。',
       groups: {
         accessSecurity: {
           title: '访问与安全',
-          desc: '访问密码、安全响应头、安全防护插件与受信任代理。',
-          descPort: '为端口服务绑定 IP 访问策略或限速插件。'
+          desc: '访问密码、安全响应头、插件和可信代理',
+          descPort: 'IP 访问策略与限速插件'
         },
         headersCors: {
           title: '请求头与跨域',
-          desc: '自定义请求头、响应头与浏览器跨域（CORS）。'
+          desc: '请求头、响应头与 CORS'
         },
         backendConnection: {
           title: '后端连接',
-          desc: '负载均衡、后端 HTTPS 校验与 SNI、User-Agent、真实 IP 透传、跳转改写与超时。',
-          descPort: '多个后端时的负载均衡方式。'
+          desc: '负载均衡、TLS、真实 IP、跳转与超时',
+          descPort: '多个后端的负载均衡方式'
         },
         media: {
           title: '媒体优化',
-          desc: 'Rillight 媒体播放加速。'
+          desc: 'Rillight 媒体加速'
         },
         routingRelay: {
           title: '路由与 Relay',
-          desc: '连接路径、每一跳的 Relay 监听器、流量混淆与出口。'
+          desc: '转发路径、中继、流量混淆与出口'
         },
         protocol: {
           title: '协议',
-          desc: 'HTTP/3 与 HTTPS 相关设置。',
-          descPort: '监听地址与 PROXY Protocol。'
+          desc: 'HTTP/3 与 HTTPS',
+          descPort: '监听地址与 PROXY Protocol'
         },
         loggingMeta: {
           title: '日志与标签',
-          desc: '访问日志、服务标签与历史迁移保留项。'
+          desc: '访问日志、服务标签与迁移保留项'
         }
       },
       basicTitle: '基本信息与节点',
@@ -447,15 +447,21 @@ export default {
       pluginBackend: '插件 {provider} ({instance})'
     },
     healthPolicy: {
-      unsupportedHint: '仅支持固定 HTTP 与 TCP 后端；代理入口、偏移端口段与纯 UDP 不支持。',
-      supportedHint: '需要节点支持周期检查；仅开启检查不会改变流量分发策略。',
+      missingTargets: '隔离至少需要两个固定后端。',
+      invalidStatus: '请填写 100 至 599 之间的状态码，或留空。',
+      invalidPath: '请输入不含查询参数的相对路径，例如 /health。',
+      exceedsInterval: '超时不能超过检查间隔（{interval} 秒）。',
+      wholeNumber: '请填写 {min} 至 {max} 之间的整数。',
+      disableUnsupported: '当前目标不支持周期检查，请关闭后再保存。',
+      unsupportedHint: '仅固定 HTTP 或 TCP 后端可用。代理入口、偏移端口段和纯 UDP 暂不支持。',
+      supportedHint: '节点需支持周期检查。仅开启检查时，后端仍会照常接收流量。',
       httpPathLabel: '检查路径',
       expectedStatusLabel: '预期状态码',
       intervalLabel: '检测间隔（秒）',
       timeoutLabel: '单次超时（秒）',
       failuresLabel: '连续失败阈值',
       recoveriesLabel: '连续恢复阈值',
-      isolateHint: '至少需要 2 个固定后端。新连接将跳过已隔离目标，恢复后自动重新接入；已有连接不受影响。',
+      isolateHint: '至少需要两个固定后端。新连接会跳过异常后端，恢复后自动接入。',
       tcpOnlyHint: '健康检查与隔离仅作用于 TCP，UDP 转发不受影响。'
     }
   }

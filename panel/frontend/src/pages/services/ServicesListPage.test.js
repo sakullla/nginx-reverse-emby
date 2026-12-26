@@ -327,6 +327,114 @@ function sharingRequests() {
 }
 
 describe('ServicesListPage', () => {
+  it('expands extra tags for filtering, keeping Escape local to the expanded group or row menu', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    const row = wrapper.get('[data-testid="service-row-1"]')
+    await row.get('[data-testid="resource-row-select"]').setValue(true)
+    const more = row.get('[data-testid="service-row-tags-more"]')
+    await more.trigger('click')
+    const tags = () => row.findAll('[data-testid="service-row-tag"]')
+    expect(tags().map(tag => tag.text())).toEqual(['#media', '#emby', '#home'])
+    await tags()[1].trigger('keydown', { key: 'Escape' })
+    expect(tags()).toHaveLength(1)
+    expect(document.activeElement).toBe(more.element)
+    await row.get('.base-menu__trigger').trigger('click')
+    await row.get('[role="menu"]').trigger('keydown', { key: 'Escape' })
+    expect(row.get('[data-testid="resource-row-select"]').element.checked).toBe(true)
+    await more.trigger('click')
+    await tags()[2].trigger('click')
+    await settle()
+    expect(route.query.tag).toBe('home')
+    expect(listRequests().at(-1).tag).toBe('home')
+    expect(row.get('[data-testid="resource-row-select"]').element.checked).toBe(false)
+  })
+
+  it('only retries failed services and preserves unrelated new selections', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    const boxes = wrapper.findAll('[data-testid="resource-row-select"]')
+    await boxes[0].setValue(true)
+    await boxes[1].setValue(true)
+    mocks.batchServices.mockResolvedValueOnce({
+      items: [{ id: 1, ok: true }, { id: 2, ok: false, error: 'agent disconnected' }],
+      succeeded: 1, failed: 1
+    })
+    await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await settle()
+    await boxes[2].setValue(true)
+    await boxes[1].setValue(false)
+    expect(wrapper.find('[data-testid="services-batch-retry-failed"]').exists()).toBe(false)
+    await boxes[1].setValue(true)
+    await wrapper.get('[data-testid="services-batch-retry-failed"]').trigger('click')
+    await settle()
+    expect(mocks.batchServices).toHaveBeenLastCalledWith('disable', [2], expect.any(Object))
+    expect(boxes[2].element.checked).toBe(true)
+    expect(boxes[1].element.checked).toBe(false)
+    expect(wrapper.find('[data-testid="services-batch-failure-notice"]').exists()).toBe(false)
+  })
+
+  it('only confirms the failed target on a deletion retry even when another service was checked', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    const boxes = wrapper.findAll('[data-testid="resource-row-select"]')
+    await boxes[0].setValue(true)
+    await boxes[1].setValue(true)
+    mocks.batchServices.mockResolvedValueOnce({
+      items: [{ id: 1, ok: true }, { id: 2, ok: false }], succeeded: 1, failed: 1
+    })
+    await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+    await settle()
+    document.body.querySelector('[data-testid="service-delete-confirm"]').click()
+    await settle()
+    await boxes[2].setValue(true)
+    await wrapper.get('[data-testid="services-batch-retry-failed"]').trigger('click')
+    await settle()
+    const modal = document.body.querySelector('[data-testid="service-delete-content"]')
+    expect(modal.textContent).toContain('Minecraft Server')
+    expect(modal.textContent).not.toContain(sampleServices[2].name)
+    document.body.querySelector('[data-testid="service-delete-confirm"]').click()
+    await settle()
+    expect(mocks.deleteService).toHaveBeenCalledWith(2, expect.any(Object))
+    expect(mocks.batchServices).toHaveBeenCalledTimes(1)
+    expect(boxes[2].element.checked).toBe(true)
+  })
+
+  it('prevents writes on previous results while a filter is loading', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="services-select-all-checkbox"]').setValue(true)
+    let finish
+    mocks.fetchServicesPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await wrapper.get('[data-testid="services-attention-filter"]').trigger('click')
+    await settle()
+    expect(wrapper.get('[data-bulk-action="disable"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="service-row-1"] [role="switch"]').trigger('click')
+    expect(mocks.patchService).not.toHaveBeenCalled()
+    finish({ items: [sampleServices[1]], total: 1, page: 1, page_size: 50 })
+    await settle()
+    await wrapper.get('[data-testid="services-select-all-checkbox"]').setValue(true)
+    await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await settle()
+    expect(mocks.batchServices).toHaveBeenCalledWith('disable', [2], expect.any(Object))
+  })
+
+  it('recovers from a stale page link without discarding filters or showing the first-service wizard', async () => {
+    route.query = { page: '12', page_size: '20', tag: 'media' }
+    mocks.fetchServicesPage.mockImplementation(async ({ page }) => ({
+      items: page === 3 ? [sampleServices[0]] : [], total: 42, page, page_size: 20
+    }))
+    const wrapper = mountPage()
+    await settle()
+    expect(listRequests().map(item => item.page)).toEqual([12, 3])
+    expect(route.query).toEqual({ page: '3', page_size: '20', tag: 'media' })
+    expect(wrapper.get('[data-testid="service-row-1"]').text()).toContain('Emby Cinema')
+  })
+
   it('renders dense rows: status, name and address (copy/open), backend, entry node with path badge, cycle traffic, certificate expiry, switch and ⋯ menu', async () => {
     const wrapper = mountPage()
     await settle()
@@ -482,7 +590,7 @@ describe('ServicesListPage', () => {
     expect(route.query.status).toBe('attention')
     expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'attention' }))
     expect(pill.attributes('aria-pressed')).toBe('true')
-    expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('需关注')
+    expect(wrapper.find('[data-testid="filter-chip-status"]').exists()).toBe(false)
 
     await pill.trigger('click')
     await settle()
@@ -586,7 +694,7 @@ describe('ServicesListPage', () => {
     expect(route.query.status).toBeUndefined()
     expect(route.query.agent_id).toBe('edge-1')
 
-    await wrapper.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
+    await wrapper.get('[data-testid="services-summary-reset"]').trigger('click')
     await settle()
     expect(route.query.agent_id).toBeUndefined()
     expect(route.query.via_agent_id).toBeUndefined()
@@ -616,7 +724,7 @@ describe('ServicesListPage', () => {
     expect(toggle.attributes('aria-controls')).toBe(row.attributes('id'))
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(toggle.text()).toContain('筛选')
-    expect(toggle.text()).toContain('3')
+    expect(toggle.attributes('aria-label')).toContain('3')
     // Folded by default so the list starts right below the toolbar; the
     // controls stay mounted.
     expect(row.classes()).toContain('services-list-page__filters--collapsed')
@@ -658,7 +766,7 @@ describe('ServicesListPage', () => {
     expect(wrapper.find('[data-testid="services-saved-views-panel"]').exists()).toBe(false)
 
     // Change the filters, then apply the view again.
-    await wrapper.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
+    await wrapper.get('[data-testid="services-summary-reset"]').trigger('click')
     await settle()
     expect(route.query.agent_id).toBeUndefined()
     await wrapper.get('[data-testid="services-saved-views-trigger"]').trigger('click')

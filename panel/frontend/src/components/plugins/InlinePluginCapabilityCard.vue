@@ -4,7 +4,7 @@
     :class="{ 'capability-card--compact': compact }"
     data-test="inline-plugin-capability-card"
   >
-    <div class="capability-card__head">
+    <div v-if="!inline" class="capability-card__head">
       <div class="capability-card__heading">
         <h3 class="capability-card__title">{{ resolvedTitle }}</h3>
         <p v-if="resolvedDescription" class="capability-card__desc">{{ resolvedDescription }}</p>
@@ -84,24 +84,19 @@
             >
               {{ stateLabel(item.state) }}
             </BaseBadge>
-            <span v-if="item.active_version" class="capability-item__version">v{{ item.active_version }}</span>
+            <span v-if="!compact && item.active_version" class="capability-item__version">v{{ item.active_version }}</span>
           </div>
 
-          <p class="capability-item__hint">{{ itemGuidance(item) }}</p>
+          <p v-if="item.state !== 'enabled' || item.plugin_id !== 'cloudflare-dns'" class="capability-item__hint">{{ itemGuidance(item) }}</p>
 
-          <div
+          <details
             v-if="item.state === 'enabled' && Array.isArray(item.providers) && item.providers.length > 0"
             class="capability-item__providers"
             :data-test="`plugin-capability-providers-${item.plugin_id}`"
           >
-            <span
-              v-for="provider in item.providers"
-              :key="provider"
-              class="capability-item__provider-chip"
-            >
-              {{ formatProviderLabel(provider) }}
-            </span>
-          </div>
+            <summary>{{ t('pluginCapability.guidance.dnsReadyCount', { count: item.providers.length }) }}</summary>
+            <span>{{ item.providers.map(formatProviderLabel).join(' · ') }}</span>
+          </details>
 
           <p
             v-if="item.fallback_configured && item.plugin_id === 'cloudflare-dns'"
@@ -128,6 +123,18 @@
         </div>
 
         <div class="capability-item__actions">
+          <button
+            v-if="inline"
+            type="button"
+            class="btn btn--ghost btn--sm capability-card__refresh"
+            data-test="plugin-capability-refresh"
+            :aria-label="t('pluginCapability.refreshStatus')"
+            :title="t('pluginCapability.refreshStatus')"
+            :disabled="loading || Boolean(busyPluginId)"
+            @click="loadCapabilities"
+          >
+            <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+          </button>
           <template v-if="isOfficialInstallable(item)">
             <button
               type="button"
@@ -357,6 +364,7 @@ const loadError = ref('')
 const busyPluginId = ref('')
 const actionFeedback = ref(null)
 const capabilities = ref([])
+const inline = computed(() => props.compact && !props.description && !props.bindable && capabilities.value.length === 1)
 let loadSequence = 0
 
 const normalizedPluginIds = computed(() => (
@@ -468,6 +476,7 @@ function formatProviderLabel(provider) {
 }
 
 function openUILabel(item) {
+  if (inline.value) return t('pluginCapability.openConfig')
   if (item?.plugin_id === 'cloudflare-dns') return t('pluginCapability.openMultiDnsCenter')
   return t('pluginCapability.openPluginPage')
 }
@@ -577,11 +586,13 @@ function describePluginActionError(cause, fallback) {
 
 async function loadCapabilities() {
   const ids = normalizedPluginIds.value
+  const currentSeq = ++loadSequence
   if (ids.length === 0) {
     capabilities.value = []
+    loading.value = false
+    loadError.value = ''
     return
   }
-  const currentSeq = ++loadSequence
   loading.value = true
   loadError.value = ''
   try {
@@ -696,22 +707,13 @@ defineExpose({
 .capability-card {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.85rem 0.95rem;
-  border: 1px solid color-mix(in srgb, var(--color-border-default) 92%, var(--color-primary) 8%);
-  border-radius: var(--radius-xl);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-bg-surface) 94%, var(--color-primary-subtle)) 0%,
-      var(--color-bg-surface) 50%
-    );
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .capability-card--compact {
-  gap: 0.5rem;
-  padding: 0.7rem 0.85rem;
-  border-radius: var(--radius-lg);
+  gap: var(--space-2);
 }
 
 .capability-card__head {
@@ -802,10 +804,20 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 0.55rem 0.75rem;
-  padding: 0.6rem 0.7rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  min-width: 0;
+  padding-block: var(--space-1);
+}
+
+.capability-item + .capability-item {
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-3);
+}
+
+.capability-item :deep(.base-badge) {
+  background: transparent;
+  padding: 0;
+  white-space: normal;
+  line-height: 1.4;
 }
 
 .capability-item__main {
@@ -813,7 +825,7 @@ defineExpose({
   flex-direction: column;
   gap: 0.25rem;
   min-width: 0;
-  flex: 1 1 14rem;
+  flex: 1 1 9rem;
 }
 
 .capability-item__title-row {
@@ -850,22 +862,26 @@ defineExpose({
 }
 
 .capability-item__providers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-top: 0.15rem;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
 }
 
-.capability-item__provider-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.1rem 0.4rem;
+.capability-item__providers summary {
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+  padding-block: 2px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font-size: 0.6875rem;
-  line-height: 1.3;
+}
+
+.capability-item__providers summary:hover { color: var(--color-primary); }
+.capability-item__providers summary:focus-visible { outline: 2px solid var(--color-focus-ring); }
+
+.capability-item__actions .capability-card__refresh {
+  font-size: 1rem;
+  width: var(--control-height-md);
+  padding: 0;
 }
 
 .capability-item__actions {
@@ -873,7 +889,7 @@ defineExpose({
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .capability-card__binding {

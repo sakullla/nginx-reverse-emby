@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   parsePublicEndpoint,
   buildPublicEndpoint,
+  listenerEndpoint,
   normalizeBindHosts,
   buildBindHostsText
 } from './endpointState.mjs'
@@ -27,6 +28,13 @@ describe('relay endpoint state', () => {
     expect(buildPublicEndpoint({ public_host: 'relay.example.com', public_port: null })).toBe('relay.example.com')
     expect(buildPublicEndpoint({ public_host: 'relay.example.com', public_port: 7443 })).toBe('relay.example.com:7443')
     expect(buildPublicEndpoint({ public_host: '2001:db8::1', public_port: 7443 })).toBe('[2001:db8::1]:7443')
+  })
+
+  it('formats public and legacy endpoints consistently and avoids wildcard bind addresses', () => {
+    expect(listenerEndpoint({ public_host: '[2001:db8::1]', listen_port: '7443' })).toBe('[2001:db8::1]:7443')
+    expect(listenerEndpoint({ bind_hosts: ['::', '10.0.0.3'], listen_port: 8443 })).toBe('10.0.0.3:8443')
+    expect(listenerEndpoint({ listen_host: '2001:db8::2', public_port: 443 })).toBe('[2001:db8::2]:443')
+    expect(listenerEndpoint({ bind_hosts: ['0.0.0.0', '::'], listen_port: 8443 })).toBe('')
   })
 
   it('normalizes bind hosts and serializes one host per line', () => {

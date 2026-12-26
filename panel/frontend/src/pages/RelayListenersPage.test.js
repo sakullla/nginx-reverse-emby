@@ -5,7 +5,6 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import RelayListenersPage from './RelayListenersPage.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
 import RelayTable from '../components/relay/RelayTable.vue'
-import relayTableSource from '../components/relay/RelayTable.vue?raw'
 import { messageStore } from '../stores/messages'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
@@ -55,7 +54,7 @@ vi.mock('../hooks/useRelayListeners', () => ({
     mutateAsync: (...args) => deleteListenerMutateAsync(...args),
     isPending: ref(false)
   }),
-  useUpdateRelayListener: () => ({ mutate: (...args) => updateListenerMutate(...args) })
+  useUpdateRelayListener: () => ({ mutateAsync: (...args) => updateListenerMutate(...args) })
 }))
 
 vi.mock('../hooks/useTrafficSummaryForResources', () => ({
@@ -92,7 +91,7 @@ function mountPage() {
         InfraListToolbar: {
           name: 'InfraListToolbar',
           props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'pickerKind', 'showViewToggle', 'view'],
-          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters'],
+          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters', 'filters-open'],
           template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
@@ -123,7 +122,7 @@ function mountPage() {
         RelayTable: {
           name: 'RelayTable',
           props: ['listeners', 'agent', 'serviceLinksByListener', 'selectable', 'selectedKeys', 'allSelected', 'indeterminate'],
-          emits: ['select', 'select-all', 'delete', 'toggle', 'traffic-click'],
+          emits: ['select', 'select-all', 'delete', 'toggle', 'traffic-click', 'select-tag'],
           template: '<div class="relay-table-stub" />'
         }
       }
@@ -190,7 +189,7 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     localStorage.removeItem('view:relay')
   })
 
-  it('shows the total and per-page counts in the page description', async () => {
+  it('keeps counts in pagination and exposes service setup from the header help', async () => {
     listenersPageData = {
       items: [
         { id: 1, name: 'relay-us', agent_id: 1, enabled: true, listen_port: 8443 },
@@ -203,9 +202,11 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    const description = wrapper.get('.relay-page__header').text()
-    expect(description).toContain('共 27 个 · 本页 2 个')
-    expect(description).toContain('自动创建监听器')
+    expect(wrapper.findComponent({ name: 'ListPagination' }).props('total')).toBe(27)
+    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('自动创建或复用')
+    expect(wrapper.get('[data-testid="relay-tip-services"]').exists()).toBe(true)
   })
 
   it('opens the traffic trend modal and toggles listeners from compact rows', async () => {
@@ -222,7 +223,12 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     expect(trend.props('scopeType')).toBe('relay_listener')
     expect(trend.props('scopeId')).toBe('1')
 
+    let finish
+    updateListenerMutate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     table.vm.$emit('toggle', listener)
+    table.vm.$emit('toggle', listener)
+    expect(updateListenerMutate).toHaveBeenCalledTimes(1)
+    finish()
     await flushPromises()
     expect(updateListenerMutate).toHaveBeenCalledWith({ id: 1, enabled: false, agentId: '1' })
   })
@@ -259,7 +265,7 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: 'ErrorState' }).exists()).toBe(false)
-    expect(wrapper.find('.relay-card-stub').exists()).toBe(true)
+    expect(wrapper.find('.relay-table-stub').exists()).toBe(true)
     expect(messageStore.error).toHaveBeenCalledWith(expect.any(Error), '刷新 Relay 监听器列表失败')
   })
 
@@ -523,7 +529,13 @@ describe('Relay listener managed ownership and service references', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="relay-auto-manage-callout"]').exists()).toBe(true)
+    expect(wrapper.findAll('.relay-card-stub')).toHaveLength(0)
+    await wrapper.findComponent({ name: 'InfraListToolbar' }).vm.$emit('update:view', 'card')
+    await flushPromises()
+    expect(wrapper.find('.relay-table-stub').exists()).toBe(false)
     expect(wrapper.findAll('.relay-card-stub')).toHaveLength(2)
+    wrapper.findComponent({ name: 'InfraListToolbar' }).vm.$emit('update:view', 'list')
+    await flushPromises()
     expect(lastListOptions.filters.value.ownership).toBeUndefined()
 
     route.query = { agentId: 'local', ownership: 'managed' }
@@ -591,7 +603,7 @@ describe('Relay listener managed ownership and service references', () => {
     })
     mountedWrappers.push(manual)
     // Referencing services load on demand.
-    expect(manual.get('[data-testid="lazy-service-refs-toggle"]').text()).toContain('查看引用的服务')
+    expect(manual.get('[data-testid="lazy-service-refs-toggle"]').text()).toContain('关联服务')
   })
 
   it('displays referencing services inline when delete is rejected with resource_in_use', async () => {
@@ -608,7 +620,7 @@ describe('Relay listener managed ownership and service references', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    wrapper.findComponent({ name: 'RelayCard' }).vm.$emit('delete', listenersPageData.items[0])
+    wrapper.findComponent({ name: 'RelayTable' }).vm.$emit('delete', listenersPageData.items[0])
     await flushPromises()
     await wrapper.get('.delete-stub__confirm').trigger('click')
     await flushPromises()
@@ -749,23 +761,22 @@ describe('RelayTable compact rows', () => {
     expect(wrapper.emitted('edit')[0][0]).toMatchObject({ id: 2 })
   })
 
-  it('lets the endpoint, trust mode and node wrap at phone widths instead of clipping them', () => {
-    const phone = relayTableSource.slice(relayTableSource.indexOf('@media (max-width: 640px)'))
-    expect(phone).toMatch(/:deep\(\.resource-row__subtitle\)\s*{[^}]*-webkit-line-clamp:\s*unset/)
-    expect(phone).toMatch(/\.relay-list__title\s*{[^}]*white-space:\s*normal/)
-    expect(phone).toMatch(/\.relay-list__wide-only\s*{[^}]*display:\s*none/)
-    expect(phone).toMatch(/\.relay-list__phone-endpoint\s*{[^}]*display:\s*block[^}]*flex:\s*1 0 100%/)
-
+  it('exposes a single endpoint, trust details and clickable tags without opening the editor', async () => {
     const wrapper = mount(RelayTable, {
       props: { listeners, agent: null },
       global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } }
     })
     mountedWrappers.push(wrapper)
-    // The phone metadata line carries the full endpoint and trust mode.
-    const phoneLine = wrapper.findAll('[data-testid="relay-row-phone-endpoint"]')
-    expect(phoneLine[0].text()).toContain('r1.example.com:7443')
-    expect(phoneLine[1].text()).toContain('10.0.0.2:8443')
-    expect(phoneLine[0].text()).toContain('兼容')
+    const endpoints = wrapper.findAll('[data-testid="relay-row-endpoint"]')
+    expect(endpoints).toHaveLength(2)
+    expect(endpoints[0].text()).toContain('r1.example.com:7443')
+    expect(endpoints[1].text()).toContain('10.0.0.2:8443')
+    await wrapper.get('summary').trigger('click')
+    expect(wrapper.get('details').text()).toContain('兼容')
+    await wrapper.get('[data-testid="resource-tags-more"]').trigger('click')
+    await wrapper.findAll('[data-testid="resource-tag"]').at(-1).trigger('click')
+    expect(wrapper.emitted('select-tag')).toEqual([['c']])
+    expect(wrapper.emitted('edit')).toBeUndefined()
   })
 
   it('folds traffic, edit and delete into the row menu while keeping the switch', async () => {
@@ -790,7 +801,7 @@ describe('RelayTable compact rows', () => {
 
     const rows = wrapper.findAll('[data-testid="relay-row"]')
     expect(rows[1].get('[data-testid="resource-row-select"]').element.checked).toBe(true)
-    expect(rows[0].get('[data-testid="relay-row-edit"]').attributes('disabled')).toBeDefined()
+    expect(rows[0].find('[data-testid="relay-row-edit"]').exists()).toBe(false)
     await rows[0].trigger('click')
     expect(wrapper.emitted('select')[0][0]).toMatchObject({ id: 1 })
     expect(wrapper.emitted('edit')).toBeUndefined()

@@ -1,5 +1,5 @@
 <template>
-  <div class="base-tabs" role="tablist" :aria-label="ariaLabel || undefined">
+  <div class="base-tabs" :class="{ 'base-tabs--page': pageNavigation }" role="tablist" :aria-label="ariaLabel || undefined">
     <button
       v-for="(tab, index) in tabs"
       :key="tab.id"
@@ -11,15 +11,18 @@
         'base-tabs__tab--disabled': Boolean(tab.disabled),
       }"
       :aria-selected="modelValue === tab.id"
-      :aria-controls="`tab-panel-${tab.id}`"
+      :aria-controls="modelValue === tab.id ? `tab-panel-${tab.id}` : undefined"
       :tabindex="tab.disabled ? -1 : (tab.id === focusableTabId ? 0 : -1)"
       :disabled="Boolean(tab.disabled)"
       :data-test="tab.dataTest || undefined"
+      :data-value="tab.id"
+      :data-testid="tab.testId || undefined"
       role="tab"
       @click="selectTab(tab)"
       @keydown="handleKeydown($event, index)"
     >
-      <span class="base-tabs__label">{{ tab.label }}</span>
+      <span class="base-tabs__label" :class="{ 'base-tabs__label--long': tab.shortLabel }">{{ tab.label }}</span>
+      <span v-if="tab.shortLabel" class="base-tabs__short" aria-hidden="true">{{ tab.shortLabel }}</span>
       <span
         v-if="hasBadge(tab)"
         class="base-tabs__badge"
@@ -32,7 +35,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUpdate, ref } from 'vue'
+import { computed, nextTick, onBeforeUpdate, ref, watch } from 'vue'
 
 const BADGE_TONES = new Set(['neutral', 'primary', 'success', 'warning', 'danger'])
 
@@ -52,6 +55,7 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  pageNavigation: Boolean,
 })
 
 const emit = defineEmits(['update:modelValue'])
@@ -73,6 +77,28 @@ const focusableTabId = computed(() => {
   if (active) return active.id
   const firstEnabled = props.tabs.find((tab) => !tab.disabled)
   return firstEnabled ? firstEnabled.id : ''
+})
+
+// A shortcut deep in a long panel can change the active tab. Keep the
+// heading in place on short pages and reveal the start of a new panel
+// when the tab bar was pinned. The shell scrolls independently of window.
+watch(() => props.modelValue, async (id, previous) => {
+  if (!props.pageNavigation) return
+  const hadFocus = document.getElementById(`tab-panel-${previous}`)?.contains(document.activeElement)
+  await nextTick()
+  if (id !== props.modelValue) return
+  const selected = tabRefs.value[props.tabs.findIndex(tab => tab.id === id)]
+  const bar = selected?.parentElement
+  const content = bar?.closest('.content')
+  const panel = document.getElementById(`tab-panel-${id}`)
+  if (hadFocus && document.activeElement === document.body) selected?.focus({ preventScroll: true })
+  if (!content || !panel || !content.contains(panel)) return
+  const bounds = content.getBoundingClientRect()
+  const offset = panel.getBoundingClientRect().top - bounds.top
+  const height = bar.offsetHeight
+  if (offset < height || offset > bounds.height - 80) {
+    content.scrollBy?.({ top: offset - height - 12, behavior: 'instant' })
+  }
 })
 
 function hasBadge(tab) {
@@ -185,8 +211,8 @@ function handleKeydown(event, currentIndex) {
 }
 
 .base-tabs__tab:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus, 0 0 0 2px var(--color-primary-subtle));
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -3px;
 }
 
 .base-tabs__label {
@@ -231,5 +257,59 @@ function handleKeydown(event, currentIndex) {
 .base-tabs__badge--danger {
   background: var(--color-danger-50);
   color: var(--color-danger);
+}
+
+.base-tabs__short { display: none; }
+
+.base-tabs--page {
+  min-width: 0;
+  background: var(--color-bg-canvas);
+  border-color: var(--color-border-default);
+}
+
+.base-tabs--page .base-tabs__tab {
+  min-height: 2.75rem;
+  font-size: var(--text-base);
+  color: var(--color-text-secondary);
+}
+
+.base-tabs--page .base-tabs__tab--active {
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
+}
+
+@media (min-height: 34rem) {
+  .base-tabs--page {
+    position: sticky;
+    top: calc(-1 * var(--content-inset-top, 0px));
+    z-index: 6;
+  }
+}
+
+@media (max-width: 540px) {
+  .base-tabs--page { gap: 0; }
+  .base-tabs--page .base-tabs__tab {
+    flex: 1 0 auto;
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+  }
+
+  .base-tabs--page .base-tabs__short { display: inline; }
+  .base-tabs--page .base-tabs__label--long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 365px) {
+  .base-tabs--page .base-tabs__tab {
+    padding-inline: 2px;
+    gap: 2px;
+    font-size: var(--text-xs);
+  }
 }
 </style>

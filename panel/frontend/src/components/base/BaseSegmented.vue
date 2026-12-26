@@ -17,7 +17,10 @@
       :aria-checked="isActive(option) ? 'true' : 'false'"
       :tabindex="option.value === focusableValue ? 0 : -1"
       :disabled="Boolean(option.disabled)"
+      :lang="option.locale"
+      :data-locale="option.locale"
       :data-value="option.value"
+      :data-testid="option.testId"
       @click="select(option)"
     >
       <span v-if="option.icon" class="base-segmented__icon" aria-hidden="true">{{ option.icon }}</span>
@@ -103,6 +106,8 @@ function handleKeydown(event) {
   border-radius: var(--radius-control-lg);
   background: var(--color-bg-hover);
   max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -147,13 +152,13 @@ function handleKeydown(event) {
 
 .base-segmented__item--active {
   background: var(--color-bg-surface);
-  color: var(--color-text-primary);
+  color: var(--color-primary);
   box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border-subtle);
 }
 
 .base-segmented__item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -1px;
 }
 
 .base-segmented__item:disabled {
@@ -165,8 +170,8 @@ function handleKeydown(event) {
   min-width: 1.25rem;
   padding: 0 var(--space-1);
   border-radius: var(--radius-full);
-  background: var(--color-bg-active);
   color: var(--color-text-tertiary);
+  box-sizing: border-box;
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   line-height: 1.125rem;
@@ -175,5 +180,15 @@ function handleKeydown(event) {
 .base-segmented__item--active .base-segmented__count {
   background: var(--color-primary-subtle);
   color: var(--color-primary);
+}
+
+@media (pointer: coarse) {
+  .base-segmented__item {
+    min-height: 2.125rem;
+  }
+
+  .base-segmented--sm .base-segmented__item {
+    min-height: 1.875rem;
+  }
 }
 </style>

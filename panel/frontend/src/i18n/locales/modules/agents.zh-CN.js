@@ -4,8 +4,8 @@ export default {
     page: {
       title: '节点管理',
       subtitleTotal: '{total} 个节点 · {online} 在线',
-      subtitleFiltered: '筛选出 {shown} 个节点 · {online} 在线',
-      subtitleUpgradeSuffix: ' · {count} 需升级',
+      subtitleFiltered: '筛选出 {shown} 个节点',
+      subtitleUpgradeSuffix: '{count} 需升级',
       refresh: '刷新',
       refreshing: '刷新中…',
       refreshTitle: '刷新节点列表',
@@ -25,10 +25,11 @@ export default {
       selectNodeAria: '选择节点 {name}',
       selectShort: '选择',
       deleteTitle: '确认删除节点',
+      deleted: '节点已删除',
       deleteMessage: '删除后该节点将立即下线，相关的服务和配置将无法恢复。',
       deleteConfirm: '确认删除',
       bulkDeleteTitle: '批量删除节点',
-      bulkDeleteMessage: '确认删除已选的 {count} 个节点？本地主控节点不会被删除，其余节点删除后将立即下线。',
+      bulkDeleteMessage: '删除这 {count} 个节点后，对应的服务将立即下线。',
       bulkDeleteAction: '删除',
       localNodeCannotDelete: '本地主控节点不能删除',
       unnamed: '未命名节点',
@@ -38,6 +39,7 @@ export default {
       beginnerTipAddRemoteCta: '接入远端节点'
     },
     status: {
+      synced: '在线且已同步',
       online: '在线',
       offline: '离线',
       failed: '失败',
@@ -50,7 +52,7 @@ export default {
       pull: '拉取'
     },
     filter: {
-      searchPlaceholder: '搜索节点名称 / IP / 标签 / #id=...',
+      searchPlaceholder: '搜索节点名称、IP 或标签',
       searchLabel: '搜索节点',
       sortLabel: '排序',
       viewAria: '视图',
@@ -72,6 +74,8 @@ export default {
       sortPortServices: '端口服务'
     },
     card: {
+      receive: '接收',
+      send: '发送',
       viewDetails: '查看详情',
       address: '地址',
       lastSeen: '最后活跃',
@@ -97,8 +101,9 @@ export default {
       selectAll: '全选本页',
       selectRowAria: '选择节点 {name}',
       viewRowAria: '查看节点 {name} 详情',
-      renameAction: '重命名',
-      renameAria: '重命名 {name}',
+      renameAction: '编辑节点',
+      renameAria: '编辑节点 {name}',
+      actionsAria: '节点 {name} 的更多操作',
       deleteAction: '删除',
       deleteAria: '删除节点 {name}',
       localBadge: '内置本机',
@@ -126,9 +131,9 @@ export default {
       bannerBody: '以下节点缺少服务中心协议（service_snapshot_v2），控制面已暂停向其下发新配置；现有最后生效的配置会继续运行，升级完成后新变更将自动生效。',
       bannerNodes: '受影响节点：{names}',
       bannerMoreNodes: '{names} 等 {count} 个节点',
-      detailBannerTitle: '该节点需要升级才能接收新配置',
+      detailBannerTitle: '需要升级才能接收新配置',
       detailBannerBody: '当前节点版本（{version}）不支持服务中心 v2 快照协议（service_snapshot_v2）。升级前会继续保留最后一次生效的配置，在此节点上保存的新服务变更将在升级完成后自动下发。',
-      detailBannerShort: '当前版本 {version} 暂不能接收新配置，已生效的配置会继续运行。',
+      detailBannerShort: '当前版本 {version} 会继续运行原有配置。',
       openGuide: '查看升级指引',
       viewNode: '查看节点',
       openDocs: '阅读升级文档',
@@ -263,6 +268,9 @@ export default {
         system: '系统'
       },
       overview: {
+        services: '服务',
+        certificates: '证书',
+        listeners: '中转监听',
         resourcesTitle: '资源使用',
         viewTraffic: '流量详情',
         relatedTitle: '关联资源'
@@ -296,6 +304,7 @@ export default {
         kindPort: '端口',
         roleEntry: '入口',
         roleService: '服务侧',
+        roleRelay: '中转',
         roleRetiring: '切换中',
         roleDeleting: '删除中'
       },
@@ -315,6 +324,7 @@ export default {
         collapse: '收起'
       },
       system: {
+        copyValue: '复制{name}',
         packageTitle: '运行包',
         identityTitle: '节点身份',
         version: '版本',
@@ -358,6 +368,9 @@ export default {
         managedByService: '服务托管'
       },
       runtimeLogs: {
+        openFull: '完整日志',
+        limited: '仅显示最近 {count} 条记录',
+        disabled: '该节点未启用运行日志',
         levelAria: '日志级别',
         allLevels: '全部级别',
         searchPlaceholder: '按关键词筛选运行日志...',
@@ -374,9 +387,9 @@ export default {
         emptyIdle: '点击“拉取运行日志”通过任务通道实时查看节点最近运行与错误日志'
       },
       capabilities: {
-        title: '平台能力与边界',
+        title: '平台支持与版本校验',
         windowsSandboxTitle: 'Windows 节点暂不支持进程插件沙箱',
-        windowsSandboxDesc: '该节点运行在 Windows 平台，原生支持 HTTP/HTTPS 反向代理、L4 TCP/UDP 转发、Relay 中继与 WASM 策略插件；需 Linux 进程隔离沙箱的 rpc-service 扩展插件仅支持部署到 Linux 节点。',
+        windowsSandboxDesc: '进程沙箱插件（rpc-service）仅支持 Linux。',
         coreForwarding: 'HTTP/HTTPS 与 L4 TCP/UDP 转发',
         wasmPolicy: 'WASM 策略插件',
         processPlugin: '进程沙箱插件（rpc-service）',
@@ -391,6 +404,25 @@ export default {
         granularityHour: '小时',
         granularityDay: '日',
         granularityMonth: '月',
+        summaryError: '流量概况加载失败',
+        policyError: '流量策略加载失败',
+        trendError: '流量趋势加载失败',
+        policySaved: '流量策略已保存',
+        policySaveError: '流量策略保存失败，请重试',
+        intervalSaveError: '上报周期保存失败，请重试',
+        intervalPartialError: '额度和保留策略已保存，上报周期保存失败。请重试。',
+        invalidInterval: '上报周期请填写正时长，例如 30s 或 1m，或留空',
+        calibrated: '已校准当前周期用量',
+        calibrateError: '校准失败，请重试',
+        cleaned: '已清理过期流量数据',
+        cleanupError: '清理失败，请重试',
+        invalidCalibration: '请填写有效的非负用量，例如 1.5 GiB',
+        unsaved: '有未保存的修改',
+        discardTitle: '放弃流量策略修改？',
+        discardBody: '离开节点后，未保存的额度和保留设置会丢失。',
+        discard: '放弃修改',
+        keepEditing: '继续编辑',
+        restore: '撤销修改',
         healthLoading: '加载中',
         healthBlocked: '已阻断',
         healthNormal: '正常',
@@ -413,7 +445,7 @@ export default {
         httpRuleRowLabel: 'HTTP 规则 #{id}',
         l4RuleRowLabel: 'L4 规则 #{id}',
         relayRowLabel: 'Relay 监听 #{id}',
-        managementTitle: '剩余/额度管理',
+        managementTitle: '额度与维护',
         managementSubtitle: '管理月额度与阻断策略，并执行用量校准或历史数据清理',
         quotaStatusKicker: '当前额度状态',
         remainingLabel: '当前剩余',

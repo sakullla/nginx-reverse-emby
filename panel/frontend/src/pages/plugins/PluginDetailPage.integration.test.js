@@ -528,7 +528,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
     expect(wrapper.find('[data-test="plugin-deploy-modal"]').exists()).toBe(false)
-    expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual(['卸载'])
+    expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual([])
     for (const pattern of MORE_ONLY_SECTION_PATTERNS) {
       expect(mainPathText(wrapper)).not.toMatch(pattern)
     }
@@ -731,8 +731,7 @@ describe('PluginDetailPage task-center production API projection', () => {
         accessible: true
       }]
     }))
-    const extraLabel = buttonByText(wrapper, '发布另一域名') ? '发布另一域名' : '再发布一条域名'
-    const guide = await openTaskGuide(wrapper, extraLabel)
+    const guide = await openTaskGuide(wrapper, '发布新域名')
     // Publish offers only the installed node; NodePicker disables the others.
     expect(guide.findAll('[data-test="deployment-agent"]').filter((input) => !input.element.disabled).map((input) => input.element.value)).toEqual(['edge-a'])
     await chooseTarget(guide, 'edge-a')
@@ -762,7 +761,7 @@ describe('PluginDetailPage task-center production API projection', () => {
         accessible: true
       }]
     }))
-    await buttonByText(wrapper, '删除入口').trigger('click')
+    await wrapper.get('[data-test="plugin-delete-entry"]').trigger('click')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认删除入口')
     await wrapper.find('.delete-dialog-confirm').trigger('click')
     await flushPromises()
@@ -799,7 +798,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(buttonByText(wrapper, '发布到域名')).toBeTruthy()
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
     expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual([])
-    expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(true)
     expect(mocks.get.mock.calls.some((call) => String(call[0]).includes('/logs'))).toBe(false)
     for (const pattern of MORE_ONLY_SECTION_PATTERNS) {
@@ -808,7 +807,7 @@ describe('PluginDetailPage task-center production API projection', () => {
 
     await openTab(wrapper, 'nodes')
     const statusPanel = wrapper.get('[data-test="plugin-agent-status-panel"]')
-    expect(statusPanel.text()).toContain('Agent 执行面状态')
+    expect(statusPanel.text()).toContain('节点执行状态')
     expect(statusPanel.text()).toContain('Edge A')
     expect(statusPanel.text()).toContain('配置更新')
 
@@ -816,9 +815,10 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(mocks.get.mock.calls.some((call) => String(call[0]).includes('/logs'))).toBe(true)
     const logsPanel = wrapper.get('[data-test="plugin-logs-panel"]')
     expect(logsPanel.text()).toMatch(/运行日志/)
-    expect(logsPanel.text()).toMatch(/生命周期操作与审计|操作时间线|审计/)
     expect(logsPanel.text()).toContain('ready')
-    expect(logsPanel.text()).toContain('配置更新')
+    await openTab(wrapper, 'audit')
+    expect(wrapper.find('[data-test="plugin-logs-panel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="plugin-audit-panel"]').text()).toContain('配置更新')
 
     await openTab(wrapper, 'maintenance')
     const maintPanel = wrapper.get('[data-test="plugin-maintenance-panel"]')

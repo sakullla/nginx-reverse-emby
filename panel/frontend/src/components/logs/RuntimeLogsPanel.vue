@@ -4,9 +4,11 @@
     :class="{ 'logs-panel--embedded': embedded }"
     data-testid="logs-panel-runtime"
   >
-    <!-- Filter Toolbar -->
     <FilterToolbar
+      ref="toolbar"
+      compact
       class="logs-filter-toolbar"
+      :before-done="() => timeFilter?.apply()"
       :search="runtimeFilter.q"
       :search-placeholder="t('logs.runtimeKeywordPlaceholder')"
       :search-label="t('logs.keywordLabel')"
@@ -16,69 +18,22 @@
       @remove-chip="removeRuntimeChip"
       @clear-all="resetRuntimeFilters"
     >
-      <template #filters>
-        <div class="logs-pill-group" role="group" :aria-label="t('logs.levelLabel')" data-testid="runtime-filter-level">
-          <span class="logs-pill-group__label">{{ t('logs.levelLabel') }}</span>
-          <div class="logs-pill-group__items">
-            <button
-              v-for="pill in runtimeLevelPills"
-              :key="pill.key"
-              type="button"
-              class="logs-pill"
-              :class="[
-                pill.tone ? `logs-pill--${pill.tone}` : null,
-                { 'logs-pill--active': runtimeFilter.level === pill.value }
-              ]"
-              :aria-pressed="runtimeFilter.level === pill.value ? 'true' : 'false'"
-              :data-testid="`runtime-level-pill-${pill.key}`"
-              @click="selectRuntimeLevel(pill.value)"
-            >
-              {{ pill.label }}
-            </button>
-          </div>
-        </div>
-
-        <div class="logs-pill-group" role="group" :aria-label="t('logs.timeRangeLabel')" data-testid="runtime-filter-time-range">
-          <span class="logs-pill-group__label">{{ t('logs.timeRangeLabel') }}</span>
-          <div class="logs-pill-group__items">
-            <button
-              v-for="pill in timeRangePills"
-              :key="pill.key"
-              type="button"
-              class="logs-pill"
-              :class="{ 'logs-pill--active': runtimeFilter.timeRange === pill.value }"
-              :aria-pressed="runtimeFilter.timeRange === pill.value ? 'true' : 'false'"
-              :data-testid="`runtime-time-pill-${pill.key}`"
-              @click="selectRuntimeTimeRange(pill.value)"
-            >
-              {{ pill.label }}
-            </button>
-          </div>
-        </div>
-
-        <form v-if="runtimeFilter.timeRange === 'custom'" class="logs-custom-time" @submit.prevent="loadRuntimeLogs()">
-          <label class="logs-filter-field">
-            <span class="logs-field__label">{{ t('logs.startTime') }}</span>
-            <input
-              v-model="runtimeFilter.since"
-              type="datetime-local"
-              class="logs-text-input"
-              data-testid="runtime-filter-since"
-            />
-          </label>
-          <label class="logs-filter-field">
-            <span class="logs-field__label">{{ t('logs.endTime') }}</span>
-            <input
-              v-model="runtimeFilter.until"
-              type="datetime-local"
-              class="logs-text-input"
-              data-testid="runtime-filter-until"
-            />
-          </label>
-          <BaseButton type="submit" variant="secondary" size="sm" :disabled="runtimeLoading">
-            {{ t('logs.applyCustomTime') }}
-          </BaseButton>
-        </form>
+      <template #filters="{ close }">
+        <LogFilterChoices
+          :label="t('logs.levelLabel')"
+          :model-value="runtimeFilter.level"
+          :options="runtimeLevelPills"
+          prefix="runtime-level-pill"
+          group-id="runtime-filter-level"
+          @update:model-value="selectRuntimeLevel"
+        />
+        <LogTimeFilter
+          ref="timeFilter"
+          kind="runtime"
+          :filter="runtimeFilter"
+          @change="selectRuntimeTimeRange"
+          @done="close(true)"
+        />
       </template>
 
       <template #actions>
@@ -104,71 +59,37 @@
             data-testid="runtime-filter-agent"
             @update:model-value="handleAgentChange"
           />
-          <StatusPill
-            v-if="selectedAgent"
-            :status="selectedAgentOnline ? 'online' : 'offline'"
-            :label="selectedAgentOnline ? t('common.online') : t('common.offline')"
-            size="sm"
-            data-testid="runtime-agent-status"
-          />
         </div>
         <BaseButton
-          v-if="hasRuntimeFilters"
           type="button"
           variant="ghost"
-          :disabled="runtimeLoading"
-          data-testid="runtime-reset-filters-btn"
-          @click="resetRuntimeFilters"
-        >
-          {{ t('logs.resetFilters') }}
-        </BaseButton>
-        <BaseButton
-          type="button"
-          variant="secondary"
-          :loading="runtimeLoading"
+          class="log-refresh"
+          :loading="runtimeLoading || resolving"
           :aria-label="t('common.refresh')"
           :title="t('common.refresh')"
           data-testid="runtime-refresh-btn"
-          @click="loadRuntimeLogs()"
+          @click="runtimeOfflineNotice ? retryOffline() : handleRetry()"
         >
           <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
       </template>
     </FilterToolbar>
 
-    <!-- Summary Metrics -->
-    <dl class="logs-metrics" data-testid="logs-metrics-strip">
-      <div class="logs-metric">
-        <dt class="logs-metric__label">{{ t('logs.metricTotal') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ runtimeEntries.length }}</dd>
-      </div>
-      <div class="logs-metric" :class="{ 'logs-metric--danger': runtimeErrorCount > 0 }">
-        <dt class="logs-metric__label">{{ t('logs.levelError') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ runtimeErrorCount }}</dd>
-      </div>
-      <div class="logs-metric" :class="{ 'logs-metric--warn': runtimeWarnCount > 0 }">
-        <dt class="logs-metric__label">{{ t('logs.metricWarnings') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ runtimeWarnCount }}</dd>
-      </div>
-      <div class="logs-metric">
-        <dt class="logs-metric__label">{{ t('logs.metricShown') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ pagedRuntimeEntries.length }} / {{ runtimeEntries.length }}</dd>
-      </div>
-    </dl>
-
-    <p v-if="runtimeEntries.length" class="logs-window-hint" data-testid="runtime-window-hint">
-      {{ t('logs.windowHint', { count: LOG_WINDOW_LIMIT }) }}
-    </p>
-
     <!-- Runtime Banners -->
     <BaseCallout
-      v-if="runtimeOfflineNotice"
+      v-if="runtimeOfflineNotice && !agentsError"
       tone="warning"
       live
       compact
       data-testid="logs-agent-offline"
     >
-      <strong>{{ t('logs.offlinePrefix') }}</strong>{{ runtimeOfflineNotice }}
+      <span>{{ runtimeOfflineNotice }}</span>
+      <span v-if="runtimeEntries.length"> {{ t('logs.stale') }}</span>
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" :loading="resolving" @click="retryOffline">
+          {{ t('common.retry') }}
+        </BaseButton>
+      </template>
     </BaseCallout>
 
     <BaseCallout
@@ -179,6 +100,7 @@
       data-testid="logs-runtime-error"
     >
       <span>{{ effectiveRuntimeError }}</span>
+      <span v-if="runtimeEntries.length"> {{ t('logs.stale') }}</span>
       <template #actions>
         <BaseButton
           type="button"
@@ -193,17 +115,33 @@
       </template>
     </BaseCallout>
 
-    <BaseCallout
-      v-if="runtimeTruncated && runtimeEntries.length > 0"
-      tone="info"
-      live
-      compact
-    >
+    <div v-if="runtimeEntries.length" class="logs-metrics" data-testid="logs-metrics-strip">
+      <span>{{ t('ui.pagination.count', { count: runtimeEntries.length }) }}</span>
+      <button
+        v-if="runtimeErrorCount && runtimeFilter.level !== 'error'"
+        type="button"
+        data-tone="danger"
+        data-testid="runtime-show-errors"
+        @click="selectRuntimeLevel('error')"
+      >{{ t('logs.errorCount', { count: runtimeErrorCount }) }}</button>
+      <button
+        v-if="runtimeWarnCount && runtimeFilter.level !== 'warn'"
+        type="button"
+        data-tone="warning"
+        data-testid="runtime-show-warnings"
+        @click="selectRuntimeLevel('warn')"
+      >{{ t('logs.warnCount', { count: runtimeWarnCount }) }}</button>
+    </div>
+    <p v-if="runtimeTruncated" class="logs-window-hint" data-testid="runtime-window-hint">
       {{ t('logs.truncatedHint', { count: runtimeEntries.length }) }}
-    </BaseCallout>
+    </p>
 
-    <!-- Runtime Desktop Table -->
-    <div class="logs-table-wrap">
+    <div
+      v-if="runtimeEntries.length || (!effectiveRuntimeError && !runtimeOfflineNotice)"
+      class="logs-table-wrap"
+      tabindex="-1"
+      :aria-busy="runtimeLoading"
+    >
       <table class="logs-table logs-table--runtime" data-testid="runtime-logs-table">
         <colgroup>
           <col class="logs-col--runtime-time" />
@@ -213,14 +151,14 @@
         </colgroup>
         <thead>
           <tr>
-            <th>{{ t('logs.colTime') }}</th>
-            <th>{{ t('logs.colLevel') }}</th>
-            <th>{{ t('logs.colSource') }}</th>
-            <th>{{ t('logs.colMessage') }}</th>
+            <th scope="col">{{ t('logs.colTime') }}</th>
+            <th scope="col">{{ t('logs.colLevel') }}</th>
+            <th scope="col">{{ t('logs.colSource') }}</th>
+            <th scope="col">{{ t('logs.colMessage') }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="runtimeLoading && !pagedRuntimeEntries.length">
+          <tr v-if="(runtimeLoading || resolving) && !pagedRuntimeEntries.length">
             <td colspan="4" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
           </tr>
           <tr v-else-if="!runtimeLoading && !pagedRuntimeEntries.length">
@@ -249,19 +187,17 @@
             :key="`${entry.timestamp}-${idx}`"
             class="logs-row"
             tabindex="0"
-            :title="t('logs.inspectHint')"
+            aria-haspopup="dialog"
             data-testid="runtime-log-row"
-            @click="handleInspect(entry)"
-            @keydown.enter="handleRowKeydown($event, entry)"
-            @keydown.space="handleRowKeydown($event, entry)"
+            @click="inspectRow($event, entry)"
+            @keydown.enter="inspectRow($event, entry)"
+            @keydown.space="inspectRow($event, entry)"
           >
-            <td class="logs-mono logs-time-cell logs-ellipsis" :title="formatLogTime(entry.timestamp, locale)">
-              {{ formatLogTime(entry.timestamp, locale) }}
+            <td class="logs-time-cell" :title="formatLogTime(entry.timestamp, locale)">
+              {{ shortLogTime(entry.timestamp) }}
             </td>
-            <td class="logs-nowrap">
-              <BaseBadge :tone="runtimeLevelTone(entry.level)" size="sm" mono>
-                {{ (entry.level || 'info').toUpperCase() }}
-              </BaseBadge>
+            <td class="logs-result logs-mono" :data-tone="runtimeLevelTone(entry.level)">
+              {{ (entry.level || 'info').toUpperCase() }}
             </td>
             <td class="logs-mono logs-source-cell logs-ellipsis" :title="entry.source || ''">
               {{ entry.source || '—' }}
@@ -274,85 +210,15 @@
       </table>
     </div>
 
-    <!-- Runtime Mobile Card List -->
-    <div class="logs-card-list" data-testid="runtime-logs-cards">
-      <div v-if="runtimeLoading && !pagedRuntimeEntries.length" class="logs-empty-card">
-        {{ t('logs.loadingLogs') }}
-      </div>
-      <div v-else-if="!runtimeLoading && !pagedRuntimeEntries.length" class="logs-empty-card">
-        <div class="logs-empty-state">
-          <span class="logs-empty-state__icon" aria-hidden="true">
-            <span :class="hasRuntimeFilters ? 'i-ph-magnifying-glass' : 'i-ph-terminal-window'"></span>
-          </span>
-          <span class="logs-empty-state__title">{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
-          <p class="logs-empty-state__hint">{{ hasRuntimeFilters ? t('logs.emptyFilteredHint') : t('logs.emptyRuntimeHint') }}</p>
-          <BaseButton
-            v-if="hasRuntimeFilters"
-            type="button"
-            variant="secondary"
-            size="sm"
-            data-testid="runtime-card-empty-clear-filters-btn"
-            @click="resetRuntimeFilters"
-          >
-            {{ t('logs.clearFiltersBtn') }}
-          </BaseButton>
-        </div>
-      </div>
-      <article
-        v-for="(entry, idx) in pagedRuntimeEntries"
-        :key="`rt-card-${entry.timestamp}-${idx}`"
-        class="logs-card"
-        tabindex="0"
-        data-testid="runtime-log-card"
-        @click="handleInspect(entry)"
-        @keydown.enter="handleRowKeydown($event, entry)"
-        @keydown.space="handleRowKeydown($event, entry)"
-      >
-        <div class="logs-card__top">
-          <div class="logs-card__badges">
-            <BaseBadge :tone="runtimeLevelTone(entry.level)" size="sm" mono>
-              {{ (entry.level || 'info').toUpperCase() }}
-            </BaseBadge>
-            <span v-if="entry.source" class="logs-mono logs-card__source">{{ entry.source }}</span>
-          </div>
-          <span class="logs-mono logs-card__time">{{ formatLogTime(entry.timestamp, locale) }}</span>
-        </div>
-        <div class="logs-card__main logs-mono logs-message-text">{{ entry.message || '—' }}</div>
-      </article>
-    </div>
-
-    <!-- Runtime Pagination -->
-    <div v-if="runtimeEntries.length > 0" class="logs-pagination" data-testid="runtime-pagination">
-      <span class="logs-pagination__info">
-        {{ t('logs.paginationSummary', { total: runtimeEntries.length, page: runtimePage, totalPages: runtimeTotalPages }) }}
-      </span>
-      <div class="logs-pagination__controls">
-        <div class="logs-pagination__size">
-          <span>{{ t('logs.pageSizeLabel') }}</span>
-          <BaseSelect
-            :model-value="runtimePageSize"
-            :options="CLIENT_PAGE_SIZE_OPTIONS"
-            size="sm"
-            :aria-label="t('logs.pageSizeLabel')"
-            :placeholder="String(runtimePageSize)"
-            data-testid="runtime-page-size"
-            @update:model-value="handleRuntimePageSizeChange"
-          />
-        </div>
-        <BaseButton variant="secondary" size="sm" :disabled="runtimePage <= 1" data-testid="runtime-first-btn" @click="runtimePage = 1">
-          {{ t('logs.firstPage') }}
-        </BaseButton>
-        <BaseButton variant="secondary" size="sm" :disabled="runtimePage <= 1" data-testid="runtime-prev-btn" @click="runtimePage = Math.max(1, runtimePage - 1)">
-          {{ t('logs.prevPage') }}
-        </BaseButton>
-        <BaseButton variant="secondary" size="sm" :disabled="runtimePage >= runtimeTotalPages" data-testid="runtime-next-btn" @click="runtimePage = Math.min(runtimeTotalPages, runtimePage + 1)">
-          {{ t('logs.nextPage') }}
-        </BaseButton>
-        <BaseButton variant="secondary" size="sm" :disabled="runtimePage >= runtimeTotalPages" data-testid="runtime-last-btn" @click="runtimePage = runtimeTotalPages">
-          {{ t('logs.lastPage') }}
-        </BaseButton>
-      </div>
-    </div>
+    <LogPagination
+      kind="runtime"
+      :total="runtimeEntries.length"
+      :page="runtimePage"
+      :page-size="runtimePageSize"
+      :busy="runtimeLoading"
+      @size="handleRuntimePageSizeChange"
+      @page="runtimePage = $event"
+    />
 
     <LogDetailDrawer
       v-if="manageDrawer"
@@ -366,22 +232,23 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import BaseBadge from '../base/BaseBadge.vue'
+import LogTimeFilter from './LogTimeFilter.vue'
+import LogFilterChoices from './LogFilterChoices.vue'
+import LogPagination from './LogPagination.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
-import StatusPill from '../base/StatusPill.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
 import * as logsApi from '../../api/logs'
 import { useI18n } from '../../i18n'
 import {
-  CLIENT_PAGE_SIZE_OPTIONS,
   formatLogTime,
-  isAgentOnline,
+  shortLogTime,
   isAgentReachable,
-  isInteractiveEventTarget,
+  shouldInspectRow,
+  logTimeLabel,
   logFilterChip,
   resolveTimeWindow,
   LOG_WINDOW_LIMIT,
@@ -391,7 +258,11 @@ import {
 
 const { locale, t } = useI18n()
 
+const toolbar = ref(null)
+const timeFilter = ref(null)
+
 const props = defineProps({
+  resolving: Boolean,
   agents: { type: Array, default: () => [] },
   agentsError: { type: String, default: '' },
   agentId: { type: String, default: '' },
@@ -426,7 +297,6 @@ const localDrawerOpen = ref(false)
 const localDrawerEntry = ref(null)
 
 const selectedAgent = computed(() => props.agents.find((a) => a.id === props.agentId) || null)
-const selectedAgentOnline = computed(() => Boolean(selectedAgent.value && isAgentReachable(selectedAgent.value)))
 const effectiveRuntimeError = computed(() => runtimeError.value || props.agentsError)
 
 const hasRuntimeFilters = computed(() =>
@@ -447,19 +317,10 @@ const serviceNodeOptions = computed(() =>
 
 const runtimeLevelPills = computed(() => [
   { key: 'all', value: '', label: t('logs.allLevels') },
-  { key: 'error', value: 'error', label: t('logs.levelError'), tone: 'danger' },
-  { key: 'warn', value: 'warn', label: t('logs.levelWarn'), tone: 'warning' },
-  { key: 'info', value: 'info', label: t('logs.levelInfo'), tone: 'primary' },
+  { key: 'error', value: 'error', label: t('logs.levelError') },
+  { key: 'warn', value: 'warn', label: t('logs.levelWarn') },
+  { key: 'info', value: 'info', label: t('logs.levelInfo') },
   { key: 'debug', value: 'debug', label: t('logs.levelDebug') }
-])
-
-const timeRangePills = computed(() => [
-  { key: 'all', value: '', label: t('logs.timeShortAll') },
-  { key: '15m', value: '15m', label: t('logs.timeShort15m') },
-  { key: '1h', value: '1h', label: t('logs.timeShort1h') },
-  { key: '6h', value: '6h', label: t('logs.timeShort6h') },
-  { key: '24h', value: '24h', label: t('logs.timeShort24h') },
-  { key: 'custom', value: 'custom', label: t('logs.timeShortCustom') }
 ])
 
 const runtimeTotalPages = computed(() => Math.max(1, Math.ceil(runtimeEntries.value.length / runtimePageSize.value)))
@@ -497,10 +358,8 @@ function handleInspect(entry) {
   }
 }
 
-function handleRowKeydown(event, entry) {
-  if (isInteractiveEventTarget(event?.target)) return
-  event?.preventDefault?.()
-  handleInspect(entry)
+function inspectRow(event, entry) {
+  if (shouldInspectRow(event)) handleInspect(entry)
 }
 
 function handleAgentChange(nextId) {
@@ -513,13 +372,9 @@ function selectRuntimeLevel(nextVal) {
   loadRuntimeLogs()
 }
 
-function selectRuntimeTimeRange(nextVal) {
-  runtimeFilter.timeRange = nextVal
-  if (nextVal !== 'custom') {
-    runtimeFilter.since = ''
-    runtimeFilter.until = ''
-    loadRuntimeLogs()
-  }
+function selectRuntimeTimeRange(timeRange, since = '', until = '') {
+  Object.assign(runtimeFilter, { timeRange, since, until })
+  loadRuntimeLogs()
 }
 
 const runtimeChips = computed(() => {
@@ -529,8 +384,7 @@ const runtimeChips = computed(() => {
     chips.push(logFilterChip(t, 'level', t('logs.levelLabel'), pill?.label || runtimeFilter.level))
   }
   if (runtimeFilter.timeRange) {
-    const pill = timeRangePills.value.find((item) => item.value === runtimeFilter.timeRange)
-    chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), pill?.label || runtimeFilter.timeRange))
+    chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), logTimeLabel(t, runtimeFilter)))
   }
   return chips
 })
@@ -586,9 +440,27 @@ function handleRetry() {
   loadRuntimeLogs()
 }
 
-async function loadRuntimeLogs({ fromPoll = false } = {}) {
+function retryOffline() {
+  if (props.nodePicker && selectedAgent.value && !isAgentReachable(selectedAgent.value)) {
+    emit('retry-agents', props.agentId)
+    return
+  }
+  loadRuntimeLogs({ retry: true })
+}
+
+let lastQuery = ''
+async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
+  if (fromPoll && (searchTimer !== null || props.resolving)) return
   clearSearchTimer()
   const seq = ++runtimeRequestSeq
+  // Previous results are only useful while refreshing the same target and filters.
+  const query = JSON.stringify([props.agentId, runtimeFilter])
+  if (query !== lastQuery) {
+    runtimeEntries.value = []
+    runtimeTruncated.value = false
+    runtimePage.value = 1
+    lastQuery = query
+  }
   runtimeLoading.value = true
   runtimeError.value = ''
   runtimeOfflineNotice.value = ''
@@ -602,7 +474,7 @@ async function loadRuntimeLogs({ fromPoll = false } = {}) {
   }
 
   const selected = selectedAgent.value
-  if (selected && !selected.is_local && !isAgentOnline(selected)) {
+  if (!retry && selected && !isAgentReachable(selected)) {
     runtimeEntries.value = []
     runtimeTruncated.value = false
     runtimeOfflineNotice.value = t('logs.errorAgentOfflineRuntime', { name: selected.name || selected.id })
@@ -629,14 +501,11 @@ async function loadRuntimeLogs({ fromPoll = false } = {}) {
       limit: LOG_WINDOW_LIMIT
     })
     if (seq !== runtimeRequestSeq) return
-    runtimeEntries.value = res?.entries || []
+    runtimeEntries.value = Array.isArray(res?.entries) ? res.entries : []
     runtimeTruncated.value = Boolean(res?.truncated)
-    if (!fromPoll) runtimePage.value = 1
-    else if (runtimePage.value > runtimeTotalPages.value) runtimePage.value = runtimeTotalPages.value
+    if (runtimePage.value > runtimeTotalPages.value) runtimePage.value = runtimeTotalPages.value
   } catch (err) {
     if (seq !== runtimeRequestSeq) return
-    runtimeEntries.value = []
-    runtimeTruncated.value = false
     if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
       runtimeOfflineNotice.value = err?.serverMessage || t('logs.errorAgentOfflineRuntimeFallback')
     } else {
@@ -653,7 +522,8 @@ async function loadRuntimeLogs({ fromPoll = false } = {}) {
 watch(
   () => props.agentId,
   (nextId, prevId) => {
-    if (nextId !== prevId && nextId) {
+    if (nextId !== prevId) {
+      localDrawerOpen.value = false
       loadRuntimeLogs()
     }
   }
@@ -665,9 +535,13 @@ onMounted(() => {
   }
 })
 
-onBeforeUnmount(clearSearchTimer)
+onBeforeUnmount(() => {
+  runtimeRequestSeq++
+  clearSearchTimer()
+})
 
 defineExpose({
+  pollBlocked: computed(() => toolbar.value?.isOpen),
   refresh: loadRuntimeLogs,
   resetFilters: resetRuntimeFilters,
   loading: runtimeLoading

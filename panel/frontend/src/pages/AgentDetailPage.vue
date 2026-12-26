@@ -4,17 +4,17 @@
     <AgentDetailHeader
       :agent="agent"
       :needs-upgrade="agentNeedsUpgrade"
-      :sync-tone="syncStatusTone"
       :sync-label="syncStatusLabel"
       :last-seen-text="lastSeenText"
       :ipv4="displayIPv4"
+      :ipv6="displayIPv6"
       :version="runningPackageVersion"
       :ddns-badge="ddnsBadge"
       :refreshing="refreshing"
       @refresh="refreshDetail"
       @edit="editingAgent = agent"
       @ddns="openDdns"
-      @delete="deleteOpen = true"
+      @delete="startDelete(agent)"
     />
 
     <OperationStatusList :agent-id="agentId" />
@@ -23,9 +23,10 @@
       v-if="agentNeedsUpgrade"
       tone="warning"
       compact
+      inline-actions
       data-testid="detail-needs-upgrade-banner"
-      :title="t('agents.upgrade.detailBannerTitle')"
     >
+      <strong data-testid="detail-needs-upgrade-badge">{{ t('agents.upgrade.detailBannerTitle') }}</strong>
       <p>{{ t('agents.upgrade.detailBannerShort', { version: runningPackageVersion }) }}</p>
       <template #actions>
         <BaseButton variant="secondary" size="sm" data-testid="detail-upgrade-guide-btn" @click="upgradeGuideOpen = true">
@@ -35,13 +36,14 @@
     </BaseCallout>
 
     <BaseCallout
-      v-if="agent.last_apply_status === 'failed' && agent.last_apply_message"
+      v-if="agent.last_apply_status === 'failed' && agentApplyFailed(agent) && activeTab !== 'system'"
       tone="danger"
       compact
+      inline-actions
       data-testid="detail-sync-failed"
       :title="t('agents.detail.sync.failedTitle')"
     >
-      <p class="agent-detail__wrap">{{ agent.last_apply_message }}</p>
+      <p v-if="agent.last_apply_message" class="agent-detail__wrap">{{ agent.last_apply_message }}</p>
       <template #actions>
         <BaseButton variant="secondary" size="sm" data-testid="detail-sync-failed-view" @click="setTab('system')">
           {{ t('agents.detail.sync.viewEvents') }}
@@ -52,6 +54,7 @@
     <BaseTabs
       v-model="activeTab"
       class="agent-detail__tabs"
+      page-navigation
       :tabs="tabs"
       :aria-label="t('agents.detail.tabs.aria')"
       data-testid="detail-tabs"
@@ -65,9 +68,6 @@
         :metrics-retrying="metricsRetrying"
         :show-offline-panel="showOfflinePanel"
         :offline-title="offlineTitle"
-        :last-seen-text="lastSeenText"
-        :ipv4="displayIPv4"
-        :ipv6="displayIPv6"
         :traffic="traffic"
         :web-count="webServicesCount"
         :port-count="portServicesCount"
@@ -86,8 +86,10 @@
       />
       <AgentDetailTrafficTab
         v-else-if="activeTab === 'traffic'"
+        :key="agentId"
         ref="trafficTabRef"
         :agent-id="String(agentId)"
+        :local="agent.is_local"
         :traffic="traffic"
         :metrics="agentMetricsData"
         :refresh-key="agentStatsRefreshKey"
@@ -99,7 +101,7 @@
         :version="runningPackageVersion"
         :running-sha="runningPackageSha"
         :package-status="runningPackageStatus || ''"
-        :ipv4="identityIPv4"
+        :ipv4="displayIPv4"
         :ipv6="displayIPv6"
         :ddns-badge="ddnsBadge"
         :sync-tone="syncStatusTone"
@@ -108,6 +110,17 @@
     </div>
 
     <AgentUpgradeGuideModal v-model="upgradeGuideOpen" :agent="agent" />
+
+    <ConfirmDialog
+      v-model="discardPolicy"
+      :title="t('agents.detail.traffic.discardTitle')"
+      :message="t('agents.detail.traffic.discardBody')"
+      :confirm-text="t('agents.detail.traffic.discard')"
+      :cancel-text="t('agents.detail.traffic.keepEditing')"
+      tone="danger"
+      @confirm="confirmLeave"
+      @cancel="cancelLeave"
+    />
 
     <AgentEditModal :agent="editingAgent" testid-prefix="detail-edit" @close="editingAgent = null" />
 
@@ -131,13 +144,14 @@
     </BaseModal>
 
     <DeleteConfirmDialog
-      :show="deleteOpen"
+      :show="!!deletingAgent"
       :title="t('agents.detail.deleteTitle')"
-      :message="t('agents.detail.deleteMessage', { name: agent.name })"
+      :message="t('agents.detail.deleteMessage', { name: deletingAgent?.name })"
       :confirm-text="t('agents.detail.deleteConfirm')"
       :loading="deleting"
+      :error="deleteError"
       @confirm="confirmDelete"
-      @cancel="deleteOpen = false"
+      @cancel="cancelDelete"
     />
   </div>
   <div v-else-if="isLoading" class="agent-detail" data-testid="detail-loading">
@@ -179,6 +193,8 @@ import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
+import ConfirmDialog from '../components/base/ConfirmDialog.vue'
+import { usePageDraftGuard } from '../composables/usePageDraftGuard.js'
 import AgentDdnsForm from '../components/agent/AgentDdnsForm.vue'
 import AgentEditModal from '../components/agent/AgentEditModal.vue'
 import AgentUpgradeGuideModal from '../components/agent/AgentUpgradeGuideModal.vue'
@@ -191,14 +207,15 @@ import { metricsAreEmpty, metricsFromAgentStats, normalizeDdnsForm } from '../co
 import { useAgentDetailTraffic } from '../components/agent/detail/useAgentDetailTraffic.js'
 import { isAgentNeedsUpgrade, localizedDdnsStatusBadge } from '../components/agent/agentUpgrade.js'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
-import { useDeleteAgent, useUpdateAgent } from '../hooks/useAgents'
+import { useUpdateAgent } from '../hooks/useAgents'
+import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
 import { useAgentDetail } from '../components/agent/useAgentDetail'
 import { useAllServices } from '../hooks/useServices'
 import { useCertificates } from '../hooks/useCertificates'
 import { useRelayListeners } from '../hooks/useRelayListeners'
 import { fetchAgentStats, fetchSystemInfo } from '../api'
 import { messageStore } from '../stores/messages'
-import { getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
+import { agentApplyFailed, getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -250,14 +267,21 @@ const syncStatusLabel = computed(() => {
   return translated !== key ? translated : status
 })
 
-const lastSeenText = computed(() => (
-  agent.value?.last_seen_at
-    ? t('agents.card.lastOnline', { time: timeAgoLong(agent.value.last_seen_at) })
-    : t('agents.card.neverReported')
-))
-const displayIPv4 = computed(() => agent.value?.last_seen_ipv4 || agent.value?.ddns_status?.last_resolved_ipv4 || '')
-const identityIPv4 = computed(() => displayIPv4.value || agent.value?.last_seen_ip || '')
-const displayIPv6 = computed(() => agent.value?.last_seen_ipv6 || agent.value?.ddns_status?.last_resolved_ipv6 || '')
+const lastSeenText = computed(() => {
+  const time = timeAgoLong(agent.value?.last_seen_at)
+  return time === '—' ? t('agents.card.neverReported') : t('agents.card.lastOnline', { time })
+})
+
+// Older nodes report only last_seen_ip. Keep IPv6 out of the IPv4 copy action.
+function agentAddress(family) {
+  const node = agent.value
+  const candidates = [node?.['last_seen_ipv' + family], node?.ddns_status?.['last_resolved_ipv' + family], node?.last_seen_ip]
+  return candidates.map(value => String(value || '').trim()).find(value =>
+    family === 4 ? /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) : value.split(':').length > 2
+  ) || ''
+}
+const displayIPv4 = computed(() => agentAddress(4))
+const displayIPv6 = computed(() => agentAddress(6))
 
 // ---- Related resources ----
 // via_agent_id: every service whose path uses this node (entry, service side,
@@ -325,6 +349,12 @@ const traffic = reactive(useAgentDetailTraffic({
   servicesById,
   t,
 }))
+const { confirmOpen: discardPolicy, confirmLeave, cancelLeave } = usePageDraftGuard({
+  router,
+  isDirty: () => traffic.dirty,
+  saving: computed(() => traffic.savingPolicy),
+  keepsDraft: (to, from) => to.name === from.name && to.params.id === from.params.id,
+})
 
 // ---- Tabs (synced to ?tab=) ----
 const TAB_IDS = ['overview', 'related', 'traffic', 'system']
@@ -333,7 +363,6 @@ const tabs = computed(() => [
   {
     id: 'related',
     label: t('agents.detail.tabs.related'),
-    badge: agentServices.value.length + certificates.value.length + relayListeners.value.length || undefined,
     dataTest: 'detail-tab-btn-related',
   },
   ...(trafficStatsEnabled.value ? [{ id: 'traffic', label: t('agents.detail.tabs.traffic'), dataTest: 'detail-tab-btn-traffic' }] : []),
@@ -378,8 +407,11 @@ async function openTab(tab, section = '') {
 }
 
 // ---- Actions ----
-const updateAgent = useUpdateAgent()
-const deleteAgent = useDeleteAgent()
+const updateAgent = useUpdateAgent({ silent: true })
+const { deletingAgent, deleting, deleteError, startDelete, cancelDelete, confirmDelete } = useAgentDeletion(id => {
+  if (id === agent.value?.id) router.push('/agents')
+})
+watch(() => agent.value?.id, cancelDelete)
 const editingAgent = ref(null)
 
 const refreshing = ref(false)
@@ -387,7 +419,12 @@ async function refreshDetail() {
   if (refreshing.value) return
   refreshing.value = true
   try {
-    await Promise.allSettled([refetchAgents?.(), refetchAgentStats()])
+    const requests = [refetchAgents?.(), refetchAgentStats()]
+    if (traffic.enabled) {
+      requests.push(traffic.retrySummary())
+      if (activeTab.value === 'traffic') requests.push(traffic.retryTrend(), traffic.retryPolicy())
+    }
+    await Promise.allSettled(requests)
   } finally {
     refreshing.value = false
   }
@@ -395,6 +432,12 @@ async function refreshDetail() {
 
 const ddnsModalVisible = ref(false)
 const ddnsForm = ref(normalizeDdnsForm(undefined))
+
+watch(agentId, () => {
+  editingAgent.value = null
+  ddnsModalVisible.value = false
+  upgradeGuideOpen.value = false
+})
 
 watch(agent, (value) => {
   if (!ddnsModalVisible.value) ddnsForm.value = normalizeDdnsForm(value?.ddns_config)
@@ -422,19 +465,6 @@ async function saveDdns() {
   }
 }
 
-const deleteOpen = ref(false)
-const deleting = ref(false)
-async function confirmDelete() {
-  if (!agent.value || agent.value.is_local) return
-  deleting.value = true
-  try {
-    await deleteAgent.mutateAsync(agent.value.id)
-    router.push('/agents')
-  } finally {
-    deleteOpen.value = false
-    deleting.value = false
-  }
-}
 </script>
 
 <style scoped>
@@ -447,11 +477,15 @@ async function confirmDelete() {
 }
 
 .agent-detail__tabs {
-  margin-top: var(--space-1);
+  margin-top: 0;
 }
 
-.agent-detail__panel {
-  min-width: 0;
+.agent-detail__panel { min-width: 0; }
+.agent-detail__panel :deep([tabindex="-1"]),
+.agent-detail__panel :deep(.agent-traffic__management),
+.agent-detail__panel :deep([id^="detail-related-"]) { scroll-margin-top: 3.75rem; }
+@media (max-width: 640px) {
+  .agent-detail { gap: var(--space-3); }
 }
 
 .agent-detail__wrap {

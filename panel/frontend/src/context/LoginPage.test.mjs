@@ -88,7 +88,7 @@ describe('LoginPage', () => {
     expect(verifyToken).not.toHaveBeenCalled()
     expect(login).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
-    expect(wrapper.get('.login-error').text()).toBe('请输入访问令牌')
+    expect(wrapper.get('#login-error').text()).toBe('请输入访问令牌')
   })
 
   it('stays on the login page with a visible error when the token is invalid', async () => {
@@ -103,7 +103,7 @@ describe('LoginPage', () => {
     expect(login).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
     expect(localStorage.getItem('panel_token')).toBeNull()
-    expect(wrapper.get('.login-error').text()).toContain('令牌无效')
+    expect(wrapper.get('#login-error').text()).toContain('令牌无效')
     expect(wrapper.get('.token-help__toggle').attributes('aria-expanded')).toBe('true')
   })
 
@@ -116,7 +116,8 @@ describe('LoginPage', () => {
     await flushPromises()
 
     expect(push).not.toHaveBeenCalled()
-    expect(wrapper.get('.login-error').text()).toBe('令牌已过期')
+    expect(wrapper.get('#login-error').text()).toBe('令牌已过期')
+    expect(wrapper.get('#token-input').attributes('aria-invalid')).toBeUndefined()
   })
 
   it('sets aria-describedby on token input only when an error exists', async () => {

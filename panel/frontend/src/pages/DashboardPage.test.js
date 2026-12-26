@@ -159,6 +159,34 @@ afterEach(() => {
 const indexOf = (wrapper, testid) => wrapper.html().indexOf(`data-testid="${testid}"`)
 
 describe('DashboardPage health overview', () => {
+  it('reviews every alert from the health summary after filtering, moving focus to the list', async () => {
+    const wrapper = await mountPage()
+    await wrapper.get('[data-testid="attention-filter-warning"]').trigger('click')
+    expect(wrapper.findAll('[data-severity]')).toHaveLength(1)
+    await wrapper.get('[data-testid="health-review"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="attention-filter-all"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('[data-severity]')).toHaveLength(3)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="attention-list"]').element)
+  })
+
+  it('refreshes active queries once and keeps refresh disabled until the pending summary settles', async () => {
+    let finish
+    attentionState.refetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = await mountPage()
+    fetchAgentsPage.mockClear()
+    const button = wrapper.get('[data-testid="dashboard-refresh"]')
+    await button.trigger('click')
+    await button.trigger('click')
+    expect(button.attributes('aria-busy')).toBe('true')
+    expect(attentionState.refetch).toHaveBeenCalledTimes(1)
+    expect(fetchAgentsPage.mock.calls.map(([query]) => query.status)).toEqual(['offline'])
+    expect(fetchServicesPage).not.toHaveBeenCalled()
+    finish()
+    await flushPromises()
+    expect(button.attributes('aria-busy')).toBe('false')
+  })
+
   it('opens with the health hero, then the sorted attention list, nodes and traffic', async () => {
     const wrapper = await mountPage()
     const order = ['health-hero', 'attention-list', 'dashboard-nodes', 'traffic-module'].map((id) => indexOf(wrapper, id))
@@ -245,7 +273,8 @@ describe('DashboardPage health overview', () => {
     const wrapper = await mountPage()
     expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('运行正常')
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="dashboard-nodes-healthy"]').text()).toContain('1 个节点全部在线并已同步')
+    expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('全部在线并已同步')
+    expect(wrapper.get('[data-testid="health-stat-nodes"]').attributes('data-to')).toBe('/agents')
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="dashboard-quick-launch"]').exists()).toBe(true)
   })
@@ -324,7 +353,7 @@ describe('DashboardPage with zero services', () => {
     expect(indexOf(wrapper, 'onboarding-checklist')).toBeLessThan(indexOf(wrapper, 'health-hero'))
     const addWeb = wrapper.get('[data-testid="onboarding-add-web"]')
     expect(addWeb.attributes('data-to')).toContain('/services/new')
-    expect(addWeb.classes()).toContain('btn--primary')
+    expect(addWeb.attributes('data-to')).toContain('"kind":"web"')
     expect(wrapper.find('[data-testid="dashboard-publish-service"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="health-hero"]').isVisible()).toBe(false)
     await wrapper.get('[data-testid="dashboard-toggle-details"]').trigger('click')
@@ -386,7 +415,7 @@ describe('DashboardPage en-US with issues', () => {
   it('renders cleanly with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('3 item(s) need attention')
+    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('3 issues')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

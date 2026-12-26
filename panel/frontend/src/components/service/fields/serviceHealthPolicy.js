@@ -5,21 +5,37 @@ export function canMonitor(draft) {
       (!draft.port_range_enabled || draft.backend_port_mode !== 'offset')
 }
 
-export function healthPolicyError(draft, en) {
-  const p = draft.health_check
-  if (!p) return ''
-  if (!canMonitor(draft)) return en ? 'Disable monitoring for this target type.' : '当前目标不支持周期检查，请关闭后再保存。'
-  const range = (v, lo, hi) => Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= hi
-  if (!range(p.interval_seconds, 1, 86400) || !range(p.timeout_seconds, 1, Math.min(300, p.interval_seconds)) ||
-    !range(p.failures, 1, 100) || !range(p.recoveries, 1, 100)) {
-    return en ? 'Use whole numbers within the limits. Timeout cannot exceed the interval.' : '请输入范围内的整数，超时不能超过检查间隔。'
+export const HEALTH_POLICY_LIMITS = Object.freeze({
+  interval_seconds: 86400,
+  timeout_seconds: 300,
+  failures: 100,
+  recoveries: 100
+})
+
+export function healthPolicyIssue(draft, t) {
+  const policy = draft.health_check
+  if (!policy) return null
+  const problem = (field, key, params) => ({ field, message: t('serviceFields.healthPolicy.' + key, params) })
+  if (!canMonitor(draft)) return problem('enabled', 'disableUnsupported')
+
+  const inRange = (value, min, max) => Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max
+  for (const [key, max] of Object.entries(HEALTH_POLICY_LIMITS)) {
+    if (!inRange(policy[key], 1, max)) return problem(key, 'wholeNumber', { min: 1, max })
+  }
+  if (Number(policy.timeout_seconds) > Number(policy.interval_seconds)) {
+    return problem('timeout_seconds', 'exceedsInterval', { interval: policy.interval_seconds })
   }
   if (draft.kind === 'web') {
-    if (p.path && (!/^\/(?!\/)/.test(p.path) || /[?#\\\s]/.test(p.path))) return en ? 'Use a relative path such as /health without a query.' : '请输入不带查询参数的相对路径，例如 /health。'
-    if (p.expected_status && !range(p.expected_status, 100, 599)) return en ? 'Enter a status from 100 to 599 or leave blank.' : '预期状态可留空，或填写 100 至 599。'
+    if (policy.path && (!/^\/(?!\/)/.test(policy.path) || /[?#\\\s]/.test(policy.path))) {
+      return problem('path', 'invalidPath')
+    }
+    const status = policy.expected_status
+    if (status !== '' && status != null && !inRange(status, 100, 599)) {
+      return problem('expected_status', 'invalidStatus')
+    }
   }
-  if (p.isolate && fixedTargets(draft) < 2) return en ? 'Isolation requires at least two fixed targets.' : '隔离至少需要两个固定目标。'
-  return ''
+  if (policy.isolate && fixedTargets(draft) < 2) return problem('isolate', 'missingTargets')
+  return null
 }
 
 export function fixedTargets(draft) {

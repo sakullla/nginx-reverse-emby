@@ -1,6 +1,8 @@
-import { ref, watch } from 'vue'
+import { effectScope, ref, watch } from 'vue'
 
 const cache = new Map()
+// Shared preferences outlive the first page that reads them.
+let persistence = effectScope(true)
 
 function storageKey(key) {
   return `pref:${key}`
@@ -24,7 +26,7 @@ export function usePreference(key, defaultValue) {
   if (cache.has(key)) return cache.get(key)
 
   const value = ref(readStored(key, defaultValue))
-  watch(
+  persistence.run(() => watch(
     value,
     (next) => {
       try {
@@ -34,12 +36,14 @@ export function usePreference(key, defaultValue) {
       }
     },
     { flush: 'sync' }
-  )
+  ))
   cache.set(key, value)
   return value
 }
 
 /** Test helper — clears in-memory shared refs. */
 export function __resetPreferenceCacheForTests() {
+  persistence.stop()
+  persistence = effectScope(true)
   cache.clear()
 }

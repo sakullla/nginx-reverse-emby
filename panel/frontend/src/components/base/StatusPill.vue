@@ -64,30 +64,27 @@ const displayLabel = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  height: 1.375rem;
-  padding: 0 var(--space-2-5) 0 var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
+  min-height: 1.375rem;
+  box-sizing: border-box;
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  line-height: 1;
-  white-space: nowrap;
-  flex-shrink: 0;
+  line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .status-pill--sm {
-  height: 1.25rem;
-  padding: 0 var(--space-2) 0 var(--space-1-5);
+  min-height: 1.25rem;
   font-size: var(--text-xs);
 }
 
 .status-pill__dot {
   position: relative;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: currentColor;
+  width: 7px;
+  height: 7px;
   flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--dot-color, currentColor);
 }
 
 .status-pill--pulse .status-pill__dot::after {
@@ -97,41 +94,31 @@ const displayLabel = computed(() => {
   border-radius: inherit;
   background: currentColor;
   opacity: 0.35;
-  animation: status-pill-pulse 1.6s var(--ease-default) infinite;
+  animation: status-pill-pulse 1.6s var(--ease-default) 2 forwards;
 }
 
 .status-pill--success {
-  color: var(--color-success-solid);
-  background: var(--color-success-soft);
-  border-color: var(--color-success-border);
+  --dot-color: var(--color-success-solid);
+  color: var(--color-text-secondary);
 }
 
 .status-pill--info {
-  color: var(--color-info-solid);
-  background: var(--color-info-soft);
-  border-color: var(--color-info-border);
+  --dot-color: var(--color-info-solid);
+  color: var(--color-info-text);
 }
 
 .status-pill--warning {
-  color: var(--color-warning-solid);
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
+  --dot-color: var(--color-warning-solid);
+  color: var(--color-warning-text);
 }
 
 .status-pill--danger {
-  color: var(--color-danger-solid);
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
+  --dot-color: var(--color-danger-solid);
+  color: var(--color-danger-text);
 }
 
 .status-pill--neutral {
   color: var(--color-text-muted);
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
-}
-
-.status-pill__label {
-  color: var(--color-text-primary);
 }
 
 .status-pill--neutral .status-pill__label {

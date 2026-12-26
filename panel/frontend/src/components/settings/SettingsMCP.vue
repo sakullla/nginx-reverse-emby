@@ -1,150 +1,119 @@
 <template>
   <div class="mcp-center" data-testid="settings-mcp">
-    <BaseCallout v-if="denied" tone="warning">
-      {{ t('mcpCenter.denied') }}
-    </BaseCallout>
-
+    <BaseCallout v-if="denied" tone="warning">{{ t('mcpCenter.denied') }}</BaseCallout>
     <template v-else>
-      <BaseCallout v-if="error && !editing && !pending" tone="danger" live>
-        <div class="mcp-center__error-row">
-          <span>{{ error }}</span>
-          <BaseButton variant="ghost" size="sm" @click="load">{{ t('common.retry') }}</BaseButton>
-        </div>
-      </BaseCallout>
-
-      <SectionCard
-        :title="t('settings.tabs.mcp')"
-        :description="t('mcpCenter.hero.subtitle')"
-        data-testid="mcp-hero-card"
-      >
-        <template #actions>
-          <div class="mcp-hero__header-actions">
+      <SectionCard>
+        <div class="mcp-hero" data-testid="mcp-hero-card">
+          <div class="mcp-heading">
+            <h2>{{ t('settings.tabs.mcp') }}</h2>
             <BaseSwitch
               :model-value="settings?.enabled === true"
               :disabled="busy || !settings || !can('*')"
-              :label="settings?.enabled ? t('mcpCenter.hero.enabled') : t('mcpCenter.hero.disabled')"
+              :aria-label="t('settings.tabs.mcp')"
+              :label="settings ? t(settings.enabled ? 'mcpCenter.hero.enabled' : 'mcpCenter.hero.disabled') : ''"
               data-testid="mcp-switch"
               @update:model-value="toggle"
             />
           </div>
-        </template>
-
-        <div class="mcp-hero">
-          <BaseCallout v-if="settings && !can('*')" tone="info" compact>
-            {{ t('mcpCenter.hero.globalSwitchReadOnly') }}
-          </BaseCallout>
-
-          <div class="mcp-hero__endpoint-block">
-            <div class="mcp-hero__endpoint-head">
-              <span class="mcp-hero__endpoint-label">{{ t('mcpCenter.hero.endpointLabel') }}</span>
-              <BaseBadge v-if="secure" tone="success" dot size="sm">
-                {{ isHttpsOrigin ? t('mcpCenter.hero.secureHttps') : t('mcpCenter.hero.secureLoopback') }}
-              </BaseBadge>
-            </div>
-            <div class="mcp-hero__endpoint-row">
-              <CopyField :value="endpoint" :label="t('mcpCenter.hero.endpointLabel')" class="mcp-hero__copy" />
-              <BaseButton
-                size="sm"
-                variant="secondary"
-                :loading="checking && !secret"
-                :disabled="!settings?.enabled"
-                data-testid="mcp-check"
-                @click="check(false)"
-              >
-                {{ checking && !secret ? t('mcpCenter.hero.checking') : t('mcpCenter.hero.checkEndpoint') }}
-              </BaseButton>
-            </div>
+          <p v-if="settings && !can('*')" class="mcp-hint">{{ t('mcpCenter.hero.globalSwitchReadOnly') }}</p>
+          <p v-else-if="settings && !settings.enabled" class="mcp-hint">{{ t('mcpCenter.hero.subtitle') }}</p>
+          <div class="mcp-endpoint">
+            <CopyField :value="endpoint" :label="t('mcpCenter.hero.endpointLabel')" inline />
+            <BaseButton
+              size="sm"
+              variant="ghost"
+              :loading="checking && !secret"
+              :disabled="!settings?.enabled || busy"
+              data-testid="mcp-check"
+              @click="check(false)"
+            >
+              {{ checking && !secret ? t('mcpCenter.hero.checking') : t('mcpCenter.hero.checkEndpoint') }}
+            </BaseButton>
           </div>
-
-          <BaseCallout
-            v-if="endpointCheckState.message && !secret"
-            :tone="endpointCheckState.ok ? 'success' : 'danger'"
-            compact
-            live
-          >
+          <p v-if="endpointCheckState.message && !secret" class="mcp-hint" :class="{ 'mcp-error': !endpointCheckState.ok }" role="status">
             {{ endpointCheckState.message }}
-          </BaseCallout>
-
-          <BaseCallout
-            v-if="!secure"
-            tone="warning"
-            :title="t('mcpCenter.hero.insecureTitle')"
-          >
+          </p>
+          <BaseCallout v-if="!secure" tone="warning" compact :title="t('mcpCenter.hero.insecureTitle')">
             {{ t('mcpCenter.hero.insecureBody') }}
           </BaseCallout>
+          <div v-if="error && !editing && !pending" class="mcp-error" role="alert">
+            {{ error }}
+            <BaseButton variant="ghost" size="sm" :loading="busy" @click="load">{{ t('common.retry') }}</BaseButton>
+          </div>
         </div>
-      </SectionCard>
 
-      <SectionCard
-        :title="t('mcpCenter.clients.title')"
-        :description="t('mcpCenter.clients.description')"
-        data-testid="mcp-clients-card"
-      >
-        <template #actions>
-          <BaseButton
-            variant="primary"
-            :disabled="!settings?.enabled || !settings?.actions?.length || !secure || busy"
-            data-testid="mcp-add"
-            @click="edit(null)"
-          >
-            {{ t('mcpCenter.clients.addBtn') }}
-          </BaseButton>
-        </template>
-
-        <SkeletonList v-if="initialLoading" :rows="2" />
-        <BaseCallout v-else-if="settings?.enabled && !settings.actions?.length" tone="warning">
-          {{ t('mcpCenter.errors.forbidden') }}
-        </BaseCallout>
-        <div v-if="clients.length" class="mcp-center__clients">
-          <McpClientCard
-            v-for="client in clients"
-            :key="client.id"
-            :client="client"
-            :global-enabled="settings?.enabled === true"
-            :secure="secure"
-            :busy="busy"
-            @audit="auditClient"
-            @restrict="edit"
-            @rotate="ask('rotate', $event)"
-            @revoke="ask('revoke', $event)"
+        <BaseTabs ref="navigation" :model-value="view" :tabs="tabs" :aria-label="t('settings.tabs.mcp')" page-navigation @update:model-value="openView" />
+        <div :id="'tab-panel-' + view" role="tabpanel" :aria-label="t('mcpCenter.nav.' + view)" class="mcp-panel">
+          <div v-show="view === 'clients'" data-testid="mcp-clients-card">
+            <div class="mcp-toolbar">
+              <BaseInput
+                v-if="clients.length > 6 || search"
+                v-model="search"
+                input-type="search"
+                :aria-label="t('mcpCenter.clients.search')"
+                :placeholder="t('mcpCenter.clients.search')"
+                data-testid="mcp-client-search"
+              />
+              <span v-else-if="clients.length" class="mcp-hint">{{ t('mcpCenter.clients.count', { count: clients.length }) }}</span>
+              <BaseButton
+                variant="primary"
+                :disabled="!settings?.enabled || !settings?.actions?.length || !secure || busy"
+                data-testid="mcp-add"
+                @click="edit(null)"
+              >
+                <span class="i-ph-plus-bold" aria-hidden="true"></span>
+                {{ t('mcpCenter.clients.addBtn') }}
+              </BaseButton>
+            </div>
+            <SkeletonList v-if="initialLoading" :count="2" />
+            <p v-else-if="settings?.enabled && !settings.actions?.length" class="mcp-hint">
+              {{ t('mcpCenter.errors.forbidden') }}
+            </p>
+            <div v-if="filteredClients.length" class="mcp-clients">
+              <McpClientCard
+                v-for="client in filteredClients"
+                :key="client.id"
+                :client="client"
+                :global-enabled="settings?.enabled === true"
+                :secure="secure"
+                :busy="busy"
+                :now="now"
+                @audit="auditClient"
+                @restrict="edit"
+                @rotate="ask('rotate', $event)"
+                @revoke="ask('revoke', $event)"
+              />
+            </div>
+            <p v-else-if="search" class="mcp-empty" role="status">
+              {{ t('mcpCenter.clients.noMatches') }}
+              <BaseButton size="sm" variant="ghost" @click="search = ''">{{ t('mcpCenter.clients.clear') }}</BaseButton>
+            </p>
+            <p v-else-if="!initialLoading && settings" class="mcp-empty">
+              {{ t(settings.enabled ? 'mcpCenter.clients.emptyEnabledDesc' : 'mcpCenter.clients.emptyDisabledDesc') }}
+            </p>
+          </div>
+          <McpConnectWizard v-model="configClient" v-if="visited.has('connect')" v-show="view === 'connect'" :endpoint="endpoint" />
+          <McpToolCatalog v-if="visited.has('catalog')" v-show="view === 'catalog'" :tools="catalogTools" />
+          <McpAuditPanel
+            v-if="visited.has('audit')"
+            v-show="view === 'audit'"
+            :settings="settings"
+            :clients="clients"
+            :records="records"
+            :total="total"
+            :page="page"
+            :page-size="AUDIT_PAGE_SIZE"
+            :searching="searching"
+            :error="auditError"
+            :filters="params"
+            :sync-revision="auditSyncRevision"
+            @update:filters="params = $event"
+            @search="searchAudit"
+            @page="query"
+            @reset="resetAudit"
           />
         </div>
-        <EmptyState
-          v-else-if="!initialLoading && settings"
-          :title="settings?.enabled ? t('mcpCenter.clients.emptyEnabledTitle') : t('mcpCenter.clients.emptyDisabledTitle')"
-          :description="settings?.enabled ? t('mcpCenter.clients.emptyEnabledDesc') : t('mcpCenter.clients.emptyDisabledDesc')"
-          compact
-        />
       </SectionCard>
-
-      <details class="mcp-secondary">
-        <summary data-testid="mcp-connect-toggle">{{ t('mcpCenter.wizard.title') }}</summary>
-        <McpConnectWizard :endpoint="endpoint" />
-      </details>
-      <details class="mcp-secondary">
-        <summary data-testid="mcp-catalog-toggle">{{ t('mcpCenter.catalog.title') }} · {{ catalogTools.length }}</summary>
-        <McpToolCatalog :tools="catalogTools" />
-      </details>
-      <details ref="auditSection" class="mcp-secondary">
-        <summary data-testid="mcp-audit-toggle">{{ t('mcpCenter.audit.title') }}</summary>
-        <McpAuditPanel
-          :settings="settings"
-          :clients="clients"
-          :records="records"
-          :total="total"
-          :page="page"
-          :page-size="AUDIT_PAGE_SIZE"
-          :searching="searching"
-          :error="auditError"
-          :filters="params"
-          :sync-revision="auditSyncRevision"
-          @update:filters="params = $event"
-          @search="searchAudit"
-          @page="query"
-          @reset="resetAudit"
-        />
-      </details>
-
       <McpGrantDialog
         v-if="editing"
         :client="selected"
@@ -166,6 +135,7 @@
       />
 
       <McpIssuedModal
+        v-model="configClient"
         :secret="secret"
         :endpoint="endpoint"
         :checking="checking && Boolean(secret)"
@@ -179,8 +149,9 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, BaseSwitch, ConfirmDialog, CopyField, EmptyState, SectionCard, SkeletonList } from '../base'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
+import { BaseButton, BaseCallout, BaseInput, BaseSwitch, BaseTabs, ConfirmDialog, CopyField, SectionCard, SkeletonList } from '../base'
 import McpConnectWizard from '../mcp/McpConnectWizard.vue'
 import McpToolCatalog from '../mcp/McpToolCatalog.vue'
 import McpClientCard from '../mcp/McpClientCard.vue'
@@ -218,10 +189,30 @@ const selected = ref(null)
 const pending = ref('')
 const params = ref({})
 const auditSyncRevision = ref(0)
-const auditSection = ref(null)
+const view = ref('clients')
+const configClient = ref('claude-code')
+const navigation = ref(null)
+const visited = reactive(new Set(['clients']))
+const search = ref('')
+const now = ref(Date.now())
+useIntervalFn(() => { now.value = Date.now() }, 15000)
+const appliedFilters = ref({})
+let queryRevision = 0
+
+const tabs = computed(() => ['clients', 'audit', 'connect', 'catalog'].map(id => ({
+  id,
+  label: t('mcpCenter.nav.' + id),
+  testId: 'mcp-' + id + '-toggle'
+})))
+const filteredClients = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return clients.value
+  return clients.value.filter(client => [client.name, client.id, client.issuer_id].some(value =>
+    String(value || '').toLowerCase().includes(q)
+  ))
+})
 
 const endpoint = new URL('/mcp', location.origin).href
-const isHttpsOrigin = location.protocol === 'https:'
 const secure = isSecureOrigin(location)
 
 const catalogTools = computed(() => toolCatalogList(settings.value))
@@ -249,12 +240,19 @@ function fail(err) {
   return t('mcpCenter.errors.requestFailed')
 }
 
-async function query(nextPage, overrideFilters = null) {
-  if (searching.value) return
+function openView(next) {
+  view.value = next
+  visited.add(next)
+  if (next === 'audit') query(page.value)
+}
+
+async function query(nextPage) {
+  if (!active || denied.value) return
+  const revision = ++queryRevision
   searching.value = true
   auditError.value = ''
   try {
-    const source = overrideFilters || params.value
+    const source = appliedFilters.value
     const q = { page: nextPage, page_size: AUDIT_PAGE_SIZE }
     for (const [key, val] of Object.entries(source)) {
       if (val === '' || val === null || val === undefined) continue
@@ -266,48 +264,54 @@ async function query(nextPage, overrideFilters = null) {
       }
     }
     const result = await mcpAdmin('audit', { params: q })
-    if (!active) return
+    if (!active || queryRevision !== revision) return
     records.value = result.items || []
     total.value = Number(result.total ?? records.value.length)
     page.value = nextPage
   } catch (err) {
-    if (active) auditError.value = fail(err)
+    if (active && queryRevision === revision) auditError.value = fail(err)
   } finally {
-    if (active) searching.value = false
+    if (active && queryRevision === revision) searching.value = false
   }
 }
 
 function searchAudit(nextFilters) {
   params.value = { ...nextFilters }
-  query(1, params.value)
+  appliedFilters.value = { ...nextFilters }
+  return query(1)
 }
 
 function resetAudit() {
-  params.value = {}
-  query(1, {})
+  searchAudit({})
 }
 
 function auditClient(id) {
-  params.value = { client_id: id }
-  auditSyncRevision.value += 1
-  query(1, params.value)
-  if (auditSection.value) auditSection.value.open = true
-  auditSection.value?.scrollIntoView?.({ behavior: 'smooth' })
+  view.value = 'audit'
+  visited.add('audit')
+  auditSyncRevision.value++
+  searchAudit({ client_id: id })
+  nextTick(() => {
+    const tab = navigation.value?.$el?.querySelector('[data-value="audit"]')
+    tab?.focus({ preventScroll: true })
+    tab?.scrollIntoView?.({ block: 'nearest' })
+  })
 }
 
 async function run(action) {
-  if (busy.value || denied.value) return
+  if (busy.value || denied.value || !active) return
   busy.value = true
   error.value = ''
   try {
     if (action) await action()
+    if (!active) return
     const [nextSettings, list] = await Promise.all([mcpAdmin('settings'), mcpAdmin('clients')])
     if (!active) return
     settings.value = nextSettings
     clients.value = list.items || []
-    await query(1)
+    if (view.value === 'audit') query(1)
   } catch (err) {
-    if (!settings.value && err?.response?.status === 403) denied.value = true
+    if (!active) return
+    if (!settings.value && (err?.status || err?.response?.status) === 403) denied.value = true
     error.value = fail(err)
   } finally {
     busy.value = false
@@ -328,8 +332,8 @@ async function load() {
 }
 
 function toggle(enabled) {
-  if (!can('*')) return
-  endpointCheckState.value = { ok: false, message: '' }
+  if (busy.value || !can('*') || !settings.value) return
+  forget()
   run(() => mcpAdmin('settings', { method: 'PUT', data: { enabled } }))
 }
 
@@ -352,22 +356,27 @@ function cancel() {
   error.value = ''
 }
 
-function issue(result) {
+function issue(result, expectedToken = false) {
   if (!active) return
   cancel()
   forget()
-  secret.value = result.token || ''
+  if (expectedToken) {
+    secret.value = typeof result?.token === 'string' ? result.token.trim() : ''
+    search.value = ''
+    if (!secret.value) error.value = t('mcpCenter.errors.noToken')
+  }
 }
 
 function save(data) {
   const path = selected.value ? 'clients/' + encodeURIComponent(selected.value.id) : 'clients'
   const method = selected.value ? 'PATCH' : 'POST'
-  run(async () => issue(await mcpAdmin(path, { method, data })))
+  run(async () => issue(await mcpAdmin(path, { method, data }), method === 'POST'))
 }
 
 function confirm() {
   const path = 'clients/' + encodeURIComponent(selected.value.id) + '/' + pending.value
-  run(async () => issue(await mcpAdmin(path, { method: 'POST' })))
+  const rotating = pending.value === 'rotate'
+  run(async () => issue(await mcpAdmin(path, { method: 'POST' }), rotating))
 }
 
 function forget() {
@@ -391,7 +400,7 @@ function diagnoseCheckError(err, timedOut) {
 }
 
 async function check(authenticated) {
-  if (checking.value) return
+  if (checking.value || !active || (authenticated && !secret.value)) return
   checking.value = true
   if (authenticated) {
     verifyResult.value = null
@@ -436,88 +445,59 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .mcp-center {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  container: mcp / inline-size;
   min-width: 0;
-}
-
-.mcp-center__error-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
 }
 
 .mcp-hero {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-2);
   min-width: 0;
+  font-size: var(--text-sm);
 }
 
-.mcp-hero__header-actions {
+.mcp-heading,
+.mcp-endpoint,
+.mcp-toolbar {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2-5);
-}
-
-.mcp-hero__endpoint-block {
-  display: grid;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-
-.mcp-hero__endpoint-head {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.mcp-hero__endpoint-label {
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
-}
-
-.mcp-hero__endpoint-row {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-2);
-  min-width: 0;
 }
 
-.mcp-hero__copy {
-  flex: 1 1 260px;
-  min-width: 0;
-}
-
-.mcp-center__clients {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.mcp-secondary {
-  min-width: 0;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-}
-
-.mcp-secondary summary {
-  padding: var(--space-4);
+.mcp-heading h2 {
+  margin: 0;
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
-  font-size: var(--text-sm);
-  color: var(--color-text-primary);
-  cursor: pointer;
 }
 
-.mcp-secondary summary:hover {
-  color: var(--color-primary);
+.mcp-endpoint { justify-content: flex-start; }
+.mcp-endpoint > :first-child { min-width: 0; max-width: 100%; }
+.mcp-hint, .mcp-empty {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.mcp-empty { padding-block: var(--space-4); }
+.mcp-error { color: var(--color-danger-text); }
+.mcp-center :deep(.base-tabs--page) {
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-subtle);
+}
+
+.mcp-panel { min-width: 0; }
+.mcp-toolbar > .base-input { min-width: 0; flex: 1 1 12rem; max-width: 28rem; }
+.mcp-toolbar > .btn { margin-inline-start: auto; }
+.mcp-clients { margin-top: var(--space-1); }
+
+@container mcp (max-width: 420px) {
+  .mcp-heading h2 { font-size: var(--text-base); }
+  .mcp-toolbar > .base-input { flex-basis: 100%; }
+  .mcp-endpoint { gap: var(--space-1); }
+  .mcp-endpoint > .btn { padding-inline: var(--space-1); }
+  .mcp-toolbar > .btn { padding-inline: var(--space-2); }
 }
 </style>

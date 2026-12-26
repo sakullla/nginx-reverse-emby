@@ -257,8 +257,17 @@ export function handleApi({ route, request, url, pathname, method, json }) {
       package: {
         digest: entry?.sha256,
         version: entry?.version,
-        manifest: { id: entry?.id, name: entry?.name },
-        permissions: ['http.outbound', 'secret.use', 'dns.manage']
+        manifest: {
+          id: entry?.id,
+          name: entry?.name,
+          description: entry?.description,
+          compatibility: entry?.compatibility,
+          extension_points: entry?.capabilities
+        },
+        runtime: entry?.runtime,
+        artifacts: entry?.artifacts,
+        signature: { key_id: entry?.signature_key_id, algorithm: 'ed25519' },
+        permissions: entry?.id === 'official.waf' ? ['http.inspect', 'http.respond'] : ['http.outbound', 'secret.use', 'dns.manage']
       }
     })
   }
@@ -291,6 +300,9 @@ export const steps = [
       try {
         await open('/plugins', L('已安装插件', 'Installed Plugins'))
         await capture('plugins')
+        await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+        await capture('plugins-cards')
+        await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
         await open('/plugins/official.emby-helper', 'Emby 助手')
         await capture('plugin-detail')
         await page.locator('[data-test="plugin-tab-nodes"]').click()
@@ -304,12 +316,14 @@ export const steps = [
         await page.locator('[data-test="plugin-maintenance-panel"]').waitFor({ timeout: 4000 })
         await capture('plugin-detail-maintenance')
         await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
-        await capture('marketplace')
-        await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
         await capture('marketplace-list')
         await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+        await capture('marketplace')
         await page.locator('[data-test="marketplace-package-community.ddns"]').click()
         await capture('marketplace-inspect')
+        await page.locator('[data-test="marketplace-inspect-permissions"]').click()
+        await page.locator('.permission-review .permission-list').waitFor()
+        await capture('marketplace-permissions')
         await page.locator('[data-test="marketplace-inspect-action"]').click()
         await page.locator('[data-test="marketplace-confirm-submit"]').waitFor()
         await capture('marketplace-install')
@@ -359,8 +373,16 @@ export const steps = [
         await page.unroute('**/panel-api/plugins/community.ddns/operations')
         await open('/plugins/marketplace/official.waf?source=official', '网站防火墙')
         await capture('marketplace-detail')
+        await page.locator('[data-test="marketplace-detail-inspect-permissions"]').click()
+        await page.locator('.permission-review .permission-list').waitFor()
+        await page.locator('details.marketplace-technical summary').click()
+        await capture('marketplace-technical')
         await open('/plugins/repositories', L('插件仓库', 'Plugin Repositories'))
         await capture('repositories')
+        await page.locator('[data-test="repositories-add-source"]').click()
+        await page.locator('[data-test="repository-source-form"]').waitFor()
+        await capture('repositories-add')
+        await closeDialog()
       } finally {
         await page.unroute('**/panel-api/services*')
         await page.unroute('**/panel-api/plugins').catch(() => {})

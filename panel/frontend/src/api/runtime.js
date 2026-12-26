@@ -492,7 +492,7 @@ export async function importBackupPreview(file) {
 
 export async function fetchBackupResourceCounts() {
   const { data } = await api.get('/system/backup/counts')
-  return { ...data, counts: normalizeBackupCounts(data?.counts) }
+  return { ...data, counts: data?.counts ? normalizeBackupCounts(data.counts) : null }
 }
 
 export async function fetchTrafficPolicy(agentId) {

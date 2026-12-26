@@ -5,6 +5,7 @@
     <GlobalSearch
       :open="searchOpen"
       @update:open="searchOpen = $event"
+      @create-resource="openCreation"
     />
     <!-- Desktop sidebar (brand + navigation) -->
     <Sidebar v-if="!isMobile" />
@@ -13,7 +14,9 @@
       <main id="main-content" class="content" tabindex="-1">
         <div class="content__inner">
           <OperationStatusList v-if="showGlobalOperationList" />
-          <RouterView />
+          <RouterView v-slot="{ Component }">
+            <component :is="Component" ref="currentPage" />
+          </RouterView>
         </div>
       </main>
     </div>
@@ -22,8 +25,8 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import TopBar from './TopBar.vue'
 import Sidebar from './Sidebar.vue'
 import BottomNav from './BottomNav.vue'
@@ -44,11 +47,22 @@ const ROUTES_WITH_LOCAL_OPERATION_LIST = new Set([
 ])
 
 const route = useRoute()
+const router = useRouter()
+const currentPage = ref(null)
 const searchOpen = ref(false)
 const isMobile = ref(window.innerWidth < 1024)
 const showGlobalOperationList = computed(
   () => !route?.meta?.localOperationList && !ROUTES_WITH_LOCAL_OPERATION_LIST.has(String(route?.name || ''))
 )
+
+// These actions run only after an explicit selection in the palette. In
+// particular, returning to a URL must never mint a new enrollment token.
+async function openCreation(name) {
+  if (name !== 'agents' && name !== 'certs') return
+  if (route.name !== name && await router.push({ name })) return
+  await nextTick()
+  if (route.name === name) currentPage.value?.startCreate?.()
+}
 
 function checkMobile() {
   isMobile.value = window.innerWidth < 1024
@@ -88,7 +102,11 @@ onUnmounted(() => {
   min-width: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: var(--space-6) var(--space-8) var(--space-12);
+  --content-inset-top: var(--space-6);
+  --content-inset-bottom: var(--space-12);
+  padding: var(--content-inset-top) var(--content-gutter) var(--content-inset-bottom);
+  overscroll-behavior-y: contain;
+  scroll-padding-block: var(--space-4);
 }
 
 .content__inner {
@@ -124,21 +142,27 @@ onUnmounted(() => {
   outline: none;
 }
 
-@media (max-width: 1279px) {
-  .content {
-    padding: var(--space-5) var(--space-6) var(--space-10);
-  }
-}
-
 @media (max-width: 1023px) {
+  .app-shell {
+    --content-gutter: var(--space-5);
+    flex-direction: column;
+  }
+
   .content {
-    padding: var(--space-4) var(--space-4) calc(var(--space-20) + env(safe-area-inset-bottom, 0px));
+    scrollbar-gutter: auto;
+    --content-inset-top: var(--space-5);
+    --content-inset-bottom: var(--space-6);
+    padding: var(--content-inset-top) max(var(--content-gutter), env(safe-area-inset-right)) var(--content-inset-bottom) max(var(--content-gutter), env(safe-area-inset-left));
   }
 }
 
 @media (max-width: 640px) {
+  .app-shell {
+    --content-gutter: var(--space-3-5);
+  }
+
   .content {
-    padding: var(--space-3) var(--space-3) calc(var(--space-20) + env(safe-area-inset-bottom, 0px));
+    --content-inset-top: var(--space-4);
   }
 }
 </style>

@@ -9,10 +9,11 @@
           aria-modal="true"
           :aria-labelledby="titleId"
           :aria-describedby="descId"
+          :aria-busy="loading"
           tabindex="-1"
         >
           <!-- 图标区域 -->
-          <div class="delete-dialog__icon-wrapper">
+          <div class="delete-dialog__icon-wrapper" aria-hidden="true">
             <div class="delete-dialog__icon">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="3 6 5 6 21 6"/>
@@ -78,7 +79,7 @@
               :disabled="loading"
               @click="handleConfirm"
             >
-              <span v-if="loading" class="delete-dialog__spinner"></span>
+              <span v-if="loading" class="delete-dialog__spinner" aria-hidden="true"></span>
               <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="3 6 5 6 21 6"/>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -93,8 +94,8 @@
 </template>
 
 <script setup>
-import { computed, ref, watch, onUnmounted, useId } from 'vue'
-import { useModalStack } from '../composables/useModalStack'
+import { computed, ref, useId } from 'vue'
+import { useDialogFocus } from '../composables/useDialogFocus'
 import { useI18n } from '../i18n'
 import { translateZhText } from '../i18n/domTranslator'
 
@@ -130,22 +131,6 @@ const cancelBtnRef = ref(null)
 const uid = useId()
 const titleId = `delete-dialog-title-${uid}`
 const descId = `delete-dialog-desc-${uid}`
-const { depth, register, unregister, isTopModal } = useModalStack('delete-confirm-dialog')
-let previousActiveElement = null
-let focusTimer = null
-
-const overlayStyle = computed(() => {
-  if (depth.value <= 0) return undefined
-  return { zIndex: `calc(var(--z-modal) + ${depth.value * 10})` }
-})
-
-function clearFocusTimer() {
-  if (focusTimer !== null) {
-    clearTimeout(focusTimer)
-    focusTimer = null
-  }
-}
-
 const handleConfirm = () => {
   if (!props.loading) {
     emit('confirm')
@@ -158,339 +143,174 @@ const handleCancel = () => {
   }
 }
 
-const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
-const handleKeydown = (e) => {
-  if (!isTopModal()) return
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    handleCancel()
-    return
-  }
-  if (e.key !== 'Tab' || !dialogRef.value) return
-  const focusables = dialogRef.value.querySelectorAll(FOCUSABLE_SELECTOR)
-  if (!focusables.length) {
-    e.preventDefault()
-    return
-  }
-  const first = focusables[0]
-  const last = focusables[focusables.length - 1]
-  const active = document.activeElement
-  if (!dialogRef.value.contains(active)) {
-    e.preventDefault()
-    first.focus()
-  } else if (e.shiftKey && active === first) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && active === last) {
-    e.preventDefault()
-    first.focus()
-  }
-}
-
-// Register with the shared modal stack, focus the cancel button on open — the
-// safe default for a destructive action — and return focus on close.
-watch(() => props.show, (isOpen) => {
-  if (isOpen) {
-    register()
-    previousActiveElement = document.activeElement
-    clearFocusTimer()
-    focusTimer = setTimeout(() => {
-      focusTimer = null
-      if (props.show && isTopModal()) {
-        cancelBtnRef.value?.focus()
-      }
-    }, 50)
-    document.addEventListener('keydown', handleKeydown)
-  } else {
-    clearFocusTimer()
-    unregister()
-    document.removeEventListener('keydown', handleKeydown)
-    if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
-      previousActiveElement.focus()
-    }
-    previousActiveElement = null
-  }
-}, { immediate: true })
-
-onUnmounted(() => {
-  clearFocusTimer()
-  unregister()
-  document.removeEventListener('keydown', handleKeydown)
+const overlayStyle = useDialogFocus({
+  name: 'delete-confirm-dialog',
+  open: () => props.show,
+  panel: dialogRef,
+  initialFocus: cancelBtnRef,
+  onEscape: handleCancel
 })
 </script>
 
 <style scoped>
-/* 遮罩层 */
 .delete-dialog-overlay {
   position: fixed;
-  inset: 0;
-  background: var(--color-overlay);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  inset: var(--overlay-top, 0) 0 auto;
+  height: var(--overlay-height, 100dvh);
   z-index: var(--z-modal);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  transition: opacity var(--duration-slow) var(--ease-default);
+  display: grid;
+  place-items: center;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  background: var(--color-overlay);
+  backdrop-filter: blur(3px);
 }
 
-/* 对话框 */
 .delete-dialog {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-3);
+  width: min(430px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: var(--space-5) var(--space-5) 0;
   background: var(--color-bg-surface-raised);
+  color: var(--color-text-primary);
   border-radius: var(--radius-container-lg);
   box-shadow: var(--shadow-modal-deep);
-  border: var(--border-width-thin) solid var(--color-border-subtle);
-  width: min(420px, 90vw);
-  max-width: 100%;
-  padding: var(--space-6);
-  text-align: center;
-  transform-origin: center;
-  transition: transform var(--duration-slow) var(--ease-bounce), opacity var(--duration-slow) var(--ease-default);
-}
-
-/* 图标区域 */
-.delete-dialog__icon-wrapper {
-  margin-bottom: var(--space-4);
+  overflow-wrap: anywhere;
 }
 
 .delete-dialog__icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: var(--color-danger-50);
-  color: var(--color-danger);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto;
-  animation: iconPulse 2s ease-in-out infinite;
-}
-
-@keyframes iconPulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 var(--color-danger-50); }
-  50% { transform: scale(1.05); box-shadow: 0 0 0 10px transparent; }
-}
-
-/* 标题 */
-.delete-dialog__title {
-  font-size: var(--text-xl);
-  font-weight: var(--font-bold);
-  color: var(--color-text-primary);
-  margin: 0 0 var(--space-2);
-  letter-spacing: -0.02em;
-}
-
-/* 消息文本 */
-.delete-dialog__message {
-  font-size: var(--text-base);
-  color: var(--color-text-secondary);
-  line-height: 1.5;
-  margin: 0 0 var(--space-4);
-}
-
-/* 高亮显示的名称 */
-.delete-dialog__highlight {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--color-bg-subtle);
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  height: 2.375rem;
   border-radius: var(--radius-lg);
-  margin-bottom: var(--space-4);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-text-primary);
-  word-break: break-all;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
 }
 
-.delete-dialog__highlight svg {
-  flex-shrink: 0;
-  color: var(--color-text-tertiary);
+.delete-dialog__icon svg { width: 1.25rem; height: 1.25rem; }
+
+.delete-dialog__title {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: 1.35;
 }
 
-/* 删除失败提示 */
+.delete-dialog__message,
+.delete-dialog__highlight,
+.delete-dialog__error,
+.delete-dialog__warning,
+.delete-dialog__actions {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.delete-dialog__message {
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+.delete-dialog__highlight,
+.delete-dialog__warning,
 .delete-dialog__error {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
   gap: var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.delete-dialog__highlight {
+  padding: var(--space-2-5) var(--space-3);
+  background: var(--color-bg-subtle);
+  font-family: var(--font-mono);
+  user-select: all;
+}
+
+.delete-dialog__error {
   padding: var(--space-2) var(--space-3);
-  margin-bottom: var(--space-3);
-  background: var(--color-danger-50);
-  border-radius: var(--radius-lg);
-  font-size: var(--text-sm);
+  background: var(--color-danger-soft);
   color: var(--color-danger);
-  word-break: break-all;
-  text-align: left;
+  white-space: pre-line;
 }
 
-.delete-dialog__error svg {
-  flex-shrink: 0;
-}
+.delete-dialog__warning { color: var(--color-warning); }
+.delete-dialog svg { flex-shrink: 0; }
+.delete-dialog__highlight svg { color: var(--color-text-tertiary); }
+.delete-dialog :is(.delete-dialog__highlight, .delete-dialog__warning, .delete-dialog__error) svg { margin-top: 2px; }
 
-/* 警告提示 */
-.delete-dialog__warning {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  background: var(--color-warning-50);
-  border-radius: var(--radius-lg);
-  margin-bottom: var(--space-5);
-  font-size: var(--text-sm);
-  color: var(--color-warning);
-  font-weight: var(--font-medium);
-}
-
-.delete-dialog__warning svg {
-  flex-shrink: 0;
-  color: var(--color-warning);
-}
-
-/* 按钮区域 */
 .delete-dialog__actions {
+  position: sticky;
+  bottom: 0;
   display: flex;
-  gap: var(--space-3);
-  justify-content: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-4) 0 var(--space-5);
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface-raised);
 }
 
-/* 按钮基础样式 */
 .delete-dialog__btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-5);
-  border-radius: var(--radius-lg);
+  min-width: 5rem;
+  min-height: var(--control-height-md);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
   font-size: var(--text-base);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-default);
-  border: none;
-  font-family: inherit;
-  min-width: 100px;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.delete-dialog__btn:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-
-/* 取消按钮 */
 .delete-dialog__btn--cancel {
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
-  border: var(--border-width-thin) solid var(--color-border-default);
 }
+.delete-dialog__btn--cancel:hover:not(:disabled) { background: var(--color-bg-hover); }
 
-.delete-dialog__btn--cancel:hover:not(:disabled) {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-  transform: translateY(-1px);
-}
-
-/* 确认删除按钮 - 使用 danger 色系 */
 .delete-dialog__btn--confirm {
   background: var(--color-danger-solid);
   color: var(--color-danger-on-solid);
-  box-shadow: var(--shadow-sm);
+  border-color: transparent;
+  box-shadow: var(--shadow-xs);
 }
-
-.delete-dialog__btn--confirm:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-danger-solid) 90%, black);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-md);
-}
-
-.delete-dialog__btn--confirm:active:not(:disabled) {
-  transform: translateY(0);
-}
-
-/* 加载状态 */
-.delete-dialog__btn--loading {
-  position: relative;
-  color: transparent;
-}
+.delete-dialog__btn--confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger-solid) 92%, black); }
+.delete-dialog__btn--confirm:focus-visible { outline-color: var(--color-danger); }
+.delete-dialog__btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .delete-dialog__spinner {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  border: 2px solid color-mix(in srgb, var(--color-danger-on-solid) 30%, transparent);
-  border-top-color: var(--color-danger-on-solid);
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
+@keyframes spin { to { transform: rotate(360deg); } }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* 入场/离场动画 */
 .dialog-enter-active,
-.dialog-leave-active {
-  transition: opacity var(--duration-slow) var(--ease-default);
-}
-
-.dialog-enter-active .delete-dialog,
-.dialog-leave-active .delete-dialog {
-  transition: transform var(--duration-slow) var(--ease-bounce), opacity var(--duration-slow) var(--ease-default);
-}
-
+.dialog-leave-active { transition: opacity var(--duration-normal) var(--ease-default); }
 .dialog-enter-from,
-.dialog-leave-to {
-  opacity: 0;
-}
+.dialog-leave-to { opacity: 0; pointer-events: none; }
+.dialog-enter-active .delete-dialog { animation: scaleIn var(--duration-normal) var(--ease-default); }
 
-.dialog-enter-from .delete-dialog,
-.dialog-leave-to .delete-dialog {
-  opacity: 0;
-  transform: scale(0.9) translateY(20px);
-}
-
-/* 移动端适配 */
-@media (max-width: 640px) {
-  .delete-dialog {
-    padding: var(--space-5);
-    width: min(360px, 92vw);
-  }
-
-  .delete-dialog__icon {
-    width: 56px;
-    height: 56px;
-  }
-
-  .delete-dialog__title {
-    font-size: var(--text-lg);
-  }
-
-  .delete-dialog__message {
-    font-size: var(--text-sm);
-  }
-
-  .delete-dialog__actions {
-    flex-direction: column-reverse;
-  }
-
-  .delete-dialog__btn {
-    width: 100%;
-    min-width: auto;
-  }
-}
-
-/* 减少动效偏好 */
-@media (prefers-reduced-motion: reduce) {
-  .delete-dialog-overlay,
-  .delete-dialog,
-  .delete-dialog__icon,
-  .delete-dialog__btn,
-  .delete-dialog__spinner {
-    transition: none;
-    animation: none;
-  }
+@media (max-width: 640px), (pointer: coarse) {
+  .delete-dialog { padding: var(--space-4) var(--space-4) 0; }
+  .delete-dialog__actions { padding-block: var(--space-3) var(--space-4); }
+  .delete-dialog__btn { flex: 1; min-width: 0; min-height: 2.75rem; padding: var(--space-2); }
 }
 </style>

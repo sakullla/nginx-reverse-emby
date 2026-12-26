@@ -1,6 +1,7 @@
 <template>
+  <span v-if="label && plain" class="agent-badge" :title="titleText">{{ label }}</span>
   <BaseBadge
-    v-if="label"
+    v-else-if="label"
     class="agent-badge"
     tone="neutral"
     subtone="secondary"
@@ -17,6 +18,7 @@ import BaseBadge from '../base/BaseBadge.vue'
 import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
+  plain: { type: Boolean, default: false },
   /** Resource item that may carry agent_name / agent_id from list APIs. */
   item: { type: Object, default: null },
   /** Optional page-selected agent fallback when item lacks ownership fields. */

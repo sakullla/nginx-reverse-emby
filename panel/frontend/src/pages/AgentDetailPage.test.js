@@ -616,7 +616,7 @@ describe('AgentDetailPage', () => {
     const byName = (name) => list.find((row) => row.text().includes(name))
     expect(byName('Service Side Only').find('[data-testid="detail-service-role-service"]').exists()).toBe(true)
     expect(byName('Service Side Only').text()).toContain('服务侧')
-    expect(byName('Relay Hop Only').exists()).toBe(true)
+    expect(byName('Relay Hop Only').text()).toContain('中转')
     expect(byName('Cutover Away').find('[data-testid="detail-service-role-retiring"]').exists()).toBe(true)
     expect(byName('Cutover Away').text()).toContain('切换中')
   })
@@ -953,6 +953,105 @@ describe('AgentDetailPage', () => {
     expect(wrapper.find('[data-testid="apexchart"]').exists()).toBe(false)
   })
 
+  it('keeps failed loads distinct from zero traffic, unlimited quota, and a missing policy', async () => {
+    apiCalls.fetchTrafficSummary.mockRejectedValueOnce(new Error('summary unavailable'))
+    apiCalls.fetchTrafficTrend.mockRejectedValueOnce(new Error('trend unavailable'))
+    apiCalls.fetchTrafficPolicy.mockRejectedValueOnce(new Error('policy unavailable'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="traffic-health-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="traffic-summary-remaining"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="traffic-summary-error"] button').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="traffic-summary-used"]').exists()).toBe(true))
+    expect(apiCalls.fetchTrafficSummary).toHaveBeenCalledTimes(2)
+    expect(apiCalls.fetchTrafficPolicy).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('[data-testid="traffic-summary-open-management"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.traffic-policy-form').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="traffic-trend-empty"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="traffic-policy-error"] button').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.traffic-policy-form').exists()).toBe(true))
+    expect(apiCalls.fetchTrafficTrend).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-testid="traffic-trend-error"] button').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="apexchart"]').exists()).toBe(true))
+    expect(apiCalls.fetchTrafficSummary).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps draft retention separate from the saved cleanup policy and preserves exact quota bytes', async () => {
+    const preciseQuota = 1024 ** 4 + 101
+    const policy = {
+      monthly_quota_bytes: preciseQuota, cycle_start_day: 1, direction: 'both',
+      hourly_retention_days: 60, daily_retention_months: 5, monthly_retention_months: 24
+    }
+    apiCalls.fetchTrafficPolicy.mockResolvedValue(policy)
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'traffic')
+    const input = wrapper.get('[data-testid="traffic-policy-card-retention"] input')
+    await input.setValue('15')
+    expect(wrapper.get('.traffic-history-manager__summary').text()).toContain('60 天')
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+    mountedPages.get(wrapper).setQueryData(['traffic-policy', 'edge-1'], { ...policy, daily_retention_months: 8 })
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="traffic-policy-card-retention"] input')[1].element.value).toBe('8'))
+    expect(input.element.value).toBe('15')
+    apiCalls.fetchTrafficPolicy.mockResolvedValue({ ...policy, hourly_retention_days: 15, daily_retention_months: 8 })
+    await wrapper.get('.traffic-policy-form').trigger('submit')
+    await flushPromises()
+    expect(apiCalls.updateTrafficPolicy).toHaveBeenCalledWith('edge-1', expect.objectContaining({
+      monthly_quota_bytes: preciseQuota, hourly_retention_days: 15, daily_retention_months: 8
+    }))
+    expect(apiCalls.updateAgent).not.toHaveBeenCalled()
+    expect(wrapper.get('.traffic-history-manager__summary').text()).toContain('15 天')
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
+  })
+
+  it('validates the reporting interval before saving and retries only the failed part', async () => {
+    apiCalls.updateAgent.mockRejectedValueOnce(new Error('interval failed'))
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'traffic')
+    const interval = wrapper.get('[data-testid="traffic-policy-card-advanced"] input')
+    await wrapper.get('[data-testid="traffic-policy-card-quota"] input').setValue('2')
+    await interval.setValue('0s')
+    await wrapper.get('.traffic-policy-form__save').trigger('click')
+    expect(apiCalls.updateTrafficPolicy).not.toHaveBeenCalled()
+    expect(wrapper.get('.traffic-policy-form [role="alert"]').text()).toContain('30s')
+    await interval.setValue('1m30s')
+    const current = mountedPages.get(wrapper).getQueryData(['traffic-policy', 'edge-1'])
+    apiCalls.fetchTrafficPolicy.mockResolvedValue({ ...current, monthly_quota_bytes: 2 * 1024 ** 4 })
+    await wrapper.get('.traffic-policy-form__save').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.traffic-policy-form [role="alert"]').text()).toContain('上报周期保存失败')
+    expect(interval.element.value).toBe('1m30s')
+    await wrapper.get('.traffic-policy-form__save').trigger('click')
+    await flushPromises()
+    expect(apiCalls.updateTrafficPolicy).toHaveBeenCalledTimes(1)
+    expect(apiCalls.updateAgent).toHaveBeenCalledTimes(2)
+    expect(apiCalls.updateAgent).toHaveBeenLastCalledWith({
+      agentId: 'edge-1', payload: { traffic_stats_interval: '1m30s' }
+    })
+    expect(wrapper.find('.traffic-policy-form [role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.traffic-policy-form__save').element.disabled).toBe(true)
+  })
+
+  it('leaves calibration input available on failure and waits for success before closing', async () => {
+    apiCalls.calibrateTraffic.mockRejectedValueOnce(new Error('calibration failed'))
+    const wrapper = await mountPage()
+    await wrapper.get('[data-testid="traffic-summary-open-management"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="traffic-history-actions-main"] button').trigger('click')
+    const input = wrapper.get('.traffic-calibrate-modal__input')
+    await input.setValue('1.25')
+    await wrapper.get('.traffic-calibrate-modal__confirm').trigger('click')
+    await flushPromises()
+    expect(input.element.value).toBe('1.25')
+    expect(wrapper.get('.traffic-calibrate-modal [role="alert"]').text()).toContain('校准失败')
+    await wrapper.get('.traffic-calibrate-modal__confirm').trigger('click')
+    await flushPromises()
+    expect(apiCalls.calibrateTraffic).toHaveBeenCalledTimes(2)
+    expect(apiCalls.calibrateTraffic).toHaveBeenLastCalledWith('edge-1', { used_bytes: 1.25 * 1024 ** 3 })
+    expect(wrapper.find('.traffic-calibrate-modal').exists()).toBe(false)
+  })
+
   it('shows this agent accounted traffic instead of group used_bytes', async () => {
     const hostBytes = 20 * 1024 ** 3
     const groupBytes = 360 * 1024 ** 3
@@ -1227,12 +1326,11 @@ describe('AgentDetailPage', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="detail-offline-title"]').text()).toBe('节点离线')
-    expect(wrapper.find('[data-testid="detail-offline-last-seen"]').text()).toBe('最后在线 2 天前')
     expect(wrapper.find('[data-testid="detail-header-lastseen"]').text()).toBe('最后在线 2 天前')
     expect(wrapper.find('[data-testid="detail-metric-cpu"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-metric-memory"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-metric-disk"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="detail-info-ip"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-info-ip"]').exists()).toBe(false)
   })
 
   it('shows 从未上报 when the node has never reported', async () => {
@@ -1242,7 +1340,6 @@ describe('AgentDetailPage', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="detail-header-lastseen"]').text()).toBe('从未上报')
-    expect(wrapper.find('[data-testid="detail-offline-last-seen"]').text()).toBe('从未上报')
   })
 
   it('shows 暂无监控数据 for an online node without metrics and the tiles once metrics exist', async () => {
@@ -1306,7 +1403,15 @@ describe('AgentDetailPage', () => {
     expect(wrapper.text()).toContain('applied at revision 3')
   })
 
-  it('copies IPv4 and IPv6 addresses from overview and identity cards', async () => {
+  it('assigns a legacy IPv6 address only to the IPv6 copy action', async () => {
+    agentRecord.last_seen_ip = '2001:db8::1'
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="detail-copy-ipv4"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="detail-info-ipv6"]').text()).toBe('2001:db8::1')
+    expect(wrapper.find('[data-testid="detail-copy-ipv6"]').exists()).toBe(true)
+  })
+
+  it('copies IPv4 and IPv6 addresses from the header and identity card', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     const successSpy = vi.spyOn(messageStore, 'success')
     Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true })

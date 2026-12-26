@@ -87,6 +87,7 @@
         :class="{ 'resource-picker__panel--sheet': sheet }"
         :style="panelStyle"
         role="dialog"
+        :aria-modal="sheet ? 'true' : undefined"
         :aria-label="ariaLabel || placeholder || pickerText('placeholder')"
         @keydown="onPanelKeydown"
       >
@@ -106,19 +107,20 @@
             :aria-activedescendant="activeRow ? optionId(activeIndex) : undefined"
             :aria-label="searchPlaceholder || pickerText('searchPlaceholder')"
             :placeholder="searchPlaceholder || pickerText('searchPlaceholder')"
-            :value="query"
-            @input="onSearchInput"
+            v-model="searchTerm"
+            autocapitalize="none"
             @keydown="onSearchKeydown"
           />
           <span v-if="searching && !loading" class="resource-picker__searching" role="status">{{ pickerText('searching') }}</span>
           <button
             v-if="sheet"
             type="button"
-            class="resource-picker__icon-button"
-            :aria-label="pickerText('close')"
+            :class="multiple ? 'resource-picker__done' : 'resource-picker__icon-button'"
+            :aria-label="pickerText(multiple ? 'done' : 'close')"
             @click="close()"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            <span v-if="multiple">{{ pickerText('done') }}</span>
+            <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
           </button>
         </div>
 
@@ -144,14 +146,14 @@
               type="button"
               class="resource-picker__link"
               data-action="select-all-matching"
-              :disabled="selectAll.busy"
+              :disabled="selectAll.busy || loading || searching"
               @click="selectAllMatching"
             >{{ selectAll.busy ? pickerText('selectingAll') : pickerText('selectAllMatching', { count: selectAllTotal }) }}</button>
             <button
               type="button"
               class="resource-picker__link"
               data-action="clear"
-              :disabled="!selectedKeys.length"
+              :disabled="!selectedKeys.length && !selectAll.busy"
               @click="clearSelection"
             >{{ pickerText('clear') }}</button>
           </span>
@@ -256,6 +258,8 @@
 // `total` the server total, and the picker asks for more with `load-more`
 // and re-queries through `update:search` / `update:filters`.
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from 'vue'
+import { getTabStops } from '../../composables/useDialogFocus'
+import { getViewportBounds } from '../../composables/useOverlayViewport'
 import VirtualList from './VirtualList.vue'
 import { pickerText } from './pickerMessages.js'
 import { useRecentPicks } from './recentPicks.js'
@@ -326,9 +330,11 @@ const open = ref(false)
 const sheet = ref(false)
 const panelStyle = ref({})
 const query = ref(props.search || '')
+const searchTerm = computed({ get: () => query.value, set: setQuery })
 const activeIndex = ref(-1)
 const viewportHeight = ref(typeof window !== 'undefined' ? window.innerHeight : 800)
 const selectAll = reactive({ busy: false, message: '', failed: false })
+let selectionRequest = 0
 const recentPicks = useRecentPicks(props.kind)
 const layer = ref(0)
 const backdropRef = ref(null)
@@ -446,11 +452,15 @@ const errorText = computed(() => {
   return error.message ? String(error.message) : ''
 })
 
-const showFooter = computed(() => props.loadingMore || (props.error && props.items.length) || (props.total > 0 && props.items.length > 0))
+const showFooter = computed(() => props.loadingMore || (props.error && props.items.length) || (
+  props.total > 0 && props.items.length > 0 && (
+    props.total > props.items.length || rows.value.length * props.itemHeight > effectiveListHeight.value
+  )
+))
 
 const effectiveListHeight = computed(() => {
   if (!sheet.value) return props.listHeight
-  return Math.max(200, Math.min(480, Math.round(viewportHeight.value * 0.5)))
+  return Math.max(props.itemHeight * 2, Math.min(480, Math.round(viewportHeight.value * 0.5)))
 })
 
 function optionId(index) {
@@ -502,10 +512,16 @@ function setPanelStyle(style) {
 
 function position() {
   if (typeof window === 'undefined') return
-  viewportHeight.value = window.innerHeight
+  const viewport = getViewportBounds()
+  viewportHeight.value = viewport.height
   sheet.value = window.innerWidth < props.sheetBreakpoint
+    || (viewport.height < 420 && window.matchMedia?.('(pointer: coarse)')?.matches)
   if (sheet.value) {
-    setPanelStyle({ zIndex: layerZ(1) })
+    setPanelStyle({
+      zIndex: layerZ(1),
+      bottom: `${Math.max(0, window.innerHeight - viewport.bottom)}px`,
+      maxHeight: `${Math.floor(Math.min(window.innerHeight * 0.85, viewport.height - 12))}px`
+    })
     return
   }
   const el = rootRef.value
@@ -513,14 +529,17 @@ function position() {
   const rect = el.getBoundingClientRect()
   const width = Math.min(Math.max(rect.width, 320), window.innerWidth - 16)
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
-  const below = window.innerHeight - rect.bottom
+  const below = viewport.bottom - rect.bottom
+  const above = rect.top - viewport.top
+  const placeAbove = below < props.listHeight + 160 && above > below
   const style = {
     position: 'fixed',
     left: `${Math.round(left)}px`,
     width: `${Math.round(width)}px`,
+    maxHeight: `${Math.max(144, Math.floor((placeAbove ? above : below) - 12))}px`,
     zIndex: layerZ(1)
   }
-  if (below < props.listHeight + 160 && rect.top > below) style.bottom = `${Math.round(window.innerHeight - rect.top + 4)}px`
+  if (placeAbove) style.bottom = `${Math.round(window.innerHeight - rect.top + 4)}px`
   else style.top = `${Math.round(rect.bottom + 4)}px`
   setPanelStyle(style)
 }
@@ -536,7 +555,7 @@ function openPanel(seed = '') {
   activeIndex.value = initialActive()
   emit('open')
   nextTick(() => {
-    searchRef.value?.focus()
+    searchRef.value?.focus({ preventScroll: true })
     if (activeIndex.value >= 0) listRef.value?.scrollToIndex(activeIndex.value)
   })
 }
@@ -544,11 +563,12 @@ function openPanel(seed = '') {
 function close({ focusTrigger = true } = {}) {
   if (!open.value) return
   open.value = false
+  cancelPendingSelection()
   removePicker(stackEntry)
   activeIndex.value = -1
   if (query.value) setQuery('')
   emit('close')
-  if (focusTrigger) nextTick(() => triggerRef.value?.focus())
+  if (focusTrigger) nextTick(() => triggerRef.value?.focus({ preventScroll: true }))
 }
 
 function onIntent() {
@@ -561,18 +581,16 @@ function toggle() {
 }
 
 function setQuery(value) {
+  cancelPendingSelection()
   query.value = value
   emit('update:search', value)
   activeIndex.value = -1
   nextTick(() => listRef.value?.scrollToTop())
 }
 
-function onSearchInput(event) {
-  setQuery(event.target.value)
-}
-
 function setFilter(group, value) {
   if (filterValue(group) === value) return
+  cancelPendingSelection()
   emit('update:filters', { ...props.filters, [group.key]: value })
   activeIndex.value = -1
   nextTick(() => listRef.value?.scrollToTop())
@@ -593,6 +611,7 @@ function emitValue(value, items) {
 
 function choose(row) {
   if (!selectable(row)) return
+  cancelPendingSelection()
   const key = row.itemKey
   if (!props.multiple) {
     recentPicks.remember(key)
@@ -614,6 +633,7 @@ function choose(row) {
 
 function removeKey(key) {
   if (props.disabled) return
+  cancelPendingSelection()
   const current = selectedKeys.value
   const index = current.findIndex((value) => String(value) === String(key))
   if (index < 0) return
@@ -643,20 +663,28 @@ function onControlClick(event) {
   if (!open.value) triggerRef.value?.focus()
 }
 
-function clearSelection() {
+function cancelPendingSelection() {
+  selectionRequest += 1
+  selectAll.busy = false
   selectAll.message = ''
+}
+
+function clearSelection() {
+  cancelPendingSelection()
   if (props.multiple) emitValue([], [])
   else emitValue(props.emptyValue, null)
   if (open.value) nextTick(() => searchRef.value?.focus())
 }
 
 async function selectAllMatching() {
-  if (!props.fetchAllIds || selectAll.busy) return
+  if (!props.fetchAllIds || selectAll.busy || props.loading || props.searching) return
+  const request = ++selectionRequest
   selectAll.busy = true
   selectAll.message = ''
   selectAll.failed = false
   try {
     const result = await props.fetchAllIds()
+    if (request !== selectionRequest) return
     const ids = Array.isArray(result?.ids) ? result.ids : []
     const merged = [...selectedKeys.value]
     const present = new Set(merged.map(String))
@@ -668,11 +696,14 @@ async function selectAllMatching() {
     emitValue(merged, merged.map(lookup).filter(Boolean))
     if (result?.truncated) selectAll.message = pickerText('selectAllTruncated', { count: ids.length })
   } catch {
+    if (request !== selectionRequest) return
     selectAll.failed = true
     selectAll.message = pickerText('selectAllFailed')
   } finally {
-    selectAll.busy = false
-    if (open.value) nextTick(() => searchRef.value?.focus())
+    if (request === selectionRequest) {
+      selectAll.busy = false
+      if (open.value) nextTick(() => searchRef.value?.focus({ preventScroll: true }))
+    }
   }
 }
 
@@ -690,10 +721,12 @@ function move(step) {
 }
 
 function pageStep() {
-  return Math.max(1, Math.floor(effectiveListHeight.value / props.itemHeight) - 1)
+  const height = listRef.value?.$el?.clientHeight || effectiveListHeight.value
+  return Math.max(1, Math.floor(height / props.itemHeight) - 1)
 }
 
 function onSearchKeydown(event) {
+  if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   switch (event.key) {
     case 'ArrowDown':
       event.preventDefault()
@@ -736,23 +769,11 @@ function onSearchKeydown(event) {
   }
 }
 
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-
-function panelFocusables() {
-  const panel = panelRef.value
-  if (!panel) return []
-  return Array.from(panel.querySelectorAll(FOCUSABLE)).filter((el) => {
-    for (let node = el; node && node !== panel; node = node.parentElement) {
-      if (node.style?.display === 'none' || node.hidden) return false
-    }
-    return true
-  })
-}
-
 // The panel is a small dialog: Tab cycles through its controls (search,
 // filter chips, nested node filter, select all, clear, retry, close) and Esc
 // closes it back to the trigger. Tab never leaks to an enclosing drawer's trap.
 function onPanelKeydown(event) {
+  if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -761,7 +782,7 @@ function onPanelKeydown(event) {
   }
   if (event.key !== 'Tab') return
   event.stopPropagation()
-  const focusables = panelFocusables()
+  const focusables = getTabStops(panelRef.value)
   event.preventDefault()
   if (!focusables.length) return
   const index = focusables.indexOf(document.activeElement)
@@ -775,6 +796,7 @@ function isPrintable(event) {
 }
 
 function onTriggerKeydown(event) {
+  if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
     openPanel()
@@ -810,10 +832,13 @@ function bindGlobal(active) {
   document[method]('touchstart', onDocumentPointer, true)
   window[method]('resize', onViewportChange)
   window[method]('scroll', onViewportChange, true)
+  window.visualViewport?.[method]('resize', onViewportChange)
+  window.visualViewport?.[method]('scroll', onViewportChange)
 }
 
 watch(open, (value) => bindGlobal(value))
 onBeforeUnmount(() => {
+  cancelPendingSelection()
   bindGlobal(false)
   removePicker(stackEntry)
 })
@@ -844,7 +869,7 @@ defineExpose({
   width: 100%;
   min-width: 0;
   min-height: var(--control-height-md);
-  padding: 0 3.25rem 0 var(--space-3);
+  padding: 0 2rem 0 var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
@@ -854,6 +879,10 @@ defineExpose({
   cursor: pointer;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.resource-picker__control:has(+ .resource-picker__clear) {
+  padding-right: 3.5rem;
 }
 
 .resource-picker--multiple .resource-picker__control {
@@ -996,8 +1025,8 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
@@ -1035,6 +1064,8 @@ defineExpose({
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   box-sizing: border-box;
+  overscroll-behavior: contain;
+  overflow-y: auto;
 }
 
 .resource-picker__panel--sheet {
@@ -1051,6 +1082,7 @@ defineExpose({
 
 .resource-picker__search {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-2);
@@ -1098,6 +1130,17 @@ defineExpose({
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.resource-picker__done {
+  border: 0;
+  flex-shrink: 0;
+  background: transparent;
+  padding-inline: var(--space-1);
+  min-height: 2.5rem;
+  color: var(--color-primary);
+  font: var(--font-semibold) var(--text-sm)/1.25 var(--font-sans);
   cursor: pointer;
 }
 
@@ -1228,6 +1271,7 @@ defineExpose({
 
 .resource-picker__list {
   margin: 0 calc(-1 * var(--space-1));
+  min-height: 0;
 }
 
 .resource-picker__group-label {
@@ -1254,7 +1298,7 @@ defineExpose({
 }
 
 .resource-picker__option--active {
-  background: var(--color-bg-hover);
+  background: var(--color-primary-subtle);
   color: var(--color-text-primary);
 }
 
@@ -1331,6 +1375,15 @@ defineExpose({
 
 .resource-picker__footer-error {
   color: var(--color-danger-text);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .resource-picker__control { min-height: 2.625rem; }
+  .resource-picker__search-input { min-height: 2.625rem; font-size: var(--text-md); }
+  .resource-picker__icon-button { width: 2.5rem; height: 2.5rem; }
+  .resource-picker__filters { flex-wrap: nowrap; flex-shrink: 0; overflow: auto; }
+  .resource-picker__filter { min-height: 2.25rem; flex-shrink: 0; }
+  .resource-picker__link { min-height: 2rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

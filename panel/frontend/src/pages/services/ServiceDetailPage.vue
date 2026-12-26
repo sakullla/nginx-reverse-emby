@@ -1,27 +1,21 @@
 <template>
   <div class="service-detail-page" data-testid="service-detail-page">
     <PageHeader :title="pageTitle" compact>
-      <template #eyebrow>
-        <RouterLink class="service-detail-page__back" :to="listLocation" data-testid="service-detail-back" @click.capture="returnToList">
+      <template #leading>
+        <RouterLink
+          class="service-detail-page__back"
+          :to="listLocation"
+          :aria-label="t('serviceShell.backToList')"
+          :title="t('serviceShell.backToList')"
+          data-testid="service-detail-back"
+          @click.capture="returnToList"
+        >
           <span class="i-ph-arrow-left" aria-hidden="true"></span>
-          {{ t('serviceShell.backToList') }}
         </RouterLink>
       </template>
 
-      <template v-if="service" #leading>
-        <span class="service-detail-page__kind-wrap">
-          <span
-            class="service-detail-page__kind"
-            :class="service.kind === 'web' ? 'i-ph-globe-simple' : 'i-ph-plugs-connected'"
-            role="img"
-            :aria-label="serviceKindLabel(service, t)"
-            :title="serviceKindLabel(service, t)"
-          ></span>
-        </span>
-      </template>
-
       <template v-if="service" #badge>
-        <ServiceStatusBadge :service="service" data-testid="detail-status" />
+        <ServiceStatusBadge :service="service" :show-cutover="activeTab !== 'overview'" data-testid="detail-status" />
       </template>
 
       <template v-if="service" #meta>
@@ -35,7 +29,7 @@
             data-testid="detail-entry-copy"
           />
           <span v-else-if="service.kind === 'port'">
-            {{ access.display }} · {{ t('serviceCenter.guide.hostHint') }}
+            {{ access.display }}
             <RouterLink
               v-if="service.entry_agent_id"
               :to="serviceAgentRoute(service, service.entry_agent_id)"
@@ -59,6 +53,7 @@
       <template v-if="service" #actions>
         <BaseSwitch
           v-if="service.status !== 'deleting'"
+          class="service-detail-page__enable"
           :model-value="service.enabled === true"
           :label="service.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel')"
           size="sm"
@@ -72,10 +67,12 @@
           variant="primary"
           size="sm"
           data-testid="detail-edit-btn"
+          :aria-label="t('serviceCenter.actions.editConfig')"
           @click="openEditDrawer"
         >
           <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-          {{ t('serviceCenter.actions.editConfig') }}
+          <span class="service-detail-page__edit-long">{{ t('serviceCenter.actions.editConfig') }}</span>
+          <span class="service-detail-page__edit-short">{{ t('serviceCenter.actions.edit') }}</span>
         </BaseButton>
         <span data-testid="detail-more-menu">
           <BaseMenu
@@ -124,21 +121,9 @@
         <span v-if="service.updated_at">{{ t('serviceCenter.guide.changedAt', { time: formatServiceTimestamp(service.updated_at, locale) }) }}</span>
         <RouterLink :to="{ path: '/logs', query: linkedQuery }">{{ t('serviceCenter.guide.alertLogs') }}</RouterLink>
       </div>
-      <ServiceHealthStrip
-        :time-context="timeContext"
-        v-if="service"
-        :service="service"
-        :active-tab="activeTab"
-        :traffic-stats-enabled="trafficStatsEnabled"
-        :retrying="retryMutation.isPending.value"
-        @open-tab="setTab"
-        @retry="handleRetry"
-        @edit="openEditDrawer"
-        @check="runDiagnosticsFromMenu"
-      />
-
       <BaseTabs
         class="service-detail-page__tabs"
+        page-navigation
         :model-value="activeTab"
         :tabs="tabs"
         :aria-label="t('serviceShell.detail.tabsAria')"
@@ -146,28 +131,48 @@
         @update:model-value="setTab"
       />
 
-      <div :id="`tab-panel-${activeTab}`" role="tabpanel" class="service-detail-page__panel">
+      <div
+        :id="`tab-panel-${activeTab}`"
+        role="tabpanel"
+        :aria-label="t(`serviceCenter.detail.tabs.${activeTab}`)"
+        class="service-detail-page__panel"
+        :class="{ 'service-detail-page__stack': activeTab === 'diagnostics' }"
+        :data-testid="activeTab === 'diagnostics' ? 'service-diagnostics-panel' : undefined"
+      >
         <SkeletonList v-if="!service && serviceQuery.isFetching.value" :rows="3" />
 
         <template v-else-if="service">
-          <!-- Overview: unified runtime path, health & concise metadata -->
-          <ServiceOverviewTab
+          <div v-if="activeTab === 'overview'" class="service-detail-page__stack">
+            <ServiceOverviewTab
+              :key="service.id"
               :time-context="timeContext"
-            v-if="activeTab === 'overview'"
-            :service="service"
-            :agents="agents"
-            :alert-channels="alertChannels"
-            :retrying="retryMutation.isPending.value"
-            :completing-cutover="completeCutoverMutation.isPending.value"
-            :cancelling-cutover="cancelCutoverMutation.isPending.value"
-            @retry="handleRetry"
-            @complete-cutover="handleCompleteCutover"
-            @cancel-cutover="handleCancelCutover"
-            @open-tab="setTab"
-            @refresh="serviceQuery.refetch()"
-          />
-
-          <ServiceMonitoring v-if="activeTab === 'overview'" :service="service" @refresh="serviceQuery.refetch()" />
+              :service="service"
+              :traffic-stats-enabled="trafficStatsEnabled"
+              @open-tab="setTab"
+              @edit="openEditDrawer"
+              @show-check="showHealthCheck"
+              @monitoring="monitoringRef?.focusReport()"
+              :agents="agents"
+              :alert-channels="alertChannels"
+              :retrying="retryMutation.isPending.value"
+              :completing-cutover="completeCutoverMutation.isPending.value"
+              :cancelling-cutover="cancelCutoverMutation.isPending.value"
+              @retry="handleRetry"
+              @complete-cutover="handleCompleteCutover"
+              @cancel-cutover="handleCancelCutover"
+              @check="runDiagnosticsFromMenu"
+              @refresh="serviceQuery.refetch()"
+            >
+              <template #monitoring>
+                <ServiceMonitoring
+                  ref="monitoringRef"
+                  :service="service"
+                  :refreshing="serviceQuery.isFetching.value"
+                  @refresh="serviceQuery.refetch()"
+                />
+              </template>
+            </ServiceOverviewTab>
+          </div>
 
           <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
           <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack">
@@ -206,6 +211,7 @@
           <ServiceHistory
             v-else-if="activeTab === 'history'"
             :service="service"
+            :retrying="retryMutation.isPending.value"
             @refresh="serviceQuery.refetch()"
             @retry="handleRetry"
           />
@@ -263,20 +269,22 @@
             </SectionCard>
           </div>
 
-          <!-- Diagnostics: prominent live probe hero + layered collapsible sync, resources & client check -->
-          <div v-else-if="activeTab === 'diagnostics'" class="service-detail-page__stack" data-testid="service-diagnostics-panel">
-            <SectionCard padding="md">
+          <!-- Keep an in-flight probe and its result only for this service revision. -->
+          <KeepAlive :key="diagnosticContext">
+            <SectionCard v-if="activeTab === 'diagnostics'" padding="md">
               <ServiceDiagnosticsTab
                 ref="diagnosticsRef"
                 :service="service"
                 :agents="agents"
-                :auto-run="autoRunDiagnostics"
                 @edit-service="openEditDrawer"
                 @refresh="serviceQuery.refetch()"
               />
             </SectionCard>
-            <ServiceMonitoring :service="service" @refresh="serviceQuery.refetch()" />
+          </KeepAlive>
+          <template v-if="activeTab === 'diagnostics'">
+            <ServiceMonitoring :service="service" :refreshing="serviceQuery.isFetching.value" @refresh="serviceQuery.refetch()" />
             <ServiceHealthPanel
+              ref="healthPanelRef"
               :service="service"
               :agents="agents"
               :patching-client-check="patchingClientCheck"
@@ -292,7 +300,7 @@
                 />
               </template>
             </ServiceHealthPanel>
-          </div>
+          </template>
         </template>
       </div>
     </template>
@@ -354,12 +362,12 @@ import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal
 import ServiceStatusBadge from '../../components/service/list/ServiceStatusBadge.vue'
 import {
   safeHttpHref,
+  serviceCanDiagnose,
   serviceCanRetry,
   serviceDisplayName,
   serviceClientAddress,
   serviceAgentRoute,
-  formatServiceTimestamp,
-  serviceKindLabel
+  formatServiceTimestamp
 } from '../../components/service/list/servicePresenter.js'
 
 const ServiceWorkbenchDrawer = defineAsyncComponent(() => import('../../components/service/workbench/ServiceWorkbenchDrawer.vue'))
@@ -367,7 +375,6 @@ import {
   ServiceDiagnosticsTab,
   ServiceHealthPanel,
   ServiceOverviewTab,
-  ServiceHealthStrip,
   ServiceResourcesTab,
   ServiceTrafficTab
 } from '../../components/service/detail'
@@ -435,6 +442,8 @@ function readTabFromQuery() {
 }
 
 const activeTab = ref(readTabFromQuery())
+const monitoringRef = ref(null)
+const healthPanelRef = ref(null)
 const openedFromLegacyResources = ref(readRawTabFromQuery() === 'resources')
 const settingsEditorRef = ref(null)
 const settingsErrors = ref({})
@@ -542,6 +551,9 @@ const tabs = computed(() => VALID_TABS.map((id) => {
     id,
     label: t(`serviceCenter.detail.tabs.${id}`)
   }
+  if (['activity', 'diagnostics', 'history'].includes(id)) {
+    tab.shortLabel = t(`serviceCenter.detail.compactTabs.${id}`)
+  }
   if (id === 'diagnostics' && diagnosticsIssueCount.value > 0) {
     tab.badge = diagnosticsIssueCount.value
     tab.badgeTone = hasDiagnosticsDanger.value ? 'danger' : 'warning'
@@ -565,7 +577,10 @@ async function setTab(next) {
   const query = { ...route.query }
   if (target === 'overview') delete query.tab
   else query.tab = target
-  if (target !== 'diagnostics') delete query.run
+  if (target !== 'diagnostics') {
+    delete query.run
+    delete query.check
+  }
   router.replace({ query })
 }
 
@@ -586,7 +601,7 @@ const alertChannelsQuery = useQuery({
       return { available: false, channels: [] }
     }
   },
-  enabled: computed(() => hasToken.value && Boolean(service.value)),
+  enabled: computed(() => activeTab.value === 'overview' && hasToken.value && Boolean(service.value)),
   staleTime: 60_000,
   retry: false
 })
@@ -655,10 +670,9 @@ const moreItems = computed(() => {
     disabled: service.value?.status === 'deleting'
   })
   if (canRetry.value) items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
-  items.push({
+  if (serviceCanDiagnose(service.value)) items.push({
     id: 'diagnose',
-    label: t('serviceCenter.actions.runDiagnostics'),
-    disabled: service.value?.status === 'deleting'
+    label: t('serviceCenter.actions.runDiagnostics')
   })
   items.push({
     id: 'delete',
@@ -679,6 +693,34 @@ function handleMoreSelect(item) {
 }
 
 const diagnosticsRef = ref(null)
+const diagnosticContext = computed(() => {
+  const current = service.value
+  return [current?.id, current?.revision, current?.enabled, current?.status === 'deleting'].join('/')
+})
+
+// Consume a deep link once. Returning to this tab must not dispatch another probe.
+watch([autoRunDiagnostics, diagnosticsRef], ([requested, panel]) => {
+  if (!requested || !panel) return
+  const query = { ...route.query }
+  delete query.run
+  delete query.check
+  router.replace({ query })
+  panel.runDiagnostics()
+}, { flush: 'post' })
+
+// Opening a manual access check must never run a probe or record a result.
+watch([() => route.query?.check, healthPanelRef], async ([check, panel]) => {
+  if (check !== 'client' || activeTab.value !== 'diagnostics' || !panel || autoRunDiagnostics.value) return
+  const query = { ...route.query }
+  delete query.check
+  await router.replace({ query })
+  if (panel === healthPanelRef.value && activeTab.value === 'diagnostics') await panel.focusSection('client')
+}, { flush: 'post' })
+
+async function showHealthCheck(target) {
+  await setTab('diagnostics')
+  await healthPanelRef.value?.focusSection(target)
+}
 
 async function runDiagnosticsFromMenu() {
   if (activeTab.value === 'diagnostics' && diagnosticsRef.value) {
@@ -831,20 +873,16 @@ async function confirmDelete() {
   min-width: 0;
 }
 
-.service-detail-page :deep(.page-header) {
-  margin-bottom: 0;
-}
-
 .service-detail-page__back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  margin-left: calc(var(--space-2) * -1);
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-left: calc(-1 * var(--space-2));
   border-radius: var(--radius-control);
-  color: var(--color-text-tertiary);
-  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
   text-decoration: none;
+  font-size: var(--text-lg);
   transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
@@ -853,29 +891,9 @@ async function confirmDelete() {
   color: var(--color-text-primary);
 }
 
-.service-detail-page__kind-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 2.25rem;
-  height: 2.25rem;
-  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-border-subtle));
-  border-radius: var(--radius-lg);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.service-detail-page__kind {
-  flex-shrink: 0;
-  width: 1.25rem;
-  height: 1.25rem;
-}
-
 .service-detail-page__address {
   overflow-wrap: anywhere;
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -888,13 +906,22 @@ async function confirmDelete() {
   max-width: 100%;
 }
 
+.service-detail-page__address > span > a {
+  display: inline-flex;
+  margin-inline-start: var(--space-1);
+  color: var(--color-primary);
+  padding-block: var(--space-1-5);
+}
+
 .service-detail-page__open {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   padding: 2px var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
+  flex-shrink: 0;
+  min-height: 1.75rem;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
@@ -906,10 +933,6 @@ async function confirmDelete() {
   background: var(--color-primary-100);
 }
 
-.service-detail-page__danger {
-  border-color: var(--color-danger-border);
-}
-
 .service-detail-page__panel,
 .service-detail-page__stack {
   min-width: 0;
@@ -917,6 +940,7 @@ async function confirmDelete() {
 
 .service-detail-page__stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 
@@ -930,30 +954,57 @@ async function confirmDelete() {
   flex-shrink: 1;
   justify-content: flex-start;
 }
-/* Keep all destinations visible, including long localized names and counts. */
-@media (max-width: 540px) {
-  .service-detail-page__tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-1);
-    border-bottom: none;
-    overflow: visible;
+
+.service-detail-page__edit-short { display: none; }
+
+.service-detail-page :deep(.page-header) {
+  row-gap: var(--space-2);
+  margin-bottom: calc(-1 * var(--space-2));
+}
+
+.service-detail-page :deep(.page-header__main) { max-width: 100%; }
+.service-detail-page :deep(.page-header__title-row) { flex-wrap: wrap; }
+.service-detail-page :deep(.page-header__title) { max-width: calc(100% - 3rem); }
+.service-detail-page :deep(.page-header__meta) { margin-top: 0; }
+
+.service-detail-page__address :deep(.copy-field__value) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.5;
+}
+
+@media (min-height: 34rem) {
+  .service-detail-page { --detail-tab-height: 2.875rem; }
+  .service-detail-page__panel :deep(:is(button, input, select, textarea, a, summary, [tabindex])) {
+    scroll-margin-block-start: var(--detail-tab-height);
+  }
+}
+
+.service-detail-page__danger {
+  align-items: start;
+  border: 1px solid var(--color-danger-border);
+  box-shadow: none;
+}
+.service-detail-page__danger :deep(.section-block__header) { align-items: center; }
+.service-detail-page__danger :deep(.section-block__body:empty) { display: none; }
+
+@media (max-width: 640px) {
+  .service-detail-page { gap: var(--space-3); }
+  .service-detail-page__stack { gap: var(--space-3); }
+  .service-detail-page :deep(.page-header__actions) {
+    flex: 1 1 100%;
+    gap: var(--space-1-5);
+    justify-content: flex-end;
   }
 
-  .service-detail-page__tabs :deep(.base-tabs__tab) {
-    min-height: 44px;
-    padding: var(--space-2);
-    border-radius: var(--radius-md);
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+  .service-detail-page__enable { margin-right: auto; }
+  .service-detail-page :deep(.page-header__title-row) { gap: var(--space-1-5) var(--space-2); }
+  .service-detail-page__open { min-height: 2.25rem; }
+  .service-detail-page__address { gap: 0; }
+}
 
-  .service-detail-page__tabs :deep(.base-tabs__tab--active) {
-    background: var(--color-primary-50);
-  }
-
-  .service-detail-page__tabs :deep(.base-tabs__tab--active)::after {
-    display: none;
-  }
+@media (max-width: 370px) {
+  .service-detail-page__edit-long { display: none; }
+  .service-detail-page__edit-short { display: inline; }
 }
 </style>

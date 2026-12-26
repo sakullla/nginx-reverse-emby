@@ -176,6 +176,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
   it('uses the route as a shortcut to the real fields without submitting its example values', async () => {
     const { wrapper } = await mountPage()
     const example = wrapper.get('[data-testid="service-path-example"]')
+    expect(example.get('details').element.open).toBe(false)
+    await example.get('summary').trigger('click')
+    expect(example.get('details').element.open).toBe(true)
     expect(example.text()).toContain('media.example.com')
     await example.get('[data-testid="preview-bar-entry"]').trigger('click')
     await flushPromises()
@@ -198,7 +201,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
   })
 
   it('publishes from the game link with distinct client and target ports, preserving edits when a preset is cleared', async () => {
-    const { wrapper } = await mountPage('/services/new?kind=port&template=portGameTcp')
+    const { wrapper, router } = await mountPage('/services/new?kind=port&template=portGameTcp')
     const game = wrapper.get('[data-testid="quick-port-portGameTcp"]')
     expect(game.attributes('aria-pressed')).toBe('true')
     const external = wrapper.get('[data-testid="port-listen-port-input"] input')
@@ -225,6 +228,11 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(input.entry).toMatchObject({ protocol: 'tcp', listen_port: 25566 })
     expect(input.backends[0]).toMatchObject({ host: '127.0.0.1', port: 25565 })
     expect(wrapper.get('[data-testid="composer-checklist-verify"]').text()).toContain('进入游戏')
+    await wrapper.get('[data-testid="wizard-view-service"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({
+      name: 'service-detail', params: { id: '91' }, query: { tab: 'diagnostics', check: 'client' }
+    })
   })
 
   it('publishes a website immediately without waiting for 600ms preview, shows live path preview bar and streamlined result', async () => {
@@ -262,14 +270,18 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     // A preset changes options but never publishes the example address.
     await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
-    expect(wrapper.find('[data-testid="workbench-basic-header"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="workbench-preset-banner"]').exists()).toBe(true)
+    const details = wrapper.get('[data-testid="workbench-preset-banner"]')
+    expect(details.attributes('aria-expanded')).toBe('false')
+    await details.trigger('click')
+    expect(details.attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="workbench-preset-pills"]').text()).toContain('Rillight')
     expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('')
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
     expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(true)
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
-    expect(wrapper.get('[data-testid="workbench-name-auto-preview"]').text()).toContain('media.example.com')
+    const serviceName = wrapper.get('[data-testid="wizard-service-name-input"] input')
+    expect(serviceName.attributes('placeholder')).toContain('media.example.com')
+    expect(serviceName.element.value).toBe('')
 
     // Non-blocking: publish button is IMMEDIATELY enabled before 600ms preview debounce!
     expect(mockPreviewMutateAsync).not.toHaveBeenCalled()
@@ -387,6 +399,29 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(mockCreateMutateAsync.mock.calls[0][0].idempotencyKey).toBe(mockCreateMutateAsync.mock.calls[1][0].idempotencyKey)
   })
 
+  it('reveals the invalid check inside collapsed settings before publishing', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
+    const toggle = wrapper.get('[data-testid="workbench-advanced-toggle"]')
+    await toggle.trigger('click')
+    await wrapper.get('[data-testid="enable-monitoring"] button').trigger('click')
+    const path = wrapper.get('[data-testid="health-policy-path"] input')
+    await path.setValue('//localhost/secret')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(path.element)
+    expect(path.attributes('aria-invalid')).toBe('true')
+    await path.setValue('/health')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).not.toBeNull()
+  })
+
   it('deduplicates port modes using 4 access cards + quick-fill chips, hides 0.0.0.0 listen_host into advanced, and supports all 4 port modes', async () => {
     mockCreateMutateAsync.mockResolvedValue({
       service: { id: 99, kind: 'port', status: 'pending', entry: { protocol: 'tcp', listen_port: 25565 }, nodes: [] }
@@ -499,7 +534,8 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('media.example.com')
     expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('http://10.0.0.5:8096')
 
-    // Reset preset -> banner disappears, user input stays
+    // Reset from the expanded details without discarding user input.
+    await wrapper.get('[data-testid="workbench-preset-banner"]').trigger('click')
     await wrapper.get('[data-testid="workbench-preset-reset"]').trigger('click')
     expect(wrapper.find('[data-testid="workbench-preset-banner"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('http://10.0.0.5:8096')
@@ -511,6 +547,88 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
     await flushPromises()
     expect(router.currentRoute.value.name).toBe('services')
+  })
+
+  it('uses the in-flight check when reviewing and ignores an older response after editing', async () => {
+    let finishOld, finishCurrent
+    mockPreviewMutateAsync
+      .mockImplementationOnce(() => new Promise(done => { finishOld = done }))
+      .mockImplementationOnce(() => new Promise(done => { finishCurrent = done }))
+    mockCreateMutateAsync.mockResolvedValueOnce({ service: { id: 45, entry_agent_id: 'local' } })
+    const { wrapper } = await mountPage()
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+    await host.setValue('old.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
+    await settlePreview()
+    await host.setValue('new.example.com')
+    expect(mockPreviewMutateAsync.mock.calls[0][0].signal.aborted).toBe(true)
+    await settlePreview()
+    await host.trigger('keydown', { ctrlKey: true, key: 'Enter', isComposing: true })
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
+    await host.trigger('keydown', { ctrlKey: true, key: 'Enter' })
+    await flushPromises()
+    const confirm = document.body.querySelector('[data-testid="confirm-save-btn"]')
+    expect(confirm.disabled).toBe(true)
+    expect(mockPreviewMutateAsync).toHaveBeenCalledTimes(2)
+    finishOld({ valid: false, errors: [{ message: 'Old address conflict' }] })
+    await flushPromises()
+    expect(confirm.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="preview-bar-conflict"]').exists()).toBe(false)
+    finishCurrent({ valid: true, plan_token: 'plan-current', plan: DIRECT_PLAN })
+    await flushPromises()
+    expect(confirm.disabled).toBe(false)
+    confirm.click()
+    await flushPromises()
+    expect(mockCreateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      planToken: 'plan-current',
+      input: expect.objectContaining({ entry: expect.objectContaining({ frontend_url: 'https://new.example.com' }) })
+    }))
+  })
+
+  it('recovers a failed check in place and returns to a field rejected by the server', async () => {
+    mockPreviewMutateAsync
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('still offline'))
+      .mockResolvedValueOnce({ valid: false, errors: [{ field: 'entry.frontend_url', message: 'Domain already in use' }] })
+    const { wrapper } = await mountPage()
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+    await host.setValue('existing.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
+    await settlePreview()
+    expect(wrapper.get('[data-testid="preview-bar-unavailable"]').text()).toContain('重试')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    const retry = () => document.body.querySelector('[data-testid="retry-workbench-check"]')
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
+    retry().click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="workbench-check-error"]').textContent).toContain('Domain already in use')
+    retry().click()
+    await flushPromises()
+    expect(document.activeElement).toBe(host.element)
+    expect(host.element.value).toBe('existing.example.com')
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('keeps a dirty form when declining another template link and loads the link only after confirmation', async () => {
+    const { wrapper, router } = await mountPage()
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+    await host.setValue('keep.example.com')
+    const link = '/services/new?kind=port&template=portGameTcp'
+    const firstVisit = router.push(link)
+    await flushPromises()
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await firstVisit
+    expect(host.element.value).toBe('keep.example.com')
+    expect(router.currentRoute.value.fullPath).toBe('/services/new')
+    const secondVisit = router.push(link)
+    await flushPromises()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await secondVisit
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wizard-kind-port"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get('[data-testid="quick-port-portGameTcp"]').attributes('aria-pressed')).toBe('true')
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
   })
 
   it('shows non-blocking conflict hint from /services/preview and jumps to field on click', async () => {

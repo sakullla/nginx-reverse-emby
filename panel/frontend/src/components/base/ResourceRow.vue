@@ -8,7 +8,7 @@
       'resource-row--selectable': selectable,
       'resource-row--has-leading': Boolean($slots.leading),
     }"
-    :tabindex="clickable ? 0 : null"
+    :tabindex="clickable && !to && !href ? 0 : null"
     @click="onRowClick"
     @keydown.enter.self="onRowKey"
     @keydown.space.self.prevent="onRowKey"
@@ -104,11 +104,13 @@ const titleAttrs = computed(() => {
   return {}
 })
 
-const INTERACTIVE = 'a, button, input, select, textarea, label, [role="button"], [role="menuitem"], [role="switch"]'
+const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="switch"]'
 
 function onRowClick(event) {
   if (!props.clickable) return
   if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return
+  const selection = window.getSelection?.()
+  if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
   emit('open', event)
 }
 

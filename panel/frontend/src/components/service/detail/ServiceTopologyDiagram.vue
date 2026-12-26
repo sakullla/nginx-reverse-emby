@@ -11,7 +11,7 @@
 
     <div class="svc-topo__flow" role="list" :aria-label="t('serviceCenter.topology.aria')">
       <!-- Client / Entry address -->
-      <div class="svc-topo__node svc-topo__node--client" role="listitem" data-testid="topology-client-node">
+      <div v-if="!embedded" class="svc-topo__node svc-topo__node--client" role="listitem" data-testid="topology-client-node">
         <span class="svc-topo__role">
           <span class="svc-topo__stage-icon" :class="service.kind === 'web' ? 'i-ph-browsers' : 'i-ph-terminal-window'" aria-hidden="true"></span>
           {{ t('serviceCenter.topology.client') }}
@@ -41,7 +41,7 @@
         <code v-else class="svc-topo__sub">{{ access.display || '—' }}</code>
       </div>
 
-      <div class="svc-topo__connector" aria-hidden="true">
+      <div v-if="!embedded" class="svc-topo__connector" aria-hidden="true">
         <span v-if="entryProtocolTag" class="svc-topo__connector-tag">{{ entryProtocolTag }}</span>
         <span class="svc-topo__connector-arrow i-ph-arrow-right"></span>
       </div>
@@ -56,6 +56,7 @@
           <span class="svc-topo__role">
             <span class="svc-topo__stage-icon i-ph-hard-drives" aria-hidden="true"></span>
             {{ t('serviceCenter.topology.entryNode') }}
+            <span v-if="embedded && entryProtocolTag" class="svc-topo__connector-tag">· {{ entryProtocolTag }}</span>
           </span>
           <RouterLink
             v-if="entryAgentId"
@@ -85,9 +86,9 @@
           </RouterLink>
           <strong v-else class="svc-topo__label">{{ cutoverOldNodeLabel }}</strong>
           <span class="svc-topo__meta">
-            <BaseBadge tone="warning" size="sm">
+            <span class="svc-topo__retiring-state">
               {{ service.cutover?.old_entry_serving ? t('serviceCenter.cutover.oldServing') : t('serviceCenter.cutover.oldStopping') }}
-            </BaseBadge>
+            </span>
           </span>
         </div>
       </div>
@@ -138,15 +139,22 @@
           </span>
           <div class="svc-topo__backends">
             <code
-              v-for="(item, idx) in backendLabels.slice(0, 3)"
+              v-for="(item, idx) in showAll ? backendLabels : backendLabels.slice(0, 3)"
               :key="`${item}-${idx}`"
               class="svc-topo__sub"
             >
               {{ item }}
             </code>
-            <span v-if="backendLabels.length > 3" class="svc-topo__more">
-              {{ t('serviceCenter.topology.moreBackends', { count: backendLabels.length - 3 }) }}
-            </span>
+            <button
+              v-if="backendLabels.length > 3"
+              type="button"
+              class="svc-topo__more"
+              :aria-expanded="showAll"
+              @click="showAll = !showAll"
+            >
+              {{ showAll ? t('serviceCenter.topology.fewerBackends') : t('serviceCenter.topology.moreBackends', { count: backendLabels.length - 3 }) }}
+              <span :class="showAll ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+            </button>
             <span v-if="!backendLabels.length" class="svc-topo__sub">—</span>
           </div>
         </div>
@@ -160,7 +168,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseBadge, CopyField, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
@@ -175,7 +183,7 @@ import {
   serviceRelayListenerIds,
   serviceTransportInfo
 } from '../list/servicePresenter.js'
-import { nodePillStatus as pillStatus, nodeStateLabel as stateLabel } from './serviceHealth.js'
+import { nodePillStatus as pillStatus, nodeStateLabel as stateLabel, nodeSyncState } from './serviceHealth.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -185,6 +193,8 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+const showAll = ref(false)
+watch(() => props.service.id, () => { showAll.value = false })
 
 const pathInfo = computed(() => servicePathInfo(props.service, t))
 const transportInfo = computed(() => serviceTransportInfo(props.service, t))
@@ -274,8 +284,9 @@ function nodeStateLabel(node) {
 
 function nodeCardClass(node) {
   if (!node) return ''
-  if (node.state === 'failed' || node.state === 'offline') return 'svc-topo__node--danger'
-  if (node.state === 'blocked' || node.blocked === 'needs_upgrade') return 'svc-topo__node--warning'
+  const state = nodeSyncState(node)
+  if (['failed', 'offline', 'missing'].includes(state)) return 'svc-topo__node--danger'
+  if (state === 'blocked') return 'svc-topo__node--warning'
   return ''
 }
 </script>
@@ -284,18 +295,16 @@ function nodeCardClass(node) {
 .svc-topo {
   display: grid;
   gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  container: topology / inline-size;
+  min-width: 0;
+}
+
+.svc-topo:not(.svc-topo--embedded) {
   padding: var(--space-5);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  min-width: 0;
   box-shadow: var(--shadow-surface);
-}
-
-.svc-topo--embedded {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
 }
 
 .svc-topo__header {
@@ -314,200 +323,151 @@ function nodeCardClass(node) {
 
 .svc-topo__flow {
   display: flex;
-  align-items: stretch;
+  align-items: start;
   gap: var(--space-2);
-  overflow-x: auto;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
+  padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.svc-topo--embedded .svc-topo__flow {
+  padding: 0;
+  background: transparent;
+}
+
+.svc-topo__group,
+.svc-topo__node {
+  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 
-.svc-topo__group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  flex: 1 1 10.5rem;
-  min-width: 10rem;
-}
-
-.svc-topo__node {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  flex: 1 1 10.5rem;
-  min-width: 10rem;
-  padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-}
-
 .svc-topo__node--client,
-.svc-topo__node--backend {
-  flex: 1.3 1 13rem;
-  min-width: 11.5rem;
-}
-
-.svc-topo__node--client {
-  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-default));
-  box-shadow: inset 0 2px 0 var(--color-primary), var(--shadow-xs);
-}
-
-.svc-topo__node--backend {
-  box-shadow: inset 0 2px 0 var(--color-border-strong), var(--shadow-xs);
-}
+.svc-topo__node--backend { flex-grow: 1.36; }
 
 .svc-topo__node--retiring {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--color-warning) 55%, var(--color-border-default));
-  background: var(--color-warning-50);
-}
-
-.svc-topo__node--warning {
-  border-color: var(--color-warning-border);
-  box-shadow: inset 0 2px 0 var(--color-warning-solid), var(--shadow-xs);
-}
-
-.svc-topo__node--danger {
-  border-color: var(--color-danger-border);
-  box-shadow: inset 0 2px 0 var(--color-danger-solid), var(--shadow-xs);
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-topo__role {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-2xs);
+  gap: var(--space-1-5);
+  min-height: 1.5rem;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .svc-topo__stage-icon {
   flex-shrink: 0;
-  width: 0.875rem;
-  height: 0.875rem;
-  color: var(--color-text-muted);
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-text-tertiary);
 }
 
-.svc-topo__node--client .svc-topo__stage-icon {
-  color: var(--color-primary);
-}
-
-.svc-topo__lb {
-  text-transform: none;
-  letter-spacing: 0;
-}
+.svc-topo__node--danger .svc-topo__stage-icon { color: var(--color-danger); }
+.svc-topo__node--warning .svc-topo__stage-icon,
+.svc-topo__retiring-state { color: var(--color-warning); }
+.svc-topo__retiring-state { font-size: var(--text-xs); }
 
 .svc-topo__label {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-  overflow-wrap: anywhere;
 }
 
 .svc-topo__node-link {
+  justify-self: start;
+  max-width: 100%;
   text-decoration: none;
 }
 
 .svc-topo__node-link:hover {
   color: var(--color-primary);
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .svc-topo__entry-row {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  margin-block: calc(-1 * var(--space-1));
   min-width: 0;
-  max-width: 100%;
 }
 
-.svc-topo__entry-row :deep(.copy-field) {
-  min-width: 0;
-  max-width: 100%;
+.svc-topo__entry-row :deep(.copy-field__value) {
+  white-space: normal;
+  color: var(--color-text-secondary);
 }
 
 .svc-topo__open-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-grid;
+  place-items: center;
   flex-shrink: 0;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.875rem;
+  height: 1.875rem;
   border-radius: var(--radius-sm);
   color: var(--color-primary);
   text-decoration: none;
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.svc-topo__open-link:hover {
-  background: var(--color-bg-hover);
-}
-
-.svc-topo__open-link:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
+.svc-topo__open-link:hover { background: var(--color-bg-hover); }
 
 .svc-topo__sub {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
 }
 
 .svc-topo__backends {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
 }
 
 .svc-topo__more {
-  font-size: var(--text-2xs);
-  color: var(--color-text-tertiary);
-}
-
-.svc-topo__meta {
-  margin-top: auto;
-  padding-top: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-1);
+  border: 0;
+  padding: var(--space-1) 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
 }
 
 .svc-topo__connector {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  gap: 3px;
-  min-width: 2rem;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-width: 1.75rem;
+  color: var(--color-text-tertiary);
 }
 
 .svc-topo__connector-tag {
-  padding: 1px var(--space-1-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 0.625rem;
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
 .svc-topo__connector-arrow {
-  width: 1rem;
-  height: 1rem;
+  width: 1.25rem;
+  height: 1.25rem;
 }
+
+.svc-topo__connector-arrow:only-child { margin-top: var(--space-1); }
 
 .svc-topo__note {
   margin: 0;
@@ -515,33 +475,56 @@ function nodeCardClass(node) {
   color: var(--color-text-tertiary);
 }
 
-@media (max-width: 768px) {
+/* Use the space in the card, including on tablets with a visible sidebar. */
+@container topology (max-width: 45rem) {
   .svc-topo__flow {
-    flex-direction: column;
-    overflow-x: visible;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1-5);
+    padding: var(--space-3-5);
   }
 
-  .svc-topo__node,
-  .svc-topo__group {
-    box-sizing: border-box;
-    min-width: 0;
-    width: 100%;
+  .svc-topo__node {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px var(--space-2);
   }
+
+  .svc-topo__entry-row,
+  .svc-topo__backends,
+  .svc-topo__role,
+  .svc-topo__sub { grid-column: 1 / -1; }
+
+  .svc-topo__role { min-height: 1.375rem; }
+  .svc-topo__meta { grid-column: 2; grid-row: 2; }
 
   .svc-topo__connector {
-    flex-direction: row;
-    gap: var(--space-1-5);
-    padding: 2px 0;
+    display: flex;
+    flex-direction: row-reverse;
+    justify-content: start;
+    gap: var(--space-2);
   }
 
-  .svc-topo__connector-arrow {
-    transform: rotate(90deg);
+  .svc-topo__connector-arrow { transform: rotate(90deg); }
+  .svc-topo__connector-arrow:only-child { margin: 0; }
+  .svc-topo:not(.svc-topo--embedded) .svc-topo__connector::before {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--color-border-default);
   }
+
+  .svc-topo__node--retiring { margin-top: var(--space-1); }
+  .svc-topo--embedded .svc-topo__flow { gap: var(--space-1); }
+  .svc-topo--embedded .svc-topo__connector { color: var(--color-text-muted); }
+  .svc-topo--embedded .svc-topo__connector-arrow { width: 1rem; height: 1rem; }
+  .svc-topo--embedded .svc-topo__group { gap: 0; }
+  .svc-topo__node-link { padding-block: var(--space-1); }
+  .svc-topo__more { min-height: 2.25rem; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .svc-topo__open-link {
-    transition: none;
-  }
+@container topology (max-width: 15rem) {
+  .svc-topo__node { grid-template-columns: minmax(0, 1fr); }
+  .svc-topo__meta { grid-column: 1; grid-row: auto; }
 }
 </style>

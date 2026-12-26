@@ -1,5 +1,5 @@
 import { computed, unref } from 'vue'
-import { useInfiniteQuery, useQuery } from '@tanstack/vue-query'
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/vue-query'
 import * as api from '../api'
 import { useAuthState } from '../context/useAuthState'
 import { isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
@@ -90,23 +90,40 @@ export function useCertificateOptions(options = {}) {
   return Object.assign(query, { items, total, searchQuery })
 }
 
-/**
- * Resolve one selected certificate id into its row (chip and filter chip
- * labels) with an exact "#id=N" lookup on every node. data is the row or null.
- */
+function lookupOptions(id) {
+  return {
+    queryKey: [...CERTIFICATE_OPTIONS_QUERY_KEY, { id }],
+    queryFn: async () => {
+      const page = await api.fetchCertificatesPage({ q: `#id=${id}`, page: 1, pageSize: 1 })
+      return (page?.items || []).find((item) => String(item?.id) === String(id)) || null
+    }
+  }
+}
+
 export function useCertificateOptionById(id, options = {}) {
   const { hasToken } = useAuthState()
   const wanted = computed(() => {
     const number = Number(unref(id))
     return Number.isInteger(number) && number > 0 ? number : null
   })
-  return useQuery({
-    queryKey: computed(() => [...CERTIFICATE_OPTIONS_QUERY_KEY, { id: wanted.value }]),
-    queryFn: async () => {
-      const page = await api.fetchCertificatesPage({ q: `#id=${wanted.value}`, page: 1, pageSize: 1 })
-      return (page?.items || []).find((item) => String(item?.id) === String(wanted.value)) || null
-    },
-    enabled: computed(() => Boolean(hasToken.value) && wanted.value !== null && (options.enabled === undefined || Boolean(unref(options.enabled)))),
+  return useQuery(computed(() => ({
+    ...lookupOptions(wanted.value),
+    enabled: Boolean(hasToken.value) && wanted.value !== null && (options.enabled === undefined || Boolean(unref(options.enabled))),
     shallow: true
+  })))
+}
+
+// Only resolve visible chips that aren't already in the current result page.
+export function useSelectedCertificates(ids, items, limit) {
+  const { hasToken } = useAuthState()
+  const queries = computed(() => {
+    if (!hasToken.value) return []
+    const loaded = new Set(unref(items).map(item => Number(item.id)))
+    const visibleIds = new Set(unref(ids).slice(0, limit).map(Number))
+    return [...visibleIds]
+      .filter(id => Number.isInteger(id) && id > 0 && !loaded.has(id))
+      .map(lookupOptions)
   })
+  const results = useQueries({ queries })
+  return computed(() => results.value.map(result => result.data).filter(Boolean))
 }

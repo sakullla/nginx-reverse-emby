@@ -10,6 +10,7 @@ import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 import TokenConfig from '../components/TokenConfig.vue'
 import { ThemeProvider } from '../context/ThemeContext'
+import { __resetPreferenceCacheForTests } from '../hooks/usePreference'
 import * as alertsApi from '../api/alerts'
 import * as telegramApi from '../api/telegram'
 import { setLocale } from '../i18n'
@@ -187,20 +188,45 @@ describe('SettingsPage', () => {
     expect(aboutBtn.classes()).toContain('active')
   })
 
-  it('renders user-facing behavior copy without developer placeholder text in SettingsGeneral', () => {
-    const Host = defineComponent({
-      setup() {
-        return () => h(ThemeProvider, null, { default: () => h(SettingsGeneral) })
-      }
-    })
-    const wrapper = mount(Host)
-
-    expect(wrapper.text()).not.toContain('可扩展本地偏好')
-    expect(wrapper.text()).not.toContain('挂载到此区')
-    expect(wrapper.text()).toContain('本地界面偏好')
+  it('keeps the selected settings panel when a route guard declines a switch', async () => {
+    const { wrapper, router } = await mountSettingsPage('/settings?tab=backup&source=import')
+    const stop = router.beforeEach(() => false)
+    await wrapper.get('[data-testid="settings-nav-telegram"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.settings-content').attributes('data-settings-tab')).toBe('backup')
+    expect(wrapper.find('[data-testid="panel-backup"]').exists()).toBe(true)
+    stop()
+    await wrapper.get('[data-testid="settings-section-picker"] button').trigger('click')
+    await flushPromises()
+    document.body.querySelector('[role="option"][data-value="about"]').click()
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'about', source: 'import' })
+    expect(wrapper.get('.settings-content').attributes('data-settings-tab')).toBe('about')
+    wrapper.unmount()
   })
 
-  it('builds SettingsGeneral from single-level SectionCards without nested bordered sub-cards', () => {
+  it('saves preference changes when returning to settings after the first panel unmounts', async () => {
+    localStorage.clear()
+    __resetPreferenceCacheForTests()
+    const Host = defineComponent({
+      setup() {
+        return () => h(ThemeProvider, null, { default: () => h(SettingsGeneral) })
+      }
+    })
+    const first = mount(Host)
+    await first.get('[data-testid="pref-dashboard.trafficView"] [data-value="rules"]').trigger('click')
+    expect(localStorage.getItem('pref:dashboard.trafficView')).toBe('"rules"')
+    first.unmount()
+    const wrapper = mount(Host)
+    const current = wrapper.get('[data-testid="pref-dashboard.trafficView"] [data-value="rules"]')
+    expect(current.attributes('aria-checked')).toBe('true')
+    await current.trigger('keydown', { key: 'ArrowLeft' })
+    expect(localStorage.getItem('pref:dashboard.trafficView')).toBe('"nodes"')
+    wrapper.unmount()
+    __resetPreferenceCacheForTests()
+  })
+
+  it('updates theme and language immediately without resetting traffic preferences', async () => {
     const Host = defineComponent({
       setup() {
         return () => h(ThemeProvider, null, { default: () => h(SettingsGeneral) })
@@ -208,13 +234,15 @@ describe('SettingsPage', () => {
     })
     const wrapper = mount(Host)
 
-    expect(wrapper.findAll('.section-block')).toHaveLength(2)
-    expect(wrapper.find('.settings-section').exists()).toBe(false)
-    expect(wrapper.find('.section-block .section-block').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="pref-theme"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="pref-accent"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="pref-language"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="pref-dashboard.trafficView"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="pref-dashboard.trafficView"] [data-value="rules"]').trigger('click')
+    await wrapper.get('[data-testid="theme-mode-dark"]').trigger('click')
+    await wrapper.get('[data-testid="settings-lang-en-US"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="theme-mode-dark"]').attributes('aria-pressed')).toBe('true')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    const selected = wrapper.get('[data-testid="pref-dashboard.trafficView"] [aria-checked="true"]')
+    expect(selected.text()).toContain('By Service')
+    wrapper.unmount()
   })
 
   it('renders SettingsAlerts channels with Vault redaction, test send, and delivery history', async () => {
@@ -225,7 +253,7 @@ describe('SettingsPage', () => {
         type: 'webhook',
         enabled: true,
         events: ['node.offline', 'cert.renewal_failed'],
-        config: { url: 'https://hooks.example.com/alerts', method: 'POST' },
+        config: { url: 'https://user:secret@hooks.example.com/alerts?token=secret', method: 'POST' },
         has_secret: true,
         secret_fields: ['secret'],
         cooldown_seconds: 300
@@ -265,7 +293,10 @@ describe('SettingsPage', () => {
     await flushPromises()
 
     expect(wrapper.findAll('[data-testid="alert-channel-card"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="alert-vault-badge"]').text()).toContain('Vault')
+    const channel = wrapper.get('[data-testid="alert-channel-card"]')
+    expect(channel.text()).toContain('hooks.example.com')
+    expect(channel.html()).not.toContain('/alerts')
+    expect(channel.html()).not.toContain('secret')
     expect(wrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('节点离线: Edge-1')
 
@@ -331,8 +362,11 @@ describe('SettingsPage', () => {
     alertsApi.fetchAlertChannels.mockResolvedValue([])
     alertsApi.fetchAlertDeliveries.mockResolvedValue([])
 
+    const router = createTestRouter()
+    await router.push('/settings')
     const wrapper = mount(NotificationsPage, {
       global: {
+        plugins: [router],
         stubs: alertsStubs
       }
     })
@@ -454,15 +488,15 @@ describe('SettingsPage', () => {
     const typeCards = wrapper.findAll('[data-testid="channel-type-card"]')
     expect(typeCards).toHaveLength(4)
 
-    await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"]').trigger('click')
-    await wrapper.get('[data-testid="cooldown-preset-btn"][data-cooldown="900"]').trigger('click')
+    await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"] input').setValue()
+    await wrapper.get('[data-testid="cooldown-preset-btn"][data-cooldown="900"] input').setValue()
 
     // Switch off "receive all events" to reveal the five themed groups (including MCP)
     await wrapper.get('[data-testid="alert-receive-all-toggle"] [role="switch"]').trigger('click')
     expect(wrapper.findAll('[data-testid="alert-event-group"]')).toHaveLength(5)
 
     // Toggle off the "traffic" group (which starts fully selected)
-    await wrapper.get('[data-testid="alert-event-group-toggle"][data-group="traffic"]').trigger('click')
+    await wrapper.get('[data-testid="alert-event-group-toggle"][data-group="traffic"]').setValue(false)
 
     // Fill name, chat_id, bot_token
     await wrapper.get('[data-testid="channel-name-input"] input').setValue('TG Alert')
@@ -487,6 +521,100 @@ describe('SettingsPage', () => {
     expect(sentEvents).toContain('service.backend_recovered')
     expect(sentEvents).not.toContain('traffic.quota_warning')
     expect(sentEvents).not.toContain('traffic.quota_blocked')
+  })
+
+  it('never sends an empty custom event selection and restores a partial group across mode switches', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    alertsApi.createAlertChannel.mockResolvedValue({ id: 'alch_new' })
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+    await wrapper.get('[data-testid="channel-name-input"] input').setValue('Operations')
+    await wrapper.get('[data-testid="webhook-url-input"] input').setValue('https://example.test/alerts')
+    const receiveAll = wrapper.get('[data-testid="alert-receive-all-toggle"] button')
+    await receiveAll.trigger('click')
+    await wrapper.get('[data-testid="alert-event-group-only"][data-group="node"]').trigger('click')
+    const nodes = () => wrapper.get('[data-testid="alert-event-group-toggle"][data-group="node"]')
+    await nodes().setValue(false)
+    await wrapper.get('[data-testid="alert-draft-test-btn"]').trigger('click')
+    await wrapper.get('form').trigger('submit.prevent')
+    expect(wrapper.get('[data-testid="alert-events-error"]').text()).toContain('至少选择')
+    expect(alertsApi.createAlertChannel).not.toHaveBeenCalled()
+    expect(alertsApi.testAlertChannelDraft).not.toHaveBeenCalled()
+    await wrapper.get('input[value="node.offline"]').setValue(true)
+    expect(nodes().element.indeterminate).toBe(true)
+    await receiveAll.trigger('click')
+    await receiveAll.trigger('click')
+    expect(nodes().element.indeterminate).toBe(true)
+    await wrapper.get('form').trigger('submit.prevent')
+    expect(alertsApi.createAlertChannel).toHaveBeenCalledWith(expect.objectContaining({ events: ['node.offline'] }))
+    wrapper.unmount()
+  })
+
+  it('keeps Telegram draft fields across type changes, discards stale test responses and clears sensitive input on exit', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    telegramApi.fetchTelegramBots.mockResolvedValue({ bots: [{ id: 'bot-a', enabled: true, name: 'Ops' }] })
+    let finishTest
+    alertsApi.testAlertChannelDraft.mockImplementationOnce(() => new Promise((resolve) => { finishTest = resolve }))
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+    const open = () => wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+    const telegram = () => wrapper.get('[data-channel-type="telegram"] input').setValue()
+    const token = () => wrapper.get('[data-testid="telegram-bot-token-input"] input')
+    await open()
+    await telegram()
+    await wrapper.get('[data-testid="telegram-source-standalone"]').trigger('click')
+    await wrapper.get('[data-testid="channel-name-input"] input').setValue('New channel')
+    await wrapper.get('[data-testid="telegram-chat-id-input"] input').setValue('-1001')
+    await token().setValue('test-value')
+    await wrapper.get('[data-channel-type="smtp"] input').setValue()
+    await telegram()
+    expect(token().element.value).toBe('test-value')
+    const send = wrapper.get('[data-testid="alert-draft-test-btn"]')
+    await send.trigger('click')
+    await send.trigger('click')
+    expect(alertsApi.testAlertChannelDraft).toHaveBeenCalledTimes(1)
+    await token().setValue('edited-value')
+    finishTest({ status: 'sent' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alert-draft-test-result"]').exists()).toBe(false)
+    const cancel = wrapper.get('[data-testid="alert-cancel-btn"]')
+    await cancel.trigger('click')
+    await wrapper.get('[data-test="alert-unsaved-confirm"] [data-test="confirm-dialog-cancel"]').trigger('click')
+    expect(token().element.value).toBe('edited-value')
+    await cancel.trigger('click')
+    await wrapper.get('[data-test="alert-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').trigger('click')
+    await open()
+    await telegram()
+    await wrapper.get('[data-testid="telegram-source-standalone"]').trigger('click')
+    expect(token().element.value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('keeps failed mute lookups distinct from an inactive mute and scopes history to the selected channel', async () => {
+    let resolveOld
+    alertsApi.fetchAlertMute.mockRejectedValueOnce(new Error('Network error'))
+    alertsApi.fetchAlertChannels.mockResolvedValue([
+      { id: 'hook', name: 'Ops', type: 'webhook', config: { url: 'https://hooks.example.org/path' }, events: [] }
+    ])
+    alertsApi.fetchAlertDeliveries.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+      .mockResolvedValueOnce([{ id: 3, channel_id: 'hook', title: 'Relevant delivery', status: 'sent' }])
+    const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="alert-mute-btn"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="alerts-mute-error"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="alert-mute-btn"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-testid="alert-channel-health"]').trigger('click')
+    await flushPromises()
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ channel_id: 'hook' }))
+    resolveOld([{ id: 1, channel_id: 'other', title: 'Previous delivery', status: 'sent' }])
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="alert-delivery-row"]').text()).toContain('Relevant delivery')
+    wrapper.unmount()
   })
 
   it('supports multi-filter delivery history, detail inspector drawer, and ConfirmDialog-guarded clear history', async () => {
@@ -526,13 +654,14 @@ describe('SettingsPage', () => {
     await flushPromises()
 
     // Filter by status = failed
-    await wrapper.get('[data-testid="delivery-status-filter"] button[data-status="failed"]').trigger('click')
+    await wrapper.get('[data-testid="delivery-status-filter"] button[data-value="failed"]').trigger('click')
     await flushPromises()
     expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: 'failed', limit: 50 })
     )
 
     // Filter by channel & event via BaseSelect update
+    await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
     const channelSelect = wrapper.findComponent('[data-testid="delivery-channel-filter"]')
     channelSelect.vm.$emit('update:modelValue', 'alch_1')
     await flushPromises()
@@ -557,7 +686,8 @@ describe('SettingsPage', () => {
 
     // Clear history opens ConfirmDialog and executes clearAlertDeliveries
     alertsApi.fetchAlertDeliveries.mockResolvedValueOnce([])
-    await wrapper.get('[data-testid="delivery-clear-btn"]').trigger('click')
+    await wrapper.get('[data-testid="delivery-menu"] button').trigger('click')
+    await wrapper.get('[data-menu-item="clear"]').trigger('click')
     await flushPromises()
     const confirmDialog = wrapper.get('[data-test="clear-deliveries-confirm"]')
     await confirmDialog.get('[data-test="confirm-dialog-confirm"]').trigger('click')
@@ -619,6 +749,7 @@ describe('SettingsPage', () => {
     await flushPromises()
 
     // Select channel in delivery filter
+    await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
     const channelSelect = wrapper.findComponent('[data-testid="delivery-channel-filter"]')
     channelSelect.vm.$emit('update:modelValue', 'alch_del')
     await flushPromises()
@@ -629,7 +760,8 @@ describe('SettingsPage', () => {
     const deliveryCallsBeforeDelete = alertsApi.fetchAlertDeliveries.mock.calls.length
 
     // Delete that channel
-    await wrapper.get('[data-testid="alert-delete-btn"]').trigger('click')
+    await wrapper.get('[data-testid="alert-channel-menu"] button').trigger('click')
+    await wrapper.get('[data-menu-item="delete"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="delete-confirm-btn"]').trigger('click')
     await flushPromises()
@@ -730,6 +862,14 @@ describe('SettingsPage', () => {
     const banner = wrapper.get('[data-testid="alert-mute-banner"]')
     expect(banner.text()).toContain('节点维护升级')
 
+    // An update that only changes the note must preserve the server's precise deadline.
+    await wrapper.get('[data-testid="alert-mute-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="mute-reason-input"] input').setValue('维护延续')
+    await wrapper.get('[data-testid="mute-confirm-btn"]').trigger('click')
+    await flushPromises()
+    expect(alertsApi.updateAlertMute).toHaveBeenLastCalledWith({ muted_until: futureIso, reason: '维护延续' })
+
     // Unmute
     await wrapper.get('[data-testid="alert-unmute-btn"]').trigger('click')
     await flushPromises()
@@ -781,7 +921,7 @@ describe('SettingsPage', () => {
     const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="alert-webhook-preset-badge"]').text()).toContain('飞书')
+    expect(wrapper.get('[data-testid="alert-channel-card"]').text()).toContain('飞书')
     expect(wrapper.get('[data-testid="alert-channel-health"]').text()).toContain('失败')
 
     // Focus view switcher toggles sections
@@ -794,7 +934,8 @@ describe('SettingsPage', () => {
     expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
 
     // Clone opens create drawer with copied non-secret fields and no Vault badges
-    await wrapper.get('[data-testid="alert-clone-btn"]').trigger('click')
+    await wrapper.get('[data-testid="alert-channel-menu"] button').trigger('click')
+    await wrapper.get('[data-menu-item="clone"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="channel-type-locked"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="channel-name-input"] input').element.value).toBe('Feishu Ops (副本)')
@@ -843,7 +984,8 @@ describe('SettingsPage', () => {
 
     // All 7 webhook presets rendered
     expect(wrapper.findAll('[data-testid="webhook-preset-card"]')).toHaveLength(7)
-    await wrapper.get('[data-testid="webhook-preset-card"][data-preset="dingtalk"]').trigger('click')
+    await wrapper.get('[data-testid="webhook-preset-card"][data-preset="dingtalk"] input').setValue()
+    await wrapper.get('[data-testid="webhook-preset-hint"] button').trigger('click')
     expect(wrapper.get('[data-testid="webhook-preset-hint"]').text()).toContain('钉钉')
 
     // Add forbidden Authorization header -> blocked with validation error
@@ -961,7 +1103,7 @@ describe('SettingsPage', () => {
 
       // Pagination rendered
       expect(wrapper.get('[data-testid="delivery-pagination"]').text()).toContain('80')
-      await wrapper.get('[data-testid="delivery-page-next"]').trigger('click')
+      await wrapper.get('[data-testid="delivery-next-page"]').trigger('click')
       await flushPromises()
       expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 2, limit: 50 })
@@ -977,7 +1119,8 @@ describe('SettingsPage', () => {
       )
 
       // Time range segment sends `from` ISO timestamp
-      await wrapper.get('[data-testid="delivery-search-input"] button[data-value="24h"]').trigger('click')
+      await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+      wrapper.findComponent('[data-testid="delivery-time-filter"]').vm.$emit('update:modelValue', '24h')
       await flushPromises()
       expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -987,7 +1130,7 @@ describe('SettingsPage', () => {
       )
 
       // Suppressed status filter
-      await wrapper.get('[data-testid="delivery-status-filter"] button[data-status="suppressed"]').trigger('click')
+      await wrapper.get('[data-testid="delivery-status-filter"] button[data-value="suppressed"]').trigger('click')
       await flushPromises()
       expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: 'suppressed' })
@@ -997,6 +1140,7 @@ describe('SettingsPage', () => {
       await wrapper.get('[data-testid="delivery-retry-btn"]').trigger('click')
       await flushPromises()
       expect(alertsApi.retryAlertDelivery).toHaveBeenCalledWith(501)
+      expect(wrapper.find('[data-testid="delivery-detail-drawer"]').exists()).toBe(false)
       expect(wrapper.get('[data-testid="alert-feedback"]').text()).toContain('Ops Webhook')
 
       // Detail drawer has MCP shortcut & Edit Channel jump
@@ -1004,7 +1148,7 @@ describe('SettingsPage', () => {
       await flushPromises()
       const detail = wrapper.get('[data-testid="delivery-detail-drawer"]')
       expect(detail.find('[data-testid="delivery-open-mcp-link"]').exists()).toBe(true)
-      expect(detail.find('[data-testid="delivery-open-mcp-link"] a').attributes('href')).toBe('/settings?tab=mcp')
+      expect(detail.get('[data-testid="delivery-open-mcp-link"]').attributes('href')).toBe('/settings?tab=mcp')
 
       await detail.get('[data-testid="delivery-edit-channel-btn"]').trigger('click')
       await flushPromises()
@@ -1120,7 +1264,7 @@ describe('SettingsPage', () => {
       await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
       await flushPromises()
       for (const chType of ['webhook', 'telegram', 'smtp', 'bark']) {
-        await wrapper.get(`[data-testid="channel-type-card"][data-channel-type="${chType}"]`).trigger('click')
+        await wrapper.get(`[data-testid="channel-type-card"][data-channel-type="${chType}"] input`).setValue()
         await flushPromises()
         const sectionHeading = wrapper.get('.alert-drawer-section__title').text().trim()
         expect(sectionHeading).not.toContain('*')
@@ -1178,15 +1322,14 @@ describe('SettingsPage', () => {
 
     // Focused on deliveries, but view switcher and channel error state are both accessible
     expect(wrapper.find('[data-testid="alerts-view-switcher"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="alerts-stats-grid"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="alerts-error"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="alerts-error"]').text()).toContain('channels backend timeout')
 
-    // Retrying recovers channels and reveals stats
+    // Retrying recovers the channel catalog for delivery filtering
     await wrapper.get('[data-testid="alerts-error"] button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="alerts-error"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="alerts-stats-grid"]').exists()).toBe(true)
+    expect(alertsApi.fetchAlertChannels).toHaveBeenCalledTimes(2)
 
     // Switch to channels view, then click all while service_id=42 is active -> stays on all
     await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
@@ -1232,7 +1375,7 @@ describe('SettingsPage', () => {
       // Type in search (schedules 250ms debounce), then immediately switch status to failed
       const searchInput = wrapper.get('[data-testid="filter-toolbar-search"]')
       await searchInput.setValue('edge-01')
-      await wrapper.get('[data-testid="delivery-status-filter"] button[data-status="failed"]').trigger('click')
+      await wrapper.get('[data-testid="delivery-status-filter"] button[data-value="failed"]').trigger('click')
       await flushPromises()
 
       // Debounce timer was cancelled, so advancing past 250ms must NOT trigger a redundant call
@@ -1244,7 +1387,7 @@ describe('SettingsPage', () => {
       )
 
       // Trigger a newer request (status=sent) while the earlier failed request is still in flight
-      await wrapper.get('[data-testid="delivery-status-filter"] button[data-status="sent"]').trigger('click')
+      await wrapper.get('[data-testid="delivery-status-filter"] button[data-value="sent"]').trigger('click')
       expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(3)
 
       // Newer request resolves first
@@ -1424,16 +1567,14 @@ describe('SettingsPage', () => {
     const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
     await flushPromises()
 
-    // Card renders managed bot, topic, inline actions, and muted badges
-    expect(wrapper.get('[data-testid="alert-telegram-managed-badge"]').text()).toContain('Ops Primary Bot')
-    expect(wrapper.get('[data-testid="alert-telegram-topic-badge"]').text()).toContain('#42')
-    expect(wrapper.find('[data-testid="alert-telegram-actions-badge"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="alert-telegram-muted-badge"]').exists()).toBe(true)
+    const destination = wrapper.get('[data-testid="alert-channel-card"]').text()
+    expect(destination).toContain('Ops Primary Bot')
+    expect(destination).toContain('#42')
 
     // Open create drawer and pick telegram -> defaults to managed bot mode when managed bots exist
     await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"]').trigger('click')
+    await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"] input').setValue()
     await flushPromises()
 
     expect(wrapper.find('[data-testid="telegram-managed-bot-select"]').exists()).toBe(true)
@@ -1491,7 +1632,7 @@ describe('SettingsPage', () => {
     expect(collectLeakedChinese(enWrapper.element)).toEqual([])
     await enWrapper.get('[data-testid="alert-create-btn"]').trigger('click')
     await flushPromises()
-    await enWrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"]').trigger('click')
+    await enWrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"] input').setValue()
     await flushPromises()
     expect(collectLeakedChinese(enWrapper.element)).toEqual([])
     await enWrapper.get('[data-testid="telegram-source-standalone"]').trigger('click')

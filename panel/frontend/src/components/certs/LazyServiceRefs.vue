@@ -53,6 +53,8 @@ const open = ref(false)
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  min-height: 1.5rem;
+  text-align: start;
   padding: 0;
   border: 0;
   background: none;
@@ -60,6 +62,8 @@ const open = ref(false)
   font-size: var(--text-xs);
   cursor: pointer;
 }
+
+.lazy-service-refs__toggle > [aria-hidden] { flex-shrink: 0; }
 
 .lazy-service-refs__toggle:hover,
 .lazy-service-refs__retry:hover {

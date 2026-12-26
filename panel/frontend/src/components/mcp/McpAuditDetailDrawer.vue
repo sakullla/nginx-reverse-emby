@@ -2,93 +2,51 @@
   <BaseDrawer
     :model-value="Boolean(record)"
     :title="t('mcpCenter.audit.detailTitle')"
-    :subtitle="t('mcpCenter.audit.detailSubtitle')"
-    size="lg"
+    size="md"
     data-testid="mcp-audit-detail-drawer"
     @update:model-value="$emit('close')"
   >
-    <template v-if="record">
-      <div class="mcp-audit-detail">
-        <div class="mcp-audit-detail__summary">
-          <code class="mcp-audit-detail__tool">{{ record.tool || record.action }}</code>
-          <div class="mcp-audit-detail__badges">
-            <BaseBadge :tone="statusTone(record.status)" dot>{{ record.status || '—' }}</BaseBadge>
-            <BaseBadge v-if="record.decision" :tone="decisionTone(record.decision)">{{ record.decision }}</BaseBadge>
-          </div>
+    <div v-if="record" class="audit-detail">
+      <header>
+        <h3>{{ record.tool || actionText }}</h3>
+        <span :data-tone="auditStatusTone(record.status)" :title="record.status">
+          {{ auditStatusLabel(record.status, t) }}
+        </span>
+      </header>
+      <dl class="record-meta">
+        <div v-for="item in metadata" :key="item.key">
+          <dt>{{ t('mcpCenter.audit.meta.' + item.key) }}</dt>
+          <dd>{{ item.value }}</dd>
         </div>
+      </dl>
 
-        <dl class="mcp-audit-detail__meta">
-          <div class="mcp-audit-detail__meta-item">
-            <dt>{{ t('mcpCenter.audit.meta.tool') }}</dt>
-            <dd><code>{{ record.tool || '—' }}</code></dd>
+      <section v-if="fieldTokens.length || record.before || record.after">
+        <h4>{{ t('mcpCenter.audit.diffTitle') }}</h4>
+        <p v-if="fieldTokens.length" class="field-list">
+          {{ t('mcpCenter.audit.fieldsTitle') }} · <code>{{ fieldTokens.join(', ') }}</code>
+        </p>
+        <template v-if="record.before || record.after">
+          <div v-for="side in ['before', 'after']" :key="side" class="diff">
+            <span>{{ t('mcpCenter.audit.' + side) }}</span>
+            <pre tabindex="0"><code>{{ record[side] || '—' }}</code></pre>
           </div>
-          <div class="mcp-audit-detail__meta-item">
-            <dt>{{ t('mcpCenter.audit.meta.action') }}</dt>
-            <dd>{{ actionText(record.action) }}</dd>
-          </div>
-          <div class="mcp-audit-detail__meta-item">
-            <dt>{{ t('mcpCenter.audit.meta.client') }}</dt>
-            <dd>{{ clientDisplay }}</dd>
-          </div>
-          <div class="mcp-audit-detail__meta-item">
-            <dt>{{ t('mcpCenter.audit.meta.actor') }}</dt>
-            <dd><code>{{ record.actor_id || '—' }}</code></dd>
-          </div>
-          <div class="mcp-audit-detail__meta-item">
-            <dt>{{ t('mcpCenter.audit.meta.time') }}</dt>
-            <dd>{{ formatDate(record.created_at) }}</dd>
-          </div>
-          <div class="mcp-audit-detail__meta-item">
-            <dt>{{ t('mcpCenter.audit.meta.service') }}</dt>
-            <dd>{{ record.service_id ? `#${record.service_id}` : '—' }}</dd>
+        </template>
+        <p v-else>{{ t('mcpCenter.audit.noDiff') }}</p>
+      </section>
+
+      <section v-if="traceItems.length">
+        <h4>{{ t('mcpCenter.audit.traceTitle') }}</h4>
+        <dl>
+          <div v-for="item in traceItems" :key="item.key">
+            <dt>{{ t('mcpCenter.audit.' + item.key) }}</dt>
+            <dd><CopyField :value="item.value" :label="t('mcpCenter.audit.' + item.key)" inline /></dd>
           </div>
         </dl>
-
-        <section v-if="hasTrace" class="mcp-audit-detail__section">
-          <h4 class="mcp-audit-detail__heading">{{ t('mcpCenter.audit.traceTitle') }}</h4>
-          <div class="mcp-audit-detail__trace-list">
-            <div v-if="record.receipt_id" class="mcp-audit-detail__trace-row">
-              <span class="mcp-audit-detail__trace-label">{{ t('mcpCenter.audit.receiptId') }}</span>
-              <CopyField :value="record.receipt_id" :label="t('mcpCenter.audit.receiptId')" />
-            </div>
-            <div v-if="record.operation_id" class="mcp-audit-detail__trace-row">
-              <span class="mcp-audit-detail__trace-label">{{ t('mcpCenter.audit.operationId') }}</span>
-              <CopyField :value="record.operation_id" :label="t('mcpCenter.audit.operationId')" />
-            </div>
-            <div v-if="record.source_receipt_id" class="mcp-audit-detail__trace-row">
-              <span class="mcp-audit-detail__trace-label">{{ t('mcpCenter.audit.sourceReceiptId') }}</span>
-              <CopyField :value="record.source_receipt_id" :label="t('mcpCenter.audit.sourceReceiptId')" />
-            </div>
-          </div>
-        </section>
-
-        <section v-if="fieldTokens.length" class="mcp-audit-detail__section">
-          <h4 class="mcp-audit-detail__heading">{{ t('mcpCenter.audit.fieldsTitle') }}</h4>
-          <div class="mcp-audit-detail__fields">
-            <BaseBadge v-for="field in fieldTokens" :key="field" tone="neutral" mono size="md">
-              {{ field }}
-            </BaseBadge>
-          </div>
-        </section>
-
-        <section class="mcp-audit-detail__section">
-          <h4 class="mcp-audit-detail__heading">{{ t('mcpCenter.audit.diffTitle') }}</h4>
-          <div v-if="record.before || record.after" class="mcp-audit-detail__diff">
-            <div class="mcp-audit-detail__diff-box">
-              <span class="mcp-audit-detail__diff-label">{{ t('mcpCenter.audit.before') }}</span>
-              <pre class="mcp-audit-detail__pre"><code>{{ record.before || '—' }}</code></pre>
-            </div>
-            <div class="mcp-audit-detail__diff-box mcp-audit-detail__diff-box--after">
-              <span class="mcp-audit-detail__diff-label">{{ t('mcpCenter.audit.after') }}</span>
-              <pre class="mcp-audit-detail__pre"><code>{{ record.after || '—' }}</code></pre>
-            </div>
-          </div>
-          <p v-else class="mcp-audit-detail__empty">{{ t('mcpCenter.audit.noDiff') }}</p>
-        </section>
-      </div>
-    </template>
+      </section>
+    </div>
 
     <template #footer>
+      <BaseButton variant="ghost" @click="$emit('close')">{{ t('common.close') }}</BaseButton>
       <BaseButton
         v-if="record?.service_id"
         variant="primary"
@@ -97,209 +55,91 @@
       >
         {{ t('mcpCenter.audit.restoreLink', { id: record.service_id }) }}
       </BaseButton>
-      <BaseButton variant="secondary" @click="$emit('close')">
-        {{ t('common.close') }}
-      </BaseButton>
     </template>
   </BaseDrawer>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { BaseBadge, BaseButton, BaseDrawer, CopyField } from '../base'
+import { BaseButton, BaseDrawer, CopyField } from '../base'
 import { useI18n } from '../../i18n'
-import { auditStatusTone, splitList } from '../settings/mcpModel'
+import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, auditStatusLabel, auditStatusTone, splitList } from '../settings/mcpModel'
 
 const props = defineProps({
   record: { type: Object, default: null },
   clientNameMap: { type: Object, default: () => ({}) }
 })
-
 defineEmits(['close'])
 
 const { t, locale } = useI18n()
-
-const hasTrace = computed(() =>
-  Boolean(props.record?.receipt_id || props.record?.operation_id || props.record?.source_receipt_id)
-)
-
 const fieldTokens = computed(() => splitList(props.record?.fields || ''))
-
-const clientDisplay = computed(() => {
-  const id = props.record?.client_id
-  if (!id) return '—'
-  const name = props.clientNameMap?.[id]
-  return name ? `${name} (${id})` : id
+const actionText = computed(() => {
+  const key = props.record?.action
+  if (ACTION_KEYS.includes(key)) return t('mcpCenter.actions.' + key)
+  if (AUDIT_ADMIN_ACTION_KEYS.includes(key)) return t('mcpCenter.audit.adminActions.' + key)
+  return key || '—'
 })
-
-function actionText(action) {
-  if (!action) return '—'
-  const key = `mcpCenter.actions.${action}`
-  const translated = t(key)
-  if (translated !== key) return translated
-  const adminKey = `mcpCenter.audit.adminActions.${action}`
-  const adminTranslated = t(adminKey)
-  return adminTranslated !== adminKey ? adminTranslated : action
-}
-
-function statusTone(status) {
-  return auditStatusTone(status)
-}
-
-function decisionTone(decision) {
-  if (decision === 'allowed') return 'success'
-  if (decision === 'denied') return 'danger'
-  return 'neutral'
-}
-
-function formatDate(iso) {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString(locale.value === 'en-US' ? 'en-US' : 'zh-CN')
-}
+const metadata = computed(() => {
+  const row = props.record || {}
+  const name = props.clientNameMap[row.client_id]
+  const date = new Date(row.created_at)
+  const decision = ['allowed', 'denied'].includes(row.decision) ? t('mcpCenter.audit.' + row.decision) : row.decision
+  return [
+    { key: 'client', value: name && name !== row.client_id ? name + ' (' + row.client_id + ')' : row.client_id },
+    { key: 'time', value: row.created_at && Number.isFinite(date.getTime()) ? date.toLocaleString(locale.value) : '' },
+    { key: 'action', value: row.tool && row.action ? actionText.value : '' },
+    { key: 'decision', value: decision },
+    { key: 'actor', value: row.actor_id },
+    { key: 'service', value: row.service_id ? '#' + row.service_id : '' }
+  ].filter(item => item.value)
+})
+const traceItems = computed(() => [
+  { key: 'receiptId', value: props.record?.receipt_id },
+  { key: 'operationId', value: props.record?.operation_id },
+  { key: 'sourceReceiptId', value: props.record?.source_receipt_id }
+].filter(item => item.value))
 </script>
 
 <style scoped>
-.mcp-audit-detail {
+.audit-detail, dl, section {
   display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.mcp-audit-detail__summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.mcp-audit-detail__tool {
-  font-family: var(--font-mono);
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  overflow-wrap: anywhere;
-}
-
-.mcp-audit-detail__badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.mcp-audit-detail__meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-3-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.mcp-audit-detail__meta-item {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.mcp-audit-detail__meta-item dt {
-  font-size: var(--text-2xs);
-  color: var(--color-text-tertiary);
-}
-
-.mcp-audit-detail__meta-item dd {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--color-text-primary);
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
-.mcp-audit-detail__meta-item code {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.mcp-audit-detail__section {
-  display: grid;
-  gap: var(--space-2-5);
-  min-width: 0;
-}
-
-.mcp-audit-detail__heading {
-  margin: 0;
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--color-text-tertiary);
-}
-
-.mcp-audit-detail__trace-list {
-  display: grid;
-  gap: var(--space-2-5);
-}
-
-.mcp-audit-detail__trace-row {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.mcp-audit-detail__trace-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-.mcp-audit-detail__fields {
+.audit-detail { gap: var(--space-5); }
+header {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.mcp-audit-detail__diff {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  align-items: center;
   gap: var(--space-3);
+  flex-wrap: wrap;
 }
 
-.mcp-audit-detail__diff-box {
-  display: grid;
-  gap: var(--space-1-5);
+h3, h4 { margin: 0; font-size: var(--text-base); font-weight: var(--font-semibold); }
+h3 { font-family: var(--font-mono); }
+dt, p, .diff span { font-size: var(--text-xs); color: var(--color-text-secondary); }
+dd, p { margin: 0; }
+[data-tone="danger"] { color: var(--color-danger-text); }
+[data-tone="warning"] { color: var(--color-warning-text); }
+[data-tone="success"] { color: var(--color-success-text); }
+.record-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+section { border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-4); }
+pre {
+  max-height: 16rem;
+  overflow: auto;
+  margin: var(--space-1) 0 0;
   padding: var(--space-3);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  min-width: 0;
-}
-
-.mcp-audit-detail__diff-box--after {
-  border-color: var(--color-primary-subtle);
-}
-
-.mcp-audit-detail__diff-label {
-  font-size: var(--text-2xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-tertiary);
-}
-
-.mcp-audit-detail__pre {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  color: var(--color-text-primary);
+  font: var(--text-xs)/1.65 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
-.mcp-audit-detail__empty {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+@media (max-width: 365px) {
+  .record-meta { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

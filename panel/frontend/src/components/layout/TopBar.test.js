@@ -96,6 +96,20 @@ describe('TopBar title and breadcrumb', () => {
     expect(wrapper.find('[aria-current="page"]').text()).toBe('概览')
   })
 
+  it('keeps search openable as a list turns into a detail page and provides a usable return link', async () => {
+    setRoute({ name: 'agents', path: '/agents', meta: { titleKey: 'routes.agents' } })
+    const wrapper = mountTopBar()
+    const search = wrapper.get('[data-testid="topbar-search"]')
+    search.element.focus()
+    expect(wrapper.find('a.topbar__crumb').exists()).toBe(false)
+    setRoute({ name: 'agent-detail', path: '/agents/local', meta: { titleKey: 'routes.agentDetail' } })
+    await nextTick()
+    expect(wrapper.get('a.topbar__crumb').attributes('href')).toBe('/agents')
+    expect(document.activeElement).toBe(search.element)
+    await search.trigger('click')
+    expect(wrapper.emitted('open-search')).toHaveLength(1)
+  })
+
   it('renders the primary title segment under its domain section for nested titles', () => {
     setRoute({ name: 'certs', path: '/certs', meta: { title: '证书中心 · 公网证书', titleKey: 'routes.certs' } })
     const wrapper = mountTopBar()
@@ -193,6 +207,25 @@ describe('TopBar actions', () => {
     await flushPromises()
     expect(help.attributes('aria-expanded')).toBe('true')
     expect(document.body.querySelector('[data-testid="help-drawer"]')).toBeTruthy()
+  })
+
+  it('opens help with ? outside editors and respects other active panels', async () => {
+    const wrapper = mountTopBar()
+    const trigger = wrapper.get('[data-testid="help-entry-btn"]')
+    const question = (target, options = {}) => target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true, ...options })
+    )
+    const editor = document.createElement('textarea')
+    document.body.append(editor)
+    expect(question(editor)).toBe(true)
+    expect(question(document, { ctrlKey: true })).toBe(true)
+    expect(question(document, { isComposing: true })).toBe(true)
+    await nextTick()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(question(document)).toBe(false)
+    await flushPromises()
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    expect(question(document)).toBe(true)
   })
 
   it('shows onboarding progress in the help drawer, loaded when it opens', async () => {

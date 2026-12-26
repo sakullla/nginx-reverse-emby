@@ -101,6 +101,7 @@ let wrapper
 afterEach(() => {
   wrapper?.unmount()
   wrapper = null
+  vi.useRealTimers()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
@@ -184,10 +185,17 @@ describe('MCP access', () => {
     await flushPromises()
 
     expect(client).toMatchObject({ name: 'Local Codex', actions: ['read'], resource_scope: 'all', service_ids: [] })
-    expect(document.body.textContent).toContain('fake-value-for-this-test')
-    expect(wrapper.get('[data-testid="mcp-template"]').text()).not.toContain('fake-value-for-this-test')
+    expect(document.body.textContent).not.toContain('fake-value-for-this-test')
+    document.querySelector('[data-testid="mcp-toggle-token"]').click()
+    await flushPromises()
+    expect(document.querySelector('[data-testid="mcp-issued-token"]').textContent).toBe('fake-value-for-this-test')
+    expect(wrapper.text()).not.toContain('fake-value-for-this-test')
     expect(document.querySelector('[data-testid="mcp-issued-config"]').textContent).not.toContain('fake-value-for-this-test')
     expect(document.querySelector('[data-testid="mcp-issued-env"]').textContent).toContain('NRE_MCP_TOKEN')
+
+    document.querySelector('[data-testid="mcp-toggle-token"]').click()
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('fake-value-for-this-test')
 
     // Run live tool discovery inside the issued modal
     document.querySelector('[data-testid="mcp-verify-tools"]').click()
@@ -201,12 +209,14 @@ describe('MCP access', () => {
     await flushPromises()
     expect(document.body.textContent).not.toContain('fake-value-for-this-test')
 
-    await wrapper.get('[data-testid="mcp-revoke"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-client-menu"] button').trigger('click')
+    document.querySelector('[data-testid="base-action-menu-item-revoke"]').click()
+    await flushPromises()
     expect(client.revoked_at).toBeUndefined()
     document.querySelector('[data-test="confirm-dialog-confirm"]').click()
     await flushPromises()
     expect(client.revoked_at).toBeTruthy()
-    expect(wrapper.find('[data-testid="mcp-revoke"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mcp-client-menu"]').exists()).toBe(false)
   })
 
   it('supports client setup, catalog filtering, multi-select across searches and resource restrictions', async () => {
@@ -226,12 +236,9 @@ describe('MCP access', () => {
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
 
-    for (const name of ['connect', 'catalog', 'audit']) {
-      const toggle = wrapper.get(`[data-testid="mcp-${name}-toggle"]`)
-      expect(toggle.element.parentElement.open).toBe(false)
-      toggle.element.click()
-      expect(toggle.element.parentElement.open).toBe(true)
-    }
+    expect(admin.mock.calls.some(([path]) => path === 'audit')).toBe(false)
+    await wrapper.get('[data-testid="mcp-connect-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="mcp-connect-toggle"]').attributes('aria-selected')).toBe('true')
 
     // A denied clipboard write leaves a visible, manually selectable snippet.
     await wrapper.get('[data-testid="mcp-template-copy"]').trigger('click')
@@ -241,11 +248,17 @@ describe('MCP access', () => {
 
     // Switch through wizard client tabs
     for (const spec of WIZARD_CLIENTS) {
-      await wrapper.get(`[data-test="mcp-wizard-tab-${spec.id}"]`).trigger('click')
+      await wrapper.get('[data-testid="mcp-wizard-client"] button').trigger('click')
+      await flushPromises()
+      document.querySelector('[role="option"][data-value="' + spec.id + '"]').click()
+      await flushPromises()
+      if (spec.id !== WIZARD_CLIENTS[0].id) expect(wrapper.find('[data-testid="mcp-connect-wizard"] [role="alert"]').exists()).toBe(false)
       const snippet = wrapper.get('[data-testid="mcp-template"]').text()
       expect(snippet).toContain('/mcp')
     }
 
+    await wrapper.get('[data-testid="mcp-catalog-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="mcp-template"]').text()).toContain('curl')
     // Verify 23-tool catalog renders alerts_list, nodes_list, certificates_list and new Telegram/Alert channel tools
     expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-tool-alert_channels_list"]').exists()).toBe(true)
@@ -262,6 +275,10 @@ describe('MCP access', () => {
     expect(wrapper.find('[data-testid="mcp-tool-telegram_bot_test"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(false)
     await catalogSearch.setValue('certificates')
+    await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-catalog-toggle"]').trigger('click')
+    expect(catalogSearch.element.value).toBe('certificates')
+    await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
     expect(wrapper.find('[data-testid="mcp-tool-certificates_list"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(false)
 
@@ -288,14 +305,20 @@ describe('MCP access', () => {
       get('service_ids').querySelector('[data-testid="mcp-picker-select-all"]').click()
       await flushPromises()
     }
-    expect(get('service_ids').querySelectorAll('.mcp-picker__chip')).toHaveLength(2)
-    get('service_ids').querySelectorAll('.mcp-picker__chip-remove')[1].click()
+    const services = get('service_ids')
+    services.querySelector('[data-testid="mcp-picker-selected"]').click()
+    await flushPromises()
+    expect(search.value).toBe('')
+    expect(services.querySelectorAll('.mcp-picker__option input:checked')).toHaveLength(2)
+    services.querySelector('.mcp-picker__option input[value="2"]').click()
+    await flushPromises()
+    expect(services.querySelectorAll('.mcp-picker__option')).toHaveLength(1)
     get('agent_ids').querySelector('[data-testid="mcp-picker-select-all"]').click()
-    get('actions').querySelector('[data-testid="mcp-picker-clear"]').click()
+    get('actions').querySelector('[data-testid="mcp-picker-select-all"]').click()
     await flushPromises()
     get('actions').querySelector('.mcp-picker__option').click()
     await flushPromises()
-    expect(get('actions').querySelectorAll('[aria-pressed="true"]')).toHaveLength(1)
+    expect(get('actions').querySelectorAll('.mcp-picker__option input:checked')).toHaveLength(1)
 
     // Choose 7d expiry preset
     document.querySelector('[data-testid="mcp-expiry-presets"] [data-value="d7"]').click()
@@ -327,6 +350,8 @@ describe('MCP access', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-testid="mcp-add"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="mcp-audit-toggle"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="mcp-audit-inspect"]').trigger('click')
     await flushPromises()
 
@@ -371,6 +396,148 @@ describe('MCP access', () => {
     await flushPromises()
     expect(attempts[1]).toEqual(attempts[0])
     expect(document.querySelector('[data-testid="mcp-issued"]')).toBeTruthy()
+  })
+
+  it('keeps selected resources when changing permissions and requires explicit selection of all service nodes', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    const post = vi.fn()
+    admin.mockImplementation(async (path, options) => {
+      if (path === 'settings') return { enabled: true, actions: ALL_ACTIONS }
+      if (options?.method === 'POST') post(options.data)
+      return { items: [] }
+    })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    const get = id => document.querySelector('[data-testid="mcp-' + id + '"]')
+    get('scope-selected').click()
+    await flushPromises()
+    get('service_ids').querySelector('input[value="1"]').click()
+    get('agent_ids').querySelector('input[value="local"]').click()
+    await flushPromises()
+    get('preset-readonly').click()
+    await flushPromises()
+    expect(get('scope-selected').getAttribute('aria-checked')).toBe('true')
+    expect(get('service_ids').querySelector('input[value="1"]').checked).toBe(true)
+    expect(fetchServicesPage).toHaveBeenCalledTimes(1)
+    get('grant-save').click()
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+    expect(get('agent_ids').querySelector('input[value="edge-1"]').checked).toBe(false)
+    get('include-nodes').click()
+    await flushPromises()
+    get('preset-full').click()
+    await flushPromises()
+    get('grant-save').click()
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({
+      resource_scope: 'selected',
+      service_ids: [1],
+      agent_ids: ['local', 'edge-1'],
+      actions: ALL_ACTIONS.filter(action => action !== 'create')
+    }))
+    expect(get('grant-drawer')).toBeNull()
+    expect(get('issued')).toBeNull()
+    const warning = wrapper.get('[role="alert"]')
+    expect(warning.text()).toContain('未收到新凭据')
+    await warning.get('button').trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns focus to invalid fields and does not submit an empty or expired custom date', async () => {
+    permission.mockReturnValue(true)
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ['read'] } : { items: [] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    const get = id => document.querySelector('[data-testid="mcp-' + id + '"]')
+    get('expiry-presets').querySelector('[data-value="custom"]').click()
+    await flushPromises()
+    get('grant-save').click()
+    await flushPromises()
+    expect(document.activeElement).toBe(get('expires-at'))
+    get('expires-at').value = '2001-01-01T10:00'
+    get('expires-at').dispatchEvent(new Event('input'))
+    get('grant-save').click()
+    await flushPromises()
+    expect(get('expires-at').getAttribute('aria-invalid')).toBe('true')
+    get('expiry-presets').querySelector('[data-value="never"]').click()
+    const rpm = get('rpm').querySelector('input')
+    rpm.value = '0'
+    rpm.dispatchEvent(new Event('input'))
+    await flushPromises()
+    get('grant-save').click()
+    await flushPromises()
+    expect(rpm.closest('details').open).toBe(true)
+    expect(document.activeElement).toBe(rpm)
+    expect(admin).not.toHaveBeenCalledWith('clients', expect.objectContaining({ method: 'POST' }))
+  })
+
+  it('stops requesting further resource pages once the grant is closed', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    let finish
+    fetchServicesPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ['read'] } : { items: [] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    document.querySelector('[data-testid="mcp-scope-selected"]').click()
+    await flushPromises()
+    document.querySelector('[data-testid="mcp-grant-drawer"] .drawer__close').click()
+    await flushPromises()
+    finish({ total: 100, items: [SAMPLE_SERVICES[0]] })
+    await flushPromises()
+    expect(fetchServicesPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the new client audit result if an older query finishes after it', async () => {
+    permission.mockReturnValue(true)
+    let finish
+    admin.mockImplementation(async (path, options) => {
+      if (path === 'settings') return { enabled: true, actions: ['read'] }
+      if (path === 'clients') return { items: [{ id: 'cli_demo', name: 'My client', actions: ['read'] }] }
+      if (path === 'audit' && options.params.client_id === 'cli_demo') return { items: SAMPLE_AUDIT, total: 1 }
+      return new Promise(resolve => { finish = resolve })
+    })
+    wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-audit-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-client-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-audit-inspect"]').text()).toContain('service_update')
+    finish({ items: [{ tool: 'other_tool', client_id: 'cli_other' }], total: 1 })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-audit-inspect"]').text()).toContain('service_update')
+    expect(wrapper.text()).not.toContain('other_tool')
+  })
+
+  it('finds clients by issuer or ID and removes unavailable actions when a credential expires', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const items = Array.from({ length: 7 }, (_, index) => ({
+      id: 'client-' + index, name: 'Client ' + index, issuer_id: 'owner-' + index,
+      resource_scope: 'all', actions: ['read'], effective_actions: ['read'],
+      expires_at: new Date(Date.now() + 5000).toISOString()
+    }))
+    permission.mockReturnValue(true)
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ['read'] } : { items })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    const search = wrapper.get('[data-testid="mcp-client-search"] input')
+    await search.setValue(' OWNER-4 ')
+    expect(wrapper.findAll('[data-testid="mcp-client-details"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="mcp-client-details"]').text()).toBe('Client 4')
+    await search.setValue('client-2')
+    expect(wrapper.get('[data-testid="mcp-client-details"]').text()).toBe('Client 2')
+    expect(wrapper.get('[data-testid="mcp-restrict"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(16000)
+    expect(wrapper.text()).toContain('已到期')
+    expect(wrapper.find('[data-testid="mcp-restrict"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mcp-client-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mcp-client-audit"]').exists()).toBe(true)
   })
 
   it('distinguishes dynamic scope, pinned services, selected nodes and narrowing', () => {
@@ -454,6 +621,9 @@ describe('MCP access', () => {
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
 
+    await wrapper.get('[data-testid="mcp-audit-toggle"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-audit-filter-toggle"]').trigger('click')
     await wrapper.get('[data-testid="mcp-query-status"] .base-select__trigger').trigger('click')
     await flushPromises()
     const statusOptionValues = [...document.querySelectorAll('.base-select__list [role="option"]')].map((el) => el.getAttribute('data-value'))
@@ -486,12 +656,9 @@ describe('MCP access', () => {
     expect(auditStatusTone('unavailable')).toBe('danger')
     expect(auditStatusTone('result_unknown')).toBe('danger')
 
-    const committedBadge = wrapper.get('[data-testid="mcp-audit-row-aud_committed"] .base-badge')
-    expect(committedBadge.classes()).toContain('base-badge--success')
-    const deniedBadge = wrapper.get('[data-testid="mcp-audit-row-aud_denied"] .base-badge')
-    expect(deniedBadge.classes()).toContain('base-badge--danger')
-    const issuedBadge = wrapper.get('[data-testid="mcp-audit-row-aud_issued"] .base-badge')
-    expect(issuedBadge.classes()).toContain('base-badge--success')
+    expect(wrapper.get('[data-testid="mcp-audit-row-aud_committed"] [data-tone]').text()).toBe('已提交')
+    expect(wrapper.get('[data-testid="mcp-audit-row-aud_denied"] [data-tone]').text()).toBe('权限拒绝')
+    expect(wrapper.get('[data-testid="mcp-audit-row-aud_issued"] [data-tone]').text()).toBe('已签发')
   })
 
   it('reports targeted diagnostics for endpoint check timeout, 401, 403, 404 and network errors', async () => {
@@ -633,10 +800,10 @@ describe('MCP access', () => {
     expect(document.querySelector('[data-testid="mcp-scope-all"]').disabled).toBe(true)
     expect(picker.textContent).toContain('Minecraft')
     expect(save.disabled).toBe(true)
-    picker.querySelectorAll('.mcp-picker__chip-remove')[1].click()
+    document.querySelector('[data-testid="mcp-remove-stale"]').click()
     await flushPromises()
     expect(save.disabled).toBe(false)
-    picker.querySelector('[data-testid="mcp-picker-clear"]').click()
+    picker.querySelector('.mcp-picker__option input').click()
     await flushPromises()
     save.click()
     await flushPromises()
@@ -684,6 +851,9 @@ describe('MCP access', () => {
     // Close drawer and test audit filter validation for invalid service_id on both submit and quick time preset
     document.querySelector('[data-testid="mcp-grant-drawer"] .drawer__close').click()
     await flushPromises()
+    await wrapper.get('[data-testid="mcp-audit-toggle"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-audit-filter-toggle"]').trigger('click')
     const auditCallsBefore = admin.mock.calls.filter(([p]) => p === 'audit').length
     const svcFilter = wrapper.get('[data-testid="mcp-query-service_id"] input')
     await svcFilter.setValue('abc')
@@ -705,6 +875,7 @@ describe('MCP access', () => {
     expect(wrapper.get('[data-testid="mcp-audit-time-presets"] [data-value="h24"]').attributes('aria-checked')).toBe('true')
 
     // Jumping from client card's Audit button resets params and syncs timePreset back to 'all'
+    await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
     await wrapper.get('[data-testid="mcp-client-audit"]').trigger('click')
     await flushPromises()
     const clientAuditCall = admin.mock.calls.filter(([p]) => p === 'audit').at(-1)
@@ -806,6 +977,8 @@ describe('SettingsMCP en-US zeroLeak', () => {
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     // Open Audit detail drawer and check zeroLeak
+    await wrapper.get('[data-testid="mcp-audit-toggle"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="mcp-audit-inspect"]').trigger('click')
     await flushPromises()
     expect(collectLeakedChinese(document.body)).toEqual([])
@@ -813,6 +986,7 @@ describe('SettingsMCP en-US zeroLeak', () => {
     // Close audit drawer, open Grant drawer and check zeroLeak
     document.querySelector('[data-testid="mcp-audit-detail-drawer"] .drawer__close').click()
     await flushPromises()
+    await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
     await wrapper.get('[data-testid="mcp-add"]').trigger('click')
     await flushPromises()
     expect(collectLeakedChinese(document.body)).toEqual([])

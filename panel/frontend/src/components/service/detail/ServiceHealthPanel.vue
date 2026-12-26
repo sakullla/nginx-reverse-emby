@@ -1,25 +1,21 @@
 <template>
-  <div class="svc-health" data-testid="service-health-panel">
+  <SectionCard class="svc-health" data-testid="service-health-panel">
     <!-- Layer 1: Node config sync (rN/rN) & system checks -->
     <WorkbenchSection
+      flat
+      ref="syncSection"
       section-id="sync-checks"
       data-test="diagnostics-sync-section"
       data-testid="diagnostics-sync-section"
       :model-value="syncOpen"
       :title="t('serviceCenter.diagnostics.syncSectionTitle')"
-      :summary="syncSummary"
       :has-error="hasSyncAlert"
       :error-text="syncAlertText"
       @update:model-value="handleSyncToggle"
     >
-      <template #icon>
-        <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
-      </template>
-
-      <template #badges>
-        <BaseBadge v-if="pendingCount" tone="primary" size="sm" data-testid="sync-pending-count">
-          {{ t('serviceCenter.diagnostics.syncPending', { count: pendingCount }) }}
-        </BaseBadge>
+      <template #summary>
+        {{ syncSummary }}
+        <span v-if="pendingCount" data-testid="sync-pending-count"> · {{ t('serviceCenter.diagnostics.syncPending', { count: pendingCount }) }}</span>
       </template>
 
       <div class="svc-health__blocks">
@@ -41,9 +37,7 @@
                   <RouterLink class="svc-health__link" :to="serviceAgentRoute(service, node.agent_id)">
                     {{ node.name || findAgentName(node.agent_id, agents) }}
                   </RouterLink>
-                  <BaseBadge v-for="role in node.roles" :key="role" tone="neutral" size="sm">
-                    {{ roleLabel(role) }}
-                  </BaseBadge>
+                  <span v-if="node.roles?.length" class="svc-health__muted">{{ node.roles.map(roleLabel).join(' · ') }}</span>
                 </div>
                 <span v-if="nodeListenErrorText(node)" class="svc-health__error">{{ nodeListenErrorText(node) }}</span>
                 <span v-else-if="node.message" class="svc-health__error">{{ node.message }}</span>
@@ -73,9 +67,9 @@
               <div class="svc-health__row-main">
                 <div class="svc-health__row-title">
                   <strong class="svc-health__check-kind">{{ checkKindLabel(check.kind) }}</strong>
-                  <BaseBadge v-if="check.stale" tone="warning" size="sm" data-testid="check-stale-badge">
+                  <span v-if="check.stale" class="svc-health__status" data-tone="warning" data-testid="check-stale-badge">
                     {{ t('serviceCenter.checks.stale') }}
-                  </BaseBadge>
+                  </span>
                 </div>
                 <div class="svc-health__meta">
                   <span v-if="check.agent_id">{{ t('serviceCenter.checks.location') }}: {{ findAgentName(check.agent_id, agents) }}</span>
@@ -85,7 +79,7 @@
                 <p v-if="visibleCheckMessage(check)" class="svc-health__message">{{ visibleCheckMessage(check) }}</p>
               </div>
               <div class="svc-health__row-side">
-                <BaseBadge :tone="serviceCheckTone(check)" size="sm">{{ checkStatusLabel(check) }}</BaseBadge>
+                <span class="svc-health__status" :data-tone="check.stale ? 'neutral' : serviceCheckTone(check)">{{ checkStatusLabel(check) }}</span>
               </div>
             </li>
           </ul>
@@ -121,31 +115,28 @@
 
     <!-- Layer 3: Client access confirmation (kept apart from node-side probes) -->
     <WorkbenchSection
+      flat
+      ref="clientSection"
       section-id="client-check"
       data-test="diagnostics-client-check-section"
       data-testid="diagnostics-client-check-section"
       :model-value="clientCheckOpen"
       :title="t('serviceCenter.diagnostics.clientCheckSectionTitle')"
-      :summary="t('serviceCenter.clientCheck.description')"
       @update:model-value="handleClientToggle"
     >
-      <template #icon>
-        <span class="i-ph-check-circle" aria-hidden="true"></span>
-      </template>
-
-      <template #badges>
-        <BaseBadge :tone="clientCheckTone" size="sm" data-testid="client-check-badge">
-          {{ clientCheckStatusLabel }}
-        </BaseBadge>
+      <template #summary>
+        <span class="svc-health__status" :data-tone="clientCheckView.tone" data-testid="client-check-badge">
+          {{ clientCheckView.label }}
+        </span>
       </template>
 
       <div class="svc-health__client" data-testid="overview-client-check-card">
-        <div v-if="clientCheck?.confirmed_at" class="svc-health__meta">
-          <span>{{ t('serviceCenter.clientCheck.checkedAt') }}:</span>
-          <span class="svc-health__mono">{{ formatServiceTimestamp(clientCheck.confirmed_at, locale) }}</span>
-          <BaseBadge v-if="clientCheck.stale" tone="warning" size="sm" data-testid="client-check-stale">
-            {{ t('serviceCenter.checks.stale') }}
-          </BaseBadge>
+        <div class="svc-health__client-info">
+          <p>{{ t('serviceCenter.clientCheck.description') }}</p>
+          <div v-if="clientCheck?.confirmed_at" class="svc-health__meta" :data-testid="clientCheck.stale ? 'client-check-stale' : undefined">
+            <span>{{ t('serviceCenter.clientCheck.checkedAt') }}</span>
+            <time :datetime="clientCheck.confirmed_at">{{ formatServiceTimestamp(clientCheck.confirmed_at, locale) }}</time>
+          </div>
         </div>
 
         <BaseButton
@@ -170,13 +161,13 @@
         </BaseButton>
       </div>
     </WorkbenchSection>
-  </div>
+  </SectionCard>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseBadge, BaseButton, StatusPill, WorkbenchSection } from '../../base'
+import { BaseButton, SectionCard, StatusPill, WorkbenchSection } from '../../base'
 import { useI18n } from '../../../i18n'
 import { formatListenErrorSummary } from '../serviceBackendMessages.js'
 import {
@@ -190,7 +181,8 @@ import {
   checkStatusLabel as statusLabel,
   clientCheckState,
   serviceIssues,
-  nodePillStatus as pillStatus,
+  nodeSyncState,
+  nodePillStatus,
   nodeStateLabel as stateLabel,
   roleLabel as nodeRoleLabel
 } from './serviceHealth.js'
@@ -206,14 +198,12 @@ defineEmits(['update-client-check'])
 const { locale, t } = useI18n()
 
 const nodes = computed(() => (Array.isArray(props.service?.nodes) ? props.service.nodes : []))
-const checks = computed(() => (Array.isArray(props.service?.checks) ? props.service.checks : []))
+const clientCheck = computed(() => props.service?.client_check || props.service?.state?.client_check || null)
+const allChecks = computed(() => (Array.isArray(props.service?.checks) ? props.service.checks : []))
+// A client confirmation belongs in its own section. Retain all messages in technical details.
+const checks = computed(() => allChecks.value.filter(check => check.kind !== 'client_check' || !clientCheck.value))
 
-const appliedNodeCount = computed(() => nodes.value.filter((node) => (
-  node?.state === 'applied'
-  && node?.online !== false
-  && node?.blocked !== 'needs_upgrade'
-  && (node?.applied_revision ?? 0) >= (node?.required_revision ?? 0)
-)).length)
+const appliedNodeCount = computed(() => nodes.value.filter(node => nodeSyncState(node) === 'applied').length)
 
 const issues = computed(() => serviceIssues(props.service).filter(item => item.kind !== 'backend_health'))
 const pendingCount = computed(() => issues.value.filter(issue => issue.state === 'pending').length)
@@ -242,7 +232,7 @@ function visibleCheckMessage(check) {
   return msg
 }
 
-const rawCheckEntries = computed(() => checks.value
+const rawCheckEntries = computed(() => allChecks.value
   .filter((check) => check?.message || isRawRevisionTarget(check?.target))
   .map((check) => `${check.kind}${check.agent_id ? `@${check.agent_id}` : ''}: ${[check.target, check.message].filter(Boolean).join(' · ')}`))
 
@@ -253,10 +243,7 @@ const syncAlertText = computed(() => {
   return hasSyncAlert.value ? t('serviceCenter.status.attention') : ''
 })
 
-const clientCheck = computed(() => props.service?.client_check || props.service?.state?.client_check || null)
 const clientCheckView = computed(() => clientCheckState(clientCheck.value, t))
-const clientCheckTone = computed(() => clientCheckView.value.tone)
-const clientCheckStatusLabel = computed(() => clientCheckView.value.label)
 
 const clientCheckNeedsAttention = computed(() => (
   Boolean(clientCheck.value?.stale) || !clientCheck.value?.confirmed
@@ -266,6 +253,18 @@ const userToggledSync = ref(false)
 const syncOpen = ref(expandSync.value)
 const userToggledClient = ref(false)
 const clientCheckOpen = ref(clientCheckNeedsAttention.value)
+const syncSection = ref(null)
+const clientSection = ref(null)
+
+async function focusSection(target) {
+  const section = target === 'client' ? clientSection : syncSection
+  section.value?.expand()
+  await nextTick()
+  section.value?.focus()
+  section.value?.scrollIntoView({ behavior: 'instant', block: 'start' })
+}
+
+defineExpose({ focusSection })
 
 function handleSyncToggle(val) {
   userToggledSync.value = true
@@ -296,7 +295,6 @@ watch(clientCheckNeedsAttention, (next) => {
 })
 
 const roleLabel = (role) => nodeRoleLabel(role, t)
-const nodePillStatus = (node) => pillStatus(node)
 const nodeStateLabel = (node) => stateLabel(node, t)
 const nodeListenErrorText = (node) => formatListenErrorSummary(node?.listen_error, t)
 const checkKindLabel = (kind) => kindLabel(kind, t)
@@ -304,11 +302,20 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 </script>
 
 <style scoped>
-.svc-health {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
+.svc-health :deep(.workbench-section) {
+  scroll-margin-block-start: calc(var(--detail-tab-height, 0px) + var(--space-3));
 }
+
+.svc-health {
+  padding-block: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.svc-health :deep(.section-block__body) { gap: 0; }
+.svc-health :deep([data-section-id="sync-checks"]) { border-top: 0; }
+.svc-health__status { color: var(--color-text-secondary); font-size: var(--text-xs); }
+.svc-health__status[data-tone="warning"] { color: var(--color-warning-text); }
+.svc-health__status[data-tone="danger"] { color: var(--color-danger-text); }
+.svc-health__status[data-tone="success"] { color: var(--color-success-text); }
 
 .svc-health__blocks {
   display: grid;
@@ -339,8 +346,6 @@ const checkStatusLabel = (check) => statusLabel(check, t)
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .svc-health__list {
@@ -370,7 +375,7 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 .svc-health__row-main {
   display: grid;
   flex: 1 1 auto;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -445,9 +450,20 @@ const checkStatusLabel = (check) => statusLabel(check, t)
   gap: var(--space-2);
 }
 
+.svc-health__client-info {
+  display: grid;
+  flex: 1 1 18rem;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.svc-health__client-info p { margin: 0; }
+
 .svc-health__tech {
   padding-top: var(--space-3);
-  border-top: 1px dashed var(--color-border-subtle);
+  border-top: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
 }
@@ -475,13 +491,8 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 }
 
 @media (max-width: 520px) {
-  .svc-health__row {
-    flex-direction: column;
-  }
-
-  .svc-health__row-side {
-    width: 100%;
-    justify-content: space-between;
-  }
+  .svc-health__row { gap: var(--space-2); }
+  .svc-health__row-side { max-width: 40%; }
+  .svc-health__row-title { gap: var(--space-1); }
 }
 </style>

@@ -75,7 +75,7 @@ export const steps = [
       await page.locator('[data-testid="agent-table"]').waitFor({ timeout: 4000 })
 
       // Bulk selection with the floating action bar.
-      await captureBulk('agents-bulk', 'agents-bulk-toggle', '[data-testid="agent-table"] [data-testid="resource-row-select"]')
+      await captureBulk('agents-bulk', 'agents-bulk-toggle', '[data-testid="agent-table"] [data-testid="resource-row-select"]:enabled')
 
       // Upgrade guide from the needs-upgrade notice.
       const guideBtn = page.locator('[data-testid="agents-upgrade-guide-btn"]')
@@ -98,12 +98,8 @@ export const steps = [
       await closeDialog()
 
       // Shared edit modal from a remote node row.
-      await page.locator('[data-testid="agent-table"] .resource-row')
-        .filter({ has: page.locator('.agent-table__action--delete') })
-        .first()
-        .locator('.agent-table__action')
-        .first()
-        .click()
+      await page.locator('[data-testid="agent-row-actions"] button').first().click()
+      await page.locator('[data-testid="base-action-menu-item-edit"]').click()
       await page.locator('[data-testid="agents-edit-modal-body"]').waitFor({ timeout: 4000 })
       await capture('agents-edit')
       await closeDialog()
@@ -131,6 +127,9 @@ export const steps = [
       await page.locator('[data-testid="detail-tab-traffic"]').waitFor({ timeout: 4000 })
       await capture('agent-detail-traffic')
       if (desktop) {
+        await page.locator('[data-testid="traffic-summary-open-management"]').click()
+        await page.locator('[data-testid="traffic-policy-card-quota"]').waitFor({ timeout: 4000 })
+        await capture('agent-detail-policy')
         await page.getByRole('button', { name: L('校准为指定值', 'Calibrate usage') }).click()
         await page.getByRole('dialog').waitFor({ timeout: 4000 })
         await capture('agent-detail-calibrate')

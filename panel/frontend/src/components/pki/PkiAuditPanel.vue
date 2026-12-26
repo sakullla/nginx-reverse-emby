@@ -1,92 +1,67 @@
 <template>
   <div class="audit-panel">
-    <div v-if="!hideHeader" class="audit-panel__head">
-      <div>
-        <div class="audit-panel__eyebrow">{{ t('infra.pki.auditSectionEyebrow') }}</div>
-        <h2>{{ t('infra.pki.auditSectionAria') }}</h2>
-        <p>{{ t('infra.pki.auditPanelDesc') }}</p>
-      </div>
-    </div>
+    <FilterToolbar
+      :search="query"
+      :search-label="t('infra.pki.auditSearch')"
+      :search-placeholder="t('infra.pki.auditSearch')"
+      :chips="chips"
+      compact
+      @update:search="$emit('update:query', $event)"
+      @remove-chip="update({ key: $event, value: '' })"
+      @clear-all="clearFilters"
+    >
+      <template #filters>
+        <InfraFilterFields :fields="fields" :values="filters" @update="update" />
+      </template>
+    </FilterToolbar>
 
-    <form class="audit-toolbar" @submit.prevent="$emit('search')">
-      <div class="audit-toolbar__grid">
-        <label class="audit-field">
-          <span class="audit-field__label">{{ t('infra.pki.auditFilterType') }}</span>
-          <input
-            :value="filters.type"
-            class="audit-field__input"
-            :placeholder="t('infra.pki.auditFilterTypePlaceholder')"
-            @input="update('type', $event.target.value)"
-          >
-        </label>
-        <label class="audit-field">
-          <span class="audit-field__label">{{ t('infra.pki.auditFilterIdentity') }}</span>
-          <input
-            :value="filters.identity_id"
-            class="audit-field__input"
-            :placeholder="t('infra.pki.auditFilterIdentityPlaceholder')"
-            @input="update('identity_id', $event.target.value)"
-          >
-        </label>
-        <label class="audit-field">
-          <span class="audit-field__label">{{ t('infra.pki.auditFilterSource') }}</span>
-          <input
-            :value="filters.source"
-            class="audit-field__input"
-            :placeholder="t('infra.pki.auditFilterSourcePlaceholder')"
-            @input="update('source', $event.target.value)"
-          >
-        </label>
-        <label class="audit-field">
-          <span class="audit-field__label">{{ t('infra.pki.auditFilterResult') }}</span>
-          <input
-            :value="filters.result"
-            class="audit-field__input"
-            :placeholder="t('infra.pki.auditFilterResultPlaceholder')"
-            @input="update('result', $event.target.value)"
-          >
-        </label>
-        <div class="audit-toolbar__actions">
-          <BaseButton type="submit" variant="secondary">{{ t('infra.common.search') }}</BaseButton>
-          <BaseButton type="button" variant="ghost" @click="clearFilters">{{ t('infra.common.clear') }}</BaseButton>
-        </div>
-      </div>
-    </form>
+    <ErrorState
+      v-if="error"
+      :title="t('infra.pki.auditLoadFailed')"
+      :message="error"
+      compact
+      @retry="$emit('search')"
+    />
+    <SkeletonList v-if="loading && !events.length" variant="rows" :count="3" :label="t('infra.pki.loadingLabel')" />
 
-    <ResourceList v-if="events.length" class="audit-list" :aria-label="t('infra.pki.auditSectionAria')">
-      <ResourceRow
-        v-for="event in events"
-        :key="event.id"
-        data-test="event-row"
-        class="audit-row"
-      >
-        <template #title>
-          <strong class="audit-row__title">{{ eventTypeLabel(event.type) }}</strong>
-        </template>
-        <template #badges>
-          <PkiStatusBadge
-            :status="event.result === 'failed' || event.result === 'rejected' ? 'failed' : 'succeeded'"
-            :label="eventResultLabel(event.result)"
-          />
-        </template>
-        <template #subtitle>
-          <span class="audit-row__object" :title="event.object_label || ''">{{ event.object_label || event.object_type_label || '—' }}</span>
-          <span v-if="reasonLabel(event.reason)" class="audit-row__reason"> · {{ reasonLabel(event.reason) }}</span>
-        </template>
-        <template #meta>
-          <span class="audit-row__source">{{ sourceLabel(event.source) }}<template v-if="event.operator_id"> · {{ event.operator_id }}</template></span>
-          <time class="audit-row__time">{{ formatDate(event.occurred_at) }}</time>
-        </template>
-      </ResourceRow>
-    </ResourceList>
+    <ul v-if="events.length" class="audit-list" :aria-label="t('infra.pki.auditSectionAria')" :aria-busy="loading">
+      <li v-for="event in events" :key="event.id" data-test="event-row">
+        <details>
+          <summary>
+            <strong>{{ eventTypeLabel(event.type) }}</strong>
+            <PkiStatusBadge :status="event.result" :label="eventResultLabel(event.result)" />
+            <span class="audit-row__object">{{ event.object_label || event.object_type_label || '—' }}</span>
+            <span class="audit-row__source">{{ sourceLabel(event.source) }}<template v-if="event.operator_id"> · {{ event.operator_id }}</template></span>
+            <time class="audit-row__time">{{ formatDate(event.occurred_at) }}</time>
+            <span class="i-ph-caret-down" aria-hidden="true"></span>
+          </summary>
+          <dl>
+            <template v-if="event.reason">
+              <dt>{{ t('infra.pki.actionDialogReasonLabel') }}</dt>
+              <dd>{{ reasonLabel(event.reason) }}</dd>
+            </template>
+            <template v-if="event.object_id">
+              <dt>{{ event.object_type_label || t('infra.pki.relatedObjectFallback') }} ID</dt>
+              <dd><code>{{ event.object_id }}</code></dd>
+            </template>
+            <dt>{{ t('infra.pki.auditSectionTitle') }} ID</dt>
+            <dd><code>{{ event.id }}</code></dd>
+          </dl>
+        </details>
+      </li>
+    </ul>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       compact
-      illustration="logs"
-      :title="t('infra.pki.auditEmpty')"
+      :illustration="filtered ? 'search' : 'logs'"
+      :title="t(filtered ? 'infra.pki.auditEmpty' : 'infra.pki.auditNone')"
       description=""
-    />
+    >
+      <template v-if="filtered" #action>
+        <BaseButton variant="secondary" @click="reset">{{ t('infra.common.clearFilters') }}</BaseButton>
+      </template>
+    </EmptyState>
 
     <ListPagination
       v-if="total > pageSize"
@@ -100,38 +75,69 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import EmptyState from '../base/EmptyState.vue'
-import ResourceList from '../base/ResourceList.vue'
-import ResourceRow from '../base/ResourceRow.vue'
+import ErrorState from '../base/ErrorState.vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
+import SkeletonList from '../base/SkeletonList.vue'
 import ListPagination from '../common/ListPagination.vue'
+import InfraFilterFields from '../certs/InfraFilterFields.vue'
+import { buildFilterChips, filterPunctuation } from '../certs/infraFilters'
 import PkiStatusBadge from './PkiStatusBadge.vue'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
   events: { type: Array, default: () => [] },
+  identities: { type: Array, default: () => [] },
   filters: { type: Object, required: true },
+  query: { type: String, default: '' },
+  choices: { type: Object, required: true },
+  loading: Boolean,
+  error: { type: String, default: '' },
   page: { type: Number, default: 1 },
   pageSize: { type: Number, default: 5 },
   total: { type: Number, default: 0 },
   formatDate: { type: Function, required: true },
-  eventTypeLabel: { type: Function, default: (type) => type || '—' },
-  eventResultLabel: { type: Function, default: (result) => result || '—' },
-  sourceLabel: { type: Function, default: (source) => source || '—' },
-  reasonLabel: { type: Function, default: (reason) => reason || '' },
-  hideHeader: { type: Boolean, default: false },
+  eventTypeLabel: { type: Function, required: true },
+  eventResultLabel: { type: Function, required: true },
+  sourceLabel: { type: Function, required: true },
+  reasonLabel: { type: Function, required: true }
 })
 
-const emit = defineEmits(['search', 'update:page', 'update:filters'])
-const { t } = useI18n()
+const emit = defineEmits(['search', 'update:query', 'update:page', 'update:filters'])
+const { locale, t } = useI18n()
 
-function update(key, value) {
+function options(key, label) {
+  const values = new Set([...props.choices[key], props.filters[key]])
+  return [...values].filter(Boolean).map(value => ({ value, label: label(value) }))
+}
+
+const fields = computed(() => {
+  const identities = props.identities.map(row => ({ value: row.id, label: row.ownerTitle + ' · ' + row.id }))
+  const all = { label: t('infra.common.all'), value: '' }
+  return [
+    { key: 'identity_id', label: t('infra.pki.auditFilterIdentity'), options: [all, ...identities] },
+    { key: 'type', label: t('infra.pki.auditFilterType'), options: [all, ...options('type', props.eventTypeLabel)] },
+    { key: 'source', label: t('infra.pki.auditFilterSource'), options: [all, ...options('source', props.sourceLabel)] },
+    { key: 'result', label: t('infra.pki.auditFilterResult'), options: [all, ...options('result', props.eventResultLabel)] }
+  ]
+})
+
+const chips = computed(() => buildFilterChips(fields.value, props.filters, filterPunctuation(locale.value)))
+const filtered = computed(() => Boolean(props.query.trim() || chips.value.length))
+
+function update({ key, value }) {
   emit('update:filters', { ...props.filters, [key]: value })
 }
 
 function clearFilters() {
-  emit('update:filters', { type: '', identity_id: '', source: '', result: '' })
-  emit('search')
+  if (chips.value.length) emit('update:filters', { type: '', identity_id: '', source: '', result: '' })
+}
+
+function reset() {
+  emit('update:query', '')
+  clearFilters()
 }
 </script>
 
@@ -139,113 +145,62 @@ function clearFilters() {
 .audit-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.audit-panel__eyebrow {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  margin-bottom: 0.2rem;
-}
-
-.audit-panel__head h2 {
-  margin: 0 0 0.25rem;
-  color: var(--color-text-primary);
-  font-size: var(--text-lg);
-}
-
-.audit-panel__head p {
-  margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.audit-toolbar__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
   gap: var(--space-3);
-  align-items: end;
-}
-
-.audit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
   min-width: 0;
 }
 
-.audit-field__label {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.audit-field__input {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 2.5rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control);
+.audit-list {
+  margin: 0;
+  padding: 0 var(--space-4);
+  list-style: none;
   background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  padding: 0.5rem 0.75rem;
-  font: inherit;
-  font-size: var(--text-sm);
-  transition: border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
 }
 
-.audit-field__input:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.audit-field__input::placeholder {
-  color: var(--color-text-muted);
-}
-
-.audit-toolbar__actions {
-  display: flex;
+.audit-list li + li { border-top: 1px solid var(--color-border-subtle); }
+.audit-list summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(5rem, .75fr) minmax(0, 1.3fr) minmax(0, 1fr) auto 1rem;
+  gap: var(--space-3);
   align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  padding-bottom: 1px;
-}
-
-.audit-row__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-primary);
+  min-height: 4rem;
+  padding-block: var(--space-2);
   font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  list-style: none;
 }
 
-.audit-row__source,
-.audit-row__time {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  white-space: nowrap;
+.audit-list summary:hover strong { color: var(--color-primary); }
+.audit-list summary::-webkit-details-marker { display: none; }
+.audit-list summary strong { color: var(--color-text-primary); font-weight: var(--font-semibold); }
+.audit-list details[open] .i-ph-caret-down { transform: rotate(180deg); }
+.audit-row__time { font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.audit-list dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
-@media (max-width: 680px) {
-  .audit-toolbar__grid {
-    grid-template-columns: 1fr;
-  }
+.audit-list dd { color: var(--color-text-primary); margin: 0; overflow-wrap: anywhere; }
+.audit-list code { font-size: var(--text-xs); }
 
-  .audit-toolbar__actions {
-    width: 100%;
+@media (max-width: 800px) {
+  .audit-list { padding-inline: var(--space-3); }
+  .audit-list summary {
+    grid-template-columns: minmax(0, 1fr) auto 1rem;
+    gap: var(--space-1-5) var(--space-2);
+    padding-block: var(--space-3);
   }
-
-  .audit-toolbar__actions :deep(.btn) {
-    flex: 1 1 auto;
-    min-height: 2.35rem;
-    justify-content: center;
-  }
+  .audit-list .i-ph-caret-down { grid-area: 1 / 3; }
+  .audit-row__object { grid-area: 2 / 1 / auto / -1; }
+  .audit-row__time { grid-area: 3 / 2 / auto / 4; justify-self: end; }
+  .audit-row__source { grid-area: 3 / 1; font-size: var(--text-xs); }
+  .audit-list dl { grid-template-columns: fit-content(38%) minmax(0, 1fr); gap: var(--space-2); }
 }
 </style>

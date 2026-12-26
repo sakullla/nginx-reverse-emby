@@ -31,6 +31,34 @@ afterEach(() => {
 })
 
 describe('BaseSelect', () => {
+  it('matches typed prefixes, skips disabled choices and ignores composition keys', async () => {
+    const w = mountSelect({
+      options: [
+        { value: 'bg', label: 'Bergen' },
+        { value: 'bn', label: 'Berlin', disabled: true },
+        { value: 'ba', label: 'Basel' },
+        { value: 'bc', label: 'Barcelona' }
+      ]
+    })
+    const trigger = w.get('button')
+    await trigger.trigger('keydown', { key: 'b', isComposing: true })
+    expect(getSelectListbox(trigger)).toBeNull()
+    await trigger.trigger('keydown', { key: 'b' })
+    const list = getSelectListbox(trigger)
+    const active = () => document.getElementById(list.getAttribute('aria-activedescendant')).textContent.trim()
+    expect(active()).toBe('Bergen')
+    for (const key of ['b', 'a', 'r']) {
+      list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      await nextTick()
+      if (key === 'b') expect(active()).toBe('Basel')
+    }
+    expect(active()).toBe('Barcelona')
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(trigger.element)
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+
   it('shows the selected label and picks an option with the mouse (teleported by default)', async () => {
     const w = mountSelect()
     const trigger = w.get('button[aria-label="排序字段"]')

@@ -1,20 +1,20 @@
 <template>
-  <div class="filter-toolbar" data-testid="filter-toolbar">
+  <div class="filter-toolbar" :class="{ 'filter-toolbar--compact': compact }" data-testid="filter-toolbar">
     <div class="filter-toolbar__bar">
-      <label v-if="showSearch" class="filter-toolbar__search">
-        <span class="visually-hidden">{{ searchLabel || t('ui.filter.searchLabel') }}</span>
+      <div v-if="showSearch" class="filter-toolbar__search">
         <span class="filter-toolbar__search-icon i-ph-magnifying-glass" aria-hidden="true"></span>
         <input
           ref="searchRef"
           class="filter-toolbar__search-input"
           type="search"
-          :value="search"
-          :placeholder="searchPlaceholder || t('ui.filter.searchPlaceholder')"
+          v-model="searchValue"
+          :aria-label="searchLabel || t('ui.filter.searchLabel')"
+          :title="searchHint || searchPlaceholder || undefined"
+          :placeholder="compact && narrow ? t('ui.filter.searchLabel') : searchPlaceholder || t('ui.filter.searchPlaceholder')"
           :aria-keyshortcuts="searchShortcut || undefined"
           autocomplete="off"
           spellcheck="false"
           data-testid="filter-toolbar-search"
-          @input="emit('update:search', $event.target.value)"
           @focus="searchFocused = true"
           @blur="searchFocused = false"
           @keydown.escape="onSearchEscape"
@@ -35,7 +35,7 @@
         >
           <span class="i-ph-x" aria-hidden="true"></span>
         </button>
-      </label>
+      </div>
 
       <BaseSegmented
         v-if="segments.length"
@@ -47,6 +47,7 @@
         @update:model-value="emit('update:segment', $event)"
       />
 
+      <slot name="after-segments" />
       <div v-if="hasFilters || $slots.actions" class="filter-toolbar__tools">
         <div v-if="hasFilters" ref="popoverAnchorRef" class="filter-toolbar__filter">
           <button
@@ -54,6 +55,7 @@
             type="button"
             class="filter-toolbar__trigger"
             :class="{ 'filter-toolbar__trigger--active': activeCount > 0, 'filter-toolbar__trigger--open': open }"
+            :title="compact ? filterLabel || t('ui.filter.button') : undefined"
             :aria-expanded="open ? 'true' : 'false'"
             :aria-controls="open ? panelId : undefined"
             aria-haspopup="dialog"
@@ -61,7 +63,7 @@
             @click="toggle"
           >
             <span class="i-ph-funnel-simple" aria-hidden="true"></span>
-            <span>{{ filterLabel || t('ui.filter.button') }}</span>
+            <span :class="{ 'visually-hidden': compact && narrow }">{{ filterLabel || t('ui.filter.button') }}</span>
             <span v-if="activeCount > 0" class="filter-toolbar__count" :aria-label="t('ui.filter.activeCount', { count: activeCount })">{{ activeCount }}</span>
           </button>
 
@@ -86,7 +88,7 @@
                 data-testid="filter-toolbar-clear"
                 @click="emit('clear-all')"
               >{{ t('ui.filter.clearAll') }}</button>
-              <button type="button" class="btn btn--primary btn--sm" data-testid="filter-toolbar-done" @click="close(true)">{{ t('ui.filter.done') }}</button>
+              <button type="button" class="btn btn--primary btn--sm" data-testid="filter-toolbar-done" @click="finish">{{ t('ui.filter.done') }}</button>
             </div>
           </div>
         </div>
@@ -94,9 +96,9 @@
       </div>
     </div>
 
-    <ul v-if="chips.length" class="filter-toolbar__chips" :aria-label="t('ui.filter.activeLabel')" data-testid="filter-toolbar-chips">
+    <ul v-if="chips.length || $slots.summary" class="filter-toolbar__chips" :aria-label="t('ui.filter.activeLabel')" data-testid="filter-toolbar-chips">
       <li v-for="chip in chips" :key="chip.key" class="filter-toolbar__chip" :data-testid="`filter-chip-${chip.key}`">
-        <span class="filter-toolbar__chip-label">{{ chip.label }}</span>
+        <span class="filter-toolbar__chip-label" :title="chip.label">{{ chip.label }}</span>
         <button
           type="button"
           class="filter-toolbar__chip-remove"
@@ -106,7 +108,8 @@
           <span class="i-ph-x" aria-hidden="true"></span>
         </button>
       </li>
-      <li v-if="chips.length > 1">
+      <li v-if="$slots.summary" class="filter-toolbar__summary"><slot name="summary" /></li>
+      <li v-else-if="chips.length > 1">
         <button type="button" class="filter-toolbar__clear-all" data-testid="filter-toolbar-chips-clear" @click="emit('clear-all')">
           {{ t('ui.filter.clearAll') }}
         </button>
@@ -131,7 +134,7 @@
           data-testid="filter-toolbar-clear"
           @click="emit('clear-all')"
         >{{ t('ui.filter.clearAll') }}</button>
-        <button type="button" class="btn btn--primary" data-testid="filter-toolbar-done" @click="close(true)">{{ t('ui.filter.done') }}</button>
+        <button type="button" class="btn btn--primary" data-testid="filter-toolbar-done" @click="finish">{{ t('ui.filter.done') }}</button>
       </template>
     </BaseDrawer>
   </div>
@@ -151,7 +154,9 @@ import BaseSegmented from './BaseSegmented.vue'
 const props = defineProps({
   search: { type: String, default: '' },
   showSearch: { type: Boolean, default: true },
+  compact: { type: Boolean, default: false },
   searchPlaceholder: { type: String, default: '' },
+  searchHint: { type: String, default: '' },
   searchLabel: { type: String, default: '' },
   searchShortcut: { type: String, default: '' },
   segment: { type: [String, Number], default: '' },
@@ -163,7 +168,8 @@ const props = defineProps({
   filterCount: { type: Number, default: null },
   filterLabel: { type: String, default: '' },
   filterTitle: { type: String, default: '' },
-  // 'auto' follows the viewport (drawer at ≤ 640px), or force one mode.
+  beforeDone: { type: Function, default: null },
+  // 'auto' uses a drawer on narrow or short screens.
   mode: {
     type: String,
     default: 'auto',
@@ -186,15 +192,20 @@ const triggerRef = ref(null)
 const panelRef = ref(null)
 const popoverAnchorRef = ref(null)
 const searchRef = ref(null)
+const searchValue = computed({
+  get: () => props.search,
+  set: value => emit('update:search', value)
+})
 const searchFocused = ref(false)
 const narrow = ref(false)
+const shortScreen = ref(false)
 let media = null
 
 const hasFilters = computed(() => Boolean(slots.filters))
 const activeCount = computed(() => (props.filterCount == null ? props.chips.length : props.filterCount))
 const resolvedMode = computed(() => {
   if (props.mode !== 'auto') return props.mode
-  return narrow.value ? 'drawer' : 'popover'
+  return narrow.value || shortScreen.value ? 'drawer' : 'popover'
 })
 
 function onMediaChange(event) {
@@ -216,6 +227,9 @@ function onDocumentPointerDown(event) {
 
 async function openPanel() {
   if (open.value) return
+  // Decide on open so the virtual keyboard cannot remount the filter
+  // form while the user is editing it.
+  shortScreen.value = Boolean(window.matchMedia?.('(max-height: 640px), (max-width: 1024px) and (max-height: 795px)')?.matches)
   open.value = true
   emit('open')
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
@@ -234,6 +248,10 @@ async function close(restoreFocus = false) {
   }
 }
 
+function finish() {
+  if (props.beforeDone?.() !== false) close(true)
+}
+
 function toggle() {
   if (open.value) close(true)
   else openPanel()
@@ -245,7 +263,8 @@ function clearSearch() {
 }
 
 function onSearchEscape(event) {
-  if (!props.search) return
+  if (event.isComposing || event.keyCode === 229 || !props.search) return
+  event.preventDefault()
   event.stopPropagation()
   emit('update:search', '')
 }
@@ -317,6 +336,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   font: inherit;
   font-size: var(--text-sm);
   outline: none;
+  text-overflow: ellipsis;
 }
 
 .filter-toolbar__search-input::-webkit-search-cancel-button,
@@ -346,6 +366,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
 }
 
 @media (hover: none) {
+  .filter-toolbar__search-input { font-size: var(--text-md); }
   .filter-toolbar__search-kbd {
     display: none;
   }
@@ -497,6 +518,11 @@ defineExpose({ open: openPanel, close, isOpen: open })
   list-style: none;
 }
 
+.filter-toolbar__summary {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .filter-toolbar__chip {
   display: inline-flex;
   align-items: center;
@@ -504,9 +530,8 @@ defineExpose({ open: openPanel, close, isOpen: open })
   max-width: 100%;
   height: 1.75rem;
   padding: 0 var(--space-1) 0 var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -542,6 +567,12 @@ defineExpose({ open: openPanel, close, isOpen: open })
   background: var(--color-bg-hover);
 }
 
+@media (pointer: coarse) {
+  .filter-toolbar__chip { height: 2.125rem; }
+  .filter-toolbar__chip-remove { width: 1.875rem; height: 1.875rem; }
+  .filter-toolbar__search-clear { height: 2.125rem; width: 2rem; }
+}
+
 @keyframes filter-toolbar-in {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
@@ -558,8 +589,41 @@ defineExpose({ open: openPanel, close, isOpen: open })
     min-width: 0;
   }
 
+  .filter-toolbar__segments :deep(.base-segmented__item) {
+    flex-grow: 1;
+  }
+
   .filter-toolbar__tools {
     margin-left: auto;
+  }
+
+  .filter-toolbar--compact .filter-toolbar__bar,
+  .filter-toolbar--compact .filter-toolbar__tools {
+    gap: var(--space-1);
+  }
+
+  .filter-toolbar--compact .filter-toolbar__search {
+    flex: 1 1 7rem;
+    padding-left: var(--space-2-5);
+    gap: var(--space-1-5);
+  }
+
+  .filter-toolbar--compact .filter-toolbar__trigger {
+    min-width: 2.5rem;
+    justify-content: center;
+    padding: 0 var(--space-2);
+    background: transparent;
+    box-shadow: none;
+    border-color: transparent;
+    font-size: 1.125rem;
+  }
+
+  .filter-toolbar--compact .filter-toolbar__trigger--active {
+    background: var(--color-primary-50);
+  }
+
+  .filter-toolbar--compact .filter-toolbar__count {
+    display: none;
   }
 }
 </style>

@@ -4,9 +4,13 @@ import {
   daysUntil,
   findListenerReferencingServices,
   isSingleNodeCluster,
+  resolveServiceTrafficState,
+  serviceBackendLabels,
   serviceCertificateDisplay,
   serviceCycleTraffic,
   serviceClientAddress,
+  serviceListAccess,
+  serviceBackendsSummary,
   serviceConnectivityCommand,
   serviceGuidance,
   serviceCertificateRoute,
@@ -21,6 +25,34 @@ import {
 } from './servicePresenter.js'
 
 const t = (key) => key
+
+it('distinguishes missing service counters from a measured zero and honors the entry node policy', () => {
+  const report = (counters, direction = 'max') => resolveServiceTrafficState({
+    policy: { direction },
+    host_total: { rx_bytes: 5000, tx_bytes: 4000 },
+    services: [{ scope_id: '6', ...counters }]
+  }, 6)
+  expect(report({ rx_bytes: null, tx_bytes: '' }).state).toBe('no_data')
+  expect(report({ rx_bytes: 0, tx_bytes: 0 }).bucket.accounted_bytes).toBe(0)
+  expect(report({ rx_bytes: 20, tx_bytes: 35, accounted_bytes: null })).toEqual({
+    state: 'ready', nodeTotal: 5000, bucket: { rx_bytes: 20, tx_bytes: 35, accounted_bytes: 35 }
+  })
+  expect(report({ rx_bytes: 4 }).bucket).toEqual({ rx_bytes: 4, tx_bytes: null, accounted_bytes: null })
+  expect(report({ tx_bytes: 7 }, 'tx').bucket.accounted_bytes).toBe(7)
+  expect(report({ accounted_bytes: 0, rx_bytes: 10, tx_bytes: 20 }).bucket.accounted_bytes).toBe(0)
+})
+
+it('keeps IPv6 ports unambiguous and hides URL credentials and query values in backend summaries', () => {
+  const backends = [
+    { host: '2001:db8::9', port: 8096 },
+    { host: '[::1]', port: 8080 },
+    { url: 'https://demo:sample@nas.example.com/media?key=test' },
+    { plugin_provider: { provider_id: 'player', instance_id: 'local' } }
+  ]
+  expect(serviceBackendLabels({ backends }, t)).toEqual([
+    '[2001:db8::9]:8096', '[::1]:8080', 'https://…@nas.example.com/media…', 'player · local'
+  ])
+})
 
 describe('servicePresenter relay listener ownership and delete impact', () => {
   const agents = [
@@ -308,6 +340,25 @@ describe('servicePresenter dense row helpers', () => {
     expect(serviceClientAddress(port, hosts)).toMatchObject({
       copy: 'entry.example.net:8443', display: 'entry.example.net:8443 (stream.example.com)'
     })
+  })
+
+  it('offers only the port for wildcard listeners until the node reports an entry address', () => {
+    const service = { kind: 'port', entry_agent_id: 'edge', entry: { listen_host: '::', listen_port: 25565, listen_port_end: 25570 } }
+    expect(serviceListAccess(service, [])).toMatchObject({ portOnly: true, copy: '25565-25570' })
+    expect(serviceClientAddress(service, []).copy).toBe('')
+    expect(serviceListAccess(service, [{ id: 'edge', public_host: 'game.example.net' }]).copy).toBe('game.example.net:25565-25570')
+    service.entry.listen_port = 0
+    expect(serviceListAccess(service, []).copy).toBe('')
+  })
+
+  it('keeps failed targets first and removes resolved incidents from the backend summary', () => {
+    const service = { backends: [{ url: 'http://a' }, { url: 'http://b' }], health: { healthy: 1, unhealthy: 1 } }
+    const label = (key, { count } = {}) => key.split('.').at(-1) + ' ' + count
+    expect(serviceBackendsSummary(service, label)).toBe('failedCount 1 · healthyCount 1')
+    service.health = { healthy: 2 }
+    expect(serviceBackendsSummary(service, label)).toBe('healthyCount 2')
+    service.health = { unknown: 2 }
+    expect(serviceBackendsSummary(service, label)).toBe('unknownCount 2')
   })
 
   it('keeps confirmation, config, certificate and offline states separate', () => {

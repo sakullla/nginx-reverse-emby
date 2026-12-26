@@ -130,8 +130,9 @@ describe('PluginMarketplacePage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('插件市场')
-    expect(wrapper.find('.page-header__description').text()).toContain('部署')
-    expect(wrapper.find('.page-header__description').text()).toContain('发布')
+    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('部署')
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('发布')
     expect(wrapper.find('.back-link').attributes('href')).toBe('/plugins')
     expect(wrapper.find('a[href="/plugins/repositories"]').exists()).toBe(false)
     const repoButton = wrapper.get('[data-test="marketplace-repositories"]')
@@ -139,7 +140,7 @@ describe('PluginMarketplacePage', () => {
     expect(repoButton.text()).toBe('插件仓库')
     expect(wrapper.find('.page-header__actions [data-test="marketplace-repositories"]').exists()).toBe(true)
     expect(repoButton.classes()).toContain('btn--secondary')
-    expect(wrapper.get('[data-test="marketplace-catalog-refresh"]').text()).toBe('更新')
+    expect(wrapper.get('[data-test="marketplace-catalog-refresh"]').attributes('aria-label')).toContain('更新')
     expect(wrapper.get('[data-test="marketplace-catalog-updated-at"]').text()).toBe('尚未更新')
   })
 
@@ -257,8 +258,7 @@ describe('PluginMarketplacePage', () => {
     expect(inspect.get('[data-test="marketplace-inspect-version"]').text()).toBe('1.2.0')
     expect(inspect.text()).toContain('未安装')
     expect(inspect.text()).toContain('非官方来源')
-    expect(inspect.text()).toContain('安装后把插件部署到一个节点即可在该节点上使用。')
-    expect(inspect.get('[data-test="marketplace-inspect-next"]').text()).toContain('下一步：部署到一个节点')
+    expect(inspect.get('[data-test="marketplace-inspect-next"]').text()).toContain('选择部署节点')
     expect(inspect.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
     expect(inspect.get('[data-test="marketplace-inspect-close"]').text()).toBe('关闭')
     expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').text()).toBe('独立详情页')
@@ -272,9 +272,27 @@ describe('PluginMarketplacePage', () => {
     expect(confirm.find('.modal-title').text()).toBe('确认安装插件')
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(false)
     expect(confirm.text()).toContain('http.inspect')
-    expect(confirm.text()).toContain('确认即同意授予上列能力')
+    expect(confirm.text()).toContain('确认前请核对来源、签名和授权范围')
     expect(wrapper.find('h1').text()).toBe('插件市场')
     expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('keeps permission errors in the preview and lets users retry without submitting', async () => {
+    mocks.fetchPluginPackageDetail.mockRejectedValueOnce(new Error('request timed out'))
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get(`[data-test="marketplace-package-${entry.id}"]`).trigger('click')
+    const preview = wrapper.get('[data-test="marketplace-inspect-modal"]')
+    await preview.get('[data-test="marketplace-inspect-permissions"]').trigger('click')
+    await flushPromises()
+    expect(preview.get('[role="alert"]').text()).toContain('读取插件包超时')
+    expect(messageStore.state.messages).toHaveLength(0)
+    expect(preview.find('.permission-review .permission-list').exists()).toBe(false)
+    await preview.get('[data-test="marketplace-inspect-permissions"]').trigger('click')
+    await flushPromises()
+    expect(preview.find('[role="alert"]').exists()).toBe(false)
+    expect(preview.get('.permission-review .permission-list').text()).toContain('http.inspect')
+    expect(mocks.installPlugin).not.toHaveBeenCalled()
   })
 
   it('keeps install, update and open on the card from opening the inspect modal', async () => {
@@ -298,8 +316,8 @@ describe('PluginMarketplacePage', () => {
     await action.trigger('click')
     expect(wrapper.find('.modal-title').text()).toBe('确认安装插件')
     const loading = wrapper.get('[data-test="marketplace-detail-loading"]')
-    expect(loading.text()).toContain('正在连接市场源')
-    expect(loading.text()).toContain('下载签名包')
+    expect(loading.text()).toContain('正在准备签名包')
+    expect(loading.get('[role="progressbar"]').attributes('aria-label')).toContain('正在准备签名包')
     expect(loading.text()).toContain('已等待 0 秒')
     expect(loading.find('[role="progressbar"]').exists()).toBe(true)
     expect(buttonByText(wrapper, '下载中…').attributes('disabled')).toBeDefined()
@@ -322,7 +340,7 @@ describe('PluginMarketplacePage', () => {
     await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
     await vi.advanceTimersByTimeAsync(2000)
     const loading = wrapper.get('[data-test="marketplace-detail-loading"]')
-    expect(loading.text()).toContain('正在下载签名包（约 12 MB）')
+    expect(loading.text()).toContain('正在准备签名包（约 12 MB）')
     expect(loading.text()).toContain('已等待 2 秒')
     expect(loading.text()).toContain('校验完整性')
     resolveDetail(packageDetail)
@@ -475,7 +493,7 @@ describe('PluginMarketplacePage', () => {
     await flushPromises()
     const action = wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`)
     expect(action.text()).toBe('更新')
-    expect(wrapper.get('[data-test="marketplace-catalog-refresh"]').text()).toBe('更新')
+    expect(wrapper.get('[data-test="marketplace-catalog-refresh"]').attributes('aria-label')).toContain('更新')
     await action.trigger('click')
     await flushPromises()
     expect(wrapper.find('.modal-title').text()).toBe('确认升级插件')
@@ -559,6 +577,27 @@ describe('PluginMarketplacePage', () => {
     await flushPromises()
     expect(mocks.upgradePlugin).toHaveBeenCalledTimes(1)
     expect(mocks.push).toHaveBeenCalledWith(`/plugins/${encodeURIComponent(entry.id)}`)
+  })
+
+  it('allows a pending status check to be cancelled without locking the next package', async () => {
+    const helper = { ...entry, id: 'other.plugin', name: 'Other' }
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [entry, helper] })
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, pending_operation_id: 'op-upgrade', pending_kind: 'upgrade' }])
+    const wrapper = mountPage()
+    await flushPromises()
+    let release
+    mocks.fetchPlugins.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+    await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+    await wrapper.get('[data-test="marketplace-pending-refresh"]').trigger('click')
+    await buttonByText(wrapper, '关闭').trigger('click')
+    await wrapper.get('[data-test="marketplace-card-action-other.plugin"]').trigger('click')
+    await flushPromises()
+    const submit = wrapper.get('[data-test="marketplace-confirm-submit"]')
+    expect(submit.attributes('disabled')).toBeUndefined()
+    release([{ plugin_id: helper.id, pending_operation_id: 'stale' }])
+    await flushPromises()
+    expect(wrapper.find('[data-test="marketplace-pending-status"]').exists()).toBe(false)
+    expect(submit.text()).toBe('确认安装')
   })
 
   it('does not infer the cause of a conflict from another plugin being busy', async () => {
@@ -994,40 +1033,42 @@ describe('PluginMarketplacePage', () => {
     expect(confirm.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
 
-  it('advances download progress steps dynamically across connect, download, verify, and permissions phases', async () => {
+  it('keeps preparation indeterminate and ignores a cancelled package that resolves after the next one', async () => {
     vi.useFakeTimers()
-    let resolveDetail
-    mocks.fetchPluginPackageDetail.mockReturnValue(new Promise((resolve) => { resolveDetail = resolve }))
-
+    const next = { ...entry, id: 'other', name: 'Other' }
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [entry, next] })
+    let resolveFirst
+    mocks.fetchPluginPackageDetail
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ ...packageDetail, permissions: ['dns.manage'] })
     const wrapper = mountPage()
-    await flushPromises()
-    await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+    try {
+      await flushPromises()
+      await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+      await vi.advanceTimersByTimeAsync(10000)
+      const waiting = wrapper.get('[data-test="marketplace-detail-loading"]')
+      expect(waiting.text()).toContain('已等待 10 秒')
+      expect(waiting.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
+      expect(wrapper.get('[data-test="marketplace-confirm-submit"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('.permission-list').exists()).toBe(false)
 
-    const stepStatus = (id) => wrapper.get(`[data-test="marketplace-download-steps"] [data-step="${id}"]`).attributes('data-step-status')
-
-    expect(stepStatus('connect')).toBe('current')
-    expect(stepStatus('download')).toBe('pending')
-
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(stepStatus('connect')).toBe('done')
-    expect(stepStatus('download')).toBe('current')
-    expect(stepStatus('verify')).toBe('pending')
-
-    await vi.advanceTimersByTimeAsync(4000)
-    expect(stepStatus('connect')).toBe('done')
-    expect(stepStatus('download')).toBe('done')
-    expect(stepStatus('verify')).toBe('current')
-    expect(wrapper.get('[data-test="marketplace-detail-loading"]').text()).toContain('正在校验签名与完整性')
-
-    await vi.advanceTimersByTimeAsync(4000)
-    expect(stepStatus('verify')).toBe('done')
-    expect(stepStatus('permissions')).toBe('current')
-    expect(wrapper.get('[data-test="marketplace-detail-loading"]').text()).toContain('正在解析所需权限')
-
-    resolveDetail(packageDetail)
-    await flushPromises()
-    vi.useRealTimers()
-    wrapper.unmount()
+      await buttonByText(wrapper, '取消').trigger('click')
+      await wrapper.get('[data-test="marketplace-card-action-other"]').trigger('click')
+      await flushPromises()
+      expect(mocks.fetchPluginPackageDetail).toHaveBeenCalledTimes(2)
+      expect(wrapper.get('.permission-list').text()).toContain('dns.manage')
+      resolveFirst(packageDetail)
+      await flushPromises()
+      expect(wrapper.get('.permission-list').text()).not.toContain('http.inspect')
+      await buttonByText(wrapper, '确认安装').trigger('click')
+      await flushPromises()
+      expect(mocks.installPlugin).toHaveBeenCalledWith(expect.objectContaining({
+        plugin_id: next.id, confirmed_permissions: ['dns.manage']
+      }))
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
   })
 
   it('renders Chinese permission descriptions and clean BEM footer actions in PluginMarketplaceInspectModal', () => {
@@ -1103,6 +1144,7 @@ describe('PluginMarketplacePage', () => {
     expect(packageItems(wrapper)).toHaveLength(1)
     expect(wrapper.find('[data-test="marketplace-package-official.waf"]').exists()).toBe(true)
     expect(routeState.query).toEqual({ category: 'security' })
+    expect(statusCount(wrapper, 'all')).toBe('1')
 
     await wrapper.get('[data-testid="filter-chip-category"] button').trigger('click')
     expect(packageItems(wrapper)).toHaveLength(2)

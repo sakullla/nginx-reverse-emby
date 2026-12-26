@@ -3,8 +3,8 @@ export default {
   help: {
     tabsAria: '帮助分类',
     tabs: {
-      quickstart: '当前页面与上手',
-      glossary: '新手概念词典',
+      quickstart: '当前页面',
+      glossary: '概念词典',
       troubleshooting: '故障排查'
     },
     glossaryTitle: '核心概念一目了然',

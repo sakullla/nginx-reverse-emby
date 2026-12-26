@@ -1,9 +1,13 @@
 <template>
   <button
     v-if="canCopy"
+    v-bind="$attrs"
+    ref="button"
     type="button"
-    class="copy-button"
-    :class="[`copy-button--${size}`, { 'copy-button--copied': copied }]"
+    :class="[
+      showLabel ? 'btn btn--secondary btn--sm' : ['copy-button', `copy-button--${size}`],
+      { 'copy-button--copied': copied }
+    ]"
     :title="buttonTitle"
     :aria-label="buttonTitle"
     :disabled="disabled"
@@ -11,50 +15,47 @@
     @keydown.enter.stop
     @keydown.space.stop
   >
-    <svg
-      v-if="copied"
-      class="copy-button__icon"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2.2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-    <svg
-      v-else
-      class="copy-button__icon"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.9"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-    </svg>
+    <span :class="copied ? 'i-ph-check-bold' : 'i-ph-copy'" class="copy-button__icon" aria-hidden="true"></span>
+    <span v-if="showLabel">{{ buttonTitle }}</span>
   </button>
+  <BaseModal
+    v-if="manual && state === 'error'"
+    :model-value="true"
+    :title="t('ui.copy.errorTitle')"
+    :subtitle="errorMessage || t('ui.copy.manual')"
+    size="sm"
+    fit-content-on-mobile
+    @update:model-value="reset"
+  >
+    <textarea
+      ref="manualField"
+      class="copy-button__manual"
+      rows="3"
+      :value="normalizedValue"
+      :aria-label="label || t('ui.copy.copy')"
+      readonly
+      spellcheck="false"
+      @focus="$event.target.select()"
+      @click.stop="$event.target.select()"
+    ></textarea>
+  </BaseModal>
 </template>
 
 <script setup>
-import { computed, onUnmounted, ref } from 'vue'
-import { copyText, isCopyableText } from '../../utils/clipboard.js'
+import { computed, nextTick, ref } from 'vue'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
+import { useI18n } from '../../i18n'
 import { messageStore } from '../../stores/messages.js'
+import BaseModal from '../base/BaseModal.vue'
+
+defineOptions({ inheritAttrs: false })
 
 const props = defineProps({
   value: { type: [String, Number], default: '' },
-  label: { type: String, default: '复制' },
+  label: { type: String, default: '' },
+  showLabel: { type: Boolean, default: false },
   successMessage: { type: String, default: '' },
-  errorMessage: { type: String, default: '复制失败，请手动复制' },
+  errorMessage: { type: String, default: '' },
   size: {
     type: String,
     default: 'xs',
@@ -62,51 +63,37 @@ const props = defineProps({
   },
   disabled: { type: Boolean, default: false }
 })
-
 const emit = defineEmits(['copied', 'error'])
-
-const copied = ref(false)
-let resetTimer = null
-
-const normalizedValue = computed(() => {
-  if (props.value === null || props.value === undefined) return ''
-  return String(props.value).trim()
-})
-
-const canCopy = computed(() => isCopyableText(normalizedValue.value))
-
-const buttonTitle = computed(() => (copied.value ? '已复制' : props.label || '复制'))
-
-function clearResetTimer() {
-  if (resetTimer) {
-    clearTimeout(resetTimer)
-    resetTimer = null
-  }
-}
+const { t, isChinese } = useI18n()
+const button = ref(null)
+const manualField = ref(null)
+const manual = ref(false)
+const normalizedValue = computed(() => String(props.value ?? '').trim())
+const { copyable: canCopy, state, copy, reset } = useCopyFeedback(normalizedValue)
+const copied = computed(() => state.value === 'copied')
+const buttonTitle = computed(() => copied.value ? t('ui.copy.copied') : props.label || t('ui.copy.copy'))
 
 async function handleCopy() {
-  if (props.disabled || !canCopy.value) return
-  const text = normalizedValue.value
-  const result = await copyText(text)
+  if (props.disabled) return
+  const result = await copy()
+  if (!result || result.value !== normalizedValue.value) return
   if (result.ok) {
-    copied.value = true
-    clearResetTimer()
-    resetTimer = setTimeout(() => {
-      copied.value = false
-      resetTimer = null
-    }, 1600)
-    messageStore.success(props.successMessage || '已复制到剪贴板')
-    emit('copied', text)
+    messageStore.success(props.successMessage || t('common.copiedToClipboard'))
+    emit('copied', result.value)
     return
   }
-  const message = result.error || props.errorMessage
-  messageStore.error(message, '复制失败')
+  const message = props.errorMessage || (isChinese.value && result.error) || t('ui.copy.failed')
   emit('error', message)
+  // A delayed permission response must not steal focus from a new task.
+  manual.value = button.value?.isConnected && [document.body, button.value].includes(document.activeElement)
+  if (!manual.value) {
+    messageStore.error(message, t('ui.copy.errorTitle'))
+    return
+  }
+  await nextTick()
+  manualField.value?.focus({ preventScroll: true })
+  manualField.value?.select()
 }
-
-onUnmounted(() => {
-  clearResetTimer()
-})
 </script>
 
 <style scoped>
@@ -140,6 +127,21 @@ onUnmounted(() => {
 .copy-button__icon {
   display: block;
   flex-shrink: 0;
+  font-size: 0.94rem;
+}
+
+.copy-button__manual {
+  display: block;
+  box-sizing: border-box;
+  padding: var(--space-3);
+  width: 100%;
+  border-radius: var(--radius-md);
+  resize: vertical;
+  border: 1px solid var(--color-border-default);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-subtle);
+  font: var(--text-sm)/1.55 var(--font-mono);
+  overflow-wrap: anywhere;
 }
 
 .copy-button:hover:not(:disabled) {
@@ -169,6 +171,7 @@ onUnmounted(() => {
 }
 
 @media (pointer: coarse) {
+  .copy-button__manual { font-size: 1rem; }
   .copy-button--xs {
     width: 30px;
     height: 30px;

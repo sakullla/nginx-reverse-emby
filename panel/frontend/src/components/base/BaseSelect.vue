@@ -30,6 +30,7 @@
       <span
         class="base-select__value"
         :class="{ 'base-select__value--placeholder': selectedIndex < 0 }"
+        :title="selectedLabel"
       >{{ selectedLabel }}</span>
       <svg class="base-select__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <polyline points="6 9 12 15 18 9" />
@@ -97,7 +98,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
+import { getViewportBounds } from '../../composables/useOverlayViewport'
 import { locale } from '../../i18n'
 import { translateZhText } from '../../i18n/domTranslator'
 
@@ -134,6 +136,8 @@ const triggerRef = ref(null)
 const listRef = ref(null)
 
 const listId = `base-select-${useId()}`
+let typed = ''
+let typedAt = 0
 
 const normalizedModelValue = computed(() => (
   props.modelValue === undefined || props.modelValue === null ? '' : String(props.modelValue)
@@ -184,7 +188,7 @@ function updatePosition() {
   if (!props.teleport || !open.value || !triggerRef.value) return
   const rect = triggerRef.value.getBoundingClientRect()
   const viewportWidth = window.innerWidth || 1024
-  const viewportHeight = window.innerHeight || 768
+  const { top: viewportTop, bottom: viewportBottom } = getViewportBounds()
   const margin = 8
   const gap = 6
 
@@ -200,8 +204,8 @@ function updatePosition() {
 
   const measuredHeight = listEl?.getBoundingClientRect?.().height || listEl?.offsetHeight || 0
   const estimatedHeight = measuredHeight > 0 ? measuredHeight : Math.min(props.options.length * 36 + 12, 256)
-  const spaceBelow = viewportHeight - rect.bottom - gap - margin
-  const spaceAbove = rect.top - gap - margin
+  const spaceBelow = viewportBottom - rect.bottom - gap - margin
+  const spaceAbove = rect.top - viewportTop - gap - margin
   const placeAbove = spaceBelow < Math.min(estimatedHeight, 200) && spaceAbove > spaceBelow
 
   placedAbove.value = placeAbove
@@ -219,7 +223,7 @@ function updatePosition() {
 
   if (placeAbove) {
     const maxHeight = Math.max(120, Math.min(256, spaceAbove))
-    const bottom = Math.max(margin, viewportHeight - rect.top + gap)
+    const bottom = Math.max(window.innerHeight - viewportBottom + margin, window.innerHeight - rect.top + gap)
     listStyle.value = {
       ...baseStyle,
       top: 'auto',
@@ -231,7 +235,7 @@ function updatePosition() {
 
   const maxHeight = Math.max(120, Math.min(256, spaceBelow))
   const effectiveHeight = Math.min(estimatedHeight, maxHeight)
-  const top = clamp(rect.bottom + gap, margin, Math.max(margin, viewportHeight - margin - effectiveHeight))
+  const top = clamp(rect.bottom + gap, viewportTop + margin, Math.max(viewportTop + margin, viewportBottom - margin - effectiveHeight))
   listStyle.value = {
     ...baseStyle,
     top: `${Math.round(top)}px`,
@@ -240,18 +244,20 @@ function updatePosition() {
   }
 }
 
-async function openList() {
+async function openList(initialIndex = -1) {
   if (props.disabled || !props.options.length) return
   open.value = true
   const currentSelected = selectedIndex.value
-  if (currentSelected >= 0 && !props.options[currentSelected]?.disabled) {
+  if (initialIndex >= 0) {
+    activeIndex.value = initialIndex
+  } else if (currentSelected >= 0 && !props.options[currentSelected]?.disabled) {
     activeIndex.value = currentSelected
   } else {
     activeIndex.value = findFirstEnabledIndex()
   }
   await nextTick()
   updatePosition()
-  listRef.value?.focus?.()
+  listRef.value?.focus({ preventScroll: true })
   scrollActiveIntoView()
   if (props.teleport && typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => updatePosition())
@@ -260,10 +266,11 @@ async function openList() {
 
 function closeList({ focusTrigger = false } = {}) {
   if (!open.value) return
+  typed = ''
   open.value = false
   activeIndex.value = -1
   placedAbove.value = false
-  if (focusTrigger) triggerRef.value?.focus?.()
+  if (focusTrigger) triggerRef.value?.focus({ preventScroll: true })
 }
 
 function toggle() {
@@ -290,8 +297,29 @@ function setActive(index) {
   nextTick(scrollActiveIntoView)
 }
 
+function typeAhead(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.key.length !== 1 || [' ', '/', '?'].includes(event.key)) return
+  const now = Date.now()
+  const key = event.key.toLocaleLowerCase()
+  // Repeating a single letter cycles through matches like a native select.
+  const append = typed && now - typedAt < 650 && typed !== key
+  typed = append ? typed + key : key
+  typedAt = now
+  const start = open.value ? activeIndex.value : selectedIndex.value
+  const count = props.options.length
+  for (let step = 0; step < count; step++) {
+    const index = (Math.max(0, start + (append ? 0 : 1)) + step) % count
+    const option = props.options[index]
+    if (option.disabled || !formatLabel(option.label).trim().toLocaleLowerCase().startsWith(typed)) continue
+    event.preventDefault()
+    if (open.value) setActive(index)
+    else openList(index)
+    return
+  }
+}
+
 function onTriggerKeydown(event) {
-  if (props.disabled) return
+  if (props.disabled || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   if (event.key === 'Escape' && open.value) {
     event.preventDefault()
     event.stopPropagation()
@@ -301,10 +329,13 @@ function onTriggerKeydown(event) {
   if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
     event.preventDefault()
     if (!open.value) openList()
+  } else {
+    typeAhead(event)
   }
 }
 
 function onListKeydown(event) {
+  if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   switch (event.key) {
     case 'ArrowDown':
       event.preventDefault()
@@ -335,9 +366,12 @@ function onListKeydown(event) {
       closeList({ focusTrigger: true })
       break
     case 'Tab':
-      closeList()
+      // The popup is teleported to the end of body. Resume native tab order
+      // from the trigger inside the form.
+      closeList({ focusTrigger: true })
       break
     default:
+      typeAhead(event)
       break
   }
 }
@@ -366,16 +400,22 @@ watch(
   },
 )
 
-onMounted(() => {
+watch(open, (visible, _, onCleanup) => {
+  if (!visible) return
   document.addEventListener('mousedown', handleClickOutside)
+  document.addEventListener('focusin', handleClickOutside)
+  document.addEventListener('touchstart', handleClickOutside, { passive: true })
   window.addEventListener('resize', handleResize)
   window.addEventListener('scroll', handleScroll, true)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('mousedown', handleClickOutside)
-  window.removeEventListener('resize', handleResize)
-  window.removeEventListener('scroll', handleScroll, true)
+  window.visualViewport?.addEventListener('resize', handleResize)
+  onCleanup(() => {
+    document.removeEventListener('mousedown', handleClickOutside)
+    document.removeEventListener('focusin', handleClickOutside)
+    document.removeEventListener('touchstart', handleClickOutside)
+    window.removeEventListener('resize', handleResize)
+    window.removeEventListener('scroll', handleScroll, true)
+    window.visualViewport?.removeEventListener('resize', handleResize)
+  })
 })
 </script>
 
@@ -560,6 +600,9 @@ onUnmounted(() => {
 
 .base-select__option-label {
   flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .base-select__check {
@@ -590,8 +633,8 @@ onUnmounted(() => {
   }
 }
 
-@media (max-width: 768px) {
-  .base-select__option {
+@media (max-width: 768px), (pointer: coarse) {
+  .base-select__option, .base-select__list--sm .base-select__option {
     min-height: 44px;
   }
 }

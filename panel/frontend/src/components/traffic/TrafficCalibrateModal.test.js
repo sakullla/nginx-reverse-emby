@@ -95,6 +95,28 @@ describe('TrafficCalibrateModal', () => {
     expect(wrapper.emitted('confirm')[0]).toEqual([1610612736])
   })
 
+  it('keeps invalid and unsafe quantities editable without sending a calibration', async () => {
+    const wrapper = mountModal({ visible: true, agentId: 'edge-1' })
+    const input = wrapper.get('.traffic-calibrate-modal__input')
+    for (const value of ['', '-2', 'x', '9999999999999 TiB']) {
+      await input.setValue(value)
+      await wrapper.get('.traffic-calibrate-modal__confirm').trigger('click')
+      expect(input.attributes('aria-invalid')).toBe('true')
+      expect(wrapper.get('[role="alert"]').text()).toContain('非负')
+    }
+    expect(wrapper.emitted('confirm')).toBeUndefined()
+    await input.setValue('1.5 KiB')
+    await input.trigger('keydown.enter')
+    expect(wrapper.emitted('confirm')).toEqual([[1536]])
+    expect(wrapper.emitted('update:visible')).toBeUndefined()
+    await wrapper.setProps({ saving: true })
+    await input.trigger('keydown.enter')
+    expect(wrapper.emitted('confirm')).toHaveLength(1)
+    await wrapper.setProps({ saving: false, visible: false })
+    await wrapper.setProps({ visible: true })
+    expect(wrapper.get('.traffic-calibrate-modal__input').element.value).toBe('')
+  })
+
   it('emits update:visible false on cancel', async () => {
     const wrapper = mountModal({
       visible: true,

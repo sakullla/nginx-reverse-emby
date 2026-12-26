@@ -13,6 +13,7 @@ afterEach(() => {
   wrapper = null
   messageStore.clearAll()
   document.body.innerHTML = ''
+  vi.useRealTimers()
   vi.restoreAllMocks()
   setLocale('zh-CN', { persist: false })
 })
@@ -35,7 +36,6 @@ describe('StatusMessage', () => {
     toast.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     await nextTick()
     expect(pauseSpy).toHaveBeenCalledWith(id)
-    expect(toast.querySelector('.status-message__progress').style.animationPlayState).toBe('paused')
 
     // Moving focus within the same toast does not resume timer.
     toast.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: closeBtn }))
@@ -46,11 +46,46 @@ describe('StatusMessage', () => {
     toast.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }))
     await nextTick()
     expect(resumeSpy).toHaveBeenCalledWith(id)
-    expect(toast.querySelector('.status-message__progress').style.animationPlayState).toBe('running')
 
     closeBtn.click()
     await nextTick()
     expect(messageStore.state.messages).toHaveLength(0)
+  })
+
+  it('refreshes one confirmation on repeat without resuming a hovered or focused toast', async () => {
+    vi.useFakeTimers()
+    wrapper = mount(StatusMessage, { attachTo: document.body })
+    const id = messageStore.success('已复制端口')
+    await nextTick()
+    vi.advanceTimersByTime(3600)
+    expect(messageStore.success('已复制端口')).toBe(id)
+    vi.advanceTimersByTime(3000)
+    expect(messageStore.state.messages).toHaveLength(1)
+    const toast = document.body.querySelector('[role="status"]')
+    toast.dispatchEvent(new MouseEvent('mouseenter'))
+    const close = toast.querySelector('button')
+    close.focus()
+    expect(messageStore.success('已复制端口')).toBe(id)
+    toast.dispatchEvent(new MouseEvent('mouseleave'))
+    vi.advanceTimersByTime(5100)
+    expect(messageStore.state.messages).toHaveLength(1)
+    close.blur()
+    vi.advanceTimersByTime(4999)
+    expect(messageStore.state.messages).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(messageStore.state.messages).toHaveLength(0)
+  })
+
+  it('preserves distinct named confirmations and errors when they share text', async () => {
+    wrapper = mount(StatusMessage, { attachTo: document.body })
+    messageStore.success('已保存', '节点 A')
+    messageStore.success('已保存', '节点 B')
+    messageStore.error('连接超时')
+    messageStore.error('连接超时')
+    await nextTick()
+    expect(document.body.querySelectorAll('[role="alert"]')).toHaveLength(2)
+    document.body.querySelector('[role="status"] button').click()
+    expect(messageStore.state.messages.map(item => item.title)).toEqual(['节点 B', '操作失败', '操作失败'])
   })
 
   it('translates the default toast titles in English mode through the document translator', async () => {

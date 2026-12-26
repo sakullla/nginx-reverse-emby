@@ -4,8 +4,8 @@ export default {
     page: {
       title: 'Nodes',
       subtitleTotal: '{total} nodes · {online} online',
-      subtitleFiltered: '{shown} matching nodes · {online} online',
-      subtitleUpgradeSuffix: ' · {count} needs upgrade',
+      subtitleFiltered: '{shown} matching nodes',
+      subtitleUpgradeSuffix: '{count} to upgrade',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',
       refreshTitle: 'Refresh node list',
@@ -28,7 +28,8 @@ export default {
       deleteMessage: 'This node will go offline immediately and its associated services and configuration cannot be recovered.',
       deleteConfirm: 'Delete',
       bulkDeleteTitle: 'Delete selected nodes',
-      bulkDeleteMessage: 'Delete {count} selected nodes? The local master node will be skipped; all other nodes will go offline immediately.',
+      bulkDeleteMessage: 'Deleting these {count} nodes will take their services offline immediately.',
+      deleted: 'Node deleted',
       bulkDeleteAction: 'Delete',
       localNodeCannotDelete: 'The local master node cannot be deleted',
       unnamed: 'Unnamed node',
@@ -38,6 +39,7 @@ export default {
       beginnerTipAddRemoteCta: 'Add Remote Node'
     },
     status: {
+      synced: 'Online and synced',
       online: 'Online',
       offline: 'Offline',
       failed: 'Failed',
@@ -50,7 +52,7 @@ export default {
       pull: 'Pull'
     },
     filter: {
-      searchPlaceholder: 'Search node name / IP / tag / #id=...',
+      searchPlaceholder: 'Search nodes by name, IP or tag',
       searchLabel: 'Search nodes',
       sortLabel: 'Sort',
       viewAria: 'View',
@@ -72,6 +74,8 @@ export default {
       sortPortServices: 'Port services'
     },
     card: {
+      receive: 'Receive',
+      send: 'Send',
       viewDetails: 'View details',
       address: 'Address',
       lastSeen: 'Last seen',
@@ -99,6 +103,7 @@ export default {
       viewRowAria: 'View details for node {name}',
       renameAction: 'Edit',
       renameAria: 'Edit {name}',
+      actionsAria: 'More actions for {name}',
       deleteAction: 'Delete',
       deleteAria: 'Delete node {name}',
       localBadge: 'Local',
@@ -128,7 +133,7 @@ export default {
       bannerMoreNodes: '{names} and {count} total',
       detailBannerTitle: 'This node needs an upgrade to receive new configuration',
       detailBannerBody: 'The running agent version ({version}) does not support the service-center v2 snapshot protocol (service_snapshot_v2). Its last applied configuration remains active; new service changes saved for this node will apply once upgraded.',
-      detailBannerShort: 'Version {version} cannot receive new configuration yet; the applied configuration keeps running.',
+      detailBannerShort: 'Version {version} will keep running the current configuration.',
       openGuide: 'Upgrade guide',
       viewNode: 'View node',
       openDocs: 'Upgrade documentation',
@@ -263,6 +268,9 @@ export default {
         system: 'System'
       },
       overview: {
+        services: 'Services',
+        certificates: 'Certificates',
+        listeners: 'Relay listeners',
         resourcesTitle: 'Resource usage',
         viewTraffic: 'Traffic details',
         relatedTitle: 'Related resources'
@@ -296,6 +304,7 @@ export default {
         kindPort: 'Port',
         roleEntry: 'Entry',
         roleService: 'Service side',
+        roleRelay: 'Relay',
         roleRetiring: 'Cutover',
         roleDeleting: 'Deleting'
       },
@@ -315,6 +324,7 @@ export default {
         collapse: 'Collapse'
       },
       system: {
+        copyValue: 'Copy {name}',
         packageTitle: 'Runtime Package',
         identityTitle: 'Node Identity',
         version: 'Version',
@@ -358,6 +368,9 @@ export default {
         managedByService: 'Managed'
       },
       runtimeLogs: {
+        openFull: 'All logs',
+        limited: 'Showing the latest {count} entries',
+        disabled: 'Runtime logging is disabled on this node',
         levelAria: 'Log level',
         allLevels: 'All levels',
         searchPlaceholder: 'Filter runtime logs by keyword...',
@@ -374,9 +387,9 @@ export default {
         emptyIdle: 'Click "Fetch runtime logs" to inspect recent node logs over the task channel.'
       },
       capabilities: {
-        title: 'Platform capabilities & boundaries',
+        title: 'Platform support and checksums',
         windowsSandboxTitle: 'Process plugin sandbox is not supported on Windows nodes',
-        windowsSandboxDesc: 'This Windows node natively supports HTTP/HTTPS reverse proxy, L4 TCP/UDP forwarding, Relay tunnels, and WASM policy plugins. Process-sandboxed rpc-service plugins require Linux isolation and can only be deployed to Linux nodes.',
+        windowsSandboxDesc: 'Process plugins (rpc-service) require Linux.',
         coreForwarding: 'HTTP/HTTPS & L4 TCP/UDP forwarding',
         wasmPolicy: 'WASM policy plugins',
         processPlugin: 'Process-sandboxed plugins (rpc-service)',
@@ -391,6 +404,25 @@ export default {
         granularityHour: 'Hour',
         granularityDay: 'Day',
         granularityMonth: 'Month',
+        summaryError: 'Could not load usage',
+        policyError: 'Could not load the traffic policy',
+        trendError: 'Could not load traffic trends',
+        policySaved: 'Traffic policy saved',
+        policySaveError: 'Could not save the traffic policy. Try again.',
+        intervalSaveError: 'Could not save the report interval. Try again.',
+        intervalPartialError: 'Quota and retention settings were saved. Retry to save the report interval.',
+        invalidInterval: 'Enter a positive interval such as 30s or 1m, or leave it blank.',
+        calibrated: 'Usage for this cycle has been updated',
+        calibrateError: 'Could not update usage. Try again.',
+        cleaned: 'Expired records removed',
+        cleanupError: 'Could not remove expired records. Try again.',
+        invalidCalibration: 'Enter a non-negative amount such as 1.5 GiB.',
+        unsaved: 'Unsaved changes',
+        discardTitle: 'Discard traffic policy changes?',
+        discardBody: 'Leaving this node will discard your changes to the traffic policy.',
+        discard: 'Discard changes',
+        keepEditing: 'Keep editing',
+        restore: 'Reset changes',
         healthLoading: 'Loading',
         healthBlocked: 'Blocked',
         healthNormal: 'Normal',
@@ -413,7 +445,7 @@ export default {
         httpRuleRowLabel: 'HTTP Rule #{id}',
         l4RuleRowLabel: 'L4 Rule #{id}',
         relayRowLabel: 'Relay Listener #{id}',
-        managementTitle: 'Quota & Policy',
+        managementTitle: 'Quota & maintenance',
         managementSubtitle: 'Configure monthly quota, blocking policy, calibration, and history cleanup.',
         quotaStatusKicker: 'Quota status',
         remainingLabel: 'Remaining',

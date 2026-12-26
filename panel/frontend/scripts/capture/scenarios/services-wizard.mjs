@@ -1,8 +1,8 @@
 // Capture scenario: unified service workbench (/services/new). Web: empty form
 // (required block on top, NodePicker entry node), scene preset + domain with
 // live path preview bar & non-blocking preview hints, multi-node cross-node
-// routing with RelayListenerPicker hops, intent-grouped advanced options with
-// mini-nav (policy capability card, 后端连接 timeouts in seconds, switch
+// routing with RelayListenerPicker hops, grouped advanced options
+// (policy capability card, 后端连接 timeouts in seconds, switch
 // scroll-jump regression), local field error & preview conflict hint, publish
 // summary modal, submit result, and single-node hiding (singleNode dev mock
 // flag). Port: 4 access mode cards + quick ports with hidden 0.0.0.0 listen
@@ -184,13 +184,13 @@ export const steps = [
         await crossNodeBtn.click()
       }
 
-      // Intent groups: 访问与安全 (visual policy card), 后端连接 and 媒体优化 via the mini-nav.
+      // Intent groups: 访问与安全 (visual policy card), 后端连接 and 媒体优化.
       await page.locator('[data-test="workbench-section-access-security"] .workbench-section__trigger').click()
       await page.locator('[data-test="workbench-section-access-security"] [data-testid="service-policy-logging-field"]').waitFor({ timeout: 5000 })
       // Wait for InlinePluginCapabilityCard async fetch to settle before measuring scroll stability below it.
       await page.locator('[data-test="plugin-capability-item-waf"]').waitFor({ timeout: 5000 })
-      await page.locator('[data-testid="workbench-nav-media"]').click()
-      await page.locator('[data-testid="workbench-nav-backendConnection"]').click()
+      await page.locator('[data-test="workbench-section-media"] .workbench-section__trigger').click()
+      await page.locator('[data-test="workbench-section-backend-connection"] .workbench-section__trigger').click()
       await page.locator('[data-testid="upstream-timeouts-section"]').waitFor({ timeout: 5000 })
       const passProxyBtn = page.locator('[data-testid="pass-proxy-headers-switch"] button[role="switch"]')
       await passProxyBtn.waitFor({ timeout: 5000 })
@@ -263,6 +263,13 @@ export const steps = [
       await page.locator('[data-testid="confirm-save-btn"]').click()
       await page.locator('[data-testid="wizard-submit-result"]').waitFor({ timeout: 8000 })
       await capture('services-composer-result')
+      await page.getByTestId('result-details-toggle').click()
+      await page.getByTestId('result-details-panel').waitFor()
+      await capture('services-composer-result-details')
+      await page.getByTestId('composer-troubleshoot-toggle').click()
+      await page.getByTestId('composer-troubleshoot-panel').waitFor()
+      await page.getByTestId('result-details-panel').waitFor({ state: 'hidden' })
+      await capture('services-composer-result-help')
 
       // Port forwarding: deduplicated 4 access mode cards + quick ports + hidden 0.0.0.0 listen host
       await open('/services/new?kind=port', L('发布服务', 'Publish Service'))

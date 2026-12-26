@@ -95,6 +95,22 @@ describe('buildAttentionItems', () => {
 })
 
 describe('AttentionList', () => {
+  it('keeps a selected severity while it exists and shows the remaining alerts after it clears', async () => {
+    const items = buildAttentionItems(busyAttention, [upgradeAgent])
+    const wrapper = mountList({ items })
+    await wrapper.get('[data-testid="attention-filter-warning"]').trigger('click')
+    expect(wrapper.findAll('[data-severity]').map(row => row.attributes('data-testid'))).toEqual([
+      'attention-certs', 'attention-upgrade'
+    ])
+    await wrapper.setProps({ items: items.filter(item => item.key !== 'certs') })
+    expect(wrapper.findAll('[data-severity]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="attention-filter-warning"]').attributes('aria-pressed')).toBe('true')
+    await wrapper.setProps({ items: items.filter(item => item.severity === 'danger') })
+    expect(wrapper.findAll('[data-severity]')).toHaveLength(4)
+    expect(wrapper.find('[data-testid="attention-filter-warning"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('renders one row per item with icon, one-line impact and a direct action', () => {
     const wrapper = mountList({ items: buildAttentionItems(busyAttention, [upgradeAgent]) })
     const rows = wrapper.findAll('[data-testid^="attention-"][data-severity]')
@@ -145,8 +161,11 @@ describe('AttentionList', () => {
   it('renders cleanly in en-US with zero leaked Chinese', () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountList({ items: buildAttentionItems(busyAttention, [upgradeAgent]), error: false })
-    expect(wrapper.text()).toContain('2 node(s) offline')
-    expect(wrapper.text()).toContain('affects 2 service(s)')
+    expect(wrapper.text()).toContain('2 nodes offline')
+    expect(wrapper.text()).toContain('Affects 2 services')
+    expect(wrapper.text()).toContain('Traffic blocked on 1 node')
+    expect(wrapper.get('[data-testid="attention-certs"]').text()).toContain('Affects 1 service')
+    expect(wrapper.get('[data-testid="attention-action-upgrade"]').attributes('aria-label')).toBe('1 node needs an upgrade · Upgrade guide')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
     const failed = mountList({ items: [], error: true })
     expect(collectLeakedChinese(failed.element)).toEqual([])

@@ -9,6 +9,7 @@ import {
   formatQuota,
   formatRetentionHint,
   summaryBucketForObject,
+  summarizeTrafficUsage,
   agentTrafficBytes
 } from './trafficStats.js'
 
@@ -91,6 +92,35 @@ describe('agentTrafficBytes', () => {
   })
 })
 
+describe('summarizeTrafficUsage', () => {
+  it('distinguishes missing measurements, unlimited nodes and a zero-byte limit', () => {
+    expect(summarizeTrafficUsage([])).toBeNull()
+    expect(summarizeTrafficUsage(null)).toBeNull()
+    expect(summarizeTrafficUsage([{ used_bytes: 42, quota_bytes: null }])).toMatchObject({
+      used: 42, limited: 0, remaining: null, quota: null, percent: null, mixed: false
+    })
+    expect(summarizeTrafficUsage([{ used_bytes: 0, quota_bytes: 0 }])).toMatchObject({
+      used: 0, remaining: 0, quota: 0, percent: 0, exceeded: 0
+    })
+    expect(summarizeTrafficUsage([{ used_bytes: 1, quota_bytes: 0 }])).toMatchObject({
+      remaining: 0, percent: 100, exceeded: 1
+    })
+  })
+
+  it('uses only capped nodes for percentages and sums their individual remaining budgets', () => {
+    const result = summarizeTrafficUsage([
+      { used_bytes: 5000, quota_bytes: null },
+      { used_bytes: 150, quota_bytes: 100 },
+      { used_bytes: 20, quota_bytes: 200, remaining_bytes: 120 },
+      { used_bytes: 30, quota_bytes: 100, remaining_bytes: null }
+    ])
+    expect(result).toEqual({
+      used: 5200, limitedUsed: 200, limited: 3, quota: 400,
+      remaining: 190, mixed: true, exceeded: 1, percent: 50
+    })
+  })
+})
+
 describe('usagePercent', () => {
   it('returns null for unlimited quota', () => {
     expect(usagePercent(100, null)).toBeNull()
@@ -132,6 +162,10 @@ describe('quotaColorThreshold', () => {
 describe('formatPercentage', () => {
   it('formats finite numbers', () => {
     expect(formatPercentage(75)).toBe('75%')
+    expect(formatPercentage(usagePercent(0, 1000))).toBe('0%')
+    expect(formatPercentage(usagePercent(1, 1000))).toBe('<1%')
+    expect(formatPercentage(usagePercent(999, 1000))).toBe('>99%')
+    expect(formatPercentage(usagePercent(1000, 1000))).toBe('100%')
   })
   it('returns fallback for non-finite', () => {
     expect(formatPercentage(null)).toBe('—')

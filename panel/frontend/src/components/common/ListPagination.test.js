@@ -3,6 +3,32 @@ import { mount } from '@vue/test-utils'
 import ListPagination from './ListPagination.vue'
 
 describe('ListPagination', () => {
+  it('validates a direct jump, handles full-width digits and follows external page changes', async () => {
+    const wrapper = mount(ListPagination, { props: { page: 799, pageSize: 20, total: 30000 } })
+    const input = wrapper.get('input')
+    for (const value of ['0', '1501', '-2', '1.5', '', '1e2']) {
+      await input.setValue(value)
+      await wrapper.get('form').trigger('submit')
+      expect(input.attributes('aria-invalid')).toBe('true')
+      expect(wrapper.get('[role="alert"]').text()).toContain('1500')
+      expect(wrapper.emitted('update:page')).toBeUndefined()
+    }
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(input.element.value).toBe('799')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    await input.setValue('８３０')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('update:page')).toEqual([[830]])
+    await wrapper.setProps({ page: 830 })
+    expect(wrapper.get('[aria-current="page"]').text()).toBe('830')
+    expect(input.element.value).toBe('830')
+    await wrapper.get('.list-pagination__number:last-of-type').trigger('click')
+    expect(wrapper.emitted('update:page').at(-1)).toEqual([1500])
+    await wrapper.setProps({ busy: true })
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('update:page')).toHaveLength(2)
+  })
+
   it('renders nothing when total is 0', () => {
     const wrapper = mount(ListPagination, {
       props: { page: 1, pageSize: 20, total: 0 }

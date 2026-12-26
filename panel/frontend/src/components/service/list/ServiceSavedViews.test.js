@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { setLocale } from '../../../i18n'
 import { collectLeakedChinese } from '../../../test/zeroLeak'
 import ServiceSavedViews from './ServiceSavedViews.vue'
+import { readSavedViews, saveView } from './savedViews.js'
 
 // The panel is right-anchored to the trigger. On phones the trigger becomes
 // icon-only and can sit left of the panel width, so the panel must shift back
@@ -41,6 +42,43 @@ async function openPanel() {
 }
 
 describe('ServiceSavedViews panel placement', () => {
+  it('undoes deletion with the original filters and explains when updating the same name', async () => {
+    saveView('Media', { kind: 'web', tag: 'home', page_size: '100' })
+    const wrapper = await openPanel()
+    const apply = wrapper.get('[data-testid="services-view-apply-Media"]')
+    expect(apply.text()).toContain('100 条/页')
+    expect(document.activeElement).toBe(apply.element)
+    await wrapper.get('[data-testid="services-view-delete-Media"]').trigger('click')
+    expect(readSavedViews()).toEqual([])
+    await wrapper.get('[role="status"] button').trigger('click')
+    expect(readSavedViews()[0]).toMatchObject({ name: 'Media', query: { kind: 'web', tag: 'home', page_size: '100' } })
+    await wrapper.get('input').setValue('Media')
+    expect(wrapper.get('[type="submit"]').text()).toBe('更新')
+    await wrapper.get('form').trigger('submit')
+    expect(readSavedViews()).toHaveLength(1)
+    expect(readSavedViews()[0].query).toEqual({})
+    wrapper.unmount()
+  })
+
+  it('keeps the draft and existing view on storage errors and allows retry', async () => {
+    saveView('Keep', { status: 'failed' })
+    const wrapper = await openPanel()
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('quota') })
+    await wrapper.get('[data-testid="services-view-delete-Keep"]').trigger('click')
+    expect(wrapper.get('[role="alert"]').text()).toContain('存储权限')
+    expect(wrapper.get('[data-testid="services-view-apply-Keep"]').exists()).toBe(true)
+    await wrapper.get('input').setValue('New view')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.get('input').element.value).toBe('New view')
+    expect(wrapper.find('[data-testid="services-view-apply-New view"]').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('可用空间')
+    write.mockRestore()
+    await wrapper.get('form').trigger('submit')
+    expect(readSavedViews().map(({ name }) => name)).toEqual(['New view', 'Keep'])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shifts a panel cut off at the left edge back inside the viewport', async () => {
     stubPanelRect(-48)
     const wrapper = await openPanel()

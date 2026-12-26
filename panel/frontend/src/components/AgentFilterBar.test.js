@@ -83,7 +83,7 @@ describe('AgentFilterBar', () => {
     const w = mountBar({ statusFilter: 'online', tagFilter: 'edge' })
 
     const chips = w.findAll('.filter-toolbar__chip')
-    expect(chips.map((c) => c.find('.filter-toolbar__chip-label').text())).toEqual(['状态: 在线', '标签: edge'])
+    expect(chips.map((c) => c.find('.filter-toolbar__chip-label').text())).toEqual(['状态: 在线且已同步', '标签: edge'])
     expect(w.get('.filter-toolbar__count').text()).toBe('2')
 
     await w.get('[data-testid="filter-chip-status"] button').trigger('click')

@@ -9,8 +9,8 @@
     :data-status="status"
     :tabindex="clickable ? 0 : null"
     @click="onClick"
-    @keydown.enter="onKey"
-    @keydown.space.prevent="onKey"
+    @keydown.enter.self="onKey"
+    @keydown.space.self.prevent="onKey"
   >
     <header v-if="$slots['header-left'] || $slots['header-right']" class="base-list-card__header">
       <div v-if="$slots['header-left']" class="base-list-card__header-left">
@@ -69,6 +69,7 @@ const titleParts = computed(() => breakableUrl(props.title))
 
 function onClick(e) {
   if (!props.clickable) return
+  if (e.target.closest?.('a, input, button, textarea, select, label, summary, [role="switch"]')) return
   // Dragging to copy a hostname should not also open the editor.
   const selection = window.getSelection?.()
   if (selection && !selection.isCollapsed && e.currentTarget.contains(selection.anchorNode)) return
@@ -206,7 +207,6 @@ function onKey(e) {
   .base-list-card__header-right {
     margin-left: auto;
     gap: 0;
-    margin-right: calc(-1 * var(--space-1-5));
   }
 }
 </style>

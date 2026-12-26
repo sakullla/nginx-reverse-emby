@@ -12,10 +12,6 @@
     <div v-else class="traffic-summary-cards__grid">
       <div class="traffic-summary-card__metric traffic-summary-card__metric--primary">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"/>
-            <path d="M12 2a10 10 0 0 1 10 10H12V2z"/>
-          </svg>
           <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.totalTraffic') }}</span>
           <button
             type="button"
@@ -32,16 +28,6 @@
       </div>
       <div class="traffic-summary-card__metric traffic-summary-card__metric--primary">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2v4"/>
-            <path d="M12 18v4"/>
-            <path d="M4.93 4.93l2.83 2.83"/>
-            <path d="M16.24 16.24l2.83 2.83"/>
-            <path d="M2 12h4"/>
-            <path d="M18 12h4"/>
-            <path d="M4.93 19.07l2.83-2.83"/>
-            <path d="M16.24 7.76l2.83-2.83"/>
-          </svg>
           <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.remaining') }}</span>
           <button
             type="button"
@@ -54,16 +40,9 @@
           </button>
         </div>
         <span class="traffic-summary-card__value" data-testid="traffic-summary-remaining">{{ remainingDisplay }}</span>
-        <span v-if="remainingSub" class="traffic-summary-card__sub" data-testid="traffic-summary-remaining-sub">{{ remainingSub }}</span>
       </div>
       <div class="traffic-summary-card__metric traffic-summary-card__metric--secondary" data-testid="traffic-summary-updown">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="17 11 21 7 17 3"/>
-            <line x1="21" y1="7" x2="9" y2="7"/>
-            <polyline points="7 21 3 17 7 13"/>
-            <line x1="15" y1="17" x2="3" y2="17"/>
-          </svg>
           <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.upDown') }}</span>
         </div>
         <span class="traffic-summary-card__value traffic-summary-card__value--rates">
@@ -73,9 +52,6 @@
       </div>
       <div class="traffic-summary-card__metric traffic-summary-card__metric--secondary">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-          </svg>
           <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.currentRate') }}</span>
         </div>
         <span v-if="rateRows.length" class="traffic-summary-card__value traffic-summary-card__value--rates">
@@ -97,7 +73,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { agentTrafficBytes, formatBytes, formatQuota, usagePercent } from '../../utils/trafficStats.js'
+import { agentTrafficBytes, formatBytes, formatPercentage, formatQuota, usagePercent } from '../../utils/trafficStats.js'
 import { rate } from '../../utils/agentMetrics.js'
 import { useI18n } from '../../i18n/index.js'
 
@@ -126,7 +102,7 @@ const usedSub = computed(() => {
   if (!hasQuota.value) return null
   if (percent.value == null) return null
   return t('overview.traffic.summary.quotaSub', {
-    pct: percent.value,
+    pct: formatPercentage(percent.value),
     quota: formatQuota(props.summary.monthly_quota_bytes, t('overview.traffic.summary.unlimited'))
   })
 })
@@ -140,12 +116,6 @@ const remainingDisplay = computed(() => {
   const used = displayedUsedBytes.value
   const quota = Number(props.summary.monthly_quota_bytes) || 0
   return formatBytes(Math.max(0, quota - used))
-})
-
-const remainingSub = computed(() => {
-  if (showLoading.value) return null
-  if (!hasQuota.value) return t('overview.traffic.summary.noMonthlyQuota')
-  return null
 })
 
 const rateRows = computed(() => {
@@ -164,8 +134,8 @@ const rateRows = computed(() => {
 </script>
 
 <style scoped>
-/* Sits inside a SectionCard: tinted tiles, no extra bordered container. */
 .traffic-summary-cards {
+  container-type: inline-size;
   min-height: 0;
 }
 .traffic-summary-cards__loading {
@@ -188,11 +158,9 @@ const rateRows = computed(() => {
 .traffic-summary-card__metric {
   display: grid;
   align-content: start;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  overflow-wrap: anywhere;
   text-align: left;
 }
 .traffic-summary-card__header {
@@ -201,26 +169,17 @@ const rateRows = computed(() => {
   gap: var(--space-1-5);
   min-width: 0;
 }
-.traffic-summary-card__icon {
-  flex-shrink: 0;
-  color: var(--color-text-tertiary);
-}
-.traffic-summary-card__metric--primary .traffic-summary-card__icon {
-  color: var(--color-primary);
-}
 .traffic-summary-card__label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
 }
 .traffic-summary-card__action {
   flex-shrink: 0;
-  margin-left: auto;
-  padding: var(--space-0-5) var(--space-1-5);
+  min-height: 2rem;
+  padding-inline: var(--space-1);
+  margin-block: calc(-1 * var(--space-1-5));
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -251,7 +210,7 @@ const rateRows = computed(() => {
   line-height: 1.25;
 }
 .traffic-summary-card__metric--primary .traffic-summary-card__value {
-  font-size: var(--text-xl);
+  font-size: clamp(1.125rem, 2.2vw, 1.5rem);
 }
 .traffic-summary-card__metric--secondary .traffic-summary-card__value {
   color: var(--color-text-secondary);
@@ -285,17 +244,11 @@ const rateRows = computed(() => {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 900px) {
+@container (max-width: 46rem) {
   .traffic-summary-cards__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4) var(--space-3);
   }
-}
-@media (max-width: 420px) {
-  .traffic-summary-cards__grid {
-    gap: var(--space-2);
-  }
-  .traffic-summary-card__metric {
-    padding: var(--space-2-5);
-  }
+  .traffic-summary-card__header { flex-wrap: wrap; gap: var(--space-1); }
 }
 </style>

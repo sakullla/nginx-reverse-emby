@@ -215,7 +215,7 @@ afterEach(() => {
 })
 
 describe('ServiceSettingsEditor — required block on top, intent-grouped advanced options', () => {
-  it('collapses all 7 web groups behind a mini-nav, covers every advanced capability, and saves through the concise confirm modal', async () => {
+  it('opens the seven web groups independently and saves their options through the confirmation dialog', async () => {
     const wrapper = mountEditor({
       mode: 'edit',
       service: BASE_WEB_SERVICE,
@@ -228,15 +228,13 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     expect(triggers.length).toBe(7)
     for (const trigger of triggers) expect(trigger.attributes('aria-expanded')).toBe('false')
     for (const id of WEB_GROUPS) expect(wrapper.find(`[data-test="workbench-section-${id}"]`).exists()).toBe(true)
-    const nav = wrapper.get('[data-testid="workbench-mini-nav"]')
-    expect(nav.findAll('.svc-wb__nav-label').map((b) => b.text())).toEqual(['访问与安全', '请求头与跨域', '后端连接', '媒体优化', '路由与 Relay', '协议', '日志与标签'])
+    expect(triggers.map(button => button.get('.workbench-section__title').text())).toEqual(
+      ['访问与安全', '请求头与跨域', '后端连接', '媒体优化', '路由与 Relay', '协议', '日志与标签']
+    )
     // Legacy migrated fields count as one change in 日志与标签.
-    expect(group(wrapper, 'logging-meta').get('[data-test="workbench-section-configured"]').text()).toBe('已改 1 项')
-    expect(wrapper.get('[data-testid="workbench-nav-loggingMeta"] .svc-wb__nav-count').text()).toBe('1')
+    expect(group(wrapper, 'logging-meta').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
 
-    // The mini-nav opens a group.
-    await wrapper.get('[data-testid="workbench-nav-accessSecurity"]').trigger('click')
-    await flushPromises()
+    await openGroup(wrapper, 'access-security')
     expect(group(wrapper, 'access-security').get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
 
     // 访问与安全
@@ -252,7 +250,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await wrapper.get('[data-testid="basic-auth-pass-0"] input').setValue('secret123')
     await wrapper.get('[data-testid="sec-preset-strict"]').trigger('click')
     await wrapper.get('[data-testid="trusted-proxy-ranges"]').setValue('10.0.0.0/8\n192.168.0.0/16')
-    expect(group(wrapper, 'access-security').get('[data-test="workbench-section-configured"]').text()).toBe('已改 4 项')
+    expect(group(wrapper, 'access-security').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 4 项')
 
     // 请求头与跨域
     await openGroup(wrapper, 'headers-cors')
@@ -286,15 +284,15 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await wrapper.get('[data-testid="timeout-dial-seconds"] input').setValue('4')
     await wrapper.get('[data-testid="timeout-tls-seconds"] input').setValue('5')
     await wrapper.get('[data-testid="timeout-response-header-seconds"] input').setValue('15')
-    expect(connection.get('[data-test="workbench-section-configured"]').text()).toBe('已改 5 项')
+    expect(connection.get('[data-test="workbench-section-configured"]').text()).toBe('已配置 5 项')
 
     // 媒体优化 and 协议
     await openGroup(wrapper, 'media')
     await wrapper.get('[data-testid="rillight-switch"] button').trigger('click')
     await openGroup(wrapper, 'protocol')
     await wrapper.get('[data-testid="http3-mode-segmented"] [data-value="on"]').trigger('click')
-    expect(group(wrapper, 'media').get('[data-test="workbench-section-configured"]').text()).toBe('已改 1 项')
-    expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已改 1 项')
+    expect(group(wrapper, 'media').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
+    expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
 
     // 路由与 Relay: custom hops through RelayListenerPicker
     await openGroup(wrapper, 'routing-relay')
@@ -316,7 +314,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await tagInput.trigger('keydown', { key: 'Enter' })
     await tagInput.setValue('prod')
     await tagInput.trigger('keydown', { key: 'Enter' })
-    expect(wrapper.findAll('[data-testid="service-tag-chip"]').length).toBe(2)
+    expect(wrapper.findAll('[data-testid="service-tags-input"] [data-testid="tag-chip"]')).toHaveLength(2)
     expect(wrapper.find('[data-testid="legacy-unmapped-callout"]').exists()).toBe(true)
 
     // Footer change summary in user language (no dot paths or JSON).
@@ -448,7 +446,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await wrapper.get('[data-testid="pp-decode-switch"] button').trigger('click')
     await wrapper.get('[data-testid="pp-send-switch"] button').trigger('click')
     await wrapper.get('[data-testid="pp-trusted-peers"]').setValue('10.0.0.0/8')
-    expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已改 4 项')
+    expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 4 项')
 
     await openGroup(wrapper, 'backend-connection')
     await selectBaseOption(wrapper, 'load-balancing-select', 'round_robin')
@@ -567,7 +565,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{broken json')
     await group(wrapper, 'access-security').get('.workbench-section__trigger').trigger('click')
     expect(group(wrapper, 'access-security').get('.workbench-section__trigger').attributes('aria-expanded')).toBe('false')
-    expect(wrapper.get('[data-testid="workbench-nav-accessSecurity"]').classes()).toContain('svc-wb__nav-item--error')
+    expect(group(wrapper, 'access-security').get('[data-test="workbench-section-error"]').text()).toBe('存在错误')
 
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
@@ -887,10 +885,18 @@ describe('versioned editor', () => {
     await wrapper.get('[data-testid="enable-monitoring"] button').trigger('click')
     expect(wrapper.get('[data-testid="enable-isolation"] button').element.disabled).toBe(true)
     expect(wrapper.vm.getInput().options.health_check.isolate).toBe(false)
-    wrapper.vm.draft.health_check.timeout_seconds = 31
+    const timeout = wrapper.get('[data-testid="health-policy-timeout_seconds"] input')
+    await timeout.setValue('31')
     await nextTick()
     expect(wrapper.vm.hasLocalValidationErrors).toBe(true)
-    wrapper.vm.draft.health_check.timeout_seconds = 2
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(timeout.element)
+    expect(timeout.attributes('aria-invalid')).toBe('true')
+    expect(document.getElementById(timeout.attributes('aria-describedby')).textContent).toContain('30')
+    expect(wrapper.emitted('save')).toBeUndefined()
+    await timeout.setValue('2')
+    expect(timeout.attributes('aria-invalid')).toBeUndefined()
     wrapper.vm.draft.web_backends.push({ url: 'http://localhost:8888' })
     await nextTick()
     await wrapper.get('[data-testid="enable-isolation"] button').trigger('click')
@@ -910,7 +916,7 @@ describe('ServiceSettingsEditor en-US zero-leak', () => {
     await flushPromises()
     expect(collectLeakedChinese(web.element)).toEqual([])
     expect(web.text()).toContain('Connect timeout')
-    expect(web.get('[data-testid="workbench-mini-nav"]').text()).toContain('Backend connection')
+    expect(group(web, 'backend-connection').get('.workbench-section__trigger').text()).toContain('Backend connection')
 
     await pickOption(web, 'editor-entry-agent-select', 'edge-1')
     await web.get('[data-testid="editor-toggle-changes-btn"]').trigger('click')

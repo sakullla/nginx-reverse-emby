@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import RelayListenerForm from './RelayListenerForm.vue'
 import { getSelectOptions, selectOption } from '../test/selectHelpers'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
@@ -27,15 +28,10 @@ vi.mock('../hooks/useRelayListeners', () => ({
   })
 }))
 
-vi.mock('../hooks/useCertificates', () => ({
-  useCertificates: () => ({
-    data: { value: [] }
-  })
-}))
-
 function mountForm(props = {}) {
   const wrapper = mount(RelayListenerForm, {
     attachTo: document.body,
+    global: { plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] },
     props: {
       agentId: 'local',
       ...props
@@ -55,13 +51,19 @@ function selectGroupByLabel(wrapper, labelText) {
 
 async function chooseByLabel(wrapper, labelText, value) {
   const group = selectGroupByLabel(wrapper, labelText)
+  const section = group.element.closest('.workbench-section')
+  const trigger = section?.querySelector('.workbench-section__trigger')
+  if (trigger?.getAttribute('aria-expanded') === 'false') {
+    trigger.click()
+    await flushPromises()
+  }
   return selectOption(group, '.base-select__trigger', value)
 }
 
 async function fillRequiredFields(wrapper) {
-  await wrapper.get('input[placeholder="例如 hk-edge-1"]').setValue('relay-main')
+  await wrapper.get('#relay-name').setValue('relay-main')
   await wrapper.get('input[type="number"]').setValue(7443)
-  await wrapper.get('input[placeholder="relay.example.com:7443"]').setValue('relay.example.com:7443')
+  await wrapper.get('#relay-endpoint').setValue('relay.example.com:7443')
 }
 
 async function submit(wrapper) {
@@ -97,17 +99,17 @@ describe('RelayListenerForm transport behavior', () => {
     const wrapper = mountForm()
     const portInput = wrapper.get('input[type="number"]')
     expect(portInput.element.value).toBe('')
-    expect(wrapper.find('.settings-card').exists()).toBe(true)
+    expect(wrapper.get('[data-test="relay-form-transport-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
   })
 
   it('associates field errors with their inputs for screen readers', async () => {
     const wrapper = mountForm()
 
     await wrapper.get('input[type="number"]').setValue(7443)
-    await wrapper.get('input[placeholder="relay.example.com:7443"]').setValue('relay.example.com:7443')
+    await wrapper.get('#relay-endpoint').setValue('relay.example.com:7443')
     await submit(wrapper)
 
-    const nameInput = wrapper.get('input[placeholder="例如 hk-edge-1"]')
+    const nameInput = wrapper.get('#relay-name')
     expect(nameInput.attributes('aria-invalid')).toBe('true')
     expect(nameInput.attributes('aria-describedby')).toBe('relay-name-error')
     expect(wrapper.get('#relay-name-error').text()).toContain('请输入监听器名称')
@@ -135,11 +137,12 @@ describe('RelayListenerForm transport behavior', () => {
 
   it('loads and clears node acceleration independently of the transport', async () => {
     const wrapper = mountForm({ initialData: baseInitialData({ relay_acceleration: true }) })
-    const toggle = wrapper.get('input[name="relay_acceleration"]')
+    await wrapper.get('[data-test="relay-form-transport-section"] .workbench-section__trigger').trigger('click')
+    const toggle = wrapper.get('#relay-acceleration')
 
-    expect(toggle.element.checked).toBe(true)
-    await chooseByLabel(wrapper, 'Relay Transport', 'quic')
-    await toggle.setValue(false)
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await chooseByLabel(wrapper, '传输协议', 'quic')
+    await toggle.trigger('click')
     await submit(wrapper)
 
     expect(mocks.updateMutateAsync.mock.calls[0][0]).toMatchObject({
@@ -153,7 +156,7 @@ describe('RelayListenerForm transport behavior', () => {
     const wrapper = mountForm()
     expect(wrapper.findAll('select')).toHaveLength(0)
 
-    const options = await getSelectOptions(selectGroupByLabel(wrapper, 'Relay Transport'), '.base-select__trigger')
+    const options = await getSelectOptions(selectGroupByLabel(wrapper, '传输协议'), '.base-select__trigger')
     expect(options.map((option) => option.value)).toEqual([
       'tls_tcp',
       'quic'
@@ -164,9 +167,9 @@ describe('RelayListenerForm transport behavior', () => {
     const wrapper = mountForm()
 
     await fillRequiredFields(wrapper)
-    await chooseByLabel(wrapper, 'Relay Transport', 'quic')
+    await chooseByLabel(wrapper, '传输协议', 'quic')
     await wrapper.get('textarea.textarea--hosts').setValue('0.0.0.0\n127.0.0.1')
-    await wrapper.get('input[placeholder="relay.example.com:7443"]').setValue('relay.example.com:7443')
+    await wrapper.get('#relay-endpoint').setValue('relay.example.com:7443')
     await submit(wrapper)
 
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
@@ -179,6 +182,65 @@ describe('RelayListenerForm transport behavior', () => {
       public_host: 'relay.example.com',
       public_port: 7443
     })
+  })
+
+  it('offers a pasted public port but preserves an intentional mapping and pending tag', async () => {
+    const wrapper = mountForm()
+    await wrapper.get('#relay-name').setValue('relay')
+    await wrapper.get('#relay-endpoint').setValue('[2001:db8::12]:443')
+    expect(wrapper.get('#relay-port').element.value).toBe('')
+    await wrapper.get('.relay-listener-form__use-port').trigger('click')
+    expect(wrapper.get('#relay-port').element.value).toBe('443')
+    expect(document.activeElement).toBe(wrapper.get('#relay-port').element)
+    await wrapper.get('#relay-port').setValue(9443)
+    await wrapper.get('#relay-tags').setValue('edge')
+    expect(wrapper.text()).toContain('公网端口 443 → 节点监听端口 9443')
+    await submit(wrapper)
+    expect(mocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      public_host: '2001:db8::12', public_port: 443, listen_port: 9443, tags: ['edge']
+    }))
+  })
+
+  it('explicitly replaces a previously saved public host and port when reverting to the local endpoint', async () => {
+    const wrapper = mountForm({ initialData: baseInitialData({ bind_hosts: ['203.0.113.5'], public_port: 443 }) })
+    await wrapper.get('#relay-endpoint').setValue('')
+    await wrapper.get('#relay-port').setValue(8443)
+    await submit(wrapper)
+    expect(mocks.updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      public_host: '203.0.113.5', public_port: 8443, listen_port: 8443
+    }))
+  })
+
+  it('only submits the chosen trust fields and preserves drafts across mode changes', async () => {
+    const wrapper = mountForm()
+    await fillRequiredFields(wrapper)
+    await chooseByLabel(wrapper, '信任策略', 'custom')
+    await wrapper.get('#relay-pin-set').setValue('spki_sha256:sample')
+    wrapper.findComponent({ name: 'CertificatePicker' }).vm.$emit('update:modelValue', ['3', '11'])
+    await chooseByLabel(wrapper, '信任策略', 'auto')
+    expect(wrapper.find('#relay-pin-set').exists()).toBe(false)
+    await chooseByLabel(wrapper, '信任策略', 'custom')
+    expect(wrapper.get('#relay-pin-set').element.value).toBe('spki_sha256:sample')
+    await chooseByLabel(wrapper, 'TLS 模式', 'ca_only')
+    expect(wrapper.find('#relay-pin-set').exists()).toBe(false)
+    await submit(wrapper)
+    expect(mocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      tls_mode: 'ca_only', pin_set: [], trusted_ca_certificate_ids: [3, 11]
+    }))
+  })
+
+  it('focuses the CA picker when the required pin is present but the CA is missing', async () => {
+    const wrapper = mountForm()
+    await fillRequiredFields(wrapper)
+    await chooseByLabel(wrapper, '信任策略', 'custom')
+    await wrapper.get('#relay-pin-set').setValue('spki_sha256:')
+    await submit(wrapper)
+    expect(document.activeElement).toBe(wrapper.get('#relay-pin-set').element)
+    expect(wrapper.get('#relay-trust-material-error').text()).toContain('格式')
+    await wrapper.get('#relay-pin-set').setValue('spki_sha256:sample')
+    await submit(wrapper)
+    expect(document.activeElement).toBe(wrapper.get('#relay-trusted-ca').element)
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
   })
 
   it('preserves an explicitly disabled QUIC fallback while editing', async () => {
@@ -214,7 +276,7 @@ describe('RelayListenerForm transport behavior', () => {
       })
     })
 
-    await wrapper.get('input[placeholder="例如 hk-edge-1"]').setValue('relay-renamed')
+    await wrapper.get('#relay-name').setValue('relay-renamed')
     await submit(wrapper)
 
     expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
@@ -224,7 +286,7 @@ describe('RelayListenerForm transport behavior', () => {
       expect(payload).not.toHaveProperty(field)
     }
     expect(wrapper.text()).toContain('内部 PKI（双向 TLS）')
-    expect(wrapper.text()).toContain('证书中心 → 内部 PKI')
+    expect(wrapper.find('#relay-cert').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('绑定监听证书')
     expect(wrapper.text()).not.toContain('信任策略')
     expect(wrapper.find('[data-test="relay-form-trust-section"]').exists()).toBe(false)
@@ -233,7 +295,7 @@ describe('RelayListenerForm transport behavior', () => {
 
   it('still validates the endpoint when editing a PKI listener', async () => {
     const wrapper = mountForm({ initialData: baseInitialData({ tls_mode: 'pki_mtls' }) })
-    await wrapper.get('input[placeholder="relay.example.com:7443"]').setValue('')
+    await wrapper.get('#relay-endpoint').setValue('')
     await submit(wrapper)
 
     expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
@@ -256,7 +318,7 @@ describe('RelayListenerForm transport behavior', () => {
   it('rejects empty bind hosts and zero ports before submit', async () => {
     const wrapper = mountForm()
 
-    await wrapper.get('input[placeholder="例如 hk-edge-1"]').setValue('relay-main')
+    await wrapper.get('#relay-name').setValue('relay-main')
     await wrapper.get('textarea.textarea--hosts').setValue('   \n  ')
     await wrapper.get('input[type="number"]').setValue(0)
     await submit(wrapper)
@@ -269,7 +331,7 @@ describe('RelayListenerForm transport behavior', () => {
   it('requires a public endpoint when every bind host is unspecified', async () => {
     const wrapper = mountForm()
 
-    await wrapper.get('input[placeholder="例如 hk-edge-1"]').setValue('relay-main')
+    await wrapper.get('#relay-name').setValue('relay-main')
     await wrapper.get('input[type="number"]').setValue(7443)
     await submit(wrapper)
 
@@ -280,7 +342,7 @@ describe('RelayListenerForm transport behavior', () => {
   it('allows a concrete bind host to serve as the certificate endpoint', async () => {
     const wrapper = mountForm()
 
-    await wrapper.get('input[placeholder="例如 hk-edge-1"]').setValue('relay-main')
+    await wrapper.get('#relay-name').setValue('relay-main')
     await wrapper.get('input[type="number"]').setValue(7443)
     await wrapper.get('textarea.textarea--hosts').setValue('127.0.0.1')
     await submit(wrapper)
@@ -293,9 +355,9 @@ describe('RelayListenerForm transport behavior', () => {
   it('rejects an unspecified public endpoint', async () => {
     const wrapper = mountForm()
 
-    await wrapper.get('input[placeholder="例如 hk-edge-1"]').setValue('relay-main')
+    await wrapper.get('#relay-name').setValue('relay-main')
     await wrapper.get('input[type="number"]').setValue(7443)
-    await wrapper.get('input[placeholder="relay.example.com:7443"]').setValue('0.0.0.0:7443')
+    await wrapper.get('#relay-endpoint').setValue('0.0.0.0:7443')
     await submit(wrapper)
 
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
@@ -307,9 +369,9 @@ describe('RelayListenerForm transport behavior', () => {
     async (endpoint) => {
       const wrapper = mountForm()
 
-      await wrapper.get('input[placeholder="例如 hk-edge-1"]').setValue('relay-main')
+      await wrapper.get('#relay-name').setValue('relay-main')
       await wrapper.get('input[type="number"]').setValue(7443)
-      await wrapper.get('input[placeholder="relay.example.com:7443"]').setValue(endpoint)
+      await wrapper.get('#relay-endpoint').setValue(endpoint)
       await submit(wrapper)
 
       expect(mocks.createMutateAsync).not.toHaveBeenCalled()
@@ -325,7 +387,7 @@ describe('RelayListenerForm transport behavior', () => {
     await flushPromises()
 
     expect(wrapper.find('.advanced-panel').exists()).toBe(true)
-    expect(wrapper.text()).toContain('自定义信任')
+    expect(wrapper.get('#relay-pin-set').exists()).toBe(true)
   })
 
   it('auto-expands advanced settings and focuses pin set when custom trust material is missing', async () => {

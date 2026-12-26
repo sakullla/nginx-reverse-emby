@@ -4,71 +4,30 @@
     <CertificateCenterChrome
       domain="public"
       :title="t('infra.certs.title')"
-      :subtitle="publicSubtitle"
     >
+      <template v-if="canCreate && !bulkMode" #help>
+        <BaseButton variant="secondary" size="sm" data-testid="certs-tip-wildcard" @click="startCreate('https')">
+          {{ t('infra.certs.quickWildcardCta') }}
+        </BaseButton>
+        <BaseButton variant="ghost" size="sm" data-testid="certs-tip-upload" @click="startCreate('uploaded')">
+          {{ t('infra.certs.quickUploadCta') }}
+        </BaseButton>
+      </template>
       <template #actions>
-        <BaseButton
-          variant="ghost"
-          class="certs-page__docs"
-          :href="DOC_LINKS.certificates"
-          target="_blank"
-          rel="noopener"
-          :title="t('infra.common.docs')"
-          :aria-label="t('infra.common.docs')"
-        >
-          <span class="i-ph-book-open-text" aria-hidden="true"></span>
-        </BaseButton>
-        <BaseButton
-          v-if="canBulk"
-          variant="secondary"
-          class="certs-page__bulk-toggle"
-          :class="{ 'is-active': bulkMode }"
-          :aria-pressed="bulkMode ? 'true' : 'false'"
-          :title="t('infra.common.bulkTitle')"
-          data-testid="certs-bulk-toggle"
-          @click="toggleBulkMode"
-        >
-          <span class="i-ph-checks" aria-hidden="true"></span>
-          <span class="btn-text">{{ bulkMode ? t('infra.common.exitBulk') : t('infra.common.bulk') }}</span>
-        </BaseButton>
-        <BaseButton
-          v-if="canCreate"
-          variant="primary"
-          :title="t('infra.certs.createBtn')"
-          :aria-label="t('infra.certs.createBtn')"
-          @click="startCreate"
-        >
-          <span class="i-ph-plus-bold" aria-hidden="true"></span>
-          <span class="btn-text">{{ t('infra.certs.createBtn') }}</span>
-        </BaseButton>
+        <ResourceListActions
+          prefix="certs"
+          :can-bulk="canBulk"
+          :bulk-mode="bulkMode"
+          :busy="bulkBusy"
+          :can-create="canCreate"
+          :create-label="t('infra.certs.createBtn')"
+          @toggle-bulk="toggleBulkMode"
+          @create="startCreate"
+        />
       </template>
     </CertificateCenterChrome>
 
     <OperationStatusList />
-
-    <BeginnerTip
-      v-if="hasNodes && !showListError && certificates.length > 0"
-      badge
-      dismissible
-      storage-key="nre.tip.certs.autoHttps"
-      icon="i-ph-seal-check"
-      tone="accent"
-      class="certs-page__tip"
-      :title="t('infra.certs.beginnerTipTitle')"
-      :description="t('infra.certs.beginnerTipDesc')"
-      data-testid="certs-beginner-tip"
-    >
-      <template #actions>
-        <BaseButton v-if="canCreate" variant="secondary" size="sm" data-testid="certs-tip-wildcard" @click="startCreate('https')">
-          <span class="i-ph-cloud-check" aria-hidden="true"></span>
-          {{ t('infra.certs.quickWildcardCta') }}
-        </BaseButton>
-        <BaseButton v-if="canCreate" variant="ghost" size="sm" data-testid="certs-tip-upload" @click="startCreate('uploaded')">
-          <span class="i-ph-upload-simple" aria-hidden="true"></span>
-          {{ t('infra.certs.quickUploadCta') }}
-        </BaseButton>
-      </template>
-    </BeginnerTip>
 
     <InfraListToolbar
       v-if="hasNodes"
@@ -146,7 +105,7 @@
       </template>
     </EmptyState>
 
-    <div v-show="certificates.length && view === 'card'" class="cert-grid">
+    <div v-if="certificates.length && view === 'card'" class="cert-grid">
       <CertCard
         v-for="cert in certificates"
         :key="certKey(cert)"
@@ -155,6 +114,7 @@
         :selectable="bulkMode"
         :selected="bulk.isSelected(certKey(cert))"
         @select="onSelectCert"
+        @select-tag="filterByTag"
         @edit="startEdit"
         @delete="startDelete"
         @issue="issueCert"
@@ -162,7 +122,7 @@
     </div>
 
     <CertTable
-      v-show="certificates.length && view === 'list'"
+      v-else-if="certificates.length && view === 'list'"
       :certificates="certificates"
       :agent="listAgent"
       :selectable="bulkMode"
@@ -171,6 +131,7 @@
       :indeterminate="bulk.isIndeterminate.value"
       @select="onSelectCert"
       @select-all="bulk.toggleAll()"
+      @select-tag="filterByTag"
       @edit="startEdit"
       @delete="startDelete"
       @issue="issueCert"
@@ -200,11 +161,12 @@
 
     <BaseModal
       :model-value="showAddForm || !!editingCert"
-      :title="editingCert ? t('infra.certs.modalEditTitle') : t('infra.certs.modalCreateTitle')"
+      :title="formTitle"
       :subtitle="formModalSubtitle"
-      size="xl"
+      size="lg"
       :close-on-click-modal="false"
       :before-close="formGuard.guardBeforeClose"
+      :prevent-close="formSaving"
       @update:model-value="handleFormModalUpdate"
     >
       <CertificateForm
@@ -212,6 +174,7 @@
         :initial-preset="createPreset"
         :agent-id="formAgentId"
         @dirty-change="formDirty = $event"
+        @saving-change="formSaving = $event"
         @success="closeForm"
         @cancel="requestCloseForm"
       />
@@ -276,7 +239,6 @@ import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
-import BeginnerTip from '../components/base/BeginnerTip.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import NodePickDialog from '../components/common/NodePickDialog.vue'
@@ -285,6 +247,7 @@ import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import CertCard from '../components/certs/CertCard.vue'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
+import ResourceListActions from '../components/common/ResourceListActions.vue'
 import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
 import { useInfraNodeScope } from '../components/certs/useInfraNodeScope.js'
 import ListPagination from '../components/common/ListPagination.vue'
@@ -294,7 +257,6 @@ import ErrorState from '../components/base/ErrorState.vue'
 import CertTable from '../components/certs/CertTable.vue'
 import { useListFirstView } from '../components/certs/infraFilters.js'
 import { useListFilterUrl } from '../composables/useListFilterUrl'
-import { DOC_LINKS } from '../constants/docLinks'
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
 import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { isSystemRelayCA } from '../utils/certificateTemplates'
@@ -392,6 +354,12 @@ const filterValues = computed(() => ({
   referenced: referencedValue.value,
   expiring: expiringValue.value
 }))
+
+function filterByTag(tag) {
+  if (!bulkMode.value && !tagsValue.value.includes(tag)) {
+    setUrlFilter('tags', [...tagsValue.value, tag], { immediate: true })
+  }
+}
 
 function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
@@ -524,6 +492,8 @@ function startCreate(preset = '') {
   messageStore.error(t('infra.common.selectNodeFirst'))
 }
 
+defineExpose({ startCreate: () => startCreate('https') })
+
 function confirmCreateAgent(agent) {
   const id = String(agent?.id || agent?.agent_id || '').trim()
   if (!id) {
@@ -545,6 +515,11 @@ const certificates = computed(() => certsPage.value?.items ?? [])
 const listTotal = computed(() => certsPage.value?.total ?? 0)
 const showAddForm = ref(false)
 const editingCert = ref(null)
+const formSaving = ref(false)
+const formTitle = computed(() => {
+  if (isSystemRelayCA(editingCert.value)) return t('infra.certs.systemRelayCaBadge')
+  return editingCert.value ? t('infra.certs.modalEditTitle') : t('infra.certs.modalCreateTitle')
+})
 const formDirty = ref(false)
 const formGuard = useUnsavedGuard({ isDirty: formDirty })
 const deletingCert = ref(null)
@@ -610,22 +585,6 @@ function clearAllFilters() {
   })
 }
 
-// Counts of the visible page only are labelled as such.
-const activeCount = computed(() => certificates.value.filter((cert) => cert.enabled && cert.status === 'active').length)
-const issuingCount = computed(() => certificates.value.filter((cert) => cert.status === 'issuing').length)
-const publicSubtitle = computed(() => {
-  if (!hasNodes.value) return t('infra.certs.subtitleNoAgents')
-  let summary = t('infra.certs.subtitleSummary', {
-    total: listTotal.value,
-    page: certificates.value.length,
-    active: activeCount.value
-  })
-  if (issuingCount.value) {
-    summary += t('infra.certs.subtitleIssuingSuffix', { count: issuingCount.value })
-  }
-  return summary
-})
-
 function issueCert(cert) {
   const target = requireMutationAgent(cert, t('infra.certs.actionIssue'))
   if (!target) return
@@ -650,6 +609,7 @@ function startDelete(cert) {
 }
 
 function closeForm() {
+  formSaving.value = false
   showAddForm.value = false
   editingCert.value = null
   createPreset.value = ''
@@ -817,15 +777,6 @@ async function confirmBulkDelete() {
 
 .certs-page--bulk-active {
   padding-bottom: 4.5rem;
-}
-
-.certs-page__docs {
-  width: var(--control-height-md);
-  padding: 0;
-}
-
-.certs-page__tip {
-  margin-bottom: var(--space-3);
 }
 
 .certs-page__empty-actions {

@@ -2,7 +2,8 @@
   <div class="settings-egress">
     <PageHeader
       :title="t('infra.egress.title')"
-      :description="t('infra.egress.description')"
+      compact
+      inline-actions
       class="settings-egress__header"
     >
       <template #badge>
@@ -21,19 +22,8 @@
       </template>
     </PageHeader>
 
-    <BeginnerTip
-      :title="t('settings.egressTip.title')"
-      :description="t('settings.egressTip.desc')"
-      :badge="true"
-      icon="i-ph-globe-hemisphere-west"
-      tone="info"
-      compact
-      dismissible
-      storage-key="nre:tip:egress"
-    />
-
     <SkeletonList
-      v-if="isLoading"
+      v-if="isLoading && !profiles.length"
       variant="rows"
       :count="3"
       :label="t('infra.egress.loadingLabel')"
@@ -41,7 +31,7 @@
     />
 
     <ErrorState
-      v-else-if="isError"
+      v-else-if="isError && !profiles.length"
       compact
       :title="t('infra.egress.errorTitle')"
       :message="profilesErrorMessage"
@@ -55,13 +45,17 @@
       illustration="generic"
       :title="t('infra.egress.emptyTitle')"
       :description="t('infra.egress.emptyHint')"
-    >
-      <template #action>
-        <BaseButton variant="primary" @click="startCreate">{{ t('infra.egress.emptyCreateCta') }}</BaseButton>
-      </template>
-    </EmptyState>
+    />
 
     <template v-else>
+      <ErrorState
+        v-if="isError"
+        compact
+        :title="t('infra.egress.refreshFailed')"
+        :message="profilesErrorMessage"
+        :retrying="isFetching"
+        @retry="refetch"
+      />
       <FilterToolbar
         class="settings-egress__toolbar"
         :search="searchQuery"
@@ -88,35 +82,31 @@
         </template>
       </EmptyState>
 
-      <ResourceList v-else :aria-label="t('infra.egress.listAria')" data-testid="egress-list">
+      <ResourceList v-else class="egress-list" :aria-label="t('infra.egress.listAria')" data-testid="egress-list">
+        <template #header>
+          <div class="egress-list__head" aria-hidden="true">
+            <span>{{ t('infra.egressForm.nameLabel') }}</span>
+            <span>{{ t('infra.egress.route') }}</span>
+            <span>{{ t('infra.egress.usedByLabel') }}</span>
+            <span>{{ t('infra.relay.colStatus') }}</span>
+            <span>{{ t('infra.relay.colActions') }}</span>
+          </div>
+        </template>
         <ResourceRow
-          v-for="profile in visibleProfiles"
+          v-for="{ profile, name, address, services } in visibleProfiles"
           :key="profile.id"
-          :title="profile.name || t('infra.egress.fallbackName', { id: profile.id })"
+          :title="name"
           :muted="profile.enabled === false"
           data-testid="egress-card"
+          clickable
+          @open="startEdit(profile)"
         >
-          <template #leading>
-            <span class="i-ph-globe-hemisphere-west settings-egress__icon"></span>
-          </template>
-          <template #badges>
-            <BaseBadge tone="neutral" subtone="secondary" shape="square" size="sm" mono>
-              {{ typeLabel(profile.type) }}
-            </BaseBadge>
-          </template>
-          <template #subtitle>
-            <span class="settings-egress__sub">
-              <span class="settings-egress__mono">#{{ profile.id }}</span>
-              <code v-if="profile.proxy_url" class="settings-egress__mono settings-egress__proxy" :title="profile.proxy_url">{{ profile.proxy_url }}</code>
-              <span v-if="profile.description" class="settings-egress__desc" :title="profile.description">{{ profile.description }}</span>
-              <span v-if="profile.revision != null" class="settings-egress__mono">{{ t('infra.egress.revisionLabel', { rev: profile.revision }) }}</span>
-            </span>
-          </template>
           <template #meta>
+            <span class="egress-list__address" :class="{ 'egress-list__address--proxy': address }">{{ address || typeLabel(profile.type) }}</span>
             <div class="settings-egress__services">
               <ServiceRefLinks
-                v-if="servicesFor(profile).length"
-                :services="servicesFor(profile)"
+                v-if="services.length"
+                :services="services"
                 :label="t('infra.egress.usedByLabel')"
                 :max-visible="2"
                 compact
@@ -125,6 +115,7 @@
               <!-- No reference list on the row: one filtered /services page on demand. -->
               <LazyServiceRefs
                 v-else
+                :label="t('infra.egress.usedByLabel')"
                 :egress-profile-id="profile.id"
                 :max-visible="2"
                 compact
@@ -143,32 +134,55 @@
             <BaseActionMenu
               class="settings-egress__menu"
               :items="rowMenuItems"
+              :label="t('common.moreActions') + ' · ' + name"
               @select="onRowMenu(profile, $event)"
             />
-            <BaseButton variant="ghost" size="sm" class="settings-egress__btn" @click="startEdit(profile)">
-              {{ t('infra.common.edit') }}
-            </BaseButton>
-            <BaseButton variant="ghost" size="sm" class="settings-egress__btn settings-egress__btn--danger" @click="openDeleteConfirm(profile)">
-              {{ t('infra.common.delete') }}
-            </BaseButton>
+            <BaseIconButton
+              v-for="item in rowMenuItems"
+              :key="item.id"
+              :title="item.label + ' · ' + name"
+              :tone="item.tone"
+              class="settings-egress__btn"
+              :data-testid="'egress-row-' + item.id"
+              @click="onRowMenu(profile, item)"
+            >
+              <span :class="item.id === 'edit' ? 'i-ph-pencil-simple' : 'i-ph-trash'" aria-hidden="true"></span>
+            </BaseIconButton>
           </template>
         </ResourceRow>
       </ResourceList>
     </template>
 
     <BaseModal
-      v-model="showForm"
+      :model-value="showForm"
       :title="editingProfile ? t('infra.egress.modalEditTitle') : t('infra.egress.modalCreateTitle')"
-      size="lg"
-      :close-on-click-modal="false"
+      :subtitle="formSubtitle"
+      :before-close="formGuard.guardBeforeClose"
+      :prevent-close="isSaving"
+      fit-content-on-mobile
+      @update:model-value="closeForm"
     >
       <EgressProfileForm
         :initial-data="editingProfile"
         :is-loading="isSaving"
+        :submit-error="submitError"
+        @dirty-change="formDirty = $event"
+        @clear-error="submitError = ''"
         @submit="handleSubmit"
-        @cancel="showForm = false"
+        @cancel="formGuard.requestLeave(closeForm)"
       />
     </BaseModal>
+
+    <ConfirmDialog
+      v-model="formGuard.confirmOpen.value"
+      :title="t('infra.common.unsavedTitle')"
+      :message="t('infra.common.unsavedMessage')"
+      :confirm-text="t('infra.common.unsavedConfirm')"
+      :cancel-text="t('infra.common.unsavedCancel')"
+      tone="danger"
+      @confirm="formGuard.confirmLeave()"
+      @cancel="formGuard.cancelLeave()"
+    />
 
     <DeleteConfirmDialog
       :show="!!deletingProfile"
@@ -193,10 +207,12 @@ import {
   useDeleteEgressProfile
 } from '../../hooks/useEgressProfiles'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
-import BaseBadge from '../base/BaseBadge.vue'
+import BaseIconButton from '../base/BaseIconButton.vue'
+import ConfirmDialog from '../base/ConfirmDialog.vue'
+import { useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import { parseProxyAddress } from '../egress/proxyAddress'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
-import BeginnerTip from '../base/BeginnerTip.vue'
 import EmptyState from '../base/EmptyState.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import InfoTip from '../base/InfoTip.vue'
@@ -236,23 +252,27 @@ const profilesErrorMessage = computed(
 
 const searchQuery = ref('')
 const statusFilter = ref('all')
-function matchesSearch(profile, needle) {
-  if (!needle) return true
-  return [profile.name, profile.type, profile.proxy_url, profile.description, `#${profile.id}`]
-    .some((value) => String(value || '').toLowerCase().includes(needle))
-}
-// Segment counts follow the search, so each count matches what the segment shows.
+const rows = computed(() => profiles.value.map(profile => ({
+  profile,
+  name: profile.name || t('infra.egress.fallbackName', { id: profile.id }),
+  address: profile.type !== 'direct' && parseProxyAddress(profile.proxy_url)?.address,
+  services: resolveEgressServiceLinks(profile)
+})))
 const searchedProfiles = computed(() => {
   const needle = searchQuery.value.trim().toLowerCase()
-  return profiles.value.filter((profile) => matchesSearch(profile, needle))
+  if (!needle) return rows.value
+  return rows.value.filter(({ profile, name, address, services }) =>
+    [name, profile.type, typeLabel(profile.type), address, profile.description, '#' + profile.id, ...services.map(service => service.name)]
+      .some(value => String(value || '').toLowerCase().includes(needle))
+  )
 })
-const searchedEnabledCount = computed(() => searchedProfiles.value.filter((profile) => profile.enabled !== false).length)
+const searchedEnabledCount = computed(() => searchedProfiles.value.filter(({ profile }) => profile.enabled !== false).length)
 const statusSegments = computed(() => [
   { value: 'all', label: t('infra.common.all'), count: searchedProfiles.value.length },
   { value: 'enabled', label: t('infra.common.enabled'), count: searchedEnabledCount.value },
   { value: 'disabled', label: t('infra.common.disabled'), count: searchedProfiles.value.length - searchedEnabledCount.value }
 ])
-const visibleProfiles = computed(() => searchedProfiles.value.filter((profile) => {
+const visibleProfiles = computed(() => searchedProfiles.value.filter(({ profile }) => {
   if (statusFilter.value === 'enabled' && profile.enabled === false) return false
   if (statusFilter.value === 'disabled' && profile.enabled !== false) return false
   return true
@@ -278,6 +298,15 @@ const showForm = ref(false)
 const editingProfile = ref(null)
 const deletingProfile = ref(null)
 const deleteError = ref('')
+const submitError = ref('')
+const formDirty = ref(false)
+const formGuard = useUnsavedGuard({ isDirty: formDirty })
+const formSubtitle = computed(() => {
+  const profile = editingProfile.value
+  if (!profile) return ''
+  const revision = profile.revision != null ? t('infra.egress.revisionLabel', { rev: profile.revision }) : ''
+  return ['#' + profile.id, revision].filter(Boolean).join(' · ')
+})
 
 function typeLabel(type) {
   const key = String(type || '').toLowerCase()
@@ -285,10 +314,6 @@ function typeLabel(type) {
   const translated = t(fullKey)
   if (translated !== fullKey) return translated
   return type || t('infra.egress.types.unknown')
-}
-
-function servicesFor(profile) {
-  return resolveEgressServiceLinks(profile)
 }
 
 function startCreate() {
@@ -304,6 +329,9 @@ function startEdit(profile) {
 function closeForm() {
   showForm.value = false
   editingProfile.value = null
+  formDirty.value = false
+  submitError.value = ''
+  formGuard.reset()
 }
 
 function openDeleteConfirm(profile) {
@@ -317,6 +345,8 @@ function closeDeleteConfirm() {
 }
 
 async function handleSubmit(payload) {
+  if (isSaving.value) return
+  submitError.value = ''
   try {
     if (editingProfile.value) {
       await updateEgressProfile.mutateAsync({ id: editingProfile.value.id, ...payload })
@@ -324,13 +354,13 @@ async function handleSubmit(payload) {
       await createEgressProfile.mutateAsync(payload)
     }
     closeForm()
-  } catch {
-    // Error surfaced by mutation hook.
+  } catch (err) {
+    submitError.value = formatResourceInUseError(err, t('infra.egress.saveFailed'), t)
   }
 }
 
 function confirmDelete() {
-  if (!deletingProfile.value) return
+  if (!deletingProfile.value || deleteEgressProfile.isPending?.value) return
   deleteError.value = ''
   deleteEgressProfile.mutate(deletingProfile.value.id, {
     onSuccess: () => {
@@ -358,69 +388,63 @@ function confirmDelete() {
   margin-bottom: 0;
 }
 
-.settings-egress__icon {
-  width: 1.125rem;
-  height: 1.125rem;
+.egress-list {
+  container: egress / inline-size;
+  --cols: minmax(0, 1fr) minmax(0, 1.55fr) minmax(6rem, 1fr) 5.5rem 4.5rem;
 }
 
-.settings-egress__sub {
-  display: inline;
-  min-width: 0;
+.egress-list__head,
+.egress-list :deep(.resource-row) {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  gap: var(--space-3);
 }
 
-.settings-egress__sub > * + *::before {
-  content: '·';
-  margin: 0 var(--space-1-5);
-  color: var(--color-text-tertiary);
-  font-family: var(--font-sans, inherit);
+.egress-list__head { width: 100%; }
+.egress-list__head > :last-child { text-align: end; }
+
+.egress-list :deep(.resource-row) {
+  grid-template-areas: 'main address services status actions';
+  min-height: 4rem;
+  padding-block: var(--space-3);
 }
 
-.settings-egress__mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-egress__proxy,
-.settings-egress__desc {
+.egress-list :deep(.resource-row__main) { grid-area: main; }
+.egress-list :deep(.resource-row__title) {
+  white-space: normal;
   overflow-wrap: anywhere;
 }
+.egress-list :deep(.resource-row__meta) { display: contents; }
+.egress-list :deep(.resource-row__actions) { grid-area: actions; }
+.egress-list :deep(.resource-row__status) { grid-area: status; justify-content: flex-start; }
+.egress-list .settings-egress__menu { display: none; }
+.settings-egress__services { grid-area: services; min-width: 0; }
 
-.settings-egress__proxy {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
-.settings-egress__services {
-  display: flex;
-  align-items: center;
+.egress-list__address {
+  grid-area: address;
   min-width: 0;
-  max-width: 22rem;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
-.settings-egress__muted {
-  color: var(--color-text-tertiary);
+.egress-list__address--proxy {
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
-.settings-egress__btn--danger {
-  color: var(--color-danger-text);
-}
-
-.settings-egress .settings-egress__menu {
-  display: none;
-}
-
-@media (max-width: 640px) {
-  .settings-egress__services {
-    max-width: 100%;
-  }
-
-  .settings-egress .settings-egress__menu {
-    display: inline-flex;
-  }
-
-  .settings-egress .settings-egress__btn {
-    display: none;
+@container egress (max-width: 42rem) {
+  .egress-list :deep(.resource-list__header),
+  .egress-list .settings-egress__btn { display: none; }
+  .egress-list .settings-egress__menu { display: inline-flex; }
+  .egress-list :deep(.resource-row) {
+    grid-template-areas:
+      'main status actions'
+      'address address address'
+      'services services services';
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--space-1-5) var(--space-2);
   }
 }
 

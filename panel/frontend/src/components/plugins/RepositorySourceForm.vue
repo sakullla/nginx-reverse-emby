@@ -2,7 +2,7 @@
   <BaseModal
     :model-value="modelValue"
     :title="isEditing ? t('plugins.repositories.form.titleEdit') : t('plugins.repositories.form.titleCreate')"
-    :subtitle="t('plugins.repositories.form.subtitle')"
+    fit-content-on-mobile
     size="md"
     :close-on-click-modal="false"
     :prevent-close="saving"
@@ -11,193 +11,144 @@
     data-test="repository-source-form"
     @update:model-value="handleModalUpdate"
   >
-    <form class="repository-form__body" novalidate @submit.prevent="submit">
-      <div v-if="!isEditing" class="repository-form__field">
-        <label for="repository-id">{{ t('plugins.repositories.form.idLabel') }}</label>
-        <input
+    <form :id="idPrefix" ref="formRef" class="repository-form" novalidate @submit.prevent="submit">
+      <BaseInput
+        id="repository-url"
+        v-model="form.url"
+        :label="t('plugins.repositories.form.urlLabel')"
+        :error="errors.url"
+        input-type="url"
+        autocomplete="off"
+        placeholder="https://git.example.com/repo.git"
+        :disabled="saving"
+        @update:model-value="clearError('url')"
+        @blur="suggestIdentity"
+      />
+
+      <div class="repository-form__pair">
+        <BaseInput
+          v-if="!isEditing"
           id="repository-id"
-          :ref="(el) => setFieldRef('id', el)"
-          v-model.trim="form.id"
-          class="repository-form__input"
-          :class="{ 'repository-form__input--invalid': Boolean(errors.id) }"
+          v-model="form.id"
+          :label="t('plugins.repositories.form.idLabel')"
+          :error="errors.id"
           autocomplete="off"
           placeholder="team-plugins"
           :disabled="saving"
-          :aria-invalid="errors.id ? 'true' : undefined"
-          :aria-describedby="errors.id ? errorIds.id : undefined"
-          @input="errors.id = ''"
-        >
-        <FieldError v-if="errors.id" :id="errorIds.id" data-test="repository-error-id">{{ errors.id }}</FieldError>
+          @update:model-value="editIdentity('id')"
+        />
+        <BaseInput
+          id="repository-name"
+          v-model="form.name"
+          :label="t('plugins.repositories.form.nameLabel')"
+          :error="errors.name"
+          :placeholder="t('plugins.repositories.form.namePlaceholder')"
+          autocomplete="off"
+          :disabled="saving"
+          @update:model-value="editIdentity('name')"
+        />
       </div>
 
-      <fieldset class="repository-form__field">
+      <fieldset class="repository-form__purpose" :disabled="saving">
         <legend>{{ t('plugins.repositories.form.purposeLabel') }}</legend>
-        <div class="repository-form__segments" data-field="purpose">
-          <button
-            v-for="option in purposeOptions"
-            :key="option.value"
-            type="button"
-            :class="['repository-form__segment', { 'repository-form__segment--active': form.purpose === option.value }]"
-            :aria-pressed="form.purpose === option.value"
-            :disabled="saving"
-            @click="form.purpose = option.value"
-          >
-            <strong>{{ option.label }}</strong>
-            <small>{{ option.hint }}</small>
-          </button>
+        <div class="repository-form__choices" data-field="purpose">
+          <label v-for="option in purposeOptions" :key="option.value" class="repository-form__choice">
+            <input v-model="form.purpose" type="radio" :name="`${idPrefix}-purpose`" :value="option.value">
+            <span>{{ option.label }}<small>{{ option.hint }}</small></span>
+          </label>
         </div>
       </fieldset>
 
-      <div class="repository-form__field">
-        <label for="repository-name">{{ t('plugins.repositories.form.nameLabel') }}</label>
-        <input
-          id="repository-name"
-          :ref="(el) => setFieldRef('name', el)"
-          v-model="form.name"
-          class="repository-form__input"
-          :class="{ 'repository-form__input--invalid': Boolean(errors.name) }"
-          autocomplete="off"
-          :placeholder="t('plugins.repositories.form.namePlaceholder')"
-          :disabled="saving"
-          :aria-invalid="errors.name ? 'true' : undefined"
-          :aria-describedby="errors.name ? errorIds.name : undefined"
-          @input="errors.name = ''"
-        >
-        <FieldError v-if="errors.name" :id="errorIds.name" data-test="repository-error-name">{{ errors.name }}</FieldError>
-      </div>
-
-      <div class="repository-form__field">
-        <label for="repository-url">{{ t('plugins.repositories.form.urlLabel') }}</label>
-        <input
-          id="repository-url"
-          :ref="(el) => setFieldRef('url', el)"
-          v-model="form.url"
-          class="repository-form__input"
-          :class="{ 'repository-form__input--invalid': Boolean(errors.url) }"
-          autocomplete="url"
-          placeholder="https://git.example.com/team/plugins.git"
-          :disabled="saving"
-          :aria-invalid="errors.url ? 'true' : undefined"
-          :aria-describedby="errors.url ? errorIds.url : undefined"
-          @input="errors.url = ''"
-        >
-        <FieldError v-if="errors.url" :id="errorIds.url" data-test="repository-error-url">{{ errors.url }}</FieldError>
-      </div>
-
-      <div class="repository-form__ref-row">
-        <fieldset class="repository-form__field">
-          <legend>{{ t('plugins.repositories.form.refKindLabel') }}</legend>
-          <div class="repository-form__segments repository-form__segments--compact" data-field="ref-kind">
-            <button
-              v-for="option in refKindOptions"
-              :key="option.value"
-              type="button"
-              :class="['repository-form__segment', { 'repository-form__segment--active': form.ref_kind === option.value }]"
-              :aria-pressed="form.ref_kind === option.value"
-              :disabled="saving"
-              @click="selectRefKind(option.value)"
-            >{{ option.label }}</button>
-          </div>
-        </fieldset>
-        <div class="repository-form__field">
-          <label for="repository-ref">{{ form.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch') }}</label>
-          <input
-            id="repository-ref"
-            :ref="(el) => setFieldRef('ref_name', el)"
-            v-model="form.ref_name"
-            class="repository-form__input"
-            :class="{ 'repository-form__input--invalid': Boolean(errors.ref_name) }"
-            autocomplete="off"
-            :placeholder="form.ref_kind === 'tag' ? 'v1.0.0' : 'main'"
-            :disabled="saving"
-            :aria-invalid="errors.ref_name ? 'true' : undefined"
-            :aria-describedby="errors.ref_name ? errorIds.ref_name : undefined"
-            @input="errors.ref_name = ''"
-          >
-          <FieldError v-if="errors.ref_name" :id="errorIds.ref_name" data-test="repository-error-ref">{{ errors.ref_name }}</FieldError>
-        </div>
-      </div>
-
-      <div class="repository-form__field">
-        <label for="repository-credential">{{ t('plugins.repositories.form.credentialLabel') }}</label>
-        <input
-          id="repository-credential"
-          v-model="form.credential_ref"
-          class="repository-form__input"
-          autocomplete="off"
-          placeholder="secret://git/team"
-          :disabled="saving"
-        >
-        <p v-if="isEditing && source?.credential_configured" class="repository-form__hint">{{ t('plugins.repositories.form.credentialHint') }}</p>
-        <label v-if="isEditing && source?.credential_configured" class="repository-form__check">
-          <input v-model="form.clear_credential" type="checkbox" :disabled="saving">
-          {{ t('plugins.repositories.form.clearCredential') }}
+      <div class="repository-form__reference">
+        <label class="repository-form__ref-kind">
+          {{ t('plugins.repositories.form.refKindLabel') }}
+          <select :value="form.ref_kind" data-field="ref-kind" :disabled="saving" @change="selectRefKind($event.target.value)">
+            <option v-for="option in refKindOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
         </label>
-      </div>
-
-      <div class="repository-form__signer-row">
-        <div class="repository-form__field">
-          <label for="repository-signer-key">{{ t('plugins.repositories.form.signerKeyLabel') }}</label>
-          <input
-            id="repository-signer-key"
-            :ref="(el) => setFieldRef('signer_key_id', el)"
-            v-model="form.signer_key_id"
-            class="repository-form__input"
-            :class="{ 'repository-form__input--invalid': Boolean(errors.signer_key_id) }"
-            autocomplete="off"
-            :disabled="saving"
-            :aria-invalid="errors.signer_key_id ? 'true' : undefined"
-            :aria-describedby="errors.signer_key_id ? errorIds.signer_key_id : undefined"
-            @input="onSignerKeyInput"
-          >
-          <FieldError
-            v-if="errors.signer_key_id"
-            :id="errorIds.signer_key_id"
-            data-test="repository-error-signer-key"
-          >{{ errors.signer_key_id }}</FieldError>
-        </div>
-        <div class="repository-form__field">
-          <label for="repository-signer-secret">{{ t('plugins.repositories.form.signerSecretLabel') }}</label>
-          <input
-            id="repository-signer-secret"
-            :ref="(el) => setFieldRef('signer_secret_ref', el)"
-            v-model="form.signer_secret_ref"
-            class="repository-form__input"
-            :class="{ 'repository-form__input--invalid': Boolean(errors.signer_secret_ref) }"
-            autocomplete="off"
-            placeholder="secret://signing/team"
-            :disabled="saving"
-            :aria-invalid="errors.signer_secret_ref ? 'true' : undefined"
-            :aria-describedby="errors.signer_secret_ref ? errorIds.signer_secret_ref : undefined"
-            @input="errors.signer_secret_ref = ''"
-          >
-          <FieldError
-            v-if="errors.signer_secret_ref"
-            :id="errorIds.signer_secret_ref"
-            data-test="repository-error-signer-secret"
-          >{{ errors.signer_secret_ref }}</FieldError>
-          <p v-if="isEditing && source?.signer_fingerprint" class="repository-form__hint">{{ t('plugins.repositories.form.signerHint') }}</p>
-        </div>
-      </div>
-
-      <div class="repository-form__field">
-        <label for="repository-refresh">{{ t('plugins.repositories.form.refreshIntervalLabel') }}</label>
-        <input
-          id="repository-refresh"
-          v-model="form.refresh_interval"
-          class="repository-form__input"
+        <BaseInput
+          id="repository-ref"
+          v-model="form.ref_name"
+          :label="form.ref_kind === 'tag' ? t('plugins.repositories.form.tagName') : t('plugins.repositories.form.branchName')"
+          :error="errors.ref_name"
           autocomplete="off"
-          placeholder="30m"
+          :placeholder="form.ref_kind === 'tag' ? 'v1.0.0' : 'main'"
           :disabled="saving"
-        >
-        <p class="repository-form__hint">{{ t('plugins.repositories.form.refreshIntervalHint') }}</p>
+          @update:model-value="clearError('ref_name')"
+        />
       </div>
 
-      <FieldError v-if="errors.submit" block data-test="repository-error-submit">{{ errors.submit }}</FieldError>
-      <button type="submit" class="repository-form__sr-submit" tabindex="-1" aria-hidden="true">{{ t('plugins.common.save') }}</button>
+      <div>
+        <div class="repository-form__pair">
+          <BaseInput
+            id="repository-signer-key"
+            v-model="form.signer_key_id"
+            :label="t('plugins.repositories.form.signerKeyLabel')"
+            :error="errors.signer_key_id"
+            autocomplete="off"
+            placeholder="team-release"
+            :disabled="saving"
+            @update:model-value="onSignerKeyInput"
+          />
+          <BaseInput
+            id="repository-signer-secret"
+            v-model="form.signer_secret_ref"
+            :label="t('plugins.repositories.form.signerSecretLabel')"
+            :error="errors.signer_secret_ref"
+            autocomplete="off"
+            :placeholder="t('plugins.repositories.form.secretPlaceholder')"
+            :disabled="saving"
+            @update:model-value="clearError('signer_secret_ref')"
+          />
+        </div>
+        <p v-if="isEditing && source?.signer_fingerprint" class="repository-form__hint">{{ t('plugins.repositories.form.signerHint') }}</p>
+      </div>
+
+      <details ref="optionalRef" class="repository-form__optional">
+        <summary>
+          {{ t('plugins.repositories.form.optional') }}
+          <small v-if="optionalSummary">{{ optionalSummary }}</small>
+          <span class="i-ph-caret-down" aria-hidden="true"></span>
+        </summary>
+        <div class="repository-form__pair">
+          <div>
+            <BaseInput
+              id="repository-credential"
+              v-model="form.credential_ref"
+              :label="t('plugins.repositories.form.credentialLabel')"
+              :error="errors.credential_ref"
+              :placeholder="t('plugins.repositories.form.secretPlaceholder')"
+              :disabled="saving || form.clear_credential"
+              autocomplete="off"
+              @update:model-value="clearError('credential_ref')"
+            />
+            <template v-if="isEditing && source?.credential_configured">
+              <p v-if="!form.clear_credential && !form.credential_ref" class="repository-form__hint">{{ t('plugins.repositories.form.credentialHint') }}</p>
+              <label class="repository-form__check">
+                <input v-model="form.clear_credential" type="checkbox" :disabled="saving" @change="clearError('credential_ref')">
+                {{ t('plugins.repositories.form.clearCredential') }}
+              </label>
+            </template>
+          </div>
+          <div>
+            <BaseInput
+              id="repository-refresh"
+              v-model="form.refresh_interval"
+              :label="t('plugins.repositories.form.refreshIntervalLabel')"
+              :error="errors.refresh_interval"
+              autocomplete="off"
+              placeholder="30m"
+              :disabled="saving"
+              @update:model-value="clearError('refresh_interval')"
+            />
+            <p v-if="!errors.refresh_interval" class="repository-form__hint">{{ t('plugins.repositories.form.refreshIntervalHint') }}</p>
+          </div>
+        </div>
+      </details>
     </form>
 
     <template #footer>
+      <FieldError v-if="errors.submit" class="repository-form__error" block data-test="repository-error-submit">{{ errors.submit }}</FieldError>
       <BaseButton
         variant="secondary"
         :disabled="saving"
@@ -211,7 +162,8 @@
         :loading="saving"
         :disabled="saving"
         data-test="repository-form-submit"
-        @click="submit"
+        type="submit"
+        :form="idPrefix"
       >
         {{ saving ? t('plugins.common.saving') : t('plugins.common.save') }}
       </BaseButton>
@@ -232,7 +184,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, useId, watch } from 'vue'
+import { computed, ref, reactive, useId, watch } from 'vue'
+import BaseInput from '../base/BaseInput.vue'
+import { focusInvalidField } from '../common/focusInvalidField'
+import { repositorySourcePayload, suggestedRepositoryIdentity, validateRepositorySource } from './repositorySourceForm'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
@@ -259,50 +214,23 @@ const refKindOptions = computed(() => [
   { value: 'branch', label: t('plugins.repositories.refBranch') },
   { value: 'tag', label: t('plugins.repositories.refTag') }
 ])
-const FIELD_ORDER = ['id', 'name', 'url', 'ref_name', 'signer_key_id', 'signer_secret_ref']
-
-const idPrefix = useId()
-const errorIds = {
-  id: `${idPrefix}-id-error`,
-  name: `${idPrefix}-name-error`,
-  url: `${idPrefix}-url-error`,
-  ref_name: `${idPrefix}-ref-error`,
-  signer_key_id: `${idPrefix}-signer-key-error`,
-  signer_secret_ref: `${idPrefix}-signer-secret-error`
-}
-
-const fieldElements = {}
-function setFieldRef(field, el) {
-  if (el) fieldElements[field] = el
-  else delete fieldElements[field]
-}
-
+const idPrefix = `repository-source-${useId()}`
+const formRef = ref(null)
+const optionalRef = ref(null)
 const form = reactive(defaultForm())
-const errors = reactive({
-  id: '',
-  name: '',
-  url: '',
-  ref_name: '',
-  signer_key_id: '',
-  signer_secret_ref: '',
-  submit: ''
-})
-
+const errors = ref({})
 const isEditing = computed(() => Boolean(props.source?.id))
+const optionalSummary = computed(() => {
+  const hasCredential = form.credential_ref || props.source?.credential_configured
+  const credential = form.clear_credential
+    ? t('plugins.repositories.form.clearing')
+    : hasCredential ? t('plugins.repositories.configured') : ''
+  return [credential, form.refresh_interval].filter(Boolean).join(' · ')
+})
+const refs = reactive({ branch: 'main', tag: '' })
+const editedIdentity = new Set()
 
-const { isDirty, markClean } = useDirtySnapshot(() => ({
-  id: form.id,
-  name: form.name,
-  url: form.url,
-  purpose: form.purpose,
-  ref_kind: form.ref_kind,
-  ref_name: form.ref_name,
-  credential_ref: form.credential_ref,
-  clear_credential: form.clear_credential,
-  signer_key_id: form.signer_key_id,
-  signer_secret_ref: form.signer_secret_ref,
-  refresh_interval: form.refresh_interval
-}))
+const { isDirty, markClean } = useDirtySnapshot(() => ({ ...form, refs: { ...refs, [form.ref_kind]: form.ref_name } }))
 
 const {
   confirmOpen,
@@ -329,14 +257,14 @@ function defaultForm() {
   }
 }
 
-function clearAllErrors() {
-  errors.id = ''
-  errors.name = ''
-  errors.url = ''
-  errors.ref_name = ''
-  errors.signer_key_id = ''
-  errors.signer_secret_ref = ''
-  errors.submit = ''
+function editIdentity(field) {
+  editedIdentity.add(field)
+  clearError(field)
+}
+
+function clearError(field) {
+  delete errors.value[field]
+  delete errors.value.submit
 }
 
 function resetForm(source = props.source) {
@@ -350,27 +278,33 @@ function resetForm(source = props.source) {
     signer_key_id: source.signer_key_id || '',
     refresh_interval: durationFromNanoseconds(source.refresh_interval_ns)
   } : {})
-  clearAllErrors()
-  errors.submit = props.submitError || ''
+  editedIdentity.clear()
+  Object.assign(refs, { branch: 'main', tag: '', [form.ref_kind]: form.ref_name })
+  errors.value = { submit: props.submitError }
+  if (optionalRef.value) optionalRef.value.open = false
   markClean()
   resetUnsavedGuard()
 }
 
-watch(() => props.source, (source) => {
-  resetForm(source)
-}, { immediate: true })
-
-watch(() => props.modelValue, (open) => {
-  if (open) {
-    resetForm(props.source)
-  } else {
-    resetUnsavedGuard()
-  }
+watch(() => props.source, source => resetForm(source), { immediate: true })
+watch(() => props.modelValue, open => {
+  if (open) resetForm()
+  else resetUnsavedGuard()
 })
 
-watch(() => props.submitError, (value) => {
-  errors.submit = value || ''
-}, { immediate: true })
+watch(() => props.submitError, value => { errors.value.submit = value })
+
+function suggestIdentity() {
+  if (isEditing.value) return
+  const next = suggestedRepositoryIdentity(form.url)
+  if (!next) return
+  for (const field of ['id', 'name']) {
+    if (!editedIdentity.has(field) && next[field]) {
+      form[field] = next[field]
+      clearError(field)
+    }
+  }
+}
 
 function durationFromNanoseconds(value) {
   const nanoseconds = Number(value) || 0
@@ -382,14 +316,16 @@ function durationFromNanoseconds(value) {
 }
 
 function selectRefKind(value) {
+  refs[form.ref_kind] = form.ref_name
   form.ref_kind = value
-  errors.ref_name = ''
+  form.ref_name = refs[value]
+  clearError('ref_name')
 }
 
 function onSignerKeyInput() {
-  errors.signer_key_id = ''
+  clearError('signer_key_id')
   if (isEditing.value && form.signer_key_id.trim() === (props.source?.signer_key_id || '')) {
-    errors.signer_secret_ref = ''
+    clearError('signer_secret_ref')
   }
 }
 
@@ -414,201 +350,111 @@ async function requestCancel() {
   })
 }
 
-async function focusFirstError() {
-  await nextTick()
-  for (const field of FIELD_ORDER) {
-    if (!errors[field]) continue
-    const el = fieldElements[field]
-    if (el && typeof el.focus === 'function') {
-      el.focus()
-      if (typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ block: 'nearest' })
-      }
-      return
-    }
-  }
-}
-
 async function submit() {
   if (props.saving) return
-  clearAllErrors()
-  if (!isEditing.value && !form.id.trim()) errors.id = t('plugins.repositories.form.errors.idRequired')
-  if (!form.name.trim()) errors.name = t('plugins.repositories.form.errors.nameRequired')
-  if (!form.url.trim()) errors.url = t('plugins.repositories.form.errors.urlRequired')
-  if (!form.ref_name.trim()) {
-    errors.ref_name = t('plugins.repositories.form.errors.refRequired', {
-      kind: form.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch')
-    })
-  }
-
-  if (!isEditing.value) {
-    if (!form.signer_key_id.trim()) errors.signer_key_id = t('plugins.repositories.form.errors.signerKeyRequired')
-    if (!form.signer_secret_ref.trim()) errors.signer_secret_ref = t('plugins.repositories.form.errors.signerSecretRequired')
-  }
-
-  const configRevision = Number(props.source?.config_revision)
-  if (isEditing.value && (!Number.isSafeInteger(configRevision) || configRevision <= 0)) {
-    errors.submit = t('plugins.repositories.form.errors.invalidRevision')
-  }
-
-  const signerKeyChanged = isEditing.value && form.signer_key_id.trim() !== (props.source?.signer_key_id || '')
-  if (signerKeyChanged && !form.signer_secret_ref.trim()) {
-    errors.signer_secret_ref = t('plugins.repositories.form.errors.signerSecretOnKeyChange')
-  }
-
-  if (FIELD_ORDER.some((field) => Boolean(errors[field]))) {
-    await focusFirstError()
+  suggestIdentity()
+  errors.value = validateRepositorySource(form, props.source)
+  if (Object.keys(errors.value).length) {
+    if (errors.value.credential_ref || errors.value.refresh_interval) optionalRef.value.open = true
+    await focusInvalidField(formRef.value)
     return
   }
-  if (errors.submit) return
-
-  const payload = {
-    name: form.name.trim(),
-    url: form.url.trim(),
-    purpose: form.purpose,
-    ref_kind: form.ref_kind,
-    ref_name: form.ref_name.trim(),
-    refresh_interval: form.refresh_interval.trim()
-  }
-  if (!isEditing.value) payload.id = form.id.trim()
-  if (isEditing.value) payload.config_revision = configRevision
-  if (form.credential_ref.trim()) payload.credential_ref = form.credential_ref.trim()
-  if (form.clear_credential) payload.credential_ref = ''
-  if (!isEditing.value || form.signer_secret_ref.trim()) payload.signer_key_id = form.signer_key_id.trim()
-  if (form.signer_secret_ref.trim()) payload.signer_secret_ref = form.signer_secret_ref.trim()
-  emit('save', payload)
+  emit('save', repositorySourcePayload(form, props.source))
 }
 </script>
 
 <style scoped>
-.repository-form__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.repository-form__field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-
-.repository-form__field label,
-.repository-form__field legend {
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-}
-
-.repository-form__input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  transition: border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.repository-form__input:focus-visible {
-  outline: none;
-  border-color: var(--color-border-focus);
-  box-shadow: var(--shadow-focus);
-}
-
-.repository-form__input--invalid {
-  border-color: var(--color-danger);
-}
-
-.repository-form__input--invalid:focus-visible {
-  border-color: var(--color-danger);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 20%, transparent);
-}
-
-.repository-form__segments {
+.repository-form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+  container: source-form / inline-size;
 }
 
-.repository-form__segment {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  align-items: flex-start;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  text-align: left;
-}
-
-.repository-form__segment:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.repository-form__segment small {
-  color: var(--color-text-muted);
-}
-
-.repository-form__segment--active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.repository-form__segments--compact .repository-form__segment {
-  align-items: center;
-}
-
-.repository-form__ref-row,
-.repository-form__signer-row {
+.repository-form__pair,
+.repository-form__reference,
+.repository-form__choices {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
+  align-items: start;
 }
 
-.repository-form__hint {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
+.repository-form__pair > :only-child { grid-column: 1 / -1; }
+.repository-form__purpose { margin: 0; padding: 0; border: 0; min-width: 0; }
+.repository-form__purpose legend { margin-bottom: var(--space-2); padding: 0; font-weight: var(--font-medium); }
 
-.repository-form__check {
+.repository-form__choice, .repository-form__check {
   display: flex;
-  align-items: center;
   gap: var(--space-2);
-  font-weight: normal !important;
+  cursor: pointer;
 }
 
-.repository-form__sr-submit {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+.repository-form__choice input,
+.repository-form__check input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0.15rem 0 0;
+  accent-color: var(--color-primary);
+  flex-shrink: 0;
 }
 
-@media (max-width: 680px) {
-  .repository-form__ref-row,
-  .repository-form__signer-row {
-    grid-template-columns: 1fr;
-  }
+.repository-form__choice { line-height: 1.5; }
+.repository-form__choice small { display: block; margin-top: 0.15rem; }
+.repository-form small, .repository-form__hint { color: var(--color-text-secondary); font-size: var(--text-xs); }
+.repository-form__reference { grid-template-columns: minmax(6rem, 32%) minmax(0, 1fr); }
+.repository-form__ref-kind { display: grid; min-width: 0; gap: var(--space-1-5); font-weight: var(--font-medium); }
+
+.repository-form__ref-kind select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height-md);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  padding: var(--space-1-5) var(--space-2);
+  font-size: var(--text-base);
+  color: inherit;
+}
+
+.repository-form__ref-kind select:focus-visible { outline: 2px solid var(--color-focus-ring); }
+.repository-form__hint { line-height: 1.5; margin: var(--space-1) 0 0; }
+.repository-form__check { margin-top: var(--space-2); padding-block: var(--space-1); line-height: 1.5; }
+.repository-form__optional { border-top: 1px solid var(--color-border-subtle); }
+.repository-form__optional summary {
+  display: flex;
+  min-height: 2.75rem;
+  padding-top: var(--space-1);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: var(--font-medium);
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.repository-form__optional summary small { margin-inline-start: auto; max-width: 45%; font-weight: var(--font-normal); }
+.repository-form__optional summary::-webkit-details-marker { display: none; }
+.repository-form__optional summary:hover { color: var(--color-primary); }
+.repository-form__optional summary span { flex-shrink: 0; }
+.repository-form__optional[open] summary span { transform: rotate(180deg); }
+.repository-form__optional .repository-form__pair { margin-block: var(--space-2); }
+
+.repository-form__error {
+  margin-inline-end: auto;
+  min-width: 0;
+  flex: 1 1 14rem;
+  max-height: min(15dvh, 5rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+@container source-form (max-width: 420px) {
+  .repository-form__pair { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

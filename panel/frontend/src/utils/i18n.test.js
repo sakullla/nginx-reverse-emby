@@ -708,9 +708,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await nextTick()
 
     expect(wrapper.text()).toContain('Log Center')
-    expect(wrapper.text()).toContain('Proxy Access Logs')
-    expect(wrapper.text()).toContain('Node Runtime Logs')
-    expect(wrapper.text()).toContain('Global Audit Logs')
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['Access', 'Runtime', 'Audit'])
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     await wrapper.get('[data-testid="access-log-row"]').trigger('click')
@@ -751,12 +749,13 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await nextTick()
     expect(notifications.text()).toContain('Notification Center')
     expect(notifications.text()).toContain('Delivery History')
-    expect(notifications.text()).toContain('Clear History')
+    await notifications.get('[data-testid="delivery-menu"] button').trigger('click')
+    expect(notifications.get('[data-menu-item="clear"]').text()).toContain('Clear History')
     expect(collectLeakedChinese(notifications.element)).toEqual([])
 
     await notifications.get('[data-testid="alert-create-btn"]').trigger('click')
     await nextTick()
-    expect(document.body.textContent).toContain('Event Subscriptions')
+    expect(document.body.textContent).toContain('Delivery rules')
     expect(collectLeakedChinese(document.body)).toEqual([])
     notifications.unmount()
 
@@ -778,7 +777,8 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
 
     const clearAlerts = trackMount(SettingsAlerts)
     await flushPromises()
-    await clearAlerts.get('[data-testid="delivery-clear-btn"]').trigger('click')
+    await clearAlerts.get('[data-testid="delivery-menu"] button').trigger('click')
+    await clearAlerts.get('[data-menu-item="clear"]').trigger('click')
     await nextTick()
     expect(document.body.textContent).toContain('Clear Delivery History')
     expect(collectLeakedChinese(document.body)).toEqual([])
@@ -786,7 +786,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
 
     const about = trackMount(SettingsAbout)
     await flushPromises()
-    expect(about.find('.about-identity__name').text()).toBe('NRE')
+    expect(about.get('[data-testid="about-system"] h2').text()).toMatch(/^NRE\b/)
     expect(about.text()).not.toContain('Nginx Reverse Emby')
     expect(about.get('[data-testid="about-docs-link"]').attributes('href')).toBe('https://sakullla.github.io/nginx-reverse-emby/en/')
     expect(collectLeakedChinese(about.element)).toEqual([])
@@ -981,6 +981,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
       })
       const svcOverview = trackMount(ServiceOverviewTab, {
         attachTo: document.body,
+        global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } },
         props: {
           service: sampleService,
           agents: [{ id: 'edge-01', name: 'edge-01', status: 'online' }, { id: 'local', name: 'local', status: 'online' }]
@@ -1013,7 +1014,10 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
       // An expired node probe cannot establish current reachability.
       expect(svcOverview.find('[data-testid="overview-reachability"]').exists()).toBe(false)
       expect(document.body.textContent).toContain('Shared resources kept')
-      expect(document.body.textContent).toContain('Selected 6 / 6 items')
+      expect(exportPanel.get('[data-testid="backup-export-btn"]').text()).toBe('Export All')
+      await exportPanel.get('[data-resource="traffic_baselines"] input').setValue(false)
+      expect(exportPanel.get('[role="status"]').text()).toBe('Selected 7 / 8 items')
+      expect(exportPanel.get('[data-testid="backup-select-all"]').element.indeterminate).toBe(true)
       expect(document.body.textContent).toContain('Relay Listeners')
       expect(document.body.textContent).toContain('Version Policies')
       expect(collectLeakedChinese(document.body)).toEqual([])

@@ -2,77 +2,39 @@
   <div class="relay-page" :class="{ 'relay-page--bulk-active': bulkBarVisible }">
     <PageHeader
       :title="t('infra.relay.title')"
-      :description="subtitleText"
+      compact
+      inline-actions
       class="relay-page__header"
     >
       <template #badge>
         <InfoTip
           :label="t('infra.relay.autoManageBannerTitle')"
-          :content="t('infra.relay.autoManageBannerBody')"
           :learn-more-href="DOC_LINKS.relay"
           placement="bottom"
           data-testid="relay-auto-manage-callout"
-        />
+        >
+          {{ t('infra.relay.autoManageBannerBody') }}
+          <BaseButton variant="ghost" size="sm" to="/services" data-testid="relay-tip-services">
+            {{ t('infra.relay.goToServicesCta') }}
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </BaseButton>
+        </InfoTip>
       </template>
       <template #actions>
-        <BaseButton
-          variant="ghost"
-          class="relay-page__docs"
-          :href="DOC_LINKS.relay"
-          target="_blank"
-          rel="noopener"
-          :title="t('infra.common.docs')"
-          :aria-label="t('infra.common.docs')"
-        >
-          <span class="i-ph-book-open-text" aria-hidden="true"></span>
-        </BaseButton>
-        <BaseButton
-          v-if="canBulk"
-          variant="secondary"
-          class="relay-page__bulk-toggle"
-          :class="{ 'is-active': bulkMode }"
-          :aria-pressed="bulkMode ? 'true' : 'false'"
-          :title="t('infra.common.bulkTitle')"
-          data-testid="relay-bulk-toggle"
-          @click="toggleBulkMode"
-        >
-          <span class="i-ph-checks" aria-hidden="true"></span>
-          <span class="btn-text">{{ bulkMode ? t('infra.common.exitBulk') : t('infra.common.bulk') }}</span>
-        </BaseButton>
-        <BaseButton
-          v-if="canCreate"
-          variant="primary"
-          :title="t('infra.relay.createBtn')"
-          :aria-label="t('infra.relay.createBtn')"
-          @click="startCreate"
-        >
-          <span class="i-ph-plus-bold" aria-hidden="true"></span>
-          <span class="btn-text">{{ t('infra.relay.createBtn') }}</span>
-        </BaseButton>
+        <ResourceListActions
+          prefix="relay"
+          :can-bulk="canBulk"
+          :bulk-mode="bulkMode"
+          :busy="bulkBusy"
+          :can-create="canCreate"
+          :create-label="t('infra.relay.createBtn')"
+          @toggle-bulk="toggleBulkMode"
+          @create="startCreate"
+        />
       </template>
     </PageHeader>
 
     <OperationStatusList />
-
-    <BeginnerTip
-      v-if="hasNodes && !showListError && listeners.length > 0"
-      badge
-      dismissible
-      storage-key="nre.tip.relay.autoManaged"
-      icon="i-ph-arrows-left-right"
-      tone="accent"
-      class="relay-page__tip"
-      :title="t('infra.relay.beginnerTipTitle')"
-      :description="t('infra.relay.beginnerTipDesc')"
-      data-testid="relay-beginner-tip"
-    >
-      <template #actions>
-        <BaseButton variant="secondary" size="sm" to="/services" data-testid="relay-tip-services">
-          <span class="i-ph-stack" aria-hidden="true"></span>
-          {{ t('infra.relay.goToServicesCta') }}
-        </BaseButton>
-      </template>
-    </BeginnerTip>
 
     <InfraListToolbar
       v-if="hasNodes"
@@ -147,7 +109,7 @@
       </template>
     </EmptyState>
 
-    <div v-show="listeners.length && view === 'card'" class="relay-grid">
+    <div v-if="listeners.length && view === 'card'" class="relay-grid">
       <RelayCard
         v-for="listener in listeners"
         :key="listenerKey(listener)"
@@ -155,25 +117,29 @@
         :agent="listAgent"
         :traffic="trafficForListener(listener)"
         :agent-node-total="nodeTotalFor(listener)"
+        :busy="pendingToggles.has(listenerKey(listener))"
         :selectable="bulkMode"
         :selected="bulk.isSelected(listenerKey(listener))"
         @select="onSelectListener"
         @edit="startEdit"
         @toggle="toggleListener"
+        @select-tag="filterByTag"
         @delete="startDelete"
         @traffic-click="openTrendModal"
       />
     </div>
 
     <RelayTable
-      v-show="listeners.length && view === 'list'"
+      v-if="listeners.length && view === 'list'"
       :listeners="listeners"
+      :pending-toggles="pendingToggles"
       :agent="listAgent"
       :selectable="bulkMode"
       :selected-keys="bulk.selectedIds.value"
       :all-selected="bulk.isAllSelected.value"
       :indeterminate="bulk.isIndeterminate.value"
       @select="onSelectListener"
+      @select-tag="filterByTag"
       @select-all="bulk.toggleAll()"
       @edit="startEdit"
       @toggle="toggleListener"
@@ -207,7 +173,8 @@
       :model-value="showAddForm || !!editingListener"
       :title="editingListener ? t('infra.relay.modalEditTitle') : t('infra.relay.modalCreateTitle')"
       :subtitle="formModalSubtitle"
-      size="xl"
+      size="lg"
+      :prevent-close="formSaving"
       :close-on-click-modal="false"
       :before-close="formGuard.guardBeforeClose"
       @update:model-value="handleFormModalUpdate"
@@ -216,6 +183,7 @@
         :initial-data="editingListener"
         :agent-id="formAgentId"
         @dirty-change="formDirty = $event"
+        @saving-change="formSaving = $event"
         @success="closeForm"
         @cancel="requestCloseForm"
       />
@@ -292,7 +260,6 @@ import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForReso
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
-import BeginnerTip from '../components/base/BeginnerTip.vue'
 import InfoTip from '../components/base/InfoTip.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
@@ -302,7 +269,9 @@ import NodePickDialog from '../components/common/NodePickDialog.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
+import { listenerKey } from '../components/relay/relayPresentation'
 import RelayCard from '../components/relay/RelayCard.vue'
+import ResourceListActions from '../components/common/ResourceListActions.vue'
 import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
 import { useInfraNodeScope } from '../components/certs/useInfraNodeScope.js'
 import SkeletonList from '../components/base/SkeletonList.vue'
@@ -399,6 +368,12 @@ const filterValues = computed(() => ({
   tags: tagsValue.value,
   certificate_id: certificateIdValue.value
 }))
+
+function filterByTag(tag) {
+  if (!bulkMode.value && !tagsValue.value.includes(tag)) {
+    setUrlFilter('tags', [...tagsValue.value, tag], { immediate: true })
+  }
+}
 
 function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
@@ -518,12 +493,6 @@ const updateRelayListener = useUpdateRelayListener(agentId)
 const listeners = computed(() => listenersPage.value?.items ?? [])
 const listTotal = computed(() => listenersPage.value?.total ?? 0)
 
-const subtitleText = computed(() => {
-  if (!hasNodes.value) return t('infra.relay.subtitleNoAgents')
-  const count = t('infra.relay.subtitleCount', { total: listTotal.value, page: listeners.value.length })
-  return `${count} · ${t('infra.relay.autoManageNote')}`
-})
-
 const isListError = computed(() => isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
 const listErrorMessage = computed(() => {
@@ -588,13 +557,14 @@ const trafficStatsEnabled = computed(() => !!systemInfo.value && systemInfo.valu
 const { nodeTotalFor, trafficFor: trafficForListener } = useTrafficSummaryForResources({
   agentId: computed(() => (idSearch.value ? null : agentId.value)),
   items: listeners,
-  trafficStatsEnabled,
+  trafficStatsEnabled: computed(() => trafficStatsEnabled.value && view.value === 'card' && Boolean(agentId.value) && !idSearch.value),
   mapName: 'relay_listeners'
 })
 
 const showAddForm = ref(false)
 const editingListener = ref(null)
 const formDirty = ref(false)
+const formSaving = ref(false)
 const formGuard = useUnsavedGuard({ isDirty: formDirty })
 const deletingListener = ref(null)
 const deleteError = ref('')
@@ -610,7 +580,7 @@ function openTrendModal(listener) {
     agentId: id,
     scopeType: 'relay_listener',
     scopeId: String(listener.id),
-    scopeLabel: t('infra.relay.trafficScopeLabel', { id: listener.id })
+    scopeLabel: listener.name || t('infra.relay.trafficScopeLabel', { id: listener.id })
   }
 }
 
@@ -670,6 +640,7 @@ function startDelete(listener) {
 }
 
 function closeForm() {
+  formSaving.value = false
   showAddForm.value = false
   editingListener.value = null
   formDirty.value = false
@@ -684,10 +655,21 @@ function requestCloseForm() {
   formGuard.requestLeave(() => closeForm())
 }
 
-function toggleListener(listener) {
+const pendingToggles = ref(new Set())
+
+async function toggleListener(listener) {
+  const key = listenerKey(listener)
+  if (bulkMode.value || pendingToggles.value.has(key)) return
   const target = requireMutationAgent(listener, t('infra.relay.actionToggle'))
   if (!target) return
-  updateRelayListener.mutate({ id: listener.id, enabled: !listener.enabled, agentId: target })
+  pendingToggles.value.add(key)
+  try {
+    await updateRelayListener.mutateAsync({ id: listener.id, enabled: !listener.enabled, agentId: target })
+  } catch {
+    // The mutation hook reports the failure. Keep the last confirmed switch state.
+  } finally {
+    pendingToggles.value.delete(key)
+  }
 }
 
 async function confirmDelete() {
@@ -714,10 +696,6 @@ const bulkActions = computed(() => [
   { id: 'disable', label: t('infra.relay.bulkDisable'), variant: 'secondary' },
   { id: 'delete', label: t('infra.relay.bulkDelete'), variant: 'danger-soft' }
 ])
-
-function listenerKey(listener) {
-  return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
-}
 
 const pageListenerKeys = computed(() => listeners.value.map(listenerKey))
 const bulk = useBulkSelection(pageListenerKeys)
@@ -845,17 +823,12 @@ async function confirmBulkDelete() {
   padding-bottom: 4.5rem;
 }
 
-.relay-page__header {
-  margin-bottom: var(--space-4);
-}
-
-.relay-page__docs {
-  width: var(--control-height-md);
-  padding: 0;
-}
-
-.relay-page__tip {
-  margin-bottom: var(--space-3);
+.relay-page__header [data-testid="relay-tip-services"] {
+  display: flex;
+  width: fit-content;
+  padding-inline: 0;
+  margin-top: var(--space-1);
+  color: var(--color-primary);
 }
 
 .relay-page__empty-actions {

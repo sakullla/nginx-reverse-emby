@@ -75,9 +75,21 @@ export default {
       optional: '可选',
       learnMore: '了解更多'
     },
+    pagination: {
+      label: '分页',
+      count: '共 {count} 条',
+      summary: '{count} · 第 {page} / {pages} 页',
+      page: '第 {page} 页',
+      previous: '上一页',
+      next: '下一页',
+      go: '跳转',
+      jump: '请输入 1 到 {pages} 之间的页码。'
+    },
     copy: {
       copy: '复制',
       copyNamed: '复制{name}',
+      errorTitle: '复制失败',
+      manual: '请手动复制下方已选中的内容。',
       copied: '已复制',
       failed: '复制失败，请手动复制'
     },

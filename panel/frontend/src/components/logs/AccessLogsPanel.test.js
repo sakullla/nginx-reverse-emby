@@ -139,7 +139,7 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
     expect(wrapper.find('[data-testid="access-filter-service"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="access-filter-protocol"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="access-filter-agent"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-toolbar-clear"]').exists()).toBe(false)
 
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith(
       'local',
@@ -154,10 +154,10 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
     // Apply a status filter, then reset -> locked service_id must remain '12'
     await wrapper.get('[data-testid="access-status-pill-4xx"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="filter-toolbar-clear"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('4xx')
 
-    await wrapper.get('[data-testid="access-reset-filters-btn"]').trigger('click')
+    await wrapper.get('[data-testid="filter-toolbar-clear"]').trigger('click')
     await flushPromises()
     expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
       'local',

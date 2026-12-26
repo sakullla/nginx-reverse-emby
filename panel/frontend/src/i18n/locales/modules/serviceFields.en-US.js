@@ -75,8 +75,8 @@ export default {
       titlePort: 'Backend Targets (Host & Port)',
       descPort: 'Enter the internal IP/hostname and port of your target app (e.g. 127.0.0.1 and 25565). Supports multiple backends with load balancing.',
       modeLabel: 'Backend Source',
-      modeUrl: 'HTTP / HTTPS URLs',
-      modePluginProvider: 'Plugin Provider',
+      modeUrl: 'HTTP(S) URL',
+      modePluginProvider: 'Plugin',
       urlPlaceholder: 'http://127.0.0.1:8096',
       hostLabel: 'Backend Host',
       hostPlaceholder: '127.0.0.1 or internal hostname',
@@ -209,9 +209,9 @@ export default {
         relay: 'Automatic Single-Hop Relay',
         custom: 'Custom Multi-Hop Relay'
       },
-      relayPortLabel: 'Preferred Relay Listen Port (Optional)',
+      relayPortLabel: 'Preferred Relay listen port',
       relayPortDesc: 'Used only when creating a new managed listener; leave empty for automatic assignment.',
-      relayHostLabel: 'Preferred Relay Public Host (Optional)',
+      relayHostLabel: 'Preferred Relay public host',
       relayHostDesc: 'Defaults to the service node’s known public host when empty.',
       relayHostPlaceholder: 'e.g. relay.example.com or public IP',
       relayLayersLabel: 'Multi-Hop Relay Layers',
@@ -254,39 +254,39 @@ export default {
       legacyUnmappedDesc: 'These fields were preserved verbatim during rule migration so no data is lost:'
     },
     editor: {
-      groupChanged: '{count} changed',
+      groupChanged: '{count} configured',
       http3NeedsHttps: 'HTTP/3 needs an HTTPS access address.',
       groups: {
         accessSecurity: {
           title: 'Access & security',
-          desc: 'Access password, security headers, protection plugins and trusted proxies.',
-          descPort: 'Bind an IP access policy or rate-limit plugin to the port service.'
+          desc: 'Passwords, security headers, plugins and trusted proxies',
+          descPort: 'IP policies and rate limits'
         },
         headersCors: {
           title: 'Headers & CORS',
-          desc: 'Custom request and response headers and browser CORS.'
+          desc: 'Request and response headers, browser access'
         },
         backendConnection: {
           title: 'Backend connection',
-          desc: 'Load balancing, backend HTTPS verification and SNI, User-Agent, client IP pass-through, redirect rewriting and timeouts.',
-          descPort: 'Load balancing across several backends.'
+          desc: 'Load balancing, TLS, client IP, redirects and timeouts',
+          descPort: 'Load balancing across backends'
         },
         media: {
           title: 'Media',
-          desc: 'Rillight media acceleration.'
+          desc: 'Rillight media acceleration'
         },
         routingRelay: {
           title: 'Routing & Relay',
-          desc: 'Connection path, Relay listeners per hop, traffic obfuscation and egress.'
+          desc: 'Path, listeners, obfuscation and egress'
         },
         protocol: {
           title: 'Protocol',
-          desc: 'HTTP/3 and HTTPS settings.',
-          descPort: 'Listen address and PROXY protocol.'
+          desc: 'HTTP/3 and HTTPS',
+          descPort: 'Listen address and PROXY protocol'
         },
         loggingMeta: {
           title: 'Logging & tags',
-          desc: 'Access log, service tags and migrated legacy fields.'
+          desc: 'Access logs, tags and legacy fields'
         }
       },
       basicTitle: 'Identity & Nodes',
@@ -447,15 +447,21 @@ export default {
       pluginBackend: 'Plugin {provider} ({instance})'
     },
     healthPolicy: {
-      unsupportedHint: 'Supported only for fixed HTTP and TCP backends; proxy entries, offset ranges, and UDP-only services are excluded.',
-      supportedHint: 'Requires a node that supports scheduled checks. Monitoring alone does not alter routing.',
+      missingTargets: 'Isolation needs at least two fixed backends.',
+      invalidStatus: 'Enter a status code from 100 to 599 or leave blank.',
+      invalidPath: 'Enter a relative path such as /health without a query.',
+      exceedsInterval: 'Timeout cannot exceed the check interval ({interval} s).',
+      wholeNumber: 'Enter a whole number from {min} to {max}.',
+      disableUnsupported: 'Turn off checks for this target type before saving.',
+      unsupportedHint: 'Checks require fixed HTTP or TCP backends. Proxies, offset port ranges and UDP-only entries are unsupported.',
+      supportedHint: 'The node must support scheduled checks. Monitoring alone leaves traffic routing unchanged.',
       httpPathLabel: 'Check path',
       expectedStatusLabel: 'Expected HTTP status',
       intervalLabel: 'Interval (s)',
       timeoutLabel: 'Timeout (s)',
       failuresLabel: 'Failure threshold',
       recoveriesLabel: 'Recovery threshold',
-      isolateHint: 'Requires at least 2 fixed backends. New connections skip isolated targets and rejoin on recovery; active connections continue.',
+      isolateHint: 'Requires two fixed backends. New connections skip isolated targets until recovery.',
       tcpOnlyHint: 'Health checks and isolation apply to TCP only; UDP forwarding is unaffected.'
     }
   }

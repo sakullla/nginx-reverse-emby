@@ -8,8 +8,6 @@ import { formatPanelDateTime } from '../utils/panelDateTime.js'
 import { pluginOperationKindLabel } from '../utils/pluginOperationLabels.js'
 import { t } from '../i18n/index.js'
 
-const DOWNLOAD_STEP_IDS = ['connect', 'download', 'verify', 'permissions']
-
 export function sourceQueryValue(source) {
   if (Array.isArray(source)) return String(source[0] || '').trim()
   return String(source || '').trim()
@@ -123,6 +121,7 @@ export function useMarketplaceCatalog() {
   const router = useRouter()
 
   const loading = ref(true)
+  const catalogLoading = ref(false)
   const actionBusy = ref(false)
   const detailLoading = ref(false)
   const catalogRefreshing = ref(false)
@@ -130,6 +129,7 @@ export function useMarketplaceCatalog() {
   const actionError = ref('')
   const packages = ref([])
   const installed = ref([])
+  const installedById = computed(() => new Map(installed.value.map(item => [item.plugin_id, item])))
   const catalogSources = ref([])
   const lastCatalogCompletedAt = ref('')
   const selected = ref(null)
@@ -139,52 +139,21 @@ export function useMarketplaceCatalog() {
   const downloadElapsedSec = ref(0)
   const packageDetailCache = new Map()
   let downloadTimer = 0
+  let catalogRequest = 0
+  let detailRequest = 0
+  let installedRequest = 0
+  let refreshRequest = 0
 
-  const downloadSteps = computed(() => DOWNLOAD_STEP_IDS.map((id) => ({
-    id,
-    label: t(`plugins.marketplace.catalog.steps.${id}`)
-  })))
-  const downloadPhase = computed(() => {
-    if (detailPrepared.value && !detailLoading.value) return 'ready'
-    if (downloadElapsedSec.value < 2) return 'connect'
-    if (downloadElapsedSec.value < 6) return 'download'
-    if (downloadElapsedSec.value < 10) return 'verify'
-    return 'permissions'
+  // The API returns the complete verified package, without intermediate progress events.
+  const downloadLabel = computed(() => {
+    const size = packageSizeLabel(selected.value)
+    return size
+      ? t('plugins.marketplace.catalog.phaseDownloadSize', { size })
+      : t('plugins.marketplace.catalog.phaseDownload')
   })
-  const downloadStepIndex = computed(() => {
-    const steps = downloadSteps.value
-    if (downloadPhase.value === 'ready') return steps.length
-    const index = steps.findIndex((step) => step.id === downloadPhase.value)
-    return index >= 0 ? index : 0
-  })
-  const downloadStepStates = computed(() => downloadSteps.value.map((step, index) => ({
-    ...step,
-    status: index < downloadStepIndex.value
-      ? 'done'
-      : index === downloadStepIndex.value
-        ? 'current'
-        : 'pending'
-  })))
-  const downloadPhaseLabel = computed(() => {
-    if (downloadPhase.value === 'connect') return t('plugins.marketplace.catalog.phaseConnect')
-    if (downloadPhase.value === 'download') {
-      const size = packageSizeLabel(selected.value)
-      return size
-        ? t('plugins.marketplace.catalog.phaseDownloadSize', { size })
-        : t('plugins.marketplace.catalog.phaseDownload')
-    }
-    if (downloadPhase.value === 'verify') return t('plugins.marketplace.catalog.phaseVerify')
-    if (downloadPhase.value === 'permissions') return t('plugins.marketplace.catalog.phasePermissions')
-    return t('plugins.marketplace.catalog.phaseReady')
-  })
-  const downloadHint = computed(() => (
-    source.value.kind === 'official'
-      ? t('plugins.marketplace.catalog.hintOfficial')
-      : t('plugins.marketplace.catalog.hintCustom')
-  ))
 
   const source = computed(() => selected.value?.source || {})
-  const installedPlugin = computed(() => installed.value.find((item) => item.plugin_id === selected.value?.plugin.id))
+  const installedPlugin = computed(() => installedById.value.get(selected.value?.plugin?.id))
   const selectedInstalledVersion = computed(() => String(installedPlugin.value?.active_version || '').trim())
   const isUpgrade = computed(() => pluginHasUpgrade(installedPlugin.value, selected.value))
   const requiredPermissions = computed(() => detail.value?.permissions || [])
@@ -211,13 +180,7 @@ export function useMarketplaceCatalog() {
     return (Array.isArray(providers) && providers.some((provider) => String(provider?.id || '').trim()))
       || (Array.isArray(extensions) && extensions.includes('http.backend-provider'))
   })
-  const pluginPurpose = computed(() => {
-    const description = sanitizePluginText(detail.value?.manifest?.description || '').trim()
-    if (description) return description
-    return hasHTTPBackend.value
-      ? t('plugins.marketplace.catalog.purposeHttp')
-      : t('plugins.marketplace.catalog.purposeOther')
-  })
+  const pluginPurpose = computed(() => sanitizePluginText(detail.value?.manifest?.description || '').trim())
   const nextStepHint = computed(() => {
     if (hasPendingOperation()) {
       return t('plugins.marketplace.catalog.nextPending', { label: pendingOperationLabel.value })
@@ -245,7 +208,11 @@ export function useMarketplaceCatalog() {
   })
 
   onMounted(load)
-  onBeforeUnmount(stopDownloadProgress)
+  onBeforeUnmount(() => {
+    catalogRequest++
+    installedRequest++
+    cancelPreparation()
+  })
 
   function catalogSourceList(sourceList) {
     return (sourceList || []).filter((sourceItem) => String(sourceItem?.id || '').trim())
@@ -294,18 +261,24 @@ export function useMarketplaceCatalog() {
   }
 
   async function load(options = {}) {
+    const request = ++catalogRequest
+    const statusRequest = ++installedRequest
     const silent = options.silent === true
+    catalogLoading.value = true
     if (!silent) loading.value = true
     error.value = ''
     try {
       const [sourceList, current] = await Promise.all([fetchRepositorySources(), fetchPlugins()])
-      catalogSources.value = catalogSourceList(sourceList)
-      installed.value = current
-      rememberCatalogCompletedAt(catalogSources.value)
+      if (request !== catalogRequest) return
+      const sources = catalogSourceList(sourceList)
       const contentResults = await Promise.allSettled(
-        catalogSources.value.map((sourceItem) => fetchRepositoryContents(sourceItem.id))
+        sources.map((sourceItem) => fetchRepositoryContents(sourceItem.id))
       )
-      packages.value = packagesFromContents(catalogSources.value, contentResults, packages.value)
+      if (request !== catalogRequest) return
+      catalogSources.value = sources
+      if (statusRequest === installedRequest) installed.value = current
+      rememberCatalogCompletedAt(sources)
+      packages.value = packagesFromContents(sources, contentResults, packages.value)
       const colon = t('plugins.marketplace.catalog.colon')
       const sep = t('plugins.marketplace.catalog.semicolon')
       const catalogFallback = t('plugins.marketplace.catalog.catalogLoadFailed')
@@ -313,16 +286,20 @@ export function useMarketplaceCatalog() {
         ? [`${catalogSources.value[index].name || catalogSources.value[index].id}${colon}${sanitizePluginText(result.reason?.message || catalogFallback)}`]
         : []).join(sep)
     } catch (cause) {
+      if (request !== catalogRequest) return
       error.value = sanitizePluginText(
         cause?.message || t('plugins.marketplace.catalog.marketLoadFailed')
       )
     } finally {
-      loading.value = false
+      if (request === catalogRequest) {
+        loading.value = false
+        catalogLoading.value = false
+      }
     }
   }
 
   async function refreshCatalog() {
-    if (catalogRefreshing.value || actionBusy.value || detailLoading.value) return
+    if (catalogLoading.value || catalogRefreshing.value || actionBusy.value || detailLoading.value) return
     catalogRefreshing.value = true
     try {
       let sourceList = catalogSources.value
@@ -371,7 +348,7 @@ export function useMarketplaceCatalog() {
   }
 
   function packageDetailKey(item) {
-    return `${item?.source?.id || ''}:${item?.plugin?.sha256 || ''}:${item?.plugin?.version || ''}`
+    return JSON.stringify([item?.source?.id, item?.plugin?.id, item?.plugin?.version, item?.plugin?.sha256])
   }
 
   async function cachedPackageDetail(item) {
@@ -395,10 +372,11 @@ export function useMarketplaceCatalog() {
   }
 
   function startDownloadProgress() {
+    const startedAt = Date.now()
     downloadElapsedSec.value = 0
     if (downloadTimer) window.clearInterval(downloadTimer)
     downloadTimer = window.setInterval(() => {
-      downloadElapsedSec.value += 1
+      downloadElapsedSec.value = Math.floor((Date.now() - startedAt) / 1000)
     }, 1000)
   }
 
@@ -408,8 +386,21 @@ export function useMarketplaceCatalog() {
     downloadTimer = 0
   }
 
+  function cancelPreparation() {
+    detailRequest++
+    if (statusRefreshing.value) {
+      refreshRequest++
+      installedRequest++
+      statusRefreshing.value = false
+    }
+    stopDownloadProgress()
+    detailLoading.value = false
+  }
+
   async function preparePackageDetail(item) {
-    const requestedKey = packageKey(item)
+    if (!item || detailLoading.value) return false
+    const request = ++detailRequest
+    const requestedKey = packageDetailKey(item)
     detailLoading.value = true
     actionError.value = ''
     startDownloadProgress()
@@ -418,12 +409,12 @@ export function useMarketplaceCatalog() {
       // A catalog card can be inspected while a different package is still
       // downloading. Never attach the earlier package's permissions or
       // identity to the newly selected card.
-      if (packageKey(selected.value) !== requestedKey) return false
+      if (request !== detailRequest || packageDetailKey(selected.value) !== requestedKey) return false
       detail.value = prepared
       detailPrepared.value = true
       return true
     } catch (cause) {
-      if (packageKey(selected.value) !== requestedKey) return false
+      if (request !== detailRequest || packageDetailKey(selected.value) !== requestedKey) return false
       detail.value = previewPackageDetail(item)
       detailPrepared.value = false
       if (!String(item?.plugin?.sha256 || '').startsWith('preview-')) {
@@ -431,17 +422,19 @@ export function useMarketplaceCatalog() {
           cause,
           t('plugins.marketplace.catalog.packageDetailFailed')
         )
-        if (!confirmVisible.value) messageStore.error(actionError.value)
       }
       return false
     } finally {
-      stopDownloadProgress()
-      detailLoading.value = false
+      if (request === detailRequest) {
+        stopDownloadProgress()
+        detailLoading.value = false
+      }
     }
   }
 
   function showCatalogItem(item) {
     if (actionBusy.value) return
+    cancelPreparation()
     selected.value = item || null
     detail.value = item ? previewPackageDetail(item) : null
     detailPrepared.value = false
@@ -454,12 +447,12 @@ export function useMarketplaceCatalog() {
   }
 
   function installedVersion(item) {
-    const current = installed.value.find((plugin) => plugin.plugin_id === item?.plugin?.id)
+    const current = installedById.value.get(item?.plugin?.id)
     return String(current?.active_version || '').trim()
   }
 
   function installedStatusCode(item) {
-    const current = installed.value.find((plugin) => plugin.plugin_id === item?.plugin.id)
+    const current = installedById.value.get(item?.plugin?.id)
     if (!current) return 'not_installed'
     if (String(current.pending_operation_id || '').trim()) return 'pending'
     if (pluginHasUpgrade(current, item)) return 'upgrade'
@@ -587,6 +580,7 @@ export function useMarketplaceCatalog() {
 
   function cancelConfirm() {
     if (actionBusy.value) return
+    cancelPreparation()
     confirmVisible.value = false
     actionError.value = ''
   }
@@ -600,8 +594,12 @@ export function useMarketplaceCatalog() {
   }
 
   async function refreshInstalled(strict = false) {
+    const request = ++installedRequest
     try {
-      installed.value = await fetchPlugins()
+      const next = await fetchPlugins()
+      if (request !== installedRequest) return false
+      installed.value = next
+      return true
     } catch (cause) {
       if (strict) throw cause
       // Keep the last known installed list so retry and pending checks still work.
@@ -611,23 +609,23 @@ export function useMarketplaceCatalog() {
   async function refreshOperationStatus() {
     if (statusRefreshing.value || actionBusy.value || detailLoading.value) return
     const item = selected.value
-    const key = packageKey(item)
+    const request = ++refreshRequest
     statusRefreshing.value = true
     try {
-      await refreshInstalled(true)
-      if (!confirmVisible.value || packageKey(selected.value) !== key) return
+      if (!await refreshInstalled(true)) return
+      if (!confirmVisible.value || request !== refreshRequest) return
       actionError.value = ''
       if (!hasPendingOperation() && selected.value && !alreadyInstalled.value && !detailPrepared.value) {
         await preparePackageDetail(item)
       }
     } catch (cause) {
-      if (confirmVisible.value && packageKey(selected.value) === key) {
+      if (confirmVisible.value && request === refreshRequest) {
         actionError.value = sanitizePluginText(
           cause?.message || t('plugins.marketplace.catalog.statusRefreshFailed')
         )
       }
     } finally {
-      statusRefreshing.value = false
+      if (request === refreshRequest) statusRefreshing.value = false
     }
   }
 
@@ -636,26 +634,27 @@ export function useMarketplaceCatalog() {
     const item = selected.value
     const pluginID = String(item?.plugin?.id || '').trim()
     if (!pluginID) return
+    if (!detailPrepared.value && !alreadyInstalled.value) {
+      // A retry prepares permissions for a separate review. The user can
+      // still dismiss the dialog until an actual mutation starts.
+      await refreshOperationStatus()
+      return
+    }
     actionBusy.value = true
     actionError.value = ''
     try {
-      await refreshInstalled(true)
+      if (!await refreshInstalled(true)) return
       if (hasPendingOperation()) return
       if (alreadyInstalled.value) {
         confirmVisible.value = false
         await router.push(`/plugins/${encodeURIComponent(pluginID)}`)
         return
       }
-      if (!detailPrepared.value) {
-        // A retry that only retrieves permissions must leave them visible for
-        // review. Installation requires a separate confirmation afterwards.
-        await preparePackageDetail(item)
-        return
-      }
+      if (!detailPrepared.value) return
       // Both the verified permission list and current installation state may
       // have changed while the package was downloading. Snapshot them only
       // after the final refresh, immediately before choosing the mutation.
-      const current = installed.value.find((plugin) => plugin.plugin_id === pluginID)
+      const current = installedById.value.get(pluginID)
       if (hasPendingOperation()) {
         return
       }
@@ -698,6 +697,7 @@ export function useMarketplaceCatalog() {
 
   return {
     loading,
+    catalogLoading,
     actionBusy,
     detailLoading,
     catalogRefreshing,
@@ -715,12 +715,7 @@ export function useMarketplaceCatalog() {
     pendingOperationLabel,
     refreshOperationStatus,
     downloadElapsedSec,
-    downloadPhase,
-    downloadStepIndex,
-    downloadSteps,
-    downloadStepStates,
-    downloadPhaseLabel,
-    downloadHint,
+    downloadLabel,
     source,
     installedPlugin,
     selectedInstalledVersion,
@@ -737,6 +732,7 @@ export function useMarketplaceCatalog() {
     load,
     refreshCatalog,
     preparePackageDetail,
+    cancelPreparation,
     showCatalogItem,
     startCardAction,
     cancelConfirm,

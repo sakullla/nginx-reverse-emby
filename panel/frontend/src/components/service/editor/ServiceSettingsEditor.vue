@@ -1,5 +1,5 @@
 <template>
-  <div class="svc-editor" data-testid="service-settings-editor">
+  <SectionCard class="svc-editor" data-testid="service-settings-editor">
     <ServiceWorkbenchForm
       ref="formRef"
       mode="edit"
@@ -12,11 +12,12 @@
       @save="$emit('save', $event)"
       @reset="$emit('reset')"
     />
-  </div>
+  </SectionCard>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
+import { SectionCard } from '../../base'
 import ServiceWorkbenchForm from '../workbench/ServiceWorkbenchForm.vue'
 
 defineProps({
@@ -51,9 +52,3 @@ defineExpose({
   jumpToField: (field) => formRef.value?.jumpToField?.(field)
 })
 </script>
-
-<style scoped>
-.svc-editor {
-  min-width: 0;
-}
-</style>

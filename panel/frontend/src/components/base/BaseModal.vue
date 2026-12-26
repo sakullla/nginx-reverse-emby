@@ -53,8 +53,8 @@
 </template>
 
 <script setup>
-import { ref, watch, onUnmounted, computed, useId } from 'vue'
-import { useModalStack } from '../../composables/useModalStack'
+import { ref, computed, useId } from 'vue'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useI18n } from '../../i18n'
 import { useAutoI18n } from '../../i18n/domTranslator'
 
@@ -88,27 +88,20 @@ const emit = defineEmits(['update:modelValue', 'confirm'])
 const modalRef = ref(null)
 useAutoI18n(modalRef)
 const titleId = `modal-title-${useId()}`
-const { depth, register, unregister, isTopModal } = useModalStack('base-modal')
-let previousActiveElement = null
-let focusTimer = null
+const backdropStyle = useDialogFocus({
+  name: 'base-modal',
+  open: () => props.modelValue,
+  panel: modalRef,
+  onEscape: () => {
+    if (props.closeOnClickModal || typeof props.beforeClose === 'function') requestClose('escape')
+  }
+})
 let isClosing = false
 
 const modalSizeClass = computed(() => {
   if (props.large) return 'modal--lg'
   return `modal--${props.size}`
 })
-
-const backdropStyle = computed(() => {
-  if (depth.value <= 0) return undefined
-  return { zIndex: `calc(var(--z-modal) + ${depth.value * 10})` }
-})
-
-function clearFocusTimer() {
-  if (focusTimer !== null) {
-    clearTimeout(focusTimer)
-    focusTimer = null
-  }
-}
 
 async function requestClose(reason = 'close') {
   if (props.preventClose || isClosing) return
@@ -133,73 +126,36 @@ const handleBackdropClick = () => {
 const confirm = () => {
   emit('confirm')
 }
-
-const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
-// Only the top-most modal handles Escape and traps Tab focus.
-const handleKeydown = (e) => {
-  if (!isTopModal()) return
-  if (e.key === 'Escape') {
-    if (props.preventClose || (!props.closeOnClickModal && typeof props.beforeClose !== 'function')) return
-    e.preventDefault()
-    requestClose('escape')
-    return
-  }
-  if (e.key !== 'Tab' || !modalRef.value) return
-  const focusables = modalRef.value.querySelectorAll(FOCUSABLE_SELECTOR)
-  if (!focusables.length) {
-    e.preventDefault()
-    return
-  }
-  const first = focusables[0]
-  const last = focusables[focusables.length - 1]
-  const active = document.activeElement
-  if (!modalRef.value.contains(active)) {
-    e.preventDefault()
-    first.focus()
-  } else if (e.shiftKey && active === first) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && active === last) {
-    e.preventDefault()
-    first.focus()
-  }
-}
-
-// Register with the shared modal stack, manage key listeners, and restore focus
-// to the element that opened this modal on close.
-watch(() => props.modelValue, (isOpen) => {
-  if (isOpen) {
-    register()
-    previousActiveElement = document.activeElement
-    clearFocusTimer()
-    focusTimer = setTimeout(() => {
-      focusTimer = null
-      if (props.modelValue && isTopModal() && modalRef.value && !modalRef.value.contains(document.activeElement)) {
-        modalRef.value.focus({ preventScroll: true })
-      }
-    }, 50)
-    document.addEventListener('keydown', handleKeydown)
-  } else {
-    clearFocusTimer()
-    unregister()
-    document.removeEventListener('keydown', handleKeydown)
-    if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
-      previousActiveElement.focus({ preventScroll: true })
-    }
-    previousActiveElement = null
-  }
-}, { immediate: true })
-
-onUnmounted(() => {
-  clearFocusTimer()
-  unregister()
-  document.removeEventListener('keydown', handleKeydown)
-})
 </script>
 
 <style scoped>
-/* Modal structural styles now provided by utilities.css */
+.modal-backdrop {
+  box-sizing: border-box;
+  top: var(--overlay-top, 0);
+  height: var(--overlay-height, 100dvh);
+  bottom: auto;
+  overscroll-behavior: contain;
+  animation: none;
+}
+
+.modal-backdrop > .modal {
+  box-sizing: border-box;
+  max-block-size: min(100%, 90dvh, 920px);
+  animation: none;
+}
+
+.modal__header {
+  border-bottom-color: var(--color-border-subtle);
+}
+
+.modal__header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.modal__body {
+  scroll-padding-block: var(--space-4);
+}
 
 .modal-enter-active,
 .modal-leave-active {
@@ -234,7 +190,7 @@ onUnmounted(() => {
 }
 
 .modal__subtitle {
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--color-text-tertiary);
   margin: var(--space-1) 0 0;
   line-height: 1.4;
@@ -272,6 +228,24 @@ onUnmounted(() => {
     border-radius: var(--radius-2xl);
   }
 
+  .modal-backdrop > .modal {
+    max-block-size: 100%;
+  }
+
+  .modal__header {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .modal__close {
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-right: calc(-1 * var(--space-2));
+  }
+
+  .modal__body {
+    scrollbar-gutter: auto;
+  }
+
   .modal-enter-active .modal,
   .modal-leave-active .modal {
     transition: transform var(--duration-slow) var(--ease-bounce),
@@ -283,6 +257,14 @@ onUnmounted(() => {
     transform: translateY(24px);
     opacity: 0;
   }
+}
+
+@media (max-height: 480px) {
+  .modal-backdrop {
+    padding-block: max(var(--space-1), env(safe-area-inset-top)) max(var(--space-1), env(safe-area-inset-bottom));
+  }
+  .modal__header, .modal__footer { padding-block: var(--space-2); }
+  .modal__header { max-height: 28dvh; overflow-y: auto; }
 }
 
 @media (max-width: 375px) and (max-height: 812px) {

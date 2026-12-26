@@ -1,6 +1,7 @@
 <template>
   <FilterToolbar
     class="agent-filter-bar"
+    compact
     :search="searchQuery"
     :search-placeholder="t('agents.filter.searchPlaceholder')"
     :search-label="t('agents.filter.searchLabel')"
@@ -63,36 +64,14 @@
 
     <template #actions>
       <slot name="actions" />
-      <div class="view-toggle" role="group" :aria-label="t('agents.filter.viewAria')">
-        <button
-          type="button"
-          class="view-toggle__btn"
-          :class="{ active: view === 'list' }"
-          :title="t('agents.filter.viewList')"
-          :aria-label="t('agents.filter.viewList')"
-          :aria-pressed="view === 'list' ? 'true' : 'false'"
-          @click="emit('update:view', 'list')"
-        >
-          <span class="i-ph-list-bullets" aria-hidden="true"></span>
-        </button>
-        <button
-          type="button"
-          class="view-toggle__btn"
-          :class="{ active: view === 'monitor' }"
-          :title="t('agents.filter.viewMonitor')"
-          :aria-label="t('agents.filter.viewMonitor')"
-          :aria-pressed="view === 'monitor' ? 'true' : 'false'"
-          @click="emit('update:view', 'monitor')"
-        >
-          <span class="i-ph-squares-four" aria-hidden="true"></span>
-        </button>
-      </div>
+      <ViewToggle :view="view" card-value="monitor" @update:view="emit('update:view', $event)" />
     </template>
   </FilterToolbar>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import ViewToggle from './common/ViewToggle.vue'
 import { useI18n } from '../i18n/index.js'
 import FilterToolbar from './base/FilterToolbar.vue'
 
@@ -129,7 +108,7 @@ const sortOptions = computed(() => [
 
 const statusOptions = computed(() => [
   { value: '', label: t('agents.filter.all') },
-  { value: 'online', label: t('agents.status.online') },
+  { value: 'online', label: t('agents.status.synced') },
   { value: 'offline', label: t('agents.status.offline') },
   { value: 'failed', label: t('agents.status.failed') },
   { value: 'pending', label: t('agents.status.pending') },
@@ -202,9 +181,10 @@ function removeChip(key) {
 .agent-filter-bar__option {
   min-height: 2rem;
   padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-surface);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+  overflow-wrap: anywhere;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
@@ -213,7 +193,7 @@ function removeChip(key) {
 }
 
 .agent-filter-bar__option:hover {
-  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
@@ -224,7 +204,6 @@ function removeChip(key) {
 
 .agent-filter-bar__option--active,
 .agent-filter-bar__option--active:hover {
-  border-color: transparent;
   background: var(--color-primary-100);
   color: var(--color-primary);
   font-weight: var(--font-medium);
@@ -241,19 +220,14 @@ function removeChip(key) {
   min-width: 0;
 }
 
-.sort-order-btn,
-.view-toggle__btn {
+.sort-order-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 0;
   color: var(--color-text-secondary);
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.sort-order-btn {
   width: var(--control-height-md);
   height: var(--control-height-md);
   flex-shrink: 0;
@@ -268,35 +242,12 @@ function removeChip(key) {
   color: var(--color-primary);
 }
 
-.view-toggle {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-}
-
-.view-toggle__btn {
-  width: 2rem;
-  height: calc(var(--control-height-md) - 6px);
-  border-radius: calc(var(--radius-control) - 3px);
-  background: transparent;
-  font-size: 1rem;
-}
-
-.view-toggle__btn:hover {
-  color: var(--color-text-primary);
-}
-
-.view-toggle__btn.active {
-  background: var(--color-bg-surface);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-xs);
-}
-
-.sort-order-btn:focus-visible,
-.view-toggle__btn:focus-visible {
+.sort-order-btn:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .agent-filter-bar__option { min-height: 2.5rem; }
 }
 </style>

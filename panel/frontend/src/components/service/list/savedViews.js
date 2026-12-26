@@ -52,7 +52,7 @@ export function readSavedViews() {
   try {
     const raw = storage()?.getItem(SAVED_VIEWS_KEY)
     const parsed = raw ? JSON.parse(raw) : []
-    return (Array.isArray(parsed) ? parsed : []).map(normalizeView).filter(Boolean)
+    return (Array.isArray(parsed) ? parsed : []).map(normalizeView).filter(Boolean).slice(0, SAVED_VIEWS_LIMIT)
   } catch {
     return []
   }
@@ -60,9 +60,12 @@ export function readSavedViews() {
 
 function writeSavedViews(views) {
   try {
-    storage()?.setItem(SAVED_VIEWS_KEY, JSON.stringify(views))
+    const store = storage()
+    if (!store) return false
+    store.setItem(SAVED_VIEWS_KEY, JSON.stringify(views))
+    return true
   } catch {
-    // ignore storage errors (private mode, quota)
+    return false
   }
 }
 
@@ -76,12 +79,10 @@ export function saveView(name, query, views = readSavedViews()) {
     query: viewQueryFromRoute(query)
   }
   const next = [view, ...views.filter((item) => item.name !== cleanName)].slice(0, SAVED_VIEWS_LIMIT)
-  writeSavedViews(next)
-  return next
+  return writeSavedViews(next) ? next : views
 }
 
 export function deleteView(id, views = readSavedViews()) {
   const next = views.filter((item) => item.id !== id)
-  writeSavedViews(next)
-  return next
+  return writeSavedViews(next) ? next : views
 }

@@ -80,6 +80,20 @@ export function boolFromTristate(value) {
   return null
 }
 
+export function isLoopbackHost(raw) {
+  const host = text(raw).toLowerCase().replace(/^\[|\]$/g, '')
+  return host === 'localhost' || host === 'localhost.' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+}
+
+// Used only for address hints and DNS suggestions in the service editor.
+export function isLocalAddress(host) {
+  if (isLoopbackHost(host)) return true
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(host)
+  }
+  return /^\[?f([cd][0-9a-f]{2}|e[89ab][0-9a-f]):/i.test(host)
+}
+
 export function splitFrontendUrl(raw = '') {
   const value = text(raw)
   if (/^http:\/\//i.test(value)) return { protocol: 'http://', hostPath: value.slice(7) }

@@ -204,6 +204,31 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
   })
 
+  it('protects unsaved drawer changes on navigation and refresh, then stops guarding after reset', async () => {
+    const wrapper = mountDrawer({ modelValue: true, mode: 'edit', service: EXISTING_WEB_SERVICE })
+    const router = wrapper.vm.$router
+    router.addRoute({ path: '/other', name: 'other', component: { template: '<div />' } })
+    await router.push('/services')
+    await flushPromises()
+    const name = document.body.querySelector('[data-testid="editor-service-name-input"] input')
+    name.value = 'Keep it'
+    name.dispatchEvent(new Event('input'))
+    await flushPromises()
+    const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(unload()).toBe(false)
+    const visit = router.push('/other')
+    await flushPromises()
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await visit
+    expect(router.currentRoute.value.name).toBe('services')
+    expect(name.value).toBe('Keep it')
+    document.body.querySelector('[data-testid="editor-reset-btn"]').click()
+    await flushPromises()
+    expect(unload()).toBe(true)
+    await router.push('/other')
+    expect(router.currentRoute.value.name).toBe('other')
+  })
+
   it('clears stale server field errors when the user edits fields in edit mode', async () => {
     const conflictErr = new Error('Backend URL rejected by control plane')
     conflictErr.fieldErrors = { backends: 'Backend URL rejected by control plane' }
@@ -272,9 +297,9 @@ describe('ServiceWorkbenchDrawer', () => {
     document.body.querySelector('[data-testid="workbench-advanced-toggle"]').click()
     await flushPromises()
     expect(document.body.querySelector('[data-testid="workbench-collapse-all"]')).toBeNull()
-    document.body.querySelector('[data-testid="workbench-nav-accessSecurity"]').click()
+    document.body.querySelector('[data-test="workbench-section-access-security"] .workbench-section__trigger').click()
     await flushPromises()
-    document.body.querySelector('[data-testid="workbench-nav-media"]').click()
+    document.body.querySelector('[data-test="workbench-section-media"] .workbench-section__trigger').click()
     await flushPromises()
 
     const collapseBtn = document.body.querySelector('[data-testid="workbench-collapse-all"]')

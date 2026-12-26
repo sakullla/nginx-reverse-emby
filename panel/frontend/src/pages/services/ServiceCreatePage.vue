@@ -2,27 +2,28 @@
   <div class="service-create-page" data-testid="service-create-page">
     <PageHeader
       :title="phase === 'compose' ? t('serviceWizard.pageTitle') : t('serviceWizard.guide.resultTitle')"
-      :description="phase === 'compose' ? t('serviceWizard.pageDescription') : ''"
+      class="service-create-page__header"
       compact
     >
-      <template #eyebrow>
-        <RouterLink class="service-create-page__back" :to="{ name: 'services' }" data-testid="wizard-back-link">
+      <template #leading>
+        <RouterLink
+          class="service-create-page__back"
+          :to="{ name: 'services' }"
+          :aria-label="t('serviceWizard.backToServices')"
+          :title="t('serviceWizard.backToServices')"
+          data-testid="wizard-back-link"
+        >
           <span class="i-ph-arrow-left" aria-hidden="true"></span>
-          {{ t('serviceWizard.backToServices') }}
         </RouterLink>
       </template>
+      <template v-if="phase === 'compose'" #badge>
+        <InfoTip
+          :label="t('serviceWizard.workbench.createTipTitle')"
+          :content="t('serviceWizard.workbench.createTipBody')"
+          placement="bottom"
+        />
+      </template>
     </PageHeader>
-
-    <BeginnerTip
-      v-if="phase === 'compose'"
-      tone="accent"
-      compact
-      badge
-      dismissible
-      storage-key="nre_tip_service_create_basics"
-      :title="t('serviceWizard.workbench.createTipTitle')"
-      :description="t('serviceWizard.workbench.createTipBody')"
-    />
 
     <SectionCard v-if="phase === 'compose'" padding="lg" class="service-create-page__card">
       <ServiceWorkbenchForm
@@ -39,9 +40,10 @@
         :preview="previewData"
         :confirm-preview="finalPreview"
         :preview-loading="previewLoading"
+        :preview-failed="previewFailed"
         @draft-change="handleDraftChange"
         @submit="handleSubmit"
-        @cancel="handleExit"
+        @cancel="handleBackToList"
       />
     </SectionCard>
 
@@ -51,7 +53,10 @@
         :submit-error="createError"
         :result="createResult"
         :live-service="liveService"
+        :refreshing="liveServiceQuery.isFetching?.value"
+        :refresh-failed="liveServiceQuery.isError?.value"
         :agents="resultAgents"
+        @refresh="liveServiceQuery.refetch?.()"
         @view-service="handleViewService"
         @create-another="handleCreateAnother"
         @back-to-list="handleBackToList"
@@ -67,23 +72,26 @@
       :cancel-text="t('serviceWizard.exitStay')"
       tone="danger"
       data-test="composer-leave-dialog"
-      @confirm="resolveLeave(true)"
-      @cancel="resolveLeave(false)"
+      @confirm="confirmLeave"
+      @cancel="cancelLeave"
     />
   </div>
 </template>
 
 <script setup>
+import { usePageDraftGuard } from '../../composables/usePageDraftGuard'
+import { useServiceDraftPreview } from '../../components/service/workbench/useServiceDraftPreview'
 import { isUncertainPublish } from '../../components/service/workbench/publishError'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { BeginnerTip, ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
+import { ConfirmDialog, InfoTip, PageHeader, SectionCard } from '../../components/base'
 import { ServiceWorkbenchForm } from '../../components/service/workbench'
-import { ComposerResult, PREVIEW_DEBOUNCE_MS, rememberEntryAgent } from '../../components/service/composer'
+import { ComposerResult, rememberEntryAgent } from '../../components/service/composer'
 import { newServiceIdempotencyKey } from '../../api/serviceModel'
+import { serviceDetailLocation } from '../../components/service/detail/serviceContext.js'
 import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../../components/service/serviceAgents.js'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles'
-import { useCreateService, useService, useServicePreview } from '../../hooks/useServices'
+import { useCreateService, useService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
 
 import { protectionError } from '../../components/service/editor/serviceChanges'
@@ -93,26 +101,21 @@ const route = useRoute()
 const router = useRouter()
 
 const egressProfilesQuery = useEgressProfiles()
-const previewMutation = useServicePreview()
+const { previewData, previewLoading, previewFailed, schedulePreview, finalPreview, resetPreview } = useServiceDraftPreview()
 const createMutation = useCreateService({ notify: false })
 
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data?.value) ? egressProfilesQuery.data.value : []))
 
-const initialKind = ref(String(route.query?.kind || '').toLowerCase() === 'port' ? 'port' : 'web')
-const initialTemplate = ref(String(route.query?.template || ''))
-const initialEntryAgentId = ref(String(route.query?.entry_agent_id || route.query?.agent_id || '').trim())
+const [kind, template, entryAgentId] = initialOptions(route.query)
+const initialKind = ref(kind)
+const initialTemplate = ref(template)
+const initialEntryAgentId = ref(entryAgentId)
 const sessionKey = ref(0)
 
 const formRef = ref(null)
 const phase = ref('compose')
 const serverErrors = ref({})
 const formDirty = ref(false)
-
-const previewData = ref(null)
-const previewLoading = ref(false)
-let previewSeq = 0
-let previewTimer = null
-let lastPreviewKey = ''
 
 const createLoading = ref(false)
 const createError = ref('')
@@ -136,58 +139,16 @@ const resultAgents = computed(() => mergeAgentLists(
   agentsFromServices(liveService.value || createResult.value?.service)
 ))
 
-const dirty = computed(() => phase.value === 'compose' && !submitted.value && formDirty.value)
-
-function clearPreviewTimer() {
-  if (previewTimer) {
-    clearTimeout(previewTimer)
-    previewTimer = null
-  }
-}
-
-function scheduleNonBlockingPreview(input, ready) {
-  if (phase.value !== 'compose') return
-  const key = JSON.stringify(input)
-  if (key === lastPreviewKey && ready) return
-  lastPreviewKey = ready ? key : ''
-  clearPreviewTimer()
-  previewSeq += 1
-  previewData.value = null
-  if (!ready) {
-    previewLoading.value = false
-    return
-  }
-  const seq = ++previewSeq
-  previewLoading.value = true
-  previewTimer = setTimeout(async () => {
-    previewTimer = null
-    try {
-      const result = await previewMutation.mutateAsync({ input })
-      if (seq !== previewSeq) return
-      previewData.value = result
-    } catch {
-      if (seq !== previewSeq) return
-      previewData.value = null
-    } finally {
-      if (seq === previewSeq) previewLoading.value = false
-    }
-  }, PREVIEW_DEBOUNCE_MS)
-}
+const dirty = computed(() => phase.value === 'compose' && !submitted.value && Boolean(formRef.value?.isDirty ?? formDirty.value))
 
 function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
   serverErrors.value = {}
-  scheduleNonBlockingPreview(payload?.input, Boolean(payload?.ready))
-}
-
-function finalPreview(input) {
-  clearPreviewTimer()
-  return previewMutation.mutateAsync({ input })
+  schedulePreview(payload?.input, Boolean(payload?.ready))
 }
 
 async function handleSubmit({ input, planToken }) {
   if (createLoading.value) return
-  clearPreviewTimer()
   createLoading.value = true
   createError.value = ''
   createResult.value = null
@@ -199,6 +160,7 @@ async function handleSubmit({ input, planToken }) {
       ...(planToken && { planToken }),
       idempotencyKey: idempotencyKey.value
     })
+    resetPreview()
     createResult.value = result
     submitted.value = true
     formDirty.value = false
@@ -212,9 +174,7 @@ async function handleSubmit({ input, planToken }) {
       if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
       if (error?.conflict) {
-        previewSeq += 1
-        previewData.value = null
-        previewLoading.value = false
+        resetPreview()
         idempotencyKey.value = newServiceIdempotencyKey()
         createError.value = protectionError(error, en.value)
         return
@@ -230,67 +190,43 @@ async function handleSubmit({ input, planToken }) {
 
 // ---- Leaving guard ----
 
-const leaveOpen = ref(false)
-let leaveResolver = null
-let removeGuard = null
-
-function askLeave() {
-  leaveOpen.value = true
-  return new Promise((resolve) => {
-    leaveResolver = resolve
-  })
+function initialOptions(query) {
+  return [
+    String(query.kind || '').toLowerCase() === 'port' ? 'port' : 'web',
+    String(query.template || ''),
+    String(query.entry_agent_id || query.agent_id || '').trim()
+  ]
 }
 
-function resolveLeave(leave) {
-  leaveOpen.value = false
-  const resolve = leaveResolver
-  leaveResolver = null
-  resolve?.(leave)
-}
-
-function onBeforeUnload(event) {
-  if (!dirty.value) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-
-onMounted(() => {
-  if (typeof router?.beforeEach === 'function') {
-    removeGuard = router.beforeEach((to, from) => {
-      if (!dirty.value) return true
-      if (to.name && to.name === from.name) return true
-      return askLeave()
-    })
-  }
-  if (typeof window !== 'undefined') window.addEventListener('beforeunload', onBeforeUnload)
+const { confirmOpen: leaveOpen, confirmLeave, cancelLeave } = usePageDraftGuard({
+  router,
+  isDirty: dirty,
+  saving: createLoading,
+  keepsDraft: (to, from) => to.name === from.name &&
+    JSON.stringify(initialOptions(to.query)) === JSON.stringify(initialOptions(from.query))
 })
 
-onBeforeUnmount(() => {
-  clearPreviewTimer()
-  removeGuard?.()
-  resolveLeave(false)
-  if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload)
+// A new template link can reuse this route component.
+watch(() => JSON.stringify(initialOptions(route.query)), () => {
+  if (route.name !== 'service-create') return
+  handleCreateAnother()
+  const [kind, template, agent] = initialOptions(route.query)
+  initialKind.value = kind
+  initialTemplate.value = template
+  initialEntryAgentId.value = agent
 })
-
-function handleExit() {
-  router.push({ name: 'services' })
-}
 
 function handleBackToList() {
   router.push({ name: 'services' })
 }
 
-function handleViewService(id) {
+function handleViewService(id, tab, check) {
   if (!id) return handleBackToList()
-  router.push({ name: 'service-detail', params: { id: String(id) } })
+  router.push(serviceDetailLocation(id, tab, check))
 }
 
 function handleCreateAnother() {
-  clearPreviewTimer()
-  previewSeq += 1
-  previewData.value = null
-  previewLoading.value = false
-  lastPreviewKey = ''
+  resetPreview()
   serverErrors.value = {}
   createResult.value = null
   createError.value = ''
@@ -308,23 +244,26 @@ function handleCreateAnother() {
 .service-create-page {
   display: grid;
   gap: var(--space-3);
-  max-width: 66rem;
+  max-width: 70rem;
   width: 100%;
   margin: 0 auto;
   min-width: 0;
 }
 
+.service-create-page__header {
+  margin: 0;
+}
+
 .service-create-page__back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  margin-left: calc(var(--space-2) * -1);
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-height-md);
+  height: var(--control-height-md);
   border-radius: var(--radius-control);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
+  margin-inline-start: calc(-1 * var(--space-2));
   text-decoration: none;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
+  font-size: 1.125rem;
   transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
@@ -335,5 +274,11 @@ function handleCreateAnother() {
 
 .service-create-page__card {
   min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .service-create-page__card.section-block {
+    --section-pad: var(--space-3-5);
+  }
 }
 </style>

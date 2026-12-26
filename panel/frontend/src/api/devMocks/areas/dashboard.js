@@ -2,7 +2,7 @@
 import { api, isDev, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { mockCertsByAgent } from './certs.js'
-import { ALL_MOCK_AGENTS } from './traffic.js'
+import { mockTrafficAgents } from './traffic.js'
 import { listMockServiceViews, mockServiceReference, mockServicesUsingDomain } from './services.js'
 
 export async function fetchDashboardAttention() {
@@ -16,7 +16,7 @@ export async function fetchDashboardAttention() {
       if (a.desired_revision > a.current_revision && (a.last_apply_revision || 0) < a.desired_revision) return false
       return true
     }).map(a => a.id)
-    const blockedIds = ALL_MOCK_AGENTS.filter(a => a.blocked).map(a => a.agent_id)
+    const blockedIds = mockTrafficAgents().filter(a => a.blocked).map(a => a.agent_id)
     const now = Date.now()
     const threshold = now + 30 * 24 * 60 * 60 * 1000
     const expiringItems = []

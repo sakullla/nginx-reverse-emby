@@ -5,6 +5,11 @@ import { messageStore } from '../stores/messages'
 import { locale } from '../i18n/index.js'
 
 const TERMINAL_STATES = new Set(['completed', 'failed'])
+const ACTIVE_STATES = new Set(['pending', 'dispatched', 'running'])
+
+export function diagnosticFinished(task) {
+  return TERMINAL_STATES.has(task?.state)
+}
 
 export function useDiagnosticTask(agentId, taskId) {
   const currentAgentId = computed(() => unref(agentId))
@@ -13,11 +18,23 @@ export function useDiagnosticTask(agentId, taskId) {
   return useQuery({
     queryKey: ['diagnosticTask', currentAgentId, currentTaskId],
     enabled: computed(() => Boolean(currentAgentId.value && currentTaskId.value)),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    networkMode: 'always',
     refetchInterval: (query) => {
-      const state = query.state.data?.task?.state
-      return state && TERMINAL_STATES.has(state) ? false : 1200
+      if (query.state.status === 'error' || diagnosticFinished(query.state.data?.task)) return false
+      return 1200
     },
-    queryFn: () => api.fetchAgentTask(currentAgentId.value, currentTaskId.value)
+    queryFn: async ({ queryKey: [, agent, id] }) => {
+      const data = await api.fetchAgentTask(agent, id)
+      const task = data?.task
+      if ((!diagnosticFinished(task) && !ACTIVE_STATES.has(task?.state)) ||
+          (task?.id && String(task.id) !== String(id))) {
+        throw new Error('Invalid diagnostic task')
+      }
+      return data
+    }
   })
 }
 

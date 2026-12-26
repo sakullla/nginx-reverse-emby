@@ -1,0 +1,57 @@
+import { listenerEndpoint } from './endpointState.mjs'
+import { resolveListenerServiceLinks } from './serviceReferences'
+
+function formatTrust(listener, t) {
+  if (listener.tls_mode === 'pki_mtls') return 'mTLS'
+  if (listener.trust_mode_source === 'auto') return t('infra.relay.trustAutoLabel')
+  if (listener.tls_mode === 'pin_and_ca') return t('infra.relay.trustPinCaLabel')
+  if (listener.tls_mode === 'pin_only') return t('infra.relay.trustPinOnlyLabel')
+  if (listener.tls_mode === 'ca_only') return t('infra.relay.trustCaOnlyLabel')
+  return t('infra.relay.trustCompatLabel')
+}
+
+export function listenerKey(listener) {
+  return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
+}
+
+export function relayActions(t) {
+  return [
+    { id: 'traffic', label: t('infra.relay.actionTraffic') },
+    { id: 'edit', label: t('infra.common.edit') },
+    { id: 'delete', label: t('infra.common.delete'), tone: 'danger' }
+  ]
+}
+
+export function presentListener(listener, t, links = {}) {
+  const quic = listener.transport_mode === 'quic'
+  const fallback = resolveListenerServiceLinks(listener)
+  const owner = links?.managedBy || fallback.managedBy
+  const references = links?.referencedBy || fallback.referencedBy
+  const transport = quic ? 'QUIC' : 'TLS/TCP'
+  const trust = formatTrust(listener, t)
+  const endpoint = listenerEndpoint(listener)
+  const options = []
+  if (quic) {
+    options.push(t(listener.allow_transport_fallback === false ? 'infra.relay.fallbackOffLabel' : 'infra.relay.fallbackOnLabel'))
+  } else if (listener.obfs_mode === 'early_window_v2') {
+    options.push(t('infra.relay.obfsLabel'))
+  }
+  if (listener.allow_self_signed) options.push(t('infra.relay.selfSignedLabel'))
+  return {
+    listener,
+    key: listenerKey(listener),
+    name: listener.name || `#${listener.id}`,
+    endpoint,
+    transport,
+    trust,
+    options: options.join(' · '),
+    status: t(listener.enabled ? 'infra.common.active' : 'infra.common.inactive'),
+    toggleLabel: t(listener.enabled ? 'infra.relay.toggleDisableAria' : 'infra.relay.toggleEnableAria'),
+    certificate: listener.certificate_id
+      ? t('infra.relay.certChipLabel', { id: listener.certificate_id })
+      : listener.tls_mode === 'pki_mtls' ? t('infra.pki.title') : t('infra.relay.certMissingLabel'),
+    tags: Array.isArray(listener.tags) ? listener.tags : [],
+    owner: owner && !owner.name ? references.find(service => service.id === owner.id) || owner : owner,
+    services: references.filter(service => service.id !== owner?.id)
+  }
+}

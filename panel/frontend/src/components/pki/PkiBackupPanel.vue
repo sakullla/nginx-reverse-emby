@@ -1,147 +1,158 @@
 <template>
-  <div class="backup-panel">
-    <div v-if="!hideHeader" class="backup-panel__head">
-      <div class="backup-panel__eyebrow">{{ t('infra.pki.backupSectionEyebrow') }}</div>
-      <h2>{{ t('infra.pki.backupSectionAria') }}</h2>
-      <p>{{ t('infra.pki.backupPanelDesc') }}</p>
-    </div>
+  <SectionCard class="backup-panel" :aria-label="t('infra.pki.backupSectionAria')">
+    <BaseSegmented
+      :model-value="mode"
+      :options="modes"
+      :aria-label="t('infra.pki.backupSectionAria')"
+      class="backup-panel__modes"
+      data-test="pki-backup-mode"
+      @update:model-value="switchMode"
+    />
 
-    <div class="backup-panel__cards">
-      <form class="backup-card" @submit.prevent="$emit('export')">
-        <div class="backup-card__head">
-          <div class="backup-card__icon backup-card__icon--export" aria-hidden="true">
-            <span class="i-ph-download-simple"></span>
-          </div>
-          <div class="backup-card__titles">
-            <strong>{{ t('infra.pki.backupExportTitle') }}</strong>
-            <span>{{ t('infra.pki.backupExportDesc') }}</span>
-          </div>
-        </div>
+    <template v-if="mode === 'export'">
+      <div v-if="hasArchive" class="backup-ready" role="status">
+        <span>{{ t('infra.pki.backupExportReady') }}</span>
+        <BaseButton data-test="download-pki" @click="emit('download')">
+          <span class="i-ph-download-simple" aria-hidden="true"></span>
+          {{ t('infra.pki.backupDownloadClear') }}
+        </BaseButton>
+      </div>
 
-        <div class="backup-card__body">
-          <label class="field">
-            <span class="field__label">{{ t('infra.pki.backupExportPassphrase') }}</span>
-            <input
-              :value="exportPassphrase"
-              data-test="export-passphrase"
-              class="field__input"
-              type="password"
-              autocomplete="new-password"
-              :placeholder="t('infra.pki.backupExportPassphrasePlaceholder')"
-              required
-              @input="$emit('update:exportPassphrase', $event.target.value)"
-            >
-          </label>
-          <label class="field">
-            <span class="field__label">{{ t('infra.pki.backupExportConfirm') }}</span>
-            <input
-              :value="exportPassphraseConfirm"
-              class="field__input"
-              type="password"
-              autocomplete="new-password"
-              :placeholder="t('infra.pki.backupExportConfirmPlaceholder')"
-              required
-              @input="$emit('update:exportPassphraseConfirm', $event.target.value)"
-            >
-          </label>
+      <form v-else ref="formEl" class="backup-card" novalidate @submit.prevent="submitExport">
+        <p class="backup-hint">{{ t('infra.pki.backupExportDesc') }}</p>
+        <div class="form-group">
+          <label class="form-label" for="pki-export">{{ t('infra.pki.backupExportPassphrase') }}</label>
+          <input
+            id="pki-export"
+            :value="exportPassphrase"
+            data-test="export-passphrase"
+            class="input"
+            type="password"
+            autocomplete="new-password"
+            :disabled="busy"
+            :aria-invalid="Boolean(errors.export)"
+            :aria-describedby="errors.export ? 'pki-export-error' : undefined"
+            required
+            @input="update('exportPassphrase', $event.target.value)"
+          >
+          <FieldError v-if="errors.export" id="pki-export-error">{{ errors.export }}</FieldError>
         </div>
-
-        <div class="backup-card__footer">
-          <BaseButton type="submit" variant="primary" :disabled="busy" :loading="busy">{{ t('infra.pki.backupExportSubmit') }}</BaseButton>
-          <BaseButton v-if="hasArchive" type="button" variant="secondary" @click="$emit('download')">{{ t('infra.pki.backupDownloadClear') }}</BaseButton>
+        <div class="form-group">
+          <label class="form-label" for="pki-export-confirm">{{ t('infra.pki.backupExportConfirm') }}</label>
+          <input
+            id="pki-export-confirm"
+            :value="exportPassphraseConfirm"
+            class="input"
+            type="password"
+            autocomplete="new-password"
+            :disabled="busy"
+            :aria-invalid="Boolean(errors.match)"
+            :aria-describedby="errors.match ? 'pki-match-error' : undefined"
+            required
+            @input="update('exportPassphraseConfirm', $event.target.value)"
+          >
+          <FieldError v-if="errors.match" id="pki-match-error">{{ errors.match }}</FieldError>
         </div>
+        <BaseButton type="submit" :loading="busy">{{ t('infra.pki.backupExportSubmit') }}</BaseButton>
       </form>
+    </template>
 
-      <form class="backup-card backup-card--import" @submit.prevent="$emit('import')">
-        <div class="backup-card__head">
-          <div class="backup-card__icon backup-card__icon--import" aria-hidden="true">
-            <span class="i-ph-upload-simple"></span>
-          </div>
-          <div class="backup-card__titles">
-            <strong>{{ t('infra.pki.backupImportTitle') }}</strong>
-            <span>{{ t('infra.pki.backupImportDesc') }}</span>
-          </div>
+    <form v-else ref="formEl" class="backup-card backup-card--import" novalidate @submit.prevent="reviewImport">
+      <p class="backup-hint">{{ t('infra.pki.backupImportDesc') }}</p>
+      <div class="form-group">
+        <label class="form-label" for="pki-archive">{{ t('infra.pki.backupImportFile') }}</label>
+        <div
+          class="file-picker"
+          :class="{ 'file-picker--over': dragOver }"
+          @dragover.prevent="dragOver = !busy"
+          @dragleave="dragOver = false"
+          @drop.prevent="selectFile($event.dataTransfer?.files?.[0])"
+        >
+          <input
+            id="pki-archive"
+            ref="fileInput"
+            data-test="import-archive"
+            class="file-picker__native"
+            type="file"
+            accept=".nre-pki,.bin,application/octet-stream"
+            :disabled="busy"
+            :aria-invalid="Boolean(errors.file)"
+            :aria-describedby="errors.file ? 'pki-file-error' : 'pki-file-name'"
+            @change="selectFile($event.target.files?.[0])"
+          >
+          <span class="i-ph-file-arrow-up" aria-hidden="true"></span>
+          <span id="pki-file-name">{{ fileName || t('infra.pki.backupNoFile') }}</span>
+          <BaseButton v-if="fileName" variant="ghost" size="sm" :disabled="busy" @click="clearFile">
+            {{ t('infra.pki.backupClearFile') }}
+          </BaseButton>
         </div>
+        <FieldError v-if="errors.file" id="pki-file-error">{{ errors.file }}</FieldError>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="pki-import">{{ t('infra.pki.backupImportPassphrase') }}</label>
+        <input
+          id="pki-import"
+          :value="importPassphrase"
+          data-test="import-passphrase"
+          class="input"
+          type="password"
+          autocomplete="new-password"
+          :disabled="busy"
+          :aria-invalid="Boolean(errors.import)"
+          :aria-describedby="errors.import ? 'pki-import-error' : undefined"
+          required
+          @input="update('importPassphrase', $event.target.value)"
+        >
+        <FieldError v-if="errors.import" id="pki-import-error">{{ errors.import }}</FieldError>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="pki-reason">{{ t('infra.pki.backupImportReason') }}</label>
+        <input
+          id="pki-reason"
+          :value="importReason"
+          data-test="import-reason"
+          class="input"
+          :disabled="busy"
+          :aria-invalid="Boolean(errors.reason)"
+          :aria-describedby="errors.reason ? 'pki-reason-error' : undefined"
+          :placeholder="t('infra.pki.backupImportReasonPlaceholder')"
+          required
+          @input="update('importReason', $event.target.value)"
+        >
+        <FieldError v-if="errors.reason" id="pki-reason-error">{{ errors.reason }}</FieldError>
+      </div>
+      <BaseButton type="submit" variant="danger" :disabled="!fileName" :loading="busy">
+        {{ t('infra.pki.backupImportSubmit') }}
+      </BaseButton>
+    </form>
 
-        <div class="backup-card__body backup-card__body--import">
-          <div class="field field--full">
-            <span class="field__label">{{ t('infra.pki.backupImportFile') }}</span>
-            <div class="file-picker" :class="{ 'file-picker--filled': Boolean(fileName) }">
-              <input
-                ref="fileInput"
-                data-test="import-archive"
-                class="file-picker__native"
-                type="file"
-                accept=".nre-pki,.bin,application/octet-stream"
-                required
-                @change="onFileChange"
-              >
-              <button type="button" class="file-picker__trigger" @click="openFilePicker">{{ t('infra.pki.backupChooseFile') }}</button>
-              <span class="file-picker__name" :class="{ 'file-picker__name--empty': !fileName }">
-                {{ fileName || t('infra.pki.backupNoFile') }}
-              </span>
-              <button
-                v-if="fileName"
-                type="button"
-                class="file-picker__clear"
-                @click="clearSelectedFile"
-              >{{ t('infra.pki.backupClearFile') }}</button>
-            </div>
-          </div>
+    <FieldError v-if="message && messageKind === 'error'">{{ message }}</FieldError>
+    <p v-else-if="message" class="backup-hint" role="status">{{ message }}</p>
 
-          <label class="field">
-            <span class="field__label">{{ t('infra.pki.backupImportPassphrase') }}</span>
-            <input
-              :value="importPassphrase"
-              data-test="import-passphrase"
-              class="field__input"
-              type="password"
-              autocomplete="new-password"
-              :placeholder="t('infra.pki.backupImportPassphrasePlaceholder')"
-              required
-              @input="$emit('update:importPassphrase', $event.target.value)"
-            >
-          </label>
-
-          <label class="field field--full">
-            <span class="field__label">{{ t('infra.pki.backupImportReason') }}</span>
-            <input
-              :value="importReason"
-              data-test="import-reason"
-              class="field__input"
-              required
-              :placeholder="t('infra.pki.backupImportReasonPlaceholder')"
-              @input="$emit('update:importReason', $event.target.value)"
-            >
-          </label>
-        </div>
-
-        <div class="backup-card__footer">
-          <BaseButton
-            type="submit"
-            variant="danger"
-            :disabled="busy || !fileName"
-            :loading="busy"
-          >{{ t('infra.pki.backupImportSubmit') }}</BaseButton>
-        </div>
-      </form>
-    </div>
-
-    <p
-      v-if="message"
-      class="backup-message"
-      :class="messageKind === 'error' ? 'danger-text' : 'success-text'"
-      role="status"
-    >{{ message }}</p>
-  </div>
+    <ConfirmDialog
+      v-model="confirmOpen"
+      :title="t('infra.pki.backupRestoreConfirm')"
+      :message="t('infra.pki.backupImportDesc')"
+      :detail="fileName"
+      :confirm-text="t('infra.pki.backupConfirm')"
+      tone="danger"
+      data-test="pki-restore-confirm"
+      @confirm="confirmImport"
+    />
+  </SectionCard>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
+import BaseSegmented from '../base/BaseSegmented.vue'
+import ConfirmDialog from '../base/ConfirmDialog.vue'
+import FieldError from '../base/FieldError.vue'
+import SectionCard from '../base/SectionCard.vue'
+import { focusInvalidField } from '../common/focusInvalidField'
 import { useI18n } from '../../i18n'
 
-defineProps({
+const props = defineProps({
   busy: { type: Boolean, default: false },
   exportPassphrase: { type: String, default: '' },
   exportPassphraseConfirm: { type: String, default: '' },
@@ -149,321 +160,147 @@ defineProps({
   importReason: { type: String, default: '' },
   hasArchive: { type: Boolean, default: false },
   message: { type: String, default: '' },
-  messageKind: { type: String, default: 'success' },
-  hideHeader: { type: Boolean, default: false },
+  messageKind: { type: String, default: 'success' }
 })
 
 const emit = defineEmits([
-  'export',
-  'import',
-  'download',
-  'select-file',
-  'update:exportPassphrase',
-  'update:exportPassphraseConfirm',
-  'update:importPassphrase',
-  'update:importReason',
+  'export', 'import', 'download', 'select-file', 'clear-message',
+  'update:exportPassphrase', 'update:exportPassphraseConfirm', 'update:importPassphrase', 'update:importReason'
 ])
 
 const { t } = useI18n()
-
+const mode = ref('export')
+const modes = computed(() => [
+  { value: 'export', label: t('infra.pki.backupExportLabel'), disabled: props.busy },
+  { value: 'import', label: t('infra.pki.backupImportLabel'), disabled: props.busy }
+])
+const confirmOpen = ref(false)
+const formEl = ref(null)
+const errors = ref({})
 const fileInput = ref(null)
 const fileName = ref('')
+const dragOver = ref(false)
 
-function openFilePicker() {
-  fileInput.value?.click()
+function switchMode(value) {
+  if (props.busy) return
+  clearFile()
+  emit('update:importPassphrase', '')
+  emit('update:importReason', '')
+  emit('update:exportPassphrase', '')
+  emit('update:exportPassphraseConfirm', '')
+  errors.value = {}
+  mode.value = value
 }
 
-function onFileChange(event) {
-  const file = event.target.files?.[0] || null
-  fileName.value = file?.name || ''
-  emit('select-file', event)
+function update(key, value) {
+  if (props.busy) return
+  if (key.startsWith('export')) errors.value.match = ''
+  if (key === 'exportPassphrase') errors.value.export = ''
+  if (key === 'importPassphrase') errors.value.import = ''
+  if (key === 'importReason') errors.value.reason = ''
+  emit('clear-message')
+  emit('update:' + key, value)
 }
 
-function clearSelectedFile() {
+function selectFile(file) {
+  dragOver.value = false
+  if (props.busy || !file) return
+  clearFile()
+  if (!file.size || file.size > 32 * 1024 * 1024) {
+    errors.value.file = t('infra.pki.backupInvalidSize')
+    return
+  }
+  fileName.value = file.name
+  emit('select-file', file)
+}
+
+function clearFile() {
   fileName.value = ''
   if (fileInput.value) fileInput.value.value = ''
-  emit('select-file', { target: { files: [] } })
+  errors.value.file = ''
+  emit('clear-message')
+  emit('select-file', null)
 }
 
-defineExpose({
-  clearFile() {
-    fileName.value = ''
-    if (fileInput.value) fileInput.value.value = ''
-  },
-})
+function submitExport() {
+  if (props.busy || props.hasArchive) return
+  if (!props.exportPassphrase.trim()) errors.value.export = t('infra.pki.backupMissingPassphrase')
+  if (props.exportPassphrase !== props.exportPassphraseConfirm) errors.value.match = t('infra.pki.backupMismatchError')
+  if (errors.value.export || errors.value.match) {
+    focusInvalidField(formEl.value)
+    return
+  }
+  emit('export')
+}
+
+function reviewImport() {
+  if (props.busy || !fileName.value) return
+  if (!props.importPassphrase.trim()) errors.value.import = t('infra.pki.backupMissingPassphrase')
+  if (!props.importReason.trim()) errors.value.reason = t('infra.pki.backupMissingReason')
+  if (errors.value.import || errors.value.reason) {
+    focusInvalidField(formEl.value)
+    return
+  }
+  confirmOpen.value = true
+}
+
+function confirmImport() {
+  if (!confirmOpen.value || props.busy) return
+  confirmOpen.value = false
+  emit('import')
+}
+
+defineExpose({ clearFile })
 </script>
 
+<style scoped src="../common/resource-form.css"></style>
 <style scoped>
-.backup-panel {
-  display: flex;
-  flex-direction: column;
+.backup-panel { width: min(100%, 38rem); }
+.backup-panel__modes { justify-self: start; }
+.backup-card,
+.backup-ready {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
-
-.backup-panel__eyebrow {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  margin-bottom: 0.2rem;
-}
-
-.backup-panel__head h2 {
-  margin: 0 0 0.25rem;
-  color: var(--color-text-primary);
-  font-size: var(--text-lg);
-}
-
-.backup-panel__head p {
+.backup-ready, .backup-hint {
   margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  max-width: 56rem;
-}
-
-.backup-panel__cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  align-items: start;
-}
-
-.backup-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-  padding: var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.backup-card__head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.backup-card__titles {
-  min-width: 0;
-}
-
-.backup-card__titles strong {
-  display: block;
-  color: var(--color-text-primary);
-  margin-bottom: 0.2rem;
-  font-size: var(--text-base);
-}
-
-.backup-card__titles span {
-  display: block;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
-
-.backup-card__icon {
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: var(--radius-md);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.backup-card__icon--export {
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.backup-card__icon--import {
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
-}
-
-.backup-card__icon span {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-.backup-card__body {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-3);
-}
-
-.backup-card__body--import {
-  grid-template-columns: 1fr 1fr;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  min-width: 0;
-}
-
-.field--full {
-  grid-column: 1 / -1;
-}
-
-.field__label {
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
-.field__input {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 2.5rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  padding: 0.55rem 0.75rem;
-  font: inherit;
   font-size: var(--text-sm);
-  transition: border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+  line-height: 1.55;
 }
-
-.field__input:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.field__input::placeholder {
-  color: var(--color-text-muted);
-}
-
+.backup-card > .btn, .backup-ready > .btn { justify-self: start; }
+.input[aria-invalid='true'] { border-color: var(--color-danger); }
 .file-picker {
+  position: relative;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border-strong);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 2.5rem;
-  padding: 0.3rem;
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
+  min-height: 4rem;
+  overflow-wrap: anywhere;
 }
-
-.file-picker--filled {
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-default));
-  background: var(--color-bg-surface);
-}
-
+.file-picker:focus-within { box-shadow: var(--shadow-focus); }
+.file-picker:hover, .file-picker--over { border-color: var(--color-primary); color: var(--color-primary); }
 .file-picker__native {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
-  pointer-events: none;
-}
-
-.file-picker__trigger {
-  flex-shrink: 0;
-  min-height: 2rem;
-  padding: 0.35rem 0.75rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: 600;
   cursor: pointer;
-}
-
-.file-picker__trigger:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background: var(--color-primary-50);
-}
-
-.file-picker__name {
-  min-width: 0;
-  flex: 1;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
 }
-
-.file-picker__name--empty {
-  color: var(--color-text-muted);
-}
-
-.file-picker__clear {
-  flex-shrink: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-tertiary);
-  font: inherit;
-  font-size: var(--text-xs);
-  cursor: pointer;
-  padding: 0.25rem 0.45rem;
-  border-radius: var(--radius-sm);
-}
-
-.file-picker__clear:hover {
-  color: var(--color-danger);
-  background: var(--color-danger-50);
-}
-
-.backup-card__footer {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-top: auto;
-  padding-top: var(--space-1);
-}
-
-.backup-message {
-  margin: 0;
-  font-size: var(--text-sm);
-}
-
-.danger-text { color: var(--color-danger-text) !important; }
-.success-text { color: var(--color-success-text, var(--color-success)) !important; }
-
-@media (max-width: 1100px) {
-  .backup-panel__cards {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 680px) {
-  .backup-card {
-    padding: var(--space-4);
-  }
-
-  .backup-card__body--import {
-    grid-template-columns: 1fr;
-  }
-
-  .backup-card__footer {
-    width: 100%;
-  }
-
-  .backup-card__footer :deep(.btn) {
-    width: 100%;
-    min-height: 2.4rem;
-    justify-content: center;
-  }
-
-  .file-picker {
-    flex-wrap: wrap;
-  }
-
-  .file-picker__name {
-    flex: 1 1 100%;
-    order: 3;
-    padding: 0 0.15rem 0.1rem;
-  }
+.file-picker .btn { position: relative; margin-inline-start: auto; flex: none; }
+.file-picker .i-ph-file-arrow-up { flex: none; }
+@media (max-width: 640px) {
+  .backup-panel__modes { justify-self: stretch; }
+  .backup-panel__modes :deep(.base-segmented__item) { flex: 1 1 auto; }
+  .backup-card > .btn, .backup-ready > .btn { justify-self: stretch; }
 }
 </style>

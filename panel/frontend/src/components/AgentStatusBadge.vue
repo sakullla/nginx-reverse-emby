@@ -1,12 +1,11 @@
 <template>
-  <BaseBadge class="agent-status-badge" :tone="tone" subtone="muted" dot size="md">
+  <span class="agent-status-badge" :class="`agent-status-badge--${tone}`">
     {{ label }}
-  </BaseBadge>
+  </span>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import BaseBadge from './base/BaseBadge.vue'
 import { useI18n } from '../i18n/index.js'
 import { getAgentStatus } from '../utils/agentHelpers.js'
 
@@ -35,24 +34,25 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
 
 <style scoped>
 .agent-status-badge {
-  position: relative;
-  padding: 4px 10px;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
 }
 
-.agent-status-badge::after {
+.agent-status-badge::before {
   content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px currentColor;
-  opacity: 0.16;
-  pointer-events: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 50%;
+  background: currentColor;
 }
 
-.agent-status-badge:deep(.base-badge__dot) {
-  width: 6px;
-  height: 6px;
-}
+.agent-status-badge--success::before { background: var(--color-success); }
+.agent-status-badge--neutral::before { background: var(--color-text-muted); }
+.agent-status-badge--danger { color: var(--color-danger-text); }
+.agent-status-badge--warning { color: var(--color-warning-text); }
 </style>

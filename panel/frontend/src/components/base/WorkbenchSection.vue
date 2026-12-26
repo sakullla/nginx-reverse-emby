@@ -4,6 +4,7 @@
     class="workbench-section"
     :class="{
       'workbench-section--open': isOpen,
+      'workbench-section--flat': flat,
       'workbench-section--configured': hasConfiguredBadge,
       'workbench-section--error': isError,
       'workbench-section--disabled': disabled,
@@ -13,10 +14,11 @@
   >
     <button
       :id="triggerId"
+      ref="triggerRef"
       type="button"
       class="workbench-section__trigger"
       :aria-expanded="isOpen ? 'true' : 'false'"
-      :aria-controls="panelId"
+      :aria-controls="keepMounted || isOpen ? panelId : undefined"
       :disabled="disabled"
       @click="toggle"
     >
@@ -28,7 +30,7 @@
         <span class="workbench-section__title-row">
           <span class="workbench-section__title">{{ title }}</span>
           <span
-            v-if="isError"
+            v-if="isError && !flat"
             class="workbench-section__error-dot"
             data-test="workbench-section-error-dot"
             aria-hidden="true"
@@ -41,8 +43,14 @@
 
       <span class="workbench-section__meta">
         <slot name="badges" />
+        <span v-if="flat && isError" class="workbench-section__error" data-test="workbench-section-error">
+          {{ resolvedErrorText }}
+        </span>
+        <span v-else-if="flat && hasConfiguredBadge" class="workbench-section__configured" data-test="workbench-section-configured">
+          {{ resolvedConfiguredText }}
+        </span>
         <BaseBadge
-          v-if="hasConfiguredBadge"
+          v-else-if="hasConfiguredBadge"
           tone="primary"
           size="sm"
           class="workbench-section__configured-badge"
@@ -51,7 +59,7 @@
           {{ resolvedConfiguredText }}
         </BaseBadge>
         <BaseBadge
-          v-if="isError"
+          v-if="isError && !flat"
           tone="danger"
           size="sm"
           class="workbench-section__error-badge"
@@ -97,6 +105,7 @@ const props = defineProps({
   title: { type: String, required: true },
   summary: { type: String, default: '' },
   configured: { type: Boolean, default: false },
+  flat: Boolean,
   configuredCount: { type: Number, default: 0 },
   configuredText: { type: String, default: '' },
   hasError: { type: Boolean, default: false },
@@ -111,6 +120,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'toggle'])
 
 const rootRef = ref(null)
+const triggerRef = ref(null)
 const internalOpen = ref(Boolean(props.defaultOpen))
 const uid = useId()
 const triggerId = `workbench-section-trigger-${uid}`
@@ -183,6 +193,7 @@ function scrollIntoView(options = { behavior: 'smooth', block: 'nearest' }) {
 }
 
 defineExpose({
+  focus: () => triggerRef.value?.focus({ preventScroll: true }),
   expand,
   collapse,
   toggle,
@@ -193,13 +204,10 @@ defineExpose({
 </script>
 
 <style scoped>
-/* One flat disclosure row: a hairline container, no shadow, no tinted body,
-   no nested card. State is carried by the badges, not by coloured borders. */
 .workbench-section {
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
   overflow: hidden;
   transition:
     border-color var(--duration-fast) var(--ease-default),
@@ -207,8 +215,7 @@ defineExpose({
 }
 
 .workbench-section--open {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-sm);
+  border-color: var(--color-border-default);
 }
 
 .workbench-section--error {
@@ -283,6 +290,8 @@ defineExpose({
 }
 
 .workbench-section__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
@@ -343,19 +352,85 @@ defineExpose({
 
 @media (max-width: 640px) {
   .workbench-section__trigger {
-    flex-wrap: wrap;
-    align-items: flex-start;
-    padding: var(--space-3) var(--space-3-5, 0.875rem);
+    display: grid;
+    grid-template-columns: 1.125rem minmax(0, 1fr) auto;
+    align-items: center;
+    padding: var(--space-2-5) var(--space-3);
+    gap: 2px var(--space-2);
+  }
+
+  .workbench-section__heading {
+    display: contents;
+  }
+
+  .workbench-section__title-row {
+    grid-area: 1 / 2;
+    min-height: 1.5rem;
+  }
+
+  .workbench-section__summary {
+    grid-area: 2 / 2 / 3 / -1;
+  }
+
+  .workbench-section:not(.workbench-section--flat) .workbench-section__trigger:not(:has(.workbench-section__icon)) :is(.workbench-section__title-row, .workbench-section__summary) {
+    grid-column-start: 1;
+  }
+
+  .workbench-section:not(.workbench-section--flat) .workbench-section__trigger:not(:has(.workbench-section__icon)) .workbench-section__title-row {
+    grid-column-end: 3;
   }
 
   .workbench-section__meta {
-    width: 100%;
-    justify-content: space-between;
-    padding-top: var(--space-1);
+    grid-area: 1 / 3;
+    gap: var(--space-1);
   }
 
   .workbench-section__content {
-    padding: var(--space-3-5, 0.875rem);
+    padding: var(--space-3);
+  }
+}
+
+.workbench-section--flat {
+  container: setting-row / inline-size;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  overflow: visible;
+}
+
+.workbench-section--flat .workbench-section__trigger {
+  display: flex;
+  padding: var(--space-3) 0;
+  gap: var(--space-2);
+}
+.workbench-section--flat .workbench-section__trigger:hover:not(:disabled) { background: transparent; }
+.workbench-section--flat .workbench-section__trigger:hover:not(:disabled) .workbench-section__title,
+.workbench-section--flat.workbench-section--open .workbench-section__title {
+  color: var(--color-primary);
+}
+.workbench-section--flat .workbench-section__body { border-top: 0; }
+.workbench-section--flat .workbench-section__content { padding: var(--space-1) 0 var(--space-5); }
+.workbench-section--flat .workbench-section__heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+.workbench-section--flat .workbench-section__title-row,
+.workbench-section--flat .workbench-section__summary { grid-area: auto; }
+.workbench-section--flat .workbench-section__meta { max-width: 42%; flex-wrap: nowrap; }
+.workbench-section__error,
+.workbench-section__configured {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.workbench-section__error { color: var(--color-danger); }
+@container setting-row (min-width: 36rem) {
+  .workbench-section--flat .workbench-section__heading {
+    grid-template-columns: clamp(9rem, 22cqi, 14rem) minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: center;
   }
 }
 

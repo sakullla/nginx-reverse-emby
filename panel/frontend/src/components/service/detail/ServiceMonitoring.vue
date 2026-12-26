@@ -1,77 +1,313 @@
 <template>
-  <SectionCard v-if="policy" :title="t('serviceFields.diffFields.healthCheck')" data-testid="service-monitoring">
+  <SectionCard
+    v-if="policy"
+    ref="card"
+    class="monitoring"
+    :title="t('serviceFields.diffFields.healthCheck')"
+    heading-tag="h3"
+    data-testid="service-monitoring"
+    tabindex="-1"
+  >
     <template #actions>
-      <BaseButton size="sm" variant="secondary" @click="$emit('refresh')">{{ t('serviceCenter.monitoring.refresh') }}</BaseButton>
+      <BaseButton size="sm" variant="ghost" :loading="refreshing" @click="$emit('refresh')">
+        <span v-if="!refreshing" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+        {{ t('serviceCenter.monitoring.refresh') }}
+      </BaseButton>
     </template>
-    <div class="monitoring">
-      <strong>{{ t('serviceCenter.guide.backendCounts', counts) }}</strong>
-      <span>{{ health?.agent_id || '—' }} · {{ t('serviceCenter.monitoring.intervalUnit', { seconds: policy.interval_seconds }) }} · {{ t('serviceCenter.monitoring.timeoutUnit', { seconds: policy.timeout_seconds }) }}</span>
-      <span>{{ t('serviceCenter.monitoring.thresholds', { failures: policy.failures, recoveries: policy.recoveries }) }} · {{ policy.isolate ? t('serviceFields.diffFields.isolate') : t('serviceCenter.monitoring.monitorOnly') }}</span>
-      <span v-if="service.kind === 'web'">{{ policy.path || '/' }} · HTTP {{ policy.expected_status || '200–399' }}</span>
+
+    <div class="monitoring__toolbar">
+      <span>{{ t('serviceCenter.guide.backendCounts', counts) }}</span>
+      <button
+        type="button"
+        :aria-expanded="policyOpen"
+        :aria-controls="policyId"
+        data-testid="monitoring-policy-toggle"
+        @click="policyOpen = !policyOpen"
+      >
+        {{ t('serviceCenter.monitoring.policy') }}
+        <span :class="policyOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div v-show="policyOpen" :id="policyId" class="monitoring__summary">
+      <span v-if="health?.agent_id" class="monitoring__agent">
+        <span class="i-ph-hard-drives" aria-hidden="true"></span>
+        {{ serviceNodeName(service, health.agent_id) }}
+      </span>
+      <span v-if="policy.interval_seconds">{{ t('serviceCenter.monitoring.intervalUnit', { seconds: policy.interval_seconds }) }}</span>
+      <span v-if="policy.timeout_seconds">{{ t('serviceCenter.monitoring.timeoutUnit', { seconds: policy.timeout_seconds }) }}</span>
+      <span v-if="policy.failures && policy.recoveries">{{ t('serviceCenter.monitoring.thresholds', { failures: policy.failures, recoveries: policy.recoveries }) }}</span>
+      <span>{{ policy.isolate ? t('serviceFields.diffFields.isolate') : t('serviceCenter.monitoring.monitorOnly') }}</span>
+      <code v-if="service.kind === 'web'">{{ safeChangeText(policy.path || '/') }} · HTTP {{ policy.expected_status || '200–399' }}</code>
       <span v-else-if="service.entry?.protocol === 'tcp_udp'">{{ t('serviceCenter.monitoring.tcpOnlyNotice') }}</span>
-      <span v-if="!health?.targets?.length">{{ t('serviceCenter.monitoring.waiting') }}</span>
-      <article v-for="target in health?.targets" :key="target.backend">
-        <div class="monitoring__line">
-          <BaseBadge :tone="tone(target)">{{ label(target.stale ? 'unknown' : target.state) }}</BaseBadge>
-          <BaseBadge v-if="target.isolated" tone="warning">{{ t('serviceCenter.monitoring.isolatedBadge') }}</BaseBadge>
-          <strong>#{{ target.backend + 1 }} · {{ address(target.backend) }}</strong>
+    </div>
+
+    <p v-if="!targets.length" class="monitoring__waiting" role="status">
+      {{ t('serviceCenter.monitoring.waiting') }}
+    </p>
+    <div v-else class="monitoring__targets">
+      <details
+        v-for="target in targets"
+        :key="`${service.id}:${target.backend}`"
+        class="monitoring__target"
+        :data-backend="target.backend"
+        :data-attention="needsAttention(target) || undefined"
+      >
+        <summary>
+          <span class="monitoring__identity">
+            <span class="monitoring__index">#{{ Number(target.backend) + 1 }}</span>
+            <code>{{ serviceBackendLabel(service.backends?.[target.backend], t) || '—' }}</code>
+          </span>
+          <span class="monitoring__state">
+            <span :data-tone="tone(target)">{{ label(target.stale ? 'unknown' : target.state) }}</span>
+            <span v-if="target.isolated" data-tone="warning">{{ t('serviceCenter.monitoring.isolatedBadge') }}</span>
+          </span>
+          <span class="monitoring__result">
+            <span v-if="target.stale || target.reason" :class="{ 'monitoring__error': !target.stale && target.state === 'unhealthy' }">
+              {{ label(target.stale ? 'stale' : target.reason) }}
+            </span>
+            <span v-if="target.status_code">HTTP {{ target.status_code }}</span>
+            <span v-if="hasLatency(target)">{{ target.latency_ms }} ms</span>
+            <time v-if="hasTime(target.checked_at)" :datetime="target.checked_at">{{ date(target.checked_at) }}</time>
+          </span>
+          <span class="monitoring__expand i-ph-caret-down" aria-hidden="true"></span>
+        </summary>
+
+        <div class="monitoring__report">
+          <dl class="monitoring__facts">
+            <div v-for="item in facts(target)" :key="item.label">
+              <dt>{{ item.label }}</dt>
+              <dd>{{ item.value }}</dd>
+            </div>
+            <div v-if="target.event_id">
+              <dt>{{ t('serviceCenter.monitoring.eventId') }}</dt>
+              <dd><CopyField inline :label="t('serviceCenter.monitoring.eventId')" :value="target.event_id" /></dd>
+            </div>
+          </dl>
+          <template v-if="target.timeline?.length">
+            <h4>{{ t('serviceCenter.monitoring.timelineSummary', { count: target.timeline.length }) }}</h4>
+            <ol>
+              <li v-for="(sample, index) in target.timeline" :key="index">
+                <time v-if="hasTime(sample.checked_at)" :datetime="sample.checked_at">{{ date(sample.checked_at) }}</time>
+                <span :data-tone="tone(sample)">{{ label(sample.stale ? 'unknown' : sample.state) }}</span>
+                <span v-if="hasLatency(sample)">{{ sample.latency_ms }} ms</span>
+                <span v-if="sample.status_code">HTTP {{ sample.status_code }}</span>
+                <span v-if="sample.stale || sample.reason">{{ label(sample.stale ? 'stale' : sample.reason) }}</span>
+              </li>
+            </ol>
+          </template>
         </div>
-        <span>{{ result(target) }}</span>
-        <span>{{ t('serviceCenter.monitoring.stateSince') }} · {{ date(target.changed_at) }}</span>
-        <span>{{ t('serviceCenter.monitoring.lastSuccess') }} · {{ date(target.last_success) }}</span>
-        <span>{{ t('serviceCenter.monitoring.lastFailure') }} · {{ date(target.last_failure) }}</span>
-        <span v-if="hasTime(target.started_at)">{{ t('serviceCenter.monitoring.incidentStarted') }} · {{ date(target.started_at) }}</span>
-        <span v-if="hasTime(target.recovered_at)">{{ t('serviceCenter.monitoring.recoveredAt') }} · {{ date(target.recovered_at) }}</span>
-        <span v-if="target.event_id">{{ t('serviceCenter.monitoring.eventId') }} · {{ target.event_id }}</span>
-        <details v-if="target.timeline?.length">
-          <summary>{{ t('serviceCenter.monitoring.timelineSummary', { count: target.timeline.length }) }}</summary>
-          <div v-for="sample in target.timeline" :key="sample.checked_at">{{ label(sample.state) }} · {{ result(sample) }}</div>
-        </details>
-      </article>
+      </details>
     </div>
   </SectionCard>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { BaseBadge, BaseButton, SectionCard } from '../../base'
+import { computed, ref, useId } from 'vue'
+import { BaseButton, CopyField, SectionCard } from '../../base'
 import { useI18n } from '../../../i18n'
 import { serviceBackendCounts } from './serviceHealth'
 import { safeChangeText } from '../editor/serviceDiff'
+import { formatServiceTimestamp, serviceBackendLabel, serviceNodeName } from '../list/servicePresenter'
 
-const props = defineProps({ service: { type: Object, required: true } })
+const props = defineProps({
+  service: { type: Object, required: true },
+  refreshing: Boolean
+})
 defineEmits(['refresh'])
-const { t, isEnglish: en } = useI18n()
+const { t, locale } = useI18n()
+const card = ref(null)
+const policyId = useId()
+const policyOpen = ref(false)
 const policy = computed(() => props.service.options?.health_check)
 const health = computed(() => props.service.health)
+// Preserve backend IDs and the source order for results of equal urgency.
+function priority(target) {
+  if (target.stale) return 1
+  if (target.isolated || target.state === 'unhealthy') return 0
+  return target.state === 'healthy' ? 2 : 1
+}
+const targets = computed(() => {
+  const items = health.value?.targets
+  return Array.isArray(items) ? [...items].sort((a, b) => priority(a) - priority(b)) : []
+})
 const counts = computed(() => serviceBackendCounts(props.service))
 const tone = target => target.stale ? 'neutral' : ({ healthy: 'success', unhealthy: 'danger' })[target.state] || 'neutral'
-const hasTime = iso => iso && !iso.startsWith('0001-')
-const date = iso => hasTime(iso) ? new Date(iso).toLocaleString(en.value ? 'en-US' : 'zh-CN') : '—'
+const needsAttention = target => priority(target) < 2
+const hasTime = iso => typeof iso === 'string' && !iso.startsWith('0001-') && Number.isFinite(Date.parse(iso))
+const date = iso => hasTime(iso) ? formatServiceTimestamp(iso, locale.value) : '—'
+const hasLatency = sample => sample.latency_ms != null && hasTime(sample.checked_at)
 
 function label(key) {
-  if (!key) return ''
+  if (!key) return t('serviceCenter.monitoring.states.unknown')
   const path = `serviceCenter.monitoring.states.${key}`
   const translated = t(path)
   return translated === path ? key : translated
 }
-function result(item) {
-  return [date(item.checked_at), item.latency_ms != null && item.checked_at && !item.checked_at.startsWith('0001-') && item.latency_ms + ' ms',
-    item.status_code && 'HTTP ' + item.status_code, label(item.reason || (item.stale ? 'stale' : ''))].filter(Boolean).join(' · ')
+
+function facts(target) {
+  const fields = [
+    ['stateSince', target.changed_at],
+    ['lastSuccess', target.last_success],
+    ['lastFailure', target.last_failure]
+  ]
+  if (hasTime(target.started_at)) fields.push(['incidentStarted', target.started_at])
+  if (hasTime(target.recovered_at)) fields.push(['recoveredAt', target.recovered_at])
+  return fields.map(([key, timestamp]) => ({ label: t(`serviceCenter.monitoring.${key}`), value: date(timestamp) }))
 }
-function address(index) {
-  const backend = props.service.backends[index]
-  if (!backend) return '—'
-  if (backend.url) return safeChangeText(backend.url)
-  const host = backend.host?.includes(':') ? '[' + backend.host.replace(/^\[|\]$/g, '') + ']' : backend.host
-  return [host, backend.port].join(':')
+
+// The overview shortcut lands on the first affected backend, keeping
+// the user's other expanded reports open.
+function focusReport() {
+  const root = card.value?.$el
+  if (!root) return
+  const issue = root.querySelector('details[data-attention]')
+  if (issue) issue.open = true
+  const destination = issue?.querySelector('summary') || root
+  destination.focus({ preventScroll: true })
+  destination.scrollIntoView?.({ block: 'start' })
 }
+
+defineExpose({ focusReport })
 </script>
 
 <style scoped>
-.monitoring, .monitoring article { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; line-height: 1.5; font-size: var(--text-sm); }
-.monitoring article { border-top: 1px solid var(--color-border); padding-top: var(--space-3); }
-.monitoring span { color: var(--color-text-secondary); }
-.monitoring summary { cursor: pointer; color: var(--color-primary); padding-block: var(--space-2); }
-.monitoring__line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.monitoring {
+  container: monitoring / inline-size;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.monitoring :deep(.section-block__header) {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.monitoring :deep(.section-block__heading) { flex: 1 1 8rem; }
+
+.monitoring__toolbar,
+.monitoring__toolbar button,
+.monitoring__summary,
+.monitoring__agent,
+.monitoring__state,
+.monitoring__result,
+.monitoring__report li,
+.monitoring__identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.monitoring__toolbar {
+  margin-top: calc(-1 * var(--space-2));
+  color: var(--color-text-secondary);
+  justify-content: space-between;
+}
+
+.monitoring__toolbar button {
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.monitoring__toolbar button:hover { color: var(--color-primary); }
+.monitoring__summary {
+  gap: var(--space-1) var(--space-4);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.monitoring__state {
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+.monitoring [data-tone="warning"] { color: var(--color-warning); }
+.monitoring [data-tone="success"] { color: var(--color-success); }
+.monitoring [data-tone="danger"] { color: var(--color-danger); }
+
+.monitoring code { font-family: var(--font-mono); font-size: var(--text-xs); }
+.monitoring__waiting { margin: 0; color: var(--color-text-secondary); }
+
+.monitoring__targets { margin-block: calc(-1 * var(--space-2)); }
+.monitoring__target { border-top: 1px solid var(--color-border-subtle); }
+
+.monitoring summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1-5) var(--space-3);
+  align-items: center;
+  padding-block: var(--space-3);
+  border-radius: var(--radius-sm);
+  list-style: none;
+  cursor: pointer;
+}
+
+.monitoring summary::-webkit-details-marker { display: none; }
+.monitoring__identity { flex-wrap: nowrap; font-weight: var(--font-semibold); }
+.monitoring__index { flex-shrink: 0; color: var(--color-text-tertiary); }
+.monitoring__result { color: var(--color-text-secondary); font-size: var(--text-xs); }
+.monitoring__error { color: var(--color-danger); }
+.monitoring__expand {
+  grid-column: 2;
+  grid-row: 1 / 4;
+  color: var(--color-text-secondary);
+  width: 1rem;
+  height: 1rem;
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+.monitoring__target[open] .monitoring__expand { transform: rotate(180deg); }
+.monitoring summary:hover .monitoring__identity,
+.monitoring summary:hover .monitoring__expand { color: var(--color-primary); }
+
+.monitoring__report {
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+
+.monitoring__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+.monitoring__facts > div { min-width: 0; }
+.monitoring__facts dt { font-size: var(--text-xs); color: var(--color-text-tertiary); }
+.monitoring__facts dd { margin: 0; }
+.monitoring__facts :deep(.copy-field__value) { white-space: normal; }
+.monitoring__report h4 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+.monitoring__report ol { list-style: none; margin: 0; padding: 0; }
+.monitoring__report li { padding-block: var(--space-1); color: var(--color-text-secondary); }
+
+@container monitoring (max-width: 33rem) {
+  .monitoring__toolbar { font-size: var(--text-xs); margin-bottom: calc(-1 * var(--space-2)); }
+  .monitoring__toolbar button { min-height: 2.25rem; }
+  .monitoring__state { gap: var(--space-2); }
+  .monitoring__report li { font-size: var(--text-xs); }
+}
+
+@container monitoring (min-width: 33rem) {
+  .monitoring summary { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .monitoring__result { grid-column: 1 / 3; }
+  .monitoring__expand { grid-column: 3; grid-row: 1 / 3; }
+}
+
+@container monitoring (min-width: 54rem) {
+  .monitoring summary { grid-template-columns: minmax(0, 1fr) 10.5rem minmax(18rem, 42%) auto; }
+  .monitoring__result { grid-column: auto; justify-content: end; column-gap: var(--space-3); }
+  .monitoring__expand { grid-column: 4; grid-row: 1; }
+  .monitoring__report li { column-gap: var(--space-4); }
+}
 </style>

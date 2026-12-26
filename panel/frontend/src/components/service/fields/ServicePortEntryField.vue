@@ -1,5 +1,9 @@
 <template>
-  <div class="svc-field-stack" data-testid="service-port-entry-field">
+  <div
+    class="svc-field-stack"
+    :class="{ 'svc-field-stack--pair': !showListenMode && !showListenHost && !draft.port_range_enabled }"
+    data-testid="service-port-entry-field"
+  >
     <div :class="showListenMode ? 'svc-grid-2' : 'svc-grid-1'">
       <ServiceField
         :label="t('serviceFields.portEntry.protocolLabel')"
@@ -51,6 +55,7 @@
         :label="draft.port_range_enabled && draft.listen_mode === 'tcp'
           ? t('serviceFields.portEntry.listenPortStartLabel')
           : t('serviceFields.portEntry.listenPortLabel')"
+        :description="portHint"
         :error="errors['entry.listen_port']"
         required
       >
@@ -195,6 +200,7 @@ import { useI18n } from '../../../i18n'
 const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
+  portHint: { type: String, default: '' },
   showListenMode: { type: Boolean, default: true },
   showRangeToggle: { type: Boolean, default: true },
   showListenHost: { type: Boolean, default: true },
@@ -240,6 +246,24 @@ const portGridClass = computed(() => {
   display: grid;
   gap: var(--space-3-5);
   min-width: 0;
+}
+
+@container publisher (min-width: 19rem) {
+  .svc-field-stack--pair {
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-3);
+  }
+
+  .svc-field-stack--pair > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container publisher (19rem <= width < 25rem) {
+  .svc-field-stack--pair :deep(.base-segmented__item) {
+    padding-inline: var(--space-1-5);
+  }
 }
 
 .svc-grid-1 {

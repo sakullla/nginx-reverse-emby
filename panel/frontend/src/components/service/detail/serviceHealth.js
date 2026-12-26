@@ -10,17 +10,27 @@ export function roleLabel(role, t) {
   return translated(t, `serviceCenter.nodeRoles.${role}`, role)
 }
 
-export function nodePillStatus(node = {}) {
-  if (node.state === 'applied') return 'active'
+// Old revisions and last-known apply results can coexist with an offline node.
+export function nodeSyncState(node) {
+  if (!node) return 'unknown'
   if (node.state === 'blocked' || node.blocked === 'needs_upgrade') return 'blocked'
-  if (node.state === 'offline') return 'offline'
-  if (node.state === 'failed') return 'failed'
-  return 'pending'
+  if (node.state === 'missing' || node.state === 'failed') return node.state
+  if (node.online === false) return 'offline'
+  if (node.state === 'applied' && Number(node.applied_revision ?? 0) < Number(node.required_revision ?? 0)) return 'pending'
+  return node.state || 'unknown'
 }
 
-export function nodeStateLabel(node = {}, t) {
-  if (node.state === 'blocked' || node.blocked === 'needs_upgrade') return t('serviceCenter.nodeState.needsUpgrade')
-  return translated(t, `serviceCenter.nodeState.${node.state}`, node.state)
+export function nodePillStatus(node) {
+  const state = nodeSyncState(node)
+  if (state === 'applied') return 'active'
+  if (state === 'missing') return 'failed'
+  return state
+}
+
+export function nodeStateLabel(node, t) {
+  const state = nodeSyncState(node)
+  if (state === 'blocked') return t('serviceCenter.nodeState.needsUpgrade')
+  return translated(t, 'serviceCenter.nodeState.' + state, state)
 }
 
 export function checkKindLabel(kind, t) {
@@ -89,12 +99,9 @@ export function serviceIssues(service = {}) {
   const issues = []
   const nodes = new Map()
   for (const [index, node] of (service?.nodes || []).entries()) {
-    const waiting = node.online !== false && node.blocked !== 'needs_upgrade'
-      && ['applied', 'pending'].includes(node.state)
-    const applied = waiting && node.state === 'applied'
-      && (node.applied_revision ?? 0) >= (node.required_revision ?? 0)
-    const issue = applied ? null : {
-      kind: 'apply', state: waiting ? 'pending' : 'failed', agent_id: node.agent_id, node_index: index
+    const state = nodeSyncState(node)
+    const issue = state === 'applied' ? null : {
+      kind: 'apply', state: state === 'pending' ? 'pending' : 'failed', agent_id: node.agent_id, node_index: index
     }
     nodes.set(node.agent_id, issue)
     if (issue) issues.push(issue)

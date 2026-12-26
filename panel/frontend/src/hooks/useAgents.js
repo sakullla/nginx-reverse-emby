@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import * as api from '../api'
 import { useAuthState } from '../context/useAuthState'
 import { messageStore } from '../stores/messages'
+import { useI18n } from '../i18n/index.js'
 import { mergeFetchedAgents } from '../utils/agentMonitor'
 import { AGENT_OPTIONS_QUERY_KEY } from './useAgentOptions'
 
@@ -32,14 +33,12 @@ export function useAgents() {
 
 export function useDeleteAgent() {
   const qc = useQueryClient()
+  const { t } = useI18n()
   return useMutation({
     mutationFn: (agentId) => api.deleteAgent(agentId),
     onSuccess: () => {
       invalidateAgentQueries(qc)
-      messageStore.success('节点已删除')
-    },
-    onError: (error) => {
-      messageStore.error(error, '删除节点失败')
+      messageStore.success(t('agents.page.deleted'))
     }
   })
 }
@@ -58,17 +57,17 @@ export function useRenameAgent() {
   })
 }
 
-export function useUpdateAgent() {
+export function useUpdateAgent({ silent = false } = {}) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ agentId, payload }) => api.updateAgent(agentId, payload),
     onSuccess: () => {
       invalidateAgentQueries(qc)
       qc.invalidateQueries({ queryKey: ['agent-stats'] })
-      messageStore.success('节点设置已更新')
+      if (!silent) messageStore.success('节点设置已更新')
     },
     onError: (error) => {
-      messageStore.error(error, '更新节点设置失败')
+      if (!silent) messageStore.error(error, '更新节点设置失败')
     }
   })
 }

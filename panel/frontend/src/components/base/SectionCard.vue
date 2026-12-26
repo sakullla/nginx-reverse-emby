@@ -53,6 +53,7 @@ const headingId = `section-card-${useId()}`
 .section-block {
   --section-pad: var(--space-5);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
   padding: var(--section-pad);
@@ -103,6 +104,7 @@ const headingId = `section-card-${useId()}`
   color: var(--color-text-primary);
   font-size: var(--text-lg);
   font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
   letter-spacing: -0.01em;
   line-height: var(--leading-tight);
 }
@@ -114,7 +116,8 @@ h4.section-block__title {
 
 .section-block__description {
   margin: 0;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.5;
 }
@@ -132,6 +135,7 @@ h4.section-block__title {
 
 .section-block__body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }

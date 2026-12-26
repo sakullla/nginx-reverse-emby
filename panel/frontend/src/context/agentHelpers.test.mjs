@@ -1,7 +1,12 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vitest'
-import { getAgentStatus, getAgentStatusLabel, getModeLabel, getHostname, getAgentEndpointLabel, splitDdnsDomains, getAgentEndpointDisplay, timeAgo } from '../utils/agentHelpers.js'
+import { getAgentStatus, getAgentStatusLabel, getModeLabel, getHostname, getAgentEndpointLabel, splitDdnsDomains, getAgentEndpointDisplay, timeAgo, timeAgoLong } from '../utils/agentHelpers.js'
+
+it('does not show invalid last-seen dates as elapsed time', () => {
+  expect(timeAgo('not-a-date')).toBe('—')
+  expect(timeAgoLong('not-a-date')).toBe('—')
+})
 
 describe('getAgentStatus', () => {
   it('returns offline when agent is null', () => {

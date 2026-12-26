@@ -1,13 +1,47 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as clipboard from '../../utils/clipboard.js'
 import { flushPromises, mount } from '@vue/test-utils'
 import CopyField from './CopyField.vue'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
 describe('CopyField', () => {
+  it('selects the complete value for manual copying on denial and returns focus on Escape', async () => {
+    vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: false, error: 'denied' })
+    const value = 'https://example.com/long/path?q=one'
+    const wrapper = mount(CopyField, { attachTo: document.body, props: { value } })
+    const button = wrapper.get('button')
+    button.element.focus()
+    await button.trigger('click')
+    await flushPromises()
+    const input = wrapper.get('textarea')
+    expect(document.activeElement).toBe(input.element)
+    expect(input.element.readOnly).toBe(true)
+    expect(input.element.selectionEnd - input.element.selectionStart).toBe(value.length)
+    expect(wrapper.get('[aria-live]').text()).toBe('复制失败，请手动复制')
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(document.activeElement).toBe(button.element)
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('ignores a late clipboard reply after a different value has been shown', async () => {
+    let finish
+    vi.spyOn(clipboard, 'copyText').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = mount(CopyField, { props: { value: 'old' } })
+    await wrapper.get('button').trigger('click')
+    await wrapper.setProps({ value: 'new' })
+    finish({ ok: true })
+    await flushPromises()
+    expect(wrapper.emitted('copied')).toBeUndefined()
+    expect(wrapper.get('button').attributes('data-state')).toBe('idle')
+    wrapper.unmount()
+  })
+
   it('copies the value, announces success and resets', async () => {
     vi.useFakeTimers()
     const writeText = vi.fn(async () => undefined)

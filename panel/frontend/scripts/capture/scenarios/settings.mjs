@@ -387,8 +387,19 @@ export const steps = [
       await open('/settings?tab=telegram', L('系统设置', 'System Settings'))
       await page.getByTestId('telegram-bot-card').first().waitFor({ timeout: 8000 })
       await capture('telegram-settings')
+      const details = page.getByTestId('telegram-bot-details').first()
+      await details.click()
+      await page.getByTestId('telegram-bot-actions').first().getByRole('button').click()
+      await page.getByTestId('base-action-menu-item-audit').waitFor()
+      await capture('telegram-bot-actions')
+      await page.keyboard.press('Escape')
+      await details.click()
       await page.getByTestId('telegram-audit-toggle').click()
       await page.getByTestId('telegram-audit-row').first().waitFor({ timeout: 8000 })
+      await capture('telegram-audit')
+      await page.getByTestId('telegram-audit-filter-toggle').click()
+      await page.getByTestId('telegram-audit-row').first().locator('summary').click()
+      await capture('telegram-audit-detail')
       await page.getByTestId('telegram-audit-toggle').click()
 
       // Create / Webhook Bot workbench drawer
@@ -426,15 +437,22 @@ export const steps = [
       if ((await mcpSwitch.getAttribute('aria-checked')) !== 'true') {
         await mcpSwitch.click()
       }
+      await page.getByTestId('mcp-client-details').first().waitFor()
       await capture('mcp-settings')
+      await page.getByTestId('mcp-client-details').first().click()
+      await page.getByTestId('mcp-client-menu').first().getByRole('button').click()
+      await page.getByTestId('base-action-menu-item-revoke').waitFor()
+      await capture('mcp-client-access')
+      await page.keyboard.press('Escape')
+      await page.getByTestId('mcp-client-details').first().click()
 
       // Interactive multi-client connection wizard
       await page.getByTestId('mcp-connect-toggle').click()
       const wizard = page.getByTestId('mcp-connect-wizard')
       await wizard.scrollIntoViewIfNeeded()
-      await wizard.locator('[data-test="mcp-wizard-tab-cursor"]').click()
+      await wizard.getByTestId('mcp-wizard-client').getByRole('button').click()
+      await page.locator('[role="option"][data-value="cursor"]').click()
       await capture('mcp-connect-wizard')
-      await page.getByTestId('mcp-connect-toggle').click()
 
       // 23-tool capability catalog & prompt starters (including Telegram & alert channel tools)
       await page.getByTestId('mcp-catalog-toggle').click()
@@ -443,9 +461,11 @@ export const steps = [
       await page.getByTestId('mcp-tool-telegram_bots_list').waitFor({ timeout: 4000 })
       await page.getByTestId('mcp-tool-alert_channels_list').waitFor({ timeout: 4000 })
       await page.getByTestId('mcp-tool-telegram_bot_test').waitFor({ timeout: 4000 })
-      await page.getByTestId('mcp-prompt-inspectNotifications').waitFor({ timeout: 4000 })
       await capture('mcp-tool-catalog')
-      await page.getByTestId('mcp-catalog-toggle').click()
+      await page.getByTestId('mcp-prompt-toggle').click()
+      await page.getByTestId('mcp-prompt-inspectNotifications').locator('summary').click()
+      await capture('mcp-prompts')
+      await page.getByTestId('mcp-clients-toggle').click()
 
       // Default grant and selection of a fixed set of services.
       const add = page.getByTestId('mcp-add')
@@ -472,6 +492,11 @@ export const steps = [
 
       // Structured audit detail drawer (prefer rich service_update diff row)
       await page.getByTestId('mcp-audit-toggle').click()
+      await page.getByTestId('mcp-audit-inspect').first().waitFor()
+      await capture('mcp-activity')
+      await page.getByTestId('mcp-audit-filter-toggle').click()
+      await capture('mcp-activity-filters')
+      await page.getByTestId('mcp-audit-filter-toggle').click()
       const richInspect = page.getByTestId('mcp-audit-row-aud_001').getByTestId('mcp-audit-inspect')
       const inspectBtn = (await richInspect.count()) ? richInspect : page.getByTestId('mcp-audit-inspect').first()
       await inspectBtn.scrollIntoViewIfNeeded()
@@ -489,11 +514,18 @@ export const steps = [
       await page.goto(`${baseURL}/setup`, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-testid="setup-form-card"]').waitFor({ timeout: 20000 })
       await capture('setup')
+      await page.locator('details:has([data-testid="setup-docker-snippet"]) summary').click()
+      await page.locator('[data-testid="setup-docker-snippet"]').waitFor({ state: 'visible' })
+      await capture('setup-code-help')
       await page.locator('[data-testid="setup-mode-custom"]').check()
       await page.locator('[data-testid="setup-custom-fields"]').waitFor({ timeout: 4000 })
       await capture('setup-custom')
+      await page.getByTestId('setup-code-input').fill('0123456789abcdef0123456789abcdef')
+      await page.getByTestId('setup-register-token-input').fill('short')
+      await page.getByTestId('setup-submit').click()
+      await page.locator('[data-testid="setup-register-token-input"][aria-invalid="true"]:focus').waitFor({ timeout: 4000 })
+      await capture('setup-custom-error')
       await page.locator('[data-testid="setup-mode-auto"]').check()
-      await page.locator('[data-testid="setup-code-input"]').fill('0123456789abcdef0123456789abcdef')
       await page.locator('[data-testid="setup-submit"]').click()
       await page.locator('[data-testid="setup-complete-card"]').waitFor({ timeout: 10000 })
       await capture('setup-done')
@@ -539,14 +571,21 @@ export const steps = [
         window.__NRE_CAPTURE_MIGRATION_RECORD__ = record
       }, sampleMigrationRecord)
       await capture('settings')
-      // Section navigation: vertical list on desktop, wrapping segments below 768px.
+      // Switch sections using the same visible control as the user.
       for (const tab of [
         { slug: '备份恢复', id: 'backup' },
         { slug: '网络出口', id: 'egress' },
         { slug: '告警通知', id: 'alerts' },
         { slug: '系统关于', id: 'about' }
       ]) {
-        await page.locator(`[data-testid="settings-nav-${tab.id}"]`).click()
+        const picker = page.getByTestId('settings-section-picker')
+        if (await picker.isVisible()) {
+          await picker.getByRole('button').click()
+          if (tab.id === 'backup') await capture('settings-sections')
+          await page.locator(`[role="option"][data-value="${tab.id}"]`).click()
+        } else {
+          await page.getByTestId(`settings-nav-${tab.id}`).click()
+        }
         await page.locator(`.settings-content[data-settings-tab="${tab.id}"]`).waitFor({ timeout: 4000 })
         await capture(`settings-${tab.slug}`)
         if (tab.slug === '备份恢复') {
@@ -554,8 +593,10 @@ export const steps = [
           if (await toggle.isVisible().catch(() => false)) {
             await toggle.click()
             await capture('settings-迁移报告详情')
+            await toggle.click()
           }
           await page.locator('[aria-controls="panel-import"]').click()
+          await capture('settings-选择备份')
           await page.locator('[data-testid="backup-file-input"]').setInputFiles({
             name: 'legacy-v1-backup.tar.gz',
             mimeType: 'application/gzip',
@@ -567,6 +608,9 @@ export const steps = [
           await page.locator('[data-testid="backup-confirm-btn"]').click()
           await page.locator('[data-testid="backup-conversion-report"]').waitFor({ timeout: 10000 })
           await capture('settings-导入转换报告')
+          await page.locator('[data-testid="backup-conversion-report"] summary').click()
+          await page.locator('[data-testid="conversion-unconvertible-section"]').waitFor()
+          await capture('settings-导入转换明细')
         }
       }
     }

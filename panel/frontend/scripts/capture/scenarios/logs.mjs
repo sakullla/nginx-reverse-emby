@@ -263,7 +263,7 @@ export const steps = [
     order: 500,
     async run({ page, L, capture, open, closeDialog }) {
       await open('/logs', L('日志中心', 'Log Center'))
-      const accessItem = page.locator('[data-testid="access-log-row"], [data-testid="access-log-card"]').filter({ visible: true }).first()
+      const accessItem = page.locator('[data-testid="access-log-row"]').filter({ visible: true }).first()
       await accessItem.waitFor({ timeout: 8000 })
       await capture('logs-access')
       await accessItem.click()
@@ -272,7 +272,7 @@ export const steps = [
       await closeDialog()
 
       await page.locator('[data-testid="logs-tab-runtime"]').click()
-      const runtimeItem = page.locator('[data-testid="runtime-log-row"], [data-testid="runtime-log-card"]').filter({ visible: true }).first()
+      const runtimeItem = page.locator('[data-testid="runtime-log-row"]').filter({ visible: true }).first()
       await runtimeItem.waitFor({ timeout: 8000 })
       await capture('logs-runtime')
       await runtimeItem.click()
@@ -281,12 +281,12 @@ export const steps = [
       await closeDialog()
 
       await page.locator('[data-testid="logs-tab-audit"]').click()
-      const auditItem = page.locator('[data-testid="audit-log-row"], [data-testid="audit-log-card"]').filter({ visible: true }).first()
+      const auditItem = page.locator('[data-testid="audit-log-row"]').filter({ visible: true }).first()
       await auditItem.waitFor({ timeout: 8000 })
       await capture('logs-audit')
       // Click the legacy http_rule audit row (2nd item) to showcase Related Service mapping in drawer
-      const legacyAuditItem = page.locator('[data-testid="audit-log-row"], [data-testid="audit-log-card"]').filter({ visible: true }).nth(1)
-      await legacyAuditItem.click()
+      const legacyAuditItem = page.locator('[data-testid="audit-log-row"]').filter({ visible: true }).nth(1)
+      await legacyAuditItem.locator('td').first().click()
       await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
       await capture('logs-audit-detail')
       await closeDialog()

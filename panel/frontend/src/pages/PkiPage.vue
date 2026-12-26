@@ -3,20 +3,24 @@
     <CertificateCenterChrome
       domain="internal"
       :title="t('infra.pki.title')"
-      :subtitle="headerSubtitle"
     >
       <template #actions>
-        <BaseButton variant="secondary" :disabled="loading" :loading="loading" @click="loadAll">
+        <PkiStatusBadge
+          v-if="hasLoadedOnce"
+          :status="overview.pki_domain_id ? overview.runtime_status : 'warning'"
+          :label="overview.pki_domain_id ? runtimeStatusLabel(overview.runtime_status) : t('infra.pki.statTrustNotInit')"
+        />
+        <BaseButton variant="ghost" :disabled="loading || eventLoading" :aria-label="t('infra.common.refresh')" :loading="loading" @click="loadAll">
           <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
-          {{ t('infra.common.refresh') }}
+          <span class="pki-refresh-label">{{ t('infra.common.refresh') }}</span>
         </BaseButton>
       </template>
     </CertificateCenterChrome>
 
     <SkeletonList
       v-if="loading && !hasLoadedOnce"
-      variant="cards"
-      :count="4"
+      variant="rows"
+      :count="3"
       :label="t('infra.pki.loadingLabel')"
       data-test="pki-loading-skeleton"
     />
@@ -31,16 +35,6 @@
     />
 
     <template v-else>
-      <BeginnerTip
-        dismissible
-        storage-key="nre.tip.pki.overview"
-        icon="i-ph-shield-check"
-        tone="info"
-        :title="t('infra.pki.beginnerTipTitle')"
-        :description="t('infra.pki.beginnerTipDesc')"
-        data-testid="pki-beginner-tip"
-      />
-
       <ErrorState
         v-if="pageError"
         compact
@@ -70,77 +64,111 @@
         <p>{{ t('infra.pki.migrationWaitingBody') }}</p>
       </BaseCallout>
 
-      <PkiHealthOverview
-        :overview="overview"
-        :identity-count="identities.length"
-        :certificate-count="certificates.length"
-        :runtime-status-label="runtimeStatusLabel"
+      <BaseTabs
+        :model-value="activeTab"
+        :tabs="tabs"
+        :aria-label="t('infra.pki.title')"
+        page-navigation
+        @update:model-value="changeTab"
       />
 
-      <PkiAutomaticMigration :agent-display-name="agentDisplayName" />
-
-      <PkiAttentionPanel
-        :alerts="pagedAlerts"
-        :alert-page="alertPage"
-        :alert-total="sortedAlerts.length"
-        :operations="pagedOperations"
-        :operation-page="operationPage"
-        :operation-total="sortedOperations.length"
-        :operation-errors="operationErrors"
-        :page-size="PKI_PAGE_SIZE"
-        :alert-field="alertField"
-        :alert-level-label="alertLevelLabel"
-        :alert-kind-label="alertKindLabel"
-        :operation-label="operationLabel"
-        :operation-target-label="operationTargetLabel"
-        :operation-state-label="operationStateLabel"
-        :phase-label="phaseLabel"
-        :reason-label="reasonLabel"
-        :format-date="formatDate"
-        @rotate-ca="openDomainAction('rotate-ca')"
-        @emergency-ca="openDomainAction('emergency-ca')"
-        @refresh-operation="refreshOperation"
-        @forget-operation="forgetOperation"
-        @update:alert-page="alertPage = $event"
-        @update:operation-page="operationPage = $event"
-      />
-
-      <PkiIdentityPanel
-        :identities="pagedIdentityRows"
-        :query="identityQuery"
-        :page="identityPage"
-        :page-size="PKI_PAGE_SIZE"
-        :total="filteredIdentityRows.length"
-        :purpose-label="purposeLabel"
-        :format-date="formatDate"
-        @force-rotate="openIdentityAction('force-rotate', $event)"
-        @revoke="openIdentityAction('revoke', $event)"
-        @update:page="identityPage = $event"
-        @update:query="onIdentityQuery"
-      />
-
-      <PkiAuthorityPanel
-        :authorities="recentAuthorities"
-        :authority-status-label="authorityStatusLabel"
-        :format-date="formatDate"
-      />
-
-      <PkiSection
-        :title="t('infra.pki.backupSectionTitle')"
-        :description="t('infra.pki.backupSectionDesc')"
-        :aria-label="t('infra.pki.backupSectionAria')"
-        collapsible
-        storage-key="nre.pki.section.backup"
+      <section
+        :id="'tab-panel-' + activeTab"
+        role="tabpanel"
+        :aria-label="activeLabel"
+        class="pki-content"
       >
+        <template v-if="activeTab === 'identities'">
+          <button
+            v-if="migrationAttention"
+            type="button"
+            class="pki-attention-link"
+            data-test="migration-attention"
+            @click="changeTab('trust')"
+          >
+            <span class="i-ph-warning-circle" aria-hidden="true"></span>
+            {{ migrationAttention }}
+            <span>{{ t('infra.pki.migrationAttention') }}</span>
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </button>
+          <PkiAttentionPanel
+            :alerts="pagedAlerts"
+            :alert-page="alertPage"
+            :alert-total="sortedAlerts.length"
+            :operations="pagedOperations"
+            :operation-page="operationPage"
+            :operation-total="sortedOperations.length"
+            :operation-errors="operationErrors"
+            :page-size="PKI_PAGE_SIZE"
+            :alert-field="alertField"
+            :alert-level-label="alertLevelLabel"
+            :alert-kind-label="alertKindLabel"
+            :operation-label="operationLabel"
+            :operation-target-label="operationTargetLabel"
+            :operation-state-label="operationStateLabel"
+            :phase-label="phaseLabel"
+            :reason-label="reasonLabel"
+            :format-date="formatDate"
+            @inspect="selectedId = $event"
+            @trust="changeTab('trust')"
+            @refresh-operation="refreshOperation"
+            @forget-operation="forgetOperation"
+            @update:alert-page="alertPage = $event"
+            @update:operation-page="operationPage = $event"
+          />
+
+          <PkiIdentityPanel
+            :identities="pagedIdentityRows"
+            :inspected="inspectedIdentity"
+            @inspect="selectedId = $event"
+            @history="viewIdentityHistory"
+            :query="identityQuery"
+            :page="identityPage"
+            :page-size="PKI_PAGE_SIZE"
+            :total="filteredIdentityRows.length"
+            :purpose-label="purposeLabel"
+            :format-date="formatDate"
+            @force-rotate="openIdentityAction('force-rotate', $event)"
+            @revoke="openIdentityAction('revoke', $event)"
+            @update:page="identityPage = $event"
+            @update:query="onIdentityQuery"
+          />
+        </template>
+
+        <div v-show="activeTab === 'trust'" class="pki-trust">
+          <PkiAutomaticMigration
+            ref="migrationRef"
+            :agent-display-name="agentDisplayName"
+            @attention="migrationAttention = $event"
+          />
+          <PkiAuthorityPanel
+            v-if="activeTab === 'trust'"
+            :authorities="recentAuthorities"
+            :authority-status-label="authorityStatusLabel"
+            :format-date="formatDate"
+            @rotate-ca="openDomainAction('rotate-ca')"
+            @emergency-ca="openDomainAction('emergency-ca')"
+          >
+            <PkiHealthOverview
+              :overview="overview"
+              :identity-count="identities.length"
+              :certificate-count="certificates.length"
+            />
+          </PkiAuthorityPanel>
+        </div>
+
         <PkiBackupPanel
+          v-if="activeTab === 'backup'"
           ref="backupPanelRef"
           :busy="backupBusy"
+          :message="backupMessage"
+          :message-kind="backupMessageKind"
+          @clear-message="backupMessage = ''"
           :export-passphrase="exportPassphrase"
           :export-passphrase-confirm="exportPassphraseConfirm"
           :import-passphrase="importPassphrase"
           :import-reason="importReason"
           :has-archive="Boolean(exportArchive)"
-          :hide-header="true"
           @export="exportBackup"
           @import="importBackup"
           @download="downloadArchive"
@@ -150,32 +178,30 @@
           @update:import-passphrase="importPassphrase = $event"
           @update:import-reason="importReason = $event"
         />
-      </PkiSection>
 
-      <PkiSection
-        :title="t('infra.pki.auditSectionTitle')"
-        :description="t('infra.pki.auditSectionDesc')"
-        :aria-label="t('infra.pki.auditSectionAria')"
-        collapsible
-        storage-key="nre.pki.section.audit"
-      >
         <PkiAuditPanel
+          v-if="activeTab === 'audit'"
           :events="pagedEvents"
+          :choices="eventChoices"
           :filters="eventFilters"
           :page="eventPage"
           :page-size="PKI_PAGE_SIZE"
-          :total="sortedEvents.length"
+          :total="filteredEvents.length"
+          :query="eventQuery"
+          @update:query="eventQuery = $event"
           :format-date="formatDate"
           :event-type-label="eventTypeLabel"
           :event-result-label="eventResultLabel"
           :source-label="sourceLabel"
           :reason-label="reasonLabel"
-          :hide-header="true"
+          :loading="eventLoading"
+          :identities="identityRows"
+          :error="eventError"
           @search="loadEvents"
           @update:page="eventPage = $event"
-          @update:filters="Object.assign(eventFilters, $event)"
+          @update:filters="applyEventFilters"
         />
-      </PkiSection>
+      </section>
     </template>
 
     <BaseModal
@@ -184,15 +210,13 @@
       :subtitle="pendingAction ? t('infra.pki.actionDialogSubtitle', { target: pendingAction.targetLabel }) : ''"
       data-test="action-dialog"
       :close-on-click-modal="!actionBusy"
+      fit-content-on-mobile
       :prevent-close="actionBusy"
       show-footer
       @update:model-value="onActionModalChange"
     >
-      <form class="pki-dialog-form" @submit.prevent="submitAction">
-        <div class="pki-target-chip">
-          <span class="pki-target-chip__label">{{ t('infra.pki.actionDialogTargetLabel') }}</span>
-          <code class="mono">{{ pendingAction?.targetLabel }}</code>
-        </div>
+      <form class="pki-dialog-form" novalidate @submit.prevent="submitAction">
+        <p v-if="pendingAction" class="pki-impact">{{ t('infra.pki.' + pendingAction.impact) }}</p>
         <div class="pki-field">
           <label for="pki-action-reason" class="pki-field__label">{{ t('infra.pki.actionDialogReasonLabel') }}</label>
           <textarea
@@ -214,11 +238,7 @@
         </div>
         <div class="pki-field">
           <label for="pki-action-confirmation" class="pki-field__label">{{ t('infra.pki.actionDialogConfirmLabel') }}</label>
-          <span class="pki-field__hint">
-            {{ t('infra.pki.actionDialogConfirmPrefix') }}
-            <strong class="mono">{{ pendingAction?.confirmText }}</strong>
-            {{ t('infra.pki.actionDialogConfirmSuffix') }}
-          </span>
+          <strong id="pki-confirm-text" class="mono pki-confirm-text">{{ pendingAction?.confirmText }}</strong>
           <input
             id="pki-action-confirmation"
             v-model="actionConfirmation"
@@ -227,9 +247,17 @@
             :disabled="actionBusy"
             autocomplete="off"
             required
-            :placeholder="pendingAction?.confirmText || ''"
+            autocapitalize="none"
+            spellcheck="false"
+            :aria-invalid="confirmationMismatch || undefined"
+            :aria-describedby="confirmationMismatch ? 'pki-confirm-text pki-confirm-error' : 'pki-confirm-text'"
+            :class="{ 'pki-field__control--error': confirmationMismatch }"
+            @blur="confirmationTouched = true"
+            @input="actionError = ''"
           >
+          <FieldError v-if="confirmationMismatch" id="pki-confirm-error">{{ t('infra.pki.confirmMismatch') }}</FieldError>
         </div>
+        <FieldError v-if="actionError" data-test="pki-action-error">{{ actionError }}</FieldError>
       </form>
       <template #footer>
         <BaseButton variant="secondary" :disabled="actionBusy" @click="closeAction">{{ t('infra.common.cancel') }}</BaseButton>
@@ -240,7 +268,7 @@
           :disabled="actionBusy || !canSubmitAction"
           @click="submitAction"
         >
-          {{ actionBusy ? t('infra.pki.actionDialogSubmitting') : t('infra.pki.actionDialogSubmit') }}
+          {{ actionBusy ? t('infra.pki.actionDialogSubmitting') : pendingAction?.submitLabel }}
         </BaseButton>
       </template>
     </BaseModal>
@@ -249,11 +277,11 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import BaseTabs from '../components/base/BaseTabs.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseCallout from '../components/base/BaseCallout.vue'
 import BaseModal from '../components/base/BaseModal.vue'
-import BeginnerTip from '../components/base/BeginnerTip.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import FieldError from '../components/base/FieldError.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
@@ -266,7 +294,7 @@ import PkiAutomaticMigration from '../components/pki/PkiAutomaticMigration.vue'
 import PkiBackupPanel from '../components/pki/PkiBackupPanel.vue'
 import PkiHealthOverview from '../components/pki/PkiHealthOverview.vue'
 import PkiIdentityPanel from '../components/pki/PkiIdentityPanel.vue'
-import PkiSection from '../components/pki/PkiSection.vue'
+import PkiStatusBadge from '../components/pki/PkiStatusBadge.vue'
 import {
   PKI_CONFIRMATION_ACTION,
   emergencyRotatePkiAuthority,
@@ -289,6 +317,7 @@ import { recordPkiOperation, resetPkiOperationMemory, usePkiOperations } from '.
 import { messageStore } from '../stores/messages'
 
 const route = useRoute()
+const router = useRouter()
 const { locale, t } = useI18n()
 const loading = ref(true)
 const hasLoadedOnce = ref(false)
@@ -307,8 +336,53 @@ const operationPage = ref(1)
 const alertPage = ref(1)
 const identityPage = ref(1)
 const identityQuery = ref('')
+const eventChoices = reactive({ type: [], source: [], result: [] })
 const eventPage = ref(1)
+const eventQuery = ref('')
 const backupPanelRef = ref(null)
+const migrationRef = ref(null)
+const migrationAttention = ref('')
+const selectedId = ref('')
+const eventLoading = ref(false)
+const eventError = ref('')
+const tabs = computed(() => [
+  { id: 'identities', label: t('infra.pki.tabIdentity'), shortLabel: t('infra.pki.tabIdentityShort') },
+  { id: 'trust', label: t('infra.pki.tabTrust'), shortLabel: t('infra.pki.tabTrustShort') },
+  { id: 'backup', label: t('infra.pki.backupSectionTitle'), shortLabel: t('infra.pki.tabBackupShort') },
+  { id: 'audit', label: t('infra.pki.auditSectionTitle'), shortLabel: t('infra.pki.tabAuditShort') }
+].map(tab => ({ ...tab, dataTest: 'pki-tab-' + tab.id })))
+const activeSection = computed(() => tabs.value.find(tab => tab.id === route.query.tab) || tabs.value[0])
+const activeTab = computed(() => activeSection.value.id)
+const activeLabel = computed(() => activeSection.value.label)
+const inspectedIdentity = computed(() => selectedId.value
+  ? identityRows.value.find(row => row.id === selectedId.value)
+  : null
+)
+
+function changeTab(id) {
+  if (id === activeTab.value) return
+  router.replace({ query: { ...route.query, tab: id === 'identities' ? undefined : id }, hash: route.hash })
+}
+
+function viewIdentityHistory(id) {
+  eventQuery.value = ''
+  Object.assign(eventFilters, { type: '', identity_id: id, source: '', result: '' })
+  changeTab('audit')
+}
+
+watch(activeTab, (tab, previous) => {
+  selectedId.value = ''
+  if (previous === 'backup') {
+    backupMessage.value = ''
+    exportPassphrase.value = ''
+    exportPassphraseConfirm.value = ''
+    importPassphrase.value = ''
+    importReason.value = ''
+    clearImportFile()
+  }
+  if (tab === 'audit' && hasLoadedOnce.value) loadEvents()
+  if (tab === 'trust') migrationRef.value?.refresh()
+})
 
 // Node names for the ids PKI rows mention, resolved in one
 // /agents/options?ids= lookup (never the full node list). Ids are collected
@@ -337,16 +411,6 @@ const {
   refresh: refreshOperation,
   forget: forgetOperation
 } = usePkiOperations()
-
-const headerSubtitle = computed(() => {
-  const status = overview.value.runtime_status
-  if (!overview.value.pki_domain_id && !status) {
-    return t('infra.pki.defaultSubtitle')
-  }
-  const parts = [t('infra.pki.nodeTrustPrefix')]
-  if (status) parts.push(runtimeStatusLabel(status))
-  return parts.join(' · ')
-})
 
 const agents = computed(() => {
   if (mockAgents.value.length) return mockAgents.value
@@ -428,7 +492,12 @@ function objectRefLabel(objectType, objectID) {
   }
 
   if (type === 'identity' || id.startsWith('identity-')) {
-    const identity = identities.value.find(item => item.id === id)
+    const identity = identityById.value.get(id)
+    if (identity) return identityOwnerParts(identity).title
+  }
+
+  if (type === 'certificate') {
+    const identity = identityById.value.get(certificatesById.value.get(id)?.identity_id)
     if (identity) return identityOwnerParts(identity).title
   }
 
@@ -604,11 +673,22 @@ const sortedOperations = computed(() => [...operations.value].sort((left, right)
 
 const pagedOperations = computed(() => pageSlice(sortedOperations.value, operationPage.value))
 
+const identityById = computed(() => new Map(identities.value.map(row => [row.id, row])))
+
+function relatedIdentityId(type, id) {
+  if (type === 'identity' && identityById.value.has(id)) return id
+  if (type === 'certificate') return certificatesById.value.get(id)?.identity_id || ''
+  if (type === 'agent') return identities.value.find(row => row.agent_id === id)?.id || ''
+  return ''
+}
+
 const sortedAlerts = computed(() => [...alerts.value].map(alert => {
   const objectType = alertField(alert, 'object_type')
   const objectID = alertField(alert, 'object_id')
   return {
     ...alert,
+    relatedIdentity: relatedIdentityId(objectType, objectID),
+    relatedAuthority: objectType === 'authority' || objectType === 'ca',
     object_type_label: kindLabel(objectType) || objectType || t('infra.pki.relatedObjectFallback'),
     object_label: objectRefLabel(objectType, objectID)
   }
@@ -648,21 +728,44 @@ const sortedEvents = computed(() => [...events.value].map(event => {
   return resultRank || compareText(left.id, right.id)
 }))
 
-const pagedEvents = computed(() => pageSlice(sortedEvents.value, eventPage.value))
+const filteredEvents = computed(() => {
+  const query = eventQuery.value.trim().toLowerCase()
+  if (!query) return sortedEvents.value
+  return sortedEvents.value.filter(row => [
+    row.type, row.object_id, row.object_label, row.operator_id, row.source, row.result, row.reason,
+    eventTypeLabel(row.type), eventResultLabel(row.result), sourceLabel(row.source), reasonLabel(row.reason)
+  ].some(value => String(value || '').toLowerCase().includes(query)))
+})
+const pagedEvents = computed(() => pageSlice(filteredEvents.value, eventPage.value))
+watch(eventQuery, () => { eventPage.value = 1 })
 
-const identityRows = computed(() => identities.value.map(identity => {
-  const identityCertificates = certificates.value
-    .filter(item => item.identity_id === identity.id)
-    .sort((left, right) => {
+function applyEventFilters(filters) {
+  Object.assign(eventFilters, filters)
+  loadEvents()
+}
+
+const certificatesById = computed(() => new Map(certificates.value.map(row => [row.id, row])))
+const certificatesByIdentity = computed(() => {
+  const grouped = new Map()
+  for (const item of certificates.value) {
+    if (!grouped.has(item.identity_id)) grouped.set(item.identity_id, [])
+    grouped.get(item.identity_id).push(item)
+  }
+  for (const items of grouped.values()) {
+    items.sort((left, right) => {
       const activeRank = Number(right.status === 'active') - Number(left.status === 'active')
       if (activeRank !== 0) return activeRank
       const time = timestamp(right.not_before || right.revoked_at || right.not_after)
         - timestamp(left.not_before || left.revoked_at || left.not_after)
       return time || compareText(left.id, right.id)
     })
-  const certificate = identityCertificates.find(item => item.id === identity.current_certificate_id)
-    || identityCertificates[0]
-    || {}
+  }
+  return grouped
+})
+
+const identityRows = computed(() => identities.value.map(identity => {
+  const candidates = certificatesByIdentity.value.get(identity.id) || []
+  const certificate = candidates.find(item => item.id === identity.current_certificate_id) || candidates[0] || {}
   const revoked = identity.state === 'revoked' || certificate.status === 'revoked' || Boolean(identity.revoked_at || certificate.revoked_at)
   const canRotate = !revoked && identity.state === 'active' && certificate.status === 'active'
   const owner = identityOwnerParts(identity)
@@ -684,6 +787,7 @@ const identityRows = computed(() => identities.value.map(identity => {
     rotationPhase: identity.rotation_phase || certificate.rotation_phase || '',
     notAfterLabel: formatDay(certificate.not_after),
     revoked,
+    state: identity.state === 'active' ? (certificate.status || 'enrollment_required') : identity.state || certificate.status,
     canRotate,
     canRevoke: !revoked,
     statusRank: certificateStatusRank(identity.state, certificate.status, revoked),
@@ -709,6 +813,9 @@ const filteredIdentityRows = computed(() => {
       row.ownerSubtitle,
       row.ownerKind,
       row.purpose,
+      purposeLabel(row.purpose),
+      row.state,
+      row.nextActionLabel,
       row.caGeneration,
       row.serial,
       row.fingerprint,
@@ -731,14 +838,33 @@ function onIdentityQuery(value) {
 watch(() => sortedOperations.value.length, total => clampPage(operationPage, total))
 watch(() => sortedAlerts.value.length, total => clampPage(alertPage, total))
 watch(() => filteredIdentityRows.value.length, total => clampPage(identityPage, total))
-watch(() => sortedEvents.value.length, total => clampPage(eventPage, total))
+watch(() => filteredEvents.value.length, total => clampPage(eventPage, total))
 
+let eventRequest = 0
+let lastEventFilter = ''
 async function loadEvents() {
-  eventPage.value = 1
+  const request = ++eventRequest
+  const filters = { ...eventFilters }
+  const query = JSON.stringify(filters)
+  const changed = query !== lastEventFilter
+  eventError.value = ''
+  eventLoading.value = true
+  if (changed) {
+    eventPage.value = 1
+    events.value = []
+  }
   try {
-    events.value = await fetchPkiEvents(eventFilters)
+    const rows = await fetchPkiEvents(filters)
+    if (request !== eventRequest) return
+    events.value = rows
+    for (const key of Object.keys(eventChoices)) {
+      eventChoices[key] = [...new Set([...eventChoices[key], ...rows.map(row => row[key]).filter(Boolean)])]
+    }
+    lastEventFilter = query
   } catch (error) {
-    pageError.value = error?.message || t('infra.pki.auditLoadFailed')
+    if (request === eventRequest) eventError.value = error?.message || t('infra.pki.auditLoadFailed')
+  } finally {
+    if (request === eventRequest) eventLoading.value = false
   }
 }
 
@@ -818,27 +944,31 @@ function applyMockData() {
   ].forEach(recordPkiOperation)
 }
 
+let dataRequest = 0
 async function loadAll() {
+  const request = ++dataRequest
   loading.value = true
+  migrationRef.value?.refresh()
   pageError.value = ''
   try {
-    const [nextOverview, nextAuthorities, nextIdentities, nextCertificates, nextAlerts, nextEvents] = await Promise.all([
+    const [nextOverview, nextAuthorities, nextIdentities, nextCertificates, nextAlerts] = await Promise.all([
       fetchPkiOverview(),
       fetchPkiAuthorities(),
       fetchPkiIdentities(),
       fetchPkiCertificates(),
-      fetchPkiAlerts(),
-      fetchPkiEvents(eventFilters)
+      fetchPkiAlerts()
     ])
+    if (request !== dataRequest) return
     overview.value = nextOverview
     authorities.value = nextAuthorities
     identities.value = nextIdentities
     certificates.value = nextCertificates
     alerts.value = nextAlerts
-    events.value = nextEvents
+    if (activeTab.value === 'audit') loadEvents()
     mockAgents.value = []
     hasLoadedOnce.value = true
   } catch (error) {
+    if (request !== dataRequest) return
     if (isMockPreview.value) {
       applyMockData()
       hasLoadedOnce.value = true
@@ -848,7 +978,7 @@ async function loadAll() {
       pageError.value = error?.message || t('infra.pki.loadFailed')
     }
   } finally {
-    loading.value = false
+    if (request === dataRequest) loading.value = false
   }
 }
 
@@ -857,11 +987,18 @@ const actionReason = ref('')
 const actionReasonError = ref('')
 const actionConfirmation = ref('')
 const actionBusy = ref(false)
+const actionError = ref('')
+const confirmationTouched = ref(false)
+const confirmationMismatch = computed(() =>
+  Boolean(confirmationTouched.value && actionConfirmation.value && actionConfirmation.value !== pendingAction.value?.confirmText)
+)
 const canSubmitAction = computed(() =>
   Boolean(pendingAction.value && actionReason.value.trim() && actionConfirmation.value === pendingAction.value.confirmText)
 )
 
 function openIdentityAction(kind, identity) {
+  if (actionBusy.value || !identity || !(kind === 'revoke' ? identity.canRevoke : identity.canRotate)) return
+  selectedId.value = ''
   actionReason.value = ''
   actionReasonError.value = ''
   actionConfirmation.value = ''
@@ -869,8 +1006,10 @@ function openIdentityAction(kind, identity) {
     ? {
         kind,
         label: t('infra.pki.actionRevokeTitle'),
+        impact: 'revokeImpact',
+        submitLabel: t('infra.pki.identityRevokeBtn'),
         targetID: identity.id,
-        targetLabel: identity.id,
+        targetLabel: identity.ownerTitle || identity.id,
         confirmText: identity.id,
         nonceAction: PKI_CONFIRMATION_ACTION.revoke,
         invoke: options => revokePkiIdentity(identity.id, options)
@@ -878,8 +1017,10 @@ function openIdentityAction(kind, identity) {
     : {
         kind,
         label: t('infra.pki.actionForceRotateTitle'),
+        impact: 'rotateImpact',
+        submitLabel: t('infra.pki.identityRotateBtn'),
         targetID: identity.id,
-        targetLabel: identity.id,
+        targetLabel: identity.ownerTitle || identity.id,
         confirmText: identity.id,
         nonceAction: PKI_CONFIRMATION_ACTION.forceRotate,
         invoke: options => forceRotatePkiIdentity(identity.id, options)
@@ -894,6 +1035,8 @@ function openDomainAction(kind) {
     'rotate-ca': {
       kind,
       label: t('infra.pki.rotateCaBtn'),
+      impact: 'caImpact',
+      submitLabel: t('infra.pki.confirmRotation'),
       targetID: 'domain',
       targetLabel: overview.value.pki_domain_id || 'domain',
       confirmText: 'ROTATE CA',
@@ -903,6 +1046,8 @@ function openDomainAction(kind) {
     'emergency-ca': {
       kind,
       label: t('infra.pki.emergencyCaBtn'),
+      impact: 'emergencyImpact',
+      submitLabel: t('infra.pki.confirmRotation'),
       targetID: 'domain',
       targetLabel: overview.value.pki_domain_id || 'domain',
       confirmText: 'EMERGENCY ROTATE',
@@ -914,6 +1059,7 @@ function openDomainAction(kind) {
 }
 
 function onActionReasonInput() {
+  actionError.value = ''
   if (actionReasonError.value && actionReason.value.trim()) {
     actionReasonError.value = ''
   }
@@ -921,6 +1067,8 @@ function onActionReasonInput() {
 
 function resetAction() {
   pendingAction.value = null
+  actionError.value = ''
+  confirmationTouched.value = false
   actionReason.value = ''
   actionReasonError.value = ''
   actionConfirmation.value = ''
@@ -946,7 +1094,9 @@ async function submitAction() {
     return
   }
   actionReasonError.value = ''
+  confirmationTouched.value = true
   if (confirmationText !== action.confirmText) return
+  actionError.value = ''
   actionBusy.value = true
   try {
     let confirmationNonce = ''
@@ -958,17 +1108,23 @@ async function submitAction() {
     const operation = await action.invoke({ reason, confirmationNonce })
     track(operation)
     operationPage.value = 1
+    if (isUnsuccessful(operation)) {
+      actionError.value = operation?.last_error || t('infra.pki.actionSubmitFailedToast')
+      return
+    }
     resetAction()
     await loadAll()
     messageStore.success(t('infra.pki.actionSubmittedToast', { label: action.label }))
   } catch (error) {
-    messageStore.error(error?.message || t('infra.pki.actionSubmitFailedToast'))
+    actionError.value = error?.response?.data?.message || error?.message || t('infra.pki.actionSubmitFailedToast')
   } finally {
     actionBusy.value = false
   }
 }
 
 const backupBusy = ref(false)
+const backupMessage = ref('')
+const backupMessageKind = ref('success')
 const exportPassphrase = ref('')
 const exportPassphraseConfirm = ref('')
 const exportArchive = ref(null)
@@ -976,15 +1132,25 @@ const importPassphrase = ref('')
 const importReason = ref('')
 let importFile = null
 
+function isUnsuccessful(operation) {
+  return ['failed', 'cancelled'].includes(operation?.state)
+}
+
 function setBackupMessage(message, kind = 'success') {
   const text = String(message || '').trim()
+  if (activeTab.value === 'backup') {
+    backupMessage.value = text
+    backupMessageKind.value = kind
+    return
+  }
   if (!text) return
   if (kind === 'error') messageStore.error(text)
   else messageStore.success(text)
 }
 
 async function exportBackup() {
-  if (!exportPassphrase.value || exportPassphrase.value !== exportPassphraseConfirm.value) {
+  if (backupBusy.value || exportArchive.value) return
+  if (!exportPassphrase.value.trim() || exportPassphrase.value !== exportPassphraseConfirm.value) {
     setBackupMessage(t('infra.pki.backupMismatchError'), 'error')
     return
   }
@@ -995,10 +1161,20 @@ async function exportBackup() {
   setBackupMessage('')
   try {
     const operation = await exportProtectedPki(passphrase)
-    track(operation)
+    // Keep the encrypted file only until download, outside the operation history.
+    track({ ...operation, result: null })
     operationPage.value = 1
+    if (isUnsuccessful(operation)) {
+      setBackupMessage(t('infra.pki.backupExportFailed'), 'error')
+      return
+    }
     exportArchive.value = protectedArchiveBlob(operation)
-    setBackupMessage(exportArchive.value ? t('infra.pki.backupExportReady') : t('infra.pki.backupExportAccepted'))
+    if (!exportArchive.value) {
+      const failed = operation?.state === 'succeeded'
+      setBackupMessage(t(failed ? 'infra.pki.backupExportFailed' : 'infra.pki.backupExportAccepted'), failed ? 'error' : 'success')
+    } else if (activeTab.value !== 'backup') {
+      messageStore.success(t('infra.pki.backupExportReady'))
+    }
   } catch {
     setBackupMessage(t('infra.pki.backupExportFailed'), 'error')
   } finally {
@@ -1020,8 +1196,8 @@ function downloadArchive() {
   setBackupMessage(t('infra.pki.backupDownloaded'))
 }
 
-function selectImportFile(event) {
-  importFile = event.target.files?.[0] || null
+function selectImportFile(file) {
+  importFile = file
 }
 
 function clearImportFile() {
@@ -1030,7 +1206,7 @@ function clearImportFile() {
 }
 
 async function importBackup() {
-  if (!importFile || !importPassphrase.value || !importReason.value.trim()) return
+  if (backupBusy.value || !importFile || !importPassphrase.value.trim() || !importReason.value.trim()) return
   const archive = importFile
   const passphrase = importPassphrase.value
   importPassphrase.value = ''
@@ -1045,8 +1221,13 @@ async function importBackup() {
     })
     track(operation)
     operationPage.value = 1
+    if (isUnsuccessful(operation)) {
+      setBackupMessage(t('infra.pki.backupImportFailed'), 'error')
+      return
+    }
     importReason.value = ''
-    setBackupMessage(t('infra.pki.backupImportAccepted'))
+    exportArchive.value = null
+    setBackupMessage(t(operation.state === 'succeeded' ? 'infra.pki.backupImported' : 'infra.pki.backupImportAccepted'))
     await loadAll()
   } catch {
     setBackupMessage(t('infra.pki.backupImportFailed'), 'error')
@@ -1064,7 +1245,7 @@ onMounted(loadAll)
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   padding-bottom: var(--space-8);
   animation: fadeIn var(--duration-normal) var(--ease-default) both;
   min-width: 0;
@@ -1074,31 +1255,52 @@ onMounted(loadAll)
   margin-bottom: 0;
 }
 
+.pki-content,
+.pki-trust {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-4);
+}
+
+.pki-attention-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  text-align: start;
+  padding: var(--space-1) 0;
+}
+
+.pki-attention-link span { color: var(--color-primary); }
+.pki-attention-link .i-ph-warning-circle { color: var(--color-warning-text); }
+.pki-attention-link:hover { color: var(--color-primary); }
+.pki-refresh-label { font-weight: var(--font-medium); }
+
 .pki-dialog-form {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.pki-target-chip {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+.pki-impact {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
 }
 
-.pki-target-chip__label {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.pki-target-chip code {
+.pki-confirm-text {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+  user-select: all;
 }
 
 .pki-field {
@@ -1112,12 +1314,6 @@ onMounted(loadAll)
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: 600;
-}
-
-.pki-field__hint {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.4;
 }
 
 .pki-field__control {
@@ -1151,7 +1347,7 @@ onMounted(loadAll)
 }
 
 .pki-field__control--textarea {
-  min-height: 96px;
+  min-height: 4.25rem;
   resize: vertical;
   line-height: 1.45;
 }
@@ -1174,8 +1370,10 @@ onMounted(loadAll)
 }
 
 @media (max-width: 640px) {
+  .pki-refresh-label { display: none; }
+  .pki-content, .pki-trust { gap: var(--space-3); }
   .pki-page {
-    gap: var(--space-3);
+    gap: var(--space-2);
     padding-bottom: var(--space-6);
   }
 }

@@ -122,8 +122,12 @@ describe('NotificationsPage affected services & troubleshooting', () => {
     expect(link.searchParams.get('until')).toBe('2026-12-16T09:30:44.000Z')
     expect(firstChips[0].text()).toContain('Emby 家庭影院')
 
-    // Service filter dropdown appears when deliveries carry affected_services
-    expect(activeWrapper.find('[data-testid="delivery-service-filter"]').exists()).toBe(true)
+    // Only mount the secondary filters when the user opens them.
+    const filters = activeWrapper.get('[data-testid="filter-toolbar-trigger"]')
+    await filters.trigger('click')
+    await activeWrapper.get('[data-testid="delivery-service-filter"] button').trigger('click')
+    expect(activeWrapper.get('[data-testid="delivery-service-filter"] [role="listbox"]').text()).toContain('Emby 家庭影院')
+    await filters.trigger('click')
 
     // Open delivery detail drawer -> shows affected services list and troubleshooting callout
     await rows[0].trigger('click')
@@ -197,14 +201,8 @@ describe('NotificationsPage affected services & troubleshooting', () => {
     expect(rows[0].text()).toContain('Emby 家庭影院')
     expect(rows[0].text()).not.toContain('Minecraft 服务器')
 
-    // Service filter dropdown displays resolved service name
-    const serviceFilter = activeWrapper.get('[data-testid="delivery-service-filter"]')
-    expect(serviceFilter.text()).toContain('Emby 家庭影院')
-
-    // Top overview stats still count all fetched deliveries (1 sent + 1 failed)
-    const statsText = activeWrapper.get('[data-testid="alerts-stats-grid"]').text()
-    expect(statsText).toContain('近期成功1')
-    expect(statsText).toContain('近期失败1')
+    expect(activeWrapper.get('[data-testid="filter-chip-service"]').text()).toContain('Emby 家庭影院')
+    expect(mocks.fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ service_id: '101' }))
 
     // Route query changes reactively to service 202
     await router.push('/notifications?service_id=202')
@@ -214,13 +212,16 @@ describe('NotificationsPage affected services & troubleshooting', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].text()).toContain('Minecraft 服务器')
 
-    // Route query changes to a service without recent deliveries -> dropdown stays visible with #<id> fallback
+    expect(activeWrapper.get('[data-testid="filter-chip-service"]').text()).toContain('Minecraft 服务器')
+    expect(mocks.fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ service_id: '202' }))
+
+    // The active filter stays visible with an ID fallback even when no deliveries match.
     await router.push('/notifications?service_id=999')
     await flushPromises()
     await nextTick()
     expect(activeWrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(0)
     expect(activeWrapper.find('[data-testid="deliveries-empty"]').exists()).toBe(true)
-    const fallbackFilter = activeWrapper.get('[data-testid="delivery-service-filter"]')
+    const fallbackFilter = activeWrapper.get('[data-testid="filter-chip-service"]')
     expect(fallbackFilter.text()).toContain('#999')
 
     // Resetting filters clears both UI filter and ?service_id= query param
@@ -268,13 +269,16 @@ describe('NotificationsPage affected services & troubleshooting', () => {
     await flushPromises()
     await nextTick()
 
-    expect(activeWrapper.get('[data-testid="delivery-service-filter"]').text()).toContain('Emby 家庭影院')
+    expect(activeWrapper.get('[data-testid="filter-chip-service"]').text()).toContain('Emby 家庭影院')
 
     // Switch status filter to "sent" -> deliveries reload empty, yet service dropdown stays visible with cached name
-    await activeWrapper.get('[data-testid="delivery-status-filter"] button[data-status="sent"]').trigger('click')
+    await activeWrapper.get('[data-testid="delivery-status-filter"] button[data-value="sent"]').trigger('click')
     await flushPromises()
     await nextTick()
 
+    expect(mocks.fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ service_id: '101', status: 'sent' }))
+    expect(activeWrapper.get('[data-testid="filter-chip-service"]').text()).toContain('Emby 家庭影院')
+    await activeWrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
     const serviceFilter = activeWrapper.find('[data-testid="delivery-service-filter"]')
     expect(serviceFilter.exists()).toBe(true)
     expect(serviceFilter.text()).toContain('Emby 家庭影院')

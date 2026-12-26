@@ -113,6 +113,12 @@ async function selectBaseOption(wrapper, testId, value) {
   await flushPromises()
 }
 
+async function openAuditClearDialog(wrapper) {
+  await wrapper.get('[data-testid="audit-menu"] [aria-haspopup="menu"]').trigger('click')
+  await wrapper.get('[data-menu-item="clear"]').trigger('click')
+  await nextTick()
+}
+
 describe('LogsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -267,8 +273,8 @@ describe('LogsPage', () => {
     // One filtered services page (services through the selected node).
     expect(fetchServicesPageMock).toHaveBeenCalledTimes(1)
     expect(fetchServicesPageMock).toHaveBeenCalledWith(expect.objectContaining({ viaAgentId: 'local', pageSize: 100 }))
-    // The 200-row window is labelled.
-    expect(wrapper.get('[data-testid="access-window-hint"]').text()).toContain('200')
+    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('200')
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ limit: 200, service_id: '' }))
 
     const tableText = wrapper.get('[data-testid="access-logs-table"]').text()
@@ -276,7 +282,7 @@ describe('LogsPage', () => {
     expect(tableText).toContain('http://127.0.0.1:8096')
     expect(tableText).toContain('200')
     expect(tableText).toContain('Media Theater')
-    expect(tableText).toContain('#12')
+    expect(wrapper.get('[data-testid="access-service-link"]').attributes('title')).toContain('#12')
     expect(tableText).toContain('#99')
 
     const metricsText = wrapper.get('[data-testid="logs-metrics-strip"]').text()
@@ -433,7 +439,7 @@ describe('LogsPage', () => {
     expect(fetchAuditEventsPageMock).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, page: 1 }))
     const auditTable = wrapper.get('[data-testid="audit-logs-table"]')
     expect(auditTable.text()).toContain('http_rule.create')
-    expect(auditTable.text()).toContain('[REDACTED]')
+    expect(auditTable.text()).not.toContain('[REDACTED]')
 
     // Legacy http_rule (local:12) -> /services/12, legacy l4_rule (local:5) -> /services/5, service (12) -> /services/12
     const auditLinks = auditTable.findAll('[data-testid="audit-service-link"]')
@@ -489,7 +495,7 @@ describe('LogsPage', () => {
       total_pages: 2
     })
 
-    await wrapper.get('[data-testid="audit-next-btn"]').trigger('click')
+    await wrapper.get('[data-testid="audit-next-page"]').trigger('click')
     await flushPromises()
 
     expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 50, page: 2 }))
@@ -497,10 +503,11 @@ describe('LogsPage', () => {
     // Non-service audit targets do not render a service link
     expect(wrapper.get('[data-testid="audit-logs-table"]').findAll('[data-testid="audit-service-link"]')).toHaveLength(0)
 
-    await wrapper.get('[data-testid="audit-clear-btn"]').trigger('click')
-    expect(wrapper.find('[data-testid="audit-clear-confirm-banner"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="audit-clear-cancel-btn"]').trigger('click')
-    expect(wrapper.find('[data-testid="audit-clear-confirm-banner"]').exists()).toBe(false)
+    await openAuditClearDialog(wrapper)
+    expect(document.querySelector('[role="alertdialog"]').textContent).toContain('包括当前筛选范围外')
+    document.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await nextTick()
+    expect(clearAuditEventsMock).not.toHaveBeenCalled()
 
     fetchAuditEventsPageMock.mockResolvedValueOnce({
       audit_events: [],
@@ -512,8 +519,8 @@ describe('LogsPage', () => {
       total_pages: 0
     })
 
-    await wrapper.get('[data-testid="audit-clear-btn"]').trigger('click')
-    await wrapper.get('[data-testid="audit-clear-confirm-btn"]').trigger('click')
+    await openAuditClearDialog(wrapper)
+    document.querySelector('[data-test="confirm-dialog-confirm"]').click()
     await flushPromises()
 
     expect(clearAuditEventsMock).toHaveBeenCalledTimes(1)
@@ -620,7 +627,7 @@ describe('LogsPage', () => {
     await selectBaseOption(wrapper, 'access-page-size', '20')
     expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(20)
 
-    await wrapper.get('[data-testid="access-next-btn"]').trigger('click')
+    await wrapper.get('[data-testid="access-next-page"]').trigger('click')
     await nextTick()
     expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(5)
     expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('/item-25')
@@ -670,6 +677,130 @@ describe('LogsPage', () => {
     await vi.advanceTimersByTimeAsync(15000)
     await flushPromises()
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(callsBeforeUnmount)
+  })
+
+  it('lets people read details, set a date filter and leave the page without polls replacing records', async () => {
+    vi.useFakeTimers()
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-auto-refresh-toggle"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="access-log-row"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(2)
+
+    document.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+    await (await filterControl(wrapper, '[data-testid="access-time-pill-custom"]')).trigger('click')
+    await wrapper.get('[data-testid="access-filter-since"]').setValue('2026-12-15T12:00')
+    await wrapper.get('[data-testid="access-filter-until"]').setValue('2026-12-15T10:00')
+    await wrapper.get('[data-testid="filter-toolbar-done"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[role="alert"]').text()).toContain('晚于')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="access-filter-until"]').element)
+
+    await wrapper.get('[data-testid="access-filter-until"]').setValue('2026-12-15T13:00')
+    await wrapper.get('[data-testid="filter-toolbar-done"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('[data-testid="filter-chip-time"]').text()).toContain('13:00')
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(3)
+    hidden.mockReturnValue(false)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps stale rows on refresh failure but removes them on a different query or node', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+    fetchAgentAccessLogsMock.mockRejectedValueOnce(new Error('timeout'))
+    await wrapper.get('[data-testid="access-refresh-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-access-error"]').text()).toContain('上次')
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(2)
+
+    fetchAgentAccessLogsMock.mockRejectedValueOnce(new Error('timeout again'))
+    await wrapper.get('[data-testid="access-show-errors"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-access-error"]').text()).toContain('timeout again')
+    expect(wrapper.find('[data-testid="access-log-row"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('没有匹配')
+
+    await wrapper.get('[data-testid="access-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="access-log-row"]').text()).toContain('502')
+    await pickNode(wrapper, 'access-filter-agent', 'edge-offline')
+    expect(wrapper.find('[data-testid="access-log-row"]').exists()).toBe(false)
+    fetchAgentsMock.mockResolvedValueOnce([{ id: 'edge-offline', name: 'Recovered', status: 'online' }])
+    await wrapper.get('[data-testid="logs-agent-offline"] button').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('edge-offline', expect.any(Object))
+    expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(false)
+  })
+
+  it('does not open details when the user is selecting part of a log line', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+    const row = wrapper.get('[data-testid="access-log-row"]')
+    const selected = window.getSelection()
+    const range = document.createRange()
+    range.selectNodeContents(row.element)
+    selected.removeAllRanges()
+    selected.addRange(range)
+    try {
+      await row.trigger('click')
+      expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+    } finally {
+      selected.removeAllRanges()
+    }
+    await row.trigger('keydown', { key: ' ' })
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).not.toBeNull()
+  })
+
+  it('blocks duplicate audit clearing and shows the failure without losing records', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    await openAuditClearDialog(wrapper)
+    let fail
+    clearAuditEventsMock.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    const confirm = document.querySelector('[data-test="confirm-dialog-confirm"]')
+    confirm.click()
+    confirm.click()
+    await nextTick()
+    expect(clearAuditEventsMock).toHaveBeenCalledTimes(1)
+    expect(confirm.disabled).toBe(true)
+    fail(new Error('cleanup failed'))
+    await flushPromises()
+    expect(document.querySelector('[role="alertdialog"] [role="alert"]').textContent).toContain('cleanup failed')
+    expect(confirm.disabled).toBe(false)
+    document.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await nextTick()
+    expect(wrapper.get('[data-testid="audit-log-row"]').text()).toContain('http_rule.create')
+  })
+
+  it('allows manual copy when both browser clipboard methods fail', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('blocked')) },
+      configurable: true
+    })
+    document.execCommand = vi.fn(() => false)
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="access-log-row"]').trigger('click')
+    const drawer = document.querySelector('[data-testid="log-detail-drawer"]')
+    drawer.querySelector('[data-testid="log-detail-copy-summary"]').click()
+    await flushPromises()
+    expect(drawer.querySelector('[role="alert"]').textContent).toContain('手动复制')
+    expect(drawer.querySelector('textarea').value).toContain('service=#12')
+    drawer.querySelector('[data-testid="log-detail-copy-json"]').click()
+    await flushPromises()
+    expect(JSON.parse(drawer.querySelector('textarea').value).service_id).toBe(12)
   })
 
   // Keyword search on every tab: 400ms debounce, trimmed q, and clearing
@@ -778,9 +909,9 @@ describe('LogsPage', () => {
     await flushPromises()
 
     // Access true-empty: no reset button, generic empty message
-    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="access-empty-clear-filters-btn"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('暂无匹配的代理访问日志')
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('暂无访问日志')
 
     // Apply filter -> empty result -> shows filtered-empty message + toolbar reset + empty-state clear buttons
     fetchAgentAccessLogsMock.mockResolvedValueOnce({
@@ -792,15 +923,14 @@ describe('LogsPage', () => {
     })
     await (await filterControl(wrapper, '[data-testid="access-status-pill-4xx"]')).trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="access-empty-clear-filters-btn"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="access-card-empty-clear-filters-btn"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('当前筛选条件下无匹配的代理访问日志')
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('没有匹配的访问记录')
 
     // Click empty-state Clear Filters -> clears filters and reloads with service_id: ''
     await wrapper.get('[data-testid="access-empty-clear-filters-btn"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
     expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
       'local',
       expect.objectContaining({ protocol: '', status_class: '', service_id: '', q: '' })
@@ -816,7 +946,7 @@ describe('LogsPage', () => {
     })
     await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="runtime-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
 
     fetchAgentRuntimeLogsMock.mockResolvedValueOnce({
       agent_id: 'local',
@@ -827,13 +957,13 @@ describe('LogsPage', () => {
     })
     await (await filterControl(wrapper, '[data-testid="runtime-level-pill-error"]')).trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="runtime-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="runtime-empty-clear-filters-btn"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="runtime-logs-table"]').text()).toContain('当前筛选条件下无匹配的节点运行日志')
+    expect(wrapper.get('[data-testid="runtime-logs-table"]').text()).toContain('没有匹配的运行记录')
 
-    await wrapper.get('[data-testid="runtime-reset-filters-btn"]').trigger('click')
+    await wrapper.get('[data-testid="filter-chip-level"] button').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="runtime-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
     expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith(
       'local',
       expect.objectContaining({ level: '', q: '' })
@@ -850,7 +980,7 @@ describe('LogsPage', () => {
     })
     await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="audit-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
 
     fetchAuditEventsPageMock.mockResolvedValueOnce({
       audit_events: [],
@@ -862,13 +992,13 @@ describe('LogsPage', () => {
     })
     await (await filterControl(wrapper, '[data-testid="audit-result-pill-denied"]')).trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="audit-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="audit-empty-clear-filters-btn"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('当前筛选条件下无匹配的操作审计记录')
+    expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('没有匹配的操作记录')
 
     await wrapper.get('[data-testid="audit-empty-clear-filters-btn"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="audit-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
     expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ target_kind: '', result: '', q: '', page: 1 })
     )
@@ -971,7 +1101,7 @@ describe('LogsPage', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="access-logs-table"]').text()).not.toContain('stale.example.com')
+    expect(wrapper.text()).not.toContain('stale.example.com')
   })
 
   it('falls back to execCommand copy when clipboard.writeText rejects and clamps audit page when total shrinks', async () => {
@@ -1029,38 +1159,27 @@ describe('LogsPage', () => {
         total_pages: 1
       })
 
-    await wrapper.get('[data-testid="audit-next-btn"]').trigger('click')
+    await wrapper.get('[data-testid="audit-next-page"]').trigger('click')
     await flushPromises()
 
     expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
     expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('service.clamped_ok')
   })
 
-  it('uses a compact 6-column access table preserving all key fields and upstream in cards', async () => {
+  it('keeps the request readable and reveals IDs and byte counts on inspection', async () => {
     const wrapper = trackMount()
     await flushPromises()
+    const row = wrapper.get('[data-testid="access-log-row"]')
+    for (const value of ['203.0.113.10', 'HTTPS', 'Media Theater', 'GET', 'media.example.com/play?token=[REDACTED]', 'http://127.0.0.1:8096', '200', '14 ms']) {
+      expect(row.text()).toContain(value)
+    }
 
-    const accessTable = wrapper.get('[data-testid="access-logs-table"]')
-    expect(accessTable.findAll('thead th')).toHaveLength(6)
-    expect(accessTable.findAll('colgroup col')).toHaveLength(6)
-
-    const firstRowText = wrapper.findAll('[data-testid="access-log-row"]')[0].text()
-    expect(firstRowText).toContain('203.0.113.10')
-    expect(firstRowText).toContain('HTTPS')
-    expect(firstRowText).toContain('#12')
-    expect(firstRowText).toContain('Media Theater')
-    expect(firstRowText).toContain('GET')
-    expect(firstRowText).toContain('media.example.com/play?token=[REDACTED]')
-    expect(firstRowText).toContain('http://127.0.0.1:8096')
-    expect(firstRowText).toContain('200')
-    expect(firstRowText).toContain('14 ms')
-    expect(firstRowText).toContain('128 B')
-    expect(firstRowText).toContain('4.0 KB')
-
-    const firstCardText = wrapper.findAll('[data-testid="access-log-card"]')[0].text()
-    expect(firstCardText).toContain('http://127.0.0.1:8096')
-    expect(firstCardText).toContain('203.0.113.10')
-    expect(firstCardText).toContain('Media Theater (#12)')
+    await row.trigger('click')
+    await nextTick()
+    const fields = document.querySelector('[data-testid="log-detail-fields"]').textContent
+    expect(fields).toContain('Media Theater (#12)')
+    expect(fields).toContain('128 B')
+    expect(fields).toContain('4.0 KB')
   })
 
   it('clears custom since/until when switching back to All time range and resets auditPage to 1 when total drops to 0', async () => {
@@ -1071,7 +1190,9 @@ describe('LogsPage', () => {
     await nextTick()
     await (await filterControl(wrapper, '[data-testid="access-filter-since"]')).setValue('2026-12-15T10:00')
     await (await filterControl(wrapper, '[data-testid="access-filter-until"]')).setValue('2026-12-15T12:00')
-    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="filter-toolbar-done"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(true)
 
     fetchAgentAccessLogsMock.mockResolvedValueOnce({
       agent_id: 'local',
@@ -1083,8 +1204,8 @@ describe('LogsPage', () => {
     await (await filterControl(wrapper, '[data-testid="access-time-pill-all"]')).trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('暂无匹配的代理访问日志')
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('暂无访问日志')
 
     await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
     await flushPromises()
@@ -1098,12 +1219,12 @@ describe('LogsPage', () => {
       total_pages: 0
     })
 
-    await wrapper.get('[data-testid="audit-next-btn"]').trigger('click')
+    await wrapper.get('[data-testid="audit-next-page"]').trigger('click')
     await flushPromises()
 
-    const metricsText = wrapper.get('[data-testid="logs-metrics-strip"]').text()
-    expect(metricsText).toContain('1 / 1')
-    expect(metricsText).not.toContain('2 / 1')
+    expect(wrapper.find('[data-testid="audit-pagination"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="audit-refresh-btn"]').trigger('click')
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
   })
 
   it('preserves initial /logs?service_id=12 deep link, selects remote entry agent, and reacts to in-place route query updates', async () => {
@@ -1246,7 +1367,7 @@ describe('LogsPage', () => {
     )
   })
 
-  it('does not hijack Enter/Space on nested service links while keeping row/card keyboard inspection working', async () => {
+  it('does not hijack Enter/Space on nested service links while keeping row keyboard inspection working', async () => {
     const wrapper = trackMount()
     await flushPromises()
 
@@ -1264,14 +1385,6 @@ describe('LogsPage', () => {
     expect(accessSpace.defaultPrevented).toBe(false)
     expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
 
-    // Access mobile card link: Enter must NOT be hijacked either
-    const accessCardLink = wrapper.get('[data-testid="access-card-service-link"]').element
-    const accessCardEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    accessCardLink.dispatchEvent(accessCardEnter)
-    await nextTick()
-    expect(accessCardEnter.defaultPrevented).toBe(false)
-    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
-
     // Pressing Enter directly on the Access table row DOES preventDefault and open drawer
     const accessRow = wrapper.get('[data-testid="access-log-row"]').element
     const rowEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
@@ -1282,7 +1395,7 @@ describe('LogsPage', () => {
     document.querySelector('[data-testid="log-detail-close"]').click()
     await nextTick()
 
-    // Switch to Audit tab and verify nested service links (table & card) are not hijacked
+    // Switch to Audit tab and verify nested service links are not hijacked
     await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
     await flushPromises()
 
@@ -1291,13 +1404,6 @@ describe('LogsPage', () => {
     auditTableLink.dispatchEvent(auditEnter)
     await nextTick()
     expect(auditEnter.defaultPrevented).toBe(false)
-    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
-
-    const auditCardLink = wrapper.get('[data-testid="audit-card-service-link"]').element
-    const auditCardEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    auditCardLink.dispatchEvent(auditCardEnter)
-    await nextTick()
-    expect(auditCardEnter.defaultPrevented).toBe(false)
     expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
 
     // Pressing Enter directly on the Audit row DOES open drawer

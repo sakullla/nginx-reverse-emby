@@ -5,7 +5,6 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import CertsPage from './CertsPage.vue'
 import CertCard from '../components/certs/CertCard.vue'
 import CertTable from '../components/certs/CertTable.vue'
-import certTableSource from '../components/certs/CertTable.vue?raw'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
 import { messageStore } from '../stores/messages'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
@@ -88,7 +87,7 @@ function mountPage() {
         InfraListToolbar: {
           name: 'InfraListToolbar',
           props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'pickerKind', 'showViewToggle', 'view'],
-          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters'],
+          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters', 'filters-open'],
           template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
@@ -145,7 +144,9 @@ afterEach(() => {
 })
 
 describe('CertsPage delete contract', () => {
+  afterEach(() => localStorage.removeItem('view:certs'))
   beforeEach(() => {
+    localStorage.setItem('view:certs', 'card')
     route = reactive({ query: { agentId: '1' } })
     routerReplace = vi.fn()
     selectedAgentId = '1'
@@ -267,12 +268,15 @@ describe('CertsPage toolbar & boundary states', () => {
     expect(wrapper.get('.filter-bar-stub .view-toggle-stub').attributes('data-view')).toBe('list')
     expect(localStorage.getItem('view:certs')).toBe('list')
     expect(wrapper.find('.cert-table-stub').isVisible()).toBe(true)
+    expect(wrapper.find('.cert-card-stub').exists()).toBe(false)
 
     // A stored card choice is respected.
     localStorage.setItem('view:certs', 'card')
     const cards = mountPage()
     await flushPromises()
     expect(cards.get('.filter-bar-stub .view-toggle-stub').attributes('data-view')).toBe('card')
+    expect(cards.find('.cert-card-stub').exists()).toBe(true)
+    expect(cards.find('.cert-table-stub').exists()).toBe(false)
     localStorage.removeItem('view:certs')
   })
 
@@ -353,7 +357,7 @@ describe('CertsPage toolbar & boundary states', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: 'ErrorState' }).exists()).toBe(false)
-    expect(wrapper.find('.cert-card-stub').exists()).toBe(true)
+    expect(wrapper.find('.cert-table-stub').exists()).toBe(true)
     expect(messageStore.error).toHaveBeenCalledWith(expect.any(Error), '刷新证书列表失败')
   })
 
@@ -404,7 +408,7 @@ describe('CertsPage toolbar & boundary states', () => {
     expect(lastListOptions.q.value).toBe('#id=9')
     expect(lastListOptions.agentFilter.value).toBe('__all__')
     // Rows from any node show their node badge.
-    expect(wrapper.findComponent({ name: 'CertCard' }).props('agent')).toBeNull()
+    expect(wrapper.findComponent({ name: 'CertTable' }).props('agent')).toBeNull()
   })
 
   it('uses a single root element and guards dirty CertificateForm modals with ConfirmDialog', async () => {
@@ -672,7 +676,7 @@ describe('Certificates en-US zero-leak rendering', () => {
     certsPageData = { items: [cert], total: 1, page: 1, page_size: 20 }
 
     const chrome = mount(CertificateCenterChrome, {
-      props: { domain: 'public', title: 'Public Certificates', subtitle: '1 total · 1 active' }
+      props: { domain: 'public', title: 'Public Certificates' }
     })
     mountedWrappers.push(chrome)
     expect(collectLeakedChinese(chrome.element)).toEqual([])
@@ -767,12 +771,21 @@ describe('CertTable compact rows', () => {
     expect(dates.text()).toContain('签发')
     expect(dates.text()).toContain('到期')
 
-    // Phone widths unclamp the subtitle and let the title and problem wrap.
-    const phone = certTableSource.slice(certTableSource.indexOf('@media (max-width: 640px)'))
-    expect(phone).toMatch(/:deep\(\.resource-row__subtitle\)\s*{[^}]*-webkit-line-clamp:\s*unset/)
-    expect(phone).toMatch(/\.cert-list__problem\s*{[^}]*white-space:\s*normal/)
-    expect(phone).toMatch(/\.cert-list__title\s*{[^}]*white-space:\s*normal/)
-    expect(phone).toMatch(/\.cert-list__dates\s*{[^}]*display:\s*inline/)
+    await row.get('summary').trigger('click')
+    expect(wrapper.emitted('edit')).toBeUndefined()
+  })
+
+  it('shows expired active certificates distinctly and lets users filter by hidden tags without editing', async () => {
+    const expired = { ...certs[0], not_after: '2020-01-02T00:00:00Z' }
+    const wrapper = mount(CertTable, { props: { certificates: [expired] } })
+    mountedWrappers.push(wrapper)
+    expect(wrapper.text()).toContain('已过期')
+    expect(wrapper.text()).not.toContain('生效中')
+    await wrapper.get('summary').trigger('click')
+    await wrapper.get('[data-testid="resource-tags-more"]').trigger('click')
+    await wrapper.findAll('[data-testid="resource-tag"]')[2].trigger('click')
+    expect(wrapper.emitted('select-tag')).toEqual([['c']])
+    expect(wrapper.emitted('edit')).toBeUndefined()
   })
 
   it('selects rows instead of editing in bulk mode and exposes select-all', async () => {

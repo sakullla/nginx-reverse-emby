@@ -23,7 +23,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { formatBytes, formatQuota, usagePercent } from '../../utils/trafficStats.js'
+import { formatBytes, formatPercentage, formatQuota, usagePercent } from '../../utils/trafficStats.js'
 import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
@@ -121,7 +121,7 @@ const chartOptions = computed(() => ({
                 return formatBytes(total)
               }
               if (effectiveQuota.value == null) return '—'
-              return `${percent.value ?? 0}%`
+              return formatPercentage(percent.value)
             }
           },
           total: {
@@ -137,7 +137,7 @@ const chartOptions = computed(() => ({
                 const total = props.agents.reduce((s, a) => s + (a.used_bytes || 0), 0)
                 return formatBytes(total)
               }
-              return effectiveQuota.value == null ? '—' : `${percent.value ?? 0}%`
+              return formatPercentage(percent.value)
             }
           }
         }

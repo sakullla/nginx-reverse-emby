@@ -10,10 +10,19 @@ const scaleScenario = readMockScenario().scale
 const MOCK_CYCLE_START = '2026-05-01T00:00:00Z'
 const MOCK_CYCLE_END = '2026-06-01T00:00:00Z'
 
+function mockTransfer(agentId) {
+  if (scaleScenario) return scaleTrafficBytes(agentId)
+  if (agentId === 'local') return { rx_bytes: 4_625_219_584, tx_bytes: 9_219_637_248 }
+  const seed = [...agentId].reduce((sum, char) => sum * 31 + char.charCodeAt(0) >>> 0, 42)
+  const rng = createSeededRandom(seed)
+  return {
+    rx_bytes: Math.round(512_000_000 + rng() * 1_150_000_000),
+    tx_bytes: Math.round(950_000_000 + rng() * 3_250_000_000)
+  }
+}
+
 function getMockStats(agentId) {
-  const scaled = scaleScenario ? scaleTrafficBytes(agentId) : null
-  const rx = scaled ? scaled.rx_bytes : (agentId === 'local' ? 4_625_219_584 : 712_441_856)
-  const tx = scaled ? scaled.tx_bytes : (agentId === 'local' ? 9_219_637_248 : 1_284_505_600)
+  const { rx_bytes: rx, tx_bytes: tx } = mockTransfer(agentId)
   const services = mockServicesOnAgent(agentId)
   const relayListeners = mockRelayListenersByAgent[agentId] || []
   const bucketMap = (items, rxBase, txBase) => Object.fromEntries(items.map((item, index) => [
@@ -38,14 +47,15 @@ function getMockStats(agentId) {
   }
 }
 
+const blockedFixture = readMockScenario().allHealthy ? '' : 'edge-2'
 const mockTrafficPolicies = Object.fromEntries(mockAgents.map((agent) => [
   agent.id,
   {
     agent_id: agent.id,
     direction: agent.id === 'edge-1' ? 'max' : 'both',
     cycle_start_day: 1,
-    monthly_quota_bytes: agent.id === 'edge-1' ? 2 * 1024 * 1024 * 1024 * 1024 : null,
-    block_when_exceeded: agent.id === 'edge-1',
+    monthly_quota_bytes: agent.id === 'edge-1' ? 2 * 1024 ** 4 : agent.id === blockedFixture ? 1024 ** 3 : null,
+    block_when_exceeded: agent.id === 'edge-1' || agent.id === blockedFixture,
     hourly_retention_days: 180,
     daily_retention_months: 24,
     monthly_retention_months: null
@@ -316,16 +326,25 @@ function scaleTrendPoint(point, factor) {
   }
 }
 
-const ALL_MOCK_AGENTS = [
-  { agent_id: 'mock-1', name: '节点-A', used_bytes: 1073741824, quota_bytes: 2147483648, remaining_bytes: 1073741824, direction: 'both', cycle_start: '2026-05-01', cycle_end: '2026-06-01', blocked: false },
-  { agent_id: 'mock-2', name: '节点-B', used_bytes: 536870912, quota_bytes: 1073741824, remaining_bytes: 536870912, direction: 'both', cycle_start: '2026-05-01', cycle_end: '2026-06-01', blocked: false },
-  { agent_id: 'mock-3', name: '节点-C', used_bytes: 3221225472, quota_bytes: 3221225472, remaining_bytes: 0, direction: 'both', cycle_start: '2026-05-01', cycle_end: '2026-06-01', blocked: true }
-]
-
-// Scenario flags (panel_dev_mock_flags): allHealthy has no node blocked by
-// its traffic quota.
-if (readMockScenario().allHealthy) {
-  for (const agent of ALL_MOCK_AGENTS) agent.blocked = false
+// Keep rankings, quota warnings and picker destinations on the same fixture
+// fleet. Resolve on demand so removed nodes disappear from the dashboard.
+export function mockTrafficAgents() {
+  return mockAgents.map(({ id, name }) => {
+    const policy = ensureMockTrafficPolicy(id)
+    const quota = policy.monthly_quota_bytes
+    const used = trafficAccountedBytes(mockTransfer(id), policy.direction)
+    return {
+      agent_id: id,
+      name,
+      used_bytes: used,
+      quota_bytes: quota,
+      remaining_bytes: quota == null ? null : Math.max(0, quota - used),
+      direction: policy.direction,
+      cycle_start: MOCK_CYCLE_START,
+      cycle_end: MOCK_CYCLE_END,
+      blocked: policy.block_when_exceeded && quota != null && used > quota
+    }
+  })
 }
 
 export async function fetchTrafficOverview(agentId, granularity) {
@@ -367,9 +386,8 @@ export async function fetchTrafficOverview(agentId, granularity) {
         }
       })
     }
-    const agents = agentId
-      ? ALL_MOCK_AGENTS.filter(a => a.agent_id === agentId)
-      : ALL_MOCK_AGENTS
+    const agents = mockTrafficAgents().filter(agent => !agentId || agent.agent_id === agentId)
+    if (!agents.length) trend = []
     return {
       ok: true,
       agents,
@@ -389,12 +407,7 @@ export async function fetchTrafficAggregate(agentId, granularity) {
     await sleep()
     const overview = await fetchTrafficOverview(agentId, granularity)
     const selectedAgents = overview.agents || []
-    // 规则流量挂在真实 mock 节点(local/edge-*)下,ALL_MOCK_AGENTS 里查不到,这里用 mockAgents 生成演示数据
-    const ruleAgents = (agentId
-      ? mockAgents.filter(a => a.id === agentId)
-      : mockAgents
-    ).map(a => ({ agent_id: a.id, name: a.name }))
-    const topRules = ruleAgents.flatMap((agent) => {
+    const topRules = selectedAgents.flatMap((agent) => {
       const summary = buildMockTrafficSummary(agent.agent_id)
       const serviceNames = new Map(mockServicesOnAgent(agent.agent_id).map((service) => [String(service.id), service.name]))
       return [
@@ -438,5 +451,3 @@ export async function fetchTrafficAggregate(agentId, granularity) {
   const { data } = await api.get(`/traffic-aggregate${suffix}`)
   return data
 }
-
-export { ALL_MOCK_AGENTS }

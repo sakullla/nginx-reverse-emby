@@ -6,49 +6,52 @@
     :data-testid="example ? 'service-path-example' : 'service-path-preview-bar'"
   >
     <template v-if="interactive">
-      <div class="path-preview__heading">
-        <span class="i-ph-path" aria-hidden="true" />
-        {{ t(example ? 'serviceWizard.guide.example' : 'serviceWizard.guide.confirmLabel') }}
-      </div>
-      <div class="path-preview__route">
-        <button
-          type="button"
-          class="path-preview__stop"
-          data-testid="preview-bar-entry"
-          :title="t('serviceWizard.guide.editEntry')"
-          @click="$emit('jump-field', draft.kind === 'web' ? 'entry.frontend_url' : 'entry.listen_port')"
-        >
-          <span class="path-preview__marker" aria-hidden="true"><span class="i-ph-globe" /></span>
-          <span class="path-preview__role">{{ t('serviceWizard.guide.visitor') }}</span>
-          <span class="path-preview__value">{{ example ? exampleEntry : entryDisplay }}</span>
-          <span v-if="showHttpsRedirectBadge" class="path-preview__pill path-preview__pill--info" data-testid="preview-bar-redirect-badge">
-            {{ t('serviceWizard.workbench.previewBar.httpsRedirectBadge') }}
-          </span>
-          <span v-if="showAuthBadge" class="path-preview__pill path-preview__pill--warn" data-testid="preview-bar-auth-badge">
-            {{ t('serviceWizard.workbench.previewBar.authBadge') }}
-          </span>
-        </button>
-        <div class="path-preview__stop" data-testid="preview-bar-route">
-          <span class="path-preview__marker" aria-hidden="true">
-            <span :class="isRelayPath ? 'i-ph-git-branch' : 'i-ph-hard-drives'" />
-          </span>
-          <span class="path-preview__role">{{ t('serviceWizard.guide.via') }}</span>
-          <span>{{ routeDisplay }}</span>
-        </div>
-        <component
-          :is="isProxyEntry ? 'div' : 'button'"
-          :type="isProxyEntry ? undefined : 'button'"
-          class="path-preview__stop"
-          data-testid="preview-bar-backend"
-          :title="isProxyEntry ? undefined : t('serviceWizard.guide.editTarget')"
-          @click="!isProxyEntry && $emit('jump-field', 'backends')"
-        >
-          <span class="path-preview__marker" aria-hidden="true"><span class="i-ph-cube" /></span>
-          <span class="path-preview__role">{{ t('serviceWizard.guide.destination') }}</span>
-          <span class="path-preview__value">{{ example ? exampleTarget : backendDisplay }}</span>
+      <component :is="example ? 'details' : 'div'" :open="example && showExampleInitially ? true : undefined">
+        <component :is="example ? 'summary' : 'div'" class="path-preview__heading">
+          <span class="i-ph-path" aria-hidden="true" />
+          {{ t(example ? 'serviceWizard.guide.example' : 'serviceWizard.guide.confirmLabel') }}
+          <span v-if="example" class="i-ph-caret-down path-preview__chevron" aria-hidden="true" />
         </component>
-      </div>
-      <p v-if="example" class="path-preview__annotation">{{ t('serviceWizard.guide.exampleNote') }}</p>
+        <div class="path-preview__route">
+          <button
+            type="button"
+            class="path-preview__stop"
+            data-testid="preview-bar-entry"
+            :title="t('serviceWizard.guide.editEntry')"
+            @click="$emit('jump-field', draft.kind === 'web' ? 'entry.frontend_url' : 'entry.listen_port')"
+          >
+            <span class="path-preview__marker" aria-hidden="true"><span class="i-ph-globe" /></span>
+            <span class="path-preview__role">{{ t('serviceWizard.guide.visitor') }}</span>
+            <span class="path-preview__value">{{ example ? exampleEntry : entryDisplay }}</span>
+            <span v-if="showHttpsRedirectBadge" class="path-preview__pill" data-testid="preview-bar-redirect-badge">
+              {{ t('serviceWizard.workbench.previewBar.httpsRedirectBadge') }}
+            </span>
+            <span v-if="showAuthBadge" class="path-preview__pill path-preview__pill--warn" data-testid="preview-bar-auth-badge">
+              {{ t('serviceWizard.workbench.previewBar.authBadge') }}
+            </span>
+          </button>
+          <div class="path-preview__stop" data-testid="preview-bar-route">
+            <span class="path-preview__marker" aria-hidden="true">
+              <span :class="isRelayPath ? 'i-ph-git-branch' : 'i-ph-hard-drives'" />
+            </span>
+            <span class="path-preview__role">{{ t('serviceWizard.guide.via') }}</span>
+            <span>{{ routeDisplay }}</span>
+          </div>
+          <component
+            :is="isProxyEntry ? 'div' : 'button'"
+            :type="isProxyEntry ? undefined : 'button'"
+            class="path-preview__stop"
+            data-testid="preview-bar-backend"
+            :title="isProxyEntry ? undefined : t('serviceWizard.guide.editTarget')"
+            @click="!isProxyEntry && $emit('jump-field', 'backends')"
+          >
+            <span class="path-preview__marker" aria-hidden="true"><span class="i-ph-cube" /></span>
+            <span class="path-preview__role">{{ t('serviceWizard.guide.destination') }}</span>
+            <span class="path-preview__value">{{ example ? exampleTarget : backendDisplay }}</span>
+          </component>
+        </div>
+        <p v-if="example" class="path-preview__annotation">{{ t('serviceWizard.guide.exampleNote') }}</p>
+      </component>
     </template>
     <div v-else class="path-preview__flow">
       <!-- Entry node -->
@@ -62,7 +65,7 @@
         <span class="path-preview__text path-preview__text--mono">{{ entryDisplay }}</span>
         <span
           v-if="showHttpsRedirectBadge"
-          class="path-preview__pill path-preview__pill--info"
+          class="path-preview__pill"
           data-testid="preview-bar-redirect-badge"
         >
           {{ t('serviceWizard.workbench.previewBar.httpsRedirectBadge') }}
@@ -105,10 +108,21 @@
     </div>
 
     <!-- Non-blocking smart hints from /services/preview -->
-    <div v-if="hasHints" class="path-preview__hints" data-testid="preview-bar-hints">
+    <div
+      v-if="hasHints"
+      ref="hints"
+      class="path-preview__hints"
+      :style="checkingHeight ? { minHeight: checkingHeight + 'px' } : undefined"
+      aria-live="polite"
+      data-testid="preview-bar-hints"
+    >
       <span v-if="previewLoading" class="path-preview__hint path-preview__hint--muted" data-testid="preview-bar-loading">
         <span class="path-preview__spinner" aria-hidden="true" />
         {{ t('serviceWizard.workbench.previewBar.checkingHint') }}
+      </span>
+      <span v-else-if="previewFailed" class="path-preview__hint path-preview__hint--warning" data-testid="preview-bar-unavailable">
+        <span class="i-ph-cloud-slash" aria-hidden="true" />
+        {{ t('serviceWizard.workbench.previewBar.unavailable') }}
       </span>
 
       <button
@@ -120,7 +134,7 @@
         @click="$emit('jump-field', err.field)"
       >
         <span class="i-ph-warning-circle" aria-hidden="true" />
-        <span>{{ t('serviceWizard.workbench.previewBar.conflictHint', { message: err.message }) }}</span>
+        <span>{{ t('serviceWizard.workbench.previewBar.conflictHint', { message: safeChangeText(err.message) }) }}</span>
       </button>
 
       <span
@@ -147,7 +161,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatServiceProtocol } from '../../../api/serviceModel'
 import { composeFrontendUrl, isHttpsUrl } from '../fields/serviceFormModel'
 import { safeChangeText } from '../editor/serviceDiff'
@@ -156,17 +170,26 @@ import { useI18n } from '../../../i18n'
 const props = defineProps({
   draft: { type: Object, required: true },
   interactive: { type: Boolean, default: false },
+  allowExample: { type: Boolean, default: true },
   exampleDomain: { type: String, default: '' },
   exampleBackend: { type: String, default: '' },
   agents: { type: Array, default: () => [] },
   singleNode: { type: Boolean, default: false },
   preview: { type: Object, default: null },
-  previewLoading: { type: Boolean, default: false }
+  previewLoading: { type: Boolean, default: false },
+  previewFailed: { type: Boolean, default: false }
 })
 
 defineEmits(['jump-field'])
 
 const { t } = useI18n()
+const hints = ref(null)
+const checkingHeight = ref(0)
+// A short loading message must not move an advanced field under the pointer.
+watch(() => props.previewLoading, loading => {
+  checkingHeight.value = loading ? hints.value?.offsetHeight || 0 : 0
+})
+const showExampleInitially = globalThis.window?.matchMedia?.('(min-width: 860px) and (min-height: 760px)').matches
 
 function agentLabel(id) {
   const clean = String(id || '').trim()
@@ -259,7 +282,7 @@ const hasBackend = computed(() => {
 })
 
 // Illustrate an empty form without ever writing example addresses to the draft.
-const example = computed(() => props.interactive && !hasEntry.value && !hasBackend.value && (
+const example = computed(() => props.interactive && props.allowExample && !hasEntry.value && !hasBackend.value && (
   props.draft.kind === 'web'
     ? props.draft.web_backend_mode !== 'plugin_provider'
     : props.draft.listen_mode === 'tcp' && !props.draft.port_range_enabled && !props.draft.port_backends?.[0]?.port
@@ -326,6 +349,7 @@ const previewWarnings = computed(() => {
 
 const hasHints = computed(() => (
   props.previewLoading ||
+  props.previewFailed ||
   previewErrors.value.length > 0 ||
   Boolean(certHint.value) ||
   previewWarnings.value.length > 0
@@ -337,49 +361,74 @@ const hasHints = computed(() => (
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   min-width: 0;
 }
 
 .path-preview--interactive {
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border-color: color-mix(in srgb, var(--color-primary) 15%, var(--color-border-subtle));
-  background: linear-gradient(135deg, var(--color-primary-50), var(--color-bg-surface));
   overflow-wrap: anywhere;
+}
+
+.path-preview--example:not(:has(details[open])) {
+  background: transparent;
+  padding: 0;
+}
+
+.path-preview__heading:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .path-preview__heading {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
 }
 
-.path-preview__heading > span {
+summary.path-preview__heading {
+  list-style: none;
+  cursor: pointer;
+  padding: var(--space-1) 0;
+}
+
+summary.path-preview__heading::-webkit-details-marker {
+  display: none;
+}
+
+summary.path-preview__heading:hover {
   color: var(--color-primary);
-  font-size: 1.125rem;
+}
+
+.path-preview__chevron {
+  margin-inline-start: auto;
+}
+
+details[open] .path-preview__chevron {
+  transform: rotate(180deg);
 }
 
 .path-preview__route {
   display: grid;
+  margin-top: var(--space-2);
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .path-preview__stop {
   position: relative;
   display: grid;
   grid-template-columns: 1.75rem minmax(0, 1fr);
-  gap: 2px var(--space-2);
+  gap: 2px var(--space-1-5);
   justify-items: start;
   align-items: start;
   min-width: 0;
-  padding: var(--space-2);
+  padding: var(--space-2) 0;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -395,9 +444,9 @@ const hasHints = computed(() => (
   position: absolute;
   content: '';
   top: calc(var(--space-2) + 1.75rem);
-  bottom: calc(-2 * var(--space-2));
-  left: calc(var(--space-2) + 0.875rem);
-  border-left: 1px dashed color-mix(in srgb, var(--color-primary) 50%, transparent);
+  bottom: calc(-1 * var(--space-2));
+  left: 0.875rem;
+  border-left: 1px solid var(--color-border-default);
 }
 
 .path-preview__stop:last-child::before {
@@ -406,11 +455,19 @@ const hasHints = computed(() => (
 
 button.path-preview__stop {
   cursor: pointer;
-  background: var(--color-bg-surface);
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 }
 
-button.path-preview__stop:hover,
+button.path-preview__stop .path-preview__value {
+  color: var(--color-primary);
+}
+
+button.path-preview__stop:hover .path-preview__value,
+button.path-preview__stop:focus-visible .path-preview__value {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 button.path-preview__stop:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
@@ -427,9 +484,7 @@ button.path-preview__stop:focus-visible {
   place-items: center;
   width: 1.75rem;
   height: 1.75rem;
-  border-radius: 50%;
-  color: var(--color-primary);
-  background: var(--color-primary-50);
+  color: var(--color-text-secondary);
   font-size: 1rem;
 }
 
@@ -447,8 +502,50 @@ button.path-preview__stop:focus-visible {
 }
 
 @container publisher (width < 49rem) {
-  .path-preview--example {
+  .path-preview--interactive:not(.path-preview--example) .path-preview__heading {
     display: none;
+  }
+
+  .path-preview__route {
+    margin-block: 0;
+  }
+
+  .path-preview--example .path-preview__route {
+    margin-block: var(--space-2);
+  }
+
+  .path-preview__route .path-preview__stop {
+    padding-block: var(--space-1);
+  }
+}
+
+@container publisher (32rem <= width < 49rem) {
+  .path-preview__route {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr) minmax(0, 1fr);
+    align-items: center;
+    column-gap: var(--space-4);
+  }
+
+  .path-preview__stop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .path-preview__stop > .path-preview__marker,
+  .path-preview__stop::before {
+    display: none;
+  }
+
+  .path-preview__stop > span {
+    grid-column: 1;
+  }
+
+  .path-preview__stop:not(:last-child)::after {
+    content: '→';
+    position: absolute;
+    right: calc(-1 * var(--space-2));
+    top: 50%;
+    transform: translate(50%, -50%);
+    color: var(--color-text-tertiary);
   }
 }
 
@@ -465,29 +562,17 @@ button.path-preview__stop:focus-visible {
   align-items: center;
   gap: var(--space-1-5);
   max-width: 100%;
-  padding: 0.25rem var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   min-width: 0;
 }
 
-.path-preview__node--entry:not(.path-preview__node--empty) {
-  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
-}
-
 .path-preview__node--route {
-  border-color: transparent;
-  background: transparent;
-  padding-inline: var(--space-1-5);
   color: var(--color-text-secondary);
 }
 
 .path-preview__node--empty {
-  border-style: dashed;
   color: var(--color-text-muted);
 }
 
@@ -521,31 +606,20 @@ button.path-preview__stop:focus-visible {
 }
 
 .path-preview__pill {
-  flex-shrink: 0;
-  padding: 1px 0.375rem;
-  border-radius: var(--radius-full);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  line-height: 1.35;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 
-.path-preview__pill--info {
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.path-preview__pill--warn {
-  background: var(--color-warning-50);
-  color: var(--color-warning-text);
-}
+.path-preview__pill--warn { color: var(--color-warning-text); }
 
 .path-preview__hints {
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-5) var(--space-2-5);
   padding-top: var(--space-1-5);
-  border-top: 1px dashed var(--color-border-subtle);
   min-width: 0;
 }
 
@@ -558,12 +632,14 @@ button.path-preview__stop:focus-visible {
   line-height: 1.4;
 }
 
+.path-preview__hint > span:first-child { flex-shrink: 0; }
+
 .path-preview__hint--muted {
   color: var(--color-text-tertiary);
 }
 
 .path-preview__hint--info {
-  color: var(--color-info-text);
+  color: var(--color-text-secondary);
 }
 
 .path-preview__hint--success {
@@ -604,7 +680,7 @@ button.path-preview__stop:focus-visible {
 }
 
 @media (max-width: 640px) {
-  .path-preview {
+  .path-preview:not(.path-preview--example) {
     padding: var(--space-2-5) var(--space-3);
   }
 

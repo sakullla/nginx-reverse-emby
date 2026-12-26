@@ -1,100 +1,66 @@
 <template>
-  <header class="cert-center">
-    <PageHeader
-      :title="title"
-      :description="subtitle"
-      class="cert-center__header"
-    >
-      <template v-if="$slots.actions" #actions>
-        <slot name="actions" />
-      </template>
-    </PageHeader>
-
-    <div class="cert-center__nav">
-      <BaseTabs
-        class="cert-center__tabs"
-        :tabs="tabs"
-        :model-value="activeDomain"
-        @update:model-value="onDomainChange"
-      />
+  <PageHeader class="cert-center" :title="title" compact inline-actions>
+    <template #badge>
       <InfoTip
-        class="cert-center__hint"
         :label="t('infra.certCenter.hintLabel')"
-        :content="activeDomain === 'public' ? t('infra.certCenter.publicHint') : t('infra.certCenter.internalHint')"
+        :learn-more-href="publicDomain ? DOC_LINKS.certificates : ''"
         placement="bottom"
-      />
-    </div>
-  </header>
+      >
+        {{ t(publicDomain ? 'infra.certCenter.publicHint' : 'infra.certCenter.internalHint') }}
+        <span v-if="$slots.help" class="cert-center__shortcuts">
+          <slot name="help" />
+        </span>
+        <RouterLink class="cert-center__switch" :to="publicDomain ? '/pki' : '/certs'">
+          {{ t(publicDomain ? 'infra.certCenter.internalTab' : 'infra.certCenter.publicTab') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </RouterLink>
+      </InfoTip>
+    </template>
+    <template v-if="$slots.actions" #actions>
+      <slot name="actions" />
+    </template>
+  </PageHeader>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { useRouter } from 'vue-router'
-import BaseTabs from '../base/BaseTabs.vue'
+import { RouterLink } from 'vue-router'
+import { DOC_LINKS } from '../../constants/docLinks'
 import InfoTip from '../base/InfoTip.vue'
 import PageHeader from '../base/PageHeader.vue'
 import { useI18n } from '../../i18n'
 
-// Certificate center page chrome: one compact header plus the public /
-// internal domain tabs. The domain explanation lives behind an InfoTip.
 const props = defineProps({
   domain: {
     type: String,
     required: true,
-    validator: (value) => ['public', 'internal'].includes(value),
+    validator: value => ['public', 'internal'].includes(value)
   },
-  title: {
-    type: String,
-    required: true,
-  },
-  subtitle: {
-    type: String,
-    default: '',
-  },
+  title: { type: String, required: true }
 })
 
-const router = useRouter()
 const { t } = useI18n()
-
-const tabs = computed(() => [
-  { id: 'public', label: t('infra.certCenter.publicTab') },
-  { id: 'internal', label: t('infra.certCenter.internalTab') },
-])
-
-const activeDomain = computed(() => props.domain)
-
-function onDomainChange(next) {
-  if (next === props.domain) return
-  router.push(next === 'internal' ? '/pki' : '/certs')
-}
+const publicDomain = computed(() => props.domain === 'public')
 </script>
 
 <style scoped>
-.cert-center {
+.cert-center__shortcuts {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
 }
 
-.cert-center__header {
-  margin-bottom: 0;
-}
-
-.cert-center__nav {
+.cert-center__switch {
   display: flex;
+  width: fit-content;
   align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  color: var(--color-primary);
+  text-decoration: none;
+  font-weight: var(--font-medium);
 }
 
-.cert-center__tabs {
-  flex: 1 1 auto;
-  margin: 0;
-  min-width: 0;
-}
-
-.cert-center__hint {
-  flex-shrink: 0;
-}
+.cert-center__switch:hover { text-decoration: underline; }
 </style>

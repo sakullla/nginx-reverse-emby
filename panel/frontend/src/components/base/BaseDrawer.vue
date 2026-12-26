@@ -17,6 +17,7 @@
             {
               'drawer--no-footer': !hasFooter,
               'drawer--flush': flush,
+              'drawer--mobile-full': mobileFull,
             },
           ]"
           tabindex="-1"
@@ -29,7 +30,7 @@
           <header class="drawer__header">
             <div class="drawer__heading">
               <h3 :id="titleId" class="drawer__title">{{ title }}</h3>
-              <p v-if="subtitle" class="drawer__subtitle">{{ subtitle }}</p>
+              <p v-if="subtitle" class="drawer__subtitle" :title="subtitle">{{ subtitle }}</p>
             </div>
             <div class="drawer__header-actions">
               <slot name="header-extra" />
@@ -78,8 +79,8 @@
 </template>
 
 <script setup>
-import { computed, onUnmounted, ref, useId, useSlots, watch } from 'vue'
-import { useModalStack } from '../../composables/useModalStack'
+import { computed, ref, useId, useSlots } from 'vue'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useI18n } from '../../i18n'
 import { useAutoI18n } from '../../i18n/domTranslator'
 
@@ -100,6 +101,7 @@ const props = defineProps({
   preventClose: { type: Boolean, default: false },
   beforeClose: { type: Function, default: null },
   flush: { type: Boolean, default: false },
+  mobileFull: { type: Boolean, default: false },
   bodyClass: { type: String, default: '' },
   role: {
     type: String,
@@ -116,10 +118,14 @@ const emit = defineEmits(['update:modelValue', 'confirm', 'close'])
 const drawerRef = ref(null)
 useAutoI18n(drawerRef)
 const titleId = `drawer-title-${useId()}`
-const { depth, register, unregister, isTopModal } = useModalStack('base-drawer')
-
-let previousActiveElement = null
-let focusTimer = null
+const backdropStyle = useDialogFocus({
+  name: 'base-drawer',
+  open: () => props.modelValue,
+  panel: drawerRef,
+  onEscape: () => {
+    if (props.closeOnClickModal || typeof props.beforeClose === 'function') requestClose('escape')
+  }
+})
 let isClosing = false
 
 const drawerSizeClass = computed(() => `drawer--${props.size}`)
@@ -129,18 +135,6 @@ const hasFooter = computed(() => {
   if (props.showFooter === false) return false
   return Boolean(slots.footer)
 })
-
-const backdropStyle = computed(() => {
-  if (depth.value <= 0) return undefined
-  return { zIndex: `calc(var(--z-modal) + ${depth.value * 10})` }
-})
-
-function clearFocusTimer() {
-  if (focusTimer !== null) {
-    clearTimeout(focusTimer)
-    focusTimer = null
-  }
-}
 
 async function requestClose(reason = 'close') {
   if (props.preventClose || isClosing) return
@@ -167,97 +161,6 @@ function confirm() {
   emit('confirm')
 }
 
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ')
-
-function isElementVisibleForFocus(el, boundary) {
-  let node = el
-  while (node && node !== boundary) {
-    if (node.hasAttribute && (node.hasAttribute('hidden') || node.getAttribute('aria-hidden') === 'true')) {
-      return false
-    }
-    if (node.style && (node.style.display === 'none' || node.style.visibility === 'hidden')) {
-      return false
-    }
-    node = node.parentElement
-  }
-  return true
-}
-
-function getFocusableElements(root) {
-  if (!root) return []
-  return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR))
-    .filter((el) => isElementVisibleForFocus(el, root))
-}
-
-function handleKeydown(e) {
-  if (!isTopModal()) return
-  if (e.key === 'Escape') {
-    if (props.preventClose || (!props.closeOnClickModal && typeof props.beforeClose !== 'function')) return
-    e.preventDefault()
-    requestClose('escape')
-    return
-  }
-  if (e.key !== 'Tab' || !drawerRef.value) return
-  const focusables = getFocusableElements(drawerRef.value)
-  if (!focusables.length) {
-    e.preventDefault()
-    return
-  }
-  const first = focusables[0]
-  const last = focusables[focusables.length - 1]
-  const active = document.activeElement
-  if (!drawerRef.value.contains(active)) {
-    e.preventDefault()
-    first.focus()
-  } else if (e.shiftKey && active === first) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && active === last) {
-    e.preventDefault()
-    first.focus()
-  }
-}
-
-watch(
-  () => props.modelValue,
-  (isOpen) => {
-    if (isOpen) {
-      register()
-      previousActiveElement = document.activeElement
-      clearFocusTimer()
-      focusTimer = setTimeout(() => {
-        focusTimer = null
-        if (props.modelValue && isTopModal() && drawerRef.value && !drawerRef.value.contains(document.activeElement)) {
-          drawerRef.value.focus({ preventScroll: true })
-        }
-      }, 50)
-      document.addEventListener('keydown', handleKeydown)
-    } else {
-      clearFocusTimer()
-      unregister()
-      document.removeEventListener('keydown', handleKeydown)
-      if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
-        previousActiveElement.focus({ preventScroll: true })
-      }
-      previousActiveElement = null
-    }
-  },
-  { immediate: true },
-)
-
-onUnmounted(() => {
-  clearFocusTimer()
-  unregister()
-  document.removeEventListener('keydown', handleKeydown)
-})
-
 defineExpose({
   requestClose,
   drawerRef,
@@ -267,7 +170,10 @@ defineExpose({
 <style scoped>
 .drawer-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--overlay-top, 0) 0 auto;
+  height: var(--overlay-height, 100dvh);
+  box-sizing: border-box;
+  overscroll-behavior: contain;
   z-index: var(--z-modal-backdrop);
   display: flex;
   justify-content: flex-end;
@@ -282,8 +188,7 @@ defineExpose({
   z-index: var(--z-modal);
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
   max-width: 100vw;
   background: var(--color-bg-surface-raised);
   border-left: 1px solid var(--color-border-default);
@@ -311,7 +216,7 @@ defineExpose({
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-bg-surface-raised);
   flex-shrink: 0;
 }
@@ -333,7 +238,7 @@ defineExpose({
 
 .drawer__subtitle {
   margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--color-text-tertiary);
   line-height: 1.45;
   word-break: break-word;
@@ -345,6 +250,7 @@ defineExpose({
   gap: var(--space-2);
   flex-shrink: 0;
 }
+.drawer__header:not(:has(.drawer__subtitle)) { align-items: center; }
 
 .drawer__close {
   display: inline-flex;
@@ -391,6 +297,7 @@ defineExpose({
   overflow-y: auto;
   overflow-x: hidden;
   overflow-anchor: none;
+  scroll-padding-block: var(--space-4);
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   box-sizing: border-box;
@@ -463,15 +370,42 @@ defineExpose({
   }
 
   .drawer__title {
-    font-size: var(--text-base);
+    font-size: var(--text-lg);
+  }
+
+  .drawer-backdrop > .drawer {
+    max-block-size: min(96dvh, 100%);
+  }
+
+  .drawer-backdrop > .drawer--mobile-full {
+    height: 100%;
+    max-block-size: 100%;
+  }
+
+  .drawer--mobile-full .drawer__subtitle {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .drawer--mobile-full .drawer__header {
+    padding-block: var(--space-2-5);
+  }
+
+  .drawer__close {
+    width: 2.5rem;
+    height: 2.5rem;
+    margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 0;
   }
 
   .drawer__body {
     padding: var(--space-4);
     gap: var(--space-3);
+    scrollbar-gutter: auto;
   }
 
-  .drawer--no-footer .drawer__body {
+  .drawer--no-footer:not(.drawer--flush) .drawer__body {
     padding-bottom: max(var(--space-5), env(safe-area-inset-bottom, 0px));
   }
 
@@ -492,6 +426,11 @@ defineExpose({
   .drawer-leave-to .drawer {
     transform: translateY(100%);
   }
+}
+
+@media (max-height: 480px) {
+  .drawer__header, .drawer__footer { padding-block: var(--space-2); }
+  .drawer__header { max-height: 28dvh; overflow-y: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

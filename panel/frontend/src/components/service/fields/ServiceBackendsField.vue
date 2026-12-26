@@ -78,14 +78,6 @@
             </BaseButton>
           </div>
         </div>
-        <p
-          v-if="hasLoopbackBackend"
-          class="svc-docker-hint"
-          data-testid="backend-docker-loopback-hint"
-        >
-          <span class="i-ph-info svc-docker-hint__icon" aria-hidden="true" />
-          <span>{{ t('serviceWizard.backendStep.dockerLoopbackHint') }}</span>
-        </p>
       </ServiceField>
 
       <div v-else-if="showList" class="svc-plugin-provider" data-testid="web-plugin-provider-fields">
@@ -264,16 +256,18 @@
             </BaseButton>
           </div>
         </div>
-        <p
-          v-if="hasLoopbackBackend"
-          class="svc-docker-hint"
-          data-testid="backend-docker-loopback-hint"
-        >
-          <span class="i-ph-info svc-docker-hint__icon" aria-hidden="true" />
-          <span>{{ t('serviceWizard.backendStep.dockerLoopbackHint') }}</span>
-        </p>
       </ServiceField>
     </template>
+
+    <p
+      v-if="addressHint"
+      class="svc-docker-hint"
+      :data-testid="hasLoopbackBackend ? 'backend-docker-loopback-hint' : undefined"
+      aria-live="polite"
+    >
+      <span class="i-ph-info svc-docker-hint__icon" aria-hidden="true" />
+      <span :data-testid="dialNode ? 'workbench-local-address' : undefined">{{ addressHint }}</span>
+    </p>
 
     <ServiceField
       v-if="showLoadBalancing"
@@ -295,6 +289,7 @@
 import { computed, ref, watch } from 'vue'
 import { BaseButton, BaseCallout, BaseIconButton, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
 import ServiceField from './ServiceField.vue'
+import { isLocalAddress, isLoopbackHost } from './serviceFormModel'
 import { fetchHTTPBackendProviders } from '../../../api'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
@@ -303,6 +298,7 @@ const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
   entryAgentId: { type: String, default: '' },
+  dialNode: { type: String, default: '' },
   simple: { type: Boolean, default: false },
   placeholder: { type: String, default: '' },
   allowMultiple: { type: Boolean, default: true },
@@ -326,12 +322,6 @@ function fieldError(key) {
 
 const backendsError = computed(() => fieldError('backends'))
 
-function isLoopbackHost(raw) {
-  const host = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
-  if (!host) return false
-  return host === 'localhost' || host === 'localhost.' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
-}
-
 function extractUrlHost(raw) {
   const trimmed = String(raw || '').trim()
   if (!trimmed) return ''
@@ -343,13 +333,27 @@ function extractUrlHost(raw) {
   }
 }
 
-const hasLoopbackBackend = computed(() => {
-  if (!props.showList) return false
-  if (props.draft?.kind === 'web') {
-    if (props.draft?.web_backend_mode === 'plugin_provider') return false
-    return (props.draft?.web_backends || []).some((item) => isLoopbackHost(extractUrlHost(item?.url)))
+const backendHosts = computed(() => {
+  if (!props.showList) return []
+  if (props.draft.kind === 'web') {
+    if (props.draft.web_backend_mode === 'plugin_provider') return []
+    return (props.draft.web_backends || []).map(item => extractUrlHost(item?.url))
   }
-  return (props.draft?.port_backends || []).some((item) => isLoopbackHost(item?.host))
+  return (props.draft.port_backends || []).map(item => String(item?.host || '').trim())
+})
+
+const hasLoopbackBackend = computed(() => backendHosts.value.some(isLoopbackHost))
+
+const addressHint = computed(() => {
+  const node = props.dialNode
+  if (hasLoopbackBackend.value) {
+    return node
+      ? t('serviceWizard.guide.loopbackTarget', { node })
+      : t('serviceWizard.backendStep.dockerLoopbackHint')
+  }
+  return node && backendHosts.value.some(isLocalAddress)
+    ? t('serviceWizard.guide.localTarget', { node })
+    : ''
 })
 
 const resolvedAgentId = computed(() => (
@@ -674,7 +678,7 @@ function movePortBackend(index, delta) {
 
 .svc-port-backend-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 8rem) auto;
+  grid-template-columns: minmax(0, 1fr) clamp(6rem, 28%, 8rem);
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -704,7 +708,7 @@ function movePortBackend(index, delta) {
   display: flex;
   align-items: flex-start;
   gap: var(--space-1-5);
-  margin: var(--space-1-5) 0 0;
+  margin: calc(-1 * var(--space-2)) 0 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   line-height: 1.45;
@@ -720,9 +724,25 @@ function movePortBackend(index, delta) {
 }
 
 @media (max-width: 640px) {
-  .svc-grid-2,
-  .svc-port-backend-row {
+  .svc-list-row__grow :deep(input) {
+    padding-inline: var(--space-2);
+  }
+
+  .svc-grid-2 {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .svc-port-backend-row--indexed {
+    grid-template-columns: auto minmax(0, 1fr) 6rem;
+  }
+
+  .svc-port-backend-row__port :deep(input) {
+    padding-inline: var(--space-2);
+  }
+
+  .svc-port-backend-row--indexed .svc-list-row__actions {
+    grid-column: 2 / -1;
+    justify-self: end;
   }
 }
 </style>

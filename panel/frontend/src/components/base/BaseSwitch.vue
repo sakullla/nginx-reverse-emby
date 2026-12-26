@@ -62,24 +62,33 @@ function toggle() {
 }
 
 .base-switch__control {
-  --switch-w: 2.125rem;
-  --switch-h: 1.25rem;
+  --switch-w: 2.25rem;
+  --switch-h: 1.3125rem;
   --switch-pad: 2px;
   position: relative;
   flex-shrink: 0;
   width: var(--switch-w);
   height: var(--switch-h);
   padding: 0;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid transparent;
+  box-sizing: border-box;
   border-radius: var(--radius-full);
-  background: var(--color-bg-active);
+  background: color-mix(in srgb, var(--color-text-muted) 50%, var(--color-bg-surface));
   cursor: pointer;
+  touch-action: manipulation;
   transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
 }
 
 .base-switch--sm .base-switch__control {
-  --switch-w: 1.75rem;
-  --switch-h: 1rem;
+  --switch-w: 1.875rem;
+  --switch-h: 1.125rem;
+}
+
+.base-switch__control::after {
+  content: '';
+  position: absolute;
+  inset: -0.3125rem -2px;
+  border-radius: inherit;
 }
 
 .base-switch__thumb {
@@ -125,6 +134,7 @@ function toggle() {
   font-weight: var(--font-medium);
   line-height: var(--switch-h, 1.25rem);
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 
 .base-switch--disabled .base-switch__label {
@@ -136,5 +146,11 @@ function toggle() {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   line-height: 1.5;
+}
+
+@media (pointer: coarse) {
+  .base-switch__control::after {
+    inset-block: -0.5rem;
+  }
 }
 </style>

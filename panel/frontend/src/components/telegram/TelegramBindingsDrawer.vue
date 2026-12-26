@@ -3,7 +3,7 @@
     :model-value="Boolean(bot)"
     :title="t('telegramCenter.bindings.drawerTitle')"
     :subtitle="bot ? t('telegramCenter.bindings.drawerSubtitle', { name: bot.name }) : ''"
-    size="lg"
+    size="md"
     :prevent-close="mutating"
     data-testid="telegram-bindings-drawer"
     @update:model-value="handleOpenUpdate"
@@ -21,30 +21,29 @@
         {{ feedback.message }}
       </BaseCallout>
 
-      <!-- Section 1: One-Click Pairing Wizard -->
       <section class="tg-bindings__section" data-testid="telegram-pairing-section">
         <div class="tg-bindings__section-head">
-          <div>
-            <h4 class="tg-bindings__title">{{ t('telegramCenter.bindings.pairingTitle') }}</h4>
-            <p class="tg-bindings__desc">{{ t('telegramCenter.bindings.pairingDesc') }}</p>
-          </div>
+          <h3 class="tg-bindings__title">
+            {{ claimedCodes.length ? t('telegramCenter.bindings.pendingTitle') + ' · ' + claimedCodes.length : t('telegramCenter.bindings.pairingTitle') }}
+          </h3>
           <div class="tg-bindings__head-actions">
             <BaseButton
               variant="ghost"
               size="sm"
               :loading="loading"
+              :aria-label="t('telegramCenter.bindings.refreshBtn')"
+              :title="t('telegramCenter.bindings.refreshBtn')"
               data-testid="telegram-bindings-refresh-btn"
               :disabled="mutating"
               @click="loadAll()"
             >
-              <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
-              <span>{{ t('telegramCenter.bindings.refreshBtn') }}</span>
+              <span v-if="!loading" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
             </BaseButton>
             <BaseButton
               variant="primary"
               size="sm"
               :loading="generatingCode"
-              :disabled="mutating || loading || pendingCodes.length + claimedCodes.length >= 5"
+              :disabled="mutating || loading || atLimit || Boolean(loadError)"
               data-testid="telegram-generate-pairing-btn"
               @click="handleGenerateCode"
             >
@@ -54,44 +53,20 @@
           </div>
         </div>
 
-        <!-- Active pending codes -->
-        <div v-if="pendingCodes.length" class="tg-pairing-box">
-          <span class="tg-pairing-box__label">{{ t('telegramCenter.bindings.activeCodesTitle') }}</span>
-          <div class="tg-pairing-list">
-            <div
-              v-for="item in pendingCodes"
-              :key="item.code"
-              class="tg-pairing-code-card"
-              data-testid="telegram-pairing-code-item"
-            >
-              <div class="tg-pairing-code-card__meta">
-                <span class="tg-pairing-code-card__expiry">
-                  {{ t('telegramCenter.bindings.codeExpiresAt', { time: formatTelegramDateTime(item.expires_at, locale) }) }}
-                </span>
-              </div>
-              <CopyField
-                :value="item.bind_command || `/bind ${item.code}`"
-                :label="t('telegramCenter.bindings.bindCommandLabel')"
-                @error="feedback = { ok: false, message: t('telegramCenter.bindings.copyFailed') }"
-              />
-            </div>
-          </div>
-        </div>
-
-        <!-- Claimed requests waiting for approval -->
+        <p v-if="loadError" class="tg-bindings__error" role="alert" data-testid="telegram-bindings-error">
+          {{ loadError }}
+          <BaseButton size="sm" variant="ghost" :disabled="mutating || loading" @click="loadAll()">{{ t('common.retry') }}</BaseButton>
+        </p>
+        <p v-else-if="atLimit" class="tg-bindings__muted">{{ t('telegramCenter.bindings.codeLimit') }}</p>
+        <p v-else-if="!claimedCodes.length && !pendingCodes.length && !loading" class="tg-bindings__desc">
+          {{ t('telegramCenter.bindings.pairingDesc') }}
+        </p>
         <p v-if="expired" class="tg-bindings__muted" role="status">{{ t('telegramCenter.bindings.expired') }}</p>
         <div v-if="claimedCodes.length" class="tg-pairing-box" data-testid="telegram-claimed-pairings">
-          <div class="tg-pairing-box__head">
-            <span class="tg-pairing-box__label">{{ t('telegramCenter.bindings.pendingTitle') }}</span>
-            <BaseBadge v-if="claimedCodes.length" tone="warning" size="sm">
-              {{ claimedCodes.length }}
-            </BaseBadge>
-          </div>
-
           <div class="tg-claimed-list">
             <article
               v-for="item in claimedCodes"
-              :key="item.code"
+              :key="claimKey(item)"
               class="tg-claimed-card"
               data-testid="telegram-claimed-card"
             >
@@ -100,9 +75,9 @@
                   <strong class="tg-claimed-card__title">
                     {{ item.claimed_chat_title || item.claimed_username || item.claimed_chat_id }}
                   </strong>
-                  <BaseBadge tone="neutral" size="sm">
+                  <span class="tg-bindings__muted">
                     {{ chatTypeLabel(item.claimed_chat_type) }}
-                  </BaseBadge>
+                  </span>
                 </div>
                 <span class="tg-claimed-card__sub">
                   {{
@@ -131,7 +106,7 @@
                   variant="primary"
                   size="sm"
                   :loading="actingCode === item.code && actingKind === 'approve'"
-                  :disabled="mutating || !canApprove(item)"
+                  :disabled="mutating || loading || Boolean(loadError) || !canApprove(item)"
                   data-testid="telegram-approve-pairing-btn"
                   @click="handleApprove(item)"
                 >
@@ -142,7 +117,7 @@
                   variant="ghost"
                   size="sm"
                   :loading="actingCode === item.code && actingKind === 'reject'"
-                  :disabled="mutating"
+                  :disabled="mutating || loading || Boolean(loadError)"
                   data-testid="telegram-reject-pairing-btn"
                   @click="handleReject(item)"
                 >
@@ -153,18 +128,37 @@
             </article>
           </div>
         </div>
+        <div v-if="pendingCodes.length" ref="codeList" class="tg-pairing-box">
+          <p class="tg-bindings__desc">{{ t('telegramCenter.bindings.pairingDesc') }}</p>
+          <div class="tg-pairing-list">
+            <div
+              v-for="item in pendingCodes"
+              :key="item.code"
+              class="tg-pairing-code-card"
+              data-testid="telegram-pairing-code-item"
+            >
+              <div class="tg-pairing-code-card__meta">
+                <span class="tg-pairing-code-card__expiry">
+                  {{ t('telegramCenter.bindings.codeExpiresAt', { time: formatTelegramDateTime(item.expires_at, locale) }) }}
+                </span>
+              </div>
+              <CopyField
+                :value="item.bind_command || `/bind ${item.code}`"
+                :label="t('telegramCenter.bindings.bindCommandLabel')"
+                @error="feedback = { ok: false, message: t('telegramCenter.bindings.copyFailed') }"
+              />
+            </div>
+          </div>
+        </div>
       </section>
 
-      <!-- Section 2: Authorized Chat Whitelist -->
       <section class="tg-bindings__section" data-testid="telegram-whitelist-section">
         <div class="tg-bindings__section-head">
-          <div>
-            <h4 class="tg-bindings__title">{{ t('telegramCenter.bindings.whitelistTitle') }}</h4>
-            <p class="tg-bindings__desc">{{ t('telegramCenter.bindings.whitelistDesc') }}</p>
-          </div>
+          <h3 class="tg-bindings__title">{{ t('telegramCenter.bindings.whitelistTitle') }}</h3>
           <BaseButton
-            variant="secondary"
+            variant="ghost"
             size="sm"
+            :aria-expanded="showManualForm"
             data-testid="telegram-manual-binding-toggle"
             :disabled="mutating"
             @click="toggleManualForm"
@@ -174,10 +168,11 @@
           </BaseButton>
         </div>
 
-        <!-- Manual Create / Edit Form -->
         <form
           v-if="showManualForm"
+          ref="manualFormEl"
           class="tg-manual-form"
+          novalidate
           data-testid="telegram-manual-binding-form"
           @submit.prevent="submitManualBinding"
         >
@@ -226,6 +221,7 @@
             test-prefix="telegram-binding"
           />
 
+          <p v-if="manualError" class="tg-bindings__error" role="alert">{{ manualError }}</p>
           <div class="tg-manual-form__bottom">
             <BaseSwitch
               v-model="manualForm.enabled"
@@ -264,16 +260,14 @@
             <div class="tg-binding-row__main">
               <div class="tg-binding-row__head">
                 <strong class="tg-binding-row__title">{{ item.chat_title || item.chat_id }}</strong>
-                <BaseBadge tone="neutral" size="sm">{{ chatTypeLabel(item.chat_type) }}</BaseBadge>
-                <BaseBadge :tone="item.role === 'operator' ? 'warning' : 'primary'" size="sm">
-                  {{ item.role === 'operator' ? t('telegramCenter.bindings.roles.operator') : t('telegramCenter.bindings.roles.readonly') }}
-                </BaseBadge>
-                <BaseBadge :tone="item.enabled ? 'success' : 'neutral'" dot size="sm">
-                  {{ item.enabled ? t('common.enabled') : t('common.disabled') }}
-                </BaseBadge>
+                <span class="tg-bindings__muted" :class="{ 'tg-binding-row__operator': item.role === 'operator' }">
+                  {{ t(item.role === 'operator' ? 'telegramCenter.bindings.roles.operator' : 'telegramCenter.bindings.roles.readonly') }}
+                </span>
+                <span v-if="!item.enabled" class="tg-bindings__muted">{{ t('common.disabled') }}</span>
               </div>
               <div class="tg-binding-row__meta">
-                <code>{{ item.chat_id }}</code>
+                <span>{{ chatTypeLabel(item.chat_type) }}</span>
+                <code v-if="item.chat_title">{{ item.chat_id }}</code>
                 <span v-if="item.chat_type !== 'private' && item.role === 'operator'">
                   {{ t('telegramCenter.bindings.allowedUsersCount', { count: item.allowed_user_ids?.length || 0 }) }}
                 </span>
@@ -297,7 +291,7 @@
                 class="tg-binding-row__delete"
                 data-testid="telegram-binding-delete-btn"
                 :disabled="mutating"
-                @click="deletingBinding = item"
+                @click="openDelete(item)"
               >
                 <span class="i-ph-trash" aria-hidden="true"></span>
                 <span>{{ t('telegramCenter.bindings.deleteBtn') }}</span>
@@ -305,11 +299,12 @@
             </div>
           </article>
         </div>
-        <EmptyState v-else :title="t('telegramCenter.bindings.whitelistEmpty')" description="" compact />
+        <p v-else-if="!showManualForm && !loadError" class="tg-bindings__muted">{{ t('telegramCenter.bindings.whitelistEmpty') }}</p>
       </section>
     </div>
 
     <ConfirmDialog
+      :error="deleteError"
       :model-value="Boolean(deletingBinding)"
       :title="t('telegramCenter.bindings.deleteConfirmTitle')"
       :message="t('telegramCenter.bindings.deleteConfirmMessage', { name: deletingBinding?.chat_title || deletingBinding?.chat_id })"
@@ -324,7 +319,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
   approveTelegramPairingCode,
   createTelegramBinding,
@@ -337,7 +332,6 @@ import {
 } from '../../api/telegram'
 import TelegramPermissions from './TelegramPermissions.vue'
 import {
-  BaseBadge,
   BaseButton,
   BaseCallout,
   BaseDrawer,
@@ -347,7 +341,6 @@ import {
   BaseSwitch,
   ConfirmDialog,
   CopyField,
-  EmptyState,
   SkeletonList
 } from '../base'
 import { useI18n } from '../../i18n'
@@ -373,8 +366,14 @@ const feedback = ref(null)
 const generatingCode = ref(false)
 const actingCode = ref('')
 const actingKind = ref('')
-const approvalDrafts = reactive({})
+const approvalDrafts = reactive(Object.create(null))
 const expired = ref(false)
+const loadError = ref('')
+const manualError = ref('')
+const deleteError = ref('')
+const manualFormEl = ref(null)
+const codeList = ref(null)
+const atLimit = computed(() => pairingCodes.value.length >= 5)
 
 const showManualForm = ref(false)
 const editingBinding = ref(null)
@@ -412,17 +411,23 @@ function canApprove(item) {
     (draft.role !== 'operator' || item.claimed_chat_type === 'private' || validOperators(draft.allowed_user_ids))
 }
 
+function claimKey(item) {
+  return JSON.stringify([item.code, item.claimed_chat_id, item.claimed_chat_type, item.claimed_user_id])
+}
+
 function updateCodes(list) {
   const previous = [...pendingCodes.value, ...claimedCodes.value]
   const active = list.filter((item) => ['pending', 'claimed'].includes(item.status) && Date.parse(item.expires_at) > Date.now())
   expired.value ||= previous.some((old) => Date.parse(old.expires_at) <= Date.now() ||
     list.some((item) => item.code === old.code && item.status === 'expired'))
   for (const code of Object.keys(approvalDrafts)) {
-    if (!active.some((item) => item.code === code)) delete approvalDrafts[code]
+    const claim = active.find(item => item.code === code && item.status === 'claimed')
+    if (!claim || approvalDrafts[code].identity !== claimKey(claim)) delete approvalDrafts[code]
   }
   for (const item of active) {
     if (item.status !== 'claimed') continue
     approvalDrafts[item.code] ||= {
+      identity: claimKey(item),
       role: 'readonly',
       allowed_user_ids: item.claimed_user_id ? [item.claimed_user_id] : [],
       pending: false
@@ -446,12 +451,13 @@ async function loadAll(background = false) {
       fetchTelegramPairingCodes(botId)
     ])
     if (request !== sequence) return
+    loadError.value = ''
     bindings.value = bindingList
     const previous = claimedCodes.value.length
     updateCodes(codeList)
     if (background && previous !== claimedCodes.value.length) emit('changed')
   } catch (err) {
-    if (request === sequence) feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    if (request === sequence) loadError.value = err?.message || t('telegramCenter.feedback.actionFailed')
   } finally {
     if (background) polling = false
     else if (request === sequence) loading.value = false
@@ -463,6 +469,9 @@ watch(
   (botId, _, onCleanup) => {
     feedback.value = null
     expired.value = false
+    manualError.value = ''
+    loadError.value = ''
+    deleteError.value = ''
     showManualForm.value = false
     editingBinding.value = null
     deletingBinding.value = null
@@ -473,7 +482,9 @@ watch(
     loadAll()
     const timer = setInterval(() => {
       if (!pairingCodes.value.length || mutating.value || loading.value) return
+      const previousClaimCount = claimedCodes.value.length
       updateCodes(pairingCodes.value)
+      if (previousClaimCount !== claimedCodes.value.length) emit('changed')
       if (!polling && !document.hidden && pairingCodes.value.length) loadAll(true)
     }, 3000)
     onCleanup(() => {
@@ -489,7 +500,7 @@ function handleOpenUpdate(open) {
 }
 
 async function handleGenerateCode() {
-  if (!props.bot?.id || mutating.value) return
+  if (!props.bot?.id || mutating.value || loading.value || loadError.value || atLimit.value) return
   generatingCode.value = true
   feedback.value = null
   try {
@@ -497,6 +508,8 @@ async function handleGenerateCode() {
     expired.value = false
     if (code?.code) updateCodes([code, ...pairingCodes.value.filter((item) => item.code !== code.code)])
     await loadAll()
+    await nextTick()
+    codeList.value?.scrollIntoView?.({ block: 'nearest' })
     emit('changed')
   } catch (err) {
     feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
@@ -506,7 +519,7 @@ async function handleGenerateCode() {
 }
 
 async function handleApprove(item) {
-  if (!props.bot?.id || mutating.value || !canApprove(item)) return
+  if (!props.bot?.id || mutating.value || loading.value || loadError.value || !canApprove(item)) return
   if (Date.parse(item.expires_at) <= Date.now()) {
     updateCodes(pairingCodes.value)
     return
@@ -539,7 +552,11 @@ async function handleApprove(item) {
 }
 
 async function handleReject(item) {
-  if (!props.bot?.id || mutating.value) return
+  if (!props.bot?.id || mutating.value || loading.value || loadError.value) return
+  if (Date.parse(item.expires_at) <= Date.now()) {
+    updateCodes(pairingCodes.value)
+    return
+  }
   actingCode.value = item.code
   actingKind.value = 'reject'
   feedback.value = null
@@ -556,6 +573,14 @@ async function handleReject(item) {
   }
 }
 
+function focusManualForm() {
+  manualError.value = ''
+  nextTick(() => {
+    manualFormEl.value?.scrollIntoView?.({ block: 'nearest' })
+    manualFormEl.value?.querySelector('input:not(:disabled)')?.focus({ preventScroll: true })
+  })
+}
+
 function toggleManualForm() {
   if (showManualForm.value) {
     closeManualForm()
@@ -563,6 +588,7 @@ function toggleManualForm() {
     editingBinding.value = null
     Object.assign(manualForm, createBindingFormState(null))
     showManualForm.value = true
+    focusManualForm()
   }
 }
 
@@ -575,15 +601,18 @@ function startEditBinding(item) {
   editingBinding.value = item
   Object.assign(manualForm, createBindingFormState(item))
   showManualForm.value = true
+  focusManualForm()
 }
 
 async function submitManualBinding() {
   if (!props.bot?.id || mutating.value || manualForm.pending) return
   const { error, payload } = buildBindingPayload(manualForm, { t })
   if (error) {
-    feedback.value = { ok: false, message: error }
+    manualError.value = error
+    if (error === t('telegramCenter.bindings.chatIdRequired')) manualFormEl.value?.querySelector('input')?.focus()
     return
   }
+  manualError.value = ''
   savingBinding.value = true
   feedback.value = null
   try {
@@ -597,14 +626,20 @@ async function submitManualBinding() {
     await loadAll()
     emit('changed')
   } catch (err) {
-    feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    manualError.value = err?.message || t('telegramCenter.feedback.actionFailed')
   } finally {
     savingBinding.value = false
   }
 }
 
+function openDelete(item) {
+  deleteError.value = ''
+  deletingBinding.value = item
+}
+
 async function executeDeleteBinding() {
   if (!props.bot?.id || !deletingBinding.value || mutating.value) return
+  deleteError.value = ''
   deletingInFlight.value = true
   feedback.value = null
   try {
@@ -614,7 +649,7 @@ async function executeDeleteBinding() {
     await loadAll()
     emit('changed')
   } catch (err) {
-    feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    deleteError.value = err?.message || t('telegramCenter.feedback.actionFailed')
   } finally {
     deletingInFlight.value = false
   }
@@ -622,243 +657,98 @@ async function executeDeleteBinding() {
 </script>
 
 <style scoped>
-.tg-bindings {
-  overflow-wrap: anywhere;
-  grid-template-columns: minmax(0, 1fr);
-  display: grid;
-  gap: var(--space-5);
-}
-
-.tg-bindings__section {
-  display: grid;
-  gap: var(--space-3);
-  padding-bottom: var(--space-5);
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.tg-bindings__section:last-of-type {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.tg-bindings__section-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.tg-bindings__head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.tg-bindings__title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.tg-bindings__desc {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.5;
-}
-
-.tg-bindings__muted {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.tg-pairing-box {
-  display: grid;
-  gap: var(--space-2-5);
-}
-
-.tg-pairing-box__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.tg-pairing-box__label {
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
-}
-
+.tg-bindings,
+.tg-bindings__section,
+.tg-claimed-card,
+.tg-pairing-box,
 .tg-pairing-list,
 .tg-claimed-list,
-.tg-whitelist-list {
-  display: grid;
-  gap: var(--space-2-5);
-}
-
+.tg-manual-form,
 .tg-pairing-code-card {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-}
-
-.tg-pairing-code-card__meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.tg-pairing-code-card__expiry {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.tg-claimed-card {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-warning-border);
-}
-
-.tg-claimed-card__header {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.tg-claimed-card__identity {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.tg-claimed-card__title {
-  font-size: var(--text-sm);
-  color: var(--color-text-primary);
-}
-
-.tg-claimed-card__sub {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.tg-manual-form__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.tg-claimed-card__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.tg-manual-form {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
-}
-
-.tg-manual-form__title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.tg-manual-form__bottom {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.tg-manual-form__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.tg-binding-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  flex-wrap: wrap;
-}
-
-.tg-binding-row--disabled {
-  opacity: 0.72;
-  background: var(--color-bg-subtle);
-}
-
-.tg-binding-row__main {
-  display: grid;
-  gap: var(--space-1);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
   min-width: 0;
-  flex: 1;
 }
 
-.tg-binding-row__head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.tg-binding-row__title {
+.tg-bindings {
+  gap: var(--space-5);
   font-size: var(--text-sm);
-  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
 }
 
-.tg-binding-row__meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+.tg-bindings__section + .tg-bindings__section,
+.tg-claimed-card + .tg-claimed-card,
+.tg-binding-row + .tg-binding-row {
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-4);
 }
 
-.tg-binding-row__meta code {
-  font-family: var(--font-mono);
-  color: var(--color-text-secondary);
-}
-
+.tg-bindings__section-head,
+.tg-bindings__head-actions,
+.tg-claimed-card__identity,
+.tg-claimed-card__actions,
+.tg-manual-form__bottom,
+.tg-manual-form__actions,
+.tg-binding-row,
+.tg-binding-row__head,
+.tg-binding-row__meta,
 .tg-binding-row__actions {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
-.tg-binding-row__delete {
-  color: var(--color-danger-text);
+.tg-bindings__section-head,
+.tg-manual-form__bottom,
+.tg-binding-row { justify-content: space-between; }
+.tg-bindings__head-actions { gap: var(--space-1); }
+.tg-bindings__title,
+.tg-manual-form__title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
 }
 
-@media (max-width: 640px) {
-  .tg-manual-form__grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.tg-claimed-card__title,
+.tg-binding-row__title { font-weight: var(--font-semibold); }
+
+.tg-bindings__desc,
+.tg-bindings__muted,
+.tg-claimed-card__sub,
+.tg-pairing-code-card__expiry,
+.tg-binding-row__meta {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.65;
+}
+
+.tg-claimed-card__sub,
+.tg-binding-row__meta { display: flex; margin-top: var(--space-1); }
+.tg-bindings__error,
+.tg-binding-row__delete { margin: 0; color: var(--color-danger-text); }
+.tg-binding-row__operator { color: var(--color-warning-text); }
+.tg-pairing-box { gap: var(--space-2); }
+.tg-pairing-code-card { gap: var(--space-1); }
+.tg-manual-form__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: var(--space-3);
+}
+
+.tg-manual-form__grid > :last-child { grid-column: 1 / -1; }
+.tg-binding-row { padding-bottom: var(--space-4); }
+.tg-binding-row:last-child { padding-bottom: 0; }
+.tg-binding-row__main { min-width: 0; flex: 1 1 12rem; }
+.tg-binding-row__actions { gap: 0; }
+.tg-binding-row--disabled .tg-binding-row__title { color: var(--color-text-secondary); }
+
+@media (max-width: 460px) {
+  .tg-manual-form__grid { grid-template-columns: minmax(0, 1fr); }
+  .tg-bindings__title { font-size: var(--text-sm); }
+  .tg-bindings__section-head { gap: var(--space-1); }
 }
 </style>

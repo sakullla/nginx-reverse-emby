@@ -87,6 +87,11 @@ const AUDIT_DANGER_STATUSES = new Set([
   'unhealthy'
 ])
 
+export function auditStatusLabel(status, translate = i18nTranslate) {
+  const value = String(status || '').trim().toLowerCase()
+  return AUDIT_STATUS_KEYS.includes(value) ? translate('mcpCenter.audit.statuses.' + value) : (value || '—')
+}
+
 export function auditStatusTone(status) {
   const value = String(status || '').trim().toLowerCase()
   if (AUDIT_SUCCESS_STATUSES.has(value)) return 'success'
@@ -195,22 +200,24 @@ function isSubset(values, allowed) {
   return (values || []).every((item) => set.has(item))
 }
 
-export function isGrantNarrowing(nextGrant, existingClient) {
-  if (!existingClient) return true
-  if (!isSubset(nextGrant.actions, existingClient.actions || [])) return false
-  if (existingClient.resource_scope === 'selected' && nextGrant.resource_scope !== 'selected') return false
+function expandedField(nextGrant, existingClient) {
+  if (!existingClient) return ''
+  if (!isSubset(nextGrant.actions, existingClient.actions || [])) return 'actions'
+  if (existingClient.resource_scope === 'selected' && nextGrant.resource_scope !== 'selected') return 'scope'
   for (const key of SCOPE_KEYS) {
     const previous = existingClient[key] || []
     const selected = nextGrant[key] || []
-    if (previous.length && (!selected.length || !isSubset(selected, previous))) return false
+    if (previous.length && (!selected.length || !isSubset(selected, previous))) return key
   }
-  if (nextGrant.requests_per_minute > (existingClient.requests_per_minute || 60)) return false
-  if (nextGrant.max_diagnostics > (existingClient.max_diagnostics || 2)) return false
-  if (existingClient.expires_at) {
-    if (!nextGrant.expires_at) return false
-    if (new Date(nextGrant.expires_at) > new Date(existingClient.expires_at)) return false
-  }
-  return true
+  if (nextGrant.requests_per_minute > (existingClient.requests_per_minute || 60)) return 'rpm'
+  if (nextGrant.max_diagnostics > (existingClient.max_diagnostics || 2)) return 'diagnostics'
+  if (existingClient.expires_at &&
+    (!nextGrant.expires_at || new Date(nextGrant.expires_at) > new Date(existingClient.expires_at))) return 'expiry'
+  return ''
+}
+
+export function isGrantNarrowing(nextGrant, existingClient) {
+  return !expandedField(nextGrant, existingClient)
 }
 
 function resolveValidationMessage(key, params, translatorOrEn) {
@@ -228,25 +235,28 @@ function resolveValidationMessage(key, params, translatorOrEn) {
   return i18nTranslate(`mcpCenter.grant.validation.${key}`, params)
 }
 
+export function grantProblem(g, existingClient, customExpiry = false) {
+  if (!g.name) return { field: 'name', key: 'nameRequired' }
+  if (!g.actions.length) return { field: 'actions', key: 'actionRequired' }
+  if (!['selected', 'all'].includes(g.resource_scope)) return { field: 'scope', key: 'scopeRequired' }
+  if (g.resource_scope === 'selected' && !g.service_ids.length && !g.agent_ids.length) {
+    return { field: 'service_ids', key: 'scopeRequired' }
+  }
+  if (g.service_ids.some(id => !Number.isSafeInteger(id) || id < 1)) return { field: 'service_ids', key: 'serviceIdsPositive' }
+  if (g.service_ids.length && g.actions.includes('create')) return { field: 'actions', key: 'pinnedCreate' }
+  if ((customExpiry && !g.expires_at) || (g.expires_at && new Date(g.expires_at) <= new Date())) {
+    return { field: 'expiry', key: 'futureExpiry' }
+  }
+  for (const [field, limit, max] of [['rpm', g.requests_per_minute, 6000], ['diagnostics', g.max_diagnostics, 16]]) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > max) return { field, key: 'limitsRange' }
+  }
+  const expanded = expandedField(g, existingClient)
+  return expanded ? { field: expanded, key: 'cannotExpand' } : null
+}
+
 export function validateGrant(g, translatorOrEn, existingClient = null) {
-  const msg = (key, params) => resolveValidationMessage(key, params, translatorOrEn)
-  if (!g.name || !g.actions.length) return msg('nameAndAction')
-  if (!['selected', 'all'].includes(g.resource_scope)) return msg('scopeRequired')
-  if (g.resource_scope === 'selected' && !g.service_ids.length && !g.agent_ids.length) return msg('scopeRequired')
-  if (g.service_ids.some((id) => !Number.isSafeInteger(id) || id < 1)) return msg('serviceIdsPositive')
-  if (g.service_ids.length && g.actions.includes('create')) return msg('pinnedCreate')
-  if (g.expires_at && new Date(g.expires_at) <= new Date()) return msg('futureExpiry')
-  if (
-    ![g.requests_per_minute, g.max_diagnostics].every((n) => Number.isInteger(n) && n > 0) ||
-    g.requests_per_minute > 6000 ||
-    g.max_diagnostics > 16
-  ) {
-    return msg('limitsRange')
-  }
-  if (existingClient && !isGrantNarrowing(g, existingClient)) {
-    return msg('cannotExpand')
-  }
-  return ''
+  const issue = grantProblem(g, existingClient)
+  return issue ? resolveValidationMessage(issue.key, null, translatorOrEn) : ''
 }
 
 export function classifyToolCategory(tool) {

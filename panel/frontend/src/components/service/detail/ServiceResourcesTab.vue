@@ -1,6 +1,7 @@
 <template>
   <div class="svc-resources" data-testid="service-resources-tab">
     <WorkbenchSection
+      flat
       section-id="related-resources"
       data-test="diagnostics-resources-section"
       data-testid="diagnostics-resources-section"
@@ -11,10 +12,6 @@
       :error-text="resourceAlertText"
       @update:model-value="handleToggle"
     >
-      <template #icon>
-        <span class="i-ph-stack" aria-hidden="true"></span>
-      </template>
-
       <div class="svc-resources__body">
         <!-- Nodes -->
         <section class="svc-resources__group" data-testid="resources-nodes-section">
@@ -31,15 +28,11 @@
                   {{ node.name }}
                 </RouterLink>
                 <div class="svc-resources__badges">
-                  <BaseBadge v-for="role in node.roles" :key="role" tone="neutral" size="sm">
-                    {{ roleLabel(role) }}
-                  </BaseBadge>
-                  <BaseBadge v-if="node.needsUpgrade" tone="warning" size="sm">
-                    {{ t('serviceCenter.nodeState.needsUpgrade') }}
-                  </BaseBadge>
+                  <span v-if="node.roles.length">{{ node.roles.map(roleLabel).join(' · ') }}</span>
+                  <span v-if="node.needsUpgrade" data-tone="warning">{{ t('serviceCenter.nodeState.needsUpgrade') }}</span>
                 </div>
               </div>
-              <StatusPill :status="node.online ? 'online' : 'offline'" :label="node.online ? t('common.online') : t('common.offline')" size="sm" />
+              <StatusPill v-if="node.online !== null" :status="node.online ? 'online' : 'offline'" :label="node.online ? t('common.online') : t('common.offline')" size="sm" />
             </div>
           </div>
         </section>
@@ -59,7 +52,7 @@
                 {{ certInfo.detail }}
               </span>
             </div>
-            <BaseBadge :tone="certInfo.tone" size="sm">{{ certInfo.label }}</BaseBadge>
+            <span class="svc-resources__status" :data-tone="certInfo.tone">{{ certInfo.label }}</span>
           </div>
         </section>
 
@@ -98,12 +91,12 @@
                 </div>
               </div>
               <div class="svc-resources__badges">
-                <BaseBadge v-if="item.managed" tone="primary" size="sm">
+                <span v-if="item.managed">
                   {{ t('serviceCenter.resources.managedByService') }}
-                </BaseBadge>
-                <BaseBadge v-if="!item.managed || item.shared" tone="neutral" size="sm">
+                </span>
+                <span v-if="!item.managed || item.shared">
                   {{ t('serviceCenter.resources.sharedListener') }}
-                </BaseBadge>
+                </span>
               </div>
             </div>
           </div>
@@ -121,7 +114,7 @@
             </div>
             <div v-if="egressProfile" class="svc-resources__row">
               <strong class="svc-resources__label">{{ egressProfile.name }}</strong>
-              <BaseBadge tone="neutral" size="sm" mono>#{{ egressProfile.id }}</BaseBadge>
+              <span v-if="egressProfile.name !== '#' + egressProfile.id" class="svc-resources__sub">#{{ egressProfile.id }}</span>
             </div>
             <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.egressDirect') }}</p>
           </section>
@@ -135,7 +128,6 @@
             </div>
             <div v-if="policyId" class="svc-resources__row">
               <code class="svc-resources__mono">{{ policyId }}</code>
-              <BaseBadge tone="primary" size="sm">{{ t('serviceCenter.resources.policyBound') }}</BaseBadge>
             </div>
             <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.noPolicy') }}</p>
           </section>
@@ -148,7 +140,7 @@
           </div>
           <div class="svc-resources__links-row">
             <BaseButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               :to="{ path: '/logs', query: { service_id: String(service.id), ...timeContext } }"
               data-testid="resources-logs-link"
@@ -156,7 +148,7 @@
               {{ t('serviceCenter.links.viewAccessLogs') }}
             </BaseButton>
             <BaseButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               :to="{ path: '/notifications', query: { service_id: String(service.id), ...timeContext } }"
               data-testid="resources-alerts-link"
@@ -164,7 +156,7 @@
               {{ t('serviceCenter.links.viewAlerts') }}
             </BaseButton>
             <BaseButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               :to="{ path: '/settings', query: { tab: 'mcp' } }"
               data-testid="resources-mcp-link"
@@ -181,7 +173,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseBadge, BaseButton, StatusPill, WorkbenchSection } from '../../base'
+import { BaseButton, StatusPill, WorkbenchSection } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
   serviceAgentRoute,
@@ -212,7 +204,7 @@ const nodeItems = computed(() => {
       agent_id: node.agent_id,
       name: node.name || findAgentName(node.agent_id, props.agents),
       roles: Array.isArray(node.roles) ? node.roles : [],
-      online: node.online !== false,
+      online: ['offline', 'missing'].includes(node.state) ? false : node.online ?? null,
       needsUpgrade: node.state === 'blocked' || node.blocked === 'needs_upgrade'
     }))
   }
@@ -222,7 +214,7 @@ const nodeItems = computed(() => {
       agent_id: props.service.entry_agent_id,
       name: findAgentName(props.service.entry_agent_id, props.agents),
       roles: ['entry'],
-      online: true,
+      online: null,
       needsUpgrade: false
     })
   }
@@ -235,7 +227,7 @@ const certDomain = computed(() => props.service?.certificate?.domain || props.se
 const resourceIssueCount = computed(() => {
   let count = 0
   for (const node of nodeItems.value) {
-    if (!node.online || node.needsUpgrade) count += 1
+    if (node.online === false || node.needsUpgrade) count += 1
   }
   if (certInfo.value.applicable && (certInfo.value.state === 'error' || certInfo.value.state === 'failed')) {
     count += 1
@@ -359,6 +351,7 @@ function roleLabel(role) {
 .svc-resources__pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: var(--space-4);
   min-width: 0;
 }
@@ -366,15 +359,12 @@ function roleLabel(role) {
 .svc-resources__subblock {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
   min-width: 0;
 }
 
 .svc-resources__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -385,8 +375,6 @@ function roleLabel(role) {
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .svc-resources__manage-link {
@@ -433,6 +421,16 @@ function roleLabel(role) {
   color: var(--color-primary);
   text-decoration: underline;
 }
+
+.svc-resources__status,
+.svc-resources__badges {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.svc-resources [data-tone="success"] { color: var(--color-success-text); }
+.svc-resources [data-tone="danger"] { color: var(--color-danger-text); }
+.svc-resources [data-tone="warning"] { color: var(--color-warning-text); }
 
 .svc-resources__badges,
 .svc-resources__links-row {

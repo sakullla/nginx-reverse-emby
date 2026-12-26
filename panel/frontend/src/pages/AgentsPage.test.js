@@ -23,7 +23,7 @@ vi.mock('vue-router', () => ({
 
 vi.mock('../hooks/useAgents', () => ({
   useUpdateAgent: () => ({ mutateAsync: updateAgentMutateAsync, isPending: ref(false) }),
-  useDeleteAgent: () => ({ mutateAsync: vi.fn(), isPending: ref(false) })
+  useDeleteAgent: () => ({ mutateAsync: apiDeleteAgent, isPending: ref(false) })
 }))
 
 // A tiny in-memory GET /agents (paged mode): filters, counts that ignore the
@@ -169,6 +169,7 @@ describe('AgentsPage header, join and states', () => {
   })
 
   it('opens and closes the shared join modal from the header', async () => {
+    agentsData.value = [{ id: 'local', name: 'Local', is_local: true, status: 'online' }]
     const wrapper = shallowMount(AgentsPage, {
       global: { stubs: { BaseButton: BaseButtonStub, PageHeader: false } }
     })
@@ -300,6 +301,15 @@ describe('AgentsPage list UX', () => {
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   })
 
+  it('counts connected nodes even when sync is pending or failed', async () => {
+    agentsData.value = ['online', 'pending', 'failed', 'offline'].map(status => ({ id: status, name: status, status }))
+    const wrapper = shallowMount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, PageHeader: false } }
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 3 在线')
+  })
+
   it('syncs the search term into the URL query and shows the filtered count', async () => {
     agentsData.value = [
       { id: 'edge-1', name: 'edge-1', status: 'online', last_seen_at: new Date().toISOString() },
@@ -346,11 +356,14 @@ describe('AgentsPage list UX', () => {
     expect(wrapper.findComponent({ name: 'AgentFilterBar' }).props('availableTags')).toEqual(['gone', 'late'])
   })
 
-  it('keeps the search in the filter toolbar even before any agent exists', () => {
+  it('omits unused filters for an empty installation and offers search once a node joins', async () => {
     const wrapper = shallowMount(AgentsPage, {
       global: { stubs: { BaseModal: BaseModalStub, EmptyState: EmptyStateStub } }
     })
 
+    expect(wrapper.findComponent({ name: 'AgentFilterBar' }).exists()).toBe(false)
+    agentsData.value = [{ id: 'local', name: 'Local', is_local: true, status: 'online' }]
+    await nextTick()
     const bar = wrapper.findComponent({ name: 'AgentFilterBar' })
     expect(bar.exists()).toBe(true)
     expect(bar.props('searchQuery')).toBe('')
@@ -662,8 +675,8 @@ describe('AgentsPage bulk actions', () => {
     ])
   })
 
-  it('omits manual push-config controls and supports bulk delete with local-node guard and partial failure summary', async () => {
-    apiDeleteAgent.mockResolvedValue({ ok: true })
+  it('excludes the local node from bulk deletion and retries only failed remote nodes', async () => {
+    apiDeleteAgent.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new Error('节点被占用'))
 
     const wrapper = mount(AgentsPage, {
       global: {
@@ -688,20 +701,52 @@ describe('AgentsPage bulk actions', () => {
     expect(wrapper.find('[data-testid="agents-push-config"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="agents-bulk-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-row-local"] input').element.disabled).toBe(true)
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
-    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 3 项')
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
     expect(wrapper.find('[data-bulk-action="apply"]').exists()).toBe(false)
 
-    // Run bulk delete: local node is guarded and reported as failure
     await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+    const dialog = wrapper.findAllComponents({ name: 'DeleteConfirmDialog' }).find(item => item.props('show'))
+    expect(dialog.props('name')).toBe('Edge 1, Edge 2')
     await wrapper.get('.delete-stub__confirm').trigger('click')
     await flushPromises()
 
     expect(apiDeleteAgent).toHaveBeenCalledTimes(2)
     expect(apiDeleteAgent).not.toHaveBeenCalledWith('local')
     expect(refetchAgents).toHaveBeenCalled()
-    expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 2 项，失败 1 项：本地主控节点不能删除')
+    expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 1 项，失败 1 项：节点被占用')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+    expect(wrapper.get('[data-testid="agent-row-edge-2"] input').element.checked).toBe(true)
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+    expect(apiDeleteAgent).toHaveBeenCalledTimes(3)
+    expect(apiDeleteAgent).toHaveBeenLastCalledWith('edge-2')
+    expect(wrapper.find('.delete-stub').exists()).toBe(false)
+    expect(wrapper.find('.bulk-action-bar').exists()).toBe(false)
+  })
+
+  it('keeps the single delete dialog open with the same target on failure and prevents duplicate requests', async () => {
+    apiDeleteAgent.mockRejectedValueOnce(new Error('节点被占用'))
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { OperationStatusList: true, BaseModal: BaseModalStub, teleport: true } }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agent-row-local"] [data-testid="agent-row-actions"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="agent-row-edge-1"] [data-testid="agent-row-actions"] button').trigger('click')
+    await wrapper.get('[data-testid="base-action-menu-item-delete"]').trigger('click')
+    const confirm = wrapper.get('.delete-dialog__btn--confirm')
+    confirm.element.click()
+    confirm.element.click()
+    await flushPromises()
+    expect(apiDeleteAgent).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.delete-dialog__error').text()).toContain('节点被占用')
+    expect(wrapper.get('.delete-dialog__highlight').text()).toBe('Edge 1')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(apiDeleteAgent.mock.calls).toEqual([['edge-1'], ['edge-1']])
+    expect(wrapper.find('.delete-dialog').exists()).toBe(false)
+    wrapper.unmount()
   })
 })
 

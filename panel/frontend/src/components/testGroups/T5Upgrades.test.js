@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { RouterLink } from 'vue-router'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentDetailSystemTab from '../agent/detail/AgentDetailSystemTab.vue'
 import PluginDeployModal from '../plugins/PluginDeployModal.vue'
@@ -119,6 +120,7 @@ afterEach(() => {
 describe('Windows capability boundaries & plugin sandbox gating', () => {
   it('shows Windows process sandbox limitation in AgentDetailSystemTab for Windows nodes only', () => {
     const win = mount(AgentDetailSystemTab, {
+      global: { components: { RouterLink } },
       props: {
         agentId: 'win-1',
         agent: { id: 'win-1', name: 'Win Node', platform: 'windows/amd64', runtime_package_platform: 'windows' }
@@ -129,6 +131,7 @@ describe('Windows capability boundaries & plugin sandbox gating', () => {
     expect(win.get('[data-testid="detail-system-capabilities"]').text()).toContain('仅支持 Linux')
 
     const linux = mount(AgentDetailSystemTab, {
+      global: { components: { RouterLink } },
       props: {
         agentId: 'lin-1',
         agent: { id: 'lin-1', name: 'Linux Node', platform: 'linux/amd64', runtime_package_platform: 'linux' }
@@ -304,7 +307,7 @@ describe('Service overview transport/RTT/weak-network hint & diagnostics one-cli
         },
         agents: [{ id: 'edge-1', name: 'Edge HK', status: 'online' }]
       },
-      global: { plugins: [[VueQueryPlugin, { queryClient: qc }]] }
+      global: { components: { RouterLink }, plugins: [[VueQueryPlugin, { queryClient: qc }]] }
     })
     mounted.push(wrapper)
 
@@ -447,6 +450,7 @@ describe('SetupWizardPage & OnboardingChecklist polish', () => {
   it('renders semantic step labels on OnboardingChecklist', () => {
     localStorage.clear()
     const wrapper = mount(OnboardingChecklist, {
+      global: { components: { RouterLink } },
       props: {
         services: [],
         servicesTotal: 0,

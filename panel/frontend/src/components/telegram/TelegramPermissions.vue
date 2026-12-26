@@ -105,24 +105,23 @@ label {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
+  min-height: 36px;
+  padding-inline-end: var(--space-3);
   font-size: var(--text-sm);
-  background: var(--color-bg-surface);
+  line-height: 1.5;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
-.tg-roles label {
-  flex: 1;
-}
+
 input {
   margin: 0;
+  width: 16px;
+  height: 16px;
   accent-color: var(--color-primary);
+  flex: none;
 }
-label.selected {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-}
+
+label.selected { font-weight: var(--font-medium); }
 p {
   margin: 0;
   font-size: var(--text-xs);

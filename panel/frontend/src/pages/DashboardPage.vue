@@ -1,8 +1,23 @@
 <template>
-  <div class="dashboard">
+  <div ref="dashboard" class="dashboard">
     <PageHeader :title="t('overview.title')">
-      <template v-if="attentionServicesTotal > 0" #actions>
-        <BaseButton to="/services/new" data-testid="dashboard-publish-service">
+      <template v-if="detailsVisible" #actions>
+        <span v-if="updatedTime" class="dashboard__updated tabular-nums">
+          {{ t('overview.updated', { time: updatedTime }) }}
+        </span>
+        <BaseButton
+          variant="ghost"
+          class="dashboard__refresh"
+          :title="t('overview.refresh')"
+          :aria-label="t('overview.refresh')"
+          :aria-busy="refreshing"
+          :disabled="refreshing"
+          data-testid="dashboard-refresh"
+          @click="refreshOverview"
+        >
+          <span class="i-ph-arrows-clockwise dashboard__btn-icon" :class="{ 'is-refreshing': refreshing }" aria-hidden="true"></span>
+        </BaseButton>
+        <BaseButton v-if="attentionServicesTotal > 0" to="/services/new" data-testid="dashboard-publish-service">
           <span class="i-ph-plus-bold dashboard__btn-icon" aria-hidden="true"></span>
           <span>{{ t('overview.publishService') }}</span>
         </BaseButton>
@@ -16,44 +31,15 @@
       :online-agent-count="onlineCount"
       :node-issue="nodeIssue"
       :loaded="onboardingLoaded"
+      :refreshing="refreshing"
+      @refresh="refreshOverview"
+      @dismiss="focusDashboardAction"
     />
 
     <!-- No services and the checklist was skipped: keep publishing one click away -->
-    <SectionCard
-      v-if="showEmptyServicesGuide && !nodeIssue"
-      class="dashboard__empty-services"
-      data-testid="dashboard-empty-services"
-    >
-      <EmptyState
-        compact
-        illustration="services"
-        :title="t('overview.emptyServicesTitle')"
-        :description="t('overview.emptyServicesDesc')"
-      >
-        <template #action>
-          <BaseButton
-            :to="{ path: '/services/new', query: { kind: 'web', template: 'webEmby' } }"
-            data-testid="dashboard-empty-add-media"
-          >
-            {{ t('overview.emptyServicesMedia') }}
-          </BaseButton>
-          <BaseButton
-            :to="{ path: '/services/new', query: { kind: 'web' } }"
-            variant="secondary"
-            data-testid="dashboard-empty-add-web"
-          >
-            {{ t('overview.emptyServicesWeb') }}
-          </BaseButton>
-          <BaseButton
-            :to="{ path: '/services/new', query: { kind: 'port' } }"
-            variant="secondary"
-            data-testid="dashboard-empty-add-port"
-          >
-            {{ t('overview.emptyServicesPort') }}
-          </BaseButton>
-        </template>
-      </EmptyState>
-    </SectionCard>
+    <div v-if="showEmptyServicesGuide && !nodeIssue" data-testid="dashboard-empty-services">
+      <QuickLaunchBar first-service />
+    </div>
 
     <BaseButton
       v-else-if="showEmptyServicesGuide"
@@ -71,7 +57,7 @@
       data-testid="dashboard-toggle-details"
       aria-controls="dashboard-details"
       :aria-expanded="showDetails"
-      @click="showDetails = !showDetails"
+      @click="toggleDetails"
     >
       <span class="i-ph-pulse" aria-hidden="true"></span>
       {{ t('overview.onboarding.details') }}
@@ -85,44 +71,63 @@
       <HealthHero
         :state="heroState"
         :attention-count="attentionItems.length"
+        :critical-count="criticalCount"
         :severity="topSeverity(attentionItems)"
         :services="heroServices"
         :nodes="heroNodes"
         :certs="heroCerts"
+        @review="reviewIssues"
+      />
+
+      <div
+        v-if="trafficEnabled || showAttentionList || !nodesSynced"
+        class="dashboard__grid"
+        :class="{
+          'dashboard__grid--split': showAttentionList && trafficEnabled,
+          'dashboard__grid--no-traffic': !trafficEnabled
+        }"
       >
-        <AttentionList
-          v-if="showAttentionList"
-          :items="attentionItems"
-          :loading="attentionLoading"
-          :error="attentionFailed"
-          :retrying="attentionRetrying"
-          @retry="refetchAttention?.()"
+        <div v-if="showAttentionList || !nodesSynced" class="dashboard__operations">
+          <AttentionList
+            v-if="showAttentionList"
+            ref="attentionPanel"
+            :items="attentionItems"
+            :loading="attentionLoading"
+            :error="attentionFailed"
+            :retrying="attentionRetrying"
+            @retry="refetchAttention?.()"
+          />
+
+          <NodeHealthPanel
+            v-if="!nodesSynced"
+            :agents="attentionCandidates"
+            :total="nodeTotal"
+            :attention-total="attentionNodeTotal"
+            :loading="agentsLoading || loadingNodeDetails"
+            :error="agentsLoadError"
+            :error-message="agentsErrorMessage"
+            :retrying="retryingAgents"
+            :pending="Number(counts?.pending) || 0"
+            @retry="retryAgents"
+          />
+        </div>
+
+        <DashboardTrafficModule
+          v-if="trafficEnabled && detailsVisible"
+          ref="trafficPanel"
+          class="dashboard__traffic"
+          :stacked="showAttentionList"
         />
-      </HealthHero>
+      </div>
 
       <!-- Compact 1-click template publishing bar when services exist or checklist was dismissed -->
       <QuickLaunchBar v-if="showQuickLaunch" />
-
-      <!-- Only the nodes that need attention, or a one-line summary -->
-      <NodeHealthPanel
-        :agents="attentionCandidates"
-        :total="nodeTotal"
-        :attention-total="attentionNodeTotal"
-        :loading="agentsLoading"
-        :error="agentsLoadError"
-        :error-message="agentsErrorMessage"
-        :retrying="retryingAgents"
-        @retry="retryAgents"
-      />
-
-      <!-- Secondary: traffic trends and TOP -->
-      <DashboardTrafficModule v-if="trafficEnabled && detailsVisible" class="dashboard__traffic" />
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
 import { useSystemInfo } from '../hooks/useSystemInfo'
@@ -135,9 +140,7 @@ import OnboardingChecklist from '../components/dashboard/OnboardingChecklist.vue
 import QuickLaunchBar from '../components/dashboard/QuickLaunchBar.vue'
 import DashboardTrafficModule from '../components/traffic/DashboardTrafficModule.vue'
 import BaseButton from '../components/base/BaseButton.vue'
-import EmptyState from '../components/base/EmptyState.vue'
 import PageHeader from '../components/base/PageHeader.vue'
-import SectionCard from '../components/base/SectionCard.vue'
 import { agentNeedsUpgrade, buildAttentionItems, topSeverity } from '../components/dashboard/attentionItems'
 import { getAgentSyncStatus } from '../utils/syncStatus'
 import { normalizeOnboardingState, reopenOnboardingChecklist, useOnboardingPreference } from '../components/dashboard/onboardingState'
@@ -149,7 +152,7 @@ import {
   onboardingServicesQueryOptions
 } from '../components/dashboard/fleetQueries'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { hasToken } = useAuthState()
 const authed = computed(() => Boolean(hasToken.value))
 
@@ -176,6 +179,7 @@ const upgradeNodes = useQuery({
 })
 
 const agentsLoading = computed(() => Boolean(fleet.isLoading?.value))
+const loadingNodeDetails = computed(() => failedNodes.isLoading.value || upgradeNodes.isLoading.value)
 const failedPageError = computed(() => counts.value?.failed > 0 && failedNodes.isError.value)
 const upgradePageError = computed(() => counts.value?.upgrade > 0 && upgradeNodes.isError.value)
 const agentsLoadError = computed(() => fleet.isError.value || failedPageError.value || upgradePageError.value)
@@ -228,6 +232,7 @@ const attentionNodeTotal = computed(() => {
 // ---- Attention summary ----
 const {
   data: attentionData,
+  dataUpdatedAt: attentionUpdatedAt,
   isError: attentionIsError,
   isFetching: attentionIsFetching,
   refetch: refetchAttention
@@ -238,6 +243,45 @@ const attentionLoading = computed(() => !attention.value && !attentionFailed.val
 const attentionRetrying = computed(() => Boolean(attentionIsFetching?.value))
 
 const attentionItems = computed(() => buildAttentionItems(attention.value, upgradeAgents.value, { upgradeCount: upgradeTotal.value }))
+const criticalCount = computed(() => attentionItems.value.filter(item => item.severity === 'danger').length)
+const attentionPanel = ref(null)
+const dashboard = ref(null)
+const trafficPanel = ref(null)
+const refreshing = ref(false)
+const updatedTime = computed(() => {
+  const time = attentionUpdatedAt?.value
+  if (!time || !attention.value || attentionFailed.value) return ''
+  return new Date(time).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+})
+
+function reviewIssues() {
+  attentionPanel.value?.reviewAll()
+}
+
+async function focusDashboardAction() {
+  await nextTick()
+  const action = dashboard.value?.querySelector('.dashboard__resume, .quick-launch__card, [data-testid="dashboard-publish-service"]')
+  action?.focus({ preventScroll: true })
+  action?.scrollIntoView?.({ block: 'nearest' })
+}
+
+async function refreshOverview() {
+  if (refreshing.value) return
+  refreshing.value = true
+  const options = { cancelRefetch: false }
+  try {
+    await Promise.allSettled([
+      refetchAttention?.(options),
+      fleet.refetch(options),
+      counts.value?.failed > 0 && failedNodes.refetch(options),
+      counts.value?.upgrade > 0 && upgradeNodes.refetch(options),
+      loadingServiceSample.value && servicesQuery.refetch(options),
+      trafficPanel.value?.refresh?.(options)
+    ])
+  } finally {
+    refreshing.value = false
+  }
+}
 
 // ---- Services (counts from /dashboard/attention) ----
 const serviceSummary = computed(() => attention.value?.services || null)
@@ -250,9 +294,12 @@ const onboardingState = computed(() => normalizeOnboardingState(onboardingPref.v
 
 // The onboarding "access confirmed" step and its links look at one short
 // services page, only while the checklist can still show.
+const loadingServiceSample = computed(() =>
+  authed.value && onboardingState.value.started && !onboardingState.value.dismissed && (attentionServicesTotal.value || 0) > 0
+)
 const servicesQuery = useQuery({
   ...onboardingServicesQueryOptions(),
-  enabled: computed(() => authed.value && onboardingState.value.started && !onboardingState.value.dismissed && (attentionServicesTotal.value || 0) > 0)
+  enabled: loadingServiceSample
 })
 const servicesList = computed(() => (Array.isArray(servicesQuery.data?.value?.items) ? servicesQuery.data.value.items : []))
 
@@ -265,6 +312,17 @@ const onboardingLoaded = computed(() => (
   attentionServicesTotal.value != null && !upgradeNodes.isLoading.value
 ))
 const showDetails = ref(false)
+async function toggleDetails(event) {
+  const trigger = event.currentTarget
+  showDetails.value = !showDetails.value
+  if (!showDetails.value) return
+  await nextTick()
+  const viewport = trigger.closest('main')
+  if (viewport && viewport.getBoundingClientRect().bottom - trigger.getBoundingClientRect().bottom < 280) {
+    trigger.scrollIntoView?.({ block: 'start' })
+  }
+}
+
 const zeroServices = computed(() => onboardingLoaded.value && attentionServicesTotal.value === 0)
 const detailsVisible = computed(() => !zeroServices.value || onboardingState.value.dismissed || showDetails.value || agentsLoadError.value)
 
@@ -275,7 +333,7 @@ const showEmptyServicesGuide = computed(() =>
 const showQuickLaunch = computed(() =>
   !agentsLoadError.value
   && !nodeIssue.value
-  && ((attentionServicesTotal.value || 0) > 0 || onboardingState.value.dismissed)
+  && (attentionServicesTotal.value || 0) > 0
 )
 
 // ---- Health hero ----
@@ -299,12 +357,18 @@ const heroServices = computed(() => {
   return { total: null, web: 0, port: 0 }
 })
 
+const nodesSynced = computed(() => Boolean(
+  nodeTotal.value && !agentsLoading.value && !agentsLoadError.value &&
+  !attentionNodeTotal.value && !Number(counts.value?.pending)
+))
+
 const heroNodes = computed(() => {
   if (agentsLoading.value || agentsLoadError.value || !counts.value) return { online: null, total: null }
   // Server counts with the attention list's semantics: offline is only the
   // offline status; sync-failed nodes are connected and named apart.
   return {
     online: onlineCount.value,
+    synced: nodesSynced.value,
     total: nodeTotal.value,
     offline: Number(counts.value.offline) || 0,
     failed: Number(counts.value.failed) || 0
@@ -318,44 +382,105 @@ const heroCerts = computed(() => ({
 </script>
 
 <style scoped>
+.dashboard {
+  --dashboard-gap: clamp(var(--space-3), 1.25vw, var(--space-5));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.dashboard > :deep(.page-header) { margin-bottom: 0; }
+.dashboard__updated {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  margin-right: var(--space-1);
+}
+
+.dashboard .dashboard__refresh {
+  padding: 0;
+  min-width: var(--control-height-md);
+  color: var(--color-text-secondary);
+}
+
+.dashboard__btn-icon { font-size: 1rem; }
+.dashboard__refresh .dashboard__btn-icon { font-size: 1.125rem; }
+.is-refreshing { animation: refresh 0.8s linear infinite; }
+@keyframes refresh { to { transform: rotate(360deg); } }
+
 .dashboard__details {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
+  min-height: 2.875rem;
+  padding: var(--space-2) var(--space-4);
   border: 0;
-  background: transparent;
-  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
+  border-radius: var(--radius-card);
   font: inherit;
+  font-weight: var(--font-medium);
   color: var(--color-text-secondary);
   cursor: pointer;
 }
-.dashboard__details:hover { background: var(--color-bg-hover); }
+
+.dashboard__details:hover { color: var(--color-primary); }
 .dashboard__details > span:last-child { margin-left: auto; }
 .dashboard__notice { color: var(--color-warning-text); font-size: var(--text-sm); }
-.dashboard__resume { align-self: flex-start; }
-.dashboard,
-#dashboard-details {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  min-width: 0;
+.dashboard__resume { justify-self: start; }
+
+#dashboard-details,
+.dashboard__grid,
+.dashboard__operations {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dashboard-gap);
+  align-items: start;
+  align-content: start;
 }
 
-.dashboard > :deep(.page-header) {
-  margin-bottom: 0;
+.dashboard__grid { grid-template-areas: 'traffic' 'operations'; }
+.dashboard__grid:has(> .dashboard__traffic:only-child) { grid-template-areas: 'traffic'; }
+.dashboard__operations { grid-area: operations; }
+.dashboard__traffic { grid-area: traffic; min-width: 0; }
+
+.dashboard__grid--split {
+  grid-template-areas: 'traffic operations';
+  grid-template-columns: minmax(0, 1.86fr) minmax(21.25rem, 1fr);
 }
 
-.dashboard__btn-icon {
-  width: 1rem;
-  height: 1rem;
+.dashboard__grid--no-traffic {
+  grid-template-areas: 'operations';
+}
+.dashboard__grid--no-traffic .dashboard__operations:has(.attention-list) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container (max-width: 900px) {
+  .dashboard__grid--split, .dashboard__grid--no-traffic {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: none;
+  }
+  .dashboard__grid--split .dashboard__operations,
+  .dashboard__grid--no-traffic .dashboard__operations { display: contents; }
+  .dashboard__grid--split .dashboard__traffic { grid-area: auto; }
+  .dashboard__operations > :deep(.node-health) { order: 1; }
+}
+
+@container (max-width: 520px) {
+  .dashboard__updated { display: none; }
+  .dashboard .dashboard__refresh { min-width: 2.625rem; min-height: 2.625rem; }
+}
+
+@container (max-width: 320px) {
+  .dashboard :deep(.page-header) { gap: var(--space-2); }
+  .dashboard :deep(.page-header__actions .btn--primary) { padding-inline: var(--space-2); }
+  .dashboard :deep(.page-header__actions .btn--primary .dashboard__btn-icon) { display: none; }
 }
 
 @media (max-width: 640px) {
-  .dashboard {
-    gap: var(--space-4);
-  }
+  .dashboard { gap: var(--space-4); }
 }
 </style>

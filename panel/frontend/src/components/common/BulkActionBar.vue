@@ -171,12 +171,12 @@ const progressText = computed(() => {
 }
 
 @media (max-width: 1023px) {
-  /* Fixed directly above BottomNav (60px + safe-area) while staying below BottomNav/More menu z-index (300/310). */
+  /* Fixed directly above BottomNav, clear of the device safe area. */
   .bulk-action-bar {
     position: fixed;
     left: var(--space-3);
     right: var(--space-3);
-    bottom: calc(60px + env(safe-area-inset-bottom, 0px) + var(--space-2));
+    bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-2));
     z-index: calc(var(--z-sticky, 200) + 10);
     margin: 0;
   }

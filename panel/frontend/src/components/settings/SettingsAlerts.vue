@@ -1,64 +1,54 @@
 <template>
   <div class="settings-alerts" :class="{ 'settings-alerts--standalone': !embedded }">
     <PageHeader
-      v-if="!embedded"
-      class="alerts-page-header"
-      :title="t('settings.alerts.pageTitle')"
-      :description="t('settings.alerts.pageDesc')"
+      :title="t(embedded ? 'settings.alerts.title' : 'settings.alerts.pageTitle')"
+      :heading-tag="embedded ? 'h2' : 'h1'"
+      compact
+      inline-actions
     >
-      <template #actions>
-        <div class="alerts-header-actions">
-          <BaseButton
-            :variant="muteState.active ? 'secondary' : 'ghost'"
-            data-testid="alert-mute-btn"
-            @click="openMuteDialog"
-          >
-            <span :class="muteState.active ? 'i-ph-bell-slash-fill' : 'i-ph-bell-slash'" aria-hidden="true"></span>
-            <span>{{ muteState.active ? t('settings.alerts.muteActiveBtn') : t('settings.alerts.muteBtn') }}</span>
-          </BaseButton>
-          <BaseButton variant="primary" data-testid="alert-create-btn" @click="openCreate()">
-            <span class="i-ph-plus-bold" aria-hidden="true"></span>
-            <span>{{ t('settings.alerts.addChannelBtn') }}</span>
-          </BaseButton>
-        </div>
+      <template #badge>
+        <InfoTip :label="t('settings.alerts.pageTitle')" :content="t('settings.alerts.pageDesc')" />
       </template>
-    </PageHeader>
-
-    <header v-else class="alerts-hero alerts-hero--compact">
-      <div class="alerts-hero__text">
-        <h2 class="alerts-hero__title">{{ t('settings.alerts.title') }}</h2>
-        <p class="alerts-hero__desc">{{ t('settings.alerts.pageDesc') }}</p>
-      </div>
-      <div class="alerts-header-actions">
+      <template #actions>
         <BaseButton
-          :variant="muteState.active ? 'secondary' : 'ghost'"
+          v-if="!muteState.active"
+          variant="ghost"
+          class="alerts-mute"
+          :disabled="loadingMute || Boolean(muteLoadError)"
+          :aria-label="t('settings.alerts.muteBtn')"
+          :title="t('settings.alerts.muteBtn')"
           data-testid="alert-mute-btn"
           @click="openMuteDialog"
         >
-          <span :class="muteState.active ? 'i-ph-bell-slash-fill' : 'i-ph-bell-slash'" aria-hidden="true"></span>
-          <span>{{ muteState.active ? t('settings.alerts.muteActiveBtn') : t('settings.alerts.muteBtn') }}</span>
+          <span class="i-ph-bell-slash" aria-hidden="true"></span>
+          <span class="alerts-action-label">{{ t('settings.alerts.muteBtn') }}</span>
         </BaseButton>
-        <BaseButton variant="primary" data-testid="alert-create-btn" @click="openCreate()">
+        <BaseButton
+          variant="primary"
+          class="alerts-create"
+          :aria-label="t('settings.alerts.addChannelBtn')"
+          :title="t('settings.alerts.addChannelBtn')"
+          data-testid="alert-create-btn"
+          @click="openCreate()"
+        >
           <span class="i-ph-plus-bold" aria-hidden="true"></span>
-          <span>{{ t('settings.alerts.addChannelBtn') }}</span>
+          <span class="alerts-action-label">{{ t('settings.alerts.addChannelBtn') }}</span>
         </BaseButton>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
-    <BeginnerTip
-      :title="t('settings.alerts.beginnerTip.title')"
-      :description="t('settings.alerts.beginnerTip.desc')"
-      :badge="true"
-      icon="i-ph-bell-ringing"
-      tone="accent"
-      compact
-      dismissible
-      storage-key="nre:tip:alerts"
-    />
-
+    <BaseCallout v-if="muteLoadError" tone="warning" compact live data-testid="alerts-mute-error">
+      {{ t('settings.alerts.muteUnavailable') }}
+      <template #actions>
+        <BaseButton size="sm" variant="secondary" :loading="loadingMute" @click="loadMute">
+          {{ t('common.retry') }}
+        </BaseButton>
+      </template>
+    </BaseCallout>
     <!-- Active Global Mute Banner -->
     <BaseCallout
       v-if="muteState.active"
+      compact
       tone="warning"
       :title="t('settings.alerts.muteBannerTitle')"
       live
@@ -73,7 +63,7 @@
         {{ t('settings.alerts.muteBannerReason', { reason: muteState.reason }) }}
       </p>
       <template #actions>
-        <BaseButton variant="secondary" size="sm" @click="openMuteDialog">
+        <BaseButton variant="secondary" size="sm" data-testid="alert-mute-btn" :disabled="unmuting" @click="openMuteDialog">
           {{ t('settings.alerts.muteAdjustBtn') }}
         </BaseButton>
         <BaseButton
@@ -88,48 +78,17 @@
       </template>
     </BaseCallout>
 
-    <!-- Overview Bar: Condensed Stats + Focus View Switcher -->
-    <div class="alerts-overview-bar">
-      <dl
-        v-if="!loadingChannels && !channelsError"
-        class="alerts-stats"
-        :aria-label="t('settings.alerts.statsAria')"
-        data-testid="alerts-stats-grid"
-      >
-        <div class="alerts-stat">
-          <dt class="alerts-stat__label">{{ t('settings.alerts.statChannels') }}</dt>
-          <dd class="alerts-stat__value">{{ channels.length }}</dd>
-        </div>
-        <div class="alerts-stat">
-          <dt class="alerts-stat__label">{{ t('settings.alerts.statEnabled') }}</dt>
-          <dd class="alerts-stat__value" :class="{ 'alerts-stat__value--success': enabledCount > 0 }">{{ enabledCount }}</dd>
-        </div>
-        <div class="alerts-stat">
-          <dt class="alerts-stat__label">{{ t('settings.alerts.statSent') }}</dt>
-          <dd class="alerts-stat__value alerts-stat__value--success">{{ recentSentCount }}</dd>
-        </div>
-        <div class="alerts-stat">
-          <dt class="alerts-stat__label">{{ t('settings.alerts.statFailed') }}</dt>
-          <dd class="alerts-stat__value" :class="{ 'alerts-stat__value--danger': recentFailedCount > 0 }">{{ recentFailedCount }}</dd>
-        </div>
-        <div v-if="muteState.active" class="alerts-stat">
-          <dt class="alerts-stat__label">{{ t('settings.alerts.statMute') }}</dt>
-          <dd class="alerts-stat__value alerts-stat__value--warning">{{ t('settings.alerts.statMuteActive') }}</dd>
-        </div>
-      </dl>
+    <BaseTabs
+      v-model="activeView"
+      :tabs="viewOptions"
+      :aria-label="t('settings.alerts.viewSwitcherAria')"
+      :page-navigation="!embedded"
+      data-testid="alerts-view-switcher"
+    />
 
-      <BaseSegmented
-        v-model="activeView"
-        :options="viewOptions"
-        :aria-label="t('settings.alerts.viewSwitcherAria')"
-        size="sm"
-        data-testid="alerts-view-switcher"
-      />
-    </div>
-
-    <!-- Action Feedback Banner -->
     <BaseCallout
       v-if="feedbackBanner"
+      class="alerts-feedback"
       :tone="feedbackBanner.ok ? 'success' : 'danger'"
       compact
       live
@@ -140,70 +99,54 @@
       {{ feedbackBanner.message }}
     </BaseCallout>
 
-    <!-- Notification Channels Section -->
-    <SectionCard
-      v-if="showChannelsSection"
-      class="alerts-panel"
-      :title="t('settings.alerts.channelsTitle')"
-      :heading-tag="embedded ? 'h3' : 'h2'"
-      data-testid="alert-channels-section"
+    <div
+      :id="'tab-panel-' + activeView"
+      class="alerts-content"
+      role="tabpanel"
+      :aria-label="viewOptions.find(view => view.id === activeView)?.label"
     >
-      <template #description>
-        <span class="alerts-section-desc">
-          {{ t('settings.alerts.channelsHint') }}
-          <InfoTip :label="t('settings.alerts.channelsTitle')" :content="t('settings.alerts.channelsDesc')" placement="bottom" />
-        </span>
-      </template>
-
-      <SkeletonList
-        v-if="loadingChannels"
-        variant="rows"
-        :count="2"
-        :label="t('settings.alerts.loadingChannels')"
-        data-testid="alerts-loading"
-      />
-
       <ErrorState
-        v-else-if="channelsError"
+        v-if="channelsError"
         compact
         :title="t('settings.alerts.loadErrorTitle')"
         :message="channelsError"
         :retrying="loadingChannels"
         data-testid="alerts-error"
-        @retry="loadAll"
+        @retry="loadChannels"
       />
 
-      <div v-else-if="!channels.length" class="alerts-empty-onboarding" data-testid="alerts-empty">
-        <EmptyState
-          class="alerts-empty-onboarding__head"
-          illustration="generic"
-          compact
-          :title="t('settings.alerts.emptyTitle')"
-          :description="t('settings.alerts.emptyDesc')"
-        />
-
-        <div class="alerts-capabilities" aria-hidden="false">
-          <span class="alerts-capability-pill">
-            <span class="i-ph-heartbeat" aria-hidden="true"></span>
-            <span>{{ t('settings.alerts.emptyCapabilities.serviceHealth') }}</span>
-          </span>
-          <span class="alerts-capability-pill">
-            <span class="i-ph-hard-drives" aria-hidden="true"></span>
-            <span>{{ t('settings.alerts.emptyCapabilities.nodeOffline') }}</span>
-          </span>
-          <span class="alerts-capability-pill">
-            <span class="i-ph-certificate" aria-hidden="true"></span>
-            <span>{{ t('settings.alerts.emptyCapabilities.sslExpiry') }}</span>
-          </span>
-          <span class="alerts-capability-pill">
-            <span class="i-ph-chart-line-up" aria-hidden="true"></span>
-            <span>{{ t('settings.alerts.emptyCapabilities.trafficQuota') }}</span>
-          </span>
+      <section
+        v-if="showChannelsSection && (!channelsError || channels.length)"
+        class="alerts-channels"
+        data-testid="alert-channels-section"
+        :aria-label="t('settings.alerts.channelsTitle')"
+      >
+        <div v-if="channels.length" class="alerts-channel-head">
+          <component :is="embedded ? 'h3' : 'h2'" v-if="activeView === 'all'">
+            {{ t('settings.alerts.channelsTitle') }}
+          </component>
+          <span>{{ t('settings.alerts.enabledChannels', { enabled: enabledCount, count: channels.length }) }}</span>
+          <input
+            v-if="channels.length > 6 || channelSearch"
+            v-model="channelSearch"
+            type="search"
+            class="channel-search"
+            :placeholder="t('settings.alerts.searchChannel')"
+            :aria-label="t('settings.alerts.searchChannel')"
+            data-testid="alert-channel-search"
+          />
         </div>
-
-        <div class="alerts-starters">
-          <p class="alerts-starters__title">{{ t('settings.alerts.emptyStartersTitle') }}</p>
-          <div class="alerts-starters__grid">
+        <SkeletonList
+          v-if="loadingChannels && !channels.length"
+          variant="rows"
+          :count="3"
+          :label="t('settings.alerts.loadingChannels')"
+          data-testid="alerts-loading"
+        />
+        <div v-else-if="!channels.length" class="alerts-onboarding" data-testid="alerts-empty">
+          <component :is="embedded ? 'h3' : 'h2'">{{ t('settings.alerts.emptyStartersTitle') }}</component>
+          <p>{{ t('settings.alerts.emptyDesc') }}</p>
+          <div class="alerts-starters">
             <button
               v-for="starter in emptyStarters"
               :key="starter.type"
@@ -213,83 +156,75 @@
               :data-channel-type="starter.type"
               @click="openCreate(starter.type)"
             >
-              <span class="alerts-starter-card__icon" aria-hidden="true">
-                <AlertChannelIcon :type="starter.type" />
-              </span>
-              <span class="alerts-starter-card__body">
-                <strong class="alerts-starter-card__title">{{ starter.title }}</strong>
-                <span class="alerts-starter-card__desc">{{ starter.desc }}</span>
-              </span>
-              <span class="alerts-starter-card__cta">{{ t('settings.alerts.emptyStarterCta') }} →</span>
+              <span class="alerts-starter-card__icon"><AlertChannelIcon :type="starter.type" /></span>
+              <strong>{{ starter.title }}</strong>
+              <span class="i-ph-caret-right" aria-hidden="true"></span>
+              <span class="alerts-starter-card__desc">{{ starter.desc }}</span>
             </button>
           </div>
         </div>
-      </div>
+        <div v-else-if="!visibleChannels.length" class="alerts-no-matches">
+          <span>{{ t('settings.alerts.noMatchingChannels') }}</span>
+          <BaseButton size="sm" variant="ghost" @click="channelSearch = ''">{{ t('settings.alerts.resetSearch') }}</BaseButton>
+        </div>
+        <ul v-else class="alerts-channels__list" role="list" :aria-busy="loadingChannels">
+          <AlertChannelCard
+            v-for="channel in visibleChannels"
+            :key="channel.id"
+            :channel="channel"
+            :managed-bots="managedBots"
+            :toggling="togglingChannelIds.has(channel.id)"
+            :testing="testingChannelId === channel.id"
+            :busy="Boolean(testingChannelId || retryingDeliveryId || clearingDeliveries)"
+            @toggle="handleToggleEnabled"
+            @test="handleTest"
+            @edit="openEdit"
+            @clone="openClone"
+            @delete="confirmDelete"
+            @history="showChannelHistory"
+          />
+        </ul>
+      </section>
 
-      <ul v-else class="alerts-channel-grid" role="list">
-        <AlertChannelCard
-          v-for="channel in channels"
-          :key="channel.id"
-          :channel="channel"
-          :managed-bots="managedBots"
-          :toggling="togglingChannelIds.has(channel.id)"
-          :testing="testingChannelId === channel.id"
-          @toggle="handleToggleEnabled"
-          @test="handleTest"
-          @edit="openEdit"
-          @clone="openClone"
-          @delete="confirmDelete"
-        />
-      </ul>
-    </SectionCard>
-
-    <ErrorState
-      v-if="channelsError && !showChannelsSection"
-      compact
-      :title="t('settings.alerts.loadErrorTitle')"
-      :message="channelsError"
-      :retrying="loadingChannels"
-      data-testid="alerts-error"
-      @retry="loadAll"
-    />
-
-    <!-- Delivery History Section -->
-    <AlertDeliveryPanel
-      v-if="showDeliveriesSection"
-      :embedded="embedded"
-      :deliveries="filteredDeliveries"
-      :loading="loadingDeliveries"
-      :clearing="clearingDeliveries"
-      :error="deliveriesError"
-      :retrying-delivery-id="retryingDeliveryId"
-      :search-query="deliverySearch"
-      :time-range="deliveryTimeRange"
-      :status-filter="deliveryStatusFilter"
-      :channel-filter="deliveryChannelFilter"
-      :event-filter="deliveryEventFilter"
-      :service-filter="deliveryServiceFilter"
-      :channel-filter-options="channelFilterOptions"
-      :event-filter-options="eventFilterOptions"
-      :service-filter-options="serviceFilterOptions"
-      :has-active-filter="hasActiveDeliveryFilter"
-      :page="deliveryPage"
-      :page-size="deliveryPageSize"
-      :total="deliveryTotal"
-      :has-more="deliveryHasMore"
-      @refresh="loadDeliveries(deliveryPage)"
-      @clear="openClearConfirm"
-      @inspect="openDeliveryDetail"
-      @retry="handleRetryDelivery"
-      @reset-filters="resetDeliveryFilters"
-      @remove-chip="handleRemoveFilterChip"
-      @page-change="handlePageChange"
-      @update:search-query="handleSearchChange"
-      @update:time-range="handleTimeRangeChange"
-      @update:status-filter="selectStatusFilter"
-      @update:channel-filter="handleChannelFilterChange"
-      @update:event-filter="handleEventFilterChange"
-      @update:service-filter="handleServiceFilterChange"
-    />
+      <AlertDeliveryPanel
+        v-if="showDeliveriesSection"
+        :embedded="embedded"
+        :show-heading="activeView === 'all'"
+        :sending="Boolean(testingChannelId)"
+        :deliveries="filteredDeliveries"
+        :loading="loadingDeliveries"
+        :clearing="clearingDeliveries"
+        :error="deliveriesError"
+        :retrying-delivery-id="retryingDeliveryId"
+        :search-query="deliverySearch"
+        :time-range="deliveryTimeRange"
+        :status-filter="deliveryStatusFilter"
+        :channel-filter="deliveryChannelFilter"
+        :event-filter="deliveryEventFilter"
+        :service-filter="deliveryServiceFilter"
+        :channel-filter-options="channelFilterOptions"
+        :event-filter-options="eventFilterOptions"
+        :service-filter-options="serviceFilterOptions"
+        :has-active-filter="hasActiveDeliveryFilter"
+        :page="deliveryPage"
+        :page-size="deliveryPageSize"
+        :total="deliveryTotal"
+        :has-more="deliveryHasMore"
+        @refresh="loadDeliveries(deliveriesError ? retryPage : deliveryPage)"
+        @clear="openClearConfirm"
+        @inspect="openDeliveryDetail"
+        @retry="handleRetryDelivery"
+        @reset-filters="resetDeliveryFilters"
+        @remove-chip="handleRemoveFilterChip"
+        @page-change="handlePageChange"
+        @update:search-query="handleSearchChange"
+        @update:time-range="handleTimeRangeChange"
+        @update:status-filter="selectStatusFilter"
+        @update:channel-filter="handleChannelFilterChange"
+        @update:event-filter="handleEventFilterChange"
+        @update:service-filter="handleServiceFilterChange"
+      />
+    </div>
 
     <!-- Channel Create / Edit / Clone Drawer -->
     <AlertChannelDrawer
@@ -298,9 +233,13 @@
       :cloning-from="cloningFrom"
       :initial-type="createInitialType"
       :managed-bots="managedBots"
+      :loading-bots="loadingBots"
+      :bots-error="botsError"
       :saving="saving"
       :server-error="formError"
       @submit="submitChannelForm"
+      @clear-error="formError = ''"
+      @reload-bots="loadManagedBots"
     />
 
     <!-- Global Mute Dialog -->
@@ -320,7 +259,8 @@
       @close="closeDeliveryDetail"
       @retry="handleRetryDelivery"
       @edit-channel="handleEditChannelFromDetail"
-      @copy-error="(msg) => { feedbackBanner = { ok: false, message: msg } }"
+      :busy="Boolean(testingChannelId || retryingDeliveryId || clearingDeliveries)"
+      :retry-error="detailRetryError"
     />
 
     <!-- Delete Channel Confirm -->
@@ -374,14 +314,11 @@ import { fetchTelegramBots } from '../../api/telegram'
 import {
   BaseButton,
   BaseCallout,
-  BaseSegmented,
-  BeginnerTip,
+  BaseTabs,
   ConfirmDialog,
-  EmptyState,
   ErrorState,
   InfoTip,
   PageHeader,
-  SectionCard,
   SkeletonList
 } from '../base'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
@@ -394,6 +331,7 @@ import AlertMuteDialog from '../alerts/AlertMuteDialog.vue'
 import {
   buildSafeTogglePayload,
   channelTypeLabel,
+  channelTargetSummary,
   computeTimeRangeBounds,
   eventLabel,
   formatDateTime,
@@ -419,7 +357,21 @@ const activeView = ref(
 )
 
 const channels = ref([])
+const channelSearch = ref('')
+const visibleChannels = computed(() => {
+  const term = channelSearch.value.trim().toLowerCase()
+  if (!term) return channels.value
+  return channels.value.filter(channel => [
+    channel.name,
+    channel.type,
+    channelTypeLabel(channel.type, t),
+    channelTargetSummary(channel, t, managedBots.value),
+    ...(channel.events || []).map(id => eventLabel(id, t))
+  ].some(value => String(value || '').toLowerCase().includes(term)))
+})
 const managedBots = ref([])
+const loadingBots = ref(false)
+const botsError = ref(false)
 const loadingChannels = ref(false)
 const channelsError = ref('')
 const togglingChannelIds = ref(new Set())
@@ -439,9 +391,8 @@ const deliveryTotal = ref(0)
 const deliveryHasMore = ref(false)
 const knownServiceNames = reactive({})
 
-const overviewSentCount = ref(0)
-const overviewFailedCount = ref(0)
-
+const loadingMute = ref(false)
+const muteLoadError = ref(false)
 const muteState = ref(normalizeAlertMute(null))
 const showMuteDialog = ref(false)
 const savingMute = ref(false)
@@ -460,6 +411,11 @@ function cancelPendingSearchDebounce() {
 }
 
 const feedbackBanner = ref(null)
+watch(feedbackBanner, (feedback, _, onCleanup) => {
+  if (!feedback?.ok) return
+  const timer = setTimeout(() => { feedbackBanner.value = null }, 4800)
+  onCleanup(() => clearTimeout(timer))
+})
 const testingChannelId = ref('')
 const retryingDeliveryId = ref('')
 
@@ -471,6 +427,7 @@ const saving = ref(false)
 const formError = ref('')
 
 const inspectingDelivery = ref(null)
+const detailRetryError = ref('')
 
 const deletingChannel = ref(null)
 const deleting = ref(false)
@@ -517,13 +474,10 @@ const showChannelsSection = computed(() => activeView.value === 'all' || activeV
 const showDeliveriesSection = computed(() => activeView.value === 'all' || activeView.value === 'deliveries')
 
 const enabledCount = computed(() => channels.value.filter((ch) => ch.enabled).length)
-const recentSentCount = computed(() => overviewSentCount.value)
-const recentFailedCount = computed(() => overviewFailedCount.value)
-
 const viewOptions = computed(() => [
-  { value: 'all', label: t('settings.alerts.viewAll') },
-  { value: 'channels', label: t('settings.alerts.viewChannels'), count: channels.value.length },
-  { value: 'deliveries', label: t('settings.alerts.viewDeliveries'), count: Math.max(deliveryTotal.value, deliveries.value.length) }
+  { id: 'all', label: t('settings.alerts.viewAll') },
+  { id: 'channels', label: t('settings.alerts.viewChannels') },
+  { id: 'deliveries', label: t('settings.alerts.viewDeliveries') }
 ])
 
 const emptyStarters = computed(() => [
@@ -629,6 +583,18 @@ const filteredDeliveries = computed(() => {
   )
 })
 
+function showChannelHistory(channel) {
+  if (!channel?.id) return
+  deliveryChannelFilter.value = channel.id
+  deliverySearch.value = ''
+  deliveryTimeRange.value = ''
+  deliveryStatusFilter.value = ''
+  deliveryEventFilter.value = ''
+  deliveryPage.value = 1
+  activeView.value = 'deliveries'
+  loadDeliveries(1)
+}
+
 function openCreate(type = 'webhook') {
   editingChannel.value = null
   cloningFrom.value = null
@@ -717,6 +683,7 @@ async function handleToggleEnabled(channel) {
 }
 
 async function handleTest(channel) {
+  if (!channel?.id || testingChannelId.value || retryingDeliveryId.value || clearingDeliveries.value) return
   testingChannelId.value = channel.id
   feedbackBanner.value = null
   try {
@@ -767,7 +734,7 @@ function cancelDelete() {
 }
 
 async function executeDelete() {
-  if (!deletingChannel.value) return
+  if (!deletingChannel.value || deleting.value) return
   deleting.value = true
   deleteError.value = ''
   try {
@@ -799,6 +766,7 @@ function openMuteDialog() {
 }
 
 async function submitMute(payload) {
+  if (savingMute.value || unmuting.value) return
   savingMute.value = true
   muteError.value = ''
   try {
@@ -806,12 +774,7 @@ async function submitMute(payload) {
     muteState.value = normalizeAlertMute(next)
     nowTick.value = Date.now()
     showMuteDialog.value = false
-    feedbackBanner.value = {
-      ok: true,
-      message: t('settings.alerts.feedbackMuted', {
-        until: formatDateTime(muteState.value.muted_until, locale.value)
-      })
-    }
+    feedbackBanner.value = null
   } catch (err) {
     muteError.value = err?.message || t('settings.alerts.feedbackMuteFailed')
   } finally {
@@ -820,7 +783,7 @@ async function submitMute(payload) {
 }
 
 async function handleUnmute() {
-  if (unmuting.value) return
+  if (unmuting.value || savingMute.value) return
   unmuting.value = true
   try {
     const next = await clearAlertMute()
@@ -907,12 +870,12 @@ function resetDeliveryFilters() {
 function handlePageChange(nextPage) {
   const safePage = Math.max(1, Number(nextPage) || 1)
   if (safePage === deliveryPage.value) return
-  deliveryPage.value = safePage
   loadDeliveries(safePage)
 }
 
 async function handleRetryDelivery(item) {
-  if (!item?.id || retryingDeliveryId.value) return
+  if (!item?.id || item.status !== 'failed' || retryingDeliveryId.value || testingChannelId.value || clearingDeliveries.value) return
+  detailRetryError.value = ''
   retryingDeliveryId.value = item.id
   feedbackBanner.value = null
   try {
@@ -953,10 +916,9 @@ async function handleRetryDelivery(item) {
     }
     await loadDeliveries(deliveryPage.value)
   } catch (err) {
-    feedbackBanner.value = {
-      ok: false,
-      message: err?.message || t('settings.alerts.feedbackRetryError')
-    }
+    const message = err?.message || t('settings.alerts.feedbackRetryError')
+    if (inspectingDelivery.value?.id === item.id) detailRetryError.value = message
+    else feedbackBanner.value = { ok: false, message }
   } finally {
     retryingDeliveryId.value = ''
   }
@@ -973,6 +935,9 @@ function cancelClearDeliveries() {
 }
 
 async function executeClearDeliveries() {
+  if (!showClearConfirm.value || clearingDeliveries.value || testingChannelId.value || retryingDeliveryId.value) return
+  cancelPendingSearchDebounce()
+  deliveriesRequestSeq++
   clearingDeliveries.value = true
   clearDeliveriesError.value = ''
   try {
@@ -983,8 +948,7 @@ async function executeClearDeliveries() {
     deliveryTotal.value = 0
     deliveryPage.value = 1
     deliveryHasMore.value = false
-    overviewSentCount.value = 0
-    overviewFailedCount.value = 0
+    channels.value = channels.value.map(channel => ({ ...channel, last_delivery: null }))
     feedbackBanner.value = {
       ok: true,
       message: t('settings.alerts.clearHistorySuccess', { deleted: result?.deleted ?? 0 })
@@ -998,6 +962,7 @@ async function executeClearDeliveries() {
 }
 
 function openDeliveryDetail(item) {
+  detailRetryError.value = ''
   inspectingDelivery.value = item
 }
 
@@ -1006,30 +971,51 @@ function closeDeliveryDetail() {
 }
 
 async function loadMute() {
+  if (loadingMute.value) return
+  loadingMute.value = true
   try {
+    muteLoadError.value = false
     const res = await fetchAlertMute()
     muteState.value = normalizeAlertMute(res)
     nowTick.value = Date.now()
   } catch {
-    muteState.value = normalizeAlertMute(null)
+    muteLoadError.value = true
+  } finally {
+    loadingMute.value = false
   }
 }
 
+let channelsRequestSeq = 0
 async function loadChannels() {
+  const request = ++channelsRequestSeq
   loadingChannels.value = true
   channelsError.value = ''
   try {
-    channels.value = await fetchAlertChannels()
+    const list = await fetchAlertChannels()
+    if (request === channelsRequestSeq) channels.value = Array.isArray(list) ? list : []
   } catch (err) {
-    channelsError.value = err?.message || t('settings.alerts.errorLoadChannels')
+    if (request === channelsRequestSeq) channelsError.value = err?.message || t('settings.alerts.errorLoadChannels')
   } finally {
-    loadingChannels.value = false
+    if (request === channelsRequestSeq) loadingChannels.value = false
   }
 }
 
+let lastDeliveryFilters = ''
+const retryPage = ref(1)
 async function loadDeliveries(targetPage = deliveryPage.value) {
   cancelPendingSearchDebounce()
   const requestSeq = ++deliveriesRequestSeq
+  const filters = JSON.stringify([deliverySearch.value.trim(), deliveryStatusFilter.value,
+    deliveryChannelFilter.value, deliveryEventFilter.value, deliveryTimeRange.value, deliveryServiceFilter.value])
+  if (filters !== lastDeliveryFilters) {
+    lastDeliveryFilters = filters
+    deliveries.value = []
+    deliveryTotal.value = 0
+    deliveryHasMore.value = false
+    deliveryPage.value = 1
+    targetPage = 1
+  }
+  retryPage.value = targetPage
   loadingDeliveries.value = true
   deliveriesError.value = ''
   try {
@@ -1057,23 +1043,15 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
     const raw = await fetchAlertDeliveries(query)
     if (requestSeq !== deliveriesRequestSeq) return
     const pageData = extractDeliveriesPage(raw, targetPage, deliveryPageSize.value)
+    const lastPage = Math.max(1, Math.ceil(pageData.total / pageData.page_size))
+    if (!pageData.deliveries.length && targetPage > lastPage) {
+      return loadDeliveries(lastPage)
+    }
     recordKnownServiceNames(pageData.deliveries)
     deliveries.value = pageData.deliveries
     deliveryPage.value = pageData.page
     deliveryTotal.value = pageData.total
     deliveryHasMore.value = pageData.has_more
-
-    if (
-      !deliveryStatusFilter.value &&
-      !deliveryChannelFilter.value &&
-      !deliveryEventFilter.value &&
-      !deliverySearch.value.trim() &&
-      !deliveryTimeRange.value &&
-      pageData.page === 1
-    ) {
-      overviewSentCount.value = pageData.deliveries.filter((item) => item.status === 'sent').length
-      overviewFailedCount.value = pageData.deliveries.filter((item) => item.status === 'failed').length
-    }
   } catch (err) {
     if (requestSeq !== deliveriesRequestSeq) return
     deliveriesError.value = err?.message || t('settings.alerts.errorLoadDeliveries')
@@ -1084,12 +1062,21 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
   }
 }
 
+let botsRequestSeq = 0
+
 async function loadManagedBots() {
+  if (loadingBots.value) return
+  const requestSeq = ++botsRequestSeq
+  loadingBots.value = true
   try {
     const res = await fetchTelegramBots()
+    if (requestSeq !== botsRequestSeq) return
     managedBots.value = Array.isArray(res?.bots) ? res.bots : []
+    botsError.value = false
   } catch {
-    managedBots.value = []
+    if (requestSeq === botsRequestSeq) botsError.value = true
+  } finally {
+    if (requestSeq === botsRequestSeq) loadingBots.value = false
   }
 }
 
@@ -1118,250 +1105,138 @@ onUnmounted(() => {
   }
   cancelPendingSearchDebounce()
   deliveriesRequestSeq += 1
+  channelsRequestSeq += 1
+  botsRequestSeq += 1
 })
 </script>
 
 <style scoped>
 .settings-alerts {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
 
-.settings-alerts :deep(.page-header) {
-  margin-bottom: 0;
+.settings-alerts :deep(.page-header) { margin-bottom: 0; }
+.settings-alerts--standalone :deep(.page-header) { margin-bottom: calc(-1 * var(--space-1)); }
+
+.alerts-feedback {
+  position: sticky;
+  top: 3.25rem;
+  z-index: 2;
+  overflow-wrap: anywhere;
 }
 
-.alerts-header-actions {
+.alerts-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+.alerts-channels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.alerts-channel-head,
+.alerts-no-matches {
   display: flex;
-  align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-}
-
-.alerts-hero {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.alerts-hero__text {
-  min-width: 0;
-  flex: 1 1 16rem;
-}
-
-.alerts-hero__title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-}
-
-.alerts-hero__desc {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: 1.5;
-}
-
-.alerts-mute-banner__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
-.alerts-mute-banner__reason {
-  margin-top: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-.alerts-overview-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.alerts-stats {
-  display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1-5) var(--space-5);
-  margin: 0;
-  padding: 0 var(--space-1);
-}
-
-.alerts-stat {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-1-5);
-}
-
-.alerts-stat__label {
-  font-size: var(--text-xs);
   color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
 }
 
-.alerts-stat__value {
-  margin: 0;
+.alerts-no-matches { align-items: center; justify-content: center; padding: var(--space-4); }
+.alerts-channels :is(h2, h3) {
   font-size: var(--text-base);
-  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-semibold);
+  margin: 0;
 }
 
-.alerts-stat__value--success {
-  color: var(--color-success-text);
-}
-
-.alerts-stat__value--danger {
-  color: var(--color-danger-text);
-}
-
-.alerts-stat__value--warning {
-  color: var(--color-warning-text);
-}
-
-.alerts-section-desc {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
-.alerts-channel-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
-  gap: var(--space-3);
+.alerts-channels__list,
+.alerts-onboarding {
+  container: channels / inline-size;
   margin: 0;
   padding: 0;
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
+  border-radius: var(--radius-card);
+  min-width: 0;
   list-style: none;
 }
 
-.alerts-empty-onboarding {
-  display: grid;
-  gap: var(--space-4);
+.channel-search {
+  flex: 1 1 10rem;
+  margin-left: auto;
+  min-height: var(--control-height-md);
+  max-width: 18rem;
+  min-width: 0;
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  font: inherit;
 }
 
-.alerts-capabilities {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-2);
-}
-
-.alerts-capability-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.alerts-capability-pill [class^="i-ph-"] {
-  color: var(--color-primary);
-  font-size: 0.875rem;
-}
+.alerts-mute-banner__meta,
+.alerts-mute-banner__reason { margin: 0; overflow-wrap: anywhere; }
+.alerts-mute-banner__meta { display: flex; gap: var(--space-1-5); flex-wrap: wrap; }
+.alerts-onboarding { padding: var(--space-5); }
+.alerts-onboarding p { margin: var(--space-1) 0 var(--space-4); color: var(--color-text-secondary); font-size: var(--text-sm); }
 
 .alerts-starters {
   display: grid;
-  gap: var(--space-2-5);
-}
-
-.alerts-starters__title {
-  margin: 0;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-tertiary);
-  text-align: center;
-}
-
-.alerts-starters__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: var(--space-3);
-}
-
-.alerts-starter-card {
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
 }
-
-.alerts-starter-card:hover {
-  border-color: var(--color-primary);
-  background: var(--color-bg-hover);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
-}
-
-.alerts-starter-card:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.alerts-starter-card__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.125rem;
-  height: 2.125rem;
-  border-radius: var(--radius-lg);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-  font-size: 1.125rem;
-}
-
-.alerts-starter-card__body {
+.alerts-starter-card {
   display: grid;
-  gap: 2px;
-}
-
-.alerts-starter-card__title {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3);
+  border: none;
+  border-radius: var(--radius-control);
+  text-align: start;
+  color: var(--color-text-secondary);
+  font: inherit;
   font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
+  line-height: 1.5;
+  background: var(--color-bg-subtle);
+  cursor: pointer;
 }
 
-.alerts-starter-card__desc {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.45;
-}
+.alerts-starter-card strong { color: var(--color-text-primary); font-weight: var(--font-medium); }
+.alerts-starter-card__icon { display: inline-flex; font-size: 1.125rem; }
+.alerts-starter-card__desc { grid-column: 2 / 4; font-size: var(--text-xs); }
+.alerts-starter-card:hover { background: var(--color-bg-hover); }
+.alerts-starter-card:focus-visible, .channel-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 
-.alerts-starter-card__cta {
-  margin-top: auto;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-primary);
+@container channels (max-width: 35rem) {
+  .alerts-starters { grid-template-columns: minmax(0, 1fr); }
+  .alerts-starter-card { gap: var(--space-1) var(--space-2); }
 }
 
 @media (max-width: 640px) {
-  .alerts-channel-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .alerts-mute { width: var(--control-height-md); padding-inline: 0; }
+  .alerts-mute .alerts-action-label { display: none; }
+  .alerts-onboarding { padding: var(--space-4); }
+  .alerts-content { gap: var(--space-5); }
+}
+
+@media (max-width: 539px) {
+  :lang(en) .alerts-create { width: var(--control-height-md); padding-inline: 0; }
+  :lang(en) .alerts-create .alerts-action-label { display: none; }
+}
+
+@media (max-width: 359px) {
+  .alerts-create { width: var(--control-height-md); padding-inline: 0; }
+  .alerts-create .alerts-action-label { display: none; }
 }
 </style>

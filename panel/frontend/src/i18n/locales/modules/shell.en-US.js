@@ -9,7 +9,7 @@ export default {
     designSystem: 'Design System'
   },
   topbar: {
-    searchPlaceholder: 'Search services, nodes, certificates…'
+    searchPlaceholder: 'Search services, nodes, certs…'
   },
   shell: {
     nav: {
@@ -75,9 +75,21 @@ export default {
       optional: 'Optional',
       learnMore: 'Learn more'
     },
+    pagination: {
+      label: 'Pagination',
+      count: '{count} item | {count} items',
+      summary: '{count} · Page {page} / {pages}',
+      page: 'Page {page}',
+      previous: 'Previous',
+      next: 'Next',
+      go: 'Go',
+      jump: 'Enter a page from 1 to {pages}.'
+    },
     copy: {
       copy: 'Copy',
       copyNamed: 'Copy {name}',
+      errorTitle: 'Copy failed',
+      manual: 'Copy the selected text below manually.',
       copied: 'Copied',
       failed: 'Copy failed, please copy manually'
     },

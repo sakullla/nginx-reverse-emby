@@ -1,12 +1,7 @@
 <template>
-  <PkiSection
-    :title="t('infra.pki.identitiesTitle')"
-    :description="t('infra.pki.identitiesDesc')"
-    :aria-label="t('infra.pki.identitiesAria')"
-    collapsible
-    storage-key="nre.pki.section.identity"
-  >
+  <section class="identity-panel" :aria-label="t('infra.pki.identitiesAria')">
     <FilterToolbar
+      v-if="identities.length || query"
       class="identity-search"
       :search="query"
       :search-placeholder="t('infra.pki.identitiesSearchPlaceholder')"
@@ -14,62 +9,48 @@
       @update:search="emit('update:query', $event)"
     />
 
-    <ResourceList v-if="identities.length" class="identity-catalog" :aria-label="t('infra.pki.identitiesTitle')">
+    <ResourceList v-if="rows.length" class="identity-catalog" :aria-label="t('infra.pki.identitiesTitle')">
+      <template #header>
+        <div class="identity-catalog__head" aria-hidden="true">
+          <span>{{ t('infra.pki.identityOwner') }}</span>
+          <span>{{ t('infra.pki.identityPurpose') }}</span>
+          <span>{{ t('infra.pki.identityStateTitle') }}</span>
+          <span>{{ t('infra.pki.identityValidTo') }}</span>
+        </div>
+      </template>
       <ResourceRow
-        v-for="row in identities"
+        v-for="row in rows"
         :key="row.id"
         data-test="identity-row"
         clickable
-        class="identity-card"
-        @open="inspect(row)"
+        @open="emit('inspect', row.id)"
       >
-        <template #leading>
-          <span :class="row.ownerKind === t('infra.pki.kinds.listener') ? 'i-ph-plugs-connected' : 'i-ph-hard-drives'" class="identity-card__icon"></span>
-        </template>
         <template #title>
-          <span class="identity-card__title" :title="row.ownerTitle">{{ row.ownerTitle || row.owner || '—' }}</span>
+          <strong class="identity-name">{{ row.ownerTitle || row.owner }}</strong>
         </template>
-        <template #badges>
-          <PkiStatusBadge
-            :status="identityBadge(row).status"
-            :label="identityBadge(row).label"
-            dot
-          />
-          <BaseBadge tone="neutral" subtone="secondary" size="sm">{{ row.ownerKind || t('infra.pki.kinds.agent') }}</BaseBadge>
+        <template #meta>
+          <span class="identity-purpose">
+            <template v-if="row.ownerKind === t('infra.pki.kinds.listener')">{{ row.ownerKind }} · </template>
+            {{ purposeLabel(row.purpose) }}
+          </span>
+          <span class="identity-expiry" :title="formatDate(row.notAfter)">
+            <span class="identity-expiry__day">{{ row.notAfterLabel }}</span>
+            <span class="identity-expiry__summary">{{ rowValidityText(row) }}</span>
+          </span>
         </template>
-        <template #subtitle>
-          <span v-if="readablePurpose(row)">{{ readablePurpose(row) }} · </span>
-          <span>{{ rowValidityText(row) }}</span>
-          <span v-if="row.nextActionLabel && row.nextActionLabel !== t('infra.pki.nextAction.none')"> · {{ row.nextActionLabel }}</span>
-          <span v-if="row.revoked" class="danger-text" :title="identityFooter(row)"> · {{ identityFooter(row) }}</span>
+        <template #status>
+          <PkiStatusBadge :status="row.badge.status" :label="row.badge.label" />
         </template>
         <template #actions>
           <BaseButton
             variant="ghost"
             size="sm"
             data-test="identity-details"
-            :aria-label="t('infra.pki.identityDetailsAria', { name: row.ownerTitle || row.owner || '—' })"
-            @click="inspect(row)"
+            :aria-label="t('infra.pki.identityDetailsAria', { name: row.ownerTitle || row.owner })"
+            @click="emit('inspect', row.id)"
           >
-            {{ t('infra.pki.identityDetailsBtn') }}
-          </BaseButton>
-          <BaseButton
-            variant="ghost"
-            size="sm"
-            data-test="identity-force-rotate"
-            :disabled="!row.canRotate"
-            @click="emit('force-rotate', row)"
-          >
-            {{ t('infra.pki.identityRotateBtn') }}
-          </BaseButton>
-          <BaseButton
-            variant="danger-soft"
-            size="sm"
-            data-test="identity-revoke"
-            :disabled="!row.canRevoke"
-            @click="emit('revoke', row)"
-          >
-            {{ t('infra.pki.identityRevokeBtn') }}
+            <span class="identity-action">{{ t('infra.pki.identityDetailsBtn') }}</span>
+            <span class="i-ph-caret-right" aria-hidden="true"></span>
           </BaseButton>
         </template>
       </ResourceRow>
@@ -81,7 +62,11 @@
       :illustration="query.trim() ? 'search' : 'certs'"
       :title="query.trim() ? t('infra.pki.identitiesEmptySearch') : t('infra.pki.identitiesEmpty')"
       description=""
-    />
+    >
+      <template v-if="query.trim()" #action>
+        <BaseButton variant="secondary" @click="emit('update:query', '')">{{ t('infra.common.clearFilters') }}</BaseButton>
+      </template>
+    </EmptyState>
 
     <ListPagination
       v-if="total > pageSize"
@@ -95,69 +80,76 @@
     <BaseModal
       :model-value="Boolean(inspected)"
       :title="inspected?.ownerTitle || t('infra.pki.identityInspectTitleFallback')"
-      :subtitle="inspected ? `${inspected.ownerKind || t('infra.pki.kinds.agent')} · ${identityBadge(inspected).label}` : ''"
+      :subtitle="inspected ? inspected.ownerKind + ' · ' + identityBadge(inspected).label : ''"
       data-test="identity-inspect"
       show-footer
-      @update:model-value="onInspectChange"
+      fit-content-on-mobile
+      @update:model-value="emit('inspect', '')"
     >
       <div v-if="inspected" class="identity-inspect">
-        <p class="identity-inspect__lede">
-          {{ purposeLabel(inspected.purpose) }}
-          ·
-          {{ rowValidityText(inspected) }}
-        </p>
-        <p class="identity-inspect__next">{{ inspected.nextActionLabel || t('infra.pki.nextAction.none') }}</p>
+        <dl>
+          <dt>{{ t('infra.pki.identityId') }}</dt>
+          <dd>
+            <code>{{ inspected.id }}</code>
+            <CopyButton :value="inspected.id" :label="t('infra.pki.copyId')" />
+          </dd>
+          <dt>{{ t('infra.pki.identityPurpose') }}</dt>
+          <dd>{{ purposeLabel(inspected.purpose) }}</dd>
+          <dt>{{ t('infra.pki.identityValidTo') }}</dt>
+          <dd>{{ inspected.notAfter ? formatDate(inspected.notAfter) : t('infra.pki.identityNoCert') }}</dd>
+          <dt v-if="!inspected.revoked">{{ t('infra.pki.identityNext') }}</dt>
+          <dd v-if="!inspected.revoked">{{ inspected.nextActionLabel }}</dd>
+        </dl>
+        <p v-if="inspected.revoked" class="danger-text">{{ inspected.revocation }}</p>
         <p v-if="inspected.latestError" class="danger-text">{{ inspected.latestError }}</p>
         <details class="identity-inspect__tech">
           <summary>{{ t('infra.pki.identityTechDetails') }}</summary>
           <dl>
-            <div>
-              <dt>{{ t('infra.pki.identityTechPurpose') }}</dt>
-              <dd class="mono">{{ inspected.purpose }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('infra.pki.identityTechCaGen') }}</dt>
-              <dd>{{ t('infra.pki.identityTechCaGenValue', { n: inspected.caGeneration }) }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('infra.pki.identityTechSerial') }}</dt>
-              <dd class="mono">{{ inspected.serial }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('infra.pki.identityTechFingerprint') }}</dt>
-              <dd class="mono identity-inspect__wrap">{{ inspected.fingerprint }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('infra.pki.identityTechValidity') }}</dt>
-              <dd>{{ formatDate(inspected.notBefore) }} → {{ formatDate(inspected.notAfter) }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('infra.pki.identityTechNextRaw') }}</dt>
-              <dd>{{ inspected.nextAction }}</dd>
-            </div>
+            <dt>{{ t('infra.pki.identityTechPurpose') }}</dt>
+            <dd><code>{{ inspected.purpose }}</code></dd>
+            <dt>{{ t('infra.pki.identityTechCaGen') }}</dt>
+            <dd>{{ inspected.caGeneration === '—' ? '—' : t('infra.pki.identityTechCaGenValue', { n: inspected.caGeneration }) }}</dd>
+            <dt>{{ t('infra.pki.identityTechSerial') }}</dt>
+            <dd><code>{{ inspected.serial }}</code></dd>
+            <dt>{{ t('infra.pki.identityTechFingerprint') }}</dt>
+            <dd>
+              <code>{{ inspected.fingerprint }}</code>
+              <CopyButton v-if="inspected.fingerprint !== '—'" :value="inspected.fingerprint" :label="t('infra.pki.copyFingerprint')" />
+            </dd>
+            <dt>{{ t('infra.pki.identityTechValidity') }}</dt>
+            <dd>{{ formatDate(inspected.notBefore) }} → {{ formatDate(inspected.notAfter) }}</dd>
+            <dt>{{ t('infra.pki.identityTechNextRaw') }}</dt>
+            <dd>{{ inspected.nextAction }}</dd>
           </dl>
         </details>
       </div>
+
       <template #footer>
-        <BaseButton variant="secondary" @click="inspected = null">{{ t('infra.common.close') }}</BaseButton>
+        <BaseButton
+          variant="ghost"
+          data-test="identity-history"
+          @click="emit('history', inspected.id)"
+        >{{ t('infra.pki.recordHistory') }}</BaseButton>
         <BaseButton
           variant="secondary"
+          data-test="identity-force-rotate"
           :disabled="!inspected?.canRotate"
-          @click="runInspectAction('force-rotate')"
+          @click="emit('force-rotate', inspected)"
         >{{ t('infra.pki.identityRotateBtn') }}</BaseButton>
         <BaseButton
-          variant="danger"
+          variant="danger-soft"
+          data-test="identity-revoke"
           :disabled="!inspected?.canRevoke"
-          @click="runInspectAction('revoke')"
+          @click="emit('revoke', inspected)"
         >{{ t('infra.pki.identityRevokeBtn') }}</BaseButton>
       </template>
     </BaseModal>
-  </PkiSection>
+  </section>
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import BaseBadge from '../base/BaseBadge.vue'
+import { computed } from 'vue'
+import CopyButton from '../common/CopyButton.vue'
 import BaseButton from '../base/BaseButton.vue'
 import EmptyState from '../base/EmptyState.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
@@ -165,11 +157,11 @@ import ResourceList from '../base/ResourceList.vue'
 import ResourceRow from '../base/ResourceRow.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ListPagination from '../common/ListPagination.vue'
-import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
 import { useI18n } from '../../i18n/index.js'
 
 const props = defineProps({
+  inspected: { type: Object, default: null },
   identities: { type: Array, default: () => [] },
   query: { type: String, default: '' },
   page: { type: Number, default: 1 },
@@ -179,10 +171,10 @@ const props = defineProps({
   formatDate: { type: Function, required: true },
 })
 
-const emit = defineEmits(['force-rotate', 'revoke', 'update:page', 'update:query'])
+const emit = defineEmits(['force-rotate', 'revoke', 'inspect', 'history', 'update:page', 'update:query'])
 const { t } = useI18n()
 
-const inspected = ref(null)
+const rows = computed(() => props.identities.map(row => ({ ...row, badge: identityBadge(row) })))
 
 function stateLabel(value) {
   const raw = String(value || '').trim().toLowerCase()
@@ -205,12 +197,7 @@ function identityBadge(row = {}) {
   const phase = rotationLabel(row.rotationPhase)
   if (phase) return { status: row.rotationPhase, label: phase }
   if (row.canRotate) return { status: 'active', label: t('infra.pki.identityState.active') }
-  return { status: 'warning', label: stateLabel(row.revocation) }
-}
-
-function identityFooter(row = {}) {
-  if (row.revoked) return row.revocation || t('infra.pki.identityState.revoked')
-  return stateLabel(row.revocation)
+  return { status: row.state === 'expired' ? 'expired' : 'warning', label: stateLabel(row.state || row.revocation) }
 }
 
 function rowValidityText(row = {}) {
@@ -218,132 +205,85 @@ function rowValidityText(row = {}) {
   if (row.notAfter) return t('infra.pki.identityValidUntil', { date: row.notAfterLabel || props.formatDate(row.notAfter) })
   return t('infra.pki.identityNoCert')
 }
-
-function readablePurpose(row = {}) {
-  const label = props.purposeLabel(row.purpose)
-  if (!label || label === '—' || label === '-') return ''
-  return label
-}
-
-function inspect(row) {
-  inspected.value = row
-}
-
-function onInspectChange(open) {
-  if (!open) inspected.value = null
-}
-
-function runInspectAction(kind) {
-  const row = inspected.value
-  if (!row) return
-  inspected.value = null
-  emit(kind, row)
-}
 </script>
 
 <style scoped>
-.identity-card__icon {
-  width: 1.125rem;
-  height: 1.125rem;
+.identity-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
-.identity-card__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+.identity-catalog {
+  container: identities / inline-size;
+  --cols: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .9fr) minmax(6rem, 1fr) 6rem;
 }
+
+.identity-catalog__head,
+.identity-catalog :deep(.resource-row) {
+  display: grid;
+  grid-template-columns: var(--cols);
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.identity-catalog__head { width: 100%; }
+.identity-catalog :deep(.resource-row) {
+  grid-template-areas: 'owner purpose state expiry actions';
+  min-height: 4rem;
+}
+
+.identity-catalog :deep(.resource-row__main) { grid-area: owner; }
+.identity-catalog :deep(.resource-row__meta) { display: contents; }
+.identity-catalog :deep(.resource-row__status) { grid-area: state; justify-content: start; }
+.identity-catalog :deep(.resource-row__actions) { grid-area: actions; }
+.identity-name { overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-semibold); }
+.identity-purpose { grid-area: purpose; overflow-wrap: anywhere; }
+.identity-expiry { grid-area: expiry; font-variant-numeric: tabular-nums; }
+.identity-expiry__summary { display: none; }
 
 .identity-inspect {
   display: grid;
-  gap: 0.75rem;
-}
-
-.identity-inspect__lede,
-.identity-inspect__next {
-  margin: 0;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
   color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
-.identity-inspect__next {
-  color: var(--color-text-secondary);
-}
-
-.identity-inspect__tech {
-  min-width: 0;
-  padding: var(--space-3) var(--space-3-5, 0.875rem);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.identity-inspect__tech summary {
-  cursor: pointer;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.identity-inspect__tech dl {
+.identity-inspect dl {
   display: grid;
-  gap: 0.55rem;
-  margin: 0.75rem 0 0;
-}
-
-.identity-inspect__tech dt {
-  color: var(--color-text-tertiary);
-  font-size: 0.7rem;
-  font-weight: 650;
-}
-
-.identity-inspect__tech dd {
-  margin: 0.15rem 0 0;
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-
-.identity-inspect__wrap {
-  overflow-wrap: anywhere;
-  word-break: break-all;
-}
-
-.mono {
-  font-family: var(--font-mono);
-}
-
-/* Phone widths: the purpose, validity, next action and revocation reason
-   wrap instead of being clipped. */
-@media (max-width: 640px) {
-  .identity-catalog :deep(.resource-row__subtitle) {
-    display: block;
-    overflow: visible;
-    -webkit-line-clamp: unset;
-  }
-
-  .identity-card__title {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  /* Details / rotate / revoke move to their own line so the title and
-     secondary text keep the full row width. */
-  .identity-catalog :deep(.resource-row__actions) {
-    order: 11;
-    flex: 1 0 100%;
-    justify-content: flex-start;
-    flex-wrap: wrap;
-    margin-left: var(--row-indent, 0px);
-    max-width: calc(100% - var(--row-indent, 0px));
-  }
-}
-
-.danger-text {
-  color: var(--color-danger-text) !important;
+  grid-template-columns: fit-content(38%) minmax(0, 1fr);
+  gap: var(--space-2-5) var(--space-4);
+  align-items: baseline;
   margin: 0;
+}
+.identity-inspect dt { color: var(--color-text-secondary); }
+.identity-inspect dd { margin: 0; display: flex; align-items: center; gap: var(--space-1); }
+.identity-inspect code { font-size: var(--text-xs); }
+.identity-inspect__tech summary {
+  padding-block: var(--space-2);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+.identity-inspect__tech summary:hover { color: var(--color-primary); }
+.identity-inspect__tech dl { padding-top: var(--space-2); }
+.danger-text { color: var(--color-danger-text); margin: 0; }
+
+@container identities (max-width: 40rem) {
+  .identity-catalog :deep(.resource-list__header),
+  .identity-action,
+  .identity-expiry__day { display: none; }
+  .identity-expiry__summary { display: inline; }
+  .identity-catalog :deep(.resource-row) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'owner state actions'
+      'purpose expiry expiry';
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2-5) var(--space-3);
+  }
+  .identity-expiry { justify-self: end; overflow-wrap: anywhere; }
 }
 </style>

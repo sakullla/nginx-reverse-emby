@@ -37,8 +37,8 @@ describe('RepositorySourceForm', () => {
     await wrapper.get('#repository-id').setValue('team-waf')
     await wrapper.get('#repository-name').setValue('Team WAF')
     await wrapper.get('#repository-url').setValue('https://git.example.com/team/waf.git')
-    await wrapper.find('[data-field="purpose"] button:nth-child(2)').trigger('click')
-    await wrapper.find('[data-field="ref-kind"] button:nth-child(2)').trigger('click')
+    await wrapper.get('[data-field="purpose"] input[value="plugin"]').setValue()
+    await wrapper.get('[data-field="ref-kind"]').setValue('tag')
     await wrapper.get('#repository-ref').setValue('v1.4.0')
     await wrapper.get('#repository-credential').setValue('secret://git/team')
     await wrapper.get('#repository-signer-key').setValue('release-key')
@@ -60,6 +60,64 @@ describe('RepositorySourceForm', () => {
         refresh_interval: '30m'
       }
     ]])
+  })
+
+  it('suggests an identity from HTTPS URLs but preserves manual edits and separate tag and branch drafts', async () => {
+    const wrapper = mountForm()
+    const url = wrapper.get('#repository-url')
+    await url.setValue('https://git.example.com/team/my_plugin.git')
+    await url.trigger('blur')
+    expect(wrapper.get('#repository-name').element.value).toBe('my_plugin')
+    expect(wrapper.get('#repository-id').element.value).toBe('my-plugin')
+    await wrapper.get('#repository-name').setValue('Team Plugin')
+    await url.setValue('https://git.example.com/team/plugin-v2.git')
+    await url.trigger('blur')
+    expect(wrapper.get('#repository-name').element.value).toBe('Team Plugin')
+    expect(wrapper.get('#repository-id').element.value).toBe('plugin-v2')
+
+    await wrapper.get('#repository-ref').setValue('development')
+    const kind = wrapper.get('[data-field="ref-kind"]')
+    await kind.setValue('tag')
+    expect(wrapper.get('#repository-ref').element.value).toBe('')
+    await wrapper.get('#repository-ref').setValue('v3')
+    await kind.setValue('branch')
+    expect(wrapper.get('#repository-ref').element.value).toBe('development')
+    await kind.setValue('tag')
+    expect(wrapper.get('#repository-ref').element.value).toBe('v3')
+  })
+
+  it('rejects URL credentials, reserved IDs and invalid Git references before sending', async () => {
+    const wrapper = mountForm()
+    await wrapper.get('#repository-url').setValue('https://user:example@git.example.com/market.git')
+    await wrapper.get('#repository-id').setValue('official')
+    await wrapper.get('#repository-name').setValue('Team')
+    await wrapper.get('#repository-ref').setValue('refs/heads/main')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(wrapper.get('#repository-url-error').text()).toContain('HTTPS')
+    expect(wrapper.get('#repository-id-error').text()).toContain('official')
+    expect(wrapper.get('#repository-ref-error').text()).toContain('refs/')
+    expect(document.activeElement).toBe(wrapper.get('#repository-url').element)
+  })
+
+  it('opens optional settings to focus a bad duration and submits zero when disabling automatic refresh', async () => {
+    const wrapper = mountForm({ source: {
+      id: 'team', name: 'Team', url: 'https://git.example.com/team.git',
+      ref_name: 'main', config_revision: 3, refresh_interval_ns: 3600000000000
+    } })
+    await wrapper.get('#repository-refresh').setValue('10')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(wrapper.get('details').element.open).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('#repository-refresh').element)
+    await wrapper.get('#repository-refresh').setValue('')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')[0][0].refresh_interval).toBe('0s')
+    await wrapper.get('#repository-refresh').setValue('1h15m')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')[1][0].refresh_interval).toBe('1h15m')
   })
 
   it('never hydrates write-only credentials and omits them when an edit leaves them blank', async () => {
@@ -139,7 +197,7 @@ describe('RepositorySourceForm', () => {
     await flushPromises()
 
     expect(wrapper.emitted('save')).toBeUndefined()
-    const errorEl = wrapper.get('[data-test="repository-error-signer-secret"]')
+    const errorEl = wrapper.get('#repository-signer-secret-error')
     expect(errorEl.text()).toContain('更换签名密钥 ID 时必须同时提供签名密钥引用')
     const secretInput = wrapper.get('#repository-signer-secret')
     expect(secretInput.attributes('aria-invalid')).toBe('true')
@@ -156,8 +214,8 @@ describe('RepositorySourceForm', () => {
     await flushPromises()
 
     expect(wrapper.emitted('save')).toBeUndefined()
-    const keyError = wrapper.get('[data-test="repository-error-signer-key"]')
-    const secretError = wrapper.get('[data-test="repository-error-signer-secret"]')
+    const keyError = wrapper.get('#repository-signer-key-error')
+    const secretError = wrapper.get('#repository-signer-secret-error')
     expect(keyError.text()).toContain('请输入签名密钥 ID')
     expect(secretError.text()).toContain('请输入签名密钥引用')
     expect(wrapper.get('#repository-signer-key').attributes('aria-invalid')).toBe('true')
@@ -168,7 +226,7 @@ describe('RepositorySourceForm', () => {
 
     // Typing into the field clears its inline error.
     await wrapper.get('#repository-signer-key').setValue('release-key')
-    expect(wrapper.find('[data-test="repository-error-signer-key"]').exists()).toBe(false)
+    expect(wrapper.find('#repository-signer-key-error').exists()).toBe(false)
   })
 
   it('auto-focuses the first invalid field across required inputs in visual order', async () => {
@@ -176,11 +234,15 @@ describe('RepositorySourceForm', () => {
     await wrapper.get('[data-test="repository-form-submit"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-test="repository-error-id"]').text()).toContain('请输入仓库源标识')
-    expect(wrapper.get('[data-test="repository-error-name"]').text()).toContain('请输入仓库源名称')
-    expect(wrapper.get('[data-test="repository-error-url"]').text()).toContain('请输入 Git URL')
-    expect(document.activeElement).toBe(wrapper.get('#repository-id').element)
+    expect(wrapper.get('#repository-id-error').text()).toContain('请输入仓库源标识')
+    expect(wrapper.get('#repository-name-error').text()).toContain('请输入仓库源名称')
+    expect(wrapper.get('#repository-url-error').text()).toContain('请输入 Git URL')
+    expect(document.activeElement).toBe(wrapper.get('#repository-url').element)
 
+    await wrapper.get('#repository-url').setValue('https://git.example.com')
+    await wrapper.get('[data-test="repository-form-submit"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('#repository-id').element)
     await wrapper.get('#repository-id').setValue('team-a')
     await wrapper.get('[data-test="repository-form-submit"]').trigger('click')
     await flushPromises()

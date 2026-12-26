@@ -5,6 +5,7 @@
       <span v-if="required" class="base-input__required" aria-hidden="true">*</span>
     </label>
     <input
+      ref="input"
       :id="inputId"
       :type="inputType"
       :value="modelValue"
@@ -13,8 +14,13 @@
       :required="required"
       :inputmode="inputmode || undefined"
       :autocomplete="autocomplete || undefined"
+      :min="min"
+      :max="max"
+      :maxlength="maxlength"
+      :aria-label="ariaLabel || undefined"
       :aria-invalid="error || invalid ? 'true' : undefined"
-      :aria-describedby="error ? `${inputId}-error` : (ariaDescribedby || undefined)"
+      :aria-describedby="describedBy"
+      @keydown="guardComposition"
       @input="handleInput"
       @focus="handleFocus"
       @blur="handleBlur"
@@ -24,7 +30,7 @@
 </template>
 
 <script setup>
-import { useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import FieldError from './FieldError.vue'
 
 const props = defineProps({
@@ -55,6 +61,10 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  ariaLabel: { type: String, default: '' },
+  min: { type: [Number, String], default: undefined },
+  max: { type: [Number, String], default: undefined },
+  maxlength: { type: [Number, String], default: undefined },
   inputmode: {
     type: String,
     default: ''
@@ -92,7 +102,21 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'focus', 'blur'])
 
 const generatedId = `base-input-${useId()}`
-const inputId = props.id || generatedId
+const input = ref(null)
+const inputId = computed(() => props.id || generatedId)
+const describedBy = computed(() => [
+  props.ariaDescribedby,
+  props.error && `${inputId.value}-error`
+].filter(Boolean).join(' ') || undefined)
+
+defineExpose({
+  focus: (options) => input.value?.focus(options),
+  select: () => input.value?.select()
+})
+
+function guardComposition(event) {
+  if (event.isComposing || event.keyCode === 229) event.stopPropagation()
+}
 
 const handleInput = (event) => {
   emit('update:modelValue', event.target.value)
@@ -110,6 +134,7 @@ const handleBlur = (event) => {
 <style scoped>
 .base-input {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: var(--space-1-5);
 }
@@ -126,13 +151,15 @@ const handleBlur = (event) => {
 
 input {
   width: 100%;
+  min-width: 0;
   min-height: var(--control-height-md);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-xs);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 1.45;
   color: var(--color-text-primary);
   outline: none;
   font-family: inherit;
@@ -144,6 +171,7 @@ input {
 .base-input--sm input {
   min-height: var(--control-height-sm);
   padding: var(--space-1) var(--space-2-5);
+  font-size: var(--text-sm);
 }
 
 .base-input--lg input {
@@ -153,7 +181,7 @@ input {
 
 .base-input--mono input {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 
 input:hover:not(:focus):not(:disabled) {
@@ -180,8 +208,15 @@ input::placeholder {
 }
 
 input:disabled {
-  opacity: 0.48;
+  color: var(--color-text-muted);
   cursor: not-allowed;
   background: var(--color-bg-subtle);
+}
+
+@media (pointer: coarse) {
+  .base-input input {
+    min-height: 2.625rem;
+    font-size: var(--text-md);
+  }
 }
 </style>

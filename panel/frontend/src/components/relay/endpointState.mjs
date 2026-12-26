@@ -87,12 +87,27 @@ export function parsePublicEndpoint(value) {
 }
 
 export function buildPublicEndpoint(state = {}) {
-  const host = String(state?.public_host ?? '').trim()
+  const host = String(state?.public_host ?? '').trim().replace(/^\[([^\]]+)\]$/, '$1')
   const port = normalizePort(state?.public_port)
   if (!host) return ''
   if (port == null) return host
   if (host.includes(':')) return `[${host}]:${port}`
   return `${host}:${port}`
+}
+
+// An unspecified bind address accepts connections locally but is never a dialable endpoint.
+export function listenerEndpoint(listener = {}) {
+  const hosts = [
+    listener.public_host,
+    ...normalizeBindHosts(listener.bind_hosts),
+    listener.listen_host
+  ]
+  const host = hosts.map(value => String(value ?? '').trim())
+    .find(value => value && !['-', '—', '*', '0.0.0.0', '::', '[::]'].includes(value))
+  return buildPublicEndpoint({
+    public_host: host,
+    public_port: normalizePort(listener.public_port) ?? listener.listen_port
+  })
 }
 
 export function normalizeBindHosts(value) {

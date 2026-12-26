@@ -38,6 +38,24 @@ async function allCertificates(mocks, agents) {
 }
 
 describe('dev mock scenario flags (panel_dev_mock_flags)', () => {
+  it('links traffic warnings and rankings only to actual nodes, using their own policy and usage', async () => {
+    const mocks = await loadMocks(null)
+    const [agents, overview, attention] = await Promise.all([
+      mocks.fetchAgents(), mocks.fetchTrafficAggregate(null, 'day'), mocks.fetchDashboardAttention()
+    ])
+    const ids = new Set(agents.map(node => node.id))
+    expect(overview.top_nodes.every(node => ids.has(node.agent_id))).toBe(true)
+    expect(overview.top_rules.every(rule => ids.has(rule.agent_id))).toBe(true)
+    expect(overview.agents.filter(node => node.blocked).map(node => node.agent_id)).toEqual(attention.blocked.agent_ids)
+    const [blocked] = attention.blocked.agent_ids
+    const details = await mocks.fetchTrafficSummary(blocked)
+    expect(details.blocked).toBe(true)
+    const filtered = await mocks.fetchTrafficAggregate(blocked, 'hour')
+    expect(filtered.agents).toMatchObject([{ agent_id: blocked, used_bytes: details.used_bytes, blocked: true }])
+    const unknown = await mocks.fetchTrafficAggregate('removed-node', 'month')
+    expect(unknown).toMatchObject({ agents: [], trend: [], top_nodes: [], top_rules: [] })
+  })
+
   it('keeps the default fixtures when no flag is set', async () => {
     const mocks = await loadMocks(null)
     const agents = await mocks.fetchAgents()

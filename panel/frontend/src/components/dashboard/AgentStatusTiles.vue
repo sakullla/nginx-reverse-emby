@@ -93,164 +93,63 @@ function tileClass(agent) {
 <style scoped>
 .agent-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-  gap: var(--space-2);
-  align-content: start;
+  gap: 0 var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
 }
-
-.agent-tiles--detailed {
-  grid-template-columns: 1fr;
-}
+.agent-tiles--detailed { grid-template-columns: minmax(0, 1fr); }
 
 .agent-tile {
+  --tone: var(--color-success);
+  --dot: var(--color-success-solid);
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2-5);
   min-width: 0;
-  min-height: 3.25rem;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  padding: var(--space-2) var(--space-1);
+  min-height: 2.625rem;
+  box-sizing: border-box;
+  color: var(--color-text-primary);
+  border-radius: var(--radius-sm);
   text-decoration: none;
-  transition:
-    background var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+  transition: background var(--duration-fast);
 }
-
-.agent-tile:hover {
-  background: var(--color-bg-hover);
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-xs);
-}
-
-.agent-tile:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.agent-tile__counts {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-left: auto;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.agent-tile__arrow {
-  width: 0.875rem;
-  height: 0.875rem;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-  opacity: 0.65;
-  transition: transform var(--duration-fast) var(--ease-default), opacity var(--duration-fast) var(--ease-default);
-}
-
-.agent-tile:hover .agent-tile__arrow {
-  opacity: 1;
-  color: var(--color-primary);
-  transform: translateX(2px);
-}
+.agent-tile--offline { --tone: var(--color-text-secondary); --dot: var(--color-text-muted); }
+.agent-tile--pending { --tone: var(--color-warning); --dot: var(--color-warning-solid); }
+.agent-tile--failed { --tone: var(--color-danger); --dot: var(--color-danger-solid); }
+.agent-tile:hover { background: var(--color-bg-hover); }
 
 .agent-tile__dot {
-  width: 0.5rem;
-  height: 0.5rem;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--color-success-solid, var(--color-success));
-  box-shadow: 0 0 0 3px var(--color-success-soft, var(--color-success-subtle));
-  flex-shrink: 0;
+  background: var(--dot);
 }
-
-.agent-tile--pending .agent-tile__dot,
-.agent-tile--upgrade .agent-tile__dot {
-  background: var(--color-warning-solid, var(--color-warning));
-  box-shadow: 0 0 0 3px var(--color-warning-soft, var(--color-warning-subtle));
-}
-
-.agent-tile--failed .agent-tile__dot {
-  background: var(--color-danger-solid, var(--color-danger));
-  box-shadow: 0 0 0 3px var(--color-danger-soft, var(--color-danger-subtle));
-}
-
-.agent-tile--offline .agent-tile__dot {
-  background: var(--color-text-muted);
-  box-shadow: 0 0 0 3px var(--color-bg-active);
-}
-
-.agent-tile__body {
+.agent-tile__body, .agent-tile__name-row, .agent-tile__meta {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
   min-width: 0;
-  flex: 1;
-}
-
-.agent-tile__name-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-
-.agent-tile__name {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-tile__upgrade {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--space-2);
-  height: 1.25rem;
-  border: 1px solid var(--color-warning-border);
-  border-radius: var(--radius-pill);
-  background: var(--color-warning-soft, var(--color-warning-subtle));
-  color: var(--color-warning-text, var(--color-warning));
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.agent-tile__meta {
-  display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  min-width: 0;
 }
-
-.agent-tile__status {
-  flex-shrink: 0;
-}
-
-.agent-tile__endpoint {
-  min-width: 0;
-  flex: 1 1 auto;
+.agent-tile__body { flex: 1; justify-content: space-between; }
+.agent-tile__name-row { flex: 1 1 auto; }
+.agent-tile__name, .agent-tile__endpoint {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
+.agent-tile__name { font-size: var(--text-sm); font-weight: var(--font-medium); }
+.agent-tile__upgrade { color: var(--color-warning); font-size: var(--text-xs); flex-shrink: 0; }
+.agent-tile__meta { flex-direction: row-reverse; font-size: var(--text-xs); max-width: 65%; }
+.agent-tile__counts { display: grid; gap: 2px; font-size: var(--text-xs); color: var(--color-text-secondary); }
+.agent-tile__endpoint { font-family: var(--font-mono); color: var(--color-text-tertiary); }
+.agent-tile__status { color: var(--tone); flex-shrink: 0; font-weight: var(--font-medium); }
+.agent-tile__arrow { font-size: 0.875rem; color: var(--color-text-muted); flex-shrink: 0; }
+.agent-tile:hover .agent-tile__arrow { color: var(--color-primary); }
 
-.agent-tile--offline .agent-tile__status,
-.agent-tile--failed .agent-tile__status {
-  color: var(--color-danger-text, var(--color-danger));
-  font-weight: var(--font-semibold);
-}
-
-.agent-tile--pending .agent-tile__status {
-  color: var(--color-warning-text, var(--color-warning));
+@container (max-width: 296px) {
+  .agent-tile__body { align-items: flex-start; flex-direction: column; gap: 1px; }
+  .agent-tile__meta { max-width: 100%; flex-direction: row; }
+  .agent-tile__name-row { max-width: 100%; }
 }
 </style>

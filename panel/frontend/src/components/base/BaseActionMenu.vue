@@ -3,12 +3,14 @@
     v-if="hasItems"
     ref="rootRef"
     class="base-action-menu"
-    @keydown.escape.stop="close"
+    @keydown="onKeydown"
+    @focusout="onFocusOut"
   >
     <BaseIconButton
       ref="triggerRef"
       class="base-action-menu__trigger"
       :title="triggerLabel"
+      :aria-controls="open ? menuId : undefined"
       :aria-expanded="open ? 'true' : 'false'"
       aria-haspopup="menu"
       @click="toggle"
@@ -20,17 +22,18 @@
       </svg>
     </BaseIconButton>
 
-    <!-- Keep teleported node mounted (v-show) to avoid jsdom Teleport remove races. -->
     <Teleport to="body">
       <div
-        v-show="open"
+        v-if="open"
+        :id="menuId"
+        :aria-label="triggerLabel"
         ref="panelRef"
         class="base-action-menu__panel"
         role="menu"
         data-testid="base-action-menu-panel"
-        :aria-hidden="open ? 'false' : 'true'"
         :style="panelStyle"
-        @keydown="handleMenuKeydown"
+        @keydown="onKeydown"
+        @focusout="onFocusOut"
       >
         <button
           v-for="item in items"
@@ -38,10 +41,11 @@
           type="button"
           role="menuitem"
           class="base-action-menu__item"
-          :class="itemClass(item)"
+          :class="`base-action-menu__item--${item.tone || 'default'}`"
+          tabindex="-1"
           :disabled="!!item.disabled"
           :data-testid="`base-action-menu-item-${item.id}`"
-          @click="onSelect(item)"
+          @click.stop="choose(item)"
         >
           {{ item.label }}
         </button>
@@ -51,7 +55,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, useId } from 'vue'
+import { useActionMenu } from '../../composables/useActionMenu'
 import { useI18n } from '../../i18n'
 import BaseIconButton from './BaseIconButton.vue'
 
@@ -73,155 +78,23 @@ const props = defineProps({
   label: { type: String, default: '' },
 })
 
-const emit = defineEmits(['select'])
+const emit = defineEmits(['select', 'open', 'close'])
 
 const { t } = useI18n()
 const triggerLabel = computed(() => props.label || t('common.moreActions'))
 
-const open = ref(false)
 const rootRef = ref(null)
 const triggerRef = ref(null)
 const panelRef = ref(null)
-const panelStyle = ref({})
-
-const hasItems = computed(() => Array.isArray(props.items) && props.items.length > 0)
-
-function triggerEl() {
-  const t = triggerRef.value
-  if (!t) return null
-  // BaseIconButton may expose component instance; fall back to root query
-  return t.$el || rootRef.value?.querySelector('.base-action-menu__trigger') || null
-}
-
-function updatePosition() {
-  const el = triggerEl()
-  if (!el || typeof el.getBoundingClientRect !== 'function') return
-  const rect = el.getBoundingClientRect()
-  const gap = 4
-  const estimatedMinWidth = 136
-  let left = rect.right - estimatedMinWidth
-  if (left < 8) left = 8
-  const maxLeft = window.innerWidth - estimatedMinWidth - 8
-  if (left > maxLeft) left = Math.max(8, maxLeft)
-
-  let top = rect.bottom + gap
-  // Prefer below; if near bottom, open above after measuring panel height.
-  const panel = panelRef.value
-  const panelHeight = panel?.offsetHeight || 0
-  if (panelHeight && top + panelHeight > window.innerHeight - 8) {
-    top = Math.max(8, rect.top - gap - panelHeight)
-  }
-
-  panelStyle.value = {
-    position: 'fixed',
-    top: `${Math.round(top)}px`,
-    left: `${Math.round(left)}px`,
-    right: 'auto',
-    zIndex: 1000,
-  }
-}
-
-function menuItems() {
-  if (!panelRef.value) return []
-  return Array.from(panelRef.value.querySelectorAll('.base-action-menu__item:not(:disabled)'))
-}
-
-function focusItem(index) {
-  const items = menuItems()
-  if (!items.length) return
-  const clamped = (index + items.length) % items.length
-  items[clamped].focus()
-}
-
-function handleMenuKeydown(e) {
-  const items = menuItems()
-  if (!items.length) return
-  const current = items.indexOf(document.activeElement)
-  if (e.key === 'ArrowDown') {
-    e.preventDefault()
-    focusItem(current + 1)
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault()
-    focusItem(current <= 0 ? items.length - 1 : current - 1)
-  } else if (e.key === 'Home') {
-    e.preventDefault()
-    focusItem(0)
-  } else if (e.key === 'End') {
-    e.preventDefault()
-    focusItem(items.length - 1)
-  } else if (e.key === 'Escape') {
-    e.preventDefault()
-    close()
-    triggerEl()?.focus()
-  }
-}
-
-async function openMenu() {
-  open.value = true
-  await nextTick()
-  updatePosition()
-  // second pass after panel paints so height-based flip is accurate
-  await nextTick()
-  updatePosition()
-  focusItem(0)
-}
-
-function close() {
-  open.value = false
-}
-
-function toggle() {
-  if (open.value) close()
-  else openMenu()
-}
-
-function itemClass(item) {
-  const tone = item.tone || 'default'
-  return {
-    [`base-action-menu__item--${tone}`]: true,
-  }
-}
-
-function onSelect(item) {
-  if (item.disabled) return
-  emit('select', item)
-  close()
-}
-
-function handlePointerOutside(e) {
-  if (!open.value) return
-  const root = rootRef.value
-  const panel = panelRef.value
-  const target = e.target
-  if (root?.contains(target) || panel?.contains(target)) return
-  close()
-}
-
-function handleRepositionOrClose() {
-  if (!open.value) return
-  // scroll/resize: close to avoid stale fixed coords mid-scroll
-  close()
-}
-
-watch(
-  () => props.items,
-  (list) => {
-    if (!Array.isArray(list) || list.length === 0) close()
-  },
-)
-
-onMounted(() => {
-  document.addEventListener('mousedown', handlePointerOutside)
-  document.addEventListener('touchstart', handlePointerOutside)
-  window.addEventListener('resize', handleRepositionOrClose)
-  window.addEventListener('scroll', handleRepositionOrClose, true)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('mousedown', handlePointerOutside)
-  document.removeEventListener('touchstart', handlePointerOutside)
-  window.removeEventListener('resize', handleRepositionOrClose)
-  window.removeEventListener('scroll', handleRepositionOrClose, true)
+const menuId = `action-menu-${useId()}`
+const hasItems = computed(() => props.items.length > 0)
+const { open, panelStyle, toggle, choose, onKeydown, onFocusOut } = useActionMenu({
+  root: rootRef,
+  trigger: triggerRef,
+  panel: panelRef,
+  props,
+  emit,
+  teleported: true
 })
 </script>
 
@@ -236,7 +109,14 @@ onUnmounted(() => {
 <!-- Panel is teleported to body; keep unscoped panel styles under a stable class prefix -->
 <style>
 .base-action-menu__panel {
-  min-width: 8.5rem;
+  box-sizing: border-box;
+  position: fixed;
+  z-index: var(--z-popover, 1000);
+  min-width: 10rem;
+  max-width: min(21rem, calc(100vw - 1rem));
+  width: max-content;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-1-5);
   background: var(--color-bg-surface-raised);
   border: 0;
@@ -250,6 +130,8 @@ onUnmounted(() => {
 .base-action-menu__item {
   display: block;
   width: 100%;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   text-align: left;
   border: none;
   background: transparent;
@@ -290,6 +172,10 @@ onUnmounted(() => {
 
 .base-action-menu__item--success {
   color: var(--color-success);
+}
+
+@media (pointer: coarse) {
+  .base-action-menu__item { min-height: 2.625rem; }
 }
 
 .base-action-menu__item--primary {

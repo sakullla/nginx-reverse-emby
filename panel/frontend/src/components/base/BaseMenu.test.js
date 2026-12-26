@@ -21,6 +21,36 @@ function mountMenu() {
 }
 
 describe('BaseMenu', () => {
+  it('allows scrolling the menu or a sibling list and dismisses on container scroll', async () => {
+    const trigger = mountMenu()
+    await trigger.trigger('click')
+    await flushPromises()
+    const sibling = document.body.appendChild(document.createElement('div'))
+    sibling.dispatchEvent(new Event('scroll'))
+    await wrapper.get('[role="menu"]').trigger('scroll')
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+
+    document.body.dispatchEvent(new Event('scroll'))
+    await flushPromises()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('does not dismiss on IME Escape, returns focus before selecting, and continues Tab from the trigger', async () => {
+    const trigger = mountMenu()
+    await trigger.trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-menu-item="open"]').trigger('keydown', { key: 'Escape', isComposing: true })
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    await wrapper.get('[data-menu-item="open"]').trigger('keydown', { key: 'Tab' })
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger.element)
+    await trigger.trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-menu-item="diagnose"]').trigger('click')
+    expect(document.activeElement).toBe(trigger.element)
+    expect(wrapper.emitted('select').at(-1)[0].id).toBe('diagnose')
+  })
+
   it('opens from the keyboard, roves over enabled items and restores focus on Escape', async () => {
     const trigger = mountMenu()
     expect(trigger.attributes('aria-haspopup')).toBe('menu')

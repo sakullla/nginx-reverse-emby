@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, reactive, ref } from 'vue'
 import BottomNav from './BottomNav.vue'
+import { hasOpenModal } from '../../composables/useModalStack'
 
 const route = reactive({ path: '/', fullPath: '/', name: 'dashboard' })
 const pluginRoutes = ref([])
@@ -112,6 +113,30 @@ describe('mobile bottom navigation', () => {
     expect(document.activeElement).toBe(close)
     close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
     expect(document.activeElement).toBe(last)
+  })
+
+  it('holds global shortcuts while open and only dismisses on a deliberate downward swipe', async () => {
+    const trigger = render()
+    await openDrawer(trigger)
+    expect(hasOpenModal()).toBe(true)
+    const header = drawer().querySelector('header')
+    function swipe(start, end) {
+      header.dispatchEvent(Object.assign(new Event('touchstart'), { touches: [{ clientY: start }] }))
+      header.dispatchEvent(Object.assign(new Event('touchend'), { changedTouches: [{ clientY: end }] }))
+    }
+    swipe(140, 95)
+    swipe(120, 125)
+    await nextTick()
+    expect(drawer()).toBeTruthy()
+    swipe(120, 190)
+    await flushPromises()
+    expect(drawer()).toBeNull()
+    expect(hasOpenModal()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+    await openDrawer(trigger)
+    wrapper.unmount()
+    wrapper = null
+    expect(hasOpenModal()).toBe(false)
   })
 
   it('closes from the close button, the backdrop and on navigation', async () => {

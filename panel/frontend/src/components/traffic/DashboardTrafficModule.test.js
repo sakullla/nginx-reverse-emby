@@ -187,6 +187,38 @@ describe('DashboardTrafficModule', () => {
     expect(fetchTrafficAggregate).toHaveBeenCalledWith(null, 'day')
   })
 
+  it('keeps the latest period first in the data table and follows category changes without refetching', async () => {
+    const wrapper = await mountModule()
+    const toggle = wrapper.get('[data-testid="trend-table-toggle"]')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('tbody th').text()).toBe('2026-05-01')
+    expect(wrapper.findAll('tbody td').map(cell => cell.text())).toEqual(['120 B', '100 B', '20 B'])
+    await wrapper.get('[data-view="rules"]').trigger('click')
+    expect(wrapper.findAll('tbody td').map(cell => cell.text())).toEqual(['96 B', '24 B'])
+    expect(fetchTrafficAggregate).toHaveBeenCalledTimes(1)
+    await toggle.trigger('click')
+    expect(wrapper.find('table').exists()).toBe(false)
+  })
+
+  it('does not show old totals or rankings while changing from the fleet to a node named all', async () => {
+    const wrapper = await mountModule()
+    let finish
+    fetchTrafficAggregate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const picker = wrapper.getComponent({ name: 'NodePicker' })
+    picker.vm.$emit('update:modelValue', 'all')
+    await settleAsyncWork()
+    expect(fetchTrafficAggregate).toHaveBeenCalledWith('all', 'day')
+    expect(wrapper.find('[data-testid="kpi-used"]').exists()).toBe(false)
+    expect(wrapper.find('.dt-top-item').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="traffic-trend-loading"]').exists()).toBe(true)
+    finish({ agents: [], trend: [], top_nodes: [] })
+    await settleAsyncWork()
+    expect(wrapper.get('[data-testid="kpi-used"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="kpi-remaining"]').text()).toBe('—')
+    expect(wrapper.find('[data-testid="traffic-trend-empty"]').exists()).toBe(true)
+  })
+
   it('renders the primary health KPIs from the default aggregate without blocked signals', async () => {
     const wrapper = await mountModule()
 

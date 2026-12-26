@@ -29,12 +29,6 @@
   to { opacity: 1; transform: scale(1); }
 }
 
-@keyframes buttonPress {
-  0% { transform: scale(1); }
-  50% { transform: scale(0.97); }
-  100% { transform: scale(1); }
-}
-
 /* ----- Status indicators ----- */
 @keyframes breathe {
   0%, 100% { opacity: 1; }
@@ -89,13 +83,6 @@
   background-size: 200% 100%;
   animation: skeletonShimmer 1.5s ease-in-out infinite;
   border-radius: var(--radius-md);
-}
-
-/* Button press on active */
-.btn:active,
-.btn-primary:active,
-.btn-secondary:active {
-  animation: buttonPress var(--duration-fast) var(--ease-default);
 }
 
 /* Card entrance animation */

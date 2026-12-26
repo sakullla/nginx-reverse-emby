@@ -144,6 +144,7 @@ export function repositoryRowRiskLabel(source, t) {
   if (!raw) return t('plugins.common.riskUnlabeled')
   if (normalized === 'community') return t('plugins.repositories.riskLabels.community')
   if (normalized === 'untrusted') return t('plugins.repositories.riskLabels.untrusted')
+  if (normalized === 'unofficial_source_supply_chain_risk') return t('plugins.repositories.riskLabels.review')
   if (normalized === 'review') return t('plugins.repositories.riskLabels.review')
   return raw
 }

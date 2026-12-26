@@ -2,7 +2,7 @@
 import { computed, proxyRefs } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
-import { describePluginPermission } from '../../utils/pluginPermissions'
+import PluginPermissionList from './PluginPermissionList.vue'
 import { useI18n } from '../../i18n'
 
 const { t } = useI18n()
@@ -36,6 +36,11 @@ const sizeMetaLabel = computed(() => state.packageSizeLabel(state.selected))
 const addedPermissions = computed(() => state.permissionDiff?.added || [])
 const removedPermissions = computed(() => state.permissionDiff?.removed || [])
 
+const otherPermissions = computed(() => state.isUpgrade
+  ? state.requiredPermissions.filter(permission => !addedPermissions.value.includes(permission))
+  : state.requiredPermissions
+)
+
 const modalTitle = computed(() => {
   if (state.hasPendingDetailLink) return t('plugins.marketplace.confirm.titlePending')
   if (state.alreadyInstalled) return t('plugins.marketplace.confirm.titleInstalled')
@@ -66,14 +71,13 @@ const submitLabel = computed(() => {
     :subtitle="modalSubtitle"
     size="sm"
     fit-content-on-mobile
-    :close-on-click-modal="!state.actionBusy"
+    :prevent-close="state.actionBusy"
     show-footer
     data-test="marketplace-confirm-modal"
     @update:model-value="state.onConfirmVisible"
   >
     <div class="confirmation">
       <section v-if="state.hasPendingDetailLink" class="confirmation__status" role="status" data-test="marketplace-pending-status">
-        <span class="confirmation__eyebrow">{{ t('plugins.marketplace.confirm.pendingEyebrow') }}</span>
         <h4>{{ t('plugins.marketplace.confirm.pendingHeading', { label: state.pendingOperationLabel }) }}</h4>
         <p>{{ t('plugins.marketplace.confirm.pendingDesc') }}</p>
         <BaseButton
@@ -100,26 +104,13 @@ const submitLabel = computed(() => {
           {{ state.statusRefreshing ? t('plugins.common.refreshing') : t('plugins.common.refreshStatus') }}
         </BaseButton>
       </div>
-      <div v-if="state.detailLoading" class="package-download-progress" data-test="marketplace-detail-loading" role="status">
-        <strong>{{ state.downloadPhaseLabel }}</strong>
-        <p>{{ state.downloadHint }}</p>
-        <div class="package-download-progress__track" role="progressbar" :aria-valuetext="state.downloadPhaseLabel"><span /></div>
-        <ol class="package-download-progress__steps" data-test="marketplace-download-steps">
-          <li
-            v-for="step in state.downloadStepStates"
-            :key="step.id"
-            :data-step="step.id"
-            :data-step-status="step.status"
-            :aria-current="step.status === 'current' ? 'step' : undefined"
-            :class="{
-              'is-done': step.status === 'done',
-              'is-current': step.status === 'current'
-            }"
-          >
-            {{ step.label }}
-          </li>
-        </ol>
-        <small>{{ t('plugins.marketplace.confirm.waitedSec', { sec: state.downloadElapsedSec }) }}</small>
+      <div v-if="state.detailLoading" class="confirmation__progress" data-test="marketplace-detail-loading">
+        <div class="confirmation__meta">
+          <strong role="status">{{ state.downloadLabel }}</strong>
+          <small>{{ t('plugins.marketplace.confirm.waitedSec', { sec: state.downloadElapsedSec }) }}</small>
+        </div>
+        <div class="confirmation__track" role="progressbar" :aria-label="state.downloadLabel" />
+        <p>{{ t('plugins.marketplace.catalog.hintCustom') }}</p>
       </div>
       <template v-else-if="!state.hasPendingDetailLink">
         <div class="confirmation__identity">
@@ -142,44 +133,15 @@ const submitLabel = computed(() => {
           <p v-if="!addedPermissions.length && !removedPermissions.length" class="confirmation__diff-unchanged">
             {{ t('plugins.marketplace.confirm.permissionDiffUnchanged') }}
           </p>
-          <ul v-else class="permission-diff-list">
-            <li
-              v-for="permission in addedPermissions"
-              :key="`added-${permission}`"
-              class="permission-diff__item permission-diff__item--added"
-              data-test="marketplace-permission-added"
-            >
-              <span class="permission-diff__tag">{{ t('plugins.marketplace.confirm.permissionAddedTag') }}</span>
-              <div class="permission-diff__body">
-                <strong>{{ describePluginPermission(permission) }}</strong>
-                <code>{{ permission }}</code>
-              </div>
-            </li>
-            <li
-              v-for="permission in removedPermissions"
-              :key="`removed-${permission}`"
-              class="permission-diff__item permission-diff__item--removed"
-              data-test="marketplace-permission-removed"
-            >
-              <span class="permission-diff__tag">{{ t('plugins.marketplace.confirm.permissionRemovedTag') }}</span>
-              <div class="permission-diff__body">
-                <strong>{{ describePluginPermission(permission) }}</strong>
-                <code>{{ permission }}</code>
-              </div>
-            </li>
-          </ul>
+          <PluginPermissionList v-if="addedPermissions.length" :permissions="addedPermissions" change="added" />
+          <PluginPermissionList v-if="removedPermissions.length" :permissions="removedPermissions" change="removed" />
         </section>
-        <section v-if="state.detailPrepared" class="confirmation__permissions">
-          <h4>{{ state.requiredPermissions.length ? t('plugins.marketplace.confirm.requiredPermissionsTitle') : t('plugins.marketplace.confirm.noExtraPermissionsTitle') }}</h4>
-          <ul v-if="state.requiredPermissions.length" class="permission-list">
-            <li v-for="permission in state.requiredPermissions" :key="permission">
-              <strong>{{ describePluginPermission(permission) }}</strong>
-              <code>{{ permission }}</code>
-            </li>
-          </ul>
+        <section v-if="state.detailPrepared && (otherPermissions.length || !state.requiredPermissions.length)" class="confirmation__permissions">
+          <h4>{{ otherPermissions.length ? t('plugins.marketplace.confirm.requiredPermissionsTitle') : t('plugins.marketplace.confirm.noExtraPermissionsTitle') }}</h4>
+          <PluginPermissionList v-if="otherPermissions.length" :permissions="otherPermissions" />
         </section>
-        <p v-if="!state.actionError" data-test="marketplace-confirm-next">{{ state.nextStepHint }}</p>
-        <p v-if="state.source.kind !== 'official'" class="confirmation__risk">{{ t('plugins.marketplace.confirm.unofficialRisk') }}</p>
+        <p v-if="state.detailPrepared && state.source.kind !== 'official'" class="confirmation__risk">{{ t('plugins.marketplace.confirm.unofficialRisk') }}</p>
+        <p v-if="!state.actionError && (state.detailPrepared || state.alreadyInstalled)" data-test="marketplace-confirm-next">{{ state.nextStepHint }}</p>
       </template>
     </div>
     <template #footer>
@@ -217,255 +179,98 @@ const submitLabel = computed(() => {
 <style scoped>
 .confirmation {
   display: grid;
-  gap: 1rem;
+  gap: 1.25rem;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.6;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
-.confirmation p, .confirmation h4 {
+.confirmation p,
+.confirmation h4 {
   margin: 0;
 }
 
+.confirmation section,
+.confirmation__progress,
+.confirmation__error {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.confirmation__meta,
+.confirmation__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+}
+
+.confirmation__actions {
+  justify-content: flex-end;
+}
+
+.confirmation__meta {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.confirmation strong,
 .confirmation h4 {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
 }
 
-.confirmation__identity {
-  display: grid;
-  gap: 0.25rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
 .confirmation__identity strong {
-  color: var(--color-text-primary);
+  display: block;
+  margin-bottom: 0.25rem;
   font-size: var(--text-base);
-  overflow-wrap: anywhere;
 }
 
-.confirmation__identity span, .confirmation__eyebrow {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.confirmation__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.6rem;
-}
-
-.confirmation__version-diff {
-  color: var(--color-warning) !important;
-  font-family: var(--font-mono);
-  font-weight: 600;
-}
-
-.confirmation__size {
-  font-family: var(--font-mono);
-}
-
-.confirmation__diff {
-  display: grid;
-  gap: 0.55rem;
-}
-
-.confirmation__diff-unchanged {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.permission-diff-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 0.45rem;
-}
-
-.permission-diff__item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.55rem 0.7rem;
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-}
-
-.permission-diff__item--added {
-  background: color-mix(in srgb, var(--color-warning) 10%, var(--color-bg-subtle));
-  border-color: color-mix(in srgb, var(--color-warning) 28%, transparent);
-}
-
-.permission-diff__item--removed {
-  background: color-mix(in srgb, var(--color-success) 10%, var(--color-bg-subtle));
-  border-color: color-mix(in srgb, var(--color-success) 26%, transparent);
-}
-
-.permission-diff__tag {
-  flex-shrink: 0;
-  padding: 0.1rem 0.4rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.7rem;
-  font-weight: 700;
-  line-height: 1.5;
-}
-
-.permission-diff__item--added .permission-diff__tag {
+.confirmation__version-diff,
+.confirmation__risk {
   color: var(--color-warning);
-  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
-}
-
-.permission-diff__item--removed .permission-diff__tag {
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 16%, transparent);
-}
-
-.permission-diff__body {
-  display: grid;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.permission-diff__body strong {
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-
-.permission-diff__body code {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  overflow-wrap: anywhere;
-}
-
-.confirmation__status {
-  display: grid;
-  gap: 0.6rem;
-  padding: 1rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  background: var(--color-primary-subtle);
-}
-
-.confirmation__status .btn {
-  justify-self: start;
 }
 
 .confirmation__error {
-  display: grid;
-  gap: 0.6rem;
-  padding: 0.8rem 1rem;
   color: var(--color-danger);
-  background: var(--color-danger-subtle);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
-  border-radius: var(--radius-lg);
-  overflow-wrap: anywhere;
 }
 
-.confirmation__error .btn {
+.confirmation .btn {
   justify-self: start;
-  min-height: 44px;
 }
 
-.confirmation__permissions {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.permission-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 0.5rem;
-}
-
-.permission-list li {
-  display: grid;
-  gap: 0.1rem;
-  padding: 0.65rem 0.8rem;
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-}
-
-.permission-list strong {
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-
-.permission-list code {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  overflow-wrap: anywhere;
-}
-
-.confirmation__risk {
-  color: var(--color-warning);
+.confirmation__progress small {
+  margin-inline-start: auto;
   font-size: var(--text-xs);
 }
 
-.confirmation__actions {
-  width: 100%;
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.6rem;
-}
-
-.confirmation__actions .btn {
-  min-height: 44px;
-}
-
-.package-download-progress {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.package-download-progress strong {
-  color: var(--color-text-primary);
-}
-
-.package-download-progress small {
-  color: var(--color-text-muted);
-}
-
-.package-download-progress__track {
-  height: 5px;
+.confirmation__track {
+  height: 4px;
+  background: var(--color-border-subtle);
   overflow: hidden;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  border-radius: 2px;
 }
 
-.package-download-progress__track span {
+.confirmation__track::before {
+  content: '';
   display: block;
-  width: 36%;
   height: 100%;
+  width: 36%;
   background: var(--color-primary);
-  animation: download 1.35s ease-in-out infinite;
+  border-radius: inherit;
+  animation: progress 1.6s ease-in-out infinite alternate;
 }
 
-.package-download-progress ol {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 1.5rem;
-  margin: 0;
-  padding-left: 1.25rem;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+@keyframes progress {
+  to { transform: translateX(178%); }
 }
 
-.package-download-progress .is-done {
-  color: var(--color-success);
+@media (prefers-reduced-motion: reduce) {
+  .confirmation__track::before {
+    width: 100%;
+    opacity: 0.55;
+    animation: none;
+  }
 }
-
-.package-download-progress .is-current {
-  color: var(--color-primary);
-  font-weight: 600;
-}
-
-@keyframes download { from { transform: translateX(-110%); } to { transform: translateX(290%); } }
-@media (prefers-reduced-motion: reduce) { .package-download-progress__track span { animation: none; } }
-@media (max-width: 640px) { .confirmation__actions .btn { flex: 1; } }
 </style>

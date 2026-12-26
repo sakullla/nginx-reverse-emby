@@ -231,6 +231,12 @@ function attachBackupFile(wrapper, name = 'legacy-v1.tar.gz') {
   return input.trigger('change')
 }
 
+async function expand(wrapper, name) {
+  const details = wrapper.get('[data-testid="' + name + '"]')
+  details.element.open = true
+  await details.trigger('toggle')
+}
+
 describe('SettingsDataMgmt', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -254,24 +260,79 @@ describe('SettingsDataMgmt', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
     delete window.__NRE_PANEL_BASE__
     delete window.__NRE_CAPTURE_MIGRATION_RECORD__
     setLocale('zh-CN', { persist: false })
   })
 
-  it('renders backup/restore task chrome and tabbed import/export interface with v2 services resource', async () => {
+  it('clears and restores the selection, and exports only the chosen traffic resources', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:backup')
+      static revokeObjectURL = vi.fn()
+    })
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let finishExport
+    apiMocks.exportBackupSelective.mockImplementationOnce(() => new Promise(resolve => { finishExport = resolve }))
     const wrapper = mount(SettingsDataMgmt)
     await flushPromises()
+    const selectAll = wrapper.get('[data-testid="backup-select-all"]')
+    const button = wrapper.get('[data-testid="backup-export-btn"]')
+    expect(selectAll.element.checked).toBe(true)
+    await selectAll.setValue(false)
+    expect(button.element.disabled).toBe(true)
+    await wrapper.get('[data-resource="traffic_baselines"] input').setValue(true)
+    await wrapper.get('[data-resource="traffic_policies"] input').setValue(true)
+    expect(selectAll.element.indeterminate).toBe(true)
+    await button.trigger('click')
+    await button.trigger('click')
+    expect(apiMocks.exportBackupSelective).toHaveBeenCalledTimes(1)
+    expect(apiMocks.exportBackupSelective).toHaveBeenCalledWith(['traffic_policies', 'traffic_baselines'])
+    expect(apiMocks.exportBackup).not.toHaveBeenCalled()
+    expect(selectAll.element.disabled).toBe(true)
+    finishExport({ blob: new Blob(), filename: 'traffic.tar.gz' })
+    await flushPromises()
+    expect(download).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(1000)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:backup')
+    await selectAll.setValue(true)
+    expect(wrapper.findAll('[data-resource] input').every(item => item.element.checked)).toBe(true)
+    apiMocks.exportBackup.mockRejectedValueOnce(new Error('offline'))
+    await button.trigger('click')
+    await flushPromises()
+    expect(apiMocks.exportBackup).toHaveBeenCalledOnce()
+    expect(button.element.disabled).toBe(false)
+  })
 
-    expect(wrapper.text()).toContain('备份恢复')
-    expect(wrapper.text()).toContain('导出当前配置做备份')
-    expect(wrapper.find('[data-testid="beginner-tip"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="backup-reassurance-strip"]').exists()).toBe(true)
-    expect(wrapper.find('[aria-controls="panel-export"]').text()).toContain('导出备份')
-    expect(wrapper.find('[aria-controls="panel-import"]').text()).toContain('导入恢复')
-    expect(wrapper.find('[data-resource="services"]').exists()).toBe(true)
-    expect(wrapper.find('[data-resource="egress_profiles"]').exists()).toBe(true)
-    expect(wrapper.find('[data-resource="http_rules"]').exists()).toBe(false)
+  it('keeps export available when counts fail, and can reload counts without changing selection', async () => {
+    apiMocks.fetchBackupResourceCounts.mockRejectedValueOnce(new Error('unavailable'))
+    const wrapper = mount(SettingsDataMgmt)
+    await flushPromises()
+    expect(wrapper.get('[data-resource="services"]').text()).toContain('—')
+    expect(wrapper.get('[data-testid="backup-export-btn"]').element.disabled).toBe(false)
+    const services = wrapper.get('[data-resource="services"] input')
+    await services.setValue(false)
+    await wrapper.get('#panel-export [role=alert] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-resource="services"]').text()).toContain('5')
+    expect(services.element.checked).toBe(false)
+  })
+
+  it('switches between export and import with the keyboard', async () => {
+    const wrapper = mount(SettingsDataMgmt, { attachTo: document.body })
+    await flushPromises()
+    const start = wrapper.get('#tab-export')
+    const end = wrapper.get('#tab-import')
+    await start.trigger('keydown', { key: 'End' })
+    expect(document.activeElement).toBe(end.element)
+    expect(end.attributes('aria-selected')).toBe('true')
+    await end.trigger('keydown', { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(start.element)
+    expect(start.attributes('aria-selected')).toBe('true')
+    wrapper.unmount()
   })
 
   it('shows export panel by default', async () => {
@@ -305,6 +366,96 @@ describe('SettingsDataMgmt', () => {
     expect(importPanel.text()).toContain('备份文件')
   })
 
+  it('does not use a stale preview when a new file with the same name is selected', async () => {
+    let finishOldPreview
+    apiMocks.importBackupPreview.mockImplementationOnce(() => new Promise(resolve => { finishOldPreview = resolve }))
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    const oldFile = apiMocks.importBackupPreview.mock.calls[0][0]
+    await attachBackupFile(wrapper)
+    finishOldPreview(createV1ImportPayload())
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    const currentFile = apiMocks.importBackupPreview.mock.calls[1][0]
+    expect(currentFile).not.toBe(oldFile)
+    expect(currentFile.name).toBe(oldFile.name)
+    let finishImport
+    apiMocks.importBackup.mockImplementationOnce(() => new Promise(resolve => { finishImport = resolve }))
+    const confirm = wrapper.get('[data-testid="backup-confirm-btn"]')
+    await confirm.trigger('click')
+    await confirm.trigger('click')
+    expect(wrapper.get('[data-testid="backup-cancel-btn"]').element.disabled).toBe(true)
+    expect(apiMocks.importBackup).toHaveBeenCalledOnce()
+    expect(apiMocks.importBackup.mock.calls[0][0]).toBe(currentFile)
+    finishImport(createV1ImportPayload())
+    await flushPromises()
+    await wrapper.get('[data-testid="backup-done-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="backup-selected-file"]').exists()).toBe(false)
+  })
+
+  it('does not submit an empty, oversized or ambiguous selection and clears an older file', async () => {
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    const picker = wrapper.get('[data-testid="backup-dropzone"]')
+    const file = new File(['archive'], 'archive.tgz')
+    for (const files of [[file, file], [new File([], 'empty.tgz')], [{ size: 32 * 1024 * 1024 }]]) {
+      await picker.trigger('drop', { dataTransfer: { files } })
+      expect(wrapper.find('#panel-import [role=alert]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="backup-preview-btn"]').exists()).toBe(false)
+    }
+    expect(apiMocks.importBackupPreview).not.toHaveBeenCalled()
+    await picker.trigger('drop', { dataTransfer: { files: [file] } })
+    expect(wrapper.find('#panel-import [role=alert]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="backup-selected-file"]').text()).toBe('archive.tgz')
+  })
+
+  it('retains the file for another preview if the server response does not confirm a restore', async () => {
+    apiMocks.importBackupPreview.mockResolvedValueOnce({ ok: true })
+    apiMocks.importBackup.mockResolvedValueOnce({})
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    const preview = wrapper.get('[data-testid="backup-preview-btn"]')
+    await preview.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(false)
+    expect(wrapper.get('#panel-import [role=alert]').text()).toContain('预览失败')
+    await preview.trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="backup-confirm-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="backup-preview-btn"]').exists()).toBe(true)
+    expect(wrapper.get('#panel-import [role=alert]').text()).toContain('未能确认')
+    expect(wrapper.find('[data-testid="import-report"]').exists()).toBe(false)
+  })
+
+  it('can inspect skipped resources and traffic before committing a v2 restore', async () => {
+    const data = createV1ImportPayload()
+    data.manifest.package_version = 2
+    data.summary.imported.traffic_policies = 4
+    data.summary.skipped_invalid.traffic_baselines = 1
+    data.report.unconvertible[0].value = 'sensitive-raw-field'
+    apiMocks.importBackupPreview.mockResolvedValueOnce(data)
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-preview-resource="traffic_policies"]').text()).toContain('4')
+    expect(wrapper.get('[data-preview-resource="traffic_baselines"]').text()).toContain('无效 1')
+    await expand(wrapper, 'backup-import-details')
+    expect(wrapper.get('[data-testid="backup-import-details"]').text()).toContain('agent already exists')
+    await expand(wrapper, 'import-preview-conversion')
+    expect(wrapper.text()).not.toContain('sensitive-raw-field')
+    expect(apiMocks.importBackup).not.toHaveBeenCalled()
+  })
+
   it('imports a v1 backup and displays conversion report (converted, merged, unconvertible, notes)', async () => {
     const wrapper = mount(SettingsDataMgmt)
     await flushPromises()
@@ -319,6 +470,7 @@ describe('SettingsDataMgmt', () => {
     expect(apiMocks.importBackupPreview).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="import-preview-conversion"]').text()).toContain('3')
     expect(wrapper.get('[data-testid="import-preview-note"]').text()).toContain('v1 备份包不包含旧版访问服务分组')
+    await expand(wrapper, 'import-preview-conversion')
     expect(wrapper.get('[data-testid="preview-converted-list"]').text()).toContain('media.example.com')
     expect(wrapper.get('[data-testid="preview-unconvertible-list"]').text()).toContain('proxy_egress_mode')
 
@@ -326,6 +478,7 @@ describe('SettingsDataMgmt', () => {
     await flushPromises()
 
     expect(apiMocks.importBackup).toHaveBeenCalledTimes(1)
+    await expand(wrapper, 'backup-conversion-report')
     const conversionCard = wrapper.get('[data-testid="backup-conversion-report"]')
     expect(conversionCard.get('[data-testid="conversion-converted-section"]').text()).toContain('media.example.com')
     expect(conversionCard.get('[data-testid="conversion-converted-section"]').text()).toContain('tcp-25565')
@@ -348,11 +501,13 @@ describe('SettingsDataMgmt', () => {
 
     const card = wrapper.get('[data-testid="migration-report-card"]')
     expect(card.text()).toContain('服务中心升级迁移报告')
+    expect(card.text()).toContain('3 项需关注')
+    expect(card.find('[data-testid="migration-report-details"]').exists()).toBe(false)
+    await card.get('[data-testid="migration-report-toggle"]').trigger('click')
     expect(card.text()).toContain('/data/backups/pre-service-center-20261217.tar.gz')
     expect(card.text()).toContain('/data/backups/pre-service-center-20261217.db')
     expect(card.get('[data-testid="migration-traffic-note"]').text()).toContain('42')
 
-    await card.get('[data-testid="migration-report-toggle"]').trigger('click')
     const details = card.get('[data-testid="migration-report-details"]')
     expect(details.get('[data-testid="migration-section-converted"]').text()).toContain('Emby Media')
     expect(details.get('[data-testid="migration-section-merged"]').text()).toContain('11, 13')
@@ -372,6 +527,7 @@ describe('SettingsDataMgmt', () => {
     await flushPromises()
 
     expect(apiMocks.fetchSystemInfo).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="migration-report-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="migration-report-card"]').text()).toContain('/data/backups/pre-service-center-20261217.tar.gz')
   })
 
@@ -407,6 +563,7 @@ describe('SettingsDataMgmt', () => {
 
     await wrapper.get('[data-testid="backup-confirm-btn"]').trigger('click')
     await flushPromises()
+    await expand(wrapper, 'backup-conversion-report')
     expect(wrapper.text()).toContain('Conversion Report')
     expect(wrapper.text()).toContain('Preserved in legacy_unmapped')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
@@ -434,7 +591,7 @@ describe('SettingsDataMgmt', () => {
     await flushPromises()
 
     const link = wrapper.get('.pki-backup-boundary a')
-    expect(link.attributes('href')).toBe('/panel/sub/pki')
+    expect(link.attributes('href')).toBe('/panel/sub/pki?tab=backup')
 
     let preventedOnCtrlClick = null
     const stopJsdomNav = (event) => {
@@ -448,7 +605,8 @@ describe('SettingsDataMgmt', () => {
 
     await link.trigger('click', { button: 0 })
     await flushPromises()
-    expect(pushSpy).toHaveBeenCalledWith('/pki')
+    expect(pushSpy).toHaveBeenCalledWith('/pki?tab=backup')
     expect(router.currentRoute.value.path).toBe('/pki')
+    expect(router.currentRoute.value.query.tab).toBe('backup')
   })
 })

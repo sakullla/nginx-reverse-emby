@@ -134,14 +134,9 @@ describe('PluginRepositoriesPage', () => {
   it('renders the shared page header with a back link and Nova BEM primary action', async () => {
     await mountPage()
     expect(wrapper.find('h1').text()).toBe('插件仓库')
-    expect(wrapper.find('.repository-advanced-label').text()).toContain('高级入口')
-    expect(wrapper.find('.page-header__description').text()).toContain('最近刷新')
-    expect(wrapper.find('.page-header__description').text()).toContain('不是安装或发布的起点')
-    expect(wrapper.find('.back-link').attributes('href')).toBe('/plugins/marketplace')
-    const goMarket = wrapper.get('.page-header__actions [data-test="repositories-go-marketplace"]')
+    const goMarket = wrapper.get('[data-test="repositories-go-marketplace"]')
     expect(goMarket.attributes('href')).toBe('/plugins/marketplace')
-    expect(goMarket.text()).toContain('去市场安装')
-    expect(goMarket.classes()).toContain('btn--secondary')
+    expect(goMarket.attributes('aria-label')).toBe('返回插件市场')
     expect(wrapper.find('[data-testid="filter-toolbar"]').exists()).toBe(true)
     expect(buttonByText('新增仓库源').classes()).toContain('btn--primary')
     expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
@@ -165,8 +160,7 @@ describe('PluginRepositoriesPage', () => {
     await mountPage()
 
     expect(wrapper.text()).toContain('还没有仓库源')
-    expect(wrapper.text()).toContain('下一步')
-    expect(wrapper.text()).toContain('请先去市场')
+    expect(wrapper.text()).toContain('去市场安装')
     expect(wrapper.findAll('a').some((link) => link.attributes('href') === '/plugins/marketplace')).toBe(true)
     expect(buttonByText('新增仓库源').exists()).toBe(true)
   })
@@ -206,6 +200,46 @@ describe('PluginRepositoriesPage', () => {
     await openSource('Team Plugins')
     expect(wrapper.text()).toContain('刷新失败')
     expect(wrapper.text()).toContain('最近刷新失败：credential rejected')
+  })
+
+  it('filters failures including those without error text and clears the filter after recovery', async () => {
+    fetchRepositorySources.mockResolvedValueOnce([{ ...customSource, last_result: 'failed' }, officialSource])
+    await mountPage()
+    const filter = wrapper.get('[data-test="repository-filter-failed"]')
+    await filter.trigger('click')
+    expect(filter.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.repository-card')).toHaveLength(1)
+    expect(wrapper.get('.repository-card').text()).toContain('Team Plugins')
+    await wrapper.get('[data-test="repository-card-refresh-team-plugins"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="repository-filter-failed"]').exists()).toBe(false)
+    expect(wrapper.findAll('.repository-card')).toHaveLength(2)
+  })
+
+  it('keeps a new selection when a previous quick refresh is still reloading the list', async () => {
+    await mountPage()
+    let resolveReload
+    fetchRepositorySources.mockImplementationOnce(() => new Promise(resolve => { resolveReload = resolve }))
+    await wrapper.get('[data-test="repository-card-refresh-team-plugins"]').trigger('click')
+    await flushPromises()
+    await openSource('Official Market')
+    resolveReload([customSource, officialSource])
+    await flushPromises()
+    expect(wrapper.get('.modal-title').text()).toBe('Official Market')
+    expect(buttonByText('删除源')).toBeUndefined()
+  })
+
+  it('preserves the list when reloading fails and supports retry without another refresh', async () => {
+    await mountPage()
+    fetchRepositorySources.mockRejectedValueOnce(new Error('read interrupted'))
+    await wrapper.get('[data-test="repository-refresh-all"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('read interrupted')
+    expect(wrapper.findAll('.repository-card')).toHaveLength(2)
+    await buttonByText('重试').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('read interrupted')
+    expect(refreshRepositorySource).toHaveBeenCalledTimes(2)
   })
 
   it('supports single-source card quick refresh with re-entry guard and without opening inspect modal', async () => {
@@ -330,8 +364,8 @@ describe('PluginRepositoriesPage', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: 'RepositorySourceForm' }).exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('duplicate id')
-    expect(messageStore.state.messages.map((item) => item.text).join('\n')).toContain('duplicate id')
+    expect(wrapper.get('[data-test="repository-error-submit"]').text()).toContain('duplicate id')
+    expect(messageStore.state.messages).toHaveLength(0)
     expect(wrapper.text()).not.toContain('读取失败')
     expect(createRepositorySource).toHaveBeenCalled()
   })
@@ -355,7 +389,7 @@ describe('PluginRepositoriesPage', () => {
     await mountPage()
     await openSource('Official Market')
 
-    expect(wrapper.text()).toContain('官方来源 · official')
+    expect(wrapper.text()).toContain('官方来源')
     expect(buttonByText('编辑')).toBeUndefined()
     expect(buttonByText('删除源')).toBeUndefined()
     expect(wrapper.text()).not.toContain('official.waf')
@@ -374,9 +408,6 @@ describe('PluginRepositoriesPage', () => {
     await openSource('Team Plugins')
     await buttonByText('删除源').trigger('click')
 
-    expect(wrapper.find('.repository-detail__notice').text()).toContain('不会卸载已经安装的插件')
-    expect(wrapper.find('.repository-detail__notice').text()).toContain('停止从该 Git 来源继续发现或刷新内容')
-    expect(wrapper.find('.repository-detail__notice a').attributes('href')).toBe('/plugins')
     expect(wrapper.find('.delete-dialog-stub').exists()).toBe(true)
     expect(wrapper.find('.delete-dialog-message').text()).toContain('不会卸载已经安装的插件')
     expect(wrapper.find('.delete-dialog-message').text()).toContain('将停止从该仓库源继续发现和刷新内容')

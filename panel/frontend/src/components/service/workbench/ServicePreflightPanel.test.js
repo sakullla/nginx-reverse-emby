@@ -126,6 +126,32 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.find('[data-testid="preflight-dns-result"]').exists()).toBe(false)
   })
 
+  it('keeps the current public port if a previous backend check completes late and hides incomplete port ranges', async () => {
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.listen_port = '25565'
+    draft.port_backends = [{ host: '127.0.0.1', port: '25565' }]
+    let complete
+    preflightService.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    const wrapper = mountPanel({ draft })
+    const command = '[data-testid="preflight-firewall-command"]'
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    draft.listen_port = '25566'
+    await nextTick()
+    complete({
+      firewall_command: 'sudo ufw allow 25565/tcp',
+      backend: { index: 0, checked: true, reachable: true, status: 'reachable' }
+    })
+    await flushPromises()
+    expect(wrapper.get(command).text()).toContain('25566/tcp')
+    expect(wrapper.find('[data-testid="preflight-backend-result"]').exists()).toBe(true)
+    draft.port_range_enabled = true
+    await nextTick()
+    expect(wrapper.find(command).exists()).toBe(false)
+    draft.listen_port_end = '25568'
+    await nextTick()
+    expect(wrapper.get(command).text()).toContain('25566:25568/tcp')
+  })
+
   it('shows OS-specific Windows Defender Firewall command for tcp_udp port services on Windows entry nodes', async () => {
     const draft = reactive(createEmptyDraft('port', { entryAgentId: 'win-01' }))
     draft.protocol = 'tcp_udp'

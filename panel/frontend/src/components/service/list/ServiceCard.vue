@@ -4,11 +4,7 @@
     :class="{
       'svc-card--selected': selected,
       'svc-card--disabled': service.enabled === false,
-      'svc-card--deleting': service.status === 'deleting',
-      'svc-card--attention': hasAttention,
-      'svc-card--danger': attention?.tone === 'danger',
-      'svc-card--warning': attention?.tone === 'warning',
-      'svc-card--info': attention?.tone === 'info'
+      'svc-card--deleting': service.status === 'deleting'
     }"
     :data-testid="`service-card-${service.id}`"
   >
@@ -89,73 +85,44 @@
       </span>
     </div>
 
-    <div class="svc-card__entry-row" data-testid="service-card-entry">
-      <div class="svc-card__entry-box">
-        <span v-if="portModeLabel" class="svc-card__mode">{{ portModeLabel }}</span><template v-if="portModeLabel && displayAddress">{{ ' ' }}</template><span class="svc-card__entry-text" :title="displayAddress">{{ displayAddress || '—' }}</span>
-        <button
-          v-if="entryAddress"
-          type="button"
-          class="svc-card__icon-btn"
-          :class="{ 'svc-card__icon-btn--copied': copied }"
-          :aria-label="copyLabel"
-          :title="copyLabel"
-          data-testid="service-card-copy"
-          @click="copyAddress"
-        >
-          <span :class="copied ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
-        </button>
+    <ServiceEntryAddress :service="service" :agents="entryAgents" card />
+
+    <dl class="svc-card__facts">
+      <div>
+        <dt>{{ t('serviceCenter.fields.backends') }}</dt>
+        <dd data-testid="service-card-backend">{{ backendsSummary }}</dd>
       </div>
-      <a
-        v-if="openHref"
-        class="svc-card__open-link"
-        :href="openHref"
-        target="_blank"
-        rel="noopener noreferrer"
-        :title="t('serviceCenter.actions.openEntry')"
-        data-testid="service-card-open"
-      >
-        {{ t('serviceCenter.actions.open') }}
-        <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
-      </a>
-    </div>
+      <div v-if="showRouteInfo">
+        <dt>{{ t('serviceCenter.fields.entryNode') }}</dt>
+        <dd>
+          <button
+            v-if="service.entry_agent_id"
+            type="button"
+            class="svc-card__value"
+            :title="nodesTitle"
+            data-testid="service-card-nodes"
+            @click="$emit('select-node', service.entry_agent_id)"
+          >{{ nodesText }}</button>
+          <span v-else data-testid="service-card-nodes">{{ nodesText }}</span>
+          <span class="svc-card__path" :class="`svc-card__path--${pathBadge.tone}`">{{ pathBadge.label }}</span>
+        </dd>
+      </div>
+      <div v-if="trafficStatsEnabled" data-testid="service-card-traffic">
+        <dt>{{ t('serviceCenter.fields.cycleTraffic') }}</dt>
+        <dd>
+          <button
+            v-if="traffic"
+            type="button"
+            class="svc-card__value"
+            :title="trafficTitle"
+            @click="$emit('open-traffic', service)"
+          >{{ formatBytes(traffic.usedBytes) }}</button>
+          <span v-else data-testid="service-card-traffic-nodata">{{ t('serviceCenter.traffic.noData') }}</span>
+        </dd>
+      </div>
+    </dl>
 
-    <div class="svc-card__meta">
-      <span
-        class="svc-card__backend"
-        :title="`${t('serviceCenter.fields.backends')}: ${backendsSummary}`"
-        data-testid="service-card-backend"
-      >
-        <span class="svc-card__backend-arrow" aria-hidden="true">→</span>
-        <span class="svc-card__backend-text">{{ backendsSummary }}</span>
-      </span>
-      <span v-if="showRouteInfo" class="svc-card__route">
-        <button
-          v-if="service.entry_agent_id"
-          type="button"
-          class="svc-card__nodes svc-card__nodes-btn"
-          :title="nodesTitle"
-          data-testid="service-card-nodes"
-          @click="$emit('select-node', service.entry_agent_id)"
-        >
-          {{ nodesText }}
-        </button>
-        <span v-else class="svc-card__nodes" :title="nodesTitle" data-testid="service-card-nodes">
-          {{ nodesText }}
-        </span>
-        <span class="svc-card__path" :class="`svc-card__path--${pathBadge.tone}`">{{ pathBadge.label }}</span>
-      </span>
-    </div>
-
-    <div v-if="trafficStatsEnabled" class="svc-card__traffic" data-testid="service-card-traffic">
-      <span class="svc-card__traffic-label">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
-      <button
-        v-if="traffic"
-        type="button"
-        class="svc-card__traffic-value"
-        @click="$emit('open-traffic', service)"
-      >{{ formatBytes(traffic.usedBytes) }}</button>
-      <span v-else class="svc-card__traffic-nodata" data-testid="service-card-traffic-nodata">{{ t('serviceCenter.traffic.noData') }}</span>
-    </div>
+    <ServiceTagList :service="service" card @select="$emit('select-tag', $event)" />
 
     <div
       v-if="attention"
@@ -175,7 +142,7 @@
       <RouterLink
         v-else-if="attention.action?.key === 'detail'"
         class="svc-card__notice-link"
-        :to="detailRoute"
+        :to="attentionRoute"
         data-testid="service-card-cutover-link"
       >
         {{ attention.action.label }}
@@ -201,244 +168,76 @@
       </BaseButton>
     </div>
 
-    <div v-if="cardTags.length" class="svc-card__footer">
-      <div class="svc-card__tags">
-        <button
-          v-for="tag in cardTags.slice(0, 3)"
-          :key="tag"
-          type="button"
-          class="svc-card__tag"
-          :title="t('serviceCenter.filters.filterByTag', { tag })"
-          data-testid="service-card-tag"
-          @click="$emit('select-tag', tag)"
-        >
-          #{{ tag }}
-        </button>
-        <span v-if="cardTags.length > 3" class="svc-card__tag svc-card__tag--more">+{{ cardTags.length - 3 }}</span>
-      </div>
-    </div>
   </article>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseButton, BaseMenu, BaseSwitch } from '../../base'
-import { copyText } from '../../../utils/clipboard.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
-import { useI18n } from '../../../i18n'
-import {
-  safeHttpHref,
-  serviceAgentRoute,
-  serviceAttentionSummary,
-  serviceBackendsSummary,
-  serviceCanRetry,
-  serviceCertificateDisplay,
-  serviceDisplayName,
-  serviceDisplayTags,
-  serviceClientAddress,
-  serviceHasNeedsUpgrade,
-  serviceKindLabel,
-  serviceNeedsAttention,
-  serviceCycleTraffic,
-  serviceNeedsUpgradeNodes,
-  serviceNodeName,
-  serviceNodesRouteText,
-  servicePathBadge,
-  servicePortModeLabel
-} from './servicePresenter.js'
+import ServiceEntryAddress from './ServiceEntryAddress.vue'
+import ServiceTagList from './ServiceTagList.vue'
+import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from './useServiceListItem.js'
 
-const props = defineProps({
-  service: { type: Object, required: true },
-  entryAgents: { type: Array, default: () => [] },
-  singleNode: { type: Boolean, default: false },
-  trafficStatsEnabled: { type: Boolean, default: true },
-  selectable: { type: Boolean, default: false },
-  selected: { type: Boolean, default: false },
-  toggling: { type: Boolean, default: false },
-  retrying: { type: Boolean, default: false }
-})
-
-const emit = defineEmits([
-  'toggle-select',
-  'toggle-enabled',
-  'edit',
-  'clone',
-  'diagnose',
-  'retry',
-  'delete',
-  'select-tag',
-  'select-node',
-  'open-traffic'
-])
-
-const { t } = useI18n()
-
-const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
-const displayName = computed(() => serviceDisplayName(props.service, t))
-const kindLabel = computed(() => serviceKindLabel(props.service, t))
-const portModeLabel = computed(() => servicePortModeLabel(props.service, t))
-const access = computed(() => serviceClientAddress(props.service, props.entryAgents, t))
-const entryAddress = computed(() => access.value.copy)
-const displayAddress = computed(() => access.value.display)
-const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
-const entryAgentLabel = computed(() => serviceNodeName(props.service, props.service?.entry_agent_id) || '—')
-const nodesText = computed(() => serviceNodesRouteText(props.service))
-const nodesTitle = computed(() => (
-  props.service?.entry_agent_id
-    ? `${nodesText.value} · ${t('serviceCenter.filters.filterByNode', { node: entryAgentLabel.value })}`
-    : t('serviceCenter.fields.entryNode')
-))
-const pathBadge = computed(() => servicePathBadge(props.service, t))
-const traffic = computed(() => serviceCycleTraffic(props.service))
-const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
-const certDisplay = computed(() => serviceCertificateDisplay(props.service, t))
-const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
-const canRetry = computed(() => serviceCanRetry(props.service))
-const attention = computed(() => serviceAttentionSummary(props.service, t))
-const hasAttention = computed(() => serviceNeedsAttention(props.service) || needsUpgrade.value)
-const cardTags = computed(() => serviceDisplayTags(props.service, 3).all)
-
-const copied = ref(false)
-let copiedTimer = null
-const copyLabel = computed(() => (copied.value ? t('ui.copy.copied') : t('ui.copy.copyNamed', { name: t('serviceCenter.fields.entryAddress') })))
-
-async function copyAddress() {
-  try {
-    await copyText(entryAddress.value)
-    copied.value = true
-    if (copiedTimer) clearTimeout(copiedTimer)
-    copiedTimer = setTimeout(() => { copied.value = false }, 1600)
-  } catch {
-    copied.value = false
-  }
-}
-
-onBeforeUnmount(() => {
-  if (copiedTimer) clearTimeout(copiedTimer)
-})
-
-const isSimpleDirect = computed(() => {
-  const sameNode = !props.service?.service_agent_id || props.service.service_agent_id === props.service?.entry_agent_id
-  return sameNode && !pathBadge.value.relay
-})
-
-const showRouteInfo = computed(() => !(props.singleNode && isSimpleDirect.value))
-
-const upgradeNodeLink = computed(() => {
-  const nodes = serviceNeedsUpgradeNodes(props.service)
-  const targetId = nodes[0]?.agent_id || props.service?.entry_agent_id
-  return targetId ? serviceAgentRoute(props.service, targetId) : '/agents'
-})
-
-const menuItems = computed(() => {
-  const deleting = props.service?.status === 'deleting'
-  const items = [
-    { id: 'edit', label: t('serviceCenter.actions.edit'), disabled: deleting },
-    { id: 'clone', label: t('serviceCenter.actions.clone'), disabled: deleting },
-    { id: 'diagnose', label: t('serviceCenter.actions.diagnose'), disabled: deleting }
-  ]
-  if (canRetry.value) {
-    items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
-  }
-  items.push({
-    id: 'delete',
-    label: t('serviceCenter.actions.delete'),
-    danger: true,
-    separatorBefore: true
-  })
-  return items
-})
-
-function handleMenuSelect(item) {
-  const id = typeof item === 'string' ? item : item?.id
-  if (id) emit(id, props.service)
-}
+const props = defineProps(serviceListItemProps)
+const emit = defineEmits(serviceListItemEvents)
+const {
+  t, detailRoute, displayName, kindLabel, pathBadge, backendsSummary, certDisplay, attention,
+  traffic, showRouteInfo, nodesText, nodesTitle, upgradeNodeLink, trafficTitle, attentionRoute,
+  menuItems, handleMenuSelect
+} = useServiceListItem(props, emit)
 </script>
 
 <style scoped>
 .svc-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
+  padding: var(--space-3-5) var(--space-4) var(--space-4);
+  border: 1px solid transparent;
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
-.svc-card:hover {
-  border-color: var(--color-border-default);
-  box-shadow: var(--shadow-surface-hover);
-  transform: translateY(-1px);
+.svc-card:hover,
+.svc-card:focus-within {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-sm);
 }
 
-.svc-card--selected {
+.svc-card--selected,
+.svc-card--selected:hover,
+.svc-card--selected:focus-within {
   border-color: var(--color-primary);
-  background: var(--color-primary-50);
-  box-shadow: inset 0 0 0 1px var(--color-primary), var(--shadow-surface);
+  background: color-mix(in srgb, var(--color-primary) 4%, var(--color-bg-surface));
 }
 
-.svc-card--selected:hover {
-  border-color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px var(--color-primary), var(--shadow-surface-hover);
-}
-
-.svc-card--danger:not(.svc-card--selected) {
-  box-shadow: inset 3px 0 0 var(--color-danger-solid), var(--shadow-surface);
-}
-
-.svc-card--danger:not(.svc-card--selected):hover {
-  box-shadow: inset 3px 0 0 var(--color-danger-solid), var(--shadow-surface-hover);
-}
-
-.svc-card--warning:not(.svc-card--selected) {
-  box-shadow: inset 3px 0 0 var(--color-warning-solid), var(--shadow-surface);
-}
-
-.svc-card--warning:not(.svc-card--selected):hover {
-  box-shadow: inset 3px 0 0 var(--color-warning-solid), var(--shadow-surface-hover);
-}
-
-.svc-card--info:not(.svc-card--selected) {
-  box-shadow: inset 3px 0 0 var(--color-info-solid), var(--shadow-surface);
-}
-
-.svc-card--info:not(.svc-card--selected):hover {
-  box-shadow: inset 3px 0 0 var(--color-info-solid), var(--shadow-surface-hover);
-}
-
-.svc-card--disabled .svc-card__name,
-.svc-card--deleting {
-  opacity: 0.72;
-}
-
-.svc-card__head {
+.svc-card__head,
+.svc-card__title-group,
+.svc-card__head-actions,
+.svc-card__status-row,
+.svc-card__cert,
+.svc-card__notice {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
   min-width: 0;
+  gap: var(--space-2);
 }
 
-.svc-card__title-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
+.svc-card__head,
+.svc-card__status-row { justify-content: space-between; }
 
 .svc-card__check {
-  display: inline-flex;
+  display: grid;
   align-items: center;
+  min-height: 2.125rem;
   cursor: pointer;
 }
 
@@ -447,454 +246,149 @@ function handleMenuSelect(item) {
   height: 1rem;
   margin: 0;
   accent-color: var(--color-primary);
+  cursor: pointer;
 }
 
 .svc-card__kind {
-  flex-shrink: 0;
-  width: 1.125rem;
-  height: 1.125rem;
-  padding: 0.3125rem;
-  border-radius: var(--radius-control);
-  background: var(--color-primary-50);
+  font-size: 1.125rem;
   color: var(--color-primary);
-}
-
-.svc-card--attention .svc-card__kind {
-  background: var(--color-warning-50);
-  color: var(--color-warning-text);
-}
-
-.svc-card--danger .svc-card__kind {
-  background: var(--color-danger-50);
-  color: var(--color-danger-text);
+  flex-shrink: 0;
 }
 
 .svc-card__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.01em;
   text-decoration: none;
+  overflow-wrap: anywhere;
 }
-
-.svc-card__name:hover {
-  color: var(--color-primary);
-}
-
-.svc-card__name:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-  border-radius: var(--radius-xs);
-}
+.svc-card--disabled .svc-card__name,
+.svc-card--deleting .svc-card__name { color: var(--color-text-muted); }
 
 .svc-card__head-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
   flex-shrink: 0;
+  gap: var(--space-1);
+  margin-right: calc(-1 * var(--space-1-5));
 }
 
-.svc-card__quick-edit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  border: 0;
+.svc-card__toggle-slot { display: flex; }
+.svc-card__quick-edit,
+.svc-card__head-actions :deep(.base-menu__trigger) {
+  width: 2rem;
+  height: 2rem;
+  min-height: 2rem;
   border-radius: var(--radius-md);
+  border: 0;
   background: transparent;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
   color: var(--color-text-tertiary);
+  font-size: 1rem;
   cursor: pointer;
-  opacity: 0.6;
-  transition:
-    opacity var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
 }
-
-.svc-card__quick-edit > span {
-  width: 0.9375rem;
-  height: 0.9375rem;
-}
-
-.svc-card:hover .svc-card__quick-edit,
-.svc-card:focus-within .svc-card__quick-edit,
 .svc-card__quick-edit:hover,
-.svc-card__quick-edit:focus-visible {
-  opacity: 1;
-}
-
-.svc-card__quick-edit:hover {
-  background: var(--color-bg-hover);
+.svc-card__head-actions :deep(.base-menu__trigger:hover),
+.svc-card__head-actions :deep(.base-menu__trigger--open) {
   color: var(--color-primary);
+  background: var(--color-primary-subtle);
 }
 
-.svc-card__quick-edit:focus-visible,
-.svc-card__icon-btn:focus-visible,
-.svc-card__open-link:focus-visible,
-.svc-card__nodes-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.svc-card__toggle-slot {
-  display: inline-flex;
-  align-items: center;
-}
-
-@media (hover: none) {
-  .svc-card__quick-edit {
-    opacity: 1;
-  }
-}
-
-.svc-card__status-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1-5) var(--space-2);
-  min-width: 0;
-}
-
+.svc-card__status-row { flex-wrap: wrap; }
 .svc-card__cert {
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-1);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.svc-card__cert > span {
-  flex-shrink: 0;
-  width: 0.8125rem;
-  height: 0.8125rem;
-}
-
-.svc-card__cert--success { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
-.svc-card__cert--success > span { color: var(--color-success-text); }
-.svc-card__cert--warning { background: var(--color-warning-50); color: var(--color-warning-text); }
-.svc-card__cert--danger { background: var(--color-danger-50); color: var(--color-danger-text); }
-.svc-card__cert--primary { background: var(--color-primary-50); color: var(--color-primary); }
-
-.svc-card__entry-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.svc-card__entry-box {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-}
-
-.svc-card__mode {
-  flex-shrink: 0;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-surface);
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  line-height: 1.125rem;
-}
-
-.svc-card__entry-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.svc-card__icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 1.375rem;
-  height: 1.375rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.svc-card__icon-btn:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-primary);
-}
-
-.svc-card__icon-btn--copied,
-.svc-card__icon-btn--copied:hover {
-  color: var(--color-success-text);
-}
-
-.svc-card__open-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex-shrink: 0;
-  padding: 2px var(--space-1-5);
-  border-radius: var(--radius-sm);
-  color: var(--color-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  text-decoration: none;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.svc-card__open-link:hover {
-  background: var(--color-primary-50);
-  text-decoration: none;
-}
-
-.svc-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1-5) var(--space-2);
-  min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
+.svc-card__cert--success > span { color: var(--color-success-text); }
+.svc-card__cert--danger { color: var(--color-danger-text); }
+.svc-card__cert--warning { color: var(--color-warning-text); }
+.svc-card__cert--primary { color: var(--color-primary); }
 
-.svc-card__route {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.svc-card__nodes {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.svc-card__nodes-btn {
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default);
-}
-
-.svc-card__nodes-btn:hover {
-  color: var(--color-primary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.svc-card__path {
-  flex-shrink: 0;
-  padding: 0 var(--space-1-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  line-height: 1.0625rem;
-  white-space: nowrap;
-}
-
-.svc-card__path--primary {
-  border-color: color-mix(in srgb, var(--color-primary) 26%, transparent);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.svc-card__path--warning {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-50);
-  color: var(--color-warning-text);
-}
-
-.svc-card__backend {
-  display: inline-flex;
-  align-items: center;
+.svc-card__facts {
+  display: grid;
   gap: var(--space-1);
-  flex: 1 1 8rem;
-  min-width: 0;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.svc-card__backend-arrow {
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-}
-
-.svc-card__backend-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.svc-card__traffic {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
+  margin: 0;
   font-size: var(--text-xs);
 }
 
-.svc-card__traffic :deep(.traffic-bar--compact) {
-  flex: 1 1 auto;
+.svc-card__facts > div {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-3);
+  line-height: 1.35rem;
 }
 
-.svc-card__traffic-label {
-  color: var(--color-text-tertiary);
-}
-
-.svc-card__traffic-nodata {
-  color: var(--color-text-muted);
-}
-
-.svc-card__notice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-}
-
-.svc-card__notice--info { background: var(--color-info-50); color: var(--color-info-text); }
-.svc-card__notice--warning { background: var(--color-warning-50); color: var(--color-warning-text); }
-.svc-card__notice--danger { background: var(--color-danger-50); color: var(--color-danger-text); }
-
-.svc-card__notice-text {
-  min-width: 0;
+.svc-card__facts dt { color: var(--color-text-tertiary); }
+.svc-card__facts dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  text-align: right;
   overflow-wrap: anywhere;
 }
-
-.svc-card__notice-link {
-  flex-shrink: 0;
+.svc-card__value {
   color: inherit;
-  font-weight: var(--font-semibold);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  text-align: right;
+  overflow-wrap: anywhere;
+  min-height: 1.5rem;
+  cursor: pointer;
 }
+.svc-card__name:hover, .svc-card__value:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.svc-card__path { margin-left: var(--space-1-5); color: var(--color-text-tertiary); }
+.svc-card__path--primary { color: var(--color-primary); }
+.svc-card__path--warning { color: var(--color-warning-text); }
 
-.svc-card__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.svc-card__notice {
   flex-wrap: wrap;
-  gap: var(--space-2);
-  padding-top: var(--space-1-5);
-  border-top: 1px solid var(--color-border-subtle);
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  line-height: 1.25rem;
+  font-weight: var(--font-medium);
+  min-height: 2rem;
   margin-top: auto;
 }
-
-.svc-card__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-width: 0;
+.svc-card__notice--info { color: var(--color-info-text); }
+.svc-card__notice--warning { color: var(--color-warning-text); }
+.svc-card__notice--danger { color: var(--color-danger-text); }
+.svc-card__notice-text { flex: 1 1 7rem; overflow-wrap: anywhere; }
+.svc-card__notice-link,
+.svc-card__notice .btn {
+  min-height: 1.875rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  color: inherit;
+  font-size: inherit;
+  font-weight: var(--font-semibold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.svc-card__tag {
-  padding: 0 0.375rem;
-  height: 1.1875rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: 0.6875rem;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.svc-card__tag:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.svc-card__tag:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .svc-card,
-  .svc-card__quick-edit,
-  .svc-card__icon-btn,
-  .svc-card__open-link,
-  .svc-card__tag,
-  .svc-card__nodes-btn {
-    transition: none;
+@media (pointer: coarse) {
+  .svc-card__value { min-height: 2rem; }
+  .svc-card__quick-edit, .svc-card__head-actions :deep(.base-menu__trigger) {
+    min-height: 2.25rem;
+    width: 2.25rem;
   }
-
-  .svc-card:hover {
-    transform: none;
-  }
+  .svc-card__head-actions { gap: var(--space-1-5); }
+  .svc-card__notice-link, .svc-card__notice .btn { min-height: 2.125rem; }
 }
 
-.svc-card__traffic-value {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-
-.svc-card__traffic-value:hover {
-  color: var(--color-primary);
-}
-
-.svc-card__traffic-value:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.svc-card__tag--more {
-  cursor: default;
+@media (max-width: 375px) {
+  .svc-card { padding-inline: var(--space-3); }
+  .svc-card__title-group { gap: var(--space-1); }
+  .svc-card__kind { display: none; }
+  .svc-card__head-actions { gap: var(--space-1); }
 }
 </style>

@@ -63,6 +63,36 @@ describe('ThemeContext', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the selected accent and theme previews in sync when the system switches schemes', async () => {
+    const scheme = stubScheme(false)
+    const { default: SettingsGeneral } = await import('../components/settings/SettingsGeneral.vue')
+    const wrapper = mount(ThemeProvider, { slots: { default: () => h(SettingsGeneral) } })
+    try {
+      await wrapper.get('[data-testid="theme-mode-system"]').trigger('click')
+      const choices = wrapper.findAll('[data-accent-option]')
+      expect(choices.map(option => option.attributes('data-accent-option'))).toEqual(accents.map(accent => accent.id))
+      await wrapper.get('[data-accent-option="green"]').trigger('click')
+      expect(document.documentElement.dataset.accent).toBe('green')
+      expect(wrapper.get('[data-accent-option="green"]').attributes('aria-pressed')).toBe('true')
+      expect(wrapper.get('[data-accent-option="blue"]').attributes('aria-pressed')).toBe('false')
+      expect(wrapper.get('[data-testid="theme-mode-light"] [data-accent]').attributes('data-accent')).toBe('green')
+      expect(wrapper.get('[data-testid="theme-mode-dark"] [data-accent]').attributes('data-accent')).toBe('green')
+      for (const option of choices) {
+        expect(option.get('[data-accent]').attributes('data-accent')).toBe(option.attributes('data-accent-option'))
+        expect(option.get('[data-theme]').attributes('data-theme')).toBe('light')
+      }
+      scheme.flip(true)
+      await nextTick()
+      expect(document.documentElement.dataset.theme).toBe('dark')
+      expect(document.documentElement.dataset.accent).toBe('green')
+      for (const option of choices) {
+        expect(option.get('[data-theme]').attributes('data-theme')).toBe('dark')
+      }
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('offers system/light/dark modes and the blue/violet/green/orange accents with blue as default', () => {
     expect(themes.map((theme) => theme.id)).toEqual(['system', 'light', 'dark'])
     expect(accents.map((accent) => accent.id)).toEqual(['blue', 'violet', 'green', 'orange'])
@@ -223,7 +253,6 @@ const SCHEMES = ['light', 'dark']
 const STATUSES = ['success', 'warning', 'danger', 'info']
 const OPAQUE_BACKGROUNDS = [
   '--color-bg-canvas',
-  '--color-bg-sidebar',
   '--color-bg-surface',
   '--color-bg-surface-raised',
   '--color-bg-sunken',
@@ -233,39 +262,39 @@ const OPAQUE_BACKGROUNDS = [
 
 const EXPECTED = {
   light: {
-    '--color-bg-canvas': '#f6f8fc',
-    '--color-bg-sidebar': '#eef3fa',
+    '--color-bg-canvas': '#f7f8fa',
+    '--color-bg-sidebar': '#111a2b',
     '--color-bg-surface': '#ffffff',
     '--color-bg-surface-raised': '#ffffff',
-    '--color-bg-sunken': '#edf2f8',
-    '--color-bg-hover': '#e8eff9',
-    '--color-bg-active': '#dce6f4',
-    '--color-border-default': '#d5e0ee',
-    '--color-border-subtle': '#e5ecf5',
-    '--color-border-strong': '#b8c8de',
-    '--color-text-primary': '#0f1b2d',
-    '--color-text-secondary': '#334761',
-    '--color-text-tertiary': '#495e79',
-    '--color-text-muted': '#566b85',
-    '--color-primary': '#2563eb',
-    '--color-primary-hover': '#1d4ed8'
+    '--color-bg-sunken': '#eef1f5',
+    '--color-bg-hover': '#edf1f7',
+    '--color-bg-active': '#e1e7f0',
+    '--color-border-default': '#dce1e9',
+    '--color-border-subtle': '#e7eaf0',
+    '--color-border-strong': '#bbc4d2',
+    '--color-text-primary': '#171c27',
+    '--color-text-secondary': '#394254',
+    '--color-text-tertiary': '#505b70',
+    '--color-text-muted': '#626e82',
+    '--color-primary': '#2856df',
+    '--color-primary-hover': '#1e46c6'
   },
   dark: {
-    '--color-bg-canvas': '#090e1a',
-    '--color-bg-sidebar': '#0d1424',
-    '--color-bg-surface': '#111a2d',
-    '--color-bg-surface-raised': '#18243c',
-    '--color-bg-sunken': '#070c16',
-    '--color-bg-hover': '#1c2a46',
-    '--color-bg-active': '#233352',
-    '--color-border-default': 'rgba(226, 236, 255, 0.11)',
-    '--color-border-subtle': 'rgba(226, 236, 255, 0.07)',
-    '--color-border-strong': 'rgba(226, 236, 255, 0.19)',
-    '--color-text-primary': '#f1f5fe',
-    '--color-text-secondary': '#c1d0e5',
-    '--color-text-tertiary': '#a5b8d2',
-    '--color-text-muted': '#96acc8',
-    '--color-primary': '#60a5fa'
+    '--color-bg-canvas': '#0f1219',
+    '--color-bg-sidebar': '#101520',
+    '--color-bg-surface': '#181d27',
+    '--color-bg-surface-raised': '#202735',
+    '--color-bg-sunken': '#0c1017',
+    '--color-bg-hover': '#252d3b',
+    '--color-bg-active': '#2d374a',
+    '--color-border-default': 'rgba(223, 231, 250, 0.14)',
+    '--color-border-subtle': 'rgba(223, 231, 250, 0.085)',
+    '--color-border-strong': 'rgba(223, 231, 250, 0.24)',
+    '--color-text-primary': '#f3f5fa',
+    '--color-text-secondary': '#cdd4e1',
+    '--color-text-tertiary': '#b0bbcd',
+    '--color-text-muted': '#98a5ba',
+    '--color-primary': '#83aaff'
   }
 }
 
@@ -285,6 +314,15 @@ describe('design tokens (themes.css)', () => {
       expect(g, token).toBeGreaterThanOrEqual(r)
       // The darker surfaces allow more blue while retaining neutral contrast.
       expect(b - r, token).toBeLessThanOrEqual(scheme === 'light' ? 24 : 48)
+    }
+  })
+
+  it.each(SCHEMES)('%s sidebar labels remain legible on the navigation rail', (scheme) => {
+    const map = tokens(scheme)
+    for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover']) {
+      for (const fg of ['--color-sidebar-text', '--color-sidebar-muted', '--color-sidebar-strong']) {
+        expect(contrast(map, fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
+      }
     }
   })
 
@@ -375,23 +413,8 @@ describe('accent ids stay in sync', () => {
     for (const [legacy, { mode, accent }] of Object.entries(LEGACY_THEME_MAP)) {
       expect(html).toContain(`'${legacy}': ['${mode}', '${accent}']`)
     }
-    expect(html).toContain('<meta name="theme-color" content="#f6f8fc" media="(prefers-color-scheme: light)">')
-    expect(html).toContain('<meta name="theme-color" content="#090e1a" media="(prefers-color-scheme: dark)">')
-  })
-
-  it('SettingsGeneral swatches match the accent tokens', () => {
-    const vue = fs.readFileSync(path.join(frontendRoot, 'src/components/settings/SettingsGeneral.vue'), 'utf8')
-    for (const scheme of SCHEMES) {
-      const row = new RegExp(`${scheme}: \\{([^}]+)\\}`).exec(vue)
-      expect(row, scheme).toBeTruthy()
-      const swatches = Object.fromEntries(
-        [...row[1].matchAll(/(\w+): '(#[0-9a-f]{6})'/gi)].map((m) => [m[1], m[2].toLowerCase()])
-      )
-      expect(Object.keys(swatches)).toEqual(accentIds)
-      for (const id of accentIds) {
-        expect(swatches[id], `${scheme}/${id}`).toBe(resolve(tokens(scheme, id), 'var(--color-primary)').toLowerCase())
-      }
-    }
+    expect(html).toContain('<meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">')
+    expect(html).toContain('<meta name="theme-color" content="#0f1219" media="(prefers-color-scheme: dark)">')
   })
 
   it('capture config maps retired ids the same way', async () => {

@@ -7,6 +7,7 @@
     role="alertdialog"
     show-footer
     fit-content-on-mobile
+    :prevent-close="submitting"
     :close-on-click-modal="!submitting"
     @update:model-value="handleModalUpdate"
   >

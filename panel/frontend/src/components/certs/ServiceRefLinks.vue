@@ -1,7 +1,7 @@
 <template>
   <div v-if="services.length || emptyText" class="service-refs" :class="{ 'service-refs--compact': compact }">
     <span v-if="label" class="service-refs__label">{{ label }}</span>
-    <div v-if="services.length" class="service-refs__list">
+    <div v-if="services.length" class="service-refs__list" @keydown.esc="collapse">
       <RouterLink
         v-for="svc in visibleServices"
         :key="svc.id"
@@ -11,24 +11,28 @@
         data-testid="service-ref-link"
         @click.stop
       >
-        <span v-if="svc.kind" class="service-refs__kind">{{ kindShort(svc.kind) }}</span>
+        <span v-if="svc.kind && !compact" class="service-refs__kind">{{ kindShort(svc.kind) }}</span>
         <span class="service-refs__name">{{ displayName(svc) }}</span>
       </RouterLink>
-      <span
+      <button
         v-if="overflowCount > 0"
+        ref="more"
+        type="button"
         class="service-refs__more"
-        :title="overflowTitle"
+        :aria-expanded="expanded"
+        :title="expanded ? t('infra.common.hideReferences') : overflowTitle"
         data-testid="service-ref-overflow"
+        @click.stop="expanded = !expanded"
       >
-        {{ t('infra.common.moreServices', { count: overflowCount }) }}
-      </span>
+        {{ expanded ? t('infra.common.hideReferences') : t('infra.common.moreServices', { count: overflowCount }) }}
+      </button>
     </div>
     <span v-else class="service-refs__empty">{{ emptyText }}</span>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 import { formatServiceDisplayName } from '../relay/serviceReferences.js'
@@ -43,9 +47,18 @@ const props = defineProps({
 
 const { t } = useI18n()
 
-const visibleServices = computed(() => props.services.slice(0, Math.max(1, props.maxVisible)))
+const expanded = ref(false)
+const more = ref(null)
+const visibleServices = computed(() => expanded.value ? props.services : props.services.slice(0, Math.max(1, props.maxVisible)))
 const overflowServices = computed(() => props.services.slice(Math.max(1, props.maxVisible)))
 const overflowCount = computed(() => overflowServices.value.length)
+
+function collapse(event) {
+  if (!expanded.value) return
+  event.stopPropagation()
+  expanded.value = false
+  more.value?.focus({ preventScroll: true })
+}
 
 function displayName(svc) {
   return formatServiceDisplayName(svc, t)
@@ -91,23 +104,21 @@ const overflowTitle = computed(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: 2px var(--space-2);
   min-width: 0;
+  max-width: 100%;
 }
 
 .service-refs__chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  max-width: 14rem;
-  height: 1.5rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-primary-50);
-  color: var(--color-text-primary);
+  max-width: min(14rem, 100%);
+  min-height: 1.5rem;
+  color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  line-height: 1;
+  line-height: 1.4;
   text-decoration: none;
   box-sizing: border-box;
   transition:
@@ -115,9 +126,10 @@ const overflowTitle = computed(() => {
     color var(--duration-fast) var(--ease-default);
 }
 
-.service-refs__chip:hover {
-  background: var(--color-primary-100);
-  color: var(--color-primary);
+.service-refs__chip:hover,
+.service-refs__more:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .service-refs__chip:focus-visible {
@@ -127,7 +139,7 @@ const overflowTitle = computed(() => {
 
 .service-refs__kind {
   flex-shrink: 0;
-  color: var(--color-primary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-2xs, 0.6875rem);
   font-weight: var(--font-semibold);
 }
@@ -142,11 +154,13 @@ const overflowTitle = computed(() => {
 .service-refs__more {
   display: inline-flex;
   align-items: center;
-  height: 1.5rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
+  min-height: 1.5rem;
+  padding: 0 var(--space-1);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
@@ -159,6 +173,6 @@ const overflowTitle = computed(() => {
 }
 
 .service-refs--compact .service-refs__chip {
-  max-width: 11rem;
+  max-width: min(11rem, 100%);
 }
 </style>

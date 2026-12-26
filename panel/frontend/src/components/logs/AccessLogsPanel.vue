@@ -4,9 +4,11 @@
     :class="{ 'logs-panel--embedded': embedded }"
     data-testid="logs-panel-access"
   >
-    <!-- Filter Toolbar -->
     <FilterToolbar
+      ref="toolbar"
+      compact
       class="logs-filter-toolbar"
+      :before-done="() => timeFilter?.apply()"
       :search="accessFilter.q"
       :search-placeholder="t('logs.accessKeywordPlaceholder')"
       :search-label="t('logs.keywordLabel')"
@@ -16,7 +18,7 @@
       @remove-chip="removeAccessChip"
       @clear-all="resetAccessFilters"
     >
-      <template #filters>
+      <template #filters="{ close }">
         <div v-if="!lockedServiceId" class="logs-filter-field">
           <span class="logs-field__label">{{ t('logs.protocolLabel') }}</span>
           <BaseSelect
@@ -43,68 +45,21 @@
           />
         </div>
 
-        <div class="logs-pill-group" role="group" :aria-label="t('logs.statusLabel')" data-testid="access-filter-status">
-          <span class="logs-pill-group__label">{{ t('logs.statusLabel') }}</span>
-          <div class="logs-pill-group__items">
-            <button
-              v-for="pill in accessStatusPills"
-              :key="pill.key"
-              type="button"
-              class="logs-pill"
-              :class="[
-                pill.tone ? `logs-pill--${pill.tone}` : null,
-                { 'logs-pill--active': accessFilter.statusClass === pill.value }
-              ]"
-              :aria-pressed="accessFilter.statusClass === pill.value ? 'true' : 'false'"
-              :data-testid="`access-status-pill-${pill.key}`"
-              @click="selectAccessStatus(pill.value)"
-            >
-              {{ pill.label }}
-            </button>
-          </div>
-        </div>
-
-        <div class="logs-pill-group" role="group" :aria-label="t('logs.timeRangeLabel')" data-testid="access-filter-time-range">
-          <span class="logs-pill-group__label">{{ t('logs.timeRangeLabel') }}</span>
-          <div class="logs-pill-group__items">
-            <button
-              v-for="pill in timeRangePills"
-              :key="pill.key"
-              type="button"
-              class="logs-pill"
-              :class="{ 'logs-pill--active': accessFilter.timeRange === pill.value }"
-              :aria-pressed="accessFilter.timeRange === pill.value ? 'true' : 'false'"
-              :data-testid="`access-time-pill-${pill.key}`"
-              @click="selectAccessTimeRange(pill.value)"
-            >
-              {{ pill.label }}
-            </button>
-          </div>
-        </div>
-
-        <form v-if="accessFilter.timeRange === 'custom'" class="logs-custom-time" @submit.prevent="loadAccessLogs()">
-          <label class="logs-filter-field">
-            <span class="logs-field__label">{{ t('logs.startTime') }}</span>
-            <input
-              v-model="accessFilter.since"
-              type="datetime-local"
-              class="logs-text-input"
-              data-testid="access-filter-since"
-            />
-          </label>
-          <label class="logs-filter-field">
-            <span class="logs-field__label">{{ t('logs.endTime') }}</span>
-            <input
-              v-model="accessFilter.until"
-              type="datetime-local"
-              class="logs-text-input"
-              data-testid="access-filter-until"
-            />
-          </label>
-          <BaseButton type="submit" variant="secondary" size="sm" :disabled="accessLoading">
-            {{ t('logs.applyCustomTime') }}
-          </BaseButton>
-        </form>
+        <LogFilterChoices
+          :label="t('logs.statusLabel')"
+          :model-value="accessFilter.statusClass"
+          :options="accessStatusPills"
+          prefix="access-status-pill"
+          group-id="access-filter-status"
+          @update:model-value="selectAccessStatus"
+        />
+        <LogTimeFilter
+          ref="timeFilter"
+          kind="access"
+          :filter="accessFilter"
+          @change="selectAccessTimeRange"
+          @done="close(true)"
+        />
       </template>
 
       <template #actions>
@@ -133,71 +88,37 @@
             data-testid="access-filter-agent"
             @update:model-value="handleAgentChange"
           />
-          <StatusPill
-            v-if="selectedAgent"
-            :status="selectedAgentOnline ? 'online' : 'offline'"
-            :label="selectedAgentOnline ? t('common.online') : t('common.offline')"
-            size="sm"
-            data-testid="access-agent-status"
-          />
         </div>
         <BaseButton
-          v-if="hasAccessFilters"
           type="button"
           variant="ghost"
-          :disabled="accessLoading"
-          data-testid="access-reset-filters-btn"
-          @click="resetAccessFilters"
-        >
-          {{ t('logs.resetFilters') }}
-        </BaseButton>
-        <BaseButton
-          type="button"
-          variant="secondary"
-          :loading="accessLoading"
+          class="log-refresh"
+          :loading="accessLoading || resolving"
           :aria-label="t('common.refresh')"
           :title="t('common.refresh')"
           data-testid="access-refresh-btn"
-          @click="loadAccessLogs()"
+          @click="accessOfflineNotice ? retryOffline() : handleRetry()"
         >
           <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
       </template>
     </FilterToolbar>
 
-    <!-- Summary Metrics -->
-    <dl class="logs-metrics" data-testid="logs-metrics-strip">
-      <div class="logs-metric">
-        <dt class="logs-metric__label">{{ t('logs.metricTotal') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ filteredAccessEntries.length }}</dd>
-      </div>
-      <div class="logs-metric" :class="{ 'logs-metric--danger': accessErrorCount > 0 }">
-        <dt class="logs-metric__label">{{ t('logs.metricErrors') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ accessErrorCount }}</dd>
-      </div>
-      <div class="logs-metric">
-        <dt class="logs-metric__label">{{ t('logs.metricAvgLatency') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ accessAvgLatencyLabel }}</dd>
-      </div>
-      <div class="logs-metric">
-        <dt class="logs-metric__label">{{ t('logs.metricTraffic') }}</dt>
-        <dd class="logs-metric__value logs-mono">{{ accessTrafficSummary }}</dd>
-      </div>
-    </dl>
-
-    <p v-if="accessEntries.length" class="logs-window-hint" data-testid="access-window-hint">
-      {{ t('logs.windowHint', { count: LOG_WINDOW_LIMIT }) }}
-    </p>
-
     <!-- Access Status Banners -->
     <BaseCallout
-      v-if="accessOfflineNotice"
+      v-if="accessOfflineNotice && !agentsError"
       tone="warning"
       live
       compact
       data-testid="logs-agent-offline"
     >
-      <strong>{{ t('logs.offlinePrefix') }}</strong>{{ accessOfflineNotice }}
+      <span>{{ accessOfflineNotice }}</span>
+      <span v-if="filteredAccessEntries.length"> {{ t('logs.stale') }}</span>
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" :loading="resolving" @click="retryOffline">
+          {{ t('common.retry') }}
+        </BaseButton>
+      </template>
     </BaseCallout>
 
     <BaseCallout
@@ -208,6 +129,7 @@
       data-testid="logs-access-error"
     >
       <span>{{ effectiveAccessError }}</span>
+      <span v-if="filteredAccessEntries.length"> {{ t('logs.stale') }}</span>
       <template #actions>
         <BaseButton
           type="button"
@@ -232,42 +154,51 @@
       <strong>{{ t('logs.accessDisabledTitle') }}</strong>{{ t('logs.accessDisabledDesc') }}
     </BaseCallout>
 
-    <BaseCallout
-      v-if="accessTruncated && filteredAccessEntries.length > 0"
-      tone="info"
-      live
-      compact
-    >
+    <div v-if="filteredAccessEntries.length" class="logs-metrics" data-testid="logs-metrics-strip">
+      <span>{{ t('ui.pagination.count', { count: filteredAccessEntries.length }) }}</span>
+      <button
+        v-if="accessErrorCount && accessFilter.statusClass !== 'errors'"
+        type="button"
+        data-tone="danger"
+        data-testid="access-show-errors"
+        :title="t('logs.statusErrorsOnly')"
+        @click="selectAccessStatus('errors')"
+      >{{ t('logs.errorCount', { count: accessErrorCount }) }}</button>
+      <span v-if="accessAvgLatencyLabel">{{ t('logs.average', { duration: accessAvgLatencyLabel }) }}</span>
+    </div>
+    <p v-if="accessTruncated" class="logs-window-hint" data-testid="access-window-hint">
       {{ t('logs.truncatedHint', { count: accessEntries.length }) }}
-    </BaseCallout>
+    </p>
 
-    <!-- Desktop Table -->
-    <div class="logs-table-wrap">
+    <div
+      v-if="filteredAccessEntries.length || (!effectiveAccessError && !accessOfflineNotice && accessLogEnabled)"
+      class="logs-table-wrap"
+      tabindex="-1"
+      :aria-busy="accessLoading"
+    >
       <table class="logs-table logs-table--access" data-testid="access-logs-table">
         <colgroup>
           <col class="logs-col--access-time" />
-          <col class="logs-col--access-service" />
+          <col v-if="!lockedServiceId" class="logs-col--access-service" />
           <col class="logs-col--access-target" />
           <col class="logs-col--access-status" />
           <col class="logs-col--access-duration" />
-          <col class="logs-col--access-traffic" />
         </colgroup>
         <thead>
           <tr>
-            <th>{{ t('logs.colTimeClient') }}</th>
-            <th>{{ t('logs.colProtoService') }}</th>
-            <th>{{ t('logs.colRequestTarget') }}</th>
-            <th>{{ t('logs.statusLabel') }}</th>
-            <th>{{ t('logs.colDuration') }}</th>
-            <th>{{ t('logs.colTraffic') }}</th>
+            <th scope="col">{{ t('logs.colTimeClient') }}</th>
+            <th v-if="!lockedServiceId" scope="col">{{ t('logs.serviceFilterLabel') }}</th>
+            <th scope="col">{{ t('logs.colRequestTarget') }}</th>
+            <th scope="col">{{ t('logs.statusLabel') }}</th>
+            <th scope="col">{{ t('logs.colDuration') }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="accessLoading && !pagedAccessEntries.length">
-            <td colspan="6" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
+          <tr v-if="(accessLoading || resolving) && !pagedAccessEntries.length">
+            <td :colspan="lockedServiceId ? 4 : 5" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
           </tr>
           <tr v-else-if="!accessLoading && !pagedAccessEntries.length">
-            <td colspan="6" class="logs-empty">
+            <td :colspan="lockedServiceId ? 4 : 5" class="logs-empty">
               <div class="logs-empty-state">
                 <span class="logs-empty-state__icon" aria-hidden="true">
                   <span :class="hasAccessFilters ? 'i-ph-magnifying-glass' : 'i-ph-globe'"></span>
@@ -292,198 +223,63 @@
             :key="`${entry.timestamp}-${idx}`"
             class="logs-row"
             tabindex="0"
-            :title="t('logs.inspectHint')"
+            aria-haspopup="dialog"
             data-testid="access-log-row"
-            @click="handleInspect(entry)"
-            @keydown.enter="handleRowKeydown($event, entry)"
-            @keydown.space="handleRowKeydown($event, entry)"
+            @click="inspectRow($event, entry)"
+            @keydown.enter="inspectRow($event, entry)"
+            @keydown.space="inspectRow($event, entry)"
           >
             <td class="logs-time-stack">
-              <div class="logs-mono logs-time-cell logs-ellipsis" :title="formatLogTime(entry.timestamp, locale)">
-                {{ formatLogTime(entry.timestamp, locale) }}
-              </div>
-              <div class="logs-mono logs-subtext logs-ellipsis" :title="entry.client_ip || ''">
-                {{ entry.client_ip || '—' }}
-              </div>
+              <time class="logs-time-cell" :datetime="entry.timestamp" :title="formatLogTime(entry.timestamp, locale)">
+                {{ shortLogTime(entry.timestamp) }}
+              </time>
+              <span class="logs-client logs-mono" :title="entry.client_ip">{{ entry.client_ip || '—' }}</span>
             </td>
-            <td class="logs-service-cell">
-              <div class="logs-service-top">
-                <BaseBadge tone="neutral" size="sm" mono>
-                  {{ (entry.protocol || 'http').toUpperCase() }}
-                </BaseBadge>
-                <span v-if="getEntryServiceId(entry)" class="logs-service-id logs-mono">
-                  #{{ getEntryServiceId(entry) }}
-                </span>
-                <span v-else class="logs-muted logs-mono">—</span>
-              </div>
+            <td v-if="!lockedServiceId" class="logs-service-cell">
               <a
-                v-if="getEntryServiceId(entry) && !lockedServiceId"
+                v-if="getEntryServiceId(entry)"
                 class="logs-service-link"
                 :href="resolveServiceHref(router, getEntryServiceId(entry))"
                 :title="serviceLinkTooltip(entry)"
                 data-testid="access-service-link"
                 @click="handleServiceLinkClick($event, getEntryServiceId(entry))"
-              >
-                <span class="logs-service-link__name">{{ resolveServiceName(entry) || t('logs.serviceUnknown', { id: getEntryServiceId(entry) }) }}</span>
-              </a>
-              <div
-                v-else-if="getEntryServiceId(entry) && resolveServiceName(entry)"
-                class="logs-subtext logs-ellipsis"
-                :title="serviceLinkTooltip(entry)"
-              >
-                {{ resolveServiceName(entry) }}
-              </div>
+              >{{ resolveServiceName(entry) || t('logs.serviceUnknown', { id: getEntryServiceId(entry) }) }}</a>
+              <span v-else>—</span>
+              <span v-if="entry.protocol" class="logs-protocol">{{ entry.protocol.toUpperCase() }}</span>
             </td>
             <td class="logs-target">
-              <div class="logs-target__main">
-                <span v-if="entry.method" class="logs-method" :class="methodClass(entry.method)">
-                  {{ entry.method }}
-                </span>
-                <span class="logs-mono logs-target__text" :title="formatAccessTarget(entry)">
-                  {{ formatAccessTarget(entry) }}
-                </span>
+              <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)">
+                <span v-if="entry.method" class="logs-method">{{ entry.method }}</span>
+                {{ formatAccessTarget(entry) }}
               </div>
               <div
-                v-if="entry.upstream"
+                v-if="entry.upstream && (entry.host || entry.path)"
                 class="logs-mono logs-target__upstream logs-ellipsis"
                 :title="entry.upstream"
-              >
-                → {{ entry.upstream }}
-              </div>
+              >→ {{ entry.upstream }}</div>
               <div v-if="entry.error" class="logs-target__err" :title="entry.error">{{ entry.error }}</div>
             </td>
-            <td class="logs-nowrap">
-              <BaseBadge :tone="accessStatusTone(entry)" size="sm" mono>
-                {{ entry.status ? `${entry.status}` : (entry.outcome || 'ok') }}
-              </BaseBadge>
+            <td class="logs-result logs-mono" :data-tone="accessStatusTone(entry)">
+              {{ entry.status || entry.outcome || (entry.error ? t('common.failed') : '—') }}
             </td>
-            <td class="logs-mono logs-nowrap logs-ellipsis" :class="latencyClass(entry.duration_ms)">
+            <td class="logs-duration" :class="latencyClass(entry.duration_ms)">
               {{ entry.duration_ms != null ? `${entry.duration_ms} ms` : '—' }}
-            </td>
-            <td class="logs-mono logs-traffic-cell">
-              <template v-if="entry.bytes_in || entry.bytes_out">
-                <div class="logs-traffic-line logs-ellipsis">↓ {{ formatBytes(entry.bytes_in || 0) }}</div>
-                <div class="logs-traffic-line logs-subtext logs-ellipsis">↑ {{ formatBytes(entry.bytes_out || 0) }}</div>
-              </template>
-              <span v-else class="logs-muted">—</span>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
 
-    <!-- Mobile Card List -->
-    <div class="logs-card-list" data-testid="access-logs-cards">
-      <div v-if="accessLoading && !pagedAccessEntries.length" class="logs-empty-card">
-        {{ t('logs.loadingLogs') }}
-      </div>
-      <div v-else-if="!accessLoading && !pagedAccessEntries.length" class="logs-empty-card">
-        <div class="logs-empty-state">
-          <span class="logs-empty-state__icon" aria-hidden="true">
-            <span :class="hasAccessFilters ? 'i-ph-magnifying-glass' : 'i-ph-globe'"></span>
-          </span>
-          <span class="logs-empty-state__title">{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
-          <p class="logs-empty-state__hint">{{ hasAccessFilters ? t('logs.emptyFilteredHint') : t('logs.emptyAccessHint') }}</p>
-          <BaseButton
-            v-if="hasAccessFilters"
-            type="button"
-            variant="secondary"
-            size="sm"
-            data-testid="access-card-empty-clear-filters-btn"
-            @click="resetAccessFilters"
-          >
-            {{ t('logs.clearFiltersBtn') }}
-          </BaseButton>
-        </div>
-      </div>
-      <article
-        v-for="(entry, idx) in pagedAccessEntries"
-        :key="`card-${entry.timestamp}-${idx}`"
-        class="logs-card"
-        tabindex="0"
-        data-testid="access-log-card"
-        @click="handleInspect(entry)"
-        @keydown.enter="handleRowKeydown($event, entry)"
-        @keydown.space="handleRowKeydown($event, entry)"
-      >
-        <div class="logs-card__top">
-          <div class="logs-card__badges">
-            <BaseBadge :tone="accessStatusTone(entry)" size="sm" mono>
-              {{ entry.status ? `${entry.status}` : (entry.outcome || 'ok') }}
-            </BaseBadge>
-            <span v-if="entry.method" class="logs-method" :class="methodClass(entry.method)">
-              {{ entry.method }}
-            </span>
-            <BaseBadge tone="neutral" size="sm" mono>
-              {{ (entry.protocol || 'http').toUpperCase() }}
-            </BaseBadge>
-          </div>
-          <span class="logs-mono logs-card__time">{{ formatLogTime(entry.timestamp, locale) }}</span>
-        </div>
-        <div class="logs-card__main logs-mono">{{ formatAccessTarget(entry) }}</div>
-        <div v-if="entry.upstream" class="logs-card__upstream logs-mono">→ {{ entry.upstream }}</div>
-        <div v-if="entry.error" class="logs-target__err">{{ entry.error }}</div>
-        <div class="logs-card__meta">
-          <a
-            v-if="getEntryServiceId(entry) && !lockedServiceId"
-            class="logs-service-link"
-            :href="resolveServiceHref(router, getEntryServiceId(entry))"
-            :title="serviceLinkTooltip(entry)"
-            data-testid="access-card-service-link"
-            @click="handleServiceLinkClick($event, getEntryServiceId(entry))"
-          >
-            <span class="logs-service-link__name">
-              {{ resolveServiceName(entry) ? `${resolveServiceName(entry)} (#${getEntryServiceId(entry)})` : `#${getEntryServiceId(entry)}` }}
-            </span>
-          </a>
-          <span v-else-if="getEntryServiceId(entry)">
-            {{ resolveServiceName(entry) ? `${resolveServiceName(entry)} (#${getEntryServiceId(entry)})` : `#${getEntryServiceId(entry)}` }}
-          </span>
-          <span v-if="entry.client_ip" class="logs-mono">{{ entry.client_ip }}</span>
-          <span v-if="entry.duration_ms != null" class="logs-mono" :class="latencyClass(entry.duration_ms)">
-            {{ entry.duration_ms }} ms
-          </span>
-          <span v-if="entry.bytes_in || entry.bytes_out" class="logs-mono">
-            {{ formatBytePair(entry.bytes_in, entry.bytes_out) }}
-          </span>
-        </div>
-      </article>
-    </div>
+    <LogPagination
+      kind="access"
+      :total="filteredAccessEntries.length"
+      :page="accessPage"
+      :page-size="accessPageSize"
+      :busy="accessLoading"
+      @size="handleAccessPageSizeChange"
+      @page="accessPage = $event"
+    />
 
-    <!-- Access Pagination -->
-    <div v-if="filteredAccessEntries.length > 0" class="logs-pagination" data-testid="access-pagination">
-      <span class="logs-pagination__info">
-        {{ t('logs.paginationSummary', { total: filteredAccessEntries.length, page: accessPage, totalPages: accessTotalPages }) }}
-      </span>
-      <div class="logs-pagination__controls">
-        <div class="logs-pagination__size">
-          <span>{{ t('logs.pageSizeLabel') }}</span>
-          <BaseSelect
-            :model-value="accessPageSize"
-            :options="CLIENT_PAGE_SIZE_OPTIONS"
-            size="sm"
-            :aria-label="t('logs.pageSizeLabel')"
-            :placeholder="String(accessPageSize)"
-            data-testid="access-page-size"
-            @update:model-value="handleAccessPageSizeChange"
-          />
-        </div>
-        <BaseButton variant="secondary" size="sm" :disabled="accessPage <= 1" data-testid="access-first-btn" @click="accessPage = 1">
-          {{ t('logs.firstPage') }}
-        </BaseButton>
-        <BaseButton variant="secondary" size="sm" :disabled="accessPage <= 1" data-testid="access-prev-btn" @click="accessPage = Math.max(1, accessPage - 1)">
-          {{ t('logs.prevPage') }}
-        </BaseButton>
-        <BaseButton variant="secondary" size="sm" :disabled="accessPage >= accessTotalPages" data-testid="access-next-btn" @click="accessPage = Math.min(accessTotalPages, accessPage + 1)">
-          {{ t('logs.nextPage') }}
-        </BaseButton>
-        <BaseButton variant="secondary" size="sm" :disabled="accessPage >= accessTotalPages" data-testid="access-last-btn" @click="accessPage = accessTotalPages">
-          {{ t('logs.lastPage') }}
-        </BaseButton>
-      </div>
-    </div>
-
-    <!-- Built-in Drawer for standalone / embedded consumers (e.g., ServiceDetailPage) -->
     <LogDetailDrawer
       v-if="manageDrawer"
       v-model="localDrawerOpen"
@@ -499,34 +295,33 @@
 import { localLogTime, serviceTimeContext } from '../service/detail/serviceContext.js'
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import BaseBadge from '../base/BaseBadge.vue'
+import LogTimeFilter from './LogTimeFilter.vue'
+import LogFilterChoices from './LogFilterChoices.vue'
+import LogPagination from './LogPagination.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
-import StatusPill from '../base/StatusPill.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
 import * as panelApi from '../../api'
 import * as logsApi from '../../api/logs'
 import { useI18n } from '../../i18n'
 import {
-  CLIENT_PAGE_SIZE_OPTIONS,
   accessStatusTone,
   buildServiceLookupMap,
   formatAccessTarget,
-  formatBytePair,
-  formatBytes,
   formatLogTime,
+  shortLogTime,
   formatServiceLabel,
   getEntryServiceId,
   isAccessErrorEntry,
   isAgentOnline,
   isAgentReachable,
-  isInteractiveEventTarget,
+  shouldInspectRow,
+  logTimeLabel,
   latencyClass,
   logFilterChip,
-  methodClass,
   navigateToService,
   positiveIntString,
   resolveServiceHref,
@@ -542,7 +337,11 @@ const { locale, t } = useI18n()
 const logQueryClient = inject('VUE_QUERY_CLIENT', null)
 const router = useRouter()
 
+const toolbar = ref(null)
+const timeFilter = ref(null)
+
 const props = defineProps({
+  resolving: Boolean,
   // Lock access logs to a single service (used by Service Detail → Logs tab).
   serviceId: { type: [String, Number], default: '' },
   // Optional service view for embedded Service Detail usage.
@@ -642,11 +441,6 @@ const currentAgentId = computed(() => {
 })
 
 const selectedAgent = computed(() => effectiveAgents.value.find((a) => a.id === currentAgentId.value) || null)
-const selectedAgentOnline = computed(() => {
-  if (!selectedAgent.value) return true
-  return isAgentReachable(selectedAgent.value)
-})
-
 const showAgentSelector = computed(() => {
   if (props.lockAgent) return false
   if (parentOwnsAgents.value) return true
@@ -732,20 +526,11 @@ const protocolOptions = computed(() => [
 
 const accessStatusPills = computed(() => [
   { key: 'all', value: '', label: t('logs.statusAll') },
-  { key: '2xx', value: '2xx', label: '2xx', tone: 'success' },
-  { key: '3xx', value: '3xx', label: '3xx', tone: 'primary' },
-  { key: '4xx', value: '4xx', label: '4xx', tone: 'warning' },
-  { key: '5xx', value: '5xx', label: '5xx', tone: 'danger' },
-  { key: 'errors', value: 'errors', label: t('logs.statusErrorsOnly'), tone: 'danger' }
-])
-
-const timeRangePills = computed(() => [
-  { key: 'all', value: '', label: t('logs.timeShortAll') },
-  { key: '15m', value: '15m', label: t('logs.timeShort15m') },
-  { key: '1h', value: '1h', label: t('logs.timeShort1h') },
-  { key: '6h', value: '6h', label: t('logs.timeShort6h') },
-  { key: '24h', value: '24h', label: t('logs.timeShort24h') },
-  { key: 'custom', value: 'custom', label: t('logs.timeShortCustom') }
+  { key: '2xx', value: '2xx', label: '2xx' },
+  { key: '3xx', value: '3xx', label: '3xx' },
+  { key: '4xx', value: '4xx', label: '4xx' },
+  { key: '5xx', value: '5xx', label: '5xx' },
+  { key: 'errors', value: 'errors', label: t('logs.statusErrorsOnly') }
 ])
 
 const accessChips = computed(() => {
@@ -763,8 +548,7 @@ const accessChips = computed(() => {
     chips.push(logFilterChip(t, 'status', t('logs.statusLabel'), pill?.label || accessFilter.statusClass))
   }
   if (accessFilter.timeRange) {
-    const pill = timeRangePills.value.find((item) => item.value === accessFilter.timeRange)
-    chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), pill?.label || accessFilter.timeRange))
+    chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), logTimeLabel(t, accessFilter)))
   }
   return chips
 })
@@ -787,22 +571,12 @@ const accessErrorCount = computed(() => filteredAccessEntries.value.filter(isAcc
 
 const accessAvgLatencyLabel = computed(() => {
   const durations = filteredAccessEntries.value
-    .map((e) => Number(e?.duration_ms))
+    .filter(e => e?.duration_ms != null)
+    .map(e => Number(e.duration_ms))
     .filter((n) => Number.isFinite(n) && n >= 0)
-  if (!durations.length) return '—'
+  if (!durations.length) return ''
   const avg = Math.round(durations.reduce((acc, n) => acc + n, 0) / durations.length)
   return `${avg} ms`
-})
-
-const accessTrafficSummary = computed(() => {
-  if (!filteredAccessEntries.value.length) return '—'
-  let totalIn = 0
-  let totalOut = 0
-  for (const e of filteredAccessEntries.value) {
-    totalIn += Number(e?.bytes_in || 0)
-    totalOut += Number(e?.bytes_out || 0)
-  }
-  return formatBytePair(totalIn, totalOut)
 })
 
 // Service name resolution & dropdown options
@@ -883,10 +657,8 @@ function handleServiceLinkClick(event, serviceId) {
   navigateToService(router, event, serviceId)
 }
 
-function handleRowKeydown(event, entry) {
-  if (isInteractiveEventTarget(event?.target)) return
-  event?.preventDefault?.()
-  handleInspect(entry)
+function inspectRow(event, entry) {
+  if (shouldInspectRow(event)) handleInspect(entry)
 }
 
 function handleInspect(entry) {
@@ -951,13 +723,9 @@ function selectAccessStatus(nextVal) {
   loadAccessLogs()
 }
 
-function selectAccessTimeRange(nextVal) {
-  accessFilter.timeRange = nextVal
-  if (nextVal !== 'custom') {
-    accessFilter.since = ''
-    accessFilter.until = ''
-    loadAccessLogs()
-  }
+function selectAccessTimeRange(timeRange, since = '', until = '') {
+  Object.assign(accessFilter, { timeRange, since, until })
+  loadAccessLogs()
 }
 
 let searchTimer = null
@@ -1040,9 +808,27 @@ async function ensureStandaloneContext() {
   }
 }
 
-async function loadAccessLogs({ fromPoll = false } = {}) {
+function retryOffline() {
+  if (parentOwnsAgents.value && props.nodePicker && selectedAgent.value && !isAgentReachable(selectedAgent.value)) {
+    emit('retry-agents', currentAgentId.value)
+    return
+  }
+  loadAccessLogs({ retry: true })
+}
+
+let lastQuery = ''
+async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
+  if (fromPoll && (searchTimer !== null || props.resolving)) return
   clearSearchTimer()
   const seq = ++accessRequestSeq
+  // Previous results are only useful while refreshing the same target and filters.
+  const query = JSON.stringify([currentAgentId.value, lockedServiceId.value, accessFilter])
+  if (query !== lastQuery) {
+    accessEntries.value = []
+    accessTruncated.value = false
+    accessPage.value = 1
+    lastQuery = query
+  }
   accessLoading.value = true
   accessError.value = ''
   accessOfflineNotice.value = ''
@@ -1057,7 +843,7 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
   }
 
   const selected = selectedAgent.value
-  if (selected && !selected.is_local && !isAgentOnline(selected)) {
+  if (!retry && selected && !isAgentReachable(selected)) {
     accessEntries.value = []
     accessTruncated.value = false
     accessOfflineNotice.value = t('logs.errorAgentOfflineDetail', { name: selected.name || selected.id })
@@ -1079,15 +865,12 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
       limit: LOG_WINDOW_LIMIT
     })
     if (seq !== accessRequestSeq) return
-    accessEntries.value = res?.entries || []
+    accessEntries.value = Array.isArray(res?.entries) ? res.entries : []
     accessTruncated.value = Boolean(res?.truncated)
-    if (!fromPoll) accessPage.value = 1
-    else if (accessPage.value > accessTotalPages.value) accessPage.value = accessTotalPages.value
+    if (accessPage.value > accessTotalPages.value) accessPage.value = accessTotalPages.value
     accessLogEnabled.value = res?.enabled !== false
   } catch (err) {
     if (seq !== accessRequestSeq) return
-    accessEntries.value = []
-    accessTruncated.value = false
     if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
       accessOfflineNotice.value = err?.serverMessage || t('logs.errorAgentOfflineFallback')
     } else {
@@ -1137,9 +920,8 @@ watch(
     }
 
     if (agentChanged || lockedServiceChanged || (!nextLockedService && initialServiceChanged)) {
-      if (nextAgent) {
-        loadAccessLogs()
-      }
+      localDrawerOpen.value = false
+      loadAccessLogs()
     }
   }
 )
@@ -1160,9 +942,13 @@ onMounted(async () => {
   }
 })
 
-onBeforeUnmount(clearSearchTimer)
+onBeforeUnmount(() => {
+  accessRequestSeq++
+  clearSearchTimer()
+})
 
 defineExpose({
+  pollBlocked: computed(() => toolbar.value?.isOpen),
   refresh: loadAccessLogs,
   resetFilters: resetAccessFilters,
   loading: accessLoading

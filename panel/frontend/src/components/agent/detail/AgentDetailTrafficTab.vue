@@ -1,12 +1,22 @@
 <template>
   <div class="agent-traffic" data-testid="detail-tab-traffic">
     <SectionCard :title="t('agents.detail.traffic.summaryTitle')" heading-tag="h2" data-testid="detail-traffic-summary">
-      <template #actions>
+      <template v-if="!traffic.summaryFailed && traffic.healthBadge.tone === 'danger'" #actions>
         <BaseBadge data-testid="traffic-tab-health-badge" :tone="traffic.healthBadge.tone" size="sm">{{ traffic.healthBadge.label }}</BaseBadge>
       </template>
+      <ErrorState
+        v-if="traffic.summaryFailed"
+        compact
+        data-testid="traffic-summary-error"
+        :title="t('agents.detail.traffic.summaryError')"
+        :retry-label="t('common.retry')"
+        :retrying="traffic.summaryRetrying"
+        @retry="traffic.retrySummary"
+      />
       <TrafficSummaryCards
+        v-else
         :summary="traffic.summary"
-        :direction="traffic.policyForm.direction"
+        :direction="traffic.savedPolicy.direction"
         :network-metrics="networkMetrics"
         :loading="traffic.summaryLoading"
         @open-analysis="scrollTo('breakdown')"
@@ -16,6 +26,11 @@
 
     <SectionCard :title="t('agents.detail.traffic.trendTitle')" heading-tag="h2" data-testid="detail-traffic-trend">
       <template #actions>
+        <TrafficTableToggle
+          v-if="!traffic.trendFailed && traffic.trendPoints.length"
+          v-model="asTable"
+          data-testid="node-traffic-table"
+        />
         <div class="agent-traffic__granularity" role="group" :aria-label="t('agents.detail.traffic.granularityAria')">
           <button
             v-for="option in traffic.granularityOptions"
@@ -30,8 +45,18 @@
           </button>
         </div>
       </template>
-      <div class="agent-traffic__chart">
+      <ErrorState
+        v-if="traffic.trendFailed"
+        compact
+        data-testid="traffic-trend-error"
+        :title="t('agents.detail.traffic.trendError')"
+        :retry-label="t('common.retry')"
+        :retrying="traffic.trendRetrying"
+        @retry="traffic.retryTrend"
+      />
+      <div v-else class="agent-traffic__chart">
         <TrafficTrendChart
+          :as-table="asTable"
           :points="traffic.trendPoints"
           :granularity="traffic.granularity"
           :quota-bytes="traffic.summary.monthly_quota_bytes ?? null"
@@ -43,7 +68,9 @@
     </SectionCard>
 
     <SectionCard
+      v-if="!traffic.summaryFailed"
       ref="breakdownRef"
+      tabindex="-1"
       :title="t('agents.detail.traffic.breakdownTitle')"
       heading-tag="h2"
       data-testid="traffic-analysis-section-breakdown"
@@ -52,56 +79,69 @@
         {{ t('agents.detail.traffic.breakdownTitle') }}
         <InfoTip :content="t('agents.detail.traffic.breakdownDesc')" />
       </template>
-      <div class="agent-traffic__context" data-testid="traffic-analysis-context">
-        <div class="agent-traffic__context-main">
-          <span class="agent-traffic__context-label">{{ t('agents.detail.traffic.analysisTotalLabel') }}</span>
-          <span class="agent-traffic__context-value">{{ traffic.usedDisplay }}</span>
-        </div>
-        <span class="agent-traffic__context-hint">{{ traffic.quotaHint }}</span>
-      </div>
+      <template v-if="!traffic.summaryLoading" #actions>
+        <span class="agent-traffic__context" data-testid="traffic-analysis-context">
+          {{ t('agents.detail.traffic.analysisTotalLabel') }} {{ traffic.usedDisplay }}
+        </span>
+      </template>
       <div data-testid="traffic-analysis-breakdown-panel">
         <TrafficBreakdownTable :tabs="traffic.breakdownTabs" :clickable="true" @click-row="openTrend" />
       </div>
     </SectionCard>
 
-    <SectionCard
+    <details
       ref="policyRef"
-      :title="t('agents.detail.traffic.policySectionTitle')"
-      heading-tag="h2"
-      data-testid="traffic-management-section-policy"
+      class="agent-traffic__management"
+      :open="managementOpen"
+      @toggle="managementOpen = $event.target.open"
     >
-      <template #description>{{ t('agents.detail.traffic.policySectionLead') }}</template>
-      <div class="agent-traffic__context" data-testid="traffic-management-context">
-        <div class="agent-traffic__context-main">
-          <span class="agent-traffic__context-label">{{ t('agents.detail.traffic.remainingLabel') }}</span>
-          <span class="agent-traffic__context-value">{{ traffic.remainingDisplay }}</span>
-        </div>
+      <summary class="agent-traffic__toggle" data-testid="traffic-management-toggle">
+        {{ t('agents.detail.traffic.managementTitle') }}
         <span
-          class="agent-traffic__context-hint"
-          :class="{
-            'agent-traffic__context-hint--alert': traffic.managementTone === 'alert',
-            'agent-traffic__context-hint--muted': traffic.managementTone === 'muted',
-          }"
-        >{{ traffic.managementHint }}</span>
-      </div>
-      <TrafficPolicyForm v-model="traffic.policyForm" :saving="traffic.savingPolicy" @save="traffic.savePolicy" />
-    </SectionCard>
+          class="agent-traffic__context"
+          :class="{ 'is-alert': traffic.dirty || traffic.managementTone === 'alert' }"
+          data-testid="traffic-management-context"
+        >{{ traffic.dirty ? t('agents.detail.traffic.unsaved') : traffic.managementHint }}</span>
+        <span class="i-ph-caret-down agent-traffic__caret" aria-hidden="true" />
+      </summary>
 
-    <SectionCard
-      :title="t('agents.detail.traffic.historySectionTitle')"
-      heading-tag="h2"
-      data-testid="traffic-management-section-history"
-    >
-      <template #description>{{ t('agents.detail.traffic.historySectionLead') }}</template>
-      <TrafficHistoryManager
-        :policy="traffic.policyForm"
-        :calibrating="traffic.calibrating"
-        :cleaning="traffic.cleaning"
-        @calibrate="calibrateModalVisible = true"
-        @calibrate-zero="openConfirm('calibrate-zero')"
-        @cleanup="openConfirm('cleanup')"
+      <ErrorState
+        v-if="traffic.policyFailed"
+        compact
+        data-testid="traffic-policy-error"
+        :title="t('agents.detail.traffic.policyError')"
+        :retry-label="t('common.retry')"
+        :retrying="traffic.policyRetrying"
+        @retry="traffic.retryPolicy"
       />
-    </SectionCard>
+      <p v-else-if="traffic.policyLoading" role="status">{{ t('common.loading') }}</p>
+      <template v-else>
+        <section class="agent-traffic__policy" data-testid="traffic-management-section-policy">
+          <TrafficPolicyForm
+            v-model="traffic.policyForm"
+            :show-interval="!local"
+            :saving="traffic.savingPolicy"
+            :dirty="traffic.dirty"
+            :error="traffic.policyError"
+            @update:model-value="traffic.policyError = ''"
+            @reset="traffic.resetPolicy"
+            @save="traffic.savePolicy"
+          />
+        </section>
+
+        <section class="agent-traffic__history" data-testid="traffic-management-section-history">
+          <h2>{{ t('agents.detail.traffic.historySectionTitle') }}</h2>
+          <TrafficHistoryManager
+            :policy="traffic.savedPolicy"
+            :calibrating="traffic.calibrating || traffic.summaryFailed || traffic.summaryLoading || traffic.savingPolicy"
+            :cleaning="traffic.cleaning || traffic.savingPolicy"
+            @calibrate="openCalibration"
+            @calibrate-zero="openConfirm('calibrate-zero')"
+            @cleanup="openConfirm('cleanup')"
+          />
+        </section>
+      </template>
+    </details>
 
     <TrafficTrendModal
       v-model:visible="trendModal.visible"
@@ -109,7 +149,7 @@
       :scope-type="trendModal.scopeType"
       :scope-id="trendModal.scopeId"
       :scope-label="trendModal.scopeLabel"
-      :direction="traffic.policyForm.direction"
+      :direction="traffic.savedPolicy.direction"
     />
     <TrafficCalibrateModal
       v-model:visible="calibrateModalVisible"
@@ -117,7 +157,9 @@
       :current-used-bytes="traffic.summary.used_bytes ?? 0"
       :cycle-start="traffic.summary.cycle_start ?? ''"
       :cycle-end="traffic.summary.cycle_end ?? ''"
-      @confirm="traffic.calibrate"
+      :saving="traffic.calibrating"
+      :error="calibrateError"
+      @confirm="submitCalibration"
     />
     <DeleteConfirmDialog
       :show="confirm.visible"
@@ -125,6 +167,7 @@
       :message="confirm.message"
       :confirm-text="confirm.confirmText"
       :loading="confirm.loading"
+      :error="confirm.error"
       @confirm="runConfirm"
       @cancel="confirm.visible = false"
     />
@@ -135,6 +178,8 @@
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from '../../../i18n/index.js'
 import BaseBadge from '../../base/BaseBadge.vue'
+import ErrorState from '../../base/ErrorState.vue'
+import TrafficTableToggle from '../../traffic/TrafficTableToggle.vue'
 import InfoTip from '../../base/InfoTip.vue'
 import SectionCard from '../../base/SectionCard.vue'
 import DeleteConfirmDialog from '../../DeleteConfirmDialog.vue'
@@ -148,6 +193,7 @@ import TrafficTrendModal from '../../traffic/TrafficTrendModal.vue'
 
 const props = defineProps({
   agentId: { type: String, required: true },
+  local: { type: Boolean, default: false },
   traffic: { type: Object, required: true },
   metrics: { type: Object, default: () => ({}) },
   refreshKey: { type: [Number, String], default: 0 },
@@ -158,6 +204,9 @@ const { t } = useI18n()
 const networkMetrics = computed(() => props.metrics?.network || null)
 const breakdownRef = ref(null)
 const policyRef = ref(null)
+const managementOpen = ref(props.traffic.dirty)
+const asTable = ref(false)
+const calibrateError = ref('')
 const calibrateModalVisible = ref(false)
 const trendModal = ref({ visible: false, scopeType: '', scopeId: '', scopeLabel: '' })
 const confirm = ref({ visible: false, type: '', title: '', message: '', confirmText: '', loading: false })
@@ -180,14 +229,29 @@ function openConfirm(type) {
 }
 
 async function runConfirm() {
+  if (confirm.value.loading) return
   confirm.value.loading = true
+  confirm.value.error = ''
+  const isCleanup = confirm.value.type === 'cleanup'
   try {
-    if (confirm.value.type === 'calibrate-zero') await props.traffic.calibrate(0)
-    else if (confirm.value.type === 'cleanup') await props.traffic.cleanup()
+    const done = isCleanup ? await props.traffic.cleanup() : await props.traffic.calibrate(0)
+    if (done) confirm.value.visible = false
+    else confirm.value.error = t(isCleanup ? 'agents.detail.traffic.cleanupError' : 'agents.detail.traffic.calibrateError')
   } finally {
-    confirm.value.visible = false
     confirm.value.loading = false
   }
+}
+
+function openCalibration() {
+  calibrateError.value = ''
+  calibrateModalVisible.value = true
+}
+
+async function submitCalibration(usedBytes) {
+  if (props.traffic.calibrating) return
+  calibrateError.value = ''
+  if (await props.traffic.calibrate(usedBytes)) calibrateModalVisible.value = false
+  else calibrateError.value = t('agents.detail.traffic.calibrateError')
 }
 
 function openTrend(row) {
@@ -202,12 +266,12 @@ function openTrend(row) {
 // Bring a section into view (from the summary's Analyze / Manage links or
 // from the overview tab).
 async function scrollTo(section) {
+  if (section === 'policy') managementOpen.value = true
   await nextTick()
-  const target = section === 'policy' ? policyRef.value : breakdownRef.value
-  const el = target?.$el
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+  const el = section === 'policy' ? policyRef.value : breakdownRef.value?.$el
+  const focusTarget = section === 'policy' ? el?.querySelector('summary') : el
+  focusTarget?.focus({ preventScroll: true })
+  el?.scrollIntoView?.({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
 }
 
 defineExpose({ scrollTo })
@@ -223,7 +287,7 @@ defineExpose({ scrollTo })
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
 
@@ -232,7 +296,7 @@ defineExpose({ scrollTo })
   min-height: 1.75rem;
   padding: 0 var(--space-2-5);
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
@@ -268,53 +332,56 @@ defineExpose({ scrollTo })
 }
 
 .agent-traffic__context {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.agent-traffic__context-main {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.agent-traffic__context-label {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.agent-traffic__context-value {
-  color: var(--color-text-primary);
-  font-size: var(--text-2xl);
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--leading-tight);
-}
-
-.agent-traffic__context-hint {
+  margin-left: auto;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
 }
 
-.agent-traffic__context-hint--alert {
-  color: var(--color-danger-text, var(--color-danger));
+.agent-traffic__context.is-alert { color: var(--color-warning-text); }
+.agent-traffic__management {
+  min-width: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
+}
+
+.agent-traffic__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+  border-radius: inherit;
 }
 
-.agent-traffic__context-hint--muted {
-  color: var(--color-text-tertiary);
+.agent-traffic__toggle::-webkit-details-marker { display: none; }
+.agent-traffic__toggle:hover { color: var(--color-primary); }
+.agent-traffic__caret { flex-shrink: 0; color: var(--color-text-tertiary); }
+.agent-traffic__management[open] .agent-traffic__caret { transform: rotate(180deg); }
+
+.agent-traffic__policy,
+.agent-traffic__history { padding: 0 var(--space-5) var(--space-5); }
+.agent-traffic__history { padding-top: var(--space-5); border-top: 1px solid var(--color-border-subtle); }
+.agent-traffic__history h2 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
+.agent-traffic__management > p { padding: var(--space-4); }
+
+@media (pointer: coarse) {
+  .traffic-trend__mode { min-height: 2.25rem; }
 }
 
 @media (max-width: 640px) {
+  .agent-traffic__toggle,
+  .agent-traffic__policy,
+  .agent-traffic__history { padding-inline: var(--space-4); }
+  .agent-traffic__toggle { font-size: var(--text-base); gap: var(--space-2); }
   .agent-traffic__chart {
-    height: clamp(10rem, 48vw, 13rem);
+    height: clamp(12rem, 53vw, 15rem);
   }
 }
 </style>

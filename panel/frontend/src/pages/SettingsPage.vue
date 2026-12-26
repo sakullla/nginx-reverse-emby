@@ -1,17 +1,17 @@
 <template>
-  <div class="settings-page">
-    <PageHeader :title="t('settings.pageTitle')" :description="t('settings.pageDesc')" />
-    <div class="settings-layout">
+  <div ref="page" class="settings-page">
+    <div class="settings-sections">
+      <PageHeader :title="t('settings.pageTitle')" />
       <SettingsNav :active-tab="activeTab" :tabs="tabs" @update:active-tab="selectTab" />
-      <div class="settings-content" :data-settings-tab="activeTab">
-        <SettingsGeneral v-if="activeTab === 'preferences'" />
-        <SettingsDataMgmt v-else-if="activeTab === 'backup'" />
-        <SettingsNetworkEgress v-else-if="activeTab === 'egress'" />
-        <SettingsAlerts v-else-if="activeTab === 'alerts'" />
-        <SettingsTelegram v-else-if="activeTab === 'telegram'" />
-        <SettingsMCP v-else-if="activeTab === 'mcp'" />
-        <SettingsAbout v-else-if="activeTab === 'about'" />
-      </div>
+    </div>
+    <div class="settings-content" :data-settings-tab="activeTab">
+      <SettingsGeneral v-if="activeTab === 'preferences'" />
+      <SettingsDataMgmt v-else-if="activeTab === 'backup'" />
+      <SettingsNetworkEgress v-else-if="activeTab === 'egress'" />
+      <SettingsAlerts v-else-if="activeTab === 'alerts'" />
+      <SettingsTelegram v-else-if="activeTab === 'telegram'" />
+      <SettingsMCP v-else-if="activeTab === 'mcp'" />
+      <SettingsAbout v-else-if="activeTab === 'about'" />
     </div>
   </div>
 </template>
@@ -29,7 +29,6 @@ import SettingsNetworkEgress from '../components/settings/SettingsNetworkEgress.
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 import SettingsAbout from '../components/settings/SettingsAbout.vue'
 import { useI18n } from '../i18n'
-import '../components/settings/design-language.css'
 
 const { t } = useI18n()
 
@@ -61,74 +60,59 @@ function normalizeTab(raw) {
 
 const route = useRoute()
 const router = useRouter()
-const activeTab = ref(normalizeTab(route.query.tab))
+const page = ref(null)
+const activeTab = computed(() => normalizeTab(route.query.tab))
 
-watch(
-  () => route.query.tab,
-  (nextTab) => {
-    const normalized = normalizeTab(nextTab)
-    if (activeTab.value !== normalized) {
-      activeTab.value = normalized
-    }
-  }
-)
-
+// A navigation guard can keep the current section open. Do not unmount
+// forms or drop their drafts until the router confirms the switch.
 function selectTab(tabId) {
-  const normalized = normalizeTab(tabId)
-  if (activeTab.value !== normalized) {
-    activeTab.value = normalized
-  }
-  const currentQueryTab = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab
-  if (currentQueryTab !== normalized) {
-    router.replace({ query: { ...route.query, tab: normalized } })
-  }
+  const tab = normalizeTab(tabId)
+  if (tab !== activeTab.value) router.replace({ query: { ...route.query, tab } })
 }
+
+watch(activeTab, () => {
+  const content = page.value?.closest('.content')
+  if (content) content.scrollTop = 0
+}, { flush: 'post' })
 </script>
 
 <style scoped>
 .settings-page {
-  max-width: min(var(--page-max-width), 1120px);
+  display: grid;
+  grid-template-columns: clamp(10.75rem, 15vw, 12rem) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(var(--space-5), 3vw, var(--space-10));
+  max-width: min(var(--page-max-width), 1180px);
   margin: 0 auto;
 }
 
-/* Section navigation on the left, one column of SectionCards on the right.
-   No outer frame: the cards sit directly on the page background. */
-.settings-layout {
-  display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-8);
-}
-
-.settings-content {
+.settings-sections {
+  position: sticky;
+  top: var(--space-5);
   min-width: 0;
 }
 
-/* Embedded panels that bring their own page header (network egress,
-   notifications) are shown as a section heading inside the settings page. */
-.settings-content :deep(.page-header) {
-  margin-bottom: var(--space-4);
-}
+.settings-content { min-width: 0; }
+.settings-content :deep(.page-header) { margin-bottom: var(--space-4); }
+.settings-content :deep(.page-header__title) { font-size: var(--text-xl); }
 
-.settings-content :deep(.page-header__title) {
-  font-size: var(--text-lg);
-}
-
-@media (max-width: 1023px) {
-  .settings-layout {
-    grid-template-columns: 196px minmax(0, 1fr);
-    gap: var(--space-5);
-  }
-}
-
-@media (max-width: 767px) {
+@media (max-width: 839px) {
   .settings-page {
-    max-width: 100%;
-  }
-
-  .settings-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
   }
+  .settings-sections {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .settings-sections .page-header { margin: 0; }
+}
+
+@media (max-height: 520px) {
+  .settings-sections { position: static; }
 }
 </style>

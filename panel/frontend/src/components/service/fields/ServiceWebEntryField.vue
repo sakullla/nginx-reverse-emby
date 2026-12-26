@@ -352,7 +352,18 @@ function applyDomainSuggestion(item) {
 
 @media (max-width: 640px) {
   .svc-url-group {
-    grid-template-columns: 6.5rem minmax(0, 1fr);
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    gap: var(--space-1-5);
+    align-items: stretch;
+  }
+
+  .svc-url-group__proto :deep(.base-select__trigger) {
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+  }
+
+  .svc-url-group__host :deep(input) {
+    padding-inline: var(--space-2);
   }
 
   .svc-grid-2 {

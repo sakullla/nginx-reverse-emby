@@ -4,8 +4,8 @@ import { fetchTrafficAggregate } from '../api'
 
 export function useTrafficAggregate(agentId, enabled = true, granularity = 'day') {
   return useQuery({
-    queryKey: computed(() => ['traffic-aggregate', unref(agentId) || 'all', unref(granularity)]),
-    queryFn: () => fetchTrafficAggregate(unref(agentId) || null, unref(granularity)),
+    queryKey: computed(() => ['traffic-aggregate', unref(agentId) || null, unref(granularity)]),
+    queryFn: ({ queryKey: [, node, period] }) => fetchTrafficAggregate(node, period),
     enabled: computed(() => Boolean(unref(enabled))),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData

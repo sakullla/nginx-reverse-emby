@@ -11,6 +11,8 @@ import {
   draftFromServiceView,
   draftToServiceInput,
   hasInvalidPolicyOverlay,
+  isLocalAddress,
+  isLoopbackHost,
   msToSecondsText,
   parsePolicyOverlay,
   secondsTextToMs
@@ -26,6 +28,20 @@ import {
 } from '../composer/serviceTemplates'
 
 describe('serviceFormModel', () => {
+  it('distinguishes loopback and private targets from DNS names with numeric prefixes', () => {
+    for (const host of ['127.0.0.1', 'LOCALHOST.', '[::1]', '::1']) {
+      expect(isLoopbackHost(host)).toBe(true)
+      expect(isLocalAddress(host)).toBe(true)
+    }
+    for (const host of ['10.1.0.5', '192.168.1.1', '172.31.2.8', '[fc00::1]', 'fe80::52']) {
+      expect(isLoopbackHost(host)).toBe(false)
+      expect(isLocalAddress(host)).toBe(true)
+    }
+    for (const host of ['10.example.com', '127.0.example.com', '172.32.1.5', '2001:db8::1']) {
+      expect(isLocalAddress(host)).toBe(false)
+    }
+  })
+
   it('round-trips web plugin_provider backend and preserves stored basic_auth usernames without passwords', () => {
     const view = {
       id: 1,

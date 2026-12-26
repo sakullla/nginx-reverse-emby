@@ -13,16 +13,11 @@
           @retry="$emit('retry-metrics')"
         />
         <div v-else-if="showOfflinePanel" class="agent-overview__span agent-overview__offline" data-testid="detail-offline">
-          <span class="i-ph-wifi-slash agent-overview__offline-icon" aria-hidden="true"></span>
-          <div class="agent-overview__offline-text">
-            <span class="agent-overview__offline-title" data-testid="detail-offline-title">{{ offlineTitle }}</span>
-            <span class="agent-overview__offline-sub" data-testid="detail-offline-last-seen">{{ lastSeenText }}</span>
-          </div>
+          <span data-testid="detail-offline-title">{{ offlineTitle }}</span>
         </div>
         <template v-else>
           <AgentMetricTile
             data-testid="detail-metric-cpu"
-            icon="i-mdi-cpu-64-bit"
             :label="t('agents.detail.metrics.cpu')"
             :value="cpuUsage(metrics)"
             :percent="metrics.cpu_usage_percent"
@@ -31,7 +26,6 @@
           />
           <AgentMetricTile
             data-testid="detail-metric-memory"
-            icon="i-mdi-memory"
             :label="t('agents.detail.metrics.memory')"
             :value="bytesPair(metrics.memory_used_bytes, metrics.memory_total_bytes)"
             :percent="metrics.memory_usage_percent"
@@ -40,7 +34,6 @@
           />
           <AgentMetricTile
             data-testid="detail-metric-disk"
-            icon="i-mdi-harddisk"
             :label="t('agents.detail.metrics.disk')"
             :value="bytesPair(metrics.disk_used_bytes, metrics.disk_total_bytes)"
             :percent="metrics.disk_usage_percent"
@@ -48,42 +41,32 @@
             display-mode="bar"
           />
         </template>
-        <div class="agent-overview__ip" data-testid="detail-info-ip">
-          <span class="agent-overview__ip-label">IP</span>
-          <div class="agent-overview__ip-line">
-            <span class="agent-overview__ip-main" data-testid="detail-info-ipv4" :title="ipv4 || undefined">{{ ipv4 || '—' }}</span>
-            <CopyButton
-              :value="ipv4"
-              :label="t('agents.detail.metrics.copyIpv4')"
-              :success-message="t('agents.detail.metrics.copiedIpv4')"
-              data-testid="detail-copy-ipv4"
-            />
-          </div>
-          <div v-if="ipv6" class="agent-overview__ip-line">
-            <span class="agent-overview__ip-sub" data-testid="detail-info-ipv6" :title="ipv6">{{ ipv6 }}</span>
-            <CopyButton
-              :value="ipv6"
-              :label="t('agents.detail.metrics.copyIpv6')"
-              :success-message="t('agents.detail.metrics.copiedIpv6')"
-              data-testid="detail-copy-ipv6"
-            />
-          </div>
-        </div>
       </div>
     </SectionCard>
 
     <SectionCard v-if="traffic.enabled" :title="t('agents.detail.zones.traffic')" heading-tag="h2" data-testid="detail-zone-traffic">
       <template #actions>
-        <BaseBadge data-testid="traffic-health-badge" :tone="traffic.healthBadge.tone" size="sm">{{ traffic.healthBadge.label }}</BaseBadge>
+        <BaseBadge v-if="traffic.healthBadge.tone === 'danger'" data-testid="traffic-health-badge" :tone="traffic.healthBadge.tone" size="sm">{{ traffic.healthBadge.label }}</BaseBadge>
+        <span v-else-if="!traffic.summaryFailed" class="visually-hidden" data-testid="traffic-health-badge">{{ traffic.healthBadge.label }}</span>
         <BaseButton variant="ghost" size="sm" data-testid="detail-overview-open-traffic" @click="$emit('open-tab', 'traffic')">
           {{ t('agents.detail.overview.viewTraffic') }}
           <span class="i-ph-arrow-right" aria-hidden="true"></span>
         </BaseButton>
       </template>
       <div data-testid="detail-traffic-health">
+        <ErrorState
+          v-if="traffic.summaryFailed"
+          compact
+          data-testid="traffic-summary-error"
+          :title="t('agents.detail.traffic.summaryError')"
+          :retry-label="t('common.retry')"
+          :retrying="traffic.summaryRetrying"
+          @retry="traffic.retrySummary"
+        />
         <TrafficSummaryCards
+          v-else
           :summary="traffic.summary"
-          :direction="traffic.policyForm.direction"
+          :direction="traffic.savedPolicy.direction"
           :network-metrics="networkMetrics"
           :loading="traffic.summaryLoading"
           @open-analysis="$emit('open-tab', 'traffic', 'breakdown')"
@@ -102,12 +85,12 @@
           :data-testid="`detail-count-${item.key}`"
           @click="$emit('open-tab', 'related', item.key)"
         >
-          <span class="agent-overview__count-icon" :class="item.icon" aria-hidden="true"></span>
           <span class="agent-overview__count-body">
             <span class="agent-overview__count-value">{{ item.value }}</span>
             <span class="agent-overview__count-label">{{ item.label }}</span>
           </span>
           <span v-if="item.hint" class="agent-overview__count-hint">{{ item.hint }}</span>
+          <span class="i-ph-caret-right agent-overview__arrow" aria-hidden="true"></span>
         </button>
       </div>
     </SectionCard>
@@ -122,7 +105,6 @@ import BaseBadge from '../../base/BaseBadge.vue'
 import BaseButton from '../../base/BaseButton.vue'
 import ErrorState from '../../base/ErrorState.vue'
 import SectionCard from '../../base/SectionCard.vue'
-import CopyButton from '../../common/CopyButton.vue'
 import TrafficSummaryCards from '../../traffic/TrafficSummaryCards.vue'
 import { barTone, bytesPair, cpuUsage } from '../../../utils/agentMetrics.js'
 
@@ -132,9 +114,6 @@ const props = defineProps({
   metricsRetrying: { type: Boolean, default: false },
   showOfflinePanel: { type: Boolean, default: false },
   offlineTitle: { type: String, default: '' },
-  lastSeenText: { type: String, default: '' },
-  ipv4: { type: String, default: '' },
-  ipv6: { type: String, default: '' },
   traffic: { type: Object, required: true },
   webCount: { type: Number, default: 0 },
   portCount: { type: Number, default: 0 },
@@ -151,23 +130,20 @@ const networkMetrics = computed(() => props.metrics?.network || null)
 const relatedCounts = computed(() => [
   {
     key: 'services',
-    icon: 'i-ph-stack',
     value: props.webCount + props.portCount,
-    label: t('agents.detail.services.title'),
+    label: t('agents.detail.overview.services'),
     hint: t('agents.detail.services.subtitle', { web: props.webCount, port: props.portCount }),
   },
   {
     key: 'certificates',
-    icon: 'i-ph-certificate',
     value: props.certificateCount,
-    label: t('agents.detail.sections.certificates'),
+    label: t('agents.detail.overview.certificates'),
     hint: '',
   },
   {
     key: 'listeners',
-    icon: 'i-ph-arrows-left-right',
     value: props.listenerCount,
-    label: t('agents.detail.sections.relayListeners'),
+    label: t('agents.detail.overview.listeners'),
     hint: '',
   },
 ])
@@ -175,185 +151,72 @@ const relatedCounts = computed(() => [
 
 <style scoped>
 .agent-overview {
+  --overview-gap: clamp(1.5rem, 3vw, 2.25rem);
   display: grid;
-  gap: var(--space-4);
+  gap: var(--overview-gap);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+  padding: clamp(1rem, 2vw, 1.5rem);
+  container-type: inline-size;
 }
 
-.agent-overview__resources {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.agent-overview > :deep(.section-block) {
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
   gap: var(--space-3);
 }
 
-.agent-overview__span {
-  grid-column: span 3;
-}
-
-.agent-overview__offline {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
-}
-
-.agent-overview__offline-icon {
-  width: 1.25rem;
-  height: 1.25rem;
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-}
-
-.agent-overview__offline-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.agent-overview__offline-title {
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
-.agent-overview__offline-sub {
-  font-size: var(--text-xs);
-}
-
-.agent-overview__ip {
-  display: grid;
-  align-content: start;
-  gap: var(--space-1);
-  min-width: 0;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.agent-overview__ip-label {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-}
-
-.agent-overview__ip-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.agent-overview__ip-main,
-.agent-overview__ip-sub {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-overview__ip-main {
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
-.agent-overview__ip-sub {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
+.agent-overview :deep(.section-block__header) { align-items: center; }
+.agent-overview__resources,
 .agent-overview__counts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-4) var(--overview-gap);
 }
-
+.agent-overview__span { grid-column: 1 / -1; }
+.agent-overview__offline {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
 .agent-overview__count {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: inherit;
+  min-height: 2.75rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
 }
-
-.agent-overview__count:hover {
-  background: var(--color-bg-hover);
-  border-color: var(--color-border-default);
-  transform: translateY(-1px);
-}
-
-.agent-overview__count:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.agent-overview__count-icon {
-  width: 1.25rem;
-  height: 1.25rem;
-  flex-shrink: 0;
-  color: var(--color-primary);
-}
-
 .agent-overview__count-body {
-  display: grid;
-  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
+.agent-overview__count-label { color: var(--color-text-secondary); }
+.agent-overview__count-value { font-size: var(--text-lg); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
+.agent-overview__count-hint { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.agent-overview__arrow { flex-shrink: 0; margin-left: auto; color: var(--color-text-tertiary); }
+.agent-overview__count:hover,
+.agent-overview__count:hover :is(.agent-overview__count-label, .agent-overview__arrow) { color: var(--color-primary); }
 
-.agent-overview__count-value {
-  color: var(--color-text-primary);
-  font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--leading-tight);
-}
-
-.agent-overview__count-label {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
-.agent-overview__count-hint {
-  margin-left: auto;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-@media (max-width: 1023px) {
-  .agent-overview__resources {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .agent-overview__span {
-    grid-column: 1 / -1;
-  }
-}
-
-@media (max-width: 640px) {
+@container (max-width: 46rem) {
   .agent-overview__resources,
-  .agent-overview__counts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .agent-overview__count-hint {
-    margin-left: 0;
-  }
+  .agent-overview__counts { grid-template-columns: minmax(0, 1fr); }
+  .agent-overview__counts { gap: 0; }
+  .agent-overview__count-value { font-size: var(--text-base); }
+  .agent-overview__count-hint { margin-left: auto; }
+  .agent-overview__count-hint + .agent-overview__arrow { margin-left: 0; }
 }
 </style>

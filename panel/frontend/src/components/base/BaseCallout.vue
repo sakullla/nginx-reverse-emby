@@ -1,7 +1,7 @@
 <template>
   <div
     class="base-callout"
-    :class="[`base-callout--${tone}`, { 'base-callout--compact': compact }]"
+    :class="[`base-callout--${tone}`, { 'base-callout--compact': compact, 'base-callout--inline': inlineActions }]"
     :role="live ? (tone === 'danger' ? 'alert' : 'status') : 'note'"
   >
     <span class="base-callout__icon" aria-hidden="true">
@@ -43,6 +43,7 @@ defineProps({
   title: { type: String, default: '' },
   dismissible: { type: Boolean, default: false },
   compact: { type: Boolean, default: false },
+  inlineActions: { type: Boolean, default: false },
   // Announce to assistive tech when the callout appears in response to an action.
   live: { type: Boolean, default: false },
 })
@@ -109,6 +110,23 @@ const { t } = useI18n()
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-1-5);
+}
+
+.base-callout--inline { container: callout / inline-size; }
+
+@container callout (min-width: 42rem) {
+  .base-callout__body:has(.base-callout__actions:not(:empty)) {
+    grid-template-columns: minmax(0, 1fr) fit-content(45%);
+    column-gap: var(--space-4);
+  }
+
+  .base-callout__actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    justify-content: flex-end;
+    margin-top: 0;
+  }
 }
 
 .base-callout__dismiss {

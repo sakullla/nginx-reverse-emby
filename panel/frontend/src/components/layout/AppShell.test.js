@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
-import { nextTick, reactive } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, h, nextTick, reactive } from 'vue'
 import AppShell from './AppShell.vue'
 
 const route = reactive({ path: '/', fullPath: '/', name: 'dashboard', meta: {} })
+const push = vi.fn()
+const startCreate = vi.fn()
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
+  useRouter: () => ({ push }),
   RouterView: { name: 'RouterView', template: '<div data-test="router-view" />' },
 }))
 
@@ -16,7 +19,17 @@ function mountShell() {
   wrapper = mount(AppShell, {
     global: {
       stubs: {
-        RouterView: { name: 'RouterView', template: '<div data-test="router-view" />' },
+        RouterView: defineComponent({
+          setup(_, { slots }) {
+            const Component = defineComponent({
+              setup(_, { expose }) {
+                expose({ startCreate })
+                return () => h('div')
+              }
+            })
+            return () => slots.default({ Component })
+          }
+        }),
         TopBar: true,
         Sidebar: true,
         BottomNav: true,
@@ -35,9 +48,32 @@ afterEach(() => {
   route.name = 'dashboard'
   route.path = '/'
   route.fullPath = '/'
+  push.mockReset()
+  startCreate.mockReset()
 })
 
 describe('AppShell global OperationStatusList mounting', () => {
+  it('runs a requested creation once, preserves the current list and respects navigation guards', async () => {
+    const shell = mountShell()
+    const search = shell.findComponent({ name: 'GlobalSearch' })
+    push.mockImplementation(async ({ name }) => { route.name = name })
+    search.vm.$emit('create-resource', 'agents')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith({ name: 'agents' })
+    expect(startCreate).toHaveBeenCalledTimes(1)
+    search.vm.$emit('create-resource', 'agents')
+    await flushPromises()
+    expect(startCreate).toHaveBeenCalledTimes(2)
+    expect(push).toHaveBeenCalledTimes(1)
+    push.mockResolvedValueOnce(new Error('Navigation cancelled'))
+    search.vm.$emit('create-resource', 'certs')
+    await flushPromises()
+    expect(startCreate).toHaveBeenCalledTimes(2)
+    route.name = 'certs'
+    await nextTick()
+    expect(startCreate).toHaveBeenCalledTimes(2)
+  })
+
   it('renders OperationStatusList on routes without a local OperationStatusList', async () => {
     const w = mountShell()
 

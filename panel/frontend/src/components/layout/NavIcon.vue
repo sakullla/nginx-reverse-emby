@@ -10,6 +10,11 @@ import { computed } from 'vue'
 const ICONS = {
   overview: 'i-ph-squares-four',
   services: 'i-ph-stack',
+  create: 'i-ph-plus-circle',
+  guide: 'i-ph-book-open-text',
+  media: 'i-ph-film-strip',
+  game: 'i-ph-game-controller',
+  attention: 'i-ph-warning-circle',
   nodes: 'i-ph-hard-drives',
   certificates: 'i-ph-shield-check',
   logs: 'i-ph-file-text',
@@ -28,11 +33,19 @@ const ICONS = {
   more: 'i-ph-dots-three-outline'
 }
 
+const FILLED = {
+  overview: 'i-ph-squares-four-fill',
+  services: 'i-ph-stack-fill',
+  nodes: 'i-ph-hard-drives-fill',
+  more: 'i-ph-dots-three-outline-fill'
+}
+
 const props = defineProps({
-  name: { type: String, required: true }
+  name: { type: String, required: true },
+  filled: { type: Boolean, default: false }
 })
 
-const iconClass = computed(() => ICONS[props.name] || ICONS.overview)
+const iconClass = computed(() => (props.filled && FILLED[props.name]) || ICONS[props.name] || ICONS.overview)
 </script>
 
 <style scoped>
