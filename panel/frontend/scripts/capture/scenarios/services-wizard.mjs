@@ -134,6 +134,22 @@ export function handleApi({ route, request, pathname, method, json, state, L }) 
 
 export const steps = [
   {
+    name: 'service-protection',
+    order: 309,
+    async run({ page, L, capture, open }) {
+      if (isLargeScale) return
+      for (const kind of ['web', 'port']) {
+        await open(`/services/new?kind=${kind}`, L('发布服务', 'Publish Service'))
+        await page.getByTestId('workbench-advanced-toggle').click()
+        await page.locator('[data-test="workbench-section-access-security"] .workbench-section__trigger').click()
+        const item = page.locator('[data-test="plugin-capability-item-waf"]')
+        await item.waitFor({ timeout: 5000 })
+        await item.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+        await capture(`service-protection-${kind}`)
+      }
+    }
+  },
+  {
     name: 'services-wizard',
     order: 310,
     async run({ page, L, capture, open, withMockFlags }) {

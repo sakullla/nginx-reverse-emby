@@ -25,7 +25,7 @@ function mountCard(props = {}, extraGlobal = {}) {
   const wrapper = mount(InlinePluginCapabilityCard, {
     attachTo: document.body,
     props: {
-      pluginIds: ['waf', 'ip-policy', 'rate-limit'],
+      pluginIds: ['waf', 'rate-limit'],
       agentId: 'edge-a',
       extensionPoint: 'http.request',
       bindable: true,
@@ -59,7 +59,7 @@ describe('InlinePluginCapabilityCard', () => {
     mocks.routerPush.mockReset().mockResolvedValue(undefined)
   })
 
-  it('renders enabled, installed_disabled, not_installed, and marketplace_unavailable states cleanly without native selects', async () => {
+  it('renders enabled and not_installed states without native selects', async () => {
     mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
       marketplace_available: true,
       capabilities: [
@@ -75,16 +75,6 @@ describe('InlinePluginCapabilityCard', () => {
           detail_route: '/plugins/waf',
           marketplace_route: '/plugins/marketplace/waf',
           policies: [{ policy_id: 'waf-default', label: 'waf-default', kind: 'waf' }]
-        },
-        {
-          plugin_id: 'ip-policy',
-          display_name: 'IP 策略',
-          state: 'installed_disabled',
-          installed: true,
-          enabled: false,
-          active_version: '0.2.5',
-          detail_route: '/plugins/ip-policy',
-          marketplace_route: '/plugins/marketplace/ip-policy'
         },
         {
           plugin_id: 'rate-limit',
@@ -111,15 +101,14 @@ describe('InlinePluginCapabilityCard', () => {
     await flushPromises()
 
     expect(mocks.fetchPluginCapabilitiesStatus).toHaveBeenCalledWith({
-      ids: ['waf', 'ip-policy', 'rate-limit'],
+      ids: ['waf', 'rate-limit'],
       agentId: 'edge-a',
-      extensionPoint: 'http.request'
+      extensionPoint: 'http.request',
+      signal: expect.any(AbortSignal)
     })
     expect(wrapper.findAll('select')).toHaveLength(0)
     expect(wrapper.get('[data-test="plugin-capability-state-waf"]').text()).toContain('已启用')
     expect(wrapper.get('[data-test="plugin-capability-open-ui-waf"]').attributes('href')).toBe('/panel-api/plugins/waf/')
-    expect(wrapper.get('[data-test="plugin-capability-state-ip-policy"]').text()).toContain('已安装未启用')
-    expect(wrapper.get('[data-test="plugin-capability-enable-ip-policy"]').exists()).toBe(true)
     expect(wrapper.get('[data-test="plugin-capability-state-rate-limit"]').text()).toContain('未安装')
     expect(wrapper.get('[data-test="plugin-capability-install-rate-limit"]').exists()).toBe(true)
   })
@@ -202,13 +191,13 @@ describe('InlinePluginCapabilityCard', () => {
         marketplace_available: true,
         capabilities: [
           {
-            plugin_id: 'ip-policy',
-            display_name: 'IP 策略',
+            plugin_id: 'waf',
+            display_name: 'WAF 与 IP 访问控制',
             state: 'installed_disabled',
             installed: true,
             enabled: false,
-            detail_route: '/plugins/ip-policy',
-            marketplace_route: '/plugins/marketplace/ip-policy'
+            detail_route: '/plugins/waf',
+            marketplace_route: '/plugins/marketplace/waf'
           }
         ]
       })
@@ -216,27 +205,27 @@ describe('InlinePluginCapabilityCard', () => {
         marketplace_available: true,
         capabilities: [
           {
-            plugin_id: 'ip-policy',
-            display_name: 'IP 策略',
+            plugin_id: 'waf',
+            display_name: 'WAF 与 IP 访问控制',
             state: 'enabled',
             installed: true,
             enabled: true,
-            ui_href: '/panel-api/plugins/ip-policy/',
-            detail_route: '/plugins/ip-policy',
-            marketplace_route: '/plugins/marketplace/ip-policy'
+            ui_href: '/panel-api/plugins/waf/',
+            detail_route: '/plugins/waf',
+            marketplace_route: '/plugins/marketplace/waf'
           }
         ]
       })
-    mocks.enablePlugin.mockResolvedValue({ plugin_id: 'ip-policy' })
+    mocks.enablePlugin.mockResolvedValue({ plugin_id: 'waf' })
 
-    const wrapper = mountCard({ pluginIds: ['ip-policy'] })
+    const wrapper = mountCard({ pluginIds: ['waf'] })
     await flushPromises()
 
-    await wrapper.get('[data-test="plugin-capability-enable-ip-policy"]').trigger('click')
+    await wrapper.get('[data-test="plugin-capability-enable-waf"]').trigger('click')
     await flushPromises()
 
-    expect(mocks.enablePlugin).toHaveBeenCalledWith('ip-policy')
-    expect(wrapper.get('[data-test="plugin-capability-state-ip-policy"]').text()).toContain('已启用')
+    expect(mocks.enablePlugin).toHaveBeenCalledWith('waf')
+    expect(wrapper.get('[data-test="plugin-capability-state-waf"]').text()).toContain('已启用')
   })
 
   it('emits policy_ref binding via quick bind button and BaseSelect picker', async () => {
@@ -358,19 +347,19 @@ describe('InlinePluginCapabilityCard', () => {
           marketplace_route: '/plugins/marketplace/waf'
         },
         {
-          plugin_id: 'ip-policy',
-          display_name: 'IP 策略',
+          plugin_id: 'rate-limit',
+          display_name: '速率限制',
           state: 'applying',
           installed: true,
           enabled: false,
           status_message: 'plugin lifecycle is applying',
-          detail_route: '/plugins/ip-policy',
-          marketplace_route: '/plugins/marketplace/ip-policy'
+          detail_route: '/plugins/rate-limit',
+          marketplace_route: '/plugins/marketplace/rate-limit'
         }
       ]
     })
 
-    const wrapper = mountCard({ pluginIds: ['waf', 'ip-policy'] })
+    const wrapper = mountCard({ pluginIds: ['waf', 'rate-limit'] })
     await flushPromises()
 
     expect(wrapper.get('[data-test="plugin-capability-state-waf"]').text()).toContain('运行异常')
@@ -379,9 +368,55 @@ describe('InlinePluginCapabilityCard', () => {
     expect(wrapper.get('[data-test="plugin-capability-recover-waf"]').attributes('href')).toBe('/plugins/waf')
     expect(wrapper.find('[data-test="plugin-capability-open-ui-waf"]').exists()).toBe(false)
 
-    expect(wrapper.get('[data-test="plugin-capability-state-ip-policy"]').text()).toContain('变更应用中')
-    expect(wrapper.get('[data-test="plugin-capability-state-ip-policy"]').classes()).toContain('base-badge--warning')
-    expect(wrapper.get('[data-test="plugin-capability-diagnostic-ip-policy"]').text()).toContain('plugin lifecycle is applying')
-    expect(wrapper.get('[data-test="plugin-capability-progress-ip-policy"]').attributes('href')).toBe('/plugins/ip-policy')
+    expect(wrapper.get('[data-test="plugin-capability-state-rate-limit"]').text()).toContain('变更应用中')
+    expect(wrapper.get('[data-test="plugin-capability-state-rate-limit"]').classes()).toContain('base-badge--warning')
+    expect(wrapper.get('[data-test="plugin-capability-diagnostic-rate-limit"]').text()).toContain('plugin lifecycle is applying')
+    expect(wrapper.get('[data-test="plugin-capability-progress-rate-limit"]').attributes('href')).toBe('/plugins/rate-limit')
+  })
+
+  it('keeps both WAF defaults distinct and never offers disabled or internal IP chains for quick binding', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
+      capabilities: [{
+        plugin_id: 'waf', display_name: 'WAF', state: 'enabled', enabled: true,
+        ui_href: '/panel-api/plugins/waf/?src=services',
+        policies: [
+          { policy_id: 'ip-chain', kind: 'ip', automatic: true, default_mode: 'enforce' },
+          { policy_id: 'web-chain', kind: 'waf', automatic: true, disabled: true }
+        ]
+      }]
+    })
+    const wrapper = mountCard()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Web 已关闭 · IP 默认拦截')
+    expect(wrapper.find('[data-test="plugin-capability-bind-waf"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="inline-policy-binding"]').exists()).toBe(false)
+    await wrapper.setProps({ extensionPoint: 'l4.accept' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('IP 默认拦截')
+    expect(wrapper.text()).not.toContain('Web 已关闭')
+    await wrapper.setProps({ agentId: 'east / test&view=web' })
+    await flushPromises()
+    const link = wrapper.get('[data-test="plugin-capability-open-ui-waf"]')
+    expect(link.text()).toBe('管理 IP')
+    expect(link.attributes('href')).toBe('/panel-api/plugins/waf/?src=services&agent_id=east+%2F+test%26view%3Dweb&view=ip')
+  })
+
+  it('aborts old node reads, discards late results and stops waiting on unmount', async () => {
+    const pending = []
+    mocks.fetchPluginCapabilitiesStatus.mockImplementation(({ signal }) =>
+      new Promise((resolve) => pending.push({ signal, resolve })))
+    const wrapper = mountCard()
+    await wrapper.setProps({ agentId: 'edge-b' })
+    expect(pending[0].signal.aborted).toBe(true)
+    const response = (name) => ({ capabilities: [{ plugin_id: 'waf', display_name: name, state: 'enabled', enabled: true }] })
+    pending[1].resolve(response('Latest node'))
+    pending[0].resolve(response('Old node'))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Latest node')
+    expect(wrapper.text()).not.toContain('Old node')
+    await wrapper.setProps({ agentId: 'edge-c' })
+    expect(wrapper.text()).not.toContain('Latest node')
+    wrapper.unmount()
+    expect(pending[2].signal.aborted).toBe(true)
   })
 })

@@ -1,27 +1,26 @@
 ---
-description: Complete guide to the Nginx-Reverse-Emby Official Plugin Ecosystem — all 10 Ed25519-signed plugins across security policies, infrastructure, networking, and HTTP backend providers.
+description: Complete guide to the Nginx-Reverse-Emby Official Plugin Ecosystem — nine signed plugins across security policies, infrastructure, networking, and HTTP backend providers.
 ---
 
 # Official Plugin Ecosystem
 
-Nginx-Reverse-Emby features a signed plugin marketplace and sandboxed execution runtime. Every official plugin is verified with Ed25519 signatures and runs under strict resource budgets (on Linux, the sandbox automatically sets `GOMEMLIMIT` to 75% of the plugin's memory budget).
+Nginx-Reverse-Emby features a signed plugin marketplace and sandboxed execution runtime. Every official plugin is verified against its signature and runs under strict resource budgets (on Linux, the sandbox automatically sets `GOMEMLIMIT` to 75% of the plugin's memory budget).
 
 Plugins fall into three execution models:
 
-- **Agent WASM Policy (`nre:policy/v1`)**: Runs directly inside the Agent request/connection hot path (20 ms timeout, 16 MiB memory budget, fail-closed on error/budget exhaustion) with zero external process overhead.
+- **Agent WASM Policy (`nre:policy/v1`)**: Runs directly inside the Agent request/connection hot path (per-plugin time and memory limits, fail-closed on error or budget exhaustion) with zero external process overhead.
 - **Control-Plane / Agent RPC Service (`nre:rpc/v1`)**: Provides dedicated management pages (`ui.route`) and/or Agent execution faces (Docker Compose, Shadowsocks, managed networking).
 - **HTTP Backend Provider (`http.backend-provider`)**: Selectable directly as a **Plugin Provider** backend inside any [Web Service](./services-web.md) — the host owns the private socket and public HTTPS listener so you never expose local plugin ports.
 
 ::: tip Service-Centered Plugin Management
-Manage plugins under **Extend → Plugins / Marketplace**. Deploying policy plugins (`waf`, `ip-policy`, `rate-limit`) targets **Services** directly via `service_id` (writing `service.policy_ref`), and inline shortcuts surface inside Service, Certificate, and Agent DDNS views.
+Install official packages under **Extend → Plugins / Marketplace**. Choose `waf` or `rate-limit` in a Web service's security settings. Port services link directly to IP access control for the current node.
 :::
 
-## All 10 Official Plugins
+## Nine Official Plugins
 
 | Plugin ID | Name | Runtime & Extension Points | Summary |
 | --- | --- | --- | --- |
-| [`waf`](#waf) | Web Application Firewall | Control-plane RPC + Agent WASM (`ui.route`, `http.request`) | Observe/deny HTTP inspection, compiled managed rules, literal custom rules, exclusions, and events with timestamp & path |
-| [`ip-policy`](#ip-policy) | IP Policy | Control-plane RPC + Agent WASM (`ui.route`, `http.request`, `l4.accept`) | Single IP, CIDR, GeoIP country, and China 31-province whitelist/allow/deny across HTTP, TCP, UDP, and managed plugins |
+| [`waf`](#waf) | WAF and IP access control | Control-plane RPC + Agent WASM (`ui.route`, `http.request`, `l4.accept`) | Web protection, IP and geographic rules, per-entry overrides and events |
 | [`rate-limit`](#rate-limit) | Rate Limit | Agent WASM (`http.request`, `l4.accept`) | Fixed-capacity GCRA per-source and rule-global HTTP (429) & L4 new-connection rate limiter |
 | [`cloudflare-dns`](#cloudflare-dns) | Multi-DNS Credential Center | Control-plane RPC (`dns.provider`, `ui.route`) | Per-domain-suffix Vault-backed credentials for 10 DNS providers feeding ACME DNS-01 & DDNS |
 | [`docker-app`](#docker-app) | Docker App | Control-plane + Agent RPC (`ui.route`, `resource.group`) | Compose YAML & `.env` authoring, `docker run` converter, multi-node fleet view, workspace files, logs, and S3 Backup Center |
@@ -35,23 +34,36 @@ Manage plugins under **Extend → Plugins / Marketplace**. Deploying policy plug
 
 ## Security Policy Plugins
 
-### 1. `waf` (Web Application Firewall) {#waf}
+### 1. `waf` (WAF and IP access control) {#waf}
 
-Dual-face package combining a control-plane RPC management page (**Extend → Plugins → Web Firewall**) with an Agent `nre:policy/v1` WASM guest (`http.request`):
+Open **Extend → Plugins → WAF and IP access control**. On the overview, switch **Web protection** and **IP access control** independently. Confirm the change and check the node's applied state. Offline nodes keep their last applied version until they sync.
 
-- **Observe & Deny Modes**: Defaults to `observe` (log without blocking); switch globally or per HTTP entry to `deny`.
-- **Bounded Rule Engine**: Build-time compiled managed rules covering path traversal, injection, XSS, and dangerous request traits, plus literal ASCII custom rules and path-prefix exclusions.
-- **Security Events**: Heartbeat-ingested bounded events display **timestamp (`created_at`)**, **request path (`path`)**, node, matched WAF rule, and disposition with filtering; false-positive exclusions prefill the matched WAF rule and `path_prefix`. Policy attachment targets Web Services via `service_id`.
+| Web | IP | Web requests | TCP, UDP and managed listeners |
+| --- | --- | --- | --- |
+| On | On | Check IP first, then Web | IP only |
+| On | Off | Web only | Neither |
+| Off | On | IP only, no WAF body read | IP only |
+| Off | Off | Neither | Neither |
 
-### 2. `ip-policy` (IP & GeoIP Policy) {#ip-policy}
+**Observe** runs the checks and records matches. **Off** removes the stage from the node policy, stopping inspection and observation. Saved rules, entry settings and dataset bindings are kept for later. Earlier events remain available. The table covers this package. A separate `rate-limit` policy remains independent.
 
-Dual-face package (**Extend → Plugins → IP Policy** + Agent WASM `http.request` & `l4.accept`) enforcing uniform immutable access policies across HTTP, TCP, UDP, and managed plugin entrypoints without touching host firewalls:
+New sites inherit the global Web mode. Existing explicit choices are preserved. Under Policy & Logging, a site can observe, block or turn off Web checks. Filter events by time and path to review a false positive and start an exclusion with the rule and path filled in.
 
-- **Selectors**: Canonical IPv4/IPv6 addresses, masked CIDRs, GeoIP country datasets (V2Fly / Loyalsoldier GeoIP), and a **China 31-province whitelist** (`cn-11` through `cn-65`, backed by DB-IP City Lite).
-- **Layered Evaluation**: Up to 256 global rules plus up to 64 per-entry overlay rules; deny rules always take precedence over allow rules, and configured province whitelists act as a hard gate before allow rules.
-- **Diagnostics**: Event views show timestamp, request path, matched rule, and reason with filtering.
+#### IP access control {#ip-policy}
 
-### 3. `rate-limit` (GCRA Rate Limiter) {#rate-limit}
+Set global rules or select a node and entry for a specific mode and rules. Each page shows up to 64 authorized entries. Earlier hosts return a single list of up to 64 entries across nodes. The page warns when this limit may have been reached.
+
+- Match individual IPv4 or IPv6 addresses, CIDRs, countries or mainland Chinese provinces. Bind a dataset before using geographic rules.
+- Set up to 256 global rules and 64 per-entry rules. Deny rules take priority. A configured province allowlist must also match.
+- Enforced IP denials stop further checks. Observation lets the request continue.
+
+#### Upgrade from a separate IP policy
+
+Upgrade the control plane and all affected Agents first. Keep the old `ip-policy` instance installed until `waf` 0.5.0 activates successfully. The host needs verified official packages, one instance of each in the same resource group, a valid source mode and no pending source changes. It refuses to overwrite existing IP settings, overrides or dataset bindings on the target.
+
+Successful activation transfers global settings, entry rules, modes and dataset bindings together. A disabled IP policy stays off. Bookmarks open the new IP tab. Writes to the old API return HTTP 410. Failed activation keeps the old instance. After migration the host refuses a rollback to a Web-only WAF package.
+
+### 2. `rate-limit` (GCRA Rate Limiter) {#rate-limit}
 
 Pure Agent `nre:policy/v1` WASM guest powered by the host's public `nre_host_monotonic_now` (`policy.monotonic-clock`) and `nre_host_state_cas` (`policy.atomic-state`) capabilities:
 
@@ -63,11 +75,11 @@ Pure Agent `nre:policy/v1` WASM guest powered by the host's public `nre_host_mon
 
 ## Infrastructure & Networking Plugins
 
-### 4. `cloudflare-dns` (Multi-DNS Credential Center) {#cloudflare-dns}
+### 3. `cloudflare-dns` (Multi-DNS Credential Center) {#cloudflare-dns}
 
 Control-plane RPC plugin (**Extend → Plugins → Multi-DNS Credentials**) keeping its canonical ID (`cloudflare-dns`) and Vault schema while supporting **10 DNS providers**: `cloudflare`, `aliyun`, `dnspod-cn`, `dnspod-com`, `tencent-dns`, `route53`, `digitalocean`, `hetzner`, `porkbun`, and SSRF-guarded HTTPS `webhook`. See [Multi-DNS & DDNS](./multi-dns-ddns.md) for full details.
 
-### 5. `docker-app` (Docker Compose Management) {#docker-app}
+### 4. `docker-app` (Docker Compose Management) {#docker-app}
 
 Control-plane + Agent RPC plugin (**Extend → Plugins → Docker App**) managing Docker Compose stacks via the Agent's allowlisted local Compose proxy (no remote Docker socket exposure required):
 
@@ -76,7 +88,9 @@ Control-plane + Agent RPC plugin (**Extend → Plugins → Docker App**) managin
 - **Workspace Files & Logs**: Multi-language file editor (up to 1 MiB text), chunked binary upload/download (up to 32 MiB with SHA-256 verification), and an all-services merged log console with regex/level filtering.
 - **S3 Backup Center**: Up to 16 named S3 repositories with scoped-secret credentials, zero-plaintext connection testing, remote `.meta.json` sync, and cross-node restore (including restoring deleted applications onto fresh nodes).
 
-### 6. `reverse-l4` (Reverse L4 Tunnel) {#reverse-l4}
+Cards, table and topology share searches and selections. Slow nodes appear in the authorized inventory first. Controls become available after verification. The log viewer displays 500 lines per page. Search and export span the entire buffered snapshot.
+
+### 5. `reverse-l4` (Reverse L4 Tunnel) {#reverse-l4}
 
 Control-plane RPC plugin (**Extend → Plugins → Reverse L4**) publishing internal TCP or UDP services behind NAT onto public entry nodes:
 
@@ -84,7 +98,7 @@ Control-plane RPC plugin (**Extend → Plugins → Reverse L4**) publishing inte
 - Optionally routes the reverse channel through user-managed Relay listeners.
 - Management UI displays live channel health (`online`, `offline`, `unknown`) and handles idempotent create, toggle, update, and delete.
 
-### 7. `shadowsocks-server` {#shadowsocks-server}
+### 6. `shadowsocks-server` {#shadowsocks-server}
 
 Control-plane + Agent RPC plugin (**Extend → Plugins → Shadowsocks Accounts**) running on the host's managed network runtime:
 
@@ -97,19 +111,18 @@ Control-plane + Agent RPC plugin (**Extend → Plugins → Shadowsocks Accounts*
 
 Deploy any of the three plugins below to an Agent, then pick **Plugin Provider** as the backend inside a [Web Service](./services-web.md) to publish it on your HTTPS domain with zero local port exposure:
 
-### 8. `webdav` (File Sharing) {#webdav}
+### 7. `webdav` (File Sharing) {#webdav}
 
 Provides a modern web file browser and `/dav/` WebDAV server on your domain:
 - Supports HTTP Basic Auth (each valid username gets its own isolated directory automatically) or `Authorization: Bearer <password>` (shared root access).
 - Defaults to an instance-owned `share/` directory, or mounts an explicit absolute `root_path` into the Agent sandbox; stopping or closing never deletes user files.
 
-### 9. `doh` (DNS over HTTPS) {#doh}
+### 8. `doh` (DNS over HTTPS) {#doh}
 
-Zero-configuration RFC 8484 DNS over HTTPS endpoint at `/dns-query`, with a built-in setup page at `/` and optional custom `upstreams`.
+Open the site to copy the `/dns-query` endpoint, scan a QR code or test the connection. Custom `upstreams` are optional. Diagnostics support international domain names and PTR lookups. A combined A + AAAA query shows the first reply immediately. Retry just the failed lookup after a timeout or server failure.
 
-### 10. `accelerator-sources` (Resource Accelerator) {#accelerator-sources}
+### 9. `accelerator-sources` (Resource Accelerator) {#accelerator-sources}
 
-Zero-configuration mirror and proxy for developer ecosystems (self-contained web UI at `/`):
-- **Docker Registry Proxy** + **Docker Hub search & offline image pack export** (up to 16 images per pack with headless `curl` download command).
-- **GitHub & Hugging Face Acceleration** (`git clone`, raw/release downloads, Git LFS, `HF_ENDPOINT`).
-- **npm Registry Proxy** (`npm config set registry https://<your-host>/npm/`).
+Paste a link, command or image name into the converter. Batch results identify the lines to fix. The quick reference covers Docker, GitHub, Hugging Face, npm, PyPI, Go and Cargo.
+
+Search Docker Hub, filter tags by architecture and package up to 16 images. Preparation reports the compressed size of distinct layers. The archive size may differ. A link is valid for one download within five minutes using the browser or the provided `curl` command. Prepare again after editing the list, changing the architecture or letting the link expire.

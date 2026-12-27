@@ -480,11 +480,27 @@ const baseMessages = {
     openConfig: 'Open Settings',
     openMultiDnsCenter: 'Open Multi-DNS Center',
     openPluginPage: 'Open Plugin UI',
+    manageIP: 'Manage IP',
+    manageProtection: 'Protection',
+    siteWebMode: {
+      label: 'Web protection for this site',
+      inherit: 'Web default',
+      observe: 'Web monitor',
+      deny: 'Web block',
+      off: 'Web off'
+    },
     marketplace: 'Marketplace',
-    policyBindingLabel: 'Policy Binding (policy_ref)',
+    protection: {
+      disabled: 'off',
+      off: 'off by default',
+      observe: 'monitor by default',
+      enforce: 'block by default',
+      active: 'on'
+    },
+    policyBindingLabel: 'Policy',
     clearBinding: 'Clear Binding',
     policySelectAria: 'Bind security policy',
-    policyBindingHint: 'Leave empty to use default rule behavior; selecting a policy attaches it when saving this rule.',
+    policyBindingHint: 'Leave empty to inherit the default policy.',
     unboundDefault: 'Unbound (use default policy)',
     currentBound: 'Currently bound · {id}',
     states: {

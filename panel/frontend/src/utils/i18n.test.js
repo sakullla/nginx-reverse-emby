@@ -183,11 +183,11 @@ const mocks = vi.hoisted(() => ({
         policies: [{ policy_id: 'waf:default', label: 'Default WAF' }]
       },
       {
-        plugin_id: 'ip-policy',
-        display_name: 'IP Policy',
+        plugin_id: 'cloudflare-dns',
+        display_name: 'DNS',
         state: 'installed_disabled',
         enabled: false,
-        detail_route: '/plugins/ip-policy'
+        detail_route: '/plugins/cloudflare-dns'
       },
       {
         plugin_id: 'rate-limit',
@@ -797,7 +797,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
   it('renders InlinePluginCapabilityCard, BulkActionBar, and ConfirmDialog in en-US with zero Chinese leaks', async () => {
     const cap = trackMount(InlinePluginCapabilityCard, {
       props: {
-        pluginIds: ['waf', 'ip-policy', 'rate-limit'],
+        pluginIds: ['waf', 'cloudflare-dns', 'rate-limit'],
         bindable: true
       }
     })

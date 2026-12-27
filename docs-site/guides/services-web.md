@@ -80,7 +80,7 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
 | **CORS 跨域** | 请求与响应 | 配置 `allow_origins`、`allow_methods`、`allow_headers`、`expose_headers`、`allow_credentials` 与 `max_age`，直接响应 `OPTIONS` 预检 |
 | **上游 TLS / SNI / 超时** | 上游与超时 | `insecure_skip_verify`、`server_name` 覆盖以及 `dial_ms` / `tls_handshake_ms` / `response_header_ms` |
 | **Rillight 播放加速** | 性能与协议 | 针对 Emby / Jellyfin 等长程大流量媒体优化播放与断流恢复 |
-| **WASM 安全策略绑定** | 访问控制与安全 / 策略与日志 | 绑定 `waf`、`ip-policy`、`rate-limit` 及单服务 JSON Overlay（上限 128 KiB） |
+| **网站安全策略** | 访问控制与安全 / 策略与日志 | 选择 `waf` 或 `rate-limit`。合并版 WAF 可让本站跟随全局 Web 模式，或单独观察、拦截、关闭。关闭本站 Web 后，IP 规则仍按自身设置生效。单站 Web 覆盖上限为 32 KiB。 |
 | **出口 Profile & 多跳 Relay** | 路由与 Relay | 指定 `direct`/`socks`/`http` 出口 Profile 或自定义多跳 `relay_layers`（≤32 路径） |
 | **访问日志开关** | 策略与日志 | 单服务覆盖节点 `NRE_ACCESS_LOG_ENABLED` 默认值 |
 

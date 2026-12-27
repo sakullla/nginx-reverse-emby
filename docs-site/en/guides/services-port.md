@@ -76,7 +76,7 @@ Available in the wizard's optional Advanced drawer and the service's **Settings*
   - `decode`: Parse inbound PROXY Protocol headers from an upstream load balancer to recover real client IPs.
   - `send`: Emit PROXY Protocol headers to the backend (backend must explicitly expect PROXY Protocol).
   - `trusted_peers`: Explicit IP/CIDR allowlist of upstream proxies permitted to send PROXY Protocol headers.
-- **WASM Policy Binding (`policy_ref`)**: Attach `ip-policy` or `rate-limit` for new TCP connections and new UDP flows.
+- **IP access and rate limits**　Open [IP access control in WAF](./plugins.md#ip-policy) for the current node and choose the listening port. Rules apply to new TCP connections and new UDP flows. Existing connections continue. Bind `rate-limit` separately if required. Port services skip Web inspection.
 - **Egress Profile (`egress_profile_id`)**: Route outbound backend traffic via a `direct`, `socks`, or `http` Egress Profile.
 - **Access Log Toggle (`access_log_enabled`)**: Per-service override over node `NRE_ACCESS_LOG_ENABLED`.
 

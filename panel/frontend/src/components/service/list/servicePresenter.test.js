@@ -241,20 +241,26 @@ describe('servicePresenter attention & single-node helpers', () => {
 
     // Verify plugin capabilities DEV mock responds cleanly without network 404
     const capRes = await devMocks.fetchPluginCapabilitiesStatus({
-      ids: ['waf', 'ip-policy', 'rate-limit'],
+      ids: ['waf', 'rate-limit'],
       agentId: 'local',
       extensionPoint: 'http.request'
     })
     expect(capRes.marketplace_available).toBe(true)
-    expect(capRes.capabilities.map((item) => item.plugin_id)).toEqual(['waf', 'ip-policy', 'rate-limit'])
-    expect(capRes.capabilities[0].policies.length).toBeGreaterThan(0)
+    expect(capRes.capabilities.map((item) => item.plugin_id)).toEqual(['waf', 'rate-limit'])
+    const [web, ip] = capRes.capabilities[0].policies
+    expect(capRes.capabilities[0].policies.map((p) => p.kind)).toEqual(['waf', 'ip'])
+    expect(web.instance_id).toBeTruthy()
+    expect(ip.instance_id).toBe(web.instance_id)
+    expect(ip.policy_id).not.toBe(web.policy_id)
 
     const l4Caps = await devMocks.fetchPluginCapabilitiesStatus({
-      ids: ['ip-policy', 'rate-limit'],
+      ids: ['waf', 'rate-limit'],
       agentId: 'local',
       extensionPoint: 'l4.accept'
     })
-    expect(l4Caps.capabilities[0].policies.every((p) => p.kind === 'l4.accept')).toBe(true)
+    expect(l4Caps.capabilities.map((item) => item.plugin_id)).toEqual(['waf', 'rate-limit'])
+    expect(l4Caps.capabilities[0].policies).toEqual([ip])
+    expect(ip.extension_points).toContain('l4.accept')
   })
 })
 

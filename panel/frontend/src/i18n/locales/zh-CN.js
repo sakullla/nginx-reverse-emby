@@ -480,11 +480,27 @@ const baseMessages = {
     openConfig: '打开配置',
     openMultiDnsCenter: '打开多 DNS 凭证中心',
     openPluginPage: '打开插件页',
+    manageIP: '管理 IP',
+    manageProtection: '防护设置',
+    siteWebMode: {
+      label: '本站 Web 防护',
+      inherit: 'Web 跟随默认',
+      observe: 'Web 仅观察',
+      deny: 'Web 拦截',
+      off: 'Web 关闭'
+    },
     marketplace: '插件市场',
-    policyBindingLabel: '策略绑定 (policy_ref)',
+    protection: {
+      disabled: '已关闭',
+      off: '默认停用',
+      observe: '默认观察',
+      enforce: '默认拦截',
+      active: '已开启'
+    },
+    policyBindingLabel: '策略绑定',
     clearBinding: '清除绑定',
     policySelectAria: '绑定安全策略',
-    policyBindingHint: '留空时保持规则默认策略行为；选中可用策略后将在保存规则时随规则一并下发。',
+    policyBindingHint: '留空时跟随默认策略。',
     unboundDefault: '未绑定（跟随默认策略）',
     currentBound: '当前已绑定 · {id}',
     states: {

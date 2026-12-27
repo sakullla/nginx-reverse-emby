@@ -6,8 +6,9 @@
         :agent-id="resolvedAgentId"
         :extension-point="capabilityExtensionPoint"
         :title="t('serviceFields.policyLogging.visualTitle')"
-        :description="t('serviceFields.policyLogging.visualDesc')"
+        :description="t(draft.kind === 'port' ? 'serviceFields.policyLogging.portDesc' : 'serviceFields.policyLogging.visualDesc')"
         :model-value="policyCardModel"
+        :allow-site-mode="canEditSiteMode"
         bindable
         compact
         @update:model-value="handlePolicyCardUpdate"
@@ -42,7 +43,8 @@
             optional
           >
             <BaseInput
-              v-model="draft.policy_ref_id"
+              :model-value="draft.policy_ref_id"
+              @update:model-value="updatePolicyId"
               mono
               :invalid="Boolean(policyIdError)"
               :placeholder="t('serviceFields.policyLogging.policyIdPlaceholder')"
@@ -136,11 +138,7 @@ const resolvedAgentId = computed(() => (
   String(props.entryAgentId || props.draft?.entry_agent_id || '').trim()
 ))
 
-const capabilityPluginIds = computed(() => (
-  props.draft?.kind === 'port'
-    ? ['ip-policy', 'rate-limit']
-    : ['waf', 'ip-policy', 'rate-limit']
-))
+const capabilityPluginIds = ['waf', 'rate-limit']
 
 const capabilityExtensionPoint = computed(() => (
   props.draft?.kind === 'port' ? 'l4.accept' : 'http.request'
@@ -155,11 +153,25 @@ const policyCardModel = computed(() => {
     : { id }
 })
 
-function handlePolicyCardUpdate(nextValue) {
-  const nextId = String(nextValue?.id || '').trim()
-  props.draft.policy_ref_id = nextId
-  if (!nextId) {
+function updatePolicyId(value) {
+  const nextId = String(value || '')
+  if (nextId.trim() !== String(props.draft.policy_ref_id || '').trim()) {
     props.draft.policy_ref_overlay_text = ''
+  }
+  props.draft.policy_ref_id = nextId
+}
+
+const canEditSiteMode = computed(() => {
+  const original = props.draft?._original_policy_ref
+  if (original && original.id === props.draft.policy_ref_id &&
+    Object.keys(original).some((key) => key !== 'id' && key !== 'overlay')) return false
+  return parsePolicyOverlay(props.draft?.policy_ref_overlay_text).ok
+})
+
+function handlePolicyCardUpdate(nextValue) {
+  updatePolicyId(nextValue?.id)
+  if (nextValue && Object.hasOwn(nextValue, 'overlay')) {
+    props.draft.policy_ref_overlay_text = nextValue.overlay == null ? '' : JSON.stringify(nextValue.overlay, null, 2)
   }
 }
 
@@ -182,8 +194,14 @@ const policyIdError = computed(() => {
   return err
 })
 
+function needsManualEditor(raw) {
+  if (!String(raw || '').trim()) return false
+  const { ok, value } = parsePolicyOverlay(raw)
+  return !ok || !value || !['observe', 'deny', 'off'].includes(value.mode) || Object.keys(value).length !== 1
+}
+
 const manualOpen = ref(Boolean(
-  props.draft?.policy_ref_overlay_text?.trim() ||
+  needsManualEditor(props.draft?.policy_ref_overlay_text) ||
   props.errors?.policy_ref ||
   props.errors?.['policy_ref.overlay']
 ))
@@ -191,7 +209,7 @@ const manualOpen = ref(Boolean(
 watch(
   () => [policyIdError.value, overlayError.value, props.errors?.['policy_ref.overlay'], props.draft?.policy_ref_overlay_text],
   ([idErr, ovErr, serverOvErr, overlayText]) => {
-    if (idErr || ovErr || serverOvErr || String(overlayText || '').trim()) {
+    if (idErr || ovErr || serverOvErr || needsManualEditor(overlayText)) {
       manualOpen.value = true
     }
   }
@@ -216,9 +234,7 @@ const legacyUnmappedText = computed(() => (
 .svc-manual-policy {
   display: grid;
   gap: var(--space-2-5);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-  padding: var(--space-2-5) var(--space-3);
+  padding-block: var(--space-1);
   min-width: 0;
 }
 
@@ -256,7 +272,6 @@ const legacyUnmappedText = computed(() => (
   display: grid;
   gap: var(--space-3);
   padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border-subtle);
   min-width: 0;
 }
 

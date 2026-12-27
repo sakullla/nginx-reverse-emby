@@ -4,6 +4,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { nextTick, ref } from 'vue'
 import ServiceSettingsEditor from './ServiceSettingsEditor.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
+import { selectOption } from '../../../test/selectHelpers'
 import { resetPickerStack } from '../../pickers/pickerStack.js'
 import { resetRecentPicksCache } from '../../pickers/recentPicks.js'
 
@@ -199,8 +200,8 @@ beforeEach(() => {
         policies: [{ policy_id: 'policy:official.waf:default', label: 'Default WAF', kind: 'waf' }]
       },
       {
-        plugin_id: 'ip-policy',
-        display_name: 'IP Policy',
+        plugin_id: 'rate-limit',
+        display_name: 'Rate Limit',
         state: 'not_installed',
         enabled: false,
         marketplace_installable: true,
@@ -242,6 +243,10 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await wrapper.get('[data-test="plugin-capability-bind-waf"]').trigger('click')
     expect(wrapper.vm.draft.policy_ref_id).toBe('policy:official.waf:default')
     await wrapper.get('[data-testid="policy-manual-override-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"observe"}')
+    await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('custom-rate')
+    expect(wrapper.vm.draft.policy_ref_overlay_text).toBe('')
+    await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.waf:default')
     await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
     await wrapper.get('[data-testid="basic-auth-switch"] button').trigger('click')
     await wrapper.get('[data-testid="basic-auth-realm"] input').setValue('Ops Area')
@@ -453,7 +458,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
 
     await openGroup(wrapper, 'access-security')
     expect(mockFetchPluginCapabilitiesStatus).toHaveBeenCalledWith(expect.objectContaining({
-      ids: ['ip-policy', 'rate-limit'],
+      ids: ['waf', 'rate-limit'],
       extensionPoint: 'l4.accept'
     }))
     await wrapper.get('[data-testid="policy-manual-override-toggle"]').trigger('click')
@@ -555,6 +560,45 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     expect(fallbackWrapper.find('[data-testid="plugin-provider-error"]').exists()).toBe(true)
     expect(fallbackWrapper.find('[data-testid="plugin-provider-instance-id"]').exists()).toBe(true)
     fallbackWrapper.unmount()
+  })
+
+  it('edits only this site’s Web mode and preserves its remaining overlay and independent IP controls', async () => {
+    const web = { policy_id: 'web', kind: 'waf', automatic: true, instance_id: 'primary', default_mode: 'observe' }
+    const ip = { policy_id: 'internal-ip', kind: 'ip', automatic: true, instance_id: 'primary', disabled: true }
+    mockFetchPluginCapabilitiesStatus.mockResolvedValue({
+      capabilities: [{
+        plugin_id: 'waf', enabled: true, state: 'enabled', policies: [ip, web],
+        ui_href: '/panel-api/plugins/waf/'
+      }]
+    })
+    const mode = '[data-name="site-web-mode"]'
+    const local = mountEditor({ service: BASE_WEB_SERVICE, agents: AGENTS })
+    await openGroup(local, 'access-security')
+    expect(local.get(mode).attributes('data-value')).toBe('inherit')
+    expect(local.get('[data-test="plugin-capability-open-ui-waf"]').attributes('href')).toBe('/panel-api/plugins/waf/?agent_id=local')
+    for (const value of ['off', 'observe', 'deny', 'inherit']) {
+      await selectOption(local, mode, value)
+      expect(local.vm.getInput().policy_ref).toEqual(value === 'inherit' ? { id: 'web' } : { id: 'web', overlay: { mode: value } })
+      expect(local.get('[data-testid="policy-manual-override-toggle"]').attributes('aria-expanded')).toBe('false')
+    }
+    local.vm.draft.policy_ref_overlay_text = '{'
+    await nextTick()
+    expect(local.find(mode).exists()).toBe(false)
+    expect(local.vm.draft.policy_ref_overlay_text).toBe('{')
+    local.unmount()
+
+    const overlay = { mode: 'deny', body_inspect_max_bytes: 12288, profile: 'strict' }
+    const edited = mountEditor({ service: { ...BASE_WEB_SERVICE, policy_ref: { id: 'web', overlay } }, agents: AGENTS })
+    await openGroup(edited, 'access-security')
+    expect(edited.get(mode).attributes('data-value')).toBe('deny')
+    await selectOption(edited, mode, 'off')
+    expect(edited.vm.getInput().policy_ref.overlay).toEqual({ ...overlay, mode: 'off' })
+    await selectOption(edited, mode, 'inherit')
+    expect(edited.vm.getInput().policy_ref.overlay).toEqual({ body_inspect_max_bytes: 12288, profile: 'strict' })
+    edited.vm.draft.policy_ref_id = 'other-chain'
+    await nextTick()
+    expect(edited.find(mode).exists()).toBe(false)
+    edited.unmount()
   })
 
   it('opens and focuses the collapsed group when invalid policy JSON is submitted or the server rejects a field', async () => {

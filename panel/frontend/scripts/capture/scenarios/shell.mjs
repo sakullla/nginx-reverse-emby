@@ -12,7 +12,7 @@ export const steps = [
         { id: 'docker-apps', label: L('Docker 应用', 'Docker Apps'), href: '/panel-api/plugins/docker-apps/' },
         { id: 'l4-tunnel', label: L('四层反向穿透', 'L4 Reverse Tunnel'), href: '/panel-api/plugins/l4-tunnel/' },
         { id: 'shadowsocks', label: L('Shadowsocks 账号', 'Shadowsocks Accounts'), href: '/panel-api/plugins/shadowsocks/' },
-        { id: 'waf', label: L('Web 防火墙', 'Web Firewall'), href: '/panel-api/plugins/waf/' }
+        { id: 'waf', label: L('WAF 与 IP 访问控制', 'WAF and IP access'), href: '/panel-api/plugins/waf/' }
       ]
       const routePattern = '**/panel-api/plugin-ui-routes'
       const handlePluginRoutes = (route) => route.fulfill({

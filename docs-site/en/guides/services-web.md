@@ -80,7 +80,7 @@ All advanced capabilities remain available in the wizard's optional Advanced dra
 | **CORS** | Request & Response | `allow_origins`, `allow_methods`, `allow_headers`, `expose_headers`, `allow_credentials`, `max_age`, and built-in `OPTIONS` preflight |
 | **Upstream TLS / SNI / Timeouts** | Upstream & Timeouts | `insecure_skip_verify`, `server_name` override, `dial_ms`, `tls_handshake_ms`, `response_header_ms` |
 | **Rillight Media Acceleration** | Performance & Protocol | Optimizes long-haul Emby / Jellyfin streaming & recovery |
-| **WASM Security Policies** | Access & Security / Policy & Logging | Attach `waf`, `ip-policy`, or `rate-limit` with optional JSON overlay (≤128 KiB) |
+| **Web service policies** | Access & Security / Policy & Logging | Select `waf` or `rate-limit`. With the combined WAF, a site can inherit the global Web mode, observe, block or turn off Web checks. IP rules remain independent. The per-site Web overlay limit is 32 KiB. |
 | **Egress Profile & Multi-Hop Relay** | Routing & Relay | Attach `direct`/`socks`/`http` Egress Profile or custom `relay_layers` (≤32 expanded paths) |
 | **Access Log Toggle** | Policy & Logging | Per-service override over node `NRE_ACCESS_LOG_ENABLED` |
 

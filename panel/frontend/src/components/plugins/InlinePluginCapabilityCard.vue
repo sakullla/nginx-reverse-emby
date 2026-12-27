@@ -77,6 +77,7 @@
           <div class="capability-item__title-row">
             <span class="capability-item__name" :data-test="`plugin-capability-name-${item.plugin_id}`">{{ item.display_name || item.plugin_id }}</span>
             <BaseBadge
+              v-if="!stageSummary(item)"
               :tone="stateTone(item.state)"
               size="sm"
               dot
@@ -87,7 +88,7 @@
             <span v-if="!compact && item.active_version" class="capability-item__version">v{{ item.active_version }}</span>
           </div>
 
-          <p v-if="item.state !== 'enabled' || item.plugin_id !== 'cloudflare-dns'" class="capability-item__hint">{{ itemGuidance(item) }}</p>
+          <p v-if="showGuidance(item)" class="capability-item__hint">{{ itemGuidance(item) }}</p>
 
           <details
             v-if="item.state === 'enabled' && Array.isArray(item.providers) && item.providers.length > 0"
@@ -138,7 +139,8 @@
           <template v-if="isOfficialInstallable(item)">
             <button
               type="button"
-              class="btn btn--primary btn--sm"
+              class="btn btn--sm"
+              :class="compact && bindable ? 'btn--secondary' : 'btn--primary'"
               :data-test="`plugin-capability-install-${item.plugin_id}`"
               :disabled="Boolean(busyPluginId)"
               @click="handleOneClickInstall(item)"
@@ -186,7 +188,7 @@
             </a>
             <a
               v-if="item.ui_href"
-              :href="item.ui_href"
+              :href="pluginUIHref(item)"
               target="_blank"
               rel="noopener noreferrer"
               class="btn btn--ghost btn--sm"
@@ -208,8 +210,20 @@
           </template>
 
           <template v-else-if="item.state === 'enabled'">
+            <BaseSelect
+              v-if="siteWebPolicy(item)"
+              name="site-web-mode"
+              size="sm"
+              class="capability-item__web-mode"
+              data-test="site-web-mode"
+              :aria-label="t('pluginCapability.siteWebMode.label')"
+              :options="siteModeOptions"
+              :model-value="modelValue?.overlay?.mode || 'inherit'"
+              :disabled="loading || Boolean(busyPluginId)"
+              @update:model-value="changeSiteMode(item, $event)"
+            />
             <button
-              v-if="bindable && primaryBindablePolicy(item)"
+              v-else-if="bindable && primaryBindablePolicy(item)"
               type="button"
               class="btn btn--sm"
               :class="isItemBound(item) ? 'btn--secondary' : 'btn--primary'"
@@ -220,7 +234,7 @@
             </button>
             <a
               v-if="item.ui_href"
-              :href="item.ui_href"
+              :href="pluginUIHref(item)"
               target="_blank"
               rel="noopener noreferrer"
               class="btn btn--secondary btn--sm"
@@ -287,7 +301,7 @@
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, inject, onMounted, ref, watch } from 'vue'
+import { computed, getCurrentInstance, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as VueRouter from 'vue-router'
 import {
   enablePlugin,
@@ -325,6 +339,10 @@ const props = defineProps({
     default: ''
   },
   bindable: {
+    type: Boolean,
+    default: false
+  },
+  allowSiteMode: {
     type: Boolean,
     default: false
   },
@@ -366,6 +384,7 @@ const actionFeedback = ref(null)
 const capabilities = ref([])
 const inline = computed(() => props.compact && !props.description && !props.bindable && capabilities.value.length === 1)
 let loadSequence = 0
+let loadController = null
 
 const normalizedPluginIds = computed(() => (
   Array.isArray(props.pluginIds)
@@ -382,7 +401,7 @@ const allBindablePolicies = computed(() => {
     if (!item?.enabled || !Array.isArray(item.policies)) continue
     for (const policy of item.policies) {
       const policyId = String(policy?.policy_id || '').trim()
-      if (!policyId || seen.has(policyId)) continue
+      if (!policyId || seen.has(policyId) || !canBindPolicy(item, policy)) continue
       seen.add(policyId)
       list.push({
         policyId,
@@ -396,7 +415,8 @@ const allBindablePolicies = computed(() => {
 })
 
 const showPolicyBindingPicker = computed(() => (
-  allBindablePolicies.value.length > 0 || Boolean(selectedPolicyId.value)
+  allBindablePolicies.value.length > 1 ||
+  (Boolean(selectedPolicyId.value) && !allBindablePolicies.value.some((policy) => policy.policyId === selectedPolicyId.value))
 ))
 
 const resolvedTitle = computed(() => {
@@ -475,15 +495,39 @@ function formatProviderLabel(provider) {
   return localized !== path ? localized : provider
 }
 
+function pluginUIHref(item) {
+  if (!stageSummary(item)) return item.ui_href
+  try {
+    const url = new URL(item.ui_href, window.location.origin)
+    if (url.origin !== window.location.origin) return item.ui_href
+    const node = String(props.agentId || '').trim()
+    if (node) url.searchParams.set('agent_id', node)
+    if (props.extensionPoint === 'l4.accept') url.searchParams.set('view', 'ip')
+    return url.pathname + url.search + url.hash
+  } catch {
+    return item.ui_href
+  }
+}
+
 function openUILabel(item) {
+  if (stageSummary(item)) {
+    return t(props.extensionPoint === 'l4.accept' ? 'pluginCapability.manageIP' : 'pluginCapability.manageProtection')
+  }
   if (inline.value) return t('pluginCapability.openConfig')
   if (item?.plugin_id === 'cloudflare-dns') return t('pluginCapability.openMultiDnsCenter')
   return t('pluginCapability.openPluginPage')
 }
 
+function canBindPolicy(item, policy) {
+  // Automatic IP access is already applied to new entries. Its internal
+  // chain ID must not replace the service's explicit Web or rate policy.
+  return Boolean(policy?.policy_id && !policy.disabled &&
+    !(item.plugin_id === 'waf' && policy.automatic && policy.kind === 'ip'))
+}
+
 function primaryBindablePolicy(item) {
   if (!item?.enabled || !Array.isArray(item.policies) || item.policies.length === 0) return null
-  return item.policies[0]
+  return item.policies.find((policy) => canBindPolicy(item, policy)) || null
 }
 
 function isItemBound(item) {
@@ -491,8 +535,61 @@ function isItemBound(item) {
   return item.policies.some((policy) => String(policy?.policy_id || '').trim() === selectedPolicyId.value)
 }
 
+function stageSummary(item) {
+  if (item.plugin_id !== 'waf' || item.state !== 'enabled' || !Array.isArray(item.policies)) return ''
+  const labels = []
+  const kinds = props.extensionPoint === 'l4.accept' ? ['ip'] : ['waf', 'ip']
+  for (const kind of kinds) {
+    const stage = item.policies.find((policy) => policy.automatic && policy.kind === kind)
+    if (!stage) continue
+    const mode = stage.disabled ? 'disabled'
+      : ['enforce', 'deny'].includes(stage.default_mode) ? 'enforce'
+        : ['observe', 'off'].includes(stage.default_mode) ? stage.default_mode : 'active'
+    labels.push(`${kind === 'waf' ? 'Web' : 'IP'} ${t('pluginCapability.protection.' + mode)}`)
+  }
+  return labels.join(' · ')
+}
+
+const siteModes = ['inherit', 'observe', 'deny', 'off']
+const siteModeOptions = computed(() => siteModes.map((value) => ({
+  value,
+  label: t('pluginCapability.siteWebMode.' + value)
+})))
+
+function siteWebPolicy(item) {
+  if (!props.allowSiteMode || !props.bindable || props.extensionPoint !== 'http.request' ||
+    item.plugin_id !== 'waf' || !Array.isArray(item.policies)) return null
+  // A legacy WAF cannot consume "off". Require both automatic stages from
+  // one instance and never displace an explicitly selected chain.
+  const choices = item.policies.filter((policy) => policy.automatic && policy.kind === 'waf' && !policy.disabled)
+  if (choices.length !== 1) return null
+  const web = choices[0]
+  if (!web.instance_id || !web.policy_id || (selectedPolicyId.value && selectedPolicyId.value !== web.policy_id)) return null
+  if (!item.policies.some((policy) => policy.automatic && policy.kind === 'ip' && policy.instance_id === web.instance_id)) return null
+  const overlay = props.modelValue?.overlay
+  if (overlay != null && (typeof overlay !== 'object' || Array.isArray(overlay) ||
+    ('mode' in overlay && !siteModes.slice(1).includes(overlay.mode)))) return null
+  return web
+}
+
+function changeSiteMode(item, value) {
+  const web = siteWebPolicy(item)
+  if (!web || !siteModes.includes(value) || loading.value) return
+  const overlay = { ...props.modelValue?.overlay }
+  if (value === 'inherit') delete overlay.mode
+  else overlay.mode = value
+  emit('update:modelValue', { id: web.policy_id, overlay: Object.keys(overlay).length ? overlay : undefined })
+}
+
+function showGuidance(item) {
+  if (item.state === 'enabled' && item.plugin_id === 'cloudflare-dns') return false
+  return !(props.compact && props.bindable && isOfficialInstallable(item))
+}
+
 function itemGuidance(item) {
   if (item.state === 'enabled') {
+    const summary = stageSummary(item)
+    if (summary) return summary
     if (item.plugin_id === 'cloudflare-dns') {
       const count = Array.isArray(item.providers) ? item.providers.length : 0
       return count > 0
@@ -587,19 +684,24 @@ function describePluginActionError(cause, fallback) {
 async function loadCapabilities() {
   const ids = normalizedPluginIds.value
   const currentSeq = ++loadSequence
+  loadController?.abort()
+  loadController = null
   if (ids.length === 0) {
     capabilities.value = []
     loading.value = false
     loadError.value = ''
     return
   }
+  const controller = new AbortController()
+  loadController = controller
   loading.value = true
   loadError.value = ''
   try {
     const response = await fetchPluginCapabilitiesStatus({
       ids,
       agentId: props.agentId,
-      extensionPoint: props.extensionPoint
+      extensionPoint: props.extensionPoint,
+      signal: controller.signal
     })
     if (currentSeq !== loadSequence) return
     capabilities.value = Array.isArray(response?.capabilities) ? response.capabilities : []
@@ -609,6 +711,7 @@ async function loadCapabilities() {
     loadError.value = describePluginActionError(cause, t('pluginCapability.errorReadStatus'))
   } finally {
     if (currentSeq === loadSequence) {
+      loadController = null
       loading.value = false
     }
   }
@@ -694,9 +797,16 @@ watch(
   () => [normalizedPluginIds.value.join(','), String(props.agentId || ''), String(props.extensionPoint || '')],
   (next, prev) => {
     if (prev && next.every((val, idx) => val === prev[idx])) return
-    if (prev) loadCapabilities()
+    capabilities.value = []
+    actionFeedback.value = null
+    loadCapabilities()
   }
 )
+
+onBeforeUnmount(() => {
+  loadSequence++
+  loadController?.abort()
+})
 
 defineExpose({
   loadCapabilities
@@ -809,8 +919,7 @@ defineExpose({
 }
 
 .capability-item + .capability-item {
-  border-top: 1px solid var(--color-border-subtle);
-  padding-top: var(--space-3);
+  padding-top: var(--space-2);
 }
 
 .capability-item :deep(.base-badge) {
@@ -892,12 +1001,17 @@ defineExpose({
   max-width: 100%;
 }
 
+.capability-item__web-mode {
+  width: auto;
+  min-width: 7.25rem;
+  max-width: 100%;
+}
+
 .capability-card__binding {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-2);
 }
 
 .capability-card__binding-head {

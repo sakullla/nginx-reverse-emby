@@ -76,7 +76,7 @@ description: 使用服务中心发布与管理 TCP/UDP 端口服务：单端口�
   - `decode`：解析前置负载均衡器传入的 PROXY Protocol 头以还原真实客户端 IP；
   - `send`：向后端发送 PROXY Protocol 头（要求后端显式支持）；
   - `trusted_peers`：显式列出允许携带 PROXY Protocol 头的来源 IP / CIDR，防止未受信任客户端伪造源地址。
-- **WASM 策略绑定（`policy_ref`）**：绑定 `ip-policy` 或 `rate-limit` 对新建 TCP 连接与新 UDP 流执行访问控制或限速。
+- **IP 访问控制与限速**　从当前节点打开 [WAF 的 IP 访问控制](./plugins.md#ip-policy)，选择对应端口设置规则。新建 TCP 连接和新 UDP 流会按配置检查来源，已建立连接保持原状。可以单独绑定 `rate-limit`。端口服务不运行 Web 检测。
 - **出口 Profile（`egress_profile_id`）**：指定出站经过 `direct` / `socks` / `http` 出口代理。
 - **访问日志开关（`access_log_enabled`）**：单服务覆盖节点的 `NRE_ACCESS_LOG_ENABLED` 默认值。
 

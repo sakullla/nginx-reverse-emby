@@ -44,65 +44,46 @@ export const fixtureAgents = [
   }
 ]
 
-const OFFICIAL_CAPABILITY_ORDER = ['waf', 'ip-policy', 'rate-limit', 'cloudflare-dns']
+const OFFICIAL_CAPABILITY_ORDER = ['waf', 'rate-limit', 'cloudflare-dns']
 
 function buildPluginCapabilityCatalog(L) {
   return {
     waf: {
       plugin_id: 'waf',
-      display_name: L('Web 防火墙 (WAF)', 'Web Firewall (WAF)'),
+      display_name: L('WAF 与 IP 访问控制', 'WAF and IP access'),
       description: L(
-        '为网站服务提供托管安全规则、观察/拦截模式与误报放行。',
-        'Managed HTTP security rules, observe/block mode, and false-positive allowlists.'
+        '保护网站请求，按 IP 或地区控制网站和端口访问。',
+        'Protect web requests and control access by IP or region.'
       ),
       state: 'enabled',
       installed: true,
       enabled: true,
-      active_version: '1.2.0',
+      active_version: '0.5.0',
       detail_route: '/plugins/waf',
       marketplace_route: '/plugins/marketplace/waf',
       marketplace_available: true,
       marketplace_installable: false,
-      extension_points: ['http.request', 'ui.route'],
-      policies: [
-        {
-          policy_id: 'policy:official.waf:default',
-          label: L('默认防护策略', 'Default Protection'),
-          kind: 'http.request'
-        },
-        {
-          policy_id: 'policy:official.waf:strict',
-          label: L('严格拦截策略', 'Strict Protection'),
-          kind: 'http.request'
-        }
-      ]
-    },
-    'ip-policy': {
-      plugin_id: 'ip-policy',
-      display_name: L('IP 访问策略', 'IP Policy'),
-      description: L(
-        '使用 CIDR 网段、GeoIP 地区与可信来源控制网站与端口访问。',
-        'Control HTTP and L4 access using CIDR ranges, GeoIP regions, and trusted sources.'
-      ),
-      state: 'enabled',
-      installed: true,
-      enabled: true,
-      active_version: '1.1.0',
-      detail_route: '/plugins/ip-policy',
-      marketplace_route: '/plugins/marketplace/ip-policy',
-      marketplace_available: true,
-      marketplace_installable: false,
+      ui_route_id: 'waf',
+      ui_href: '/panel-api/plugins/waf/',
       extension_points: ['http.request', 'l4.accept', 'ui.route'],
       policies: [
         {
-          policy_id: 'policy:official.ip-policy:allow-lan',
-          label: L('仅放行内网与可信 IP', 'Allow LAN & Trusted IPs'),
-          kind: 'http.request'
+          policy_id: 'policy:official.waf:default',
+          label: 'WAF',
+          instance_id: 'waf-default',
+          kind: 'waf',
+          automatic: true,
+          default_mode: 'observe',
+          extension_points: ['http.request']
         },
         {
-          policy_id: 'policy:official.ip-policy:l4-lan-only',
-          label: L('仅限内网接入 (L4)', 'LAN Only (L4)'),
-          kind: 'l4.accept'
+          policy_id: 'waf-ip-default',
+          label: 'IP',
+          instance_id: 'waf-default',
+          kind: 'ip',
+          automatic: true,
+          default_mode: 'enforce',
+          extension_points: ['http.request', 'l4.accept']
         }
       ]
     },
@@ -326,7 +307,7 @@ function handleCore({ route, request, url, pathname }) {
       seen.add(id)
       const entry = catalog[id]
       const policies = ext
-        ? (entry.policies || []).filter((policy) => !policy.kind || policy.kind === ext)
+        ? (entry.policies || []).filter((policy) => policy.extension_points?.includes(ext))
         : (entry.policies || [])
       capabilities.push({ ...entry, policies })
     }
