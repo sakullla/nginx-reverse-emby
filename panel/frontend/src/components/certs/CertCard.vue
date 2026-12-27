@@ -35,14 +35,10 @@
         :value="cert.domain"
         :label="t('infra.certs.copyDomainLabel')"
         :success-message="t('infra.certs.copyDomainSuccess')"
+        class="cert-card__copy"
         data-testid="cert-copy-domain"
       />
     </div>
-    <p class="cert-card__meta">
-      <span v-if="cert.domain">#{{ cert.id }}</span>
-      <span v-if="cert.scope === 'ip'">{{ t('infra.certs.scopeIp') }}</span>
-      {{ row.meta }}
-    </p>
 
     <div v-if="cert.last_error || row.retry" class="cert-card__error">
       <div class="cert-card__error-text">
@@ -57,17 +53,12 @@
       />
     </div>
 
-    <dl v-if="row.issued || row.expiry || row.showUsage" class="cert-card__facts">
+    <dl v-if="row.expiry || row.showUsage" class="cert-card__facts">
       <div v-if="row.expiry">
         <dt>{{ t('infra.certs.colExpiresAt') }}</dt>
-        <dd>
-          <span v-if="!row.expiry.expired" :data-tone="row.expiry.tone">{{ row.remaining }}</span>
-          <time :datetime="cert.not_after">{{ row.expiry.dateLabel }}</time>
+        <dd :title="row.expiry.dateLabel">
+          <span :data-tone="row.expiry.expired ? 'danger' : row.expiry.tone">{{ row.remaining || row.expiry.dateLabel }}</span>
         </dd>
-      </div>
-      <div v-if="row.issued">
-        <dt>{{ t('infra.certs.colIssuedAt') }}</dt>
-        <dd><time :datetime="cert.last_issue_at">{{ row.issued }}</time></dd>
       </div>
       <div v-if="row.showUsage" data-testid="cert-used-by-services">
         <dt>{{ t('infra.certs.usedByLabel') }}</dt>
@@ -80,8 +71,26 @@
         </dd>
       </div>
     </dl>
-    <template v-if="row.tags.length && !selectable" #footer>
-      <ResourceTags :tags="row.tags" card @select="$emit('select-tag', $event)" />
+
+    <template v-if="hasDetails" #footer>
+      <details class="cert-card__details" @click.stop>
+        <summary class="cert-card__details-summary">
+          <span>{{ t('infra.certs.details') }}</span>
+          <span class="i-ph-caret-down" aria-hidden="true" />
+        </summary>
+        <div class="cert-card__details-body">
+          <p v-if="cert.domain || cert.scope === 'ip' || row.meta" class="cert-card__meta">
+            <span v-if="cert.domain">#{{ cert.id }}</span>
+            <span v-if="cert.scope === 'ip'">{{ t('infra.certs.scopeIp') }}</span>
+            <span v-if="row.meta">{{ row.meta }}</span>
+          </p>
+          <div v-if="row.expiry || row.issued" class="cert-card__timestamps">
+            <span v-if="row.expiry">{{ t('infra.certs.expiresAtLabel', { time: row.expiry.dateLabel }) }}</span>
+            <span v-if="row.issued">{{ t('infra.certs.issuedAtLabel', { time: row.issued }) }}</span>
+          </div>
+          <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
+        </div>
+      </details>
     </template>
   </BaseListCard>
 </template>
@@ -110,6 +119,14 @@ const props = defineProps({
 defineEmits(['edit', 'delete', 'issue', 'select', 'select-tag'])
 const { locale, t } = useI18n()
 const row = computed(() => presentCertificate(props.cert, locale.value, t))
+const hasDetails = computed(() => Boolean(
+  props.cert.domain
+  || props.cert.scope === 'ip'
+  || row.value.meta
+  || row.value.expiry
+  || row.value.issued
+  || (row.value.tags.length && !props.selectable)
+))
 </script>
 
 <style scoped>
@@ -125,7 +142,8 @@ const row = computed(() => presentCertificate(props.cert, locale.value, t))
 .cert-card__agent,
 .cert-card__meta,
 .cert-card__facts,
-.cert-card__error {
+.cert-card__error,
+.cert-card__timestamps {
   font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--color-text-secondary);
@@ -150,16 +168,26 @@ const row = computed(() => presentCertificate(props.cert, locale.value, t))
   letter-spacing: -0.015em;
 }
 
+.cert-card__copy {
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+
+@media (hover: hover) {
+  .cert-card:not(:hover, :focus-within) .cert-card__copy {
+    opacity: 0.45;
+  }
+}
+
 .cert-card__meta {
   flex-wrap: wrap;
-  color: var(--color-text-tertiary);
-  margin-top: calc(-1 * var(--space-1));
+  gap: 2px var(--space-2);
+  color: var(--color-text-muted);
 }
 
 .cert-card__facts {
   display: grid;
   gap: var(--space-1-5);
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
   font-variant-numeric: tabular-nums;
 }
 
@@ -185,4 +213,40 @@ const row = computed(() => presentCertificate(props.cert, locale.value, t))
 .cert-card__error-text { flex: 1; min-width: 0; }
 .cert-card__error-reason { white-space: pre-wrap; }
 .cert-card__retry { display: block; color: var(--color-text-secondary); }
+
+.cert-card__details {
+  width: 100%;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.cert-card__details-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  list-style: none;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default);
+}
+
+.cert-card__details-summary::-webkit-details-marker { display: none; }
+.cert-card__details-summary:hover { color: var(--color-text-primary); }
+.cert-card__details-summary:focus-visible { outline: none; box-shadow: var(--shadow-focus); border-radius: var(--radius-xs); }
+.cert-card__details[open] .cert-card__details-summary .i-ph-caret-down { transform: rotate(180deg); }
+
+.cert-card__details-body {
+  display: grid;
+  gap: var(--space-1-5);
+  padding-top: var(--space-2);
+}
+
+.cert-card__timestamps {
+  display: grid;
+  gap: 2px;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 </style>

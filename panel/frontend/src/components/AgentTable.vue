@@ -152,7 +152,7 @@ function isSelected(agent) {
 .agent-table__content {
   display: grid;
   grid-template-columns: var(--columns);
-  column-gap: var(--space-3);
+  column-gap: var(--space-4);
   align-items: center;
   text-align: left;
   min-width: 0;
@@ -178,7 +178,7 @@ function isSelected(agent) {
   flex: 1;
   background: transparent;
   border: 0;
-  padding: var(--space-3) 0 var(--space-3) var(--gutter);
+  padding: var(--space-3-5) 0 var(--space-3-5) var(--gutter);
   box-sizing: border-box;
   font: inherit;
   font-size: var(--text-sm);
@@ -194,7 +194,7 @@ label.agent-table__content,
 label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 
 @media (hover: hover) {
-  .agent-table__row:hover { background: var(--color-bg-hover); }
+  .agent-table__row:hover { background: var(--color-bg-subtle); }
   button.agent-table__content:hover .agent-table__name { color: var(--color-primary); }
 }
 
@@ -205,17 +205,18 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__content > .agent-table__checkbox { position: absolute; left: var(--gutter); }
 .agent-table--bulk .agent-table__identity { padding-left: var(--space-7); }
 .agent-table__identity,
-.agent-table__status { display: grid; gap: 2px; min-width: 0; }
+.agent-table__status { display: grid; gap: 3px; min-width: 0; }
 .agent-table__name,
 .agent-table__endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-table__name { color: var(--color-text-primary); font-size: var(--text-base); font-weight: var(--font-semibold); }
-.agent-table__address { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; font-size: var(--text-xs); }
+.agent-table__address { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; font-size: var(--text-xs); color: var(--color-text-tertiary); }
 .agent-table__address:empty { display: none; }
-.agent-table__local { white-space: nowrap; }
+.agent-table__local { white-space: nowrap; color: var(--color-text-muted); }
 .agent-table__endpoint { font-family: var(--font-mono); }
 .agent-table__upgrade { color: var(--color-warning-text); font-size: var(--text-xs); }
 .agent-table__services,
 .agent-table__time { overflow-wrap: anywhere; }
+.agent-table__time { color: var(--color-text-tertiary); }
 
 @container (max-width: 39rem) {
   .agent-table :deep(.resource-list__header) { display: none; }

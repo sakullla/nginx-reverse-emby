@@ -151,21 +151,27 @@ const relatedCounts = computed(() => [
 
 <style scoped>
 .agent-overview {
-  --overview-gap: clamp(1.5rem, 3vw, 2.25rem);
+  --overview-gap: clamp(1.5rem, 3vw, 2rem);
   display: grid;
-  gap: var(--overview-gap);
+  gap: var(--space-5);
   background: var(--color-bg-surface);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-surface);
-  padding: clamp(1rem, 2vw, 1.5rem);
+  padding: clamp(1.25rem, 2.2vw, 1.5rem);
   container-type: inline-size;
 }
 
 .agent-overview > :deep(.section-block) {
   border-radius: 0;
+  background: transparent;
   box-shadow: none;
   padding: 0;
-  gap: var(--space-3);
+  gap: var(--space-3-5);
+}
+
+.agent-overview > :deep(.section-block + .section-block) {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .agent-overview :deep(.section-block__header) { align-items: center; }

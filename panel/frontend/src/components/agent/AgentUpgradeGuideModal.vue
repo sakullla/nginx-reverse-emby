@@ -240,18 +240,17 @@ const manualHint = computed(() => {
 
 .upgrade-guide__label {
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   color: var(--color-text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .upgrade-guide__nodes {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1-5);
+  gap: 0;
   max-height: 15rem;
   overflow-y: auto;
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .upgrade-guide__node {
@@ -259,10 +258,10 @@ const manualHint = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  padding: var(--space-2-5) 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: transparent;
 }
 
 .upgrade-guide__node-main {
@@ -314,10 +313,15 @@ const manualHint = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
-  padding: var(--space-3-5) var(--space-4);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  padding: var(--space-3-5) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  background: transparent;
+}
+
+.upgrade-guide__card:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .upgrade-guide__card-title {
@@ -345,28 +349,43 @@ const manualHint = computed(() => {
 .upgrade-guide__platforms {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
 }
 
 .upgrade-guide__platform {
-  padding: var(--space-1-5) var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  min-height: 2rem;
+  padding: 0 var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default);
+  transition: color var(--duration-fast) var(--ease-default),
+    background var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.upgrade-guide__platform:hover {
+  color: var(--color-text-primary);
+}
+
+.upgrade-guide__platform:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .upgrade-guide__platform--active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
 .upgrade-guide__docs-link {

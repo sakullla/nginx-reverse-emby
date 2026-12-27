@@ -57,6 +57,8 @@ const publicDomain = computed(() => props.domain === 'public')
   align-items: center;
   gap: var(--space-1);
   margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
   color: var(--color-primary);
   text-decoration: none;
   font-weight: var(--font-medium);

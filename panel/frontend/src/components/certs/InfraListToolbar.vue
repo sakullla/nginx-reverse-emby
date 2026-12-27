@@ -94,11 +94,11 @@ function clearFields() {
 
 <style scoped>
 .infra-toolbar {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-5);
 }
 
 .infra-toolbar__agent {
-  width: 13rem;
+  width: 12rem;
   min-width: 0;
 }
 

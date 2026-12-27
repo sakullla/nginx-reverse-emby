@@ -513,7 +513,7 @@ function startEdit(agent) {
 .agents-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-5);
   min-width: 0;
   margin: 0 auto;
 }
@@ -525,16 +525,27 @@ function startEdit(agent) {
 .agents-page__docs-link {
   display: inline-grid;
   place-items: center;
-  color: var(--color-text-tertiary);
-  font-size: 1rem;
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 0.9375rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-full);
+  opacity: 0.56;
+  transition: opacity var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
-.agents-page__docs-link:hover {
-  background: var(--color-bg-hover);
+.agents-page__docs-link:hover,
+.agents-page__docs-link:focus-visible {
+  opacity: 1;
+  background: var(--color-primary-50);
   color: var(--color-primary);
+}
+
+.agents-page__docs-link:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .agents-page__counts {
@@ -542,7 +553,7 @@ function startEdit(agent) {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1);
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -585,7 +596,7 @@ function startEdit(agent) {
 }
 
 .agents-page__bulk-toggle.is-active {
-  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border-default));
+  border-color: transparent;
   background: var(--color-primary-50);
   color: var(--color-primary);
 }
@@ -597,7 +608,7 @@ function startEdit(agent) {
 .agent-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap: var(--space-4);
+  gap: var(--space-5);
   align-items: stretch;
 }
 
@@ -612,7 +623,7 @@ function startEdit(agent) {
 }
 
 @media (max-width: 640px) {
-  .agents-page { gap: var(--space-3); }
+  .agents-page { gap: var(--space-3-5); }
   .agents-page__bulk-toggle { width: 2.5rem; padding-inline: 0; }
   .agents-page__bulk-toggle > span:first-child { font-size: 1.125rem; }
   .agents-page__upgrade { padding-block: var(--space-2); margin-block: calc(-1 * var(--space-2)); }
@@ -623,7 +634,7 @@ function startEdit(agent) {
 
   .agent-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
+    gap: var(--space-3-5);
   }
 }
 

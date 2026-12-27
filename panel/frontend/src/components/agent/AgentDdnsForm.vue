@@ -232,7 +232,7 @@ function familyInterfaceMissing(key) {
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem 0.875rem;
-  border: 1px solid var(--color-border-subtle);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
@@ -300,9 +300,7 @@ function familyInterfaceMissing(key) {
   flex-direction: column;
   gap: 0.1rem;
   min-width: 0;
-  padding: 0.375rem 0.5rem;
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-bg-surface) 80%, transparent);
+  padding: 0;
 }
 
 .agent-ddns-form__status-ip-label {
@@ -357,10 +355,9 @@ function familyInterfaceMissing(key) {
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
-  padding: 0.875rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .agent-ddns-form__switch {
@@ -473,15 +470,15 @@ function familyInterfaceMissing(key) {
   gap: 0.55rem;
   min-width: 0;
   padding: 0.7rem 0.75rem;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid transparent;
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .agent-ddns-form__family--active {
-  border-color: color-mix(in srgb, var(--color-primary, #3b82f6) 28%, var(--color-border-subtle));
-  background: color-mix(in srgb, var(--color-primary, #3b82f6) 4%, var(--color-bg-surface));
+  border-color: var(--color-border-subtle);
+  background: var(--color-bg-surface);
 }
 
 .agent-ddns-form__family-head {
@@ -493,13 +490,13 @@ function familyInterfaceMissing(key) {
 
 .agent-ddns-form__family-tag {
   flex-shrink: 0;
-  padding: 0.1rem 0.375rem;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-bg-surface) 80%, var(--color-border-default));
+  padding: 0;
+  background: transparent;
   color: var(--color-text-muted);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
+  font-weight: 500;
+  letter-spacing: 0.03em;
   line-height: 1.3;
 }
 

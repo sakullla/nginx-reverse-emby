@@ -37,10 +37,10 @@
 
     <div class="agent-detail-header__meta" data-testid="detail-header-badges">
       <AgentStatusBadge :agent="agent" />
-      <span v-if="agent.is_local">{{ t('agents.table.localBadge') }}</span>
+      <span v-if="agent.is_local" class="agent-detail-header__quiet">{{ t('agents.table.localBadge') }}</span>
       <span v-if="agent.last_apply_status" class="visually-hidden" data-testid="detail-header-sync">{{ syncLabel }}</span>
-      <span data-testid="detail-header-lastseen">{{ lastSeenText }}</span>
-      <span v-if="version && version !== '—' && !needsUpgrade" class="agent-detail-header__version" data-testid="detail-header-version">{{ version }}</span>
+      <span class="agent-detail-header__quiet" data-testid="detail-header-lastseen">{{ lastSeenText }}</span>
+      <span v-if="version && version !== '—' && !needsUpgrade" class="agent-detail-header__version agent-detail-header__quiet" data-testid="detail-header-version">{{ version }}</span>
       <span v-if="domain" class="agent-detail-header__domain">
         <button
           type="button"
@@ -125,7 +125,7 @@ function onMenuSelect(item) {
 </script>
 
 <style scoped>
-.agent-detail-header { min-width: 0; display: grid; gap: var(--space-1); }
+.agent-detail-header { min-width: 0; display: grid; gap: var(--space-1-5); }
 
 .agent-detail-header__row,
 .agent-detail-header__actions,
@@ -153,13 +153,22 @@ function onMenuSelect(item) {
 .agent-detail-header__meta,
 .agent-detail-header__addresses {
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-1) var(--space-3-5);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
+.agent-detail-header__quiet { color: var(--color-text-muted); }
 .agent-detail-header__version,
 .agent-detail-header__address { font-family: var(--font-mono); }
+.agent-detail-header__address :deep(.copy-btn) {
+  opacity: 0.56;
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+.agent-detail-header__address:hover :deep(.copy-btn),
+.agent-detail-header__address:focus-within :deep(.copy-btn) {
+  opacity: 1;
+}
 .agent-detail-header__ddns {
   padding: 0;
   border: 0;
@@ -171,7 +180,7 @@ function onMenuSelect(item) {
   cursor: pointer;
 }
 .agent-detail-header__ddns:hover { text-decoration: underline; }
-.agent-detail-header__ddns-status { flex-shrink: 0; }
+.agent-detail-header__ddns-status { flex-shrink: 0; color: var(--color-text-muted); }
 .agent-detail-header__ddns-status.is-warning { color: var(--color-warning-text); }
 .agent-detail-header__ddns-status.is-danger { color: var(--color-danger-text); }
 .agent-detail-header__spin { animation: agent-spin 900ms linear infinite; }

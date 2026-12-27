@@ -276,11 +276,11 @@ function managedLink(path, id) {
 <style scoped>
 .agent-related {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 
 .agent-related :deep(.section-block__header) { align-items: center; }
-.agent-related__row { padding: var(--space-3) var(--space-1); align-items: center; }
+.agent-related__row { padding: var(--space-3-5) var(--space-1); align-items: center; }
 .agent-related__row :deep(.resource-row__title-line) { flex-wrap: wrap; row-gap: 2px; }
 .agent-related__row :deep(.resource-row__badges) {
   gap: var(--space-2);
@@ -309,7 +309,7 @@ function managedLink(path, id) {
 .agent-related__arrow { flex-shrink: 0; color: var(--color-text-muted); }
 .agent-related__empty,
 .agent-related__count {
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-sm);
   margin: 0;
 }

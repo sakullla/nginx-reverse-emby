@@ -470,7 +470,7 @@ async function saveDdns() {
 <style scoped>
 .agent-detail {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-5);
   max-width: 75rem;
   margin: 0 auto;
   min-width: 0;
@@ -485,7 +485,7 @@ async function saveDdns() {
 .agent-detail__panel :deep(.agent-traffic__management),
 .agent-detail__panel :deep([id^="detail-related-"]) { scroll-margin-top: 3.75rem; }
 @media (max-width: 640px) {
-  .agent-detail { gap: var(--space-3); }
+  .agent-detail { gap: var(--space-3-5); }
 }
 
 .agent-detail__wrap {

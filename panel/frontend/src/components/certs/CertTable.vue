@@ -47,10 +47,9 @@
           data-testid="cert-row-copy"
         />
       </template>
-      <template #subtitle>
-        <span class="cert-list__sub">
-          <AgentBadge v-if="!agent" :item="row.cert" plain />
-          <span v-if="row.meta">{{ row.meta }}</span>
+      <template v-if="!agent || row.cert.last_error || row.retry" #subtitle>
+        <span v-if="!agent" class="cert-list__sub">
+          <AgentBadge :item="row.cert" plain />
         </span>
         <span
           v-if="row.cert.last_error || row.retry"
@@ -86,7 +85,10 @@
               <span v-if="row.expiry">{{ t('infra.certs.expiresAtLabel', { time: row.expiry.dateLabel }) }}</span>
               <span v-if="row.issued">{{ t('infra.certs.issuedAtLabel', { time: row.issued }) }}</span>
             </span>
-            <span>#{{ row.cert.id }}</span>
+            <span class="cert-list__tech">
+              <span>#{{ row.cert.id }}</span>
+              <span v-if="row.meta">{{ row.meta }}</span>
+            </span>
             <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
           </div>
         </details>
@@ -190,7 +192,7 @@ function onMenuSelect(cert, item) {
 .cert-list__head,
 .cert-list :deep(.resource-row) {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
   grid-template-columns: var(--columns);
   align-items: center;
 }
@@ -203,8 +205,8 @@ function onMenuSelect(cert, item) {
 
 .cert-list :deep(.resource-row) {
   grid-template-areas: 'main status validity services actions';
-  min-height: 4.5rem;
-  padding-block: var(--space-3);
+  min-height: 4rem;
+  padding-block: var(--space-3-5);
 }
 
 .cert-list :deep(.resource-row--selectable) {
@@ -259,8 +261,12 @@ function onMenuSelect(cert, item) {
   overflow-wrap: anywhere;
 }
 
+.cert-list__sub:empty {
+  display: none;
+}
+
 .cert-list__sub :deep(.agent-badge) {
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   max-width: 100%;
 }
 
@@ -303,9 +309,19 @@ function onMenuSelect(cert, item) {
 .cert-list__remaining[data-tone="warning"] { color: var(--color-warning-text); font-weight: var(--font-medium); }
 .cert-list__dates > span { display: block; }
 .cert-list__facts {
-  margin-block: var(--space-1) var(--space-2);
+  margin-block: var(--space-1-5) var(--space-1);
+  padding-top: var(--space-1-5);
+  border-top: 1px solid var(--color-border-subtle);
   align-items: start;
   flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cert-list__tech {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+  color: var(--color-text-muted);
 }
 
 .cert-list__services {

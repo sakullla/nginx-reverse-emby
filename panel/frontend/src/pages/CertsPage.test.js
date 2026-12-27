@@ -806,3 +806,44 @@ describe('CertTable compact rows', () => {
     expect(wrapper.emitted('select-all')).toHaveLength(1)
   })
 })
+
+describe('CertCard secondary details disclosure', () => {
+  it('folds id, issued date, usage/source metadata and tags into details without triggering edit', async () => {
+    const cert = {
+      id: 42,
+      agent_id: 'local',
+      domain: 'stream.example.com',
+      enabled: true,
+      status: 'active',
+      usage: 'https',
+      certificate_type: 'acme',
+      last_issue_at: '2026-01-02T03:04:05Z',
+      not_after: '2027-01-02T03:04:05Z',
+      tags: ['media', 'edge'],
+      used_by_services: [{ id: 10, name: 'Emby', kind: 'web', entry_agent_id: 'local' }]
+    }
+    const wrapper = mount(CertCard, {
+      props: { cert, agent: { id: 'local', name: 'Local' } }
+    })
+    mountedWrappers.push(wrapper)
+
+    // Primary card view shows domain, status, remaining validity and linked services
+    expect(wrapper.get('.cert-card__name').text()).toBe('stream.example.com')
+    expect(wrapper.get('.cert-card__facts').text()).toContain('Emby')
+    expect(wrapper.get('.cert-card__facts').text()).not.toContain('签发时间')
+
+    // Secondary details live in the collapsible disclosure
+    const details = wrapper.get('details.cert-card__details')
+    expect(details.attributes('open')).toBeUndefined()
+    expect(details.text()).toContain('#42')
+    expect(details.text()).toContain('自动签发')
+    expect(details.text()).toContain('签发')
+
+    await details.get('summary').trigger('click')
+    expect(wrapper.emitted('edit')).toBeUndefined()
+
+    await details.findAll('[data-testid="resource-tag"]')[0].trigger('click')
+    expect(wrapper.emitted('select-tag')).toEqual([['media']])
+    expect(wrapper.emitted('edit')).toBeUndefined()
+  })
+})

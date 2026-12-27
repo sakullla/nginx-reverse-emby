@@ -163,8 +163,8 @@ const showServicesSummary = computed(() => (
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: var(--space-1);
-  padding: var(--space-4);
+  gap: var(--space-1-5);
+  padding: var(--space-5);
   background: var(--color-bg-surface);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-surface);
@@ -214,11 +214,11 @@ const showServicesSummary = computed(() => (
 
 .agent-monitor-card__address > :first-child,
 .agent-monitor-card__name { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; min-width: 0; }
-.agent-monitor-card__name { color: var(--color-text-primary); font-size: var(--text-md); font-weight: var(--font-semibold); }
+.agent-monitor-card__name { color: var(--color-text-primary); font-size: var(--text-md); font-weight: var(--font-semibold); letter-spacing: -0.01em; }
 .agent-monitor-card__meta,
 .agent-monitor-card__services,
 .agent-monitor-card__upgrade { font-size: var(--text-xs); }
-.agent-monitor-card__meta { color: var(--color-text-tertiary); white-space: nowrap; }
+.agent-monitor-card__meta { color: var(--color-text-muted); white-space: nowrap; }
 .agent-monitor-card__meta:empty { display: none; }
 .agent-monitor-card__address { font-family: var(--font-mono); gap: var(--space-1); }
 .agent-monitor-card__upgrade { color: var(--color-warning-text); }
@@ -226,11 +226,16 @@ const showServicesSummary = computed(() => (
 .agent-monitor-card__metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3) var(--space-1);
-  margin: var(--space-3) 0 var(--space-1);
+  gap: var(--space-4) var(--space-2);
+  margin: var(--space-3-5) 0 var(--space-1-5);
 }
 .agent-monitor-card__metrics > :last-child { grid-column: 1 / -1; }
-.agent-monitor-card__services { color: var(--color-text-tertiary); }
+.agent-monitor-card__services {
+  margin-top: auto;
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-tertiary);
+}
 
 .agent-monitor-card__offline {
   display: grid;
@@ -238,7 +243,7 @@ const showServicesSummary = computed(() => (
   align-content: center;
   gap: var(--space-1);
   font-size: var(--text-sm);
-  padding-block: var(--space-3);
+  padding-block: var(--space-4);
 }
 .agent-monitor-card__offline > :last-child { font-size: var(--text-xs); color: var(--color-text-tertiary); }
 </style>

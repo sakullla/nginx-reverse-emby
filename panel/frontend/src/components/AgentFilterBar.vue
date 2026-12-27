@@ -163,13 +163,13 @@ function removeChip(key) {
 <style scoped>
 .agent-filter-bar__field {
   display: grid;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
 }
 
 .agent-filter-bar__label {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
 }
 
 .agent-filter-bar__options {
@@ -189,7 +189,7 @@ function removeChip(key) {
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .agent-filter-bar__option:hover {
@@ -204,7 +204,7 @@ function removeChip(key) {
 
 .agent-filter-bar__option--active,
 .agent-filter-bar__option--active:hover {
-  background: var(--color-primary-100);
+  background: var(--color-primary-50);
   color: var(--color-primary);
   font-weight: var(--font-medium);
 }
@@ -231,14 +231,14 @@ function removeChip(key) {
   width: var(--control-height-md);
   height: var(--control-height-md);
   flex-shrink: 0;
-  border: 1px solid var(--color-border-default);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   font-size: 1.125rem;
 }
 
 .sort-order-btn:hover {
-  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
   color: var(--color-primary);
 }
 

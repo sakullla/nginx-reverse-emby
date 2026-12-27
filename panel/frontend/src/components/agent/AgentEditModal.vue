@@ -311,7 +311,7 @@ async function confirm() {
 <style scoped>
 .agent-edit {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-4-5);
 }
 
 .agent-edit__field {
@@ -332,7 +332,7 @@ async function confirm() {
 }
 
 .agent-edit__hint {
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
 
@@ -359,11 +359,11 @@ async function confirm() {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  height: 1.625rem;
-  padding: 0 var(--space-1) 0 var(--space-2-5);
+  height: 1.5rem;
+  padding: 0 var(--space-1) 0 var(--space-2);
   border-radius: var(--radius-pill);
-  background: var(--color-primary-100);
-  color: var(--color-primary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
 }
@@ -372,18 +372,19 @@ async function confirm() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.125rem;
+  height: 1.125rem;
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
-  color: inherit;
+  color: var(--color-text-muted);
   cursor: pointer;
 }
 
 .agent-edit__tag-remove:hover {
-  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .agent-edit__tag-remove:focus-visible {

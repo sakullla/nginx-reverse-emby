@@ -1,93 +1,95 @@
 <template>
   <div class="agent-traffic" data-testid="detail-tab-traffic">
-    <SectionCard :title="t('agents.detail.traffic.summaryTitle')" heading-tag="h2" data-testid="detail-traffic-summary">
-      <template v-if="!traffic.summaryFailed && traffic.healthBadge.tone === 'danger'" #actions>
-        <BaseBadge data-testid="traffic-tab-health-badge" :tone="traffic.healthBadge.tone" size="sm">{{ traffic.healthBadge.label }}</BaseBadge>
-      </template>
-      <ErrorState
-        v-if="traffic.summaryFailed"
-        compact
-        data-testid="traffic-summary-error"
-        :title="t('agents.detail.traffic.summaryError')"
-        :retry-label="t('common.retry')"
-        :retrying="traffic.summaryRetrying"
-        @retry="traffic.retrySummary"
-      />
-      <TrafficSummaryCards
-        v-else
-        :summary="traffic.summary"
-        :direction="traffic.savedPolicy.direction"
-        :network-metrics="networkMetrics"
-        :loading="traffic.summaryLoading"
-        @open-analysis="scrollTo('breakdown')"
-        @open-management="scrollTo('policy')"
-      />
-    </SectionCard>
-
-    <SectionCard :title="t('agents.detail.traffic.trendTitle')" heading-tag="h2" data-testid="detail-traffic-trend">
-      <template #actions>
-        <TrafficTableToggle
-          v-if="!traffic.trendFailed && traffic.trendPoints.length"
-          v-model="asTable"
-          data-testid="node-traffic-table"
+    <div class="agent-traffic__surface">
+      <SectionCard :title="t('agents.detail.traffic.summaryTitle')" heading-tag="h2" data-testid="detail-traffic-summary">
+        <template v-if="!traffic.summaryFailed && traffic.healthBadge.tone === 'danger'" #actions>
+          <BaseBadge data-testid="traffic-tab-health-badge" :tone="traffic.healthBadge.tone" size="sm">{{ traffic.healthBadge.label }}</BaseBadge>
+        </template>
+        <ErrorState
+          v-if="traffic.summaryFailed"
+          compact
+          data-testid="traffic-summary-error"
+          :title="t('agents.detail.traffic.summaryError')"
+          :retry-label="t('common.retry')"
+          :retrying="traffic.summaryRetrying"
+          @retry="traffic.retrySummary"
         />
-        <div class="agent-traffic__granularity" role="group" :aria-label="t('agents.detail.traffic.granularityAria')">
-          <button
-            v-for="option in traffic.granularityOptions"
-            :key="option.value"
-            class="traffic-trend__mode"
-            :class="{ 'traffic-trend__mode--active': traffic.granularity === option.value }"
-            type="button"
-            :aria-pressed="traffic.granularity === option.value ? 'true' : 'false'"
-            @click="traffic.granularity = option.value"
-          >
-            {{ option.label }}
-          </button>
+        <TrafficSummaryCards
+          v-else
+          :summary="traffic.summary"
+          :direction="traffic.savedPolicy.direction"
+          :network-metrics="networkMetrics"
+          :loading="traffic.summaryLoading"
+          @open-analysis="scrollTo('breakdown')"
+          @open-management="scrollTo('policy')"
+        />
+      </SectionCard>
+
+      <SectionCard :title="t('agents.detail.traffic.trendTitle')" heading-tag="h2" data-testid="detail-traffic-trend">
+        <template #actions>
+          <TrafficTableToggle
+            v-if="!traffic.trendFailed && traffic.trendPoints.length"
+            v-model="asTable"
+            data-testid="node-traffic-table"
+          />
+          <div class="agent-traffic__granularity" role="group" :aria-label="t('agents.detail.traffic.granularityAria')">
+            <button
+              v-for="option in traffic.granularityOptions"
+              :key="option.value"
+              class="traffic-trend__mode"
+              :class="{ 'traffic-trend__mode--active': traffic.granularity === option.value }"
+              type="button"
+              :aria-pressed="traffic.granularity === option.value ? 'true' : 'false'"
+              @click="traffic.granularity = option.value"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </template>
+        <ErrorState
+          v-if="traffic.trendFailed"
+          compact
+          data-testid="traffic-trend-error"
+          :title="t('agents.detail.traffic.trendError')"
+          :retry-label="t('common.retry')"
+          :retrying="traffic.trendRetrying"
+          @retry="traffic.retryTrend"
+        />
+        <div v-else class="agent-traffic__chart">
+          <TrafficTrendChart
+            :as-table="asTable"
+            :points="traffic.trendPoints"
+            :granularity="traffic.granularity"
+            :quota-bytes="traffic.summary.monthly_quota_bytes ?? null"
+            :refresh-key="refreshKey"
+            :loading="traffic.trendLoading"
+            :empty-title="t('agents.detail.traffic.trendEmpty')"
+          />
         </div>
-      </template>
-      <ErrorState
-        v-if="traffic.trendFailed"
-        compact
-        data-testid="traffic-trend-error"
-        :title="t('agents.detail.traffic.trendError')"
-        :retry-label="t('common.retry')"
-        :retrying="traffic.trendRetrying"
-        @retry="traffic.retryTrend"
-      />
-      <div v-else class="agent-traffic__chart">
-        <TrafficTrendChart
-          :as-table="asTable"
-          :points="traffic.trendPoints"
-          :granularity="traffic.granularity"
-          :quota-bytes="traffic.summary.monthly_quota_bytes ?? null"
-          :refresh-key="refreshKey"
-          :loading="traffic.trendLoading"
-          :empty-title="t('agents.detail.traffic.trendEmpty')"
-        />
-      </div>
-    </SectionCard>
+      </SectionCard>
 
-    <SectionCard
-      v-if="!traffic.summaryFailed"
-      ref="breakdownRef"
-      tabindex="-1"
-      :title="t('agents.detail.traffic.breakdownTitle')"
-      heading-tag="h2"
-      data-testid="traffic-analysis-section-breakdown"
-    >
-      <template #title>
-        {{ t('agents.detail.traffic.breakdownTitle') }}
-        <InfoTip :content="t('agents.detail.traffic.breakdownDesc')" />
-      </template>
-      <template v-if="!traffic.summaryLoading" #actions>
-        <span class="agent-traffic__context" data-testid="traffic-analysis-context">
-          {{ t('agents.detail.traffic.analysisTotalLabel') }} {{ traffic.usedDisplay }}
-        </span>
-      </template>
-      <div data-testid="traffic-analysis-breakdown-panel">
-        <TrafficBreakdownTable :tabs="traffic.breakdownTabs" :clickable="true" @click-row="openTrend" />
-      </div>
-    </SectionCard>
+      <SectionCard
+        v-if="!traffic.summaryFailed"
+        ref="breakdownRef"
+        tabindex="-1"
+        :title="t('agents.detail.traffic.breakdownTitle')"
+        heading-tag="h2"
+        data-testid="traffic-analysis-section-breakdown"
+      >
+        <template #title>
+          {{ t('agents.detail.traffic.breakdownTitle') }}
+          <InfoTip :content="t('agents.detail.traffic.breakdownDesc')" />
+        </template>
+        <template v-if="!traffic.summaryLoading" #actions>
+          <span class="agent-traffic__context" data-testid="traffic-analysis-context">
+            {{ t('agents.detail.traffic.analysisTotalLabel') }} {{ traffic.usedDisplay }}
+          </span>
+        </template>
+        <div data-testid="traffic-analysis-breakdown-panel">
+          <TrafficBreakdownTable :tabs="traffic.breakdownTabs" :clickable="true" @click-row="openTrend" />
+        </div>
+      </SectionCard>
+    </div>
 
     <details
       ref="policyRef"
@@ -280,7 +282,34 @@ defineExpose({ scrollTo })
 <style scoped>
 .agent-traffic {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-5);
+}
+
+.agent-traffic__surface {
+  display: grid;
+  gap: var(--space-5);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+  padding: clamp(1.25rem, 2.2vw, 1.5rem);
+  min-width: 0;
+}
+
+.agent-traffic__surface > :deep(.section-block) {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  gap: var(--space-3-5);
+}
+
+.agent-traffic__surface > :deep(.section-block + .section-block) {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.agent-traffic__surface :deep(.section-block__header) {
+  align-items: center;
 }
 
 .agent-traffic__granularity {
@@ -296,14 +325,14 @@ defineExpose({ scrollTo })
   min-height: 1.75rem;
   padding: 0 var(--space-2-5);
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .traffic-trend__mode:hover {
@@ -317,8 +346,9 @@ defineExpose({ scrollTo })
 
 .traffic-trend__mode--active {
   background: var(--color-bg-surface);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-xs);
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
 .agent-traffic__chart {
@@ -333,7 +363,7 @@ defineExpose({ scrollTo })
 
 .agent-traffic__context {
   margin-left: auto;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
@@ -354,7 +384,7 @@ defineExpose({ scrollTo })
   padding: var(--space-4) var(--space-5);
   list-style: none;
   cursor: pointer;
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   border-radius: inherit;
@@ -368,7 +398,7 @@ defineExpose({ scrollTo })
 .agent-traffic__policy,
 .agent-traffic__history { padding: 0 var(--space-5) var(--space-5); }
 .agent-traffic__history { padding-top: var(--space-5); border-top: 1px solid var(--color-border-subtle); }
-.agent-traffic__history h2 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
+.agent-traffic__history h2 { margin: 0 0 var(--space-3); font-size: var(--text-base); }
 .agent-traffic__management > p { padding: var(--space-4); }
 
 @media (pointer: coarse) {
@@ -376,6 +406,7 @@ defineExpose({ scrollTo })
 }
 
 @media (max-width: 640px) {
+  .agent-traffic__surface { padding: var(--space-4); }
   .agent-traffic__toggle,
   .agent-traffic__policy,
   .agent-traffic__history { padding-inline: var(--space-4); }

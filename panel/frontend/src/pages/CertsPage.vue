@@ -790,7 +790,7 @@ async function confirmBulkDelete() {
 .cert-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 @media (min-width: 1280px) {

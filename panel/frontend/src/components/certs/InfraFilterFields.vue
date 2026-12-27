@@ -137,20 +137,20 @@ function emitValue(field, value) {
 <style scoped>
 .infra-filter-fields {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-3-5);
 }
 
 .infra-filter-fields__group {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 
 .infra-filter-fields__label {
   margin: 0;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
 }
 
 .infra-filter-fields__segments {
@@ -172,7 +172,7 @@ function emitValue(field, value) {
   height: 1.875rem;
   padding: 0 var(--space-2-5);
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font: inherit;
@@ -189,7 +189,7 @@ function emitValue(field, value) {
 
 .infra-filter-fields__option--active,
 .infra-filter-fields__option--active:hover {
-  background: var(--color-primary-100);
+  background: var(--color-primary-50);
   color: var(--color-primary);
 }
 

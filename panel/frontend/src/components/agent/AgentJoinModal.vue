@@ -157,7 +157,7 @@
           <span class="join-token__body">
             <span class="join-token__title">
               {{ t('agents.join.oneTimeTitle') }}
-              <BaseBadge tone="primary" size="sm">{{ t('agents.join.oneTimeDefaultBadge') }}</BaseBadge>
+              <BaseBadge tone="neutral" size="sm">{{ t('agents.join.oneTimeDefaultBadge') }}</BaseBadge>
               <InfoTip :content="t('agents.join.oneTimeDesc')" />
             </span>
           </span>
@@ -641,11 +641,11 @@ function onSnippetError(err) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-2-5) var(--space-3);
+  padding: 0 0 var(--space-3);
   list-style: none;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-subtle);
+  border: 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: transparent;
 }
 
 .join-rail__step {
@@ -662,12 +662,12 @@ function onSnippetError(err) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.375rem;
+  height: 1.375rem;
   flex-shrink: 0;
+  border: 0;
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
@@ -680,9 +680,8 @@ function onSnippetError(err) {
 }
 
 .join-rail__step--active .join-rail__num {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-on-primary);
+  background: var(--color-primary-100);
+  color: var(--color-primary);
 }
 
 .join-rail__step--done {
@@ -690,7 +689,6 @@ function onSnippetError(err) {
 }
 
 .join-rail__step--done .join-rail__num {
-  border-color: var(--color-success-border);
   background: var(--color-success-soft);
   color: var(--color-success-text, var(--color-success));
 }
@@ -711,8 +709,8 @@ function onSnippetError(err) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--color-border-subtle);
+  padding: 2px;
+  border: 0;
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
@@ -722,17 +720,17 @@ function onSnippetError(err) {
   align-items: center;
   justify-content: center;
   gap: var(--space-1-5);
-  min-height: 2.25rem;
+  min-height: 2.125rem;
   padding: 0 var(--space-3);
   border: 0;
-  border-radius: calc(var(--radius-control) - 3px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .join-platform:hover {
@@ -746,8 +744,9 @@ function onSnippetError(err) {
 
 .join-platform--active {
   background: var(--color-bg-surface);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-xs);
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
 .join-callout-text {
@@ -760,7 +759,7 @@ function onSnippetError(err) {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-3-5);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border-subtle));
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-primary-50);
 }
@@ -815,19 +814,18 @@ function onSnippetError(err) {
 }
 
 .join-command-card {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-3-5);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
   overflow-x: auto;
 }
 
 .join-command-card--loading {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 30%, transparent);
+  background: var(--color-bg-subtle);
 }
 
 .join-command-card--unavailable {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-danger) 30%, transparent);
+  background: var(--color-danger-50);
 }
 
 .join-command-line {
@@ -851,13 +849,14 @@ function onSnippetError(err) {
 }
 
 .join-token {
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: transparent;
 }
 
 .join-token--active {
-  background: var(--color-primary-50);
+  background: transparent;
 }
 
 .join-token__toggle {
@@ -887,7 +886,7 @@ function onSnippetError(err) {
   gap: var(--space-1-5);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
 }
 
 .join-status {
@@ -895,14 +894,14 @@ function onSnippetError(err) {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
   line-height: 1.45;
 }
 
 .join-status__dot {
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
   flex-shrink: 0;
   border-radius: var(--radius-full);
   background: var(--color-text-tertiary);
@@ -920,7 +919,7 @@ function onSnippetError(err) {
 .join-status--ok .join-status__dot { background: var(--color-success); }
 .join-status--loading .join-status__dot {
   background: var(--color-primary);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-primary) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 .join-status--error { color: var(--color-danger-text, var(--color-danger)); }
 .join-status--error .join-status__dot { background: var(--color-danger); }
@@ -943,12 +942,12 @@ function onSnippetError(err) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.375rem;
-  height: 1.375rem;
+  width: 1.25rem;
+  height: 1.25rem;
   flex-shrink: 0;
   border-radius: var(--radius-full);
-  background: var(--color-primary-100);
-  color: var(--color-primary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
 }
@@ -956,7 +955,7 @@ function onSnippetError(err) {
 .join-steps__text {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .join-mode-list {
@@ -969,10 +968,11 @@ function onSnippetError(err) {
 }
 
 .join-offline {
-  padding: var(--space-2-5) var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  padding: var(--space-2-5) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  background: transparent;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }
@@ -981,14 +981,19 @@ function onSnippetError(err) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  color: var(--color-text-primary);
+  color: var(--color-text-secondary);
   font-weight: var(--font-medium);
   cursor: pointer;
+}
+
+.join-offline__summary:hover {
+  color: var(--color-text-primary);
 }
 
 .join-offline__body {
   margin: var(--space-2) 0 0;
   line-height: 1.55;
+  color: var(--color-text-tertiary);
 }
 
 @keyframes join-spin {

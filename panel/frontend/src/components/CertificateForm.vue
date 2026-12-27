@@ -573,10 +573,27 @@ async function handleSubmit() {
   white-space: normal;
 }
 
+.cert-form :deep(.info-tip__trigger) {
+  width: 1.125rem;
+  height: 1.125rem;
+  opacity: 0.34;
+}
+
+.cert-form .form-group:hover :deep(.info-tip__trigger),
+.cert-form .form-group:focus-within :deep(.info-tip__trigger) {
+  opacity: 0.72;
+}
+
+.cert-form :deep(.info-tip__trigger:hover),
+.cert-form :deep(.info-tip__trigger:focus-visible),
+.cert-form :deep(.info-tip__trigger--open) {
+  opacity: 1;
+}
+
 .cert-form__note {
   margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
   line-height: 1.5;
 }
 
@@ -601,6 +618,10 @@ async function handleSubmit() {
   font-weight: var(--font-medium);
   color: var(--color-primary);
   cursor: pointer;
+}
+
+.cert-form__footer {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 @media (max-width: 640px) {
