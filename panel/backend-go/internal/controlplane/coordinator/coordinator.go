@@ -40,7 +40,7 @@ type Repository interface {
 	StartAgentRevisionAttempt(context.Context, storage.CoordinatorStartRequest) (storage.CoordinatorStartResult, error)
 	FailAgentRevisionAttempt(context.Context, storage.CoordinatorFailureRequest) (storage.CoordinatorFailureResult, error)
 	ApplyAgentRevisionAttempt(context.Context, storage.CoordinatorApplyRequest) (storage.CoordinatorApplyResult, error)
-	CompleteCoordinatorDrain(context.Context, storage.CoordinatorDrainRequest) (storage.AgentRevisionRow, error)
+	CompleteCoordinatorDrain(context.Context, storage.CoordinatorDrainRequest) (storage.CoordinatorDrainResult, error)
 	ReconcileCoordinatorAgent(context.Context, storage.CoordinatorReconcileRequest) (storage.CoordinatorReconcileResult, error)
 	ListCoordinatorAgentIDs(context.Context) ([]string, error)
 	RetryCoordinatorRevision(context.Context, string, int64, time.Time) (storage.AgentRevisionRow, error)
@@ -186,7 +186,7 @@ type DrainReport struct {
 	ForceReason  string
 }
 
-func (c *Coordinator) drained(ctx context.Context, report DrainReport) (storage.AgentRevisionRow, error) {
+func (c *Coordinator) drained(ctx context.Context, report DrainReport) (storage.CoordinatorDrainResult, error) {
 	lease := storage.CoordinatorLease(report.Lease)
 	return c.repository.CompleteCoordinatorDrain(ctx, storage.CoordinatorDrainRequest{
 		AgentID: lease.AgentID, GenerationID: report.GenerationID, Lease: lease,

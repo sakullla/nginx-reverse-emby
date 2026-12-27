@@ -33,6 +33,30 @@ func agentIDs(agents []AgentSummary) string {
 	return strings.Join(ids, ",")
 }
 
+func TestAcknowledgementFailureDoesNotUndoAppliedService(t *testing.T) {
+	const message = "revision request /api/agent-revisions/731/report failed: 404 Not Found: revision coordinator record not found"
+	a := AgentSummary{ID: "edge", Status: "online", DesiredRevision: 731, CurrentRevision: 731,
+		LastApplyRevision: 731, LastApplyStatus: "error", LastApplyMessage: message, Capabilities: []string{serviceSnapshotV2Capability}}
+	facts := &serviceFacts{agents: map[string]AgentSummary{"edge": a}}
+	if got := serviceNode(facts, a.ID, 731); got.State != ServiceNodeApplied || AgentListStatus(a) != AgentListStatusOnline {
+		t.Fatalf("already active config was reported failed: %+v", got)
+	}
+	if got := serviceNode(facts, a.ID, 732); got.State != ServiceNodePending {
+		t.Fatalf("unapplied service: %+v", got)
+	}
+	a.LastApplyMessage = message + "\napply failed: address already in use"
+	facts.agents[a.ID] = a
+	if got := serviceNode(facts, a.ID, 731); got.State != ServiceNodeFailed || AgentListStatus(a) != AgentListStatusFailed {
+		t.Fatalf("lost real apply failure: %+v", got)
+	}
+	a.CurrentRevision = 730
+	a.LastApplyMessage = message
+	facts.agents[a.ID] = a
+	if got := serviceNode(facts, a.ID, 731); got.State != ServiceNodeFailed || AgentListStatus(a) != AgentListStatusFailed {
+		t.Fatalf("unconfirmed revision was treated as active: %+v", got)
+	}
+}
+
 func TestAgentListStatusFollowsPanelSemantics(t *testing.T) {
 	for _, tc := range []struct {
 		agent AgentSummary

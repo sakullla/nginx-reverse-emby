@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,6 +142,13 @@ type CoordinatorDrainRequest struct {
 	Forced       bool
 	ForceReason  string
 	Now          time.Time
+}
+
+type CoordinatorDrainResult struct {
+	AgentRevisionRow
+	// OutsideHistory acknowledges a superseded receipt without changing
+	// generation, operation or plugin state.
+	OutsideHistory bool
 }
 
 type CoordinatorActionIdempotency struct {
@@ -698,7 +707,7 @@ func (s *GormStore) ApplyAgentRevisionAttempt(ctx context.Context, request Coord
 	return result, err
 }
 
-func (s *GormStore) CompleteCoordinatorDrain(ctx context.Context, request CoordinatorDrainRequest) (AgentRevisionRow, error) {
+func (s *GormStore) CompleteCoordinatorDrain(ctx context.Context, request CoordinatorDrainRequest) (CoordinatorDrainResult, error) {
 	request.AgentID = strings.TrimSpace(request.AgentID)
 	request.GenerationID = strings.TrimSpace(request.GenerationID)
 	request.Now = coordinatorTime(request.Now)
@@ -706,17 +715,22 @@ func (s *GormStore) CompleteCoordinatorDrain(ctx context.Context, request Coordi
 	request.Lease.LeaseID = strings.TrimSpace(request.Lease.LeaseID)
 	if request.Lease.AgentID == "" || request.Lease.Revision <= 0 || request.Lease.RetryCycle < 0 ||
 		request.Lease.Attempt <= 0 || request.Lease.LeaseID == "" {
-		return AgentRevisionRow{}, coordinatorLeaseConflict("drain lease identity is incomplete")
+		return CoordinatorDrainResult{}, coordinatorLeaseConflict("drain lease identity is incomplete")
 	}
 	if request.AgentID == "" {
 		request.AgentID = request.Lease.AgentID
 	}
 	if request.AgentID == "" || request.GenerationID == "" {
-		return AgentRevisionRow{}, fmt.Errorf("agent id and generation id are required")
+		return CoordinatorDrainResult{}, fmt.Errorf("agent id and generation id are required")
 	}
-	var result AgentRevisionRow
+	var result CoordinatorDrainResult
 	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
 		pointer, err := lockCoordinatorPointer(tx, request.AgentID)
+		if err != nil {
+			return err
+		}
+
+		result.AgentRevisionRow, err = loadDrainLeaseRevisionTx(tx, pointer, request)
 		if err != nil {
 			return err
 		}
@@ -724,21 +738,33 @@ func (s *GormStore) CompleteCoordinatorDrain(ctx context.Context, request Coordi
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("agent_id = ? AND generation_id = ?", request.AgentID, request.GenerationID).
 			First(&generation).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			outside, err := drainOutsideHistoryTx(tx, request)
+			if err != nil {
+				return err
+			}
+			if !outside {
 				return fmt.Errorf("%w: generation %q", ErrCoordinatorNotFound, request.GenerationID)
 			}
-			return err
+			result.OutsideHistory = true
+			return nil
 		}
-		expired, err := validateCoordinatorDrainLeaseTx(tx, pointer, generation, request)
-		if err != nil {
-			return err
+		if generation.Revision >= request.Lease.Revision {
+			return coordinatorLeaseConflict("generation %q is not a predecessor for revision %d", generation.GenerationID, request.Lease.Revision)
 		}
 		if generation.State == AgentRevisionDrainStateDrained || generation.State == AgentRevisionDrainStateForced {
-			return tx.Where("agent_id = ? AND revision = ?", request.AgentID, pointer.AppliedRevision).First(&result).Error
+			return nil
 		}
 		if generation.State != GenerationStateDraining {
-			return coordinatorStateConflict("generation %q is in state %q", request.GenerationID, generation.State)
+			return coordinatorLeaseConflict("generation %q is not a draining predecessor for revision %d", generation.GenerationID, request.Lease.Revision)
 		}
+		drainDeadline := CoordinatorDrainDeadline(*result.AppliedAt, result.DrainTimeoutSeconds)
+		if drainDeadline.IsZero() {
+			return coordinatorLeaseConflict("drain timeout is invalid")
+		}
+		expired := !request.Now.Before(drainDeadline)
 		forced := request.Forced || expired
 		forceReason := strings.TrimSpace(request.ForceReason)
 		if expired {
@@ -762,11 +788,6 @@ func (s *GormStore) CompleteCoordinatorDrain(ctx context.Context, request Coordi
 			Count(&remaining).Error; err != nil {
 			return err
 		}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("agent_id = ? AND revision = ?", request.AgentID, pointer.AppliedRevision).
-			First(&result).Error; err != nil {
-			return err
-		}
 		if remaining == 0 {
 			aggregateState := state
 			if aggregateState != AgentRevisionDrainStateForced && result.AppliedAt != nil {
@@ -788,7 +809,7 @@ func (s *GormStore) CompleteCoordinatorDrain(ctx context.Context, request Coordi
 				return err
 			}
 		}
-		return appendCoordinatorEventTx(tx, result, "generation_"+state, request.Now, map[string]any{
+		return appendCoordinatorEventTx(tx, result.AgentRevisionRow, "generation_"+state, request.Now, map[string]any{
 			"generation_id": request.GenerationID, "forced": forced,
 			"force_reason": forceReason,
 		})
@@ -796,19 +817,40 @@ func (s *GormStore) CompleteCoordinatorDrain(ctx context.Context, request Coordi
 	return result, err
 }
 
-func validateCoordinatorDrainLeaseTx(
+// Remote agents persist terminal receipts until they receive an acknowledgement.
+// Revision pruning removes the corresponding generations, but protects all
+// active/draining revisions. Only an Agent protocol ID strictly older than the
+// retained history can be acknowledged without a row. Unknown IDs inside that
+// history (including gaps) still signal a real inconsistency.
+var remoteDrainGeneration = regexp.MustCompile("^generation-([1-9][0-9]{0,18})-[0-9a-f]{16}$")
+
+func drainOutsideHistoryTx(tx *gorm.DB, request CoordinatorDrainRequest) (bool, error) {
+	match := remoteDrainGeneration.FindStringSubmatch(request.GenerationID)
+	if match == nil {
+		return false, nil
+	}
+	revision, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil || revision >= request.Lease.Revision {
+		return false, nil
+	}
+	var oldest AgentRevisionRow
+	err = tx.Select("revision").Where("agent_id = ?", request.AgentID).
+		Order("revision ASC").Take(&oldest).Error
+	return err == nil && revision < oldest.Revision, err
+}
+
+func loadDrainLeaseRevisionTx(
 	tx *gorm.DB,
 	pointer AgentRevisionPointerRow,
-	generation AgentGenerationRow,
 	request CoordinatorDrainRequest,
-) (bool, error) {
+) (AgentRevisionRow, error) {
 	lease := request.Lease
 	if lease.AgentID == "" || lease.AgentID != request.AgentID || lease.Revision <= 0 ||
 		lease.RetryCycle < 0 || lease.Attempt <= 0 || lease.LeaseID == "" {
-		return false, coordinatorLeaseConflict("drain lease identity is incomplete")
+		return AgentRevisionRow{}, coordinatorLeaseConflict("drain lease identity is incomplete")
 	}
 	if pointer.AppliedRevision != lease.Revision {
-		return false, coordinatorLeaseConflict("revision %d is no longer the current applied revision %d", lease.Revision, pointer.AppliedRevision)
+		return AgentRevisionRow{}, coordinatorLeaseConflict("revision %d is no longer the current applied revision %d", lease.Revision, pointer.AppliedRevision)
 	}
 
 	var revision AgentRevisionRow
@@ -816,13 +858,13 @@ func validateCoordinatorDrainLeaseTx(
 		Where("agent_id = ? AND revision = ?", lease.AgentID, lease.Revision).
 		First(&revision).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, coordinatorLeaseConflict("drain revision %d is not available", lease.Revision)
+			return AgentRevisionRow{}, coordinatorLeaseConflict("drain revision %d is not available", lease.Revision)
 		}
-		return false, err
+		return AgentRevisionRow{}, err
 	}
 	if revision.State != AgentRevisionStateApplied || revision.RetryCycle != lease.RetryCycle ||
 		revision.AttemptCount != lease.Attempt || revision.AppliedAt == nil {
-		return false, coordinatorLeaseConflict("drain lease is not the current applied attempt")
+		return AgentRevisionRow{}, coordinatorLeaseConflict("drain lease is not the current applied attempt")
 	}
 
 	var attempt AgentRevisionAttemptRow
@@ -830,27 +872,14 @@ func validateCoordinatorDrainLeaseTx(
 		Where("agent_id = ? AND revision = ? AND retry_cycle = ? AND attempt = ?", lease.AgentID, lease.Revision, lease.RetryCycle, lease.Attempt).
 		First(&attempt).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, coordinatorLeaseConflict("drain attempt is not available")
+			return AgentRevisionRow{}, coordinatorLeaseConflict("drain attempt is not available")
 		}
-		return false, err
+		return AgentRevisionRow{}, err
 	}
 	if attempt.State != AgentRevisionAttemptStateApplied || !coordinatorLeaseIDEqual(attempt.LeaseID, lease.LeaseID) {
-		return false, coordinatorLeaseConflict("drain lease is not the current applied attempt")
+		return AgentRevisionRow{}, coordinatorLeaseConflict("drain lease is not the current applied attempt")
 	}
-	if generation.Revision >= lease.Revision {
-		return false, coordinatorLeaseConflict("generation %q is not a predecessor for revision %d", generation.GenerationID, lease.Revision)
-	}
-	if generation.State == AgentRevisionDrainStateDrained || generation.State == AgentRevisionDrainStateForced {
-		return false, nil
-	}
-	if generation.State != GenerationStateDraining {
-		return false, coordinatorLeaseConflict("generation %q is not a draining predecessor for revision %d", generation.GenerationID, lease.Revision)
-	}
-	drainDeadline := CoordinatorDrainDeadline(*revision.AppliedAt, revision.DrainTimeoutSeconds)
-	if drainDeadline.IsZero() {
-		return false, coordinatorLeaseConflict("drain timeout is invalid")
-	}
-	return !request.Now.Before(drainDeadline), nil
+	return revision, nil
 }
 
 func coordinatorLeaseIDEqual(left, right string) bool {

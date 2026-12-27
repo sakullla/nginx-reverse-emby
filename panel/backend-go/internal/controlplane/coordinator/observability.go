@@ -48,11 +48,13 @@ func (c *Coordinator) Applied(ctx context.Context, report AppliedReport) (Applie
 	return result, err
 }
 
-func (c *Coordinator) Drained(ctx context.Context, report DrainReport) (storage.AgentRevisionRow, error) {
+func (c *Coordinator) Drained(ctx context.Context, report DrainReport) (storage.CoordinatorDrainResult, error) {
 	started := time.Now()
 	result, err := c.drained(ctx, report)
 	outcome := "drained"
-	if report.Forced {
+	if result.OutsideHistory {
+		outcome = "outside_history"
+	} else if report.Forced {
 		outcome = "forced"
 	}
 	if err != nil {

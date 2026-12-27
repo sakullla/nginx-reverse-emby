@@ -44,6 +44,23 @@ type attentionCertGroup struct {
 	Items []attentionCertItem `json:"items"`
 }
 
+// Use the destination page's status filter so every counted node is reachable.
+func dashboardAgentAttention(agents []service.AgentSummary) (attentionAgentGroup, attentionAgentGroup) {
+	offline := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
+	syncFailed := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
+	for _, agent := range agents {
+		switch service.AgentListStatus(agent) {
+		case service.AgentListStatusOffline:
+			offline.AgentIDs = append(offline.AgentIDs, agent.ID)
+		case service.AgentListStatusFailed:
+			syncFailed.AgentIDs = append(syncFailed.AgentIDs, agent.ID)
+		}
+	}
+	offline.Count = len(offline.AgentIDs)
+	syncFailed.Count = len(syncFailed.AgentIDs)
+	return offline, syncFailed
+}
+
 func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
@@ -67,25 +84,7 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 		r = r.WithContext(service.WithVisibleTrafficAgents(r.Context(), agentIDs))
 	}
 
-	offline := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
-	syncFailed := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
-	for _, agent := range agents {
-		if agent.Status != "online" {
-			offline.AgentIDs = append(offline.AgentIDs, agent.ID)
-			continue
-		}
-		applyFailed := agent.LastApplyStatus != "" && agent.LastApplyStatus != "success"
-		if !applyFailed {
-			continue
-		}
-		// 与前端 getAgentSyncStatus 一致:落后于目标版本且尚未尝试应用到该版本时算 pending,不算失败
-		if agent.DesiredRevision > agent.CurrentRevision && agent.LastApplyRevision < agent.DesiredRevision {
-			continue
-		}
-		syncFailed.AgentIDs = append(syncFailed.AgentIDs, agent.ID)
-	}
-	offline.Count = len(offline.AgentIDs)
-	syncFailed.Count = len(syncFailed.AgentIDs)
+	offline, syncFailed := dashboardAgentAttention(agents)
 
 	blocked := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
 	if d.Config.TrafficStatsEnabled {

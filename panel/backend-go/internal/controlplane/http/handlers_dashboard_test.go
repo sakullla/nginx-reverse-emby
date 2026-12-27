@@ -53,3 +53,21 @@ func TestAttentionCertificateExpiryKeepsDefaultWindowForOtherCertificates(t *tes
 		})
 	}
 }
+
+func TestDashboardAttentionLinksMatchAgentFilter(t *testing.T) {
+	t.Parallel()
+	agents := []service.AgentSummary{
+		{ID: "ack", Status: "online", DesiredRevision: 731, CurrentRevision: 731, LastApplyRevision: 731, LastApplyStatus: "error", LastApplyMessage: "revision request /api/agent-revisions/731/report failed: 404 Not Found"},
+		{ID: "pending", Status: "online", DesiredRevision: 4, CurrentRevision: 3, LastApplyRevision: 3, LastApplyStatus: "error"},
+		{ID: "failed", Status: "online", DesiredRevision: 4, CurrentRevision: 3, LastApplyRevision: 4, LastApplyStatus: "error"},
+		{ID: "offline", Status: "offline", LastApplyStatus: "error"},
+	}
+	offline, failed := dashboardAgentAttention(agents)
+	if offline.Count != 1 || offline.AgentIDs[0] != "offline" || failed.Count != 1 || failed.AgentIDs[0] != "failed" {
+		t.Fatalf("offline=%+v failed=%+v", offline, failed)
+	}
+	filtered := service.FilterAgentList(agents, service.AgentListQuery{Status: "failed"})
+	if filtered.Total != failed.Count || filtered.Agents[0].ID != failed.AgentIDs[0] {
+		t.Fatalf("linked nodes differ from attention group: %+v", filtered)
+	}
+}

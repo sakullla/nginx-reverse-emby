@@ -170,7 +170,7 @@ func normalizedMetricName(name string) string {
 
 func normalizedOutcome(outcome string) string {
 	switch strings.ToLower(strings.TrimSpace(outcome)) {
-	case "queued", "started", "applied", "drained", "forced", "succeeded", "failed", "rejected", "noop":
+	case "queued", "started", "applied", "drained", "forced", "outside_history", "succeeded", "failed", "rejected", "noop":
 		return strings.ToLower(strings.TrimSpace(outcome))
 	default:
 		return "unknown"

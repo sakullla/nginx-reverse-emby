@@ -833,6 +833,9 @@ func (s *RevisionAPI) ReportRemoteRevision(ctx context.Context, agentID string, 
 		if err != nil {
 			return AgentRevisionStatus{}, err
 		}
+		if row.OutsideHistory {
+			return s.GetAgentRevisionStatus(ctx, agentID, row.Revision)
+		}
 		if err := s.reconcilePluginRevisionReport(ctx, agentID, input, "drained"); err != nil {
 			return AgentRevisionStatus{}, err
 		}

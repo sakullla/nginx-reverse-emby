@@ -18,6 +18,18 @@ describe('revision report ACK failures', () => {
     expect(getAgentSyncStatus(agent)).toBe('online')
   })
 
+  it('keeps runtime errors joined to receipt errors visible', () => {
+    const agent = {
+      status: 'online',
+      current_revision: 478,
+      last_apply_revision: 478,
+      last_apply_status: 'error',
+      last_apply_message: reportAckFailure + '\napply failed: address already in use'
+    }
+    expect(getAgentStatus(agent)).toBe('failed')
+    expect(getAgentSyncStatus(agent)).toBe('failed')
+  })
+
   it('still marks a real apply failure as failed', () => {
     const agent = {
       status: 'online',

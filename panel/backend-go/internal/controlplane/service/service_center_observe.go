@@ -371,7 +371,8 @@ func serviceRevisionApplied(agent AgentSummary, revision int) bool {
 		return true
 	}
 	status := strings.ToLower(strings.TrimSpace(agent.LastApplyStatus))
-	if status != "success" && status != "applied" {
+	if status != "success" && status != "applied" &&
+		!agentReportOnlyFailure(agent.LastApplyMessage, agent.CurrentRevision, agent.LastApplyRevision) {
 		return false
 	}
 	return agent.LastApplyRevision > 0 && revision <= agent.LastApplyRevision

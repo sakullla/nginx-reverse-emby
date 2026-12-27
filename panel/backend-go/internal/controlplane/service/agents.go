@@ -3043,11 +3043,16 @@ func agentListApplyFailed(agent AgentSummary, current, lastApply int) bool {
 	if status == "" || status == "success" {
 		return false
 	}
-	message := strings.ToLower(agent.LastApplyMessage)
-	if strings.Contains(message, "/api/agent-revisions/") && strings.Contains(message, "/report failed") && lastApply <= current {
-		return false
-	}
-	return true
+	return !agentReportOnlyFailure(agent.LastApplyMessage, current, lastApply)
+}
+
+// A failed receipt for an already running revision is not an apply failure.
+// Joined errors may carry an independent runtime failure and must stay visible.
+func agentReportOnlyFailure(message string, current, lastApply int) bool {
+	message = strings.ToLower(strings.TrimSpace(message))
+	return current > 0 && lastApply <= current && !strings.ContainsAny(message, "\r\n") &&
+		(strings.HasPrefix(message, "revision request /api/agent-revisions/") || strings.HasPrefix(message, "post /api/agent-revisions/")) &&
+		strings.Contains(message, "/report failed")
 }
 
 func agentMatchesListStatus(agent AgentSummary, status string) bool {
