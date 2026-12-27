@@ -263,3 +263,47 @@ func fixturePolicyStage(instanceID string, kind model.PolicyKind, artifactPath, 
 		FailurePolicy:  model.PolicyFailurePolicy{OnError: "fail-closed", OnBudget: "fail-closed", Restart: "never", CoreFallback: "preserve"},
 	}
 }
+
+func TestGenerationFactorySeparatesWAFStagesOfOneInstance(t *testing.T) {
+	runtime, err := NewRuntime(t.Context(), RuntimeOptions{MaxMemoryPages: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	path, digest := writePolicyFixture(t)
+	web := fixturePolicyStage("waf-default", model.PolicyKindWAF, path, digest)
+	web.PluginID, web.PolicyID = "waf", web.InstanceID
+	web.ResourceBudget.TimeoutMS = 20
+	ip := model.ClonePolicyStage(web)
+	ip.Kind = model.PolicyKindIP
+	ip.ExtensionPoints = []string{policy.ExtensionHTTP, policy.ExtensionL4}
+	mode := pluginsdk.PolicyModeObserve
+	ip.PolicySettings = &pluginsdk.PolicySettingsSnapshot{Version: pluginsdk.PolicySettingsVersion{Revision: 1, InstanceVersion: 1}, Settings: pluginsdk.PolicyModeSettings{Handling: pluginsdk.PolicyModeHandlingRaw, DefaultMode: &mode}}
+	spec := policy.GenerationSpec{ID: "compat-generation-1", RequiredPolicyIDs: []string{"effective"}, Policies: []model.PluginPolicy{
+		{ID: "web", Revision: 1, Stages: []model.PolicyStage{web}},
+		{ID: "ip", Revision: 1, Stages: []model.PolicyStage{ip}},
+		{ID: "effective", Revision: 1, Stages: []model.PolicyStage{ip, web}},
+	}}
+	active, err := (GenerationFactory{Runtime: runtime}).PrepareGeneration(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := active.(*PolicyGeneration)
+	t.Cleanup(func() { _ = generation.Close(context.Background()) })
+	if len(generation.stages) != 2 {
+		t.Fatalf("prepared %d stages", len(generation.stages))
+	}
+	for _, stage := range []model.PolicyStage{ip, web} {
+		req := policy.ModuleRequest{GenerationID: spec.ID, PolicyID: stage.PolicyID, InstanceID: stage.InstanceID, PolicyKind: stage.Kind, RequestID: "request-1", ExtensionPoint: policy.ExtensionL4, Host: &testPolicyHost{}, Budget: stage.ResourceBudget, Payload: []byte("input")}
+		if stage.Kind == model.PolicyKindWAF {
+			if _, err := generation.Evaluate(t.Context(), req); err == nil {
+				t.Fatal("HTTP stage admitted L4")
+			}
+		}
+		req.ExtensionPoint = policy.ExtensionHTTP
+		result, err := generation.Evaluate(t.Context(), req)
+		if err != nil || result.Action != policy.ActionAllow {
+			t.Fatalf("%s stage result=%+v err=%v", stage.Kind, result, err)
+		}
+	}
+}

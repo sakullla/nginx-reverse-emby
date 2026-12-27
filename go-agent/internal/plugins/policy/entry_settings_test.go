@@ -170,3 +170,86 @@ func TestLegacyWAFOverlayDoesNotReachOtherStages(t *testing.T) {
 		t.Fatal("WAF admitted at L4")
 	}
 }
+
+func TestWAFStagesShareIdentityAndPreserveIPDisposition(t *testing.T) {
+	for _, mode := range []sdk.PolicyMode{sdk.PolicyModeObserve, sdk.PolicyModeEnforce} {
+		t.Run(string(mode), func(t *testing.T) {
+			web := testPolicy("web", model.PolicyKindWAF).Stages[0]
+			web.PluginID, web.InstanceID, web.PolicyID = "waf", "waf-default", "waf-default"
+			web.GrantedScopes = append(web.GrantedScopes, "event.emit")
+			ip := model.ClonePolicyStage(web)
+			ip.Kind = model.PolicyKindIP
+			ip.ExtensionPoints = []string{ExtensionHTTP, ExtensionL4}
+			ip.PolicySettings = typedSettings(mode, sdk.PolicyModeHandlingRaw)
+			ip.Config = json.RawMessage(`{"schema":"sakullla.ip-policy/v1"}`)
+			definitions := []model.PluginPolicy{
+				{ID: "web", Revision: 1, Stages: []model.PolicyStage{web}},
+				{ID: "ip", Revision: 1, Stages: []model.PolicyStage{ip}},
+				{ID: "both", Revision: 1, Stages: []model.PolicyStage{ip, web}},
+			}
+			module := &scriptedModule{
+				responses: map[model.PolicyKind]ModuleResponse{model.PolicyKindIP: {Action: ActionDeny}, model.PolicyKindWAF: {Action: ActionDeny}},
+				inspect: func(request ModuleRequest) {
+					if request.PolicyKind == model.PolicyKindIP {
+						if err := request.Host.EmitEvent(t.Context(), sdk.PolicySecurityEvent{Code: sdk.PolicySecurityEventCodeIPRuleMatch, Action: sdk.PolicySecurityEventActionDeny, RuleIndex: 1}); err != nil {
+							t.Fatal(err)
+						}
+					}
+				},
+			}
+			evaluator, err := NewGenerationEvaluator("generation", definitions, module, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evaluator.eventOutbox = NewPolicyEventOutbox(8)
+			result := evaluator.Evaluate(t.Context(), &model.PolicyRef{ID: "both"}, testInput(t, ExtensionHTTP, nil, testCompleteBody(t, nil)))
+			wantStage, wantDisposition := model.PolicyKindIP, "deny"
+			if mode == sdk.PolicyModeObserve {
+				wantStage, wantDisposition = model.PolicyKindWAF, "observe"
+			}
+			if result.Action != ActionDeny || result.Stage != wantStage || result.Observed != (mode == sdk.PolicyModeObserve) {
+				t.Fatalf("HTTP decision=%+v", result)
+			}
+			events := evaluator.eventOutbox.Snapshot(8)
+			if len(events) != 1 || events[0].PluginID != "waf" || events[0].Action != "deny" || events[0].Disposition != wantDisposition {
+				t.Fatalf("unexpected IP audit %+v", events)
+			}
+			result = evaluator.Evaluate(t.Context(), &model.PolicyRef{ID: "ip"}, testInput(t, ExtensionL4, nil, testCompleteBody(t, nil)))
+			if (result.Action == ActionDeny) != (mode == sdk.PolicyModeEnforce) || result.Degraded {
+				t.Fatalf("L4 decision=%+v", result)
+			}
+		})
+	}
+}
+
+func TestSharedStageRequiresOneWAFPackageAndMatchingAuthorization(t *testing.T) {
+	web := testPolicy("web", model.PolicyKindWAF).Stages[0]
+	web.PluginID, web.PolicyID = "waf", web.InstanceID
+	for _, test := range []struct {
+		name   string
+		mutate func(*model.PolicyStage)
+	}{
+		{"different package", func(s *model.PolicyStage) { s.PackageDigest = "other" }},
+		{"different signer", func(s *model.PolicyStage) { s.SignerKeyID = "other" }},
+		{"different group", func(s *model.PolicyStage) { s.ResourceGroupID = "other" }},
+		{"different grant", func(s *model.PolicyStage) { s.GrantedScopes = nil }},
+		{"untyped", func(s *model.PolicyStage) { s.PolicySettings = nil }},
+		{"unrelated stage", func(s *model.PolicyStage) { s.Kind = model.PolicyKindRate }},
+		{"same kind conflict", func(s *model.PolicyStage) { s.Kind = model.PolicyKindWAF }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			index := make(StageDefinitions)
+			if _, err := index.Add(web); err != nil {
+				t.Fatal(err)
+			}
+			ip := model.ClonePolicyStage(web)
+			ip.Kind = model.PolicyKindIP
+			ip.ExtensionPoints = []string{ExtensionHTTP, ExtensionL4}
+			ip.PolicySettings = typedSettings(sdk.PolicyModeObserve, sdk.PolicyModeHandlingRaw)
+			test.mutate(&ip)
+			if _, err := index.Add(ip); err == nil {
+				t.Fatal("conflicting stage accepted")
+			}
+		})
+	}
+}

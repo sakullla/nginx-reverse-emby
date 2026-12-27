@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,20 +67,42 @@ func (s *Server) allowPolicyRequest(req *stdhttp.Request, rule model.HTTPRule) (
 	if err != nil {
 		return failed("source-unavailable")
 	}
-	body, err := prepareHTTPPolicyBodyWindow(req)
-	if err != nil {
-		return failed("invalid-result")
-	}
-	fields, err := httpPolicyFields(req)
-	if err != nil {
-		return failed("budget-exceeded")
-	}
-	input, err := policy.NewInput(policy.ExtensionHTTP, httpPolicyRequestID(req.Context()), metadata, fields, body)
-	if err != nil {
-		return failed("invalid-result")
-	}
-	decision := s.policyEvaluator.Evaluate(req.Context(), rule.PolicyRef, input.WithEntryID(strconv.Itoa(rule.ID)))
+	decision := policy.EvaluateHTTP(req.Context(), s.policyEvaluator, rule.PolicyRef, strconv.Itoa(rule.ID), httpPolicyRequestID(req.Context()), metadata,
+		func(bodyLimit int) (map[string][]byte, policy.BodyWindow, string) {
+			if bodyLimit == 0 {
+				// Only labels for an IP event. Headers and query strings are
+				// irrelevant to the trusted-source check and are not exposed.
+				body, _ := policy.NewBodyWindow(nil, false, policy.BodyLengthUnknown)
+				return ipEventFields(req), body, ""
+			}
+			fields, err := httpPolicyFields(req)
+			if err != nil {
+				return nil, policy.BodyWindow{}, "budget-exceeded"
+			}
+			body, err := prepareHTTPPolicyBodyWindow(req, bodyLimit)
+			if err != nil {
+				return nil, policy.BodyWindow{}, "invalid-result"
+			}
+			return fields, body, ""
+		})
 	return decision, decision.Action == policy.ActionAllow || decision.Action == policy.ActionObserve
+}
+
+func ipEventFields(req *stdhttp.Request) map[string][]byte {
+	fields := make(map[string][]byte, 3)
+	// Omit oversized diagnostic labels. They cannot change IP admission.
+	if len(req.Method) <= policy.MaxWAFHTTPMethodBytes {
+		fields[policy.FieldRequestMethod] = []byte(req.Method)
+	}
+	if len(req.Host) <= httpPolicyFieldValueBytes {
+		fields[policy.FieldRequestHost] = []byte(req.Host)
+	}
+	if req.URL != nil && len(req.URL.Path) <= httpPolicyFieldValueBytes {
+		if path := req.URL.EscapedPath(); len(path) <= httpPolicyFieldValueBytes {
+			fields[policy.FieldRequestPath] = []byte(path)
+		}
+	}
+	return fields
 }
 
 func httpPolicyMetadata(req *stdhttp.Request, network string, trustedProxyRanges []string) (policy.CanonicalMetadata, error) {
@@ -118,7 +139,7 @@ func httpPolicyMetadata(req *stdhttp.Request, network string, trustedProxyRanges
 	return policy.NewAuthenticatedMetadata(policy.SourceTrustedProxy, physicalPeer, canonicalSource)
 }
 
-func prepareHTTPPolicyBodyWindow(req *stdhttp.Request) (policy.BodyWindow, error) {
+func prepareHTTPPolicyBodyWindow(req *stdhttp.Request, bodyLimit int) (policy.BodyWindow, error) {
 	if req == nil || req.Body == nil || req.Body == stdhttp.NoBody {
 		return policy.NewBodyWindow(nil, true, policy.BodyNotSkipped)
 	}
@@ -127,40 +148,13 @@ func prepareHTTPPolicyBodyWindow(req *stdhttp.Request) (policy.BodyWindow, error
 	}
 
 	source := req.Body
-	limit := int64(httpPolicyBodyWindowBytes)
-	if req.ContentLength > 0 && req.ContentLength <= limit {
-		prefix, err := io.ReadAll(io.LimitReader(source, req.ContentLength))
-		if err != nil {
-			_ = source.Close()
-			return policy.BodyWindow{}, err
-		}
-		req.Body = &closeWrappedReader{
-			Reader: io.MultiReader(bytes.NewReader(prefix), source),
-			Closer: source,
-		}
-		return policy.NewBodyWindow(prefix, true, policy.BodyNotSkipped)
-	}
-
-	// Read up to httpPolicyBodyWindowBytes+1 bytes for chunked (ContentLength < 0)
-	// and oversized (> 64 KiB) bodies so prefix attacks are inspectable while
-	// restoring the exact byte stream (including the probe byte) for upstream.
-	allRead, err := io.ReadAll(io.LimitReader(source, limit+1))
+	window, replay, err := policy.ReadHTTPBodyWindow(source, req.ContentLength, bodyLimit)
 	if err != nil {
 		_ = source.Close()
 		return policy.BodyWindow{}, err
 	}
-	req.Body = &closeWrappedReader{
-		Reader: io.MultiReader(bytes.NewReader(allRead), source),
-		Closer: source,
-	}
-	if int64(len(allRead)) <= limit {
-		return policy.NewBodyWindow(allRead, true, policy.BodyNotSkipped)
-	}
-	skipReason := policy.BodyLimitExceeded
-	if req.ContentLength < 0 {
-		skipReason = policy.BodyStreaming
-	}
-	return policy.NewBodyWindow(allRead[:httpPolicyBodyWindowBytes], false, skipReason)
+	req.Body = &closeWrappedReader{Reader: io.MultiReader(replay, source), Closer: source}
+	return window, nil
 }
 
 func httpPolicyFields(req *stdhttp.Request) (map[string][]byte, error) {
@@ -179,12 +173,11 @@ func httpPolicyFields(req *stdhttp.Request) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields := map[string][]byte{
-		policy.FieldRequestMethod: method,
-		policy.FieldRequestHost:   host,
-		policy.FieldRequestScheme: scheme,
-		policy.FieldFlowNew:       []byte("true"),
-	}
+	fields := make(map[string][]byte, 6+min(len(req.Header), 64))
+	fields[policy.FieldRequestMethod] = method
+	fields[policy.FieldRequestHost] = host
+	fields[policy.FieldRequestScheme] = scheme
+	fields[policy.FieldFlowNew] = []byte("true")
 	if req.URL != nil {
 		fields[policy.FieldRequestPath], err = exactHTTPPolicyField(req.URL.EscapedPath(), httpPolicyFieldValueBytes, "path")
 		if err != nil {
@@ -210,32 +203,48 @@ func projectHTTPPolicyHeaders(fields map[string][]byte, headers stdhttp.Header) 
 		rawNames = append(rawNames, name)
 	}
 	sort.Strings(rawNames)
-	valuesByField := make(map[string][]string, len(rawNames))
+	// Preserve value order across differently cased occurrences of a name.
+	// Bound each append before allocating. The Host sorts canonical field
+	// names once, when serializing the normalized Web input.
+	remaining := httpPolicyHeadersBytes
 	for _, rawName := range rawNames {
 		field, ok := policy.CanonicalHTTPHeaderField(rawName)
 		if !ok {
 			return fmt.Errorf("header name %q cannot be projected completely", rawName)
 		}
-		valuesByField[field] = append(valuesByField[field], headers[rawName]...)
-	}
-
-	canonicalNames := make([]string, 0, len(valuesByField))
-	for name := range valuesByField {
-		canonicalNames = append(canonicalNames, name)
-	}
-	sort.Strings(canonicalNames)
-	remaining := httpPolicyHeadersBytes
-	for _, name := range canonicalNames {
-		value := strings.Join(valuesByField[name], "\n")
-		if len(value) > httpPolicyHeaderValueBytes {
-			return fmt.Errorf("header %q exceeds the policy value projection bound", name)
+		value, exists := fields[field]
+		if !exists {
+			remaining -= len(field)
+			if remaining < 0 {
+				return errors.New("aggregate headers exceed the policy projection bound")
+			}
 		}
-		projectedBytes := len(name) + len(value)
-		if projectedBytes > remaining {
-			return errors.New("aggregate headers exceed the policy projection bound")
+		for _, part := range headers[rawName] {
+			separator := 0
+			if value != nil {
+				separator = 1
+			}
+			if len(part) > httpPolicyHeaderValueBytes-len(value)-separator {
+				return fmt.Errorf("header %q exceeds the policy value projection bound", field)
+			}
+			remaining -= len(part) + separator
+			if remaining < 0 {
+				return errors.New("aggregate headers exceed the policy projection bound")
+			}
+			if value == nil {
+				value = []byte(part)
+			} else {
+				value = append(value, '\n')
+				value = append(value, part...)
+			}
 		}
-		fields[name] = []byte(value)
-		remaining -= projectedBytes
+		fields[field] = value
+	}
+	// An explicitly present, empty header differs from a missing field.
+	for name, value := range fields {
+		if value == nil {
+			fields[name] = []byte{}
+		}
 	}
 	return nil
 }

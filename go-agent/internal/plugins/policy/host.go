@@ -409,6 +409,10 @@ func (host *requestHost) recordPolicyEvent(event pluginsdk.PolicySecurityEvent) 
 }
 
 func (host *requestHost) flushPolicyEvents(payload []byte) (policyEventPayloadDetail, bool, string) {
+	return host.flushPolicyEventsWithDisposition(payload, "")
+}
+
+func (host *requestHost) flushPolicyEventsWithDisposition(payload []byte, disposition string) (policyEventPayloadDetail, bool, string) {
 	var (
 		detail    policyEventPayloadDetail
 		hasDetail bool
@@ -429,6 +433,9 @@ func (host *requestHost) flushPolicyEvents(payload []byte) (policyEventPayloadDe
 		for index := range pending {
 			if hasDetail {
 				applyPolicyEventDetail(&pending[index], detail)
+			}
+			if disposition != "" {
+				pending[index].Disposition = disposition
 			}
 			eventID := outbox.Enqueue(pending[index])
 			if eventID != "" {

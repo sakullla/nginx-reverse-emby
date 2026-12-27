@@ -223,7 +223,7 @@ func TestPrepareHTTPPolicyBodyWindowChunkedAndOversizedPreservesExactBytes(t *te
 		payload := []byte(`{"query":"SELECT * FROM users UNION SELECT 1,2,3"}`)
 		req := httptest.NewRequest(stdhttp.MethodPost, "http://media.example.test/api", io.NopCloser(bytes.NewReader(payload)))
 		req.ContentLength = -1
-		window, err := prepareHTTPPolicyBodyWindow(req)
+		window, err := prepareHTTPPolicyBodyWindow(req, httpPolicyBodyWindowBytes)
 		if err != nil {
 			t.Fatalf("prepareHTTPPolicyBodyWindow() error = %v", err)
 		}
@@ -241,7 +241,7 @@ func TestPrepareHTTPPolicyBodyWindowChunkedAndOversizedPreservesExactBytes(t *te
 		payload := append(append([]byte(nil), attack...), bytes.Repeat([]byte("0123456789abcdef"), 10*1024)...)
 		req := httptest.NewRequest(stdhttp.MethodPost, "http://media.example.test/upload", io.NopCloser(bytes.NewReader(payload)))
 		req.ContentLength = -1
-		window, err := prepareHTTPPolicyBodyWindow(req)
+		window, err := prepareHTTPPolicyBodyWindow(req, httpPolicyBodyWindowBytes)
 		if err != nil {
 			t.Fatalf("prepareHTTPPolicyBodyWindow() error = %v", err)
 		}
@@ -263,7 +263,7 @@ func TestPrepareHTTPPolicyBodyWindowChunkedAndOversizedPreservesExactBytes(t *te
 	t.Run("oversized-content-length-reads-64k-prefix-and-restores-exact-stream", func(t *testing.T) {
 		payload := bytes.Repeat([]byte("abcdefghij"), 15*1024) // 150 KiB
 		req := httptest.NewRequest(stdhttp.MethodPost, "http://media.example.test/upload", bytes.NewReader(payload))
-		window, err := prepareHTTPPolicyBodyWindow(req)
+		window, err := prepareHTTPPolicyBodyWindow(req, httpPolicyBodyWindowBytes)
 		if err != nil {
 			t.Fatalf("prepareHTTPPolicyBodyWindow() error = %v", err)
 		}
@@ -282,7 +282,7 @@ func TestPrepareHTTPPolicyBodyWindowChunkedAndOversizedPreservesExactBytes(t *te
 	t.Run("io-error-fails-closed", func(t *testing.T) {
 		req := httptest.NewRequest(stdhttp.MethodPost, "http://media.example.test/upload", failingReader{})
 		req.ContentLength = -1
-		if _, err := prepareHTTPPolicyBodyWindow(req); err == nil {
+		if _, err := prepareHTTPPolicyBodyWindow(req, httpPolicyBodyWindowBytes); err == nil {
 			t.Fatal("expected read error to fail closed")
 		}
 	})

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -19,6 +18,11 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
+type stageKey struct {
+	instance string
+	kind     model.PolicyKind
+}
+
 type preparedPolicyStage struct {
 	definition model.PolicyStage
 	generation *Generation
@@ -28,7 +32,7 @@ type preparedPolicyStage struct {
 // and the canonical nre:policy/v1 wire contract.
 type PolicyGeneration struct {
 	id       string
-	stages   map[string]preparedPolicyStage
+	stages   map[stageKey]preparedPolicyStage
 	mu       sync.RWMutex
 	closed   bool
 	close    sync.Once
@@ -39,14 +43,20 @@ type PolicyGeneration struct {
 // them atomically. GenerationFactory applies the required/optional policy
 // distinction from policy.GenerationSpec.
 func PreparePolicyGeneration(ctx context.Context, runtime *Runtime, generationID string, stages []model.PolicyStage, observer Observer) (*PolicyGeneration, error) {
-	required := make(map[string]struct{}, len(stages))
+	required := make(map[stageKey]struct{}, len(stages))
+	definitions := make(policy.StageDefinitions)
 	for _, stage := range stages {
-		required[stage.InstanceID] = struct{}{}
+		if added, err := definitions.Add(stage); err != nil {
+			return nil, err
+		} else if !added {
+			return nil, fmt.Errorf("duplicate policy instance %q stage %q", stage.InstanceID, stage.Kind)
+		}
+		required[stageKey{stage.InstanceID, stage.Kind}] = struct{}{}
 	}
 	return preparePolicyGeneration(ctx, runtime, generationID, stages, required, observer)
 }
 
-func preparePolicyGeneration(ctx context.Context, runtime *Runtime, generationID string, stages []model.PolicyStage, required map[string]struct{}, observer Observer, datasets ...*policy.DatasetGeneration) (*PolicyGeneration, error) {
+func preparePolicyGeneration(ctx context.Context, runtime *Runtime, generationID string, stages []model.PolicyStage, required map[stageKey]struct{}, observer Observer, datasets ...*policy.DatasetGeneration) (*PolicyGeneration, error) {
 	if runtime == nil {
 		return nil, errors.New("wasm runtime is required")
 	}
@@ -56,30 +66,24 @@ func preparePolicyGeneration(ctx context.Context, runtime *Runtime, generationID
 	if observer == nil {
 		observer = discardObserver{}
 	}
-	prepared := &PolicyGeneration{id: generationID, stages: make(map[string]preparedPolicyStage, len(stages))}
+	prepared := &PolicyGeneration{id: generationID, stages: make(map[stageKey]preparedPolicyStage, len(stages))}
 	rollback := func() {
 		for _, stage := range prepared.stages {
 			_ = stage.generation.Rollback(context.WithoutCancel(ctx))
 		}
 	}
 	for _, stage := range stages {
-		var stageErr error
-		if _, duplicate := prepared.stages[stage.InstanceID]; duplicate {
-			stageErr = fmt.Errorf("duplicate policy instance %q", stage.InstanceID)
-		}
-		var compiled preparedPolicyStage
-		if stageErr == nil {
-			compiled, stageErr = preparePolicyStage(ctx, runtime, generationID, stage, datasets...)
-		}
+		key := stageKey{stage.InstanceID, stage.Kind}
+		compiled, stageErr := preparePolicyStage(ctx, runtime, generationID, stage, datasets...)
 		if stageErr != nil {
-			if _, isRequired := required[stage.InstanceID]; isRequired {
+			if _, isRequired := required[key]; isRequired {
 				rollback()
 				return nil, fmt.Errorf("prepare required policy stage %q: %w", stage.InstanceID, stageErr)
 			}
 			observer.ObserveWASM(Event{Generation: generationID, Operation: "prepare_optional." + stage.InstanceID, Code: ErrorOptionalDegraded})
 			continue
 		}
-		prepared.stages[stage.InstanceID] = compiled
+		prepared.stages[key] = compiled
 	}
 	return prepared, nil
 }
@@ -113,7 +117,7 @@ func preparePolicyStage(ctx context.Context, runtime *Runtime, generationID stri
 	}
 	generation, err := runtime.CompileGeneration(ctx, artifact, GenerationConfig{
 		InitHost: policy.NewInitializationHost(generationID, stage, provider),
-		ID:       generationID + "/" + stage.InstanceID, InitRequest: initRequest, Budget: stageBudget(stage.ResourceBudget),
+		ID:       generationID + "/" + stage.InstanceID + "/" + string(stage.Kind), InitRequest: initRequest, Budget: stageBudget(stage.ResourceBudget),
 	})
 	if err != nil {
 		return preparedPolicyStage{}, fmt.Errorf("compile artifact: %w", err)
@@ -154,21 +158,18 @@ func (factory GenerationFactory) PrepareGeneration(ctx context.Context, spec pol
 		requiredPolicies[policyID] = struct{}{}
 	}
 	stages := make([]model.PolicyStage, 0)
-	stageIndex := make(map[string]int)
-	requiredStages := make(map[string]struct{})
+	stageIndex := make(policy.StageDefinitions)
+	requiredStages := make(map[stageKey]struct{})
 	for _, definition := range spec.Policies {
 		_, policyRequired := requiredPolicies[definition.ID]
 		for _, stage := range definition.Stages {
-			if index, duplicate := stageIndex[stage.InstanceID]; duplicate {
-				if !reflect.DeepEqual(stages[index], stage) {
-					return nil, fmt.Errorf("conflicting policy definitions for instance %q", stage.InstanceID)
-				}
-			} else {
-				stageIndex[stage.InstanceID] = len(stages)
+			if added, err := stageIndex.Add(stage); err != nil {
+				return nil, err
+			} else if added {
 				stages = append(stages, stage)
 			}
 			if policyRequired {
-				requiredStages[stage.InstanceID] = struct{}{}
+				requiredStages[stageKey{stage.InstanceID, stage.Kind}] = struct{}{}
 			}
 		}
 	}
@@ -196,7 +197,7 @@ func (generation *PolicyGeneration) Evaluate(ctx context.Context, request policy
 		generation.mu.RUnlock()
 		return policy.ModuleResponse{}, policy.RuntimeError("generation-draining", errors.New("policy generation is closed"))
 	}
-	stage, ok := generation.stages[request.InstanceID]
+	stage, ok := generation.stages[stageKey{request.InstanceID, request.PolicyKind}]
 	generation.mu.RUnlock()
 	if !ok {
 		return policy.ModuleResponse{}, policy.RuntimeError("unknown-instance", fmt.Errorf("policy instance %q is unavailable", request.InstanceID))

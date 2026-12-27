@@ -144,6 +144,18 @@ type Input struct {
 }
 
 func NewInput(extensionPoint, requestID string, metadata CanonicalMetadata, fields map[string][]byte, body BodyWindow) (Input, error) {
+	input, err := inputFromOwnedFields(extensionPoint, requestID, metadata, fields, body)
+	if err != nil {
+		return Input{}, err
+	}
+	// The general constructor accepts fields owned by its caller.
+	input.fields = input.Fields()
+	return input, nil
+}
+
+// inputFromOwnedFields validates the same bounds for all callers. The HTTP
+// adapter builds fresh buffers and transfers them for one synchronous check.
+func inputFromOwnedFields(extensionPoint, requestID string, metadata CanonicalMetadata, fields map[string][]byte, body BodyWindow) (Input, error) {
 	if extensionPoint != ExtensionHTTP && extensionPoint != ExtensionL4 {
 		return Input{}, fmt.Errorf("unsupported policy extension point %q", extensionPoint)
 	}
@@ -157,7 +169,6 @@ func NewInput(extensionPoint, requestID string, metadata CanonicalMetadata, fiel
 	if len(body.prefix) > MaxBodyPrefixBytes || (!body.complete && body.skipReason == BodyNotSkipped) || (body.complete && body.skipReason != BodyNotSkipped) {
 		return Input{}, errors.New("body window is not canonical")
 	}
-	cloned := make(map[string][]byte, len(fields))
 	total := len(body.prefix)
 	for rawName, value := range fields {
 		name := strings.ToLower(strings.TrimSpace(rawName))
@@ -171,9 +182,8 @@ func NewInput(extensionPoint, requestID string, metadata CanonicalMetadata, fiel
 		if int64(total) > MaxPolicyInputBytes {
 			return Input{}, fmt.Errorf("policy input exceeds %d bytes", MaxPolicyInputBytes)
 		}
-		cloned[name] = clonePresentBytes(value)
 	}
-	return Input{extensionPoint: extensionPoint, requestID: requestID, metadata: metadata, fields: cloned, body: body}, nil
+	return Input{extensionPoint: extensionPoint, requestID: requestID, metadata: metadata, fields: fields, body: body}, nil
 }
 
 func (input Input) ExtensionPoint() string      { return input.extensionPoint }

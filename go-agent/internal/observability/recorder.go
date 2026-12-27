@@ -310,9 +310,11 @@ func normalizeName(name string) string {
 }
 
 func normalizeOutcome(outcome string) string {
-	switch strings.ToLower(strings.TrimSpace(outcome)) {
-	case "started", "applied", "drained", "forced", "succeeded", "failed", "rejected", "noop", "allowed", "denied", "observed", "degraded", "exhausted":
-		return strings.ToLower(strings.TrimSpace(outcome))
+	outcome = strings.ToLower(strings.TrimSpace(outcome))
+	switch outcome {
+	case "started", "applied", "drained", "forced", "succeeded", "failed", "rejected", "noop",
+		"allowed", "denied", "observed", "degraded", "exhausted", "checked", "would-deny", "check-failed":
+		return outcome
 	default:
 		return "unknown"
 	}

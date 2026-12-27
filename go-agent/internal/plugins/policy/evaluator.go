@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ type GenerationEvaluator struct {
 	datasets          *DatasetGeneration
 	generationID      string
 	policies          map[string]model.PluginPolicy
+	webBodyLimits     map[string]int
 	modules           ModuleEvaluator
 	observer          observability.Observer
 	state             *generationState
@@ -32,7 +32,8 @@ func NewGenerationEvaluator(generationID string, definitions []model.PluginPolic
 		return nil, errors.New("policy generation id is required")
 	}
 	policies := make(map[string]model.PluginPolicy, len(definitions))
-	instances := make(map[string]model.PolicyStage)
+	instances := make(StageDefinitions)
+	var webBodyLimits map[string]int
 	for _, definition := range definitions {
 		cloned, err := validateAndClonePolicy(definition)
 		if err != nil {
@@ -42,10 +43,16 @@ func NewGenerationEvaluator(generationID string, definitions []model.PluginPolic
 			return nil, fmt.Errorf("duplicate policy id %q", cloned.ID)
 		}
 		for _, stage := range cloned.Stages {
-			if existing, exists := instances[stage.InstanceID]; exists && !reflect.DeepEqual(existing, stage) {
-				return nil, fmt.Errorf("policy instance %q has conflicting generation definitions", stage.InstanceID)
+			added, err := instances.Add(stage)
+			if err != nil {
+				return nil, err
 			}
-			instances[stage.InstanceID] = cloneStage(stage)
+			if added && supportsWebBodyLimit(stage) {
+				if webBodyLimits == nil {
+					webBodyLimits = make(map[string]int)
+				}
+				webBodyLimits[stage.InstanceID] = webBodyLimit(stage.Config, 8192)
+			}
 		}
 		policies[cloned.ID] = cloned
 	}
@@ -57,6 +64,7 @@ func NewGenerationEvaluator(generationID string, definitions []model.PluginPolic
 	return &GenerationEvaluator{
 		generationID:      generationID,
 		policies:          policies,
+		webBodyLimits:     webBodyLimits,
 		modules:           modules,
 		observer:          observer,
 		state:             newGenerationState(clock),
@@ -66,6 +74,10 @@ func NewGenerationEvaluator(generationID string, definitions []model.PluginPolic
 }
 
 func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef, input Input) Decision {
+	return e.evaluate(ctx, ref, input, nil)
+}
+
+func (e *GenerationEvaluator) evaluate(ctx context.Context, ref *model.PolicyRef, input Input, projectHTTP func(int) Input) Decision {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -97,7 +109,7 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 	}
 
 	decision := Decision{Action: ActionAllow, PolicyID: policyID}
-	for _, stage := range definition.Stages {
+	for index, stage := range definition.Stages {
 		projection, modeErr := stageModeProjection(stage, ref)
 		if modeErr != nil {
 			return unavailableDecision(policyID, "invalid-mode-binding")
@@ -105,6 +117,24 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 		payload, overlayErr := selectedStageOverlay(envelope, projection)
 		if overlayErr != nil {
 			return unavailableDecision(policyID, "invalid-overlay")
+		}
+		// The integrated IP check can finish before the first upload byte.
+		// Only prepare the full HTTP input once, after validating the selected
+		// overlay and outside the guest deadline. Other stages keep the full
+		// host window, including any rate stage preceding Web inspection.
+		if projectHTTP != nil {
+			if index == 0 && integratedIP(stage) {
+				input = projectHTTP(0)
+			} else {
+				limit := MaxWAFHTTPBodyWindowBytes
+				if stage.Kind == model.PolicyKindWAF {
+					if configured := e.webBodyLimits[stage.InstanceID]; configured > 0 {
+						limit = webBodyLimit(payload, configured)
+					}
+				}
+				input = projectHTTP(limit)
+				projectHTTP = nil
+			}
 		}
 		typed := projection.Settings.Handling != pluginsdk.PolicyModeHandlingLegacy
 		requestHost := &requestHost{
@@ -161,7 +191,6 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 		if err == nil && len(response.Payload) > 0 {
 			payloadToFlush = response.Payload
 		}
-		detail, hasDetail, emittedEventID := requestHost.flushPolicyEvents(payloadToFlush)
 		duration := time.Since(started)
 		if typed {
 			check := pluginsdk.PolicyCheckResult{Outcome: pluginsdk.PolicyCheckAllow}
@@ -181,6 +210,15 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 			if modeErr != nil {
 				return unavailableDecision(policyID, "invalid-mode-result")
 			}
+			// Keep the raw guest action for diagnostics. The disposition must
+			// describe what the host actually did after applying entry mode.
+			disposition := string(ActionAllow)
+			if applied.Denied {
+				disposition = string(ActionDeny)
+			} else if applied.WouldDeny || applied.CheckFailed {
+				disposition = string(ActionObserve)
+			}
+			detail, hasDetail, emittedEventID := requestHost.flushPolicyEventsWithDisposition(payloadToFlush, disposition)
 			decision.Observed = decision.Observed || applied.WouldDeny || applied.CheckFailed
 			decision.Degraded = decision.Degraded || applied.CheckFailed
 			if applied.CheckFailed {
@@ -205,6 +243,7 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 			}
 			continue
 		}
+		detail, hasDetail, emittedEventID := requestHost.flushPolicyEvents(payloadToFlush)
 		if err != nil {
 			failed := e.handleFailure(ctx, definition.ID, stage, failureKind(err), failureCode(err), decision)
 			if failed.Action == ActionDeny {
