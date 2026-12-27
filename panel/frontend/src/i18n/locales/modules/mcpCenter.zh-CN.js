@@ -45,6 +45,8 @@ export default {
     },
     actions: {
       node_retry: '重试节点同步',
+      certificate_create: '创建托管证书',
+      certificate_update: '修改证书签发方式',
       certificate_renew: '续签托管证书',
       alert_send: '测试与重发通知',
       telegram_sync: '同步机器人配置',
@@ -206,6 +208,8 @@ export default {
         certificate: '查看证书状态、到期时间和关联服务。',
         mute: '查看全站告警静默状态。',
         node_retry: '重试下发节点同步失败的配置版本。',
+        certificate_create: '为指定节点上的单个域名创建 HTTPS 证书。HTTP-01 需要域名指向该节点且公网可访问 80 端口。',
+        certificate_update: '切换指定节点上已有 HTTPS 证书的签发方式，可能消耗签发额度。',
         certificate_renew: '续签托管证书，会消耗签发额度。多节点本地 HTTP 验证时用 agent_id 指定签发节点。',
         alert_channel_test: '向指定渠道发送真实测试通知。',
         alert_delivery_retry: '重发失败告警，接收人可能重复收到通知。',

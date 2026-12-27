@@ -150,6 +150,108 @@ func (f *opsCertificateFixture) Issue(_ context.Context, id string, certID int) 
 	return f.cert, nil
 }
 
+func TestMCPCertificateChanges(t *testing.T) {
+	h := newServiceRouterHarness(t)
+	if status, _ := h.do("PUT", "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
+		t.Fatal(status)
+	}
+	if err := h.store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-v", Name: "edge-v", AgentToken: "edge-v-token", LastSeenAt: time.Now().UTC().Format(time.RFC3339), CapabilitiesJSON: "[\"http_rules\",\"cert_install\",\"local_acme\",\"service_snapshot_v2\"]"}); err != nil {
+		t.Fatal(err)
+	}
+	renew, _ := connectMCP(t, h, m.Grant{Name: "renew only", ResourceScope: m.ResourceScopeAll, Actions: []string{m.Read, m.Preview, m.CertificateRenew}})
+	c, _ := connectMCP(t, h, m.Grant{Name: "manage cert", ResourceScope: m.ResourceScopeAll, Actions: []string{m.Read, m.Preview, m.CertificateCreate, m.CertificateUpdate}})
+	for _, op := range []string{m.CertificateCreate, m.CertificateUpdate} {
+		for _, tool := range []string{"preview", "apply"} {
+			if slices.Contains(listMCPOperations(t, renew)[tool], op) {
+				t.Fatal("renew grant exposes", op)
+			}
+			callMCP(t, renew, tool, map[string]any{"operation": op}, "permission_denied")
+		}
+	}
+	const host = "restore.example.com"
+	create := map[string]any{"domain": host, "issuer_mode": "local_http01", "agent_id": "edge-v"}
+	for _, invalid := range []map[string]any{{"domain": "https://restore.example.com"}, {"domain": "*.example.com"}, {"domain": "127.0.0.1"}, {"issuer_mode": "uploaded"}, {"private_key_pem": "SECRET_MATERIAL"}, {"agent_id": ""}} {
+		args := maps.Clone(create)
+		maps.Copy(args, invalid)
+		args["operation"], args["request_id"] = m.CertificateCreate, "invalid"
+		callMCP(t, c, "preview", args, "invalid_arguments")
+	}
+	unsupported := maps.Clone(create)
+	unsupported["operation"], unsupported["request_id"], unsupported["agent_id"] = m.CertificateCreate, "unsupported", "edge-r"
+	callMCP(t, c, "preview", unsupported, "conflict")
+	args := previewOps(t, c, m.CertificateCreate, "create-cert", create)
+	unconfirmed := maps.Clone(args)
+	delete(unconfirmed, "confirm")
+	callMCP(t, c, "apply", unconfirmed, "invalid_arguments")
+	if rows, err := h.store.ListManagedCertificates(t.Context()); err != nil || slices.ContainsFunc(rows, func(row storage.ManagedCertificateRow) bool { return row.Domain == host }) {
+		t.Fatal("preview modified certificates", err)
+	}
+	tampered := maps.Clone(args)
+	tampered["domain"] = "other.example.com"
+	callMCP(t, c, "apply", tampered, "conflict")
+	args = previewOps(t, c, m.CertificateCreate, "create-valid", create)
+	result := callMCP(t, c, "apply", args, "")
+	if result.Status != "accepted" || result.Data["domain"] != host {
+		t.Fatal(result)
+	}
+	if !callMCP(t, c, "apply", args, "").Replayed {
+		t.Fatal("duplicate creation")
+	}
+	args = maps.Clone(create)
+	args["operation"], args["request_id"] = m.CertificateCreate, "duplicate"
+	callMCP(t, c, "preview", args, "conflict")
+	id := int(result.Data["certificate_id"].(float64))
+	check := func(mode string) {
+		t.Helper()
+		rows, err := h.store.ListManagedCertificates(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.ID == id && row.Domain == host && row.IssuerMode == mode && row.TargetAgentIDs == "[\"edge-v\"]" && row.Enabled {
+				return
+			}
+		}
+		t.Fatal("missing certificate", id, mode)
+	}
+	check("local_http01")
+	update := map[string]any{"certificate_id": id, "agent_id": "edge-v", "issuer_mode": "master_cf_dns"}
+	wrong := maps.Clone(update)
+	wrong["operation"], wrong["request_id"], wrong["agent_id"] = m.CertificateUpdate, "wrong-node", "edge-r"
+	callMCP(t, c, "preview", wrong, "permission_denied")
+	// Simulate a failed DNS-01 auto-certificate. The test panel has no DNS
+	// provider and must never make real issuer calls.
+	rows, err := h.store.ListManagedCertificates(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rows, func(r storage.ManagedCertificateRow) bool { return r.ID == id })
+	if idx < 0 {
+		t.Fatal("created certificate missing")
+	}
+	rows[idx].IssuerMode = "master_cf_dns"
+	rows[idx].Status = "error"
+	rows[idx].LastError = "SECRET_ISSUER_ERROR"
+	rows[idx].Revision++
+	if err := h.store.SaveManagedCertificates(t.Context(), rows); err != nil {
+		t.Fatal(err)
+	}
+	update["issuer_mode"] = "local_http01"
+	stale := previewOps(t, c, m.CertificateUpdate, "stale-mode", update)
+	rows[idx].Revision++
+	if err := h.store.SaveManagedCertificates(t.Context(), rows); err != nil {
+		t.Fatal(err)
+	}
+	callMCP(t, c, "apply", stale, "conflict")
+	change := previewOps(t, c, m.CertificateUpdate, "change-mode", update)
+	check("master_cf_dns")
+	callMCP(t, c, "apply", change, "")
+	check("local_http01")
+	if !callMCP(t, c, "apply", change, "").Replayed {
+		t.Fatal("duplicate update")
+	}
+}
+
 func TestMCPNodeAndCertificateOperations(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite router")

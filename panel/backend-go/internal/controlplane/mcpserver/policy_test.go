@@ -49,8 +49,8 @@ func TestGrantNarrowingAndTargetPolicy(t *testing.T) {
 }
 
 func TestToolInputBoundaries(t *testing.T) {
-	if len(catalog) != 51 {
-		t.Fatalf("expected 34 operations and 17 previews, got %d", len(catalog))
+	if len(catalog) != 55 {
+		t.Fatalf("expected 36 operations and 19 previews, got %d", len(catalog))
 	}
 	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		spec, ok := catalog[name]

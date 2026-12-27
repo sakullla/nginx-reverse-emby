@@ -27,7 +27,7 @@ func fullMCPCatalog() map[string][]string {
 	tools["apply"] = []string{
 		"service_create", "service_update", "service_enable", "service_disable", "service_retry",
 		"service_migrate", "cutover_complete", "cutover_cancel", "service_restore", "service_delete",
-		"node_retry", "certificate_renew", "alert_channel_test", "alert_delivery_retry",
+		"node_retry", "certificate_create", "certificate_update", "certificate_renew", "alert_channel_test", "alert_delivery_retry",
 		"alert_mute_set", "alert_mute_clear", "telegram_bot_sync",
 	}
 	tools["preview"] = tools["apply"]

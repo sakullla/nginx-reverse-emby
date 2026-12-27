@@ -971,6 +971,13 @@ func (s *certificateService) createLegacy(ctx context.Context, agentID string, i
 	if err != nil {
 		return ManagedCertificate{}, err
 	}
+	if ctx.Value(requireNewCertificateKey{}) != nil {
+		for _, row := range current {
+			if strings.EqualFold(row.Domain, cert.Domain) && containsString(parseStringArray(row.TargetAgentIDs), resolvedID) {
+				return ManagedCertificate{}, ErrConflict
+			}
+		}
+	}
 	if err := s.rejectCanonicalPKICertificateMutation(ctx, cert); err != nil {
 		return ManagedCertificate{}, err
 	}
@@ -1125,6 +1132,9 @@ func (s *certificateService) updateLegacy(ctx context.Context, agentID string, i
 	defaultAgentID := resolvedID
 	if defaultAgentID == "" {
 		defaultAgentID = s.cfg.LocalAgentID
+	}
+	if expected, ok := ctx.Value(expectedCertificateKey{}).(ManagedCertificate); ok && !reflect.DeepEqual(current.IssuanceSnapshot(), expected) {
+		return ManagedCertificate{}, ErrConflict
 	}
 	allowEmptyTargets := resolvedID == ""
 	next, err := normalizeManagedCertificateInput(input, current, id, defaultAgentID, allowEmptyTargets)
@@ -1394,6 +1404,13 @@ func (s *certificateService) Issue(ctx context.Context, agentID string, id int) 
 		return s.certificateByID(ctx, "", id)
 	}
 	return issued, nil
+}
+
+type requireNewCertificateKey struct{}
+
+// WithNewCertificateOnly rechecks the previewed absence inside the create transaction.
+func WithNewCertificateOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requireNewCertificateKey{}, true)
 }
 
 type expectedCertificateKey struct{}

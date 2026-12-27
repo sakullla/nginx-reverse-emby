@@ -27,6 +27,8 @@ const changes = [
   ['cutover_cancel', 'cutover'],
   ['service_restore', 'restore'],
   ['node_retry', 'node_retry'],
+  ['certificate_create', 'certificate_create'],
+  ['certificate_update', 'certificate_update'],
   ['certificate_renew', 'certificate_renew'],
   ['alert_channel_test', 'alert_send'],
   ['alert_delivery_retry', 'alert_send'],

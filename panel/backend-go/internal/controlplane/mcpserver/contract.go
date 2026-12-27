@@ -10,23 +10,25 @@ import (
 )
 
 const (
-	Read             = "read"
-	Logs             = "logs"
-	Diagnose         = "diagnose"
-	Preview          = "preview"
-	Create           = "create"
-	Update           = "update"
-	Enable           = "enable"
-	Disable          = "disable"
-	Delete           = "delete"
-	Retry            = "retry"
-	Cutover          = "cutover"
-	Restore          = "restore"
-	NodeRetry        = "node_retry"
-	CertificateRenew = "certificate_renew"
-	AlertSend        = "alert_send"
-	AlertMute        = "alert_mute"
-	TelegramSync     = "telegram_sync"
+	Read              = "read"
+	Logs              = "logs"
+	Diagnose          = "diagnose"
+	Preview           = "preview"
+	Create            = "create"
+	Update            = "update"
+	Enable            = "enable"
+	Disable           = "disable"
+	Delete            = "delete"
+	Retry             = "retry"
+	Cutover           = "cutover"
+	Restore           = "restore"
+	NodeRetry         = "node_retry"
+	CertificateCreate = "certificate_create"
+	CertificateUpdate = "certificate_update"
+	CertificateRenew  = "certificate_renew"
+	AlertSend         = "alert_send"
+	AlertMute         = "alert_mute"
+	TelegramSync      = "telegram_sync"
 )
 
 var (
@@ -115,6 +117,8 @@ type Call struct {
 	Operation       string                      `json:"operation,omitempty"`
 	AgentID         string                      `json:"agent_id,omitempty"`
 	Revision        int64                       `json:"revision,omitempty"`
+	Domain          string                      `json:"domain,omitempty"`
+	IssuerMode      string                      `json:"issuer_mode,omitempty"`
 	CertificateID   int                         `json:"certificate_id,omitempty"`
 	ChannelID       string                      `json:"channel_id,omitempty"`
 	DeliveryID      uint64                      `json:"delivery_id,omitempty"`

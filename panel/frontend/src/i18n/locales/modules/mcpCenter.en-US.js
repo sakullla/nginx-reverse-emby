@@ -45,6 +45,8 @@ export default {
     },
     actions: {
       node_retry: 'Retry node sync',
+      certificate_create: 'Create managed certificates',
+      certificate_update: 'Change certificate issuance mode',
       certificate_renew: 'Renew certificates',
       alert_send: 'Test & retry alerts',
       telegram_sync: 'Sync bot settings',
@@ -206,6 +208,8 @@ export default {
         certificate: 'Inspect certificate health, expiry and services.',
         mute: 'Check whether alerts are muted site-wide.',
         node_retry: 'Retry a failed node configuration revision.',
+        certificate_create: 'Create an HTTPS certificate for one hostname on one node. HTTP-01 requires public access to port 80 on that node.',
+        certificate_update: 'Switch the issuance mode of an existing single-node HTTPS certificate. This may consume issuer quota.',
         certificate_renew: 'Renew a managed certificate using issuer quota. For multi-node local HTTP validation, select the issuer node with agent_id.',
         alert_channel_test: 'Send a real test notification to a channel.',
         alert_delivery_retry: 'Retry delivery. Recipients may receive a duplicate.',

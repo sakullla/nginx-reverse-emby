@@ -148,7 +148,7 @@ func (b *mcpBackend) AllowedActions(ctx context.Context, c m.Client) ([]string, 
 		allowed = append(allowed, m.Diagnose, m.Create, m.Update, m.Enable, m.Disable, m.Retry, m.Cutover, m.Restore, m.Delete)
 	}
 	if a.Has(authz.PermissionAll) {
-		allowed = append(allowed, m.NodeRetry, m.CertificateRenew, m.AlertSend, m.AlertMute, m.TelegramSync)
+		allowed = append(allowed, m.NodeRetry, m.CertificateCreate, m.CertificateUpdate, m.CertificateRenew, m.AlertSend, m.AlertMute, m.TelegramSync)
 	}
 	return allowed, nil
 }

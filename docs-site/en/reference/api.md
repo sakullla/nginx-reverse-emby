@@ -207,6 +207,8 @@ The node reports a version label in `version`. An empty `desired_version` means 
 | `service_migrate`, `cutover_complete`, `cutover_cancel` | Move an entry, finish or cancel a parallel cutover. Retiring an entry may interrupt connections |
 | `service_restore` | Apply a historical configuration as a new version using `history_id` |
 | `node_retry` | Retry only the current failed `revision` on `agent_id`, affecting the whole node |
+| `certificate_create` | Create an ACME HTTPS certificate for a single `domain` on `agent_id`. Use a plain hostname without a scheme, path or wildcard. Set `issuer_mode` to `local_http01` or `master_cf_dns` |
+| `certificate_update` | Change `issuer_mode` for an enabled single-node ACME HTTPS certificate using its `certificate_id` and original `agent_id`. The domain and node stay unchanged |
 | `certificate_renew` | Renew an enabled managed ACME certificate by `certificate_id`. For multi-node HTTP-01 select one assigned `agent_id`. Issuance consumes quota |
 | `alert_channel_test`, `alert_delivery_retry` | Send a real test by `channel_id` or resend a failed delivery by `delivery_id` |
 | `alert_mute_set`, `alert_mute_clear` | Mute all notifications for 60 to 3600 seconds using `duration_seconds`, or resume delivery |
@@ -215,6 +217,8 @@ The node reports a version label in `version`. An empty `desired_version` means 
 First call `services` with `{"operation":"get","service_id":12}`. To rename it, pass `{"operation":"service_update","service_id":12,"config":{"name":"Media"}}` to `preview`. Review the impact, then pass the same arguments to `apply` with the current `version`, a unique `request_id` and the returned `plan_token`. Creation needs no version. Before replacing backends read every page starting at 1, up to 50 targets per page, and verify a consistent version.
 
 When issuing a new client credential, choose **Custom** and explicitly select **Delete service**. The `delete` permission requires `read` and `preview`. Existing clients keep their grants. Call `preview` with `{"operation":"service_delete","service_id":12,"version":"CURRENT_VERSION","request_id":"delete-001"}`, substituting the version returned by `services`. Verify the service and affected nodes and obtain authorization. Within five minutes, call `apply` with the same arguments plus the returned `plan_token` and `"confirm":true`. Track node progress with `operation_get` and verify removal in the service list. A completed deletion cannot be undone with `service_restore`.
+
+Grant certificate creation and updates separately under site-wide operations. Both require `read`, `preview` and all-resource scope. For HTTP-01, point the hostname to the selected node and allow public TCP port 80. DNS-01 needs credentials for the zone. After `apply`, verify issuance and node sync using the `certificate` and `node` operations of `infrastructure`.
 
 Site-wide actions require a preview. For example, call `preview` with `{"operation":"alert_channel_test","channel_id":"ch_example","request_id":"probe-001"}`. The caller must ensure user authorization for the destination and impact. Call `apply` with the same arguments plus the returned `plan_token` and `"confirm":true`. Plans expire in five minutes. Preview again if the target changes or the control plane restarts.
 

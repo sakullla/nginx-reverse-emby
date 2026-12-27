@@ -166,6 +166,11 @@ func (b binding) tool() *mcp.Tool {
 		if _, ok := b.variants["service_delete"]; ok {
 			desc += " Service deletion permanently removes history. Preview with the current version and request_id, then reuse both with plan_token and confirm=true within five minutes."
 		}
+		_, createCert := b.variants["certificate_create"]
+		_, updateCert := b.variants["certificate_update"]
+		if createCert || updateCert {
+			desc += " For single-node ACME HTTPS use a plain DNS hostname and local_http01 (public port 80 on agent_id) or master_cf_dns (configured DNS credentials). Updates only change issuer_mode on the assigned node."
+		}
 		if _, ok := b.variants["certificate_renew"]; ok {
 			desc += " For multi-node local_http01 renewal select one assigned agent_id. Omit it for master_cf_dns."
 		}

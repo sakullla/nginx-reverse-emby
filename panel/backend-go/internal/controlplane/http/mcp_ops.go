@@ -97,9 +97,21 @@ func (b *mcpBackend) runOperation(ctx context.Context, a authz.Actor, c m.Client
 	if call.Action == m.TelegramSync || call.Action == m.AlertSend {
 		ctx = service.WithExpectedNotification(ctx, plan.notification)
 	}
-	if call.Action == m.CertificateRenew {
+	if call.Action == m.CertificateCreate {
+		ctx = service.WithNewCertificateOnly(ctx)
+	}
+	if call.Action == m.CertificateUpdate || call.Action == m.CertificateRenew {
 		call.AgentID, _ = plan.target["agent_id"].(string)
 		ctx = service.WithExpectedCertificate(ctx, plan.certificate)
+	}
+	if call.Action == m.CertificateCreate || call.Action == m.CertificateUpdate || call.Action == m.CertificateRenew {
+		ctx = service.WithResourceAuthorizer(ctx, func(ctx context.Context, kind, id string) error {
+			if kind != "agent" || !c.AllowsAgent(id) {
+				return m.ErrForbidden
+			}
+			_, err := b.group(ctx, a, c, kind, id)
+			return err
+		})
 	}
 	return b.applyOperation(ctx, call, plan)
 }
@@ -150,6 +162,8 @@ func (b *mcpBackend) prepareOperation(ctx context.Context, a authz.Actor, c m.Cl
 			return plan, nil
 		}
 		return plan, m.ErrForbidden
+	case m.CertificateCreate, m.CertificateUpdate:
+		return b.prepareCertificateChange(ctx, a, c, call)
 	case "certificate_renew":
 		if b.d.CertificateService == nil {
 			return plan, m.ErrUnavailable
@@ -284,6 +298,70 @@ func (b *mcpBackend) prepareOperation(ctx context.Context, a authz.Actor, c m.Cl
 	return plan, nil
 }
 
+func (b *mcpBackend) prepareCertificateChange(ctx context.Context, a authz.Actor, c m.Client, call m.Call) (opsPlan, error) {
+	var plan opsPlan
+	if b.d.CertificateService == nil || b.d.AgentService == nil {
+		return plan, m.ErrUnavailable
+	}
+	agents, _, err := b.visibleAgents(ctx, a, c, nil)
+	if err != nil {
+		return plan, err
+	}
+	index := slices.IndexFunc(agents, func(agent service.AgentSummary) bool { return agent.ID == call.AgentID })
+	if index < 0 {
+		return plan, m.ErrForbidden
+	}
+	agent := agents[index]
+	name := service.NodeDisplayName(agent.ID, agent.Name)
+	certs, _, err := b.visibleCertificates(ctx, a, c, nil)
+	if err != nil {
+		return plan, err
+	}
+	plan.target = map[string]any{"agent_id": call.AgentID, "agent_name": name, "issuer_mode": call.IssuerMode}
+	plan.verifyTool, plan.verifyOperation = "infrastructure", "certificate"
+	if call.Operation == m.CertificateCreate {
+		for _, cert := range certs {
+			if strings.EqualFold(cert.Domain, call.Domain) && slices.Contains(cert.TargetAgentIDs, call.AgentID) {
+				return plan, m.ErrConflict
+			}
+		}
+		plan.target["domain"] = call.Domain
+		plan.impact = "Create an enabled HTTPS certificate on this node."
+	} else {
+		index := slices.IndexFunc(certs, func(cert service.ManagedCertificate) bool { return cert.ID == call.CertificateID })
+		if index < 0 || !slices.Contains(certs[index].TargetAgentIDs, call.AgentID) {
+			return plan, m.ErrForbidden
+		}
+		cert := certs[index]
+		if len(cert.TargetAgentIDs) != 1 || !cert.Enabled || cert.Scope != "domain" || cert.Usage != "https" ||
+			cert.CertificateType != "acme" || cert.SelfSigned || !m.CertificateHostname(cert.Domain) ||
+			cert.Status == "issuing" || cert.AgentReports[call.AgentID].Status == "issuing" ||
+			(cert.IssuerMode != "local_http01" && cert.IssuerMode != "master_cf_dns") || cert.IssuerMode == call.IssuerMode {
+			return plan, m.ErrConflict
+		}
+		plan.certificate = cert
+		plan.state = cert.IssuanceSnapshot()
+		plan.target["certificate_id"] = cert.ID
+		plan.target["domain"] = cert.Domain
+		plan.target["previous_issuer_mode"] = cert.IssuerMode
+		plan.impact = "Switch the issuance mode of this HTTPS certificate. Its domain and node stay unchanged."
+	}
+	capability := "local_acme"
+	if call.IssuerMode == "master_cf_dns" {
+		capability = "cert_install"
+	}
+	if !slices.Contains(agent.Capabilities, capability) {
+		return plan, m.ErrConflict
+	}
+	plan.impact += " ACME issuance consumes issuer quota and can affect HTTPS on this node."
+	if call.IssuerMode == "local_http01" {
+		plan.impact += " The hostname must resolve to this node with public TCP port 80 accessible."
+	} else {
+		plan.impact += " The control plane needs configured DNS credentials for this domain."
+	}
+	return plan, nil
+}
+
 func (b *mcpBackend) applyOperation(ctx context.Context, call m.Call, plan opsPlan) (m.Result, error) {
 	switch call.Operation {
 	case "node_retry":
@@ -292,6 +370,23 @@ func (b *mcpBackend) applyOperation(ctx context.Context, call m.Call, plan opsPl
 			return m.Result{}, operationError(err)
 		}
 		return m.Result{Status: v.ApplyStatus, Summary: "Node retry submitted.", NextStep: "Verify applied_revision via infrastructure (node).", Data: map[string]any{"agent_id": call.AgentID, "agent_name": plan.target["name"], "desired_revision": call.Revision, "retry_cycle": v.RetryCycle}}, nil
+	case m.CertificateCreate, m.CertificateUpdate:
+		input := service.ManagedCertificateInput{IssuerMode: &call.IssuerMode}
+		var cert service.ManagedCertificate
+		var err error
+		if call.Operation == m.CertificateCreate {
+			input.Domain = &call.Domain
+			cert, err = b.d.CertificateService.Create(ctx, call.AgentID, input)
+		} else {
+			cert, err = b.d.CertificateService.Update(ctx, call.AgentID, call.CertificateID, input)
+		}
+		if err != nil {
+			return m.Result{}, operationError(err)
+		}
+		return m.Result{Status: "accepted", Summary: "Certificate configuration saved. Issuance and node application are asynchronous.", NextStep: "Verify the certificate and node via infrastructure.", Data: map[string]any{
+			"certificate_id": cert.ID, "domain": cert.Domain, "issuer_mode": cert.IssuerMode,
+			"agent_name": plan.target["agent_name"], "revision": cert.Revision,
+		}}, nil
 	case "certificate_renew":
 		cert, err := b.d.CertificateService.Issue(ctx, call.AgentID, call.CertificateID)
 		if err != nil {

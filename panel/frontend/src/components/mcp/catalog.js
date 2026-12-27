@@ -18,6 +18,8 @@ export const SERVICE_ACTIONS = Object.freeze([
 // Global operations require explicit opt-in. Never include these in a service-only grant.
 export const OPS_ACTIONS = Object.freeze([
   'node_retry',
+  'certificate_create',
+  'certificate_update',
   'certificate_renew',
   'alert_send',
   'telegram_sync',

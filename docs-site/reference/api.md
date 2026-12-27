@@ -207,6 +207,8 @@ bearer_token_env_var = "NRE_MCP_TOKEN"
 | `service_migrate`、`cutover_complete`、`cutover_cancel` | 迁移入口、完成或取消双入口切换。退役旧入口可能中断连接 |
 | `service_restore` | 通过 `history_id` 将历史配置恢复为新版本 |
 | `node_retry` | 仅重试 `agent_id` 当前失败的 `revision`，影响该节点 |
+| `certificate_create` | 在指定的 `agent_id` 上为单个域名 `domain` 创建 ACME HTTPS 证书。用 `issuer_mode` 选择节点签发 `local_http01` 或控制面 DNS 验证 `master_cf_dns`。域名不含协议、路径或通配符 |
+| `certificate_update` | 用 `certificate_id`、原 `agent_id` 和新 `issuer_mode` 切换已启用的单节点 ACME HTTPS 证书的签发方式。域名和节点保持不变 |
 | `certificate_renew` | 对启用的托管 ACME 证书使用 `certificate_id`。多节点 HTTP-01 还须指定已分配的 `agent_id`。签发会消耗配额 |
 | `alert_channel_test`、`alert_delivery_retry` | 按 `channel_id` 发测试通知或按 `delivery_id` 重发失败记录。两者均真实发送 |
 | `alert_mute_set`、`alert_mute_clear` | 全局静默 60 至 3600 秒，或解除静默。设置时传 `duration_seconds` |
@@ -215,6 +217,8 @@ bearer_token_env_var = "NRE_MCP_TOKEN"
 先用 `services` 查询 `{"operation":"get","service_id":12}`。若要更名，将 `{"operation":"service_update","service_id":12,"config":{"name":"媒体站"}}` 传给 `preview`，核对影响后向 `apply` 传相同参数并附上 `version`、唯一的 `request_id` 和返回的 `plan_token`。创建服务无需版本。更换后端前按 `page` 从 1 开始读完全部目标，每页最多 50 项，核对各页版本一致。
 
 在新建客户端的「自定义」权限中单独勾选「删除服务」即可授予 `delete`，同时需要 `read` 和 `preview`。已有客户端不会自动获得此权限。向 `preview` 传入 `{"operation":"service_delete","service_id":12,"version":"当前版本","request_id":"delete-001"}`，用实际查询到的版本替换占位值。核对服务与受影响的节点并取得授权后，在 5 分钟内向 `apply` 提交相同参数，另附返回的 `plan_token` 和 `"confirm":true`。通过 `operation_get` 跟踪下发进度，在服务列表确认移除。删除完成后无法通过 `service_restore` 恢复。
+
+在全站操作中分别勾选证书创建和签发方式修改权限。两者都需要全部资源范围、`read` 和 `preview`。HTTP-01 要求域名指向所选节点且公网可访问 TCP 80 端口。DNS-01 要求控制面拥有该域名的 DNS 凭证。提交 `apply` 后，用 `infrastructure` 的 `certificate` 和 `node` 分别核实签发结果与配置下发状态。
 
 全站操作必须先预览。例如向 `preview` 提交 `{"operation":"alert_channel_test","channel_id":"ch_example","request_id":"probe-001"}`。确认已获授权、接收方和影响无误，再向 `apply` 提交原参数并加上返回的 `plan_token` 和 `"confirm":true`。确认由调用方负责。计划有效期 5 分钟，目标状态变化或控制面重启后需重新预览。
 

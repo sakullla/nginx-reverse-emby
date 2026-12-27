@@ -289,8 +289,11 @@ const riskMessage = computed(() => {
 const actionOptions = computed(() => props.actions
   .filter(id => SERVICE_ACTIONS.includes(id) && (!pinned.value || id !== 'create'))
   .map(id => ({ id, label: t('mcpCenter.actions.' + id) })))
+const managedOperations = computed(() => opsAvailable.value.filter(id =>
+  !['alert_mute', 'certificate_create', 'certificate_update'].includes(id)
+))
 const presets = computed(() => ['readonly', 'full', 'managed', 'custom']
-  .filter(value => value !== 'managed' || opsAvailable.value.some(id => id !== 'alert_mute'))
+  .filter(value => value !== 'managed' || managedOperations.value.length > 0)
   .map(value => ({
     value,
     testId: 'mcp-preset-' + value,
@@ -322,7 +325,7 @@ function choosePreset(value) {
     if (isSelected.value || !opsAvailable.value.length) return
     draft.value.actions = [
       ...actionOptions.value.map(item => item.id),
-      ...opsAvailable.value.filter(id => id !== 'alert_mute')
+      ...managedOperations.value
     ]
   }
   preset.value = value

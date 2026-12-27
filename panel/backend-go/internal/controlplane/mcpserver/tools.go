@@ -24,6 +24,8 @@ type schema = map[string]any
 // requires a distinct permission and an explicit description of its effects.
 var opsTools = []struct{ name, action, target, description string }{
 	{"node_retry", NodeRetry, "agent_id revision", "Retry the current failed revision on this node. Verify with infrastructure (node)."},
+	{"certificate_create", CertificateCreate, "agent_id domain issuer_mode", "Create an enabled single-node ACME HTTPS certificate. Issuance consumes quota."},
+	{"certificate_update", CertificateUpdate, "agent_id certificate_id issuer_mode", "Switch issuance mode on an existing single-node ACME HTTPS certificate. Issuance may consume quota."},
 	{"certificate_renew", CertificateRenew, "certificate_id", "Request renewal of an enabled managed ACME certificate. May consume issuer quota. Check infrastructure (certificate)."},
 	{"alert_channel_test", AlertSend, "channel_id", "Send a real test notification to the configured destination."},
 	{"alert_delivery_retry", AlertSend, "delivery_id", "Resend one failed alert to its configured channel. This can duplicate a notification."},
@@ -64,6 +66,8 @@ func operationCatalog() map[string]operationSpec {
 		"agent_id":   id, "channel_id": id,
 		"revision":         schema{"type": "integer", "minimum": 1, "maximum": 9007199254740991},
 		"delivery_id":      schema{"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+		"domain":           schema{"type": "string", "minLength": 3, "maxLength": 253},
+		"issuer_mode":      schema{"type": "string", "enum": []string{"local_http01", "master_cf_dns"}},
 		"certificate_id":   schema{"type": "integer", "minimum": 1, "maximum": 9007199254740991},
 		"duration_seconds": schema{"type": "integer", "minimum": 60, "maximum": 3600},
 		"confirm":          schema{"type": "boolean", "const": true},
@@ -159,6 +163,11 @@ func operationCatalog() map[string]operationSpec {
 
 var catalog = operationCatalog()
 
+// CertificateHostname restricts MCP issuance to a single DNS hostname.
+func CertificateHostname(host string) bool {
+	return domain(host) && strings.Contains(host, ".")
+}
+
 func (spec operationSpec) parse(raw json.RawMessage) (Call, error) {
 	var call Call
 	var obj map[string]any
@@ -178,6 +187,12 @@ func (spec operationSpec) parse(raw json.RawMessage) (Call, error) {
 	call.Action = spec.action
 	if spec.previewOf != "" {
 		call.Operation = spec.previewOf
+	}
+	if call.Domain != "" {
+		if !CertificateHostname(call.Domain) {
+			return Call{}, ErrInvalid
+		}
+		call.Domain = strings.ToLower(call.Domain)
 	}
 	if call.Tool == "operation_get" && (call.RequestID == "") == (call.OperationID == "") {
 		return Call{}, ErrInvalid

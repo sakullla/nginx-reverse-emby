@@ -12,7 +12,7 @@ import (
 )
 
 var serviceActions = []string{Read, Logs, Diagnose, Preview, Create, Update, Enable, Disable, Retry, Cutover, Restore, Delete}
-var operations = []string{NodeRetry, CertificateRenew, AlertSend, AlertMute, TelegramSync}
+var operations = []string{NodeRetry, CertificateCreate, CertificateUpdate, CertificateRenew, AlertSend, AlertMute, TelegramSync}
 var actions = slices.Concat(serviceActions, operations)
 
 func IsOperationsAction(action string) bool { return slices.Contains(operations, action) }
