@@ -4,19 +4,19 @@ description: Configure the Secret Vault-backed Alert Notification Center (Webhoo
 
 # Alert Notification Center
 
-The control plane includes a non-blocking **Alert Notification Center** (configure channels under **Settings → Alerts**, browse events and deliveries under **Observe → Notifications**) that monitors node availability, traffic quotas, certificate expiration/renewal, and Internal PKI health, delivering notifications to Webhook, Telegram, SMTP, or Bark channels. Alert events automatically surface **affected Services** (matched by node or certificate domain) with direct links.
+Open **Notifications** to see deliveries and retry failures. Open **Settings → Alerts** to manage channels. Select an affected service to inspect its health.
 
-## 3-Minute Telegram Bot Setup (Quick Walkthrough)
+## Connect a Telegram chat
 
-Telegram is the fastest, free way to get instant mobile alerts:
+1. Send `/newbot` to `@BotFather`. In **Settings → Telegram Bot**, add a bot, paste the token, verify it and save.
+2. Open the bot’s chat permissions. Generate a pairing code and send the complete `/bind` command to the bot in the intended chat.
+3. Review the applicant and chat before approval. For a group, select who can perform operations. Other members have read-only access. Re-pairing preserves existing resource restrictions when no new scope is supplied.
+4. In **Settings → Alerts**, add a Telegram channel. Select the managed bot and a paired chat. Enable inline actions to open the relevant service or node list from the alert.
+5. Send a test and verify receipt in that chat. Check **Notifications** if it does not arrive. Retrying a failed delivery sends another real message.
 
-1. **Create a bot & copy `bot_token`**: Message `@BotFather` in Telegram, run `/newbot`, and copy the token (`123456:ABC-DEF...`).
-2. **Find your `chat_id`**: Send any message (e.g. `hi`) to your new bot, then open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and read `"chat":{"id": ...}` (positive number for direct chat, negative `-100...` for groups).
-3. **Add the channel in NRE**: Go to **Settings → Alerts → New Channel**, choose **Telegram**:
-   - Paste **Bot Token** (stored encrypted in Secret Vault, never echoed back) and **Chat ID**;
-   - Subscribe to key events (recommended starter set: `node.offline`, `node.recovered`, `cert.expiring`, `cert.renewal_failed`, `traffic.quota_warning`);
-   - Keep cooldown at `300` seconds to prevent alert storms.
-4. **Click Test**: Verify `alert.test` arrives on your phone, and monitor deliveries anytime under **Observe → Notifications**.
+Use `/status` for an overview, `/services keyword` to find a service, `/nodes` to check each node’s reported version and sync status, and `/certs` to review expiry. Use `/alerts` to inspect failed deliveries. The bot uses the panel time zone (`NRE_TIMEZONE`).
+
+`/mute` controls delivery across **all channels**. Events are still recorded. Administrators can inspect clients and audit events with `/mcp`. The requester must confirm service changes, mute changes and emergency revocation within 60 seconds.
 
 ## Supported Channels (4 Types)
 
@@ -25,7 +25,7 @@ All channel credentials are encrypted in the host **Secret Vault** on create/upd
 | Type (`type`) | Non-Secret Config (`config`) | Vault Secrets (`secrets`) | Notes & Security |
 | --- | --- | --- | --- |
 | **`webhook`** | `url` (required), `method` (`POST` or `PUT`, default `POST`), optional `headers` (`Authorization` disallowed here — use `secrets.bearer_token`) | `secret` (optional signing secret), `bearer_token` (optional `Bearer` header) | Built-in SSRF protection blocks loopback, private, link-local, CGNAT (`100.64.0.0/10`), and cloud metadata IPs at validation, dial time, and across redirects (max 3) |
-| **`telegram`** | `chat_id` (required), optional `api_base_url` (default `https://api.telegram.org`) | `bot_token` (**required**) | Sends formatted alerts via the Telegram Bot API |
+| **`telegram`** | `chat_id`, managed `bot_id` or standalone token, optional `message_thread_id` | `bot_token` for standalone mode | Inline actions require a managed bot and authorized chat |
 | **`smtp`** | `host`, `port`, `username`, `from`, `to` (recipient list), `use_tls`, `starttls` | `password` (optional depending on server) | Supports implicit TLS and STARTTLS |
 | **`bark`** | Optional `server_url` (default `https://api.day.app`), `group` (default `NRE`), `sound` | `device_key` (**required**) | Push notifications for iOS / macOS Bark clients |
 
@@ -42,6 +42,9 @@ Each channel subscribes independently to any combination of events:
 | `traffic.quota_recovered` | Billing rollover or quota adjustment clears the block |
 | `cert.expiring` | A managed certificate enters its 30-day expiry window (patrolled every 6 hours, 24-hour per-cert cooldown) |
 | `cert.renewal_failed` | An ACME issuance or renewal attempt fails |
+| `service.backend_unhealthy`, `service.backend_recovered` | A service backend becomes unhealthy or recovers |
+| `mcp.service_changed` | An MCP client changes a service |
+| `mcp.client_rotated`, `mcp.client_revoked` | An administrator rotates or revokes credentials |
 | `pki.alert` | Internal PKI raises or escalates an alert (patrolled every 60 seconds) |
 
 ## Delivery Engine, Cooldown & History
@@ -60,3 +63,8 @@ All endpoints require panel authentication (supported under both `/api` and `/pa
 - `GET / PUT / DELETE /api/alerts/channels/{id}` — inspect, update, or delete a channel
 - `POST /api/alerts/channels/{id}/test` — send a synchronous test notification
 - `GET /api/alerts/deliveries?channel_id=&event_type=&status=&limit=50` — query delivery history
+- `POST /api/alerts/deliveries/{id}/retry` — Retry a failed delivery
+- `GET / PUT / DELETE /api/alerts/mute` — Inspect, set or clear global mute
+
+
+When editing a chat or approving another pairing for it, use the `version` from `GET /panel-api/telegram/bots/{id}/bindings` as `binding_version`. For a new chat, omit this field. A 409 response means the authorization or pairing has changed. Refresh and review it before submitting again. Editing a binding preserves its original issuer.

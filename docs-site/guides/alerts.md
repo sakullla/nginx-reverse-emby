@@ -4,19 +4,19 @@ description: 配置 Secret Vault 加密的告警通知中心（Webhook、Telegra
 
 # 告警通知中心
 
-控制面内置非阻塞 **告警通知中心**（配置渠道位于 **设置 → 告警通知**，告警事件与投递历史位于 **观测 → 通知**），支持主动监控节点在线状态、流量额度、公网证书有效期与内部 PKI 健康状态，并将告警通过 Webhook、Telegram、SMTP 或 Bark 推送到你的运维渠道。每条告警事件会自动关联并展示**受影响的服务**（按节点或证书域名匹配），方便直接跳转到对应服务排查。
+在 **通知 → 投递记录** 查看发送结果、重试失败通知，或打开受影响的服务排查。在 **设置 → 告警通知** 管理渠道和订阅事件。
 
-## 3 分钟接入 Telegram 告警（新手实战）
+## 用 Telegram 接收告警
 
-最受欢迎的运维告警方式是 Telegram Bot，免费且秒级触达手机：
+1. 向 `@BotFather` 发送 `/newbot` 创建机器人。在 **设置 → Telegram Bot** 添加机器人，粘贴 Token，验证后保存。
+2. 打开机器人的 **会话与权限**，生成配对码。在目标私聊或群组中向机器人发送完整的 `/bind` 指令。
+3. 回面板核对申请人和会话，选择权限后批准。群组可指定运维成员，其他成员只读。重新配对时，未指定新资源范围会沿用已有范围。
+4. 在 **设置 → 告警通知** 添加 Telegram 渠道，选择托管机器人和已绑定会话。启用消息操作按钮后，可从告警直接查看相关服务或节点列表。
+5. 发送测试通知，到目标会话核对是否收到。未收到时在 **通知 → 投递记录** 查看原因。重试失败记录会再次实际发送消息。
 
-1. **创建机器人并获取 `bot_token`**：在 Telegram 中搜索官方 `@BotFather`，发送 `/newbot`，按提示起名后会收到形如 `123456:ABC-DEF...` 的 Bot Token。
-2. **获取 `chat_id`**：先向刚创建的机器人发送任意一条消息（例如 `hi`），或在浏览器打开 `https://api.telegram.org/bot<你的Token>/getUpdates` 读取 `"chat":{"id": ...}` 中的数字（个人聊天为正数，群组为负数 `-100...`）。
-3. **在面板添加渠道**：打开 **设置 → 告警通知 → 新建渠道**，类型选 **Telegram**：
-   - 填入 **Bot Token**（加密保存在 Secret Vault，保存后不再回显明文）与 **Chat ID**；
-   - 勾选需要关注的事件（新手推荐：`node.offline`、`node.recovered`、`cert.expiring`、`cert.renewal_failed`、`traffic.quota_warning`）；
-   - 设置冷却时间（默认 `300` 秒避免故障刷屏）。
-4. **一键测试**：保存后点击该渠道的 **测试发送**，手机收到 `alert.test` 推送即大功告成！可在 **观测 → 通知** 查看所有历史告警与受影响服务。
+发送 `/status` 看总览，`/services 关键词` 查找服务，`/nodes` 查看节点上报的运行版本和同步状态，`/certs` 查看到期时间，`/alerts` 筛选失败记录。消息中的时间跟随面板时区 `NRE_TIMEZONE`。
+
+`/mute` 会暂停**所有渠道**的推送，期间仍记录告警。管理员可用 `/mcp` 查看客户端和审计。服务变更、全局静默和紧急撤销均需原发起人在 60 秒内确认。
 
 ## 支持的通知渠道（4 类）
 
@@ -25,7 +25,7 @@ description: 配置 Secret Vault 加密的告警通知中心（Webhook、Telegra
 | 渠道类型 (`type`) | 非敏感配置 (`config`) | Vault 密钥 (`secrets`) | 安全与说明 |
 | --- | --- | --- | --- |
 | **`webhook`** | `url`（必填）、`method`（`POST` 或 `PUT`，默认 `POST`）、`headers`（可选自定义头，禁止手填 `Authorization`） | `secret`（可选签名密钥）、`bearer_token`（可选 `Authorization: Bearer` 令牌） | 内置 SSRF 防护，拒绝私网/回环/链路本地/CGNAT/元数据地址及恶意重定向（最多 3 次安全跳转） |
-| **`telegram`** | `chat_id`（必填）、`api_base_url`（可选，默认 `https://api.telegram.org`） | `bot_token`（**必填**） | 通过 Telegram Bot API 推送格式化告警消息 |
+| **`telegram`** | `chat_id`，托管模式填 `bot_id`，话题可填 `message_thread_id` | 独立模式需 `bot_token` | 消息操作按钮需要托管机器人和已授权会话 |
 | **`smtp`** | `host`、`port`、`username`、`from`、`to`（收件人列表）、`use_tls`（隐式 TLS）、`starttls` | `password`（可选，按邮件服务器要求填写） | 支持标准 SMTP over TLS 与 STARTTLS |
 | **`bark`** | `server_url`（可选，默认 `https://api.day.app`）、`group`（默认 `NRE`）、`sound`（可选铃声） | `device_key`（**必填**） | iOS / macOS Bark 推送，支持自建 Bark 服务端（需公网可达） |
 
@@ -42,6 +42,9 @@ description: 配置 Secret Vault 加密的告警通知中心（Webhook、Telegra
 | `traffic.quota_recovered` | 新计费周期开始或额度调整后，节点解除超额阻断 |
 | `cert.expiring` | 托管公网证书剩余有效期进入 30 天窗口（后台默认每 6 小时巡检一次，单证书冷却 24 小时） |
 | `cert.renewal_failed` | ACME 自动签发或续签任务失败 |
+| `service.backend_unhealthy`、`service.backend_recovered` | 服务后端异常或恢复 |
+| `mcp.service_changed` | MCP 客户端变更服务 |
+| `mcp.client_rotated`、`mcp.client_revoked` | 客户端凭据轮换或撤销 |
 | `pki.alert` | 内部 PKI 产生告警或告警级别升级（后台默认每 60 秒巡检一次） |
 
 ## 投递机制、冷却去重与历史记录
@@ -60,3 +63,8 @@ description: 配置 Secret Vault 加密的告警通知中心（Webhook、Telegra
 - `GET / PUT / DELETE /api/alerts/channels/{id}` — 查看、更新或删除渠道
 - `POST /api/alerts/channels/{id}/test` — 同步发送测试告警
 - `GET /api/alerts/deliveries?channel_id=&event_type=&status=&limit=50` — 查询告警投递历史
+- `POST /api/alerts/deliveries/{id}/retry` — 重试失败投递
+- `GET / PUT / DELETE /api/alerts/mute` — 查询、设置或解除全局静默
+
+
+编辑会话或再次批准该会话配对时，从 `GET /panel-api/telegram/bots/{id}/bindings` 读取目标记录的 `version`，提交为 `binding_version`。首次配对省略该字段。收到 409 后刷新并重新核对授权和配对申请。编辑会话不会更换原授权者。

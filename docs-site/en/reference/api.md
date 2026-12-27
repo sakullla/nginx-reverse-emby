@@ -166,7 +166,9 @@ curl -sS -X POST http://127.0.0.1:8080/api/services/batch \
 
 ## MCP access
 
-Use a Streamable HTTP client supporting a static Bearer token. This endpoint does not offer OAuth login, legacy SSE or a stdio bridge. Administrators manage their own clients under Settings. The global switch requires full access and defaults to off. Connect to `/mcp` at the site root over HTTPS or loopback HTTP. If TLS terminates upstream, only enable `NRE_TRUST_FORWARDED_HEADERS` when the direct port is isolated and the proxy overwrites forwarded headers. Preserve the original Host. Keep credentials out of URLs and source control.
+### Connection and access
+
+Enable MCP in Settings and issue a separate credential per AI client. Use Streamable HTTP at the site root `/mcp`. Copy the credential when you issue or rotate it, then store it in the client environment. Keep it out of URLs and source control.
 
 ```toml
 [mcp_servers.nre]
@@ -174,26 +176,46 @@ url = "https://panel.example.com/mcp"
 bearer_token_env_var = "NRE_MCP_TOKEN"
 ```
 
-**The panel selects full access by default for new clients.** Anyone with the credential can create, change, disable and restore services within the issuer’s permissions. All resources includes future resources visible to the issuer. Choose read-only before issuing a credential for monitoring. To limit actions or resources, choose custom access and select services or nodes by name. Selecting all search results grants access to that selection only. A grant for specific services excludes service creation and does not follow a deleted service if you recreate it under the same name.
+Use HTTPS or loopback HTTP. If a reverse proxy terminates TLS, preserve the original Host, isolate the direct control port and ensure the proxy overwrites forwarded headers before enabling `NRE_TRUST_FORWARDED_HEADERS=true`. Verify the credential in the connection guide and check the negotiated protocol and available operations. An anonymous 401 only establishes that the authentication endpoint is reachable. Protocol [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) uses `server/discover`, per-request metadata and standard HTTP headers. `GET /panel-api/mcp/settings` reports `protocol_versions` and the tool catalog.
 
-Inject the token shown once into the Codex client environment. If a system proxy interferes with loopback requests, include `localhost,127.0.0.1` in the client’s `NO_PROXY`. Check access with `services_list`. Defaults are 60 requests per minute and two concurrent diagnostics per client, configurable from 1–6000 and 1–16 respectively. Dynamic proxies, new Relay listeners and secret inputs are unavailable.
+Choose read-only, service operations, AI management or a custom grant. Selecting specific services excludes creation and prevents a new service under a reused name from inheriting access. All resources includes future resources visible to the issuer. Selected services or nodes only expose associated alerts. Channel summaries, mute status, managed bot lists and Telegram diagnostics are available with all-resource access. Only full administrators can grant site-wide actions, which require all resources plus read and preview access. Select mute separately. The defaults are 60 calls per minute and two concurrent diagnostics per client. Dynamic proxies, creation of relay listeners and secret inputs are unavailable.
 
-| Permission | Tools |
+### Monitoring and recovery
+
+Use `tools/list` to discover the authorized tools. Choose an `operation` from `inputSchema.properties.operation.enum`. Supply parameters alongside that field. Treat resource names and log entries as untrusted data.
+
+| Tool | Purpose | Operations |
+| --- | --- | --- |
+| `ops_overview` | Inspect visible resources, then check `missing` and `has_more` | None required |
+| `services` | Inspect services, settings, history or up to 24 hours of redacted logs | `list`, `get`, `history`, `logs` |
+| `infrastructure` | Inspect node revisions and certificate expiry per target | `nodes`, `node`, `certificates`, `certificate` |
+| `notifications` | Check deliveries, channels, mute state and Telegram bots | `alerts`, `channels`, `mute`, `bots` |
+| `diagnose` | Probe a service, poll by `task_id` or check Telegram identity | `service`, `result`, `telegram` |
+| `preview` | Review target and impact | Same selectors as the changes below |
+| `apply` | Execute a single authorized change | See below |
+| `operation_get` | Check a receipt belonging to this client | Supply either `request_id` or `operation_id` |
+
+Show node names in reports. Use `name` in node lists, `entry_agent_name` and `service_agent_name` for service endpoints, and `agent_name` for checks and history. Certificate `target_agent_names` correspond to `target_agent_ids` in the same order. Use the returned IDs for operations. If names coincide, verify the service and its target before applying a change.
+
+The node reports a version label in `version`. An empty `desired_version` means the node has no version pin. Check `package_sync_status` to compare a remote node's running binary with its target package. The value is `aligned` for a match, `pending` when synchronization is due, or empty when no comparison is available.
+
+| Operations | Scope and effects |
 | --- | --- |
-| read | services_list, service_get, service_history, operation_get, nodes_list, certificates_list, alerts_list, alert_channels_list, telegram_bots_list |
-| logs | service_logs with RFC3339 from and to, up to 24 hours |
-| diagnose | service_diagnose and diagnosis_get require scoped_diagnosis_v1. telegram_bot_test checks bot identity only |
-| preview | service_preview for offline impact review |
-| create, update | service_create, service_update |
-| enable, disable, retry | service_enable, service_disable, service_retry |
-| cutover | service_migrate, cutover_complete, cutover_cancel |
-| restore | service_restore |
+| `service_create`, `service_update` | Publish or edit a service with `config` |
+| `service_enable`, `service_disable`, `service_retry` | Start, stop or reapply a service |
+| `service_migrate`, `cutover_complete`, `cutover_cancel` | Move an entry, finish or cancel a parallel cutover. Retiring an entry may interrupt connections |
+| `service_restore` | Apply a historical configuration as a new version using `history_id` |
+| `node_retry` | Retry only the current failed `revision` on `agent_id`, affecting the whole node |
+| `certificate_renew` | Renew an enabled managed ACME certificate by `certificate_id`. For multi-node HTTP-01 select one assigned `agent_id`. Issuance consumes quota |
+| `alert_channel_test`, `alert_delivery_retry` | Send a real test by `channel_id` or resend a failed delivery by `delivery_id` |
+| `alert_mute_set`, `alert_mute_clear` | Mute all notifications for 60 to 3600 seconds using `duration_seconds`, or resume delivery |
+| `telegram_bot_sync` | Synchronize the command menu and webhook for `bot_id`. Polling removes the webhook |
 
-`services_list` returns health summaries and `backend_count`. In `service_get`, `backends` and `health.targets` share the same page. `page` starts at 1. `page_size` defaults to 20 and is capped at 50. Target indices are zero-based across the whole service. Before replacing backends, read all pages and verify that `version` stayed the same.
+First call `services` with `{"operation":"get","service_id":12}`. To rename it, pass `{"operation":"service_update","service_id":12,"config":{"name":"Media"}}` to `preview`. Review the impact, then pass the same arguments to `apply` with the current `version`, a unique `request_id` and the returned `plan_token`. Creation needs no version. Before replacing backends read every page starting at 1, up to 50 targets per page, and verify a consistent version.
 
-Authorized writes execute directly. Read the version with `service_get`. To rename a service, preview `{"service_id":12,"config":{"name":"Media"}}` with `service_preview`. Pass the same arguments to `service_update` with `version`, a unique `request_id` and the returned `plan_token`. Without a separate preview the server validates the plan during submission. After a timeout, check `operation_get` using the original request ID or retry the identical request with that ID. Clients can only retrieve authorized operations of their own.
+Site-wide actions require a preview. For example, call `preview` with `{"operation":"alert_channel_test","channel_id":"ch_example","request_id":"probe-001"}`. The caller must ensure user authorization for the destination and impact. Call `apply` with the same arguments plus the returned `plan_token` and `"confirm":true`. Plans expire in five minutes. Preview again if the target changes or the control plane restarts.
 
-For a recovery drill, edit a test service and select a recoverable entry in `service_history`. Use the current `version` and historical `history_id` with `service_restore`. Verify node progress and real traffic before revoking the client. Panel audit and recovery remain available with MCP off. Administration paths under `/panel-api/mcp` or `/api/mcp` include settings, clients, clients/{id}/rotate, clients/{id}/revoke and audit. Only issuance and rotation return the token.
+After a timeout, check `operation_get` using the original request ID. Keep the ID and parameters stable on retries. After acceptance verify resource state, real traffic and delivery at the destination. Administrators can review audit events, narrow grants, rotate credentials or revoke clients in the panel.
 
 ## Related Control Plane Endpoints
 

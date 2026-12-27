@@ -22,9 +22,11 @@ When a node sends heartbeats reliably but downloads slowly, choose a single [Rel
 
 1. Enable a standalone Relay listener. Check that the slow node can reach its advertised address and port and that the relay can reach the panel.
 2. Open **Nodes → Edit node → Download relay**, search by node, listener name or address, and save. The picker excludes listeners managed by services.
-3. New downloads use the selection after the next successful heartbeat. Clear the selection to connect directly. Older agents can keep the setting until they upgrade and report `panel_download_relay_v1`.
+3. New downloads use the selection after the next successful heartbeat. Clear the selection to connect directly.
 
 The relay handles plugins, datasets and Agent updates from the panel. Heartbeats, commands, service traffic and third-party downloads keep their existing routes. Authenticated downloads require HTTPS or the encrypted control tunnel. On plain HTTP only public Agent assets can use the relay. Package digest checks still apply.
+
+When using the control tunnel, the Agent downloads plugins over a separate encrypted connection. For full plugin downloads of at least 512 KiB, the panel and Agent negotiate gzip compression. Interrupted transfers resume at the saved offset in the uncompressed file. The Agent verifies the complete file before applying it. Docker image pulls still use Docker’s own proxy and registry settings.
 
 If the relay connection fails, the Agent retries directly and skips the relay for 30 seconds. HTTP errors, invalid resume ranges and failed integrity checks remain errors. Disabling the listener temporarily restores direct downloads. Deleting the listener or its node clears the selection.
 
