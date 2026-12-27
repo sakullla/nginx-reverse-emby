@@ -1,6 +1,8 @@
 package control
 
 import (
+	"bufio"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -35,6 +37,7 @@ const (
 	pluginArtifactResponseAllowance      = 30 * time.Second
 	defaultPluginArtifactInlineWait      = 5 * time.Second
 	pluginArtifactLeaseMargin            = 10 * time.Second
+	pluginArtifactReadBuffer             = 512 << 10
 )
 
 type stagedRevisionArtifacts struct {
@@ -286,8 +289,17 @@ func (c *SyncClient) downloadPluginArtifactRange(ctx context.Context, endpoint s
 	}
 	req.Header.Set("X-Agent-Token", c.cfg.AgentToken)
 	req.Header.Set("Accept", accept)
+	// Go's transparent gzip reader issues small reads against the HTTP/2
+	// stream. Each flow-control write can cost a POST round trip in the
+	// control tunnel. Buffer the encoded stream before decompression instead.
+	buffered := size-offset >= pluginArtifactReadBuffer
+	compressed := buffered && offset == 0 && (accept == "application/wasm" || accept == "application/octet-stream")
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
+	if compressed {
+		req.Header.Set("Accept-Encoding", "gzip")
+		req.Header.Set("X-NRE-Artifact-Transfer", "buffered")
 	}
 	client := *c.client
 	client.Transport = panelDownloadTransport{client: c, direct: client.Transport}
@@ -311,10 +323,25 @@ func (c *SyncClient) downloadPluginArtifactRange(ctx context.Context, endpoint s
 		}
 	}
 	remaining := size - offset
-	if resp.ContentLength >= 0 && resp.ContentLength != remaining {
+	var body io.Reader = resp.Body
+	if buffered {
+		body = bufio.NewReaderSize(body, pluginArtifactReadBuffer)
+	}
+	encoding := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
+	switch {
+	case compressed && strings.EqualFold(encoding, "gzip"):
+		decoded, err := gzip.NewReader(body)
+		if err != nil {
+			return fmt.Errorf("open compressed artifact: %w", err)
+		}
+		defer decoded.Close()
+		body = decoded
+	case encoding != "" && !strings.EqualFold(encoding, "identity"):
+		return errors.New("unexpected artifact content encoding")
+	case resp.ContentLength >= 0 && resp.ContentLength != remaining:
 		return errors.New("downloaded artifact size differs from snapshot identity")
 	}
-	written, err := io.Copy(target, io.LimitReader(resp.Body, remaining+1))
+	written, err := io.Copy(target, io.LimitReader(body, remaining+1))
 	if err != nil {
 		return fmt.Errorf("download artifact body: %w", err)
 	}

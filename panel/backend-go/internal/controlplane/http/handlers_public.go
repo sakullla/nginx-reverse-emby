@@ -61,6 +61,19 @@ func (d Dependencies) handleAgentPluginArtifact(w http.ResponseWriter, r *http.R
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "application/wasm")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	addVaryAcceptEncoding(w.Header())
+	// Only opt-in Agents buffer before decompression. A generic gzip reader
+	// can turn small HTTP/2 window updates into one tunnel POST per 4 KiB.
+	// Resumed offsets always refer to the original verified file.
+	if r.Header.Get("X-NRE-Artifact-Transfer") == "buffered" && r.Header.Get("Range") == "" &&
+		len(verified) >= gzipMinBytes && acceptsStaticGzip(r.Header.Values("Accept-Encoding")) {
+		w.Header().Set("Content-Encoding", "gzip")
+		writer := gzip.NewWriter(w)
+		if _, err := writer.Write(verified); err == nil {
+			_ = writer.Close()
+		}
+		return
+	}
 	// ServeContent gives slow agents byte-range resume while preserving the
 	// revision-bound integrity check above. This prevents a transient transfer
 	// failure from forcing a multi-MiB plugin artifact back to byte zero.

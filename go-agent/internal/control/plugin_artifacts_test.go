@@ -4,10 +4,12 @@ package control
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +26,79 @@ import (
 )
 
 const testPluginSnapshotDigest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+type measuredArtifactBody struct {
+	*bytes.Reader
+	firstRead int
+}
+
+func (b *measuredArtifactBody) Read(p []byte) (int, error) {
+	if b.firstRead == 0 {
+		b.firstRead = len(p)
+	}
+	return b.Reader.Read(p)
+}
+
+func TestBufferedPluginArtifactTransfer(t *testing.T) {
+	payload := bytes.Repeat([]byte("test plugin data"), 1<<16)
+	var compressed bytes.Buffer
+	w := gzip.NewWriter(&compressed)
+	if _, err := w.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"gzip", "identity", "resume", "truncated", "oversized", "unknown"} {
+		t.Run(mode, func(t *testing.T) {
+			var body measuredArtifactBody
+			size, offset := int64(len(payload)), int64(0)
+			if mode == "resume" {
+				offset = 32768
+			} else if mode == "oversized" {
+				size--
+			}
+			transport := downloadRoundTrip(func(req *http.Request) (*http.Response, error) {
+				resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(&body)}
+				data := payload[offset:]
+				if offset > 0 {
+					if req.Header.Get("Range") != "bytes=32768-" || req.Header.Get("X-NRE-Artifact-Transfer") != "" {
+						t.Fatal("resume must use the original byte range")
+					}
+					resp.StatusCode = http.StatusPartialContent
+					resp.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size))
+				} else if req.Header.Get("Accept-Encoding") != "gzip" || req.Header.Get("X-NRE-Artifact-Transfer") != "buffered" {
+					t.Fatal("missing buffered transfer negotiation")
+				}
+				switch mode {
+				case "gzip", "oversized", "truncated":
+					data = compressed.Bytes()
+					resp.Header.Set("Content-Encoding", "gzip")
+					if mode == "truncated" {
+						data = data[:len(data)-1]
+					}
+				case "unknown":
+					resp.Header.Set("Content-Encoding", "unknown")
+				}
+				body.Reader = bytes.NewReader(data)
+				resp.ContentLength = int64(len(data))
+				return resp, nil
+			})
+			client := NewSyncClient(SyncClientConfig{}, &http.Client{Transport: transport})
+			var got bytes.Buffer
+			err := client.downloadPluginArtifactRange(t.Context(), "https://panel.test/api/agent-plugin-artifacts/id", &got, offset, size, "application/octet-stream", time.Second)
+			if mode == "truncated" || mode == "oversized" || mode == "unknown" {
+				if err == nil || int64(got.Len()) > size+1 {
+					t.Fatalf("invalid transfer was not bounded and rejected: %v", err)
+				}
+				return
+			}
+			if err != nil || !bytes.Equal(got.Bytes(), payload[offset:]) || body.firstRead < pluginArtifactReadBuffer {
+				t.Fatalf("unexpected transfer: read=%d bytes=%d err=%v", body.firstRead, got.Len(), err)
+			}
+		})
+	}
+}
 
 func TestPluginArtifactPreparationIsolatesPolicyAndManagedGenerationInputs(t *testing.T) {
 	payload := []byte("verified policy and RPC artifact fixture")

@@ -68,7 +68,7 @@ func (t *AgentPOSTTunnel) Client(cfg func() *tls.Config) *http.Client {
 	}
 }
 
-// AgentControlTransport owns one pool per route and client. Switching or
+// AgentControlTransport keeps bulk transfers separate from control traffic. Switching or
 // replacing a pool leaves in-flight responses on their original connection.
 type AgentControlTransport struct {
 	config      HTTPTransportConfig
@@ -79,9 +79,10 @@ type AgentControlTransport struct {
 	innerTLS    func() *tls.Config
 	directDial  func(context.Context, string, string) (net.Conn, error)
 
-	mu     sync.Mutex
-	direct *http.Transport
-	inner  *http.Transport
+	mu        sync.Mutex
+	direct    *http.Transport
+	inner     *http.Transport
+	artifacts *http.Transport
 }
 
 func (t *AgentPOSTTunnel) Transport(requestBase string, selected func() bool, directTLS, innerTLS func() *tls.Config) *AgentControlTransport {
@@ -100,7 +101,8 @@ func (t *AgentControlTransport) RoundTrip(req *http.Request) (*http.Response, er
 		}
 	}
 	t.mu.Lock()
-	transport := t.poolLocked(useTunnel)
+	artifact := useTunnel && req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/api/agent-plugin-artifacts/")
+	transport := t.poolLocked(useTunnel, artifact)
 	t.mu.Unlock()
 	return transport.RoundTrip(req)
 }
@@ -115,7 +117,7 @@ func (t *AgentControlTransport) checkRedirect(request *http.Request, via []*http
 	return nil
 }
 
-func (t *AgentControlTransport) poolLocked(useTunnel bool) *http.Transport {
+func (t *AgentControlTransport) poolLocked(useTunnel, artifact bool) *http.Transport {
 	if !useTunnel {
 		if t.direct == nil {
 			var tlsConfig *tls.Config
@@ -129,25 +131,36 @@ func (t *AgentControlTransport) poolLocked(useTunnel bool) *http.Transport {
 		}
 		return t.direct
 	}
-	if t.inner == nil {
-		t.inner = newHTTPTransport(t.tunnel.transportConfig, &tls.Config{})
-		t.inner.DialTLSContext = t.tunnel.dialTLS(t.innerTLS)
+	pool := &t.inner
+	if artifact {
+		// Each inner HTTP/2 WINDOW_UPDATE must complete a carrier POST.
+		// Stream bulk GETs on their own HTTP/1.1 connection so downloads
+		// don't block heartbeats or wait for window updates over a relay.
+		pool = &t.artifacts
 	}
-	return t.inner
+	if *pool == nil {
+		tr := newHTTPTransport(t.tunnel.transportConfig, &tls.Config{})
+		tr.DialTLSContext = t.tunnel.dialTLS(t.innerTLS, artifact)
+		*pool = tr
+	}
+	return *pool
 }
 
-// RotateConnections retires both pools. This also makes a new TLS trust or
+// RotateConnections retires all pools. This also makes a new TLS trust or
 // policy generation effective for a long-lived HTTP/2 task stream.
 func (t *AgentControlTransport) RotateConnections() {
 	t.mu.Lock()
-	direct, inner := t.direct, t.inner
-	t.direct, t.inner = nil, nil
+	direct, inner, artifacts := t.direct, t.inner, t.artifacts
+	t.direct, t.inner, t.artifacts = nil, nil, nil
 	t.mu.Unlock()
 	if direct != nil {
 		direct.CloseIdleConnections()
 	}
 	if inner != nil {
 		inner.CloseIdleConnections()
+	}
+	if artifacts != nil {
+		artifacts.CloseIdleConnections()
 	}
 	if t.tunnel != nil {
 		t.tunnel.CloseIdleConnections()
@@ -162,6 +175,9 @@ func (t *AgentControlTransport) CloseIdleConnections() {
 	}
 	if t.inner != nil {
 		t.inner.CloseIdleConnections()
+	}
+	if t.artifacts != nil {
+		t.artifacts.CloseIdleConnections()
 	}
 }
 
@@ -187,7 +203,7 @@ func tunneledAgentResponse(response *http.Response) bool {
 		response.Request.Context().Value(tunneledAgentRequest{}) == true
 }
 
-func (t *AgentPOSTTunnel) dialTLS(makeConfig func() *tls.Config) func(context.Context, string, string) (net.Conn, error) {
+func (t *AgentPOSTTunnel) dialTLS(makeConfig func() *tls.Config, artifact bool) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, _, address string) (net.Conn, error) {
 		if address != innerAgentControlHost+":443" {
 			return nil, errors.New("invalid internal Agent control destination")
@@ -205,6 +221,9 @@ func (t *AgentPOSTTunnel) dialTLS(makeConfig func() *tls.Config) func(context.Co
 		}
 		tlsConfig := makeConfig()
 		tlsConfig.NextProtos = []string{"h2", "http/1.1"}
+		if artifact {
+			tlsConfig.NextProtos = []string{"http/1.1"}
+		}
 		getCertificate := tlsConfig.GetClientCertificate
 		var sentCertificate bool
 		if getCertificate != nil {

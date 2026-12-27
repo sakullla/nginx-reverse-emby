@@ -164,6 +164,9 @@ func TestPanelDownloadRelayKeepsAdoptedControlTunnel(t *testing.T) {
 	inner := &http.Server{
 		TLSConfig: &tls.Config{Certificates: fixture.TLS.Certificates, ClientAuth: tls.RequireAnyClientCert},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.ProtoMajor != 1 || req.TLS.NegotiatedProtocol != "http/1.1" {
+				t.Errorf("bulk request negotiated %q", req.TLS.NegotiatedProtocol)
+			}
 			if req.Header.Get("X-Agent-Token") != "fixture" || req.Host != innerAgentControlHost ||
 				req.URL.Path != "/api/agent-plugin-artifacts/one" || len(req.TLS.PeerCertificates) == 0 {
 				t.Error("inner request lost its authentication, origin or path")
@@ -200,6 +203,14 @@ func TestPanelDownloadRelayKeepsAdoptedControlTunnel(t *testing.T) {
 	err = client.downloadPluginArtifactRange(t.Context(), carrier.URL+"/api/agent-plugin-artifacts/one", &got, 0, 9, "application/octet-stream", 8*time.Second)
 	if err != nil || got.String() != "encrypted" || sockets.Load() == 0 || client.download.Load().retryAt.Load() != 0 {
 		t.Fatalf("tunneled download=%q relay sockets=%d err=%v", got.String(), sockets.Load(), err)
+	}
+	relayed := client.download.Load().artifacts.(*AgentControlTransport)
+	if relayed.artifacts == nil || relayed.inner != nil {
+		t.Fatal("plugin transfer did not use a separate pool")
+	}
+	client.RefreshDownloadConnections()
+	if relayed.artifacts != nil {
+		t.Fatal("stale plugin connections survived transport rotation")
 	}
 }
 
