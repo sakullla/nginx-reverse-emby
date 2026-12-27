@@ -347,8 +347,9 @@ func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, controller *
 	seq.busy = true
 	l.mu.Unlock()
 
-	stop := context.AfterFunc(r.Context(), func() { l.remove(s) })
-	defer stop()
+	// Only interrupt blocked pipe I/O on cancellation. A client may retire
+	// its HTTP connection as soon as it reads the complete response, before
+	// Write or Flush returns here. Their results decide delivery at that point.
 	result := exchangeFailed
 	defer func() { l.finish(s, seq, result) }()
 	if op == writeOperation {
@@ -363,12 +364,14 @@ func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, controller *
 
 func (l *Listener) receive(w http.ResponseWriter, r *http.Request, s *session, deadline time.Time) exchangeResult {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(s.fragmentLimit())))
-	if err != nil || len(body) == 0 {
+	if err != nil || len(body) == 0 || r.Context().Err() != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return exchangeFailed
 	}
 	_ = s.wire.SetWriteDeadline(earlier(deadline, time.Now().Add(writeTimeout)))
+	stop := context.AfterFunc(r.Context(), func() { l.remove(s) })
 	n, err := s.wire.Write(body)
+	stop()
 	if err != nil || n != len(body) {
 		w.WriteHeader(http.StatusGone)
 		return exchangeWriteInterrupted
@@ -394,7 +397,9 @@ func (l *Listener) transmit(w http.ResponseWriter, r *http.Request, s *session, 
 		buf = pooled[:limit]
 	}
 	_ = s.wire.SetReadDeadline(earlier(deadline, time.Now().Add(pollTimeout)))
+	stop := context.AfterFunc(r.Context(), func() { l.remove(s) })
 	n, err := s.wire.Read(buf)
+	stop()
 	if (n == 0 && err != nil && !errors.Is(err, os.ErrDeadlineExceeded)) || !l.progress(s, n != 0) {
 		w.WriteHeader(http.StatusGone)
 		return exchangeFailed
@@ -404,7 +409,7 @@ func (l *Listener) transmit(w http.ResponseWriter, r *http.Request, s *session, 
 		return exchangeDelivered
 	}
 	total := n
-	for total < len(buf) && err == nil {
+	for total < len(buf) && err == nil && r.Context().Err() == nil {
 		coalesceDeadline := earlier(deadline, time.Now().Add(readCoalesceTimeout))
 		if !time.Now().Before(coalesceDeadline) {
 			break

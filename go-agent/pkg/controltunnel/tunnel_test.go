@@ -304,6 +304,93 @@ func TestExchangeHoldsSequenceUntilResponseFlush(t *testing.T) {
 	}
 }
 
+func cancellableExchange(t *testing.T, op, id string) (*http.Request, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	var body io.Reader
+	if op == writeOperation {
+		body = bytes.NewReader([]byte("data"))
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, testPath, body)
+	r.Header.Set(operationHeader, op)
+	r.Header.Set(sessionHeader, id)
+	r.Header.Set(sequenceHeader, "0")
+	return r, cancel
+}
+
+func TestClosingHTTPConnectionAfterFlushPreservesTunnel(t *testing.T) {
+	for _, op := range []string{readOperation, writeOperation} {
+		t.Run(op, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := NewListener()
+				defer l.Close()
+				id, conn := openInProcess(t, l)
+				defer conn.Close()
+				r, cancel := cancellableExchange(t, op, id)
+				defer cancel()
+				w := &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()}
+				w.flush = func() error {
+					// The client received the full response and closed this HTTP
+					// connection before Flush returned to the handler.
+					cancel()
+					synctest.Wait()
+					return nil
+				}
+				var nextRead uint64
+				if op == readOperation {
+					nextRead = 1
+					go func() { _, _ = conn.Write([]byte("data")) }()
+				} else {
+					go func() { _, _ = io.ReadFull(conn, make([]byte, 4)) }()
+				}
+				l.ServeHTTP(w, r)
+				if op == readOperation && (w.Code != http.StatusOK || w.Body.String() != "data") ||
+					op == writeOperation && w.Code != http.StatusNoContent {
+					t.Fatalf("first exchange: status %d, body %q", w.Code, w.Body.String())
+				}
+				next := serveExchange(l, readOperation, id, nextRead, nil, &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()})
+				if _, err := conn.Write([]byte("next")); err != nil {
+					t.Fatalf("successful HTTP exchange closed the tunnel: %v", err)
+				}
+				if reply := <-next; reply.Code != http.StatusOK || reply.Body.String() != "next" {
+					t.Fatalf("next exchange: status %d, body %q", reply.Code, reply.Body.String())
+				}
+			})
+		})
+	}
+}
+
+func TestCancelBlockedExchangeReleasesTunnel(t *testing.T) {
+	for _, op := range []string{readOperation, writeOperation} {
+		t.Run(op, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := NewListener()
+				defer l.Close()
+				id, conn := openInProcess(t, l)
+				defer conn.Close()
+				r, cancel := cancellableExchange(t, op, id)
+				defer cancel()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					l.ServeHTTP(&tunnelRecorder{ResponseRecorder: httptest.NewRecorder()}, r)
+				}()
+				synctest.Wait()
+				cancel()
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					t.Fatal("blocked exchange ignored cancellation")
+				}
+				if code := exchangeInProcess(l, readOperation, id, 1, nil); code != http.StatusGone {
+					t.Fatalf("canceled exchange left a session: %d", code)
+				}
+			})
+		})
+	}
+}
+
 func TestRejectedChunkedBodyClosesWithinReadDeadline(t *testing.T) {
 	if testing.Short() {
 		t.Skip("exercises real HTTP connection cleanup")
