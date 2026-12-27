@@ -131,7 +131,7 @@ func (manager *PluginCapabilityManager) dispatchPluginHostResource(ctx context.C
 	case pluginsdk.HostRuntimeNodeTransfer:
 		payload, err = manager.pluginHostNodeTransfer(ctx, candidate, call.Payload)
 	case pluginsdk.HostRuntimeInstanceConfig:
-		payload, err = manager.pluginHostInstanceConfig(ctx, candidate, call.Payload)
+		payload, err = manager.pluginHostInstanceConfig(ctx, candidate, call)
 	case pluginsdk.HostRuntimeEventList:
 		payload, err = manager.pluginHostEventList(ctx, candidate, call.Payload)
 	case pluginsdk.HostRuntimePolicyStateManage:
@@ -770,9 +770,9 @@ func (manager *PluginCapabilityManager) pluginHostEvent(ctx context.Context, can
 	return map[string]any{"emitted": err == nil}, err
 }
 
-func (manager *PluginCapabilityManager) pluginHostInstanceConfig(ctx context.Context, candidate pluginhost.Candidate, raw json.RawMessage) (pluginsdk.InstanceConfigResponse, error) {
+func (manager *PluginCapabilityManager) pluginHostInstanceConfig(ctx context.Context, candidate pluginhost.Candidate, call pluginsdk.HostRuntimeCall) (pluginsdk.InstanceConfigResponse, error) {
 	var input pluginsdk.InstanceConfigRequest
-	if decodePluginHostPayload(raw, &input) != nil || input.Validate() != nil {
+	if decodePluginHostPayload(call.Payload, &input) != nil || input.Validate() != nil {
 		return pluginsdk.InstanceConfigResponse{}, errPluginHostInvalid
 	}
 	store, ok := manager.store.(pluginHostInstanceConfigStore)
@@ -789,7 +789,12 @@ func (manager *PluginCapabilityManager) pluginHostInstanceConfig(ctx context.Con
 	if instance.PluginID != candidate.Identity.PluginID {
 		return pluginsdk.InstanceConfigResponse{}, errPluginHostDenied
 	}
-	if err := store.PutPluginInstanceConfigJSON(ctx, instance.ID, input.Config); err != nil {
+	if instance.PluginID == "waf" && manager.plugins != nil {
+		err = manager.publishWAFConfig(ctx, candidate, call.OperationID, input)
+	} else {
+		err = store.PutPluginInstanceConfigJSON(ctx, instance.ID, input.Config)
+	}
+	if err != nil {
 		if errors.Is(err, storage.ErrPluginNotInstalled) {
 			return pluginsdk.InstanceConfigResponse{}, errPluginHostUnavailable
 		}
@@ -1501,18 +1506,18 @@ func (manager *PluginCapabilityManager) pluginHostHTTPRule(ctx context.Context, 
 		return manager.pluginHostHTTPRuleCreate(ctx, rules, input)
 	case pluginsdk.HTTPRuleActionCutover:
 		ctx = WithSystemMutationPrincipal(ctx, "plugin/"+candidate.Identity.PluginID)
-		return manager.pluginHostHTTPRuleCutover(ctx, rules, input)
+		return manager.pluginHostHTTPRuleCutover(ctx, rules, input, candidate)
 	case pluginsdk.HTTPRuleActionDelete:
 		ctx = WithSystemMutationPrincipal(ctx, "plugin/"+candidate.Identity.PluginID)
 		return manager.pluginHostHTTPRuleDelete(ctx, rules, input)
 	case pluginsdk.HTTPRuleActionList:
-		return manager.pluginHostHTTPRuleList(ctx, rules, input)
+		return manager.pluginHostHTTPRuleList(ctx, rules, input, candidate)
 	default:
 		return nil, errPluginHostInvalid
 	}
 }
 
-func (manager *PluginCapabilityManager) pluginHostHTTPRuleList(ctx context.Context, rules pluginHostHTTPRuleService, input pluginsdk.HTTPRuleRequest) (map[string]any, error) {
+func (manager *PluginCapabilityManager) pluginHostHTTPRuleList(ctx context.Context, rules pluginHostHTTPRuleService, input pluginsdk.HTTPRuleRequest, candidate pluginhost.Candidate) (map[string]any, error) {
 	listed, err := rules.List(ctx, input.AgentID)
 	if err != nil {
 		if errors.Is(err, ErrAgentNotFound) {
@@ -1520,14 +1525,26 @@ func (manager *PluginCapabilityManager) pluginHostHTTPRuleList(ctx context.Conte
 		}
 		return nil, err
 	}
+	bindings, err := manager.webRuleBindings(ctx, candidate, input.AgentID)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]pluginsdk.HTTPRuleListItem, 0, len(listed))
 	for _, rule := range listed {
+		ref := rule.PolicyRef
+		if bindings != nil && ref != nil {
+			if _, ok := bindings[ref.ID]; !ok {
+				// A policy reference to IP or a different chain is not
+				// an editable Web override for this instance.
+				ref = nil
+			}
+		}
 		items = append(items, pluginsdk.HTTPRuleListItem{
 			RuleRef:     strconv.Itoa(rule.ID),
 			FrontendURL: rule.FrontendURL,
 			Backend:     pluginHostHTTPRuleBackend(rule),
 			Enabled:     rule.Enabled,
-			PolicyRef:   pluginHostPolicyRef(rule.PolicyRef),
+			PolicyRef:   pluginHostPolicyRef(ref),
 		})
 	}
 	return map[string]any{"rules": items}, nil
@@ -1580,7 +1597,7 @@ func (manager *PluginCapabilityManager) pluginHostHTTPRuleCreate(ctx context.Con
 	return pluginHostHTTPRuleResult(rule), nil
 }
 
-func (manager *PluginCapabilityManager) pluginHostHTTPRuleCutover(ctx context.Context, rules pluginHostHTTPRuleService, input pluginsdk.HTTPRuleRequest) (map[string]any, error) {
+func (manager *PluginCapabilityManager) pluginHostHTTPRuleCutover(ctx context.Context, rules pluginHostHTTPRuleService, input pluginsdk.HTTPRuleRequest, candidate pluginhost.Candidate) (map[string]any, error) {
 	if strings.TrimSpace(input.RuleRef) == "" {
 		return nil, errPluginHostInvalid
 	}
@@ -1603,16 +1620,34 @@ func (manager *PluginCapabilityManager) pluginHostHTTPRuleCutover(ctx context.Co
 		}
 		update.FrontendURL = &frontend
 	}
-	if pluginHostOverlayPresent(input.Overlay) {
-		if rule.PolicyRef == nil || strings.TrimSpace(rule.PolicyRef.ID) == "" {
-			return nil, errPluginHostInvalid
+	if len(input.Overlay) > 0 {
+		bindings, err := manager.webRuleBindings(ctx, candidate, input.AgentID)
+		if err != nil {
+			return nil, err
 		}
-		if err := validateWAFPolicyOverlay(input.Overlay); err != nil {
-			return nil, errPluginHostInvalid
-		}
-		update.PolicyRef = &storage.PolicyRef{
-			ID:      rule.PolicyRef.ID,
-			Overlay: append(json.RawMessage(nil), input.Overlay...),
+		switch {
+		case bindings != nil:
+			if rule.PolicyRef == nil {
+				return nil, errPluginHostInvalid
+			}
+			web, ok := bindings[rule.PolicyRef.ID]
+			if !ok {
+				return nil, errPluginHostDenied
+			}
+			// An explicit JSON null resets the Web override. An omitted
+			// overlay on a domain or backend change must leave it alone.
+			update.PolicyRef = &storage.PolicyRef{ID: rule.PolicyRef.ID}
+			if pluginHostOverlayPresent(input.Overlay) {
+				if _, _, err := web.WebEntryOverlay(input.Overlay); err != nil {
+					return nil, errPluginHostInvalid
+				}
+				update.PolicyRef.Overlay = append(json.RawMessage(nil), input.Overlay...)
+			}
+		case pluginHostOverlayPresent(input.Overlay):
+			if rule.PolicyRef == nil || strings.TrimSpace(rule.PolicyRef.ID) == "" || validateWAFPolicyOverlay(input.Overlay) != nil {
+				return nil, errPluginHostInvalid
+			}
+			update.PolicyRef = &storage.PolicyRef{ID: rule.PolicyRef.ID, Overlay: append(json.RawMessage(nil), input.Overlay...)}
 		}
 	}
 	if update.Backends == nil && update.FrontendURL == nil && update.PolicyRef == nil {

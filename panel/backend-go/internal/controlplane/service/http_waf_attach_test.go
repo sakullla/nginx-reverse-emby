@@ -43,20 +43,17 @@ func TestOfficialWAFPolicyRefFromCatalogDefaultsObserveAndPreservesExisting(t *t
 	}
 }
 
-func TestAttachOfficialWAFPolicyRefJSONDoesNotOverwriteNonEmpty(t *testing.T) {
+func TestOfficialWAFBindingPreservesExistingServices(t *testing.T) {
 	t.Parallel()
-	existing := `{"id":"custom-chain"}`
-	got, changed := attachOfficialWAFPolicyRefJSON(existing, "official.waf-default")
-	if changed || got != existing {
-		t.Fatalf("non-empty ref changed: %q", got)
+	for _, inherit := range []bool{false, true} {
+		got := officialWAFBinding("official.waf-default", inherit)
+		if got == nil || got.ID != "official.waf-default" || (inherit && len(got.Overlay) > 0) || (!inherit && string(got.Overlay) != `{"mode":"observe"}`) {
+			t.Fatalf("inherit=%t binding=%+v", inherit, got)
+		}
 	}
-	attached, changed := attachOfficialWAFPolicyRefJSON("", "official.waf-default")
-	if !changed {
-		t.Fatal("empty ref was not attached")
-	}
-	ref := parseRulePolicyRef(attached)
-	if ref == nil || ref.ID != "official.waf-default" || string(ref.Overlay) != `{"mode":"observe"}` {
-		t.Fatalf("attached ref = %s", attached)
+	kept := []storage.HTTPRuleRow{{PolicyRefJSON: `{"id":"custom-chain"}`}}
+	if officialWAFHTTPPolicyRefsMutate(kept, "official.waf-default", nil, true) {
+		t.Fatal("non-empty reference changed")
 	}
 }
 
@@ -223,7 +220,7 @@ func TestRewriteOfficialWAFHTTPPolicyRefsAttachesAndDetaches(t *testing.T) {
 
 	service := NewPluginService(store, t.TempDir())
 	service.cfg.LocalAgentID = "local"
-	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, "official.waf-default", []string{"official.waf-default"}, true); err != nil {
+	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, officialWAFBinding("official.waf-default", false), []string{"official.waf-default"}); err != nil {
 		t.Fatalf("attach error = %v", err)
 	}
 	local, err := store.ListHTTPRules(ctx, "local")
@@ -248,7 +245,7 @@ func TestRewriteOfficialWAFHTTPPolicyRefsAttachesAndDetaches(t *testing.T) {
 		t.Fatalf("remote attach = %+v", remote)
 	}
 
-	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, "", []string{"official.waf-default"}, false); err != nil {
+	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, nil, []string{"official.waf-default"}); err != nil {
 		t.Fatalf("detach error = %v", err)
 	}
 	local, err = store.ListHTTPRules(ctx, "local")
@@ -299,7 +296,7 @@ func TestRewriteOfficialWAFHTTPPolicyRefsPublishesCoordinatorSnapshots(t *testin
 
 	service := NewPluginService(store, t.TempDir())
 	service.ConfigureRevisionMutations(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
-	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, "official.waf-default", []string{"official.waf-default"}, true); err != nil {
+	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, officialWAFBinding("official.waf-default", false), []string{"official.waf-default"}); err != nil {
 		t.Fatalf("attach error = %v; cause = %v", err, errors.Unwrap(err))
 	}
 
@@ -329,7 +326,7 @@ func TestRewriteOfficialWAFHTTPPolicyRefsPublishesCoordinatorSnapshots(t *testin
 	}
 
 	attachRevision := localSnapshot.Revision
-	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, "", []string{"official.waf-default"}, false); err != nil {
+	if err := service.rewriteOfficialWAFHTTPPolicyRefs(ctx, nil, []string{"official.waf-default"}); err != nil {
 		t.Fatalf("detach error = %v", err)
 	}
 	detached := latestWAFCoordinatorSnapshot(t, store, "local")
@@ -376,7 +373,7 @@ func TestCompleteLifecycleApplyDetachesOfficialWAFHTTPPolicyRefsBeforeDisableMut
 	if err != nil {
 		t.Fatal(err)
 	}
-	if officialWAFPolicyID(policies) != fixture.instanceID {
+	if binding := defaultWAFBinding(policies); binding == nil || binding.ID != fixture.instanceID {
 		t.Fatalf("catalog before disable complete = %+v", policies)
 	}
 
@@ -395,7 +392,7 @@ func TestCompleteLifecycleApplyDetachesOfficialWAFHTTPPolicyRefsBeforeDisableMut
 	if err != nil {
 		t.Fatal(err)
 	}
-	if officialWAFPolicyID(policies) != "" {
+	if defaultWAFBinding(policies) != nil {
 		t.Fatalf("catalog after disable still has waf: %+v", policies)
 	}
 	local, err := fixture.store.ListHTTPRules(ctx, "local")
@@ -479,15 +476,16 @@ func writeOfficialWAFSignedPackage(t *testing.T, pluginID, version string, key e
 		}
 	}
 	writeFile(plugins.ConfigSchemaFile, `{"type":"object","properties":{},"additionalProperties":false}`)
-	exePath, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rpcArtifact, err := os.ReadFile(exePath)
+	// This upgrade verifies package integrity without starting the RPC.
+	// Use the same small native fixture as other lifecycle packages.
+	rpcArtifact, err := readTestELFArtifact(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rpcPath := fmt.Sprintf("artifacts/%s-%s/plugin", runtime.GOOS, runtime.GOARCH)
+	if runtime.GOOS == "windows" {
+		rpcPath += ".exe"
+	}
 	writeFile(rpcPath, string(rpcArtifact))
 	rpcSum := sha256.Sum256(rpcArtifact)
 	encodedWasm, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "plugin-sdk", "policy", "v1", "testdata", "compatible_guest.wasm.hex"))
@@ -644,6 +642,8 @@ func TestCompleteUpgradeAttachesOfficialWAFHTTPPolicyRefs(t *testing.T) {
 	})
 	svc := NewPluginService(store, cacheRoot)
 	svc.validator = validator
+	// This lifecycle fixture simulates an eligible Host. It never spawns the RPC process.
+	svc.SetControlPlanePlatform("linux-amd64")
 	svc.ConfigureRevisionMutations(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 
 	pluginID := "official.waf"
@@ -944,7 +944,7 @@ func newOfficialWAFDisableLifecycleFixture(t *testing.T) officialWAFDisableLifec
 
 func (f officialWAFDisableLifecycleFixture) attachHTTPPolicyRefs(t *testing.T) {
 	t.Helper()
-	attached := testHTTPWAFRuleRow(1, "local", marshalJSON(officialWAFObservePolicyRef(f.instanceID), ""))
+	attached := testHTTPWAFRuleRow(1, "local", marshalJSON(officialWAFBinding(f.instanceID, false), ""))
 	attached.FrontendURL = "http://app-a.example"
 	kept := testHTTPWAFRuleRow(2, "local", `{"id":"custom-chain"}`)
 	kept.FrontendURL = "http://app-b.example"

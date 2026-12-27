@@ -79,7 +79,11 @@ func TestSnapshotEntryKeepsVerifiedDefaultOutsideUnauthorizedChain(t *testing.T)
 		automatic: []PolicyStage{{Kind: "waf", PolicyID: "default-waf", InstanceID: "default-waf", Automatic: true}},
 	}
 	snapshot := Snapshot{Rules: []HTTPRule{{ID: 1}, {ID: 2, PolicyRef: &PolicyRef{ID: "revoked-chain"}}}}
-	if err := store.composeSnapshotEntryPolicies(t.Context(), "local", catalog, &snapshot); err != nil {
+	rows, err := store.ListHTTPRules(t.Context(), "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.composeSnapshotEntryPolicies(t.Context(), "local", catalog, &snapshot, rows, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(snapshot.Rules) != 1 || snapshot.Rules[0].ID != 1 || snapshot.Rules[0].PolicyRef == nil || len(snapshot.PluginPolicies) != 1 {

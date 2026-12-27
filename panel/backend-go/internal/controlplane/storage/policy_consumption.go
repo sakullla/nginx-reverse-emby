@@ -48,7 +48,7 @@ type PluginConsumptionOperationRow struct {
 }
 
 func initializeNewIPPolicySettings(tx *gorm.DB, instance PluginInstanceRow) error {
-	if instance.PluginID != "ip-policy" {
+	if instance.PluginID != "ip-policy" && instance.PluginID != "waf" {
 		return nil
 	}
 	var installed InstalledPluginRow
@@ -66,6 +66,9 @@ func initializeNewIPPolicySettings(tx *gorm.DB, instance PluginInstanceRow) erro
 	var manifest sdk.Manifest
 	if json.Unmarshal([]byte(pkg.ManifestJSON), &manifest) != nil {
 		return ErrPluginConflict
+	}
+	if instance.PluginID == "waf" && !IsIntegratedWAF(pkg.SourceKind, manifest) {
+		return nil
 	}
 	handling, err := sdk.PolicyModeHandlingForManifest(manifest)
 	if err != nil {
@@ -246,6 +249,9 @@ func (s *GormStore) UpdatePluginConsumptionInstance(ctx context.Context, id stri
 	}
 	var row PluginInstanceRow
 	if err := s.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&row).Error; err != nil {
+		return err
+	}
+	if err := s.CheckIPPolicyWrite(ctx, row.PluginID); err != nil {
 		return err
 	}
 	if row.StateVersion != expected || row.ConfigVersion == math.MaxUint64 || row.PendingOperationID != "" {

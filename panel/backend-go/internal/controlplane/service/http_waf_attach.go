@@ -37,23 +37,19 @@ func officialDualFaceWAF(manifest plugins.Manifest) bool {
 		strings.EqualFold(strings.TrimSpace(manifest.Runtime.PolicyKind), "waf")
 }
 
-func officialWAFPolicyID(policies []storage.PluginPolicy) string {
-	ids := make([]string, 0, len(policies))
+func defaultWAFBinding(policies []storage.PluginPolicy) *storage.PolicyRef {
+	var selected *storage.PolicyRef
 	for _, policy := range policies {
 		if !pluginPolicyIsOfficialWAF(policy) {
 			continue
 		}
 		id := strings.TrimSpace(policy.ID)
-		if id == "" {
+		if id == "" || (selected != nil && id >= selected.ID) {
 			continue
 		}
-		ids = append(ids, id)
+		selected = officialWAFBinding(id, policy.Stages[0].IsIntegratedWeb())
 	}
-	slices.Sort(ids)
-	if len(ids) == 0 {
-		return ""
-	}
-	return ids[0]
+	return selected
 }
 
 func pluginPolicyIsOfficialWAF(policy storage.PluginPolicy) bool {
@@ -65,10 +61,16 @@ func pluginPolicyIsOfficialWAF(policy storage.PluginPolicy) bool {
 		slices.Contains(stage.ExtensionPoints, policyExtensionHTTP)
 }
 
-func officialWAFObservePolicyRef(id string) *storage.PolicyRef {
+func officialWAFBinding(id string, inherit bool) *storage.PolicyRef {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil
+	}
+	// The integrated package starts in observe mode. Do not manufacture a
+	// per-site override that prevents later global mode changes from taking
+	// effect. Older WAF packages retain their original observe-on-attach rule.
+	if inherit {
+		return &storage.PolicyRef{ID: id}
 	}
 	return &storage.PolicyRef{ID: id, Overlay: append(json.RawMessage(nil), officialWAFObserveOverlay...)}
 }
@@ -77,7 +79,7 @@ func defaultOfficialWAFPolicyRef(policies []storage.PluginPolicy, current *stora
 	if current != nil && strings.TrimSpace(current.ID) != "" {
 		return cloneRulePolicyRef(current)
 	}
-	return officialWAFObservePolicyRef(officialWAFPolicyID(policies))
+	return defaultWAFBinding(policies)
 }
 
 func validateWAFPolicyOverlay(overlay json.RawMessage) error {
@@ -124,22 +126,34 @@ func (s *PluginService) attachOfficialWAFHTTPPolicyRefs(ctx context.Context, plu
 	if s == nil {
 		return nil
 	}
-	ok, err := s.pluginIsOfficialDualFaceWAF(ctx, pluginID)
-	if err != nil || !ok {
-		return err
-	}
 	ids := pluginInstanceIDs(instances)
 	if len(ids) == 0 {
 		return nil
 	}
-	return s.rewriteOfficialWAFHTTPPolicyRefs(ctx, ids[0], ids, true)
+	installed, ok, err := s.store.GetInstalledPlugin(ctx, pluginID)
+	if err != nil || !ok {
+		return err
+	}
+	pkg, exists, err := s.storedPackage(ctx, installed.ActivePackageIdentity, installed.ActivePackageDigest)
+	if err != nil || !exists {
+		return err
+	}
+	var manifest plugins.Manifest
+	if err := json.Unmarshal([]byte(pkg.ManifestJSON), &manifest); err != nil {
+		return err
+	}
+	if !officialDualFaceWAF(manifest) {
+		return nil
+	}
+	ref := officialWAFBinding(ids[0], storage.IsIntegratedWAF(pkg.SourceKind, manifest))
+	return s.rewriteOfficialWAFHTTPPolicyRefs(ctx, ref, ids)
 }
 
 func (s *PluginService) detachOfficialWAFHTTPPolicyRefs(ctx context.Context, instanceIDs []string) error {
 	if s == nil || len(instanceIDs) == 0 {
 		return nil
 	}
-	return s.rewriteOfficialWAFHTTPPolicyRefs(ctx, "", instanceIDs, false)
+	return s.rewriteOfficialWAFHTTPPolicyRefs(ctx, nil, instanceIDs)
 }
 
 func (s *PluginService) syncOfficialWAFHTTPPolicyRefsAfterLifecycle(ctx context.Context, pluginID string, attach bool) error {
@@ -156,29 +170,19 @@ func (s *PluginService) syncOfficialWAFHTTPPolicyRefsAfterLifecycle(ctx context.
 	return s.detachOfficialWAFHTTPPolicyRefs(ctx, pluginInstanceIDs(instances))
 }
 
-func (s *PluginService) pluginIsOfficialDualFaceWAF(ctx context.Context, pluginID string) (bool, error) {
-	installed, ok, err := s.store.GetInstalledPlugin(ctx, pluginID)
-	if err != nil || !ok {
-		return false, err
-	}
-	packageRow, exists, err := s.storedPackage(ctx, installed.ActivePackageIdentity, installed.ActivePackageDigest)
-	if err != nil || !exists {
-		return false, err
-	}
-	var manifest plugins.Manifest
-	if err := json.Unmarshal([]byte(packageRow.ManifestJSON), &manifest); err != nil {
-		return false, err
-	}
-	return officialDualFaceWAF(manifest), nil
-}
-
 type officialWAFHTTPPolicyRefMutationRequest struct {
 	AttachID    string   `json:"attach_id,omitempty"`
 	InstanceIDs []string `json:"instance_ids,omitempty"`
 	Attach      bool     `json:"attach"`
+	Inherit     bool     `json:"inherit,omitempty"`
 }
 
-func (s *PluginService) rewriteOfficialWAFHTTPPolicyRefs(ctx context.Context, attachID string, instanceIDs []string, attach bool) error {
+func (s *PluginService) rewriteOfficialWAFHTTPPolicyRefs(ctx context.Context, binding *storage.PolicyRef, instanceIDs []string) error {
+	attach := binding != nil
+	var attachID string
+	if attach {
+		attachID = binding.ID
+	}
 	store, ok := s.store.(httpPolicyAttachStore)
 	if !ok {
 		return nil
@@ -198,7 +202,7 @@ func (s *PluginService) rewriteOfficialWAFHTTPPolicyRefs(ctx context.Context, at
 		_, err = s.mutationExecutor.Execute(ctx, revision.MutationRequest{
 			Kind: kind,
 			Request: officialWAFHTTPPolicyRefMutationRequest{
-				AttachID: attachID, InstanceIDs: append([]string(nil), instanceIDs...), Attach: attach,
+				AttachID: attachID, InstanceIDs: append([]string(nil), instanceIDs...), Attach: attach, Inherit: attach && len(binding.Overlay) == 0,
 			},
 			Targets: configMutationTargets(s.cfg, changedAgents, nil),
 			ResourceState: func(ctx context.Context, tx *storage.GormStore, _ revision.Target) (any, error) {
@@ -210,12 +214,12 @@ func (s *PluginService) rewriteOfficialWAFHTTPPolicyRefs(ctx context.Context, at
 					revisionMutation: true, revisionNumbers: revisions, secretVault: s.secretVault,
 					postCommitActions: s.postCommitActions,
 				}
-				return txService.persistOfficialWAFHTTPPolicyRefs(ctx, attachID, instanceIDs, attach)
+				return txService.persistOfficialWAFHTTPPolicyRefs(ctx, binding, instanceIDs)
 			},
 		})
 		return err
 	}
-	return s.persistOfficialWAFHTTPPolicyRefs(ctx, attachID, instanceIDs, attach)
+	return s.persistOfficialWAFHTTPPolicyRefs(ctx, binding, instanceIDs)
 }
 
 func (s *PluginService) officialWAFHTTPPolicyRefChangedAgents(ctx context.Context, store httpPolicyAttachStore, attachID string, instanceIDs []string, attach bool) ([]string, error) {
@@ -240,7 +244,7 @@ func (s *PluginService) officialWAFHTTPPolicyRefChangedAgents(ctx context.Contex
 // persistOfficialWAFHTTPPolicyRefs rewrites the policy_ref of web services
 // (and of the previous entry kept by a cutover) when the official WAF is
 // attached or detached.
-func (s *PluginService) persistOfficialWAFHTTPPolicyRefs(ctx context.Context, attachID string, instanceIDs []string, attach bool) error {
+func (s *PluginService) persistOfficialWAFHTTPPolicyRefs(ctx context.Context, binding *storage.PolicyRef, instanceIDs []string) error {
 	store, ok := s.store.(httpPolicyAttachStore)
 	if !ok {
 		return nil
@@ -251,24 +255,18 @@ func (s *PluginService) persistOfficialWAFHTTPPolicyRefs(ctx context.Context, at
 	}
 	detach := officialWAFDetachIDs(instanceIDs)
 	rewrite := func(ref *storage.PolicyRef) (*storage.PolicyRef, bool) {
-		current := ""
+		if binding != nil {
+			if ref != nil && strings.TrimSpace(ref.ID) != "" {
+				return ref, false
+			}
+			return cloneRulePolicyRef(binding), true
+		}
 		if ref != nil {
-			encoded, err := json.Marshal(ref)
-			if err == nil {
-				current = string(encoded)
+			if _, ok := detach[strings.TrimSpace(ref.ID)]; ok {
+				return nil, true
 			}
 		}
-		var nextJSON string
-		var mutated bool
-		if attach {
-			nextJSON, mutated = attachOfficialWAFPolicyRefJSON(current, attachID)
-		} else {
-			nextJSON, mutated = detachOfficialWAFPolicyRefJSON(current, detach)
-		}
-		if !mutated {
-			return ref, false
-		}
-		return parseRulePolicyRef(nextJSON), true
+		return ref, false
 	}
 	changed := make([]storage.Service, 0)
 	for _, service := range services {
@@ -315,7 +313,8 @@ func officialWAFDetachIDs(instanceIDs []string) map[string]struct{} {
 func officialWAFHTTPPolicyRefsMutate(rows []storage.HTTPRuleRow, attachID string, detach map[string]struct{}, attach bool) bool {
 	for _, row := range rows {
 		if attach {
-			if _, mutated := attachOfficialWAFPolicyRefJSON(row.PolicyRefJSON, attachID); mutated {
+			ref := parseRulePolicyRef(row.PolicyRefJSON)
+			if attachID != "" && (ref == nil || strings.TrimSpace(ref.ID) == "") {
 				return true
 			}
 			continue
@@ -344,18 +343,6 @@ func (s *PluginService) httpPolicyAttachAgentIDs(ctx context.Context, store http
 		ids = append(ids, id)
 	}
 	return uniqueAgentIDs(ids), nil
-}
-
-func attachOfficialWAFPolicyRefJSON(policyRefJSON, policyID string) (string, bool) {
-	policyID = strings.TrimSpace(policyID)
-	if policyID == "" {
-		return policyRefJSON, false
-	}
-	ref := parseRulePolicyRef(policyRefJSON)
-	if ref != nil && strings.TrimSpace(ref.ID) != "" {
-		return policyRefJSON, false
-	}
-	return marshalJSON(officialWAFObservePolicyRef(policyID), ""), true
 }
 
 func detachOfficialWAFPolicyRefJSON(policyRefJSON string, instanceIDs map[string]struct{}) (string, bool) {

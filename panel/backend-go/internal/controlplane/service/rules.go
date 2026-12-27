@@ -2486,6 +2486,17 @@ func validateRulePolicyOverlay(policy storage.PluginPolicy, ref *storage.PolicyR
 			return fmt.Errorf("%w: policy_ref overlay owner is ambiguous", ErrInvalidArgument)
 		}
 		stage := policy.Stages[0]
+		if stage.IsIntegratedWeb() {
+			if owner != "" {
+				return fmt.Errorf("%w: unexpected Web overlay owner", ErrInvalidArgument)
+			}
+			if _, _, err := stage.WebEntryOverlay(overlay); err != nil {
+				return fmt.Errorf("%w: policy_ref overlay is invalid: %v", ErrInvalidArgument, err)
+			}
+			// The stored editor value stays flat. Snapshot composition binds
+			// it to the verified Web identity alongside independent IP data.
+			return nil
+		}
 		owner = stage.PolicyID
 		switch stage.Kind {
 		case "ip":
@@ -2506,6 +2517,9 @@ func validateRulePolicyOverlay(policy storage.PluginPolicy, ref *storage.PolicyR
 	known := make(map[pluginsdk.PolicyStageIdentity]struct{}, len(policy.Stages))
 	for _, stage := range policy.Stages {
 		known[pluginsdk.PolicyStageIdentity{Kind: stage.Kind, PolicyID: stage.PolicyID}] = struct{}{}
+		if legacyID := stage.LegacyIPIdentity(); legacyID != "" {
+			known[pluginsdk.PolicyStageIdentity{Kind: stage.Kind, PolicyID: legacyID}] = struct{}{}
+		}
 	}
 	var officialWAFPayload json.RawMessage
 	for _, selected := range envelope.Stages {

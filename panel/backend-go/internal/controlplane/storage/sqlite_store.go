@@ -708,7 +708,7 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 		PluginGenerations:   pluginGenerations,
 		PKISecurity:         pkiSecurity,
 	}
-	if err := s.composeSnapshotEntryPolicies(ctx, resolvedAgentID, policyCatalog, &snapshot); err != nil {
+	if err := s.composeSnapshotEntryPolicies(ctx, resolvedAgentID, policyCatalog, &snapshot, httpRows, l4Rows); err != nil {
 		return Snapshot{}, err
 	}
 	snapshot.Rules = filterUnavailablePluginProviderRules(snapshot.Rules, snapshot.PluginGenerations)

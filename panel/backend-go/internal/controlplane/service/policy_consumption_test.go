@@ -102,6 +102,14 @@ func loadPolicyConsumptionStaticAssets(t *testing.T) (wasm, rpc []byte, rpcPath 
 
 func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabilityManager, pluginhost.Candidate) {
 	t.Helper()
+	if len(rpcFace) > 0 && rpcFace[0] {
+		return newPolicyConsumptionFixtureFor(t, "routing-plugin", "routing-default")
+	}
+	return newPolicyConsumptionFixtureFor(t, "ip-policy", "ip-default")
+}
+
+func newPolicyConsumptionFixtureFor(t *testing.T, pluginID, instanceID string) (*PluginCapabilityManager, pluginhost.Candidate) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("SQLite-backed WAF attach scenarios run in the full test tier")
 	}
@@ -112,17 +120,17 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := t.Context()
-	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
 	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "local", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
 
-	pluginID := "ip-policy"
-	instanceID := "ip-default"
-	if len(rpcFace) > 0 && rpcFace[0] {
-		pluginID = "routing-plugin"
-		instanceID = "routing-default"
-	}
+	return installConsumptionFixture(t, root, store, pluginID, instanceID, true)
+}
+
+func installConsumptionFixture(t *testing.T, root string, store *storage.GormStore, pluginID, instanceID string, enabled bool) (*PluginCapabilityManager, pluginhost.Candidate) {
+	t.Helper()
+	ctx := t.Context()
+	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
 	cacheRoot := filepath.Join(root, "plugins", "packages")
 	wasm, rpc, rpcPath, key, lock, lockData := loadPolicyConsumptionStaticAssets(t)
 	wasmDigest := sha256.Sum256(wasm)
@@ -155,7 +163,12 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 			Instances: "delete", Config: "delete", OwnedData: "delete", Grants: "delete", SharedRefs: "retain", AuditEvents: "retain",
 		},
 	}
-	if len(rpcFace) > 0 && rpcFace[0] {
+	if pluginID == "waf" {
+		manifest.Runtime.PolicyKind = "waf"
+		manifest.Metadata["policy.ip-stage"] = "v1"
+		manifest.Permissions = append(manifest.Permissions, plugins.Permission{Name: "http.inspect"}, plugins.Permission{Name: "l4.inspect"})
+	}
+	if pluginID == "routing-plugin" {
 		manifest.Runtime.Policy = nil
 		manifest.Runtime.PolicyKind = ""
 		manifest.Runtime.HostScopes = []string{pluginsdk.HostScopeControlPlane, pluginsdk.HostScopeAgent}
@@ -181,9 +194,16 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 		ActiveSignatureFingerprint: projected.SignatureFingerprint, DesiredLifecycle: "enabled", CurrentLifecycle: "active",
 		CleanupPolicyJSON: `{}`, LastOperationID: installOp.ID, StateVersion: 1, InstalledAt: now, UpdatedAt: now,
 	}
+	if !enabled {
+		installed.CurrentLifecycle, installed.DesiredLifecycle = "disabled", "disabled"
+	}
+	var grants []storage.PluginGrantRow
+	for _, permission := range manifest.Permissions {
+		grants = append(grants, storage.PluginGrantRow{ID: pluginID + "-" + permission.Name, PluginID: pluginID, PackageDigest: digest, PackageIdentity: identity, Permission: permission.Name})
+	}
 	if err := store.InstallPlugin(ctx, storage.PluginInstallTransaction{
 		Package: projected, Artifacts: projectedArtifacts, Installed: installed, Operation: installOp,
-		Grants: []storage.PluginGrantRow{{ID: "data-grant", PluginID: pluginID, PackageDigest: digest, PackageIdentity: identity, Permission: "dataset.bind"}, {ID: "policy-grant", PluginID: pluginID, PackageDigest: digest, PackageIdentity: identity, Permission: "policy.control"}, {ID: "entry-overlay-grant", PluginID: pluginID, PackageDigest: digest, PackageIdentity: identity, Permission: "policy.entry-overlays"}, {ID: "config-grant", PluginID: pluginID, PackageDigest: digest, PackageIdentity: identity, Permission: "storage.write"}},
+		Grants: grants,
 		Audit: storage.AuditEventRow{
 			ID: "audit-install-" + pluginID, ActorID: "admin", Action: "plugin.install",
 			TargetKind: "plugin", TargetID: pluginID, Result: "success", MetadataJSON: `{}`, CreatedAt: now,
@@ -200,6 +220,10 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 		PendingBindingsJSON: `[]`, PendingSecretHandlesJSON: `[]`, RollbackConfigJSON: "",
 		RollbackPolicyChainsJSON: `[]`, RollbackBindingsJSON: `[]`, RollbackSecretHandlesJSON: `[]`,
 		DesiredEnabled: true, CurrentState: "active", StatusSummaryJSON: `{}`, UpdatedAt: now,
+	}
+	if !enabled {
+		instance.DesiredEnabled = false
+		instance.CurrentState = "disabled"
 	}
 	configureOp := storage.PluginOperationRow{
 		ID: "op-configure-" + pluginID, PluginID: pluginID, Kind: "configure", Status: "succeeded",
@@ -250,6 +274,9 @@ func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root
 		plugins.PackageManifestFile: manifestData, rpcPath: rpc,
 		plugins.ConfigSchemaFile: []byte(`{"type":"object","properties":{"rules":{"type":"string"}},"additionalProperties":false}`),
 		"NOTICE":                 []byte("Isolated policy consumption fixture"), "sbom.spdx.json": []byte("{}"),
+	}
+	if manifest.ID == "waf" {
+		files[plugins.ConfigSchemaFile] = []byte(`{"type":"object","additionalProperties":false,"properties":{"profile":{"type":"string","hostInjected":true},"default_mode":{"enum":["off","observe","deny"],"hostInjected":true},"web_disabled":{"type":"boolean","hostInjected":true},"ip_disabled":{"type":"boolean","hostInjected":true},"ip_policy":{"type":"object","hostInjected":true,"additionalProperties":false,"properties":{"schema":{"const":"sakullla.ip-policy/v1"},"default_action":{"enum":["deny","allow"]},"rules":{"type":"array","items":{"type":"string"}}}}}}`)
 	}
 	if manifest.Runtime.Policy != nil {
 		files[manifest.Runtime.Policy.Entry] = wasm
@@ -302,7 +329,7 @@ func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
-	const snapshotID = "snapshot_policy_consumption_fixture"
+	snapshotID := "snapshot_policy_consumption_" + manifest.ID
 	snapshot := marketplace.Snapshot{
 		ID: snapshotID, SourceID: source.ID, Commit: strings.Repeat("1", 40), ValidatedAt: time.Now().UTC(),
 		Path: filepath.Join(root, "marketplace", "snapshots", source.ID, snapshotID),

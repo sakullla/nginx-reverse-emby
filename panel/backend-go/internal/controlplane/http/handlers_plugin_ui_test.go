@@ -13,6 +13,8 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
 func pluginDeclaration() pluginhost.Declaration {
@@ -431,5 +433,120 @@ func TestPluginUIMountProjectsRealCanWriteAndStripsForgedHeader(t *testing.T) {
 	}
 	if gotCanWrite != "true" || gotActor != panelSessionActor {
 		t.Fatalf("bootstrap headers = actor:%q canWrite:%q", gotActor, gotCanWrite)
+	}
+}
+
+type migratedIPCatalog struct{ stubPluginUICatalog }
+
+func (migratedIPCatalog) IntegratedWAFUI(context.Context) (bool, error) { return true, nil }
+
+func TestMigratedIPUIBookmarksKeepOnlyTheSelectedNode(t *testing.T) {
+	d := Dependencies{PluginService: migratedIPCatalog{stubPluginUICatalog{routes: []pluginhost.UIRoute{
+		{ID: "waf", PluginID: "waf", Href: pluginhost.UIHref("waf")},
+		{ID: "ip-policy", PluginID: "ip-policy", Href: pluginhost.UIHref("ip-policy")},
+	}}}}
+	rec := httptest.NewRecorder()
+	d.handlePluginUIRoutes(rec, httptest.NewRequest(http.MethodGet, "/panel-api/plugin-ui-routes", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "ip-policy") || !strings.Contains(rec.Body.String(), "waf") {
+		t.Fatal("menu", rec.Body.String())
+	}
+	for _, path := range []string{"/panel-api/plugins/ip-policy", "/panel-api/plugins/ip-policy/", "/api/plugins/ip-policy/index.html"} {
+		r := httptest.NewRequest(http.MethodGet, path+"?agent_id=node-a&token=discard&view=other", nil)
+		rec = httptest.NewRecorder()
+		d.handlePluginUI(rec, r)
+		if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != pluginhost.UIHref("waf")+"?agent_id=node-a&view=ip" {
+			t.Fatal(rec.Code, rec.Header())
+		}
+	}
+	rec = httptest.NewRecorder()
+	d.handlePluginUI(rec, httptest.NewRequest(http.MethodPost, "/panel-api/plugins/ip-policy/api/config", nil))
+	if rec.Code != http.StatusGone || rec.Header().Get("Location") != "" {
+		t.Fatal("redirected a write", rec.Code)
+	}
+}
+
+type testWAFEntryAPI struct {
+	t     *testing.T
+	err   error
+	calls int
+}
+
+func (a *testWAFEntryAPI) WAFEntryOptions(ctx context.Context, actor authz.Actor, instance, generation, node, after string) (service.WAFEntryOptions, error) {
+	a.calls++
+	if actor.ID != "viewer" || actor.Bootstrap || instance != "active-instance" || generation != "current" || node != "edge" || after != "tcp-rule/17" {
+		a.t.Fatalf("unexpected options authority or query: %v %q %q %q %q", actor, instance, generation, node, after)
+	}
+	return service.WAFEntryOptions{Ready: true, Entries: []service.WAFEntryOption{{Label: "authorized endpoint"}}}, a.err
+}
+
+func TestWAFEntryProjectionUsesRequestActorAndLiveRouteOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		anonymous bool
+		err       error
+		status    int
+	}{
+		{"anonymous", true, nil, http.StatusUnauthorized},
+		{"expired", false, authz.ErrUnauthorized, http.StatusUnauthorized},
+		{"restricted", false, authz.ErrForbidden, http.StatusForbidden},
+		{"bad cursor", false, service.ErrInvalidArgument, http.StatusBadRequest},
+		{"stale instance", false, storage.ErrPluginConflict, http.StatusConflict},
+		{"authorized", false, nil, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &testWAFEntryAPI{t: t, err: tc.err}
+			r := httptest.NewRequest(http.MethodGet, "/panel-api/plugins/waf/api/ip/state?section=entries&projection=targets&node_id=edge&after=tcp-rule%2F17&instance=other&generation=expired", nil)
+			r.Header.Set(nreActorHeader, "forged")
+			r.Header.Set(nreCanWriteHeader, "true")
+			if !tc.anonymous {
+				r = r.WithContext(context.WithValue(r.Context(), actorContextKey{}, authz.Actor{ID: "viewer"}))
+			}
+			w := httptest.NewRecorder()
+			if prepareWAFEntryRead(w, r, "active-instance", "current", api) {
+				t.Fatal("an options request should not reach the unscoped RPC")
+			}
+			if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" || !json.Valid(w.Body.Bytes()) || (api.calls == 0) != tc.anonymous || api.calls > 1 {
+				t.Fatalf("status %d, headers %v, calls %d, body %q", w.Code, w.Header(), api.calls, w.Body.String())
+			}
+			if strings.Contains(w.Body.String(), "authorized endpoint") != (tc.status == http.StatusOK) {
+				t.Fatalf("unexpected response data %q", w.Body.String())
+			}
+		})
+	}
+}
+
+func (a *testWAFEntryAPI) AuthorizeWAFEntryRead(ctx context.Context, actor authz.Actor, instance, generation string, entry pluginsdk.PolicyEntryTarget) error {
+	a.calls++
+	want := pluginsdk.PolicyEntryTarget{NodeID: "edge", Kind: "tcp-rule", ID: "17", Token: "entry-token-000000000017"}
+	if actor.ID != "viewer" || actor.Bootstrap || instance != "active-instance" || generation != "current" || entry != want {
+		a.t.Fatalf("unexpected detail authority or query: %v %q %q %+v", actor, instance, generation, entry)
+	}
+	return a.err
+}
+
+func TestWAFEntryDetailRechecksScopeAndOmitsUnfilteredOverlays(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, denied := range []bool{false, true} {
+			api := &testWAFEntryAPI{t: t}
+			if denied {
+				api.err = authz.ErrForbidden
+			}
+			r := httptest.NewRequest(method, "/panel-api/plugins/waf/api/ip/state?section=entry&node_id=edge&entry_kind=tcp-rule&entry_id=17&entry_token=entry-token-000000000017", nil)
+			r = r.WithContext(context.WithValue(r.Context(), actorContextKey{}, authz.Actor{ID: "viewer"}))
+			w := httptest.NewRecorder()
+			if prepareWAFEntryRead(w, r, "active-instance", "current", api) == denied || api.calls != 1 ||
+				w.Header().Get("Cache-Control") != "no-store" || denied && w.Code != http.StatusForbidden {
+				t.Fatalf("%s denied=%v calls=%d status=%d", method, denied, api.calls, w.Code)
+			}
+		}
+	}
+	for _, section := range []string{"", "events", "datasets"} {
+		api := &testWAFEntryAPI{t: t}
+		r := httptest.NewRequest(http.MethodGet, "/panel-api/plugins/waf/api/ip/state?section="+section+"&node_id=edge&entry_token=old&include_entries=true", nil)
+		r = r.WithContext(context.WithValue(r.Context(), actorContextKey{}, authz.Actor{ID: "viewer"}))
+		if !prepareWAFEntryRead(httptest.NewRecorder(), r, "active-instance", "current", api) ||
+			r.URL.Query().Get("include_entries") != "false" || r.URL.Query().Has("entry_token") || r.URL.Query().Get("node_id") != "edge" {
+			t.Fatalf("unscoped aggregate: %s", r.URL.RawQuery)
+		}
 	}
 }

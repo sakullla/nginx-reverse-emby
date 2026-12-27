@@ -737,6 +737,8 @@ type PluginCapabilityPolicyOption struct {
 	Label           string   `json:"label"`
 	ExtensionPoints []string `json:"extension_points,omitempty"`
 	Automatic       bool     `json:"automatic,omitempty"`
+	Disabled        bool     `json:"disabled,omitempty"`
+	DefaultMode     string   `json:"default_mode,omitempty"`
 }
 
 type PluginCapabilityInstanceOption struct {
@@ -788,7 +790,7 @@ type officialCapabilityDescriptor struct {
 	Providers       []string
 }
 
-var officialCapabilityOrder = []string{"waf", "ip-policy", "rate-limit", "cloudflare-dns"}
+var officialCapabilityOrder = []string{"waf", "rate-limit", "cloudflare-dns"}
 
 var officialMultiDNSProviders = []string{
 	"cloudflare",
@@ -806,14 +808,8 @@ var officialMultiDNSProviders = []string{
 var officialCapabilityDescriptors = map[string]officialCapabilityDescriptor{
 	"waf": {
 		PluginID:        "waf",
-		DisplayName:     "Web 防火墙",
-		Description:     "为 HTTP 规则提供托管安全规则、观察/拦截模式与误报放行",
-		ExtensionPoints: []string{"http.request", "ui.route"},
-	},
-	"ip-policy": {
-		PluginID:        "ip-policy",
-		DisplayName:     "IP 策略",
-		Description:     "使用 CIDR、GeoIP 国家/省份与可信来源控制 HTTP 与 L4 访问",
+		DisplayName:     "WAF 与 IP 访问控制",
+		Description:     "Web 防护检查 HTTP 请求，IP 规则适用于 HTTP、TCP 和 UDP。两项可独立关闭。",
 		ExtensionPoints: []string{"http.request", "l4.accept", "ui.route"},
 	},
 	"rate-limit": {
@@ -842,6 +838,10 @@ func NormalizeOfficialCapabilityPluginIDs(raw []string) ([]string, error) {
 			id := strings.TrimSpace(part)
 			if id == "" {
 				continue
+			}
+			// Older clients may still request the retired capability alongside WAF.
+			if id == "ip-policy" {
+				id = "waf"
 			}
 			if _, ok := officialCapabilityDescriptors[id]; !ok {
 				return nil, ErrInvalidArgument
@@ -1235,10 +1235,44 @@ func filterCapabilityPolicies(pluginID, extensionPoint string, policies []storag
 			Label:           policyID,
 			ExtensionPoints: extPoints,
 			Automatic:       stage.Automatic,
+			Disabled:        stage.Disabled,
+			DefaultMode:     capabilityPolicyMode(stage),
 		})
 	}
 	sort.Slice(result, func(i, j int) bool {
+		if pluginID == "waf" && result[i].Kind != result[j].Kind {
+			return result[i].Kind == "waf"
+		}
 		return result[i].PolicyID < result[j].PolicyID
 	})
 	return result
+}
+
+// Return only a configured default. A service may have an entry override, so
+// this is not an assertion about the outcome of an individual request.
+func capabilityPolicyMode(stage storage.PolicyStage) string {
+	if stage.PluginID != "waf" || stage.Disabled {
+		return ""
+	}
+	if stage.Kind == "ip" && stage.PolicySettings != nil && stage.PolicySettings.Settings.DefaultMode != nil {
+		return string(*stage.PolicySettings.Settings.DefaultMode)
+	}
+	if stage.Kind != "waf" {
+		return ""
+	}
+	var web struct {
+		DefaultMode string `json:"default_mode"`
+		Mode        string `json:"mode"`
+	}
+	if err := json.Unmarshal(stage.Config, &web); err != nil {
+		return ""
+	}
+	if web.DefaultMode == "" {
+		web.DefaultMode = web.Mode
+	}
+	switch web.DefaultMode {
+	case "deny", "observe", "off":
+		return web.DefaultMode
+	}
+	return ""
 }

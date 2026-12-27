@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -349,6 +350,28 @@ func (d Dependencies) handlePlugins(w http.ResponseWriter, r *http.Request) {
 		items, err := projected.ListProjectionsForActor(r.Context(), actor)
 		if err != nil {
 			writePluginError(w, err)
+			return
+		}
+		// This compact view uses the same actor-scoped instances as the
+		// catalog and avoids pulling configuration from each detail endpoint.
+		if r.URL.Query().Get("view") == "instance-labels" {
+			node := strings.TrimSpace(r.URL.Query().Get("node_id"))
+			if node == "" {
+				writeJSON(w, http.StatusBadRequest, errorPayload("node_id is required"))
+				return
+			}
+			labels := make(map[string]string)
+			for _, item := range items {
+				if item.Plugin.Summary == nil {
+					continue
+				}
+				for _, instance := range item.Instances {
+					if slices.Contains(instance.Targets, node) {
+						labels[instance.ID] = item.Plugin.Summary.Name
+					}
+				}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"instance_labels": labels})
 			return
 		}
 		installed, err := d.populatePluginListPublishedEntries(r.Context(), items)

@@ -111,6 +111,26 @@ func (s *GormStore) ResolveDatasetBindings(ctx context.Context, agent string) ([
 		classes, _ := json.Marshal(record.Spec.Classifications)
 		result = append(result, DatasetBindingRow{AgentID: agent, InstanceID: row.InstanceID, SourceID: row.SourceID, VersionDigest: record.Spec.VersionDigest, ClassificationsJSON: string(classes)})
 	}
+	if len(result) > 0 {
+		var transfers []PluginInstanceRow
+		if err := s.db.WithContext(ctx).Select("id", "plugin_id", "waf_ip_transfer_json").Where("plugin_id = ? AND waf_ip_transfer_json <> ''", "waf").Find(&transfers).Error; err != nil {
+			return nil, err
+		}
+		for _, dest := range transfers {
+			state, err := dest.ipTransfer()
+			if err != nil {
+				return nil, err
+			}
+			if len(state.PendingConfig) == 0 {
+				continue
+			}
+			for i := range result {
+				if result[i].InstanceID == state.SourceID {
+					result[i].InstanceID = dest.ID
+				}
+			}
+		}
+	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].SourceID == result[j].SourceID {
 			return result[i].InstanceID < result[j].InstanceID

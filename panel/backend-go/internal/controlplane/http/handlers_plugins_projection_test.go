@@ -471,6 +471,25 @@ func TestHandlePluginsProjectsPublishedEntriesAndRBACFiltering(t *testing.T) {
 		t.Fatalf("viewer response leaked unauthorized group data: %s", viewerRec.Body.String())
 	}
 
+	for _, tc := range []struct {
+		actor authz.Actor
+		node  string
+		want  string
+	}{
+		{adminActor, "edge-a", `{"instance_labels":{"inst-a":"Web 应用"}}`},
+		{viewerActor, "edge-a", `{"instance_labels":{"inst-a":"Web 应用"}}`},
+		{viewerActor, "edge-b", `{"instance_labels":{}}`},
+		{adminActor, "edge-b", `{"instance_labels":{"inst-b":"Web 应用","inst-hidden":"隐藏插件"}}`},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/panel-api/plugins?view=instance-labels&node_id="+tc.node, nil)
+		req = req.WithContext(context.WithValue(req.Context(), actorContextKey{}, tc.actor))
+		rec := httptest.NewRecorder()
+		deps.handlePlugins(rec, req)
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != tc.want {
+			t.Fatalf("labels for %s on %s = %d %s", tc.actor.ID, tc.node, rec.Code, rec.Body.String())
+		}
+	}
+
 	// 3. GET /panel-api/plugins/{id} includes top-level available_update and omits plugin.summary.
 	detailMux := http.NewServeMux()
 	detailMux.HandleFunc("/panel-api/plugins/{id}", deps.handlePlugin)

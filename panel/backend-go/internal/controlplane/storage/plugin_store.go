@@ -1203,6 +1203,28 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 	if err := s.pluginPolicyGraphQuery(ctx).Order("id").Find(&instances).Error; err != nil {
 		return nil, err
 	}
+	if includePending {
+		for _, candidate := range instances {
+			if candidate.WAFIPTransferJSON == "" {
+				continue
+			}
+			state, err := candidate.ipTransfer()
+			if err != nil {
+				return nil, err
+			}
+			if len(state.PendingConfig) == 0 {
+				continue
+			}
+			sourceIndex := slices.IndexFunc(instances, func(row PluginInstanceRow) bool {
+				return row.ID == state.SourceID && row.IncarnationID == state.Incarnation && row.PluginID == "ip-policy" && row.StateVersion == state.SourceVersion
+			})
+			if sourceIndex < 0 {
+				return nil, ErrPluginConflict
+			}
+			instances = slices.Delete(instances, sourceIndex, sourceIndex+1)
+			break
+		}
+	}
 	if err := s.validatePolicyChainMembershipTopology(ctx, instances, includePending); err != nil {
 		return nil, err
 	}
@@ -1216,6 +1238,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		kinds      map[string]string
 	}
 	chains := make(map[string]*chainProjection)
+	ipChains := make(map[string]PolicyStage)
 	catalog := &agentPluginPolicyCatalog{revision: catalogRevision.Revision, unauthorizedChains: make(map[string]struct{})}
 	firstUnauthorizedWAF := ""
 	var official officialAgentPackageVerifier
@@ -1278,8 +1301,30 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 			return nil, fmt.Errorf("plugin instance %s: %w", instance.ID, err)
 		}
 		automatic := packageRef.sourceKind == marketplace.SourceKindOfficial && pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) && (kind == "waf" || (kind == "ip" && manifest.ID == "ip-policy"))
+		integrated := IsIntegratedWAF(packageRef.sourceKind, manifest)
+		transfer, err := projectedInstance.ipTransfer()
+		if err != nil {
+			return nil, err
+		}
+		pendingIP := len(transfer.PendingConfig) > 0 && includePending
+		if pendingIP {
+			if !integrated || installed.PendingOperationID != transfer.OperationID {
+				return nil, ErrPluginConflict
+			}
+			projectedInstance.ConfigJSON = string(transfer.PendingConfig)
+		}
+		if manifest.Metadata["policy.ip-stage"] != "" && !integrated {
+			return nil, fmt.Errorf("plugin instance %s has an unsupported IP stage", instance.ID)
+		}
 		if err := official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
 			if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
+				if integrated {
+					catalog.unavailableDefaultIP = true
+					catalog.unauthorizedChains[wafIPChainID(instance.ID)] = struct{}{}
+					for _, id := range transfer.Chains {
+						catalog.unauthorizedChains[id] = struct{}{}
+					}
+				}
 				for _, chainID := range memberships {
 					catalog.unauthorizedChains[chainID] = struct{}{}
 				}
@@ -1364,14 +1409,56 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		if err != nil {
 			return nil, err
 		}
-		settings, err := s.PolicySettingsSnapshot(ctx, projectedInstance, handling, nil)
-		if err != nil {
-			return nil, err
-		}
-		if settings.Settings.Handling != pluginsdk.PolicyModeHandlingLegacy {
-			stage.PolicySettings = &settings
-		}
 		stage.Automatic = automatic
+		if handling != pluginsdk.PolicyModeHandlingLegacy {
+			settingsOwner := projectedInstance
+			if pendingIP {
+				settingsOwner.ID = transfer.SourceID
+			}
+			settings, err := s.PolicySettingsSnapshot(ctx, settingsOwner, handling, nil)
+			if err != nil {
+				return nil, err
+			}
+			if integrated {
+				var ip PolicyStage
+				stage, ip, err = splitWAFStages(stage, settings)
+				if err != nil {
+					return nil, fmt.Errorf("plugin instance %s: %w", instance.ID, err)
+				}
+				id := wafIPChainID(instance.ID)
+				if _, exists := ipChains[id]; exists {
+					return nil, ErrPluginConflict
+				}
+				if len(transfer.PendingConfig) == 0 || pendingIP {
+					ip.legacyIPID = transfer.SourceID
+					if pendingIP {
+						ip.pendingIPOwner = transfer.SourceID
+						if settings.Version.Revision != transfer.SettingsRevision {
+							return nil, ErrPluginConflict
+						}
+					}
+					ipChains[id] = ip
+					catalog.automatic = append(catalog.automatic, ip)
+					for _, alias := range transfer.Chains {
+						if alias == id {
+							continue
+						}
+						chain := chains[alias]
+						if chain == nil {
+							chain = &chainProjection{targetsKey: targetsKey, kinds: make(map[string]string)}
+							chains[alias] = chain
+						}
+						if chain.targetsKey != targetsKey || chain.kinds["ip"] != "" {
+							return nil, fmt.Errorf("%w: incompatible migrated IP chain %s", ErrPluginConflict, alias)
+						}
+						chain.kinds["ip"] = instance.ID
+						chain.stages = append(chain.stages, ip)
+					}
+				}
+			} else if settings.Settings.Handling != pluginsdk.PolicyModeHandlingLegacy {
+				stage.PolicySettings = &settings
+			}
+		}
 		if automatic {
 			catalog.automatic = append(catalog.automatic, stage)
 		}
@@ -1389,6 +1476,15 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 			chain.kinds[kind] = instance.ID
 			chain.stages = append(chain.stages, stage)
 		}
+	}
+	for id, ip := range ipChains {
+		if _, exists := chains[id]; exists {
+			return nil, fmt.Errorf("%w: reserved IP chain %s", ErrPluginConflict, id)
+		}
+		if _, exists := catalog.unauthorizedChains[id]; exists {
+			return nil, ErrPluginConflict
+		}
+		chains[id] = &chainProjection{stages: []PolicyStage{ip}}
 	}
 	catalog.policies = make([]PluginPolicy, 0, len(chains))
 	for chainID, chain := range chains {
@@ -3744,6 +3840,11 @@ type PluginInstallTransaction struct {
 
 func (s *GormStore) InstallPlugin(ctx context.Context, input PluginInstallTransaction) error {
 	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		if input.Installed.PluginID == "ip-policy" {
+			if err := s.transactionView(tx).CheckIPPolicyWrite(ctx, input.Installed.PluginID); err != nil {
+				return err
+			}
+		}
 		normalizePluginGrantRows(input.Grants)
 		if input.RequireAcquisition {
 			if err := validatePackageAcquisitionTx(tx, input.AcquisitionSourceID, input.AcquisitionDigest, input.Package); err != nil {
@@ -3899,7 +4000,15 @@ func (s *GormStore) ApplyPluginMutation(ctx context.Context, mutation PluginMuta
 		if err != nil {
 			return err
 		}
+		if mutation.PluginID == "ip-policy" {
+			if err := scoped.CheckIPPolicyWrite(ctx, mutation.PluginID); err != nil {
+				return err
+			}
+		}
 		if err := scoped.applyPluginMutationTx(ctx, tx, mutation); err != nil {
+			return err
+		}
+		if err := scoped.reconcileWAFIPTransfer(ctx, mutation); err != nil {
 			return err
 		}
 		if err := scoped.validateProspectivePluginPolicyTransition(ctx, mutation, agents, before); err != nil {
@@ -4714,6 +4823,7 @@ func (s *GormStore) replacePluginInstanceTx(ctx context.Context, tx *gorm.DB, pl
 		if current.PluginID != pluginID || instance.StateVersion != current.StateVersion {
 			return fmt.Errorf("%w: plugin instance changed concurrently", ErrPluginConflict)
 		}
+		instance.WAFIPTransferJSON = current.WAFIPTransferJSON
 		if instance.IncarnationID == "" {
 			instance.IncarnationID = current.IncarnationID
 		}
@@ -4740,6 +4850,7 @@ func (s *GormStore) replacePluginInstanceTx(ctx context.Context, tx *gorm.DB, pl
 			return incarnationErr
 		}
 		instance.IncarnationID = incarnation
+		instance.WAFIPTransferJSON = ""
 		instance.StateVersion = 1
 		if err := tx.Create(instance).Error; err != nil {
 			return err
@@ -4756,6 +4867,9 @@ func (s *GormStore) replacePluginInstanceTx(ctx context.Context, tx *gorm.DB, pl
 		return fmt.Errorf("%w: plugin instance changed concurrently", ErrPluginConflict)
 	}
 	instance.StateVersion = next.StateVersion
+	if instance.PluginID == "waf" {
+		return initializeNewIPPolicySettings(tx, *instance)
+	}
 	return nil
 }
 
@@ -5100,6 +5214,18 @@ func (s *GormStore) PutPluginInstanceConfigJSON(ctx context.Context, instanceID 
 				return ErrPluginNotInstalled
 			}
 			return err
+		}
+		if instance.PluginID == "ip-policy" {
+			if err := scoped.CheckIPPolicyWrite(ctx, instance.PluginID); err != nil {
+				return err
+			}
+		}
+		if instance.PluginID == "waf" {
+			merged, err := scoped.prepareWAFWebConfig(ctx, instance, config)
+			if err != nil {
+				return err
+			}
+			config = merged
 		}
 		now := time.Now().UTC()
 		agents, err := scoped.pluginMutationPolicyAgents(ctx, PluginMutation{PluginID: instance.PluginID, ReplaceInstance: &instance})

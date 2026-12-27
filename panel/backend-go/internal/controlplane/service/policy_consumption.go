@@ -26,6 +26,16 @@ type consumptionOwner struct {
 	targets    []string
 	handling   sdk.PolicyModeHandling
 	settings   storage.PluginPolicySettingsRow
+	listing    map[sdk.PolicyEntryTarget]policyEntryInfo
+}
+
+// The Web component uses the HTTP rule host APIs. Policy control and
+// dataset requests from an integrated WAF are scoped to its IP stage.
+func (owner consumptionOwner) policyKind() string {
+	if storage.IsIntegratedWAF(owner.packageRow.SourceKind, owner.manifest) {
+		return "ip"
+	}
+	return owner.manifest.Runtime.PolicyKind
 }
 
 // The private process endpoint supplies candidate, but durable authority is
@@ -159,6 +169,13 @@ func (m *PluginCapabilityManager) consumptionConfig(ctx context.Context, tx *sto
 	if json.Unmarshal([]byte(owner.packageRow.ConfigSchemaJSON), &schema) != nil {
 		return nil, errPluginHostInvalid
 	}
+	if storage.IsIntegratedWAF(owner.packageRow.SourceKind, owner.manifest) {
+		merged, err := storage.MergeWAFConfig(json.RawMessage(owner.instance.ConfigJSON), raw, true, schema)
+		if err != nil {
+			return nil, errPluginHostInvalid
+		}
+		return merged, nil
+	}
 	if err := plugins.ValidateConfigWritableInput(schema, raw); err != nil {
 		return nil, errPluginHostInvalid
 	}
@@ -248,7 +265,7 @@ func (m *PluginCapabilityManager) bindingAuthority(ctx context.Context, tx *stor
 	}
 	a := sdk.DatasetBindingAuthorization{CallerPluginID: c.Identity.PluginID, CallerInstanceID: c.InstanceID, CallerGeneration: c.Identity.Generation, ResourceGroupID: c.ResourceGroupID, TargetPluginID: owner.instance.PluginID, TargetInstanceID: owner.instance.ID, TargetResourceGroupID: owner.instance.ResourceGroupID, DeclaredScopes: c.Identity.Scopes, GrantedScopes: owner.grants, EffectiveAgentIDs: owner.targets, GrantedAgentIDs: append([]string(nil), owner.targets...), InstanceRevision: owner.instance.StateVersion, PolicyRevision: owner.settings.Revision, PolicyModeHandling: owner.handling}
 	if sdk.RuntimeProjectsAgentPolicy(owner.manifest.Runtime) {
-		a.PolicyStage = &sdk.PolicyStageIdentity{Kind: owner.manifest.Runtime.PolicyKind, PolicyID: owner.instance.ID}
+		a.PolicyStage = &sdk.PolicyStageIdentity{Kind: owner.policyKind(), PolicyID: owner.instance.ID}
 	}
 	source, sourceErr := tx.GetDatasetSource(ctx, request.SourceID)
 	if sourceErr != nil && (replay == nil || !errors.Is(sourceErr, storage.ErrDatasetNotFound)) {
@@ -409,6 +426,9 @@ func (m *PluginCapabilityManager) manageDatasetBinding(ctx context.Context, c pl
 	mutation := func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
 		a, owner, err := m.bindingAuthority(ctx, tx, c, request, nil)
 		if err != nil {
+			return err
+		}
+		if err := tx.CheckIPPolicyWrite(ctx, owner.instance.PluginID); err != nil {
 			return err
 		}
 		agents, err := sdk.ValidateDatasetBindingAuthorization(request, a)

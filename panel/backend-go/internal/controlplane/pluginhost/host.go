@@ -813,6 +813,29 @@ func (h *Host) Active(instanceID string) (*Instance, bool) {
 	return instance, ok
 }
 
+// ActiveUICaller returns only the authority needed for a Host-projected UI
+// read. Never expose process arguments, endpoints, credentials or config.
+func (h *Host) ActiveUICaller(instanceID, generation string) (Candidate, bool) {
+	if h == nil || instanceID == "" || generation == "" {
+		return Candidate{}, false
+	}
+	instance, ok := h.Active(instanceID)
+	if !ok || instance == nil || instance.Generation != generation {
+		return Candidate{}, false
+	}
+	instance.mu.RLock()
+	defer instance.mu.RUnlock()
+	c := &instance.candidate
+	if instance.State != "healthy" || !h.attemptTransportAllowed(instance) ||
+		c.InstanceID != instanceID || c.Identity.Generation != generation {
+		return Candidate{}, false
+	}
+	identity := c.Identity
+	identity.Scopes = slices.Clone(identity.Scopes)
+	return Candidate{InstanceID: c.InstanceID, IncarnationID: c.IncarnationID, ResourceGroupID: c.ResourceGroupID,
+		Identity: identity, Grants: slices.Clone(c.Grants)}, true
+}
+
 // InvokeAction dispatches only to the exact currently-published generation and
 // rechecks ownership after the guest returns so a concurrent drain fails closed.
 func (h *Host) InvokeAction(ctx context.Context, instanceID, generation string, request pluginsdk.RPCActionRequest) error {

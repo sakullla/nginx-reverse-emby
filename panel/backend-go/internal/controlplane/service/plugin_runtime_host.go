@@ -191,6 +191,10 @@ func (s *PluginRuntimeHost) SetHostResourceDispatcher(dispatcher pluginhost.Host
 	}
 }
 
+func (s *PluginRuntimeHost) activeUICaller(instance, generation string) (pluginhost.Candidate, bool) {
+	return s.host.ActiveUICaller(instance, generation)
+}
+
 func (s *PluginRuntimeHost) ActiveGeneration(instanceID string) (string, bool) {
 	instance, ok := s.host.Active(instanceID)
 	if !ok || instance == nil || instance.Generation == "" {

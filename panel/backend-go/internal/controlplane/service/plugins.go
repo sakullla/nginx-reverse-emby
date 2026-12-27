@@ -405,16 +405,16 @@ type pluginDependencyConsumerStore interface {
 }
 
 type PluginService struct {
-	store               pluginLifecycleStore
-	validator           *plugins.Validator
-	cacheRoot           string
-	now                 func() time.Time
-	cfg                 config.Config
-	mutationExecutor    *revision.Executor
-	revisionMutation    bool
-	revisionNumbers     map[string]int64
-	secretVault         *secrets.Vault
-	postCommitActions   *[]func()
+	store                pluginLifecycleStore
+	validator            *plugins.Validator
+	cacheRoot            string
+	now                  func() time.Time
+	cfg                  config.Config
+	mutationExecutor     *revision.Executor
+	revisionMutation     bool
+	revisionNumbers      map[string]int64
+	secretVault          *secrets.Vault
+	postCommitActions    *[]func()
 	controlPlaneRuntime  PluginControlPlaneRuntime
 	controlPlanePlatform string
 	scopedSecretManager  *PluginCapabilityManager
@@ -1238,7 +1238,7 @@ func (s *PluginService) reconcilePendingPluginOperation(ctx context.Context, plu
 	default:
 		return nil
 	}
-	return err
+	return reconciler.finishWAFIPTransfer(ctx, operation, applied, err)
 }
 
 func (s *PluginService) completePendingOperationWithoutAgentRuntime(ctx context.Context, installed storage.InstalledPluginRow, operation storage.PluginOperationRow) error {
@@ -1288,6 +1288,10 @@ func (s *PluginService) completePendingOperationWithoutAgentRuntime(ctx context.
 	}
 	if (operation.Kind == "configure" || operation.Kind == "upgrade" || operation.Kind == "rollback") && !foundPendingConfigure {
 		return nil
+	}
+	if operation.PluginID == "waf" && s.controlPlaneRuntime != nil {
+		reconciler := &PluginLifecycleReconciler{plugins: s, runtime: s.controlPlaneRuntime}
+		return reconciler.completeTrustedRevisionOperation(ctx, operation, true, map[string]any{})
 	}
 	if err := s.CompleteTrustedRevisionOperation(ctx, operation, true, map[string]any{}); err != nil {
 		return err
@@ -2007,6 +2011,12 @@ func (s *PluginService) controlPlaneRuntimePlan(ctx context.Context, operation s
 			secretHandlesJSON = instance.PendingSecretHandlesJSON
 			if instance.PendingResourceGroupID != "" {
 				resourceGroupID = instance.PendingResourceGroupID
+			}
+		}
+		if instance.WAFIPTransferJSON != "" {
+			config, _, err = instance.WAFRuntimeConfig(operation.ID, config)
+			if err != nil {
+				return plan, err
 			}
 		}
 		var instanceSecretHandles []storage.PluginInstanceSecretHandle

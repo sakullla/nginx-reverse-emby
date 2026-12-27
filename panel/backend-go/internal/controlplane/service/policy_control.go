@@ -15,6 +15,10 @@ import (
 )
 
 func (m *PluginCapabilityManager) policyAuthority(ctx context.Context, tx *storage.GormStore, c pluginhost.Candidate, request sdk.PolicyControlRequest, replaying bool) (sdk.PolicyControlAuthority, consumptionOwner, error) {
+	return m.policyPageAuthority(ctx, tx, c, request, replaying, nil)
+}
+
+func (m *PluginCapabilityManager) policyPageAuthority(ctx context.Context, tx *storage.GormStore, c pluginhost.Candidate, request sdk.PolicyControlRequest, replaying bool, page *policyEntryPage) (sdk.PolicyControlAuthority, consumptionOwner, error) {
 	id := request.InstanceID
 	if id == "" {
 		id = c.InstanceID
@@ -26,13 +30,21 @@ func (m *PluginCapabilityManager) policyAuthority(ctx context.Context, tx *stora
 	if !sdk.RuntimeProjectsAgentPolicy(owner.manifest.Runtime) {
 		return sdk.PolicyControlAuthority{}, owner, errPluginHostDenied
 	}
-	a := sdk.PolicyControlAuthority{CallerInstanceID: c.InstanceID, CallerPluginID: c.Identity.PluginID, CallerGeneration: c.Identity.Generation, CallerResourceGroupID: c.ResourceGroupID, CallerLive: true, Replaying: replaying, InstanceID: owner.instance.ID, PluginID: owner.instance.PluginID, ResourceGroupID: owner.instance.ResourceGroupID, Stage: sdk.PolicyStageIdentity{Kind: owner.manifest.Runtime.PolicyKind, PolicyID: owner.instance.ID}, InstanceVersion: owner.instance.StateVersion, SettingsRevision: owner.settings.Revision, Handling: owner.handling, Grants: owner.grants}
+	a := sdk.PolicyControlAuthority{CallerInstanceID: c.InstanceID, CallerPluginID: c.Identity.PluginID, CallerGeneration: c.Identity.Generation, CallerResourceGroupID: c.ResourceGroupID, CallerLive: true, Replaying: replaying, InstanceID: owner.instance.ID, PluginID: owner.instance.PluginID, ResourceGroupID: owner.instance.ResourceGroupID, Stage: sdk.PolicyStageIdentity{Kind: owner.policyKind(), PolicyID: owner.instance.ID}, InstanceVersion: owner.instance.StateVersion, SettingsRevision: owner.settings.Revision, Handling: owner.handling, Grants: owner.grants}
 	if owner.settings.DefaultMode != "" {
 		mode := sdk.PolicyMode(owner.settings.DefaultMode)
 		a.DefaultMode = &mode
 	}
 	if request.Action == sdk.PolicyControlListEntries {
-		entries, err := policyEntryTargets(ctx, tx, owner)
+		if page != nil {
+			if !storage.IsIntegratedWAF(owner.packageRow.SourceKind, owner.manifest) || !slices.Contains(owner.targets, page.node) || !slices.Contains(owner.grants, sdk.PermissionPolicyControl) {
+				return a, owner, errPluginHostDenied
+			}
+			owner.targets = []string{page.node}
+		} else {
+			owner.listing = make(map[sdk.PolicyEntryTarget]policyEntryInfo)
+		}
+		entries, err := policyEntryTargets(ctx, tx, owner, page)
 		if err != nil {
 			return a, owner, err
 		}
@@ -56,35 +68,31 @@ func (m *PluginCapabilityManager) policyAuthority(ctx context.Context, tx *stora
 
 func policyEntryOriginal(ctx context.Context, tx *storage.GormStore, entry sdk.PolicyEntryTarget) (sdk.PolicyEntryTarget, *storage.PolicyRef, error) {
 	switch entry.Kind {
-	case sdk.PolicyEntryHTTP:
-		rows, err := tx.ListHTTPRules(ctx, entry.NodeID)
-		if err != nil {
-			return sdk.PolicyEntryTarget{}, nil, err
+	case sdk.PolicyEntryHTTP, sdk.PolicyEntryTCP, sdk.PolicyEntryUDP:
+		id, err := strconv.Atoi(entry.ID)
+		if err != nil || id <= 0 || strconv.Itoa(id) != entry.ID {
+			return sdk.PolicyEntryTarget{}, nil, errPluginHostDenied
 		}
-		for _, row := range rows {
-			if strconv.Itoa(row.ID) == entry.ID {
-				if row.EntryToken == "" {
-					return sdk.PolicyEntryTarget{}, nil, errPluginHostDenied
-				}
+		if entry.Kind == sdk.PolicyEntryHTTP {
+			row, found, err := tx.GetHTTPRule(ctx, entry.NodeID, id)
+			if err != nil {
+				return sdk.PolicyEntryTarget{}, nil, err
+			}
+			if found && row.EntryToken != "" {
 				return sdk.PolicyEntryTarget{NodeID: row.AgentID, Kind: sdk.PolicyEntryHTTP, ID: entry.ID, Token: row.EntryToken}, parseRulePolicyRef(row.PolicyRefJSON), nil
 			}
+			break
 		}
-	case sdk.PolicyEntryTCP, sdk.PolicyEntryUDP:
-		rows, err := tx.ListL4Rules(ctx, entry.NodeID)
+		row, found, err := tx.GetL4Rule(ctx, entry.NodeID, id)
 		if err != nil {
 			return sdk.PolicyEntryTarget{}, nil, err
 		}
-		for _, row := range rows {
-			kind := sdk.PolicyEntryTCP
-			if row.Protocol == "udp" {
-				kind = sdk.PolicyEntryUDP
-			}
-			if strconv.Itoa(row.ID) == entry.ID && kind == entry.Kind {
-				if row.EntryToken == "" {
-					return sdk.PolicyEntryTarget{}, nil, errPluginHostDenied
-				}
-				return sdk.PolicyEntryTarget{NodeID: row.AgentID, Kind: kind, ID: entry.ID, Token: row.EntryToken}, parseRulePolicyRef(row.PolicyRefJSON), nil
-			}
+		kind := sdk.PolicyEntryTCP
+		if row.Protocol == "udp" {
+			kind = sdk.PolicyEntryUDP
+		}
+		if found && row.EntryToken != "" && kind == entry.Kind {
+			return sdk.PolicyEntryTarget{NodeID: row.AgentID, Kind: kind, ID: entry.ID, Token: row.EntryToken}, parseRulePolicyRef(row.PolicyRefJSON), nil
 		}
 	case sdk.PolicyEntryManagedTCP, sdk.PolicyEntryManagedUDP:
 		instance, found, err := tx.GetPluginInstance(ctx, entry.ID)
@@ -139,55 +147,61 @@ func policyEntryOriginal(ctx context.Context, tx *storage.GormStore, entry sdk.P
 	return sdk.PolicyEntryTarget{}, nil, errPluginHostDenied
 }
 
-func policyEntryStageAuthorized(ctx context.Context, tx *storage.GormStore, owner consumptionOwner, entry sdk.PolicyEntryTarget, original *storage.PolicyRef) (bool, error) {
-	catalog, err := tx.LoadAgentPluginPolicies(ctx, entry.NodeID)
+func policyEntryResolver(ctx context.Context, tx *storage.GormStore, owner consumptionOwner, node string, target *sdk.PolicyEntryTarget) (*storage.PolicyEntryResolver, error) {
+	catalog, err := tx.LoadAgentPluginPolicies(ctx, node)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	ref, composed, err := tx.ComposeEntryPolicy(ctx, entry, original, catalog)
-	if err != nil {
-		return false, err
-	}
-	var stages []storage.PolicyStage
-	if composed != nil {
-		stages = composed.Stages
-	} else if ref != nil {
-		for _, policy := range catalog {
-			if policy.ID == ref.ID {
-				stages = policy.Stages
-				break
+	// Editing an inactive IP rule must remain possible. Test ownership
+	// against the desired chain without activating it in the Agent snapshot.
+	if storage.IsIntegratedWAF(owner.packageRow.SourceKind, owner.manifest) {
+		for i := range catalog {
+			for j := range catalog[i].Stages {
+				stage := &catalog[i].Stages[j]
+				if stage.InstanceID == owner.instance.ID && stage.Kind == "ip" {
+					stage.Disabled = false
+				}
 			}
 		}
 	}
-	for _, stage := range stages {
-		if stage.Kind == owner.manifest.Runtime.PolicyKind && stage.PolicyID == owner.instance.ID && stage.InstanceID == owner.instance.ID {
-			return true, nil
-		}
-	}
-	return false, nil
+	return tx.NewPolicyEntryResolver(ctx, node, catalog, target)
 }
 
-func policyEntryTargets(ctx context.Context, tx *storage.GormStore, owner consumptionOwner) ([]sdk.PolicyEntryTarget, error) {
-	candidates := make([]sdk.PolicyEntryTarget, 0)
-	for _, nodeID := range owner.targets {
-		httpRows, err := tx.ListHTTPRules(ctx, nodeID)
-		if err != nil {
-			return nil, err
+func policyEntryStageAuthorized(ctx context.Context, tx *storage.GormStore, owner consumptionOwner, entry sdk.PolicyEntryTarget, original *storage.PolicyRef) (bool, error) {
+	resolver, err := policyEntryResolver(ctx, tx, owner, entry.NodeID, &entry)
+	if err != nil {
+		return false, err
+	}
+	ok, _, err := resolver.Resolve(ctx, entry, original, sdk.PolicyStageIdentity{Kind: owner.policyKind(), PolicyID: owner.instance.ID})
+	return ok, err
+}
+
+type policyEntryInfo struct {
+	binding  string
+	override storage.PluginPolicyEntryModeRow
+}
+
+func policyEntryTargets(ctx context.Context, tx *storage.GormStore, owner consumptionOwner, page *policyEntryPage) ([]sdk.PolicyEntryTarget, error) {
+	rows, err := tx.ListPolicyEntryRules(ctx, owner.targets)
+	if err != nil {
+		return nil, err
+	}
+	type candidate struct {
+		entry    sdk.PolicyEntryTarget
+		raw      string
+		index    int
+		revision int
+	}
+	candidates := make([]candidate, 0, len(rows.HTTPRules)+len(rows.L4Rules))
+	for i, row := range rows.HTTPRules {
+		candidates = append(candidates, candidate{index: i, entry: sdk.PolicyEntryTarget{NodeID: row.AgentID, Kind: sdk.PolicyEntryHTTP, ID: strconv.Itoa(row.ID), Token: row.EntryToken}, raw: row.PolicyRefJSON, revision: row.Revision})
+	}
+	for i, row := range rows.L4Rules {
+		kind := sdk.PolicyEntryTCP
+		if row.Protocol == "udp" {
+			kind = sdk.PolicyEntryUDP
 		}
-		for _, row := range httpRows {
-			candidates = append(candidates, sdk.PolicyEntryTarget{NodeID: nodeID, Kind: sdk.PolicyEntryHTTP, ID: strconv.Itoa(row.ID), Token: row.EntryToken})
-		}
-		l4Rows, err := tx.ListL4Rules(ctx, nodeID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range l4Rows {
-			kind := sdk.PolicyEntryTCP
-			if row.Protocol == "udp" {
-				kind = sdk.PolicyEntryUDP
-			}
-			candidates = append(candidates, sdk.PolicyEntryTarget{NodeID: nodeID, Kind: kind, ID: strconv.Itoa(row.ID), Token: row.EntryToken})
-		}
+		candidates = append(candidates, candidate{index: i, entry: sdk.PolicyEntryTarget{NodeID: row.AgentID, Kind: kind, ID: strconv.Itoa(row.ID), Token: row.EntryToken}, raw: row.PolicyRefJSON, revision: row.Revision})
 	}
 	installed, err := tx.ListInstalledPlugins(ctx)
 	if err != nil {
@@ -214,13 +228,13 @@ func policyEntryTargets(ctx context.Context, tx *storage.GormStore, owner consum
 					continue
 				}
 				for _, kind := range []string{sdk.PolicyEntryManagedTCP, sdk.PolicyEntryManagedUDP} {
-					candidates = append(candidates, sdk.PolicyEntryTarget{NodeID: nodeID, Kind: kind, ID: instance.ID, Token: storage.ManagedPolicyEntryToken(instance.IncarnationID, nodeID, kind)})
+					candidates = append(candidates, candidate{entry: sdk.PolicyEntryTarget{NodeID: nodeID, Kind: kind, ID: instance.ID, Token: storage.ManagedPolicyEntryToken(instance.IncarnationID, nodeID, kind)}})
 				}
 			}
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
-		left, right := candidates[i], candidates[j]
+		left, right := candidates[i].entry, candidates[j].entry
 		if left.NodeID != right.NodeID {
 			return left.NodeID < right.NodeID
 		}
@@ -230,23 +244,65 @@ func policyEntryTargets(ctx context.Context, tx *storage.GormStore, owner consum
 		return left.ID < right.ID
 	})
 	entries := make([]sdk.PolicyEntryTarget, 0, min(len(candidates), sdk.PolicyControlListMaxEntries))
+	// Entries are ordered by node, so only one verified catalog is retained.
+	var resolver *storage.PolicyEntryResolver
+	var lastNode string
+	stage := sdk.PolicyStageIdentity{Kind: owner.policyKind(), PolicyID: owner.instance.ID}
 	for _, candidate := range candidates {
-		if len(entries) == sdk.PolicyControlListMaxEntries || candidate.Token == "" {
+		if len(entries) >= sdk.PolicyControlListMaxEntries && page == nil {
+			break
+		}
+		entry := candidate.entry
+		if entry.Token == "" || (page != nil && !page.includes(entry)) {
 			continue
 		}
-		resolved, original, err := policyEntryOriginal(ctx, tx, candidate)
-		if err != nil {
+		if page != nil {
+			visible, err := page.visible(ctx, entry)
+			if err != nil {
+				return nil, err
+			}
+			if !visible {
+				continue
+			}
+		}
+		var original *storage.PolicyRef
+		info := policyEntryInfo{}
+		if entry.Kind == sdk.PolicyEntryManagedTCP || entry.Kind == sdk.PolicyEntryManagedUDP {
+			entry, original, err = policyEntryOriginal(ctx, tx, entry)
 			if errors.Is(err, errPluginHostDenied) {
 				continue
 			}
-			return nil, err
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			original = parseRulePolicyRef(candidate.raw)
+			info.binding = "rule:" + strconv.Itoa(max(candidate.revision, 0))
 		}
-		authorized, err := policyEntryStageAuthorized(ctx, tx, owner, resolved, original)
+		if resolver == nil || entry.NodeID != lastNode {
+			resolver, err = policyEntryResolver(ctx, tx, owner, entry.NodeID, nil)
+			if err != nil {
+				return nil, err
+			}
+			lastNode = entry.NodeID
+		}
+		authorized, override, err := resolver.Resolve(ctx, entry, original, stage)
 		if err != nil {
 			return nil, err
 		}
 		if authorized {
-			entries = append(entries, resolved)
+			if page != nil && len(entries) == sdk.PolicyControlListMaxEntries {
+				page.more = true
+				break
+			}
+			entries = append(entries, entry)
+			if page != nil {
+				page.labels[entry] = entryOptionLabel(rows, entry.Kind, candidate.index)
+			}
+			if owner.listing != nil {
+				info.override = override
+				owner.listing[entry] = info
+			}
 		}
 	}
 	return entries, nil
@@ -261,6 +317,20 @@ func (m *PluginCapabilityManager) managePolicyControl(ctx context.Context, c plu
 	if id == "" {
 		id = c.InstanceID
 	}
+	// Reads have no operation ID and no replay record. Revalidate both the
+	// caller and the resolved target under the same transaction as the read.
+	if request.Action == sdk.PolicyControlInspect || request.Action == sdk.PolicyControlListEntries {
+		var response sdk.PolicyControlResponse
+		err := store.PluginReadTransaction(ctx, func(tx *storage.GormStore) error {
+			authority, owner, err := m.policyAuthority(ctx, tx, c, request, false)
+			if err != nil {
+				return err
+			}
+			response, err = m.policyResponse(ctx, tx, owner, request, authority)
+			return err
+		})
+		return response, err
+	}
 	key := pluginHostOperationKey(c, request.OperationID)
 	unlock := m.lockOperation("consumption:" + key)
 	defer unlock()
@@ -272,9 +342,6 @@ func (m *PluginCapabilityManager) managePolicyControl(ctx context.Context, c plu
 		row, found, err := tx.GetPluginConsumptionOperation(ctx, key)
 		if err != nil {
 			return err
-		}
-		if request.Action == sdk.PolicyControlInspect || request.Action == sdk.PolicyControlListEntries {
-			found = false
 		}
 		if found && (row.Kind != call.Operation || row.RequestDigest != digest || row.ResourceGroupID != c.ResourceGroupID) {
 			return errPluginHostDenied
@@ -294,13 +361,9 @@ func (m *PluginCapabilityManager) managePolicyControl(ctx context.Context, c plu
 		if request.Entry != nil {
 			targets = []string{request.Entry.NodeID}
 		}
-		if request.Action == sdk.PolicyControlInspect || request.Action == sdk.PolicyControlListEntries {
-			response, err = m.policyResponse(ctx, tx, owner, request, authority)
-			return err
-		}
 		return nil
 	})
-	if err != nil || replayed || request.Action == sdk.PolicyControlInspect || request.Action == sdk.PolicyControlListEntries {
+	if err != nil || replayed {
 		return response, err
 	}
 	mutation := func(ctx context.Context, tx *storage.GormStore, _ map[string]int64) error {
@@ -371,24 +434,36 @@ func (m *PluginCapabilityManager) policyResponse(ctx context.Context, tx *storag
 	if err != nil {
 		return sdk.PolicyControlResponse{}, err
 	}
-	response := sdk.PolicyControlResponse{OperationID: request.OperationID, InstanceID: owner.instance.ID, Stage: sdk.PolicyStageIdentity{Kind: owner.manifest.Runtime.PolicyKind, PolicyID: owner.instance.ID}, Entry: request.Entry, Desired: settings}
+	response := sdk.PolicyControlResponse{OperationID: request.OperationID, InstanceID: owner.instance.ID, Stage: sdk.PolicyStageIdentity{Kind: owner.policyKind(), PolicyID: owner.instance.ID}, Entry: request.Entry, Desired: settings}
 	if request.Action == sdk.PolicyControlListEntries {
 		response.Entries = make([]sdk.PolicyEntrySnapshot, 0, len(authority.Entries))
+		var current *policyNodeStatusIndex
 		for _, entry := range authority.Entries {
-			desired, err := tx.PolicySettingsSnapshot(ctx, owner.instance, owner.handling, &entry)
-			if err != nil {
+			info, found := owner.listing[entry]
+			if !found {
+				return sdk.PolicyControlResponse{}, errPluginHostDenied
+			}
+			desired := settings
+			override := info.override
+			if override.Mode != "" {
+				mode := sdk.PolicyMode(override.Mode)
+				desired.Settings.EntryMode = &mode
+			}
+			if err := desired.Validate(); err != nil {
 				return sdk.PolicyControlResponse{}, err
 			}
-			override, found, err := tx.GetPluginPolicyEntryMode(ctx, owner.instance.ID, entry)
-			if err != nil {
-				return sdk.PolicyControlResponse{}, err
+			if current == nil || current.node != entry.NodeID {
+				current, err = readPolicyNodeStatus(ctx, tx, entry.NodeID, response.Stage)
+				if err != nil {
+					return sdk.PolicyControlResponse{}, err
+				}
 			}
-			node, err := policyEntryNodeStatus(ctx, tx, entry, response.Stage, desired)
+			node, err := current.status(ctx, tx, entry, info.binding, desired)
 			if err != nil {
 				return sdk.PolicyControlResponse{}, err
 			}
 			snapshot := sdk.PolicyEntrySnapshot{Entry: entry, Desired: desired, Node: node}
-			if found && override.OverlayJSON != "" {
+			if override.OverlayJSON != "" {
 				snapshot.Overlay = json.RawMessage(override.OverlayJSON)
 			}
 			response.Entries = append(response.Entries, snapshot)
@@ -411,132 +486,4 @@ func (m *PluginCapabilityManager) policyResponse(ctx context.Context, tx *storag
 		}
 	}
 	return response, sdk.ValidatePolicyControlResponseAuthority(request, response, authority)
-}
-
-func policyEntryNodeStatus(ctx context.Context, tx *storage.GormStore, entry sdk.PolicyEntryTarget, stage sdk.PolicyStageIdentity, desired sdk.PolicySettingsSnapshot) (*sdk.PolicySettingsNodeStatus, error) {
-	node := &sdk.PolicySettingsNodeStatus{Phase: "unavailable"}
-	pointer, found, err := tx.GetAgentRevisionPointer(ctx, entry.NodeID)
-	if err != nil {
-		return nil, err
-	}
-	currentBinding, current, err := policyEntryCurrentBinding(ctx, tx, entry, pointer)
-	if err != nil {
-		return nil, err
-	}
-	if current && found && pointer.AppliedRevision > 0 {
-		snapshot, revision, err := tx.ImmutableAgentSnapshot(ctx, entry.NodeID, pointer.AppliedRevision)
-		if err != nil {
-			return nil, err
-		}
-		ref, appliedBinding := policyEntrySnapshotRef(snapshot, entry)
-		if ref != nil && appliedBinding == currentBinding {
-			for _, mode := range ref.StageModes {
-				if mode.Stage == stage {
-					copy := mode.Snapshot
-					node.Applied = &copy
-				}
-			}
-			if node.Applied == nil {
-				for _, policy := range snapshot.PluginPolicies {
-					if policy.ID == ref.ID {
-						for _, item := range policy.Stages {
-							if item.PolicyID == stage.PolicyID && item.Kind == stage.Kind && item.PolicySettings != nil {
-								copy := *item.PolicySettings
-								node.Applied = &copy
-							}
-						}
-					}
-				}
-			}
-		}
-		if node.Applied != nil {
-			node.Generation = revision.RuntimeGenerationID
-			if node.Generation == "" {
-				node.Generation = revision.GenerationID
-			}
-			node.Phase = "preparing"
-			a, _ := json.Marshal(node.Applied)
-			b, _ := json.Marshal(desired)
-			if string(a) == string(b) {
-				node.Phase = "applied"
-			}
-		}
-	}
-	if found && pointer.DesiredRevision > 0 {
-		pending, _, err := tx.GetCoordinatorRevision(ctx, entry.NodeID, pointer.DesiredRevision)
-		if err != nil {
-			return nil, err
-		}
-		if pending.State == storage.AgentRevisionStateFailed {
-			node.Phase = "failed"
-			node.Failure = "apply-failed"
-		}
-	}
-	return node, nil
-}
-
-func policyEntryCurrentBinding(ctx context.Context, tx *storage.GormStore, entry sdk.PolicyEntryTarget, pointer storage.AgentRevisionPointerRow) (string, bool, error) {
-	switch entry.Kind {
-	case sdk.PolicyEntryHTTP:
-		id, err := strconv.Atoi(entry.ID)
-		if err != nil {
-			return "", false, nil
-		}
-		row, found, err := tx.GetHTTPRule(ctx, entry.NodeID, id)
-		return "rule:" + strconv.FormatInt(int64(max(row.Revision, 0)), 10), found && row.EntryToken == entry.Token, err
-	case sdk.PolicyEntryTCP, sdk.PolicyEntryUDP:
-		id, err := strconv.Atoi(entry.ID)
-		if err != nil {
-			return "", false, nil
-		}
-		row, found, err := tx.GetL4Rule(ctx, entry.NodeID, id)
-		return "rule:" + strconv.FormatInt(int64(max(row.Revision, 0)), 10), found && row.EntryToken == entry.Token, err
-	case sdk.PolicyEntryManagedTCP, sdk.PolicyEntryManagedUDP:
-		row, found, err := tx.GetPluginInstance(ctx, entry.ID)
-		if err != nil || !found || storage.ManagedPolicyEntryToken(row.IncarnationID, entry.NodeID, entry.Kind) != entry.Token || pointer.DesiredRevision <= 0 {
-			return "", false, err
-		}
-		snapshot, _, err := tx.ImmutableAgentSnapshot(ctx, entry.NodeID, pointer.DesiredRevision)
-		if err != nil {
-			return "", false, err
-		}
-		_, binding := policyEntrySnapshotRef(snapshot, entry)
-		return binding, binding != "", nil
-	}
-	return "", false, nil
-}
-
-func policyEntrySnapshotRef(snapshot storage.Snapshot, entry sdk.PolicyEntryTarget) (*storage.PolicyRef, string) {
-	switch entry.Kind {
-	case sdk.PolicyEntryHTTP:
-		for _, row := range snapshot.Rules {
-			if strconv.Itoa(row.ID) == entry.ID {
-				return row.PolicyRef, "rule:" + strconv.FormatInt(max(row.Revision, 0), 10)
-			}
-		}
-	case sdk.PolicyEntryTCP, sdk.PolicyEntryUDP:
-		for _, row := range snapshot.L4Rules {
-			kind := sdk.PolicyEntryTCP
-			if row.Protocol == "udp" {
-				kind = sdk.PolicyEntryUDP
-			}
-			if strconv.Itoa(row.ID) == entry.ID && entry.Kind == kind {
-				return row.PolicyRef, "rule:" + strconv.FormatInt(max(row.Revision, 0), 10)
-			}
-		}
-	case sdk.PolicyEntryManagedTCP, sdk.PolicyEntryManagedUDP:
-		for _, generation := range snapshot.PluginGenerations {
-			if generation.InstanceID == entry.ID {
-				protocol := "tcp"
-				if entry.Kind == sdk.PolicyEntryManagedUDP {
-					protocol = "udp"
-				}
-				if ref := generation.ManagedNetworkPolicies[protocol]; ref != nil {
-					return ref, "managed:" + generation.ID
-				}
-				return generation.ManagedNetworkPolicy, "managed:" + generation.ID
-			}
-		}
-	}
-	return nil, ""
 }

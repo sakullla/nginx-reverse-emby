@@ -922,6 +922,13 @@ type PolicyArtifactSource struct {
 }
 
 type PolicyStage struct {
+	// Host-only identity translation for stored references to the retired plugin.
+	legacyIPID     string
+	pendingIPOwner string
+	integratedWeb  bool
+	// Disabled is retained in the catalog to preserve references. Snapshot
+	// assembly removes disabled stages before artifacts reach the Agent.
+	Disabled          bool                              `json:"disabled,omitempty"`
 	PolicySettings    *pluginsdk.PolicySettingsSnapshot `json:"policy_settings,omitempty"`
 	Automatic         bool                              `json:"-"`
 	Kind              string                            `json:"kind"`

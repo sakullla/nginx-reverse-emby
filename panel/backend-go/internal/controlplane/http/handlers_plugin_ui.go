@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,6 +28,17 @@ const (
 	panelSessionActor      = "panel/admin"
 )
 
+func (d Dependencies) integratedWAFUI(r *http.Request) bool {
+	catalog, ok := d.PluginService.(interface {
+		IntegratedWAFUI(context.Context) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	merged, err := catalog.IntegratedWAFUI(r.Context())
+	return err == nil && merged
+}
+
 func (d Dependencies) handlePluginUIRoutes(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -40,6 +53,10 @@ func (d Dependencies) handlePluginUIRoutes(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		routes = service.MergePluginUIRoutes(routes, declared)
+	}
+	isLegacy := func(route pluginhost.UIRoute) bool { return route.ID == "ip-policy" && route.PluginID == "ip-policy" }
+	if slices.ContainsFunc(routes, isLegacy) && d.integratedWAFUI(r) {
+		routes = slices.DeleteFunc(slices.Clone(routes), isLegacy)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"routes": routes})
 }
@@ -57,6 +74,21 @@ func (d Dependencies) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 	routeID, suffix := pluginhost.SplitPluginUIPath(r.URL.Path)
 	if routeID == "" {
 		writeJSON(w, http.StatusNotFound, errorPayload("plugin UI was not found"))
+		return
+	}
+	if routeID == "ip-policy" && d.integratedWAFUI(r) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (suffix == "" || suffix == "/" || suffix == "/index.html") {
+			query := url.Values{"view": {"ip"}}
+			for _, key := range []string{"agent_id", "node_id"} {
+				if id := r.URL.Query().Get(key); id != "" && len(id) <= 128 {
+					query.Set(key, id)
+				}
+			}
+			http.Redirect(w, r, pluginhost.UIHref("waf")+"?"+query.Encode(), http.StatusTemporaryRedirect)
+			return
+		}
+		// Never replay old management requests against another plugin.
+		writeJSON(w, http.StatusGone, errorPayload("IP access control moved to WAF"))
 		return
 	}
 	if suffix == "" {
@@ -92,6 +124,13 @@ func (d Dependencies) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 	if group.Ref != "" {
 		forward.Header.Set(nreResourceGroupHeader, group.Ref)
 	}
+	if routeID == "waf" && owner == routeID && instance != "" && generation != "" &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead) && suffix == "/api/ip/state" {
+		if api, ok := d.PluginCapabilityService.(wafEntryOptionsAPI); ok &&
+			!prepareWAFEntryRead(w, forward, instance, generation, api) {
+			return
+		}
+	}
 	if routeID == storage.ListenerCertificatePlugin && owner == routeID && instance != "" && generation != "" {
 		if api, ok := d.PluginCapabilityService.(pluginListenerCertificateAPI); ok {
 			done, release := d.preparePluginListenerCertificate(w, forward, suffix, instance, generation, api)
@@ -104,6 +143,60 @@ func (d Dependencies) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	handler.ServeHTTP(w, forward)
+}
+
+type wafEntryOptionsAPI interface {
+	AuthorizeWAFEntryRead(context.Context, authz.Actor, string, string, pluginsdk.PolicyEntryTarget) error
+	WAFEntryOptions(context.Context, authz.Actor, string, string, string, string) (service.WAFEntryOptions, error)
+}
+
+// The target list and selected detail must use the same resource scope. The
+// generic policy RPC has no panel actor, so scope its inputs before forwarding.
+func prepareWAFEntryRead(w http.ResponseWriter, r *http.Request, instance, generation string, api wafEntryOptionsAPI) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	actor, ok := actorFromRequest(r)
+	if !ok {
+		writeAccessError(w, authz.ErrUnauthorized)
+		return false
+	}
+	query := r.URL.Query()
+	restricted := !actor.Has(authz.PermissionAll)
+	var err error
+	switch query.Get("section") {
+	case "entries":
+		if !restricted && query.Get("projection") != "targets" {
+			return true
+		}
+		var options service.WAFEntryOptions
+		options, err = api.WAFEntryOptions(r.Context(), actor, instance, generation, query.Get("node_id"), query.Get("after"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, options)
+			return false
+		}
+	case "entry":
+		entry := pluginsdk.PolicyEntryTarget{
+			NodeID: query.Get("node_id"), Kind: query.Get("entry_kind"),
+			ID: query.Get("entry_id"), Token: query.Get("entry_token"),
+		}
+		err = api.AuthorizeWAFEntryRead(r.Context(), actor, instance, generation, entry)
+	default:
+		if restricted {
+			// The legacy aggregate may otherwise include every entry and its
+			// raw overlay. Scoped selectors load these through the paths above.
+			query.Set("include_entries", "false")
+			query.Del("entry_token")
+			r.URL.RawQuery = query.Encode()
+		}
+	}
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, authz.ErrForbidden) || errors.Is(err, authz.ErrUnauthorized) {
+		writeAccessError(w, err)
+	} else {
+		writePluginError(w, err)
+	}
+	return false
 }
 
 func (d Dependencies) pluginUIIdentityHeaders(r *http.Request) (string, bool) {

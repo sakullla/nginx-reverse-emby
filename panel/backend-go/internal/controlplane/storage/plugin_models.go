@@ -311,6 +311,7 @@ type InstalledPluginRow struct {
 func (InstalledPluginRow) TableName() string { return "installed_plugins" }
 
 type PluginInstanceRow struct {
+	WAFIPTransferJSON         string    `gorm:"column:waf_ip_transfer_json;type:text;not null;default:''" json:"-"`
 	ID                        string    `gorm:"primaryKey;size:64" json:"id"`
 	IncarnationID             string    `gorm:"index;size:64;not null;default:''" json:"-"`
 	PluginID                  string    `gorm:"index;size:190;not null" json:"plugin_id"`

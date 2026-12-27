@@ -1,12 +1,14 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -22,11 +24,70 @@ func ClonePolicyRef(ref *PolicyRef) *PolicyRef {
 	_ = json.Unmarshal(data, &cloned)
 	return &cloned
 }
-func cloneEntryStage(stage PolicyStage) PolicyStage {
-	data, _ := json.Marshal(stage)
-	var copy PolicyStage
-	_ = json.Unmarshal(data, &copy)
-	return copy
+
+// A snapshot owns a single immutable policy catalog. Only the per-entry
+// bindings vary. The key includes the incarnation token to prevent an old
+// override attaching after an entry ID has been reused.
+type entryModeKey struct {
+	instance, kind, id, token string
+}
+
+type snapshotEntryModes map[entryModeKey]PluginPolicyEntryModeRow
+
+func (s *GormStore) indexEntryModes(ctx context.Context, agent string, catalog *agentPluginPolicyCatalog, target *sdk.PolicyEntryTarget) (snapshotEntryModes, error) {
+	modes := make(snapshotEntryModes)
+	owners := map[string]bool{}
+	collect := func(stages []PolicyStage) {
+		for _, stage := range stages {
+			if !stage.Disabled && stage.PolicySettings != nil {
+				owners[stage.entryModeOwner()] = true
+			}
+		}
+	}
+	collect(catalog.automatic)
+	for _, policy := range catalog.policies {
+		collect(policy.Stages)
+	}
+	if len(owners) == 0 {
+		return modes, nil
+	}
+	ids := make([]string, 0, len(owners))
+	for id := range owners {
+		ids = append(ids, id)
+	}
+	var rows []PluginPolicyEntryModeRow
+	query := s.db.WithContext(ctx).Where("node_id = ? AND instance_id IN ?", agent, ids)
+	if target != nil {
+		query = query.Where("kind = ? AND entry_id = ? AND entry_token = ?", target.Kind, target.ID, target.Token)
+	}
+	if err := query.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.EntryToken != "" {
+			modes[entryModeKey{row.InstanceID, row.Kind, row.EntryID, row.EntryToken}] = row
+		}
+	}
+	return modes, nil
+}
+
+func (stage PolicyStage) entryModeOwner() string {
+	if stage.pendingIPOwner != "" {
+		return stage.pendingIPOwner
+	}
+	return stage.InstanceID
+}
+
+func (s *GormStore) entryOverride(ctx context.Context, modes snapshotEntryModes, stage PolicyStage, entry sdk.PolicyEntryTarget) (PluginPolicyEntryModeRow, bool, error) {
+	if entry.Token == "" {
+		return PluginPolicyEntryModeRow{}, false, nil
+	}
+	owner := stage.entryModeOwner()
+	if modes == nil {
+		return s.GetPluginPolicyEntryMode(ctx, owner, entry)
+	}
+	row, ok := modes[entryModeKey{owner, entry.Kind, entry.ID, entry.Token}]
+	return row, ok, nil
 }
 
 // ComposeEntryPolicy is a pure effective projection except for reading trusted
@@ -41,14 +102,44 @@ func (s *GormStore) ComposeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 			}
 		}
 	}
-	return s.composeEntryPolicy(ctx, entry, original, catalog, automatic)
+	ref, policy, err := s.composeEntryPolicy(ctx, entry, original, catalog, automatic, nil)
+	if policy != nil {
+		// Public callers may edit the returned policy independently.
+		for i := range policy.Stages {
+			stage := &policy.Stages[i]
+			stage.Config = slices.Clone(stage.Config)
+			stage.ExtensionPoints = slices.Clone(stage.ExtensionPoints)
+			stage.DeclaredScopes = slices.Clone(stage.DeclaredScopes)
+			stage.GrantedScopes = slices.Clone(stage.GrantedScopes)
+			if stage.PolicySettings != nil {
+				settings := cloneEntrySettings(*stage.PolicySettings)
+				stage.PolicySettings = &settings
+			}
+		}
+	}
+	return ref, policy, err
 }
 
-func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntryTarget, original *PolicyRef, catalog []PluginPolicy, automatic []PolicyStage) (*PolicyRef, *PluginPolicy, error) {
+func cloneEntrySettings(settings sdk.PolicySettingsSnapshot) sdk.PolicySettingsSnapshot {
+	if settings.Settings.DefaultMode != nil {
+		mode := *settings.Settings.DefaultMode
+		settings.Settings.DefaultMode = &mode
+	}
+	if settings.Settings.EntryMode != nil {
+		mode := *settings.Settings.EntryMode
+		settings.Settings.EntryMode = &mode
+	}
+	return settings
+}
+
+func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntryTarget, original *PolicyRef, catalog []PluginPolicy, automatic []PolicyStage, modes snapshotEntryModes) (*PolicyRef, *PluginPolicy, error) {
 	if entry.Validate() != nil {
 		return nil, nil, errors.New("entry identity is invalid")
 	}
 	stages := map[string]PolicyStage{}
+	// Keep the original stage list for legacy overlay ownership, even when
+	// one of its stages is switched off. Only active stages go to the Agent.
+	disabled := map[string]string{}
 	var explicit []PolicyStage
 	if original != nil && original.ID != "" {
 		found := false
@@ -66,7 +157,7 @@ func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 			// new default IP actually requires a complete composed candidate.
 			needsComposition := false
 			for _, stage := range automatic {
-				if stage.Kind == "ip" {
+				if stage.Kind == "ip" && !stage.Disabled {
 					needsComposition = true
 					break
 				}
@@ -80,6 +171,10 @@ func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 			if stage.Kind == "waf" && entry.Kind != sdk.PolicyEntryHTTP {
 				return nil, nil, errors.New("WAF is only applicable to HTTP")
 			}
+			if stage.Disabled {
+				disabled[stage.Kind] = stage.PolicyID
+				continue
+			}
 			if previous, exists := stages[stage.Kind]; exists && previous.PolicyID != stage.PolicyID {
 				return nil, nil, errors.New("policy-composition-conflict: duplicate explicit stage")
 			}
@@ -88,6 +183,9 @@ func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 	}
 	defaults := map[string]PolicyStage{}
 	for _, stage := range automatic {
+		if stage.Disabled {
+			continue
+		}
 		if stage.Kind == "waf" && entry.Kind != sdk.PolicyEntryHTTP {
 			continue
 		}
@@ -113,6 +211,19 @@ func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 		}
 		stages[kind] = stage
 	}
+	// Flat Web overrides are persisted independently of IP entry modes.
+	// Bind them only after resolving their owner in the trusted catalog.
+	var webOverlay *sdk.PolicyStageOverlay
+	if original != nil && original.OverlayFormat == "" && len(explicit) == 1 && explicit[0].IsIntegratedWeb() && len(original.Overlay) != 0 && !bytes.Equal(bytes.TrimSpace(original.Overlay), []byte("null")) {
+		selected, off, err := explicit[0].WebEntryOverlay(original.Overlay)
+		if err != nil {
+			return nil, nil, err
+		}
+		webOverlay = &selected
+		if off {
+			delete(stages, "waf")
+		}
+	}
 	if len(stages) == 0 {
 		return nil, nil, nil
 	}
@@ -120,20 +231,27 @@ func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 	for _, stage := range stages {
 		typed = typed || stage.PolicySettings != nil
 	}
-	if original != nil && len(stages) == len(explicit) && !typed && original.OverlayFormat == "" {
+	if webOverlay == nil && original != nil && len(disabled) == 0 && len(stages) == len(explicit) && !typed && original.OverlayFormat == "" {
 		return ClonePolicyRef(original), nil, nil
 	}
 	if original == nil && len(stages) == 1 && !typed {
 		if waf, ok := stages["waf"]; ok {
 			for _, policy := range catalog {
 				if policy.ID == waf.PolicyID && len(policy.Stages) == 1 && policy.Stages[0].PolicyID == waf.PolicyID {
+					if waf.IsIntegratedWeb() {
+						return &PolicyRef{ID: waf.PolicyID}, nil, nil
+					}
 					return &PolicyRef{ID: waf.PolicyID, Overlay: json.RawMessage(`{"mode":"observe"}`)}, nil, nil
 				}
 			}
 		}
 	}
 	envelope := sdk.PolicyOverlayEnvelope{Schema: sdk.PolicyOverlaySchemaV1, Stages: []sdk.PolicyStageOverlay{}}
-	if original != nil && len(original.Overlay) > 0 {
+	if webOverlay != nil {
+		if _, enabled := stages["waf"]; enabled {
+			envelope.Stages = append(envelope.Stages, *webOverlay)
+		}
+	} else if original != nil && len(original.Overlay) > 0 {
 		format, owner := original.OverlayFormat, original.LegacyPolicyID
 		if format == "" {
 			// Old Host rule writers only emitted mode-only WAF overlays, or a
@@ -167,14 +285,28 @@ func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 		if err != nil {
 			return nil, nil, err
 		}
+		active := envelope.Stages[:0]
 		for _, overlay := range envelope.Stages {
+			if overlay.Kind == "ip" {
+				for _, candidate := range explicit {
+					if candidate.Kind == "ip" && candidate.legacyIPID != "" && candidate.legacyIPID == overlay.PolicyID {
+						overlay.PolicyID = candidate.PolicyID
+						break
+					}
+				}
+			}
+			if id, off := disabled[overlay.Kind]; off && id == overlay.PolicyID {
+				continue
+			}
+			active = append(active, overlay)
 			stage, exists := stages[overlay.Kind]
 			if !exists || stage.PolicyID != overlay.PolicyID {
 				return nil, nil, errors.New("overlay belongs to an unrelated stage")
 			}
 		}
+		envelope.Stages = active
 	}
-	if original == nil && defaults["waf"].PolicyID != "" && defaults["waf"].PolicySettings == nil {
+	if waf := defaults["waf"]; original == nil && waf.PolicyID != "" && waf.PolicySettings == nil && !waf.IsIntegratedWeb() {
 		envelope.Stages = append(envelope.Stages, sdk.PolicyStageOverlay{Kind: "waf", PolicyID: defaults["waf"].PolicyID, Payload: json.RawMessage(`{"mode":"observe"}`)})
 	}
 	policy := &PluginPolicy{}
@@ -185,35 +317,29 @@ func (s *GormStore) composeEntryPolicy(ctx context.Context, entry sdk.PolicyEntr
 		if !exists {
 			continue
 		}
-		stage = cloneEntryStage(stage)
 		policy.Stages = append(policy.Stages, stage)
 		identities = append(identities, sdk.PolicyStageIdentity{Kind: kind, PolicyID: stage.PolicyID})
 		if stage.PolicySettings != nil {
-			data, _ := json.Marshal(stage.PolicySettings)
-			var selected sdk.PolicySettingsSnapshot
-			_ = json.Unmarshal(data, &selected)
-			overrides, err := s.ListPluginPolicyEntryModes(ctx, stage.InstanceID)
+			selected := cloneEntrySettings(*stage.PolicySettings)
+			override, found, err := s.entryOverride(ctx, modes, stage, entry)
 			if err != nil {
 				return nil, nil, err
 			}
-			for _, override := range overrides {
-				if override.NodeID == entry.NodeID && override.Kind == entry.Kind && override.EntryID == entry.ID && entry.Token != "" && override.EntryToken == entry.Token {
-					mode := sdk.PolicyMode(override.Mode)
-					selected.Settings.EntryMode = &mode
-					if override.OverlayJSON != "" {
-						replaced := false
-						for i := range envelope.Stages {
-							if envelope.Stages[i].Kind == kind {
-								envelope.Stages[i] = sdk.PolicyStageOverlay{Kind: kind, PolicyID: stage.PolicyID, Payload: json.RawMessage(override.OverlayJSON)}
-								replaced = true
-								break
-							}
-						}
-						if !replaced {
-							envelope.Stages = append(envelope.Stages, sdk.PolicyStageOverlay{Kind: kind, PolicyID: stage.PolicyID, Payload: json.RawMessage(override.OverlayJSON)})
+			if found {
+				mode := sdk.PolicyMode(override.Mode)
+				selected.Settings.EntryMode = &mode
+				if override.OverlayJSON != "" {
+					replaced := false
+					for i := range envelope.Stages {
+						if envelope.Stages[i].Kind == kind {
+							envelope.Stages[i] = sdk.PolicyStageOverlay{Kind: kind, PolicyID: stage.PolicyID, Payload: json.RawMessage(override.OverlayJSON)}
+							replaced = true
+							break
 						}
 					}
-					break
+					if !replaced {
+						envelope.Stages = append(envelope.Stages, sdk.PolicyStageOverlay{Kind: kind, PolicyID: stage.PolicyID, Payload: json.RawMessage(override.OverlayJSON)})
+					}
 				}
 			}
 			if err := selected.Validate(); err != nil {
@@ -271,14 +397,42 @@ func (catalog *agentPluginPolicyCatalog) allowsEntry(kind string, original *Poli
 	return false
 }
 
-func (s *GormStore) composeSnapshotEntryPolicies(ctx context.Context, agent string, catalog *agentPluginPolicyCatalog, snapshot *Snapshot) error {
-	result := append([]PluginPolicy(nil), catalog.policies...)
+func (s *GormStore) composeSnapshotEntryPolicies(ctx context.Context, agent string, catalog *agentPluginPolicyCatalog, snapshot *Snapshot, httpRows []HTTPRuleRow, l4Rows []L4RuleRow) error {
+	modes, err := s.indexEntryModes(ctx, agent, catalog, nil)
+	if err != nil {
+		return err
+	}
+	httpTokens := make(map[int]string, len(httpRows))
+	for _, row := range httpRows {
+		if row.AgentID == agent {
+			httpTokens[row.ID] = row.EntryToken
+		}
+	}
+	l4Tokens := make(map[int]string, len(l4Rows))
+	for _, row := range l4Rows {
+		if row.AgentID == agent {
+			l4Tokens[row.ID] = row.EntryToken
+		}
+	}
+
+	result := make([]PluginPolicy, 0, len(catalog.policies))
 	known := map[string]bool{}
 	for _, policy := range catalog.policies {
+		active := make([]PolicyStage, 0, len(policy.Stages))
+		for _, stage := range policy.Stages {
+			if !stage.Disabled {
+				active = append(active, stage)
+			}
+		}
+		if len(active) == 0 {
+			continue
+		}
+		policy.Stages = active
+		result = append(result, policy)
 		known[policy.ID] = true
 	}
 	compose := func(entry sdk.PolicyEntryTarget, original *PolicyRef) (*PolicyRef, error) {
-		ref, policy, err := s.composeEntryPolicy(ctx, entry, original, catalog.policies, catalog.automatic)
+		ref, policy, err := s.composeEntryPolicy(ctx, entry, original, catalog.policies, catalog.automatic, modes)
 		if err != nil {
 			return nil, err
 		}
@@ -291,14 +445,11 @@ func (s *GormStore) composeSnapshotEntryPolicies(ctx context.Context, agent stri
 	}
 	rules := filterUnauthorizedHTTPPolicyRoutes(snapshot.Rules, catalog)
 	for i, rule := range rules {
-		stored, found, err := s.GetHTTPRule(ctx, agent, rule.ID)
-		if err != nil {
-			return err
-		}
+		token, found := httpTokens[rule.ID]
 		if !found {
 			return ErrCoordinatorNotFound
 		}
-		ref, err := compose(sdk.PolicyEntryTarget{NodeID: agent, Kind: sdk.PolicyEntryHTTP, ID: strconv.Itoa(rule.ID), Token: stored.EntryToken}, rule.PolicyRef)
+		ref, err := compose(sdk.PolicyEntryTarget{NodeID: agent, Kind: sdk.PolicyEntryHTTP, ID: strconv.Itoa(rule.ID), Token: token}, rule.PolicyRef)
 		if err != nil {
 			return err
 		}
@@ -313,14 +464,11 @@ func (s *GormStore) composeSnapshotEntryPolicies(ctx context.Context, agent stri
 		if !catalog.allowsEntry(kind, rule.PolicyRef) {
 			continue
 		}
-		stored, found, err := s.GetL4Rule(ctx, agent, rule.ID)
-		if err != nil {
-			return err
-		}
+		token, found := l4Tokens[rule.ID]
 		if !found {
 			return ErrCoordinatorNotFound
 		}
-		ref, err := compose(sdk.PolicyEntryTarget{NodeID: agent, Kind: kind, ID: strconv.Itoa(rule.ID), Token: stored.EntryToken}, rule.PolicyRef)
+		ref, err := compose(sdk.PolicyEntryTarget{NodeID: agent, Kind: kind, ID: strconv.Itoa(rule.ID), Token: token}, rule.PolicyRef)
 		if err != nil {
 			return err
 		}

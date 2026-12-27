@@ -423,8 +423,8 @@ func TestHandlePluginCapabilitiesStatusMarketplaceUnavailableAndFallback(t *test
 		if payload.MarketplaceAvailable {
 			t.Fatalf("expected marketplace_available=false when official snapshot is missing")
 		}
-		if len(payload.Capabilities) != 4 {
-			t.Fatalf("capabilities len = %d, want 4", len(payload.Capabilities))
+		if len(payload.Capabilities) != 3 {
+			t.Fatalf("capabilities len = %d, want 3", len(payload.Capabilities))
 		}
 		gotIDs := make([]string, 0, len(payload.Capabilities))
 		for _, capItem := range payload.Capabilities {
@@ -453,7 +453,7 @@ func TestHandlePluginCapabilitiesStatusMarketplaceUnavailableAndFallback(t *test
 				}
 			}
 		}
-		if !slices.Equal(gotIDs, []string{"waf", "ip-policy", "rate-limit", "cloudflare-dns"}) {
+		if !slices.Equal(gotIDs, []string{"waf", "rate-limit", "cloudflare-dns"}) {
 			t.Fatalf("default order = %v", gotIDs)
 		}
 		if strings.Contains(rec.Body.String(), "cf-env-fallback-secret") {
@@ -490,7 +490,7 @@ func TestHandlePluginCapabilitiesStatusStatesPoliciesAndFiltering(t *testing.T) 
 	})
 
 	// 2. waf -> NOT installed (should be not_installed + install_candidate).
-	// 3. ip-policy -> installed_disabled.
+	// A retained disabled IP installation and old market entry must not create a separate capability.
 	_ = seedCapabilityPlugin(t, cacheRoot, store, capabilityPluginSeed{
 		pluginID:         "ip-policy",
 		name:             "IP 策略",
@@ -563,13 +563,8 @@ func TestHandlePluginCapabilitiesStatusStatesPoliciesAndFiltering(t *testing.T) 
 		t.Fatalf("waf install_candidate = %+v", waf.InstallCandidate)
 	}
 
-	// ip-policy: installed_disabled
-	ipPolicy := byID["ip-policy"]
-	if ipPolicy.State != service.PluginCapabilityStateInstalledDisabled || !ipPolicy.Installed || ipPolicy.Enabled {
-		t.Fatalf("ip-policy unexpected state = %+v", ipPolicy)
-	}
-	if ipPolicy.UIHref != "" {
-		t.Fatalf("disabled plugin should not expose live ui_href, got %q", ipPolicy.UIHref)
+	if _, exists := byID["ip-policy"]; exists || !slices.Contains(waf.ExtensionPoints, "l4.accept") {
+		t.Fatalf("expected a single integrated WAF capability, got %+v", byID)
 	}
 
 	// rate-limit: enabled + policy edge-rate visible on edge-a
@@ -614,7 +609,7 @@ func TestHandlePluginCapabilitiesStatusStatesPoliciesAndFiltering(t *testing.T) 
 	}
 
 	// ?ids filtering preserves requested order.
-	code, filteredResp, body := callStatus("/api/plugins/capabilities/status?ids=cloudflare-dns,waf")
+	code, filteredResp, body := callStatus("/api/plugins/capabilities/status?ids=cloudflare-dns,ip-policy,waf")
 	if code != http.StatusOK {
 		t.Fatalf("filtered status = %d body = %s", code, body)
 	}
@@ -881,15 +876,15 @@ func TestHandlePluginCapabilitiesStatusDegradedAndApplyingStates(t *testing.T) {
 		uiRouteID:        "cloudflare-dns",
 	})
 
-	// 2. ip-policy with CurrentLifecycle="applying" must report applying, enabled=false, empty ui_href.
+	// 2. waf with CurrentLifecycle="applying" must report applying, enabled=false, empty ui_href.
 	_ = seedCapabilityPlugin(t, cacheRoot, store, capabilityPluginSeed{
-		pluginID:         "ip-policy",
-		name:             "IP 策略",
-		version:          "0.2.5",
+		pluginID:         "waf",
+		name:             "WAF 与 IP 访问控制",
+		version:          "0.5.0",
 		desiredLifecycle: "enabled",
 		currentLifecycle: "applying",
 		extensionPoints:  []string{"ui.route", "http.request", "l4.accept"},
-		uiRouteID:        "ip-policy",
+		uiRouteID:        "waf",
 	})
 
 	// 3. rate-limit enabled globally, failed instance on edge-a, active instance on edge-b.
@@ -951,7 +946,7 @@ func TestHandlePluginCapabilitiesStatusDegradedAndApplyingStates(t *testing.T) {
 		return resp
 	}
 
-	edgeA := callStatus("/api/plugins/capabilities/status?ids=cloudflare-dns,ip-policy,rate-limit&agent_id=edge-a")
+	edgeA := callStatus("/api/plugins/capabilities/status?ids=cloudflare-dns,waf,rate-limit&agent_id=edge-a")
 	byID := make(map[string]service.PluginCapabilityStatus, len(edgeA.Capabilities))
 	for _, item := range edgeA.Capabilities {
 		byID[item.PluginID] = item
@@ -961,9 +956,9 @@ func TestHandlePluginCapabilitiesStatusDegradedAndApplyingStates(t *testing.T) {
 	if dns.State != service.PluginCapabilityStateDegraded || dns.Enabled || dns.UIHref != "" || dns.StatusMessage == "" {
 		t.Fatalf("cloudflare-dns degraded projection = %+v", dns)
 	}
-	ipPol := byID["ip-policy"]
-	if ipPol.State != service.PluginCapabilityStateApplying || ipPol.Enabled || ipPol.UIHref != "" || ipPol.StatusMessage == "" {
-		t.Fatalf("ip-policy applying projection = %+v", ipPol)
+	firewall := byID["waf"]
+	if firewall.State != service.PluginCapabilityStateApplying || firewall.Enabled || firewall.UIHref != "" || firewall.StatusMessage == "" {
+		t.Fatalf("waf applying projection = %+v", firewall)
 	}
 	rlA := byID["rate-limit"]
 	if rlA.State != service.PluginCapabilityStateDegraded || rlA.Enabled || len(rlA.Policies) != 0 || rlA.StatusMessage == "" {

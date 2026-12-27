@@ -224,6 +224,24 @@ func PluginUIAssetName(suffix string) (string, error) {
 	}
 }
 
+// IntegratedWAFUI allows old bookmarks to follow a completed transition.
+// A still-installed IP policy retains its own route until promotion.
+func (s *PluginService) IntegratedWAFUI(ctx context.Context) (bool, error) {
+	if _, found, err := s.store.GetInstalledPlugin(ctx, "ip-policy"); err != nil || found {
+		return false, err
+	}
+	row, found, err := s.store.GetInstalledPlugin(ctx, "waf")
+	if err != nil || !found || row.ActiveSourceKind != marketplace.SourceKindOfficial {
+		return false, err
+	}
+	pkg, found, err := s.storedPackage(ctx, row.ActivePackageIdentity, row.ActivePackageDigest)
+	if err != nil || !found || pkg.PluginID != "waf" || pkg.SignatureVerdict != "verified" {
+		return false, err
+	}
+	var manifest plugins.Manifest
+	return json.Unmarshal([]byte(pkg.ManifestJSON), &manifest) == nil && storage.IsIntegratedWAF(row.ActiveSourceKind, manifest) && pluginManifestUIRouteID("waf", manifest) == "waf", nil
+}
+
 func MergePluginUIRoutes(live, declared []pluginhost.UIRoute) []pluginhost.UIRoute {
 	merged := make([]pluginhost.UIRoute, 0, len(live)+len(declared))
 	seen := make(map[string]struct{}, len(live)+len(declared))

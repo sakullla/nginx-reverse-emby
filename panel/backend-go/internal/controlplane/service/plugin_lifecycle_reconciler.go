@@ -84,7 +84,44 @@ func (r *PluginLifecycleReconciler) completeTrustedRevisionOperation(ctx context
 	if err != nil {
 		return err
 	}
-	return r.plugins.CompleteTrustedRevisionOperation(ctx, operation, applied, agentResults)
+	err = r.plugins.CompleteTrustedRevisionOperation(ctx, operation, applied, agentResults)
+	return r.finishWAFIPTransfer(ctx, operation, applied, err)
+}
+
+// Stopping the previous IP process is deliberately after both activation
+// and durable promotion. Failure of either leaves the old service available.
+func (r *PluginLifecycleReconciler) finishWAFIPTransfer(ctx context.Context, operation storage.PluginOperationRow, applied bool, completionErr error) error {
+	if completionErr != nil || !applied || r.runtime == nil || operation.PluginID != "waf" {
+		return completionErr
+	}
+	service, ok := r.plugins.(*PluginService)
+	if !ok {
+		return nil
+	}
+	instances, err := service.store.ListPluginInstances(ctx, operation.PluginID)
+	if err != nil {
+		return err
+	}
+	for _, instance := range instances {
+		_, retired, err := instance.WAFRuntimeConfig(operation.ID, instance.ConfigJSON)
+		if err != nil {
+			return err
+		}
+		if retired == "" {
+			continue
+		}
+		source, found, err := service.store.GetPluginInstance(ctx, retired)
+		if err != nil {
+			return err
+		}
+		if !found || source.PluginID != "ip-policy" || source.DesiredEnabled || !instance.OwnsRetiredIP(source) {
+			continue
+		}
+		if _, running := r.runtime.ActiveGeneration(retired); running {
+			return r.runtime.Stop(ctx, retired)
+		}
+	}
+	return nil
 }
 
 func (r *PluginLifecycleReconciler) reconcileControlPlaneRuntime(ctx context.Context, operation storage.PluginOperationRow, applied bool, agentResults any) (bool, any, error) {
@@ -230,7 +267,7 @@ func (r *PluginLifecycleReconciler) Reconcile(ctx context.Context, report storag
 	default:
 		err = fmt.Errorf("unsupported plugin lifecycle reconcile operation %q", operation.Kind)
 	}
-	if err != nil {
+	if err = r.finishWAFIPTransfer(ctx, operation, applied, err); err != nil {
 		return PluginLifecycleReconcileResult{}, err
 	}
 	result.Completed, result.Applied = true, applied
