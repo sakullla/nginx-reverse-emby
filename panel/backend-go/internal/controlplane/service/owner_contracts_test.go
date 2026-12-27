@@ -620,11 +620,23 @@ func TestRuleServiceCreateRequiresMutationPrincipalOnRevisionStore(t *testing.T)
 		t.Fatal(err)
 	}
 	svc := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
-	applies := 0
-	svc.SetLocalApplyTrigger(func(context.Context) error {
-		applies++
-		return nil
-	})
+	// Service writes publish desired revisions. Only an Agent report may
+	// advance the applied revision, even on a panel with a local Agent.
+	var desired int64
+	checkRevision := func(action string, committed bool) {
+		t.Helper()
+		pointer, _, err := store.GetAgentRevisionPointer(t.Context(), "local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pointer.AppliedRevision != 0 || pointer.LastKnownGoodRevision != 0 {
+			t.Fatalf("%s applied without an Agent report: %+v", action, pointer)
+		}
+		if (committed && pointer.DesiredRevision <= desired) || (!committed && pointer.DesiredRevision != desired) {
+			t.Fatalf("%s desired revision %d -> %d", action, desired, pointer.DesiredRevision)
+		}
+		desired = pointer.DesiredRevision
+	}
 	frontend := "https://edge.example.com"
 	updatedFrontend := "https://edge-updated.example.com"
 	enabled := true
@@ -635,9 +647,7 @@ func TestRuleServiceCreateRequiresMutationPrincipalOnRevisionStore(t *testing.T)
 	if !errors.Is(err, ErrMutationPrincipalRequired) {
 		t.Fatalf("Create without principal err=%v", err)
 	}
-	if applies != 0 {
-		t.Fatalf("apply trigger fired %d times before principal", applies)
-	}
+	checkRevision("rejected create", false)
 	rules, err := store.ListHTTPRules(t.Context(), "local")
 	if err != nil || len(rules) != 0 {
 		t.Fatalf("unprincipaled create leaked rules=%+v err=%v", rules, err)
@@ -650,22 +660,16 @@ func TestRuleServiceCreateRequiresMutationPrincipalOnRevisionStore(t *testing.T)
 	if err != nil || created.ID == 0 || created.FrontendURL != frontend {
 		t.Fatalf("Create with principal = %+v err=%v", created, err)
 	}
-	if applies != 0 {
-		t.Fatalf("apply trigger fired %d times on committed create", applies)
-	}
+	checkRevision("create", true)
 	updated, err := svc.Update(ctx, "local", created.ID, HTTPRuleInput{FrontendURL: &updatedFrontend})
 	if err != nil || updated.FrontendURL != updatedFrontend {
 		t.Fatalf("Update = %+v err=%v", updated, err)
 	}
-	if applies != 0 {
-		t.Fatalf("apply trigger fired %d times on committed update", applies)
-	}
+	checkRevision("update", true)
 	if _, err := svc.Delete(ctx, "local", created.ID); err != nil {
 		t.Fatalf("Delete err=%v", err)
 	}
-	if applies != 0 {
-		t.Fatalf("apply trigger fired %d times on committed delete", applies)
-	}
+	checkRevision("delete", true)
 	remaining, err := store.ListHTTPRules(t.Context(), "local")
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("delete leftover rules=%+v err=%v", remaining, err)
@@ -681,6 +685,7 @@ func TestRuleServiceCreateRequiresMutationPrincipalOnRevisionStore(t *testing.T)
 	if leftover, listErr := store.ListHTTPRules(t.Context(), "local"); listErr != nil || len(leftover) != 0 {
 		t.Fatalf("missing relay leaked rules=%+v err=%v", leftover, listErr)
 	}
+	checkRevision("rejected relay", false)
 }
 
 func mustOwnerSnapshotArtifact(t *testing.T, snapshot storage.Snapshot) storage.GenerationArtifactRow {

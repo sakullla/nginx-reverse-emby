@@ -345,6 +345,9 @@ func (f *fakeOwnerServiceCenter) Get(_ context.Context, id int) (service.Service
 func (f *fakeOwnerServiceCenter) Preview(context.Context, *int, service.ServiceInput) (service.ServicePreview, error) {
 	return service.ServicePreview{}, io.EOF
 }
+func (f *fakeOwnerServiceCenter) Preflight(context.Context, service.ServicePreflightInput) (service.ServicePreflightResult, error) {
+	return service.ServicePreflightResult{}, io.EOF
+}
 func (f *fakeOwnerServiceCenter) Create(context.Context, service.ServiceInput) (service.ServiceMutationResult, error) {
 	return service.ServiceMutationResult{}, io.EOF
 }
