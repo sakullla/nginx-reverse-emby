@@ -83,10 +83,10 @@ describe('runtime list contract (02 ADR-3/4/5)', () => {
       .mockResolvedValueOnce({ data: { items: [{ id: '7', name: 'relay-7', agent_id: 'edge', agent_name: 'Edge', host: 'r.example', port: 7443, enabled: true, status: 'active', tags: ['relay'] }], total: 1 } })
       .mockResolvedValueOnce({ data: { ids: [3, '4'], total: 2 } })
 
-    const page = await runtime.fetchRelayListenerOptions({ q: '#7', agentId: 'edge', enabled: true, excludeIds: [3, 4], ids: [7] })
+    const page = await runtime.fetchRelayListenerOptions({ q: '#7', agentId: 'edge', downloadForAgent: 'remote', enabled: true, excludeIds: [3, 4], ids: [7] })
     const ids = await runtime.fetchRelayListenerOptions({ agentId: 'all', idsOnly: true, tag: ['hk', 'edge'] })
 
-    expect(requests.get.mock.calls[0]).toEqual(['/relay-listeners/options', { params: { page: 1, page_size: 50, q: '#7', agent_id: 'edge', enabled: true, exclude_ids: '3,4', ids: '7' } }])
+    expect(requests.get.mock.calls[0]).toEqual(['/relay-listeners/options', { params: { page: 1, page_size: 50, q: '#7', agent_id: 'edge', download_for_agent: 'remote', enabled: true, exclude_ids: '3,4', ids: '7' } }])
     expect(page.items[0]).toMatchObject({ id: 7, agent_name: 'Edge', port: 7443, enabled: true })
     expect(requests.get.mock.calls[1]).toEqual(['/relay-listeners/options', { params: { tag: 'hk,edge', ids_only: 1 } }])
     expect(ids).toEqual({ ids: [3, 4], total: 2, truncated: false })

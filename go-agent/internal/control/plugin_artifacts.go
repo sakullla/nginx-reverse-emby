@@ -290,6 +290,7 @@ func (c *SyncClient) downloadPluginArtifactRange(ctx context.Context, endpoint s
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
 	client := *c.client
+	client.Transport = panelDownloadTransport{client: c, direct: client.Transport}
 	// Heartbeats are small and retain the shared client's short total timeout.
 	// Plugin artifacts can be tens of MiB and cross slow Agent links, so bound
 	// this transfer independently while the transport still enforces its

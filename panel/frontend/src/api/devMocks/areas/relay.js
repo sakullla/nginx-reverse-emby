@@ -462,7 +462,14 @@ export async function fetchRelayListenerOptions(params = {}) {
   const tags = parseMockIdList(params.tag)
   const wanted = parseMockIdList(params.ids)
   const wantedSet = wanted.length ? new Set(wanted) : null
-  let options = listMockRelayListeners(agentId).map(relayListenerOption).filter((option) => {
+  const downloadFor = params.downloadForAgent ?? params.download_for_agent
+  const candidates = listMockRelayListeners(agentId).filter((listener) => {
+    if (!downloadFor) return true
+    const host = listener.public_host || listener.bind_hosts?.[0] || ''
+    return listener.enabled && listener.agent_id !== downloadFor && !listener.managed_by_service_id &&
+      !['', '*', '0.0.0.0', '::', '::1', 'localhost', '127.0.0.1'].includes(host)
+  })
+  let options = candidates.map(relayListenerOption).filter((option) => {
     if (wantedSet && !wantedSet.has(String(option.id))) return false
     if (excluded.has(String(option.id))) return false
     if (enabled !== null && option.enabled !== enabled) return false

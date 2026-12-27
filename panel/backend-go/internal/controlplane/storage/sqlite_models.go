@@ -36,6 +36,8 @@ type AgentRow struct {
 	PKISecurityAckJSON     string     `gorm:"column:pki_security_ack;not null;default:''"`
 	PKISecurityAckAt       *time.Time `gorm:"column:pki_security_ack_at"`
 	IsLocal                bool       `gorm:"column:is_local"`
+
+	DownloadRelayListenerID int `gorm:"column:download_relay_listener_id;not null;default:0"`
 }
 
 type LocalAgentStateRow struct {

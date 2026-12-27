@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
@@ -64,6 +65,8 @@ type SyncClientConfig struct {
 	HTTPTransport  HTTPTransportConfig
 	AgentTLS       *tls.Config
 	AgentTransport *AgentControlTransport
+	// DownloadRelayDial is used only for a panel-supplied download route.
+	DownloadRelayDial DownloadRelayDialer
 	// DDNSReporter supplies the agent's last-extracted IPv4/IPv6 for the
 	// heartbeat. Nil when DDNS extraction is unavailable; the heartbeat then
 	// omits the fields and the master retains any previously stored value.
@@ -87,6 +90,7 @@ type SyncClient struct {
 	cfg             SyncClientConfig
 	client          *http.Client
 	transport       *http.Transport
+	download        atomic.Pointer[downloadRoute]
 	artifactStageMu sync.Mutex
 	artifactStage   *stagedRevisionArtifacts
 	healthMu        sync.Mutex
@@ -393,6 +397,7 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 		if c.supersededHeartbeat(tunneled) {
 			return Snapshot{}, errHeartbeatRouteChanged
 		}
+		c.setDownloadRelay(nil)
 		if err := acknowledgePluginLogs(request); err != nil {
 			return Snapshot{}, err
 		}
@@ -470,6 +475,7 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 		return Snapshot{}, err
 	}
 	var syncMeta struct {
+		DownloadRelay      *model.RelayListener  `json:"download_relay"`
 		VersionPackageURL  string                `json:"version_package"`
 		VersionPackageMeta *model.VersionPackage `json:"version_package_meta"`
 		VersionSHA256      string                `json:"version_sha256"`
@@ -478,6 +484,9 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 	if err := json.Unmarshal(reply.Sync, &syncMeta); err != nil {
 		return Snapshot{}, err
 	}
+	// The route applies to this very heartbeat's packages and artifacts, even
+	// if there is no new runtime revision or the previous one is still staging.
+	c.setDownloadRelay(syncMeta.DownloadRelay)
 	snapshot.VersionPackage = normalizeVersionPackage(
 		syncMeta.VersionPackageMeta,
 		syncMeta.VersionPackageURL,
@@ -720,6 +729,7 @@ func (c *SyncClient) discardResponseConnections(resp *http.Response) {
 }
 
 func (c *SyncClient) discardConnections() {
+	c.RefreshDownloadConnections()
 	if c.cfg.AgentTransport != nil {
 		c.cfg.AgentTransport.CloseIdleConnections()
 	} else if c.transport != nil {

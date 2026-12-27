@@ -502,9 +502,35 @@ func (s *GormStore) LoadAgentHeartbeatSnapshot(ctx context.Context, agentID stri
 				TrafficBlocked: row.TrafficBlocked, TrafficBlockReason: strings.TrimSpace(row.TrafficBlockReason),
 			},
 		}
+		// Bulk downloads may be needed before any runtime revision can apply.
+		// Keep the route out of the immutable snapshot and its digest.
+		if row.DownloadRelayListenerID > 0 && !row.IsLocal {
+			result.DownloadRelay, err = scoped.loadDownloadRelay(ctx, row)
+			if err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	return result, err
+}
+
+func (s *GormStore) loadDownloadRelay(ctx context.Context, agent AgentRow) (*RelayListener, error) {
+	fenced, err := s.pkiRelayFailClosed(ctx)
+	if err != nil || fenced {
+		return nil, err
+	}
+	var row RelayListenerRow
+	if err := s.db.WithContext(ctx).Where("id = ? AND agent_id <> ? AND enabled = ? AND managed_by_service_id IS NULL",
+		agent.DownloadRelayListenerID, agent.ID, true).Limit(1).Find(&row).Error; err != nil {
+		return nil, err
+	}
+	if row.ID == 0 || !snapshotRelayTransportSupported(row.TransportMode) {
+		return nil, nil
+	}
+	normalizeRelayListenerRow(&row)
+	listener := snapshotRelayListeners([]RelayListenerRow{row}, nil)[0]
+	return &listener, nil
 }
 
 func heartbeatDesiredRevision(agentDesired int, pointer AgentRevisionPointerRow, found bool) int {
@@ -1550,6 +1576,9 @@ func (s *GormStore) DeleteAgentWithAssociations(ctx context.Context, agentID str
 				}
 			}
 		}
+		if err := clearDownloadRelays(tx, listenerIDs); err != nil {
+			return err
+		}
 		if err := tx.Where("agent_id = ?", agentID).Delete(&RelayListenerRow{}).Error; err != nil {
 			return err
 		}
@@ -1668,6 +1697,16 @@ func (s *GormStore) SaveVersionPolicies(ctx context.Context, policies []VersionP
 	})
 }
 
+// Clear references transactionally so reusing a deleted ID cannot silently
+// reroute another agent's downloads. Disabled listeners can be re-enabled.
+func clearDownloadRelays(tx *gorm.DB, ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return tx.Model(&AgentRow{}).Where("download_relay_listener_id IN ?", ids).
+		UpdateColumn("download_relay_listener_id", 0).Error
+}
+
 func (s *GormStore) SaveRelayListeners(ctx context.Context, agentID string, listeners []RelayListenerRow) error {
 	if agentID == "" {
 		agentID = s.localAgentID
@@ -1686,6 +1725,19 @@ func (s *GormStore) SaveRelayListeners(ctx context.Context, agentID string, list
 				owner := *row.ManagedByServiceID
 				managedBy[row.ID] = &owner
 			}
+		}
+		retained := make(map[int]bool, len(listeners))
+		for _, row := range listeners {
+			retained[row.ID] = true
+		}
+		var deleted []int
+		for _, row := range existing {
+			if !retained[row.ID] {
+				deleted = append(deleted, row.ID)
+			}
+		}
+		if err := clearDownloadRelays(tx, deleted); err != nil {
+			return err
 		}
 		if err := tx.Where("agent_id = ?", agentID).Delete(&RelayListenerRow{}).Error; err != nil {
 			return err

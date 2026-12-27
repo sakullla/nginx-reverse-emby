@@ -142,6 +142,9 @@ func (s *backupService) ExportSelective(ctx context.Context, opts BackupExportOp
 	}
 	if !opts.RelayListeners {
 		bundle.RelayListeners = nil
+		for i := range bundle.Agents {
+			bundle.Agents[i].DownloadRelayListenerID = 0
+		}
 	}
 	if !opts.Certificates {
 		bundle.Certificates = nil
@@ -1360,7 +1363,8 @@ func (s *backupService) importBundleTracked(ctx context.Context, bundle BackupBu
 	if err != nil {
 		return BackupImportResult{}, nil, err
 	}
-	agentIDMap, err := s.importAgents(ctx, agentRows, bundle.Agents, &result, modifiedAgents)
+	downloadRelays := make(map[string]int)
+	agentIDMap, err := s.importAgents(ctx, agentRows, bundle.Agents, &result, modifiedAgents, downloadRelays)
 	if err != nil {
 		return BackupImportResult{}, nil, err
 	}
@@ -1417,6 +1421,9 @@ func (s *backupService) importBundleTracked(ctx context.Context, bundle BackupBu
 	if err := s.importServices(ctx, bundle, agentIDMap, listenerIDMap, importedListeners, egressProfileIDMap, &result, modifiedAgents, allocator); err != nil {
 		return BackupImportResult{}, nil, err
 	}
+	if err := s.restoreDownloadRelays(ctx, downloadRelays, listenerIDMap, importedListeners); err != nil {
+		return BackupImportResult{}, nil, err
+	}
 	if bumpLegacyDesired {
 		if err := s.bumpModifiedAgents(ctx, modifiedAgents); err != nil {
 			return BackupImportResult{}, nil, err
@@ -1458,7 +1465,7 @@ func (s *backupService) bumpModifiedAgents(ctx context.Context, modifiedAgents m
 	return nil
 }
 
-func (s *backupService) importAgents(ctx context.Context, existing []storage.AgentRow, incoming []BackupAgent, result *BackupImportResult, modifiedAgents modifiedAgentRevisions) (map[string]string, error) {
+func (s *backupService) importAgents(ctx context.Context, existing []storage.AgentRow, incoming []BackupAgent, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, downloadRelays map[string]int) (map[string]string, error) {
 	agentIDMap := map[string]string{}
 	existingByID := make(map[string]storage.AgentRow, len(existing))
 	existingByName := make(map[string]storage.AgentRow, len(existing))
@@ -1525,6 +1532,9 @@ func (s *backupService) importAgents(ctx context.Context, existing []storage.Age
 		}
 		existingByID[row.ID] = row
 		existingByName[row.Name] = row
+		if item.DownloadRelayListenerID > 0 {
+			downloadRelays[row.ID] = item.DownloadRelayListenerID
+		}
 		agentIDMap[item.ID] = row.ID
 		result.addImported("agent", row.Name)
 		modifiedRevision := row.DesiredRevision
@@ -2083,6 +2093,8 @@ func backupAgentFromRow(row storage.AgentRow) BackupAgent {
 		Capabilities:           normalizeCapabilities(parseStringArray(row.CapabilitiesJSON)),
 		Mode:                   row.Mode,
 		DdnsConfig:             parseBackupDDNSConfig(row.DdnsConfigJSON),
+
+		DownloadRelayListenerID: row.DownloadRelayListenerID,
 	}
 }
 

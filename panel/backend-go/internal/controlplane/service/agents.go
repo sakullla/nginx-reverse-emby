@@ -172,6 +172,8 @@ type AgentSummary struct {
 	DdnsStatus             storage.DdnsStatus  `json:"ddns_status,omitempty"`
 	DdnsConfig             *storage.DDNSConfig `json:"ddns_config,omitempty"`
 	Capabilities           []string            `json:"capabilities"`
+
+	DownloadRelayListenerID int `json:"download_relay_listener_id"`
 	// ServicesCount counts the services the agent runs, by kind (web
 	// entries, port entries); a cutover's previous entry counts on its node.
 	ServicesCount            AgentServicesCount    `json:"services_count"`
@@ -337,6 +339,7 @@ type HeartbeatReply struct {
 	PluginPolicies       []storage.PluginPolicy             `json:"plugin_policies"`
 	Datasets             []storage.DatasetSnapshot          `json:"datasets"`
 	RelayListeners       []storage.RelayListener            `json:"relay_listeners"`
+	DownloadRelay        *storage.RelayListener             `json:"download_relay,omitempty"`
 	EgressProfiles       []storage.EgressProfile            `json:"egress_profiles"`
 	Certificates         []storage.ManagedCertificateBundle `json:"certificates"`
 	CertificatePolicies  []storage.ManagedCertificatePolicy `json:"certificate_policies"`
@@ -426,6 +429,8 @@ type UpdateAgentRequest struct {
 	OutboundProxyURL     *string             `json:"outbound_proxy_url,omitempty"`
 	TrafficStatsInterval *string             `json:"traffic_stats_interval,omitempty"`
 	DdnsConfig           *storage.DDNSConfig `json:"ddns_config,omitempty"`
+
+	DownloadRelayListenerID *int `json:"download_relay_listener_id,omitempty"`
 }
 
 type AgentStats map[string]any
@@ -990,6 +995,20 @@ func (s *agentService) Update(ctx context.Context, agentID string, input UpdateA
 		}
 		row.CapabilitiesJSON = marshalStringArray(nextCapabilities)
 	}
+	if input.DownloadRelayListenerID != nil {
+		id := *input.DownloadRelayListenerID
+		if id < 0 || (id != 0 && (isLocal || row.IsLocal)) {
+			return AgentSummary{}, fmt.Errorf("%w: invalid download_relay_listener_id", ErrInvalidArgument)
+		}
+		if id > 0 {
+			if err := s.validateDownloadRelay(ctx, row.ID, id); err != nil {
+				return AgentSummary{}, err
+			}
+		}
+		// Downloads must be routable before a new revision can be staged.
+		// Like tags, this setting alone needs no runtime configuration apply.
+		row.DownloadRelayListenerID = id
+	}
 	if input.OutboundProxyURL != nil {
 		previousOutboundProxyURL := strings.TrimSpace(row.OutboundProxyURL)
 		outboundProxyURL, err := normalizeOutboundProxyURLUpdate(*input.OutboundProxyURL, row.OutboundProxyURL)
@@ -1047,12 +1066,13 @@ func (s *agentService) Update(ctx context.Context, agentID string, input UpdateA
 			_, err := s.settingsMutation.Execute(ctx, revision.MutationRequest{
 				Kind: "agent.settings.update",
 				Request: map[string]any{
-					"agent_id":               row.ID,
-					"capabilities":           validationTarget.Capabilities,
-					"desired_version":        row.DesiredVersion,
-					"outbound_proxy_url":     row.OutboundProxyURL,
-					"traffic_stats_interval": row.TrafficStatsInterval,
-					"ddns_config":            row.DdnsConfigJSON,
+					"agent_id":                   row.ID,
+					"capabilities":               validationTarget.Capabilities,
+					"desired_version":            row.DesiredVersion,
+					"outbound_proxy_url":         row.OutboundProxyURL,
+					"traffic_stats_interval":     row.TrafficStatsInterval,
+					"ddns_config":                row.DdnsConfigJSON,
+					"download_relay_listener_id": row.DownloadRelayListenerID,
 				},
 				Targets:             []revision.Target{target},
 				ResourceState:       agentSettingsCapabilityState,
@@ -1696,6 +1716,10 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	snapshotMetadata := heartbeatSnapshot.Metadata
 	pkiDegraded := false
 	wireRelayListeners := append([]storage.RelayListener(nil), snapshot.RelayListeners...)
+	downloadRelay := heartbeatSnapshot.DownloadRelay
+	if !storage.CapabilityListIncludes(request.Capabilities, downloadRelayCapability) {
+		downloadRelay = nil
+	}
 	var wirePKISecurity *storage.PKISecuritySnapshot
 	var pkiCredentials []PKIControlCredential
 	var pkiStatus *PKIControlStatus
@@ -1706,9 +1730,22 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 		var pkiSnapshot storage.PKISecuritySnapshot
 		var credentials []PKIControlCredential
 		var controlErr error
+		// Resolve the download listener's identity from the same PKI state.
+		// Keep this live route out of the immutable listener set and its digest.
+		if downloadRelay != nil {
+			wireRelayListeners = append(wireRelayListeners, *downloadRelay)
+		}
 		pkiSnapshot, credentials, wireRelayListeners, controlErr = s.pki.ControlSyncAndPrepare(
 			ctx, row.ID, request.PKISecurityAck, request.PKIEnrollmentRequests, wireRelayListeners,
 		)
+		if downloadRelay != nil {
+			n := len(snapshot.RelayListeners)
+			downloadRelay = nil
+			if controlErr == nil && len(wireRelayListeners) == n+1 {
+				downloadRelay = &wireRelayListeners[n]
+				wireRelayListeners = wireRelayListeners[:n:n]
+			}
+		}
 		if controlErr != nil {
 			if isPKIControlClientError(controlErr) {
 				return HeartbeatReply{}, controlErr
@@ -1793,6 +1830,7 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 		PluginPolicies:       snapshot.PluginPolicies,
 		Datasets:             snapshot.Datasets,
 		RelayListeners:       wireRelayListeners,
+		DownloadRelay:        readyDownloadRelay(downloadRelay),
 		EgressProfiles:       snapshot.EgressProfiles,
 		Certificates:         snapshot.Certificates,
 		CertificatePolicies:  snapshot.CertificatePolicies,
@@ -2423,6 +2461,8 @@ func (s *agentService) projectAgentSummary(row storage.AgentRow, versionPackage 
 		Capabilities:           normalizeCapabilities(parseStringArray(row.CapabilitiesJSON)),
 		ServicesCount:          AgentServicesCount{Web: httpCount, Port: l4Count},
 		ConfigBlocked:          s.agentConfigBlockedReason(row),
+
+		DownloadRelayListenerID: row.DownloadRelayListenerID,
 	}
 }
 
@@ -2806,6 +2846,7 @@ func normalizeCapabilities(values []string) []string {
 		storage.PluginGenerationCapability:  {},
 		storage.ServiceSnapshotCapability:   {},
 		storage.HealthCheckCapability:       {},
+		downloadRelayCapability:             {},
 		"scoped_diagnosis_v1":               {},
 	}
 	seen := map[string]struct{}{}

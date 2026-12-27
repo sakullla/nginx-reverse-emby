@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentEditModal from './AgentEditModal.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const mutateAsync = vi.fn()
+const options = vi.hoisted(() => vi.fn())
+
+vi.mock('../../api', () => ({ fetchRelayListenerOptions: options }))
+vi.mock('../../context/useAuthState', () => ({ useAuthState: () => ({ hasToken: ref(true) }) }))
 
 vi.mock('../../hooks/useAgents', () => ({
   useUpdateAgent: () => ({ mutateAsync: (...args) => mutateAsync(...args), isPending: ref(false) })
@@ -20,9 +25,10 @@ const BaseModalStub = {
 const mounted = []
 
 function mountModal(agent, testidPrefix = 'agents-edit') {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = mount(AgentEditModal, {
     props: { agent, testidPrefix },
-    global: { stubs: { BaseModal: BaseModalStub } },
+    global: { plugins: [[VueQueryPlugin, { queryClient }]], stubs: { BaseModal: BaseModalStub } },
     attachTo: document.body
   })
   mounted.push(wrapper)
@@ -38,6 +44,10 @@ const remote = () => ({
 })
 
 beforeEach(() => {
+  options.mockReset().mockResolvedValue({
+    items: [{ id: 12, name: 'Relay A', agent_name: 'Tokyo', agent_id: 'bridge', host: 'bridge.example', port: 443 }],
+    total: 1
+  })
   mutateAsync.mockReset()
   mutateAsync.mockResolvedValue({})
 })
@@ -61,6 +71,7 @@ describe('AgentEditModal', () => {
   it('hides outbound proxy and tags for the local node and saves only the name', async () => {
     const wrapper = mountModal({ id: 'local', name: 'Local', is_local: true, tags: ['x'] })
     expect(wrapper.find('[data-testid="agents-edit-outbound"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agents-edit-download-relay"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="agents-edit-tag-input"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="agents-edit-name"]').setValue('Local 2')
@@ -98,12 +109,61 @@ describe('AgentEditModal', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
-  it('closes without a request when nothing changed', async () => {
-    const wrapper = mountModal(remote())
+  it.each(['', 'socks://user:xxxxx@127.0.0.1:1080'])('closes without a request when nothing changed (%s)', async (proxy) => {
+    const wrapper = mountModal({ ...remote(), outbound_proxy_url: proxy })
     await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
     await flushPromises()
     expect(mutateAsync).not.toHaveBeenCalled()
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('picks a relay for this node, guards the draft and retries only the changed setting', async () => {
+    const wrapper = mountModal({ ...remote(), outbound_proxy_url: '', capabilities: ['panel_download_relay_v1'] })
+    const trigger = wrapper.get('[data-testid="agents-edit-download-relay"] .resource-picker__trigger')
+    expect(trigger.text()).toContain('直连控制面板')
+    expect(options).not.toHaveBeenCalled()
+    await trigger.trigger('click')
+    await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="12"]')).toBeTruthy())
+    expect(options).toHaveBeenCalledWith(expect.objectContaining({ downloadForAgent: 'edge-1', page: 1 }))
+    document.querySelector('[role="option"][data-key="12"]').click()
+    await nextTick()
+    expect(trigger.text()).toContain('Tokyo · Relay A')
+    expect(wrapper.text()).not.toContain('升级后生效')
+    await wrapper.get('[data-testid="agents-edit-cancel"]').trigger('click')
+    await wrapper.get('[data-test="agents-edit-unsaved-confirm"] [data-test="confirm-dialog-cancel"]').trigger('click')
+    await flushPromises()
+    mutateAsync.mockRejectedValueOnce(new Error('failed'))
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(trigger.text()).toContain('Tokyo · Relay A')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenLastCalledWith({ agentId: 'edge-1', payload: { download_relay_listener_id: 12 } })
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('resolves the saved route, explains pending support and clears it to direct', async () => {
+    const wrapper = mountModal({ ...remote(), download_relay_listener_id: 12 }, 'detail-edit')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Tokyo · Relay A'))
+    expect(options).toHaveBeenCalledWith(expect.objectContaining({ downloadForAgent: 'edge-1', ids: ['12'] }))
+    expect(wrapper.text()).toContain('升级后生效')
+    await wrapper.get('[data-testid="detail-edit-download-relay"] .resource-picker__clear').trigger('click')
+    expect(wrapper.text()).toContain('直连控制面板')
+    await wrapper.get('[data-testid="detail-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenCalledWith({ agentId: 'edge-1', payload: { download_relay_listener_id: 0 } })
+  })
+
+  it('preserves an unavailable or restricted relay on an unrelated edit', async () => {
+    options.mockResolvedValue({ items: [], total: 0 })
+    const wrapper = mountModal({ ...remote(), download_relay_listener_id: 48 })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Relay #48')
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('Renamed')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenCalledWith({ agentId: 'edge-1', payload: { name: 'Renamed' } })
   })
 
   it('validates inline and keeps the draft open when the update fails', async () => {

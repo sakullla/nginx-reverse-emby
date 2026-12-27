@@ -16,6 +16,18 @@ Agents always initiate outbound connections to the control plane, so servers beh
 
 ![Agent Nodes List](/screenshots/panel-agents.png)
 
+## Downloading through a relay
+
+When a node sends heartbeats reliably but downloads slowly, choose a single [Relay](./relay.md) on another node that has a better connection to the panel.
+
+1. Enable a standalone Relay listener. Check that the slow node can reach its advertised address and port and that the relay can reach the panel.
+2. Open **Nodes → Edit node → Download relay**, search by node, listener name or address, and save. The picker excludes listeners managed by services.
+3. New downloads use the selection after the next successful heartbeat. Clear the selection to connect directly. Older agents can keep the setting until they upgrade and report `panel_download_relay_v1`.
+
+The relay handles plugins, datasets and Agent updates from the panel. Heartbeats, commands, service traffic and third-party downloads keep their existing routes. Authenticated downloads require HTTPS or the encrypted control tunnel. On plain HTTP only public Agent assets can use the relay. Package digest checks still apply.
+
+If the relay connection fails, the Agent retries directly and skips the relay for 30 seconds. HTTP errors, invalid resume ranges and failed integrity checks remain errors. Disabling the listener temporarily restores direct downloads. Deleting the listener or its node clears the selection.
+
 ## Linux (`amd64` / `arm64`)
 
 Copy the command with a one-time enrollment token from **Nodes → Join Agent → Linux**:

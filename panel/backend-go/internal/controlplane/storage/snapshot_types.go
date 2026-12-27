@@ -474,8 +474,9 @@ type AgentSnapshotMetadata struct {
 }
 
 type AgentHeartbeatSnapshot struct {
-	Snapshot Snapshot
-	Metadata AgentSnapshotMetadata `json:"-"`
+	Snapshot      Snapshot
+	Metadata      AgentSnapshotMetadata `json:"-"`
+	DownloadRelay *RelayListener        `json:"-"`
 }
 
 // AgentHeartbeatSnapshotOverlay runs inside the same stable read transaction

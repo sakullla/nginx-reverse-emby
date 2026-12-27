@@ -500,6 +500,10 @@ func New(cfg Config) (*App, error) {
 		controlTLS = directTLS()
 	}
 	capabilities := core.CapabilityNames(appCapabilitySource{cfg: cfg, registry: modules.registry})
+	downloadMaterial := downloadRelayMaterial{
+		appRelayTunnelCredentialProvider: appRelayTunnelCredentialProvider{store: pkiStore, mode: cfg.ControlTransportMode, policy: transportPolicy},
+		registry:                         modules.registry,
+	}
 	artifactInlineWait := 5 * time.Second
 	if cfg.HeartbeatInterval > 0 && cfg.HeartbeatInterval/2 < artifactInlineWait {
 		artifactInlineWait = max(cfg.HeartbeatInterval/2, time.Millisecond)
@@ -523,6 +527,7 @@ func New(cfg Config) (*App, error) {
 		HTTPTransport:       cfg.HTTPTransport,
 		AgentTLS:            controlTLS,
 		AgentTransport:      syncTransport,
+		DownloadRelayDial:   downloadRelayDialer(downloadMaterial),
 		DDNSReporter:        modules.ddns,
 		PKIHeartbeatHandler: pkiHeartbeatHandler,
 		ArtifactInlineWait:  artifactInlineWait,
@@ -560,6 +565,7 @@ func New(cfg Config) (*App, error) {
 			return probeAgentControl(ctx, transportTLS, cfg.HTTPTransport, cfg.AgentToken)
 		}
 		pkiHeartbeatHandler.reconnectControl = func() {
+			client.RefreshDownloadConnections()
 			if syncTransport != nil {
 				syncTransport.RotateConnections()
 				taskTransport.RotateConnections()
@@ -582,7 +588,7 @@ func New(cfg Config) (*App, error) {
 		os.Args,
 		os.Environ(),
 		app.packageReplacementExec(),
-		nil,
+		client.PackageHTTPClient(),
 	)
 	app.setConfiguredModules(modules)
 	app.pkiStore = pkiStore
@@ -670,6 +676,7 @@ func (s appCapabilitySource) Capabilities(snapshot agentmodule.SnapshotView) []a
 		// plane withholds configuration until the agent upgrades.
 		{Name: model.ServiceSnapshotCapability, Enabled: true},
 		{Name: model.HealthCheckCapability, Enabled: true},
+		{Name: control.DownloadRelayCapability, Enabled: true},
 		{Name: "scoped_diagnosis_v1", Enabled: true},
 	}
 	if !strings.EqualFold(strings.TrimSpace(platform), "windows") {
@@ -1294,6 +1301,9 @@ func (a *App) closeLocalRuntimes() error {
 	if a.packageStages != nil {
 		a.packageStages.Close()
 		a.packageStages = nil
+	}
+	if client, ok := a.syncClient.(*control.SyncClient); ok {
+		client.RefreshDownloadConnections()
 	}
 	return a.closeDataPlaneRuntimes()
 }

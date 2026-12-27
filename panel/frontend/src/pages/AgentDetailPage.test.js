@@ -1297,10 +1297,13 @@ describe('AgentDetailPage', () => {
     await wrapper.find('[data-testid="detail-action-edit"]').trigger('click')
     await nextTick()
 
+    await wrapper.get('[data-testid="detail-edit-name"]').setValue('Retained draft')
     await wrapper.find('[data-testid="detail-edit-save"]').trigger('click')
     await flushPromises()
 
+    expect(apiCalls.updateAgent).toHaveBeenCalledWith({ agentId: 'edge-1', payload: { name: 'Retained draft' } })
     expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-edit-name"]').element.value).toBe('Retained draft')
   })
 
   it('does not render a manual push-config action in the detail header', async () => {

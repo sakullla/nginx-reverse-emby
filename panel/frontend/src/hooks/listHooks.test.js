@@ -4,6 +4,7 @@ import { defineComponent, nextTick, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
 const api = vi.hoisted(() => ({
+  updateAgent: vi.fn(),
   fetchAgentOptions: vi.fn(),
   fetchRelayListenerOptions: vi.fn(),
   fetchTrafficSummaries: vi.fn(),
@@ -20,6 +21,7 @@ import { useRelayListenerOptions } from './useRelayListenerOptions'
 import { useTrafficSummaries } from './useTrafficSummaries'
 import { useServiceFacets } from './useServices'
 import { useAgentsPage } from './useAgentsPage'
+import { useUpdateAgent } from './useAgents'
 
 function mountHook(setupHook) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
@@ -43,6 +45,24 @@ function agentPage(page, pageSize, total) {
     page_size: pageSize
   }
 }
+
+it('publishes confirmed edits to list and detail before the next fetch without caching draft credentials', async () => {
+  const { wrapper, queryClient, result } = mountHook(() => useUpdateAgent({ silent: true }))
+  const key = ['agents', 'detail', 'edge']
+  const page = ['agents', 'page', { page: 1 }]
+  const old = { id: 'edge', download_relay_listener_id: 1, status: 'online' }
+  const other = { id: 'other', download_relay_listener_id: 3 }
+  queryClient.setQueryData(key, old)
+  queryClient.setQueryData(page, { items: [old, other], total: 2 })
+  queryClient.setQueryData(['agents'], [old])
+  api.updateAgent.mockResolvedValueOnce({ id: 'edge', download_relay_listener_id: 0, outbound_proxy_url: 'masked' })
+  await result().mutateAsync({ agentId: 'edge', payload: { download_relay_listener_id: 0, outbound_proxy_url: 'draft' } })
+  const current = { ...old, download_relay_listener_id: 0, outbound_proxy_url: 'masked' }
+  expect(queryClient.getQueryData(key)).toEqual(current)
+  expect(queryClient.getQueryData(page)).toEqual({ items: [current, other], total: 2 })
+  expect(queryClient.getQueryData(['agents'])).toEqual([current])
+  wrapper.unmount()
+})
 
 describe('useDebouncedRef', () => {
   beforeEach(() => vi.useFakeTimers())

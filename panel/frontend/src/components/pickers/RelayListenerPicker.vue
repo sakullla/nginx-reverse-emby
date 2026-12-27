@@ -7,8 +7,8 @@
     :kind="kind"
     :model-value="modelValue"
     :multiple="multiple"
-    :items="source.items.value"
-    :total="source.total.value"
+    :items="items"
+    :total="source.total.value + (showDirect ? 1 : 0)"
     :has-more="Boolean(source.hasNextPage.value)"
     :loading="Boolean(source.isLoading.value)"
     :loading-more="Boolean(source.isFetchingNextPage.value)"
@@ -21,8 +21,10 @@
     :filter-groups="filterGroups"
     :fetch-all-ids="multiple ? fetchAllIds : null"
     :select-all-count="selectAllCount"
+    :recent="!downloadForAgent"
     :recent-filter="inScope"
     :empty-value="emptyValue"
+    :empty-text="downloadForAgent && !search.trim() ? t('agents.edit.downloadEmpty') : ''"
     :placeholder="placeholder || pickerText('listenerPlaceholder')"
     :search-placeholder="searchPlaceholder || pickerText('listenerSearch')"
     :aria-label="ariaLabel || pickerText('listenerLabel')"
@@ -41,7 +43,7 @@
     @close="open = false"
     @intent="prefetch"
   >
-    <template v-if="!agentId" #filters>
+    <template v-if="!agentId && !downloadForAgent" #filters>
       <div class="relay-listener-picker__node-filter" role="group" :aria-label="pickerText('nodeFilter')">
         <span class="relay-listener-picker__filter-label" aria-hidden="true">{{ pickerText('nodeFilter') }}</span>
         <NodePicker
@@ -54,14 +56,15 @@
       </div>
     </template>
     <template #option="{ item, reason }">
-      <span class="relay-listener-picker__main">
+      <span v-if="item.id === 0" class="relay-listener-picker__name">{{ item.name }}</span>
+      <span v-else class="relay-listener-picker__main">
         <span class="relay-listener-picker__title">
           <span class="relay-listener-picker__id">#{{ item.id }}</span>
           <span class="relay-listener-picker__name">{{ item.name || endpointOf(item) }}</span>
         </span>
         <span class="relay-listener-picker__meta">{{ reason || metaOf(item) }}</span>
       </span>
-      <span class="relay-listener-picker__status">
+      <span v-if="!downloadForAgent || (item.id && statusOf(item).key !== 'enabled')" class="relay-listener-picker__status">
         <span class="relay-listener-picker__dot" :class="`relay-listener-picker__dot--${statusOf(item).tone}`" aria-hidden="true" />
         {{ statusOf(item).label }}
       </span>
@@ -89,6 +92,7 @@ import {
   useRelayListenerOptionsByIds
 } from '../../hooks/useRelayListenerOptions'
 import { useAuthState } from '../../context/useAuthState'
+import { useI18n } from '../../i18n'
 
 const props = defineProps({
   modelValue: { type: [Number, String, Array], default: null },
@@ -100,6 +104,8 @@ const props = defineProps({
   // Fixed node filter (agent id); empty means every node and offers a node
   // filter inside the popover instead.
   agentId: { type: String, default: '' },
+  // Single-hop panel download. The server scopes results to eligible peers.
+  downloadForAgent: { type: String, default: '' },
   // Tag chips offered in the popover (for example from facets).
   tags: { type: Array, default: () => [] },
   // Disabled listeners stay visible but cannot be picked.
@@ -138,10 +144,13 @@ const enabledFilter = computed(() => {
 
 const queryClient = useQueryClient()
 const { hasToken } = useAuthState()
+const { t } = useI18n()
+const downloadForAgent = computed(() => props.downloadForAgent)
 
 const source = useRelayListenerOptions({
   q: search,
   agentId: scopeAgentId,
+  downloadForAgent,
   enabled: enabledFilter,
   tag: activeTag,
   pageSize: computed(() => props.pageSize),
@@ -149,11 +158,16 @@ const source = useRelayListenerOptions({
   debounceMs: props.debounceMs
 })
 
+const direct = computed(() => ({ id: 0, name: t('agents.edit.downloadDirect') }))
+const showDirect = computed(() => downloadForAgent.value && !search.value.trim() && source.items.value.length > 0)
+const items = computed(() => showDirect.value ? [direct.value, ...source.items.value] : source.items.value)
+
 function prefetch() {
   if (!hasToken.value) return
   prefetchRelayListenerOptions(queryClient, {
     q: search.value,
     agentId: scopeAgentId.value,
+    downloadForAgent: downloadForAgent.value,
     enabled: enabledFilter.value,
     tag: activeTag.value,
     pageSize: props.pageSize
@@ -163,7 +177,7 @@ function prefetch() {
 const selectedIds = computed(() => {
   const value = props.modelValue
   const list = Array.isArray(value) ? value : [value]
-  return list.filter((id) => id !== null && id !== undefined && id !== '')
+  return list.filter((id) => id !== null && id !== undefined && id !== '' && id !== 0)
 })
 const selectedSet = computed(() => new Set(selectedIds.value.map(String)))
 
@@ -181,15 +195,22 @@ const usedHops = computed(() => {
 })
 
 const recentPicks = useRecentPicks(props.kind)
-const selectedLookup = useRelayListenerOptionsByIds(selectedIds)
-const recentLookup = useRelayListenerOptionsByIds(computed(() => recentPicks.keys.value), { enabled: open })
+const selectedLookup = useRelayListenerOptionsByIds(selectedIds, { downloadForAgent })
+const recentLookup = useRelayListenerOptionsByIds(computed(() => recentPicks.keys.value), {
+  enabled: computed(() => open.value && !downloadForAgent.value)
+})
 
-const knownItems = computed(() => [
-  ...(recentLookup.data.value?.items || []),
-  ...(selectedLookup.data.value?.items || [])
-])
+const knownItems = computed(() => {
+  const selected = selectedLookup.data.value?.items || []
+  if (!downloadForAgent.value) return [...(recentLookup.data.value?.items || []), ...selected]
+  const id = selectedIds.value[0]
+  if (!id || selected.some((item) => item.id === id)) return [direct.value, ...selected]
+  const name = selectedLookup.isFetching.value ? `Relay #${id}` : t('agents.edit.downloadUnknown', { id })
+  return [direct.value, { id, name }]
+})
 
 const filterGroups = computed(() => {
+  if (downloadForAgent.value) return []
   const groups = [{
     key: 'enabled',
     label: pickerText('statusFilter'),
@@ -229,6 +250,7 @@ function endpointOf(item) {
 
 function itemLabel(item) {
   if (!item) return ''
+  if (downloadForAgent.value) return [item.agent_name || item.agent_id, item.name || endpointOf(item)].filter(Boolean).join(' · ')
   return `#${item.id} ${item.name || endpointOf(item)}`.trim()
 }
 
@@ -271,6 +293,7 @@ const countParams = computed(() => {
   const q = String(source.searchQuery.value || '').trim()
   if (q) params.q = q
   if (scopeAgentId.value) params.agentId = scopeAgentId.value
+  if (downloadForAgent.value) params.downloadForAgent = downloadForAgent.value
   if (typeof selectableEnabled.value === 'boolean') params.enabled = selectableEnabled.value
   if (activeTag.value) params.tag = activeTag.value
   if (usedIdList.value.length) params.excludeIds = usedIdList.value
@@ -301,7 +324,7 @@ const selectAllCount = computed(() => {
 async function fetchAllIds() {
   const enabled = selectableEnabled.value
   if (enabled === null) return { ids: [], total: 0, truncated: false }
-  const result = await fetchAllMatchingRelayListenerIds({ q: source.searchQuery.value, agentId: scopeAgentId.value, enabled, tag: activeTag.value })
+  const result = await fetchAllMatchingRelayListenerIds({ q: source.searchQuery.value, agentId: scopeAgentId.value, downloadForAgent, enabled, tag: activeTag.value })
   const ids = (result?.ids || []).filter((id) => !usedHops.value.has(String(id)))
   return { ...result, ids }
 }

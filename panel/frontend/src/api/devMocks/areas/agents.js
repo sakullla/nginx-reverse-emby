@@ -214,6 +214,10 @@ export async function updateAgent(agentId, payload = {}) {
     if (Object.prototype.hasOwnProperty.call(payload, 'outbound_proxy_url')) {
       agent.outbound_proxy_url = String(payload.outbound_proxy_url || '').trim()
     }
+    if (Object.prototype.hasOwnProperty.call(payload, 'download_relay_listener_id')) {
+      agent.download_relay_listener_id = Number(payload.download_relay_listener_id) || 0
+    }
+    if (Array.isArray(payload.tags)) agent.tags = [...payload.tags]
     if (Object.prototype.hasOwnProperty.call(payload, 'traffic_stats_interval')) {
       agent.traffic_stats_interval = String(payload.traffic_stats_interval || '').trim()
     }

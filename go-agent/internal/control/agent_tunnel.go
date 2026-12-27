@@ -77,6 +77,7 @@ type AgentControlTransport struct {
 	selected    func() bool
 	directTLS   func() *tls.Config
 	innerTLS    func() *tls.Config
+	directDial  func(context.Context, string, string) (net.Conn, error)
 
 	mu     sync.Mutex
 	direct *http.Transport
@@ -122,6 +123,9 @@ func (t *AgentControlTransport) poolLocked(useTunnel bool) *http.Transport {
 				tlsConfig = t.directTLS()
 			}
 			t.direct = newHTTPTransport(t.config, tlsConfig)
+			if t.directDial != nil {
+				t.direct.DialContext = t.directDial
+			}
 		}
 		return t.direct
 	}

@@ -179,6 +179,8 @@ func (d Dependencies) handleRelayListenerOptions(w http.ResponseWriter, r *http.
 	}
 	values := r.URL.Query()
 	query := service.RelayListenerOptionsQuery{
+		DownloadForAgent: strings.TrimSpace(values.Get("download_for_agent")),
+
 		Q:          strings.TrimSpace(values.Get("q")),
 		AgentID:    strings.TrimSpace(values.Get("agent_id")),
 		Enabled:    parseOptionalBoolQuery(values.Get("enabled")),

@@ -102,6 +102,31 @@ afterEach(() => {
 })
 
 describe('RelayListenerPicker', () => {
+  it('keeps downloads scoped to the requesting node when retrying a later page and switching to direct', async () => {
+    localStorage.setItem(recentStorageKey('agent_download_relay'), JSON.stringify([8]))
+    const first = Array.from({ length: 12 }, (_, i) => listener(i + 1))
+    api.fetchRelayListenerOptions
+      .mockResolvedValueOnce({ items: first, total: 13 })
+      .mockRejectedValueOnce(new Error('page unavailable'))
+      .mockResolvedValueOnce({ items: [listener(13)], total: 13 })
+    mountPicker({ modelValue: 0, kind: 'agent_download_relay', downloadForAgent: 'target', pageSize: 12 })
+    await openPicker()
+    expect(optionByKey(0).textContent).toContain('直连控制面板')
+    expect(document.body.querySelector('[data-pinned="true"]')).toBeNull()
+    wrapper.getComponent({ name: 'ResourcePicker' }).vm.$emit('load-more')
+    await settle()
+    document.body.querySelector('[data-action="retry"]').click()
+    await settle()
+    expect(listCalls().map((params) => params.page)).toEqual([1, 2, 2])
+    expect(api.fetchRelayListenerOptions.mock.calls.every(([params]) => params.downloadForAgent === 'target')).toBe(true)
+    optionByKey(1).click()
+    await settle()
+    await openPicker()
+    optionByKey(0).click()
+    await settle()
+    expect(wrapper.emitted('update:modelValue')).toEqual([[1], [0]])
+  })
+
   it('shows #id, name, host:port, node name and status per row', async () => {
     mountPicker()
     await openPicker()

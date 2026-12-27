@@ -79,6 +79,8 @@ type BackupAgent struct {
 	Capabilities           []string            `json:"capabilities,omitempty"`
 	Mode                   string              `json:"mode,omitempty"`
 	DdnsConfig             *storage.DDNSConfig `json:"ddns_config,omitempty"`
+
+	DownloadRelayListenerID int `json:"download_relay_listener_id,omitempty"`
 }
 
 // BackupService is one exported service (services.json). The entry token is

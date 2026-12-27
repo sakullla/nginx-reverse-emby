@@ -1021,6 +1021,8 @@ type RelayListenerOption struct {
 // RelayListenerOptionsQuery selects picker rows. Visible, when set, drops
 // listeners the caller may not see before counting and paging.
 type RelayListenerOptionsQuery struct {
+	DownloadForAgent string
+
 	Q       string
 	AgentID string
 	Enabled *bool
@@ -1124,6 +1126,9 @@ func (s *relayService) Options(ctx context.Context, query RelayListenerOptionsQu
 	}
 	matched := make([]RelayListener, 0, len(listeners))
 	for _, listener := range listeners {
+		if query.DownloadForAgent != "" && !downloadRelayEligible(listener, query.DownloadForAgent) {
+			continue
+		}
 		if wanted != nil {
 			if _, ok := wanted[listener.ID]; !ok {
 				continue

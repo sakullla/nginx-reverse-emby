@@ -32,6 +32,27 @@
         </FieldError>
       </div>
 
+      <div v-if="agent && !isLocal" class="agent-edit__field">
+        <label class="agent-edit__label" :for="ids.download">{{ t('agents.edit.downloadLabel') }}</label>
+        <RelayListenerPicker
+          :id="ids.download"
+          :key="agent.id"
+          v-model="downloadRelayId"
+          kind="agent_download_relay"
+          :download-for-agent="agent.id"
+          :empty-value="0"
+          :clearable="downloadRelayId > 0"
+          :aria-label="t('agents.edit.downloadLabel')"
+          :aria-describedby="`${ids.download}-hint`"
+          :search-placeholder="t('agents.edit.downloadSearch')"
+          :data-testid="`${testidPrefix}-download-relay`"
+          :disabled="saving"
+        />
+        <span :id="`${ids.download}-hint`" class="agent-edit__hint" role="status">
+          {{ downloadHint }}
+        </span>
+      </div>
+
       <div v-if="!isLocal" class="agent-edit__field">
         <label class="agent-edit__label" :for="ids.outbound">{{ t('agents.edit.outboundLabel') }}</label>
         <input
@@ -118,7 +139,7 @@
 </template>
 
 <script setup>
-// Shared node edit modal (name, outbound proxy, tags) used by the nodes list
+// Shared node edit modal used by the nodes list
 // and node detail pages. The modal is open while `agent` is set; it closes by
 // emitting `close`. Dirty drafts are guarded by the unsaved-changes dialog.
 import { computed, nextTick, ref, useId, watch } from 'vue'
@@ -130,6 +151,7 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
+import RelayListenerPicker from '../pickers/RelayListenerPicker.vue'
 import { validateOutboundProxyInput } from './agentEdit.js'
 
 const props = defineProps({
@@ -145,11 +167,14 @@ const updateAgent = useUpdateAgent()
 const uid = useId()
 const ids = {
   name: `${props.testidPrefix}-name-${uid}`,
+  download: `${props.testidPrefix}-download-${uid}`,
   outbound: `${props.testidPrefix}-outbound-${uid}`,
   tags: `${props.testidPrefix}-tags-${uid}`,
 }
 
 const name = ref('')
+const downloadRelayId = ref(0)
+let initialRelayId = 0
 const outboundProxy = ref('')
 const tags = ref([])
 const tagInput = ref('')
@@ -158,10 +183,16 @@ const nameInputRef = ref(null)
 const outboundInputRef = ref(null)
 
 const isLocal = computed(() => Boolean(props.agent?.is_local))
+const downloadHint = computed(() => {
+  if (!downloadRelayId.value) return t('agents.edit.downloadHint')
+  return props.agent?.capabilities?.includes('panel_download_relay_v1')
+    ? t('agents.edit.downloadActive') : t('agents.edit.downloadUpgrade')
+})
 const saving = computed(() => Boolean(updateAgent.isPending?.value))
 
 const { isDirty, markClean } = useDirtySnapshot(() => ({
   name: name.value,
+  download_relay_listener_id: downloadRelayId.value,
   outbound_proxy_url: outboundProxy.value,
   tags: [...tags.value],
   tag_input: tagInput.value,
@@ -184,6 +215,8 @@ const {
 
 function seed(agent) {
   name.value = agent?.name || ''
+  initialRelayId = agent?.is_local ? 0 : Number(agent?.download_relay_listener_id) || 0
+  downloadRelayId.value = initialRelayId
   outboundProxy.value = agent && !agent.is_local ? agent.outbound_proxy_url || '' : ''
   tags.value = agent && !agent.is_local && Array.isArray(agent.tags) ? [...agent.tags] : []
   tagInput.value = ''
@@ -255,7 +288,8 @@ async function confirm() {
   const payload = {}
   if (trimmedName !== agent.name) payload.name = trimmedName
   if (!agent.is_local) {
-    if (proxyPayload) Object.assign(payload, proxyPayload)
+    if (downloadRelayId.value !== initialRelayId) payload.download_relay_listener_id = downloadRelayId.value
+    if (proxyPayload && outboundProxy.value.trim() !== (agent.outbound_proxy_url || '').trim()) Object.assign(payload, proxyPayload)
     addTag()
     const currentTags = Array.isArray(agent.tags) ? agent.tags : []
     if (JSON.stringify(tags.value) !== JSON.stringify(currentTags)) payload.tags = [...tags.value]
@@ -282,6 +316,8 @@ async function confirm() {
 
 .agent-edit__field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-1-5);
 }
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { computed, nextTick, ref, unref } from 'vue'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentsPage from './AgentsPage.vue'
 import { DOC_LINKS } from '../constants/docLinks'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
@@ -491,6 +492,7 @@ describe('AgentsPage edit modal validation and dirty guard', () => {
     agentsData.value = agentList
     return mount(AgentsPage, {
       global: {
+        plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]],
         stubs: {
           BaseModal: EditBaseModalStub,
           AgentFilterBar: true,

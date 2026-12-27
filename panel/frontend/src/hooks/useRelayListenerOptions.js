@@ -13,12 +13,14 @@ function text(value) {
   return value == null ? '' : String(value).trim()
 }
 
-function filterParams({ q, agentId, enabled, tag, excludeIds, sort } = {}) {
+function filterParams({ q, agentId, downloadForAgent, enabled, tag, excludeIds, sort } = {}) {
   const params = {}
   const query = text(unref(q))
   if (query) params.q = query
   const agent = normalizeAgentFilter(unref(agentId))
   if (agent && !isAllAgentsFilter(agent)) params.agentId = agent
+  const downloadFor = text(unref(downloadForAgent))
+  if (downloadFor) params.downloadForAgent = downloadFor
   const enabledValue = unref(enabled)
   if (typeof enabledValue === 'boolean') params.enabled = enabledValue
   const tags = normalizeIdList(unref(tag)).sort()
@@ -40,7 +42,7 @@ export function prefetchRelayListenerOptions(queryClient, options = {}) {
   if (!queryClient || typeof queryClient.prefetchInfiniteQuery !== 'function') return Promise.resolve()
   const pageSize = Number(unref(options.pageSize)) || OPTIONS_DEFAULT_PAGE_SIZE
   const params = {
-    ...filterParams({ q: options.q, agentId: options.agentId, enabled: options.enabled, tag: options.tag, excludeIds: options.excludeIds, sort: options.sort }),
+    ...filterParams(options),
     pageSize
   }
   return queryClient.prefetchInfiniteQuery({
@@ -63,7 +65,7 @@ export function useRelayListenerOptions(options = {}) {
   const searchQuery = useDebouncedRef(() => text(unref(options.q)), options.debounceMs ?? SEARCH_DEBOUNCE_MS)
   const pageSize = computed(() => Number(unref(options.pageSize)) || OPTIONS_DEFAULT_PAGE_SIZE)
   const params = computed(() => ({
-    ...filterParams({ q: searchQuery.value, agentId: options.agentId, enabled: options.enabled, tag: options.tag, excludeIds: options.excludeIds, sort: options.sort }),
+    ...filterParams({ ...options, q: searchQuery.value }),
     pageSize: pageSize.value
   }))
   const query = useInfiniteQuery({
@@ -84,9 +86,10 @@ export function useRelayListenerOptions(options = {}) {
 export function useRelayListenerOptionsByIds(ids, options = {}) {
   const { hasToken } = useAuthState()
   const wanted = computed(() => normalizeIdList(unref(ids)).sort((a, b) => Number(a) - Number(b)))
+  const params = computed(() => ({ ids: wanted.value, ...filterParams({ downloadForAgent: options.downloadForAgent }) }))
   return useQuery({
-    queryKey: computed(() => [RELAY_LISTENER_OPTIONS_QUERY_KEY, { ids: wanted.value }]),
-    queryFn: () => api.fetchRelayListenerOptions({ ids: wanted.value, pageSize: Math.min(Math.max(wanted.value.length, 1), 200) }),
+    queryKey: computed(() => [RELAY_LISTENER_OPTIONS_QUERY_KEY, params.value]),
+    queryFn: () => api.fetchRelayListenerOptions({ ...params.value, pageSize: Math.min(Math.max(wanted.value.length, 1), 200) }),
     enabled: computed(() => Boolean(hasToken.value) && wanted.value.length > 0 && (options.enabled === undefined || Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
     shallow: true

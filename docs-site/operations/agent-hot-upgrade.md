@@ -13,6 +13,12 @@
 远程节点处于 `config_blocked: "needs_upgrade"` 门控状态期间，版本策略与升级包下发不受阻断，仍可通过本热升级流程无停机升级；也可以在 Linux 上执行 `join-agent.sh repair-systemd`，或在 macOS / Windows 上从 `/panel-api/public/agent-assets/` 替换二进制并重启服务。详见 [服务中心升级与迁移指南](./upgrade-service-center.md#升级远程-agent-的方式)。
 :::
 
+## 只更新面板时保留远端运行包
+
+更换控制面镜像前，先比较新旧镜像中各平台 Agent 清单的 SHA-256。没有显式指定平台包时，面板会在心跳中提供内置包。只要摘要变化，即使目标版本号和业务配置都没变，支持自更新的远端 Agent 也可能自动换包。
+
+如果维护范围只有控制面，请先核对版本策略和远端当前运行包。对于使用内置包且已经对齐的节点，可在更换镜像前完整保存原容器的 `/opt/nginx-reverse-emby/panel/public/agent-assets` 目录，包含压缩包和清单，将它只读挂载到新容器的相同路径。使用 `NRE_PUBLIC_AGENT_ASSETS_DIR` 时按实际路径操作。确认面板提供的摘要仍与每台远端的运行包一致。显式指定的版本包需另行核对。解除挂载前也要评估远端换包影响。
+
 ## Package 与 generation
 
 默认镜像在 public Agent assets 目录随附受支持平台的 `nre-agent-<platform>`。Version policy 设置目标版本；`packages` 留空时，control plane 按 Agent 报告的平台选择 bundled binary，并生成包含 URL、SHA-256、platform、filename、size 的完整 `version_package_meta`：

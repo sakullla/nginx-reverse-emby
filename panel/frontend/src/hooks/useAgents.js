@@ -61,7 +61,23 @@ export function useUpdateAgent({ silent = false } = {}) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ agentId, payload }) => api.updateAgent(agentId, payload),
-    onSuccess: () => {
+    onSuccess: (saved, { agentId, payload }) => {
+      // Reopening the editor immediately must reflect the server's reply.
+      // Keep live metrics and never put the draft's proxy credentials in cache.
+      if (saved?.id === agentId) {
+        const changes = {}
+        for (const key of ['name', 'tags', 'outbound_proxy_url', 'download_relay_listener_id']) {
+          if (Object.hasOwn(payload, key) && Object.hasOwn(saved, key)) changes[key] = saved[key]
+        }
+        if (Object.keys(changes).length) {
+          const update = (row) => row?.id === agentId ? { ...row, ...changes } : row
+          qc.setQueriesData({ queryKey: ['agents'] }, (current) => {
+            if (Array.isArray(current)) return current.map(update)
+            if (Array.isArray(current?.items)) return { ...current, items: current.items.map(update) }
+            return update(current)
+          })
+        }
+      }
       invalidateAgentQueries(qc)
       qc.invalidateQueries({ queryKey: ['agent-stats'] })
       if (!silent) messageStore.success('节点设置已更新')

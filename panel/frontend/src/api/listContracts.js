@@ -202,6 +202,8 @@ export function buildRelayListenerOptionsParams(params = {}) {
   if (q) query.q = q
   const agent = text(params.agentId != null ? params.agentId : params.agent_id)
   if (!ALL_AGENT_FILTERS.has(agent)) query.agent_id = agent
+  const downloadFor = text(params.downloadForAgent ?? params.download_for_agent)
+  if (downloadFor) query.download_for_agent = downloadFor
   if (typeof params.enabled === 'boolean') query.enabled = params.enabled
   const tags = normalizeIdList(params.tag)
   if (tags.length) query.tag = tags.join(',')

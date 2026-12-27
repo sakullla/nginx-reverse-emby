@@ -17,6 +17,17 @@ type recordingHeartbeatAgentService struct {
 	calls int
 }
 
+func TestHeartbeatDownloadRelayIsOptionalAndIndependentOfUpdates(t *testing.T) {
+	if _, ok := heartbeatSyncPayload(service.HeartbeatReply{}, "")["download_relay"]; ok {
+		t.Fatal("direct heartbeats should omit the download route")
+	}
+	route := &storage.RelayListener{ID: 82, AgentID: "origin", Enabled: true}
+	payload := heartbeatSyncPayload(service.HeartbeatReply{DownloadRelay: route}, "")
+	if payload["has_update"] != false || payload["download_relay"] != route || len(payload["relay_listeners"].([]storage.RelayListener)) != 0 {
+		t.Fatalf("unexpected heartbeat: %#v", payload)
+	}
+}
+
 func (s *recordingHeartbeatAgentService) Heartbeat(context.Context, service.HeartbeatRequest, string) (service.HeartbeatReply, error) {
 	s.calls++
 	return service.HeartbeatReply{}, nil

@@ -201,6 +201,8 @@ func TestRelayListenerOptions(t *testing.T) {
 		{"search by node name", RelayListenerOptionsQuery{Q: "tokyo"}, []int{1, 2}, 2},
 		{"search by tag", RelayListenerOptionsQuery{Q: "gold"}, []int{3}, 1},
 		{"agent filter", RelayListenerOptionsQuery{AgentID: "edge-a"}, []int{1, 2}, 2},
+		{"download excludes self, managed and wildcard before paging", RelayListenerOptionsQuery{DownloadForAgent: "edge-a", PageSize: 1}, []int{5}, 1},
+		{"download honors visibility", RelayListenerOptionsQuery{DownloadForAgent: "edge-b", Visible: func(listener RelayListener) (bool, error) { return listener.ID != 1, nil }}, []int{}, 0},
 		{"enabled filter", RelayListenerOptionsQuery{Enabled: &disabled}, []int{2}, 1},
 		{"tag filter, any of", RelayListenerOptionsQuery{Tags: []string{"jp", "gold"}}, []int{2, 3, 5}, 3},
 		{"tag filter is exact", RelayListenerOptionsQuery{Tags: []string{"g"}}, []int{}, 0},

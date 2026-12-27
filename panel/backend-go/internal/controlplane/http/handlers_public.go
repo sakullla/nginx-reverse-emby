@@ -225,6 +225,9 @@ func heartbeatSyncPayload(reply service.HeartbeatReply, baseURL string) map[stri
 	if reply.HealthAck {
 		payload["health_ack"] = true
 	}
+	if reply.DownloadRelay != nil {
+		payload["download_relay"] = reply.DownloadRelay
+	}
 	if reply.PKISecurity != nil {
 		legacy, modern := reply.PKISecurity.AgentProjections()
 		if legacy != nil {
