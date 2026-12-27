@@ -19,41 +19,6 @@ import (
 
 const maxTaskStreamLineBytes = 4 * 1024 * 1024
 
-func diagnosticTaskTTL(taskType string, backendCount int) time.Duration {
-	if backendCount <= 0 {
-		backendCount = 1
-	}
-	candidateCount := backendCount * 2
-	var perAttempt time.Duration
-	switch taskType {
-	case service.TaskTypeDiagnoseL4TCPRule:
-		perAttempt = 3 * time.Second
-	default:
-		perAttempt = 5 * time.Second
-	}
-	return time.Duration(5*candidateCount)*perAttempt + 15*time.Second
-}
-
-func diagnosticRelayPathCount(layers [][]int) int {
-	if len(layers) == 0 {
-		return 1
-	}
-	count := 1
-	for _, layer := range layers {
-		if len(layer) == 0 {
-			continue
-		}
-		count *= len(layer)
-		if count >= 32 {
-			return 32
-		}
-	}
-	if count <= 0 {
-		return 1
-	}
-	return count
-}
-
 func (d Dependencies) handleAgentTask(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)

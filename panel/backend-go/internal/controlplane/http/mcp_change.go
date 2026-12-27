@@ -151,14 +151,11 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 	var err error
 	var apply func(context.Context) (service.ServiceMutationResult, error)
 	tool := call.Tool
-	if tool == "service_preview" && call.PreviewAction != "" {
-		tool = "service_" + call.PreviewAction
-		if strings.HasPrefix(call.PreviewAction, "cutover_") {
-			tool = call.PreviewAction
-		}
+	if tool == "service_preview" {
+		tool = call.Operation
 	}
 	switch tool {
-	case "service_create", "service_update", "service_preview", "service_migrate":
+	case "service_create", "service_update", "service_migrate":
 		if call.Config == nil {
 			return m.Result{}, m.ErrInvalid
 		}
@@ -241,6 +238,16 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 	if call.PlanToken != "" && call.PlanToken != plan.PlanToken {
 		return m.Result{}, m.ErrConflict
 	}
+	var names agentLabels
+	if call.Action == m.Preview || c.Allows(m.Read) {
+		names = b.agentLabels(ctx)
+		data["agent_names"] = names.labels(plan.Impact.AffectedAgents)
+		for _, key := range []string{"before", "after", "retiring_entry"} {
+			if cfg, ok := data[key].(map[string]any); ok {
+				names.labelService(cfg)
+			}
+		}
+	}
 	if call.Action == m.Preview {
 		data["plan_token"] = plan.PlanToken
 		return m.Result{Status: "valid", Summary: "Offline plan. Reachability remains unverified.", Version: plan.Version, Data: data}, nil
@@ -252,7 +259,7 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 	if err != nil {
 		return m.Result{}, mcpError(err)
 	}
-	out := m.Result{ServiceID: result.Service.ID, OperationID: result.ChangeID, Version: result.Service.Version, Status: "saved", Summary: "Service configuration saved.", NextStep: "Check operation_get for progress. Use service_history to review recovery options.", Data: data}
+	out := m.Result{ServiceID: result.Service.ID, OperationID: result.ChangeID, Version: result.Service.Version, Status: "saved", Summary: "Service configuration saved.", NextStep: "Check operation_get for progress. Use services (history) to review recovery options.", Data: data}
 	if op := result.Operation; op != nil {
 		out.OperationID = op.ID
 		out.Status = op.Status

@@ -12,7 +12,7 @@ import (
 )
 
 func errorCode(err error) string {
-	for _, known := range []error{ErrInvalid, ErrForbidden, ErrConflict, ErrLimited, ErrUnknown} {
+	for _, known := range []error{ErrInvalid, ErrForbidden, ErrConflict, ErrLimited, ErrUnknown, ErrDeliveryFailed} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}
@@ -27,9 +27,11 @@ func failure(id string, err error) Result {
 	case "permission_denied":
 		next = "Check the client grant and the issuer's permissions."
 	case "invalid_arguments":
-		next = "Check the tool schema and service identifiers."
+		next = "Check operation, required fields and target identifiers against the tool schema."
 	case "conflict":
-		next = "Refresh the service version and compare the change."
+		next = "Refresh the target state and compare a new preview. Do not reuse a stale plan."
+	case "delivery_failed":
+		next = "Check notifications (channels) and the destination before retrying. Delivery was not confirmed."
 	case "rate_limited":
 		next = "Wait for the current limit window or running diagnostics to end."
 	case "result_unknown":
@@ -43,7 +45,20 @@ func response(result Result) *mcp.CallToolResult {
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
-var sensitiveText = regexp.MustCompile(`(?i)(nre_mcp_|authorization|bearer\s+|cookie|credential|password|private[\s_-]*key|secret|token|api[\s_-]*key|://[^/\s]*@|[?&#][^\s]*=|-----BEGIN\s+[A-Z0-9\s-]*-----)`)
+var sensitiveText = regexp.MustCompile(`(?i)(nre_mcp_|[0-9]{5,}(:|%3a)[a-z0-9_-]{20,}|/bot[0-9]+(:|%3a)[a-z0-9_-]+|authorization|bearer\s+|cookie|credential|password|private[\s_-]*key|secret|token|api[\s_-]*key|://[^/\s]*@|[?&#][^\s]*=|-----BEGIN\s+[A-Z0-9\s-]*-----)`)
+
+// Older audit records can contain the caller's unverified version. Keep
+// those values private even when reading a database created before the fix.
+func (a auditRow) MarshalJSON() ([]byte, error) {
+	type row auditRow
+	if a.Status == "committed" || (a.ServiceID > 0 && catalog[a.Tool].write) {
+		a.Before = committedBefore(a.Before, a.After)
+	} else {
+		a.Before = ""
+	}
+	a.After = identifier(a.After)
+	return json.Marshal(row(a))
+}
 
 func identifier(value string) string {
 	if !validID.MatchString(value) || sensitiveText.MatchString(value) {
@@ -68,24 +83,28 @@ func safeText(value string) string {
 var allowedFields = func() map[string]bool {
 	keys := strings.Fields(`items total page page_size services service_id id name tags kind status state enabled
 		version history_id history created_at updated_at applied_at expires_at checked_at from to actor_id source
-		nodes agent_id entry_agent_id service_agent_id online roles entry protocol listen_port listen_port_end
+		nodes agent_id agent_name entry_agent_id entry_agent_name service_agent_id service_agent_name agent_names target_agent_names online roles entry protocol listen_port listen_port_end
 		host port domain path_mode strategy mode routing path entry_address address backend_count backends
 		certificate certificates valid days_left issuer traffic bytes_in bytes_out rx_bytes tx_bytes requests
 		health healthy unhealthy unknown latency_ms checks issues targets target_index http_status_code stale
 		alerts logs counts count level severity timestamp observations missing unverified reason_code code
 		changes changed_fields fields field before after diff action impact warnings recoverable progress
 		operation_id task_id receipt_id applied required applied_revision required_revision desired_revision
-		agents selected active cutover phase previous_entry old_entry_serving from_agent_id to_agent_id
+		agents selected active cutover phase previous_entry old_entry_serving from_agent_id from_agent_name to_agent_id to_agent_name
 		backend last_success last_failure changed_at status_code reason isolated event_id started_at recovered_at timeline retiring_entry
  used_bytes cycle_start cycle_end not_after connection_impact certificate_action revision new_entry_ready awaiting_completion
  plan_token sent succeeded avg_latency_ms samples loss_rate plan no_op replayed pending failed confirmed summary next_step
- platform capabilities current_revision last_apply_status last_seen_at
+ platform capabilities current_revision last_apply_status last_seen_at desired_version package_sync_status
  certificate_id issuer_mode scope self_signed not_before days_remaining target_agent_ids used_by_services
  event_type target_id title attempts channel_type affected_services
  bot_id bot_user_id bot_username bot_display_name binding_count pending_pairings alert_channel_count
  has_proxy webhook_active error_code last_error diagnostic_hint last_activity_at
  channel_id uses_managed_bot target_summary cooldown_seconds event_count events
- delivery_health last_delivery_status last_delivery_at reachable`)
+ delivery_health last_delivery_status last_delivery_at reachable
+ operation delivery_id duration_seconds muted_until remaining_seconds retry_count next_retry_at
+ certificate_type last_issue_at last_known_good_revision attempt_count retry_cycle next_attempt_at
+ attention offline expired expiring disabled unavailable incomplete sync_pending muted
+ channels bots has_more tools severity next_tool next_operation verify_tool verify_operation`)
 	out := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		out[k] = true

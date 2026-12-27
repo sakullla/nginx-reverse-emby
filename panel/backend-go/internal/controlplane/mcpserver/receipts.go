@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,12 +43,57 @@ func RecordCommit(tx *gorm.DB, c Client, call Call, id int, version, operation s
 		return ErrForbidden
 	}
 	event := toolEvent(c, call)
+	if call.ServiceID == id {
+		event.Before = committedBefore(call.Version, version)
+	}
 	event.ServiceID, event.After, event.OperationID, event.Status = id, version, operation, "committed"
 	return audit(tx, event)
 }
 
+// Only a committed mutation has a verified precondition. Build its previous
+// version from the stored generation and sequence, never from arbitrary input.
+// A retry or no-op can leave the sequence unchanged.
+func committedBefore(supplied, stored string) string {
+	gen, seq, ok := strings.Cut(stored, ".")
+	n, err := strconv.ParseInt(seq, 10, 64)
+	if !ok || gen == "" || identifier(stored) == "" || err != nil || n < 1 || strconv.FormatInt(n, 10) != seq {
+		return ""
+	}
+	if supplied == stored {
+		return stored
+	}
+	if previous := gen + "." + strconv.FormatInt(n-1, 10); n > 1 && supplied == previous {
+		return previous
+	}
+	return ""
+}
+
 func toolEvent(c Client, call Call) auditRow {
 	fields := make([]string, 0)
+	if IsOperationsAction(call.Action) || call.Tool == "ops_preview" {
+		if call.Operation != "" {
+			fields = append(fields, identifier(call.Operation))
+		}
+		for name, value := range map[string]string{"agent_id": call.AgentID, "channel_id": call.ChannelID, "bot_id": call.BotID} {
+			if value != "" {
+				// The caller may have supplied a credential instead of an ID.
+				fields = append(fields, name)
+			}
+		}
+		if call.CertificateID > 0 {
+			fields = append(fields, fmt.Sprintf("certificate_id:%d", call.CertificateID))
+		}
+		if call.Revision > 0 {
+			fields = append(fields, fmt.Sprintf("revision:%d", call.Revision))
+		}
+		if call.DeliveryID > 0 {
+			fields = append(fields, fmt.Sprintf("delivery_id:%d", call.DeliveryID))
+		}
+		if call.DurationSeconds > 0 {
+			fields = append(fields, fmt.Sprintf("duration_seconds:%d", call.DurationSeconds))
+		}
+		slices.Sort(fields)
+	}
 	if call.Config != nil {
 		data, _ := json.Marshal(call.Config)
 		var obj map[string]any
@@ -57,7 +104,7 @@ func toolEvent(c Client, call Call) auditRow {
 		slices.Sort(fields)
 	}
 	a := auditRow{ActorID: c.IssuerID, ClientID: c.ID, Tool: call.Tool, Action: call.Action, ServiceID: call.ServiceID,
-		ReceiptID: call.ID, Decision: "allowed", Status: "accepted", Before: identifier(call.Version), Fields: strings.Join(fields, ",")}
+		ReceiptID: call.ID, Decision: "allowed", Status: "accepted", Fields: strings.Join(fields, ",")}
 	if call.sourceReceiptID != "" {
 		a.SourceReceiptID = call.sourceReceiptID
 		if call.OperationID != call.sourceReceiptID {
@@ -143,7 +190,7 @@ func (s *Server) replay(ctx context.Context, c Client, call Call, row *receiptRo
 func receiptResult(result Result) string {
 	result.Data = nil
 	if result.Code == "" {
-		result.Summary = "Recorded service change. Query operation_get for current progress."
+		result.Summary = "Recorded operation. Check the target's current state before taking further action."
 		result.NextStep = ""
 	}
 	b, _ := json.Marshal(result)
@@ -163,6 +210,11 @@ func (s *Server) finish(ctx context.Context, c Client, call Call, result Result,
 		a.ServiceID = result.ServiceID
 	}
 	a.After = result.Version
+	// Successful service writes return the committed version. Derive the
+	// previous version just as for the in-transaction audit event.
+	if write && result.Code == "" && call.ServiceID > 0 && result.ServiceID == call.ServiceID {
+		a.Before = committedBefore(call.Version, result.Version)
+	}
 	if result.OperationID != "" {
 		a.OperationID = result.OperationID
 	}

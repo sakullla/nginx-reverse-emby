@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -412,5 +413,48 @@ func TestAlertMutePersistenceAcrossReopen(t *testing.T) {
 	}
 	if _, found, err := reopened.GetAlertMute(ctx); err != nil || found {
 		t.Fatalf("expected cleared mute not found, got found=%v err=%v", found, err)
+	}
+}
+
+func TestAlertMuteWriteRequiresUnchangedPreview(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite conditional writes")
+	}
+	s, err := NewSQLiteStore(t.TempDir(), "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := t.Context()
+	empty := WithExpectedAlertMute(ctx, "")
+	first := AlertMuteRecord{MutedUntil: time.Now().UTC().Add(time.Hour), Reason: "panel"}
+	if err := s.SaveAlertMute(empty, first); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.GetAlertMute(ctx)
+	if err != nil || !ok || got.Snapshot == "" {
+		t.Fatal("expected snapshot")
+	}
+	if err := s.SaveAlertMute(empty, first); !errors.Is(err, ErrAlertMuteChanged) {
+		t.Fatalf("stale create: %v", err)
+	}
+	previous := WithExpectedAlertMute(ctx, got.Snapshot)
+	next := got
+	next.Reason = "telegram"
+	if err := s.SaveAlertMute(previous, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearAlertMute(previous); !errors.Is(err, ErrAlertMuteChanged) {
+		t.Fatalf("stale clear: %v", err)
+	}
+	if err := s.SaveAlertMute(previous, first); !errors.Is(err, ErrAlertMuteChanged) {
+		t.Fatalf("stale update: %v", err)
+	}
+	got, ok, err = s.GetAlertMute(ctx)
+	if err != nil || !ok || got.Reason != "telegram" {
+		t.Fatal("new mute overwritten")
+	}
+	if err := s.ClearAlertMute(WithExpectedAlertMute(ctx, got.Snapshot)); err != nil {
+		t.Fatal(err)
 	}
 }

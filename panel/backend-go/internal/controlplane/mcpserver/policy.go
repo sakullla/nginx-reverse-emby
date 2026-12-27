@@ -11,7 +11,11 @@ import (
 	"unicode"
 )
 
-var actions = []string{Read, Logs, Diagnose, Preview, Create, Update, Enable, Disable, Retry, Cutover, Restore}
+var serviceActions = []string{Read, Logs, Diagnose, Preview, Create, Update, Enable, Disable, Retry, Cutover, Restore}
+var operations = []string{NodeRetry, CertificateRenew, AlertSend, AlertMute, TelegramSync}
+var actions = slices.Concat(serviceActions, operations)
+
+func IsOperationsAction(action string) bool { return slices.Contains(operations, action) }
 
 func (g *Grant) normalize(now time.Time) error {
 	g.Name = strings.TrimSpace(g.Name)
@@ -39,6 +43,10 @@ func (g *Grant) normalize(now time.Time) error {
 		g.Actions = []string{Read}
 	}
 	if !subset(g.Actions, actions) || g.ResourceScope == "" && len(g.ServiceIDs)+len(g.ResourceGroups) == 0 {
+		return ErrInvalid
+	}
+	if slices.ContainsFunc(g.Actions, IsOperationsAction) && (g.ResourceScope != ResourceScopeAll ||
+		!slices.Contains(g.Actions, Read) || !slices.Contains(g.Actions, Preview)) {
 		return ErrInvalid
 	}
 	for _, id := range g.ServiceIDs {
@@ -249,6 +257,17 @@ func (c Client) AllowsTarget(t Target) bool {
 // Validate the requested subset before the backend reads or probes anything.
 // Authorize must separately check existing and derived fields of the service.
 func (c Client) permitsTool(tool, action string) bool {
+	switch tool {
+	case "alert_channels_list", "alert_mute_get", "telegram_bots_list", "telegram_bot_test":
+		if c.ResourceScope != ResourceScopeAll {
+			return false
+		}
+	}
+	if tool == "ops_preview" || IsOperationsAction(action) {
+		if c.ResourceScope != ResourceScopeAll || !c.Allows(Read) || !c.Allows(Preview) || !slices.ContainsFunc(c.Actions, IsOperationsAction) {
+			return false
+		}
+	}
 	if c.Allows(action) {
 		return true
 	}
@@ -264,6 +283,9 @@ func (c Client) permitsTool(tool, action string) bool {
 }
 
 func (c Client) permitInput(call Call) error {
+	if call.Tool == "ops_preview" && !c.Allows(catalog[call.Operation].action) {
+		return ErrForbidden
+	}
 	if !c.permitsTool(call.Tool, call.Action) ||
 		(c.ResourceScope != "" || call.ReceiptAction != Create) && call.ServiceID > 0 && len(c.ServiceIDs) > 0 && !slices.Contains(c.ServiceIDs, call.ServiceID) {
 		return ErrForbidden
@@ -276,12 +298,16 @@ func (c Client) permitInput(call Call) error {
 		cfg.ServiceAgentID != "" && !c.AllowsAgent(cfg.ServiceAgentID) {
 		return ErrForbidden
 	}
-	if call.Tool == "service_create" && (cfg.EntryAgentID == "" ||
+	tool := call.Tool
+	if tool == "service_preview" {
+		tool = call.Operation
+	}
+	if tool == "service_create" && (cfg.EntryAgentID == "" ||
 		len(cfg.Backends) == 0 || cfg.Kind != "web" && cfg.Kind != "port" ||
 		cfg.Kind == "web" && cfg.FrontendURL == "" || cfg.Kind == "port" && (cfg.ListenPort == 0 || cfg.Protocol == "")) {
 		return ErrInvalid
 	}
-	if call.Tool == "service_update" && (cfg.EntryAgentID != "" || cfg.CutoverMode != "" || cfg.Kind != "") {
+	if tool == "service_update" && (cfg.EntryAgentID != "" || cfg.CutoverMode != "" || cfg.Kind != "") {
 		return ErrForbidden
 	}
 	if cfg.FrontendURL != "" {

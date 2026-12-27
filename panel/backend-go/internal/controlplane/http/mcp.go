@@ -19,9 +19,10 @@ import (
 )
 
 type mcpBackend struct {
-	d       Dependencies
-	mu      sync.Mutex
-	running map[string][]service.TaskRecord
+	d           Dependencies
+	mu          sync.Mutex
+	running     map[string][]service.TaskRecord
+	opsInFlight sync.Map
 }
 
 func (d *Dependencies) mountMCP(mux *http.ServeMux) {
@@ -145,6 +146,9 @@ func (b *mcpBackend) AllowedActions(ctx context.Context, c m.Client) ([]string, 
 	allowed := []string{m.Read, m.Logs, m.Preview}
 	if a.Has(authz.PermissionResourceWrite) {
 		allowed = append(allowed, m.Diagnose, m.Create, m.Update, m.Enable, m.Disable, m.Retry, m.Cutover, m.Restore)
+	}
+	if a.Has(authz.PermissionAll) {
+		allowed = append(allowed, m.NodeRetry, m.CertificateRenew, m.AlertSend, m.AlertMute, m.TelegramSync)
 	}
 	return allowed, nil
 }
@@ -299,6 +303,12 @@ func (b *mcpBackend) Authorize(ctx context.Context, c m.Client, call m.Call) err
 	}
 	if !c.Allows(call.Action) || !a.Has(authz.PermissionSystemAdmin) {
 		return m.ErrForbidden
+	}
+	if call.Tool == "ops_preview" || m.IsOperationsAction(call.Action) || m.IsOperationsAction(call.ReceiptAction) {
+		if !a.Has(authz.PermissionAll) || c.ResourceScope != m.ResourceScopeAll || !c.Allows(m.Read) || !c.Allows(m.Preview) ||
+			(call.ReceiptAction != "" && !c.Allows(call.ReceiptAction)) {
+			return m.ErrForbidden
+		}
 	}
 	if call.ReceiptAction == m.Create && c.ResourceScope == "" {
 		c.ServiceIDs = nil

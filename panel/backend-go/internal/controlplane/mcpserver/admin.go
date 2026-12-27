@@ -110,7 +110,7 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, actor string) (an
 			return nil, err
 		}
 		allowed, err := s.backend.AllowedActions(ctx, Client{IssuerID: actor})
-		return map[string]any{"enabled": enabled, "actions": intersection(actions, allowed), "endpoint": "/mcp", "tools": toolCatalogSummary()}, err
+		return map[string]any{"enabled": enabled, "actions": intersection(actions, allowed), "endpoint": "/mcp", "tools": toolCatalogSummary(), "protocol_versions": supportedVersions()}, err
 	case path == "settings" && method == http.MethodPut:
 		var input struct {
 			Enabled *bool `json:"enabled"`

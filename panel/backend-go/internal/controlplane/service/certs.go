@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"reflect"
@@ -1395,6 +1396,24 @@ func (s *certificateService) Issue(ctx context.Context, agentID string, id int) 
 	return issued, nil
 }
 
+type expectedCertificateKey struct{}
+
+// IssuanceSnapshot ignores list projections and the observation clock, which
+// advances on heartbeats even when issuance inputs remain unchanged.
+func (cert ManagedCertificate) IssuanceSnapshot() ManagedCertificate {
+	cert.UsedByServices = nil
+	cert.AgentReports = maps.Clone(cert.AgentReports)
+	for id, report := range cert.AgentReports {
+		report.UpdatedAt = ""
+		cert.AgentReports[id] = report
+	}
+	return cert
+}
+
+func WithExpectedCertificate(ctx context.Context, cert ManagedCertificate) context.Context {
+	return context.WithValue(ctx, expectedCertificateKey{}, cert.IssuanceSnapshot())
+}
+
 func (s *certificateService) issueLegacy(ctx context.Context, agentID string, id int) (ManagedCertificate, error) {
 	rows, err := s.store.ListManagedCertificates(ctx)
 	if err != nil {
@@ -1411,6 +1430,9 @@ func (s *certificateService) issueLegacy(ctx context.Context, agentID string, id
 	current, targetIndex, ok := findManagedCertificateByID(rows, id)
 	if !ok {
 		return ManagedCertificate{}, ErrCertificateNotFound
+	}
+	if expected, ok := ctx.Value(expectedCertificateKey{}).(ManagedCertificate); ok && !reflect.DeepEqual(current.IssuanceSnapshot(), expected) {
+		return ManagedCertificate{}, ErrConflict
 	}
 	// Re-check canonical ownership inside the final revision transaction. A
 	// preflight check alone would race tunnel_mtls_only activation and could

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"mime"
@@ -62,13 +61,13 @@ const (
 	alertDefaultCertInterval    = 6 * time.Hour
 	alertCertExpiryWindow       = 30 * 24 * time.Hour
 	alertCertExpiryCooldown     = 24 * time.Hour
-	alertMaxRedirects          = 3
-	alertMaxResponseBodyRead   = 4096
-	alertConfigSecretFieldsKey = "_configured_secret_fields"
-	alertMaxMuteDuration       = 30 * 24 * time.Hour
-	alertMaxMuteReasonLen      = 200
-	alertDefaultPageSize       = 50
-	alertMaxPageSize           = 200
+	alertMaxRedirects           = 3
+	alertMaxResponseBodyRead    = 4096
+	alertConfigSecretFieldsKey  = "_configured_secret_fields"
+	alertMaxMuteDuration        = 30 * 24 * time.Hour
+	alertMaxMuteReasonLen       = 200
+	alertDefaultPageSize        = 50
+	alertMaxPageSize            = 200
 )
 
 var (
@@ -109,9 +108,13 @@ type AlertEvent struct {
 	Summary          string         `json:"summary"`
 	Details          map[string]any `json:"details,omitempty"`
 	OccurredAt       time.Time      `json:"occurred_at"`
+	// Keep the original issuer identity for history when sending a named HTTP-01 notification.
+	issuerSummary string
 }
 
 type AlertChannelLastDelivery struct {
+	TargetID     string `json:"target_id,omitempty"`
+	AgentName    string `json:"agent_name,omitempty"`
 	ID           uint64 `json:"id"`
 	Status       string `json:"status"`
 	EventType    string `json:"event_type"`
@@ -152,6 +155,7 @@ type AlertChannelTestInput struct {
 }
 
 type AlertMuteState struct {
+	Snapshot         string `json:"-"`
 	Active           bool   `json:"active"`
 	MutedUntil       string `json:"muted_until,omitempty"`
 	Reason           string `json:"reason,omitempty"`
@@ -166,20 +170,22 @@ type AlertMuteInput struct {
 }
 
 type AlertDelivery struct {
-	ID           uint64 `json:"id"`
-	ChannelID    string `json:"channel_id"`
-	ChannelName  string `json:"channel_name"`
-	ChannelType  string `json:"channel_type"`
-	EventType    string `json:"event_type"`
-	TargetID     string `json:"target_id"`
-	DedupKey     string `json:"dedup_key"`
-	Severity     string `json:"severity"`
-	Title        string `json:"title"`
-	Summary      string `json:"summary"`
-	Status       string `json:"status"`
-	Attempts     int    `json:"attempts"`
-	ErrorMessage string `json:"error_message,omitempty"`
-	CreatedAt    string `json:"created_at"`
+	issuerAgentID string
+	AgentName     string `json:"agent_name,omitempty"`
+	ID            uint64 `json:"id"`
+	ChannelID     string `json:"channel_id"`
+	ChannelName   string `json:"channel_name"`
+	ChannelType   string `json:"channel_type"`
+	EventType     string `json:"event_type"`
+	TargetID      string `json:"target_id"`
+	DedupKey      string `json:"dedup_key"`
+	Severity      string `json:"severity"`
+	Title         string `json:"title"`
+	Summary       string `json:"summary"`
+	Status        string `json:"status"`
+	Attempts      int    `json:"attempts"`
+	ErrorMessage  string `json:"error_message,omitempty"`
+	CreatedAt     string `json:"created_at"`
 	// AffectedServices lists the services the event concerns, resolved from
 	// its target (node events: services on the agent; certificate events:
 	// services whose HTTPS host the certificate covers). Data keys stay
@@ -284,6 +290,7 @@ type AlertServiceOptions struct {
 	SMTPSender          AlertSMTPSender
 	AllowPrivateTargets bool
 	Now                 func() time.Time
+	Timezone            string
 	RetryBaseDelay      time.Duration
 	RequestTimeout      time.Duration
 	NodePatrolInterval  time.Duration
@@ -304,6 +311,7 @@ type AlertService struct {
 	smtpSender          AlertSMTPSender
 	allowPrivateTargets bool
 	now                 func() time.Time
+	displayClock        telegramClock
 	retryBaseDelay      time.Duration
 	requestTimeout      time.Duration
 	nodePatrolInterval  time.Duration
@@ -381,6 +389,7 @@ func NewAlertService(store AlertStore, vault *secrets.Vault, opts AlertServiceOp
 		smtpSender:          opts.SMTPSender,
 		allowPrivateTargets: opts.AllowPrivateTargets,
 		now:                 now,
+		displayClock:        newTelegramClock(opts.Timezone),
 		retryBaseDelay:      retryBase,
 		requestTimeout:      reqTimeout,
 		nodePatrolInterval:  nodeInterval,
@@ -694,10 +703,7 @@ func (s *AlertService) CheckNodes(ctx context.Context) error {
 		if firstPass || !existed || prev == status {
 			continue
 		}
-		name := strings.TrimSpace(agent.Name)
-		if name == "" {
-			name = agent.ID
-		}
+		name := NodeDisplayName(agent.ID, agent.Name)
 		if prev == "online" && status == "offline" {
 			events = append(events, AlertEvent{
 				EventType:  AlertEventNodeOffline,
@@ -705,7 +711,7 @@ func (s *AlertService) CheckNodes(ctx context.Context) error {
 				TargetID:   agent.ID,
 				DedupKey:   fmt.Sprintf("%s:%s", AlertEventNodeOffline, agent.ID),
 				Title:      fmt.Sprintf("节点离线: %s", name),
-				Summary:    fmt.Sprintf("节点 %s (%s) 心跳超时，状态已转为离线。", name, agent.ID),
+				Summary:    fmt.Sprintf("节点 %s 心跳超时，状态已转为离线。", name),
 				Details:    map[string]any{"agent_id": agent.ID, "agent_name": name, "last_seen_at": agent.LastSeenAt},
 				OccurredAt: now,
 			})
@@ -716,7 +722,7 @@ func (s *AlertService) CheckNodes(ctx context.Context) error {
 				TargetID:   agent.ID,
 				DedupKey:   fmt.Sprintf("%s:%s", AlertEventNodeRecovered, agent.ID),
 				Title:      fmt.Sprintf("节点恢复在线: %s", name),
-				Summary:    fmt.Sprintf("节点 %s (%s) 已重新恢复在线。", name, agent.ID),
+				Summary:    fmt.Sprintf("节点 %s 已恢复在线。", name),
 				Details:    map[string]any{"agent_id": agent.ID, "agent_name": name, "last_seen_at": agent.LastSeenAt},
 				OccurredAt: now,
 			})
@@ -975,10 +981,11 @@ func (s *AlertService) ListChannels(ctx context.Context) ([]AlertChannel, error)
 		return nil, err
 	}
 	result := make([]AlertChannel, 0, len(rows))
+	names := s.alertAgentNames(ctx)
 	for _, row := range rows {
 		ch := alertChannelFromRow(row)
 		if latest, ok := latestByChannel[row.ID]; ok {
-			ch.LastDelivery = alertChannelLastDeliveryFromRow(latest)
+			ch.LastDelivery = alertChannelLastDeliveryFromRow(latest, names)
 		}
 		result = append(result, ch)
 	}
@@ -997,7 +1004,7 @@ func (s *AlertService) GetChannel(ctx context.Context, id string) (AlertChannel,
 	}
 	ch := alertChannelFromRow(row)
 	if latest, err := s.store.ListAlertDeliveries(ctx, storage.AlertDeliveryQuery{ChannelID: row.ID, Limit: 1}); err == nil && len(latest) > 0 {
-		ch.LastDelivery = alertChannelLastDeliveryFromRow(latest[0])
+		ch.LastDelivery = alertChannelLastDeliveryFromRow(latest[0], s.alertAgentNames(ctx))
 	}
 	return ch, nil
 }
@@ -1035,7 +1042,7 @@ func (s *AlertService) UpdateChannel(ctx context.Context, id string, input Alert
 	}
 	ch := alertChannelFromRow(row)
 	if latest, err := s.store.ListAlertDeliveries(ctx, storage.AlertDeliveryQuery{ChannelID: row.ID, Limit: 1}); err == nil && len(latest) > 0 {
-		ch.LastDelivery = alertChannelLastDeliveryFromRow(latest[0])
+		ch.LastDelivery = alertChannelLastDeliveryFromRow(latest[0], s.alertAgentNames(ctx))
 	}
 	return ch, nil
 }
@@ -1073,8 +1080,7 @@ func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertDeliver
 		Details:    map[string]any{"channel_id": row.ID, "channel_name": row.Name, "test": true},
 		OccurredAt: now,
 	}
-	delivery := s.deliverToChannel(ctx, row, event, 0)
-	return delivery, nil
+	return s.deliverToChannel(ctx, row, event, 0)
 }
 
 // TestChannelDraft validates a draft channel configuration (optionally merging
@@ -1215,6 +1221,7 @@ func (s *AlertService) GetMute(ctx context.Context) (AlertMuteState, error) {
 	}
 	if !record.MutedUntil.After(now) {
 		return AlertMuteState{
+			Snapshot:         record.Snapshot,
 			Active:           false,
 			RemainingSeconds: 0,
 			UpdatedAt:        updatedAt,
@@ -1230,6 +1237,7 @@ func (s *AlertService) GetMute(ctx context.Context) (AlertMuteState, error) {
 	}
 	return AlertMuteState{
 		Active:           true,
+		Snapshot:         record.Snapshot,
 		MutedUntil:       record.MutedUntil.UTC().Format(time.RFC3339),
 		Reason:           record.Reason,
 		RemainingSeconds: remaining,
@@ -1460,7 +1468,10 @@ func (s *AlertService) RetryDelivery(ctx context.Context, id uint64) (AlertDeliv
 		},
 		OccurredAt: now,
 	}
-	delivery := s.deliverToChannel(ctx, chRow, event, 0)
+	delivery, err := s.deliverToChannel(ctx, chRow, s.labelAlertEvent(ctx, event), 0)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
 	items := []AlertDelivery{delivery}
 	s.attachAffectedServices(ctx, items)
 	return items[0], nil
@@ -1477,6 +1488,19 @@ type alertCertificateRowLister interface {
 func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []AlertDelivery) {
 	if len(deliveries) == 0 {
 		return
+	}
+	names := s.alertAgentNames(ctx)
+	for i := range deliveries {
+		d := &deliveries[i]
+		if nodeAlert(d.EventType) {
+			d.AgentName = names(d.TargetID)
+			d.Title, d.Summary = displayAlertAgent(d.Title, d.Summary, d.TargetID, d.AgentName)
+		} else if d.EventType == AlertEventCertRenewalFailed {
+			if id := certificateAlertAgent(d.Summary); id != "" {
+				d.issuerAgentID = id
+				d.Summary = certificateAlertSummary(d.Summary, id, names(id))
+			}
+		}
 	}
 	services, ok, err := listServicesIfSupported(ctx, s.store)
 	if err != nil || !ok || len(services) == 0 {
@@ -2169,6 +2193,7 @@ func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
 	if ctx.Err() != nil {
 		return
 	}
+	event = s.labelAlertEvent(ctx, event)
 	rows, err := s.store.ListAlertChannels(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -2191,6 +2216,7 @@ func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
 		}
 		if isMuted {
 			suppressedEvent := event
+			suppressedEvent.restoreIssuerSummary()
 			if muteState.Reason != "" {
 				if strings.TrimSpace(suppressedEvent.Summary) != "" {
 					suppressedEvent.Summary = suppressedEvent.Summary + "\n静默备注: " + muteState.Reason
@@ -2205,7 +2231,11 @@ func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
 		if !acquired {
 			continue
 		}
-		delivery := s.deliverToChannel(ctx, row, event, alertMaxRetries)
+		delivery, err := s.deliverToChannel(ctx, row, event, alertMaxRetries)
+		if err != nil {
+			s.releaseCooldownSlot(memoKey, false)
+			continue
+		}
 		// Every health transition has a distinct event ID. Keep only the
 		// in-flight lock and rely on bounded delivery history for retries.
 		s.releaseCooldownSlot(memoKey, delivery.Status == "sent" && !isHealthAlert(event))
@@ -2280,7 +2310,7 @@ func (s *AlertService) releaseCooldownSlot(memoKey string, remember bool) {
 	s.mu.Unlock()
 }
 
-func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertChannelRow, event AlertEvent, maxRetries int) AlertDelivery {
+func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertChannelRow, event AlertEvent, maxRetries int) (AlertDelivery, error) {
 	secretValues, secretErr := s.resolveChannelSecrets(ctx, row.SecretRef)
 	defer func() {
 		for k := range secretValues {
@@ -2288,6 +2318,9 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 		}
 	}()
 
+	if expected, ok := ctx.Value(notificationSnapshotKey{}).(NotificationSnapshot); ok && (secretErr != nil || expected.Channel != notificationDigest(row, secretValues)) {
+		return AlertDelivery{}, ErrConflict
+	}
 	var lastErr error
 	attempts := 0
 	if secretErr != nil {
@@ -2307,6 +2340,9 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 			attemptCtx, cancel := context.WithTimeout(ctx, s.requestTimeout)
 			err := s.sendOnce(attemptCtx, row, secretValues, event)
 			cancel()
+			if errors.Is(err, ErrConflict) {
+				return AlertDelivery{}, err
+			}
 			if err == nil {
 				lastErr = nil
 				break
@@ -2352,13 +2388,14 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 			Attempts:     attempts,
 			ErrorMessage: errMsg,
 			CreatedAt:    s.now().UTC().Format(time.RFC3339),
-		}
+		}, nil
 	}
 
-	return s.recordDelivery(ctx, row, event, status, attempts, errMsg)
+	return s.recordDelivery(ctx, row, event, status, attempts, errMsg), nil
 }
 
 func (s *AlertService) recordDelivery(ctx context.Context, row storage.AlertChannelRow, event AlertEvent, status string, attempts int, errMsg string) AlertDelivery {
+	event.restoreIssuerSummary()
 	saved, saveErr := s.store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
 		ChannelID:    row.ID,
 		ChannelName:  row.Name,
@@ -2428,6 +2465,9 @@ func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, sec
 			return errors.New("关联的 Telegram Bot 服务不可用 (managed telegram bot service is unavailable)")
 		}
 		resolved, err := resolver.ResolveBotForAlert(ctx, botID)
+		if expected, ok := ctx.Value(notificationSnapshotKey{}).(NotificationSnapshot); ok && (err != nil || expected.Bot != notificationDigest(resolved)) {
+			return ErrConflict
+		}
 		if err != nil {
 			return fmt.Errorf("无法加载关联的 Telegram Bot: %w", err)
 		}
@@ -2516,20 +2556,21 @@ func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, sec
 			return 0, "", err
 		}
 		defer func() { _ = resp.Body.Close() }()
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, alertMaxResponseBodyRead))
-		msg := strings.TrimSpace(string(snippet))
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			if msg != "" {
-				return resp.StatusCode, msg, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
-			}
-			return resp.StatusCode, "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		_, err = readTelegramResponse(resp, botID == "" && apiBase != DefaultTelegramAPIBase)
+		if err == nil {
+			return resp.StatusCode, "", nil
 		}
-		return resp.StatusCode, msg, nil
+		var apiErr *telegramAPIError
+		if errors.As(err, &apiErr) {
+			msg := truncateRunes(redactTelegramString(apiErr.Description, redactMap), 512)
+			return apiErr.ErrorCode, msg, fmt.Errorf("Telegram %d: %s", apiErr.ErrorCode, msg)
+		}
+		return resp.StatusCode, "", err
 	}
 
 	if parseMode == "html" {
 		payload["parse_mode"] = "HTML"
-		payload["text"] = formatAlertTelegramHTML(event)
+		payload["text"] = s.displayClock.alert(event, true)
 		statusCode, bodyMsg, err := sendPayload(payload)
 		if err == nil {
 			return nil
@@ -2537,7 +2578,7 @@ func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, sec
 		// Single-shot plain-text fallback strictly for Telegram 400 parse-entities errors.
 		if statusCode == http.StatusBadRequest && strings.Contains(strings.ToLower(bodyMsg), "parse entities") {
 			delete(payload, "parse_mode")
-			payload["text"] = formatAlertPlainText(event)
+			payload["text"] = s.displayClock.alert(event, false)
 			if _, _, fallbackErr := sendPayload(payload); fallbackErr != nil {
 				return redactErr(fallbackErr)
 			}
@@ -2546,7 +2587,7 @@ func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, sec
 		return redactErr(err)
 	}
 
-	payload["text"] = formatAlertPlainText(event)
+	payload["text"] = s.displayClock.alert(event, false)
 	if _, _, err := sendPayload(payload); err != nil {
 		return redactErr(err)
 	}
@@ -2766,44 +2807,106 @@ func formatAlertPlainText(event AlertEvent) string {
 		b.WriteString("\n")
 	}
 	b.WriteString(fmt.Sprintf("事件类型: %s\n", event.EventType))
-	if strings.TrimSpace(event.TargetID) != "" {
+	if strings.TrimSpace(event.TargetID) != "" && !nodeAlert(event.EventType) {
 		b.WriteString(fmt.Sprintf("目标对象: %s\n", event.TargetID))
 	}
 	b.WriteString(fmt.Sprintf("触发时间: %s", event.OccurredAt.UTC().Format(time.RFC3339)))
 	return b.String()
 }
 
-func formatAlertTelegramHTML(event AlertEvent) string {
+func (c telegramClock) alert(event AlertEvent, rich bool) string {
 	icon := "ℹ️"
 	switch strings.ToLower(strings.TrimSpace(event.Severity)) {
 	case "critical":
 		icon = "🔴"
 	case "warning":
 		icon = "🟡"
-	case "info":
+	default:
 		if strings.HasSuffix(event.EventType, "recovered") {
 			icon = "🟢"
 		}
 	}
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("%s <b>%s</b>\n", icon, html.EscapeString(strings.TrimSpace(event.Title))))
-	if summary := strings.TrimSpace(event.Summary); summary != "" {
-		b.WriteString(html.EscapeString(summary))
-		b.WriteString("\n")
+
+	// Prefer event-specific fields to duplicate summaries and raw errors.
+	title, summary := event.Title, event.Summary
+	target := strings.TrimSpace(event.TargetID)
+	detail := func(key string) string {
+		value, _ := event.Details[key].(string)
+		return strings.TrimSpace(value)
 	}
-	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("<b>事件:</b> <code>%s</code>\n", html.EscapeString(strings.TrimSpace(event.EventType))))
-	if target := strings.TrimSpace(event.TargetID); target != "" {
-		b.WriteString(fmt.Sprintf("<b>目标:</b> <code>%s</code>\n", html.EscapeString(target)))
+	switch event.EventType {
+	case AlertEventTest:
+		if name := detail("channel_name"); name != "" {
+			summary = "渠道 · " + name
+			if boolConfigValue(event.Details, "draft", false) {
+				summary = "草稿 · " + name
+			}
+		}
+	case AlertEventMCPServiceChanged:
+		if name := detail("service_name"); name != "" && detail("client_name") != "" {
+			title = "MCP 服务变更 · #" + target + " " + name
+			summary = detail("client_name") + " · " + telegramOperation(detail("tool"))
+		}
+	case AlertEventMCPClientRevoked, AlertEventMCPClientRotated:
+		if client := detail("client_name"); client != "" {
+			summary = client
+			if actor := detail("actor_id"); actor != "" {
+				summary += " · 操作人 " + actor
+			}
+		}
+	case AlertEventBackendUnhealthy, AlertEventBackendRecovered:
+		if idx := intConfigValue(event.Details, "backend", -1); idx >= 0 {
+			summary = fmt.Sprintf("服务 #%s · 后端 #%d", target, idx+1)
+			if node := detail("agent_name"); node != "" && node != detail("agent_id") {
+				summary += " · " + node
+			}
+			if started, ok := event.Details["started_at"].(time.Time); ok && event.EventType == AlertEventBackendRecovered && event.OccurredAt.After(started) {
+				summary += " · 持续 " + event.OccurredAt.Sub(started).Round(time.Second).String()
+			}
+		}
+	case AlertEventNodeOffline, AlertEventNodeRecovered:
+		if detail("agent_name") != "" {
+			summary = ""
+			if seen := detail("last_seen_at"); seen != "" && event.EventType == AlertEventNodeOffline {
+				summary = "上次心跳 " + c.timestamp(seen)
+			}
+		}
+	case AlertEventCertExpiring:
+		if expires := detail("not_after"); expires != "" {
+			summary = "到期时间 " + c.timestamp(expires)
+		}
+	case AlertEventCertRenewalFailed:
+		summary = "请查看证书详情中的失败原因并重试。"
+		if name := detail("agent_name"); name != "" && name != detail("agent_id") {
+			summary = "签发节点 " + name + " · " + summary
+		}
 	}
-	if clientName := strings.TrimSpace(stringConfigValue(event.Details, "client_name")); clientName != "" {
-		b.WriteString(fmt.Sprintf("<b>MCP 客户端:</b> <code>%s</code>\n", html.EscapeString(clientName)))
+	if strings.TrimSpace(title) == "" {
+		title = event.EventType
 	}
-	if toolName := strings.TrimSpace(stringConfigValue(event.Details, "tool")); toolName != "" {
-		b.WriteString(fmt.Sprintf("<b>调用工具:</b> <code>%s</code>\n", html.EscapeString(toolName)))
+	render := telegramLabel
+	if rich {
+		render = telegramText
 	}
-	b.WriteString(fmt.Sprintf("<b>时间:</b> <code>%s</code>", html.EscapeString(event.OccurredAt.UTC().Format(time.RFC3339))))
-	return truncateRunes(b.String(), 3800)
+	heading := render(title, 160)
+	if rich {
+		heading = "<b>" + heading + "</b>"
+	}
+	lines := []string{icon + " " + heading}
+	if strings.TrimSpace(summary) != "" && strings.TrimSpace(summary) != strings.TrimSpace(title) {
+		lines = append(lines, render(summary, 400))
+	}
+	var footer []string
+	if retry := stringConfigValue(event.Details, "retry_of_delivery_id"); retry != "" {
+		footer = append(footer, "重发 #"+render(retry, 20))
+	}
+	if !event.OccurredAt.IsZero() {
+		footer = append(footer, c.stamp(event.OccurredAt))
+	}
+	if len(footer) > 0 {
+		lines = append(lines, strings.Join(footer, " · "))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func parsePositiveOptionalInt64(cfg map[string]any, key string) (int64, bool, error) {
@@ -2954,8 +3057,8 @@ func alertChannelFromRow(row storage.AlertChannelRow) AlertChannel {
 	}
 }
 
-func alertChannelLastDeliveryFromRow(row storage.AlertDeliveryRow) *AlertChannelLastDelivery {
-	return &AlertChannelLastDelivery{
+func alertChannelLastDeliveryFromRow(row storage.AlertDeliveryRow, names func(string) string) *AlertChannelLastDelivery {
+	last := &AlertChannelLastDelivery{
 		ID:           row.ID,
 		Status:       row.Status,
 		EventType:    row.EventType,
@@ -2963,6 +3066,14 @@ func alertChannelLastDeliveryFromRow(row storage.AlertDeliveryRow) *AlertChannel
 		ErrorMessage: row.ErrorMessage,
 		CreatedAt:    row.CreatedAt.UTC().Format(time.RFC3339),
 	}
+	if nodeAlert(row.EventType) {
+		last.TargetID = row.TargetID
+		last.AgentName = names(row.TargetID)
+		last.Title, _ = displayAlertAgent(row.Title, "", last.TargetID, last.AgentName)
+	} else if strings.HasPrefix(row.EventType, "cert.") {
+		last.TargetID = row.TargetID
+	}
+	return last
 }
 
 func alertDeliveryHasServiceID(delivery AlertDelivery, serviceID int) bool {

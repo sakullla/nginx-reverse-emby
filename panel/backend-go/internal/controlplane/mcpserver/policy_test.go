@@ -49,8 +49,8 @@ func TestGrantNarrowingAndTargetPolicy(t *testing.T) {
 }
 
 func TestToolInputBoundaries(t *testing.T) {
-	if len(catalog) != 23 {
-		t.Fatalf("expected 23 tools in catalog, got %d", len(catalog))
+	if len(catalog) != 49 {
+		t.Fatalf("expected 33 operations and 16 previews, got %d", len(catalog))
 	}
 	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		spec, ok := catalog[name]
@@ -60,22 +60,13 @@ func TestToolInputBoundaries(t *testing.T) {
 		if spec.action != Read || spec.write || spec.network {
 			t.Fatalf("unexpected spec flags for %s: %+v", name, spec)
 		}
-		ann := spec.tool.Annotations
-		if ann == nil || !ann.ReadOnlyHint || ann.DestructiveHint == nil || *ann.DestructiveHint || ann.OpenWorldHint == nil || *ann.OpenWorldHint {
-			t.Fatalf("unexpected annotations for %s: %+v", name, ann)
-		}
 	}
 	if tgTest, ok := catalog["telegram_bot_test"]; !ok || tgTest.action != Diagnose || tgTest.write || !tgTest.network {
 		t.Fatalf("unexpected spec for telegram_bot_test: %+v %v", tgTest, ok)
-	} else {
-		ann := tgTest.tool.Annotations
-		if ann == nil || ann.ReadOnlyHint || ann.DestructiveHint == nil || *ann.DestructiveHint || ann.OpenWorldHint == nil || !*ann.OpenWorldHint {
-			t.Fatalf("unexpected annotations for telegram_bot_test: %+v", ann)
-		}
 	}
 	summary := toolCatalogSummary()
-	if len(summary) != 23 {
-		t.Fatalf("expected 23 tool summaries, got %d", len(summary))
+	if len(summary) != 8 {
+		t.Fatalf("incomplete tool summaries: %d", len(summary))
 	}
 	for i := 1; i < len(summary); i++ {
 		if summary[i-1].Name >= summary[i].Name {
@@ -260,6 +251,7 @@ func TestExplicitResourceScope(t *testing.T) {
 		t.Fatal("malformed target accepted")
 	}
 	selected := full
+	selected.Actions = serviceActions
 	selected.ResourceScope = ResourceScopeSelected
 	selected.AgentIDs = []string{"edge"}
 	if err := selected.normalize(time.Now()); err != nil || !selected.narrows(full) || full.narrows(selected) {

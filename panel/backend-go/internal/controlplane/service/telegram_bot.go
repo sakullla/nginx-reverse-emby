@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -52,7 +53,7 @@ const (
 	telegramConfirmTTL             = 60 * time.Second
 	telegramActionMenuTTL          = 30 * time.Minute
 	telegramAlertActionTTL         = 24 * time.Hour
-	telegramDiagnoseTimeout        = 15 * time.Second
+	telegramDiagnoseTimeout        = 5 * time.Minute
 	telegramDefaultRequestTimeout  = 12 * time.Second
 	telegramDefaultPollTimeoutSec  = 20
 	telegramDefaultPollBackoffMin  = time.Second
@@ -98,7 +99,7 @@ type TelegramStore interface {
 	ListTelegramBotBindings(context.Context, string) ([]storage.TelegramBotBindingRow, error)
 	GetTelegramBotBinding(context.Context, string) (storage.TelegramBotBindingRow, bool, error)
 	GetTelegramBotBindingByChat(context.Context, string, string) (storage.TelegramBotBindingRow, bool, error)
-	SaveTelegramBotBinding(context.Context, storage.TelegramBotBindingRow) error
+	SaveTelegramBotBinding(context.Context, storage.TelegramBotBindingRow, *storage.TelegramBotBindingRow) error
 	DeleteTelegramBotBinding(context.Context, string) (bool, error)
 	CountTelegramBotBindingsByBot(context.Context) (map[string]int, error)
 	CreateTelegramPairingCode(context.Context, storage.TelegramPairingCodeRow) error
@@ -107,7 +108,7 @@ type TelegramStore interface {
 	CountActiveTelegramPairingCodes(context.Context, string, time.Time) (int64, error)
 	CountClaimedTelegramPairingCodesByBot(context.Context, time.Time) (map[string]int, error)
 	ClaimTelegramPairingCode(context.Context, string, string, storage.TelegramPairingClaim, time.Time) (storage.TelegramPairingCodeRow, bool, error)
-	ApproveTelegramPairing(context.Context, string, storage.TelegramBotBindingRow, time.Time) (bool, error)
+	ApproveTelegramPairing(context.Context, string, storage.TelegramBotBindingRow, *storage.TelegramBotBindingRow, time.Time) (bool, error)
 	UpdateTelegramPairingCodeStatus(context.Context, string, string, string) (bool, error)
 	ExpireTelegramPairingCodes(context.Context, time.Time) (int64, error)
 }
@@ -268,6 +269,7 @@ type TelegramBotVerifyResult struct {
 }
 
 type TelegramBotBinding struct {
+	Version        string   `json:"version"`
 	ID             string   `json:"id"`
 	BotID          string   `json:"bot_id"`
 	ChatID         string   `json:"chat_id"`
@@ -283,6 +285,7 @@ type TelegramBotBinding struct {
 }
 
 type TelegramBotBindingInput struct {
+	BindingVersion string   `json:"binding_version,omitempty"`
 	ChatID         string   `json:"chat_id"`
 	ChatType       string   `json:"chat_type,omitempty"`
 	ChatTitle      string   `json:"chat_title,omitempty"`
@@ -309,6 +312,7 @@ type TelegramPairingCode struct {
 }
 
 type TelegramPairingApproveInput struct {
+	BindingVersion string   `json:"binding_version,omitempty"`
 	Role           string   `json:"role,omitempty"`
 	ResourceGroups []string `json:"resource_groups,omitempty"`
 	AllowedUserIDs []string `json:"allowed_user_ids,omitempty"`
@@ -328,6 +332,7 @@ type TelegramBotServiceOptions struct {
 	HTTPClient          *http.Client
 	AllowPrivateTargets bool
 	Now                 func() time.Time
+	Timezone            string
 	RequestTimeout      time.Duration
 	PollTimeoutSeconds  int
 	PollBackoffMin      time.Duration
@@ -357,6 +362,7 @@ type TelegramBotService struct {
 	customHTTPClient    *http.Client
 	allowPrivateTargets bool
 	now                 func() time.Time
+	displayClock        telegramClock
 	requestTimeout      time.Duration
 	pollTimeoutSec      int
 	pollBackoffMin      time.Duration
@@ -428,6 +434,7 @@ func NewTelegramBotService(store TelegramStore, vault *secrets.Vault, opts Teleg
 		customHTTPClient:    opts.HTTPClient,
 		allowPrivateTargets: opts.AllowPrivateTargets,
 		now:                 now,
+		displayClock:        newTelegramClock(opts.Timezone),
 		requestTimeout:      reqTimeout,
 		pollTimeoutSec:      pollTimeoutSec,
 		pollBackoffMin:      backoffMin,
@@ -779,11 +786,16 @@ func (s *TelegramBotService) SyncBotCommands(ctx context.Context, botID string) 
 	}
 	defer clearStringMap(sec)
 
+	if expected, ok := ctx.Value(notificationSnapshotKey{}).(NotificationSnapshot); ok && expected.Bot != syncDigest(row, sec) {
+		return TelegramBot{}, ErrConflict
+	}
 	if err := s.callSetMyCommands(ctx, row.APIBaseURL, sec["bot_token"], sec["proxy_url"]); err != nil {
 		return TelegramBot{}, fmt.Errorf("sync commands failed: %s", redactTelegramString(err.Error(), sec))
 	}
 	if row.Mode == TelegramModePolling {
-		_ = s.callDeleteWebhook(ctx, row.APIBaseURL, sec["bot_token"], sec["proxy_url"])
+		if err := s.callDeleteWebhook(ctx, row.APIBaseURL, sec["bot_token"], sec["proxy_url"]); err != nil {
+			return TelegramBot{}, fmt.Errorf("sync polling failed: %s", redactTelegramString(err.Error(), sec))
+		}
 	}
 	if row.Enabled && row.Mode == TelegramModeWebhook {
 		webhookURL := s.botWebhookURL(row)
@@ -845,6 +857,13 @@ func (s *TelegramBotService) ListBindings(ctx context.Context, botID string) ([]
 	return out, nil
 }
 
+func telegramBindingError(err error) error {
+	if errors.Is(err, storage.ErrTelegramBindingChanged) {
+		return fmt.Errorf("%w: refresh the chat authorization before editing", ErrConflict)
+	}
+	return err
+}
+
 func (s *TelegramBotService) CreateBinding(ctx context.Context, actor authz.Actor, botID string, input TelegramBotBindingInput) (TelegramBotBinding, error) {
 	if _, found, err := s.store.GetTelegramBot(ctx, botID); err != nil {
 		return TelegramBotBinding{}, err
@@ -855,14 +874,8 @@ func (s *TelegramBotService) CreateBinding(ctx context.Context, actor authz.Acto
 	if err != nil {
 		return TelegramBotBinding{}, err
 	}
-	if existing, found, err := s.store.GetTelegramBotBindingByChat(ctx, botID, row.ChatID); err != nil {
-		return TelegramBotBinding{}, err
-	} else if found {
-		row.ID = existing.ID
-		row.CreatedAt = existing.CreatedAt
-	}
-	if err := s.store.SaveTelegramBotBinding(ctx, row); err != nil {
-		return TelegramBotBinding{}, err
+	if err := s.store.SaveTelegramBotBinding(ctx, row, nil); err != nil {
+		return TelegramBotBinding{}, telegramBindingError(err)
 	}
 	s.invalidateChatActions(botID, row.ChatID)
 	return telegramBindingFromRow(row), nil
@@ -876,6 +889,9 @@ func (s *TelegramBotService) UpdateBinding(ctx context.Context, actor authz.Acto
 	if !found || existing.BotID != strings.TrimSpace(botID) {
 		return TelegramBotBinding{}, ErrTelegramBindingNotFound
 	}
+	if input.BindingVersion != telegramBindingVersion(existing) {
+		return TelegramBotBinding{}, ErrConflict
+	}
 	if strings.TrimSpace(input.ChatID) == "" {
 		input.ChatID = existing.ChatID
 	}
@@ -886,8 +902,8 @@ func (s *TelegramBotService) UpdateBinding(ctx context.Context, actor authz.Acto
 	if err != nil {
 		return TelegramBotBinding{}, err
 	}
-	if err := s.store.SaveTelegramBotBinding(ctx, row); err != nil {
-		return TelegramBotBinding{}, err
+	if err := s.store.SaveTelegramBotBinding(ctx, row, &existing); err != nil {
+		return TelegramBotBinding{}, telegramBindingError(err)
 	}
 	s.invalidateChatActions(botID, row.ChatID)
 	return telegramBindingFromRow(row), nil
@@ -1016,20 +1032,28 @@ func (s *TelegramBotService) ApprovePairingCode(ctx context.Context, actor authz
 		ResourceGroups: input.ResourceGroups,
 		Enabled:        &enabled,
 	}
-	bindingRow, err := s.prepareBindingRow(actor, botID, nil, bindingInput)
+	// Approval can change the role and members. Re-pairing a scoped chat
+	// inherits the existing resource restriction unless explicitly supplied.
+	var previous *storage.TelegramBotBindingRow
+	if existing, found, err := s.store.GetTelegramBotBindingByChat(ctx, botID, pair.ClaimedChatID); err != nil {
+		return TelegramBotBinding{}, TelegramPairingCode{}, err
+	} else if found {
+		if input.BindingVersion != telegramBindingVersion(existing) {
+			return TelegramBotBinding{}, TelegramPairingCode{}, ErrConflict
+		}
+		previous = &existing
+	} else if input.BindingVersion != "" {
+		// The chat was revoked after the operator opened the approval screen.
+		return TelegramBotBinding{}, TelegramPairingCode{}, ErrConflict
+	}
+	bindingRow, err := s.prepareBindingRow(actor, botID, previous, bindingInput)
 	if err != nil {
 		return TelegramBotBinding{}, TelegramPairingCode{}, err
-	}
-	if existing, ok, err := s.store.GetTelegramBotBindingByChat(ctx, botID, bindingRow.ChatID); err != nil {
-		return TelegramBotBinding{}, TelegramPairingCode{}, err
-	} else if ok {
-		bindingRow.ID = existing.ID
-		bindingRow.CreatedAt = existing.CreatedAt
 	}
 
-	ok, err := s.store.ApproveTelegramPairing(ctx, pair.Code, bindingRow, s.now().UTC())
+	ok, err := s.store.ApproveTelegramPairing(ctx, pair.Code, bindingRow, previous, s.now().UTC())
 	if err != nil {
-		return TelegramBotBinding{}, TelegramPairingCode{}, err
+		return TelegramBotBinding{}, TelegramPairingCode{}, telegramBindingError(err)
 	}
 	if !ok {
 		return TelegramBotBinding{}, TelegramPairingCode{}, fmt.Errorf("%w: pairing code already processed", ErrConflict)
@@ -1552,6 +1576,16 @@ func (s *TelegramBotService) prepareBindingRow(
 		return storage.TelegramBotBindingRow{}, fmt.Errorf("%w: issuer lacks resource.write to grant operator role", ErrTelegramForbidden)
 	}
 
+	// A chat inherits its issuer's live permissions even when the binding
+	// has no explicit groups. A routine edit must never transfer ownership.
+	issuer := actorIssuerID(actor)
+	if existing != nil {
+		if !actor.Has(authz.PermissionAll) && issuer != existing.IssuerID {
+			return storage.TelegramBotBindingRow{}, ErrTelegramForbidden
+		}
+		issuer = existing.IssuerID
+	}
+
 	// The simplified editor omits resource scopes. Editing the role must not
 	// widen access for chats with an existing server-side restriction.
 	if existing != nil && input.ResourceGroups == nil && existing.ResourceGroupsJSON != "" {
@@ -1613,7 +1647,7 @@ func (s *TelegramBotService) prepareBindingRow(
 		AllowedUserIDsJSON: string(usersJSON),
 		Role:               role,
 		ResourceGroupsJSON: string(groupsJSON),
-		IssuerID:           actorIssuerID(actor),
+		IssuerID:           issuer,
 		Enabled:            enabled,
 		CreatedAt:          createdAt,
 		UpdatedAt:          now,
@@ -1682,6 +1716,15 @@ func (s *TelegramBotService) botWebhookURL(row storage.TelegramBotRow) string {
 	return base + "/panel-api/telegram/webhook/" + url.PathEscape(row.ID)
 }
 
+// Use the complete grant the editor saw, including its immutable ID.
+// Timestamps alone cannot distinguish rapid changes or a replaced binding.
+func telegramBindingVersion(row storage.TelegramBotBindingRow) string {
+	row.CreatedAt, row.UpdatedAt = row.CreatedAt.UTC(), row.UpdatedAt.UTC()
+	data, _ := json.Marshal(row)
+	sum := sha256.Sum256(data)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 func telegramBindingFromRow(row storage.TelegramBotBindingRow) TelegramBotBinding {
 	var users []string
 	if err := json.Unmarshal([]byte(row.AllowedUserIDsJSON), &users); err != nil || users == nil {
@@ -1692,6 +1735,7 @@ func telegramBindingFromRow(row storage.TelegramBotBindingRow) TelegramBotBindin
 		groups = []string{}
 	}
 	return TelegramBotBinding{
+		Version:        telegramBindingVersion(row),
 		ID:             row.ID,
 		BotID:          row.BotID,
 		ChatID:         row.ChatID,

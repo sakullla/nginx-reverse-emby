@@ -10,26 +10,32 @@ import (
 )
 
 const (
-	Read     = "read"
-	Logs     = "logs"
-	Diagnose = "diagnose"
-	Preview  = "preview"
-	Create   = "create"
-	Update   = "update"
-	Enable   = "enable"
-	Disable  = "disable"
-	Retry    = "retry"
-	Cutover  = "cutover"
-	Restore  = "restore"
+	Read             = "read"
+	Logs             = "logs"
+	Diagnose         = "diagnose"
+	Preview          = "preview"
+	Create           = "create"
+	Update           = "update"
+	Enable           = "enable"
+	Disable          = "disable"
+	Retry            = "retry"
+	Cutover          = "cutover"
+	Restore          = "restore"
+	NodeRetry        = "node_retry"
+	CertificateRenew = "certificate_renew"
+	AlertSend        = "alert_send"
+	AlertMute        = "alert_mute"
+	TelegramSync     = "telegram_sync"
 )
 
 var (
-	ErrInvalid     = errors.New("invalid_arguments")
-	ErrForbidden   = errors.New("permission_denied")
-	ErrConflict    = errors.New("conflict")
-	ErrLimited     = errors.New("rate_limited")
-	ErrUnavailable = errors.New("unavailable")
-	ErrUnknown     = errors.New("result_unknown")
+	ErrInvalid        = errors.New("invalid_arguments")
+	ErrForbidden      = errors.New("permission_denied")
+	ErrConflict       = errors.New("conflict")
+	ErrLimited        = errors.New("rate_limited")
+	ErrUnavailable    = errors.New("unavailable")
+	ErrUnknown        = errors.New("result_unknown")
+	ErrDeliveryFailed = errors.New("delivery_failed")
 )
 
 // Backend is the control-plane adapter. AllowedActions reloads the issuer
@@ -94,35 +100,42 @@ func (c Client) AllowsService(id int, group string) bool {
 // receipt. OperationID and RequestID on operation_get are lookup arguments.
 type Call struct {
 	PlanToken       string `json:"plan_token,omitempty"`
-	PreviewAction   string `json:"action,omitempty"`
 	ReceiptAction   string `json:"-"`
 	sourceReceiptID string
 	credentialHash  string
 
-	ID          string                      `json:"-"`
-	Tool        string                      `json:"-"`
-	Action      string                      `json:"-"`
-	Check       func(context.Context) error `json:"-"`
-	AfterFinish func(func())                `json:"-"`
-	ServiceID   int                         `json:"service_id,omitempty"`
-	BotID       string                      `json:"bot_id,omitempty"`
-	ChannelType string                      `json:"channel_type,omitempty"`
-	Mode        string                      `json:"mode,omitempty"`
-	Version     string                      `json:"version,omitempty"`
-	RequestID   string                      `json:"request_id,omitempty"`
-	OperationID string                      `json:"operation_id,omitempty"`
-	TaskID      string                      `json:"task_id,omitempty"`
-	HistoryID   string                      `json:"history_id,omitempty"`
-	Query       string                      `json:"query,omitempty"`
-	Tag         string                      `json:"tag,omitempty"`
-	Kind        string                      `json:"kind,omitempty"`
-	Status      string                      `json:"status,omitempty"`
-	EventType   string                      `json:"event_type,omitempty"`
-	Page        int                         `json:"page,omitempty"`
-	PageSize    int                         `json:"page_size,omitempty"`
-	From        *time.Time                  `json:"from,omitempty"`
-	To          *time.Time                  `json:"to,omitempty"`
-	Config      *ServiceConfig              `json:"config,omitempty"`
+	ID              string                      `json:"-"`
+	Tool            string                      `json:"-"`
+	Action          string                      `json:"-"`
+	Check           func(context.Context) error `json:"-"`
+	AfterFinish     func(func())                `json:"-"`
+	ServiceID       int                         `json:"service_id,omitempty"`
+	BotID           string                      `json:"bot_id,omitempty"`
+	Operation       string                      `json:"operation,omitempty"`
+	AgentID         string                      `json:"agent_id,omitempty"`
+	Revision        int64                       `json:"revision,omitempty"`
+	CertificateID   int                         `json:"certificate_id,omitempty"`
+	ChannelID       string                      `json:"channel_id,omitempty"`
+	DeliveryID      uint64                      `json:"delivery_id,omitempty"`
+	DurationSeconds int                         `json:"duration_seconds,omitempty"`
+	Confirm         bool                        `json:"confirm,omitempty"`
+	ChannelType     string                      `json:"channel_type,omitempty"`
+	Mode            string                      `json:"mode,omitempty"`
+	Version         string                      `json:"version,omitempty"`
+	RequestID       string                      `json:"request_id,omitempty"`
+	OperationID     string                      `json:"operation_id,omitempty"`
+	TaskID          string                      `json:"task_id,omitempty"`
+	HistoryID       string                      `json:"history_id,omitempty"`
+	Query           string                      `json:"query,omitempty"`
+	Tag             string                      `json:"tag,omitempty"`
+	Kind            string                      `json:"kind,omitempty"`
+	Status          string                      `json:"status,omitempty"`
+	EventType       string                      `json:"event_type,omitempty"`
+	Page            int                         `json:"page,omitempty"`
+	PageSize        int                         `json:"page_size,omitempty"`
+	From            *time.Time                  `json:"from,omitempty"`
+	To              *time.Time                  `json:"to,omitempty"`
+	Config          *ServiceConfig              `json:"config,omitempty"`
 }
 
 // Unspecified fields in updates keep existing values. No opaque options,

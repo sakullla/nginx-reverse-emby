@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -99,10 +100,10 @@ func TestTelegramStoreBotBindingAndPairingLifecycle(t *testing.T) {
 		CreatedAt:          now.Add(time.Second),
 		UpdatedAt:          now.Add(time.Second),
 	}
-	if err := store.SaveTelegramBotBinding(ctx, b1); err != nil {
+	if err := store.SaveTelegramBotBinding(ctx, b1, nil); err != nil {
 		t.Fatalf("SaveTelegramBotBinding b1 failed: %v", err)
 	}
-	if err := store.SaveTelegramBotBinding(ctx, b2); err != nil {
+	if err := store.SaveTelegramBotBinding(ctx, b2, nil); err != nil {
 		t.Fatalf("SaveTelegramBotBinding b2 failed: %v", err)
 	}
 	byChat, found, err := store.GetTelegramBotBindingByChat(ctx, "tgbot_1", "123456")
@@ -176,16 +177,20 @@ func TestTelegramStoreBotBindingAndPairingLifecycle(t *testing.T) {
 	}
 
 	// A stale or misdirected approval does not consume the pending claim.
-	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, b1, now); err != nil || ok {
+	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, b1, nil, now); err != nil || ok {
 		t.Fatalf("approval for different chat: ok=%v err=%v", ok, err)
 	}
 	approved := b1
 	approved.ID = "tgb_3"
 	approved.ChatID = claimed.ClaimedChatID
-	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, approved, activeCode.ExpiresAt); err != nil || ok {
+	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, approved, nil, activeCode.ExpiresAt); err != nil || ok {
 		t.Fatalf("expired approval: ok=%v err=%v", ok, err)
 	}
-	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, approved, now); err != nil || !ok {
+	// An approval racing with a revoke must roll back consumption of the code.
+	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, approved, &approved, now); ok || !errors.Is(err, ErrTelegramBindingChanged) {
+		t.Fatalf("stale authorization restored: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.ApproveTelegramPairing(ctx, activeCode.Code, approved, nil, now); err != nil || !ok {
 		t.Fatalf("approval failed: ok=%v err=%v", ok, err)
 	}
 	if got, found, err := store.GetTelegramBotBindingByChat(ctx, approved.BotID, approved.ChatID); err != nil || !found || got.ID != approved.ID {

@@ -204,8 +204,11 @@ func (s *GormStore) GetTelegramBotBindingByChat(ctx context.Context, botID, chat
 	return row, true, nil
 }
 
-// SaveTelegramBotBinding upserts a whitelist binding row.
-func (s *GormStore) SaveTelegramBotBinding(ctx context.Context, row TelegramBotBindingRow) error {
+var ErrTelegramBindingChanged = errors.New("telegram chat authorization changed")
+
+// SaveTelegramBotBinding creates a new authorization or changes the one
+// inspected by the caller. A concurrent revoke must never recreate a grant.
+func (s *GormStore) SaveTelegramBotBinding(ctx context.Context, row TelegramBotBindingRow, previous *TelegramBotBindingRow) error {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = now
@@ -230,29 +233,34 @@ func (s *GormStore) SaveTelegramBotBinding(ctx context.Context, row TelegramBotB
 		row.ResourceGroupsJSON = "[]"
 	}
 	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
-		return saveTelegramBotBinding(tx, row)
+		return saveTelegramBotBinding(tx, row, previous)
 	})
 }
 
-func saveTelegramBotBinding(tx *gorm.DB, row TelegramBotBindingRow) error {
-	return tx.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "id"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"chat_id":               row.ChatID,
-			"chat_type":             row.ChatType,
-			"chat_title":            row.ChatTitle,
-			"allowed_user_ids_json": row.AllowedUserIDsJSON,
-			"role":                  row.Role,
-			"resource_groups_json":  row.ResourceGroupsJSON,
-			"issuer_id":             row.IssuerID,
-			"enabled":               row.Enabled,
-			"updated_at":            row.UpdatedAt,
-		}),
-	}).Create(&row).Error
+func saveTelegramBotBinding(tx *gorm.DB, row TelegramBotBindingRow, previous *TelegramBotBindingRow) error {
+	var result *gorm.DB
+	if previous == nil {
+		result = tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	} else {
+		if previous.ID != row.ID || previous.BotID != row.BotID || previous.ChatID != row.ChatID {
+			return ErrTelegramBindingChanged
+		}
+		result = tx.Model(&TelegramBotBindingRow{}).
+			Where("id = ? AND bot_id = ? AND chat_id = ? AND updated_at = ?", row.ID, row.BotID, row.ChatID, previous.UpdatedAt).
+			Where("resource_groups_json = ? AND allowed_user_ids_json = ? AND role = ? AND issuer_id = ? AND enabled = ?", previous.ResourceGroupsJSON, previous.AllowedUserIDsJSON, previous.Role, previous.IssuerID, previous.Enabled).
+			Select("chat_type", "chat_title", "allowed_user_ids_json", "role", "resource_groups_json", "issuer_id", "enabled", "updated_at").UpdateColumns(&row)
+	}
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrTelegramBindingChanged
+	}
+	return nil
 }
 
 // ApproveTelegramPairing consumes the claim and grants access atomically.
-func (s *GormStore) ApproveTelegramPairing(ctx context.Context, code string, row TelegramBotBindingRow, now time.Time) (bool, error) {
+func (s *GormStore) ApproveTelegramPairing(ctx context.Context, code string, row TelegramBotBindingRow, previous *TelegramBotBindingRow, now time.Time) (bool, error) {
 	approved := false
 	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&TelegramPairingCodeRow{}).
@@ -261,7 +269,7 @@ func (s *GormStore) ApproveTelegramPairing(ctx context.Context, code string, row
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
-		if err := saveTelegramBotBinding(tx, row); err != nil {
+		if err := saveTelegramBotBinding(tx, row, previous); err != nil {
 			return err
 		}
 		approved = true

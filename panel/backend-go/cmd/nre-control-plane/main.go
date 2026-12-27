@@ -1150,6 +1150,7 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	}
 
 	alertSvc = service.NewAlertService(serviceStore, secretVault, service.AlertServiceOptions{
+		Timezone:     cfg.Timezone,
 		Agents:       agentSvc,
 		Certificates: certSvc,
 		PKI:          pkiProxy,
@@ -1227,6 +1228,7 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	})
 	serviceReconciler = service.NewServiceReconciler(serviceCenter, serviceReconcileInterval, logger.Printf)
 	telegramSvc = service.NewTelegramBotService(serviceStore, secretVault, service.TelegramBotServiceOptions{
+		Timezone:      cfg.Timezone,
 		AccessManager: accessManager,
 		AuditStore:    serviceStore,
 		Services:      serviceCenter,

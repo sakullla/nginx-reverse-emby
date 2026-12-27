@@ -115,11 +115,12 @@ type LifecycleEvent struct {
 }
 
 type Server struct {
-	db        *gorm.DB
-	backend   Backend
-	transport http.Handler
-	mu        sync.Mutex
-	limits    map[string]*usage
+	db             *gorm.DB
+	backend        Backend
+	transport      http.Handler
+	proxyTransport http.Handler
+	mu             sync.Mutex
+	limits         map[string]*usage
 	// TrustedHTTPS may attest TLS termination by a configured trusted proxy.
 	// A forwarded header alone is never sufficient.
 	TrustedHTTPS func(*http.Request) bool
@@ -139,7 +140,8 @@ func New(db *gorm.DB, backend Backend) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{db: db, backend: backend, limits: make(map[string]*usage)}
-	s.transport = s.handler()
+	s.transport = s.handler(false)
+	s.proxyTransport = s.handler(true)
 	return s, nil
 }
 

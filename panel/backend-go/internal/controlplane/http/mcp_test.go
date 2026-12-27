@@ -2,8 +2,10 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,7 +101,7 @@ func TestMCPAuditAndRecoveryFailure(t *testing.T) {
 	limited := grant
 	limited.Actions = []string{m.Create}
 	writer, _ := connectMCP(t, h, limited)
-	args := map[string]any{"request_id": "mutation", "config": map[string]any{"kind": "web", "name": "original", "entry_agent_id": "edge", "frontend_url": "http://fault.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}}
+	args := map[string]any{"operation": "service_create", "request_id": "mutation", "config": map[string]any{"kind": "web", "name": "original", "entry_agent_id": "edge", "frontend_url": "http://fault.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}}
 	db, err := sql.Open("sqlite", root+"/panel.db?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
@@ -111,25 +114,25 @@ func TestMCPAuditAndRecoveryFailure(t *testing.T) {
 		}
 	}
 	exec("CREATE TRIGGER simulate_disconnect BEFORE UPDATE ON mcp_receipts BEGIN SELECT RAISE(ABORT,'lost response'); END")
-	callMCP(t, writer, "service_create", args, "result_unknown")
+	callMCP(t, writer, "apply", args, "result_unknown")
 	exec("DROP TRIGGER simulate_disconnect")
 	result := callMCP(t, writer, "operation_get", map[string]any{"request_id": "mutation"}, "")
 	if result.ServiceID <= 0 || result.OperationID == "" || result.Version == "" {
 		t.Fatal("missing committed operation", result)
 	}
-	if replay := callMCP(t, writer, "service_create", args, ""); !replay.Replayed || replay.ServiceID != result.ServiceID {
+	if replay := callMCP(t, writer, "apply", args, ""); !replay.Replayed || replay.ServiceID != result.ServiceID {
 		t.Fatal("duplicate")
 	}
-	update := map[string]any{"service_id": result.ServiceID, "version": result.Version, "request_id": "edit", "config": map[string]any{"name": "blocked"}}
+	update := map[string]any{"operation": "service_update", "service_id": result.ServiceID, "version": result.Version, "request_id": "edit", "config": map[string]any{"name": "blocked"}}
 	exec("CREATE TRIGGER deny_audit BEFORE INSERT ON mcp_audit BEGIN SELECT RAISE(ABORT,'no audit'); END")
-	callMCP(t, c, "service_update", update, "unavailable")
+	callMCP(t, c, "apply", update, "unavailable")
 	exec("DROP TRIGGER deny_audit")
 	exec("CREATE TRIGGER deny_commit BEFORE INSERT ON mcp_audit WHEN NEW.status='committed' BEGIN SELECT RAISE(ABORT,'audit unavailable at commit'); END")
-	callMCP(t, c, "service_update", update, "unavailable")
+	callMCP(t, c, "apply", update, "unavailable")
 	exec("DROP TRIGGER deny_commit")
 	update["request_id"] = "history"
 	exec("CREATE TRIGGER deny_history BEFORE INSERT ON service_history BEGIN SELECT RAISE(ABORT,'no recovery'); END")
-	callMCP(t, c, "service_update", update, "unavailable")
+	callMCP(t, c, "apply", update, "unavailable")
 	current, found, err := store.GetService(t.Context(), result.ServiceID)
 	if err != nil || !found || current.Name != "original" || current.ConfigVersion != result.Version {
 		t.Fatal("mutation persisted without recovery")
@@ -197,6 +200,7 @@ func TestMCPServiceLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	agent.Name = "华东入口"
 	agent.CapabilitiesJSON = `["http_rules","l4","service_snapshot_v2","scoped_diagnosis_v1"]`
 	if err := h.store.SaveAgent(t.Context(), agent); err != nil {
 		t.Fatal(err)
@@ -206,65 +210,76 @@ func TestMCPServiceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := map[string]any{"kind": "web", "name": "Shared", "entry_agent_id": "edge-v", "frontend_url": "http://a.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}
-	preview := callMCP(t, c, "service_preview", map[string]any{"config": cfg}, "")
+	preview := callMCP(t, c, "preview", map[string]any{"operation": "service_create", "config": cfg}, "")
 	if preview.Data["plan_token"] == nil {
 		t.Fatal("missing preview binding")
 	}
-	callMCP(t, c, "service_create", map[string]any{"config": cfg, "plan_token": "stale", "request_id": "old"}, "conflict")
+	callMCP(t, c, "apply", map[string]any{"operation": "service_create", "config": cfg, "plan_token": "stale", "request_id": "old"}, "conflict")
 	if len(session.sent()) != 0 {
 		t.Fatal("preview probed")
 	}
-	args := map[string]any{"config": cfg, "request_id": "create-a", "plan_token": preview.Data["plan_token"]}
-	created := callMCP(t, c, "service_create", args, "")
+	args := map[string]any{"operation": "service_create", "config": cfg, "request_id": "create-a", "plan_token": preview.Data["plan_token"]}
+	created := callMCP(t, c, "apply", args, "")
 	if created.ServiceID <= 0 || created.Version == "" || created.OperationID == "" {
 		t.Fatalf("missing change %+v", created)
 	}
-	replay := callMCP(t, c, "service_create", args, "")
+	replay := callMCP(t, c, "apply", args, "")
 	if !replay.Replayed || replay.ServiceID != created.ServiceID {
 		t.Fatal("duplicate publication")
 	}
 	cfg["name"] = "different"
-	callMCP(t, c, "service_create", args, "conflict")
+	callMCP(t, c, "apply", args, "conflict")
 	id := created.ServiceID
 	callMCP(t, c, "operation_get", map[string]any{"request_id": "create-a"}, "")
-	update := map[string]any{"service_id": id, "version": created.Version, "request_id": "edit-a", "config": map[string]any{"name": "Edited", "backends": []any{map[string]any{"url": "http://127.0.0.1:8097"}}}}
-	changed := callMCP(t, c, "service_update", update, "")
+	update := map[string]any{"operation": "service_update", "service_id": id, "version": created.Version, "request_id": "edit-a", "config": map[string]any{"name": "Edited", "backends": []any{map[string]any{"url": "http://127.0.0.1:8097"}}}}
+	callMCP(t, c, "preview", update, "")
+	changed := callMCP(t, c, "apply", update, "")
 	if changed.Version == created.Version {
 		t.Fatal("stale version")
 	}
 	update["request_id"] = "stale-a"
-	callMCP(t, c, "service_update", update, "conflict")
-	history := callMCP(t, c, "service_history", map[string]any{"service_id": id}, "")
+	callMCP(t, c, "apply", update, "conflict")
+	history := callMCP(t, c, "services", map[string]any{"operation": "history", "service_id": id}, "")
 	if history.Data["total"].(float64) < 2 {
 		t.Fatal("missing prior change")
 	}
-	restored := callMCP(t, c, "service_restore", map[string]any{"service_id": id, "version": changed.Version, "history_id": created.Version, "request_id": "restore-a"}, "")
+	if raw, _ := json.Marshal(history.Data["items"]); !strings.Contains(string(raw), `"agent_name":"华东入口"`) {
+		t.Fatal("missing node name in service history")
+	}
+	restore := map[string]any{"operation": "service_restore", "service_id": id, "version": changed.Version, "history_id": created.Version, "request_id": "restore-a"}
+	callMCP(t, c, "preview", restore, "")
+	restored := callMCP(t, c, "apply", restore, "")
 	if restored.Version == changed.Version {
 		t.Fatal("no new version on restore")
 	}
-	check := callMCP(t, c, "service_preview", map[string]any{"action": "disable", "service_id": id, "version": restored.Version}, "")
+	check := callMCP(t, c, "preview", map[string]any{"operation": "service_disable", "service_id": id, "version": restored.Version}, "")
 	if check.Data["connection_impact"] != true {
 		t.Fatal("missing impact")
 	}
-	disabled := callMCP(t, c, "service_disable", map[string]any{"service_id": id, "version": restored.Version, "request_id": "disable-a", "plan_token": check.Data["plan_token"]}, "")
-	callMCP(t, c, "service_enable", map[string]any{"service_id": id, "version": disabled.Version, "request_id": "enable-a"}, "")
-	task := callMCP(t, c, "service_diagnose", map[string]any{"service_id": id}, "")
-	callMCP(t, c, "diagnosis_get", map[string]any{"service_id": id, "task_id": task.TaskID}, "")
+	disabled := callMCP(t, c, "apply", map[string]any{"operation": "service_disable", "service_id": id, "version": restored.Version, "request_id": "disable-a", "plan_token": check.Data["plan_token"]}, "")
+	enable := map[string]any{"operation": "service_enable", "service_id": id, "version": disabled.Version, "request_id": "enable-a"}
+	callMCP(t, c, "preview", enable, "")
+	enabled := callMCP(t, c, "apply", enable, "")
+	retry := map[string]any{"operation": "service_retry", "service_id": id, "version": enabled.Version, "request_id": "retry-a"}
+	callMCP(t, c, "preview", retry, "")
+	callMCP(t, c, "apply", retry, "")
+	task := callMCP(t, c, "diagnose", map[string]any{"operation": "service", "service_id": id}, "")
+	callMCP(t, c, "diagnose", map[string]any{"operation": "result", "service_id": id, "task_id": task.TaskID}, "")
 	var other int
 	for i, protocol := range []string{"tcp", "udp", "tcp_udp"} {
 		port := map[string]any{"kind": "port", "entry_agent_id": "edge-v", "listen_port": 19820 + i, "protocol": protocol, "path_mode": "direct", "backends": []any{map[string]any{"host": "127.0.0.1", "port": 8096}}}
-		other = callMCP(t, c, "service_create", map[string]any{"config": port, "request_id": "port-" + strconv.Itoa(i)}, "").ServiceID
+		other = callMCP(t, c, "apply", map[string]any{"operation": "service_create", "config": port, "request_id": "port-" + strconv.Itoa(i)}, "").ServiceID
 	}
-	forbidden := map[string]any{"service_id": id, "request_id": "forbidden", "version": restored.Version, "config": map[string]any{"backends": []any{map[string]any{"url": "http://127.0.0.1:9999"}}}}
-	callMCP(t, c, "service_update", forbidden, "permission_denied")
+	forbidden := map[string]any{"operation": "service_update", "service_id": id, "request_id": "forbidden", "version": restored.Version, "config": map[string]any{"backends": []any{map[string]any{"url": "http://127.0.0.1:9999"}}}}
+	callMCP(t, c, "apply", forbidden, "permission_denied")
 	reader, clientID := connectMCP(t, h, m.Grant{Name: "A", ServiceIDs: []int{id}})
-	visible := callMCP(t, reader, "services_list", map[string]any{}, "")
+	visible := callMCP(t, reader, "services", map[string]any{"operation": "list"}, "")
 	if visible.Data["total"] != float64(1) {
 		t.Fatal("unfiltered count", visible.Data["total"])
 	}
-	callMCP(t, reader, "service_get", map[string]any{"service_id": other}, "permission_denied")
+	callMCP(t, reader, "services", map[string]any{"operation": "get", "service_id": other}, "permission_denied")
 	callMCP(t, reader, "operation_get", map[string]any{"request_id": "create-a"}, "permission_denied")
-	callMCP(t, reader, "service_update", forbidden, "permission_denied")
+	callMCP(t, reader, "apply", forbidden, "permission_denied")
 	group2, err := h.store.GetResourceBinding(t.Context(), "agent", "edge-r")
 	if err != nil {
 		t.Fatal(err)
@@ -273,11 +288,37 @@ func TestMCPServiceLifecycle(t *testing.T) {
 	grant.AgentIDs = append(grant.AgentIDs, "edge-r")
 	grant.Actions = append(grant.Actions, m.Cutover)
 	mover, _ := connectMCP(t, h, grant)
-	current := callMCP(t, mover, "service_get", map[string]any{"service_id": id}, "")
-	move := map[string]any{"service_id": id, "version": current.Version, "request_id": "move", "config": map[string]any{"entry_agent_id": "edge-r", "cutover_mode": "parallel"}}
-	moved := callMCP(t, mover, "service_migrate", move, "")
-	callMCP(t, c, "service_get", map[string]any{"service_id": id}, "permission_denied")
-	callMCP(t, mover, "cutover_cancel", map[string]any{"service_id": id, "version": moved.Version, "request_id": "cancel"}, "")
+	current := callMCP(t, mover, "services", map[string]any{"operation": "get", "service_id": id}, "")
+	move := map[string]any{"operation": "service_migrate", "service_id": id, "version": current.Version, "request_id": "move", "config": map[string]any{"entry_agent_id": "edge-r", "cutover_mode": "parallel"}}
+	callMCP(t, mover, "preview", move, "")
+	moved := callMCP(t, mover, "apply", move, "")
+	callMCP(t, c, "services", map[string]any{"operation": "get", "service_id": id}, "permission_denied")
+	cancel := map[string]any{"operation": "cutover_cancel", "service_id": id, "version": moved.Version, "request_id": "cancel"}
+	callMCP(t, mover, "preview", cancel, "")
+	cancelled := callMCP(t, mover, "apply", cancel, "")
+	move["request_id"], move["version"] = "move-again", cancelled.Version
+	moved = callMCP(t, mover, "apply", move, "")
+	// Simulate the destination heartbeat after it applies the new entry.
+	target, found, err := h.store.GetAgent(t.Context(), "edge-r")
+	if err != nil || !found {
+		t.Fatalf("missing target revision: %v", err)
+	}
+	stored, found, err := h.store.GetService(t.Context(), id)
+	if err != nil || !found || stored.EntryAgentID != "edge-r" {
+		t.Fatalf("missing migrated service: %v", err)
+	}
+	target.DesiredRevision = stored.Revision
+	target.LastApplyRevision, target.CurrentRevision = target.DesiredRevision, target.DesiredRevision
+	target.LastApplyStatus = "success"
+	if err := h.store.SaveAgent(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	service.DefaultInvalidationBus().Invalidate()
+	complete := callMCP(t, mover, "preview", map[string]any{"operation": "cutover_complete", "service_id": id, "version": moved.Version}, "")
+	callMCP(t, mover, "apply", map[string]any{"operation": "cutover_complete", "service_id": id, "version": moved.Version, "request_id": "finish", "plan_token": complete.Data["plan_token"]}, "")
+	if got := callMCP(t, mover, "services", map[string]any{"operation": "get", "service_id": id}, ""); got.Data["entry_agent_id"] != "edge-r" {
+		t.Fatal("new entry not retained")
+	}
 	if status, _ := h.do("POST", "/api/mcp/clients/"+clientID+"/revoke", nil, nil); status != 200 {
 		t.Fatal(status)
 	}
@@ -384,7 +425,7 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	for _, row := range []storage.AgentRow{
 		{
 			ID: "edge-v", Name: "Visible Edge", AgentURL: "https://admin:pass@edge-v.internal:9443",
-			OutboundProxyURL: "http://proxy.internal:3128", Version: "1.2.3", Platform: "linux-amd64",
+			OutboundProxyURL: "http://proxy.internal:3128", Version: "1.2.3", DesiredVersion: "1.2.4", Platform: "linux-amd64",
 			Mode: "pull", DesiredRevision: 5, CurrentRevision: 5, LastApplyStatus: "applied",
 			LastApplyMessage: "secret-apply-message-marked", LastSeenAt: now.Format(time.RFC3339),
 			AgentToken: "edge-v-secret-token", CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`,
@@ -539,14 +580,29 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	}
 	h := serviceRouterHarness{t: t, store: store, handler: handler}
 
-	// Verify GET /panel-api/mcp/settings returns sorted 23-tool catalog.
+	// Settings report the complete catalog and versions supported by the SDK.
 	status, settingsData := h.do("GET", "/panel-api/mcp/settings", nil, nil)
 	if status != 200 {
 		t.Fatalf("GET settings: %d %v", status, settingsData)
 	}
-	toolsList, ok := settingsData["tools"].([]any)
-	if !ok || len(toolsList) != 23 {
-		t.Fatalf("expected 23 tools in GET /mcp/settings, got %#v", settingsData["tools"])
+	var tools []m.ToolSummary
+	rawTools, err := json.Marshal(settingsData["tools"])
+	if err != nil || json.Unmarshal(rawTools, &tools) != nil {
+		t.Fatal("invalid settings tool catalog")
+	}
+	settingsCatalog := map[string][]string{}
+	for _, tool := range tools {
+		if _, exists := settingsCatalog[tool.Name]; exists {
+			t.Fatalf("duplicate tool %s in settings", tool.Name)
+		}
+		settingsCatalog[tool.Name] = nil
+		for _, op := range tool.Operations {
+			settingsCatalog[tool.Name] = append(settingsCatalog[tool.Name], op.Name)
+		}
+	}
+	assertMCPCatalog(t, settingsCatalog, fullMCPCatalog())
+	if versions, ok := settingsData["protocol_versions"].([]any); !ok || !slices.Contains(versions, any("2026-07-28")) {
+		t.Fatal("missing protocol versions")
 	}
 	if status, _ := h.do("PUT", "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
 		t.Fatalf("enable mcp: %d", status)
@@ -555,8 +611,35 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	// 1) Group + Agent scoped read-only client (visibleGroup intersected with AgentIDs=["edge-v"]).
 	scopedClient, _ := connectMCP(t, h, m.Grant{Name: "group-agent-obs", Actions: []string{m.Read}, ResourceGroups: []string{visibleGroup.ID}, AgentIDs: []string{"edge-v"}})
 
+	overview := callMCP(t, scopedClient, "ops_overview", map[string]any{}, "")
+	counts := overview.Data["counts"].(map[string]any)
+	if counts["nodes"] != float64(1) || counts["certificates"] != float64(2) {
+		t.Fatal("incorrect scoped counts", counts)
+	}
+	node := callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "node", "agent_id": "edge-v"}, "")
+	if node.Data["agent_id"] != "edge-v" {
+		t.Fatal("wrong node")
+	}
+	if _, ok := node.Data["package_sync_status"]; !ok || node.Data["version"] != "1.2.3" || node.Data["desired_version"] != "1.2.4" {
+		t.Fatal("missing node package state")
+	}
+	callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "node", "agent_id": "edge-v2"}, "permission_denied")
+	cert := callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "certificate", "certificate_id": 11}, "")
+	if cert.Data["certificate_id"] != float64(11) {
+		t.Fatal("wrong certificate")
+	}
+	for _, id := range []int{13, 14, 15, 16} {
+		callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "certificate", "certificate_id": id}, "permission_denied")
+	}
+	views, _ := json.Marshal([]m.Result{overview, node, cert})
+	for _, hidden := range []string{"edge-v2", "edge-r", "edge-v.internal", "proxy.internal", "secret-apply-message-marked", "ddns-secret-marked", "material_hash", "private_key", "last_error"} {
+		if strings.Contains(string(views), hidden) {
+			t.Errorf("scoped read disclosed %s", hidden)
+		}
+	}
+
 	// nodes_list: sees edge-v only (NOT edge-v2, NOT edge-r), no sensitive fields.
-	nodesRes := callMCP(t, scopedClient, "nodes_list", map[string]any{}, "")
+	nodesRes := callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "nodes"}, "")
 	nodesJSON, _ := json.Marshal(nodesRes)
 	nodesRaw := string(nodesJSON)
 	if nodesRes.Data["total"] != float64(1) || !strings.Contains(nodesRaw, `"agent_id":"edge-v"`) {
@@ -569,7 +652,7 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	}
 
 	// certificates_list: sees cert 11 and 12 only; excludes multi-agent cert 13 (targets edge-v2 outside AgentIDs), hidden (14), and internal relay certs (15, 16); no PEM/private key.
-	certsRes := callMCP(t, scopedClient, "certificates_list", map[string]any{}, "")
+	certsRes := callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "certificates"}, "")
 	certsJSON, _ := json.Marshal(certsRes)
 	certsRaw := string(certsJSON)
 	if certsRes.Data["total"] != float64(2) || !strings.Contains(certsRaw, "app-a.example.com") || !strings.Contains(certsRaw, "app-b.example.com") {
@@ -581,15 +664,15 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 		}
 	}
 	// Filter certificates_list by service_id=101 -> only cert 11.
-	certsSvcA := callMCP(t, scopedClient, "certificates_list", map[string]any{"service_id": 101}, "")
+	certsSvcA := callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "certificates", "service_id": 101}, "")
 	if certsSvcA.Data["total"] != float64(1) {
 		t.Fatalf("expected 1 cert for service 101, got %+v", certsSvcA.Data)
 	}
 	// Unauthorized service_id=103 rejected.
-	callMCP(t, scopedClient, "certificates_list", map[string]any{"service_id": 103}, "permission_denied")
+	callMCP(t, scopedClient, "infrastructure", map[string]any{"operation": "certificates", "service_id": 103}, "permission_denied")
 
 	// alerts_list: sees 101 unhealthy+recovered (current gen), 102, edge-v node.offline, edge-v traffic, cert 11 -> 6 deliveries (excludes edge-v2, edge-r, stale-gen, hidden, internal cert, test, pki).
-	alertsRes := callMCP(t, scopedClient, "alerts_list", map[string]any{}, "")
+	alertsRes := callMCP(t, scopedClient, "notifications", map[string]any{"operation": "alerts"}, "")
 	alertsJSON, _ := json.Marshal(alertsRes)
 	alertsRaw := string(alertsJSON)
 	if alertsRes.Data["total"] != float64(6) {
@@ -632,27 +715,27 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 		t.Fatalf("missing expected alert summary checks: unhealthy=%v recovered=%v redacted=%v raw=%s", sawUnhealthySummary, sawRecoveredSummary, sawRedactedQuery, alertsRaw)
 	}
 	// Filtering alerts_list by service_id=101 returns only alerts affecting App A (101 unhealthy, 101 recovered, edge-v node, edge-v traffic, cert 11 = 5 alerts).
-	alertsSvcA := callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 101}, "")
+	alertsSvcA := callMCP(t, scopedClient, "notifications", map[string]any{"operation": "alerts", "service_id": 101}, "")
 	alertsSvcARaw, _ := json.Marshal(alertsSvcA)
 	if alertsSvcA.Data["total"] != float64(5) || strings.Contains(string(alertsSvcARaw), "App B unhealthy") {
 		t.Fatalf("unexpected alerts_list for service 101: %s", alertsSvcARaw)
 	}
 	// Querying stripped "?tab=diagnostics" suffix does not match service 101 alerts, whereas querying "/services/101" matches both health alerts.
-	if res := callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 101, "query": "tab=diagnostics"}, ""); res.Data["total"] != float64(0) {
+	if res := callMCP(t, scopedClient, "notifications", map[string]any{"operation": "alerts", "service_id": 101, "query": "tab=diagnostics"}, ""); res.Data["total"] != float64(0) {
 		t.Fatalf("expected 0 alerts matching stripped query suffix, got %+v", res.Data)
 	}
-	if res := callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 101, "query": "/services/101"}, ""); res.Data["total"] != float64(2) {
+	if res := callMCP(t, scopedClient, "notifications", map[string]any{"operation": "alerts", "service_id": 101, "query": "/services/101"}, ""); res.Data["total"] != float64(2) {
 		t.Fatalf("expected 2 alerts matching sanitized /services/101 summary, got %+v", res.Data)
 	}
-	callMCP(t, scopedClient, "alerts_list", map[string]any{"service_id": 103}, "permission_denied")
+	callMCP(t, scopedClient, "notifications", map[string]any{"operation": "alerts", "service_id": 103}, "permission_denied")
 
 	// 2) Group-only client sees both edge-v and edge-v2, and cert 13, but never edge-r or internal certs.
 	groupOnly, _ := connectMCP(t, h, m.Grant{Name: "group-only-obs", Actions: []string{m.Read}, ResourceGroups: []string{visibleGroup.ID}})
-	groupNodes := callMCP(t, groupOnly, "nodes_list", map[string]any{}, "")
+	groupNodes := callMCP(t, groupOnly, "infrastructure", map[string]any{"operation": "nodes"}, "")
 	if groupNodes.Data["total"] != float64(2) {
 		t.Fatalf("expected 2 nodes in visible group, got %+v", groupNodes.Data)
 	}
-	groupCerts := callMCP(t, groupOnly, "certificates_list", map[string]any{}, "")
+	groupCerts := callMCP(t, groupOnly, "infrastructure", map[string]any{"operation": "certificates"}, "")
 	if groupCerts.Data["total"] != float64(3) {
 		t.Fatalf("expected 3 public certs in visible group, got %+v", groupCerts.Data)
 	}
@@ -677,33 +760,33 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	}
 	pinnedClient := connectWithToken(h.handler, pinnedToken)
 
-	pinnedNodes := callMCP(t, pinnedClient, "nodes_list", map[string]any{}, "")
+	pinnedNodes := callMCP(t, pinnedClient, "infrastructure", map[string]any{"operation": "nodes"}, "")
 	pinnedNodesRaw, _ := json.Marshal(pinnedNodes)
 	if pinnedNodes.Data["total"] != float64(1) || strings.Contains(string(pinnedNodesRaw), "edge-v2") {
 		t.Fatalf("expected only edge-v for pinned service 101, got %s", pinnedNodesRaw)
 	}
-	pinnedCerts := callMCP(t, pinnedClient, "certificates_list", map[string]any{}, "")
+	pinnedCerts := callMCP(t, pinnedClient, "infrastructure", map[string]any{"operation": "certificates"}, "")
 	pinnedCertsRaw, _ := json.Marshal(pinnedCerts)
 	if pinnedCerts.Data["total"] != float64(1) || !strings.Contains(string(pinnedCertsRaw), "app-a.example.com") || strings.Contains(string(pinnedCertsRaw), "app-b.example.com") {
 		t.Fatalf("pinned client saw unrelated certificate: %s", pinnedCertsRaw)
 	}
-	pinnedAlerts := callMCP(t, pinnedClient, "alerts_list", map[string]any{}, "")
+	pinnedAlerts := callMCP(t, pinnedClient, "notifications", map[string]any{"operation": "alerts"}, "")
 	pinnedAlertsRaw, _ := json.Marshal(pinnedAlerts)
 	if pinnedAlerts.Data["total"] != float64(5) || strings.Contains(string(pinnedAlertsRaw), "App B") {
 		t.Fatalf("pinned client saw unrelated service alert or reference: %s", pinnedAlertsRaw)
 	}
 
 	// Verify filtering and pagination across the 3 new tools.
-	pagedAlerts := callMCP(t, groupOnly, "alerts_list", map[string]any{"status": "failed", "event_type": service.AlertEventBackendUnhealthy, "page": 1, "page_size": 1}, "")
+	pagedAlerts := callMCP(t, groupOnly, "notifications", map[string]any{"operation": "alerts", "status": "failed", "event_type": service.AlertEventBackendUnhealthy, "page": 1, "page_size": 1}, "")
 	if pagedAlerts.Data["total"] != float64(1) {
 		t.Fatalf("expected 1 failed backend alert, got %+v", pagedAlerts.Data)
 	}
-	pagedNodes := callMCP(t, groupOnly, "nodes_list", map[string]any{"tag": "staging", "page": 1, "page_size": 1}, "")
+	pagedNodes := callMCP(t, groupOnly, "infrastructure", map[string]any{"operation": "nodes", "tag": "staging", "page": 1, "page_size": 1}, "")
 	pagedNodesRaw, _ := json.Marshal(pagedNodes)
 	if pagedNodes.Data["total"] != float64(1) || !strings.Contains(string(pagedNodesRaw), `"agent_id":"edge-v2"`) {
 		t.Fatalf("expected edge-v2 for staging tag filter, got %s", pagedNodesRaw)
 	}
-	pagedCerts := callMCP(t, groupOnly, "certificates_list", map[string]any{"tag": "prod", "query": "app-a", "page": 1, "page_size": 1}, "")
+	pagedCerts := callMCP(t, groupOnly, "infrastructure", map[string]any{"operation": "certificates", "tag": "prod", "query": "app-a", "page": 1, "page_size": 1}, "")
 	if pagedCerts.Data["total"] != float64(1) {
 		t.Fatalf("expected 1 cert for prod+app-a filter, got %+v", pagedCerts.Data)
 	}
@@ -732,14 +815,45 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 		t.Cleanup(func() { _ = closer.Close() })
 	}
 	pinnedAfterRestart := connectWithToken(restartedHandler, pinnedToken)
-	if afterNodes := callMCP(t, pinnedAfterRestart, "nodes_list", map[string]any{}, ""); afterNodes.Data["total"] != float64(0) {
+	if afterNodes := callMCP(t, pinnedAfterRestart, "infrastructure", map[string]any{"operation": "nodes"}, ""); afterNodes.Data["total"] != float64(0) {
 		t.Fatalf("pinned client retained node access after service ID reuse: %+v", afterNodes.Data)
 	}
-	if afterCerts := callMCP(t, pinnedAfterRestart, "certificates_list", map[string]any{}, ""); afterCerts.Data["total"] != float64(0) {
+	if afterCerts := callMCP(t, pinnedAfterRestart, "infrastructure", map[string]any{"operation": "certificates"}, ""); afterCerts.Data["total"] != float64(0) {
 		t.Fatalf("pinned client retained cert access after service ID reuse: %+v", afterCerts.Data)
 	}
-	if afterAlerts := callMCP(t, pinnedAfterRestart, "alerts_list", map[string]any{}, ""); afterAlerts.Data["total"] != float64(0) {
+	if afterAlerts := callMCP(t, pinnedAfterRestart, "notifications", map[string]any{"operation": "alerts"}, ""); afterAlerts.Data["total"] != float64(0) {
 		t.Fatalf("pinned client retained alert access after service ID reuse: %+v", afterAlerts.Data)
+	}
+}
+
+type mcpProbeFailure struct {
+	TelegramBotAPI
+	err error
+}
+
+func (p mcpProbeFailure) GetBot(context.Context, string) (service.TelegramBot, error) {
+	return service.TelegramBot{ID: "tgbot_existing", Enabled: true}, nil
+}
+
+func (p mcpProbeFailure) TestBot(context.Context, string) (service.TelegramBotVerifyResult, error) {
+	return service.TelegramBotVerifyResult{Error: "private-provider-message", Hint: "private-address", BotUsername: "private-identity"}, p.err
+}
+
+func TestMCPTelegramProbeFailureRedaction(t *testing.T) {
+	for _, err := range []error{nil, errors.New("private-transport-message"), service.ErrTelegramBotNotFound} {
+		backend := mcpBackend{d: Dependencies{TelegramBotService: mcpProbeFailure{err: err}}}
+		result, callErr := backend.telegramBotTest(t.Context(), m.Call{BotID: "tgbot_existing"})
+		raw, marshalErr := json.Marshal(result)
+		if callErr != nil || marshalErr != nil || result.Data["reachable"] != false || strings.Contains(string(raw), "private-") {
+			t.Fatal("unsafe probe failure")
+		}
+		if err == service.ErrTelegramBotNotFound {
+			if result.Status != "not_found" || result.Data["bot_id"] != nil {
+				t.Fatal("bot disappeared during probe but ID was disclosed")
+			}
+		} else if result.Status != "unreachable" || result.NextStep == "" {
+			t.Fatal("missing actionable failure status")
+		}
 	}
 }
 
@@ -765,9 +879,14 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var rejectNextSend atomic.Bool
 	fakeTG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		method := parts[len(parts)-1]
+		if method == "sendMessage" && rejectNextSend.Swap(false) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "rejected"})
+			return
+		}
 		switch method {
 		case "getMe":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -977,26 +1096,13 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 		t.Fatalf("enable mcp: %d", status)
 	}
 
-	// Read-only client: discovers telegram_bots_list & alert_channels_list, NOT telegram_bot_test.
-	readClient, _ := connectMCP(t, h, m.Grant{Name: "obs-read", Actions: []string{m.Read}, ResourceGroups: []string{visibleGroup.ID}})
-	toolsResp, err := readClient.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	toolNames := make([]string, 0, len(toolsResp.Tools))
-	for _, tl := range toolsResp.Tools {
-		toolNames = append(toolNames, tl.Name)
-	}
-	if !slices.Contains(toolNames, "telegram_bots_list") || !slices.Contains(toolNames, "alert_channels_list") {
-		t.Fatalf("read client missing new read tools: %v", toolNames)
-	}
-	if slices.Contains(toolNames, "telegram_bot_test") {
-		t.Fatalf("read client should not discover telegram_bot_test: %v", toolNames)
-	}
-	callMCP(t, readClient, "telegram_bot_test", map[string]any{"bot_id": activeBot.ID}, "permission_denied")
+	// A read-only client can see bot and channel summaries but cannot run probes.
+	readClient, _ := connectMCP(t, h, m.Grant{Name: "obs-read", Actions: []string{m.Read}, ResourceScope: m.ResourceScopeAll})
+	assertMCPCatalog(t, listMCPOperations(t, readClient), readMCPCatalog())
+	callMCP(t, readClient, "diagnose", map[string]any{"operation": "telegram", "bot_id": activeBot.ID}, "permission_denied")
 
 	// 1) telegram_bots_list with zero secret leakage.
-	botsRes := callMCP(t, readClient, "telegram_bots_list", map[string]any{}, "")
+	botsRes := callMCP(t, readClient, "notifications", map[string]any{"operation": "bots"}, "")
 	botsRawBytes, _ := json.Marshal(botsRes)
 	botsRaw := string(botsRawBytes)
 	if botsRes.Data["total"] != float64(2) || !strings.Contains(botsRaw, `"bot_username":"nre_ops_bot"`) || !strings.Contains(botsRaw, `"binding_count":1`) || !strings.Contains(botsRaw, `"alert_channel_count":1`) {
@@ -1008,13 +1114,13 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 		}
 	}
 	// Filter by mode=polling.
-	pollingOnly := callMCP(t, readClient, "telegram_bots_list", map[string]any{"mode": "polling", "status": "disabled"}, "")
+	pollingOnly := callMCP(t, readClient, "notifications", map[string]any{"operation": "bots", "mode": "polling", "status": "disabled"}, "")
 	if pollingOnly.Data["total"] != float64(1) {
 		t.Fatalf("expected 1 disabled polling bot, got %+v", pollingOnly.Data)
 	}
 
 	// 2) alert_channels_list with zero secret leakage.
-	chRes := callMCP(t, readClient, "alert_channels_list", map[string]any{}, "")
+	chRes := callMCP(t, readClient, "notifications", map[string]any{"operation": "channels"}, "")
 	chRawBytes, _ := json.Marshal(chRes)
 	chRaw := string(chRawBytes)
 	if chRes.Data["total"] != float64(3) || !strings.Contains(chRaw, `"uses_managed_bot":true`) || !strings.Contains(chRaw, `"target_summary":"chat:**6655"`) || !strings.Contains(chRaw, `"target_summary":"https://hooks.example.com"`) || !strings.Contains(chRaw, `"target_summary":"smtp.example.com:587"`) || !strings.Contains(chRaw, `"delivery_health":"healthy"`) {
@@ -1025,28 +1131,39 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 			t.Fatalf("alert_channels_list leaked %q: %s", secret, chRaw)
 		}
 	}
-	tgOnlyCh := callMCP(t, readClient, "alert_channels_list", map[string]any{"channel_type": "telegram", "status": "enabled"}, "")
+	tgOnlyCh := callMCP(t, readClient, "notifications", map[string]any{"operation": "channels", "channel_type": "telegram", "status": "enabled"}, "")
 	if tgOnlyCh.Data["total"] != float64(1) {
 		t.Fatalf("expected 1 enabled telegram channel, got %+v", tgOnlyCh.Data)
 	}
 
-	// 3) alerts_list exposes visible mcp.service_changed (201) + mcp.client_revoked + mcp.client_rotated, hides hidden service 202.
-	alertsRes := callMCP(t, readClient, "alerts_list", map[string]any{}, "")
+	// 3) Full access includes client lifecycle notifications. A group grant
+	// can only read service changes in that group.
+	alertsRes := callMCP(t, readClient, "notifications", map[string]any{"operation": "alerts"}, "")
 	alertsRawBytes, _ := json.Marshal(alertsRes)
 	alertsRaw := string(alertsRawBytes)
-	if alertsRes.Data["total"] != float64(3) || !strings.Contains(alertsRaw, "VisibleSvc") || !strings.Contains(alertsRaw, "cli_revoked_1") || !strings.Contains(alertsRaw, "cli_rotated_1") || strings.Contains(alertsRaw, "HiddenSvc") {
+	if !strings.Contains(alertsRaw, "VisibleSvc") || !strings.Contains(alertsRaw, "cli_revoked_1") || !strings.Contains(alertsRaw, "cli_rotated_1") {
 		t.Fatalf("unexpected alerts_list mcp.* projection: %s", alertsRaw)
 	}
+	groupClient, _ := connectMCP(t, h, m.Grant{Name: "group", Actions: []string{m.Read, m.Diagnose}, ResourceGroups: []string{visibleGroup.ID}})
+	groupAlerts := callMCP(t, groupClient, "notifications", map[string]any{"operation": "alerts"}, "")
+	visible, _ := json.Marshal(groupAlerts)
+	if groupAlerts.Data["total"] != float64(1) || !strings.Contains(string(visible), "VisibleSvc") || strings.Contains(string(visible), "HiddenSvc") {
+		t.Fatal("invalid group visibility")
+	}
+	callMCP(t, groupClient, "diagnose", map[string]any{"operation": "telegram", "bot_id": activeBot.ID}, "permission_denied")
 	// Strictly service-pinned client (ServiceIDs=[201]) sees only service 201 mcp.service_changed, NOT global client lifecycle alerts.
 	pinnedClient, _ := connectMCP(t, h, m.Grant{Name: "svc201-only", Actions: []string{m.Read}, ServiceIDs: []int{201}})
-	pinnedAlerts := callMCP(t, pinnedClient, "alerts_list", map[string]any{}, "")
+	pinnedAlerts := callMCP(t, pinnedClient, "notifications", map[string]any{"operation": "alerts"}, "")
 	if pinnedAlerts.Data["total"] != float64(1) {
 		t.Fatalf("expected 1 alert for service-pinned client, got %+v", pinnedAlerts.Data)
 	}
 
 	// 4) telegram_bot_test with diagnose permission: reachable / disabled / not_found + audit recorded.
-	diagClient, diagClientID := connectMCP(t, h, m.Grant{Name: "diag-client", Actions: []string{m.Read, m.Diagnose}, ResourceGroups: []string{visibleGroup.ID}})
-	testOK := callMCP(t, diagClient, "telegram_bot_test", map[string]any{"bot_id": activeBot.ID}, "")
+	diagClient, diagClientID := connectMCP(t, h, m.Grant{Name: "diag-client", Actions: []string{m.Read, m.Diagnose}, ResourceScope: m.ResourceScopeAll})
+	diagCatalog := readMCPCatalog()
+	diagCatalog["diagnose"] = []string{"service", "result", "telegram"}
+	assertMCPCatalog(t, listMCPOperations(t, diagClient), diagCatalog)
+	testOK := callMCP(t, diagClient, "diagnose", map[string]any{"operation": "telegram", "bot_id": activeBot.ID}, "")
 	testOKRawBytes, _ := json.Marshal(testOK)
 	testOKRaw := string(testOKRawBytes)
 	if testOK.Status != "reachable" || testOK.Data["reachable"] != true || testOK.Data["bot_username"] != "nre_ops_bot" {
@@ -1055,13 +1172,17 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 	if strings.Contains(testOKRaw, "SECRET_ACTIVE_BOT_TOKEN_XYZ") {
 		t.Fatalf("telegram_bot_test leaked bot token: %s", testOKRaw)
 	}
-	testDisabled := callMCP(t, diagClient, "telegram_bot_test", map[string]any{"bot_id": disabledBot.ID}, "")
+	testDisabled := callMCP(t, diagClient, "diagnose", map[string]any{"operation": "telegram", "bot_id": disabledBot.ID}, "")
 	if testDisabled.Status != "disabled" || testDisabled.Data["reachable"] != false {
 		t.Fatalf("expected structured disabled status, got %+v", testDisabled)
 	}
-	testMissing := callMCP(t, diagClient, "telegram_bot_test", map[string]any{"bot_id": "tgbot_does_not_exist"}, "")
-	if testMissing.Status != "not_found" || testMissing.Data["reachable"] != false {
-		t.Fatalf("expected structured not_found status, got %+v", testMissing)
+	const mistakenBotID = "123456789:abcDefghi1234567890_AaBbCc"
+	for _, id := range []string{"tgbot_does_not_exist", mistakenBotID} {
+		testMissing := callMCP(t, diagClient, "diagnose", map[string]any{"operation": "telegram", "bot_id": id}, "")
+		raw, err := json.Marshal(testMissing)
+		if err != nil || testMissing.Status != "not_found" || testMissing.Data["reachable"] != false || testMissing.Data["bot_id"] != nil || strings.Contains(string(raw), id) {
+			t.Fatal("missing bot must report not_found without echoing the supplied ID")
+		}
 	}
 
 	// Verify telegram_bot_test calls were recorded in MCP audit.
@@ -1070,8 +1191,45 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 		t.Fatalf("GET mcp audit: %d %v", auditStatus, auditData)
 	}
 	auditBytes, _ := json.Marshal(auditData)
-	if !strings.Contains(string(auditBytes), `"tool":"telegram_bot_test"`) {
-		t.Fatalf("missing telegram_bot_test in MCP audit: %s", auditBytes)
+	if !strings.Contains(string(auditBytes), `"tool":"telegram_bot_test"`) || strings.Contains(string(auditBytes), mistakenBotID) {
+		t.Fatal("missing telegram_bot_test audit or leaked input")
+	}
+	operator, operatorID := connectMCP(t, h, m.Grant{Name: "ops", ResourceScope: m.ResourceScopeAll, Actions: []string{m.Read, m.Preview, m.AlertSend, m.AlertMute, m.TelegramSync}})
+	testNotificationOperations(t, h, operator, operatorID, tgCh.ID, activeBot.ID, func() { rejectNextSend.Store(true) })
+	// Rotate only the linked bot endpoint. Neither an already signed plan
+	// nor a race after the final authorization check may reach that endpoint.
+	guarded, _ := connectMCP(t, h, m.Grant{Name: "delivery-guard", ResourceScope: m.ResourceScopeAll, Actions: []string{m.Read, m.Preview, m.AlertSend, m.TelegramSync}})
+	send := previewOps(t, guarded, "alert_channel_test", "stale-send", map[string]any{"channel_id": tgCh.ID})
+	syncPlan := previewOps(t, guarded, "telegram_bot_sync", "stale-sync", map[string]any{"bot_id": activeBot.ID})
+	_, chSnapshot, err := alertSvc.PreviewChannel(ctx, tgCh.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, botSnapshot, err := tgSvc.PreviewBotSync(ctx, activeBot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); w.WriteHeader(500) }))
+	defer other.Close()
+	row, found, err := store.GetTelegramBot(ctx, activeBot.ID)
+	if err != nil || !found {
+		t.Fatal("missing bot")
+	}
+	row.APIBaseURL = other.URL
+	if err := store.SaveTelegramBot(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	callMCP(t, guarded, "apply", send, "conflict")
+	callMCP(t, guarded, "apply", syncPlan, "conflict")
+	if _, err := alertSvc.TestChannel(service.WithExpectedNotification(ctx, chSnapshot), tgCh.ID); err != service.ErrConflict {
+		t.Fatalf("channel dispatch accepted changed bot: %v", err)
+	}
+	if _, err := tgSvc.SyncBotCommands(service.WithExpectedNotification(ctx, botSnapshot), activeBot.ID); err != service.ErrConflict {
+		t.Fatalf("sync accepted changed bot: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("unexpected request to unreviewed bot endpoint")
 	}
 }
 
@@ -1093,14 +1251,33 @@ func TestMCPDynamicScopeLifecycle(t *testing.T) {
 	}
 	grant := m.Grant{Name: "Codex", ResourceScope: m.ResourceScopeAll, Actions: allowed}
 	c, id := connectMCP(t, h, grant)
+	assertMCPCatalog(t, listMCPOperations(t, c), fullMCPCatalog())
 	cfg := map[string]any{"kind": "web", "entry_agent_id": "edge-v", "name": "Dynamic", "frontend_url": "http://dynamic.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}
-	preview := callMCP(t, c, "service_preview", map[string]any{"config": cfg}, "")
-	created := callMCP(t, c, "service_create", map[string]any{"config": cfg, "request_id": "dynamic-new", "plan_token": preview.Data["plan_token"]}, "")
-	callMCP(t, c, "service_get", map[string]any{"service_id": created.ServiceID}, "")
-	args := map[string]any{"service_id": created.ServiceID, "version": created.Version, "request_id": "dynamic-edit", "config": map[string]any{"name": "Edited"}}
-	updated := callMCP(t, c, "service_update", args, "")
+	preview := callMCP(t, c, "preview", map[string]any{"operation": "service_create", "config": cfg}, "")
+	created := callMCP(t, c, "apply", map[string]any{"operation": "service_create", "config": cfg, "request_id": "dynamic-new", "plan_token": preview.Data["plan_token"]}, "")
+	callMCP(t, c, "services", map[string]any{"operation": "get", "service_id": created.ServiceID}, "")
+	args := map[string]any{"operation": "service_update", "service_id": created.ServiceID, "version": created.Version, "request_id": "dynamic-edit", "config": map[string]any{"name": "Edited"}}
+	updated := callMCP(t, c, "apply", args, "")
+	const mistakenVersion = "123456789:abcDefghi1234567890_AaBbCc"
+	args["version"], args["request_id"] = mistakenVersion, "bad-version"
+	rejected := callMCP(t, c, "apply", args, "conflict")
+	auditStatus, audit := h.do("GET", "/panel-api/mcp/audit?client_id="+id, nil, nil)
+	raw, err := json.Marshal([]any{rejected, audit})
+	if err != nil || auditStatus != 200 || strings.Contains(string(raw), mistakenVersion) {
+		t.Fatal("version input leaked in conflict response or audit")
+	}
+	foundUpdate := false
+	for _, entry := range audit["items"].([]any) {
+		event := entry.(map[string]any)
+		if event["status"] == "committed" && event["tool"] == "service_update" && event["before"] == created.Version && event["after"] == updated.Version {
+			foundUpdate = true
+		}
+	}
+	if !foundUpdate {
+		t.Fatal("missing verified version transition on committed update")
+	}
 	cfg["frontend_url"] = "http://second.example.com"
-	other := callMCP(t, c, "service_create", map[string]any{"config": cfg, "request_id": "second"}, "")
+	other := callMCP(t, c, "apply", map[string]any{"operation": "service_create", "config": cfg, "request_id": "second"}, "")
 	narrow := m.Grant{Name: "Codex", ResourceScope: m.ResourceScopeSelected, Actions: []string{m.Read}, ServiceIDs: []int{created.ServiceID}, AgentIDs: []string{"edge-v"}}
 	path := "/panel-api/mcp/clients/" + id
 	if status, _ := h.do("PATCH", path, narrow, nil); status != 200 {
@@ -1109,13 +1286,25 @@ func TestMCPDynamicScopeLifecycle(t *testing.T) {
 	if status, _ := h.do("PATCH", path, grant, nil); status != 403 {
 		t.Fatal("widen", status)
 	}
-	callMCP(t, c, "service_get", map[string]any{"service_id": other.ServiceID}, "permission_denied")
+	scoped := readMCPCatalog()
+	scoped["notifications"] = []string{"alerts"}
+	assertMCPCatalog(t, listMCPOperations(t, c), scoped)
+	for _, op := range []string{"bots", "channels", "mute"} {
+		callMCP(t, c, "notifications", map[string]any{"operation": op}, "permission_denied")
+	}
+	overview := callMCP(t, c, "ops_overview", map[string]any{}, "")
+	counts := overview.Data["counts"].(map[string]any)
+	if counts["channels"] != nil || counts["bots"] != nil || overview.Data["muted"] != nil {
+		t.Fatal("global notifications disclosed to a scoped client")
+	}
+	callMCP(t, c, "services", map[string]any{"operation": "logs", "service_id": created.ServiceID, "from": "2025-01-01T00:00:00Z", "to": "2025-01-01T01:00:00Z"}, "permission_denied")
+	callMCP(t, c, "services", map[string]any{"operation": "get", "service_id": other.ServiceID}, "permission_denied")
 	callMCP(t, c, "operation_get", map[string]any{"request_id": "second"}, "permission_denied")
 	callMCP(t, c, "operation_get", map[string]any{"request_id": "dynamic-new"}, "")
 	args["request_id"] = "denied-edit"
 	args["version"] = updated.Version
-	callMCP(t, c, "service_update", args, "permission_denied")
-	callMCP(t, c, "service_get", map[string]any{"service_id": created.ServiceID}, "")
+	callMCP(t, c, "apply", args, "permission_denied")
+	callMCP(t, c, "services", map[string]any{"operation": "get", "service_id": created.ServiceID}, "")
 	if status, _ := h.do("POST", path+"/revoke", nil, nil); status != 200 {
 		t.Fatal("revoke", status)
 	}

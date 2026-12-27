@@ -172,20 +172,9 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 	}
 	result := make([]service.ManagedCertificate, 0, len(items))
 	for _, item := range items {
-		visible, err := access.visible("certificate", strconv.Itoa(item.ID))
+		visible, err := access.certificateVisible(item)
 		if err != nil {
 			return nil, err
-		}
-		if visible {
-			for _, agentID := range item.TargetAgentIDs {
-				visible, err = access.visible("agent", agentID)
-				if err != nil {
-					return nil, err
-				}
-				if !visible {
-					break
-				}
-			}
 		}
 		if visible {
 			if item.UsedByServices != nil {
@@ -202,6 +191,18 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 		}
 	}
 	return result, nil
+}
+
+func (a *listAccess) certificateVisible(cert service.ManagedCertificate) (bool, error) {
+	if ok, err := a.visible("certificate", strconv.Itoa(cert.ID)); err != nil || !ok {
+		return false, err
+	}
+	for _, id := range cert.TargetAgentIDs {
+		if ok, err := a.visible("agent", id); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // serviceReferenceVisible reports whether the caller may see the referenced
@@ -270,32 +271,174 @@ func (d Dependencies) withVisibleTrafficServices(ctx context.Context) (context.C
 	return service.WithVisibleTrafficServices(ctx, ids), nil
 }
 
-// filterAlertDeliveryServices keeps, in each delivery, only the affected
-// services the caller may see.
-func (d Dependencies) filterAlertDeliveryServices(ctx context.Context, deliveries []service.AlertDelivery) error {
-	if !d.accessFilteringActive(ctx) {
-		return nil
+func serviceAlert(event string) bool {
+	switch event {
+	case service.AlertEventBackendUnhealthy, service.AlertEventBackendRecovered, service.AlertEventMCPServiceChanged:
+		return true
 	}
-	checks := 0
-	for _, delivery := range deliveries {
-		checks += len(delivery.AffectedServices)
-	}
-	access, err := d.listAccess(ctx, checks, serviceAccessKinds...)
+	return false
+}
+
+// Titles and summaries can identify the target even when all service
+// references are hidden. Check the target first, then prune the references.
+type alertAccess struct {
+	*listAccess
+	certificates CertificateService
+	visibleCerts map[string]bool
+	agents       AgentService
+	issuerIDs    map[string]struct{}
+}
+
+// A single alert can involve multiple assigned nodes and services.
+func (d Dependencies) alertAccess(ctx context.Context) (*alertAccess, error) {
+	access, err := d.listAccess(ctx, 2, "agent", "certificate", "http_rule", "l4_rule")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for index := range deliveries {
-		if len(deliveries[index].AffectedServices) == 0 {
-			continue
+	return &alertAccess{listAccess: access, certificates: d.CertificateService, agents: d.AgentService}, nil
+}
+
+func (a *alertAccess) targetVisible(event, target string) (bool, error) {
+	if !a.restricted || a.actor.Has(authz.PermissionAll) {
+		return true, nil
+	}
+	target = strings.TrimSpace(target)
+	switch {
+	case strings.HasPrefix(event, "node."), strings.HasPrefix(event, "traffic."):
+		if target == "" {
+			return false, nil
 		}
-		refs, err := access.serviceReferences(deliveries[index].AffectedServices)
+		return a.visible("agent", target)
+	case strings.HasPrefix(event, "cert."):
+		if target == "" || a.certificates == nil {
+			return false, nil
+		}
+		// Match the certificate list, including every assigned node. Load
+		// the inventory only once and only if a certificate alert exists.
+		if a.visibleCerts == nil {
+			certs, err := a.certificates.List(a.ctx, "")
+			if err != nil {
+				return false, err
+			}
+			a.visibleCerts = make(map[string]bool, len(certs))
+			for _, cert := range certs {
+				ok, err := a.certificateVisible(cert)
+				if err != nil {
+					return false, err
+				}
+				a.visibleCerts[strconv.Itoa(cert.ID)] = ok
+			}
+		}
+		return a.visibleCerts[target], nil
+	case event == service.AlertEventMCPClientRevoked, event == service.AlertEventMCPClientRotated:
+		return a.actor.Has(authz.PermissionSystemAdmin), nil
+	}
+	return true, nil
+}
+
+// A reassignment does not change who issued an earlier certificate. Check
+// existence too: a deleted agent without a binding would inherit the default group.
+func (a *alertAccess) issuerVisible(delivery *service.AlertDelivery) (bool, error) {
+	id, verified := delivery.CertificateIssuer()
+	if !verified || id == "" {
+		return verified, nil
+	}
+	if a.agents == nil {
+		return false, nil
+	}
+	if ok, err := a.visible("agent", id); err != nil || !ok {
+		return false, err
+	}
+	if a.issuerIDs == nil {
+		agents, err := a.agents.List(a.ctx)
 		if err != nil {
-			return err
+			return false, err
+		}
+		a.issuerIDs = make(map[string]struct{}, len(agents))
+		for _, agent := range agents {
+			a.issuerIDs[agent.ID] = struct{}{}
+		}
+	}
+	_, found := a.issuerIDs[id]
+	return found, nil
+}
+
+func (a *alertAccess) filter(delivery *service.AlertDelivery) (bool, error) {
+	if !a.restricted {
+		return true, nil
+	}
+	if ok, err := a.targetVisible(delivery.EventType, delivery.TargetID); err != nil || !ok {
+		return false, err
+	}
+	if !a.actor.Has(authz.PermissionAll) {
+		if ok, err := a.issuerVisible(delivery); err != nil || !ok {
+			return false, err
+		}
+	}
+	if len(delivery.AffectedServices) > 0 {
+		refs, err := a.serviceReferences(delivery.AffectedServices)
+		if err != nil {
+			return false, err
 		}
 		if len(refs) == 0 {
 			refs = nil
 		}
-		deliveries[index].AffectedServices = refs
+		delivery.AffectedServices = refs
+	}
+	return !serviceAlert(delivery.EventType) || len(delivery.AffectedServices) > 0, nil
+}
+
+func (d Dependencies) filterAlertDelivery(ctx context.Context, item *service.AlertDelivery) error {
+	access, err := d.alertAccess(ctx)
+	if err != nil {
+		return err
+	}
+	ok, err := access.filter(item)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return authz.ErrForbidden
+	}
+	return nil
+}
+
+// A channel remains visible when its latest delivery is outside the grant.
+func (d Dependencies) filterChannelDeliveries(ctx context.Context, channels []service.AlertChannel) error {
+	if !d.accessFilteringActive(ctx) {
+		return nil
+	}
+	access, err := d.alertAccess(ctx)
+	if err != nil || access.actor.Has(authz.PermissionAll) {
+		return err
+	}
+	for i := range channels {
+		last := channels[i].LastDelivery
+		if last == nil {
+			continue
+		}
+		ok, err := access.targetVisible(last.EventType, last.TargetID)
+		if err != nil {
+			return err
+		}
+		if ok && (serviceAlert(last.EventType) || last.EventType == service.AlertEventCertRenewalFailed) {
+			// The channel summary lacks service references and the original issuer.
+			item, err := d.AlertService.GetDelivery(ctx, last.ID)
+			if errors.Is(err, service.ErrAlertDeliveryNotFound) {
+				channels[i].LastDelivery = nil
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			ok, err = access.filter(&item)
+			if err != nil {
+				return err
+			}
+		}
+		if !ok {
+			channels[i].LastDelivery = nil
+		}
 	}
 	return nil
 }

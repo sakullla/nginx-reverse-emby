@@ -179,12 +179,14 @@ type stubTelegramTasks struct {
 	mu         sync.Mutex
 	result     map[string]any
 	dispatched int
+	ttl        time.Duration
 }
 
 func (t *stubTelegramTasks) CreateAndDispatchContext(_ context.Context, req TaskCreateRequest) (TaskRecord, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.dispatched++
+	t.ttl = req.TTL
 	return TaskRecord{ID: "task_diag_1", AgentID: req.AgentID, Type: req.Type, State: "running"}, nil
 }
 
@@ -206,16 +208,17 @@ type recordedTelegramCall struct {
 type fakeTelegramAPIServer struct {
 	server *httptest.Server
 
-	mu             sync.Mutex
-	calls          []recordedTelegramCall
-	updatesQueue   [][]telegramUpdate
-	getUpdatesErr  *telegramAPIError
-	getMeResp      telegramUser
-	setWebhookURL  string
-	setWebhookSec  string
-	deleteWebhookN int
-	setMyCommandsN int
-	messageSeq     int64
+	mu                  sync.Mutex
+	calls               []recordedTelegramCall
+	updatesQueue        [][]telegramUpdate
+	getUpdatesErr       *telegramAPIError
+	getMeResp           telegramUser
+	setWebhookURL       string
+	setWebhookSec       string
+	deleteWebhookN      int
+	rejectDeleteWebhook bool
+	setMyCommandsN      int
+	messageSeq          int64
 }
 
 func newFakeTelegramAPIServer(t *testing.T) *fakeTelegramAPIServer {
@@ -250,7 +253,12 @@ func newFakeTelegramAPIServer(t *testing.T) *fakeTelegramAPIServer {
 			return
 		case "deleteWebhook":
 			fake.deleteWebhookN++
+			reject := fake.rejectDeleteWebhook
 			fake.mu.Unlock()
+			if reject {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 409, "description": "rejected 903:POLL_SYNC_TOKEN"})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": true})
 			return
 		case "setMyCommands":
@@ -894,6 +902,12 @@ func TestTelegramBotPairingCommandsConfirmationAsyncDiagnoseAndAuthz(t *testing.
 	if !strings.Contains(stringConfigValue(lastEdit.Payload, "text"), "HTTP 200 OK") {
 		t.Fatalf("expected async diagnose result in editMessageText, got %+v", lastEdit.Payload)
 	}
+	taskStub.mu.Lock()
+	ttl := taskStub.ttl
+	taskStub.mu.Unlock()
+	if ttl != 2*time.Second {
+		t.Fatalf("diagnostic task must respect the configured wait budget: %s", ttl)
+	}
 
 	// 6. /mcp -> revoke client via 60s confirmation -> verify expiration on timeout and execution on valid confirm!
 	sendUpdate(telegramUpdate{
@@ -1482,8 +1496,8 @@ func TestTelegramBotAlertsCardMCPFilteringAndPagination(t *testing.T) {
 	}
 	opMsg, _ := fakeAPI.lastCall("sendMessage")
 	opText := stringConfigValue(opMsg.Payload, "text")
-	if !strings.Contains(opText, "第 1/1 页") {
-		t.Fatalf("expected accurate post-filter pagination 1/1, got: %q", opText)
+	if !strings.Contains(opText, "告警投递</b> · 2") || strings.Contains(opText, "下一页") {
+		t.Fatalf("expected two visible deliveries on a single page, got: %q", opText)
 	}
 	if !strings.Contains(opText, "Default Backend Down") || !strings.Contains(opText, "Default MCP Service Changed") {
 		t.Fatalf("expected default group deliveries visible on page 1, got: %q", opText)
@@ -1547,6 +1561,12 @@ func TestTelegramBotSyncCommandsPollingDeletesWebhook(t *testing.T) {
 	}
 	if fakeAPI.countCalls("deleteWebhook") <= beforeDel {
 		t.Fatalf("expected deleteWebhook called during polling-mode SyncBotCommands to clear 409 conflicts")
+	}
+	fakeAPI.mu.Lock()
+	fakeAPI.rejectDeleteWebhook = true
+	fakeAPI.mu.Unlock()
+	if _, err := svc.SyncBotCommands(ctx, bot.ID); err == nil || strings.Contains(err.Error(), "POLL_SYNC_TOKEN") {
+		t.Fatal("polling sync must surface a redacted webhook deletion failure")
 	}
 }
 

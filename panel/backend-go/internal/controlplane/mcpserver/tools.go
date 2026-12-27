@@ -2,32 +2,35 @@ package mcpserver
 
 import (
 	"encoding/json"
-	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type toolSpec struct {
-	tool      *mcp.Tool
-	validator *jsonschema.Resolved
-	action    string
-	write     bool
-	network   bool
-}
-
-// ToolSummary describes a registered MCP tool for settings introspection.
-type ToolSummary struct {
-	Name        string `json:"name"`
-	Action      string `json:"action"`
-	Write       bool   `json:"write"`
-	Network     bool   `json:"network"`
-	Description string `json:"description"`
+type operationSpec struct {
+	name        string
+	description string
+	input       schema
+	previewOf   string
+	validator   *jsonschema.Resolved
+	action      string
+	write       bool
+	network     bool
 }
 
 type schema = map[string]any
+
+// Preview and execution use the same target schema. Adding a new operation
+// requires a distinct permission and an explicit description of its effects.
+var opsTools = []struct{ name, action, target, description string }{
+	{"node_retry", NodeRetry, "agent_id revision", "Retry the current failed revision on this node. Verify with infrastructure (node)."},
+	{"certificate_renew", CertificateRenew, "certificate_id", "Request renewal of an enabled managed ACME certificate. May consume issuer quota. Check infrastructure (certificate)."},
+	{"alert_channel_test", AlertSend, "channel_id", "Send a real test notification to the configured destination."},
+	{"alert_delivery_retry", AlertSend, "delivery_id", "Resend one failed alert to its configured channel. This can duplicate a notification."},
+	{"alert_mute_set", AlertMute, "duration_seconds", "Mute automatic notifications globally for 1 to 60 minutes. Does not replace an active mute."},
+	{"alert_mute_clear", AlertMute, "", "Clear the active global notification mute. Delivery resumes immediately."},
+	{"telegram_bot_sync", TelegramSync, "bot_id", "Sync the managed bot command menu and restore its configured webhook or polling mode."},
+}
 
 func object(fields schema, required ...string) schema {
 	out := schema{"type": "object", "properties": fields, "additionalProperties": false}
@@ -37,7 +40,7 @@ func object(fields schema, required ...string) schema {
 	return out
 }
 
-func toolCatalog() map[string]toolSpec {
+func operationCatalog() map[string]operationSpec {
 	text := schema{"type": "string", "minLength": 1, "maxLength": 256}
 	id := schema{"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$"}
 	number := schema{"type": "integer", "minimum": 1, "maximum": 65535}
@@ -55,24 +58,23 @@ func toolCatalog() map[string]toolSpec {
 	config["minProperties"] = 1
 	entry := object(schema{"entry_agent_id": id, "cutover_mode": config["properties"].(schema)["cutover_mode"]}, "entry_agent_id", "cutover_mode")
 	properties := schema{
-		"plan_token": text, "action": schema{"type": "string", "enum": []string{"enable", "disable", "retry", "cutover_complete", "cutover_cancel", "restore"}}, "query": text, "kind": kind, "status": id, "event_type": id, "tag": text, "from": text, "to": text,
-		"service_id":   schema{"type": "integer", "minimum": 1},
-		"bot_id":       id,
-		"channel_type": schema{"type": "string", "enum": []string{"webhook", "telegram", "smtp", "bark"}},
-		"mode":         schema{"type": "string", "enum": []string{"polling", "webhook"}},
-		"version":      text, "request_id": id, "operation_id": id, "task_id": id, "history_id": id,
+		"plan_token": text, "query": text, "kind": kind, "status": id, "event_type": id, "tag": text, "from": text, "to": text,
+		"service_id": schema{"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+		"bot_id":     id,
+		"agent_id":   id, "channel_id": id,
+		"revision":         schema{"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+		"delivery_id":      schema{"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+		"certificate_id":   schema{"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+		"duration_seconds": schema{"type": "integer", "minimum": 60, "maximum": 3600},
+		"confirm":          schema{"type": "boolean", "const": true},
+		"channel_type":     schema{"type": "string", "enum": []string{"webhook", "telegram", "smtp", "bark"}},
+		"mode":             schema{"type": "string", "enum": []string{"polling", "webhook"}},
+		"version":          text, "request_id": id, "operation_id": id, "task_id": id, "history_id": id,
 		"config": config, "page": schema{"type": "integer", "minimum": 1, "maximum": 1000000},
 		"page_size": schema{"type": "integer", "minimum": 1, "maximum": 100},
 	}
-	specs := map[string]toolSpec{}
-	add := func(name, action, description, required, optional string, write bool) {
-		if write {
-			optional += " plan_token"
-			required += " request_id"
-			if action != Create {
-				required += " version"
-			}
-		}
+	specs := map[string]operationSpec{}
+	define := func(name, action, description, required, optional, previewOf string, write bool) operationSpec {
 		fields := schema{}
 		for _, key := range strings.Fields(required + " " + optional) {
 			fields[key] = properties[key]
@@ -80,7 +82,7 @@ func toolCatalog() map[string]toolSpec {
 		if name == "service_get" {
 			fields["page_size"] = schema{"type": "integer", "minimum": 1, "maximum": 50}
 		}
-		if name == "service_migrate" {
+		if name == "service_migrate" || previewOf == "service_migrate" {
 			fields["config"] = entry
 		}
 		input := object(fields, strings.Fields(required)...)
@@ -94,17 +96,23 @@ func toolCatalog() map[string]toolSpec {
 			panic(err)
 		}
 		network := write || name == "service_diagnose" || name == "telegram_bot_test"
-		hint := "No network probes or configuration changes."
-		if network {
-			hint = "Dispatches a constrained probe. No configuration changes."
-		}
+		return operationSpec{name: name, action: action, description: description, input: input, validator: resolved, previewOf: previewOf, write: write, network: network}
+	}
+	add := func(name, action, description, required, optional string, write bool) {
 		if write {
-			hint = "Direct change, may contact agents. Retry with the same request_id. Recover service configuration via history, not external effects."
+			if IsOperationsAction(action) {
+				specs["preview:"+name] = define("ops_preview", Preview, description, required+" request_id", optional, name, false)
+				required += " request_id plan_token confirm"
+			} else {
+				specs["preview:"+name] = define("service_preview", Preview, description, required, optional+" request_id version", name, false)
+				optional += " plan_token"
+				required += " request_id"
+				if action != Create {
+					required += " version"
+				}
+			}
 		}
-		specs[name] = toolSpec{action: action, write: write, network: network, validator: resolved, tool: &mcp.Tool{
-			Name: name, Description: fmt.Sprintf("%s Permission: %s. %s", description, action, hint), InputSchema: input,
-			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: !network, DestructiveHint: &write, OpenWorldHint: &network, IdempotentHint: write},
-		}}
+		specs[name] = define(name, action, description, required, optional, "", write)
 	}
 	add("services_list", Read, "Search visible services. Disambiguate names by service_id.", "", "query tag kind status page page_size", false)
 	add("service_get", Read, "Read service version, nodes, certificate, traffic and health. Page through backends and health targets together (default 20, max 50) until backend_count. Target indices are zero-based.", "service_id", "page page_size", false)
@@ -118,7 +126,6 @@ func toolCatalog() map[string]toolSpec {
 	add("service_diagnose", Diagnose, "Diagnose the configured service targets.", "service_id", "", false)
 	add("telegram_bot_test", Diagnose, "Run a read-only getMe connectivity probe for a managed Telegram bot without changing configuration or sending messages.", "bot_id", "", false)
 	add("diagnosis_get", Diagnose, "Read diagnostic status for this service.", "service_id task_id", "", false)
-	add("service_preview", Preview, "Offline preview. Supply config for publish/update, or action and service_id for lifecycle actions. Return plan_token to bind the write to this plan.", "", "config service_id version action history_id", false)
 	add("service_create", Create, "Publish web or port. Include kind, entry_agent_id, backends and frontend_url or protocol/listen_port.", "config", "", true)
 	add("service_update", Update, "Update supplied fields only. Use service_migrate to move the entry.", "service_id config", "", true)
 	add("service_enable", Enable, "Enable an existing service.", "service_id", "", true)
@@ -129,29 +136,25 @@ func toolCatalog() map[string]toolSpec {
 	add("cutover_cancel", Cutover, "Cancel a parallel migration.", "service_id", "", true)
 	add("service_restore", Restore, "Apply an accessible historical configuration as a new change.", "service_id history_id", "", true)
 	add("operation_get", Read, "Look up one of this client's writes by request_id or operation_id (including receipt_id).", "", "operation_id request_id", false)
+	add("ops_overview", Read, "Start here for scoped health, service issues, node sync, certificate expiry, notification failures and next tools. Counts cover visible resources only.", "", "page page_size", false)
+	add("node_get", Read, "Inspect one visible node and its desired revision, apply status and retry evidence.", "agent_id", "", false)
+	add("certificate_get", Read, "Inspect one visible public certificate, renewal state, target nodes and affected services. No key material.", "certificate_id", "", false)
+	add("alert_mute_get", Read, "Check whether automatic notifications are globally muted and when they resume.", "", "", false)
+	for _, op := range opsTools {
+		optional := ""
+		description := op.description
+		if op.name == "certificate_renew" {
+			optional = "agent_id"
+			description += " For local_http01 with multiple targets specify one assigned agent_id. Omit it for master_cf_dns."
+		}
+		add(op.name, op.action, description, op.target, optional, true)
+	}
 	return specs
 }
 
-var catalog = toolCatalog()
+var catalog = operationCatalog()
 
-func toolCatalogSummary() []ToolSummary {
-	items := make([]ToolSummary, 0, len(catalog))
-	for _, spec := range catalog {
-		items = append(items, ToolSummary{
-			Name:        spec.tool.Name,
-			Action:      spec.action,
-			Write:       spec.write,
-			Network:     spec.network,
-			Description: spec.tool.Description,
-		})
-	}
-	slices.SortFunc(items, func(a, b ToolSummary) int {
-		return strings.Compare(a.Name, b.Name)
-	})
-	return items
-}
-
-func (spec toolSpec) parse(raw json.RawMessage) (Call, error) {
+func (spec operationSpec) parse(raw json.RawMessage) (Call, error) {
 	var call Call
 	var obj map[string]any
 	if len(raw) == 0 {
@@ -166,12 +169,10 @@ func (spec toolSpec) parse(raw json.RawMessage) (Call, error) {
 	if err != nil || json.Unmarshal(encoded, &call) != nil {
 		return Call{}, ErrInvalid
 	}
-	call.Tool = spec.tool.Name
+	call.Tool = spec.name
 	call.Action = spec.action
-	if call.Tool == "service_preview" {
-		if (call.Config == nil) == (call.PreviewAction == "") || call.PreviewAction != "" && call.ServiceID == 0 || (call.PreviewAction == "restore") != (call.HistoryID != "") {
-			return Call{}, ErrInvalid
-		}
+	if spec.previewOf != "" {
+		call.Operation = spec.previewOf
 	}
 	if call.Tool == "operation_get" && (call.RequestID == "") == (call.OperationID == "") {
 		return Call{}, ErrInvalid

@@ -451,7 +451,7 @@ func (d Dependencies) handleServiceDiagnose(w http.ResponseWriter, r *http.Reque
 		writeServiceError(w, err)
 		return
 	}
-	request, err := serviceDiagnoseTask(view)
+	request, err := service.ServiceDiagnoseTask(view)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -479,42 +479,6 @@ func (d Dependencies) handleServiceDiagnose(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	writeJSON(w, http.StatusAccepted, payload)
-}
-
-func serviceDiagnoseTask(view service.ServiceView) (service.TaskCreateRequest, error) {
-	if !view.Enabled {
-		return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("service is disabled"))
-	}
-	if view.Status == service.ServiceStatusDeleting {
-		return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("service is being deleted"))
-	}
-	backendCount := len(view.Backends)
-	if backendCount == 0 {
-		backendCount = 1
-	}
-	pathCount := diagnosticRelayPathCount(view.Routing.RelayLayers)
-	switch view.Kind {
-	case storage.ServiceKindWeb:
-		return service.TaskCreateRequest{
-			AgentID: view.EntryAgentID,
-			Type:    service.TaskTypeDiagnoseHTTPRule,
-			Payload: map[string]any{"service_id": view.ID, "kind": "http", "rule_id": view.ID, "rule_kind": "http"},
-			TTL:     diagnosticTaskTTL(service.TaskTypeDiagnoseHTTPRule, backendCount*pathCount),
-		}, nil
-	case storage.ServiceKindPort:
-		protocol := strings.ToLower(strings.TrimSpace(view.Entry.Protocol))
-		if protocol != storage.ServiceProtocolTCP && protocol != storage.ServiceProtocolTCPUDP {
-			return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("only tcp and tcp_udp port services support active diagnostics"))
-		}
-		return service.TaskCreateRequest{
-			AgentID: view.EntryAgentID,
-			Type:    service.TaskTypeDiagnoseL4TCPRule,
-			Payload: map[string]any{"service_id": view.ID, "kind": "l4", "rule_id": view.ID, "rule_kind": "l4_tcp"},
-			TTL:     diagnosticTaskTTL(service.TaskTypeDiagnoseL4TCPRule, backendCount*pathCount),
-		}, nil
-	default:
-		return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("unknown service kind"))
-	}
 }
 
 // writeServiceMutation writes a service write result. Writes that produced

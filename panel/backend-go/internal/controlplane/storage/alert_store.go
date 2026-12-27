@@ -314,10 +314,31 @@ func (s *SQLiteStore) GetAlertMute(ctx context.Context) (AlertMuteRecord, bool, 
 		return AlertMuteRecord{}, false, nil
 	}
 	record.MutedUntil = record.MutedUntil.UTC()
+	record.Snapshot = row.Value
 	if !record.UpdatedAt.IsZero() {
 		record.UpdatedAt = record.UpdatedAt.UTC()
 	}
 	return record, true, nil
+}
+
+type expectedMuteKey struct{}
+
+var ErrAlertMuteChanged = errors.New("alert mute changed since preview")
+
+// WithExpectedAlertMute makes the next mute write conditional on the exact
+// record read for a preview. An empty snapshot means no record existed.
+func WithExpectedAlertMute(ctx context.Context, snapshot string) context.Context {
+	return context.WithValue(ctx, expectedMuteKey{}, snapshot)
+}
+
+func checkMuteWrite(result *gorm.DB) error {
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrAlertMuteChanged
+	}
+	return nil
 }
 
 // SaveAlertMute persists the global temporary alert mute state in the meta table.
@@ -334,6 +355,12 @@ func (s *SQLiteStore) SaveAlertMute(ctx context.Context, record AlertMuteRecord)
 		return err
 	}
 	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		if expected, conditional := ctx.Value(expectedMuteKey{}).(string); conditional {
+			if expected == "" {
+				return checkMuteWrite(tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&MetaRow{Key: AlertGlobalMuteMetaKey, Value: string(encoded)}))
+			}
+			return checkMuteWrite(tx.Model(&MetaRow{}).Where("meta.key = ? AND meta.value = ?", AlertGlobalMuteMetaKey, expected).Update("value", string(encoded)))
+		}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "key"}},
 			UpdateAll: true,
@@ -347,6 +374,9 @@ func (s *SQLiteStore) SaveAlertMute(ctx context.Context, record AlertMuteRecord)
 // ClearAlertMute removes the persisted global temporary alert mute entry.
 func (s *SQLiteStore) ClearAlertMute(ctx context.Context) error {
 	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		if expected, conditional := ctx.Value(expectedMuteKey{}).(string); conditional {
+			return checkMuteWrite(tx.Where("meta.key = ? AND meta.value = ?", AlertGlobalMuteMetaKey, expected).Delete(&MetaRow{}))
+		}
 		return tx.Where("meta.key = ?", AlertGlobalMuteMetaKey).Delete(&MetaRow{}).Error
 	})
 }

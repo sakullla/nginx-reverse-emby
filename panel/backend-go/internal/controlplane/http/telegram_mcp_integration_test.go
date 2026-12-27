@@ -20,6 +20,24 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
+func TestTelegramMCPClientShowsOnlyEffectiveActions(t *testing.T) {
+	now := time.Now().UTC()
+	client := m.Client{Grant: m.Grant{Actions: []string{m.Read, m.Update}}}
+	for _, actions := range [][]string{nil, {}} {
+		client.EffectiveActions = actions
+		summary := telegramMCPClientSummaryFromMCP(client, now)
+		if summary.Actions == nil || len(summary.Actions) != 0 {
+			t.Fatalf("inactive grant surfaced in Telegram: %#v", summary.Actions)
+		}
+	}
+	client.EffectiveActions = []string{m.Read}
+	summary := telegramMCPClientSummaryFromMCP(client, now)
+	client.EffectiveActions[0] = m.Update
+	if len(summary.Actions) != 1 || summary.Actions[0] != m.Read {
+		t.Fatalf("wrong effective grant: %#v", summary.Actions)
+	}
+}
+
 type capturedTGCall struct {
 	Method  string
 	Payload map[string]any
@@ -287,7 +305,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		t.Fatalf("connect mcp: %v", err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	callMCP(t, session, "services_list", map[string]any{}, "")
+	callMCP(t, session, "services", map[string]any{"operation": "list"}, "")
 
 	postWebhook := func(update map[string]any) {
 		t.Helper()
@@ -317,7 +335,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		t.Fatal("missing /mcp reply message")
 	}
 	mcpCardText, _ := mcpCard.Payload["text"].(string)
-	if !strings.Contains(mcpCardText, "已启用") || !strings.Contains(mcpCardText, "ai-ops") || !strings.Contains(mcpCardText, mcpClientID) {
+	if !strings.Contains(mcpCardText, "已启用") || !strings.Contains(mcpCardText, "ai-ops") || strings.Contains(mcpCardText, mcpClientID) {
 		t.Fatalf("unexpected /mcp card text: %s", mcpCardText)
 	}
 	revokeActionCB := extractInlineCallback(mcpCard, "a:")
@@ -343,7 +361,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		t.Fatal("missing MCP audit card")
 	}
 	auditCardText, _ := auditCard.Payload["text"].(string)
-	if !strings.Contains(auditCardText, "ai-ops") || !strings.Contains(auditCardText, "services_list") {
+	if !strings.Contains(auditCardText, "ai-ops") || !strings.Contains(auditCardText, "查询服务") {
 		t.Fatalf("unexpected MCP audit card text: %s", auditCardText)
 	}
 
@@ -364,6 +382,9 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 	if !ok {
 		t.Fatal("missing confirm card")
 	}
+	if prompt, _ := confirmCard.Payload["text"].(string); !strings.Contains(prompt, mcpClientID) || !strings.Contains(prompt, "ai-ops") {
+		t.Fatal("ambiguous revocation confirmation")
+	}
 	confirmCB := extractInlineCallback(confirmCard, "c:")
 	if confirmCB == "" {
 		t.Fatalf("missing confirm callback in prompt card: %+v", confirmCard.Payload)
@@ -383,7 +404,7 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 		},
 	})
 	// MCP client still works after wrong user attempted confirmation.
-	callMCP(t, session, "services_list", map[string]any{}, "")
+	callMCP(t, session, "services", map[string]any{"operation": "list"}, "")
 
 	// 5) Original requester confirms -> client revoked immediately, token rejected, alert delivered.
 	postWebhook(map[string]any{
@@ -564,7 +585,8 @@ func TestMCPServiceWriteAndRotateEmitTelegramAlertsWithInlineActions(t *testing.
 	session, clientID := connectMCP(t, h, grant)
 
 	// Perform an MCP service_create write -> triggers mcp.service_changed alert to Telegram.
-	created := callMCP(t, session, "service_create", map[string]any{
+	created := callMCP(t, session, "apply", map[string]any{
+		"operation":  "service_create",
 		"request_id": "tg-notify-create-1",
 		"config": map[string]any{
 			"kind":           "web",

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	tgServiceQuery       = "svc_query"
 	tgActServiceDiagnose = "svc_diag"
 	tgActServiceRetry    = "svc_retry"
 	tgActServiceEnable   = "svc_enable"
@@ -24,6 +25,9 @@ const (
 )
 
 type telegramCallbackToken struct {
+	MuteSnapshot    *string // nil for alert shortcuts, which never preview an existing mute
+	MutedUntil      string
+	DetailLink      string
 	BotID           string
 	ChatID          string
 	Kind            string
@@ -34,6 +38,9 @@ type telegramCallbackToken struct {
 }
 
 type telegramConfirmToken struct {
+	MuteSnapshot    string
+	DetailLink      string
+	Version         string
 	BotID           string
 	ChatID          string
 	RequesterUserID string
@@ -119,6 +126,9 @@ func (s *TelegramBotService) issueConfirmToken(tok telegramConfirmToken) string 
 				delete(s.confirmTokens, k)
 			}
 		}
+		if len(s.confirmTokens) >= telegramMaxCallbackTokens {
+			return ""
+		}
 	}
 	s.confirmTokens[id] = tok
 	return id
@@ -161,6 +171,12 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 	username := strings.TrimSpace(cb.From.Username)
 	msgID := cb.Message.MessageID
 	data := strings.TrimSpace(cb.Data)
+	// An alert is a permanent record. Open its controls in a new message
+	// rather than replacing the event with a menu or a confirmation.
+	if plain, fromAlert := strings.CutPrefix(data, "v:"); fromAlert {
+		data = plain
+		msgID = 0
+	}
 
 	answer := func(text string, alert bool) {
 		_ = s.callAnswerCallbackQuery(ctx, bot.APIBaseURL, sec["bot_token"], sec["proxy_url"], cb.ID, text, alert)
@@ -192,20 +208,25 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 	access.CanRevokeMCP = access.CanOperate && access.CanRevokeMCP
 	switch {
 	case strings.HasPrefix(data, "n:"):
-		card := s.handleNavigationCallback(ctx, bot, access, data)
 		answer("", false)
-		_ = s.editOrSendCard(ctx, bot, sec, chatID, msgID, card)
-		s.auditTelegram(ctx, access.Actor, "telegram.bot.callback", bot.ID, "succeeded", "", map[string]any{
+		card := s.handleNavigationCallback(ctx, bot, access, data)
+		result, errClass := "succeeded", ""
+		if err := s.editOrSendCard(ctx, bot, sec, chatID, msgID, card); err != nil {
+			result, errClass = "failed", "telegram_send_failed"
+		}
+		// Ignore untrusted suffixes, including opaque search references.
+		action, _, _ := strings.Cut(strings.TrimPrefix(data, "n:"), ":")
+		s.auditTelegram(ctx, access.Actor, "telegram.bot.callback", bot.ID, result, errClass, map[string]any{
 			"chat_id":     maskTelegramID(chatID),
 			"user_id":     maskTelegramID(userID),
-			"action":      data,
+			"action":      "n:" + telegramLabel(action, 8),
 			"duration_ms": s.now().Sub(started).Milliseconds(),
 		})
 
 	case strings.HasPrefix(data, "a:"):
 		tokenID := strings.TrimPrefix(data, "a:")
 		tok, ok := s.lookupActionToken(tokenID)
-		if !ok || tok.BotID != bot.ID || tok.ChatID != chatID {
+		if !ok || tok.BotID != bot.ID || tok.ChatID != chatID || tok.Kind == tgServiceQuery {
 			answer("操作已过期，请刷新卡片重试。", true)
 			return
 		}
@@ -232,8 +253,57 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 			s.startAsyncServiceDiagnose(ctx, bot, sec, access, cb.ID, chatID, userID, msgID, tok)
 			return
 		}
-		// High-risk / mutating action -> issue 60s original-requester confirmation card.
+		var version string
+		if tok.Kind == tgActServiceEnable || tok.Kind == tgActServiceDisable || tok.Kind == tgActServiceRetry {
+			svcID, err := strconv.Atoi(tok.TargetID)
+			if err != nil || svcID <= 0 || s.services == nil {
+				answer("服务不可用", true)
+				return
+			}
+			view, err := s.services.Get(ctx, svcID)
+			if err != nil || !s.isServiceVisible(ctx, access, view) {
+				answer("服务不存在或无权操作", true)
+				return
+			}
+			if view.Status == ServiceStatusDeleting || view.Status == ServiceStatusDeleted {
+				answer("服务正在删除或已删除，请刷新列表。", true)
+				return
+			}
+			// A retry shortcut may be up to a day old. Confirm the current
+			// name and bind the write to the version actually shown.
+			version = view.Version
+			tok.TargetLabel = view.Name
+			if tok.DetailLink == "" {
+				tok.DetailLink = serviceDetailLink(svcID, 1, "")
+			}
+		}
+		var muteSnapshot string
+		if tok.Kind == tgActMuteSet || tok.Kind == tgActMuteClear {
+			alerts := s.getAlertAPI()
+			if alerts == nil {
+				answer("告警服务暂不可用。", true)
+				return
+			}
+			mute, err := alerts.GetMute(ctx)
+			if err != nil {
+				answer("未能读取静默状态。", true)
+				return
+			}
+			if tok.MuteSnapshot == nil && mute.Active {
+				answer("已有全局静默，请通过 /mute 查看或调整。", true)
+				return
+			}
+			if (tok.MuteSnapshot != nil && *tok.MuteSnapshot != mute.Snapshot) || (tok.Kind == tgActMuteClear && !mute.Active) {
+				answer("静默状态已变更，请通过 /mute 查看最新状态。", true)
+				return
+			}
+			muteSnapshot = mute.Snapshot
+			tok.MutedUntil = mute.MutedUntil
+		}
 		confirmID := s.issueConfirmToken(telegramConfirmToken{
+			MuteSnapshot:    muteSnapshot,
+			DetailLink:      tok.DetailLink,
+			Version:         version,
 			BotID:           bot.ID,
 			ChatID:          chatID,
 			RequesterUserID: userID,
@@ -242,10 +312,18 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 			TargetLabel:     tok.TargetLabel,
 			DurationSeconds: tok.DurationSeconds,
 		})
-		card := renderConfirmCard(tok, confirmID)
+		if confirmID == "" {
+			answer("待确认的操作过多，请稍后重试。", true)
+			return
+		}
+		card := s.renderConfirmCard(tok, confirmID)
 		answer("请在 60 秒内确认此操作", false)
-		_ = s.editOrSendCard(ctx, bot, sec, chatID, msgID, card)
-		s.auditTelegram(ctx, access.Actor, "telegram.bot.confirm_prompted", bot.ID, "succeeded", "", map[string]any{
+		result, errClass := "succeeded", ""
+		if err := s.editOrSendCard(ctx, bot, sec, chatID, msgID, card); err != nil {
+			s.consumeConfirmToken(confirmID, bot.ID, chatID, userID)
+			result, errClass = "failed", "telegram_send_failed"
+		}
+		s.auditTelegram(ctx, access.Actor, "telegram.bot.confirm_prompted", bot.ID, result, errClass, map[string]any{
 			"chat_id": maskTelegramID(chatID),
 			"user_id": maskTelegramID(userID),
 			"action":  tok.Kind,
@@ -269,7 +347,7 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 			case "replayed":
 				answer("⚠️ 该操作已处理，请勿重复点击。", true)
 			default:
-				answer("❌ 无效或已失效的确认令牌。", true)
+				answer("操作已处理或已过期，请重新发起。", true)
 			}
 			return
 		}
@@ -290,7 +368,6 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 				"user_id":     maskTelegramID(userID),
 				"action":      tok.Kind,
 				"target":      tok.TargetID,
-				"error":       redactTelegramString(execErr.Error(), sec),
 				"duration_ms": s.now().Sub(started).Milliseconds(),
 			})
 			answer("❌ 操作执行失败", false)
@@ -309,17 +386,19 @@ func (s *TelegramBotService) handleIncomingCallback(ctx context.Context, bot sto
 	case strings.HasPrefix(data, "x:"):
 		confirmID := strings.TrimPrefix(data, "x:")
 		tok, reason := s.consumeConfirmToken(confirmID, bot.ID, chatID, userID)
-		if reason == "requester_mismatch" {
-			answer("⛔ 仅原发起人可取消此操作。", true)
+		if reason != "" {
+			if reason == "requester_mismatch" {
+				answer("仅原发起人可取消此操作。", true)
+			} else {
+				answer("操作已处理或已过期。", true)
+			}
 			return
 		}
 		answer("已取消操作", false)
-		_ = s.editOrSendCard(ctx, bot, sec, chatID, msgID, telegramCard{
-			Text: fmt.Sprintf("❎ 已取消操作：%s", html.EscapeString(nonEmptyOrDash(tok.TargetLabel))),
-			Buttons: [][]TelegramInlineButton{
-				{{Text: "📊 返回总览", CallbackData: "n:st"}},
-			},
+		s.auditTelegram(ctx, access.Actor, "telegram.bot.confirm_cancelled", bot.ID, "succeeded", "", map[string]any{
+			"chat_id": maskTelegramID(chatID), "user_id": maskTelegramID(userID), "action": tok.Kind, "target": tok.TargetID,
 		})
+		_ = s.editOrSendCard(ctx, bot, sec, chatID, msgID, tok.back("↩️ 已取消操作 · "+telegramText(tok.TargetLabel, 64)))
 
 	default:
 		answer("不支持的操作", false)
@@ -333,7 +412,7 @@ func (s *TelegramBotService) handleNavigationCallback(ctx context.Context, bot s
 	}
 	page := 1
 	if len(parts) >= 3 {
-		if parsed, err := strconv.Atoi(parts[2]); err == nil && parsed > 0 {
+		if parsed, err := strconv.Atoi(parts[2]); err == nil && parsed > 0 && parsed <= math.MaxInt/telegramPageSize {
 			page = parsed
 		}
 	}
@@ -343,15 +422,36 @@ func (s *TelegramBotService) handleNavigationCallback(ctx context.Context, bot s
 	case "hp":
 		return s.renderHelpCard(bot, access)
 	case "sv":
-		return s.renderServicesCard(ctx, bot.ID, access, page, "")
+		filter := ""
+		if len(parts) == 4 {
+			filter = parts[3]
+		}
+		return s.renderServicesCard(ctx, bot.ID, access, page, filter)
 	case "sd":
-		return s.renderServiceDetailCard(ctx, bot.ID, access, page)
+		if len(parts) < 3 {
+			return telegramProblem("缺少服务编号。")
+		}
+		id, err := strconv.Atoi(parts[2])
+		if err != nil || id <= 0 {
+			return telegramProblem("无效的服务编号。")
+		}
+		origin := 1
+		if len(parts) >= 4 {
+			if n, err := strconv.Atoi(parts[3]); err == nil && n > 0 {
+				origin = n
+			}
+		}
+		filter := ""
+		if len(parts) == 5 && (parts[4] == "attention" || len(parts[4]) == 12) {
+			filter = parts[4]
+		}
+		return s.renderServiceDetailCard(ctx, bot.ID, access, id, origin, filter)
 	case "nd":
 		return s.renderNodesCard(ctx, access, page)
 	case "ct":
 		return s.renderCertsCard(ctx, access, page)
-	case "al":
-		return s.renderAlertsCard(ctx, bot.ID, access, page)
+	case "al", "af":
+		return s.renderAlertsCard(ctx, access, page, parts[1] == "af")
 	case "mt":
 		return s.renderMuteCard(ctx, bot.ID, access)
 	case "mc":
@@ -363,45 +463,59 @@ func (s *TelegramBotService) handleNavigationCallback(ctx context.Context, bot s
 	}
 }
 
-func renderConfirmCard(tok telegramCallbackToken, confirmID string) telegramCard {
-	actionDesc := tok.Kind
-	impact := "该变更会立即同步至控制面并写入安全审计日志。"
+func (s *TelegramBotService) renderConfirmCard(tok telegramCallbackToken, confirmID string) telegramCard {
+	target := telegramText(tok.TargetLabel, 80)
+	if tok.DetailLink != "" && strings.HasPrefix(tok.DetailLink, "n:sd:") {
+		target = "#" + telegramText(tok.TargetID, 24) + " " + target
+	}
+	var action, impact string
 	switch tok.Kind {
 	case tgActServiceDisable:
-		actionDesc = fmt.Sprintf("停用服务 #%s (%s)", tok.TargetID, tok.TargetLabel)
-		impact = "停用后该服务的入口将停止转发流量，随时可重新启用。"
+		action = "停用服务"
+		impact = "停止转发流量，现有连接可能中断。"
 	case tgActServiceEnable:
-		actionDesc = fmt.Sprintf("启用服务 #%s (%s)", tok.TargetID, tok.TargetLabel)
-		impact = "启用后控制面将下发配置至目标节点恢复转发。"
+		action = "启用服务"
+		impact = "向目标节点下发配置，恢复转发。"
 	case tgActServiceRetry:
-		actionDesc = fmt.Sprintf("重试应用服务 #%s (%s)", tok.TargetID, tok.TargetLabel)
-		impact = "将触发控制面重新向受影响节点下发并应用当前服务配置。"
+		action = "重试应用"
+		impact = "重新下发当前服务配置，可能触发证书重签。"
 	case tgActMuteSet:
-		actionDesc = fmt.Sprintf("开启全局告警静默（%s）", tok.TargetLabel)
-		impact = "静默期间所有渠道将暂缓发送告警，静默记录仍会保存在告警历史中。"
+		action = "开启全局静默"
+		if tok.MutedUntil != "" {
+			action = "调整全局静默"
+			target = "当前静默至 " + s.displayClock.timestamp(tok.MutedUntil) + "\n确认后改为从现在起 " + target
+		}
+		impact = "所有渠道暂停推送，告警仍会记录。"
 	case tgActMuteClear:
-		actionDesc = "立即解除全局告警静默"
-		impact = "解除后控制面立即恢复正常告警投递。"
+		action = "解除全局静默"
+		target = "当前静默至 " + s.displayClock.timestamp(tok.MutedUntil)
+		impact = "所有渠道恢复推送后续告警。"
 	case tgActMCPRevoke:
-		actionDesc = fmt.Sprintf("紧急撤销 MCP 客户端 %s (%s)", tok.TargetLabel, tok.TargetID)
-		impact = "撤销后该 MCP 客户端的 Bearer Token 立即永久失效，无法恢复。"
+		action = "紧急撤销 MCP 客户端"
+		target += "\n<code>" + telegramText(tok.TargetID, 64) + "</code>"
+		impact = "访问令牌立即失效，无法撤销此操作。"
 	}
-	text := fmt.Sprintf(
-		"⚠️ <b>高危操作二次确认</b>\n\n"+
-			"<b>操作目标</b>：%s\n"+
-			"<b>影响说明</b>：%s\n\n"+
-			"<i>请在 60 秒内由原发起人点击确认，超时自动失效。</i>",
-		html.EscapeString(actionDesc),
-		html.EscapeString(impact),
-	)
 	return telegramCard{
-		Text: text,
-		Buttons: [][]TelegramInlineButton{
-			{
-				{Text: "✅ 确认执行", CallbackData: "c:" + confirmID},
-				{Text: "❌ 取消", CallbackData: "x:" + confirmID},
-			},
-		},
+		Text:    fmt.Sprintf("⚠️ <b>%s</b>\n%s\n\n%s\n<i>仅原发起人可在 60 秒内确认。</i>", action, target, impact),
+		Buttons: [][]TelegramInlineButton{{{Text: "↩️ 取消", CallbackData: "x:" + confirmID}, {Text: "✅ 确认执行", CallbackData: "c:" + confirmID}}},
+	}
+}
+
+func (tok telegramConfirmToken) back(text string) telegramCard {
+	link := tok.DetailLink
+	switch tok.Kind {
+	case tgActMuteSet, tgActMuteClear:
+		return telegramBack(text, "🔇 静默设置", "n:mt")
+	case tgActMCPRevoke:
+		if link == "" {
+			link = "n:mc:1"
+		}
+		return telegramBack(text, "🤖 返回 MCP", link)
+	default:
+		if link == "" {
+			link = "n:sd:" + tok.TargetID
+		}
+		return telegramBack(text, "📋 返回服务详情", link)
 	}
 }
 
@@ -446,123 +560,80 @@ func (s *TelegramBotService) telegramMutationContext(ctx context.Context, botID 
 func (s *TelegramBotService) executeConfirmedAction(ctx context.Context, botID string, access telegramEffectiveAccess, tok telegramConfirmToken) (telegramCard, error) {
 	mutCtx := s.telegramMutationContext(ctx, botID, access)
 	switch tok.Kind {
-	case tgActServiceEnable, tgActServiceDisable:
+	case tgActServiceEnable, tgActServiceDisable, tgActServiceRetry:
 		if s.services == nil {
-			return telegramCard{Text: "⚠️ 服务中心不可用。"}, errors.New("service center unavailable")
+			return telegramProblem("服务中心暂不可用。"), errors.New("service center unavailable")
 		}
-		svcID, err := strconv.Atoi(tok.TargetID)
-		if err != nil || svcID <= 0 {
-			return telegramCard{Text: "❌ 无效的服务 ID。"}, ErrInvalidArgument
+		id, err := strconv.Atoi(tok.TargetID)
+		if err != nil || id <= 0 {
+			return telegramProblem("无效的服务编号。"), ErrInvalidArgument
 		}
-		view, err := s.services.Get(mutCtx, svcID)
+		view, err := s.services.Get(mutCtx, id)
 		if err != nil || !s.isServiceVisible(mutCtx, access, view) {
-			return telegramCard{Text: "⛔ 服务不存在或无权操作。"}, ErrTelegramForbidden
+			return telegramProblem("服务不存在或无权操作。"), ErrTelegramForbidden
 		}
-		enabled := tok.Kind == tgActServiceEnable
-		if _, err := s.services.Patch(mutCtx, svcID, ServicePatch{Enabled: &enabled}); err != nil {
-			return telegramCard{
-				Text: fmt.Sprintf("❌ 更新服务 #%d 失败：%s", svcID, html.EscapeString(err.Error())),
-				Buttons: [][]TelegramInlineButton{
-					{{Text: "🔄 查看服务", CallbackData: fmt.Sprintf("n:sd:%d", svcID)}},
-				},
-			}, err
+		if view.Version != tok.Version || view.Status == ServiceStatusDeleting || view.Status == ServiceStatusDeleted {
+			return tok.back("服务已变更，请查看最新状态再操作。"), ErrServiceVersionConflict
 		}
-		verb := "停用"
-		if enabled {
-			verb = "启用"
+		if tok.Version != "" {
+			mutCtx = WithServiceVersion(mutCtx, tok.Version)
 		}
-		return telegramCard{
-			Text: fmt.Sprintf("✅ 已%s服务 <b>#%d %s</b>。", verb, view.ID, html.EscapeString(view.Name)),
-			Buttons: [][]TelegramInlineButton{
-				{{Text: "📋 查看服务详情", CallbackData: fmt.Sprintf("n:sd:%d", view.ID)}, {Text: "📊 总览", CallbackData: "n:st"}},
-			},
-		}, nil
-
-	case tgActServiceRetry:
-		if s.services == nil {
-			return telegramCard{Text: "⚠️ 服务中心不可用。"}, errors.New("service center unavailable")
+		label := fmt.Sprintf("<b>#%d %s</b>", view.ID, telegramText(view.Name, 80))
+		var result string
+		if tok.Kind == tgActServiceRetry {
+			_, err = s.services.Retry(mutCtx, id)
+			result = "🔁 已触发服务 " + label + " 重新下发配置。"
+		} else {
+			enabled := tok.Kind == tgActServiceEnable
+			_, err = s.services.Patch(mutCtx, id, ServicePatch{Enabled: &enabled})
+			verb := "停用"
+			if enabled {
+				verb = "启用"
+			}
+			result = "✅ 已提交" + verb + "请求 · " + label
 		}
-		svcID, err := strconv.Atoi(tok.TargetID)
-		if err != nil || svcID <= 0 {
-			return telegramCard{Text: "❌ 无效的服务 ID。"}, ErrInvalidArgument
-		}
-		view, err := s.services.Get(mutCtx, svcID)
-		if err != nil || !s.isServiceVisible(mutCtx, access, view) {
-			return telegramCard{Text: "⛔ 服务不存在或无权操作。"}, ErrTelegramForbidden
-		}
-		if _, err := s.services.Retry(mutCtx, svcID); err != nil {
-			return telegramCard{
-				Text: fmt.Sprintf("❌ 重试应用服务 #%d 失败：%s", svcID, html.EscapeString(err.Error())),
-				Buttons: [][]TelegramInlineButton{
-					{{Text: "📋 查看服务", CallbackData: fmt.Sprintf("n:sd:%d", svcID)}},
-				},
-			}, err
-		}
-		return telegramCard{
-			Text: fmt.Sprintf("✅ 已触发服务 <b>#%d %s</b> 重新下发配置。", view.ID, html.EscapeString(view.Name)),
-			Buttons: [][]TelegramInlineButton{
-				{{Text: "📋 查看服务详情", CallbackData: fmt.Sprintf("n:sd:%d", view.ID)}, {Text: "📊 总览", CallbackData: "n:st"}},
-			},
-		}, nil
-
-	case tgActMuteSet:
-		alerts := s.getAlertAPI()
-		if alerts == nil {
-			return telegramCard{Text: "⚠️ 告警服务不可用。"}, errors.New("alert service unavailable")
-		}
-		state, err := alerts.SetMute(mutCtx, AlertMuteInput{
-			DurationSeconds: tok.DurationSeconds,
-			Reason:          "Telegram Bot 快捷静默",
-		})
 		if err != nil {
-			return telegramCard{Text: fmt.Sprintf("❌ 设置告警静默失败：%s", html.EscapeString(err.Error()))}, err
+			if errors.Is(err, ErrServiceVersionConflict) {
+				return tok.back("服务已变更，请查看最新状态再操作。"), err
+			}
+			return tok.back("未能应用变更，请在面板查看服务状态。"), err
 		}
-		return telegramCard{
-			Text: fmt.Sprintf("🔇 已开启全局告警静默至 <code>%s</code>。", html.EscapeString(state.MutedUntil)),
-			Buttons: [][]TelegramInlineButton{
-				{{Text: "🔇 静默面板", CallbackData: "n:mt"}, {Text: "📊 总览", CallbackData: "n:st"}},
-			},
-		}, nil
-
-	case tgActMuteClear:
+		return tok.back(result), nil
+	case tgActMuteSet, tgActMuteClear:
 		alerts := s.getAlertAPI()
 		if alerts == nil {
-			return telegramCard{Text: "⚠️ 告警服务不可用。"}, errors.New("alert service unavailable")
+			return telegramProblem("告警服务暂不可用。"), errors.New("alert service unavailable")
 		}
-		if _, err := alerts.ClearMute(mutCtx); err != nil {
-			return telegramCard{Text: fmt.Sprintf("❌ 解除静默失败：%s", html.EscapeString(err.Error()))}, err
+		mutCtx = storage.WithExpectedAlertMute(mutCtx, tok.MuteSnapshot)
+		var state AlertMuteState
+		var err error
+		if tok.Kind == tgActMuteClear {
+			_, err = alerts.ClearMute(mutCtx)
+		} else {
+			state, err = alerts.SetMute(mutCtx, AlertMuteInput{DurationSeconds: tok.DurationSeconds, Reason: "Telegram Bot 快捷静默"})
 		}
-		return telegramCard{
-			Text: "🔊 已立即解除全局告警静默，告警投递恢复正常。",
-			Buttons: [][]TelegramInlineButton{
-				{{Text: "🔔 告警列表", CallbackData: "n:al:1"}, {Text: "📊 总览", CallbackData: "n:st"}},
-			},
-		}, nil
-
+		if errors.Is(err, storage.ErrAlertMuteChanged) {
+			return tok.back("静默状态已变更，请查看最新状态再操作。"), err
+		}
+		if err != nil {
+			return tok.back("更改静默失败，请核对当前状态。"), err
+		}
+		if tok.Kind == tgActMuteClear {
+			return tok.back("🔊 已解除全局静默，恢复推送后续告警。"), nil
+		}
+		return tok.back("🔇 全局告警已静默至 " + s.displayClock.timestamp(state.MutedUntil)), nil
 	case tgActMCPRevoke:
-		mcpCtrl := s.getMCPController()
-		if mcpCtrl == nil {
-			return telegramCard{Text: "⚠️ MCP 服务不可用。"}, errors.New("mcp unavailable")
+		ctrl := s.getMCPController()
+		if ctrl == nil {
+			return telegramProblem("MCP 暂不可用。"), errors.New("mcp unavailable")
 		}
-		revoked, err := mcpCtrl.RevokeClient(ctx, access.Actor, tok.TargetID)
+		revoked, err := ctrl.RevokeClient(ctx, access.Actor, tok.TargetID)
 		if err != nil {
-			return telegramCard{
-				Text: fmt.Sprintf("❌ 撤销 MCP 客户端失败：%s", html.EscapeString(err.Error())),
-				Buttons: [][]TelegramInlineButton{
-					{{Text: "🤖 返回 MCP", CallbackData: "n:mc:1"}},
-				},
-			}, err
+			return tok.back("撤销失败，请核对客户端状态与管理权限。"), err
 		}
-		return telegramCard{
-			Text: fmt.Sprintf("✅ 已紧急撤销 MCP 客户端 <b>%s</b> (<code>%s</code>)，其原有 Token 已立即失效。",
-				html.EscapeString(nonEmptyOrDash(revoked.Name)), html.EscapeString(revoked.ID)),
-			Buttons: [][]TelegramInlineButton{
-				{{Text: "🤖 查看 MCP 列表", CallbackData: "n:mc:1"}, {Text: "📊 总览", CallbackData: "n:st"}},
-			},
-		}, nil
-
+		return tok.back(fmt.Sprintf("✅ 已撤销 <b>%s</b> 的 MCP 访问权限，原令牌已失效。", telegramText(revoked.Name, 80))), nil
 	default:
-		return telegramCard{Text: "❌ 未知的操作类型。"}, ErrInvalidArgument
+		return telegramProblem("不支持的操作。"), ErrInvalidArgument
 	}
 }
 
@@ -589,24 +660,25 @@ func (s *TelegramBotService) startAsyncServiceDiagnose(
 		_ = s.callAnswerCallbackQuery(ctx, bot.APIBaseURL, sec["bot_token"], sec["proxy_url"], callbackQueryID, "⛔ 服务不存在或无权诊断", true)
 		return
 	}
-	taskReq, err := buildTelegramDiagnoseTask(view)
+	taskReq, err := ServiceDiagnoseTask(view)
 	if err != nil {
-		_ = s.callAnswerCallbackQuery(ctx, bot.APIBaseURL, sec["bot_token"], sec["proxy_url"], callbackQueryID, "❌ "+err.Error(), true)
+		_ = s.callAnswerCallbackQuery(ctx, bot.APIBaseURL, sec["bot_token"], sec["proxy_url"], callbackQueryID, "当前服务不支持诊断，请刷新详情。", true)
 		return
 	}
 
 	// Immediately answer callback query to stop Telegram client spinner!
 	_ = s.callAnswerCallbackQuery(ctx, bot.APIBaseURL, sec["bot_token"], sec["proxy_url"], callbackQueryID, "正在运行链路诊断…", false)
 
-	progressText := fmt.Sprintf("🔍 正在对服务 <b>#%d %s</b> 执行链路诊断（最长 %d 秒）…",
-		view.ID, html.EscapeString(view.Name), int(s.diagnoseTimeout.Seconds()))
+	taskReq.TTL = min(taskReq.TTL, s.diagnoseTimeout)
+	progressText := fmt.Sprintf("🔎 <b>#%d %s</b> · 正在诊断，最长 %d 秒…", view.ID, telegramText(view.Name, 80), int(taskReq.TTL.Seconds()))
+	threadID, _ := ctx.Value(telegramThreadKey{}).(int64)
 	statusMsgID := msgID
 	if statusMsgID <= 0 {
-		if sentID, sendErr := s.callSendMessageReturningID(ctx, bot.APIBaseURL, sec["bot_token"], sec["proxy_url"], map[string]any{
-			"chat_id":    chatID,
-			"text":       progressText,
-			"parse_mode": "HTML",
-		}); sendErr == nil && sentID > 0 {
+		payload := map[string]any{"chat_id": chatID, "text": progressText, "parse_mode": "HTML", "disable_web_page_preview": true}
+		if threadID > 0 {
+			payload["message_thread_id"] = threadID
+		}
+		if sentID, sendErr := s.callSendMessageReturningID(ctx, bot.APIBaseURL, sec["bot_token"], sec["proxy_url"], payload); sendErr == nil && sentID > 0 {
 			statusMsgID = sentID
 		}
 	} else {
@@ -618,7 +690,7 @@ func (s *TelegramBotService) startAsyncServiceDiagnose(
 		defer clearStringMap(secCopy)
 
 		started := s.now()
-		diagCtx, cancel := context.WithTimeout(s.rootCtx, s.diagnoseTimeout)
+		diagCtx, cancel := context.WithTimeout(s.rootCtx, taskReq.TTL)
 		defer cancel()
 
 		task, dispatchErr := s.tasks.CreateAndDispatchContext(diagCtx, taskReq)
@@ -627,38 +699,32 @@ func (s *TelegramBotService) startAsyncServiceDiagnose(
 		errClass := ""
 
 		if dispatchErr != nil {
-			resultStatus = "failed"
-			errClass = "dispatch_failed"
-			card = telegramCard{
-				Text: fmt.Sprintf("❌ <b>服务 #%d %s 诊断下发失败</b>\n原因：%s",
-					view.ID, html.EscapeString(view.Name), html.EscapeString(dispatchErr.Error())),
-				Buttons: [][]TelegramInlineButton{
-					{{Text: "📋 返回服务详情", CallbackData: fmt.Sprintf("n:sd:%d", view.ID)}},
-				},
-			}
+			resultStatus, errClass = "failed", "dispatch_failed"
+			card.Text = fmt.Sprintf("❌ <b>#%d %s</b> · 诊断下发失败\n请检查入口节点是否在线。", view.ID, telegramText(view.Name, 80))
 		} else {
 			doneTask, waitErr := s.tasks.WaitForTask(diagCtx, task.ID)
-			if waitErr != nil {
-				resultStatus = "failed"
-				errClass = "diagnose_timeout"
-				card = telegramCard{
-					Text: fmt.Sprintf("⏱️ <b>服务 #%d %s 诊断超时或中断</b>\n请稍后在面板或 Telegram 重试。",
-						view.ID, html.EscapeString(view.Name)),
-					Buttons: [][]TelegramInlineButton{
-						{{Text: "📋 返回服务详情", CallbackData: fmt.Sprintf("n:sd:%d", view.ID)}},
-					},
-				}
+			if waitErr != nil && (doneTask.State != "failed" || doneTask.Error == taskDeadlineExceededError || diagCtx.Err() != nil) {
+				resultStatus, errClass = "failed", "diagnose_timeout"
+				card.Text = fmt.Sprintf("❌ <b>#%d %s</b> · 诊断超时或中断\n请稍后重试。", view.ID, telegramText(view.Name, 80))
 			} else {
 				card = formatTelegramDiagnoseResult(view, doneTask)
 				if doneTask.State != "completed" {
-					resultStatus = "failed"
-					errClass = "diagnose_failed"
+					resultStatus, errClass = "failed", "diagnose_failed"
 				}
 			}
 		}
-
+		link := tok.DetailLink
+		if link == "" {
+			link = serviceDetailLink(view.ID, 1, "")
+		}
+		card = telegramBack(card.Text, "📋 返回服务详情", link)
 		replyCtx, replyCancel := context.WithTimeout(s.rootCtx, s.requestTimeout)
-		_ = s.editOrSendCard(replyCtx, bot, secCopy, chatID, statusMsgID, card)
+		if threadID > 0 {
+			replyCtx = context.WithValue(replyCtx, telegramThreadKey{}, threadID)
+		}
+		if err := s.editOrSendCard(replyCtx, bot, secCopy, chatID, statusMsgID, card); err != nil {
+			resultStatus, errClass = "failed", "telegram_send_failed"
+		}
 		replyCancel()
 
 		s.auditTelegram(s.rootCtx, access.Actor, "telegram.bot.service_diagnosed", bot.ID, resultStatus, errClass, map[string]any{
@@ -672,72 +738,45 @@ func (s *TelegramBotService) startAsyncServiceDiagnose(
 	}
 }
 
-func buildTelegramDiagnoseTask(view ServiceView) (TaskCreateRequest, error) {
-	if !view.Enabled {
-		return TaskCreateRequest{}, fmt.Errorf("%w: 服务已停用，无法执行诊断", ErrInvalidArgument)
-	}
-	if view.Status == ServiceStatusDeleting {
-		return TaskCreateRequest{}, fmt.Errorf("%w: 服务正在删除中", ErrInvalidArgument)
-	}
-	switch view.Kind {
-	case storage.ServiceKindWeb:
-		return TaskCreateRequest{
-			AgentID: view.EntryAgentID,
-			Type:    TaskTypeDiagnoseHTTPRule,
-			Payload: map[string]any{"service_id": view.ID, "kind": "http", "rule_id": view.ID, "rule_kind": "http"},
-			TTL:     telegramDiagnoseTimeout,
-		}, nil
-	case storage.ServiceKindPort:
-		protocol := strings.ToLower(strings.TrimSpace(view.Entry.Protocol))
-		if protocol != storage.ServiceProtocolTCP && protocol != storage.ServiceProtocolTCPUDP {
-			return TaskCreateRequest{}, fmt.Errorf("%w: 仅 TCP / TCP+UDP 端口服务支持主动诊断", ErrInvalidArgument)
-		}
-		return TaskCreateRequest{
-			AgentID: view.EntryAgentID,
-			Type:    TaskTypeDiagnoseL4TCPRule,
-			Payload: map[string]any{"service_id": view.ID, "kind": "l4", "rule_id": view.ID, "rule_kind": "l4_tcp"},
-			TTL:     telegramDiagnoseTimeout,
-		}, nil
-	default:
-		return TaskCreateRequest{}, fmt.Errorf("%w: 未知服务类型", ErrInvalidArgument)
-	}
-}
-
 func formatTelegramDiagnoseResult(view ServiceView, task TaskRecord) telegramCard {
 	var b strings.Builder
-	if task.State == "completed" {
-		b.WriteString(fmt.Sprintf("🔍 <b>服务 #%d %s 链路诊断结果</b>\n\n", view.ID, html.EscapeString(view.Name)))
-		if summary := strings.TrimSpace(stringConfigValue(task.Result, "summary")); summary != "" {
-			b.WriteString(fmt.Sprintf("• <b>结论</b>：%s\n", html.EscapeString(summary)))
-		}
-		if status := strings.TrimSpace(stringConfigValue(task.Result, "status")); status != "" {
-			b.WriteString(fmt.Sprintf("• <b>状态</b>：<code>%s</code>\n", html.EscapeString(status)))
-		}
-		if lat := intConfigValue(task.Result, "latency_ms", -1); lat >= 0 {
-			b.WriteString(fmt.Sprintf("• <b>延迟</b>：<code>%d ms</code>\n", lat))
-		} else if avgLat := intConfigValue(task.Result, "avg_latency_ms", -1); avgLat >= 0 {
-			b.WriteString(fmt.Sprintf("• <b>平均延迟</b>：<code>%d ms</code>\n", avgLat))
-		}
-		if succeeded := intConfigValue(task.Result, "succeeded", -1); succeeded >= 0 {
-			failed := intConfigValue(task.Result, "failed", 0)
-			b.WriteString(fmt.Sprintf("• <b>探测结果</b>：成功 %d / 失败 %d\n", succeeded, failed))
-		}
-		if len(task.Result) == 0 {
-			b.WriteString("• 诊断任务已完成，节点未返回额外异常。\n")
-		}
-	} else {
-		b.WriteString(fmt.Sprintf("❌ <b>服务 #%d %s 链路诊断失败</b>\n\n", view.ID, html.EscapeString(view.Name)))
-		b.WriteString(fmt.Sprintf("• <b>任务状态</b>：<code>%s</code>\n", html.EscapeString(task.State)))
-		if strings.TrimSpace(task.Error) != "" {
-			b.WriteString(fmt.Sprintf("• <b>错误</b>：%s\n", html.EscapeString(truncateRunes(task.Error, 300))))
+	fmt.Fprintf(&b, "🔎 <b>#%d %s</b> · 链路诊断\n", view.ID, telegramText(view.Name, 80))
+	if task.State != "completed" {
+		b.WriteString("❌ 诊断失败，请查看节点状态并重试。")
+		return telegramCard{Text: b.String()}
+	}
+	// Modern agents send a summary object. Older ones used a short text and
+	// top-level counters. Never expose samples, target URLs or raw errors.
+	summary, structured := task.Result["summary"].(map[string]any)
+	if !structured {
+		summary = task.Result
+		if text, ok := summary["summary"].(string); ok && strings.TrimSpace(text) != "" {
+			b.WriteString(telegramText(text, 120) + "\n")
 		}
 	}
-	return telegramCard{
-		Text: b.String(),
-		Buttons: [][]TelegramInlineButton{
-			{{Text: "📋 返回服务详情", CallbackData: fmt.Sprintf("n:sd:%d", view.ID)}, {Text: "📊 总览", CallbackData: "n:st"}},
-		},
+	succeeded := intConfigValue(summary, "succeeded", -1)
+	failed := intConfigValue(summary, "failed", 0)
+	if succeeded >= 0 && succeeded+failed > 0 {
+		fmt.Fprintf(&b, "成功 %d · 失败 %d\n", succeeded, failed)
+	} else if structured || len(task.Result) == 0 {
+		b.WriteString("没有可用样本，请检查节点和后端配置。\n")
+	} else if state, ok := summary["status"].(string); ok {
+		b.WriteString(telegramServiceStatus(state) + "\n")
 	}
+	if succeeded != 0 {
+		for _, key := range []string{"avg_latency_ms", "latency_ms"} {
+			ms, err := strconv.ParseFloat(stringConfigValue(summary, key), 64)
+			if err == nil && ms >= 0 && ms < 1e9 {
+				label := "平均延迟"
+				if key == "latency_ms" {
+					label = "延迟"
+				}
+				fmt.Fprintf(&b, "%s %.1f ms", label, ms)
+				break
+			}
+		}
+	}
+	return telegramCard{Text: strings.TrimSpace(b.String())}
 }
 
 // --- AlertService Inline Keyboard Integration (R3 + R5) ---
@@ -757,91 +796,62 @@ func (s *TelegramBotService) BuildAlertInlineKeyboard(ctx context.Context, botID
 	if err != nil || !found || !bindingRow.Enabled {
 		return nil
 	}
-	binding := telegramBindingFromRow(bindingRow)
-	isOperator := binding.Role == TelegramRoleOperator
-
-	mkMute1h := func() TelegramInlineButton {
-		tok := s.issueActionToken(telegramCallbackToken{
-			BotID:           botID,
-			ChatID:          chatID,
-			Kind:            tgActMuteSet,
-			TargetID:        "3600",
-			TargetLabel:     "1 小时",
-			DurationSeconds: 3600,
-		}, telegramAlertActionTTL)
-		return TelegramInlineButton{Text: "🔇 静默 1 小时", CallbackData: "a:" + tok}
+	access, err := s.resolveBindingAccess(ctx, telegramBindingFromRow(bindingRow))
+	if err != nil || !access.CanRead {
+		return nil
 	}
-
-	serviceID := extractAlertServiceID(event)
+	nav := func(label, link string) TelegramInlineButton {
+		return TelegramInlineButton{Text: label, CallbackData: "v:" + link}
+	}
+	action := func(label string, tok telegramCallbackToken) TelegramInlineButton {
+		tok.BotID, tok.ChatID = botID, chatID
+		return nav(label, "a:"+s.issueActionToken(tok, telegramAlertActionTTL))
+	}
+	id := extractAlertServiceID(event)
+	var primary, secondary []TelegramInlineButton
 	switch {
 	case strings.HasPrefix(event.EventType, "mcp."):
-		row1 := make([]TelegramInlineButton, 0, 2)
-		if serviceID > 0 {
-			row1 = append(row1, TelegramInlineButton{Text: "📋 查看该服务", CallbackData: fmt.Sprintf("n:sd:%d", serviceID)})
+		if id > 0 {
+			primary = append(primary, nav("📋 查看该服务", serviceDetailLink(id, 1, "")))
 		}
-		row1 = append(row1, TelegramInlineButton{Text: "🤖 查看 MCP", CallbackData: "n:mc:1"})
-		rows := [][]TelegramInlineButton{row1}
-		if isOperator {
-			row2 := make([]TelegramInlineButton, 0, 2)
-			clientID := strings.TrimSpace(stringConfigValue(event.Details, "client_id"))
-			clientName := strings.TrimSpace(stringConfigValue(event.Details, "client_name"))
-			if clientName == "" {
-				clientName = clientID
+		if access.Actor.Has(authz.PermissionSystemAdmin) {
+			primary = append(primary, nav("🤖 查看 MCP", "n:mc:1"))
+		}
+		clientID := strings.TrimSpace(stringConfigValue(event.Details, "client_id"))
+		if access.CanRevokeMCP && clientID != "" && event.EventType != AlertEventMCPClientRevoked {
+			name := strings.TrimSpace(stringConfigValue(event.Details, "client_name"))
+			if name == "" {
+				name = clientID
 			}
-			if clientID != "" && event.EventType != AlertEventMCPClientRevoked {
-				revTok := s.issueActionToken(telegramCallbackToken{
-					BotID:       botID,
-					ChatID:      chatID,
-					Kind:        tgActMCPRevoke,
-					TargetID:    clientID,
-					TargetLabel: clientName,
-				}, telegramAlertActionTTL)
-				row2 = append(row2, TelegramInlineButton{Text: "🚫 撤销该客户端", CallbackData: "a:" + revTok})
-			}
-			row2 = append(row2, mkMute1h())
-			rows = append(rows, row2)
+			secondary = append(secondary, action("🚫 撤销该客户端", telegramCallbackToken{Kind: tgActMCPRevoke, TargetID: clientID, TargetLabel: name}))
 		}
-		return rows
-
-	case serviceID > 0:
-		row1 := []TelegramInlineButton{
-			{Text: "📋 查看服务", CallbackData: fmt.Sprintf("n:sd:%d", serviceID)},
+	case id > 0:
+		primary = append(primary, nav("📋 查看服务", serviceDetailLink(id, 1, "")))
+		if access.CanOperate {
+			primary = append(primary, action("🔎 运行诊断", telegramCallbackToken{Kind: tgActServiceDiagnose, TargetID: strconv.Itoa(id)}))
+			secondary = append(secondary, action("🔁 重试应用", telegramCallbackToken{Kind: tgActServiceRetry, TargetID: strconv.Itoa(id)}))
 		}
-		rows := [][]TelegramInlineButton{}
-		if isOperator {
-			diagTok := s.issueActionToken(telegramCallbackToken{
-				BotID:       botID,
-				ChatID:      chatID,
-				Kind:        tgActServiceDiagnose,
-				TargetID:    strconv.Itoa(serviceID),
-				TargetLabel: fmt.Sprintf("#%d", serviceID),
-			}, telegramAlertActionTTL)
-			retryTok := s.issueActionToken(telegramCallbackToken{
-				BotID:       botID,
-				ChatID:      chatID,
-				Kind:        tgActServiceRetry,
-				TargetID:    strconv.Itoa(serviceID),
-				TargetLabel: fmt.Sprintf("#%d", serviceID),
-			}, telegramAlertActionTTL)
-			row1 = append(row1,
-				TelegramInlineButton{Text: "🔍 运行诊断", CallbackData: "a:" + diagTok},
-				TelegramInlineButton{Text: "🔁 重试应用", CallbackData: "a:" + retryTok},
-			)
-			rows = append(rows, row1, []TelegramInlineButton{mkMute1h()})
-		} else {
-			rows = append(rows, row1)
-		}
-		return rows
-
-	default:
-		row := []TelegramInlineButton{
-			{Text: "📊 查看状态", CallbackData: "n:st"},
-		}
-		if isOperator {
-			row = append(row, mkMute1h())
-		}
-		return [][]TelegramInlineButton{row}
+	case strings.HasPrefix(event.EventType, "node.") || strings.HasPrefix(event.EventType, "traffic."):
+		primary = append(primary, nav("🖥️ 查看节点", "n:nd:1"))
+	case strings.HasPrefix(event.EventType, "cert."):
+		primary = append(primary, nav("🔐 查看证书", "n:ct:1"))
 	}
+	if len(primary) == 0 {
+		primary = append(primary, nav("📊 运行总览", "n:st"))
+	}
+	if access.CanOperate {
+		mute := action("🔇 全局静默 1 小时", telegramCallbackToken{Kind: tgActMuteSet, TargetID: "3600", TargetLabel: "1 小时", DurationSeconds: 3600})
+		if len(secondary) == 0 {
+			primary = append(primary, mute)
+		} else {
+			secondary = append(secondary, mute)
+		}
+	}
+	rows := [][]TelegramInlineButton{primary}
+	if len(secondary) > 0 {
+		rows = append(rows, secondary)
+	}
+	return rows
 }
 
 func extractAlertServiceID(event AlertEvent) int {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	m "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/mcpserver"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -697,5 +698,180 @@ func TestAlertDeliveryRetryDeniesNonAdminForMCPClientEvents(t *testing.T) {
 	}
 	if hitCount.Load() != 1 {
 		t.Fatalf("expected 1 outbound webhook hit from admin retry, got %d", hitCount.Load())
+	}
+}
+
+func TestAlertCertificateHistoryAfterIssuerReassignment(t *testing.T) {
+	f := newServiceReferenceFixture(t)
+	// Certificate 3 is now assigned only to visible-edge. A previous
+	// HTTP-01 attempt on hidden-edge must not follow that reassignment.
+	const history = "/panel-api/alerts/deliveries"
+	const channels = "/panel-api/alerts/channels"
+	now := time.Now().UTC()
+	for i, tc := range []struct {
+		title, summary string
+		visible        bool
+	}{
+		{"private issuer", "节点 hidden-edge 上的公网 HTTP-01 证书 *.example.com (#3) 签发/续签失败：timeout", false},
+		{"private legacy", "签发节点 Old name · 公网 HTTP-01 证书 *.example.com (#3) 签发/续签失败：timeout", false},
+		{"public issuer", "节点 visible-edge 上的公网 HTTP-01 证书 *.example.com (#3) 签发/续签失败：timeout", true},
+		{"public control plane", "证书 *.example.com (#3) 续签失败：timeout", true},
+	} {
+		ch := "issuer-" + strconv.Itoa(i)
+		if err := f.store.SaveAlertChannel(f.ctx, storage.AlertChannelRow{
+			ID: ch, Name: ch, Type: service.AlertChannelTypeWebhook, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		row, err := f.store.RecordAlertDelivery(f.ctx, storage.AlertDeliveryRow{
+			ChannelID: ch, EventType: service.AlertEventCertRenewalFailed, TargetID: "3", Title: tc.title,
+			Summary: tc.summary, Status: "failed", CreatedAt: now.Add(-time.Duration(i) * time.Second),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := f.do(t, http.MethodGet, channels+"/"+ch, "")
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"last_delivery"`) != tc.visible {
+			t.Fatalf("channel %s returned %d: %s", ch, rec.Code, rec.Body.String())
+		}
+		// Disabled channels distinguish a permitted retry from one denied
+		// before reaching the sender, without contacting any destination.
+		path := history + "/" + strconv.FormatUint(row.ID, 10) + "/retry"
+		want := http.StatusForbidden
+		if tc.visible {
+			want = http.StatusConflict
+		}
+		if retry := f.do(t, http.MethodPost, path, ""); retry.Code != want {
+			t.Fatalf("retry %s returned %d: %s", ch, retry.Code, retry.Body.String())
+		}
+		if retry := f.do(t, http.MethodPost, path, serviceReferenceAdminToken); retry.Code != http.StatusConflict {
+			t.Fatalf("admin retry returned %d: %s", retry.Code, retry.Body.String())
+		}
+	}
+	for _, path := range []string{history, channels} {
+		rec := f.do(t, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "private") || strings.Count(rec.Body.String(), "public ") != 2 {
+			t.Fatalf("restricted %s returned %d: %s", path, rec.Code, rec.Body.String())
+		}
+		admin := f.do(t, http.MethodGet, path, serviceReferenceAdminToken)
+		if admin.Code != http.StatusOK || strings.Count(admin.Body.String(), "private") != 2 {
+			t.Fatalf("admin %s returned %d: %s", path, admin.Code, admin.Body.String())
+		}
+	}
+	cfg := config.Default()
+	agents := service.NewAgentService(cfg, f.store)
+	alerts := service.NewAlertService(f.store, nil, service.AlertServiceOptions{Agents: agents})
+	defer alerts.Close()
+	backend := mcpBackend{d: Dependencies{
+		AccessManager: authz.NewManager(f.store, authz.Options{}),
+		AlertService:  alerts, AgentService: agents, CertificateService: service.NewCertificateService(cfg, f.store),
+	}}
+	for _, tc := range []struct {
+		grant m.Grant
+		query string
+		total int
+	}{
+		{m.Grant{ResourceScope: m.ResourceScopeAll}, "", 4},
+		{m.Grant{ResourceScope: m.ResourceScopeSelected, AgentIDs: []string{"visible-edge"}}, "", 2},
+		{m.Grant{ResourceScope: m.ResourceScopeSelected, AgentIDs: []string{"visible-edge"}}, "private", 0},
+	} {
+		result, err := backend.alertsList(f.ctx, authz.BootstrapActor(), m.Client{Grant: tc.grant}, m.Call{Page: 1, PageSize: 20, Query: tc.query})
+		if err != nil || result.Data["total"] != tc.total {
+			t.Fatalf("MCP %+v returned %+v, %v", tc, result.Data, err)
+		}
+	}
+}
+
+func TestAlertTargetVisibilityAcrossDeliveriesAndChannels(t *testing.T) {
+	f := newServiceReferenceFixture(t)
+	// Certificate 4 belongs to another group. Certificate 5 no longer exists.
+	certs, err := f.store.ListManagedCertificates(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := certs[0]
+	hidden.ID, hidden.Domain, hidden.TargetAgentIDs = 4, "private.example.net", `["hidden-edge"]`
+	if err := f.store.SaveManagedCertificates(f.ctx, append(certs, hidden)); err != nil {
+		t.Fatal(err)
+	}
+	binding, err := f.store.GetResourceBinding(f.ctx, "agent", "hidden-edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.BindResource(f.ctx, storage.ResourceBindingRow{
+		ID: "cert-4", ResourceKind: "certificate", ResourceID: "4", ResourceGroupID: binding.ResourceGroupID, UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	const channelPath = "/panel-api/alerts/channels"
+	const deliveriesPath = "/panel-api/alerts/deliveries"
+	const channelConfig = `{"url":"https://alerts.example.com/hook"}`
+	assertSafe := func(rec *httptest.ResponseRecorder, want int) {
+		t.Helper()
+		if rec.Code != want || strings.Contains(rec.Body.String(), "private") || strings.Contains(rec.Body.String(), "hidden-edge") {
+			t.Fatalf("unexpected response %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	for i, tc := range []struct {
+		event, target, title string
+		visible              bool
+	}{
+		{service.AlertEventNodeOffline, "hidden-edge", "private node", false},
+		{service.AlertEventCertExpiring, "3", "public certificate", true},
+		{service.AlertEventTrafficQuotaBlocked, "hidden-edge", "private traffic", false},
+		{service.AlertEventCertRenewalFailed, "4", "private certificate", false},
+		{service.AlertEventNodeRecovered, "visible-edge", "public node", true},
+		{service.AlertEventCertExpiring, "5", "private retired certificate", false},
+	} {
+		channelID := "ops-" + strconv.Itoa(i)
+		if err := f.store.SaveAlertChannel(f.ctx, storage.AlertChannelRow{
+			ID: channelID, Name: channelID, Type: service.AlertChannelTypeWebhook, ConfigJSON: channelConfig, EventsJSON: `["node.offline"]`, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		row, err := f.store.RecordAlertDelivery(f.ctx, storage.AlertDeliveryRow{
+			ChannelID: channelID, EventType: tc.event, TargetID: tc.target, Title: tc.title, Summary: tc.title, ErrorMessage: tc.title, Status: "failed", CreatedAt: now.Add(-time.Duration(i) * time.Second),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := channelPath + "/" + channelID
+		admin := f.do(t, http.MethodGet, path, serviceReferenceAdminToken)
+		if admin.Code != http.StatusOK || !strings.Contains(admin.Body.String(), tc.title) {
+			t.Fatalf("missing admin summary: %s", admin.Body.String())
+		}
+		single := f.do(t, http.MethodGet, path, "")
+		assertSafe(single, http.StatusOK)
+		if strings.Contains(single.Body.String(), `"last_delivery"`) != tc.visible {
+			t.Fatalf("wrong summary visibility: %s", single.Body.String())
+		}
+		if tc.visible {
+			continue
+		}
+		// Channels are disabled. Reaching RetryDelivery would return 409.
+		retry := f.do(t, http.MethodPost, deliveriesPath+"/"+strconv.FormatUint(row.ID, 10)+"/retry", "")
+		assertSafe(retry, http.StatusForbidden)
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"name":"Updated","type":"webhook","events":["node.offline"],"config":`+channelConfig+`}`))
+		req.Header.Set("X-Panel-Session", f.session)
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		assertSafe(rec, http.StatusOK)
+		if strings.Contains(rec.Body.String(), `"last_delivery"`) || !strings.Contains(rec.Body.String(), "Updated") {
+			t.Fatal("channel update disclosed a hidden delivery or failed to persist")
+		}
+	}
+	list := f.do(t, http.MethodGet, channelPath, "")
+	assertSafe(list, http.StatusOK)
+	if strings.Count(list.Body.String(), `"last_delivery"`) != 2 {
+		t.Fatalf("incorrect visible channel summaries: %s", list.Body.String())
+	}
+	for i, want := range []string{"public certificate", "public node"} {
+		rec := f.do(t, http.MethodGet, deliveriesPath+"?page_size=1&page="+strconv.Itoa(i+1), "")
+		assertSafe(rec, http.StatusOK)
+		var page service.AlertDeliveryPage
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Total != 2 || page.HasMore != (i == 0) || len(page.Deliveries) != 1 || page.Deliveries[0].Title != want {
+			t.Fatalf("wrong filtered page: %s", rec.Body.String())
+		}
 	}
 }

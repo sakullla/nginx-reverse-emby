@@ -113,9 +113,6 @@ func telegramMCPClientSummaryFromMCP(client m.Client, now time.Time) service.Tel
 		status = "expired"
 	}
 	actions := slices.Clone(client.EffectiveActions)
-	if len(actions) == 0 {
-		actions = slices.Clone(client.Actions)
-	}
 	if actions == nil {
 		actions = []string{}
 	}

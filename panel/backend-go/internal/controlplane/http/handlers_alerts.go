@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 )
 
@@ -22,6 +21,10 @@ func (d Dependencies) handleAlertChannels(w http.ResponseWriter, r *http.Request
 		if err != nil {
 			status, payload := mapServiceError(err)
 			writeJSON(w, status, payload)
+			return
+		}
+		if err := d.filterChannelDeliveries(r.Context(), channels); err != nil {
+			writeAccessError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -40,13 +43,19 @@ func (d Dependencies) handleAlertChannels(w http.ResponseWriter, r *http.Request
 			writeJSON(w, status, payload)
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{
-			"ok":      true,
-			"channel": channel,
-		})
+		d.writeAlertChannel(w, r, http.StatusCreated, channel)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (d Dependencies) writeAlertChannel(w http.ResponseWriter, r *http.Request, status int, channel service.AlertChannel) {
+	channels := []service.AlertChannel{channel}
+	if err := d.filterChannelDeliveries(r.Context(), channels); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	writeJSON(w, status, map[string]any{"ok": true, "channel": channels[0]})
 }
 
 func (d Dependencies) handleAlertChannel(w http.ResponseWriter, r *http.Request) {
@@ -67,10 +76,7 @@ func (d Dependencies) handleAlertChannel(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, status, payload)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"channel": channel,
-		})
+		d.writeAlertChannel(w, r, http.StatusOK, channel)
 	case http.MethodPut:
 		var input service.AlertChannelInput
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
@@ -83,10 +89,7 @@ func (d Dependencies) handleAlertChannel(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, status, payload)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"channel": channel,
-		})
+		d.writeAlertChannel(w, r, http.StatusOK, channel)
 	case http.MethodDelete:
 		if err := d.AlertService.DeleteChannel(r.Context(), id); err != nil {
 			status, payload := mapServiceError(err)
@@ -121,12 +124,10 @@ func (d Dependencies) handleAlertChannelTest(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, status, payload)
 		return
 	}
-	tested := []service.AlertDelivery{delivery}
-	if err := d.filterAlertDeliveryServices(r.Context(), tested); err != nil {
+	if err := d.filterAlertDelivery(r.Context(), &delivery); err != nil {
 		writeAccessError(w, err)
 		return
 	}
-	delivery = tested[0]
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
 		"delivery": delivery,
@@ -230,19 +231,12 @@ func (d Dependencies) handleAlertDeliveryRetry(w http.ResponseWriter, r *http.Re
 			writeJSON(w, status, payload)
 			return
 		}
-		actor, _ := actorFromRequest(r)
-		if (orig.EventType == service.AlertEventMCPClientRevoked || orig.EventType == service.AlertEventMCPClientRotated) && !actor.Has(authz.PermissionSystemAdmin) {
-			writeJSON(w, http.StatusForbidden, errorPayloadCode("forbidden", "forbidden"))
-			return
-		}
 		hadAffected := len(orig.AffectedServices) > 0
-		checked := []service.AlertDelivery{orig}
-		if err := d.filterAlertDeliveryServices(r.Context(), checked); err != nil {
+		if err := d.filterAlertDelivery(r.Context(), &orig); err != nil {
 			writeAccessError(w, err)
 			return
 		}
-		if ((orig.EventType == service.AlertEventBackendUnhealthy || orig.EventType == service.AlertEventBackendRecovered || orig.EventType == service.AlertEventMCPServiceChanged) && len(checked[0].AffectedServices) == 0) ||
-			(hadAffected && len(checked[0].AffectedServices) == 0) {
+		if hadAffected && len(orig.AffectedServices) == 0 {
 			writeJSON(w, http.StatusForbidden, errorPayloadCode("forbidden", "forbidden"))
 			return
 		}
@@ -253,12 +247,10 @@ func (d Dependencies) handleAlertDeliveryRetry(w http.ResponseWriter, r *http.Re
 		writeJSON(w, status, payload)
 		return
 	}
-	retried := []service.AlertDelivery{delivery}
-	if err := d.filterAlertDeliveryServices(r.Context(), retried); err != nil {
+	if err := d.filterAlertDelivery(r.Context(), &delivery); err != nil {
 		writeAccessError(w, err)
 		return
 	}
-	delivery = retried[0]
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
 		"delivery": delivery,
@@ -364,21 +356,19 @@ func (d Dependencies) handleAlertDeliveries(w http.ResponseWriter, r *http.Reque
 		hasMore := pageRes.HasMore
 
 		if accessFiltered {
-			// Affected services follow the caller's scope: services in other
-			// resource groups are not named.
-			if err := d.filterAlertDeliveryServices(r.Context(), deliveries); err != nil {
+			access, err := d.alertAccess(r.Context())
+			if err != nil {
 				writeAccessError(w, err)
 				return
 			}
-			// A backend/MCP-service delivery's target and summary identify its service even
-			// when all of its references have been filtered out.
-			actor, _ := actorFromRequest(r)
 			visible := make([]service.AlertDelivery, 0, len(deliveries))
 			for _, item := range deliveries {
-				if (item.EventType == service.AlertEventBackendUnhealthy || item.EventType == service.AlertEventBackendRecovered || item.EventType == service.AlertEventMCPServiceChanged) && len(item.AffectedServices) == 0 {
-					continue
+				ok, err := access.filter(&item)
+				if err != nil {
+					writeAccessError(w, err)
+					return
 				}
-				if (item.EventType == service.AlertEventMCPClientRevoked || item.EventType == service.AlertEventMCPClientRotated) && !actor.Has(authz.PermissionSystemAdmin) {
+				if !ok {
 					continue
 				}
 				if serviceID > 0 && !alertDeliveryContainsService(item, serviceID) {
@@ -387,14 +377,11 @@ func (d Dependencies) handleAlertDeliveries(w http.ResponseWriter, r *http.Reque
 				visible = append(visible, item)
 			}
 			total = int64(len(visible))
-			start := (page - 1) * pageSize
-			if start > len(visible) {
-				start = len(visible)
+			start := len(visible)
+			if page-1 <= len(visible)/pageSize {
+				start = (page - 1) * pageSize
 			}
-			end := start + pageSize
-			if end > len(visible) {
-				end = len(visible)
-			}
+			end := min(start+pageSize, len(visible))
 			deliveries = visible[start:end]
 			hasMore = int64(end) < total
 		}

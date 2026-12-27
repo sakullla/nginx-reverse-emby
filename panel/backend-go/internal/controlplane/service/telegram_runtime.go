@@ -61,12 +61,14 @@ func (c telegramChat) DisplayTitle() string {
 }
 
 type telegramMessage struct {
-	SenderChat *telegramChat `json:"sender_chat,omitempty"`
-	MessageID  int64         `json:"message_id"`
-	From       *telegramUser `json:"from,omitempty"`
-	Chat       telegramChat  `json:"chat"`
-	Date       int64         `json:"date"`
-	Text       string        `json:"text"`
+	ThreadID       int64         `json:"message_thread_id,omitempty"`
+	IsTopicMessage bool          `json:"is_topic_message,omitempty"`
+	SenderChat     *telegramChat `json:"sender_chat,omitempty"`
+	MessageID      int64         `json:"message_id"`
+	From           *telegramUser `json:"from,omitempty"`
+	Chat           telegramChat  `json:"chat"`
+	Date           int64         `json:"date"`
+	Text           string        `json:"text"`
 }
 
 type telegramCallbackQuery struct {
@@ -560,32 +562,45 @@ func (s *TelegramBotService) callTelegramAPI(
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	return readTelegramResponse(resp, false)
+}
+
+// Both the managed bot and notification channels need the Bot API's own
+// acknowledgement. Some relays return HTTP 200 even for ok:false responses.
+func readTelegramResponse(resp *http.Response, allowEmpty bool) (json.RawMessage, error) {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	httpOK := resp.StatusCode >= 200 && resp.StatusCode < 300
 	var env telegramAPIResponse
-	if json.Unmarshal(raw, &env) == nil && (env.OK || env.ErrorCode != 0 || env.Description != "") {
-		if !env.OK {
-			retryAfter := 0
-			if env.Parameters != nil {
-				retryAfter = env.Parameters.RetryAfter
-			}
-			return nil, &telegramAPIError{
-				HTTPStatus:  resp.StatusCode,
-				ErrorCode:   env.ErrorCode,
-				Description: env.Description,
-				RetryAfter:  retryAfter,
-			}
-		}
+	decoded := json.Unmarshal(raw, &env) == nil
+	if httpOK && decoded && env.OK {
 		return env.Result, nil
 	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &telegramAPIError{
-			HTTPStatus:  resp.StatusCode,
-			ErrorCode:   resp.StatusCode,
-			Description: strings.TrimSpace(string(raw)),
+	if allowEmpty && httpOK && len(bytes.TrimSpace(raw)) == 0 {
+		// Preserve existing send-only relay support for empty 2xx responses.
+		return nil, nil
+	}
+	code := env.ErrorCode
+	if code == 0 {
+		code = resp.StatusCode
+		if httpOK {
+			code = http.StatusBadGateway
 		}
 	}
-	return nil, nil
+	description := strings.TrimSpace(env.Description)
+	if !decoded && !httpOK {
+		description = strings.TrimSpace(string(raw))
+	}
+	if description == "" {
+		description = "invalid Telegram API acknowledgement"
+	}
+	apiErr := &telegramAPIError{HTTPStatus: resp.StatusCode, ErrorCode: code, Description: description}
+	if env.Parameters != nil {
+		apiErr.RetryAfter = env.Parameters.RetryAfter
+	}
+	return nil, apiErr
 }
 
 func (s *TelegramBotService) callGetMe(ctx context.Context, apiBase, botToken, proxyURL string) (telegramUser, error) {

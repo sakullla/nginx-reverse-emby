@@ -112,7 +112,7 @@ func (a authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
-func connect(t *testing.T, s *Server, secret string) *mcp.ClientSession {
+func connect(t *testing.T, s http.Handler, secret string) *mcp.ClientSession {
 	t.Helper()
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
@@ -161,6 +161,44 @@ func TestMCPIssuerBoundary(t *testing.T) {
 	}
 }
 
+func TestMCPTrustedHTTPSOnLoopback(t *testing.T) {
+	s := testServer(t, ":memory:", new(testBackend))
+	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
+	issued := issue(t, s, Read)
+	const host = "panel.example.com"
+	// A real loopback listener supplies http.LocalAddrContextKey to the SDK.
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = host
+		r.Header.Set("X-Forwarded-Proto", "https")
+		s.ServeHTTP(w, r)
+	})
+	check := func(origin, token string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", nil)
+		req.RemoteAddr = "127.0.0.1:9000"
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		proxy.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("origin %q: got %d, want %d", origin, w.Code, want)
+		}
+	}
+	check("https://"+host, issued.Token, http.StatusForbidden)
+	s.TrustedHTTPS = func(r *http.Request) bool { return r.Header.Get("X-Forwarded-Proto") == "https" }
+	check("https://other.example.com", issued.Token, http.StatusForbidden)
+	check("http://"+host, issued.Token, http.StatusForbidden)
+	check("https://"+host, "invalid", http.StatusUnauthorized)
+	session := connect(t, proxy, issued.Token)
+	list, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Tools) == 0 {
+		t.Fatal("expected read tools through HTTPS proxy")
+	}
+}
+
 func TestMCPAuthenticationAndLiveRevocation(t *testing.T) {
 	b := new(testBackend)
 	s := testServer(t, ":memory:", b)
@@ -196,19 +234,19 @@ func TestMCPAuthenticationAndLiveRevocation(t *testing.T) {
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
 	}
-	if !slices.Contains(names, "service_get") || slices.Contains(names, "service_logs") || slices.Contains(names, "service_update") {
+	if !slices.Contains(names, "services") || slices.Contains(names, "service_get") || slices.Contains(names, "apply") {
 		t.Fatal(names)
 	}
-	if invoke(t, client, "service_get", map[string]any{"service_id": 7}).Status != "healthy" {
+	if invoke(t, client, "services", map[string]any{"operation": "get", "service_id": 7}).Status != "healthy" {
 		t.Fatal("read failed")
 	}
-	if invoke(t, client, "service_get", map[string]any{"service_id": 8}).Code != "permission_denied" {
+	if invoke(t, client, "services", map[string]any{"operation": "get", "service_id": 8}).Code != "permission_denied" {
 		t.Fatal("out-of-scope service")
 	}
-	if invoke(t, client, "service_update", map[string]any{}).Code != "permission_denied" {
+	if invoke(t, client, "apply", map[string]any{"operation": "service_update"}).Code != "permission_denied" {
 		t.Fatal("hidden tool")
 	}
-	if invoke(t, client, "service_get", map[string]any{"service_id": 7, "url": "marked"}).Code != "invalid_arguments" {
+	if invoke(t, client, "services", map[string]any{"operation": "get", "service_id": 7, "url": "marked"}).Code != "invalid_arguments" {
 		t.Fatal("extra arguments")
 	}
 	if b.writes.Load() != 0 {
@@ -260,24 +298,26 @@ func TestMCPWriteReplayAfterRestart(t *testing.T) {
 	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
 	writer := issue(t, s, Read, Disable, Enable)
 	client := connect(t, s, writer.Token)
-	args := map[string]any{"service_id": 7, "version": "v1", "request_id": "req1"}
-	first := invoke(t, client, "service_disable", args)
+	args := map[string]any{"operation": "service_disable", "service_id": 7, "version": "v1", "request_id": "req1"}
+	first := invoke(t, client, "apply", args)
 	if first.ReceiptID == "" || first.OperationID != "op1" || first.Version != "v2" {
 		t.Fatalf("first: %+v", first)
 	}
 	next := testServer(t, path, b)
 	again := connect(t, next, writer.Token)
-	replay := invoke(t, again, "service_disable", args)
+	replay := invoke(t, again, "apply", args)
 	if replay.ReceiptID != first.ReceiptID || !replay.Replayed || b.writes.Load() != 1 {
 		t.Fatalf("replay %+v", replay)
 	}
-	if invoke(t, again, "service_enable", args).Code != "conflict" {
+	args["operation"] = "service_enable"
+	if invoke(t, again, "apply", args).Code != "conflict" {
 		t.Fatal("cross-tool replay")
 	}
 	if result := invoke(t, again, "operation_get", map[string]any{"request_id": "req1"}); result.Status != "applied" || result.ReceiptID != first.ReceiptID || result.Version != first.Version {
 		t.Fatal("query did not reconcile")
 	}
-	after := invoke(t, again, "service_disable", args)
+	args["operation"] = "service_disable"
+	after := invoke(t, again, "apply", args)
 	if !after.Replayed || after.Status != first.Status || after.Version != first.Version || after.OperationID != first.OperationID || after.ReceiptID != first.ReceiptID || b.writes.Load() != 1 {
 		t.Fatalf("progress changed the original receipt: %+v", after)
 	}
@@ -295,7 +335,12 @@ func TestMCPWriteReplayAfterRestart(t *testing.T) {
 		t.Fatal("foreign receipt")
 	}
 	audits := admin(t, next, "GET", "audit?service_id=7&operation_id=op1", "", 200)
-	for _, marker := range []string{"applied", "replayed", "v1", "v2"} {
+	// This backend reports progress without committing a service transaction.
+	// The client-supplied version must never appear as a verified precondition.
+	if strings.Contains(audits, `"before":`) {
+		t.Fatal("audit disclosed an unverified service version")
+	}
+	for _, marker := range []string{"applied", "replayed", `"after":"v2"`} {
 		if !strings.Contains(audits, marker) {
 			t.Fatalf("audit missing %s", marker)
 		}
@@ -305,18 +350,18 @@ func TestMCPWriteReplayAfterRestart(t *testing.T) {
 func TestMCPHiddenAndVisibleToolsShareRateLimit(t *testing.T) {
 	s := testServer(t, ":memory:", new(testBackend))
 	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
-	for _, first := range []string{"service_update", "unlisted", "service_get"} {
+	for _, first := range []string{"apply", "service_get", "services"} {
 		who, err := s.Issue(t.Context(), "user", Grant{Name: "reader", ServiceIDs: []int{7}, RequestsPerMinute: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
 		c := connect(t, s, who.Token)
-		result := invoke(t, c, first, map[string]any{"service_id": 7})
-		if first == "service_get" && result.Status != "healthy" || first != "service_get" && result.Code != "permission_denied" {
+		result := invoke(t, c, first, map[string]any{"operation": "get", "service_id": 7})
+		if first == "services" && result.Status != "healthy" || first != "services" && result.Code != "permission_denied" {
 			t.Fatalf("unexpected first %s result: %+v", first, result)
 		}
-		for _, tool := range []string{"service_update", "unlisted", "service_get"} {
-			if result := invoke(t, c, tool, map[string]any{"service_id": 7}); result.Code != "rate_limited" {
+		for _, tool := range []string{"apply", "service_get", "services"} {
+			if result := invoke(t, c, tool, map[string]any{"operation": "get", "service_id": 7}); result.Code != "rate_limited" {
 				t.Fatalf("%s following %s escaped rate limit: %+v", tool, first, result)
 			}
 		}
@@ -335,7 +380,7 @@ func TestMCPAuditUnavailableStopsWrite(t *testing.T) {
 	if err := s.db.Migrator().DropTable(&auditRow{}); err != nil {
 		t.Fatal(err)
 	}
-	out := invoke(t, client, "service_disable", map[string]any{"service_id": 7, "version": "v1", "request_id": "new"})
+	out := invoke(t, client, "apply", map[string]any{"operation": "service_disable", "service_id": 7, "version": "v1", "request_id": "new"})
 	var count int64
 	if err := s.db.Model(&receiptRow{}).Count(&count).Error; err != nil || count != 0 || b.writes.Load() != 0 || out.Code != "unavailable" {
 		t.Fatal("write despite missing audit")
@@ -364,15 +409,15 @@ func TestMCPConcurrentAndLateFailure(t *testing.T) {
 	}
 	client := connect(t, s, writer.Token)
 	b.before = func(ctx context.Context, call Call) error { return s.db.Migrator().DropTable(&auditRow{}) }
-	args := map[string]any{"service_id": 7, "version": "v2", "request_id": "r2"}
-	pending := invoke(t, client, "service_disable", args)
+	args := map[string]any{"operation": "service_disable", "service_id": 7, "version": "v2", "request_id": "r2"}
+	pending := invoke(t, client, "apply", args)
 	if pending.Code != "result_unknown" || b.writes.Load() != 2 {
 		t.Fatalf("%+v", pending)
 	}
 	if err := s.db.AutoMigrate(&auditRow{}); err != nil {
 		t.Fatal(err)
 	}
-	if replay := invoke(t, client, "service_disable", args); !replay.Replayed || replay.ReceiptID != pending.ReceiptID || b.writes.Load() != 2 {
+	if replay := invoke(t, client, "apply", args); !replay.Replayed || replay.ReceiptID != pending.ReceiptID || b.writes.Load() != 2 {
 		t.Fatalf("unsafe retry: %+v", replay)
 	}
 	if got := invoke(t, client, "operation_get", map[string]any{"request_id": "r2"}); got.Status != "applied" || got.ReceiptID != pending.ReceiptID {
@@ -383,7 +428,7 @@ func TestMCPConcurrentAndLateFailure(t *testing.T) {
 		return err
 	}
 	args["request_id"] = "r3"
-	if got := invoke(t, client, "service_disable", args); got.Code != "permission_denied" || b.writes.Load() != 2 {
+	if got := invoke(t, client, "apply", args); got.Code != "permission_denied" || b.writes.Load() != 2 {
 		t.Fatal(fmt.Sprintf("revocation at commit: %+v", got))
 	}
 }
@@ -405,8 +450,8 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 	if settings.Enabled || settings.Endpoint != "/mcp" || len(settings.Actions) != len(actions) {
 		t.Fatalf("unexpected settings compatibility fields: %+v", settings)
 	}
-	if len(settings.Tools) != 23 {
-		t.Fatalf("expected 23 tools in settings catalog, got %d", len(settings.Tools))
+	if len(settings.Tools) != 8 {
+		t.Fatalf("incomplete settings catalog: %d", len(settings.Tools))
 	}
 	byName := make(map[string]ToolSummary, len(settings.Tools))
 	for i, item := range settings.Tools {
@@ -418,24 +463,20 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 		}
 		byName[item.Name] = item
 	}
-	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
+	for _, name := range []string{"ops_overview", "services", "infrastructure", "notifications", "operation_get", "preview"} {
 		item, ok := byName[name]
-		if !ok || item.Action != Read || item.Write || item.Network {
-			t.Fatalf("unexpected catalog entry for %s: %+v", name, item)
+		if !ok || item.Write || item.Network {
+			t.Fatalf("unexpected entry %s", name)
 		}
 	}
-	if diag := byName["service_diagnose"]; diag.Action != Diagnose || diag.Write || !diag.Network {
-		t.Fatalf("unexpected service_diagnose entry: %+v", diag)
+	if diag := byName["diagnose"]; !slices.Contains(diag.Actions, Diagnose) || diag.Write || !diag.Network || len(diag.Operations) != 3 {
+		t.Fatal("missing diagnose operations")
 	}
-	if tgDiag := byName["telegram_bot_test"]; tgDiag.Action != Diagnose || tgDiag.Write || !tgDiag.Network {
-		t.Fatalf("unexpected telegram_bot_test entry: %+v", tgDiag)
+	if upd := byName["apply"]; !slices.Contains(upd.Actions, Update) || !upd.Write || !upd.Network || len(upd.Operations) != 16 {
+		t.Fatal("missing apply operations")
 	}
-	if upd := byName["service_update"]; upd.Action != Update || !upd.Write || !upd.Network {
-		t.Fatalf("unexpected service_update entry: %+v", upd)
-	}
-
 	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)
-	reader, err := s.Issue(t.Context(), "user", Grant{Name: "obs-reader", Actions: []string{Read}, ServiceIDs: []int{7}, RequestsPerMinute: 5})
+	reader, err := s.Issue(t.Context(), "user", Grant{Name: "obs-reader", Actions: []string{Read}, ResourceScope: ResourceScopeAll, RequestsPerMinute: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,22 +489,18 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list", "services_list", "service_get", "service_history", "operation_get"} {
-		if !slices.Contains(names, want) {
-			t.Fatalf("read-only client missing tool %s in %v", want, names)
-		}
+	if !slices.Equal(names, []string{"infrastructure", "notifications", "operation_get", "ops_overview", "services"}) {
+		t.Fatalf("unexpected read-only tools: %v", names)
 	}
-	if slices.Contains(names, "telegram_bot_test") {
-		t.Fatalf("read-only client should not discover telegram_bot_test: %v", names)
-	}
-	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
-		res := invoke(t, session, name, map[string]any{})
+	checks := []struct{ tool, op string }{{"notifications", "alerts"}, {"notifications", "channels"}, {"notifications", "bots"}, {"infrastructure", "nodes"}, {"infrastructure", "certificates"}}
+	for _, check := range checks {
+		res := invoke(t, session, check.tool, map[string]any{"operation": check.op})
 		if res.Status != "healthy" || res.Code != "" {
-			t.Fatalf("%s failed: %+v", name, res)
+			t.Fatalf("%s failed: %+v", check.op, res)
 		}
 	}
 	// 6th call within 1 minute hits RPM=5 rate limit
-	if limited := invoke(t, session, "alerts_list", map[string]any{}); limited.Code != "rate_limited" {
+	if limited := invoke(t, session, "notifications", map[string]any{"operation": "alerts"}); limited.Code != "rate_limited" {
 		t.Fatalf("expected rate_limited on 6th call, got %+v", limited)
 	}
 	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
@@ -487,16 +524,16 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range creatorList.Tools {
-		if tool.Name == "alerts_list" || tool.Name == "alert_channels_list" || tool.Name == "telegram_bots_list" || tool.Name == "telegram_bot_test" || tool.Name == "nodes_list" || tool.Name == "certificates_list" {
-			t.Fatalf("create-only client should not see %s", tool.Name)
+		if tool.Name != "apply" && tool.Name != "operation_get" {
+			t.Fatalf("unexpected tool %s", tool.Name)
 		}
 	}
-	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
-		if res := invoke(t, creatorSession, name, map[string]any{}); res.Code != "permission_denied" {
-			t.Fatalf("create-only client calling %s expected permission_denied, got %+v", name, res)
+	for _, check := range checks {
+		if res := invoke(t, creatorSession, check.tool, map[string]any{"operation": check.op}); res.Code != "permission_denied" {
+			t.Fatalf("%s allowed", check.op)
 		}
 	}
-	if res := invoke(t, creatorSession, "telegram_bot_test", map[string]any{"bot_id": "tgbot_1"}); res.Code != "permission_denied" {
+	if res := invoke(t, creatorSession, "diagnose", map[string]any{"operation": "telegram", "bot_id": "tgbot_1"}); res.Code != "permission_denied" {
 		t.Fatalf("create-only client calling telegram_bot_test expected permission_denied, got %+v", res)
 	}
 }
@@ -514,8 +551,7 @@ func TestMCPDiagnoseConcurrencyQuotaCoversTelegramBotTest(t *testing.T) {
 	diagClient, err := s.Issue(t.Context(), "user", Grant{
 		Name:              "diag-only",
 		Actions:           []string{Diagnose},
-		ServiceIDs:        []int{7},
-		AgentIDs:          []string{"local"},
+		ResourceScope:     ResourceScopeAll,
 		RequestsPerMinute: 10,
 		MaxDiagnostics:    1,
 	})
@@ -529,7 +565,11 @@ func TestMCPDiagnoseConcurrencyQuotaCoversTelegramBotTest(t *testing.T) {
 		firstDone <- out.StructuredContent.(Result)
 	}()
 
-	<-started
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first Telegram probe did not reach the backend")
+	}
 	// Second concurrent Diagnose call must hit MaxDiagnostics=1 limit.
 	second := s.invoke(t.Context(), identity{diagClient.Client, digest(diagClient.Token)}, catalog["telegram_bot_test"], []byte(`{"bot_id":"tgbot_2"}`))
 	if r := second.StructuredContent.(Result); r.Code != "rate_limited" {
@@ -615,7 +655,7 @@ func TestMCPAdminExportsAndLifecycleCallbacks(t *testing.T) {
 
 	// Invoke a tool as cliB to populate audit rows.
 	sessB := connect(t, s, cliB.Token)
-	if res := invoke(t, sessB, "service_get", map[string]any{"service_id": 7}); res.Status != "healthy" {
+	if res := invoke(t, sessB, "services", map[string]any{"operation": "get", "service_id": 7}); res.Status != "healthy" {
 		t.Fatalf("cliB service_get failed: %+v", res)
 	}
 

@@ -815,6 +815,7 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 	}
 	if d.AlertService == nil {
 		alertSvc := service.NewAlertService(store, d.SecretVault, service.AlertServiceOptions{
+			Timezone:     d.Config.Timezone,
 			Agents:       d.AgentService,
 			Certificates: d.CertificateService,
 			PKI:          d.PKIService,
@@ -970,6 +971,7 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 			tgAlerts = typed
 		}
 		tgSvc := service.NewTelegramBotService(store, d.SecretVault, service.TelegramBotServiceOptions{
+			Timezone:      d.Config.Timezone,
 			AccessManager: d.AccessManager,
 			AuditStore:    d.AuditStore,
 			Services:      d.ServiceService,

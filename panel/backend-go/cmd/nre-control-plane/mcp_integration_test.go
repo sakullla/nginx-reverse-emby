@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -175,30 +176,31 @@ func TestIntegrationMCPEmbeddedAgent(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		state := call("service_get", map[string]any{"service_id": id})
+		state := call("services", map[string]any{"operation": "get", "service_id": id})
 		t.Fatalf("wanted %s, got %s, state %v", want, last, state)
 	}
-	args := map[string]any{"request_id": "first", "config": map[string]any{"kind": "web", "name": "first", "entry_agent_id": cfg.LocalAgentID, "frontend_url": frontend, "backends": []m.Target{{URL: first.URL}}, "path_mode": "direct"}}
-	created := call("service_create", args)
+	args := map[string]any{"operation": "service_create", "request_id": "first", "config": map[string]any{"kind": "web", "name": "first", "entry_agent_id": cfg.LocalAgentID, "frontend_url": frontend, "backends": []m.Target{{URL: first.URL}}, "path_mode": "direct"}}
+	created := call("apply", args)
 	probe("first", created.ServiceID)
 	_ = session.Close()
 	stop()
 	stop = func() {}
 	server, stop = start()
 	session = connect(token)
-	replay := call("service_create", args)
+	replay := call("apply", args)
 	if !replay.Replayed || replay.ServiceID != created.ServiceID {
 		t.Fatal("different service after restart")
 	}
-	edited := call("service_update", map[string]any{"service_id": created.ServiceID, "version": created.Version, "request_id": "edit", "config": map[string]any{"backends": []m.Target{{URL: second.URL}}}})
+	edited := call("apply", map[string]any{"operation": "service_update", "service_id": created.ServiceID, "version": created.Version, "request_id": "edit", "config": map[string]any{"backends": []m.Target{{URL: second.URL}}}})
 	probe("second", created.ServiceID)
-	stale, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "service_update", Arguments: map[string]any{
+	stale, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "apply", Arguments: map[string]any{
+		"operation":  "service_update",
 		"service_id": created.ServiceID, "version": created.Version, "request_id": "stale", "config": map[string]any{"name": "lost edit"},
 	}})
 	if err != nil || !stale.IsError {
 		t.Fatalf("stale write should fail: %v", err)
 	}
-	restored := call("service_restore", map[string]any{"service_id": created.ServiceID, "version": edited.Version, "history_id": created.Version, "request_id": "recover"})
+	restored := call("apply", map[string]any{"operation": "service_restore", "service_id": created.ServiceID, "version": edited.Version, "history_id": created.Version, "request_id": "recover"})
 	probe("first", created.ServiceID)
 	path := fmt.Sprintf("services/%d", created.ServiceID)
 	admin("PUT", path, map[string]any{"load_balancing": map[string]string{"strategy": "round_robin"}, "kind": "web", "name": "health", "entry_agent_id": cfg.LocalAgentID, "entry": map[string]any{"frontend_url": frontend}, "backends": []m.Target{{URL: first.URL}, {URL: second.URL}}, "routing": map[string]any{"path_mode": "direct"}, "options": map[string]any{"health_check": map[string]any{"interval_seconds": 1, "timeout_seconds": 1, "failures": 1, "recoveries": 1, "path": "/ready", "isolate": true}}}, restored.Version)
@@ -206,7 +208,7 @@ func TestIntegrationMCPEmbeddedAgent(t *testing.T) {
 		t.Helper()
 		var last any
 		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); {
-			v := call("service_get", map[string]any{"service_id": created.ServiceID})
+			v := call("services", map[string]any{"operation": "get", "service_id": created.ServiceID})
 			health, _ := v.Data["health"].(map[string]any)
 			last = []any{health, v.Data["nodes"], v.Data["version"]}
 			if health["state"] == state {
@@ -261,19 +263,26 @@ func TestIntegrationMCPEmbeddedAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seenGet := false
+	var serviceOps []string
 	for _, tool := range tools.Tools {
-		if tool.Name == "service_update" {
-			t.Fatal("reader exposed a write tool")
-		}
-		if tool.Name == "service_get" {
-			seenGet = true
+		switch tool.Name {
+		case "apply", "preview", "diagnose":
+			t.Fatalf("reader exposed %s", tool.Name)
+		case "services":
+			var schema struct {
+				Properties map[string]struct{ Enum []string }
+			}
+			raw, err := json.Marshal(tool.InputSchema)
+			if err != nil || json.Unmarshal(raw, &schema) != nil {
+				t.Fatal("invalid services input schema")
+			}
+			serviceOps = schema.Properties["operation"].Enum
 		}
 	}
-	if !seenGet {
-		t.Fatal("missing read tool")
+	if !slices.Contains(serviceOps, "get") || slices.Contains(serviceOps, "logs") {
+		t.Fatalf("reader service operations: %v", serviceOps)
 	}
-	res, err := read.CallTool(t.Context(), &mcp.CallToolParams{Name: "service_get", Arguments: map[string]any{"service_id": otherID}})
+	res, err := read.CallTool(t.Context(), &mcp.CallToolParams{Name: "services", Arguments: map[string]any{"operation": "get", "service_id": otherID}})
 	if err != nil || !res.IsError {
 		t.Fatalf("unscoped read: %v", err)
 	}

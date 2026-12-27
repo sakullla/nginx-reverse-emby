@@ -66,6 +66,7 @@ const AlertGlobalMuteMetaKey = "alert_global_mute_v1"
 
 // AlertMuteRecord is the JSON payload stored under AlertGlobalMuteMetaKey.
 type AlertMuteRecord struct {
+	Snapshot   string    `json:"-"`
 	MutedUntil time.Time `json:"muted_until"`
 	Reason     string    `json:"reason,omitempty"`
 	UpdatedAt  time.Time `json:"updated_at"`
