@@ -80,7 +80,7 @@
     </form>
 
     <template #footer>
-      <BaseButton variant="secondary" :disabled="saving" @click="handleClose(false)">
+      <BaseButton variant="ghost" :disabled="saving" @click="handleClose(false)">
         {{ t('common.cancel') }}
       </BaseButton>
       <BaseButton
@@ -205,32 +205,33 @@ function submit() {
 }
 
 .mute-modal__presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-1);
 }
 
 .mute-preset {
-  flex: 1 1 auto;
   min-height: var(--control-height-md);
-  padding: 0 var(--space-3);
+  padding: var(--space-1);
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default),
+  transition: background var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default);
 }
 
 .mute-preset:hover {
-  border-color: var(--color-border-strong);
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
+}
+
+@media (max-width: 400px) {
+  .mute-modal__presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 .mute-preset--active {

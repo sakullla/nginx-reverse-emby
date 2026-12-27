@@ -3,68 +3,47 @@
     <BaseCallout v-if="denied" tone="warning">{{ t('mcpCenter.denied') }}</BaseCallout>
     <template v-else>
       <SectionCard>
-        <div class="mcp-hero" data-testid="mcp-hero-card">
-          <div class="mcp-heading">
-            <h2>{{ t('settings.tabs.mcp') }}</h2>
-            <BaseSwitch
-              :model-value="settings?.enabled === true"
-              :disabled="busy || !settings || !can('*')"
-              :aria-label="t('settings.tabs.mcp')"
-              :label="settings ? t(settings.enabled ? 'mcpCenter.hero.enabled' : 'mcpCenter.hero.disabled') : ''"
-              data-testid="mcp-switch"
-              @update:model-value="toggle"
-            />
-          </div>
-          <p v-if="settings && !can('*')" class="mcp-hint">{{ t('mcpCenter.hero.globalSwitchReadOnly') }}</p>
-          <p v-else-if="settings && !settings.enabled" class="mcp-hint">{{ t('mcpCenter.hero.subtitle') }}</p>
-          <div class="mcp-endpoint">
-            <CopyField :value="endpoint" :label="t('mcpCenter.hero.endpointLabel')" inline />
-            <BaseButton
-              size="sm"
-              variant="ghost"
-              :loading="checking && !secret"
-              :disabled="!settings?.enabled || busy"
-              data-testid="mcp-check"
-              @click="check(false)"
-            >
-              {{ checking && !secret ? t('mcpCenter.hero.checking') : t('mcpCenter.hero.checkEndpoint') }}
-            </BaseButton>
-          </div>
-          <p v-if="endpointCheckState.message && !secret" class="mcp-hint" :class="{ 'mcp-error': !endpointCheckState.ok }" role="status">
-            {{ endpointCheckState.message }}
-          </p>
-          <BaseCallout v-if="!secure" tone="warning" compact :title="t('mcpCenter.hero.insecureTitle')">
-            {{ t('mcpCenter.hero.insecureBody') }}
-          </BaseCallout>
+        <BaseTabs ref="navigation" :model-value="view" :tabs="tabs" :aria-label="t('settings.tabs.mcp')" page-navigation @update:model-value="openView" />
+        <div :id="'tab-panel-' + view" role="tabpanel" :aria-label="t('mcpCenter.nav.' + view)" class="mcp-panel">
           <div v-if="error && !editing && !pending" class="mcp-error" role="alert">
             {{ error }}
             <BaseButton variant="ghost" size="sm" :loading="busy" @click="load">{{ t('common.retry') }}</BaseButton>
           </div>
-        </div>
-
-        <BaseTabs ref="navigation" :model-value="view" :tabs="tabs" :aria-label="t('settings.tabs.mcp')" page-navigation @update:model-value="openView" />
-        <div :id="'tab-panel-' + view" role="tabpanel" :aria-label="t('mcpCenter.nav.' + view)" class="mcp-panel">
+          <BaseCallout v-if="!secure && (view === 'clients' || view === 'connect')" tone="warning" compact :title="t('mcpCenter.hero.insecureTitle')">
+            {{ t('mcpCenter.hero.insecureBody') }}
+          </BaseCallout>
           <div v-show="view === 'clients'" data-testid="mcp-clients-card">
-            <div class="mcp-toolbar">
-              <BaseInput
-                v-if="clients.length > 6 || search"
-                v-model="search"
-                input-type="search"
-                :aria-label="t('mcpCenter.clients.search')"
-                :placeholder="t('mcpCenter.clients.search')"
-                data-testid="mcp-client-search"
-              />
-              <span v-else-if="clients.length" class="mcp-hint">{{ t('mcpCenter.clients.count', { count: clients.length }) }}</span>
-              <BaseButton
-                variant="primary"
-                :disabled="!settings?.enabled || !settings?.actions?.length || !secure || busy"
-                data-testid="mcp-add"
-                @click="edit(null)"
-              >
-                <span class="i-ph-plus-bold" aria-hidden="true"></span>
-                {{ t('mcpCenter.clients.addBtn') }}
-              </BaseButton>
+            <div class="mcp-hero" data-testid="mcp-hero-card">
+              <div class="mcp-heading">
+                <h2>{{ t('mcpCenter.hero.title') }}</h2>
+                <BaseSwitch
+                  :model-value="settings?.enabled === true"
+                  :disabled="busy || !settings || !can('*')"
+                  :aria-label="t('mcpCenter.hero.title')"
+                  data-testid="mcp-switch"
+                  @update:model-value="toggle"
+                />
+                <BaseButton
+                  variant="primary"
+                  :disabled="!settings?.enabled || !settings?.actions?.length || !secure || busy"
+                  data-testid="mcp-add"
+                  @click="edit(null)"
+                >
+                  <span class="i-ph-plus-bold" aria-hidden="true"></span>
+                  {{ t('mcpCenter.clients.addBtn') }}
+                </BaseButton>
+              </div>
+              <p v-if="settings && !can('*')" class="mcp-hint">{{ t('mcpCenter.hero.globalSwitchReadOnly') }}</p>
+              <p v-else-if="settings && !settings.enabled && clients.length" class="mcp-hint">{{ t('mcpCenter.hero.subtitle') }}</p>
             </div>
+            <BaseInput
+              v-if="clients.length > 6 || search"
+              v-model="search"
+              input-type="search"
+              :aria-label="t('mcpCenter.clients.search')"
+              :placeholder="t('mcpCenter.clients.search')"
+              data-testid="mcp-client-search"
+            />
             <SkeletonList v-if="initialLoading" :count="2" />
             <p v-else-if="settings?.enabled && !settings.actions?.length" class="mcp-hint">
               {{ t('mcpCenter.errors.forbidden') }}
@@ -91,9 +70,34 @@
             <p v-else-if="!initialLoading && settings" class="mcp-empty">
               {{ t(settings.enabled ? 'mcpCenter.clients.emptyEnabledDesc' : 'mcpCenter.clients.emptyDisabledDesc') }}
             </p>
+            <BaseButton
+              v-if="canFoldInactive"
+              variant="ghost"
+              size="sm"
+              :aria-expanded="showInactive"
+              data-testid="mcp-toggle-inactive"
+              @click="showInactive = !showInactive"
+            >
+              {{ t('mcpCenter.clients.inactive', { count: inactiveCount }) }}
+              <span :class="showInactive ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+            </BaseButton>
           </div>
-          <McpConnectWizard v-model="configClient" v-if="visited.has('connect')" v-show="view === 'connect'" :endpoint="endpoint" />
-          <McpToolCatalog v-if="visited.has('catalog')" v-show="view === 'catalog'" :tools="catalogTools" />
+          <McpConnectWizard
+            v-if="view === 'connect'"
+            :enabled="settings?.enabled === true"
+            :busy="busy"
+            v-model="configClient"
+            :endpoint="endpoint"
+            :versions="settings?.protocol_versions"
+            :can-verify="settings?.enabled && secure && !secret && !editing"
+          />
+          <McpToolCatalog
+            v-if="visited.has('catalog')"
+            v-show="view === 'catalog'"
+            :settings="settings"
+            :clients="clients"
+            :now="now"
+          />
           <McpAuditPanel
             v-if="visited.has('audit')"
             v-show="view === 'audit'"
@@ -117,7 +121,8 @@
       <McpGrantDialog
         v-if="editing"
         :client="selected"
-        :actions="selected?.actions || settings?.actions || []"
+        :actions="grantActions"
+        :can-manage-ops="can('*')"
         :error="error"
         :busy="busy"
         @cancel="cancel"
@@ -138,10 +143,6 @@
         v-model="configClient"
         :secret="secret"
         :endpoint="endpoint"
-        :checking="checking && Boolean(secret)"
-        :verify-result="verifyResult"
-        :verify-error="verifyError"
-        @verify="check(true)"
         @forget="forget"
       />
     </template>
@@ -151,7 +152,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { BaseButton, BaseCallout, BaseInput, BaseSwitch, BaseTabs, ConfirmDialog, CopyField, SectionCard, SkeletonList } from '../base'
+import { BaseButton, BaseCallout, BaseInput, BaseSwitch, BaseTabs, ConfirmDialog, SectionCard, SkeletonList } from '../base'
 import McpConnectWizard from '../mcp/McpConnectWizard.vue'
 import McpToolCatalog from '../mcp/McpToolCatalog.vue'
 import McpClientCard from '../mcp/McpClientCard.vue'
@@ -161,7 +162,7 @@ import McpGrantDialog from './McpGrantDialog.vue'
 import { mcpAdmin } from '../../api'
 import { useAccessControl } from '../../context/useAccessControl'
 import { useI18n } from '../../i18n'
-import { checkMcp, isSecureOrigin, toolCatalogList } from './mcpModel'
+import { isInactiveClient, isSecureOrigin } from './mcpModel'
 
 const AUDIT_PAGE_SIZE = 20
 
@@ -177,13 +178,9 @@ const total = ref(0)
 const page = ref(1)
 const busy = ref(false)
 const searching = ref(false)
-const checking = ref(false)
 const error = ref('')
 const auditError = ref('')
 const secret = ref('')
-const endpointCheckState = ref({ ok: false, message: '' })
-const verifyResult = ref(null)
-const verifyError = ref('')
 const editing = ref(false)
 const selected = ref(null)
 const pending = ref('')
@@ -194,6 +191,7 @@ const configClient = ref('claude-code')
 const navigation = ref(null)
 const visited = reactive(new Set(['clients']))
 const search = ref('')
+const showInactive = ref(false)
 const now = ref(Date.now())
 useIntervalFn(() => { now.value = Date.now() }, 15000)
 const appliedFilters = ref({})
@@ -204,9 +202,12 @@ const tabs = computed(() => ['clients', 'audit', 'connect', 'catalog'].map(id =>
   label: t('mcpCenter.nav.' + id),
   testId: 'mcp-' + id + '-toggle'
 })))
+const activeClients = computed(() => clients.value.filter(client => !isInactiveClient(client, now.value)))
+const inactiveCount = computed(() => clients.value.length - activeClients.value.length)
+const canFoldInactive = computed(() => inactiveCount.value > 0 && activeClients.value.length > 0 && !search.value.trim())
 const filteredClients = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return clients.value
+  if (!q) return canFoldInactive.value && !showInactive.value ? activeClients.value : clients.value
   return clients.value.filter(client => [client.name, client.id, client.issuer_id].some(value =>
     String(value || '').toLowerCase().includes(q)
   ))
@@ -215,7 +216,9 @@ const filteredClients = computed(() => {
 const endpoint = new URL('/mcp', location.origin).href
 const secure = isSecureOrigin(location)
 
-const catalogTools = computed(() => toolCatalogList(settings.value))
+const grantActions = computed(() => (settings.value?.actions || []).filter(action =>
+  !selected.value || (selected.value.actions?.includes(action) && selected.value.effective_actions?.includes(action))
+))
 
 const pendingTitle = computed(() => {
   const name = selected.value?.name || ''
@@ -231,7 +234,6 @@ const pendingMessage = computed(() => (
 ))
 
 let active = true
-let controller = null
 
 function fail(err) {
   const status = err?.response?.status || err?.status
@@ -380,60 +382,7 @@ function confirm() {
 }
 
 function forget() {
-  controller?.abort()
-  controller = null
-  checking.value = false
   secret.value = ''
-  verifyResult.value = null
-  verifyError.value = ''
-  endpointCheckState.value = { ok: false, message: '' }
-}
-
-function diagnoseCheckError(err, timedOut) {
-  if (timedOut || err?.name === 'AbortError') return t('mcpCenter.errors.checkTimeout')
-  const status = err?.status || err?.response?.status
-  if (status === 401) return t('mcpCenter.errors.check401')
-  if (status === 403) return t('mcpCenter.errors.check403')
-  if (status === 404) return t('mcpCenter.errors.check404')
-  if (!status && !err?.protocol) return t('mcpCenter.errors.checkNetwork')
-  return t('mcpCenter.errors.checkFailed')
-}
-
-async function check(authenticated) {
-  if (checking.value || !active || (authenticated && !secret.value)) return
-  checking.value = true
-  if (authenticated) {
-    verifyResult.value = null
-    verifyError.value = ''
-  } else {
-    endpointCheckState.value = { ok: false, message: '' }
-  }
-  controller = new AbortController()
-  const request = controller
-  const signal = request.signal
-  let timedOut = false
-  const timeout = setTimeout(() => {
-    timedOut = true
-    request.abort()
-  }, 10000)
-  try {
-    const result = await checkMcp(authenticated ? secret.value : '', signal)
-    if (controller !== request || signal.aborted || !active) return
-    if (authenticated) {
-      verifyResult.value = { version: result.version, tools: result.tools || [] }
-    } else if (result.reachable) {
-      endpointCheckState.value = { ok: true, message: t('mcpCenter.hero.endpointReachable') }
-    }
-  } catch (err) {
-    if (active && controller === request && (!authenticated || secret.value)) {
-      const message = diagnoseCheckError(err, timedOut || signal.aborted)
-      if (authenticated) verifyError.value = message
-      else endpointCheckState.value = { ok: false, message }
-    }
-  } finally {
-    clearTimeout(timeout)
-    if (controller === request) checking.value = false
-  }
 }
 
 onMounted(load)
@@ -456,14 +405,11 @@ onBeforeUnmount(() => {
   font-size: var(--text-sm);
 }
 
-.mcp-heading,
-.mcp-endpoint,
-.mcp-toolbar {
+.mcp-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .mcp-heading h2 {
@@ -472,8 +418,7 @@ onBeforeUnmount(() => {
   font-weight: var(--font-semibold);
 }
 
-.mcp-endpoint { justify-content: flex-start; }
-.mcp-endpoint > :first-child { min-width: 0; max-width: 100%; }
+.mcp-heading > .btn { margin-inline-start: auto; }
 .mcp-hint, .mcp-empty {
   margin: 0;
   font-size: var(--text-sm);
@@ -484,20 +429,18 @@ onBeforeUnmount(() => {
 .mcp-empty { padding-block: var(--space-4); }
 .mcp-error { color: var(--color-danger-text); }
 .mcp-center :deep(.base-tabs--page) {
-  background: transparent;
+  background: var(--color-bg-surface);
   border-color: var(--color-border-subtle);
 }
 
 .mcp-panel { min-width: 0; }
-.mcp-toolbar > .base-input { min-width: 0; flex: 1 1 12rem; max-width: 28rem; }
-.mcp-toolbar > .btn { margin-inline-start: auto; }
-.mcp-clients { margin-top: var(--space-1); }
+.mcp-clients + .btn { margin-top: var(--space-4); padding-inline: 0; color: var(--color-text-secondary); }
+.mcp-panel :deep(:is(button, input, summary, [tabindex])) { scroll-margin-block: 3.5rem 1rem; }
+.mcp-hero + :not(.mcp-clients) { margin-top: var(--space-3); }
+.mcp-panel > :is(.mcp-error, .base-callout) { margin-bottom: var(--space-3); }
 
 @container mcp (max-width: 420px) {
   .mcp-heading h2 { font-size: var(--text-base); }
-  .mcp-toolbar > .base-input { flex-basis: 100%; }
-  .mcp-endpoint { gap: var(--space-1); }
-  .mcp-endpoint > .btn { padding-inline: var(--space-1); }
-  .mcp-toolbar > .btn { padding-inline: var(--space-2); }
+  .mcp-heading > .btn { padding-inline: var(--space-2); }
 }
 </style>

@@ -1,20 +1,17 @@
 <template>
   <BaseDrawer
     :model-value="Boolean(delivery)"
-    :title="t('settings.alerts.detailDrawerTitle')"
+    :title="delivery ? t('settings.alerts.deliveryResult', { status: deliveryStatusLabel(delivery.status, t) }) : t('settings.alerts.detailDrawerTitle')"
     :subtitle="delivery ? formatDateTime(delivery.created_at, locale) : ''"
     size="md"
     data-testid="delivery-detail-drawer"
     @update:model-value="!$event && close()"
   >
-    <div v-if="delivery" class="delivery-detail">
-      <div class="delivery-head">
-        <strong :data-tone="deliveryStatusTone(delivery.status)">{{ deliveryStatusLabel(delivery.status, t) }}</strong>
-        <span>{{ delivery.title || eventLabel(delivery.event_type, t) }}</span>
-      </div>
-      <p v-if="delivery.summary && delivery.summary !== delivery.title" class="delivery-summary">{{ delivery.summary }}</p>
+    <div v-if="delivery" :key="delivery.id" class="delivery-detail">
+      <h4 class="delivery-head">{{ title }}</h4>
+      <p v-if="summary && summary !== title" class="delivery-summary">{{ summary }}</p>
 
-      <section v-if="delivery.error_message" class="delivery-error">
+      <section v-if="errorText" class="delivery-error">
         <div class="delivery-error__head">
           <span>{{ t('settings.alerts.detailError') }}</span>
           <BaseButton
@@ -26,7 +23,7 @@
             <span aria-live="polite">{{ errorState === 'copied' ? t('settings.alerts.copied') : t('settings.alerts.copyError') }}</span>
           </BaseButton>
         </div>
-        <pre>{{ delivery.error_message }}</pre>
+        <pre>{{ errorText }}</pre>
       </section>
 
       <dl class="delivery-fields">
@@ -46,18 +43,6 @@
           <span v-else>{{ delivery.channel_name || delivery.channel_id }}</span>
           <span>{{ channelTypeLabel(delivery.channel_type, t) }}</span>
         </dd>
-        <dt>{{ t('settings.alerts.detailEvent') }}</dt>
-        <dd>{{ eventLabel(delivery.event_type, t) }}</dd>
-        <template v-if="delivery.target_id">
-          <dt>{{ t('settings.alerts.detailTarget') }}</dt>
-          <dd>{{ delivery.target_id }}</dd>
-        </template>
-        <template v-if="delivery.severity">
-          <dt>{{ t('settings.alerts.detailSeverity') }}</dt>
-          <dd>{{ delivery.severity.toUpperCase() }}</dd>
-        </template>
-        <dt>{{ t('settings.alerts.detailAttempts') }}</dt>
-        <dd>{{ delivery.attempts ?? 0 }}</dd>
         <template v-if="delivery.affected_services?.length">
           <dt>{{ t('settings.alerts.affectedServicesLabel') }}</dt>
           <dd class="delivery-services" data-testid="delivery-affected-services">
@@ -72,6 +57,26 @@
           </dd>
         </template>
       </dl>
+
+      <details class="delivery-help">
+        <summary>{{ t('settings.alerts.detailDrawerTitle') }}</summary>
+        <dl class="delivery-fields">
+          <dt>{{ t('settings.alerts.detailEvent') }}</dt>
+          <dd>{{ eventLabel(delivery.event_type, t) }}</dd>
+          <template v-if="target">
+            <dt>{{ t(nodeName ? 'settings.alerts.detailNode' : 'settings.alerts.detailTarget') }}</dt>
+            <dd>{{ target }}</dd>
+          </template>
+          <template v-if="delivery.severity">
+            <dt>{{ t('settings.alerts.detailSeverity') }}</dt>
+            <dd>{{ severityLabel }}</dd>
+          </template>
+          <template v-if="delivery.attempts != null">
+            <dt>{{ t('settings.alerts.detailAttempts') }}</dt>
+            <dd>{{ delivery.attempts }}</dd>
+          </template>
+        </dl>
+      </details>
 
       <details v-if="troubleshooting || showMcp" class="delivery-help" data-testid="delivery-troubleshooting">
         <summary>
@@ -151,8 +156,10 @@ import { deliveryServiceLink } from '../service/detail/serviceContext.js'
 import { getTroubleshootingGuide } from '../../utils/troubleshooting'
 import {
   channelTypeLabel,
+  deliveryMessage,
+  deliveryNodeName,
   deliveryStatusLabel,
-  deliveryStatusTone,
+  deliveryTitle,
   eventLabel,
   formatDateTime
 } from './alertModel'
@@ -177,6 +184,11 @@ const linkedChannel = computed(() => {
   return props.channels.find((ch) => ch.id === props.delivery.channel_id) || null
 })
 
+const severityLabel = computed(() => {
+  const severity = String(props.delivery?.severity || '').toLowerCase()
+  return ['critical', 'warning', 'info'].includes(severity) ? t('settings.alerts.severity.' + severity) : severity
+})
+
 const showMcp = computed(() => props.delivery?.status === 'failed' || props.delivery?.event_type?.startsWith('mcp.'))
 const troubleshooting = computed(() => {
   if (!props.delivery) return null
@@ -187,7 +199,11 @@ function close() {
   emit('close')
 }
 
-const errorText = computed(() => props.delivery?.error_message || '')
+const nodeName = computed(() => deliveryNodeName(props.delivery))
+const target = computed(() => nodeName.value ?? props.delivery?.target_id)
+const title = computed(() => props.delivery ? deliveryTitle(props.delivery, t) : '')
+const summary = computed(() => deliveryMessage(props.delivery, props.delivery?.summary))
+const errorText = computed(() => deliveryMessage(props.delivery, props.delivery?.error_message))
 const detailText = computed(() => {
   const item = props.delivery
   if (!item) return ''
@@ -196,16 +212,18 @@ const detailText = computed(() => {
     status: item.status,
     severity: item.severity || '',
     event_type: item.event_type,
-    target_id: item.target_id || '',
+    ...(nodeName.value === null ? { target_id: item.target_id || '' } : { agent_name: nodeName.value }),
     channel_id: item.channel_id,
     channel_name: item.channel_name,
     channel_type: item.channel_type,
-    title: item.title || '',
-    summary: item.summary || '',
+    title: title.value,
+    summary: summary.value,
     attempts: item.attempts,
     created_at: item.created_at,
-    ...(item.affected_services?.length ? { affected_services: item.affected_services } : {}),
-    ...(item.error_message ? { error_message: item.error_message } : {})
+    ...(item.affected_services?.length ? {
+      affected_services: item.affected_services.map(({ id, name, kind }) => ({ id, name, kind }))
+    } : {}),
+    ...(errorText.value ? { error_message: errorText.value } : {})
   }
   return JSON.stringify(detailPayload, null, 2)
 })
@@ -241,15 +259,12 @@ function copyDetails() {
 }
 
 .delivery-head {
-  display: flex;
-  gap: var(--space-3);
-  align-items: baseline;
+  margin: 0;
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
 }
 
-.delivery-head > strong { flex-shrink: 0; }
-.delivery-head [data-tone="danger"], .delivery-error pre, .delivery-retry-error { color: var(--color-danger); }
-.delivery-head [data-tone="warning"] { color: var(--color-warning); }
+.delivery-error pre, .delivery-retry-error { color: var(--color-danger-text); }
 .delivery-summary { color: var(--color-text-secondary); margin: calc(-1 * var(--space-2)) 0 0; }
 
 .delivery-error__head {
@@ -299,6 +314,9 @@ function copyDetails() {
 
 .delivery-services a:hover, .delivery-channel button:hover { text-decoration: underline; }
 .delivery-help { color: var(--color-text-secondary); }
+.delivery-help + .delivery-help { margin-top: calc(-1 * var(--space-3)); }
+.delivery-help[open] > summary, .delivery-help summary:hover { color: var(--color-primary); }
+.delivery-help > dl { margin-block: var(--space-2) var(--space-4); }
 .delivery-help summary { padding: var(--space-2) 0; font-weight: var(--font-medium); cursor: pointer; }
 .delivery-help p { margin: var(--space-2) 0; }
 .delivery-help ol { padding-inline-start: var(--space-5); }

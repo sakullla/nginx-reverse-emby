@@ -4,6 +4,7 @@ export default {
     copyError: 'Copy failed. Select and copy the text manually.',
     nav: { clients: 'Clients', audit: 'Activity', connect: 'Setup', catalog: 'Tools' },
     errors: {
+      tokenFormat: 'Enter a client token starting with nre_mcp_.',
       noToken: 'No credential received. Check the client status before rotating its credential.',
       forbidden: 'Permission denied. Review your role permissions and grant scope.',
       invalidScope: 'Check the grant scope and format. Existing permissions and boundaries cannot be expanded when restricting.',
@@ -14,26 +15,27 @@ export default {
       invalidAuditTimeRange: 'Start time must be earlier than end time.',
       checkTimeout: 'Endpoint check timed out after 10s. Verify control plane reachability, reverse proxy timeouts and TLS handshake.',
       check401: '401 Unauthorized: credential is invalid, expired/rotated, or a reverse proxy overrode the Authorization header.',
-      check403: '403 Forbidden: verify HTTPS (or loopback), Origin policy, and that the client grant permits this access.',
+      check403: '403 Forbidden. Check HTTPS, the proxy Host header, Origin and client access.',
       check404: '404 Not Found: verify the global MCP switch is enabled and your reverse proxy forwards /mcp intact.',
       checkNetwork: 'Network error: unable to reach /mcp. Check service availability, TLS certificate and redirect configuration.',
       checkFailed: 'Endpoint check failed. Verify HTTPS, Origin, Bearer credential and reverse proxy path.'
     },
     hero: {
+      title: 'MCP server',
       subtitle: 'Enable MCP to let AI clients manage services with separate credentials.',
       enabled: 'Enabled',
       disabled: 'Disabled',
-      globalSwitchReadOnly: 'Full permissions (*) are required to switch MCP on or off. You can manage your own clients.',
+      globalSwitchReadOnly: 'Switching MCP requires full access (*). You can manage clients you issued.',
       endpointLabel: 'MCP endpoint',
       quickConnectLabel: 'Quick connect command (Claude Code)',
-      quickConnectHint: 'Export NRE_MCP_TOKEN in your shell first, then run this command. See the setup guide below for Cursor, Codex, VS Code, and other clients.',
-      checkEndpoint: 'Test endpoint',
+      quickConnectHint: 'Export NRE_MCP_TOKEN in your shell first, then run this command. See the setup guide for Cursor, Codex, VS Code, and other clients.',
+      checkEndpoint: 'Check endpoint',
       checking: 'Testing…',
-      endpointReachable: 'Endpoint is reachable and enforcing Bearer authentication.',
+      endpointReachable: 'Authentication endpoint reached.',
       secureHttps: 'HTTPS secure origin',
       secureLoopback: 'Loopback local origin',
       insecureTitle: 'Unencrypted remote HTTP origin detected',
-      insecureBody: 'Issuing or rotating MCP credentials requires HTTPS or a loopback address. Put the panel behind HTTPS (preserving the /mcp path) before issuing credentials.',
+      insecureBody: 'Use HTTPS or a loopback address to issue, rotate or test credentials.',
       metrics: {
         activeClients: 'Active clients',
         inactiveClients: 'Revoked / expired',
@@ -42,6 +44,11 @@ export default {
       }
     },
     actions: {
+      node_retry: 'Retry node sync',
+      certificate_renew: 'Renew certificates',
+      alert_send: 'Test & retry alerts',
+      telegram_sync: 'Sync bot settings',
+      alert_mute: 'Mute & unmute alerts',
       read: 'View resources',
       logs: 'Redacted logs',
       diagnose: 'Run diagnostics',
@@ -60,10 +67,16 @@ export default {
       mutations: 'Configuration changes (write)'
     },
     scope: {
-      service_ids: { label: 'Services', placeholder: 'Search by name, domain or port' },
-      agent_ids: { label: 'Nodes', placeholder: 'Search by name or address' }
+      service_ids: { label: 'Services', placeholder: 'Name, address, node or ID' },
+      agent_ids: { label: 'Nodes', placeholder: 'Node name, address or ID' },
+      nodeUnavailable: 'Node name unavailable',
+      localNode: 'Local node',
+      copyId: 'Copy ID for {name}'
     },
     wizard: {
+      verifyExisting: 'Verify token',
+      versions: 'Supported protocol versions · {versions}',
+      tokenHint: 'Sent only to /mcp on this site. The field clears on submission.',
       title: 'Client setup guide',
       description: 'Choose a client and copy its configuration. Set the credential through NRE_MCP_TOKEN.',
       copyConfig: 'Copy config',
@@ -73,7 +86,7 @@ export default {
       troubleshootTitle: 'Common errors',
       codes: {
         c401: '401 Unauthorized: check that NRE_MCP_TOKEN is exported, restart the client, and verify the grant has not expired or rotated.',
-        c403: '403 Forbidden: verify HTTPS (or loopback), Origin policy, and that the grant permits the requested action and scope.',
+        c403: '403 Forbidden. Preserve the original Host and check HTTPS and Origin. Enable NRE_TRUST_FORWARDED_HEADERS only behind a trusted proxy that overwrites forwarded headers and isolates the backend.',
         c404: '404 Not Found: verify the global MCP switch is enabled and your reverse proxy forwards /mcp intact.'
       },
       clients: {
@@ -81,34 +94,34 @@ export default {
           label: 'Claude Code',
           fileHint: 'CLI / .mcp.json',
           step1: 'Export your dedicated credential in the shell: export NRE_MCP_TOKEN="<your-token>".',
-          step2: 'Run the command below to register NRE as an HTTP MCP server, or add it to .mcp.json.',
+          step2: 'Run the command to register NRE as an HTTP MCP server, or add it to .mcp.json.',
           step3: 'Run /mcp in Claude Code to verify connectivity and discovered tools.'
         },
         claudeDesktop: {
           label: 'Claude Desktop',
           fileHint: 'claude_desktop_config.json',
           step1: 'Expose NRE_MCP_TOKEN in your environment before launching Claude Desktop.',
-          step2: 'Merge the JSON snippet below into mcpServers inside claude_desktop_config.json.',
+          step2: 'Merge the JSON snippet into mcpServers inside claude_desktop_config.json.',
           step3: 'Quit and reopen Claude Desktop to load the NRE MCP tools.'
         },
         cursor: {
           label: 'Cursor',
           fileHint: '.cursor/mcp.json',
           step1: 'Export NRE_MCP_TOKEN in the environment used to start Cursor.',
-          step2: 'Add the snippet below to your workspace .cursor/mcp.json or global MCP config.',
+          step2: 'Add the snippet to your workspace .cursor/mcp.json or global MCP config.',
           step3: 'Refresh MCP servers in Cursor Settings -> MCP to confirm tool discovery.'
         },
         codex: {
           label: 'Codex',
           fileHint: '~/.codex/config.toml',
           step1: 'Set NRE_MCP_TOKEN in the environment where Codex runs.',
-          step2: 'Append the TOML block below to ~/.codex/config.toml.',
+          step2: 'Append the TOML block to ~/.codex/config.toml.',
           step3: 'Restart Codex to start invoking authorized NRE MCP tools.'
         },
         vscode: {
           label: 'VS Code',
           fileHint: '.vscode/mcp.json',
-          step1: 'Create or open .vscode/mcp.json in your workspace and paste the Streamable HTTP config below.',
+          step1: 'Create or open .vscode/mcp.json in your workspace and paste the Streamable HTTP config.',
           step2: 'VS Code will prompt securely for NRE_MCP_TOKEN on first connect without saving it in plaintext.',
           step3: 'Enable the nre server in Copilot Chat agent mode.'
         },
@@ -116,86 +129,109 @@ export default {
           label: 'Windsurf',
           fileHint: '~/.codeium/windsurf/mcp_config.json',
           step1: 'Export NRE_MCP_TOKEN in your system or shell environment.',
-          step2: 'Open Windsurf mcp_config.json and merge the server entry below.',
+          step2: 'Open Windsurf mcp_config.json and merge the server entry.',
           step3: 'Refresh MCP tools in Cascade to verify the connection.'
         },
         genericHttp: {
           label: 'Generic HTTP',
           fileHint: 'Streamable HTTP JSON-RPC',
-          step1: 'Any MCP client supporting Streamable HTTP (protocol 2025-11-25) can connect directly.',
-          step2: 'Send Authorization: Bearer $NRE_MCP_TOKEN and Accept: application/json, text/event-stream.',
-          step3: 'Send initialize and notifications/initialized, then call tools/list to discover visible tools.'
+          step1: 'Set NRE_MCP_TOKEN and run the example to discover supported versions.',
+          step2: 'With 2026-07-28, keep _meta and protocol headers on every request. Change both MCP-Method and method to tools/list to list tools.',
+          step3: 'To find services, set MCP-Method and method to tools/call, MCP-Name and params.name to services, and params.arguments.operation to list.'
         }
       }
     },
     catalog: {
       title: 'Available tools & prompts',
       description: 'Review all exposed MCP tools, required permissions, and copyable operational prompts.',
-      searchPlaceholder: 'Search tool name, purpose, or permission…',
+      searchPlaceholder: 'Find tools or permissions',
       countBadge: '{count} tools',
+      grantable: 'Grantable tools',
+      serviceRead: 'Inspect services, configuration and history.',
+      serviceProbe: 'Probe a service and read diagnostic results.',
       categories: {
         all: 'All',
         readonly: 'Read-only',
         diagnostics: 'Diagnostics',
         mutations: 'Changes'
       },
-      risk: {
-        readonly: 'Read-only',
-        network: 'Network probe',
-        write: 'Direct write'
-      },
+      previewHint: 'Preview only. Pass operation alongside the target fields. Site-wide actions need a unique request_id. The plan expires in 5 minutes.',
+      applyHint: 'Confirm the target and risk first. Keep request_id stable on retries. For site-wide actions, reuse the preview parameters and request_id with plan_token and confirm=true.',
       permissionLabel: 'Permission',
+      receiptPermission: 'Read or service write',
       emptyTools: 'No matching MCP tools found.',
-      promptTitle: 'Starter prompts',
+      promptTitle: 'Prompts',
       promptDesc: 'Copy into Claude, Cursor, or Codex to run structured checks or safe changes.',
       copyPrompt: 'Copy prompt',
       copiedPrompt: 'Prompt copied',
       prompts: {
+        managedOps: {
+          title: 'Inspect and recover site operations',
+          body: 'Start with ops_overview. Check service, node, certificate and notification details. Rank fixes by impact. For site-wide actions, call preview with operation, target fields and a unique request_id. Only after I approve the action and target, call apply with the same fields, plan_token and confirm=true. Check operation_get and the actual state before retrying.'
+        },
         inspectHealth: {
           title: 'Inspect unhealthy services, nodes & recent alerts',
           desc: 'Pure read-only health sweep across services, nodes, certificates and alerts.',
-          body: 'Using NRE MCP read-only tools (services_list, nodes_list, certificates_list, alerts_list), summarize any degraded/failed services, offline or unsynced nodes, certificates expiring within 30 days, and recent alert deliveries from the last 24 hours. Prioritize findings without making any changes.'
+          body: 'Use ops_overview, then page through services(operation=list), infrastructure(operation=nodes), infrastructure(operation=certificates) and notifications(operation=alerts). Prioritize service issues, offline or unsynced nodes, certificates expiring in 30 days and alerts in the last 24 hours. Make no changes.'
         },
         inspectNotifications: {
           title: 'Audit Telegram bots & alert channels',
           desc: 'Inspect managed bot status and alert channel health, then run a read-only getMe probe on failing bots.',
-          body: 'Use telegram_bots_list, alert_channels_list and alerts_list to audit all managed Telegram bots (mode, runtime health and recent errors) plus configured alert channels and recent delivery failures. For any bot reporting errors, run a read-only telegram_bot_test getMe probe and summarize actionable remediation steps without changing any configuration.'
+          body: 'Call notifications with operation set to bots, channels, alerts and mute in turn. Check Telegram bot health, delivery failures and muted alerts. For a failing bot, run diagnose(operation=telegram) with its bot_id. Recommend fixes without sending messages or changing settings.'
         },
         diagnoseBackend: {
           title: 'Root-cause a service backend failure',
           desc: 'Combine service details, redacted logs, alerts and live diagnostics.',
-          body: 'Find the target service_id with services_list, then inspect service_get, alerts_list, service_logs and run service_diagnose (polling diagnosis_get). Determine whether the fault is on the entry node, forwarding path, TLS certificate or upstream backend, and suggest verifiable fixes.'
+          body: 'Find the service_id with services(operation=list). Inspect services using get and logs, then notifications(operation=alerts). Run diagnose(operation=service), poll diagnose(operation=result) and identify the fault. Suggest verifiable fixes.'
         },
         safeChange: {
           title: 'Preview offline before applying a service change',
           desc: 'Follow the read -> offline preview -> plan_token + request_id mutation workflow.',
-          body: 'Call service_get to inspect the current service config and version, then run service_preview to compute an offline plan and show me the impact and plan_token. Only after I confirm, apply the change with that plan_token and a unique request_id, and report the receipt_id for audit and history rollback.'
+          body: 'Read the current version and configuration with services(operation=get). Run preview(operation=service_update) and explain the impact. Only after I confirm, call apply using the same operation, service_id, version, config, plan_token and a unique request_id. Check operation_get and report the receipt ID.'
         }
       },
       tools: {
-        services_list: 'Search visible web and port services with query, tag, kind, status and pagination filters.',
-        service_get: 'Inspect service version, nodes, certificate, traffic, health and paged backends.',
-        service_history: 'Read safe historical change summaries and restorable versions for a service.',
-        alerts_list: 'List scoped recent alert deliveries without exposing channel configs or secrets.',
-        alert_channels_list: 'List alert channel summaries, redacted targets, cooldowns, subscribed event counts and recent delivery health without credentials.',
-        telegram_bots_list: 'List managed Telegram bot status, runtime mode, health, binding counts and alert references without tokens or chat details.',
-        telegram_bot_test: 'Run a read-only getMe connectivity probe for a managed Telegram bot returning redacted identity and latency without changing config or sending messages.',
-        nodes_list: 'Inspect visible node online state, version, capabilities and revision sync status.',
-        certificates_list: 'Inspect visible certificate health, remaining days and service bindings (no PEM or private keys).',
-        operation_get: 'Look up a write operation initiated by this client using request_id or operation_id/receipt_id.',
-        service_logs: 'Read bounded, sanitized access and runtime logs by RFC3339 time window.',
-        service_diagnose: 'Dispatch a constrained connectivity and upstream health probe for a service.',
-        diagnosis_get: 'Read status and structured results of a service diagnostic task.',
-        service_preview: 'Preview the impact of create, update, or lifecycle actions without changing configuration.',
-        service_create: 'Publish a new web or port service on an authorized node.',
-        service_update: 'Apply incremental field updates directly with audit trail and version history.',
-        service_enable: 'Enable an existing service and push configuration to target nodes.',
-        service_disable: 'Disable a service and stop publishing (active connections may close).',
-        service_retry: 'Retry syncing the current service configuration to nodes.',
-        service_migrate: 'Migrate the service entry node using parallel or replace cutover mode.',
-        cutover_complete: 'Complete a parallel cutover and retire the previous entry node.',
-        cutover_cancel: 'Cancel an in-progress parallel cutover and retain the original entry.',
-        service_restore: 'Apply an accessible historical service configuration as a new change.'
+        ops_overview: 'Summarize incidents and suggested checks in scope.',
+        services: 'Find services and inspect settings, history and logs.',
+        infrastructure: 'Check node sync and certificate health.',
+        notifications: 'Check alerts, channels, muting and Telegram bots.',
+        diagnose: 'Probe a service or Telegram bot and read results.',
+        preview: 'Review a change without applying it.',
+        apply: 'Execute an authorized change that may affect live traffic.',
+        operation_get: 'Track changes by request, operation or receipt ID.'
+      },
+      operations: {
+        node: 'Inspect node health and configuration sync.',
+        certificate: 'Inspect certificate health, expiry and services.',
+        mute: 'Check whether alerts are muted site-wide.',
+        node_retry: 'Retry a failed node configuration revision.',
+        certificate_renew: 'Renew a managed certificate using issuer quota. For multi-node local HTTP validation, select the issuer node with agent_id.',
+        alert_channel_test: 'Send a real test notification to a channel.',
+        alert_delivery_retry: 'Retry delivery. Recipients may receive a duplicate.',
+        alert_mute_set: 'Mute automatic alerts for 1–60 minutes site-wide.',
+        alert_mute_clear: 'Resume site-wide alert delivery.',
+        telegram_bot_sync: 'Sync bot commands and restore the configured update mode.',
+        list: 'Find web and port services by keyword, tag or status.',
+        get: 'Inspect service version, nodes, certificates, traffic and backends.',
+        history: 'View changes and restorable versions.',
+        alerts: 'Check recent alert deliveries.',
+        channels: 'Check channels, redacted targets, subscriptions and delivery health.',
+        bots: 'Check Telegram bot health, mode, bindings and alert references.',
+        telegram: 'Check bot access with getMe without sending messages.',
+        nodes: 'Inspect node status, version, capabilities and sync progress.',
+        certificates: 'Review certificate health, remaining days and services.',
+        logs: 'Read redacted access and diagnostic logs by time.',
+        service: 'Probe service connectivity and upstream health.',
+        result: 'Inspect diagnostic status and results.',
+        service_create: 'Publish a web or port service on an authorized node.',
+        service_update: 'Update selected configuration fields.',
+        service_enable: 'Enable a service and push its configuration.',
+        service_disable: 'Disable a service. Connections may close.',
+        service_retry: 'Retry syncing the current service configuration.',
+        service_migrate: 'Move the service entry in parallel or replace it.',
+        cutover_complete: 'Retire the old entry. Connections may close.',
+        cutover_cancel: 'Cancel migration and keep the original entry.',
+        service_restore: 'Apply a previous configuration as a new version.'
       }
     },
     clients: {
@@ -206,6 +242,7 @@ export default {
       emptyEnabledDesc: 'Add a client, then copy its credential and connection settings.',
       emptyDisabledTitle: 'MCP server is currently disabled',
       emptyDisabledDesc: 'Enable MCP to add clients. Activity remains available while disabled.',
+      inactive: 'Expired or revoked ({count})',
       states: {
         enabled: 'Enabled',
         paused: 'Paused',
@@ -237,34 +274,43 @@ export default {
       nodesCount: '{count} nodes',
       toggleScopeShow: 'Inspect full scope',
       toggleScopeHide: 'Hide scope details',
-      auditBtn: 'Audit log',
+      auditBtn: 'Activity',
       restrictBtn: 'Restrict access',
       rotateBtn: 'Rotate',
       revokeBtn: 'Revoke',
       confirmRotateTitle: 'Rotate credential · {name}',
-      confirmRotateMessage: 'A new credential will be issued immediately and the previous credential will stop working at once.',
+      confirmRotateMessage: 'Issuing a new token immediately invalidates the old one.',
       confirmRevokeTitle: 'Revoke access · {name}',
-      confirmRevokeMessage: 'This client will immediately lose all access and its credential cannot be restored.'
+      confirmRevokeMessage: 'This client immediately loses access. Its token cannot be restored.'
     },
     grant: {
+      managed: 'AI operations',
+      managedIncludes: 'Service access and these site-wide actions',
+      selectServiceActions: 'All service permissions ({count})',
+      opsTitle: 'Site-wide actions',
+      opsHint: 'Removing read or preview clears site-wide actions.',
+      opsRisk: 'The client can confirm site-wide changes after preview. Approve each action and target first.',
+      removeUnavailable: 'Saving will remove permissions your account no longer has.',
+      sendHint: 'Sends real notifications.',
+      muteHint: 'Can mute all alerts.',
       createTitle: 'New MCP client',
       restrictTitle: 'Restrict client access',
-      restrictSubtitle: 'Only reduce access, shorten expiry or lower limits. Create a new client to grant more access.',
+      restrictSubtitle: 'Only reduce access, lifetime or quotas. Create a new client to grant more access.',
       nameLabel: 'Client name',
       namePlaceholder: 'e.g. Claude Code / Cursor Ops',
       defaultName: 'My MCP client',
       reissue: 'Reissue required',
-      full: 'Full access',
+      full: 'Service ops',
       readonly: 'Read only',
       custom: 'Custom',
-      readonlyHint: 'View information without making changes or running probes.',
-      writeHint: 'This client can change settings without further confirmation.',
+      readonlyHint: 'View only. No changes or probes.',
+      writeHint: 'Can change service settings.',
       actionsTitle: 'Permissions',
       scopeTitle: 'Resource access',
       all: 'All available',
       selected: 'Specific resources',
-      selectedHint: 'Select at least one service or node. Picking services prevents creating new ones.',
-      allHint: 'Includes current and future resources available to you.',
+      selectedHint: 'Excludes site-wide actions, channels, mute and Telegram. Selecting services blocks new service creation.',
+      allHint: 'Includes future resources you can access.',
       stale: '{count} selected resources are unavailable. Refresh or remove them.',
       removeStale: 'Remove unavailable',
       missingNodes: 'Selected services need {count} more nodes ({nodes}). ',
@@ -273,6 +319,7 @@ export default {
       noOptions: 'No options available',
       showSelected: 'View selected ({count})',
       showAll: 'Show all',
+      clearSelected: 'Clear selection ({count})',
       selectAll: 'Select all ({count})',
       loadingOptions: 'Loading resources…',
       noMatches: 'No matches',
@@ -280,7 +327,7 @@ export default {
       selectMatching: 'Select matches ({count})',
       more: 'Show more',
       quotasTitle: 'Request and diagnostic limits',
-      range: 'Whole number from 1 to {max}',
+      range: '1–{max}, whole numbers',
       rpmLabel: 'Requests per minute (RPM)',
       maxDiagLabel: 'Concurrent diagnostics',
       expiryTitle: 'Credential expiry',
@@ -296,7 +343,10 @@ export default {
       saveCreate: 'Issue credential',
       saveRestrict: 'Save access',
       validation: {
+        opsScope: 'Site-wide actions require access to all resources.',
+        opsDependencies: 'Site-wide actions require resource access and preview.',
         nameRequired: 'Enter a client name.',
+        nameInvalid: 'Use at most 128 UTF-8 bytes and no control characters.',
         actionRequired: 'Select at least one action.',
         scopeRequired: 'Select at least one service or node.',
         serviceIdsPositive: 'Service IDs must be positive integers.',
@@ -315,12 +365,12 @@ export default {
       hide: 'Hide',
       envCmdLabel: 'Copy shell command',
       envCmdHint: 'This command contains the token. Use a trusted terminal and check your shell history.',
-      verifyBtn: 'Test connection & tools',
+      verifyBtn: 'Verify connection',
       verifying: 'Testing connection…',
-      protocolLabel: 'Negotiated protocol',
-      visibleToolsLabel: 'Visible tools for this credential ({count})',
+      protocolLabel: 'Connected · Protocol',
+      visibleToolsLabel: 'Available tools ({count})',
       verifyNoTools: 'Handshake succeeded, but no tools are visible for this grant.',
-      savedBtn: 'Saved, close and clear token'
+      savedBtn: 'Saved. Clear and close'
     },
     audit: {
       title: 'Audit log',
@@ -334,8 +384,8 @@ export default {
       manualClientPlaceholder: 'Historical or deleted client ID (e.g. cli_...)',
       serviceIdLabel: 'Service ID',
       serviceIdPlaceholder: 'e.g. 12',
-      operationIdLabel: 'Operation / Receipt ID',
-      operationIdPlaceholder: 'operation_id / receipt_id',
+      operationIdLabel: 'Operation or receipt ID',
+      operationIdPlaceholder: 'op_… / rcpt_…',
       actionLabel: 'Action',
       allActions: 'All actions',
       adminActions: {
@@ -367,14 +417,19 @@ export default {
         rate_limited: 'Rate limited',
         failed: 'Failed',
         unavailable: 'Unavailable',
-        result_unknown: 'Result unknown'
+        result_unknown: 'Result unknown',
+        sent: 'Sent',
+        synced: 'Synced',
+        muted: 'Muted',
+        active: 'Active',
+        delivery_failed: 'Delivery failed'
       },
       timeRangeLabel: 'Time range',
       timePresets: {
-        all: 'All time',
-        h1: 'Last 1h',
-        h24: 'Last 24h',
-        d7: 'Last 7d',
+        all: 'All',
+        h1: '1h',
+        h24: '24h',
+        d7: '7d',
         custom: 'Custom'
       },
       fromLabel: 'From',

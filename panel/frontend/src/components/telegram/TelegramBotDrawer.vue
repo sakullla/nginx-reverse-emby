@@ -4,6 +4,7 @@
     :title="drawerTitle"
     :subtitle="drawerSubtitle"
     size="md"
+    mobile-full
     :close-on-click-modal="false"
     :prevent-close="saving"
     data-testid="telegram-bot-drawer"
@@ -18,6 +19,8 @@
         <BaseField
           :label="t('telegramCenter.drawer.botTokenLabel')"
           :required="!editingBot"
+          :learn-more-href="!editingBot ? 'https://t.me/BotFather' : ''"
+          :learn-more-label="t('telegramCenter.drawer.botFather')"
         >
           <template #label-extra>
             <span v-if="editingBot?.has_bot_token" class="tg-stored" data-testid="telegram-drawer-vault-badge">
@@ -25,29 +28,31 @@
               <span>{{ t('telegramCenter.drawer.vaultStoredBadge') }}</span>
             </span>
           </template>
-          <div class="tg-drawer-verify-row">
-            <BaseInput
-              v-model="form.secrets.bot_token"
-              input-type="password"
-              autocomplete="new-password"
-              :required="!editingBot"
-              :placeholder="editingBot?.has_bot_token ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.botTokenPlaceholder')"
-              class="tg-drawer-verify-row__input"
-              data-testid="telegram-bot-token-input"
-              @keydown.enter.prevent="submitForm"
-            />
-            <BaseButton
-              type="button"
-              variant="secondary"
-              :loading="verifying"
-              :disabled="saving"
-              data-testid="telegram-bot-verify-btn"
-              @click="handleVerifyDraft"
-            >
-              <span class="i-ph-check-circle" aria-hidden="true"></span>
-              <span>{{ verifying ? t('telegramCenter.drawer.verifyingBtn') : t('telegramCenter.drawer.verifyBtn') }}</span>
-            </BaseButton>
-          </div>
+          <template #default="{ id }">
+            <div class="tg-drawer-verify-row">
+              <BaseInput
+                :id="id"
+                v-model="form.secrets.bot_token"
+                input-type="password"
+                autocomplete="new-password"
+                :required="!editingBot"
+                :placeholder="editingBot?.has_bot_token ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.botTokenPlaceholder')"
+                class="tg-drawer-verify-row__input"
+                data-testid="telegram-bot-token-input"
+                @keydown.enter.prevent="submitForm"
+              />
+              <BaseButton
+                type="button"
+                variant="secondary"
+                :loading="verifying"
+                :disabled="saving"
+                data-testid="telegram-bot-verify-btn"
+                @click="handleVerifyDraft"
+              >
+                <span>{{ verifying ? t('telegramCenter.drawer.verifyingBtn') : t('telegramCenter.drawer.verifyBtn') }}</span>
+              </BaseButton>
+            </div>
+          </template>
         </BaseField>
 
         <BaseCallout
@@ -76,8 +81,9 @@
           </template>
         </BaseCallout>
         <div class="tg-drawer-grid">
-          <BaseField :label="t('telegramCenter.drawer.nameLabel')" :required="Boolean(editingBot)">
+          <BaseField v-slot="{ id }" :label="t('telegramCenter.drawer.nameLabel')" :required="Boolean(editingBot)">
             <BaseInput
+              :id="id"
               v-model="form.name"
               :required="Boolean(editingBot)"
               :placeholder="t('telegramCenter.drawer.namePlaceholder')"
@@ -101,8 +107,6 @@
           <i class="i-ph-caret-down" aria-hidden="true"></i>
         </summary>
         <section class="tg-drawer-section">
-          <h4 class="tg-drawer-section__title">{{ t('telegramCenter.drawer.sectionMode') }}</h4>
-
           <BaseSegmented
             block
             :model-value="form.mode"
@@ -110,16 +114,21 @@
             :options="modeOptions"
             @update:model-value="selectMode"
           />
-          <p class="tg-drawer-hint-line">{{ t('telegramCenter.modes.' + form.mode + 'Desc') }}</p>
+          <p v-if="form.mode === 'polling' && editingBot?.mode === 'webhook'" class="tg-drawer-hint-line">
+            {{ t('telegramCenter.modes.pollingDesc') }}
+          </p>
 
           <div v-if="form.mode === 'webhook'" class="tg-drawer-stack">
             <BaseField
+              v-slot="{ id, invalid, describedBy }"
               :label="t('telegramCenter.drawer.webhookBaseLabel')"
-              :description="t('telegramCenter.drawer.webhookBaseHint')"
               :error="webhookUrlError"
               required
             >
               <BaseInput
+                :id="id"
+                :invalid="invalid"
+                :aria-describedby="describedBy"
                 v-model="form.webhook_base_url"
                 input-type="url"
                 mono
@@ -136,8 +145,7 @@
 
             <BaseField
               :label="t('telegramCenter.drawer.webhookSecretLabel')"
-              :description="t('telegramCenter.drawer.webhookSecretHint')"
-              optional
+              :error="secretError"
             >
               <template #label-extra>
                 <span v-if="editingBot?.has_webhook_secret" class="tg-stored">
@@ -145,14 +153,19 @@
                   <span>{{ t('telegramCenter.drawer.vaultStoredBadge') }}</span>
                 </span>
               </template>
-              <BaseInput
-                v-model="form.secrets.webhook_secret"
-                :disabled="form.rotate_webhook_secret"
-                input-type="password"
-                autocomplete="new-password"
-                :placeholder="editingBot?.has_webhook_secret ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.webhookSecretPlaceholder')"
-                data-testid="telegram-webhook-secret-input"
-              />
+              <template #default="{ id, invalid, describedBy }">
+                <BaseInput
+                  :id="id"
+                  :invalid="invalid"
+                  :aria-describedby="describedBy"
+                  v-model="form.secrets.webhook_secret"
+                  :disabled="form.rotate_webhook_secret"
+                  input-type="password"
+                  autocomplete="new-password"
+                  :placeholder="editingBot?.has_webhook_secret ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.webhookSecretPlaceholder')"
+                  data-testid="telegram-webhook-secret-input"
+                />
+              </template>
             </BaseField>
 
             <div v-if="editingBot?.has_webhook_secret" class="tg-drawer-switch-card">
@@ -169,14 +182,9 @@
         </section>
 
         <section class="tg-drawer-section">
-          <h4 class="tg-drawer-section__title">{{ t('telegramCenter.drawer.sectionNetwork') }}</h4>
-
-          <BaseField
-            :label="t('telegramCenter.drawer.apiBaseLabel')"
-            :description="t('telegramCenter.drawer.apiBaseHint')"
-            optional
-          >
+          <BaseField v-slot="{ id }" :label="t('telegramCenter.drawer.apiBaseLabel')">
             <BaseInput
+              :id="id"
               v-model="form.api_base_url"
               input-type="url"
               mono
@@ -188,7 +196,6 @@
           <BaseField
             :label="t('telegramCenter.drawer.proxyUrlLabel')"
             :description="proxyDescription"
-            optional
           >
             <template #label-extra>
               <div v-if="editingBot?.has_proxy_url" class="tg-secret-controls">
@@ -205,38 +212,28 @@
                 </button>
               </div>
             </template>
-            <BaseInput
-              :model-value="form.secrets.proxy_url"
-              input-type="password"
-              autocomplete="new-password"
-              :placeholder="editingBot?.has_proxy_url && !isProxyMarkedClear ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.proxyUrlPlaceholder')"
-              data-testid="telegram-proxy-url-input"
-              @update:model-value="updateProxyInput"
-            />
+            <template #default="{ id, describedBy }">
+              <BaseInput
+                :id="id"
+                :aria-describedby="describedBy"
+                :model-value="form.secrets.proxy_url"
+                input-type="password"
+                autocomplete="new-password"
+                :placeholder="editingBot?.has_proxy_url && !isProxyMarkedClear ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.proxyUrlPlaceholder')"
+                data-testid="telegram-proxy-url-input"
+                @update:model-value="updateProxyInput"
+              />
+            </template>
           </BaseField>
         </section>
         <section class="tg-drawer-section">
-          <div class="tg-drawer-switch-card">
-            <BaseSwitch
-              v-model="form.unauthorized_reply"
-              :label="t('telegramCenter.drawer.unauthorizedReplyLabel')"
-              :description="t('telegramCenter.drawer.unauthorizedReplyDesc')"
-              data-testid="telegram-bot-unauth-switch"
-            />
-          </div>
+          <BaseSwitch
+            v-model="form.unauthorized_reply"
+            :label="t('telegramCenter.drawer.unauthorizedReplyLabel')"
+            :description="t('telegramCenter.drawer.unauthorizedReplyDesc')"
+            data-testid="telegram-bot-unauth-switch"
+          />
         </section>
-      </details>
-      <details v-if="!editingBot" class="tg-advanced">
-        <summary data-testid="telegram-botfather-guide">
-          {{ t('telegramCenter.botFatherGuide.title') }}
-          <i class="i-ph-caret-down" aria-hidden="true"></i>
-        </summary>
-        <ol class="tg-guide">
-          <li>{{ t('telegramCenter.botFatherGuide.step1') }}</li>
-          <li>{{ t('telegramCenter.botFatherGuide.step2') }}</li>
-          <li>{{ t('telegramCenter.botFatherGuide.step3') }}</li>
-        </ol>
-        <CommandSnippet command="/newbot" :label="t('telegramCenter.botFatherGuide.commandLabel')" prompt="" compact />
       </details>
     </form>
 
@@ -270,7 +267,6 @@ import {
   BaseInput,
   BaseSwitch,
   BaseSegmented,
-  CommandSnippet,
   CopyField
 } from '../base'
 import { useI18n } from '../../i18n'
@@ -279,7 +275,8 @@ import {
   buildBotVerifyPayload,
   buildWebhookEndpointPreview,
   createBotFormState,
-  isValidHttpsUrl
+  isValidHttpsUrl,
+  isValidWebhookSecret
 } from './telegramModel'
 
 const props = defineProps({
@@ -339,7 +336,7 @@ const drawerTitle = computed(() => {
 const drawerSubtitle = computed(() => {
   if (props.editingBot) return t('telegramCenter.drawer.editSubtitle')
   if (props.cloningFrom) return t('telegramCenter.drawer.cloneSubtitle')
-  return t('telegramCenter.drawer.createSubtitle')
+  return ''
 })
 
 const webhookUrlError = computed(() => {
@@ -350,13 +347,16 @@ const webhookUrlError = computed(() => {
 })
 
 const webhookEndpointPreview = computed(() => {
-  if (form.mode !== 'webhook') return ''
-  if (props.editingBot?.runtime?.webhook_url && !form.webhook_base_url) {
-    return props.editingBot.runtime.webhook_url
-  }
-  return buildWebhookEndpointPreview(form.webhook_base_url, props.editingBot?.id || '')
+  if (form.mode !== 'webhook' || !props.editingBot) return ''
+  const current = props.editingBot.runtime?.webhook_url
+  if (!form.webhook_base_url && isValidHttpsUrl(current)) return current
+  return buildWebhookEndpointPreview(form.webhook_base_url, props.editingBot.id)
 })
 
+
+const secretError = computed(() => form.mode === 'webhook' && !isValidWebhookSecret(form.secrets.webhook_secret)
+  ? t('telegramCenter.drawer.webhookSecretHint')
+  : '')
 
 const proxyDescription = computed(() => {
   const hint = t('telegramCenter.drawer.proxyUrlHint')
@@ -485,7 +485,8 @@ async function submitForm() {
     await handleVerifyDraft()
     if (revision !== verificationRevision || !props.modelValue || !verifyResult.value?.ok) return
   }
-  if (form.mode === 'webhook' && !isValidHttpsUrl(form.webhook_base_url) && advanced.value) {
+  const invalidWebhook = form.mode === 'webhook' && !isValidHttpsUrl(form.webhook_base_url)
+  if ((invalidWebhook || secretError.value) && advanced.value) {
     advanced.value.open = true
   }
   const { error, payload } = buildBotPayload(form, {
@@ -494,7 +495,7 @@ async function submitForm() {
   })
   if (error) {
     localError.value = error
-    focusError(!form.name.trim() ? 'telegram-bot-name-input' : 'telegram-webhook-base-input')
+    focusError(!form.name.trim() ? 'telegram-bot-name-input' : invalidWebhook ? 'telegram-webhook-base-input' : 'telegram-webhook-secret-input')
     return
   }
   emit('submit', payload)
@@ -502,9 +503,6 @@ async function submitForm() {
 </script>
 
 <style scoped>
-.tg-advanced {
-  border-top: 1px solid var(--color-border-subtle);
-}
 .tg-advanced summary {
   display: flex;
   align-items: center;
@@ -513,20 +511,24 @@ async function submitForm() {
   cursor: pointer;
   font-weight: var(--font-medium);
   font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
+.tg-advanced summary::-webkit-details-marker { display: none; }
+.tg-advanced[open] summary, .tg-advanced summary:hover { color: var(--color-primary); }
 .tg-advanced summary i {
   margin-inline-start: auto;
 }
 .tg-advanced[open] summary i {
   transform: rotate(180deg);
 }
+.tg-advanced[open] summary span { display: none; }
 .tg-advanced summary span {
   margin-left: var(--space-2);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }
 .tg-advanced .tg-drawer-section {
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
 }
 
 .tg-drawer-form {
@@ -538,21 +540,12 @@ async function submitForm() {
 
 .tg-drawer-section {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
   padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .tg-drawer-section:last-of-type {
   padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.tg-drawer-section__title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
 }
 
 .tg-drawer-grid {
@@ -573,14 +566,6 @@ async function submitForm() {
 }
 
 .tg-stored--warning { color: var(--color-warning-text); }
-.tg-guide {
-  display: grid;
-  gap: var(--space-2);
-  padding-inline-start: var(--space-5);
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: 1.65;
-}
 
 .tg-drawer-verify-row {
   display: flex;
@@ -640,7 +625,7 @@ async function submitForm() {
   width: 100%;
 }
 
-@media (max-width: 420px) {
+@media (max-width: 370px) {
   .tg-drawer-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);

@@ -2,7 +2,7 @@
   <div class="mcp-audit" data-testid="mcp-audit-panel">
     <p v-if="settings && !settings.enabled" class="audit-note">{{ t('mcpCenter.audit.disabledNote') }}</p>
     <form class="audit-form" novalidate @submit.prevent="submitSearch">
-      <div class="audit-search">
+      <div class="audit-search" :class="{ filtered: hasFilters }">
         <BaseSelect
           :model-value="clientSelectValue"
           :options="clientOptions"
@@ -10,39 +10,40 @@
           data-testid="mcp-query-client_id-select"
           @update:model-value="onClientSelect"
         />
-        <BaseInput
-          :model-value="filters.operation_id"
-          input-type="search"
-          :aria-label="t('mcpCenter.audit.operationIdLabel')"
-          :placeholder="t('mcpCenter.audit.operationIdLabel')"
-          data-testid="mcp-query-operation_id"
-          @update:model-value="updateFilter('operation_id', $event)"
-        />
+        <BaseButton v-if="hasFilters" size="sm" variant="ghost" data-testid="mcp-audit-reset" @click="resetFilters">
+          {{ t('mcpCenter.audit.resetBtn') }}
+        </BaseButton>
         <BaseButton
           variant="ghost"
           :aria-expanded="advanced"
           data-testid="mcp-audit-filter-toggle"
-          @click="advanced = !advanced"
+          @click="toggleFilters"
         >
           <span class="i-ph-funnel" aria-hidden="true"></span>
           {{ t('mcpCenter.audit.filters') }}
           <span v-if="extraCount">({{ extraCount }})</span>
         </BaseButton>
-        <BaseButton type="submit" variant="secondary" :loading="searching" data-testid="mcp-audit-search">
-          {{ t('mcpCenter.audit.searchBtn') }}
-        </BaseButton>
       </div>
-      <BaseInput
-        v-if="manualClientMode"
-        :model-value="filters.client_id"
-        :aria-label="t('mcpCenter.audit.manualClientOption')"
-        :placeholder="t('mcpCenter.audit.manualClientPlaceholder')"
-        mono
-        data-testid="mcp-query-client_id"
-        @update:model-value="updateFilter('client_id', $event)"
-      />
       <div v-show="advanced" class="filter-panel">
+        <BaseInput
+          v-if="manualClientMode"
+          :model-value="filters.client_id"
+          :aria-label="t('mcpCenter.audit.manualClientOption')"
+          :placeholder="t('mcpCenter.audit.manualClientPlaceholder')"
+          mono
+          data-testid="mcp-query-client_id"
+          @update:model-value="updateFilter('client_id', $event)"
+        />
         <div class="filter-grid">
+          <BaseInput
+            :model-value="filters.operation_id"
+            input-type="search"
+            size="sm"
+            :label="t('mcpCenter.audit.operationIdLabel')"
+            :placeholder="t('mcpCenter.audit.operationIdPlaceholder')"
+            data-testid="mcp-query-operation_id"
+            @update:model-value="updateFilter('operation_id', $event)"
+          />
           <BaseInput
             :model-value="filters.service_id"
             size="sm"
@@ -94,10 +95,12 @@
             >
           </label>
         </div>
-      </div>
-      <div v-if="hasFilters || advanced" class="filter-footer">
-        <span v-if="validationError" role="alert">{{ validationError }}</span>
-        <BaseButton size="sm" variant="ghost" data-testid="mcp-audit-reset" @click="resetFilters">{{ t('mcpCenter.audit.resetBtn') }}</BaseButton>
+        <div class="filter-footer">
+          <span v-if="validationError" role="alert">{{ validationError }}</span>
+          <BaseButton type="submit" variant="secondary" size="sm" :loading="searching" data-testid="mcp-audit-search">
+            {{ t('mcpCenter.audit.searchBtn') }}
+          </BaseButton>
+        </div>
       </div>
     </form>
 
@@ -116,27 +119,17 @@
         <button type="button" class="audit-record" data-testid="mcp-audit-inspect" @click="selectedRecord = item">
           <span class="audit-line">
             <strong>{{ item.tool || actionLabel(item.action) }}</strong>
+            <span v-if="item.service_id">#{{ item.service_id }}</span>
             <span :data-tone="auditStatusTone(item.status)" :title="item.status">{{ auditStatusLabel(item.status, t) }}</span>
             <span v-if="item.decision === 'denied' && item.status !== 'permission_denied'" data-tone="danger">
               {{ t('mcpCenter.audit.denied') }}
             </span>
           </span>
           <span class="audit-subject">
-            {{ [clientNameMap[item.client_id] || item.client_id, item.actor_id].filter(Boolean).join(' · ') }}
+            {{ clientNameMap[item.client_id] || item.client_name || item.client_id || item.actor_id }}
           </span>
-          <time :datetime="item.created_at">{{ formatDate(item.created_at) }}</time>
-          <span class="i-ph-caret-right" aria-hidden="true"></span>
+          <time :datetime="item.created_at" :title="formatDate(item.created_at)">{{ formatDate(item.created_at, true) }}</time>
         </button>
-        <BaseButton
-          v-if="item.service_id"
-          size="sm"
-          variant="ghost"
-          :to="{ name: 'service-detail', params: { id: String(item.service_id) }, query: { tab: 'history' } }"
-          :title="t('mcpCenter.audit.restoreShort')"
-        >
-          #{{ item.service_id }}
-          <span class="i-ph-arrow-up-right" aria-hidden="true"></span>
-        </BaseButton>
       </article>
     </div>
     <p v-else class="audit-note" role="status">{{ t('mcpCenter.audit.empty') }}</p>
@@ -162,7 +155,7 @@
 import { computed, ref, watch } from 'vue'
 import { BaseButton, BaseInput, BaseSegmented, BaseSelect, SkeletonList } from '../base'
 import { useI18n } from '../../i18n'
-import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, AUDIT_STATUS_KEYS, auditStatusLabel, auditStatusTone, localTime } from '../settings/mcpModel'
+import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, AUDIT_STATUS_KEYS, auditStatusLabel, auditStatusTone, clientChoices, localTime } from '../settings/mcpModel'
 import McpAuditDetailDrawer from './McpAuditDetailDrawer.vue'
 
 const MANUAL_CLIENT = '__manual__'
@@ -184,9 +177,10 @@ const emit = defineEmits(['update:filters', 'search', 'page', 'reset'])
 
 const { t, locale } = useI18n()
 const advanced = ref(false)
+const dirty = ref(false)
 const extraCount = computed(() => {
   const filters = props.filters
-  return [filters.service_id, filters.action, filters.status, filters.from || filters.to].filter(Boolean).length
+  return [filters.operation_id, filters.service_id, filters.action, filters.status, filters.from || filters.to].filter(Boolean).length
 })
 const hasFilters = computed(() => Object.values(props.filters).some(Boolean) || manualClientSelected.value)
 const timePreset = ref('all')
@@ -223,22 +217,19 @@ function actionLabel(key) {
 
 const clientOptions = computed(() => [
   { value: '', label: t('mcpCenter.audit.allClients') },
-  ...props.clients.map((client) => ({
-    value: client.id,
-    label: `${client.name} (${client.id})`
-  })),
-  { value: MANUAL_CLIENT, label: t('mcpCenter.audit.manualClientOption') }
+  ...clientChoices(props.clients),
+  { value: MANUAL_CLIENT, label: manualClientMode.value && props.filters.client_id && !advanced.value ? props.filters.client_id : t('mcpCenter.audit.manualClientOption') }
 ])
 
 const actionOptions = computed(() => [
   { value: '', label: t('mcpCenter.audit.allActions') },
   ...ACTION_KEYS.map((key) => ({
     value: key,
-    label: `${key} · ${t(`mcpCenter.actions.${key}`)}`
+    label: t('mcpCenter.actions.' + key)
   })),
   ...AUDIT_ADMIN_ACTION_KEYS.map((key) => ({
     value: key,
-    label: `${key} · ${t(`mcpCenter.audit.adminActions.${key}`)}`
+    label: t('mcpCenter.audit.adminActions.' + key)
   }))
 ])
 
@@ -258,7 +249,13 @@ const timePresetOptions = computed(() => [
   { value: 'custom', label: t('mcpCenter.audit.timePresets.custom') }
 ])
 
+function toggleFilters() {
+  if (advanced.value && dirty.value) submitSearch()
+  else advanced.value = !advanced.value
+}
+
 function updateFilter(key, value) {
+  dirty.value = true
   validationError.value = ''
   emit('update:filters', { ...props.filters, [key]: value })
 }
@@ -266,6 +263,8 @@ function updateFilter(key, value) {
 function onClientSelect(value) {
   validationError.value = ''
   if (value === MANUAL_CLIENT) {
+    advanced.value = true
+    dirty.value = true
     manualClientSelected.value = true
     emit('update:filters', { ...props.filters, client_id: '' })
     return
@@ -275,7 +274,7 @@ function onClientSelect(value) {
   emit('update:filters', next)
   validationError.value = validateFilters(next)
   if (validationError.value) advanced.value = true
-  else emit('search', next)
+  else applyFilters(next)
 }
 
 watch(
@@ -292,6 +291,7 @@ watch(
   () => {
     validationError.value = ''
     timePreset.value = 'all'
+    dirty.value = false
     advanced.value = false
     manualClientSelected.value = false
   }
@@ -315,7 +315,7 @@ function selectTimePreset(preset) {
   }
   timePreset.value = preset
   emit('update:filters', next)
-  emit('search', next)
+  applyFilters(next)
 }
 
 function validateFilters(current) {
@@ -332,27 +332,36 @@ function validateFilters(current) {
   return ''
 }
 
+function applyFilters(filters) {
+  dirty.value = false
+  emit('search', filters)
+}
+
 function submitSearch() {
   validationError.value = validateFilters(props.filters)
   if (validationError.value) {
     advanced.value = true
     return
   }
-  emit('search', props.filters)
+  applyFilters(props.filters)
+  advanced.value = false
 }
 
 function resetFilters() {
+  dirty.value = false
   validationError.value = ''
   timePreset.value = 'all'
   manualClientSelected.value = false
+  advanced.value = false
   emit('reset')
 }
 
-function formatDate(iso) {
+function formatDate(iso, compact = false) {
   if (!iso) return '—'
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString(locale.value === 'en-US' ? 'en-US' : 'zh-CN')
+  if (compact && d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString(locale.value)
+  return d.toLocaleString(locale.value, compact ? { dateStyle: 'short', timeStyle: 'short' } : undefined)
 }
 
 </script>
@@ -368,13 +377,6 @@ function formatDate(iso) {
   font-size: var(--text-sm);
 }
 
-.filter-panel {
-  padding: var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
 .audit-search,
 .filter-grid,
 .custom-time,
@@ -384,9 +386,11 @@ function formatDate(iso) {
   min-width: 0;
   gap: var(--space-2);
 }
-.audit-search { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; }
+.audit-search { grid-template-columns: minmax(0, 1fr) auto; }
+.audit-search.filtered { grid-template-columns: minmax(0, 1fr) auto auto; }
+.audit-search > :first-child { max-width: 19rem; }
 .audit-search > *, .filter-grid > * { min-width: 0; }
-.filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.filter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .custom-time { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .audit-field { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
 .filter-panel > .base-segmented { justify-self: start; flex-wrap: wrap; max-width: 100%; }
@@ -396,6 +400,7 @@ function formatDate(iso) {
   color: var(--color-text-secondary);
 }
 .audit-field input {
+  box-sizing: border-box;
   min-width: 0;
   width: 100%;
   min-height: var(--control-height-md);
@@ -418,21 +423,14 @@ function formatDate(iso) {
 
 .filter-footer button { margin-inline-start: auto; }
 .audit-pager span { margin-inline-end: auto; }
-.audit-row {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  border-top: 1px solid var(--color-border-subtle);
-}
-
 .audit-record {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: 'title time arrow' 'subject time arrow';
+  width: 100%;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
+  grid-template-areas: 'title subject time';
   align-items: center;
   gap: var(--space-1) var(--space-3);
   padding: var(--space-3) 0;
-  flex: 1;
   min-width: 0;
   text-align: start;
   border: 0;
@@ -448,25 +446,31 @@ function formatDate(iso) {
 .audit-line { grid-area: title; }
 .audit-subject { grid-area: subject; }
 .audit-record time { grid-area: time; font-variant-numeric: tabular-nums; }
-.audit-record .i-ph-caret-right { grid-area: arrow; }
 .audit-record strong { color: var(--color-text-primary); font-weight: var(--font-semibold); font-size: var(--text-sm); }
 .audit-record:hover strong { color: var(--color-primary); }
 [data-tone="danger"], [role="alert"] { color: var(--color-danger-text); }
 [data-tone="warning"] { color: var(--color-warning-text); }
-[data-tone="success"] { color: var(--color-success-text); }
 
-@container mcp (max-width: 630px) {
-  .audit-search { grid-template-columns: minmax(0, 1fr) auto; }
-  .audit-search > :nth-child(2) { grid-row: 2; }
+@container mcp (min-width: 471px) {
+  .filter-panel { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .filter-panel > :not(.base-segmented, .filter-footer) { grid-column: 1 / -1; }
+  .custom-time, .filter-panel > .custom-time + .filter-footer { grid-column: 1 / -1; }
+  .filter-footer:has([role="alert"]) { grid-column: 1 / -1; }
+}
+
+@container mcp (max-width: 700px) {
   .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .filter-grid > :first-child { grid-column: 1 / -1; }
   .audit-record {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'title arrow' 'subject arrow' 'time arrow';
+    grid-template-areas: 'title title' 'subject time';
   }
 }
 
 @container mcp (max-width: 470px) {
+  .audit-search > .btn { padding-inline: var(--space-1); }
+  .audit-search > :first-child { max-width: none; }
   .custom-time { grid-template-columns: minmax(0, 1fr); }
+  .filter-panel > .base-segmented { justify-self: stretch; }
+  .filter-panel :deep(.base-segmented__item) { flex: 1 1 auto; padding-inline: var(--space-1); }
 }
 </style>

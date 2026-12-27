@@ -16,7 +16,6 @@
           :id="field.id"
           :invalid="field.invalid"
           :aria-describedby="field.describedBy"
-          maxlength="128"
           :disabled="busy"
           :placeholder="t('mcpCenter.grant.namePlaceholder')"
           data-testid="mcp-name"
@@ -27,6 +26,8 @@
         <h4>{{ t('mcpCenter.grant.actionsTitle') }}</h4>
         <BaseSegmented
           v-if="!client"
+          class="mcp-grant__presets"
+          :lang="locale"
           :model-value="preset"
           :options="presets"
           :aria-label="t('mcpCenter.grant.actionsTitle')"
@@ -35,17 +36,33 @@
         />
         <McpResourceSelector
           v-if="preset === 'custom'"
-          v-model="draft.actions"
+          :model-value="selectedServiceActions"
           data-testid="mcp-actions"
           actions
           :label="t('mcpCenter.grant.actionsTitle')"
           :options="actionOptions"
           :disabled="busy"
+          @update:model-value="setServiceActions"
         />
+        <fieldset v-if="!isSelected && opsAvailable.length && (preset === 'custom' || preset === 'managed')" class="mcp-grant__operations">
+          <legend>{{ t(preset === 'managed' ? 'mcpCenter.grant.managedIncludes' : 'mcpCenter.grant.opsTitle') }}</legend>
+          <label v-for="id in opsAvailable" :key="id">
+            <input
+              type="checkbox"
+              :checked="draft.actions.includes(id)"
+              :disabled="busy"
+              :data-testid="'mcp-ops-' + id"
+              @change="setOperation(id, $event.target.checked)"
+            >
+            {{ t('mcpCenter.actions.' + id) }}
+          </label>
+          <p v-if="preset === 'custom'">{{ t('mcpCenter.grant.opsHint') }}</p>
+        </fieldset>
         <p v-if="message('actions')" class="mcp-grant__error" role="alert">{{ message('actions') }}</p>
-        <BaseCallout v-if="hasWrite" compact tone="warning">
-          {{ t('mcpCenter.grant.writeHint') }}
-        </BaseCallout>
+        <p v-if="riskMessage" class="mcp-grant__warning">
+          <span class="i-ph-warning" aria-hidden="true"></span>
+          {{ riskMessage }}
+        </p>
         <p v-else-if="preset === 'readonly'">{{ t('mcpCenter.grant.readonlyHint') }}</p>
       </section>
 
@@ -58,7 +75,9 @@
           block
         />
         <p v-if="message('scope')" class="mcp-grant__error" role="alert">{{ message('scope') }}</p>
-        <p v-else>{{ t(isSelected ? 'mcpCenter.grant.selectedHint' : 'mcpCenter.grant.allHint') }}</p>
+        <p v-else>
+          {{ t(isSelected ? 'mcpCenter.grant.selectedHint' : 'mcpCenter.grant.allHint') }}
+        </p>
         <template v-if="isSelected">
           <BaseCallout v-if="optionsLoadError || staleCount" tone="danger" live compact>
             {{ optionsLoadError ? t('mcpCenter.errors.loadOptionsFallback') : t('mcpCenter.grant.stale', { count: staleCount }) }}
@@ -71,19 +90,26 @@
               </BaseButton>
             </template>
           </BaseCallout>
-          <div v-for="key in SCOPE_KEYS" :key="key" :data-field="key">
-            <p v-if="message(key)" class="mcp-grant__error" role="alert">{{ message(key) }}</p>
-            <template v-if="key === 'agent_ids' && missingNodes.length">
-              <BaseCallout compact live tone="warning">
-                {{ t('mcpCenter.grant.missingNodes', { count: missingNodes.length, nodes: missingNames }) }}
-                <template v-if="canIncludeNodes" #actions>
-                  <BaseButton size="sm" variant="secondary" data-testid="mcp-include-nodes" :disabled="busy" @click="includeNodes">
-                    {{ t('mcpCenter.grant.includeNodes') }}
-                  </BaseButton>
-                </template>
-                <span v-if="!canIncludeNodes">{{ t('mcpCenter.grant.unavailableNodes') }}</span>
-              </BaseCallout>
+          <BaseTabs v-model="resourceTab" :tabs="resourceTabs" :aria-label="t('mcpCenter.grant.scopeTitle')" />
+          <BaseCallout v-if="missingNodes.length" compact live tone="warning">
+            {{ t('mcpCenter.grant.missingNodes', { count: missingNodes.length, nodes: missingNames }) }}
+            <template v-if="canIncludeNodes" #actions>
+              <BaseButton size="sm" variant="secondary" data-testid="mcp-include-nodes" :disabled="busy" @click="includeNodes">
+                {{ t('mcpCenter.grant.includeNodes') }}
+              </BaseButton>
             </template>
+            <span v-if="!canIncludeNodes">{{ t('mcpCenter.grant.unavailableNodes') }}</span>
+          </BaseCallout>
+          <div
+            v-for="key in SCOPE_KEYS"
+            v-show="resourceTab === key"
+            :id="'tab-panel-' + key"
+            :key="key"
+            :data-field="key"
+            :aria-label="t('mcpCenter.scope.' + key + '.label')"
+            role="tabpanel"
+          >
+            <p v-if="message(key)" class="mcp-grant__error" role="alert">{{ message(key) }}</p>
             <McpResourceSelector
               v-if="!failedKeys.includes(key)"
               v-model="draft[key]"
@@ -186,23 +212,26 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { BaseButton, BaseCallout, BaseDrawer, BaseField, BaseInput, BaseSegmented } from '../base'
+import { BaseButton, BaseCallout, BaseDrawer, BaseField, BaseInput, BaseSegmented, BaseTabs } from '../base'
 import McpResourceSelector from '../mcp/McpResourceSelector.vue'
+import { indexNodeNames } from '../mcp/nodeNames'
 import { fetchServicesPage, fetchAgentOptions } from '../../api'
-import { serviceAgentIds } from '../../api/serviceModel'
+import { formatServiceProtocol, serviceAgentIds } from '../../api/serviceModel'
 import { useI18n } from '../../i18n'
-import { NON_WRITE_ACTIONS, SCOPE_KEYS, grantDraft, grantInput, grantProblem, localTime } from './mcpModel'
+import { NON_WRITE_ACTIONS, OPS_ACTIONS, SERVICE_ACTIONS, SCOPE_KEYS, grantDraft, grantInput, grantProblem, localTime } from './mcpModel'
 
 const props = defineProps({
   client: { type: Object, default: null },
   actions: { type: Array, default: () => [] },
+  canManageOps: Boolean,
   busy: { type: Boolean, default: false },
   error: { type: String, default: '' }
 })
 
 const emit = defineEmits(['cancel', 'save'])
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const draft = ref(grantDraft(props.client, props.actions))
+if (props.client) draft.value.actions = draft.value.actions.filter(id => props.actions.includes(id))
 if (!props.client) draft.value.name = t('mcpCenter.grant.defaultName')
 const preset = ref(props.client ? 'custom' : 'full')
 const form = ref(null)
@@ -218,17 +247,42 @@ const rawServices = shallowRef([])
 const rawAgents = shallowRef([])
 const expiryPreset = ref(props.client?.expires_at ? 'custom' : 'never')
 const isSelected = computed(() => draft.value.resource_scope === 'selected')
-const pinned = computed(() => isSelected.value && draft.value.service_ids.length > 0)
-const hasWrite = computed(() => draft.value.actions.some(action => !NON_WRITE_ACTIONS.has(action)))
-const actionOptions = computed(() => props.actions
-  .filter(id => !pinned.value || id !== 'create')
-  .map(id => ({ id, label: t('mcpCenter.actions.' + id) })))
-const presets = computed(() => ['full', 'readonly', 'custom'].map(value => ({
-  value,
-  testId: 'mcp-preset-' + value,
-  label: t('mcpCenter.grant.' + value),
-  disabled: props.busy || (value === 'readonly' && !props.actions.includes('read'))
+const resourceTab = ref(draft.value.agent_ids.length && !draft.value.service_ids.length ? 'agent_ids' : 'service_ids')
+const resourceTabs = computed(() => SCOPE_KEYS.map(id => ({
+  id,
+  testId: 'mcp-tab-' + id,
+  label: t('mcpCenter.scope.' + id + '.label') + (draft.value[id].length ? ' (' + draft.value[id].length + ')' : ''),
+  disabled: failedKeys.value.includes(id)
 })))
+const pinned = computed(() => isSelected.value && draft.value.service_ids.length > 0)
+const opsAvailable = computed(() => {
+  if (!props.canManageOps || !props.actions.includes('read') || !props.actions.includes('preview')) return []
+  return OPS_ACTIONS.filter(id => props.actions.includes(id))
+})
+const selectedServiceActions = computed(() => draft.value.actions.filter(id => SERVICE_ACTIONS.includes(id)))
+const selectedOperations = computed(() => draft.value.actions.filter(id => OPS_ACTIONS.includes(id)))
+const riskMessage = computed(() => {
+  const warnings = []
+  if (props.client?.actions?.some(id => !props.actions.includes(id) || (OPS_ACTIONS.includes(id) && !opsAvailable.value.includes(id)))) {
+    warnings.push(t('mcpCenter.grant.removeUnavailable'))
+  }
+  if (selectedServiceActions.value.some(id => !NON_WRITE_ACTIONS.has(id))) warnings.push(t('mcpCenter.grant.writeHint'))
+  if (selectedOperations.value.includes('alert_send')) warnings.push(t('mcpCenter.grant.sendHint'))
+  if (selectedOperations.value.includes('alert_mute')) warnings.push(t('mcpCenter.grant.muteHint'))
+  if (selectedOperations.value.length) warnings.push(t('mcpCenter.grant.opsRisk'))
+  return warnings.join(' ')
+})
+const actionOptions = computed(() => props.actions
+  .filter(id => SERVICE_ACTIONS.includes(id) && (!pinned.value || id !== 'create'))
+  .map(id => ({ id, label: t('mcpCenter.actions.' + id) })))
+const presets = computed(() => ['readonly', 'full', 'managed', 'custom']
+  .filter(value => value !== 'managed' || opsAvailable.value.some(id => id !== 'alert_mute'))
+  .map(value => ({
+    value,
+    testId: 'mcp-preset-' + value,
+    label: t('mcpCenter.grant.' + value),
+    disabled: props.busy || (value === 'readonly' && !props.actions.includes('read')) || (value === 'managed' && isSelected.value)
+  })))
 const scopes = computed(() => ['all', 'selected'].map(value => ({
   value,
   testId: 'mcp-scope-' + value,
@@ -238,34 +292,97 @@ const scopes = computed(() => ['all', 'selected'].map(value => ({
 
 watch(pinned, active => {
   if (active) draft.value.actions = draft.value.actions.filter(id => id !== 'create')
-  else if (preset.value === 'full') draft.value.actions = [...props.actions]
+  else if (preset.value === 'full') draft.value.actions = actionOptions.value.map(item => item.id)
+}, { immediate: true })
+
+watch(opsAvailable, available => {
+  if (selectedOperations.value.some(id => !available.includes(id))) {
+    draft.value.actions = draft.value.actions.filter(id => !OPS_ACTIONS.includes(id) || available.includes(id))
+  }
 }, { immediate: true })
 
 function choosePreset(value) {
   if (value === 'full') draft.value.actions = actionOptions.value.map(item => item.id)
   if (value === 'readonly') draft.value.actions = ['read']
+  if (value === 'managed') {
+    if (isSelected.value || !opsAvailable.value.length) return
+    draft.value.actions = [
+      ...actionOptions.value.map(item => item.id),
+      ...opsAvailable.value.filter(id => id !== 'alert_mute')
+    ]
+  }
   preset.value = value
 }
 
+function setServiceActions(ids) {
+  const keepOps = ids.includes('read') && ids.includes('preview')
+  draft.value.actions = keepOps ? [...ids, ...selectedOperations.value] : ids
+}
+
+function setOperation(id, checked) {
+  if (!opsAvailable.value.includes(id) || isSelected.value) return
+  const next = new Set(draft.value.actions)
+  if (checked) {
+    next.add('read')
+    next.add('preview')
+    next.add(id)
+  } else {
+    next.delete(id)
+  }
+  draft.value.actions = [...next]
+}
+
+const agentNames = computed(() => indexNodeNames(rawAgents.value, t, rawServices.value))
+function nodeLabel(id) {
+  return agentNames.value.get(id) || t('mcpCenter.scope.nodeUnavailable')
+}
+
+const agentOptions = computed(() => rawAgents.value.map(agent => {
+  const online = typeof agent.online === 'boolean' ? agent.online : String(agent.status || '').toLowerCase() === 'online'
+  const id = String(agent.id)
+  const label = nodeLabel(id)
+  const address = String(agent.host || agent.address || '').trim()
+  return {
+    id,
+    label,
+    meta: address === id || address === label || label.endsWith('(' + address + ')') ? '' : address,
+    statusLabel: online ? t('common.online') : t('common.offline')
+  }
+}))
+
+function serviceEntry(svc) {
+  const entry = svc.entry || {}
+  const url = String(entry.frontend_url || '').trim()
+  const name = String(svc.name || '').trim()
+  if (url) {
+    const scheme = url.match(/^https?(?=:\/\/)/i)?.[0].toUpperCase() || ''
+    const address = url.replace(/^https?:\/\//i, '').replace(/\/$/, '')
+    const title = name.replace(/^https?:\/\//i, '').replace(/\/$/, '')
+    const lower = address.toLowerCase()
+    const same = !title || lower === title.toLowerCase() ||
+      lower.replace(/:\d+$/, '') === title.toLowerCase() ||
+      title.toLowerCase() === lower + (scheme === 'HTTPS' ? ':443' : ':80')
+    return same ? { label: address, entry: scheme } : { label: name, entry: [scheme, address].filter(Boolean).join(' ') }
+  }
+  const { listen_port: first, listen_port_end: last } = entry
+  if (!first) return { label: name || '#' + svc.id, entry: '' }
+  const ports = String(first) + (Number(last) > Number(first) ? '-' + last : '')
+  const protocol = formatServiceProtocol(entry.protocol)
+  return { label: name || ports, entry: !name || name.endsWith(':' + ports) || name === ports ? protocol : protocol + ' :' + ports }
+}
+
 const serviceOptions = computed(() => rawServices.value.map(svc => {
-  const entry = svc.entry?.frontend_url
-    || (svc.entry?.listen_port ? (svc.entry.protocol || 'tcp').toUpperCase() + ' :' + svc.entry.listen_port : '')
+  const { label, entry } = serviceEntry(svc)
+  const ids = serviceAgentIds(svc)
+  const nodes = ids.map(nodeLabel).join(locale.value === 'zh-CN' ? '、' : ', ')
   const warning = ['degraded', 'failed', 'blocked'].includes(svc.status)
   return {
     id: String(svc.id),
-    label: svc.name || '#' + svc.id,
-    meta: [entry, svc.entry_agent_id].filter(Boolean).join(' · '),
+    label,
+    meta: [entry, nodes].filter(Boolean).join(' · '),
+    search: [svc.name, svc.entry?.frontend_url, ...ids].join(' '),
     statusLabel: warning ? t('serviceCenter.status.' + svc.status) : '',
     warning
-  }
-}))
-const agentOptions = computed(() => rawAgents.value.map(agent => {
-  const online = typeof agent.online === 'boolean' ? agent.online : String(agent.status || '').toLowerCase() === 'online'
-  return {
-    id: String(agent.id),
-    label: agent.name || String(agent.id),
-    meta: agent.address || agent.host || '',
-    statusLabel: online ? t('common.online') : t('common.offline')
   }
 }))
 
@@ -328,10 +445,7 @@ const missingNodes = computed(() => {
 const canIncludeNodes = computed(() => missingNodes.value.every(id =>
   validIds.value.agent_ids.has(id) && (!props.client?.agent_ids?.length || props.client.agent_ids.includes(id))
 ))
-const missingNames = computed(() => {
-  const names = new Map(agentOptions.value.map(item => [item.id, item.label]))
-  return missingNodes.value.map(id => names.get(id) || id).join(', ')
-})
+const missingNames = computed(() => missingNodes.value.map(nodeLabel).join(locale.value === 'zh-CN' ? '、' : ', '))
 function includeNodes() {
   if (canIncludeNodes.value) draft.value.agent_ids = [...draft.value.agent_ids, ...missingNodes.value]
 }
@@ -361,12 +475,16 @@ async function loadOptions() {
   rawServices.value = results[0].value || []
   rawAgents.value = results[1].value || []
   failedKeys.value = SCOPE_KEYS.filter((key, index) => results[index].status === 'rejected')
+  if (failedKeys.value.includes(resourceTab.value)) resourceTab.value = SCOPE_KEYS.find(key => !failedKeys.value.includes(key)) || 'service_ids'
   loadingOptions.value = false
 }
 
 watch(isSelected, selected => {
-  if (selected) loadOptions()
-  else {
+  if (selected) {
+    if (preset.value === 'managed') preset.value = 'full'
+    draft.value.actions = selectedServiceActions.value
+    loadOptions()
+  } else {
     revision++
     loadingOptions.value = false
   }
@@ -400,6 +518,7 @@ async function save() {
     return
   }
   if (field === 'rpm' || field === 'diagnostics') limits.value.open = true
+  if (SCOPE_KEYS.includes(field)) resourceTab.value = field
   await nextTick()
   const group = form.value?.querySelector('[data-field="' + field + '"]')
   const target = group?.querySelector('input:not(:disabled)') || group?.querySelector('button:not(:disabled)')
@@ -446,10 +565,50 @@ async function save() {
   color: var(--color-danger-text);
 }
 
+.mcp-grant__operations {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-3);
+  min-width: 0;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-sm);
+}
+
+.mcp-grant__operations legend {
+  padding: 0;
+  font-weight: var(--font-medium);
+}
+
+.mcp-grant__operations label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--control-height-md);
+  cursor: pointer;
+}
+
+.mcp-grant__operations input {
+  flex: none;
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--color-primary);
+}
+
+.mcp-grant__operations p { grid-column: 1 / -1; }
+.mcp-grant p.mcp-grant__warning {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  color: var(--color-warning-text);
+}
+.mcp-grant__warning span { flex: none; }
+
 .mcp-grant summary {
   cursor: pointer;
   padding-block: var(--space-2);
-  border-top: 1px solid var(--color-border-subtle);
 }
 
 .mcp-grant__quota-grid {
@@ -491,6 +650,12 @@ async function save() {
 }
 
 @media (max-width: 480px) {
+  .mcp-grant :deep(.mcp-grant__presets:lang(en) .base-segmented__item) {
+    flex-basis: 45%;
+  }
+
+  .mcp-grant__operations label { min-height: 44px; }
+
   .mcp-grant :deep(.base-segmented--sm .base-segmented__item) {
     flex: 1 1 30%;
     padding-inline: var(--space-1);

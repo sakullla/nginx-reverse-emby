@@ -6,9 +6,6 @@
       compact
       inline-actions
     >
-      <template #badge>
-        <InfoTip :label="t('settings.alerts.pageTitle')" :content="t('settings.alerts.pageDesc')" />
-      </template>
       <template #actions>
         <BaseButton
           v-if="!muteState.active"
@@ -45,29 +42,25 @@
         </BaseButton>
       </template>
     </BaseCallout>
-    <!-- Active Global Mute Banner -->
-    <BaseCallout
+    <div
       v-if="muteState.active"
-      compact
-      tone="warning"
-      :title="t('settings.alerts.muteBannerTitle')"
-      live
+      class="alerts-mute-banner"
+      role="status"
       data-testid="alert-mute-banner"
     >
-      <p class="alerts-mute-banner__meta">
-        <span>{{ t('settings.alerts.muteRemaining', { duration: muteRemainingText }) }}</span>
-        <span aria-hidden="true">·</span>
-        <span>{{ t('settings.alerts.muteBannerUntil', { until: formatDateTime(muteState.muted_until, locale) }) }}</span>
-      </p>
-      <p v-if="muteState.reason" class="alerts-mute-banner__reason">
-        {{ t('settings.alerts.muteBannerReason', { reason: muteState.reason }) }}
-      </p>
-      <template #actions>
-        <BaseButton variant="secondary" size="sm" data-testid="alert-mute-btn" :disabled="unmuting" @click="openMuteDialog">
+      <div class="alerts-mute-banner__meta">
+        <span class="i-ph-bell-slash" aria-hidden="true"></span>
+        <time :datetime="muteState.muted_until" :title="t('settings.alerts.muteRemaining', { duration: muteRemainingText })">
+          {{ t('settings.alerts.muteBannerUntil', { until: formatDeliveryTime(muteState.muted_until, locale) }) }}
+        </time>
+        <span v-if="muteState.reason" class="alerts-mute-banner__reason">{{ muteState.reason }}</span>
+      </div>
+      <div class="alerts-mute-banner__actions">
+        <BaseButton variant="ghost" size="sm" data-testid="alert-mute-btn" :disabled="unmuting" @click="openMuteDialog">
           {{ t('settings.alerts.muteAdjustBtn') }}
         </BaseButton>
         <BaseButton
-          variant="primary"
+          variant="secondary"
           size="sm"
           :loading="unmuting"
           data-testid="alert-unmute-btn"
@@ -75,8 +68,8 @@
         >
           {{ unmuting ? t('settings.alerts.unmutingBtn') : t('settings.alerts.unmuteBtn') }}
         </BaseButton>
-      </template>
-    </BaseCallout>
+      </div>
+    </div>
 
     <BaseTabs
       v-model="activeView"
@@ -116,26 +109,20 @@
       />
 
       <section
-        v-if="showChannelsSection && (!channelsError || channels.length)"
+        v-if="activeView === 'channels' && (!channelsError || channels.length)"
         class="alerts-channels"
         data-testid="alert-channels-section"
         :aria-label="t('settings.alerts.channelsTitle')"
       >
-        <div v-if="channels.length" class="alerts-channel-head">
-          <component :is="embedded ? 'h3' : 'h2'" v-if="activeView === 'all'">
-            {{ t('settings.alerts.channelsTitle') }}
-          </component>
-          <span>{{ t('settings.alerts.enabledChannels', { enabled: enabledCount, count: channels.length }) }}</span>
-          <input
-            v-if="channels.length > 6 || channelSearch"
-            v-model="channelSearch"
-            type="search"
-            class="channel-search"
-            :placeholder="t('settings.alerts.searchChannel')"
-            :aria-label="t('settings.alerts.searchChannel')"
-            data-testid="alert-channel-search"
-          />
-        </div>
+        <input
+          v-if="channels.length > 6 || channelSearch"
+          v-model="channelSearch"
+          type="search"
+          class="channel-search"
+          :placeholder="t('settings.alerts.searchChannel')"
+          :aria-label="t('settings.alerts.searchChannel')"
+          data-testid="alert-channel-search"
+        />
         <SkeletonList
           v-if="loadingChannels && !channels.length"
           variant="rows"
@@ -172,6 +159,7 @@
             v-for="channel in visibleChannels"
             :key="channel.id"
             :channel="channel"
+            :failed-delivery="lastFailure(channel)"
             :managed-bots="managedBots"
             :toggling="togglingChannelIds.has(channel.id)"
             :testing="testingChannelId === channel.id"
@@ -182,14 +170,13 @@
             @clone="openClone"
             @delete="confirmDelete"
             @history="showChannelHistory"
+            @inspect="openDeliveryDetail"
           />
         </ul>
       </section>
 
       <AlertDeliveryPanel
-        v-if="showDeliveriesSection"
-        :embedded="embedded"
-        :show-heading="activeView === 'all'"
+        v-if="activeView === 'deliveries'"
         :sending="Boolean(testingChannelId)"
         :deliveries="filteredDeliveries"
         :loading="loadingDeliveries"
@@ -317,7 +304,6 @@ import {
   BaseTabs,
   ConfirmDialog,
   ErrorState,
-  InfoTip,
   PageHeader,
   SkeletonList
 } from '../base'
@@ -333,8 +319,9 @@ import {
   channelTypeLabel,
   channelTargetSummary,
   computeTimeRangeBounds,
+  deliveryMessage,
   eventLabel,
-  formatDateTime,
+  formatDeliveryTime,
   formatRemainingDuration,
   normalizeServiceId,
   normalizeViewMode
@@ -352,10 +339,8 @@ const emit = defineEmits(['update:serviceFilter', 'update:view'])
 const { locale, t } = useI18n()
 const eventTypes = ALERT_EVENT_TYPES
 
-const activeView = ref(
-  normalizeViewMode(props.initialView, Boolean(normalizeServiceId(props.initialServiceId)))
-)
-
+const requestedView = ref(normalizeViewMode(props.initialView))
+const channelsReady = ref(false)
 const channels = ref([])
 const channelSearch = ref('')
 const visibleChannels = computed(() => {
@@ -443,42 +428,35 @@ watch(
     const normalized = normalizeServiceId(next)
     if (deliveryServiceFilter.value !== normalized) {
       deliveryServiceFilter.value = normalized
-      if (normalized && !props.initialView) {
-        activeView.value = 'deliveries'
-      }
       deliveryPage.value = 1
       loadDeliveries(1)
     }
   }
 )
 
-watch(
-  () => props.initialView,
-  (next) => {
-    const normalized = normalizeViewMode(next, Boolean(deliveryServiceFilter.value))
-    if (activeView.value !== normalized) {
-      activeView.value = normalized
-    }
-  }
-)
+watch(() => props.initialView, next => { requestedView.value = normalizeViewMode(next) })
 
 watch(deliveryServiceFilter, (next) => {
   emit('update:serviceFilter', normalizeServiceId(next))
 })
 
-watch(activeView, (next) => {
-  emit('update:view', next)
+const activeView = computed({
+  get() {
+    if (requestedView.value) return requestedView.value
+    if (deliveryServiceFilter.value) return 'deliveries'
+    return props.embedded || (channelsReady.value && !channels.value.length) ? 'channels' : 'deliveries'
+  },
+  set(view) {
+    requestedView.value = view
+    emit('update:view', view)
+  }
 })
 
-const showChannelsSection = computed(() => activeView.value === 'all' || activeView.value === 'channels')
-const showDeliveriesSection = computed(() => activeView.value === 'all' || activeView.value === 'deliveries')
-
-const enabledCount = computed(() => channels.value.filter((ch) => ch.enabled).length)
-const viewOptions = computed(() => [
-  { id: 'all', label: t('settings.alerts.viewAll') },
-  { id: 'channels', label: t('settings.alerts.viewChannels') },
-  { id: 'deliveries', label: t('settings.alerts.viewDeliveries') }
-])
+const viewOptions = computed(() => {
+  const channels = { id: 'channels', label: t('settings.alerts.viewChannels') }
+  const deliveries = { id: 'deliveries', label: t('settings.alerts.viewDeliveries') }
+  return props.embedded ? [channels, deliveries] : [deliveries, channels]
+})
 
 const emptyStarters = computed(() => [
   {
@@ -583,6 +561,18 @@ const filteredDeliveries = computed(() => {
   )
 })
 
+function lastFailure(channel) {
+  const latest = channel.last_delivery
+  if (latest?.status !== 'failed' || !latest.id) return null
+  // The newest failed delivery may be outside the current page or filters.
+  return deliveries.value.find(item => item.id === latest.id && item.channel_id === channel.id) || {
+    ...latest,
+    channel_id: channel.id,
+    channel_name: channel.name,
+    channel_type: channel.type
+  }
+}
+
 function showChannelHistory(channel) {
   if (!channel?.id) return
   deliveryChannelFilter.value = channel.id
@@ -633,6 +623,8 @@ async function submitChannelForm(payload) {
       feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackUpdated', { name: payload.name }) }
     } else {
       await createAlertChannel(payload)
+      channelSearch.value = ''
+      activeView.value = 'channels'
       feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackCreated', { name: payload.name }) }
     }
     showDrawer.value = false
@@ -697,6 +689,8 @@ async function handleTest(channel) {
             id: delivery.id,
             status: delivery.status,
             event_type: delivery.event_type,
+            target_id: delivery.target_id,
+            agent_name: delivery.agent_name,
             title: delivery.title,
             error_message: delivery.error_message || '',
             created_at: delivery.created_at
@@ -891,7 +885,7 @@ async function handleRetryDelivery(item) {
         ok: false,
         message: t('settings.alerts.feedbackRetryFailed', {
           name: targetName,
-          error: retried?.error_message || t('settings.alerts.feedbackTestCheckConfig')
+          error: deliveryMessage(retried, retried?.error_message) || t('settings.alerts.feedbackTestCheckConfig')
         })
       }
     }
@@ -904,6 +898,8 @@ async function handleRetryDelivery(item) {
             id: retried.id,
             status: retried.status,
             event_type: retried.event_type,
+            target_id: retried.target_id,
+            agent_name: retried.agent_name,
             title: retried.title,
             error_message: retried.error_message || '',
             created_at: retried.created_at
@@ -916,7 +912,7 @@ async function handleRetryDelivery(item) {
     }
     await loadDeliveries(deliveryPage.value)
   } catch (err) {
-    const message = err?.message || t('settings.alerts.feedbackRetryError')
+    const message = deliveryMessage(item, err?.message) || t('settings.alerts.feedbackRetryError')
     if (inspectingDelivery.value?.id === item.id) detailRetryError.value = message
     else feedbackBanner.value = { ok: false, message }
   } finally {
@@ -992,7 +988,10 @@ async function loadChannels() {
   channelsError.value = ''
   try {
     const list = await fetchAlertChannels()
-    if (request === channelsRequestSeq) channels.value = Array.isArray(list) ? list : []
+    if (request === channelsRequestSeq) {
+      channels.value = Array.isArray(list) ? list : []
+      channelsReady.value = true
+    }
   } catch (err) {
     if (request === channelsRequestSeq) channelsError.value = err?.message || t('settings.alerts.errorLoadChannels')
   } finally {
@@ -1140,17 +1139,17 @@ onUnmounted(() => {
   gap: var(--space-3);
 }
 
-.alerts-channel-head,
 .alerts-no-matches {
   display: flex;
   gap: var(--space-2);
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
   color: var(--color-text-tertiary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 
-.alerts-no-matches { align-items: center; justify-content: center; padding: var(--space-4); }
 .alerts-channels :is(h2, h3) {
   font-size: var(--text-base);
   color: var(--color-text-primary);
@@ -1164,16 +1163,12 @@ onUnmounted(() => {
   margin: 0;
   padding: 0;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  box-shadow: none;
   border-radius: var(--radius-card);
   min-width: 0;
   list-style: none;
 }
 
 .channel-search {
-  flex: 1 1 10rem;
-  margin-left: auto;
   min-height: var(--control-height-md);
   max-width: 18rem;
   min-width: 0;
@@ -1185,16 +1180,28 @@ onUnmounted(() => {
   font: inherit;
 }
 
-.alerts-mute-banner__meta,
-.alerts-mute-banner__reason { margin: 0; overflow-wrap: anywhere; }
-.alerts-mute-banner__meta { display: flex; gap: var(--space-1-5); flex-wrap: wrap; }
+.alerts-mute-banner, .alerts-mute-banner__meta, .alerts-mute-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.alerts-mute-banner {
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-card);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-warning-text);
+}
+.alerts-mute-banner__reason { color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.alerts-mute-banner__actions { margin-inline-start: auto; }
 .alerts-onboarding { padding: var(--space-6); }
 .alerts-onboarding p { margin: var(--space-1-5) 0 var(--space-5); color: var(--color-text-muted); font-size: var(--text-sm); }
 
 .alerts-starters {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-4);
 }
 .alerts-starter-card {
   display: grid;
@@ -1202,7 +1209,7 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--space-1) var(--space-3);
   padding: var(--space-3-5) var(--space-4);
-  border: 1px solid var(--color-border-subtle);
+  border: 0;
   border-radius: var(--radius-lg);
   text-align: start;
   color: var(--color-text-secondary);
@@ -1211,14 +1218,13 @@ onUnmounted(() => {
   line-height: 1.5;
   background: transparent;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .alerts-starter-card strong { color: var(--color-text-primary); font-weight: var(--font-medium); }
 .alerts-starter-card__icon { display: inline-flex; font-size: 1.125rem; color: var(--color-text-secondary); }
 .alerts-starter-card__desc { grid-column: 2 / 4; font-size: var(--text-xs); color: var(--color-text-muted); }
-.alerts-starter-card:hover { background: var(--color-bg-subtle); border-color: var(--color-border-default); }
+.alerts-starter-card:hover { background: var(--color-bg-subtle); color: var(--color-primary); }
 .alerts-starter-card:focus-visible, .channel-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 
 @container channels (max-width: 35rem) {

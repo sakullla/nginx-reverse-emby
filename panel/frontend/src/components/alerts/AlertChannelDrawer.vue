@@ -56,26 +56,28 @@
             </fieldset>
           </div>
 
-          <div class="alert-address">
-            <BaseInput
-              v-model="form.webhook.url"
-              :label="t('settings.alerts.webhookUrlLabel')"
-              :error="errors.url"
-              input-type="url"
-              required
-              mono
-              autocomplete="off"
-              :placeholder="WEBHOOK_PRESET_META[form.webhook.preset].urlPlaceholder"
-              data-testid="webhook-url-input"
-            />
-            <BaseField v-slot="{ id }" :label="t('settings.alerts.webhookMethodLabel')">
-              <BaseSelect :id="id" v-model="form.webhook.method" :options="webhookMethodOptions" data-testid="webhook-method-select" />
-            </BaseField>
-          </div>
+          <BaseInput
+            v-model="form.webhook.url"
+            :label="t('settings.alerts.webhookUrlLabel')"
+            :error="errors.url"
+            input-type="url"
+            required
+            mono
+            autocomplete="off"
+            :placeholder="WEBHOOK_PRESET_META[form.webhook.preset].urlPlaceholder"
+            data-testid="webhook-url-input"
+          />
 
           <details ref="advancedWebhook" class="alert-more" :open="showWebhookOptions">
-            <summary>{{ t('settings.alerts.webhookAdvanced') }}</summary>
+            <summary>
+              {{ t('settings.alerts.webhookAdvanced') }}
+              <span class="i-ph-caret-down" aria-hidden="true"></span>
+            </summary>
             <div class="alert-stack">
+              <div class="alert-between">
+                <span class="alert-label">{{ t('settings.alerts.webhookMethodLabel') }}</span>
+                <BaseSegmented v-model="form.webhook.method" :options="webhookMethodOptions" :aria-label="t('settings.alerts.webhookMethodLabel')" size="sm" data-testid="webhook-method-select" />
+              </div>
               <div class="alert-pair">
                 <AlertSecretField
                   v-for="item in webhookSecrets"
@@ -162,7 +164,8 @@
             >
               <BaseSelect
                 :id="id"
-                v-model="form.telegram.bot_id"
+                :model-value="form.telegram.bot_id"
+                @update:model-value="selectBot"
                 :invalid="invalid"
                 :aria-describedby="describedBy"
                 :options="managedBotOptions"
@@ -211,29 +214,27 @@
             />
           </div>
 
-          <div class="alert-pair">
-            <BaseInput
-              v-model="form.telegram.chat_id"
-              :label="t('settings.alerts.chatIdLabel')"
-              :error="errors.chat"
-              required
-              mono
-              placeholder="-1001234567890"
-              data-testid="telegram-chat-id-input"
-            />
-            <BaseInput
-              v-model="form.telegram.message_thread_id"
-              :label="t('settings.alerts.telegram.threadIdLabel')"
-              :error="validation.thread"
-              inputmode="numeric"
-              mono
-              :placeholder="t('settings.alerts.telegram.threadIdPlaceholder')"
-              data-testid="telegram-thread-id-input"
-            />
-          </div>
-          <details class="alert-more" :open="showTelegramOptions">
-            <summary>{{ t('settings.alerts.telegram.optionsTitle') }}</summary>
+          <AlertTelegramChat
+            :model-value="form.telegram.chat_id"
+            :bot="managed ? selectedManagedBot : null"
+            :error="errors.chat"
+            @update:model-value="selectChat"
+          />
+          <details ref="telegramOptions" class="alert-more" :open="showTelegramOptions" data-testid="telegram-options">
+            <summary>
+              {{ t('settings.alerts.telegram.optionsTitle') }}
+              <span class="i-ph-caret-down" aria-hidden="true"></span>
+            </summary>
             <div class="alert-stack">
+              <BaseInput
+                v-model="form.telegram.message_thread_id"
+                :label="t('settings.alerts.telegram.threadIdLabel')"
+                :error="validation.thread"
+                inputmode="numeric"
+                mono
+                :placeholder="t('settings.alerts.telegram.threadIdPlaceholder')"
+                data-testid="telegram-thread-id-input"
+              />
               <div class="alert-between">
                 <span class="alert-label">{{ t('settings.alerts.telegram.parseModeLabel') }}</span>
                 <BaseSegmented
@@ -371,9 +372,24 @@
           </div>
         </template>
 
-        <section class="alert-stack alert-rules">
-          <h4 class="alert-drawer-section__title">{{ t('settings.alerts.channelSectionEvents') }}</h4>
-          <div class="alert-stack alert-compact">
+        <details ref="rules" class="alert-more alert-rules" :open="showRules" data-testid="alert-rules">
+          <summary data-testid="alert-rules-toggle">
+            <span class="alert-drawer-section__title">{{ t('settings.alerts.channelSectionEvents') }}</span>
+            <small>
+              {{ form.receiveAllEvents ? t('settings.alerts.allEvents') : t('settings.alerts.eventCount', { count: form.events.length }) }}
+              · {{ formatCooldown(form.cooldown_seconds, t) }}
+            </small>
+            <span class="i-ph-caret-down" aria-hidden="true"></span>
+          </summary>
+          <div class="alert-between">
+            <BaseSwitch
+              :model-value="form.receiveAllEvents"
+              :label="t('settings.alerts.receiveAllEvents')"
+              data-testid="alert-receive-all-toggle"
+              @update:model-value="toggleReceiveAllEvents"
+            />
+          </div>
+          <div class="alert-between">
             <div class="alert-label">
               {{ t('settings.alerts.cooldownPresetsLabel') }}
               <InfoTip :label="t('settings.alerts.cooldownPresetsLabel')" :content="t('settings.alerts.cooldownHint')" />
@@ -389,22 +405,15 @@
                 {{ preset.label }}
               </label>
             </fieldset>
-            <BaseInput
-              v-if="form.customCooldownMode"
-              v-model="form.cooldown_seconds"
-              :label="t('settings.alerts.cooldownSecondsLabel')"
-              inputmode="numeric"
-              required
-              :error="errors.cooldown"
-              data-testid="cooldown-custom-input"
-            />
           </div>
-
-          <BaseSwitch
-            :model-value="form.receiveAllEvents"
-            :label="t('settings.alerts.receiveAllEvents')"
-            data-testid="alert-receive-all-toggle"
-            @update:model-value="toggleReceiveAllEvents"
+          <BaseInput
+            v-if="form.customCooldownMode"
+            v-model="form.cooldown_seconds"
+            :label="t('settings.alerts.cooldownSecondsLabel')"
+            inputmode="numeric"
+            required
+            :error="errors.cooldown"
+            data-testid="cooldown-custom-input"
           />
           <div
             v-if="!form.receiveAllEvents"
@@ -452,7 +461,7 @@
               </div>
             </div>
           </div>
-        </section>
+        </details>
       </fieldset>
     </form>
 
@@ -533,6 +542,7 @@ import {
 import { focusInvalidField } from '../common/focusInvalidField'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import AlertSecretField from './AlertSecretField.vue'
+import AlertTelegramChat from './AlertTelegramChat.vue'
 import {
   EVENT_GROUP_DEFINITIONS,
   WEBHOOK_PRESET_META,
@@ -541,6 +551,7 @@ import {
   createChannelFormState,
   eventDescription,
   eventLabel,
+  formatCooldown,
   nextHeaderRowId,
   validateChannelForm,
   webhookPresetLabel
@@ -566,6 +577,8 @@ const eventErrorId = useId()
 const headerErrorId = useId()
 const formRef = ref(null)
 const advancedWebhook = ref(null)
+const rules = ref(null)
+const showRules = ref(false)
 const testingDraft = ref(false)
 const draftTestResult = ref(null)
 const attempted = ref(false)
@@ -580,6 +593,7 @@ const errors = computed(() => attempted.value ? validation.value : {})
 const headerError = computed(() => validation.value.header)
 const showWebhookOptions = ref(false)
 const showTelegramOptions = ref(false)
+const telegramOptions = ref(null)
 let revision = 0
 let lastCustomCooldown = null
 let customEventsInitialized = false
@@ -684,9 +698,10 @@ watch(
       managedBots: props.managedBots
     }))
     customEventsInitialized = !form.receiveAllEvents
-    showWebhookOptions.value = Boolean(form.webhook.headers.length || hasStoredSecret('secret') || hasStoredSecret('bearer_token'))
+    showRules.value = customEventsInitialized || form.customCooldownMode
+    showWebhookOptions.value = Boolean(form.webhook.method !== 'POST' || form.webhook.headers.length || hasStoredSecret('secret') || hasStoredSecret('bearer_token'))
     const tg = form.telegram
-    showTelegramOptions.value = tg.parse_mode !== 'html' || tg.disable_notification || tg.mute_low_severity || !tg.disable_web_page_preview || tg.inline_actions
+    showTelegramOptions.value = Boolean(tg.message_thread_id) || tg.parse_mode !== 'html' || tg.disable_notification || tg.mute_low_severity || !tg.disable_web_page_preview || tg.inline_actions
     markClean()
   },
   { immediate: true }
@@ -723,6 +738,18 @@ watch(() => props.modelValue && (busy.value || isDirty.value), (active, _, onCle
     window.removeEventListener('beforeunload', warn)
   })
 })
+
+function selectBot(id) {
+  if (form.telegram.bot_id === id) return
+  form.telegram.bot_id = id
+  selectChat('')
+}
+
+function selectChat(id) {
+  if (form.telegram.chat_id === id) return
+  form.telegram.chat_id = id
+  form.telegram.message_thread_id = ''
+}
 
 function selectCredential(mode) {
   form.telegram.credential_mode = mode
@@ -798,6 +825,8 @@ function validatedPayload(channelId = '') {
   const { error, payload } = buildChannelPayload(form, { channelId, t, storedSecrets: storedSecrets.value })
   if (error) {
     if (headerError.value && advancedWebhook.value) advancedWebhook.value.open = true
+    if (errors.value.thread && telegramOptions.value) telegramOptions.value.open = true
+    if ((errors.value.events || errors.value.cooldown) && rules.value) rules.value.open = true
     focusInvalidField(formRef.value)
     return null
   }
@@ -858,7 +887,7 @@ async function handleDraftTest() {
 }
 
 .alert-name-row { grid-template-columns: minmax(0, 1fr) auto; }
-.alert-name-row :deep(.base-switch) { margin-top: 1.5rem; min-height: var(--control-height-md); }
+.alert-name-row :deep(.base-switch) { margin-top: 1.5rem; min-height: var(--control-height-md); align-items: center; }
 .alert-address { grid-template-columns: minmax(0, 1fr) 7rem; }
 .alert-address :deep(.base-select), .alert-stack :deep(.base-field .base-select) { width: 100%; }
 .alert-header-row { grid-template-columns: 2fr 3fr auto; gap: var(--space-2); }
@@ -909,39 +938,46 @@ async function handleDraftTest() {
 .alert-choices label:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .alert-choices label:has(input:checked) { background: var(--color-primary-50); color: var(--color-primary); }
 .alert-choices label:has(input:focus-visible) { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
-.alert-form .alert-types {
-  padding: 3px;
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-control-lg);
-}
-.alert-types label { flex: 1 1 0; border: 1px solid transparent; }
+.alert-types label { flex: 1 1 0; min-height: var(--control-height-lg); }
 .alert-types label:has(input:checked) {
-  background: var(--color-segment-active-bg, var(--color-bg-surface));
-  color: var(--color-text-primary);
-  border-color: var(--color-segment-active-border, var(--color-border-default));
-  box-shadow: none;
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
 }
 .alert-platforms label, .alert-cooldown label { min-height: var(--control-height-sm); padding-inline: var(--space-2); }
 .alert-platforms label { padding-inline: var(--space-1-5); }
 .alert-more { min-width: 0; }
 .alert-more summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  list-style: none;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   padding-block: var(--space-1);
+  min-height: var(--control-height-md);
   cursor: pointer;
 }
-
+.alert-more summary::-webkit-details-marker { display: none; }
+.alert-more[open] summary > .i-ph-caret-down { transform: rotate(180deg); }
 .alert-more summary:hover, .alert-more[open] summary { color: var(--color-primary); }
 .alert-more > .alert-stack { padding-top: var(--space-3); gap: var(--space-3); }
-.alert-rules { border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-5); gap: var(--space-4); }
-.alert-rules h4 { margin: 0; font-size: var(--text-base); font-weight: var(--font-semibold); }
+.alert-rules > :not(summary) { margin-block-start: var(--space-3); }
+.alert-rules > .alert-stack { padding-top: 0; }
+.alert-rules small {
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: normal;
+  text-align: end;
+}
+.alert-rules[open] small { display: none; }
 .alert-group-label { gap: var(--space-2); min-height: var(--control-height-sm); cursor: pointer; font-weight: var(--font-semibold); }
 .alert-only { color: var(--color-text-secondary); }
 .alert-event-items {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
   gap: var(--space-1) var(--space-3);
 }
 
@@ -950,6 +986,7 @@ async function handleDraftTest() {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--control-height-sm);
+  color: var(--color-text-secondary);
   font-size: var(--text-sm);
   cursor: pointer;
 }
@@ -961,8 +998,8 @@ async function handleDraftTest() {
 @container (max-width: 35rem) {
   .alert-stack { gap: var(--space-4); }
   .alert-compact { gap: var(--space-2); }
-  .alert-types label { flex-basis: 40%; }
-  .alert-cooldown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .alert-types label { flex-direction: column; padding: var(--space-2) var(--space-1); font-size: var(--text-xs); }
+  .alert-cooldown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .alert-platforms label, .alert-cooldown label { min-height: var(--control-height-md); }
   .alert-pair { grid-template-columns: minmax(0, 1fr); }
   .alert-address { grid-template-columns: minmax(0, 1fr) 6rem; gap: var(--space-2); }
@@ -970,6 +1007,8 @@ async function handleDraftTest() {
   .alert-header-row > .btn { grid-area: 1 / 2 / 3; align-self: center; }
   .alert-header-row + .alert-header-row { margin-top: var(--space-3); }
   .alert-event-items label, .alert-group-label { min-height: var(--control-height-md); }
+  .alert-event-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .alert-event-items label { overflow-wrap: anywhere; }
 }
 @container (max-width: 26rem) {
   .alert-buttons { gap: var(--space-1); }
@@ -978,6 +1017,7 @@ async function handleDraftTest() {
   .alert-platforms label { padding-inline: var(--space-1-5); }
 }
 @container (max-width: 21rem) {
+  .alert-types label { flex-basis: 40%; flex-direction: row; }
   .alert-buttons .btn--ghost { display: none; }
   .alert-name-row { gap: var(--space-2); }
   .alert-address { grid-template-columns: minmax(0, 1fr); }

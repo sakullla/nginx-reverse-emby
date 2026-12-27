@@ -1,5 +1,5 @@
 <template>
-  <li class="alert-channel-card" data-testid="alert-channel-card" :data-channel-id="channel.id">
+  <li class="alert-channel-card" data-testid="alert-channel-card" :data-channel-id="channel.id" :class="{ 'channel-off': !channel.enabled }">
     <button
       type="button"
       class="channel-main"
@@ -20,22 +20,23 @@
       type="button"
       class="channel-health"
       data-testid="alert-channel-health"
-      :title="t('settings.alerts.channelHistory', { name: channel.name })"
-      @click="$emit('history', channel)"
+      :title="healthAction"
+      :aria-label="[channel.name, healthText, healthAction].join(' · ')"
+      @click="failedDelivery ? $emit('inspect', failedDelivery) : $emit('history', channel)"
     >
       <template v-if="lastDelivery">
-        <span :data-tone="deliveryStatusTone(lastDelivery.status)">
-          {{ t('settings.alerts.lastResult', { status: deliveryStatusLabel(lastDelivery.status, t) }) }}
-        </span>
-        <time :datetime="lastDelivery.created_at">{{ formatDateTime(lastDelivery.created_at, locale) }}</time>
+        <span :data-tone="deliveryStatusTone(lastDelivery.status)">{{ healthText }}</span>
+        <time :datetime="lastDelivery.created_at" :title="formatDateTime(lastDelivery.created_at, locale)">
+          {{ formatDeliveryTime(lastDelivery.created_at, locale) }}
+        </time>
       </template>
-      <span v-else>{{ t('settings.alerts.healthNoDeliveries') }}</span>
+      <span v-else>{{ healthText }}</span>
     </button>
 
     <BaseSwitch
       class="channel-switch"
       :model-value="Boolean(channel.enabled)"
-      :disabled="toggling"
+      :disabled="toggling || testing"
       :aria-label="channel.enabled ? t('settings.alerts.toggleDisableAria', { name: channel.name }) : t('settings.alerts.toggleEnableAria', { name: channel.name })"
       data-testid="alert-toggle-switch"
       @update:model-value="$emit('toggle', channel)"
@@ -47,10 +48,10 @@
       :loading="testing"
       :disabled="toggling || busy"
       :aria-label="t('settings.alerts.testNamed', { name: channel.name })"
+      :title="t('settings.alerts.testNamed', { name: channel.name })"
       data-testid="alert-test-btn"
       @click="$emit('test', channel)"
     >
-      <span class="i-ph-paper-plane-tilt" aria-hidden="true"></span>
       {{ t('settings.alerts.testSend') }}
     </BaseButton>
     <BaseMenu
@@ -77,6 +78,7 @@ import {
   eventLabel,
   formatCooldown,
   formatDateTime,
+  formatDeliveryTime,
   webhookPresetLabel
 } from './alertModel'
 import { useI18n } from '../../i18n'
@@ -84,12 +86,13 @@ import { useI18n } from '../../i18n'
 const props = defineProps({
   channel: { type: Object, required: true },
   managedBots: { type: Array, default: () => [] },
+  failedDelivery: { type: Object, default: null },
   toggling: Boolean,
   testing: Boolean,
   busy: Boolean
 })
 
-const emit = defineEmits(['toggle', 'test', 'edit', 'clone', 'delete', 'history'])
+const emit = defineEmits(['toggle', 'test', 'edit', 'clone', 'delete', 'history', 'inspect'])
 const { locale, t } = useI18n()
 const destination = computed(() => {
   const { type, config } = props.channel
@@ -111,6 +114,12 @@ const mainTooltip = computed(() => {
   return `${t('settings.alerts.editNamed', { name: props.channel.name })} · ${details.join(' · ')}`
 })
 const lastDelivery = computed(() => props.channel.last_delivery)
+const healthText = computed(() => lastDelivery.value
+  ? t('settings.alerts.lastResult', { status: deliveryStatusLabel(lastDelivery.value.status, t) })
+  : t('settings.alerts.healthNoDeliveries'))
+const healthAction = computed(() => props.failedDelivery
+  ? t('settings.alerts.detailDrawerTitle')
+  : t('settings.alerts.channelHistory', { name: props.channel.name }))
 const menuItems = computed(() => [
   { id: 'edit', label: t('common.edit') },
   { id: 'history', label: t('settings.alerts.viewDeliveries') },
@@ -126,11 +135,11 @@ function handleAction(item) {
 <style scoped>
 .alert-channel-card {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(9.5rem, 0.85fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) minmax(9.5rem, 30%) auto auto auto;
   grid-template-areas: "main health toggle test menu";
   align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3-5) var(--space-4);
+  gap: var(--space-3);
+  padding: var(--space-3-5) var(--space-5);
   font-size: var(--text-sm);
   min-width: 0;
   transition: background-color var(--duration-fast) var(--ease-default);
@@ -144,7 +153,6 @@ function handleAction(item) {
 .alert-channel-card:last-child { border-radius: 0 0 var(--radius-card) var(--radius-card); }
 .alert-channel-card:only-child { border-radius: var(--radius-card); }
 
-.alert-channel-card + .alert-channel-card { border-top: 1px solid var(--color-border-subtle); }
 .channel-main, .channel-health {
   display: flex;
   align-items: center;
@@ -161,6 +169,7 @@ function handleAction(item) {
 }
 
 .channel-main { grid-area: main; }
+.channel-off :is(.alert-channel-card__icon, .channel-name strong) { color: var(--color-text-muted); }
 .channel-main:disabled { cursor: wait; }
 .channel-main:focus-visible, .channel-health:focus-visible {
   outline: 2px solid var(--color-focus-ring);
@@ -208,18 +217,20 @@ function handleAction(item) {
 
 .channel-health {
   grid-area: health;
-  justify-self: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--control-height-md);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.channel-health [data-tone="danger"] { color: var(--color-danger); font-weight: var(--font-medium); }
-.channel-health [data-tone="warning"] { color: var(--color-warning); }
+.channel-health [data-tone="danger"] { color: var(--color-danger-text); font-weight: var(--font-semibold); }
+.channel-health [data-tone="warning"] { color: var(--color-warning-text); }
 .channel-test {
   grid-area: test;
   white-space: nowrap;
-  color: var(--color-text-muted);
-  font-weight: var(--font-normal);
+  color: var(--color-primary);
 }
 .channel-test:hover:not(:disabled) {
   color: var(--color-text-primary);
@@ -229,29 +240,31 @@ function handleAction(item) {
 
 @container channels (max-width: 54rem) {
   .alert-channel-card {
-    grid-template-columns: minmax(0, 1fr) minmax(9.25rem, 0.68fr) auto auto auto;
-    grid-template-areas: "main health toggle test menu";
-    gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr) minmax(7.25rem, 26%) auto auto auto;
+    padding-inline: var(--space-4);
+    gap: var(--space-2);
   }
+  .channel-health { display: grid; }
 }
 
-@container channels (max-width: 40rem) {
+@container channels (max-width: 38rem) {
   .alert-channel-card {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "main toggle menu" "health test test";
-    gap: var(--space-1) var(--space-2);
-    padding: var(--space-3);
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "main toggle test menu" "health health health health";
+    gap: 0 var(--space-1);
+    padding: var(--space-3) var(--space-2) var(--space-2) var(--space-3);
   }
 
-  .channel-main { gap: var(--space-2); }
+  .channel-main { gap: var(--space-2); align-items: start; }
+  .alert-channel-card__icon { font-size: 1rem; margin-top: 2px; }
   .channel-switch { margin-inline: var(--space-1); }
   .channel-health {
     display: flex;
-    flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);
-    min-height: 2.25rem;
+    min-height: 1.75rem;
     font-size: var(--text-xs);
+    margin-inline-start: calc(1rem + var(--space-2));
   }
-  .channel-test { justify-self: end; min-height: 2.25rem; padding-inline: var(--space-2); }
+  .channel-test { min-width: var(--control-height-md); min-height: var(--control-height-md); padding-inline: var(--space-1); }
 }
 </style>

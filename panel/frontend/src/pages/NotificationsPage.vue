@@ -40,15 +40,10 @@ function handleServiceFilterChange(nextServiceId) {
 }
 
 function handleViewChange(nextView) {
-  if (!router || typeof router.replace !== 'function' || !route) return
+  if (!router || typeof router.push !== 'function' || !route) return
   const current = normalizeQueryString(route.query?.view)
-  const next = normalizeQueryString(nextView)
-  const normalizedNext = next === 'all' && !initialServiceId.value ? '' : next
-  if (current === normalizedNext) return
-  const nextQuery = { ...(route.query || {}) }
-  if (normalizedNext) nextQuery.view = normalizedNext
-  else delete nextQuery.view
-  router.replace({ query: nextQuery }).catch(() => {})
+  if (current === nextView) return
+  router.push({ query: { ...route.query, view: nextView } }).catch(() => {})
 }
 </script>
 

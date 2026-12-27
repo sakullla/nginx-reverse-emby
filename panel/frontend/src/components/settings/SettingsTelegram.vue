@@ -5,7 +5,7 @@
     </BaseCallout>
 
     <template v-else>
-      <SectionCard data-testid="telegram-hero-card">
+      <SectionCard class="tg-workspace" data-testid="telegram-hero-card">
         <div class="tg-header">
           <h2>{{ t('telegramCenter.hero.title') }}</h2>
           <BaseButton
@@ -57,40 +57,55 @@
 
         <div v-else-if="!bots.length" class="tg-empty" data-testid="telegram-bots-empty">
           <p>{{ t('telegramCenter.bots.emptyDesc') }}</p>
-          <CommandSnippet
-            command="/newbot"
-            :label="t('telegramCenter.botFatherGuide.commandLabel')"
-            prompt=""
-            compact
-          />
+          <div class="tg-empty__actions">
+            <CommandSnippet command="/newbot" prompt="" compact />
+            <BaseButton variant="ghost" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">
+              @BotFather
+              <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+            </BaseButton>
+          </div>
           <BaseButton variant="primary" data-testid="telegram-empty-create-btn" @click="openCreate">
             <span class="i-ph-plus-bold" aria-hidden="true"></span>
             {{ t('telegramCenter.bots.emptyCta') }}
           </BaseButton>
         </div>
 
-        <ul v-else class="tg-bot-list" role="list">
-          <li v-if="botsError" role="alert" class="tg-refresh-error">
+        <template v-else>
+          <BaseInput
+            v-if="bots.length > 6 || search"
+            v-model="search"
+            input-type="search"
+            :placeholder="t('telegramCenter.bots.search')"
+            :aria-label="t('telegramCenter.bots.search')"
+            data-testid="telegram-bot-search"
+          />
+          <p v-if="botsError" role="alert" class="tg-refresh-error">
             {{ botsError }}
             <BaseButton size="sm" variant="ghost" @click="loadBots">{{ t('common.retry') }}</BaseButton>
-          </li>
-          <TelegramBotCard
-            v-for="bot in bots"
-            :key="bot.id"
-            :bot="bot"
-            :toggling="togglingBotIds.has(bot.id)"
-            :testing="testingBotIds.has(bot.id)"
-            :syncing="syncingBotIds.has(bot.id)"
-            @toggle="handleToggleBot"
-            @test="handleTestBot"
-            @sync="handleSyncCommands"
-            @bindings="openBindings"
-            @audit="filterAuditByBot"
-            @edit="openEdit"
-            @clone="openClone"
-            @delete="openDeleteDialog"
-          />
-        </ul>
+          </p>
+          <p v-if="!visibleBots.length" class="tg-no-match">
+            {{ t('telegramCenter.bots.noMatches') }}
+            <BaseButton size="sm" variant="ghost" @click="search = ''">{{ t('telegramCenter.audit.resetBtn') }}</BaseButton>
+          </p>
+          <ul v-else class="tg-bot-list" role="list">
+            <TelegramBotCard
+              v-for="bot in visibleBots"
+              :key="bot.id"
+              :bot="bot"
+              :toggling="togglingBotIds.has(bot.id)"
+              :testing="testingBotIds.has(bot.id)"
+              :syncing="syncingBotIds.has(bot.id)"
+              @toggle="handleToggleBot"
+              @test="handleTestBot"
+              @sync="handleSyncCommands"
+              @bindings="openBindings"
+              @audit="filterAuditByBot"
+              @edit="openEdit"
+              @clone="openClone"
+              @delete="openDeleteDialog"
+            />
+          </ul>
+        </template>
         <section ref="auditSectionRef" class="tg-audit-wrap">
           <button
             type="button"
@@ -153,7 +168,7 @@
           </p>
 
           <BaseCallout
-            v-if="deleteError && !deleteInUseChannels.length"
+            v-if="deleteError"
             tone="danger"
             compact
             live
@@ -172,8 +187,7 @@
             <p>{{ t('telegramCenter.deleteDialog.inUseDesc', { count: deleteInUseChannels.length }) }}</p>
             <ul class="tg-delete-dialog__channels">
               <li v-for="ch in deleteInUseChannels" :key="ch.id || ch.name">
-                <strong>{{ ch.name }}</strong>
-                <code v-if="ch.id">({{ ch.id }})</code>
+                {{ ch.name || ch.id }}
               </li>
             </ul>
             <template #actions>
@@ -221,7 +235,7 @@
 </template>
 
 <script setup>
-import { getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   createTelegramBot,
   deleteTelegramBot,
@@ -235,6 +249,7 @@ import {
 import {
   BaseButton,
   BaseCallout,
+  BaseInput,
   BaseModal,
   CommandSnippet,
   ErrorState,
@@ -257,6 +272,13 @@ const hasRouter = Boolean(getCurrentInstance()?.appContext.config.globalProperti
 
 const denied = ref(false)
 const bots = ref([])
+const search = ref('')
+const visibleBots = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  if (!term) return bots.value
+  return bots.value.filter(bot => [bot.name, bot.bot_display_name, bot.bot_username && '@' + bot.bot_username]
+    .some(value => value?.toLowerCase().includes(term)))
+})
 const loadingBots = ref(true)
 let botsSequence = 0
 let active = true
@@ -266,6 +288,11 @@ const togglingBotIds = ref(new Set())
 const testingBotIds = ref(new Set())
 const syncingBotIds = ref(new Set())
 const feedbackBanner = ref(null)
+watch(feedbackBanner, (feedback, _, onCleanup) => {
+  if (!feedback?.ok) return
+  const timer = setTimeout(() => { feedbackBanner.value = null }, 4800)
+  onCleanup(() => clearTimeout(timer))
+})
 
 const showBotDrawer = ref(false)
 const editingBot = ref(null)
@@ -425,6 +452,7 @@ async function submitBotForm(payload) {
       feedbackBanner.value = { ok: true, message: t('telegramCenter.feedback.updated', { name: payload.name }) }
     } else {
       const created = await createTelegramBot(payload)
+      search.value = ''
       if (payload.enabled && created?.id) openBindings(created)
       feedbackBanner.value = { ok: true, message: t('telegramCenter.feedback.created', { name: payload.name }) }
     }
@@ -578,7 +606,9 @@ onBeforeUnmount(() => {
   container: telegram / inline-size;
 }
 
+.tg-workspace { border: 0; box-shadow: none; }
 .tg-header,
+.tg-empty__actions,
 .tg-audit-toggle {
   display: flex;
   align-items: center;
@@ -597,6 +627,7 @@ onBeforeUnmount(() => {
 .tg-bot-list > :first-child { padding-top: var(--space-1); }
 .tg-bot-list > :last-child { padding-bottom: 0; }
 .tg-refresh-error { color: var(--color-danger-text); overflow-wrap: anywhere; }
+.tg-no-match { font-size: var(--text-sm); color: var(--color-text-muted); text-align: center; }
 
 .tg-empty {
   display: grid;
@@ -650,12 +681,6 @@ onBeforeUnmount(() => {
   font-size: var(--text-xs);
 }
 
-.tg-delete-dialog__channels code {
-  margin-left: var(--space-1);
-  font-family: var(--font-mono);
-  color: var(--color-text-tertiary);
-}
-
 .tg-delete-dialog__footer {
   display: flex;
   align-items: center;
@@ -672,6 +697,6 @@ onBeforeUnmount(() => {
 }
 
 @container telegram (max-width: 320px) {
-  .tg-header > [data-testid="telegram-create-btn"] { flex-basis: 100%; }
+  .tg-header > [data-testid="telegram-create-btn"] span { display: none; }
 }
 </style>

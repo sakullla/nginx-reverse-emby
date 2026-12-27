@@ -16,9 +16,17 @@
         <span class="tg-bot__state" :data-tone="stateTone" data-testid="telegram-bot-state">
           {{ stateLabel }}
         </span>
-        <bdi v-if="bot.bot_username">@{{ bot.bot_username }}</bdi>
+        <a
+          v-if="chatUrl"
+          :href="chatUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="tg-bot__chat"
+          :title="t('telegramCenter.card.openChat')"
+          data-testid="telegram-bot-chat"
+        >@{{ bot.bot_username }}</a>
+        <bdi v-else-if="bot.bot_username">@{{ bot.bot_username }}</bdi>
         <span v-else>{{ t('telegramCenter.card.unverified') }}</span>
-        <span v-if="bot.binding_count">{{ t('telegramCenter.card.bindingsCount', { count: bot.binding_count }) }}</span>
         <span v-if="testing || syncing" role="status">
           {{ t(testing ? 'telegramCenter.card.actionTesting' : 'telegramCenter.card.actionSyncing') }}
         </span>
@@ -29,13 +37,13 @@
       class="tg-bot__switch"
       :model-value="Boolean(bot.enabled)"
       size="sm"
-      :disabled="toggling"
+      :disabled="busy"
       :aria-label="bot.enabled ? t('telegramCenter.card.toggleDisableAria', { name: bot.name }) : t('telegramCenter.card.toggleEnableAria', { name: bot.name })"
       data-testid="telegram-bot-toggle"
       @update:model-value="$emit('toggle', bot)"
     />
 
-    <div v-if="bot.runtime?.last_error || bot.runtime?.diagnostic_hint" class="tg-bot__error" data-testid="telegram-bot-error-callout">
+    <div v-if="bot.enabled && (bot.runtime?.last_error || bot.runtime?.diagnostic_hint)" class="tg-bot__error" data-testid="telegram-bot-error-callout">
       <span v-if="bot.runtime.last_error">{{ bot.runtime.last_error }}</span>
       <span v-if="bot.runtime.diagnostic_hint">{{ bot.runtime.diagnostic_hint }}</span>
     </div>
@@ -45,20 +53,26 @@
         variant="ghost"
         size="sm"
         class="tg-bot__bindings"
+        :class="{ 'tg-bot__bindings--pending': bot.pending_pairings > 0 }"
         :aria-label="bindingLabel + ' · ' + bot.name"
+        :title="t('telegramCenter.card.actionBindings')"
         data-testid="telegram-bot-bindings-btn"
         @click="$emit('bindings', bot)"
       >
+        <span class="i-ph-chats-circle" aria-hidden="true"></span>
         {{ bindingLabel }}
       </BaseButton>
       <BaseButton
         variant="ghost"
         size="sm"
+        :disabled="busy"
+        :title="t('telegramCenter.card.actionEdit')"
+        class="tg-bot__edit"
         :aria-label="t('telegramCenter.card.actionEdit') + ' · ' + bot.name"
         data-testid="telegram-bot-edit-btn"
         @click="$emit('edit', bot)"
       >
-        {{ t('telegramCenter.card.actionEdit') }}
+        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
       </BaseButton>
       <BaseActionMenu
         :items="menuItems"
@@ -69,12 +83,12 @@
     </div>
 
     <div v-if="showDetails" :id="detailId" class="tg-bot__details" data-testid="telegram-bot-connection">
-      <span v-if="bot.bot_display_name && bot.bot_display_name !== bot.name">{{ bot.bot_display_name }}</span>
       <span>{{ t(bot.mode === 'webhook' ? 'telegramCenter.modes.webhook' : 'telegramCenter.modes.polling') }}</span>
       <span v-if="bot.has_bot_token">{{ t('telegramCenter.card.vaultProtected') }}</span>
       <span v-if="hasCustomApiBase">{{ t('telegramCenter.card.customApiBase') }}</span>
       <span v-if="bot.has_proxy_url || bot.proxy_summary">{{ t('telegramCenter.card.proxyConfigured') }}</span>
-      <span>{{ t('telegramCenter.card.alertChannelsCount', { count: bot.alert_channel_count || 0 }) }}</span>
+      <span v-if="bot.pending_pairings && bot.binding_count">{{ t('telegramCenter.card.bindingsCount', { count: bot.binding_count }) }}</span>
+      <span v-if="bot.alert_channel_count">{{ t('telegramCenter.card.alertChannelsCount', { count: bot.alert_channel_count }) }}</span>
       <span v-if="bot.runtime?.last_activity_at">
         {{ t('telegramCenter.card.lastActivity', { time: formatTelegramDateTime(bot.runtime.last_activity_at, locale) }) }}
       </span>
@@ -82,6 +96,7 @@
       <span v-if="bot.mode === 'webhook' && bot.runtime?.webhook_url" class="tg-bot__url">
         {{ t('telegramCenter.card.webhookUrlLabel') }} <code>{{ bot.runtime.webhook_url }}</code>
       </span>
+      <span v-if="!bot.enabled && bot.runtime?.last_error" class="tg-bot__url">{{ bot.runtime.last_error }}</span>
     </div>
   </li>
 </template>
@@ -90,7 +105,7 @@
 import { computed, ref, useId } from 'vue'
 import { BaseActionMenu, BaseButton, BaseSwitch } from '../base'
 import { useI18n } from '../../i18n'
-import { DEFAULT_TELEGRAM_API_BASE, formatTelegramDateTime, runtimeStateLabel, runtimeStateTone } from './telegramModel'
+import { DEFAULT_TELEGRAM_API_BASE, botChatUrl, formatTelegramDateTime, runtimeStateLabel, runtimeStateTone } from './telegramModel'
 
 const props = defineProps({
   bot: { type: Object, required: true },
@@ -104,23 +119,27 @@ defineEmits(['toggle', 'test', 'sync', 'bindings', 'audit', 'edit', 'clone', 'de
 const { locale, t } = useI18n()
 const detailId = useId()
 const showDetails = ref(false)
+const busy = computed(() => props.toggling || props.testing || props.syncing)
+const chatUrl = computed(() => botChatUrl(props.bot.bot_username))
 const stateTone = computed(() => runtimeStateTone(props.bot))
 const stateLabel = computed(() => runtimeStateLabel(props.bot, t))
 const bindingLabel = computed(() => {
   const count = Number(props.bot.pending_pairings)
   if (count > 0) return t('telegramCenter.card.review', { count })
-  return t(props.bot.binding_count ? 'telegramCenter.card.actionBindings' : 'telegramCenter.card.pair')
+  return props.bot.binding_count
+    ? t('telegramCenter.card.bindingsCount', { count: props.bot.binding_count })
+    : t('telegramCenter.card.pair')
 })
 const hasCustomApiBase = computed(() => {
   const base = String(props.bot.api_base_url || '').trim().replace(/\/+$/, '')
   return Boolean(base && base !== DEFAULT_TELEGRAM_API_BASE)
 })
 const menuItems = computed(() => [
-  { id: 'test', label: t('telegramCenter.card.actionTest'), disabled: props.testing },
-  { id: 'sync', label: t('telegramCenter.card.actionSync'), disabled: props.syncing },
+  { id: 'test', label: t('telegramCenter.card.actionTest'), disabled: busy.value },
+  { id: 'sync', label: t('telegramCenter.card.actionSync'), disabled: busy.value },
   { id: 'audit', label: t('telegramCenter.card.actionAudit') },
   { id: 'clone', label: t('telegramCenter.card.actionClone') },
-  { id: 'delete', label: t('telegramCenter.card.actionDelete'), tone: 'danger', disabled: props.toggling }
+  { id: 'delete', label: t('telegramCenter.card.actionDelete'), tone: 'danger', disabled: busy.value }
 ])
 </script>
 
@@ -131,11 +150,10 @@ const menuItems = computed(() => [
   grid-template-areas: 'identity toggle actions';
   align-items: center;
   gap: var(--space-2) var(--space-4);
-  padding-block: var(--space-4);
+  padding-block: var(--space-3);
   overflow-wrap: anywhere;
 }
 
-.tg-bot + .tg-bot { border-top: 1px solid var(--color-border-subtle); }
 .tg-bot__identity { grid-area: identity; }
 .tg-bot__switch { grid-area: toggle; }
 .tg-bot__name {
@@ -161,8 +179,10 @@ const menuItems = computed(() => [
   color: var(--color-text-secondary);
 }
 
-.tg-bot__name:hover,
-.tg-bot__bindings { color: var(--color-primary); }
+.tg-bot__name:hover, .tg-bot__chat:hover,
+.tg-bot__bindings--pending { color: var(--color-primary); }
+.tg-bot__chat { color: inherit; text-decoration: none; min-width: 0; }
+.tg-bot__chat:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .tg-bot__summary,
 .tg-bot__details {
   display: flex;
@@ -197,6 +217,10 @@ const menuItems = computed(() => [
   gap: var(--space-1);
 }
 
+.tg-bot__details {
+  gap: var(--space-1) var(--space-4);
+  max-width: 100%;
+}
 .tg-bot__details,
 .tg-bot__error { grid-column: 1 / -1; }
 .tg-bot__error {
@@ -206,14 +230,21 @@ const menuItems = computed(() => [
 }
 
 .tg-bot__url { flex-basis: 100%; }
+.tg-bot__edit { padding-inline: 0; width: var(--control-height-md); }
 
 @container telegram (max-width: 570px) {
   .tg-bot {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'identity toggle' 'actions actions';
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'name toggle edit menu' 'summary bindings bindings bindings';
+    gap: 0 var(--space-1);
   }
-  .tg-bot__switch { align-self: start; }
-  .tg-bot__actions { margin-inline-start: calc(-1 * var(--space-2)); }
-  .tg-bot__actions > :last-child { margin-inline-start: auto; }
+  .tg-bot__identity, .tg-bot__actions { display: contents; }
+  .tg-bot__name { grid-area: name; }
+  .tg-bot__summary { grid-area: summary; gap: 0 var(--space-2); margin: 0; }
+  .tg-bot__bindings { grid-area: bindings; justify-self: end; padding-inline: var(--space-1); }
+  .tg-bot__edit { grid-area: edit; }
+  .tg-bot__switch { margin-inline-end: var(--space-1); }
+  .tg-bot__actions > :last-child { grid-area: menu; justify-self: end; }
+  .tg-bot__details, .tg-bot__error { margin-top: var(--space-2); }
 }
 </style>

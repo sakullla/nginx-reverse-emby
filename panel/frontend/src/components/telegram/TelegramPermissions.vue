@@ -1,7 +1,7 @@
 <template>
   <div class="tg-access">
     <fieldset>
-      <legend>{{ t('telegramCenter.bindings.roleLabel') }}</legend>
+      <legend class="visually-hidden">{{ t('telegramCenter.bindings.roleLabel') }}</legend>
       <div class="tg-roles">
         <label v-for="key in ['readonly', 'operator']" :key="key" :class="{ selected: role === key }">
           <input
@@ -17,7 +17,10 @@
       <p>{{ t('telegramCenter.bindings.roles.' + role + 'Desc') }}</p>
     </fieldset>
     <fieldset v-if="group && role === 'operator'">
-      <legend>{{ t('telegramCenter.bindings.allowedUsersLabel') }}</legend>
+      <legend>
+        {{ t('telegramCenter.bindings.allowedUsersLabel') }}
+        <span v-if="validOperators(users)" role="status">{{ t('telegramCenter.bindings.allowedUsersCount', { count: users.length }) }}</span>
+      </legend>
       <div v-if="options.length" class="tg-members">
         <label v-for="id in options" :key="id" :class="{ selected: users.includes(id) }">
           <input v-model="users" type="checkbox" :value="id" />
@@ -33,14 +36,13 @@
           size="sm"
           @keydown.enter.prevent="addUsers"
         />
-        <BaseButton type="button" size="sm" variant="secondary" :disabled="!input.trim()" @click="addUsers">
+        <BaseButton type="button" size="sm" variant="secondary" :disabled="!validInput" @click="addUsers">
           {{ t('telegramCenter.bindings.addUsers') }}
         </BaseButton>
       </div>
       <p v-if="input.trim() && !validInput" class="danger" role="alert">{{ t('telegramCenter.bindings.invalidUsers') }}</p>
       <p v-else-if="input.trim()" role="status">{{ t('telegramCenter.bindings.addFirst') }}</p>
       <p v-else-if="!validOperators(users)" class="danger" role="alert">{{ t('telegramCenter.bindings.usersRequired') }}</p>
-      <p v-else role="status">{{ t('telegramCenter.bindings.allowedUsersCount', { count: users.length }) }}</p>
     </fieldset>
   </div>
 </template>
@@ -81,32 +83,36 @@ function addUsers() {
 .tg-access, fieldset {
   min-width: 0;
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
   border: 0;
   padding: 0;
   margin: 0;
 }
+.tg-access { gap: var(--space-4); }
+.tg-roles { min-width: 0; }
+legend span { color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--font-normal); margin-inline-start: var(--space-2); }
 legend {
   padding: 0;
-  margin-bottom: var(--space-1-5);
+  margin-bottom: var(--space-1);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
 }
 .tg-roles, .tg-members, .tg-add {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
 }
 .tg-add > :first-child {
   flex: 1 1 10rem;
   min-width: 0;
 }
+.tg-add .btn { align-self: center; }
 label {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-height: 36px;
-  padding-inline-end: var(--space-3);
+  padding-inline-end: var(--space-2);
   font-size: var(--text-sm);
   line-height: 1.5;
   cursor: pointer;

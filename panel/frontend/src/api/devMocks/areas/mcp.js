@@ -1,29 +1,52 @@
-const actions = ['read', 'logs', 'diagnose', 'preview', 'create', 'update', 'enable', 'disable', 'retry', 'cutover', 'restore']
+import { ACTION_KEYS as actions, OPS_ACTIONS, MODERN_VERSION, LEGACY_VERSIONS } from '../../../components/mcp/catalog'
 
-const tools = [
-  { name: 'alert_channels_list', action: 'read', write: false, network: false, description: 'Read configured alert channel summaries, redacted targets, cooldowns, event counts and recent delivery health without credentials. Permission: read. No network probes or configuration changes.' },
-  { name: 'alerts_list', action: 'read', write: false, network: false, description: 'Read visible recent alert deliveries. Filter by status, event_type, service_id or query. Permission: read. No network probes or configuration changes.' },
-  { name: 'certificates_list', action: 'read', write: false, network: false, description: 'Read visible certificate metadata, expiration and service bindings without certificate or key material. Permission: read. No network probes or configuration changes.' },
-  { name: 'cutover_cancel', action: 'cutover', write: true, network: true, description: 'Cancel a parallel migration. Permission: cutover. Direct change, may contact agents.' },
-  { name: 'cutover_complete', action: 'cutover', write: true, network: true, description: 'Retire the previous entry. Connections may end. Permission: cutover. Direct change, may contact agents.' },
-  { name: 'diagnosis_get', action: 'diagnose', write: false, network: false, description: 'Read diagnostic status for this service. Permission: diagnose. No network probes or configuration changes.' },
-  { name: 'nodes_list', action: 'read', write: false, network: false, description: 'Read visible nodes with status, version, capabilities and revision sync state. Permission: read. No network probes or configuration changes.' },
-  { name: 'operation_get', action: 'read', write: false, network: false, description: 'Look up one of this client\'s writes by request_id or operation_id (including receipt_id). Permission: read. No network probes or configuration changes.' },
-  { name: 'service_create', action: 'create', write: true, network: true, description: 'Publish web or port. Permission: create. Direct change, may contact agents.' },
-  { name: 'service_diagnose', action: 'diagnose', write: false, network: true, description: 'Diagnose the configured service targets. Permission: diagnose. Dispatches a constrained probe. No configuration changes.' },
-  { name: 'service_disable', action: 'disable', write: true, network: true, description: 'Stop publishing. Active connections may end. Permission: disable. Direct change, may contact agents.' },
-  { name: 'service_enable', action: 'enable', write: true, network: true, description: 'Enable an existing service. Permission: enable. Direct change, may contact agents.' },
-  { name: 'service_get', action: 'read', write: false, network: false, description: 'Read service version, nodes, certificate, traffic and health. Permission: read. No network probes or configuration changes.' },
-  { name: 'service_history', action: 'read', write: false, network: false, description: 'Read safe change summaries. Permission: read. No network probes or configuration changes.' },
-  { name: 'service_logs', action: 'logs', write: false, network: false, description: 'Read bounded, sanitized evidence. Times use RFC3339. Permission: logs. No network probes or configuration changes.' },
-  { name: 'service_migrate', action: 'cutover', write: true, network: true, description: 'Move the entry using parallel or replace mode. Permission: cutover. Direct change, may contact agents.' },
-  { name: 'service_preview', action: 'preview', write: false, network: false, description: 'Offline preview. Return plan_token to bind the write to this plan. Permission: preview. No network probes or configuration changes.' },
-  { name: 'service_restore', action: 'restore', write: true, network: true, description: 'Apply an accessible historical configuration as a new change. Permission: restore. Direct change, may contact agents.' },
-  { name: 'service_retry', action: 'retry', write: true, network: true, description: 'Retry applying the same configuration. Permission: retry. Direct change, may contact agents.' },
-  { name: 'service_update', action: 'update', write: true, network: true, description: 'Update supplied fields only. Use service_migrate to move the entry. Permission: update. Direct change, may contact agents.' },
-  { name: 'services_list', action: 'read', write: false, network: false, description: 'Search visible services. Disambiguate names by service_id. Permission: read. No network probes or configuration changes.' },
-  { name: 'telegram_bot_test', action: 'diagnose', write: false, network: true, description: 'Run a read-only getMe connectivity probe for a managed Telegram bot without changing configuration or sending messages. Permission: diagnose. Dispatches a constrained probe. No configuration changes.' },
-  { name: 'telegram_bots_list', action: 'read', write: false, network: false, description: 'Read managed Telegram bot status, mode, binding counts and alert references without credentials or chat details. Permission: read. No network probes or configuration changes.' }
+function operation(name, action = 'read', network = false, write = false) {
+  return { name, action, network, write, description: '' }
+}
+
+function tool(name, operations = []) {
+  return {
+    name,
+    actions: operations.length ? [...new Set(operations.map(op => op.action))] : ['read'],
+    description: '',
+    network: operations.some(op => op.network),
+    write: operations.some(op => op.write),
+    operations
+  }
+}
+
+const changes = [
+  ['service_create', 'create'],
+  ['service_update', 'update'],
+  ['service_enable', 'enable'],
+  ['service_disable', 'disable'],
+  ['service_retry', 'retry'],
+  ['service_migrate', 'cutover'],
+  ['cutover_complete', 'cutover'],
+  ['cutover_cancel', 'cutover'],
+  ['service_restore', 'restore'],
+  ['node_retry', 'node_retry'],
+  ['certificate_renew', 'certificate_renew'],
+  ['alert_channel_test', 'alert_send'],
+  ['alert_delivery_retry', 'alert_send'],
+  ['alert_mute_set', 'alert_mute'],
+  ['alert_mute_clear', 'alert_mute'],
+  ['telegram_bot_sync', 'telegram_sync']
+]
+
+export const tools = [
+  tool('ops_overview'),
+  tool('services', [operation('list'), operation('get'), operation('history'), operation('logs', 'logs')]),
+  tool('infrastructure', ['nodes', 'node', 'certificates', 'certificate'].map(name => operation(name))),
+  tool('notifications', ['alerts', 'channels', 'mute', 'bots'].map(name => operation(name))),
+  tool('diagnose', [
+    operation('service', 'diagnose', true),
+    operation('result', 'diagnose'),
+    operation('telegram', 'diagnose', true)
+  ]),
+  tool('preview', changes.map(([name, action]) => operation(name, OPS_ACTIONS.includes(action) ? action : 'preview'))),
+  tool('apply', changes.map(([name, action]) => operation(name, action, true, true))),
+  tool('operation_get')
 ]
 
 let enabled = true
@@ -188,7 +211,13 @@ export async function mcpAdmin(path, { method = 'GET', data, params = {} } = {})
         status: enabled ? 'enabled' : 'disabled'
       })
     }
-    return { enabled, endpoint: '/mcp', actions: [...actions], tools: tools.map((item) => ({ ...item })) }
+    return {
+      enabled,
+      endpoint: '/mcp',
+      actions: [...actions],
+      tools: structuredClone(tools),
+      protocol_versions: [MODERN_VERSION, ...LEGACY_VERSIONS]
+    }
   }
   if (path === 'audit') {
     const filtered = audit.filter((item) => Object.entries(params).every(([key, value]) => {

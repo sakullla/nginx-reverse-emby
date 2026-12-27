@@ -21,7 +21,7 @@
       </dl>
 
       <section v-if="fieldTokens.length || record.before || record.after">
-        <h4>{{ t('mcpCenter.audit.diffTitle') }}</h4>
+        <h4 v-if="record.before || record.after">{{ t('mcpCenter.audit.diffTitle') }}</h4>
         <p v-if="fieldTokens.length" class="field-list">
           {{ t('mcpCenter.audit.fieldsTitle') }} · <code>{{ fieldTokens.join(', ') }}</code>
         </p>
@@ -31,18 +31,17 @@
             <pre tabindex="0"><code>{{ record[side] || '—' }}</code></pre>
           </div>
         </template>
-        <p v-else>{{ t('mcpCenter.audit.noDiff') }}</p>
       </section>
 
-      <section v-if="traceItems.length">
-        <h4>{{ t('mcpCenter.audit.traceTitle') }}</h4>
+      <details v-if="traceItems.length">
+        <summary>{{ t('mcpCenter.audit.traceTitle') }}</summary>
         <dl>
           <div v-for="item in traceItems" :key="item.key">
             <dt>{{ t('mcpCenter.audit.' + item.key) }}</dt>
             <dd><CopyField :value="item.value" :label="t('mcpCenter.audit.' + item.key)" inline /></dd>
           </div>
         </dl>
-      </section>
+      </details>
     </div>
 
     <template #footer>
@@ -72,7 +71,13 @@ const props = defineProps({
 defineEmits(['close'])
 
 const { t, locale } = useI18n()
-const fieldTokens = computed(() => splitList(props.record?.fields || ''))
+const fieldTokens = computed(() => splitList(props.record?.fields || '').map(field => {
+  // The audit log stores the field name without its value.
+  if (field === 'agent_id' || field === 'agent_ids') return t('mcpCenter.scope.agent_ids.label')
+  if (field === 'entry_agent_id') return t('serviceCenter.fields.entryNode')
+  if (field === 'service_agent_id') return t('serviceCenter.fields.serviceNode')
+  return field
+}))
 const actionText = computed(() => {
   const key = props.record?.action
   if (ACTION_KEYS.includes(key)) return t('mcpCenter.actions.' + key)
@@ -81,7 +86,7 @@ const actionText = computed(() => {
 })
 const metadata = computed(() => {
   const row = props.record || {}
-  const name = props.clientNameMap[row.client_id]
+  const name = props.clientNameMap[row.client_id] || row.client_name
   const date = new Date(row.created_at)
   const decision = ['allowed', 'denied'].includes(row.decision) ? t('mcpCenter.audit.' + row.decision) : row.decision
   return [
@@ -127,7 +132,9 @@ dd, p { margin: 0; }
 [data-tone="warning"] { color: var(--color-warning-text); }
 [data-tone="success"] { color: var(--color-success-text); }
 .record-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-section { border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-4); }
+summary { cursor: pointer; font-weight: var(--font-medium); padding-block: var(--space-2); }
+summary:hover { color: var(--color-primary); }
+details[open] summary { margin-bottom: var(--space-2); }
 pre {
   max-height: 16rem;
   overflow: auto;

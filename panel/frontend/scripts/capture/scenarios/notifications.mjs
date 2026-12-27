@@ -91,6 +91,8 @@ function createAlertFixtureChannels() {
         id: 104,
         status: 'sent',
         event_type: 'node.offline',
+        agent_name: L('美西转发', 'US West Relay'),
+        target_id: 'us-west-02',
         title: L('节点离线告警: us-west-02', 'Node Offline Alert: us-west-02'),
         created_at: '2026-12-22T07:30:02Z'
       }
@@ -106,6 +108,7 @@ function createAlertFixtureDeliveries() {
       channel_name: 'Ops Feishu Bot',
       channel_type: 'webhook',
       event_type: 'node.recovered',
+      agent_name: L('香港边缘节点', 'Hong Kong Edge'),
       target_id: 'edge-hk-01',
       severity: 'info',
       status: 'sent',
@@ -158,6 +161,7 @@ function createAlertFixtureDeliveries() {
       channel_name: 'On-Call iPhone',
       channel_type: 'bark',
       event_type: 'node.offline',
+      agent_name: L('美西转发', 'US West Relay'),
       target_id: 'us-west-02',
       severity: 'critical',
       status: 'sent',
@@ -417,8 +421,16 @@ export const steps = [
     order: 400,
     async run({ page, L, capture, open, closeDialog }) {
       await open('/notifications', L('通知中心', 'Notification Center'))
-      await page.locator('[data-testid="alert-channel-card"]').first().waitFor({ timeout: 8000 })
+      const tabs = page.locator('[data-testid="alerts-view-switcher"]')
+      await page.locator('[data-testid="alert-delivery-row"]').first().waitFor({ timeout: 8000 })
       await capture('notifications')
+      await tabs.locator('button[data-value="channels"]').click()
+      await page.locator('[data-testid="alert-channel-card"]').first().waitFor({ timeout: 8000 })
+      await capture('notifications-channels')
+      await page.locator('[data-testid="alert-channel-health"]').first().click()
+      await page.locator('[data-testid="delivery-detail-drawer"]').waitFor({ timeout: 4000 })
+      await capture('notifications-channel-failure')
+      await closeDialog()
 
       // Global temporary mute dialog & active mute banner
       await page.locator('[data-testid="alert-mute-btn"]').click()
@@ -443,17 +455,24 @@ export const steps = [
       await page.locator('[data-testid="channel-type-card"][data-channel-type="telegram"]').click()
       await page.locator('[data-testid="telegram-source-managed"]').waitFor({ timeout: 4000 })
       await page.locator('[data-testid="telegram-managed-bot-select"]').waitFor({ timeout: 4000 })
+      const chatPicker = page.locator('[data-testid="alert-chat-picker"] button')
+      await chatPicker.waitFor({ timeout: 4000 })
+      await capture('notifications-create-telegram')
+      await chatPicker.click()
+      await page.locator('[role="listbox"] [role="option"]').first().click()
+      await page.locator('[data-testid="alert-rules-toggle"]').click()
       const receiveAll = page.locator('[data-testid="alert-receive-all-toggle"] button[role="switch"]')
       if ((await receiveAll.getAttribute('aria-checked')) === 'true') {
         await receiveAll.click()
       }
       await page.locator('[data-testid="alert-event-group"]').last().waitFor({ timeout: 4000 })
-      await capture('notifications-create-telegram')
+      await capture('notifications-create-telegram-events')
       await page.keyboard.press('Escape')
       await page.locator('[data-test="alert-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').click({ timeout: 4000 })
       await page.locator('[data-testid="alert-channel-drawer"]').waitFor({ state: 'hidden', timeout: 4000 })
 
       // Failed delivery detail inspector drawer
+      await tabs.locator('button[data-value="deliveries"]').click()
       await page.locator('[data-testid="alert-delivery-row"].alert-delivery-row--failed').first().click()
       await page.locator('[data-testid="delivery-detail-drawer"]').waitFor({ timeout: 4000 })
       await capture('notifications-delivery-detail')

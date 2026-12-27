@@ -120,6 +120,7 @@ function createTelegramFixtureBindings() {
     'tg-ops-main': [
       {
         id: 'bind-1',
+        version: 'fixture-ops-group',
         bot_id: 'tg-ops-main',
         chat_id: '-1001928374650',
         chat_type: 'supergroup',
@@ -130,6 +131,7 @@ function createTelegramFixtureBindings() {
       },
       {
         id: 'bind-2',
+        version: 'fixture-ops-private',
         bot_id: 'tg-ops-main',
         chat_id: '551029384',
         chat_type: 'private',
@@ -142,6 +144,7 @@ function createTelegramFixtureBindings() {
     'tg-webhook-edge': [
       {
         id: 'bind-3',
+        version: 'fixture-edge',
         bot_id: 'tg-webhook-edge',
         chat_id: '882910334',
         chat_type: 'private',
@@ -440,10 +443,9 @@ export const steps = [
       await page.getByTestId('mcp-client-details').first().waitFor()
       await capture('mcp-settings')
       await page.getByTestId('mcp-client-details').first().click()
-      await page.getByTestId('mcp-client-menu').first().getByRole('button').click()
-      await page.getByTestId('base-action-menu-item-revoke').waitFor()
+      await page.getByTestId('mcp-restrict').first().waitFor()
+      await page.locator('.client-node').first().waitFor()
       await capture('mcp-client-access')
-      await page.keyboard.press('Escape')
       await page.getByTestId('mcp-client-details').first().click()
 
       // Interactive multi-client connection wizard
@@ -453,14 +455,19 @@ export const steps = [
       await wizard.getByTestId('mcp-wizard-client').getByRole('button').click()
       await page.locator('[role="option"][data-value="cursor"]').click()
       await capture('mcp-connect-wizard')
+      await wizard.getByTestId('mcp-open-verify').click()
+      await wizard.getByTestId('mcp-verify-input').waitFor()
+      await capture('mcp-verify-token')
 
-      // 23-tool capability catalog & prompt starters (including Telegram & alert channel tools)
+      // Inspect the tasks exposed by the notification and diagnostic tools.
       await page.getByTestId('mcp-catalog-toggle').click()
       const catalog = page.getByTestId('mcp-tool-catalog')
       await catalog.scrollIntoViewIfNeeded()
-      await page.getByTestId('mcp-tool-telegram_bots_list').waitFor({ timeout: 4000 })
-      await page.getByTestId('mcp-tool-alert_channels_list').waitFor({ timeout: 4000 })
-      await page.getByTestId('mcp-tool-telegram_bot_test').waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-tool-notifications').locator('summary').click()
+      await page.getByTestId('mcp-operation-notifications-bots').waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-operation-notifications-channels').waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-tool-diagnose').locator('summary').click()
+      await page.getByTestId('mcp-operation-diagnose-telegram').waitFor({ timeout: 4000 })
       await capture('mcp-tool-catalog')
       await page.getByTestId('mcp-prompt-toggle').click()
       await page.getByTestId('mcp-prompt-inspectNotifications').locator('summary').click()
@@ -474,20 +481,28 @@ export const steps = [
       const grantDrawer = page.getByTestId('mcp-grant-drawer')
       await grantDrawer.waitFor({ timeout: 4000 })
       await capture('mcp-default-grant')
+      await page.getByTestId('mcp-preset-managed').click()
+      await capture('mcp-managed-grant')
       await page.getByTestId('mcp-name').locator('input').fill('Codex Diagnostics')
       await page.getByTestId('mcp-preset-custom').click()
       await page.getByTestId('mcp-scope-selected').click()
       const services = grantDrawer.getByTestId('mcp-service_ids')
-      await services.locator('.mcp-picker__option').first().waitFor({ timeout: 4000 })
+      // The grant picker waits for every page of services and nodes.
+      await services.locator('.mcp-picker__option').first().waitFor()
       await services.getByTestId('mcp-picker-select-all').click()
       await capture('mcp-new-grant')
+      await grantDrawer.getByTestId('mcp-tab-agent_ids').click()
+      const nodes = grantDrawer.getByTestId('mcp-agent_ids')
+      await nodes.locator('.mcp-picker__option').first().waitFor()
+      await nodes.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      await capture('mcp-grant-nodes')
       await page.getByTestId('mcp-grant-save').click()
       // Never capture a one-time credential.
       await page.getByTestId('mcp-forget').waitFor({ timeout: 4000 })
       await page.getByTestId('mcp-forget').click()
       await page.getByTestId('mcp-issued').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
       await page.getByTestId('mcp-clients-card').scrollIntoViewIfNeeded()
-      await page.getByTestId('mcp-restrict').first().waitFor({ timeout: 4000 })
+      await page.getByTestId('mcp-client-details').first().waitFor({ timeout: 4000 })
       await capture('mcp-clients')
 
       // Structured audit detail drawer (prefer rich service_update diff row)

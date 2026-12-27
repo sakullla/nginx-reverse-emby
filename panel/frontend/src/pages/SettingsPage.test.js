@@ -297,14 +297,16 @@ describe('SettingsPage', () => {
     expect(channel.text()).toContain('hooks.example.com')
     expect(channel.html()).not.toContain('/alerts')
     expect(channel.html()).not.toContain('secret')
-    expect(wrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(1)
-    expect(wrapper.text()).toContain('节点离线: Edge-1')
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
 
     await wrapper.find('[data-testid="alert-test-btn"]').trigger('click')
     await flushPromises()
 
     expect(alertsApi.testAlertChannel).toHaveBeenCalledWith('alch_1')
     expect(wrapper.find('[data-testid="alert-feedback"]').text()).toContain('测试通知已成功发送')
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('节点离线: Edge-1')
     expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(2)
   })
 
@@ -489,6 +491,8 @@ describe('SettingsPage', () => {
     expect(typeCards).toHaveLength(4)
 
     await wrapper.get('[data-testid="channel-type-card"][data-channel-type="telegram"] input').setValue()
+    expect(wrapper.get('[data-testid="alert-rules"]').element.open).toBe(false)
+    await wrapper.get('[data-testid="alert-rules-toggle"]').trigger('click')
     await wrapper.get('[data-testid="cooldown-preset-btn"][data-cooldown="900"] input').setValue()
 
     // Switch off "receive all events" to reveal the five themed groups (including MCP)
@@ -532,12 +536,16 @@ describe('SettingsPage', () => {
     await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
     await wrapper.get('[data-testid="channel-name-input"] input').setValue('Operations')
     await wrapper.get('[data-testid="webhook-url-input"] input').setValue('https://example.test/alerts')
+    await wrapper.get('[data-testid="alert-rules-toggle"]').trigger('click')
     const receiveAll = wrapper.get('[data-testid="alert-receive-all-toggle"] button')
     await receiveAll.trigger('click')
     await wrapper.get('[data-testid="alert-event-group-only"][data-group="node"]').trigger('click')
     const nodes = () => wrapper.get('[data-testid="alert-event-group-toggle"][data-group="node"]')
     await nodes().setValue(false)
+    await wrapper.get('[data-testid="alert-rules-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="alert-rules"]').element.open).toBe(false)
     await wrapper.get('[data-testid="alert-draft-test-btn"]').trigger('click')
+    expect(wrapper.get('[data-testid="alert-rules"]').element.open).toBe(true)
     await wrapper.get('form').trigger('submit.prevent')
     expect(wrapper.get('[data-testid="alert-events-error"]').text()).toContain('至少选择')
     expect(alertsApi.createAlertChannel).not.toHaveBeenCalled()
@@ -654,6 +662,7 @@ describe('SettingsPage', () => {
     await flushPromises()
 
     // Filter by status = failed
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
     await wrapper.get('[data-testid="delivery-status-filter"] button[data-value="failed"]').trigger('click')
     await flushPromises()
     expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
@@ -749,6 +758,7 @@ describe('SettingsPage', () => {
     await flushPromises()
 
     // Select channel in delivery filter
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
     await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
     const channelSelect = wrapper.findComponent('[data-testid="delivery-channel-filter"]')
     channelSelect.vm.$emit('update:modelValue', 'alch_del')
@@ -760,6 +770,7 @@ describe('SettingsPage', () => {
     const deliveryCallsBeforeDelete = alertsApi.fetchAlertDeliveries.mock.calls.length
 
     // Delete that channel
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
     await wrapper.get('[data-testid="alert-channel-menu"] button').trigger('click')
     await wrapper.get('[data-menu-item="delete"]').trigger('click')
     await flushPromises()
@@ -1102,6 +1113,7 @@ describe('SettingsPage', () => {
       await flushPromises()
 
       // Pagination rendered
+      await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
       expect(wrapper.get('[data-testid="delivery-pagination"]').text()).toContain('80')
       await wrapper.get('[data-testid="delivery-next-page"]').trigger('click')
       await flushPromises()
@@ -1224,6 +1236,8 @@ describe('SettingsPage', () => {
     await flushPromises()
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
+    await wrapper.get('[data-testid="alert-cancel-btn"]').trigger('click')
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
     await wrapper.get('[data-testid="alert-delivery-row"]').trigger('click')
     await flushPromises()
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
@@ -1289,7 +1303,23 @@ describe('SettingsPage', () => {
     }
   })
 
-  it('keeps view switcher and channel error recovery accessible on delivery-focused route and syncs empty view query back to all', async () => {
+  it('shows channel setup for first use, preserving explicit history and service links', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    const wrapper = mount(SettingsAlerts, { props: { embedded: false }, global: { stubs: alertsStubs } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="alert-empty-starter"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
+    expect(wrapper.find('[data-testid="deliveries-empty"]').exists()).toBe(true)
+    await wrapper.setProps({ initialView: 'channels' })
+    await wrapper.setProps({ initialView: '', initialServiceId: '42' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ service_id: '42' }))
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(2)
+  })
+
+  it('recovers channel errors and supports back, forward and legacy links without reloading history on tab changes', async () => {
     alertsApi.fetchAlertChannels
       .mockRejectedValueOnce(new Error('channels backend timeout'))
       .mockResolvedValue([
@@ -1331,29 +1361,33 @@ describe('SettingsPage', () => {
     expect(wrapper.find('[data-testid="alerts-error"]').exists()).toBe(false)
     expect(alertsApi.fetchAlertChannels).toHaveBeenCalledTimes(2)
 
-    // Switch to channels view, then click all while service_id=42 is active -> stays on all
+    expect(wrapper.findAll('[data-testid="alerts-view-switcher"] button')).toHaveLength(2)
     await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query.view).toBe('channels')
     expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="all"]').trigger('click')
+    router.back()
     await flushPromises()
-    expect(router.currentRoute.value.query.view).toBe('all')
-    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
+    expect(router.currentRoute.value.query).toEqual({ service_id: '42' })
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
 
-    // Navigate to ?view=channels then back to bare /notifications -> activeView resets to all
-    await router.push('/notifications?view=channels')
+    router.forward()
     await flushPromises()
     expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(1)
 
+    await router.push('/notifications?view=all')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
     await router.push('/notifications')
     await flushPromises()
-    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(2)
   })
 
   it('cancels pending search debounce on filter change and ignores stale out-of-order delivery responses', async () => {
@@ -1362,7 +1396,7 @@ describe('SettingsPage', () => {
       alertsApi.fetchAlertChannels.mockResolvedValue([])
       alertsApi.fetchAlertDeliveries.mockResolvedValueOnce([])
 
-      const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
+      const wrapper = mount(SettingsAlerts, { props: { initialView: 'deliveries' }, global: { stubs: alertsStubs } })
       await flushPromises()
       expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(1)
 
@@ -1584,9 +1618,13 @@ describe('SettingsPage', () => {
     // Fill name, chat_id, invalid topic id -> rejected
     await wrapper.get('[data-testid="channel-name-input"] input').setValue('Managed TG')
     await wrapper.get('[data-testid="telegram-chat-id-input"] input').setValue('-100999')
+    expect(wrapper.get('[data-testid="telegram-options"]').element.open).toBe(false)
+    await wrapper.get('[data-testid="telegram-options"] summary').trigger('click')
     await wrapper.get('[data-testid="telegram-thread-id-input"] input').setValue('0')
+    await wrapper.get('[data-testid="telegram-options"] summary').trigger('click')
     await wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-options"]').element.open).toBe(true)
     expect(alertsApi.createAlertChannel).not.toHaveBeenCalled()
 
     // Fix topic id to positive integer 88, enable inline actions & mute_low_severity, switch to plain
@@ -1596,6 +1634,7 @@ describe('SettingsPage', () => {
     await wrapper.get('[data-testid="telegram-inline-actions-switch"] [role="switch"]').trigger('click')
 
     // Subscribe to MCP event group only
+    await wrapper.get('[data-testid="alert-rules-toggle"]').trigger('click')
     await wrapper.get('[data-testid="alert-receive-all-toggle"] [role="switch"]').trigger('click')
     expect(wrapper.find('[data-testid="alert-event-group-toggle"][data-group="mcp"]').exists()).toBe(true)
 

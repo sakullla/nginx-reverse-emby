@@ -116,10 +116,9 @@ export function normalizeServiceId(raw) {
   return String(raw ?? '').trim()
 }
 
-export function normalizeViewMode(raw, hasServiceId = false) {
+export function normalizeViewMode(raw) {
   const val = String(Array.isArray(raw) ? raw[0] : (raw ?? '')).trim()
-  if (val === 'all' || val === 'channels' || val === 'deliveries') return val
-  return hasServiceId ? 'deliveries' : 'all'
+  return val === 'channels' || val === 'deliveries' ? val : ''
 }
 
 export function channelTypeIcon(type) {
@@ -144,6 +143,35 @@ export function eventLabel(eventType, t) {
   const key = `settings.alerts.events.${eventType}`
   const localized = t(key)
   return localized !== key ? localized : (ALERT_EVENT_TYPES.find((e) => e.id === eventType)?.label || eventType)
+}
+
+export function deliveryNodeName(item) {
+  if (!/^(node|traffic)\./.test(item?.event_type)) return null
+  const name = String(item.agent_name || '').trim()
+  return name === item.target_id ? '' : name
+}
+
+export function deliveryTitle(item, t) {
+  const name = deliveryNodeName(item)
+  if (name) return eventLabel(item.event_type, t) + ': ' + name
+  if (name === '' && item.target_id) return eventLabel(item.event_type, t)
+  return item.title || eventLabel(item.event_type, t)
+}
+
+// Older summaries used "name (id)" for heartbeats and the bare ID for quotas.
+// Replace complete IDs only, preserving e.g. "localhost" when the ID is "local".
+export function deliveryMessage(item, text) {
+  const name = deliveryNodeName(item)
+  const id = item?.target_id
+  if (name === null || !id || !text) return text || ''
+  const source = text.replaceAll(' (' + id + ')', '').replaceAll('（' + id + '）', '')
+  return source.replaceAll(id, (match, offset, value) => {
+    const adjacent = (value[offset - 1] || '') + (value[offset + match.length] || '')
+    if (/[A-Za-z0-9_-]/.test(adjacent) || (name && value.startsWith(name, offset))) return match
+    // Numeric IDs can also be quota thresholds, retry counters or HTTP codes.
+    if (/^\d+$/.test(match) && value !== match && !/(?:节点|node|agent)[:：\s]*$/i.test(value.slice(0, offset))) return match
+    return name || '—'
+  })
 }
 
 export function eventDescription(eventType, t) {
@@ -177,6 +205,15 @@ export function formatDateTime(raw, locale) {
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) return raw
   return date.toLocaleString(locale)
+}
+
+export function formatDeliveryTime(raw, locale) {
+  if (!raw) return '-'
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return raw
+  const options = { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric'
+  return date.toLocaleString(locale, options)
 }
 
 export function formatRemainingDuration(remainingSeconds, t) {

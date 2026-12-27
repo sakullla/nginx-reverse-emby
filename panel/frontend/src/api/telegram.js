@@ -9,6 +9,7 @@ export const TELEGRAM_AUDIT_ACTIONS = Object.freeze([
   'telegram.bot.callback',
   'telegram.bot.confirm_prompted',
   'telegram.bot.confirm_executed',
+  'telegram.bot.confirm_cancelled',
   'telegram.bot.confirm_denied',
   'telegram.bot.service_diagnosed',
   'telegram.bot.pairing_claimed',

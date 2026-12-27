@@ -4,6 +4,7 @@ export default {
     copyError: '复制失败，请手动复制下方内容。',
     nav: { clients: '客户端', audit: '调用记录', connect: '接入指南', catalog: '工具' },
     errors: {
+      tokenFormat: '请输入以 nre_mcp_ 开头的客户端凭据。',
       noToken: '未收到新凭据，请核对客户端状态后再轮换凭据。',
       forbidden: '没有权限，请核对角色授权与访问范围。',
       invalidScope: '请检查授权范围与参数格式；缩权模式下已有权限与范围不能扩大。',
@@ -14,26 +15,27 @@ export default {
       invalidAuditTimeRange: '开始时间不能晚于结束时间。',
       checkTimeout: '连接检查超时（10 秒）：请检查控制面网络可达性、反代超时配置及 TLS 握手。',
       check401: '401 未认证：凭据无效、已过期或已轮换，或前置反代覆盖了 Authorization 鉴权头。',
-      check403: '403 已拒绝：请检查是否使用 HTTPS（或本机回环）、Origin 来源策略以及客户端授权范围。',
+      check403: '403 拒绝连接。检查 HTTPS、反代传递的 Host 和 Origin，以及客户端授权。',
       check404: '404 未找到：请检查全局 MCP 开关是否已启用，以及前置反代是否正确透传 /mcp 路径。',
       checkNetwork: '网络请求失败：无法连接 /mcp 端点，请检查控制面运行状态、TLS 证书与重定向配置。',
       checkFailed: '连接检查失败：请核对 HTTPS、Origin 来源、Bearer 凭据及反代路径。'
     },
     hero: {
+      title: 'MCP 服务',
       subtitle: '开启后，AI 客户端可以通过独立凭据管理服务。',
       enabled: '已启用',
       disabled: '已关闭',
-      globalSwitchReadOnly: '切换 MCP 需要全部权限（*）。你仍可管理自己签发的客户端。',
+      globalSwitchReadOnly: '切换 MCP 需要全部权限（*）。你可管理自己签发的客户端。',
       endpointLabel: 'MCP 端点地址',
       quickConnectLabel: '一键注册命令（Claude Code 示例）',
       quickConnectHint: '先在终端导出 NRE_MCP_TOKEN，再执行上方命令即可接入；下方客户端指引提供 Cursor / Codex / VS Code 等全部模板。',
-      checkEndpoint: '检查连通性',
+      checkEndpoint: '检查端点',
       checking: '检查中…',
-      endpointReachable: '端点可达，已启用 Bearer 凭据鉴权。',
+      endpointReachable: '鉴权入口可达。',
       secureHttps: 'HTTPS 安全连接',
       secureLoopback: '本机回环安全环境',
       insecureTitle: '当前处于非加密远程 HTTP 环境',
-      insecureBody: '签发或轮换 MCP 凭据要求通过 HTTPS 或本机回环地址访问。请为控制面配置反代 HTTPS（并保留 /mcp 路径透传）后再签发凭据。',
+      insecureBody: '请使用 HTTPS 或本机回环地址签发、轮换及验证凭据。',
       metrics: {
         activeClients: '活跃客户端',
         inactiveClients: '已停用 / 过期',
@@ -42,6 +44,11 @@ export default {
       }
     },
     actions: {
+      node_retry: '重试节点同步',
+      certificate_renew: '续签托管证书',
+      alert_send: '测试与重发通知',
+      telegram_sync: '同步机器人配置',
+      alert_mute: '全局静默与解除',
       read: '查看资源',
       logs: '脱敏日志',
       diagnose: '主动诊断',
@@ -60,10 +67,16 @@ export default {
       mutations: '配置变更（写操作）'
     },
     scope: {
-      service_ids: { label: '服务', placeholder: '搜索名称、域名或端口' },
-      agent_ids: { label: '节点', placeholder: '搜索节点名称或地址' }
+      service_ids: { label: '服务', placeholder: '搜索名称、地址、节点或 ID' },
+      agent_ids: { label: '节点', placeholder: '搜索节点名称、地址或 ID' },
+      nodeUnavailable: '节点名称不可用',
+      localNode: '本机节点',
+      copyId: '复制 {name} 的 ID'
     },
     wizard: {
+      verifyExisting: '验证凭据',
+      versions: '服务端支持的协议版本 · {versions}',
+      tokenHint: '仅发送到本站 /mcp，提交后立即清空输入。',
       title: '客户端接入指引',
       description: '选择客户端并复制配置。通过 NRE_MCP_TOKEN 环境变量传入凭据。',
       copyConfig: '复制配置',
@@ -73,7 +86,7 @@ export default {
       troubleshootTitle: '常见错误排查',
       codes: {
         c401: '401 未认证：检查 NRE_MCP_TOKEN 环境变量是否生效、客户端是否已重启，以及凭据是否过期或被轮换。',
-        c403: '403 已拒绝：检查是否使用 HTTPS（或本机回环）、Origin 来源策略，以及客户端授权是否包含对应操作与范围。',
+        c403: '403 拒绝连接。请保留原始 Host，核对 HTTPS 和 Origin。只有受信反代覆盖转发头且后端禁止外部直连时，才可启用 NRE_TRUST_FORWARDED_HEADERS。',
         c404: '404 未找到：检查全局 MCP 开关是否已启用，以及前置反向代理是否正确透传 /mcp 路径。'
       },
       clients: {
@@ -81,34 +94,34 @@ export default {
           label: 'Claude Code',
           fileHint: '命令行 / .mcp.json',
           step1: '先在终端导出环境变量：export NRE_MCP_TOKEN="你的专用凭据"。',
-          step2: '执行下方命令将 NRE 注册为用户级或项目级 HTTP MCP 服务，或写入 .mcp.json。',
+          step2: '执行此命令将 NRE 注册为用户级或项目级 HTTP MCP 服务，或写入 .mcp.json。',
           step3: '在 Claude Code 中运行 /mcp 确认连接状态与可见工具列表。'
         },
         claudeDesktop: {
           label: 'Claude Desktop',
           fileHint: 'claude_desktop_config.json',
           step1: '通过系统环境或 mcp-remote 代理注入 NRE_MCP_TOKEN 环境变量。',
-          step2: '将下方配置合并到 claude_desktop_config.json 的 mcpServers 字段。',
+          step2: '将此配置合并到 claude_desktop_config.json 的 mcpServers 字段。',
           step3: '完全退出并重新打开 Claude Desktop 即可在工具菜单看到 NRE 工具。'
         },
         cursor: {
           label: 'Cursor',
           fileHint: '.cursor/mcp.json',
           step1: '在启动 Cursor 的 Shell 或系统环境中配置 NRE_MCP_TOKEN。',
-          step2: '在工作区 .cursor/mcp.json 或全局 MCP 设置中添加下方配置。',
+          step2: '在工作区 .cursor/mcp.json 或全局 MCP 设置中添加此配置。',
           step3: '在 Cursor Settings → MCP 中点击刷新，确认绿灯与工具列表。'
         },
         codex: {
           label: 'Codex',
           fileHint: '~/.codex/config.toml',
           step1: '在运行 Codex 的环境中设置 NRE_MCP_TOKEN 环境变量。',
-          step2: '将下方 TOML 片段追加至 ~/.codex/config.toml。',
+          step2: '将此 TOML 片段追加至 ~/.codex/config.toml。',
           step3: '重启 Codex 后即可直接调用授权范围内的 NRE MCP 工具。'
         },
         vscode: {
           label: 'VS Code',
           fileHint: '.vscode/mcp.json',
-          step1: '在工作区创建或打开 .vscode/mcp.json，写入下方 Streamable HTTP 配置。',
+          step1: '在工作区创建或打开 .vscode/mcp.json，写入此 Streamable HTTP 配置。',
           step2: '首次连接时 VS Code 会安全提示输入 NRE_MCP_TOKEN（不会明文落盘）。',
           step3: '在 Copilot Chat 代理模式中启用 nre 工具集即可使用。'
         },
@@ -122,80 +135,103 @@ export default {
         genericHttp: {
           label: '通用 HTTP',
           fileHint: 'Streamable HTTP JSON-RPC',
-          step1: '任何支持 MCP Streamable HTTP（协议 2025-11-25）的客户端均可直接接入。',
-          step2: '请求头附带 Authorization: Bearer $NRE_MCP_TOKEN 与 Accept: application/json, text/event-stream。',
-          step3: '先发送 initialize 与 notifications/initialized，再调用 tools/list 发现可用工具。'
+          step1: '设置 NRE_MCP_TOKEN，执行示例检查服务支持的版本。',
+          step2: '使用 2026-07-28 时，每次请求都保留 _meta 和协议头。把 MCP-Method 和 method 同时改为 tools/list 查看工具。',
+          step3: '查找服务时，MCP-Method 和 method 均用 tools/call，MCP-Name 和 params.name 均填 services，params.arguments.operation 填 list。'
         }
       }
     },
     catalog: {
       title: '可用工具与提示词',
       description: '查看当前控制面开放的 MCP 工具、所需权限与影响级别，并可直接复制常用运维提示词。',
-      searchPlaceholder: '搜索工具名称、用途或权限…',
+      searchPlaceholder: '搜索工具、用途或权限',
       countBadge: '{count} 个工具',
+      grantable: '可授权工具',
+      serviceRead: '查看服务配置和变更历史。',
+      serviceProbe: '探测服务并查看诊断结果。',
       categories: {
         all: '全部',
         readonly: '只读查看',
         diagnostics: '诊断排查',
         mutations: '配置变更'
       },
-      risk: {
-        readonly: '只读',
-        network: '网络探测',
-        write: '直接变更'
-      },
+      previewHint: '仅生成预览。operation 与目标参数平级。全站操作须提供唯一 request_id，计划有效期 5 分钟。',
+      applyHint: '确认对象和风险后再执行。每次变更使用唯一 request_id，重试时保持不变。全站操作须沿用预览参数与 request_id，并提供 plan_token 和 confirm=true。',
       permissionLabel: '所需权限',
+      receiptPermission: '查看或服务变更',
       emptyTools: '未找到匹配的 MCP 工具。',
-      promptTitle: '常用运维提示词',
+      promptTitle: '运维提示词',
       promptDesc: '复制后粘贴到 Claude、Cursor 或 Codex 对话中，快速开始巡检或变更。',
       copyPrompt: '复制提示词',
       copiedPrompt: '已复制提示词',
       prompts: {
+        managedOps: {
+          title: '全站巡检与故障处置',
+          body: '先用 ops_overview 巡检，再查服务、节点、证书和通知详情，按影响提出修复建议。全站操作先用 preview，传入 operation、目标参数和唯一 request_id。仅在我明确同意该操作和目标后，才用 apply 提交相同参数、plan_token 和 confirm=true。用 operation_get 和实际状态验证，结果未知时先查证，避免重复执行。'
+        },
         inspectHealth: {
           title: '巡检异常服务、节点与近期告警',
           desc: '纯只读巡检，快速汇总故障服务、离线节点、临期证书与失败告警。',
-          body: '请使用 NRE MCP 只读工具依次检查 services_list、nodes_list、certificates_list 与 alerts_list，按严重程度汇总异常服务、离线或配置同步失败的节点、30 天内到期的证书以及最近 24 小时内的告警记录，并给出优先处理建议（不要执行任何变更操作）。'
+          body: '请用 ops_overview 按严重程度汇总故障。用 services(operation=list)、infrastructure(operation=nodes)、infrastructure(operation=certificates) 和 notifications(operation=alerts) 分页检查异常服务、离线或未同步节点、30 天内到期的证书和最近 24 小时告警。只读检查，不做变更。'
         },
         inspectNotifications: {
           title: '巡检 Telegram Bot 与告警通知渠道',
           desc: '只读盘点托管 Bot 在线态与通知渠道健康，并对异常 Bot 发起无副作用连通自检。',
-          body: '请依次调用 telegram_bots_list、alert_channels_list 与 alerts_list 盘点所有托管 Telegram Bot 的运行模式、在线状态与错误摘要，以及各通知渠道的启用状态和近期投递失败记录；如发现状态异常或报错的托管 Bot，可使用 telegram_bot_test 做只读 getMe 连通自检并汇总排查建议（不要修改任何配置）。'
+          body: '请依次使用 notifications 的 bots、channels、alerts、mute 操作，检查 Telegram 机器人状态、渠道、投递失败与静默情况。机器人报错时，用 diagnose(operation=telegram, bot_id=目标ID) 检查连通性。给出建议，不发消息，不改配置。'
         },
         diagnoseBackend: {
           title: '定位某服务后端故障原因',
           desc: '结合服务详情、脱敏日志、近期告警与主动诊断，输出根因分析。',
-          body: '请先调用 services_list 确认目标服务的 service_id，再读取 service_get、alerts_list、service_logs 与 service_diagnose（及 diagnosis_get）结果，结合节点状态判断故障位于入口节点、转发链路、TLS 证书还是后端上游，并给出可验证的排查与修复建议。'
+          body: '用 services(operation=list) 确认 service_id，再用 services 的 get、logs 操作和 notifications(operation=alerts) 核对故障。用 diagnose(operation=service) 发起探测，通过 diagnose(operation=result) 查询结果。定位问题并给出验证步骤。'
         },
         safeChange: {
           title: '先离线预览再安全调整服务配置',
           desc: '严格遵循“读取版本 → 离线预览 → 携带 plan_token 与 request_id 变更”的安全闭环。',
-          body: '请先使用 service_get 获取目标服务当前配置与 version，随后调用 service_preview 生成离线变更预览并向我展示影响面与 plan_token；仅在我确认后，再使用相同的 plan_token 与唯一的 request_id 执行变更，并回报回执 ID（receipt_id）以便审计与随时通过历史版本恢复。'
+          body: '用 services(operation=get) 读取配置与 version。用 preview(operation=service_update) 预览并向我说明影响。仅在我确认后，使用 apply 传入相同的 operation、service_id、version、config、plan_token 及唯一 request_id。用 operation_get 核对结果，报告回执 ID。'
         }
       },
       tools: {
-        services_list: '检索授权可见的 Web/端口服务列表，支持按关键词、标签、类型与状态分页筛选。',
-        service_get: '查看单个服务的版本、节点、证书、流量、健康状态与分页后端明细。',
-        service_history: '读取服务的安全变更历史摘要与可恢复版本列表。',
-        alerts_list: '查询授权范围内的近期告警投递记录（不含渠道配置与密钥）。',
-        alert_channels_list: '只读分页查询通知渠道概览、脱敏目标、冷却周期、订阅事件数与近期投递健康态（不含任何密钥或明文凭据）。',
-        telegram_bots_list: '只读分页查询托管 Telegram Bot 状态、运行模式、在线健康态、白名单数与告警引用（不含 Token 或会话私密明细）。',
-        telegram_bot_test: '对指定托管 Telegram Bot 发起无副作用只读连通性自检（getMe），返回脱敏身份与延迟，不修改配置或发消息。',
-        nodes_list: '查询授权可见节点的在线状态、版本、能力与配置同步进度（脱敏投影）。',
-        certificates_list: '查询授权可见公网证书的健康状态、到期剩余天数与关联服务（绝不返回私钥或 PEM）。',
-        operation_get: '按 request_id 或 operation_id/receipt_id 查询本客户端发起的写入任务进度。',
-        service_logs: '按 RFC3339 时间范围分页读取受控脱敏后的服务访问与诊断日志。',
-        service_diagnose: '对指定服务的配置目标发起受控网络连通性与上游探测任务。',
-        diagnosis_get: '查询已发起服务诊断任务的执行状态与结构化诊断结果。',
-        service_preview: '预览新建、修改或启停操作的影响范围，不直接修改配置。',
-        service_create: '在授权节点上发布新的 Web 或端口服务。',
-        service_update: '增量修改服务配置字段，变更直接生效并留痕可回滚。',
-        service_enable: '启用已存在的服务并下发至关联节点。',
-        service_disable: '停用服务并停止对外发布（可能中断现有连接）。',
-        service_retry: '使用相同配置重新尝试向节点下发并同步服务。',
-        service_migrate: '使用并行或替换模式迁移服务的入口节点。',
-        cutover_complete: '完成并行迁移并下线旧入口（可能中断旧入口连接）。',
-        cutover_cancel: '取消进行中的并行入口迁移并保持原入口。',
-        service_restore: '将可访问的历史版本配置作为一次新变更重新应用。'
+        ops_overview: '汇总授权范围内的异常和处理建议。',
+        services: '查找服务，查看配置、历史和日志。',
+        infrastructure: '检查节点同步和证书状态。',
+        notifications: '查看告警、渠道、静默和 Telegram 机器人。',
+        diagnose: '探测服务或 Telegram，查看诊断结果。',
+        preview: '预览变更及影响，不执行。',
+        apply: '执行已授权的变更，可能影响线上服务。',
+        operation_get: '按请求、操作或回执 ID 查询变更进度。'
+      },
+      operations: {
+        node: '检查节点状态和配置同步情况。',
+        certificate: '查看证书状态、到期时间和关联服务。',
+        mute: '查看全站告警静默状态。',
+        node_retry: '重试下发节点同步失败的配置版本。',
+        certificate_renew: '续签托管证书，会消耗签发额度。多节点本地 HTTP 验证时用 agent_id 指定签发节点。',
+        alert_channel_test: '向指定渠道发送真实测试通知。',
+        alert_delivery_retry: '重发失败告警，接收人可能重复收到通知。',
+        alert_mute_set: '暂停全站自动告警 1–60 分钟。',
+        alert_mute_clear: '解除全站静默，恢复告警推送。',
+        telegram_bot_sync: '同步机器人命令并恢复设定的收消息模式。',
+        list: '按关键词、标签或状态查找 Web 和端口服务。',
+        get: '查看服务版本、节点、证书、流量和后端健康状态。',
+        history: '查看变更摘要和可恢复版本。',
+        alerts: '查看近期告警投递记录。',
+        channels: '查看渠道、脱敏目标、订阅与投递状态。',
+        bots: '查看 Telegram 机器人状态、运行模式、绑定数和告警引用。',
+        telegram: '用 getMe 验证机器人连通性，不发送消息。',
+        nodes: '查看节点在线状态、版本、能力和同步进度。',
+        certificates: '查看证书健康状态、剩余天数和关联服务。',
+        logs: '按时间查看脱敏访问与诊断日志。',
+        service: '探测服务连通性和上游健康状态。',
+        result: '查看诊断任务状态与结果。',
+        service_create: '在授权节点发布 Web 或端口服务。',
+        service_update: '按字段更新服务配置。',
+        service_enable: '启用服务并向节点下发配置。',
+        service_disable: '停止发布服务，可能断开现有连接。',
+        service_retry: '重试同步当前服务配置。',
+        service_migrate: '并行迁移或替换服务入口。',
+        cutover_complete: '完成迁移并下线旧入口，可能断开连接。',
+        cutover_cancel: '取消并行迁移，保留原入口。',
+        service_restore: '将历史配置应用为新版本。'
       }
     },
     clients: {
@@ -206,6 +242,7 @@ export default {
       emptyEnabledDesc: '添加客户端后，复制凭据和对应的连接配置。',
       emptyDisabledTitle: 'MCP 服务当前已关闭',
       emptyDisabledDesc: '开启 MCP 后即可添加客户端，关闭期间仍可查看调用记录。',
+      inactive: '已到期或撤销（{count}）',
       states: {
         enabled: '已启用',
         paused: '已暂停',
@@ -237,34 +274,43 @@ export default {
       nodesCount: '{count} 个节点',
       toggleScopeShow: '展开完整范围',
       toggleScopeHide: '收起范围详情',
-      auditBtn: '调用记录',
+      auditBtn: '记录',
       restrictBtn: '限制权限',
       rotateBtn: '轮换凭据',
       revokeBtn: '撤销',
       confirmRotateTitle: '轮换凭据 · {name}',
-      confirmRotateMessage: '轮换后将立即签发新凭据，原凭据会即刻失效且无法恢复。',
+      confirmRotateMessage: '签发新凭据后，原凭据立即失效且无法恢复。',
       confirmRevokeTitle: '撤销授权 · {name}',
-      confirmRevokeMessage: '撤销后该客户端将立即失去全部访问权限，原凭据即刻失效且不可撤销。'
+      confirmRevokeMessage: '该客户端将立即失去访问权限，凭据无法恢复。'
     },
     grant: {
+      managed: 'AI 托管',
+      managedIncludes: '服务运维和以下全站操作',
+      selectServiceActions: '全选服务权限（{count}）',
+      opsTitle: '全站操作',
+      opsHint: '取消查看资源或离线预览会移除全站操作。',
+      opsRisk: '客户端可在预览后确认全站操作，请先授权具体操作和目标。',
+      removeUnavailable: '保存时将移除账号已失去的权限。',
+      sendHint: '会发送真实通知。',
+      muteHint: '可暂停全站推送。',
       createTitle: '新建 MCP 客户端',
       restrictTitle: '缩小客户端权限',
-      restrictSubtitle: '只能减少权限、缩短有效期或降低额度。需要更多权限时，请新建客户端。',
+      restrictSubtitle: '权限、有效期和额度只能收紧。扩权请新建客户端。',
       nameLabel: '客户端名称',
       namePlaceholder: '例如：Claude Code / Cursor 运维助手',
       defaultName: '我的 MCP 客户端',
       reissue: '需要重新授权',
-      full: '全部权限',
+      full: '服务运维',
       readonly: '只读',
       custom: '自定义',
-      readonlyHint: '可查看信息，不能修改配置或主动探测。',
-      writeHint: '客户端可直接变更配置，无需逐次确认。',
+      readonlyHint: '仅查看，不可修改或探测。',
+      writeHint: '可修改服务配置。',
       actionsTitle: '操作权限',
       scopeTitle: '资源范围',
       all: '全部可访问资源',
       selected: '指定服务或节点',
-      selectedHint: '至少选一个服务或节点。指定服务后不能新建服务。',
-      allHint: '包含当前及今后可访问的资源。',
+      selectedHint: '不含全站操作、通知渠道、静默和 Telegram。选定服务后不可新建服务。',
+      allHint: '包括今后可访问的资源。',
       stale: '有 {count} 个所选资源已不可用。请刷新列表或移除失效项。',
       removeStale: '移除失效项',
       missingNodes: '所选服务还需 {count} 个节点（{nodes}）。',
@@ -272,6 +318,7 @@ export default {
       includeNodes: '补选所需节点',
       noOptions: '暂无可用选项',
       showSelected: '仅看已选（{count}）',
+      clearSelected: '取消已选（{count}）',
       showAll: '显示全部',
       selectAll: '全选（{count}）',
       loadingOptions: '正在加载资源…',
@@ -280,7 +327,7 @@ export default {
       selectMatching: '全选匹配项（{count}）',
       more: '显示更多',
       quotasTitle: '请求与诊断限额',
-      range: '可设置为 1–{max} 的整数',
+      range: '整数，1–{max}',
       rpmLabel: '每分钟请求上限（RPM）',
       maxDiagLabel: '并发诊断任务上限',
       expiryTitle: '凭据有效期',
@@ -296,7 +343,10 @@ export default {
       saveCreate: '签发凭据',
       saveRestrict: '保存权限',
       validation: {
+        opsScope: '全站操作仅适用于全部可访问资源。',
+        opsDependencies: '全站操作需同时授予查看资源与离线预览。',
         nameRequired: '请填写客户端名称。',
+        nameInvalid: '名称限 128 个 UTF-8 字节（约 42 个汉字），不能含控制字符。',
         actionRequired: '请至少选择一个操作。',
         scopeRequired: '请至少选择一个服务或节点。',
         serviceIdsPositive: '服务 ID 必须为正整数。',
@@ -315,12 +365,12 @@ export default {
       hide: '隐藏',
       envCmdLabel: '复制 Shell 命令',
       envCmdHint: '命令包含明文凭据。仅在可信终端执行，注意命令历史。',
-      verifyBtn: '测试连接与工具',
+      verifyBtn: '验证连接与工具',
       verifying: '正在测试连接…',
-      protocolLabel: '协商协议版本',
-      visibleToolsLabel: '该凭据实际可见工具（{count}）',
+      protocolLabel: '已连接 · 协议',
+      visibleToolsLabel: '可用工具（{count}）',
       verifyNoTools: '握手成功，但当前授权下暂无可见工具。',
-      savedBtn: '已保存，关闭并清除凭据'
+      savedBtn: '已保存，清除并关闭'
     },
     audit: {
       title: '调用审计记录',
@@ -334,8 +384,8 @@ export default {
       manualClientPlaceholder: '输入已删除或历史客户端 ID（如 cli_...）',
       serviceIdLabel: '服务 ID',
       serviceIdPlaceholder: '如 12',
-      operationIdLabel: '操作 / 回执 ID',
-      operationIdPlaceholder: 'operation_id / receipt_id',
+      operationIdLabel: '操作或回执 ID',
+      operationIdPlaceholder: 'op_… / rcpt_…',
       actionLabel: '操作类型',
       allActions: '全部操作',
       adminActions: {
@@ -367,25 +417,30 @@ export default {
         rate_limited: '触发限流',
         failed: '执行失败',
         unavailable: '服务不可用',
-        result_unknown: '结果未知'
+        result_unknown: '结果未知',
+        sent: '已发送',
+        synced: '已同步',
+        muted: '已静默',
+        active: '运行中',
+        delivery_failed: '投递失败'
       },
       timeRangeLabel: '时间范围',
       timePresets: {
-        all: '全部时间',
-        h1: '近 1 小时',
-        h24: '近 24 小时',
-        d7: '近 7 天',
+        all: '全部',
+        h1: '1 小时',
+        h24: '24 小时',
+        d7: '7 天',
         custom: '自定义'
       },
       fromLabel: '开始时间',
       toLabel: '结束时间',
       searchBtn: '查询',
-      resetBtn: '重置筛选',
+      resetBtn: '重置',
       totalResults: '共 {total} 条记录',
       pageInfo: '第 {page} / {totalPages} 页',
       prev: '上一页',
       next: '下一页',
-      empty: '暂无匹配的 MCP 审计记录。',
+      empty: '暂无匹配的调用记录。',
       viewDetail: '查看详情',
       restoreShort: '服务历史与恢复',
       detailTitle: '调用记录详情',
@@ -401,13 +456,13 @@ export default {
         service: '关联服务'
       },
       traceTitle: '操作追踪',
-      receiptId: '回执 ID (Receipt)',
-      operationId: '操作 ID (Operation)',
-      sourceReceiptId: '源回执 ID (Source Receipt)',
+      receiptId: '回执 ID',
+      operationId: '操作 ID',
+      sourceReceiptId: '源回执 ID',
       fieldsTitle: '涉及修改字段',
       diffTitle: '变更前后对比',
-      before: '变更前 (Before)',
-      after: '变更后 (After)',
+      before: '变更前',
+      after: '变更后',
       noDiff: '本次调用无配置变更前后快照。',
       restoreLink: '服务 #{id} 版本历史'
     }

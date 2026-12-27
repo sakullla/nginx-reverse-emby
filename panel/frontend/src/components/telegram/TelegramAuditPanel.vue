@@ -14,7 +14,7 @@
           />
           <BaseButton
             type="submit"
-            variant="secondary"
+            variant="ghost"
             size="sm"
             :aria-label="t('telegramCenter.audit.searchBtn')"
             :loading="loading"
@@ -32,60 +32,22 @@
           >
             <span class="i-ph-funnel" aria-hidden="true"></span>
             {{ t('telegramCenter.audit.filters') }}
-            <span v-if="filterCount">({{ filterCount }})</span>
           </BaseButton>
         </div>
         <div v-show="showFilters" class="tg-audit__filter-grid">
-          <div class="tg-audit__field">
-            <label class="tg-audit__label">{{ t('telegramCenter.audit.botLabel') }}</label>
-            <BaseSelect
-              :model-value="filters.bot_id || ''"
-              :options="botOptions"
-              size="sm"
-              :aria-label="t('telegramCenter.audit.botLabel')"
-              data-testid="telegram-audit-bot-select"
-              @update:model-value="updateFilter('bot_id', $event)"
-            />
-          </div>
-
-          <div class="tg-audit__field">
-            <label class="tg-audit__label">{{ t('telegramCenter.audit.actionLabel') }}</label>
-            <BaseSelect
-              :model-value="filters.action || ''"
-              :options="actionOptions"
-              size="sm"
-              :aria-label="t('telegramCenter.audit.actionLabel')"
-              data-testid="telegram-audit-action-select"
-              @update:model-value="updateFilter('action', $event)"
-            />
-          </div>
-
-          <div class="tg-audit__field">
-            <label class="tg-audit__label">{{ t('telegramCenter.audit.resultLabel') }}</label>
-            <BaseSelect
-              :model-value="filters.result || ''"
-              :options="resultOptions"
-              size="sm"
-              :aria-label="t('telegramCenter.audit.resultLabel')"
-              data-testid="telegram-audit-result-select"
-              @update:model-value="updateFilter('result', $event)"
-            />
-          </div>
-
-          <div class="tg-audit__field">
-            <label class="tg-audit__label">{{ t('telegramCenter.audit.timeRangeLabel') }}</label>
-            <BaseSelect
-              :model-value="filters.timeRange || ''"
-              :options="timePresetOptions"
-              size="sm"
-              :aria-label="t('telegramCenter.audit.timeRangeLabel')"
-              data-testid="telegram-audit-time-presets"
-              @update:model-value="updateFilter('timeRange', $event)"
-            />
-          </div>
+          <BaseSelect
+            v-for="field in filterFields"
+            :key="field.key"
+            :model-value="filters[field.key] || ''"
+            :options="field.options"
+            size="sm"
+            :aria-label="field.label"
+            :data-testid="'telegram-audit-' + field.testId"
+            @update:model-value="updateFilter(field.key, $event)"
+          />
         </div>
-        <div v-if="filterCount || filters.q" class="tg-audit__chosen">
-          <span>{{ appliedLabels.join(' · ') }}</span>
+        <div v-if="appliedLabels.length || filters.q" class="tg-audit__chosen">
+          <span>{{ showFilters ? '' : appliedLabels.join(' · ') }}</span>
           <BaseButton type="button" size="sm" variant="ghost" @click="$emit('reset')">
             {{ t('telegramCenter.audit.resetBtn') }}
           </BaseButton>
@@ -132,17 +94,17 @@
           data-testid="telegram-audit-row"
         >
           <summary>
-            <span class="tg-audit__row-head">
-              <strong>{{ auditActionLabel(item.action, t) }}</strong>
-              <span :data-tone="auditResultTone(item.result)">{{ auditResultLabel(item.result, t) }}</span>
-              <time>{{ formatTelegramDateTime(item.created_at, locale) }}</time>
+            <strong>{{ auditEventTitle(item, t) }}</strong>
+            <span class="tg-audit__row-meta">{{ auditContext(item) }}</span>
+            <span class="tg-audit__result" :data-tone="auditResultTone(item.result)">
+              <template v-if="item.action !== 'telegram.bot.confirm_cancelled' || auditResultTone(item.result) !== 'success'">
+                {{ auditResultLabel(item.result, t) }}
+              </template>
             </span>
-            <span class="tg-audit__row-meta">
-              {{ [botMap.get(item.target_id)?.name || item.target_id, item.actor_id, item.error_class].filter(Boolean).join(' · ') }}
-            </span>
+            <time :datetime="item.created_at">{{ formatTelegramDateTime(item.created_at, locale) }}</time>
             <span class="i-ph-caret-down" aria-hidden="true"></span>
           </summary>
-          <code>{{ item.action }}</code>
+          <code>{{ [item.action, item.actor_id, item.error_class].filter(Boolean).join(' · ') }}</code>
           <span v-if="item.metadata">{{ summarizeAuditMetadata(item.metadata) }}</span>
         </details>
       </div>
@@ -165,6 +127,7 @@ import { useI18n } from '../../i18n'
 import {
   AUDIT_TIME_PRESETS,
   auditActionLabel,
+  auditEventTitle,
   auditResultLabel,
   auditResultTone,
   formatTelegramDateTime,
@@ -193,6 +156,14 @@ const botMap = computed(() => {
   }
   return map
 })
+
+function auditContext(item) {
+  const nodeTarget = item.target_kind === 'agent' || item.target_kind === 'node'
+  const bot = nodeTarget ? '' : botMap.value.get(item.target_id)?.name || item.target_id
+  const nodeId = nodeTarget ? item.target_id : item.metadata?.agent_id
+  const name = String(item.agent_name || item.metadata?.agent_name || '').trim()
+  return [bot, name !== nodeId ? name : ''].filter(Boolean).join(' · ')
+}
 
 const botOptions = computed(() => [
   { value: '', label: t('telegramCenter.audit.allBots') },
@@ -225,15 +196,16 @@ const timePresetOptions = computed(() =>
 )
 
 const showFilters = ref(false)
-const appliedLabels = computed(() => [
-  ['bot_id', botOptions.value],
-  ['action', actionOptions.value],
-  ['result', resultOptions.value],
-  ['timeRange', timePresetOptions.value]
-].filter(([key]) => props.filters[key]).map(([key, options]) =>
-  options.find(option => option.value === props.filters[key])?.label || props.filters[key]
-))
-const filterCount = computed(() => appliedLabels.value.length)
+const filterFields = computed(() => [
+  { key: 'bot_id', options: botOptions.value, label: t('telegramCenter.audit.botLabel'), testId: 'bot-select' },
+  { key: 'action', options: actionOptions.value, label: t('telegramCenter.audit.actionLabel'), testId: 'action-select' },
+  { key: 'result', options: resultOptions.value, label: t('telegramCenter.audit.resultLabel'), testId: 'result-select' },
+  { key: 'timeRange', options: timePresetOptions.value, label: t('telegramCenter.audit.timeRangeLabel'), testId: 'time-presets' }
+])
+const appliedLabels = computed(() => filterFields.value
+  .filter(({ key }) => props.filters[key])
+  .map(({ key, options }) => options.find(option => option.value === props.filters[key])?.label || props.filters[key])
+)
 
 function updateFilter(key, value) {
   const next = { ...props.filters, [key]: value }
@@ -267,8 +239,6 @@ function submitSearch() {
   gap: var(--space-3);
 }
 
-.tg-audit__field { display: grid; gap: var(--space-1); min-width: 0; }
-.tg-audit__label,
 .tg-audit__bar,
 .tg-audit__row-meta,
 .tg-audit__empty,
@@ -282,8 +252,7 @@ function submitSearch() {
 
 .tg-audit__bar,
 .tg-audit__chosen,
-.tg-audit__pager,
-.tg-audit__row-head {
+.tg-audit__pager {
   display: flex;
   align-items: center;
   gap: var(--space-1) var(--space-2);
@@ -292,35 +261,39 @@ function submitSearch() {
 
 .tg-audit__bar,
 .tg-audit__chosen { justify-content: space-between; }
-.tg-audit__row { border-top: 1px solid var(--color-border-subtle); }
 .tg-audit__row summary {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 7em 13em auto;
   align-items: center;
-  gap: var(--space-1) var(--space-2);
-  padding: var(--space-3) 0;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--control-height-md);
+  padding-block: var(--space-2);
   list-style: none;
   cursor: pointer;
 }
 
 .tg-audit__row summary::-webkit-details-marker { display: none; }
-.tg-audit__row summary > :last-child { grid-column: 2; grid-row: 1 / 3; }
+.tg-audit__row summary > :last-child { color: var(--color-text-muted); }
 .tg-audit__row[open] summary > :last-child { transform: rotate(180deg); }
 .tg-audit__row[open] { padding-bottom: var(--space-3); }
-.tg-audit__row code { display: block; }
-.tg-audit__row-head strong { font-size: var(--text-sm); font-weight: var(--font-medium); color: var(--color-text-primary); }
-.tg-audit__row summary:hover strong { color: var(--color-primary); }
-.tg-audit__row-head time { margin-inline-start: auto; }
+.tg-audit__row code { display: block; margin-bottom: var(--space-1); }
+.tg-audit__row strong { font-size: var(--text-sm); font-weight: var(--font-medium); color: var(--color-text-primary); }
+.tg-audit__row summary:hover strong, .tg-audit__row[open] strong { color: var(--color-primary); }
+.tg-audit__row time { justify-self: end; font-variant-numeric: tabular-nums; }
 [data-tone="danger"] { color: var(--color-danger-text); }
 [data-tone="warning"] { color: var(--color-warning-text); }
-[data-tone="success"] { color: var(--color-success-text); }
+[data-tone="success"] { color: var(--color-text-muted); }
 
-@container telegram (max-width: 655px) {
+@container telegram (max-width: 705px) {
   .tg-audit__filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tg-audit__row summary { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 var(--space-2); }
+  .tg-audit__row-meta { grid-column: 1; grid-row: 2; }
+  .tg-audit__result { grid-column: 2; grid-row: 1; justify-self: end; }
+  .tg-audit__row time { grid-column: 2; grid-row: 2; }
+  .tg-audit__row summary > :last-child { grid-column: 3; grid-row: 1 / 3; }
 }
 
-@container telegram (max-width: 395px) {
-  .tg-audit__row-head time { flex-basis: 100%; }
+@container telegram (max-width: 480px) {
   .tg-search { gap: var(--space-1); }
   .tg-search > .btn { padding-inline: var(--space-2); }
 }

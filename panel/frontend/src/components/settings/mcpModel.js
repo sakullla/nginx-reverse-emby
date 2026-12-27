@@ -1,20 +1,9 @@
 import { t as i18nTranslate } from '../../i18n'
 import mcpCenterEn from '../../i18n/locales/modules/mcpCenter.en-US.js'
 import mcpCenterZh from '../../i18n/locales/modules/mcpCenter.zh-CN.js'
+import { SERVICE_ACTIONS, OPS_ACTIONS, TOOL_NAMES, MODERN_VERSION, LEGACY_VERSIONS } from '../mcp/catalog'
 
-export const ACTION_KEYS = Object.freeze([
-  'read',
-  'logs',
-  'diagnose',
-  'preview',
-  'create',
-  'update',
-  'enable',
-  'disable',
-  'retry',
-  'cutover',
-  'restore'
-])
+export { ACTION_KEYS, SERVICE_ACTIONS, OPS_ACTIONS } from '../mcp/catalog'
 
 export const READ_ONLY_ACTIONS = new Set(['read', 'logs'])
 export const NON_WRITE_ACTIONS = new Set(['read', 'logs', 'diagnose', 'preview'])
@@ -30,6 +19,10 @@ export const AUDIT_STATUS_KEYS = Object.freeze([
   'replayed',
   'issued',
   'completed',
+  'sent',
+  'synced',
+  'muted',
+  'active',
   'enabled',
   'disabled',
   'revoked',
@@ -38,6 +31,7 @@ export const AUDIT_STATUS_KEYS = Object.freeze([
   'conflict',
   'rate_limited',
   'failed',
+  'delivery_failed',
   'unavailable',
   'result_unknown'
 ])
@@ -54,6 +48,8 @@ export const AUDIT_ADMIN_ACTION_KEYS = Object.freeze([
 
 const AUDIT_SUCCESS_STATUSES = new Set([
   'ok',
+  'sent',
+  'synced',
   'saved',
   'accepted',
   'committed',
@@ -69,6 +65,7 @@ const AUDIT_SUCCESS_STATUSES = new Set([
 ])
 
 const AUDIT_WARNING_STATUSES = new Set([
+  'muted',
   'disabled',
   'revoked',
   'pending',
@@ -77,6 +74,7 @@ const AUDIT_WARNING_STATUSES = new Set([
 ])
 
 const AUDIT_DANGER_STATUSES = new Set([
+  'delivery_failed',
   'permission_denied',
   'invalid_arguments',
   'conflict',
@@ -110,39 +108,6 @@ export const WIZARD_CLIENTS = Object.freeze([
   { id: 'generic-http', i18nKey: 'genericHttp' }
 ])
 
-export const PROMPT_STARTER_IDS = Object.freeze([
-  'inspectHealth',
-  'inspectNotifications',
-  'diagnoseBackend',
-  'safeChange'
-])
-
-export const DEFAULT_TOOL_CATALOG = Object.freeze([
-  { name: 'alert_channels_list', action: 'read', write: false, network: false },
-  { name: 'alerts_list', action: 'read', write: false, network: false },
-  { name: 'certificates_list', action: 'read', write: false, network: false },
-  { name: 'cutover_cancel', action: 'cutover', write: true, network: true },
-  { name: 'cutover_complete', action: 'cutover', write: true, network: true },
-  { name: 'diagnosis_get', action: 'diagnose', write: false, network: false },
-  { name: 'nodes_list', action: 'read', write: false, network: false },
-  { name: 'operation_get', action: 'read', write: false, network: false },
-  { name: 'service_create', action: 'create', write: true, network: true },
-  { name: 'service_diagnose', action: 'diagnose', write: false, network: true },
-  { name: 'service_disable', action: 'disable', write: true, network: true },
-  { name: 'service_enable', action: 'enable', write: true, network: true },
-  { name: 'service_get', action: 'read', write: false, network: false },
-  { name: 'service_history', action: 'read', write: false, network: false },
-  { name: 'service_logs', action: 'logs', write: false, network: false },
-  { name: 'service_migrate', action: 'cutover', write: true, network: true },
-  { name: 'service_preview', action: 'preview', write: false, network: false },
-  { name: 'service_restore', action: 'restore', write: true, network: true },
-  { name: 'service_retry', action: 'retry', write: true, network: true },
-  { name: 'service_update', action: 'update', write: true, network: true },
-  { name: 'services_list', action: 'read', write: false, network: false },
-  { name: 'telegram_bot_test', action: 'diagnose', write: false, network: true },
-  { name: 'telegram_bots_list', action: 'read', write: false, network: false }
-])
-
 export function isLoopbackHost(hostname) {
   return ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(String(hostname || '').toLowerCase())
 }
@@ -150,6 +115,20 @@ export function isLoopbackHost(hostname) {
 export function isSecureOrigin(loc = typeof location !== 'undefined' ? location : null) {
   if (!loc) return true
   return loc.protocol === 'https:' || isLoopbackHost(loc.hostname)
+}
+
+export function isInactiveClient(client, now) {
+  return Boolean(client.revoked_at || (client.expires_at && !(Date.parse(client.expires_at) > now)))
+}
+
+// IDs disambiguate repeated client names without crowding every option.
+export function clientChoices(clients) {
+  const counts = new Map()
+  for (const client of clients) counts.set(client.name, (counts.get(client.name) || 0) + 1)
+  return clients.map(({ id, name }) => ({
+    value: id,
+    label: name && counts.get(name) > 1 ? name + ' · ' + id : name || id
+  }))
 }
 
 export function splitList(value) {
@@ -164,10 +143,10 @@ export function localTime(iso) {
   return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-export function grantDraft(grant, allowed = ACTION_KEYS) {
+export function grantDraft(grant, allowed = SERVICE_ACTIONS) {
   return {
     name: grant?.name || '',
-    actions: [...(grant?.actions || allowed)],
+    actions: grant ? [...(grant.actions || [])] : allowed.filter(id => SERVICE_ACTIONS.includes(id)),
     resource_scope: grant ? grant.resource_scope : 'all',
     service_ids: (grant?.service_ids || []).map(String),
     agent_ids: [...(grant?.agent_ids || [])],
@@ -237,10 +216,17 @@ function resolveValidationMessage(key, params, translatorOrEn) {
 
 export function grantProblem(g, existingClient, customExpiry = false) {
   if (!g.name) return { field: 'name', key: 'nameRequired' }
+  if (/\p{Cc}/u.test(g.name) || new TextEncoder().encode(g.name).length > 128) {
+    return { field: 'name', key: 'nameInvalid' }
+  }
   if (!g.actions.length) return { field: 'actions', key: 'actionRequired' }
   if (!['selected', 'all'].includes(g.resource_scope)) return { field: 'scope', key: 'scopeRequired' }
   if (g.resource_scope === 'selected' && !g.service_ids.length && !g.agent_ids.length) {
     return { field: 'service_ids', key: 'scopeRequired' }
+  }
+  if (g.actions.some(id => OPS_ACTIONS.includes(id))) {
+    if (g.resource_scope !== 'all') return { field: 'scope', key: 'opsScope' }
+    if (!g.actions.includes('read') || !g.actions.includes('preview')) return { field: 'actions', key: 'opsDependencies' }
   }
   if (g.service_ids.some(id => !Number.isSafeInteger(id) || id < 1)) return { field: 'service_ids', key: 'serviceIdsPositive' }
   if (g.service_ids.length && g.actions.includes('create')) return { field: 'actions', key: 'pinnedCreate' }
@@ -259,30 +245,49 @@ export function validateGrant(g, translatorOrEn, existingClient = null) {
   return issue ? resolveValidationMessage(issue.key, null, translatorOrEn) : ''
 }
 
-export function classifyToolCategory(tool) {
-  if (tool?.write) return 'mutations'
-  if (tool?.network || tool?.action === 'diagnose' || tool?.action === 'preview') return 'diagnostics'
-  return 'readonly'
-}
-
-export function toolCatalogList(settings) {
-  const source = Array.isArray(settings?.tools) && settings.tools.length
-    ? settings.tools
-    : DEFAULT_TOOL_CATALOG
-  return source.map((tool) => ({
-    name: tool.name,
-    action: tool.action,
-    write: Boolean(tool.write),
-    network: Boolean(tool.network),
-    description: tool.description || '',
-    category: classifyToolCategory(tool)
-  }))
+export function toolCatalogList(settings, client = null) {
+  if (!Array.isArray(settings?.tools)) return []
+  const site = !client || client.resource_scope === 'all'
+  const pinned = Boolean(client?.service_ids?.length)
+  const allowed = new Set((settings.actions || []).filter(action =>
+    !client || client.effective_actions?.includes(action)
+  ))
+  const ownWrites = SERVICE_ACTIONS.some(action => allowed.has(action) && !NON_WRITE_ACTIONS.has(action))
+  const permitted = action => allowed.has(action) &&
+    (!OPS_ACTIONS.includes(action) || (site && allowed.has('read') && allowed.has('preview')))
+  return TOOL_NAMES.flatMap(name => {
+    const tool = settings.tools.find(item => item.name === name)
+    if (!tool || (name === 'preview' && !allowed.has('preview'))) return []
+    const operations = (tool.operations || []).filter(op => {
+      if (!permitted(op.action)) return false
+      if (name === 'notifications' && op.name !== 'alerts') return site
+      if (name === 'diagnose' && op.name === 'telegram') return site
+      if (name === 'preview' && op.name === 'service_create' && pinned) return false
+      return true
+    })
+    const actions = (tool.actions || []).filter(action => permitted(action) &&
+      (!tool.operations?.length || operations.some(op => op.action === action)))
+    if (!actions.length && !(name === 'operation_get' && ownWrites)) return []
+    if (!operations.length && name !== 'ops_overview' && name !== 'operation_get') return []
+    const category = tool.write ? 'mutations' : (name === 'diagnose' || name === 'preview' ? 'diagnostics' : 'readonly')
+    return [{ ...tool, actions, operations, category }]
+  })
 }
 
 export function mcpTemplate(endpoint) {
   return `[mcp_servers.nre]
 url = ${JSON.stringify(endpoint)}
 bearer_token_env_var = "NRE_MCP_TOKEN"`
+}
+
+const CLIENT_INFO = { name: 'nre-panel', version: '1' }
+
+function requestMeta() {
+  return {
+    'io.modelcontextprotocol/protocolVersion': MODERN_VERSION,
+    'io.modelcontextprotocol/clientInfo': CLIENT_INFO,
+    'io.modelcontextprotocol/clientCapabilities': {}
+  }
 }
 
 // Config templates ALWAYS reference the NRE_MCP_TOKEN env var and NEVER embed a plaintext secret.
@@ -369,8 +374,9 @@ export function buildClientConfig(clientId, endpoint) {
   -H "Authorization: Bearer \${NRE_MCP_TOKEN}" \\
   -H "Content-Type: application/json" \\
   -H "Accept: application/json, text/event-stream" \\
-  -H "MCP-Protocol-Version: 2025-11-25" \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"custom-client","version":"1.0"}}}'`
+  -H "MCP-Protocol-Version: ${MODERN_VERSION}" \\
+  -H "MCP-Method: server/discover" \\
+  -d '${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: { _meta: requestMeta() } })}'`
     case 'codex':
     default:
       return mcpTemplate(endpoint)
@@ -385,10 +391,19 @@ export function buildEnvExportCommand(token) {
 // Keep MCP independent of panel interceptors, sessions and cookies. A challenge
 // proves routing only. Credentials are used solely for an explicit tool check.
 export async function checkMcp(secret, signal) {
-  const call = async (id, method, params, version) => {
+  let requestId = 0
+  function protocolError() {
+    return Object.assign(new Error(), { protocol: true })
+  }
+  const call = async (method, params, version) => {
+    const id = method === 'notifications/initialized' ? undefined : ++requestId
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
     if (secret) headers.Authorization = 'Bearer ' + secret
     if (version) headers['MCP-Protocol-Version'] = version
+    if (version === MODERN_VERSION) {
+      headers['MCP-Method'] = method
+      params = { ...params, _meta: requestMeta() }
+    }
     const res = await fetch('/mcp', {
       method: 'POST',
       credentials: 'omit',
@@ -398,16 +413,55 @@ export async function checkMcp(secret, signal) {
       headers,
       body: JSON.stringify({ jsonrpc: '2.0', id, method, params })
     })
-    if (!secret && res.status === 401 && /^Bearer/i.test(res.headers.get('WWW-Authenticate') || '')) return { reachable: true }
-    if (!res.ok || !secret) throw Object.assign(new Error(), { status: res.status })
+    if (!secret && res.status === 401 && /^Bearer\b/i.test(res.headers.get('WWW-Authenticate') || '')) return { reachable: true }
+    const discovery = method === 'server/discover'
+    if (!secret || (!res.ok && !(discovery && res.status === 400))) {
+      throw Object.assign(new Error(), { status: res.status })
+    }
     if (!id) return
-    const data = await res.json()
-    if (!data.result || data.id !== id) throw Object.assign(new Error(), { protocol: true })
+    // Earlier Go SDKs can reject an unknown protocol header before parsing JSON-RPC.
+    if (discovery && res.status === 400 && res.headers?.get('Content-Type')?.startsWith('text/plain')) {
+      if (/^(Bad Request: )?Unsupported protocol version\b/i.test(await res.text())) return null
+      throw protocolError()
+    }
+    const data = await res.json().catch(() => { throw protocolError() })
+    if (data?.id !== id || data.jsonrpc !== '2.0') throw protocolError()
+    if (discovery && data.error?.code === -32601) return null
+    if (discovery && data.error?.code === -32022) {
+      const supported = data.error.data?.supported
+      if (Array.isArray(supported) && !supported.includes(MODERN_VERSION) && supported.some(v => LEGACY_VERSIONS.includes(v))) return null
+    }
+    if (!res.ok || !data.result || data.error) throw protocolError()
     return data.result
   }
-  const init = await call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'nre-panel', version: '1' } })
-  if (!secret) return init
-  await call(undefined, 'notifications/initialized', {}, init.protocolVersion)
-  const result = await call(2, 'tools/list', {}, init.protocolVersion)
-  return { version: init.protocolVersion, tools: result.tools.map((tool) => tool.name) }
+
+  const discovery = await call('server/discover', {}, MODERN_VERSION)
+  if (!secret) return discovery
+  let version = MODERN_VERSION
+  const supported = discovery?.supportedVersions
+  if (discovery && !Array.isArray(supported)) throw protocolError()
+  if (!supported?.includes(MODERN_VERSION)) {
+    if (supported && !supported.some(v => LEGACY_VERSIONS.includes(v))) throw protocolError()
+    const init = await call('initialize', { protocolVersion: LEGACY_VERSIONS[0], capabilities: {}, clientInfo: CLIENT_INFO })
+    if (!LEGACY_VERSIONS.includes(init.protocolVersion)) throw protocolError()
+    version = init.protocolVersion
+    await call('notifications/initialized', {}, version)
+  }
+
+  const tools = []
+  const cursors = new Set()
+  let cursor
+  do {
+    const page = await call('tools/list', { cursor }, version)
+    if (!Array.isArray(page.tools) || page.tools.some(tool => typeof tool?.name !== 'string')) throw protocolError()
+    for (const tool of page.tools) {
+      const operations = tool.inputSchema?.properties?.operation?.enum ?? []
+      if (!Array.isArray(operations) || operations.some(op => typeof op !== 'string')) throw protocolError()
+      tools.push({ name: tool.name, operations })
+    }
+    cursor = page.nextCursor
+    if (cursor && (typeof cursor !== 'string' || cursors.has(cursor))) throw protocolError()
+    cursors.add(cursor)
+  } while (cursor)
+  return { version, tools }
 }

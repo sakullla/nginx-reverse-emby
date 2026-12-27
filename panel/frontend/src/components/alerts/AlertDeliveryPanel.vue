@@ -5,9 +5,6 @@
     :aria-label="t('settings.alerts.historyTitle')"
     data-testid="alert-deliveries-section"
   >
-    <component :is="embedded ? 'h3' : 'h2'" v-if="showHeading" class="delivery-title">
-      {{ t('settings.alerts.historyTitle') }}
-    </component>
     <FilterToolbar
       compact
       :search="searchQuery"
@@ -128,24 +125,22 @@
 
     <ul v-else-if="deliveries.length" class="delivery-list" :aria-busy="loading">
       <li
-        v-for="item in deliveries"
+        v-for="{ item, title, headline } in rows"
         :key="item.id"
         class="alert-delivery-row"
         :class="{ 'alert-delivery-row--failed': item.status === 'failed' }"
         data-testid="alert-delivery-row"
         @click="inspect($event, item)"
       >
-        <span class="delivery-state" :data-tone="deliveryStatusTone(item.status)">
-          {{ deliveryStatusLabel(item.status, t) }}
-        </span>
-        <div class="delivery-main">
+        <div class="delivery-main" :class="{ 'delivery-main--linked': headline !== title }">
           <button
             type="button"
             class="delivery-inspect"
             aria-haspopup="dialog"
-            :title="item.title || eventLabel(item.event_type, t)"
+            :title="title"
+            :aria-label="title"
             @click.stop="inspect($event, item)"
-          >{{ item.title || eventLabel(item.event_type, t) }}</button>
+          >{{ headline }}</button>
           <div v-if="item.affected_services?.length" class="delivery-services" data-testid="delivery-row-services">
             <component
               :is="hasRouter ? RouterLink : 'a'"
@@ -162,9 +157,14 @@
           </div>
         </div>
         <div class="delivery-meta">
-          <span>{{ item.channel_name || item.channel_id }}</span>
-          <time :datetime="item.created_at">{{ formatDateTime(item.created_at, locale) }}</time>
+          <span :title="item.channel_name || item.channel_id">{{ item.channel_name || item.channel_id }}</span>
+          <time :datetime="item.created_at" :title="formatDateTime(item.created_at, locale)">
+            {{ formatDeliveryTime(item.created_at, locale) }}
+          </time>
         </div>
+        <span class="delivery-state" :data-tone="deliveryStatusTone(item.status)">
+          {{ deliveryStatusLabel(item.status, t) }}
+        </span>
         <BaseButton
           v-if="item.status === 'failed'"
           class="delivery-retry"
@@ -212,14 +212,14 @@ import {
   TIME_RANGE_PRESETS,
   deliveryStatusLabel,
   deliveryStatusTone,
+  deliveryTitle,
   eventLabel,
-  formatDateTime
+  formatDateTime,
+  formatDeliveryTime
 } from './alertModel'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
-  embedded: { type: Boolean, default: true },
-  showHeading: Boolean,
   sending: Boolean,
   deliveries: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
@@ -260,6 +260,15 @@ const emit = defineEmits([
 ])
 
 const { locale, t } = useI18n()
+const rows = computed(() => props.deliveries.map(item => {
+  const title = deliveryTitle(item, t)
+  const services = item.affected_services
+  const name = services?.length === 1 && services[0].name
+  // Keep the event button and the service link separate keyboard targets.
+  const prefix = name && title.endsWith(name) ? title.slice(0, -name.length).trimEnd() : ''
+  const headline = /[:：]$/.test(prefix) ? prefix : title
+  return { item, title, headline }
+}))
 const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
 
@@ -326,13 +335,6 @@ function changePage(page) {
   scroll-margin-top: 4.5rem;
 }
 
-.delivery-title {
-  margin: 0;
-  font-weight: var(--font-semibold);
-  font-size: var(--text-base);
-  color: var(--color-text-primary);
-}
-
 .delivery-refresh { width: var(--control-height-md); padding-inline: 0; }
 .delivery-filter {
   min-width: 0;
@@ -358,8 +360,6 @@ function changePage(page) {
   margin: 0;
   padding: 0;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  box-shadow: none;
   border-radius: var(--radius-card);
   list-style: none;
   min-width: 0;
@@ -367,11 +367,13 @@ function changePage(page) {
 
 .alert-delivery-row {
   display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr) minmax(10rem, 23%) 7.25rem;
-  grid-template-areas: "state main meta retry";
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr) minmax(9rem, 25%) minmax(4rem, auto) 5.75rem;
+  grid-template-areas: "main meta state retry";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3-5) var(--space-4);
+  padding: var(--space-3-5) var(--space-5);
+  min-height: 4rem;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
@@ -382,13 +384,16 @@ function changePage(page) {
 .alert-delivery-row:first-child { border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .alert-delivery-row:last-child { border-radius: 0 0 var(--radius-card) var(--radius-card); }
 .alert-delivery-row:hover { background: var(--color-bg-subtle); }
-.alert-delivery-row + .alert-delivery-row { border-top: 1px solid var(--color-border-subtle); }
-.delivery-state { grid-area: state; color: var(--color-text-secondary); font-size: var(--text-xs); }
-.delivery-state[data-tone="danger"] { color: var(--color-danger); font-weight: var(--font-semibold); }
-.delivery-state[data-tone="warning"] { color: var(--color-warning); }
+.alert-delivery-row:only-child { border-radius: var(--radius-card); }
+.delivery-state { grid-area: state; justify-self: end; color: var(--color-text-secondary); font-size: var(--text-xs); }
+.delivery-state[data-tone="danger"] { color: var(--color-danger-text); font-weight: var(--font-semibold); }
+.delivery-state[data-tone="warning"] { color: var(--color-warning-text); }
 .delivery-main, .delivery-meta { min-width: 0; display: grid; gap: var(--space-1); }
 .delivery-main { grid-area: main; }
-.delivery-meta { grid-area: meta; color: var(--color-text-secondary); }
+.delivery-main--linked { display: flex; align-items: baseline; flex-wrap: wrap; }
+.delivery-main--linked .delivery-services { max-width: 100%; font-size: inherit; }
+.delivery-main--linked .delivery-service { color: var(--color-primary); }
+.delivery-meta { grid-area: meta; color: var(--color-text-secondary); font-size: var(--text-xs); }
 .delivery-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-meta time { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-text-tertiary); }
 .delivery-inspect {
@@ -415,6 +420,7 @@ function changePage(page) {
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
+.delivery-inspect:hover { color: var(--color-primary); }
 
 .delivery-services {
   display: flex;
@@ -432,28 +438,34 @@ function changePage(page) {
   white-space: nowrap;
   text-overflow: ellipsis;
   max-width: 100%;
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
   text-decoration: none;
 }
-.delivery-service:hover { text-decoration: underline; }
-.delivery-retry { grid-area: retry; justify-self: end; white-space: nowrap; }
+.delivery-service:hover { color: var(--color-primary); text-decoration: underline; }
+.delivery-retry { grid-area: retry; justify-self: end; color: var(--color-primary); white-space: nowrap; }
+
+@container deliveries (width > 42rem) {
+  .alert-delivery-row:not(.alert-delivery-row--failed) .delivery-state { grid-column: state-start / -1; }
+}
 
 @container deliveries (max-width: 42rem) {
   .alert-delivery-row {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "main state" "meta retry";
     align-items: start;
-    gap: var(--space-2);
+    gap: var(--space-1-5) var(--space-2);
     padding: var(--space-3);
   }
-  .delivery-state { justify-self: end; }
+  .delivery-state { line-height: 1.75; }
   .delivery-meta { font-size: var(--text-xs); gap: 2px; align-self: center; }
-  .delivery-retry { min-height: 2.25rem; padding-inline: var(--space-2); }
+  .delivery-retry { min-height: 2.25rem; padding-inline: var(--space-1); margin-inline-end: calc(-1 * var(--space-1)); }
   .alert-delivery-row:not(.alert-delivery-row--failed) .delivery-meta {
     grid-column: 1 / -1;
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: var(--space-3);
   }
+  .delivery-services { gap: var(--space-1) var(--space-2); }
+  .delivery-meta, .delivery-service { color: var(--color-text-muted); }
 }
 
 @media (max-width: 850px) {

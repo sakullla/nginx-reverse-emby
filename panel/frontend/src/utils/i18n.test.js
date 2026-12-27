@@ -748,7 +748,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await flushPromises()
     await nextTick()
     expect(notifications.text()).toContain('Notification Center')
-    expect(notifications.text()).toContain('Delivery History')
+    expect(notifications.get('[role="tab"][aria-selected="true"]').text()).toBe('Deliveries')
     await notifications.get('[data-testid="delivery-menu"] button').trigger('click')
     expect(notifications.get('[data-menu-item="clear"]').text()).toContain('Clear History')
     expect(collectLeakedChinese(notifications.element)).toEqual([])
@@ -763,7 +763,9 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await flushPromises()
     await nextTick()
     expect(alerts.text()).toContain('Alert Notifications')
-    expect(alerts.text()).toContain('Delivery History')
+    expect(alerts.get('[role="tab"][aria-selected="true"]').text()).toBe('Channels')
+    await alerts.get('[role="tab"][data-value="deliveries"]').trigger('click')
+    await flushPromises()
     expect(collectLeakedChinese(alerts.element)).toEqual([])
 
     const deliveryRows = alerts.findAll('[data-testid="alert-delivery-row"]')
@@ -775,7 +777,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     expect(collectLeakedChinese(document.body)).toEqual([])
     alerts.unmount()
 
-    const clearAlerts = trackMount(SettingsAlerts)
+    const clearAlerts = trackMount(SettingsAlerts, { props: { initialView: 'deliveries' } })
     await flushPromises()
     await clearAlerts.get('[data-testid="delivery-menu"] button').trigger('click')
     await clearAlerts.get('[data-menu-item="clear"]').trigger('click')

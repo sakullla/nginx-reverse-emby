@@ -1,5 +1,9 @@
 export const DEFAULT_TELEGRAM_API_BASE = 'https://api.telegram.org'
 
+export function botChatUrl(username) {
+  return /^[a-z][a-z0-9_]{1,28}bot$/i.test(username || '') ? 'https://t.me/' + username : ''
+}
+
 export const AUDIT_TIME_PRESETS = Object.freeze([
   { value: '', key: 'timeAll', ms: 0 },
   { value: '1h', key: 'time1h', ms: 3600 * 1000 },
@@ -38,6 +42,23 @@ export function auditActionLabel(action, t) {
   return translated !== key ? translated : (action || '-')
 }
 
+function commandName(value) {
+  const command = String(value || '').trim().split(/\s+/, 1)[0]
+  return /^\/[a-z0-9_]{1,32}(?:@[a-z0-9_]{5,32})?$/i.test(command) ? command : ''
+}
+
+export function auditEventTitle(item, t) {
+  const label = auditActionLabel(item.action, t)
+  const metadata = item.metadata || {}
+  if (item.action === 'telegram.bot.command') return commandName(metadata.command) || label
+  const action = String(metadata.action || metadata.op || '').replace('.', '_')
+  if (!['svc_diag', 'svc_retry', 'svc_enable', 'svc_disable', 'mute_set', 'mute_clear', 'mcp_revoke'].includes(action)) {
+    return label
+  }
+  const operation = t('telegramCenter.audit.operations.' + action)
+  return item.action === 'telegram.bot.confirm_executed' ? operation : operation + ' · ' + label
+}
+
 export function auditResultLabel(result, t) {
   const normalized = String(result || '').toLowerCase()
   if (['allowed', 'ok'].includes(normalized)) return t('telegramCenter.audit.results.succeeded')
@@ -69,16 +90,22 @@ export function isValidHttpsUrl(raw) {
   if (!trimmed) return false
   try {
     const parsed = new URL(trimmed)
-    return parsed.protocol === 'https:' && Boolean(parsed.hostname)
+    return /^https:\/\/[^/]/i.test(trimmed) && Boolean(parsed.hostname) &&
+      !parsed.username && !parsed.password && !trimmed.includes('?') && !trimmed.includes('#')
   } catch {
     return false
   }
 }
 
+export function isValidWebhookSecret(value) {
+  const secret = String(value || '').trim()
+  return !secret || /^[A-Za-z0-9_-]{16,256}$/.test(secret)
+}
+
 export function buildWebhookEndpointPreview(webhookBaseUrl, botId = '') {
   const base = String(webhookBaseUrl || '').trim().replace(/\/+$/, '')
-  if (!base) return ''
-  const idPart = String(botId || '').trim() || '<bot-id>'
+  const idPart = String(botId || '').trim()
+  if (!idPart || !isValidHttpsUrl(base)) return ''
   return `${base}/panel-api/telegram/webhook/${idPart}`
 }
 
@@ -136,6 +163,9 @@ export function buildBotPayload(form, { editingBot = null, t } = {}) {
   if (token) secrets.bot_token = token
   const webhookSecret = String(form.secrets?.webhook_secret || '').trim()
   if (mode === 'webhook' && webhookSecret) {
+    if (!isValidWebhookSecret(webhookSecret)) {
+      return { error: translate('telegramCenter.drawer.webhookSecretHint'), payload: null }
+    }
     secrets.webhook_secret = webhookSecret
   }
   const proxyUrl = String(form.secrets?.proxy_url || '').trim()
@@ -200,6 +230,7 @@ export function validOperators(users) {
 
 export function createBindingFormState(binding = null) {
   return {
+    binding_version: binding?.version || '',
     chat_id: binding?.chat_id || '',
     chat_type: binding?.chat_type || 'private',
     chat_title: binding?.chat_title || '',
@@ -221,6 +252,7 @@ export function buildBindingPayload(form, { t } = {}) {
     return { error: translate('telegramCenter.bindings.usersRequired'), payload: null }
   }
   const payload = {
+    ...(form.binding_version ? { binding_version: form.binding_version } : {}),
     chat_id: chatId,
     chat_type: form.chat_type || 'private',
     chat_title: String(form.chat_title || '').trim(),
@@ -238,7 +270,8 @@ export function summarizeAuditMetadata(metadata) {
   for (const key of keys) {
     const value = metadata[key]
     if (value == null || value === '' || typeof value === 'object') continue
-    const display = key === 'command' ? String(value).trim().split(/\s+/)[0] : value
+    const display = key === 'command' ? commandName(value) : value
+    if (display === '') continue
     parts.push(key + '=' + display)
   }
   return parts.join(' · ')

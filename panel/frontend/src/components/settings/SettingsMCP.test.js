@@ -3,10 +3,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import SettingsMCP from './SettingsMCP.vue'
+import { tools as DEFAULT_TOOL_CATALOG } from '../../api/devMocks/areas/mcp'
 import {
   AUDIT_ADMIN_ACTION_KEYS,
   AUDIT_STATUS_KEYS,
-  DEFAULT_TOOL_CATALOG,
+  OPS_ACTIONS,
   WIZARD_CLIENTS,
   auditStatusTone,
   buildClientConfig,
@@ -16,6 +17,7 @@ import {
   grantInput,
   isGrantNarrowing,
   mcpTemplate,
+  toolCatalogList,
   validateGrant
 } from './mcpModel'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
@@ -152,14 +154,18 @@ describe('MCP access', () => {
     })
 
     const fetchMock = vi.fn(async (_, options) => {
-      const { id } = JSON.parse(options.body)
+      const { id, method } = JSON.parse(options.body)
+      if (method === 'server/discover') {
+        return { ok: true, json: async () => ({ jsonrpc: '2.0', id, error: { code: -32601 } }) }
+      }
       return {
         ok: true,
         json: async () => ({
+          jsonrpc: '2.0',
           id,
-          result: id === 1
+          result: method === 'initialize'
             ? { protocolVersion: '2025-11-25' }
-            : { tools: [{ name: 'services_list' }, { name: 'alerts_list' }, { name: 'nodes_list' }] }
+            : { tools: [{ name: 'services' }, { name: 'notifications', inputSchema: { properties: { operation: { enum: ['alerts'] } } } }] }
         })
       }
     })
@@ -202,21 +208,24 @@ describe('MCP access', () => {
     await flushPromises()
     const verifyText = document.querySelector('[data-testid="mcp-verify-result"]').textContent
     expect(verifyText).toContain('2025-11-25')
-    expect(verifyText).toContain('alerts_list')
-    expect(verifyText).toContain('nodes_list')
+    expect(verifyText).toContain('notifications')
+    expect(verifyText).toContain('operation = alerts')
+    expect(verifyText).not.toContain('channels')
+    expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body).method))
+      .toEqual(['server/discover', 'initialize', 'notifications/initialized', 'tools/list'])
 
     document.querySelector('[data-testid="mcp-forget"]').click()
     await flushPromises()
     expect(document.body.textContent).not.toContain('fake-value-for-this-test')
 
-    await wrapper.get('[data-testid="mcp-client-menu"] button').trigger('click')
-    document.querySelector('[data-testid="base-action-menu-item-revoke"]').click()
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-revoke"]').trigger('click')
     await flushPromises()
     expect(client.revoked_at).toBeUndefined()
     document.querySelector('[data-test="confirm-dialog-confirm"]').click()
     await flushPromises()
     expect(client.revoked_at).toBeTruthy()
-    expect(wrapper.find('[data-testid="mcp-client-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mcp-revoke"]').exists()).toBe(false)
   })
 
   it('supports client setup, catalog filtering, multi-select across searches and resource restrictions', async () => {
@@ -258,29 +267,40 @@ describe('MCP access', () => {
     }
 
     await wrapper.get('[data-testid="mcp-catalog-toggle"]').trigger('click')
-    expect(wrapper.get('[data-testid="mcp-template"]').text()).toContain('curl')
-    // Verify 23-tool catalog renders alerts_list, nodes_list, certificates_list and new Telegram/Alert channel tools
-    expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-alert_channels_list"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-telegram_bots_list"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-telegram_bot_test"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-nodes_list"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-certificates_list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-template"]').exists()).toBe(false)
+    expect(wrapper.findAll('.catalog-item')).toHaveLength(8)
+    expect(wrapper.findAll('details.catalog-item[open]')).toHaveLength(0)
     expect(wrapper.find('[data-testid="mcp-prompt-inspectNotifications"]').exists()).toBe(true)
-
-    // Filter catalog by search
+    const item = id => wrapper.find('[data-testid="mcp-' + id + '"]')
+    const notifications = item('tool-notifications')
+    await notifications.get('summary').trigger('click')
+    expect(notifications.element.open).toBe(true)
+    expect(item('operation-notifications-alerts').exists()).toBe(true)
+    expect(item('operation-notifications-channels').exists()).toBe(true)
+    expect(item('operation-notifications-bots').exists()).toBe(true)
+    expect(item('operation-diagnose-telegram').exists()).toBe(true)
+    expect(item('operation-infrastructure-certificates').exists()).toBe(true)
+    expect(item('operation-apply-service_update').exists()).toBe(true)
+    expect(item('operation-apply-telegram_bot_sync').exists()).toBe(false)
     const catalogSearch = wrapper.get('[data-testid="mcp-catalog-search"] input')
+    await item('prompt-toggle').trigger('click')
+    expect(item('prompt-toggle').attributes('aria-expanded')).toBe('true')
+    await catalogSearch.setValue('配置变更')
+    expect(item('prompt-toggle').attributes('aria-expanded')).toBe('false')
+    expect(item('tool-apply').exists()).toBe(true)
+    expect(item('tool-ops_overview').exists()).toBe(false)
     await catalogSearch.setValue('telegram')
-    expect(wrapper.find('[data-testid="mcp-tool-telegram_bots_list"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-telegram_bot_test"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(false)
+    expect(item('operation-notifications-bots').exists()).toBe(true)
+    expect(item('operation-diagnose-telegram').exists()).toBe(true)
+    expect(item('operation-notifications-alerts').exists()).toBe(false)
+    expect(item('tool-diagnose').element.open).toBe(true)
     await catalogSearch.setValue('certificates')
     await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
     await wrapper.get('[data-testid="mcp-catalog-toggle"]').trigger('click')
     expect(catalogSearch.element.value).toBe('certificates')
     await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
-    expect(wrapper.find('[data-testid="mcp-tool-certificates_list"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="mcp-tool-alerts_list"]').exists()).toBe(false)
+    expect(item('operation-infrastructure-certificates').exists()).toBe(true)
+    expect(item('tool-notifications').exists()).toBe(false)
 
     await wrapper.get('[data-testid="mcp-add"]').trigger('click')
     await flushPromises()
@@ -342,7 +362,7 @@ describe('MCP access', () => {
     admin.mockImplementation(async (path) => {
       if (path === 'settings') return { enabled: false, actions: ALL_ACTIONS, tools: DEFAULT_TOOL_CATALOG }
       if (path === 'clients') return { items: [{ id: 'cli_demo', name: 'Claude Ops', actions: ['read'], effective_actions: [] }] }
-      if (path === 'audit') return { items: SAMPLE_AUDIT, total: 1 }
+      if (path === 'audit') return { items: [{ ...SAMPLE_AUDIT[0], fields: 'agent_id, entry_agent_id, service_agent_id, strategy' }], total: 1 }
       return { items: [], total: 0 }
     })
 
@@ -362,6 +382,10 @@ describe('MCP access', () => {
     expect(drawer.textContent).toContain('rcpt_plan_789')
     expect(drawer.textContent).toContain('strategy=round_robin')
     expect(drawer.textContent).toContain('strategy=adaptive')
+    expect(drawer.textContent).toContain('入口节点')
+    expect(drawer.textContent).toContain('服务侧节点')
+    expect(drawer.textContent).not.toContain('agent_id')
+    expect(fetchAgentOptions).not.toHaveBeenCalled()
     expect(drawer.querySelector('[data-testid="mcp-audit-detail-restore"]')).toBeTruthy()
   })
 
@@ -529,15 +553,91 @@ describe('MCP access', () => {
     const search = wrapper.get('[data-testid="mcp-client-search"] input')
     await search.setValue(' OWNER-4 ')
     expect(wrapper.findAll('[data-testid="mcp-client-details"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="mcp-client-details"]').text()).toBe('Client 4')
+    expect(wrapper.get('[data-testid="mcp-client-details"] bdi').text()).toBe('Client 4')
     await search.setValue('client-2')
-    expect(wrapper.get('[data-testid="mcp-client-details"]').text()).toBe('Client 2')
+    expect(wrapper.get('[data-testid="mcp-client-details"] bdi').text()).toBe('Client 2')
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
     expect(wrapper.get('[data-testid="mcp-restrict"]').exists()).toBe(true)
     await vi.advanceTimersByTimeAsync(16000)
     expect(wrapper.text()).toContain('已到期')
     expect(wrapper.find('[data-testid="mcp-restrict"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="mcp-client-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mcp-revoke"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="mcp-client-audit"]').exists()).toBe(true)
+  })
+
+  it('keeps inactive clients searchable while requiring confirmation to rotate an active credential', async () => {
+    permission.mockReturnValue(true)
+    const items = Array.from({ length: 7 }, (_, index) => ({
+      id: 'client-' + index, name: 'Client ' + index, resource_scope: 'all',
+      effective_actions: ['read'], revoked_at: index ? '2026-01-01T00:00:00Z' : null
+    }))
+    admin.mockImplementation(async path => {
+      if (path === 'settings') return { enabled: true, actions: ['read'] }
+      if (path === 'clients') return { items }
+      return { token: 'one-time-example' }
+    })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    const count = () => wrapper.findAll('[data-testid="mcp-client-details"]').length
+    expect(count()).toBe(1)
+    await wrapper.get('[data-testid="mcp-toggle-inactive"]').trigger('click')
+    expect(count()).toBe(7)
+    await wrapper.get('[data-testid="mcp-toggle-inactive"]').trigger('click')
+    const search = wrapper.get('[data-testid="mcp-client-search"] input')
+    await search.setValue('client-3')
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
+    expect(wrapper.find('[data-testid="mcp-rotate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mcp-client-audit"]').exists()).toBe(true)
+    await search.setValue('')
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
+    const rotate = wrapper.get('[data-testid="mcp-rotate"]')
+    await rotate.trigger('click')
+    document.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(admin).not.toHaveBeenCalledWith('clients/client-0/rotate', expect.anything())
+    await rotate.trigger('click')
+    document.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(admin).toHaveBeenCalledWith('clients/client-0/rotate', { method: 'POST' })
+    expect(document.querySelector('[data-testid="mcp-issued"]')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('one-time-example')
+  })
+
+  it('applies advanced filters on collapse and lets duplicate or historical clients be identified precisely', async () => {
+    permission.mockReturnValue(true)
+    const items = [{ id: 'alpha', name: 'Bot' }, { id: 'beta', name: 'Bot' }, { id: 'gamma', name: 'Assistant' }]
+    admin.mockImplementation(async path => path === 'settings'
+      ? { enabled: true, actions: ['read'] }
+      : { items: path === 'clients' ? items : [] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    const control = id => wrapper.get('[data-testid="mcp-' + id + '"]')
+    await control('audit-toggle').trigger('click')
+    await flushPromises()
+    await control('query-client_id-select').get('button').trigger('click')
+    await flushPromises()
+    const option = value => document.querySelector('[role="option"][data-value="' + value + '"]')
+    expect(option('beta').textContent).toContain('Bot · beta')
+    expect(option('gamma').textContent.trim()).toBe('Assistant')
+    option('__manual__').click()
+    await flushPromises()
+    expect(control('audit-filter-toggle').attributes('aria-expanded')).toBe('true')
+    await control('query-client_id').get('input').setValue('former')
+    await control('query-operation_id').get('input').setValue('rcpt_test')
+    await control('query-service_id').get('input').setValue('bad')
+    await control('audit-filter-toggle').trigger('click')
+    expect(control('audit-filter-toggle').attributes('aria-expanded')).toBe('true')
+    await control('query-service_id').get('input').setValue('1')
+    await control('audit-filter-toggle').trigger('click')
+    await flushPromises()
+    expect(control('audit-filter-toggle').attributes('aria-expanded')).toBe('false')
+    expect(control('query-client_id-select').text()).toContain('former')
+    expect(admin).toHaveBeenLastCalledWith('audit', { params: {
+      client_id: 'former', operation_id: 'rcpt_test', service_id: '1', page: 1, page_size: 20
+    } })
+    await control('audit-reset').trigger('click')
+    await flushPromises()
+    expect(admin).toHaveBeenLastCalledWith('audit', { params: { page: 1, page_size: 20 } })
   })
 
   it('distinguishes dynamic scope, pinned services, selected nodes and narrowing', () => {
@@ -681,26 +781,27 @@ describe('MCP access', () => {
 
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
+    expect(wrapper.find('[data-testid="mcp-check"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="mcp-connect-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mcp-connect-wizard"]').text()).toContain('401')
 
     await wrapper.get('[data-testid="mcp-check"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toContain('401')
+    expect(wrapper.get('[data-testid="mcp-connect-wizard"]').text()).toContain('403')
 
     await wrapper.get('[data-testid="mcp-check"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toContain('403')
+    expect(wrapper.get('[data-testid="mcp-connect-wizard"]').text()).toContain('404')
 
     await wrapper.get('[data-testid="mcp-check"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toContain('404')
+    expect(wrapper.get('[data-testid="mcp-connect-wizard"]').text()).toMatch(/网络|Network/)
 
     await wrapper.get('[data-testid="mcp-check"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toMatch(/网络|Network/)
-
-    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toMatch(/10 秒|10s/)
+    expect(wrapper.get('[data-testid="mcp-connect-wizard"]').text()).toMatch(/10 秒|10s/)
 
     // Verify 10-second timer abort triggers timeout diagnostic
     vi.useFakeTimers()
@@ -711,7 +812,7 @@ describe('MCP access', () => {
       await wrapper.get('[data-testid="mcp-check"]').trigger('click')
       await vi.advanceTimersByTimeAsync(10000)
       await flushPromises()
-      expect(wrapper.get('[data-testid="mcp-hero-card"]').text()).toMatch(/10 秒|10s/)
+      expect(wrapper.get('[data-testid="mcp-connect-wizard"]').text()).toMatch(/10 秒|10s/)
     } finally {
       vi.useRealTimers()
     }
@@ -769,6 +870,7 @@ describe('MCP access', () => {
     // Close create drawer, open restrict drawer on client with agent_ids: []
     drawer.querySelector('.drawer__close').click()
     await flushPromises()
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
     await wrapper.get('[data-testid="mcp-restrict"]').trigger('click')
     await flushPromises()
     const restrictDrawer = document.querySelector('[data-testid="mcp-grant-drawer"]')
@@ -782,6 +884,146 @@ describe('MCP access', () => {
     expect(restrictDrawer.querySelector('[data-testid="mcp-grant-save"]').disabled).toBe(false)
   })
 
+  it('resolves only expanded client node grants and ignores stale responses and missing names', async () => {
+    permission.mockReturnValue(true)
+    const ids = ['node-A', 'node-B', 'removed-node', 'unnamed-node', 'local']
+    const client = { id: 'demo', name: 'Read', resource_scope: 'selected', actions: ['read'], agent_ids: ids }
+    admin.mockImplementation(async path => path === 'settings'
+      ? { enabled: true, actions: ['read'] }
+      : { items: path === 'clients' ? [client] : [] })
+    let resolveOld
+    fetchAgentOptions.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValueOnce({ items: [
+        { id: ids[1], name: 'Relay', host: 'relay2.test' },
+        { id: ids[0], name: 'Relay', host: 'relay1.test' },
+        { id: ids[3], name: ids[3] },
+        { id: 'local', name: 'local', mode: 'local' }
+      ] })
+      .mockRejectedValueOnce(new Error('nodes unavailable'))
+    wrapper = mount(SettingsMCP)
+    await flushPromises()
+    const details = wrapper.get('[data-testid="mcp-client-details"]')
+    expect(fetchAgentOptions).not.toHaveBeenCalled()
+    await details.trigger('click')
+    expect(fetchAgentOptions).toHaveBeenCalledWith({ ids, pageSize: ids.length })
+    await details.trigger('click')
+    await details.trigger('click')
+    await flushPromises()
+    resolveOld({ items: [{ id: ids[0], name: 'Old' }] })
+    await flushPromises()
+    const names = () => wrapper.findAll('.client-node bdi').map(item => item.text())
+    expect(names()).toEqual(['Relay (relay1.test)', 'Relay (relay2.test)', '节点名称不可用', '节点名称不可用', '本机节点'])
+    for (const id of ids) expect(wrapper.get('.client-details').text()).not.toContain(id)
+    expect(fetchServicesPage).not.toHaveBeenCalled()
+    await details.trigger('click')
+    await details.trigger('click')
+    await flushPromises()
+    expect(names()).toEqual(ids.map(id => id === 'local' ? '本机节点' : '节点名称不可用'))
+  })
+
+  it('uses service node names for unnamed options and missing hops without exposing raw or shortened IDs', async () => {
+    permission.mockReturnValue(true)
+    const entry = 'abcdef1234567890abcdef'
+    const relay = 'relay-id'
+    const hidden = 'missing-id'
+    const service = {
+      id: 1, name: 'Media', entry_agent_id: entry, service_agent_id: relay,
+      nodes: [{ agent_id: entry, name: 'Main gate' }, { agent_id: relay, name: 'Backup gate' }, { agent_id: hidden }, { agent_id: 'local', name: 'local' }]
+    }
+    fetchServicesPage.mockResolvedValue({ items: [service], total: 1 })
+    fetchAgentOptions.mockResolvedValue({ items: [
+      { id: entry, name: entry, host: entry },
+      { id: relay, name: ' ' },
+      { id: 'local', mode: 'local', name: 'local' }
+    ], total: 3 })
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ['read'] } : { items: [] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    const get = id => document.querySelector('[data-testid="mcp-' + id + '"]')
+    get('scope-selected').click()
+    await flushPromises()
+    expect(get('service_ids').textContent).toContain('Main gate、Backup gate、节点名称不可用、本机节点')
+    expect(get('agent_ids').textContent).toContain('本机节点')
+    const option = get('agent_ids').querySelector('.mcp-picker__title')
+    expect(option.textContent).toBe('Main gate')
+    expect(option.title).toBe('Main gate')
+    get('service_ids').querySelector('input[value="1"]').click()
+    get('agent_ids').querySelector('input[value="' + entry + '"]').click()
+    await flushPromises()
+    const text = get('grant-drawer').textContent
+    expect(text).toContain('还需 3 个节点（Backup gate、节点名称不可用、本机节点）')
+    for (const id of [entry, 'abcdef…bcdef', relay, hidden, 'local']) expect(text).not.toContain(id)
+    expect(get('include-nodes')).toBeNull()
+  })
+
+  it('deduplicates addresses, resolves node names and keeps paginated selections across service and node tabs', async () => {
+    permission.mockReturnValue(true)
+    const nodes = Array.from({ length: 11 }, (_, i) => ({
+      id: (100 + i).toString().padStart(32, 'a'),
+      name: 'Region ' + i,
+      online: true,
+      host: 'edge-' + i + '.regional.example.test'
+    }))
+    const services = Array.from({ length: 32 }, (_, i) => ({
+      id: i + 1,
+      name: 'media-' + i + '.example.test:443',
+      entry: { frontend_url: 'https://media-' + i + '.example.test:443/' },
+      entry_agent_id: nodes[i % nodes.length].id
+    }))
+    services[1] = {
+      id: 2,
+      name: 'Game relay',
+      entry: { protocol: 'tcp_udp', listen_port: 26001, listen_port_end: 26003 },
+      entry_agent_id: nodes[1].id
+    }
+    fetchServicesPage.mockResolvedValue({ items: services, total: services.length })
+    fetchAgentOptions.mockResolvedValue({ items: nodes, total: nodes.length })
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ['read'] } : { items: [] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    const get = id => document.querySelector('[data-testid="mcp-' + id + '"]')
+    const click = async element => {
+      element.click()
+      await flushPromises()
+    }
+    await click(get('scope-selected'))
+    const serviceList = get('service_ids')
+    const nodeList = get('agent_ids')
+    const options = () => [...serviceList.querySelectorAll('.mcp-picker__option')]
+    expect(options()).toHaveLength(6)
+    expect(options()[0].textContent.match(/media-0\.example\.test:443/g)).toHaveLength(1)
+    expect(options()[0].textContent).toContain('HTTPS · Region 0')
+    expect(options()[1].textContent).toContain('TCP+UDP :26001-26003')
+    expect(serviceList.textContent).not.toContain(nodes[0].id)
+    expect(nodeList.textContent).not.toContain(nodes[0].id)
+    await click(options()[0])
+    await click(serviceList.querySelector('[data-testid="mcp-picker-next"]'))
+    await click(options()[1])
+    await click(serviceList.querySelector('[data-testid="mcp-picker-selected"]'))
+    expect(options().map(row => row.querySelector('input').value)).toEqual(['1', '8'])
+    await click(options()[1])
+    expect(options()).toHaveLength(1)
+    await click(get('tab-agent_ids'))
+    expect(get('tab-agent_ids').getAttribute('aria-selected')).toBe('true')
+    expect(serviceList.closest('[role="tabpanel"]').style.display).toBe('none')
+    const search = nodeList.querySelector('input[type="search"]')
+    search.value = nodes[10].id
+    search.dispatchEvent(new Event('input'))
+    await flushPromises()
+    expect(nodeList.querySelectorAll('.mcp-picker__option')).toHaveLength(1)
+    expect(nodeList.textContent).toContain('Region 10')
+    await click(nodeList.querySelector('.mcp-picker__option'))
+    await click(get('grant-save'))
+    expect(get('tab-agent_ids').getAttribute('aria-selected')).toBe('true')
+    await click(get('include-nodes'))
+    await click(get('grant-save'))
+    expect(admin).toHaveBeenCalledWith('clients', expect.objectContaining({
+      data: expect.objectContaining({ service_ids: [1], agent_ids: [nodes[10].id, nodes[0].id] })
+    }))
+  })
+
   it('loads all pages and blocks stale or empty selections without widening access', async () => {
     permission.mockReturnValue(true)
     stubPickerDefaults()
@@ -792,6 +1034,7 @@ describe('MCP access', () => {
       : { items: path === 'clients' ? [pinned] : [], total: 0 })
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
     await wrapper.get('[data-testid="mcp-restrict"]').trigger('click')
     await flushPromises()
     const save = document.querySelector('[data-testid="mcp-grant-save"]')
@@ -838,6 +1081,7 @@ describe('MCP access', () => {
     await flushPromises()
 
     // Open restrict drawer and try increasing RPM above 60
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
     await wrapper.get('[data-testid="mcp-restrict"]').trigger('click')
     await flushPromises()
     const rpmInput = document.querySelector('[data-testid="mcp-rpm"] input')
@@ -884,23 +1128,116 @@ describe('MCP access', () => {
     expect(wrapper.get('[data-testid="mcp-audit-time-presets"] [data-value="all"]').attributes('aria-checked')).toBe('true')
   })
 
-  it('serves 23 tools, seeded clients, and paginated/filtered audit from devMocks', async () => {
+  it('offers only authorized entries and operations, requiring preview plus the corresponding permission for site-wide previews', () => {
+    const visible = (...actions) => toolCatalogList({ tools: DEFAULT_TOOL_CATALOG, actions })
+    const read = visible('read')
+    expect(read.map(tool => tool.name)).toEqual(['ops_overview', 'services', 'infrastructure', 'notifications', 'operation_get'])
+    expect(read.find(tool => tool.name === 'services').operations.map(op => op.name)).toEqual(['list', 'get', 'history'])
+    expect(visible('logs').map(tool => tool.name)).toEqual(['services'])
+    expect(visible('logs')[0].operations.map(op => op.name)).toEqual(['logs'])
+    expect(visible('update').map(tool => tool.name)).toEqual(['apply', 'operation_get'])
+    const preview = visible('preview').find(tool => tool.name === 'preview')
+    expect(preview.operations).toHaveLength(9)
+    expect(preview.operations.every(op => op.action === 'preview')).toBe(true)
+    const grants = visible('read', 'preview', 'alert_send')
+    expect(grants.find(tool => tool.name === 'preview').operations).toHaveLength(11)
+    expect(grants.find(tool => tool.name === 'apply').operations.map(op => op.name)).toEqual(['alert_channel_test', 'alert_delivery_retry'])
+    expect(visible('alert_send')).toEqual([])
+    expect(visible('read', 'alert_send').some(tool => tool.name === 'apply')).toBe(false)
+  })
+
+  it('matches a client catalog to effective permissions, pinned services and node-only grants', async () => {
+    permission.mockReturnValue(true)
+    const actions = [...ALL_ACTIONS, ...OPS_ACTIONS]
+    const settings = { enabled: true, actions, tools: DEFAULT_TOOL_CATALOG }
+    const clients = [
+      { id: 'cli_service', name: 'Media', resource_scope: 'selected', service_ids: [1], effective_actions: ['read', 'preview', 'diagnose', 'logs', 'update'] },
+      { id: 'cli_node', name: 'Local', resource_scope: 'selected', agent_ids: ['local'], effective_actions: ALL_ACTIONS },
+      { id: 'cli_all', name: 'Observer', resource_scope: 'all', effective_actions: ['read'] },
+      { id: 'cli_none', name: 'Inactive', resource_scope: 'all', effective_actions: [] }
+    ]
+    admin.mockImplementation(async path => path === 'settings' ? settings : { items: clients })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-catalog-toggle"]').trigger('click')
+    const select = async id => {
+      await wrapper.get('[data-testid="mcp-catalog-client"] button').trigger('click')
+      document.querySelector('[role="option"][data-value="' + id + '"]').click()
+      await flushPromises()
+    }
+    const visible = id => wrapper.find('[data-testid="mcp-' + id + '"]').exists()
+    expect(visible('operation-apply-node_retry')).toBe(true)
+    await select('cli_service')
+    expect(visible('operation-notifications-alerts')).toBe(true)
+    expect(visible('operation-diagnose-service')).toBe(true)
+    expect(visible('prompt-diagnoseBackend')).toBe(true)
+    expect(visible('prompt-safeChange')).toBe(true)
+    for (const id of ['notifications-bots', 'notifications-channels', 'notifications-mute', 'diagnose-telegram', 'preview-service_create', 'apply-node_retry']) {
+      expect(visible('operation-' + id)).toBe(false)
+    }
+    expect(visible('prompt-inspectNotifications')).toBe(false)
+    await select('cli_node')
+    expect(visible('operation-preview-service_create')).toBe(true)
+    expect(visible('operation-apply-service_create')).toBe(true)
+    expect(visible('operation-notifications-bots')).toBe(false)
+    await select('cli_all')
+    expect(visible('operation-notifications-bots')).toBe(true)
+    expect(visible('tool-diagnose')).toBe(false)
+    expect(visible('tool-apply')).toBe(false)
+    expect(visible('prompt-inspectNotifications')).toBe(false)
+    await select('cli_none')
+    expect(wrapper.findAll('.catalog-item')).toHaveLength(0)
+    await select('')
+    expect(wrapper.findAll('.catalog-item')).toHaveLength(8)
+  })
+
+  it('rejects control characters and overlong UTF-8 names before submitting credentials', async () => {
+    permission.mockReturnValue(true)
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ['read'] } : { items: [] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    const input = document.querySelector('[data-testid="mcp-name"] input')
+    const save = document.querySelector('[data-testid="mcp-grant-save"]')
+    const issue = async name => {
+      input.value = name
+      input.dispatchEvent(new Event('input'))
+      save.click()
+      await flushPromises()
+    }
+    for (const name of ['中'.repeat(43), 'client\u007Fname', 'left\tright']) {
+      await issue(name)
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(admin).not.toHaveBeenCalledWith('clients', expect.objectContaining({ method: 'POST' }))
+    }
+    const boundary = '中'.repeat(42) + '01'
+    await issue(boundary)
+    expect(admin).toHaveBeenCalledWith('clients', { method: 'POST', data: expect.objectContaining({ name: boundary }) })
+  })
+
+  it('serves the complete site operations catalog, seeded clients and filtered audit from devMocks', async () => {
     const { mcpAdmin: mockAdmin } = await import('../../api/devMocks/areas/mcp.js')
     const settings = await mockAdmin('settings')
-    expect(settings.tools).toHaveLength(23)
-    expect(DEFAULT_TOOL_CATALOG).toHaveLength(23)
-    expect(settings.tools.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining([
-        'alert_channels_list',
-        'alerts_list',
-        'nodes_list',
-        'certificates_list',
-        'telegram_bots_list',
-        'telegram_bot_test'
-      ])
-    )
-    const botTestTool = settings.tools.find((tool) => tool.name === 'telegram_bot_test')
-    expect(botTestTool).toMatchObject({ action: 'diagnose', write: false, network: true })
+    expect(settings.protocol_versions).toContain('2026-07-28')
+    expect(toolCatalogList({ actions: ['read'], tools: [] })).toEqual([])
+    expect(toolCatalogList({ actions: ['read'] })).toEqual([])
+    expect(settings.tools.map(tool => tool.name)).toEqual([
+      'ops_overview', 'services', 'infrastructure', 'notifications',
+      'diagnose', 'preview', 'apply', 'operation_get'
+    ])
+    expect(settings).not.toHaveProperty('legacy_tools')
+    const operations = name => settings.tools.find(tool => tool.name === name).operations
+    const names = name => operations(name).map(op => op.name)
+    expect(names('services')).toEqual(['list', 'get', 'history', 'logs'])
+    expect(names('infrastructure')).toEqual(['nodes', 'node', 'certificates', 'certificate'])
+    expect(names('notifications')).toEqual(['alerts', 'channels', 'mute', 'bots'])
+    expect(names('diagnose')).toEqual(['service', 'result', 'telegram'])
+    expect(names('preview')).toEqual(names('apply'))
+    expect(names('apply')).toHaveLength(16)
+    expect(operations('preview').every(op => !op.write && !op.network)).toBe(true)
+    expect(operations('apply').every(op => op.write && op.network)).toBe(true)
+    expect(operations('diagnose').find(op => op.name === 'telegram')).toMatchObject({ action: 'diagnose', write: false, network: true })
+    expect(new Set(settings.tools.flatMap(tool => tool.actions))).toEqual(new Set([...ALL_ACTIONS, ...OPS_ACTIONS]))
 
     const clientList = await mockAdmin('clients')
     expect(clientList.items.length).toBeGreaterThanOrEqual(3)
@@ -918,18 +1255,230 @@ describe('MCP access', () => {
     expect(page1.total).toBeGreaterThan(2)
   })
 
-  it('uses only an explicit MCP bearer for discovery, with no cookies or redirects', async () => {
+  it('verifies pasted credentials separately from the anonymous challenge, clearing the field and aborting on navigation', async () => {
+    permission.mockReturnValue(true)
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: ALL_ACTIONS } : { items: [] })
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    fetch.mockResolvedValueOnce({ ok: false, status: 401, headers: new Headers({ 'WWW-Authenticate': 'Bearer' }) })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-connect-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-check"]').trigger('click')
+    await flushPromises()
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Authorization')
+    await wrapper.get('[data-testid="mcp-open-verify"]').trigger('click')
+    await flushPromises()
+    const input = wrapper.get('[data-testid="mcp-verify-input"]')
+    expect(document.activeElement).toBe(input.element)
+    await input.setValue('not-an-mcp-token')
+    await input.trigger('keydown.enter')
+    expect(input.element.value).toBe('')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fetch.mockResolvedValueOnce({ ok: false, status: 403 })
+    await input.setValue('Bearer nre_mcp_example')
+    await wrapper.get('[data-testid="mcp-verify-tools"]').trigger('click')
+    await flushPromises()
+    expect(input.element.value).toBe('')
+    expect(wrapper.get('[data-testid="mcp-connect-wizard"] [role="alert"]').text()).toContain('403')
+    expect(document.body.textContent).not.toContain('nre_mcp_example')
+    expect(fetch).toHaveBeenLastCalledWith('/mcp', expect.objectContaining({
+      credentials: 'omit',
+      redirect: 'error',
+      headers: expect.objectContaining({ Authorization: 'Bearer nre_mcp_example' })
+    }))
+    fetch.mockImplementationOnce((_, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('cancelled')))
+    }))
+    await input.setValue('nre_mcp_again')
+    await input.trigger('keydown.enter')
+    const signal = fetch.mock.calls.at(-1)[1].signal
+    await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
+    await flushPromises()
+    expect(signal.aborted).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-verify-input"]').exists()).toBe(false)
+  })
+
+  it('requires explicit site-wide opt-in and never re-adds global actions after changing scope or dropping dependencies', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    const submitted = []
+    const offered = [...ALL_ACTIONS, ...OPS_ACTIONS]
+    admin.mockImplementation(async (path, options) => {
+      if (path === 'settings') return { enabled: true, actions: offered, tools: DEFAULT_TOOL_CATALOG }
+      if (options?.method === 'POST') {
+        submitted.push(options.data)
+        return { token: 'example-only' }
+      }
+      return { items: [] }
+    })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    const get = id => document.querySelector('[data-testid="mcp-' + id + '"]')
+    const click = async id => {
+      get(id).click()
+      await flushPromises()
+    }
+    await click('add')
+    await click('grant-save')
+    expect(submitted[0].actions).toEqual(ALL_ACTIONS)
+    await click('forget')
+    await click('add')
+    await click('preset-managed')
+    expect(get('ops-alert_mute').checked).toBe(false)
+    await click('grant-save')
+    expect(submitted[1].actions).toEqual(offered.filter(id => id !== 'alert_mute'))
+    await click('forget')
+    await click('add')
+    await click('preset-managed')
+    await click('ops-alert_mute')
+    await click('scope-selected')
+    expect(get('preset-managed').disabled).toBe(true)
+    await click('scope-all')
+    await click('preset-custom')
+    for (const id of OPS_ACTIONS) expect(get('ops-' + id).checked).toBe(false)
+    await click('ops-telegram_sync')
+    get('actions').querySelector('input[value="preview"]').click()
+    await flushPromises()
+    expect(get('ops-telegram_sync').checked).toBe(false)
+    await click('ops-alert_mute')
+    expect(get('actions').querySelector('input[value="preview"]').checked).toBe(true)
+    await click('grant-save')
+    expect(submitted[2].actions).toEqual([...ALL_ACTIONS.filter(id => id !== 'preview'), 'preview', 'alert_mute'])
+  })
+
+  it('keeps site-wide writes out of scoped administrator grants and rejects invalid scope combinations', async () => {
+    permission.mockImplementation(key => key !== '*')
+    const offered = [...ALL_ACTIONS, ...OPS_ACTIONS]
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: offered } : { items: [] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    expect(document.querySelector('[data-testid="mcp-preset-managed"]')).toBeNull()
+    document.querySelector('[data-testid="mcp-preset-custom"]').click()
+    await flushPromises()
+    expect(document.querySelector('[data-testid="mcp-ops-node_retry"]')).toBeNull()
+    const grant = grantInput({ ...grantDraft(null, offered), name: 'Ops' })
+    expect(grant.actions).toEqual(ALL_ACTIONS)
+    expect(validateGrant({ ...grant, actions: ['read', 'node_retry'] }, true)).toMatch(/preview/)
+    expect(validateGrant({ ...grant, actions: offered, resource_scope: 'selected', agent_ids: ['edge'] }, true)).toMatch(/all resources/)
+  })
+
+  it('warns before removing site-wide rights when a former wildcard administrator narrows an existing grant', async () => {
+    permission.mockImplementation(key => key !== '*')
+    const client = {
+      id: 'cli_site',
+      name: 'Ops',
+      actions: ['read', 'preview', 'telegram_sync', 'update', 'diagnose'],
+      effective_actions: ['read', 'preview'],
+      resource_scope: 'all'
+    }
+    admin.mockImplementation(async path => path === 'settings' ? { enabled: true, actions: client.effective_actions } : { items: [client] })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-restrict"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="mcp-grant-drawer"]').textContent).toMatch(/移除|remove/)
+    expect(document.querySelector('[data-testid="mcp-ops-telegram_sync"]')).toBeNull()
+    document.querySelector('[data-testid="mcp-grant-save"]').click()
+    await flushPromises()
+    expect(admin).toHaveBeenCalledWith('clients/cli_site', {
+      method: 'PATCH',
+      data: expect.objectContaining({ actions: ['read', 'preview'] })
+    })
+  })
+
+  it('uses per-request metadata and only an explicit bearer for discovery and every page of tools', async () => {
     const fetch = vi.fn(async (_, options) => {
-      const { id } = JSON.parse(options.body)
-      return { ok: true, json: async () => ({ id, result: id === 1 ? { protocolVersion: '2025-11-25' } : { tools: [{ name: 'service_get' }] } }) }
+      const { id, method, params } = JSON.parse(options.body)
+      const result = method === 'server/discover'
+        ? { supportedVersions: ['2025-11-25', '2026-07-28'] }
+        : params.cursor
+          ? { tools: [{ name: 'infrastructure', inputSchema: { properties: { operation: { enum: ['node', 'nodes'] } } } }] }
+          : { tools: [{ name: 'ops_overview' }], nextCursor: 'next-page' }
+      return { ok: true, json: async () => ({ jsonrpc: '2.0', id, result }) }
     })
     vi.stubGlobal('fetch', fetch)
     const result = await checkMcp('example')
-    expect(result.tools).toEqual(['service_get'])
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(result).toEqual({
+      version: '2026-07-28',
+      tools: [{ name: 'ops_overview', operations: [] }, { name: 'infrastructure', operations: ['node', 'nodes'] }]
+    })
+    expect(fetch.mock.calls.map(([, options]) => JSON.parse(options.body).method))
+      .toEqual(['server/discover', 'tools/list', 'tools/list'])
     for (const [url, options] of fetch.mock.calls) {
       expect(url).toBe('/mcp')
-      expect(options).toMatchObject({ credentials: 'omit', redirect: 'error', headers: { Authorization: 'Bearer example' } })
+      const { method, params } = JSON.parse(options.body)
+      expect(options).toMatchObject({
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        headers: { Authorization: 'Bearer example', 'MCP-Method': method, 'MCP-Protocol-Version': '2026-07-28' }
+      })
+      expect(params._meta).toMatchObject({
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientInfo': { name: 'nre-panel', version: '1' },
+        'io.modelcontextprotocol/clientCapabilities': {}
+      })
+    }
+    const config = buildClientConfig('generic-http', 'https://panel.example.com/mcp')
+    expect(config).toContain('MCP-Method: server/discover')
+    expect(config).toContain('MCP-Protocol-Version: 2026-07-28')
+    expect(config).toContain(fetch.mock.calls[0][1].body)
+  })
+
+  it.each(['2025-11-25', '2024-11-05'])('negotiates %s on explicit rejection without sending a speculative version header', async version => {
+    const fetch = vi.fn(async (_, options) => {
+      const { id, method, params } = JSON.parse(options.body)
+      if (method === 'server/discover') {
+        const error = { code: -32022, data: { supported: [version] } }
+        return Response.json({ jsonrpc: '2.0', id, error }, { status: 400 })
+      }
+      if (method === 'initialize') {
+        expect(options.headers).not.toHaveProperty('MCP-Protocol-Version')
+        expect(params.protocolVersion).toBe('2025-11-25')
+        return Response.json({ jsonrpc: '2.0', id, result: { protocolVersion: version } })
+      }
+      expect(options.headers['MCP-Protocol-Version']).toBe(version)
+      expect(params).not.toHaveProperty('_meta')
+      if (method === 'notifications/initialized') {
+        expect(id).toBeUndefined()
+        return new Response(null, { status: 202 })
+      }
+      return Response.json({ jsonrpc: '2.0', id, result: { tools: [] } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    expect(await checkMcp('example')).toEqual({ version, tools: [] })
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
+  it('stops on a repeated tools cursor instead of reporting partial discovery', async () => {
+    const fetch = vi.fn(async (_, options) => {
+      const { id, method } = JSON.parse(options.body)
+      const result = method === 'server/discover'
+        ? { supportedVersions: ['2026-07-28'] }
+        : { tools: [], nextCursor: 'repeat' }
+      return Response.json({ jsonrpc: '2.0', id, result })
+    })
+    vi.stubGlobal('fetch', fetch)
+    await expect(checkMcp('example')).rejects.toMatchObject({ protocol: true })
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not retry discovery after an access failure, malformed response, mismatched ID or unrelated protocol error', async () => {
+    for (const response of [
+      new Response(null, { status: 401 }),
+      new Response(null, { status: 403 }),
+      new Response('missing required Mcp-Method header', { status: 400 }),
+      Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32602 } }),
+      Response.json({ jsonrpc: '2.0', id: 7, error: { code: -32601 } }),
+      Response.json({ jsonrpc: '2.0', id: 1, result: {} })
+    ]) {
+      const fetch = vi.fn().mockResolvedValue(response)
+      vi.stubGlobal('fetch', fetch)
+      await expect(checkMcp('example')).rejects.toThrow()
+      expect(fetch).toHaveBeenCalledTimes(1)
     }
   })
 })

@@ -110,6 +110,18 @@ const SAMPLE_OVERVIEW = {
   pending_pairings: 1
 }
 
+const REVIEWED_BINDING = {
+  id: 'bound', version: 'reviewed-access', chat_id: '-100321', chat_type: 'supergroup',
+  chat_title: 'Ops', role: 'operator', allowed_user_ids: ['111'], enabled: true
+}
+
+function pairingForReviewedChat() {
+  return {
+    code: 'REPAIR', status: 'claimed', claimed_chat_id: REVIEWED_BINDING.chat_id, claimed_chat_type: 'supergroup',
+    claimed_chat_title: 'Ops', claimed_user_id: '222', expires_at: new Date(Date.now() + 120000).toISOString()
+  }
+}
+
 const SAMPLE_AUDIT = {
   events: [
     {
@@ -224,6 +236,8 @@ describe('SettingsTelegram', () => {
     await name.setValue('Homelab Bot')
     // Negative test: webhook mode rejects non-HTTPS base URL
     await wrapper.get('[data-testid="telegram-mode-webhook"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-webhook-base-input"] input').setValue('https://example.org')
+    expect(wrapper.text()).not.toContain('/panel-api/telegram/webhook/')
     await wrapper.get('[data-testid="telegram-webhook-base-input"] input').setValue('http://insecure.local')
     await wrapper.get('[data-testid="telegram-bot-submit-btn"]').trigger('click')
     await flushPromises()
@@ -246,6 +260,39 @@ describe('SettingsTelegram', () => {
     expect(wrapper.get('[data-testid="telegram-feedback"]').text()).toContain('Homelab Bot')
     expect(telegramApi.fetchTelegramPairingCodes).toHaveBeenCalledWith('tgbot_new')
     expect(wrapper.find('[data-testid="telegram-bindings-drawer"]').exists()).toBe(true)
+  })
+
+  it('rejects credentials in webhook URLs and invalid secrets before updating a bot', async () => {
+    telegramApi.updateTelegramBot.mockResolvedValueOnce(SAMPLE_BOT)
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-edit-btn"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-mode-webhook"]').trigger('click')
+    const base = wrapper.get('[data-testid="telegram-webhook-base-input"] input')
+    const secret = wrapper.get('[data-testid="telegram-webhook-secret-input"] input')
+    const save = wrapper.get('[data-testid="telegram-bot-submit-btn"]')
+    for (const url of ['https://test:redacted@example.org', 'https://example.org?token=redacted']) {
+      await base.setValue(url)
+      await save.trigger('click')
+      expect(wrapper.text()).not.toContain('redacted')
+      expect(telegramApi.updateTelegramBot).not.toHaveBeenCalled()
+    }
+
+    await base.setValue('https://example.org/nre/')
+    expect(wrapper.text()).toContain('https://example.org/nre/panel-api/telegram/webhook/tgbot_1')
+    for (const value of ['short', '0123456789abcdef!']) {
+      await secret.setValue(value)
+      await save.trigger('click')
+      expect(telegramApi.updateTelegramBot).not.toHaveBeenCalled()
+    }
+    await secret.setValue('0123456789ab_C-D')
+    await save.trigger('click')
+    await flushPromises()
+    expect(telegramApi.updateTelegramBot).toHaveBeenCalledWith(SAMPLE_BOT.id, expect.objectContaining({
+      mode: 'webhook',
+      webhook_base_url: 'https://example.org/nre',
+      secrets: { webhook_secret: '0123456789ab_C-D' }
+    }))
   })
 
   it('retains a failed draft and discards stale verification after credentials change', async () => {
@@ -286,6 +333,7 @@ describe('SettingsTelegram', () => {
     conflictErr.channels = [{ id: 'alch_tg_1', name: 'Ops Alert Group' }]
     telegramApi.deleteTelegramBot
       .mockRejectedValueOnce(conflictErr)
+      .mockRejectedValueOnce(new Error('Access denied'))
       .mockResolvedValueOnce(undefined)
 
     wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
@@ -336,6 +384,10 @@ describe('SettingsTelegram', () => {
     expect(telegramApi.deleteTelegramBot).toHaveBeenCalledWith('tgbot_1', { force: false })
     expect(wrapper.get('[data-testid="telegram-delete-conflict"]').text()).toContain('Ops Alert Group')
 
+    await wrapper.get('[data-testid="telegram-force-delete-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-delete-error"]').text()).toContain('Access denied')
+    expect(wrapper.get('[data-testid="telegram-delete-conflict"]').text()).toContain('Ops Alert Group')
     await wrapper.get('[data-testid="telegram-force-delete-btn"]').trigger('click')
     await flushPromises()
     expect(telegramApi.deleteTelegramBot).toHaveBeenLastCalledWith('tgbot_1', { force: true })
@@ -432,6 +484,7 @@ describe('SettingsTelegram', () => {
         allowed_user_ids: ['777', '888']
       })
     )
+    expect(telegramApi.approveTelegramPairingCode.mock.calls[0][2]).not.toHaveProperty('binding_version')
 
     // Manual add binding fallback
     await wrapper.get('[data-testid="telegram-manual-binding-toggle"]').trigger('click')
@@ -449,6 +502,207 @@ describe('SettingsTelegram', () => {
         role: 'readonly'
       })
     )
+    expect(telegramApi.createTelegramBinding.mock.calls[0][1]).not.toHaveProperty('binding_version')
+  })
+
+  it('edits an existing chat after a duplicate add without broadening its scope or reusing another draft', async () => {
+    const existing = {
+      id: 'bound', chat_id: '-100321', chat_type: 'supergroup', chat_title: 'Ops', role: 'operator',
+      allowed_user_ids: ['111'], enabled: true, resource_groups: ['media'], version: 'ops-reviewed'
+    }
+    telegramApi.fetchTelegramBindings.mockResolvedValue([existing])
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-manual-binding-toggle"]').trigger('click')
+    const chat = wrapper.get('[data-testid="telegram-binding-chat-id-input"] input')
+    await chat.setValue('-100999')
+    await wrapper.get('[data-testid="telegram-binding-role-operator"]').setValue()
+    const members = wrapper.get('[data-testid="telegram-binding-allowed-users"] input')
+    await members.setValue('222')
+    await members.trigger('keydown.enter')
+    await chat.setValue('-100222')
+    expect(wrapper.get('[data-testid="telegram-binding-role-readonly"]').element.checked).toBe(true)
+    await chat.setValue(' -100321 ')
+    await wrapper.get('[data-testid="telegram-manual-binding-form"]').trigger('submit.prevent')
+    expect(telegramApi.createTelegramBinding).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="telegram-binding-existing"] button').trigger('click')
+    await wrapper.get('[data-testid="telegram-binding-title-input"] input').setValue('Ops renamed')
+    await wrapper.get('[data-testid="telegram-manual-binding-form"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(telegramApi.updateTelegramBinding).toHaveBeenCalledWith(SAMPLE_BOT.id, existing.id, {
+      chat_id: '-100321', chat_type: 'supergroup', chat_title: 'Ops renamed', role: 'operator',
+      allowed_user_ids: ['111'], enabled: true, binding_version: 'ops-reviewed'
+    })
+  })
+
+  it('refreshes and offers the existing authorization if a chat was added concurrently', async () => {
+    telegramApi.fetchTelegramBindings.mockResolvedValueOnce([]).mockResolvedValue([
+      { id: 'bound', chat_id: '121', chat_type: 'private', chat_title: 'Owner', role: 'readonly', enabled: true }
+    ])
+    telegramApi.createTelegramBinding.mockRejectedValueOnce({ response: { status: 409 } })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-manual-binding-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-binding-chat-id-input"] input').setValue('121')
+    await wrapper.get('[data-testid="telegram-manual-binding-form"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-binding-existing"]').text()).toContain('Owner')
+    expect(telegramApi.updateTelegramBinding).not.toHaveBeenCalled()
+  })
+
+  it('warns before replacing a group authorization and sends the new operators without changing its resource scope', async () => {
+    telegramApi.fetchTelegramBindings.mockResolvedValue([
+      {
+        id: 'bound', chat_id: '-100321', chat_type: 'supergroup', chat_title: 'Ops',
+        role: 'operator', allowed_user_ids: ['111'], resource_groups: ['media'], enabled: true, version: 'group-review'
+      }
+    ])
+    telegramApi.fetchTelegramPairingCodes.mockResolvedValueOnce([{
+      code: 'REPAIR', status: 'claimed', claimed_chat_id: '-100321', claimed_chat_type: 'supergroup',
+      claimed_chat_title: 'Ops', claimed_user_id: '222', expires_at: new Date(Date.now() + 120000).toISOString()
+    }])
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-replace-access"]').text()).toContain('资源范围不变')
+    expect(wrapper.get('[data-testid="telegram-approve-role-readonly"]').element.checked).toBe(true)
+    await wrapper.get('[data-testid="telegram-approve-role-operator"]').setValue()
+    await wrapper.get('[data-testid="telegram-approve-pairing-btn"]').trigger('click')
+    await flushPromises()
+    expect(telegramApi.approveTelegramPairingCode).toHaveBeenCalledWith(SAMPLE_BOT.id, 'REPAIR', {
+      chat_title: 'Ops', role: 'operator', allowed_user_ids: ['222'], binding_version: 'group-review'
+    })
+  })
+
+  it('discards an outdated edit and opens the downgraded chat for a fresh review without replaying the edit', async () => {
+    const latest = { ...REVIEWED_BINDING, version: 'updated-access', role: 'readonly', chat_title: 'Downgraded' }
+    telegramApi.fetchTelegramBindings.mockResolvedValueOnce([REVIEWED_BINDING]).mockResolvedValue([latest])
+    telegramApi.updateTelegramBinding.mockRejectedValueOnce({ status: 409 })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-binding-edit-btn"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-binding-title-input"] input').setValue('Old edit')
+    await wrapper.get('[data-testid="telegram-manual-binding-form"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(telegramApi.updateTelegramBinding).toHaveBeenCalledTimes(1)
+    expect(telegramApi.updateTelegramBinding.mock.calls[0][2].binding_version).toBe(REVIEWED_BINDING.version)
+    expect(wrapper.find('[data-testid="telegram-manual-binding-form"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="telegram-bindings-feedback"]').text()).toContain('重新核对')
+    expect(wrapper.text()).not.toContain(latest.version)
+    await wrapper.get('[data-testid="telegram-binding-edit-btn"]').trigger('click')
+    expect(wrapper.get('[data-testid="telegram-binding-role-readonly"]').element.checked).toBe(true)
+    expect(wrapper.get('[data-testid="telegram-binding-title-input"] input').element.value).toBe('Downgraded')
+    await wrapper.get('[data-testid="telegram-manual-binding-form"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(telegramApi.updateTelegramBinding).toHaveBeenLastCalledWith(SAMPLE_BOT.id, latest.id,
+      expect.objectContaining({ binding_version: latest.version, role: 'readonly' }))
+    expect(telegramApi.createTelegramBinding).not.toHaveBeenCalled()
+  })
+
+  it('does not turn an edit into a new authorization when another administrator revoked the chat', async () => {
+    telegramApi.fetchTelegramBindings.mockResolvedValueOnce([REVIEWED_BINDING]).mockResolvedValue([])
+    telegramApi.updateTelegramBinding.mockRejectedValueOnce({ response: { status: 404 } })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-binding-edit-btn"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-manual-binding-form"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="telegram-bindings-feedback"]').text()).toContain('重新核对')
+    expect(wrapper.find('[data-testid="telegram-binding-row"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="telegram-manual-binding-form"]').exists()).toBe(false)
+    expect(telegramApi.updateTelegramBinding).toHaveBeenCalledTimes(1)
+    expect(telegramApi.createTelegramBinding).not.toHaveBeenCalled()
+  })
+
+  it('blocks both edit and replacement when an existing binding has no version', async () => {
+    telegramApi.fetchTelegramBindings.mockResolvedValue([{ ...REVIEWED_BINDING, version: undefined }])
+    telegramApi.fetchTelegramPairingCodes.mockResolvedValue([pairingForReviewedChat()])
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-binding-edit-btn"]').trigger('click')
+    await wrapper.get('[data-testid="telegram-manual-binding-form"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(telegramApi.updateTelegramBinding).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="telegram-approve-pairing-btn"]').trigger('click')
+    await flushPromises()
+    expect(telegramApi.approveTelegramPairingCode).not.toHaveBeenCalled()
+    expect(telegramApi.fetchTelegramBindings).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('[data-testid="telegram-bindings-feedback"]').text()).toContain('重新核对')
+  })
+
+  it('drops a rejected approval even if refreshing fails and never silently approves the replacement binding', async () => {
+    const latest = { ...REVIEWED_BINDING, version: 'replacement-access', role: 'readonly' }
+    telegramApi.fetchTelegramBindings.mockResolvedValueOnce([REVIEWED_BINDING])
+      .mockRejectedValueOnce(new Error('Refresh failed')).mockResolvedValue([latest])
+    telegramApi.fetchTelegramPairingCodes.mockResolvedValue([pairingForReviewedChat()])
+    telegramApi.approveTelegramPairingCode.mockRejectedValueOnce({ response: { status: 409 } })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-approve-role-operator"]').setValue()
+    await wrapper.get('[data-testid="telegram-approve-pairing-btn"]').trigger('click')
+    await flushPromises()
+    expect(telegramApi.approveTelegramPairingCode.mock.calls[0][2].binding_version).toBe(REVIEWED_BINDING.version)
+    expect(wrapper.find('[data-testid="telegram-approve-pairing-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="telegram-binding-edit-btn"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="telegram-bindings-feedback"]').text()).toContain('重新核对')
+    await wrapper.get('[data-testid="telegram-bindings-error"] button').trigger('click')
+    await flushPromises()
+    expect(telegramApi.approveTelegramPairingCode).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid="telegram-approve-role-readonly"]').element.checked).toBe(true)
+    await wrapper.get('[data-testid="telegram-approve-pairing-btn"]').trigger('click')
+    await flushPromises()
+    expect(telegramApi.approveTelegramPairingCode).toHaveBeenLastCalledWith(SAMPLE_BOT.id, 'REPAIR', {
+      chat_title: 'Ops', role: 'readonly', binding_version: latest.version
+    })
+  })
+
+  it('resets the approval draft as the chat changes, disappears or is bound again during polling', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      telegramApi.fetchTelegramBindings.mockResolvedValueOnce([REVIEWED_BINDING])
+        .mockResolvedValueOnce([{ ...REVIEWED_BINDING, version: 'after-change', role: 'readonly' }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([{ ...REVIEWED_BINDING, id: 'new-binding', version: 'new-access' }])
+      telegramApi.fetchTelegramPairingCodes.mockResolvedValue([pairingForReviewedChat()])
+      wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+      await flushPromises()
+      await wrapper.get('[data-testid="telegram-bot-bindings-btn"]').trigger('click')
+      await flushPromises()
+      for (const shouldReplace of [true, false, true]) {
+        await wrapper.get('[data-testid="telegram-approve-role-operator"]').setValue()
+        const member = wrapper.get('[data-testid="telegram-approve-allowed-users"] input')
+        await member.setValue('333')
+        await member.trigger('keydown.enter')
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(wrapper.get('[data-testid="telegram-approve-role-readonly"]').element.checked).toBe(true)
+        expect(wrapper.find('[data-testid="telegram-replace-access"]').exists()).toBe(shouldReplace)
+        expect(wrapper.get('[data-testid="telegram-bindings-feedback"]').text()).toContain('重新核对')
+      }
+      expect(telegramApi.approveTelegramPairingCode).not.toHaveBeenCalled()
+      await wrapper.get('[data-testid="telegram-approve-role-operator"]').setValue()
+      await wrapper.get('[data-testid="telegram-approve-pairing-btn"]').trigger('click')
+      await flushPromises()
+      expect(telegramApi.approveTelegramPairingCode).toHaveBeenCalledWith(SAMPLE_BOT.id, 'REPAIR', {
+        chat_title: 'Ops', role: 'operator', allowed_user_ids: ['222'], binding_version: 'new-access'
+      })
+    } finally {
+      wrapper?.unmount()
+      wrapper = null
+      vi.useRealTimers()
+    }
   })
 
   it('refreshes a pending code, preserves the draft, then expires it without an approval', async () => {
@@ -573,6 +827,73 @@ describe('SettingsTelegram', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="telegram-bindings-error"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="telegram-generate-pairing-btn"]').element.disabled).toBe(false)
+  })
+
+  it('keeps the pairing command out of external chat links and rejects malformed bot handles', async () => {
+    telegramApi.fetchTelegramBots.mockResolvedValueOnce({
+      bots: [SAMPLE_BOT, { ...SAMPLE_BOT, id: 'invalid', bot_username: 'invalid?start=bot' }]
+    })
+    telegramApi.fetchTelegramPairingCodes.mockResolvedValue([
+      { code: 'PAIR-PRIVATE', status: 'pending', expires_at: new Date(Date.now() + 120000).toISOString() }
+    ])
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    const buttons = wrapper.findAll('[data-testid="telegram-bot-bindings-btn"]')
+    await buttons[0].trigger('click')
+    await flushPromises()
+    const link = '[data-testid="telegram-open-pairing-chat"]'
+    expect(wrapper.get(link).attributes('href')).toBe('https://t.me/nre_ops_bot')
+    await buttons[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.find(link).exists()).toBe(false)
+  })
+
+  it('uses node names in audit context without exposing node IDs or command arguments', async () => {
+    const command = SAMPLE_AUDIT.events[0]
+    telegramApi.fetchTelegramAudit.mockResolvedValue({
+      ...SAMPLE_AUDIT,
+      events: [
+        { ...command, metadata: { command: '/node node-123', agent_id: 'node-123', agent_name: 'Hong Kong Edge' } },
+        { ...command, id: 2, target_kind: 'agent', target_id: 'node-456', agent_name: 'West Relay' },
+        { ...command, id: 3, target_kind: 'agent', target_id: 'node-789', agent_name: 'node-789' }
+      ]
+    })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-audit-toggle"]').trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('[data-testid="telegram-audit-row"]')
+    expect(rows[0].text()).toContain(SAMPLE_BOT.name)
+    expect(rows[0].text()).toContain('Hong Kong Edge')
+    expect(rows[1].text()).toContain('West Relay')
+    expect(wrapper.text()).not.toContain('node-')
+  })
+
+  it('filters cancelled actions and omits command arguments in audit details', async () => {
+    const cancelled = {
+      ...SAMPLE_AUDIT.events[0],
+      action: 'telegram.bot.confirm_cancelled',
+      metadata: { action: 'mcp_revoke', command: '/cancel PRIVATE-CODE' }
+    }
+    telegramApi.fetchTelegramAudit.mockResolvedValue({
+      ...SAMPLE_AUDIT,
+      events: [cancelled, { ...SAMPLE_AUDIT.events[1], action: 'telegram.bot.command', metadata: { command: '/bind PRIVATE-CODE' } }]
+    })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-audit-toggle"]').trigger('click')
+    await flushPromises()
+    const [first, second] = wrapper.findAll('[data-testid="telegram-audit-row"]')
+    expect(first.get('summary').text()).toContain('已取消')
+    expect(first.get('summary').text()).toContain('撤销 MCP')
+    expect(second.get('summary').text()).toContain('/bind')
+    expect(wrapper.text()).not.toContain('PRIVATE-CODE')
+    await wrapper.get('[data-testid="telegram-audit-filter-toggle"]').trigger('click')
+    const select = wrapper.getComponent('[data-testid="telegram-audit-action-select"]')
+    expect(select.props('options')).toContainEqual(expect.objectContaining({ value: cancelled.action }))
+    select.vm.$emit('update:modelValue', cancelled.action)
+    await flushPromises()
+    expect(telegramApi.fetchTelegramAudit).toHaveBeenLastCalledWith(expect.objectContaining({ action: cancelled.action }))
   })
 
   it('filters Telegram audit records and renders en-US with zero leaked Chinese', async () => {
