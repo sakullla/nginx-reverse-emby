@@ -51,6 +51,12 @@ const { t } = useI18n()
   opacity: 0.32;
 }
 
+@media (pointer: coarse) {
+  .svc-field :deep(.svc-field__tip .info-tip__trigger) {
+    opacity: 0.56;
+  }
+}
+
 .svc-field:hover :deep(.svc-field__tip .info-tip__trigger),
 .svc-field:focus-within :deep(.svc-field__tip .info-tip__trigger) {
   opacity: 0.72;
@@ -58,13 +64,7 @@ const { t } = useI18n()
 
 .svc-field :deep(.svc-field__tip .info-tip__trigger:hover),
 .svc-field :deep(.svc-field__tip .info-tip__trigger:focus-visible),
-.svc-field :deep(.svc-field__tip .info-tip__trigger--open) {
+.svc-field :deep(.svc-field__tip .info-tip__trigger.info-tip__trigger--open) {
   opacity: 1;
-}
-
-@media (pointer: coarse) {
-  .svc-field :deep(.svc-field__tip .info-tip__trigger) {
-    opacity: 0.56;
-  }
 }
 </style>

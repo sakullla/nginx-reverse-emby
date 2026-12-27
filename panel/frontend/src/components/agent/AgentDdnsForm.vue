@@ -574,10 +574,6 @@ function familyInterfaceMissing(key) {
     grid-template-columns: 1fr;
   }
 
-  .agent-ddns-form__panel {
-    padding: 0.75rem;
-  }
-
   .agent-ddns-form__switch {
     align-items: flex-start;
   }

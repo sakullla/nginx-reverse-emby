@@ -772,9 +772,9 @@ a.topbar__crumb--muted:hover {
 }
 
 .topbar__segment-item--active {
-  background: var(--color-bg-surface);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
-  box-shadow: 0 0 0 1px var(--color-border-subtle);
+  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
 }
 
 .topbar__swatches {

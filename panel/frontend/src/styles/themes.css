@@ -281,6 +281,8 @@
   --color-bg-subtle: #f4f6f9;
   --color-bg-hover: #eceff4;
   --color-bg-active: #e4e8f0;
+  --color-segment-active-bg: var(--color-bg-surface);
+  --color-segment-active-border: var(--color-border-subtle);
 
   --color-sidebar-text: #3a4150;
   --color-sidebar-muted: #586174;
@@ -370,6 +372,8 @@
   --color-bg-subtle: #1f232d;
   --color-bg-hover: #262b37;
   --color-bg-active: #2e3443;
+  --color-segment-active-bg: var(--color-bg-active);
+  --color-segment-active-border: var(--color-border-default);
 
   --color-sidebar-text: #c7cedb;
   --color-sidebar-muted: #949eb3;

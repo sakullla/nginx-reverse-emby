@@ -1691,8 +1691,8 @@ onUnmounted(() => {
   .gs-recent__head .gs-recent__clear,
   .global-search-state .gs-reset { min-height: 2.5rem; }
   .result-item__enter { display: none; }
-  .gs-scopes { padding: var(--space-1) var(--space-2); }
-  .gs-scopes .gs-scope-pill { min-height: 2.375rem; }
+  .gs-scopes { gap: var(--space-0-5); padding: var(--space-1) var(--space-2); }
+  .gs-scopes .gs-scope-pill { min-height: 2.375rem; padding-inline: var(--space-2); gap: var(--space-1); }
   .result-item__actions .result-item__action { width: 2.5rem; height: 2.5rem; }
   .result-item__action svg { width: 1.125rem; height: 1.125rem; }
   .gs-manual-copy input { font-size: var(--text-md); }

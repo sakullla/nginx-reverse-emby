@@ -58,6 +58,12 @@ const { t } = useI18n()
   opacity: 0.32;
 }
 
+@media (pointer: coarse) {
+  .svc-switch :deep(.svc-switch__tip .info-tip__trigger) {
+    opacity: 0.56;
+  }
+}
+
 .svc-switch:hover :deep(.svc-switch__tip .info-tip__trigger),
 .svc-switch:focus-within :deep(.svc-switch__tip .info-tip__trigger) {
   opacity: 0.72;
@@ -65,13 +71,7 @@ const { t } = useI18n()
 
 .svc-switch :deep(.svc-switch__tip .info-tip__trigger:hover),
 .svc-switch :deep(.svc-switch__tip .info-tip__trigger:focus-visible),
-.svc-switch :deep(.svc-switch__tip .info-tip__trigger--open) {
+.svc-switch :deep(.svc-switch__tip .info-tip__trigger.info-tip__trigger--open) {
   opacity: 1;
-}
-
-@media (pointer: coarse) {
-  .svc-switch :deep(.svc-switch__tip .info-tip__trigger) {
-    opacity: 0.56;
-  }
 }
 </style>

@@ -65,9 +65,9 @@ const { t } = useI18n()
 }
 .view-toggle__btn:hover { color: var(--color-text-primary); }
 .view-toggle__btn.active {
-  background: var(--color-bg-surface);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
-  box-shadow: 0 0 0 1px var(--color-border-subtle);
+  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
 }
 .view-toggle__btn:focus-visible {
   outline: none;
