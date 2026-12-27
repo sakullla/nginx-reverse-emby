@@ -57,6 +57,7 @@ export default {
       update: 'Update config',
       enable: 'Enable service',
       disable: 'Disable service',
+      delete: 'Delete service',
       retry: 'Retry sync',
       cutover: 'Entry cutover',
       restore: 'Restore history'
@@ -155,8 +156,8 @@ export default {
         diagnostics: 'Diagnostics',
         mutations: 'Changes'
       },
-      previewHint: 'Preview only. Pass operation alongside the target fields. Site-wide actions need a unique request_id. The plan expires in 5 minutes.',
-      applyHint: 'Confirm the target and risk first. Keep request_id stable on retries. For site-wide actions, reuse the preview parameters and request_id with plan_token and confirm=true.',
+      previewHint: 'Preview only. Pass operation alongside the target fields. Service deletion and site-wide actions need a unique request_id. The plan expires in 5 minutes. Deletion also requires the current version.',
+      applyHint: 'Confirm the target and risk first. Keep request_id stable on retries. For service deletion and site-wide actions, reuse the preview parameters and request_id with plan_token and confirm=true.',
       permissionLabel: 'Permission',
       receiptPermission: 'Read or service write',
       emptyTools: 'No matching MCP tools found.',
@@ -227,6 +228,7 @@ export default {
         service_update: 'Update selected configuration fields.',
         service_enable: 'Enable a service and push its configuration.',
         service_disable: 'Disable a service. Connections may close.',
+        service_delete: 'Delete the service, history and traffic records. Keep nodes, certificates and shared listeners.',
         service_retry: 'Retry syncing the current service configuration.',
         service_migrate: 'Move the service entry in parallel or replace it.',
         cutover_complete: 'Retire the old entry. Connections may close.',
@@ -305,6 +307,7 @@ export default {
       custom: 'Custom',
       readonlyHint: 'View only. No changes or probes.',
       writeHint: 'Can change service settings.',
+      deleteHint: 'Service history and traffic records cannot be recovered. Selecting this also grants resource access and preview.',
       actionsTitle: 'Permissions',
       scopeTitle: 'Resource access',
       all: 'All available',
@@ -345,6 +348,7 @@ export default {
       validation: {
         opsScope: 'Site-wide actions require access to all resources.',
         opsDependencies: 'Site-wide actions require resource access and preview.',
+        deleteDependencies: 'Service deletion requires resource access and preview.',
         nameRequired: 'Enter a client name.',
         nameInvalid: 'Use at most 128 UTF-8 bytes and no control characters.',
         actionRequired: 'Select at least one action.',

@@ -18,6 +18,19 @@ const (
 	serviceRetainedSharedListenerReason = "shared relay listener is not owned by this service, so it is kept"
 )
 
+// Deletion also cleans up owned listeners left behind by earlier entries.
+// Check their scope even when they are no longer on the current path.
+func (s *ServiceService) deletePlan(ctx context.Context, facts *serviceFacts, current storage.Service) (*servicePlan, error) {
+	for _, id := range serviceManagedListenerIDs(current, facts) {
+		if row, ok := facts.listener(id); ok {
+			if err := authorizeReferencedResource(ctx, s.store, "relay_listener", fmt.Sprintf("%s:%d", row.AgentID, id)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return serviceActionPlan(facts, current, current, "delete"), nil
+}
+
 // Delete removes the service entries from every node in one revision and
 // keeps the row in deleting state until the nodes applied it. Service-owned
 // relay listeners that no other service references are removed; shared
@@ -41,6 +54,18 @@ func (s *ServiceService) deleteService(ctx context.Context, id int, batch map[in
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
+	}
+	if token, _ := ctx.Value(servicePlanKey{}).(string); token != "" {
+		if serviceIsDeleting(service) {
+			return ServiceMutationResult{}, ErrServicePlanConflict
+		}
+		plan, err := s.deletePlan(ctx, facts, service)
+		if err != nil {
+			return ServiceMutationResult{}, err
+		}
+		if err := s.validateServiceAction(ctx, plan, facts); err != nil {
+			return ServiceMutationResult{}, err
+		}
 	}
 	if serviceIsDeleting(service) {
 		return s.retryDeletion(ctx, facts, service)
@@ -82,6 +107,7 @@ func (s *ServiceService) deleteService(ctx context.Context, id int, batch map[in
 		saved = result.Saved[0]
 	}
 	facts.replace(saved)
+	ctx = storage.AfterMCPCommit(ctx)
 	saved, err = s.cleanupManagedListeners(ctx, facts, saved)
 	if err != nil {
 		return ServiceMutationResult{}, err

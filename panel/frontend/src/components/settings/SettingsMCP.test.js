@@ -1233,11 +1233,12 @@ describe('MCP access', () => {
     expect(names('notifications')).toEqual(['alerts', 'channels', 'mute', 'bots'])
     expect(names('diagnose')).toEqual(['service', 'result', 'telegram'])
     expect(names('preview')).toEqual(names('apply'))
-    expect(names('apply')).toHaveLength(16)
+    expect(names('apply')).toHaveLength(17)
+    expect(names('apply')).toContain('service_delete')
     expect(operations('preview').every(op => !op.write && !op.network)).toBe(true)
     expect(operations('apply').every(op => op.write && op.network)).toBe(true)
     expect(operations('diagnose').find(op => op.name === 'telegram')).toMatchObject({ action: 'diagnose', write: false, network: true })
-    expect(new Set(settings.tools.flatMap(tool => tool.actions))).toEqual(new Set([...ALL_ACTIONS, ...OPS_ACTIONS]))
+    expect(new Set(settings.tools.flatMap(tool => tool.actions))).toEqual(new Set([...ALL_ACTIONS, 'delete', ...OPS_ACTIONS]))
 
     const clientList = await mockAdmin('clients')
     expect(clientList.items.length).toBeGreaterThanOrEqual(3)
@@ -1297,6 +1298,41 @@ describe('MCP access', () => {
     await flushPromises()
     expect(signal.aborted).toBe(true)
     expect(wrapper.find('[data-testid="mcp-verify-input"]').exists()).toBe(false)
+  })
+
+  it('grants deletion only by explicit choice and keeps it dependent on read and preview', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    const offered = [...ALL_ACTIONS, 'delete', ...OPS_ACTIONS]
+    const settings = { enabled: true, actions: offered, tools: DEFAULT_TOOL_CATALOG }
+    admin.mockImplementation(async path => path === 'settings' ? settings : { items: [] })
+    expect(grantDraft(null, offered).actions).toEqual(ALL_ACTIONS)
+    const visible = toolCatalogList(settings, { resource_scope: 'all', effective_actions: ALL_ACTIONS })
+    expect(visible.flatMap(tool => tool.operations).some(op => op.name === 'service_delete')).toBe(false)
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    const get = id => document.querySelector('[data-testid="mcp-' + id + '"]')
+    const click = async id => {
+      get(id).click()
+      await flushPromises()
+    }
+    await click('add')
+    await click('preset-managed')
+    await click('preset-custom')
+    expect(get('delete').checked).toBe(false)
+    await click('delete')
+    await click('scope-selected')
+    expect(get('delete').checked).toBe(true)
+    get('actions').querySelector('input[value="preview"]').click()
+    await flushPromises()
+    expect(get('delete').checked).toBe(false)
+    await click('delete')
+    expect(get('actions').querySelector('input[value="preview"]').checked).toBe(true)
+    await click('scope-all')
+    await click('grant-save')
+    expect(admin).toHaveBeenCalledWith('clients', expect.objectContaining({
+      data: expect.objectContaining({ actions: expect.arrayContaining(['read', 'preview', 'delete']) })
+    }))
   })
 
   it('requires explicit site-wide opt-in and never re-adds global actions after changing scope or dropping dependencies', async () => {

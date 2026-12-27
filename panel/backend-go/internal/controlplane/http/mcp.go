@@ -145,7 +145,7 @@ func (b *mcpBackend) AllowedActions(ctx context.Context, c m.Client) ([]string, 
 	}
 	allowed := []string{m.Read, m.Logs, m.Preview}
 	if a.Has(authz.PermissionResourceWrite) {
-		allowed = append(allowed, m.Diagnose, m.Create, m.Update, m.Enable, m.Disable, m.Retry, m.Cutover, m.Restore)
+		allowed = append(allowed, m.Diagnose, m.Create, m.Update, m.Enable, m.Disable, m.Retry, m.Cutover, m.Restore, m.Delete)
 	}
 	if a.Has(authz.PermissionAll) {
 		allowed = append(allowed, m.NodeRetry, m.CertificateRenew, m.AlertSend, m.AlertMute, m.TelegramSync)
@@ -278,9 +278,17 @@ func hideDenied(err error) error {
 	return err
 }
 
-func (b *mcpBackend) view(ctx context.Context, a authz.Actor, c m.Client, id int) (service.ServiceView, error) {
+func (b *mcpBackend) view(ctx context.Context, a authz.Actor, c m.Client, id int, receiptAction string) (service.ServiceView, error) {
+	if receiptAction == m.Delete && !c.Allows(m.Delete) {
+		return service.ServiceView{}, m.ErrForbidden
+	}
 	v, err := b.d.ServiceService.Get(ctx, id)
 	if errors.Is(err, service.ErrServiceNotFound) {
+		// Only the client's deletion receipt survives removal. If the ID was
+		// reused, the normal visibility and generation checks still apply.
+		if receiptAction == m.Delete {
+			return service.ServiceView{}, nil
+		}
 		return service.ServiceView{}, m.ErrForbidden
 	}
 	if err != nil {
@@ -314,7 +322,7 @@ func (b *mcpBackend) Authorize(ctx context.Context, c m.Client, call m.Call) err
 		c.ServiceIDs = nil
 	}
 	if call.ServiceID > 0 {
-		v, err := b.view(ctx, a, c, call.ServiceID)
+		v, err := b.view(ctx, a, c, call.ServiceID, call.ReceiptAction)
 		if err != nil {
 			return err
 		}

@@ -302,7 +302,7 @@ var telegramOperationNames = map[string]string{
 	"alerts_list": "告警记录", "alert_channels_list": "通知渠道", "alert_mute_get": "静默状态", "telegram_bots_list": "查询机器人",
 	"service_diagnose": "服务诊断", "diagnosis_get": "诊断结果", "telegram_bot_test": "检测机器人",
 	"service_preview": "预览服务变更", "ops_preview": "预览运维操作", "operation_get": "查询回执",
-	"service_create": "创建服务", "service_update": "修改服务", "service_enable": "启用服务", "service_disable": "停用服务", "service_retry": "重试下发",
+	"service_create": "创建服务", "service_update": "修改服务", "service_enable": "启用服务", "service_disable": "停用服务", "service_retry": "重试下发", "service_delete": "删除服务",
 	"service_migrate": "迁移入口", "cutover_complete": "完成切换", "cutover_cancel": "取消切换", "service_restore": "恢复配置",
 	"node_retry": "重试节点同步", "certificate_renew": "续签证书", "alert_channel_test": "测试渠道", "alert_delivery_retry": "重发通知", "alert_mute_set": "全局静默", "alert_mute_clear": "解除静默", "telegram_bot_sync": "同步机器人",
 }

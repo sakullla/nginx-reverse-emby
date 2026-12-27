@@ -24,6 +24,12 @@ func WithMCPCommit(ctx context.Context, c mcpserver.Client, call mcpserver.Call,
 	return context.WithValue(ctx, mcpCommitKey{}, mcpCommit{c, call, check})
 }
 
+// AfterMCPCommit keeps follow-up observation writes separate from the
+// already authorized and audited service transaction.
+func AfterMCPCommit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mcpCommitKey{}, nil)
+}
+
 func (s *GormStore) commitMCP(ctx context.Context, previous, next Service, change ServiceChange) error {
 	guard, ok := ctx.Value(mcpCommitKey{}).(mcpCommit)
 	if !ok || guard.check == nil || change.Source != "mcp" || change.Actor != guard.client.ID {

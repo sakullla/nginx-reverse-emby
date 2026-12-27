@@ -78,9 +78,9 @@ func (g group) bind(c Client) binding {
 			continue
 		}
 		permission := spec.action
-		if spec.name == "ops_preview" {
+		if spec.name == "ops_preview" || spec.previewOf == "service_delete" {
 			permission = catalog[spec.previewOf].action
-			if !c.Allows(permission) {
+			if !c.permitsTool(spec.previewOf, permission) {
 				continue
 			}
 		}
@@ -162,6 +162,9 @@ func (b binding) tool() *mcp.Tool {
 		}
 		if _, ok := b.variants["service_migrate"]; ok {
 			desc += " Migration config must contain only entry_agent_id and cutover_mode (parallel or replace)."
+		}
+		if _, ok := b.variants["service_delete"]; ok {
+			desc += " Service deletion permanently removes history. Preview with the current version and request_id, then reuse both with plan_token and confirm=true within five minutes."
 		}
 		if _, ok := b.variants["certificate_renew"]; ok {
 			desc += " For multi-node local_http01 renewal select one assigned agent_id. Omit it for master_cf_dns."

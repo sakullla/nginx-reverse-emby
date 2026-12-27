@@ -182,11 +182,13 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 		apply = func(ctx context.Context) (service.ServiceMutationResult, error) {
 			return api.Restore(ctx, id, call.HistoryID)
 		}
-	case "service_enable", "service_disable", "service_retry", "cutover_complete", "cutover_cancel":
+	case "service_enable", "service_disable", "service_delete", "service_retry", "cutover_complete", "cutover_cancel":
 		action := strings.Replace(strings.TrimPrefix(tool, "service_"), "_", "/", 1)
 		plan, err = api.PreviewAction(ctx, id, action, service.ServicePatch{})
 		apply = func(ctx context.Context) (service.ServiceMutationResult, error) {
 			switch action {
+			case "delete":
+				return api.Delete(ctx, id)
 			case "retry":
 				return api.Retry(ctx, id)
 			case "cutover/complete":
@@ -235,7 +237,24 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 			data["retiring_entry"] = mcpConfig(*retiring)
 		}
 	}
-	if call.PlanToken != "" && call.PlanToken != plan.PlanToken {
+	if tool == "service_delete" {
+		delete(data, "after")
+		data["recoverable"] = false
+		data["operation"] = tool
+		call.Operation = tool
+		sealed := opsPlan{target: map[string]any{"service_id": id, "version": plan.Version}, state: plan.PlanToken}
+		now := time.Now().UTC()
+		if call.Action == m.Preview {
+			expires := now.Add(5 * time.Minute).Truncate(time.Second)
+			token, err := sealed.seal(c, call, expires.Unix())
+			if err != nil {
+				return m.Result{}, err
+			}
+			data["plan_token"], data["expires_at"] = token, expires
+		} else if !call.Confirm || !sealed.valid(c, call, now) {
+			return m.Result{}, m.ErrConflict
+		}
+	} else if call.PlanToken != "" && call.PlanToken != plan.PlanToken {
 		return m.Result{}, m.ErrConflict
 	}
 	var names agentLabels
@@ -249,6 +268,11 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 		}
 	}
 	if call.Action == m.Preview {
+		if tool == "service_delete" {
+			return m.Result{Status: "valid", Version: plan.Version, Data: data,
+				Summary:  "Deletion may interrupt connections and permanently removes service history and traffic records. Nodes, certificates and shared listeners are kept. Unused service-owned listeners are removed.",
+				NextStep: "Obtain authorization for this deletion. Reuse request_id and version with the returned plan_token and confirm=true within five minutes."}, nil
+		}
 		data["plan_token"] = plan.PlanToken
 		return m.Result{Status: "valid", Summary: "Offline plan. Reachability remains unverified.", Version: plan.Version, Data: data}, nil
 	}
@@ -273,6 +297,14 @@ func (b *mcpBackend) change(ctx context.Context, a authz.Actor, c m.Client, call
 	}
 	data["nodes"] = result.Service.Nodes
 	data["cutover"] = result.Service.Cutover
+	if tool == "service_delete" {
+		data["status"] = result.Service.Status
+		out.Summary = "Service deletion requested. Removal waits for the affected nodes."
+		if result.Service.Status == service.ServiceStatusDeleted {
+			out.Summary = "Service deletion completed."
+		}
+		out.NextStep = "Check operation_get for node progress and services (list) for removal."
+	}
 	if emitter, ok := b.d.AlertService.(service.AlertEmitter); ok {
 		emit := func() { emitMCPServiceChangedAlert(emitter, c, call, result, out) }
 		if call.AfterFinish != nil {
@@ -297,7 +329,7 @@ func emitMCPServiceChangedAlert(emitter service.AlertEmitter, c m.Client, call m
 		svcName = fmt.Sprintf("#%d", result.Service.ID)
 	}
 	severity := "info"
-	if call.Tool == "service_disable" || call.Tool == "cutover_complete" {
+	if call.Tool == "service_disable" || call.Tool == "service_delete" || call.Tool == "cutover_complete" {
 		severity = "warning"
 	}
 	emitter.Emit(service.AlertEvent{

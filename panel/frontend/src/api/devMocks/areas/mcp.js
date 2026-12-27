@@ -20,6 +20,7 @@ const changes = [
   ['service_update', 'update'],
   ['service_enable', 'enable'],
   ['service_disable', 'disable'],
+  ['service_delete', 'delete'],
   ['service_retry', 'retry'],
   ['service_migrate', 'cutover'],
   ['cutover_complete', 'cutover'],
@@ -44,7 +45,7 @@ export const tools = [
     operation('result', 'diagnose'),
     operation('telegram', 'diagnose', true)
   ]),
-  tool('preview', changes.map(([name, action]) => operation(name, OPS_ACTIONS.includes(action) ? action : 'preview'))),
+  tool('preview', changes.map(([name, action]) => operation(name, action === 'delete' || OPS_ACTIONS.includes(action) ? action : 'preview'))),
   tool('apply', changes.map(([name, action]) => operation(name, action, true, true))),
   tool('operation_get')
 ]

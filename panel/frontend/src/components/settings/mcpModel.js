@@ -220,6 +220,9 @@ export function grantProblem(g, existingClient, customExpiry = false) {
     return { field: 'name', key: 'nameInvalid' }
   }
   if (!g.actions.length) return { field: 'actions', key: 'actionRequired' }
+  if (g.actions.includes('delete') && (!g.actions.includes('read') || !g.actions.includes('preview'))) {
+    return { field: 'actions', key: 'deleteDependencies' }
+  }
   if (!['selected', 'all'].includes(g.resource_scope)) return { field: 'scope', key: 'scopeRequired' }
   if (g.resource_scope === 'selected' && !g.service_ids.length && !g.agent_ids.length) {
     return { field: 'service_ids', key: 'scopeRequired' }

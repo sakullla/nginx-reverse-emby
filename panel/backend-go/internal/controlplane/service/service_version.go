@@ -88,7 +88,7 @@ func serviceImpact(plan *servicePlan, facts *serviceFacts) ServiceImpact {
 	impact.ConnectionImpact = plan.previous != nil && before.Enabled && serviceForwardingChanged(before, plan.service)
 	// Completing a move removes a serving entry even though the active
 	// configuration itself is unchanged. Never expose the cutover state.
-	if cutover := before.State.Cutover; plan.action == "cutover/complete" && cutover != nil && cutover.Previous != nil {
+	if cutover := before.State.Cutover; (plan.action == "cutover/complete" || plan.action == "delete") && cutover != nil && cutover.Previous != nil {
 		retiring, _ := storage.ServiceHistoryConfig(cutover.Previous.Config)
 		impact.RetiringEntry = &retiring
 		impact.ConnectionImpact = before.Enabled || retiring.Enabled
@@ -97,8 +97,20 @@ func serviceImpact(plan *servicePlan, facts *serviceFacts) ServiceImpact {
 	if plan.listener != nil {
 		impact.AffectedAgents = uniqueAgentIDs(append(impact.AffectedAgents, plan.listener.AgentID))
 	}
-	sort.Strings(impact.AffectedAgents)
 	impact.ListenerIDs = append(serviceListenerIDs(before), serviceListenerIDs(plan.service)...)
+	if plan.action == "delete" {
+		impact.ChangedFields = []string{"deletion"}
+		impact.ConnectionImpact = impact.ConnectionImpact || before.Enabled
+		impact.CertificateAction = "retain"
+		for _, id := range serviceManagedListenerIDs(before, facts) {
+			impact.ListenerIDs = append(impact.ListenerIDs, id)
+			if row, ok := facts.listener(id); ok {
+				impact.AffectedAgents = append(impact.AffectedAgents, row.AgentID)
+			}
+		}
+		impact.AffectedAgents = uniqueAgentIDs(impact.AffectedAgents)
+	}
+	sort.Strings(impact.AffectedAgents)
 	sort.Ints(impact.ListenerIDs)
 	impact.ListenerIDs = slices.Compact(impact.ListenerIDs)
 	if plan.certificate != nil {
@@ -208,6 +220,11 @@ func (s *ServiceService) PreviewAction(ctx context.Context, id int, action strin
 	}
 	var plan *servicePlan
 	switch action {
+	case "delete":
+		if err := servicespec.ValidateUDPProxyPairs(facts.servicesExcept(id)); err != nil {
+			return ServicePreview{}, err
+		}
+		plan, err = s.deletePlan(ctx, facts, previous)
 	case "patch", "enable", "disable":
 		if action != "patch" {
 			enabled := action == "enable"

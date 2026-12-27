@@ -184,7 +184,7 @@ func (b *mcpBackend) Execute(ctx context.Context, c m.Client, call m.Call) (m.Re
 	}
 	var v service.ServiceView
 	if call.ServiceID != 0 {
-		v, err = b.view(ctx, a, c, call.ServiceID)
+		v, err = b.view(ctx, a, c, call.ServiceID, call.ReceiptAction)
 		if err != nil {
 			return m.Result{}, err
 		}
@@ -1156,7 +1156,7 @@ func (b *mcpBackend) progress(ctx context.Context, a authz.Actor, c m.Client, ca
 		if err != nil || !found {
 			return m.Result{}, m.ErrUnknown
 		}
-		if _, err := b.view(ctx, a, c, rec.ServiceID); err != nil {
+		if _, err := b.view(ctx, a, c, rec.ServiceID, call.ReceiptAction); err != nil {
 			return m.Result{}, err
 		}
 		saved = rec

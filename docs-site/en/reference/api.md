@@ -203,6 +203,7 @@ The node reports a version label in `version`. An empty `desired_version` means 
 | --- | --- |
 | `service_create`, `service_update` | Publish or edit a service with `config` |
 | `service_enable`, `service_disable`, `service_retry` | Start, stop or reapply a service |
+| `service_delete` | Remove one service. Connections may close. Once nodes apply removal, service history and traffic records are cleared. Nodes, certificates and shared listeners remain |
 | `service_migrate`, `cutover_complete`, `cutover_cancel` | Move an entry, finish or cancel a parallel cutover. Retiring an entry may interrupt connections |
 | `service_restore` | Apply a historical configuration as a new version using `history_id` |
 | `node_retry` | Retry only the current failed `revision` on `agent_id`, affecting the whole node |
@@ -212,6 +213,8 @@ The node reports a version label in `version`. An empty `desired_version` means 
 | `telegram_bot_sync` | Synchronize the command menu and webhook for `bot_id`. Polling removes the webhook |
 
 First call `services` with `{"operation":"get","service_id":12}`. To rename it, pass `{"operation":"service_update","service_id":12,"config":{"name":"Media"}}` to `preview`. Review the impact, then pass the same arguments to `apply` with the current `version`, a unique `request_id` and the returned `plan_token`. Creation needs no version. Before replacing backends read every page starting at 1, up to 50 targets per page, and verify a consistent version.
+
+When issuing a new client credential, choose **Custom** and explicitly select **Delete service**. The `delete` permission requires `read` and `preview`. Existing clients keep their grants. Call `preview` with `{"operation":"service_delete","service_id":12,"version":"CURRENT_VERSION","request_id":"delete-001"}`, substituting the version returned by `services`. Verify the service and affected nodes and obtain authorization. Within five minutes, call `apply` with the same arguments plus the returned `plan_token` and `"confirm":true`. Track node progress with `operation_get` and verify removal in the service list. A completed deletion cannot be undone with `service_restore`.
 
 Site-wide actions require a preview. For example, call `preview` with `{"operation":"alert_channel_test","channel_id":"ch_example","request_id":"probe-001"}`. The caller must ensure user authorization for the destination and impact. Call `apply` with the same arguments plus the returned `plan_token` and `"confirm":true`. Plans expire in five minutes. Preview again if the target changes or the control plane restarts.
 

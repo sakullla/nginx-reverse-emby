@@ -472,7 +472,7 @@ func TestMCPSettingsToolsCatalogAndReadOnlyObservabilityTools(t *testing.T) {
 	if diag := byName["diagnose"]; !slices.Contains(diag.Actions, Diagnose) || diag.Write || !diag.Network || len(diag.Operations) != 3 {
 		t.Fatal("missing diagnose operations")
 	}
-	if upd := byName["apply"]; !slices.Contains(upd.Actions, Update) || !upd.Write || !upd.Network || len(upd.Operations) != 16 {
+	if upd := byName["apply"]; !slices.Contains(upd.Actions, Update) || !slices.Contains(upd.Actions, Delete) || !upd.Write || !upd.Network || len(upd.Operations) != 17 {
 		t.Fatal("missing apply operations")
 	}
 	admin(t, s, "PUT", "settings", `{"enabled":true}`, 200)

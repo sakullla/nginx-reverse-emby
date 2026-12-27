@@ -218,6 +218,23 @@ func (s *Server) invoke(ctx context.Context, who identity, spec operationSpec, r
 		return s.denied(ctx, c, call, err)
 	}
 	var receipt *receiptRow
+	// A completed deletion has no live service to authorize. Only an exact
+	// retry can take the receipt path, which never dispatches a mutation.
+	if call.Action == Delete {
+		if prior, err := s.lookup(ctx, c, call); err == nil {
+			hash, err := requestInputHash(call)
+			if err != nil || prior.InputHash != hash {
+				return s.denied(ctx, c, call, ErrConflict)
+			}
+			check := Call{Tool: "operation_get", Action: Read, ReceiptAction: Delete, ServiceID: prior.ServiceID}
+			if err := s.backend.Authorize(ctx, c, check); err != nil {
+				return s.denied(ctx, c, call, err)
+			}
+			return s.replay(ctx, c, call, prior)
+		} else if !errors.Is(err, ErrForbidden) {
+			return s.denied(ctx, c, call, ErrUnavailable)
+		}
+	}
 	if call.Tool == "operation_get" {
 		receipt, err = s.lookup(ctx, c, call)
 		if err != nil {

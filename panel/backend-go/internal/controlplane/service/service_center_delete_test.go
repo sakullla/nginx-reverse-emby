@@ -21,6 +21,31 @@ func retainedKinds(deletion *storage.ServiceDeletion) map[string]storage.Service
 	return kinds
 }
 
+func TestServiceCenterDeletePreviewBindsManagedListener(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "home", "https://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	id := created.Service.ID
+	denied := errors.New("listener outside scope")
+	restricted := WithResourceAuthorizer(t.Context(), func(_ context.Context, kind, _ string) error {
+		if kind == "relay_listener" {
+			return denied
+		}
+		return nil
+	})
+	if _, err := h.svc.PreviewAction(restricted, id, "delete", ServicePatch{}); !errors.Is(err, denied) {
+		t.Fatal("missing listener authorization", err)
+	}
+	preview, err := h.svc.PreviewAction(t.Context(), id, "delete", ServicePatch{})
+	if err != nil || preview.PlanToken == "" || !preview.Impact.ConnectionImpact || preview.Impact.CertificateAction != "retain" {
+		t.Fatal(preview, err)
+	}
+	h.store.listeners[0].ServiceIdentity = "replacement"
+	if _, err := h.svc.Delete(WithServicePlanToken(t.Context(), preview.PlanToken), id); !errors.Is(err, ErrServicePlanConflict) || len(h.relays.deletes) != 0 {
+		t.Fatal("changed listener should invalidate deletion", err)
+	}
+}
+
 func TestServiceCenterDeleteRemovesUnusedManagedListener(t *testing.T) {
 	h := newServiceCenterHarness(t)
 	created := h.create(webInput("edge-a", "home", "https://media.example.com", "http://10.0.0.8:8096"))

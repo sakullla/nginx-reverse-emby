@@ -298,4 +298,27 @@ func TestIntegrationMCPEmbeddedAgent(t *testing.T) {
 	if entry["tool"] != "service_restore" || entry["before"] != edited.Version || entry["after"] != restored.Version {
 		t.Fatal("recovery audit does not match written versions")
 	}
+	current := call("services", map[string]any{"operation": "get", "service_id": created.ServiceID})
+	remove := map[string]any{"operation": "service_delete", "service_id": created.ServiceID, "version": current.Version, "request_id": "remove"}
+	plan := call("preview", remove)
+	remove["plan_token"], remove["confirm"] = plan.Data["plan_token"], true
+	removed := call("apply", remove)
+	client.CloseIdleConnections()
+	for end := time.Now().Add(10 * time.Second); ; {
+		conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+		if err != nil {
+			break
+		}
+		conn.Close()
+		if time.Now().After(end) {
+			t.Fatal("deleted service still accepting connections")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if receipt := call("operation_get", map[string]any{"request_id": "remove"}); receipt.OperationID != removed.OperationID || removed.OperationID == "" {
+		t.Fatal("missing deletion receipt")
+	}
+	if repeated := call("apply", remove); !repeated.Replayed || repeated.ReceiptID != removed.ReceiptID {
+		t.Fatal("deletion retry did not replay the original result")
+	}
 }

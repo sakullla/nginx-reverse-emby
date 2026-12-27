@@ -11,7 +11,7 @@ import (
 	"unicode"
 )
 
-var serviceActions = []string{Read, Logs, Diagnose, Preview, Create, Update, Enable, Disable, Retry, Cutover, Restore}
+var serviceActions = []string{Read, Logs, Diagnose, Preview, Create, Update, Enable, Disable, Retry, Cutover, Restore, Delete}
 var operations = []string{NodeRetry, CertificateRenew, AlertSend, AlertMute, TelegramSync}
 var actions = slices.Concat(serviceActions, operations)
 
@@ -45,8 +45,11 @@ func (g *Grant) normalize(now time.Time) error {
 	if !subset(g.Actions, actions) || g.ResourceScope == "" && len(g.ServiceIDs)+len(g.ResourceGroups) == 0 {
 		return ErrInvalid
 	}
-	if slices.ContainsFunc(g.Actions, IsOperationsAction) && (g.ResourceScope != ResourceScopeAll ||
-		!slices.Contains(g.Actions, Read) || !slices.Contains(g.Actions, Preview)) {
+	global := slices.ContainsFunc(g.Actions, IsOperationsAction)
+	if global && g.ResourceScope != ResourceScopeAll {
+		return ErrInvalid
+	}
+	if (global || slices.Contains(g.Actions, Delete)) && (!slices.Contains(g.Actions, Read) || !slices.Contains(g.Actions, Preview)) {
 		return ErrInvalid
 	}
 	for _, id := range g.ServiceIDs {
@@ -257,6 +260,9 @@ func (c Client) AllowsTarget(t Target) bool {
 // Validate the requested subset before the backend reads or probes anything.
 // Authorize must separately check existing and derived fields of the service.
 func (c Client) permitsTool(tool, action string) bool {
+	if action == Delete && (!c.Allows(Read) || !c.Allows(Preview)) {
+		return false
+	}
 	switch tool {
 	case "alert_channels_list", "alert_mute_get", "telegram_bots_list", "telegram_bot_test":
 		if c.ResourceScope != ResourceScopeAll {
@@ -283,6 +289,9 @@ func (c Client) permitsTool(tool, action string) bool {
 }
 
 func (c Client) permitInput(call Call) error {
+	if call.Operation == "service_delete" && !c.permitsTool(call.Operation, Delete) {
+		return ErrForbidden
+	}
 	if call.Tool == "ops_preview" && !c.Allows(catalog[call.Operation].action) {
 		return ErrForbidden
 	}

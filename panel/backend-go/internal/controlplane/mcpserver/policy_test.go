@@ -49,8 +49,8 @@ func TestGrantNarrowingAndTargetPolicy(t *testing.T) {
 }
 
 func TestToolInputBoundaries(t *testing.T) {
-	if len(catalog) != 49 {
-		t.Fatalf("expected 33 operations and 16 previews, got %d", len(catalog))
+	if len(catalog) != 51 {
+		t.Fatalf("expected 34 operations and 17 previews, got %d", len(catalog))
 	}
 	for _, name := range []string{"alerts_list", "alert_channels_list", "telegram_bots_list", "nodes_list", "certificates_list"} {
 		spec, ok := catalog[name]
@@ -75,6 +75,10 @@ func TestToolInputBoundaries(t *testing.T) {
 	}
 	for _, test := range []struct{ tool, input string }{
 		{"service_get", `{"service_id":0}`},
+		{"preview:service_delete", `{"service_id":1,"version":"1"}`},
+		{"preview:service_delete", `{"service_id":1,"request_id":"a"}`},
+		{"service_delete", `{"service_id":1,"request_id":"a","version":"1","confirm":true}`},
+		{"service_delete", `{"service_id":1,"request_id":"a","plan_token":"plan","confirm":true}`},
 		{"service_update", `{"service_id":1,"config":{"name":"media"}}`},
 		{"service_update", `{"version":"1","request_id":"a","service_id":1,"config":{"enabled":true}}`},
 		{"service_migrate", `{"version":"1","request_id":"a","service_id":1,"config":{"entry_agent_id":"local","cutover_mode":"parallel","name":"bad"}}`},
@@ -269,6 +273,8 @@ func TestExplicitResourceScope(t *testing.T) {
 	for _, invalid := range []Grant{
 		{Name: "missing", Actions: actions},
 		{Name: "no actions", ResourceScope: ResourceScopeAll},
+		{Name: "delete without preview", ResourceScope: ResourceScopeAll, Actions: []string{Read, Delete}},
+		{Name: "delete without read", ResourceScope: ResourceScopeAll, Actions: []string{Preview, Delete}},
 		{Name: "empty", ResourceScope: ResourceScopeSelected, Actions: actions},
 		{Name: "mixed", ResourceScope: ResourceScopeAll, Actions: actions, AgentIDs: []string{"edge"}},
 		{Name: "ambiguous", ResourceScope: ResourceScopeAll, Actions: actions, Ports: []string{"443"}},

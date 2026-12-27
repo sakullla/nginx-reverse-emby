@@ -24,7 +24,8 @@ export const OPS_ACTIONS = Object.freeze([
   'alert_mute'
 ])
 
-export const ACTION_KEYS = Object.freeze([...SERVICE_ACTIONS, ...OPS_ACTIONS])
+// Deletion is a separate opt-in outside both service presets and select-all.
+export const ACTION_KEYS = Object.freeze([...SERVICE_ACTIONS, 'delete', ...OPS_ACTIONS])
 
 export const TOOL_NAMES = Object.freeze([
   'ops_overview', 'services', 'infrastructure', 'notifications',

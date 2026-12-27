@@ -57,6 +57,7 @@ export default {
       update: '修改配置',
       enable: '启用服务',
       disable: '停用服务',
+      delete: '删除服务',
       retry: '重试同步',
       cutover: '入口切换',
       restore: '恢复历史版本'
@@ -155,8 +156,8 @@ export default {
         diagnostics: '诊断排查',
         mutations: '配置变更'
       },
-      previewHint: '仅生成预览。operation 与目标参数平级。全站操作须提供唯一 request_id，计划有效期 5 分钟。',
-      applyHint: '确认对象和风险后再执行。每次变更使用唯一 request_id，重试时保持不变。全站操作须沿用预览参数与 request_id，并提供 plan_token 和 confirm=true。',
+      previewHint: '仅生成预览。operation 与目标参数平级。删除服务和全站操作须提供唯一 request_id，计划有效期 5 分钟。删除还须提供当前 version。',
+      applyHint: '确认对象和风险后再执行。每次变更使用唯一 request_id，重试时保持不变。删除服务和全站操作须沿用预览参数与 request_id，并提供 plan_token 和 confirm=true。',
       permissionLabel: '所需权限',
       receiptPermission: '查看或服务变更',
       emptyTools: '未找到匹配的 MCP 工具。',
@@ -227,6 +228,7 @@ export default {
         service_update: '按字段更新服务配置。',
         service_enable: '启用服务并向节点下发配置。',
         service_disable: '停止发布服务，可能断开现有连接。',
+        service_delete: '删除服务及其历史和流量记录，保留节点、证书与共享监听器。',
         service_retry: '重试同步当前服务配置。',
         service_migrate: '并行迁移或替换服务入口。',
         cutover_complete: '完成迁移并下线旧入口，可能断开连接。',
@@ -305,6 +307,7 @@ export default {
       custom: '自定义',
       readonlyHint: '仅查看，不可修改或探测。',
       writeHint: '可修改服务配置。',
+      deleteHint: '删除后无法恢复服务历史和流量记录。勾选时会同时授予查看资源与离线预览。',
       actionsTitle: '操作权限',
       scopeTitle: '资源范围',
       all: '全部可访问资源',
@@ -345,6 +348,7 @@ export default {
       validation: {
         opsScope: '全站操作仅适用于全部可访问资源。',
         opsDependencies: '全站操作需同时授予查看资源与离线预览。',
+        deleteDependencies: '删除服务需同时授予查看资源与离线预览。',
         nameRequired: '请填写客户端名称。',
         nameInvalid: '名称限 128 个 UTF-8 字节（约 42 个汉字），不能含控制字符。',
         actionRequired: '请至少选择一个操作。',

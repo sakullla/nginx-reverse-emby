@@ -26,7 +26,7 @@ func fullMCPCatalog() map[string][]string {
 	tools["diagnose"] = []string{"service", "result", "telegram"}
 	tools["apply"] = []string{
 		"service_create", "service_update", "service_enable", "service_disable", "service_retry",
-		"service_migrate", "cutover_complete", "cutover_cancel", "service_restore",
+		"service_migrate", "cutover_complete", "cutover_cancel", "service_restore", "service_delete",
 		"node_retry", "certificate_renew", "alert_channel_test", "alert_delivery_retry",
 		"alert_mute_set", "alert_mute_clear", "telegram_bot_sync",
 	}
@@ -75,6 +75,72 @@ func assertMCPCatalog(t *testing.T, got, want map[string][]string) {
 			t.Errorf("tool %s operations: got %v, want %v", tool, actual, expected)
 		}
 	}
+}
+
+func TestMCPDeleteRequiresScopedConfirmationAndRetainsReceipt(t *testing.T) {
+	h := newServiceRouterHarness(t)
+	if status, _ := h.do("PUT", "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
+		t.Fatal(status)
+	}
+	status, body := h.do("POST", "/panel-api/services", webServiceBody("remove", "edge-v", "http://delete.example.com"), nil)
+	if status != 202 {
+		t.Fatal(status, body)
+	}
+	row := body["service"].(map[string]any)
+	id := int(row["id"].(float64))
+	grant := m.Grant{Name: "limited", ResourceScope: m.ResourceScopeSelected, ServiceIDs: []int{id}, Actions: []string{m.Read, m.Preview, m.Disable}}
+	limited, _ := connectMCP(t, h, grant)
+	args := map[string]any{"operation": "service_delete", "service_id": id, "request_id": "remove", "version": row["version"]}
+	for _, tool := range []string{"preview", "apply"} {
+		if slices.Contains(listMCPOperations(t, limited)[tool], "service_delete") {
+			t.Fatal("deletion exposed to disable-only grant")
+		}
+		callMCP(t, limited, tool, args, "permission_denied")
+	}
+	grant.Name, grant.Actions = "remover", []string{m.Read, m.Preview, m.Delete}
+	c, _ := connectMCP(t, h, grant)
+	args["service_id"] = id + 1
+	callMCP(t, c, "preview", args, "permission_denied")
+	args["service_id"], args["version"] = id, "stale"
+	callMCP(t, c, "preview", args, "conflict")
+	args["version"] = row["version"]
+	plan := callMCP(t, c, "preview", args, "")
+	if plan.Data["recoverable"] != false || plan.Data["connection_impact"] != true || plan.Data["before"] == nil || plan.Data["after"] != nil || plan.Data["expires_at"] == nil {
+		t.Fatal(plan)
+	}
+	callMCP(t, c, "apply", args, "invalid_arguments")
+	args["plan_token"] = plan.Data["plan_token"]
+	callMCP(t, c, "apply", args, "invalid_arguments")
+	args["confirm"] = false
+	callMCP(t, c, "apply", args, "invalid_arguments")
+	args["confirm"], args["request_id"] = true, "different"
+	callMCP(t, c, "apply", args, "conflict")
+	if current, found, err := h.store.GetService(t.Context(), id); err != nil || !found || current.State.Deletion != nil {
+		t.Fatal("unconfirmed deletion")
+	}
+	args["request_id"] = "remove"
+	result := callMCP(t, c, "apply", args, "")
+	if result.OperationID == "" || result.Data["status"] != "deleting" {
+		t.Fatal(result)
+	}
+	if current, found, err := h.store.GetService(t.Context(), id); err != nil || !found || current.State.Deletion == nil {
+		t.Fatal("deletion not pending")
+	}
+	// Simulate final cleanup after the remote node has applied the removal.
+	if err := h.store.DeleteService(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	replay := callMCP(t, c, "apply", args, "")
+	if !replay.Replayed || replay.ReceiptID != result.ReceiptID || replay.Data != nil {
+		t.Fatal(replay)
+	}
+	progress := callMCP(t, c, "operation_get", map[string]any{"request_id": "remove"}, "")
+	if progress.OperationID != result.OperationID {
+		t.Fatal(progress)
+	}
+	args["plan_token"] = "changed"
+	callMCP(t, c, "apply", args, "conflict")
+	callMCP(t, limited, "operation_get", map[string]any{"request_id": "remove"}, "permission_denied")
 }
 
 func TestMCPRejectsLegacyEntrypointsAndPrivateArguments(t *testing.T) {

@@ -122,15 +122,23 @@ func (r receiptRow) result() (Result, error) {
 	return result, nil
 }
 
+func requestInputHash(call Call) (string, error) {
+	input, err := json.Marshal(call)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	return digest(call.Tool + "\n" + string(input)), nil
+}
+
 // Reserve before any write. Unfinished reservations are never executed
 // again, including after an unclean restart. operation_get can reconcile
 // against the domain's durable mutation key (the receipt ID).
 func (s *Server) reserve(ctx context.Context, c Client, call Call) (*receiptRow, error) {
-	input, err := json.Marshal(call)
+	hash, err := requestInputHash(call)
 	if err != nil {
-		return nil, ErrInvalid
+		return nil, err
 	}
-	row := receiptRow{ID: call.ID, ClientID: c.ID, RequestHash: digest(call.RequestID), InputHash: digest(call.Tool + "\n" + string(input)), Tool: call.Tool, ServiceID: call.ServiceID}
+	row := receiptRow{ID: call.ID, ClientID: c.ID, RequestHash: digest(call.RequestID), InputHash: hash, Tool: call.Tool, ServiceID: call.ServiceID}
 	var previous *receiptRow
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)

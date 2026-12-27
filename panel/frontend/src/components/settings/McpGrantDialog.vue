@@ -44,6 +44,19 @@
           :disabled="busy"
           @update:model-value="setServiceActions"
         />
+        <div v-if="preset === 'custom' && canGrantDelete" class="mcp-grant__operations">
+          <label>
+            <input
+              type="checkbox"
+              :checked="draft.actions.includes('delete')"
+              :disabled="busy"
+              data-testid="mcp-delete"
+              @change="setGuardedAction('delete', $event.target.checked)"
+            >
+            {{ t('mcpCenter.actions.delete') }}
+          </label>
+          <p>{{ t('mcpCenter.grant.deleteHint') }}</p>
+        </div>
         <fieldset v-if="!isSelected && opsAvailable.length && (preset === 'custom' || preset === 'managed')" class="mcp-grant__operations">
           <legend>{{ t(preset === 'managed' ? 'mcpCenter.grant.managedIncludes' : 'mcpCenter.grant.opsTitle') }}</legend>
           <label v-for="id in opsAvailable" :key="id">
@@ -52,7 +65,7 @@
               :checked="draft.actions.includes(id)"
               :disabled="busy"
               :data-testid="'mcp-ops-' + id"
-              @change="setOperation(id, $event.target.checked)"
+              @change="setGuardedAction(id, $event.target.checked)"
             >
             {{ t('mcpCenter.actions.' + id) }}
           </label>
@@ -260,6 +273,7 @@ const opsAvailable = computed(() => {
   return OPS_ACTIONS.filter(id => props.actions.includes(id))
 })
 const selectedServiceActions = computed(() => draft.value.actions.filter(id => SERVICE_ACTIONS.includes(id)))
+const canGrantDelete = computed(() => ['read', 'preview', 'delete'].every(id => props.actions.includes(id)))
 const selectedOperations = computed(() => draft.value.actions.filter(id => OPS_ACTIONS.includes(id)))
 const riskMessage = computed(() => {
   const warnings = []
@@ -315,12 +329,12 @@ function choosePreset(value) {
 }
 
 function setServiceActions(ids) {
-  const keepOps = ids.includes('read') && ids.includes('preview')
-  draft.value.actions = keepOps ? [...ids, ...selectedOperations.value] : ids
+  const guarded = draft.value.actions.filter(id => id === 'delete' || OPS_ACTIONS.includes(id))
+  draft.value.actions = ids.includes('read') && ids.includes('preview') ? [...ids, ...guarded] : ids
 }
 
-function setOperation(id, checked) {
-  if (!opsAvailable.value.includes(id) || isSelected.value) return
+function setGuardedAction(id, checked) {
+  if (id === 'delete' ? !canGrantDelete.value : !opsAvailable.value.includes(id) || isSelected.value) return
   const next = new Set(draft.value.actions)
   if (checked) {
     next.add('read')
@@ -482,7 +496,7 @@ async function loadOptions() {
 watch(isSelected, selected => {
   if (selected) {
     if (preset.value === 'managed') preset.value = 'full'
-    draft.value.actions = selectedServiceActions.value
+    draft.value.actions = draft.value.actions.filter(id => !OPS_ACTIONS.includes(id))
     loadOptions()
   } else {
     revision++

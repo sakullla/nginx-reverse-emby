@@ -47,7 +47,7 @@
     <template #footer>
       <BaseButton variant="ghost" @click="$emit('close')">{{ t('common.close') }}</BaseButton>
       <BaseButton
-        v-if="record?.service_id"
+        v-if="record?.service_id && record.tool !== 'service_delete'"
         variant="primary"
         :to="{ name: 'service-detail', params: { id: String(record.service_id) }, query: { tab: 'history' } }"
         data-testid="mcp-audit-detail-restore"

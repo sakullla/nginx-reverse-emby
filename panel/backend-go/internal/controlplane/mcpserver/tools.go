@@ -100,7 +100,11 @@ func operationCatalog() map[string]operationSpec {
 	}
 	add := func(name, action, description, required, optional string, write bool) {
 		if write {
-			if IsOperationsAction(action) {
+			if action == Delete {
+				required += " request_id version"
+				specs["preview:"+name] = define("service_preview", Preview, description, required, optional, name, false)
+				required += " plan_token confirm"
+			} else if IsOperationsAction(action) {
 				specs["preview:"+name] = define("ops_preview", Preview, description, required+" request_id", optional, name, false)
 				required += " request_id plan_token confirm"
 			} else {
@@ -130,6 +134,7 @@ func operationCatalog() map[string]operationSpec {
 	add("service_update", Update, "Update supplied fields only. Use service_migrate to move the entry.", "service_id config", "", true)
 	add("service_enable", Enable, "Enable an existing service.", "service_id", "", true)
 	add("service_disable", Disable, "Stop publishing. Active connections may end.", "service_id", "", true)
+	add("service_delete", Delete, "Remove a service and its history permanently. Connections may end. Shared resources are retained.", "service_id", "", true)
 	add("service_retry", Retry, "Retry applying the same configuration.", "service_id", "", true)
 	add("service_migrate", Cutover, "Move the entry using parallel or replace mode.", "service_id config", "", true)
 	add("cutover_complete", Cutover, "Retire the previous entry. Connections may end.", "service_id", "", true)

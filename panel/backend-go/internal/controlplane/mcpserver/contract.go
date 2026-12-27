@@ -18,6 +18,7 @@ const (
 	Update           = "update"
 	Enable           = "enable"
 	Disable          = "disable"
+	Delete           = "delete"
 	Retry            = "retry"
 	Cutover          = "cutover"
 	Restore          = "restore"

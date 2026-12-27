@@ -203,6 +203,7 @@ bearer_token_env_var = "NRE_MCP_TOKEN"
 | --- | --- |
 | `service_create`、`service_update` | 发布或修改服务。用 `config` 指定必要字段 |
 | `service_enable`、`service_disable`、`service_retry` | 启用、停用或重新下发指定服务 |
+| `service_delete` | 删除单个服务，可能中断连接。节点完成移除后，服务历史和流量记录会被清理。保留节点、证书和共享监听器 |
 | `service_migrate`、`cutover_complete`、`cutover_cancel` | 迁移入口、完成或取消双入口切换。退役旧入口可能中断连接 |
 | `service_restore` | 通过 `history_id` 将历史配置恢复为新版本 |
 | `node_retry` | 仅重试 `agent_id` 当前失败的 `revision`，影响该节点 |
@@ -212,6 +213,8 @@ bearer_token_env_var = "NRE_MCP_TOKEN"
 | `telegram_bot_sync` | 按 `bot_id` 同步菜单及回调配置，轮询模式会移除 Webhook |
 
 先用 `services` 查询 `{"operation":"get","service_id":12}`。若要更名，将 `{"operation":"service_update","service_id":12,"config":{"name":"媒体站"}}` 传给 `preview`，核对影响后向 `apply` 传相同参数并附上 `version`、唯一的 `request_id` 和返回的 `plan_token`。创建服务无需版本。更换后端前按 `page` 从 1 开始读完全部目标，每页最多 50 项，核对各页版本一致。
+
+在新建客户端的「自定义」权限中单独勾选「删除服务」即可授予 `delete`，同时需要 `read` 和 `preview`。已有客户端不会自动获得此权限。向 `preview` 传入 `{"operation":"service_delete","service_id":12,"version":"当前版本","request_id":"delete-001"}`，用实际查询到的版本替换占位值。核对服务与受影响的节点并取得授权后，在 5 分钟内向 `apply` 提交相同参数，另附返回的 `plan_token` 和 `"confirm":true`。通过 `operation_get` 跟踪下发进度，在服务列表确认移除。删除完成后无法通过 `service_restore` 恢复。
 
 全站操作必须先预览。例如向 `preview` 提交 `{"operation":"alert_channel_test","channel_id":"ch_example","request_id":"probe-001"}`。确认已获授权、接收方和影响无误，再向 `apply` 提交原参数并加上返回的 `plan_token` 和 `"confirm":true`。确认由调用方负责。计划有效期 5 分钟，目标状态变化或控制面重启后需重新预览。
 
