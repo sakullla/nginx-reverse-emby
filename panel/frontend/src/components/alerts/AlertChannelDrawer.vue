@@ -917,9 +917,9 @@ async function handleDraftTest() {
 }
 .alert-types label { flex: 1 1 0; border: 1px solid transparent; }
 .alert-types label:has(input:checked) {
-  background: var(--color-bg-surface);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
-  border-color: var(--color-border-default);
+  border-color: var(--color-segment-active-border, var(--color-border-default));
   box-shadow: none;
 }
 .alert-platforms label, .alert-cooldown label { min-height: var(--control-height-sm); padding-inline: var(--space-2); }

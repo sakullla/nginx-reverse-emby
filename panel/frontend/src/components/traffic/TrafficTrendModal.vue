@@ -228,9 +228,9 @@ watch(() => props.visible, (val) => {
   font-family: inherit;
 }
 .traffic-trend-modal__mode--active {
-  background: var(--color-bg-surface);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
+  color: var(--color-text-primary);
+  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
 }
 .traffic-trend-modal__chart {
   /* Responsive modal chart host; TrafficTrendChart measures this box for Apex. */

@@ -214,8 +214,8 @@ function actionLabel(item) {
 .attention-list__filters [aria-pressed=true] {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-bg-surface);
-  box-shadow: 0 0 0 1px var(--color-border-subtle);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
+  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
 }
 
 .attention-list__rows { margin: 0; padding: 0; list-style: none; }

@@ -345,10 +345,10 @@ defineExpose({ scrollTo })
 }
 
 .traffic-trend__mode--active {
-  background: var(--color-bg-surface);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: 0 0 0 1px var(--color-border-subtle);
+  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
 }
 
 .agent-traffic__chart {

@@ -448,8 +448,8 @@ function normalizePoints(raw) {
 .dashboard-traffic__controls [aria-pressed=true] {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-bg-surface);
-  box-shadow: 0 0 0 1px var(--color-border-subtle);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
+  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
 }
 
 .dt-kpi-row,
