@@ -434,7 +434,7 @@ onUnmounted(() => {
 }
 
 .logs-page [role="tabpanel"] {
-  margin-top: var(--space-4);
+  margin-top: var(--space-5);
 }
 
 .logs-auto-refresh[aria-pressed="true"] {

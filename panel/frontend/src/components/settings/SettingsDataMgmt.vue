@@ -209,20 +209,22 @@ onMounted(() => {
 }
 
 .config-io-tab.active {
+  color: var(--color-text-primary);
   border-color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
 
-.config-io-tab:hover,
-.config-io-tab.active { color: var(--color-primary); }
+.config-io-tab:hover { color: var(--color-text-primary); }
 
 .config-io-panel { min-width: 0; }
 .config-io-panel[hidden] { display: none; }
 
 .pki-backup-boundary {
   margin: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   line-height: 1.65;
 }
 

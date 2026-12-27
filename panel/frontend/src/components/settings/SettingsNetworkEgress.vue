@@ -407,7 +407,7 @@ function confirmDelete() {
 .egress-list :deep(.resource-row) {
   grid-template-areas: 'main address services status actions';
   min-height: 4rem;
-  padding-block: var(--space-3);
+  padding-block: var(--space-3-5);
 }
 
 .egress-list :deep(.resource-row__main) { grid-area: main; }

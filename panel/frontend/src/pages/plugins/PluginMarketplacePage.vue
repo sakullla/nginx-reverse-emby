@@ -398,7 +398,7 @@ function onRepositoriesUpdated() {
         <InfoTip :label="t('plugins.marketplace.title')" :content="t('plugins.marketplace.subtitle') + ' ' + catalogUpdatedLabel" />
       </template>
       <template #actions>
-        <span class="catalog-sync" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
+        <span class="catalog-sync visually-hidden" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
         <BaseButton
           variant="ghost"
           class="catalog-refresh"
@@ -739,21 +739,30 @@ function onRepositoriesUpdated() {
 }
 
 .marketplace-source-select {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
   min-height: var(--control-height-md);
-  padding: 0 var(--space-3);
+  padding: 0 2rem 0 var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
+  background-color: var(--color-bg-surface);
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
+    linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 0.9rem) 50%, calc(100% - 0.6rem) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
 }
 
 .marketplace-source-select:hover {
-  border-color: var(--color-border-strong, var(--color-primary));
+  border-color: var(--color-border-strong);
+  background-color: var(--color-bg-subtle);
 }
 
 .marketplace-source-select:focus-visible {

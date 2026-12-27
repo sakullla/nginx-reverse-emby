@@ -186,12 +186,14 @@ function uptime(startedAt) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-5) var(--space-6);
-  margin: var(--space-3) 0;
+  margin: var(--space-2) 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
   font-variant-numeric: tabular-nums;
 }
 
 .about-facts > div { min-width: 0; }
-.about-facts dt { font-size: var(--text-sm); color: var(--color-text-tertiary); }
+.about-facts dt { font-size: var(--text-xs); color: var(--color-text-muted); }
 .about-facts dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; font-weight: var(--font-medium); }
 .about-directory { grid-column: 1 / -1; }
 .about-directory :deep(.copy-field__value) { white-space: normal; overflow-wrap: anywhere; }
@@ -200,6 +202,8 @@ function uptime(startedAt) {
   display: flex;
   gap: 0 var(--space-5);
   flex-wrap: wrap;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .project-link {

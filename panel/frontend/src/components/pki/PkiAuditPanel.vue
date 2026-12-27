@@ -154,8 +154,9 @@ function reset() {
   padding: 0 var(--space-4);
   list-style: none;
   background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
 }
 
 .audit-list li + li { border-top: 1px solid var(--color-border-subtle); }
@@ -177,7 +178,8 @@ function reset() {
 .audit-list summary::-webkit-details-marker { display: none; }
 .audit-list summary strong { color: var(--color-text-primary); font-weight: var(--font-semibold); }
 .audit-list details[open] .i-ph-caret-down { transform: rotate(180deg); }
-.audit-row__time { font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.audit-row__source { color: var(--color-text-muted); font-size: var(--text-xs); }
+.audit-row__time { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 .audit-list dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

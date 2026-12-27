@@ -121,11 +121,16 @@
   background: var(--color-bg-surface);
   padding: var(--space-4);
   border-radius: var(--radius-card);
-  border: none;
-  box-shadow: var(--shadow-surface);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: none;
+  transition: border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
 }
 
-.catalog-grid :deep(.resource-list__rows > .resource-row:hover) { box-shadow: var(--shadow-md); }
+.catalog-grid :deep(.resource-list__rows > .resource-row:hover) {
+  border-color: var(--color-border-default);
+  box-shadow: none;
+}
 .catalog-grid :deep(.resource-row__leading) { grid-area: icon; }
 .catalog-grid :deep(.resource-row__main) { grid-area: main; gap: var(--space-2); }
 .catalog-grid :deep(.resource-row__subtitle) { display: grid; gap: var(--space-2); }

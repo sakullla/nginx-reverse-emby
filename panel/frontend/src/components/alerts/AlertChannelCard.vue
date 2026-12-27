@@ -4,7 +4,7 @@
       type="button"
       class="channel-main"
       :disabled="toggling"
-      :title="t('settings.alerts.editNamed', { name: channel.name })"
+      :title="mainTooltip"
       :aria-label="t('settings.alerts.editNamed', { name: channel.name })"
       data-testid="alert-edit-btn"
       @click="$emit('edit', channel)"
@@ -15,11 +15,6 @@
         <span class="channel-destination" :title="destination">{{ destination }}</span>
       </span>
     </button>
-
-    <div class="channel-events" :title="eventNames">
-      <span>{{ eventSummary }}</span>
-      <span v-if="channel.cooldown_seconds > 0">{{ formatCooldown(channel.cooldown_seconds, t) }}</span>
-    </div>
 
     <button
       type="button"
@@ -110,6 +105,11 @@ const eventSummary = computed(() => {
   if (!count) return t('settings.alerts.allEvents')
   return count === 1 ? eventNames.value : t('settings.alerts.eventCount', { count })
 })
+const mainTooltip = computed(() => {
+  const details = [eventSummary.value]
+  if (props.channel.cooldown_seconds > 0) details.push(formatCooldown(props.channel.cooldown_seconds, t))
+  return `${t('settings.alerts.editNamed', { name: props.channel.name })} · ${details.join(' · ')}`
+})
 const lastDelivery = computed(() => props.channel.last_delivery)
 const menuItems = computed(() => [
   { id: 'edit', label: t('common.edit') },
@@ -126,14 +126,23 @@ function handleAction(item) {
 <style scoped>
 .alert-channel-card {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.72fr) minmax(9.5rem, 0.9fr) auto auto auto;
-  grid-template-areas: "main events health toggle test menu";
+  grid-template-columns: minmax(0, 1.5fr) minmax(9.5rem, 0.85fr) auto auto auto;
+  grid-template-areas: "main health toggle test menu";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3-5) var(--space-4);
   font-size: var(--text-sm);
   min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
+
+.alert-channel-card:hover {
+  background: var(--color-bg-subtle);
+}
+
+.alert-channel-card:first-child { border-radius: var(--radius-card) var(--radius-card) 0 0; }
+.alert-channel-card:last-child { border-radius: 0 0 var(--radius-card) var(--radius-card); }
+.alert-channel-card:only-child { border-radius: var(--radius-card); }
 
 .alert-channel-card + .alert-channel-card { border-top: 1px solid var(--color-border-subtle); }
 .channel-main, .channel-health {
@@ -164,7 +173,7 @@ function handleAction(item) {
   color: var(--color-text-secondary);
 }
 
-.channel-health, .channel-name, .channel-events {
+.channel-health, .channel-name {
   display: grid;
   justify-items: start;
   gap: var(--space-1);
@@ -182,8 +191,6 @@ function handleAction(item) {
 }
 
 .channel-main:hover strong, .channel-health:hover > span { text-decoration: underline; text-underline-offset: 3px; }
-.channel-events { grid-area: events; color: var(--color-text-secondary); }
-.channel-events span,
 .channel-destination {
   white-space: nowrap;
   max-width: 100%;
@@ -192,12 +199,11 @@ function handleAction(item) {
   text-overflow: ellipsis;
 }
 
-.channel-events span + span,
 .channel-destination,
 .channel-health time,
 .channel-health > span:only-child {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
 }
 
 .channel-health {
@@ -209,9 +215,17 @@ function handleAction(item) {
 
 .channel-health [data-tone="danger"] { color: var(--color-danger); font-weight: var(--font-medium); }
 .channel-health [data-tone="warning"] { color: var(--color-warning); }
-.channel-test { grid-area: test; white-space: nowrap; }
+.channel-test {
+  grid-area: test;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-weight: var(--font-normal);
+}
+.channel-test:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
 .channel-menu { grid-area: menu; justify-self: end; }
-.channel-switch { grid-area: toggle; margin-inline: var(--space-2); }
+.channel-switch { grid-area: toggle; margin-inline: var(--space-1-5); }
 
 @container channels (max-width: 54rem) {
   .alert-channel-card {
@@ -219,7 +233,6 @@ function handleAction(item) {
     grid-template-areas: "main health toggle test menu";
     gap: var(--space-3);
   }
-  .channel-events { display: none; }
 }
 
 @container channels (max-width: 40rem) {

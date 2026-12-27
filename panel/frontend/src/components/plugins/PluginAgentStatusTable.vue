@@ -187,7 +187,7 @@ function runtimeHighlights(status) {
     >
       <template #header-left>
         <strong class="agent-status-card__name">{{ agentLabel(status.agent_id) }}</strong>
-        <BaseBadge tone="primary">{{ t('plugins.agentStatus.faceBadge') }}</BaseBadge>
+        <span class="agent-status-card__face">{{ t('plugins.agentStatus.faceBadge') }}</span>
         <BaseBadge :tone="statusTone(status)" :title="status.runtime_state || undefined" dot>{{ statusLabel(status) }}</BaseBadge>
       </template>
       <template #header-right>
@@ -223,20 +223,21 @@ function runtimeHighlights(status) {
         </div>
       </dl>
 
-      <div
+      <dl
         v-if="runtimeHighlights(status).length"
         class="agent-status-card__summary"
         data-test="plugin-agent-runtime-summary"
       >
-        <BaseBadge
+        <div
           v-for="item in runtimeHighlights(status)"
           :key="item.key"
-          :tone="item.tone"
-          size="sm"
+          class="agent-status-card__metric"
+          :data-tone="item.tone"
         >
-          {{ t('plugins.agentStatus.highlights.pair', { label: item.label, value: item.value }) }}
-        </BaseBadge>
-      </div>
+          <dt class="visually-hidden">{{ item.label }}</dt>
+          <dd>{{ t('plugins.agentStatus.highlights.pair', { label: item.label, value: item.value }) }}</dd>
+        </div>
+      </dl>
 
       <p
         v-if="status.last_apply_message"
@@ -311,8 +312,13 @@ function runtimeHighlights(status) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.9375rem;
-  font-weight: 700;
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
+}
+
+.agent-status-card__face {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 
 .agent-status-card__scope {
@@ -347,8 +353,33 @@ dd {
 .agent-status-card__summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.45rem;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-4);
+  margin: var(--space-3) 0 0;
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.agent-status-card__metric {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.agent-status-card__metric dd {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.agent-status-card__metric[data-tone="danger"] dd {
+  color: var(--color-danger);
+  font-weight: var(--font-medium);
+}
+
+.agent-status-card__metric[data-tone="warning"] dd {
+  color: var(--color-warning);
+  font-weight: var(--font-medium);
 }
 
 .agent-status-card__message {

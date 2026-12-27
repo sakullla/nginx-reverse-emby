@@ -304,7 +304,7 @@ async function handleSubmit() {
 }
 
 .setup-status { text-align: center; }
-.setup-status p, .setup-hint { margin: 0; color: var(--color-text-secondary); }
+.setup-status p, .setup-hint { margin: 0; color: var(--color-text-muted); }
 
 .setup-hint, .setup-command {
   font-size: var(--text-sm);
@@ -383,6 +383,7 @@ async function handleSubmit() {
   padding: var(--space-2-5) var(--space-2) var(--space-2-5) var(--space-3-5);
   color: var(--color-text-primary);
   background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
   overflow-wrap: anywhere;
   font-size: var(--text-sm);

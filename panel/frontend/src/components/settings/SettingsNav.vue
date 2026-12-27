@@ -100,17 +100,19 @@ const groupedTabs = computed(() => {
 .settings-nav__picker { display: none; }
 
 .settings-nav__item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
   width: 100%;
-  min-height: 2.5rem;
-  padding: var(--space-2) var(--space-3);
+  min-height: 2.375rem;
+  padding: var(--space-1-5) var(--space-3);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
   transition: color var(--duration-fast), background-color var(--duration-fast);
@@ -122,9 +124,24 @@ const groupedTabs = computed(() => {
 }
 
 .settings-nav__item.active {
-  color: var(--color-primary);
+  color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-primary-subtle);
+  background: var(--color-bg-hover);
+}
+
+.settings-nav__item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.45rem;
+  bottom: 0.45rem;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+}
+
+.settings-nav__item.active .settings-nav__icon {
+  color: var(--color-primary);
 }
 
 .settings-nav__icon {
@@ -144,8 +161,8 @@ const groupedTabs = computed(() => {
 
   .settings-nav__picker :deep(.base-select__trigger) {
     background: var(--color-bg-surface);
-    border: 0;
-    box-shadow: var(--shadow-surface);
+    border: 1px solid var(--color-border-default);
+    box-shadow: none;
     font-weight: var(--font-medium);
   }
   .settings-nav__picker :deep(.base-select__trigger:focus-visible) { box-shadow: var(--shadow-focus); }

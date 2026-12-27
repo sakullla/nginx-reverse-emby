@@ -6,7 +6,6 @@ import { copyText } from '../../utils/clipboard.js'
 import { useI18n } from '../../i18n'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { messageStore } from '../../stores/messages'
-import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import NodePicker from '../pickers/NodePicker.vue'
@@ -370,7 +369,7 @@ function displayMessage(value) {
           <span>{{ t('plugins.logs.autoRefresh') }}</span>
         </label>
         <BaseButton
-          variant="secondary"
+          variant="ghost"
           size="sm"
           :loading="loading"
           :disabled="loading"
@@ -389,7 +388,7 @@ function displayMessage(value) {
           {{ t('plugins.logs.clearFilters') }}
         </BaseButton>
         <BaseButton
-          variant="secondary"
+          variant="ghost"
           size="sm"
           :disabled="!filteredEntries.length"
           data-test="plugin-log-copy"
@@ -446,7 +445,7 @@ function displayMessage(value) {
           :data-level-group="levelGroup(entry.level)"
         >
           <header>
-            <BaseBadge :tone="levelTone(entry.level)" size="sm">{{ entry.level || 'info' }}</BaseBadge>
+            <span class="plugin-log-level" :data-tone="levelTone(entry.level)">{{ entry.level || 'info' }}</span>
             <strong>{{ agentLabel(entry.agent_id) }}</strong>
             <time :datetime="entry.created_at" :title="entry.created_at" :data-timezone="panelTimeZone">{{ formatStamp(entry.created_at) }}</time>
           </header>
@@ -605,22 +604,24 @@ function displayMessage(value) {
   align-items: center;
   gap: 0.4rem;
   min-height: 2rem;
-  padding: 0 0.65rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-pill, var(--radius-full));
-  background: var(--color-bg-surface);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   cursor: pointer;
   user-select: none;
-  transition: border-color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default),
+  transition: background var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default);
 }
 
+.plugin-log-viewer__auto:hover {
+  background: var(--color-bg-hover);
+}
+
 .plugin-log-viewer__auto.is-active {
-  border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
   background: var(--color-success-50, var(--color-success-subtle));
   color: var(--color-success-text, var(--color-success));
 }
@@ -664,31 +665,35 @@ function displayMessage(value) {
 .plugin-log-viewer__level-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.1rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill, var(--radius-full));
+  padding: var(--space-0-5) var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   cursor: pointer;
 }
 
+.plugin-log-viewer__level-pill:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .plugin-log-viewer__level-pill--error {
-  background: var(--color-danger-50, var(--color-danger-subtle));
   color: var(--color-danger-text, var(--color-danger));
 }
 
 .plugin-log-viewer__level-pill--error.is-active {
-  border-color: var(--color-danger);
+  background: var(--color-danger-50, var(--color-danger-subtle));
 }
 
 .plugin-log-viewer__level-pill--warning {
-  background: var(--color-warning-50, var(--color-warning-subtle));
   color: var(--color-warning-text, var(--color-warning));
 }
 
 .plugin-log-viewer__level-pill--warning.is-active {
-  border-color: var(--color-warning);
+  background: var(--color-warning-50, var(--color-warning-subtle));
 }
 
 .plugin-log-viewer__error {
@@ -729,49 +734,64 @@ function displayMessage(value) {
 
 .plugin-log-list {
   display: grid;
-  gap: 0.5rem;
+  gap: 0;
   max-height: 28rem;
   overflow-y: auto;
   overscroll-behavior: contain;
   margin: 0;
-  padding: 0.15rem 0.25rem 0.15rem 0;
+  padding: 0;
   list-style: none;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
 }
 
 .plugin-log-list li {
   display: grid;
-  gap: 0.35rem;
+  gap: var(--space-1-5);
   min-width: 0;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid var(--color-border-subtle);
-  border-left: 3px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
+
+.plugin-log-list li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.plugin-log-list li:hover {
   background: var(--color-bg-subtle);
-}
-
-.plugin-log-list li[data-level-group='error'] {
-  border-color: color-mix(in srgb, var(--color-danger) 28%, var(--color-border-subtle));
-  border-left-color: var(--color-danger);
-}
-
-.plugin-log-list li[data-level-group='warning'] {
-  border-color: color-mix(in srgb, var(--color-warning) 28%, var(--color-border-subtle));
-  border-left-color: var(--color-warning);
-}
-
-.plugin-log-list li[data-level-group='info'] {
-  border-left-color: var(--color-primary);
-}
-
-.plugin-log-list li[data-level-group='debug'] {
-  border-left-color: var(--color-text-muted);
 }
 
 .plugin-log-list header {
   display: flex;
-  align-items: center;
-  gap: 0.45rem;
+  align-items: baseline;
+  gap: var(--space-2-5);
   min-width: 0;
+}
+
+.plugin-log-level {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.plugin-log-level[data-tone="danger"] {
+  color: var(--color-danger);
+}
+
+.plugin-log-level[data-tone="warning"] {
+  color: var(--color-warning);
+}
+
+.plugin-log-level[data-tone="primary"] {
+  color: var(--color-text-secondary);
 }
 
 .plugin-log-list strong {
@@ -779,20 +799,23 @@ function displayMessage(value) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
 }
 
 .plugin-log-list time {
   margin-left: auto;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
-.plugin-log-list span {
-  color: var(--color-text-secondary);
+.plugin-log-list > li > span {
+  color: var(--color-text-primary);
   font-size: var(--text-sm);
+  line-height: 1.6;
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }

@@ -358,7 +358,8 @@ function changePage(page) {
   margin: 0;
   padding: 0;
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: none;
   border-radius: var(--radius-card);
   list-style: none;
   min-width: 0;
@@ -370,7 +371,7 @@ function changePage(page) {
   grid-template-areas: "state main meta retry";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3-5) var(--space-4);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   cursor: pointer;

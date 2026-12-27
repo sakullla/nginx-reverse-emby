@@ -175,7 +175,9 @@ async function handleLogin() {
   display: grid;
   justify-items: start;
   gap: var(--space-2-5);
-  padding-block: var(--space-3);
+  padding-block: var(--space-3-5);
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
 }
 
 .token-help__panel p { margin: 0; }

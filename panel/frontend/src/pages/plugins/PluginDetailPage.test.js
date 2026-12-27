@@ -1775,7 +1775,7 @@ describe('PluginDetailPage', () => {
     const wrapper = await mountPage()
     const logsPanel = await openTab(wrapper, 'logs')
     const row = logsPanel.get('.plugin-log-viewer li')
-    expect(row.get('.base-badge').text()).toBe('info')
+    expect(row.get('.plugin-log-level').text()).toBe('info')
     expect(row.get('strong').text()).toBe('Edge A')
     expect(row.get('header + span').text()).toBe('无日志正文')
   })

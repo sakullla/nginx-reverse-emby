@@ -484,7 +484,7 @@ onBeforeUnmount(() => {
 .mcp-empty { padding-block: var(--space-4); }
 .mcp-error { color: var(--color-danger-text); }
 .mcp-center :deep(.base-tabs--page) {
-  background: var(--color-bg-surface);
+  background: transparent;
   border-color: var(--color-border-subtle);
 }
 

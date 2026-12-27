@@ -926,9 +926,9 @@ async function deploy(payload) {
 
 <style scoped>
 .plugin-deployment { display: grid; gap: var(--space-5); min-width: 0; }
-.plugin-face-switch { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; padding: .3rem; border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
-.plugin-face-switch button { min-height: 2.35rem; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-weight: 600; cursor: pointer; }
-.plugin-face-switch__button--active { background: var(--color-bg-surface) !important; color: var(--color-primary) !important; box-shadow: var(--shadow-sm); }
+.plugin-face-switch { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: 3px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
+.plugin-face-switch button { min-height: 2.25rem; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-weight: var(--font-medium); cursor: pointer; }
+.plugin-face-switch__button--active { background: var(--color-bg-surface) !important; color: var(--color-text-primary) !important; border-color: var(--color-border-default) !important; font-weight: var(--font-semibold); box-shadow: none; }
 .plugin-deployment__metadata { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .plugin-deployment__field, .plugin-deployment__entry-fields label { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-deployment__field :deep(.base-select) { width: 100%; }

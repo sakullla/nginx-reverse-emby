@@ -797,6 +797,17 @@ async function handleSubmit() {
   align-items: start;
 }
 
+.relay-listener-form :deep(.form-label-row .info-tip__trigger) {
+  opacity: 0.36;
+}
+
+.relay-listener-form :deep(.form-label-row:hover .info-tip__trigger),
+.relay-listener-form :deep(.form-label-row .info-tip__trigger:hover),
+.relay-listener-form :deep(.form-label-row .info-tip__trigger:focus-visible),
+.relay-listener-form :deep(.form-label-row .info-tip__trigger--open) {
+  opacity: 1;
+}
+
 .relay-listener-form__fallback {
   min-height: var(--control-height-md);
   align-items: center;

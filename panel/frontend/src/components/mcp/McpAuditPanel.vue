@@ -368,6 +368,13 @@ function formatDate(iso) {
   font-size: var(--text-sm);
 }
 
+.filter-panel {
+  padding: var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
 .audit-search,
 .filter-grid,
 .custom-time,

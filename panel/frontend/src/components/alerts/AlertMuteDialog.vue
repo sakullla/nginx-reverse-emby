@@ -263,7 +263,6 @@ function submit() {
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--text-sm);
-  box-shadow: var(--shadow-xs);
   box-sizing: border-box;
   outline: none;
   transition: border-color var(--duration-fast) var(--ease-default),

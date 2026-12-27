@@ -124,9 +124,10 @@ const { t } = useI18n()
   margin: 0;
   padding: 0 var(--space-4);
   list-style: none;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
 }
 
 .pki-alerts li {

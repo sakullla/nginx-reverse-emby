@@ -274,9 +274,10 @@ defineExpose({ clearFile })
 .input[aria-invalid='true'] { border-color: var(--color-danger); }
 .file-picker {
   position: relative;
-  padding: var(--space-3);
+  padding: var(--space-3-5) var(--space-4);
   border-radius: var(--radius-md);
-  border: 1px dashed var(--color-border-strong);
+  border: 1px dashed var(--color-border-default);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   display: flex;
@@ -284,6 +285,9 @@ defineExpose({ clearFile })
   gap: var(--space-2);
   min-height: 4rem;
   overflow-wrap: anywhere;
+  transition: border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 .file-picker:focus-within { box-shadow: var(--shadow-focus); }
 .file-picker:hover, .file-picker--over { border-color: var(--color-primary); color: var(--color-primary); }

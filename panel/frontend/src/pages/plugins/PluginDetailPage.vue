@@ -1617,13 +1617,14 @@ async function retryAgent(status) {
 .plugin-ops-panel,
 .plugin-status-section {
   background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
   min-width: 0;
   padding: clamp(1rem, 2cqi, 1.5rem);
 }
 
-.plugin-workbench__panel > .plugin-ops-panel { padding: 0; box-shadow: none; border-radius: 0; }
+.plugin-workbench__panel > .plugin-ops-panel { padding: 0; border: 0; box-shadow: none; border-radius: 0; }
 .plugin-workbench__panel { gap: var(--space-5); }
 .plugin-ops-panel,
 .plugin-section {

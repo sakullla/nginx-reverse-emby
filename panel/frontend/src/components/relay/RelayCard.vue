@@ -33,9 +33,8 @@
       />
     </template>
 
-    <div class="relay-card__sub">
+    <div v-if="!agent || !listener.enabled || selectable" class="relay-card__sub">
       <AgentBadge v-if="!agent" :item="listener" plain />
-      <span>#{{ listener.id }}</span>
       <span v-if="!listener.enabled || selectable">{{ row.status }}</span>
     </div>
 
@@ -50,17 +49,6 @@
       />
     </div>
 
-    <div class="relay-card__details">
-      <span>{{ row.transport }} · {{ row.trust }}</span>
-      <RouterLink
-        v-if="listener.certificate_id"
-        :to="{ path: '/certs', query: { search: '#id=' + listener.certificate_id } }"
-        @click.stop
-      >{{ row.certificate }}</RouterLink>
-      <span v-else>{{ row.certificate }}</span>
-      <span v-if="row.options">{{ row.options }}</span>
-    </div>
-
     <RelayServiceLinks :row="row" card />
 
     <TrafficBar
@@ -71,7 +59,24 @@
       :node-total="agentNodeTotal"
       @click="$emit('traffic-click', listener)"
     />
-    <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
+
+    <details class="relay-card__more" @click.stop>
+      <summary>
+        <span>{{ row.transport }}</span>
+        <span class="i-ph-caret-down" aria-hidden="true"></span>
+      </summary>
+      <div class="relay-card__details">
+        <span>#{{ listener.id }} · {{ row.trust }}</span>
+        <RouterLink
+          v-if="listener.certificate_id"
+          :to="{ path: '/certs', query: { search: '#id=' + listener.certificate_id } }"
+          @click.stop
+        >{{ row.certificate }}</RouterLink>
+        <span v-else>{{ row.certificate }}</span>
+        <span v-if="row.options">{{ row.options }}</span>
+      </div>
+      <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
+    </details>
   </BaseListCard>
 </template>
 
@@ -140,7 +145,28 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
   line-height: 1.5;
 }
 
-.relay-card__sub { margin-top: calc(-1 * var(--space-2)); color: var(--color-text-tertiary); }
+.relay-card__sub { margin-top: calc(-1 * var(--space-1-5)); color: var(--color-text-muted); }
+.relay-card__more {
+  min-width: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
+}
+.relay-card__more summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.relay-card__more summary::-webkit-details-marker { display: none; }
+.relay-card__more summary:hover { color: var(--color-primary); }
+.relay-card__more[open] .i-ph-caret-down { transform: rotate(180deg); }
+.relay-card__more .relay-card__details {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+}
 .relay-card__details a { color: var(--color-primary); text-decoration: none; }
 .relay-card__details a:hover { text-decoration: underline; }
 .relay-card__endpoint {
