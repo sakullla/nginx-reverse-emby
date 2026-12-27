@@ -28,6 +28,9 @@ export default defineConfig({
       raised: 'var(--color-bg-surface-raised)',
       canvas: 'var(--color-bg-canvas)',
       sidebar: 'var(--color-bg-sidebar)',
+      'sidebar-hover': 'var(--color-sidebar-hover)',
+      'sidebar-active': 'var(--color-sidebar-active-bg)',
+      'sidebar-border': 'var(--color-sidebar-border)',
       sunken: 'var(--color-bg-sunken)',
       subtle: 'var(--color-bg-subtle)',
       hover: 'var(--color-bg-hover)',
@@ -60,7 +63,7 @@ export default defineConfig({
   shortcuts: {
     // Buttons are defined once in styles/utilities.css; no shape shortcuts here
     // so the stylesheet stays the single source of truth.
-    'card': 'bg-surface rounded-card border border-default',
-    'input-base': 'w-full px-3 py-2 rounded-lg bg-surface border border-default text-sm outline-none focus:border-primary transition-all duration-150'
+    'card': 'bg-surface rounded-card border border-hairline',
+    'input-base': 'w-full px-3 py-2 rounded-lg bg-surface border border-default shadow-none text-sm outline-none focus:border-primary transition-all duration-150'
   }
 })

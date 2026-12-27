@@ -262,39 +262,56 @@ const OPAQUE_BACKGROUNDS = [
 
 const EXPECTED = {
   light: {
-    '--color-bg-canvas': '#f7f8fa',
-    '--color-bg-sidebar': '#111a2b',
+    '--color-bg-canvas': '#f8f9fb',
+    '--color-bg-sidebar': '#f3f4f7',
     '--color-bg-surface': '#ffffff',
     '--color-bg-surface-raised': '#ffffff',
-    '--color-bg-sunken': '#eef1f5',
-    '--color-bg-hover': '#edf1f7',
-    '--color-bg-active': '#e1e7f0',
-    '--color-border-default': '#dce1e9',
-    '--color-border-subtle': '#e7eaf0',
-    '--color-border-strong': '#bbc4d2',
-    '--color-text-primary': '#171c27',
-    '--color-text-secondary': '#394254',
-    '--color-text-tertiary': '#505b70',
-    '--color-text-muted': '#626e82',
-    '--color-primary': '#2856df',
-    '--color-primary-hover': '#1e46c6'
+    '--color-bg-sunken': '#eff1f5',
+    '--color-bg-subtle': '#f4f6f9',
+    '--color-bg-hover': '#eceff4',
+    '--color-bg-active': '#e4e8f0',
+    '--color-sidebar-text': '#3a4150',
+    '--color-sidebar-muted': '#586174',
+    '--color-sidebar-strong': '#11151d',
+    '--color-sidebar-hover': '#e9ecf2',
+    '--color-sidebar-active-bg': '#e5e9f1',
+    '--color-sidebar-active-text': '#11151d',
+    '--color-sidebar-border': '#e5e8ef',
+    '--color-border-default': '#e2e6ee',
+    '--color-border-subtle': '#edf0f5',
+    '--color-border-strong': '#c5ccd8',
+    '--color-text-primary': '#141821',
+    '--color-text-secondary': '#3b4252',
+    '--color-text-tertiary': '#525b6e',
+    '--color-text-muted': '#616b7f',
+    '--color-primary': '#3358d4',
+    '--color-primary-hover': '#2949b8'
   },
   dark: {
-    '--color-bg-canvas': '#0f1219',
-    '--color-bg-sidebar': '#101520',
-    '--color-bg-surface': '#181d27',
-    '--color-bg-surface-raised': '#202735',
-    '--color-bg-sunken': '#0c1017',
-    '--color-bg-hover': '#252d3b',
-    '--color-bg-active': '#2d374a',
-    '--color-border-default': 'rgba(223, 231, 250, 0.14)',
-    '--color-border-subtle': 'rgba(223, 231, 250, 0.085)',
-    '--color-border-strong': 'rgba(223, 231, 250, 0.24)',
-    '--color-text-primary': '#f3f5fa',
-    '--color-text-secondary': '#cdd4e1',
-    '--color-text-tertiary': '#b0bbcd',
-    '--color-text-muted': '#98a5ba',
-    '--color-primary': '#83aaff'
+    '--color-bg-canvas': '#12141a',
+    '--color-bg-sidebar': '#161820',
+    '--color-bg-surface': '#1b1e27',
+    '--color-bg-surface-raised': '#222631',
+    '--color-bg-sunken': '#0e1015',
+    '--color-bg-subtle': '#1f232d',
+    '--color-bg-hover': '#262b37',
+    '--color-bg-active': '#2e3443',
+    '--color-sidebar-text': '#c7cedb',
+    '--color-sidebar-muted': '#949eb3',
+    '--color-sidebar-strong': '#f2f4f8',
+    '--color-sidebar-hover': '#212530',
+    '--color-sidebar-active-bg': '#262b37',
+    '--color-sidebar-active-text': '#f2f4f8',
+    '--color-sidebar-border': 'rgba(226, 232, 245, 0.08)',
+    '--color-border-default': 'rgba(226, 232, 245, 0.12)',
+    '--color-border-subtle': 'rgba(226, 232, 245, 0.07)',
+    '--color-border-strong': 'rgba(226, 232, 245, 0.22)',
+    '--color-text-primary': '#f2f4f8',
+    '--color-text-secondary': '#c8cfdc',
+    '--color-text-tertiary': '#a9b3c6',
+    '--color-text-muted': '#929db2',
+    '--color-primary': '#84a9ff',
+    '--color-primary-hover': '#a4c0ff'
   }
 }
 
@@ -308,7 +325,7 @@ describe('design tokens (themes.css)', () => {
 
   it.each(SCHEMES)('%s canvas and surface tones stay in the blue-grey family', (scheme) => {
     const map = tokens(scheme)
-    for (const token of [...OPAQUE_BACKGROUNDS, '--color-bg-active']) {
+    for (const token of [...OPAQUE_BACKGROUNDS, '--color-bg-active', '--color-bg-sidebar', '--color-sidebar-hover', '--color-sidebar-active-bg']) {
       const [r, g, b] = rgbOf(map, token)
       expect(b, token).toBeGreaterThanOrEqual(g)
       expect(g, token).toBeGreaterThanOrEqual(r)
@@ -317,13 +334,26 @@ describe('design tokens (themes.css)', () => {
     }
   })
 
+  it('uses a soft light-grey sidebar in light mode and calm charcoal sidebar in dark mode', () => {
+    const lightSidebar = rgbOf(tokens('light'), '--color-bg-sidebar')
+    for (const channel of lightSidebar) {
+      expect(channel).toBeGreaterThanOrEqual(220)
+    }
+    const darkSidebar = rgbOf(tokens('dark'), '--color-bg-sidebar')
+    for (const channel of darkSidebar) {
+      expect(channel).toBeGreaterThanOrEqual(16)
+      expect(channel).toBeLessThanOrEqual(40)
+    }
+  })
+
   it.each(SCHEMES)('%s sidebar labels remain legible on the navigation rail', (scheme) => {
     const map = tokens(scheme)
-    for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover']) {
+    for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover', '--color-sidebar-active-bg']) {
       for (const fg of ['--color-sidebar-text', '--color-sidebar-muted', '--color-sidebar-strong']) {
         expect(contrast(map, fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
       }
     }
+    expect(contrast(map, '--color-sidebar-active-text', '--color-sidebar-active-bg'), 'active-text on active-bg').toBeGreaterThanOrEqual(AA)
   })
 
   it('has no gradient left in the brand and accent tokens', () => {
@@ -413,8 +443,8 @@ describe('accent ids stay in sync', () => {
     for (const [legacy, { mode, accent }] of Object.entries(LEGACY_THEME_MAP)) {
       expect(html).toContain(`'${legacy}': ['${mode}', '${accent}']`)
     }
-    expect(html).toContain('<meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">')
-    expect(html).toContain('<meta name="theme-color" content="#0f1219" media="(prefers-color-scheme: dark)">')
+    expect(html).toContain('<meta name="theme-color" content="#f8f9fb" media="(prefers-color-scheme: light)">')
+    expect(html).toContain('<meta name="theme-color" content="#12141a" media="(prefers-color-scheme: dark)">')
   })
 
   it('capture config maps retired ids the same way', async () => {
