@@ -890,7 +890,8 @@ func (s *PluginService) PublishMutation(ctx context.Context, request PluginConfi
 	if ruleID < 0 {
 		return PluginInstanceDetail{}, HTTPRule{}, fmt.Errorf("%w: service_id must be a positive service id", ErrInvalidArgument)
 	}
-	if _, err := pluginPublishRequestTargets(request.Targets); err != nil {
+	agentID, err := pluginPublishRequestTargets(request.Targets)
+	if err != nil {
 		return PluginInstanceDetail{}, HTTPRule{}, err
 	}
 	if strings.TrimSpace(string(request.Config)) == "" {
@@ -907,6 +908,11 @@ func (s *PluginService) PublishMutation(ctx context.Context, request PluginConfi
 	}
 	if s.mutationExecutor != nil && !s.revisionMutation {
 		if err := s.reconcilePendingPluginOperation(ctx, request.PluginID); err != nil {
+			return PluginInstanceDetail{}, HTTPRule{}, err
+		}
+		// The rule writer joins this plugin revision. Establish the policy
+		// catalog row outside it, just as a standalone service write does.
+		if err := ensureRulePolicyCatalogFence(ctx, s.store, agentID); err != nil {
 			return PluginInstanceDetail{}, HTTPRule{}, err
 		}
 		var instance PluginInstanceDetail

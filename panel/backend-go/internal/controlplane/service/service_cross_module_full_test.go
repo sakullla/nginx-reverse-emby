@@ -370,3 +370,44 @@ func TestRuleAPIUpdateDuringCutoverIsRefused(t *testing.T) {
 		t.Fatalf("cutover service changed by the rule API: %+v", stored)
 	}
 }
+
+// A published HTTP entry joins the plugin lifecycle revision. The nested
+// writer must lock the prepared policy catalog without starting a second
+// transaction, and the entry must roll back with the outer operation.
+func TestPluginPublishRuleJoinsPolicyCatalogTransaction(t *testing.T) {
+	store, ctx := newCrossModuleStore(t)
+	if err := store.EnsureAgentPluginPolicyCatalog(ctx, "local"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{LocalAgentID: "local", EnableLocalAgent: true}
+	var entryID int
+	err := store.WithRevisionMutation(ctx, func(tx *storage.GormStore) (storage.RevisionMutationDecision, error) {
+		svc := &PluginService{cfg: cfg, store: tx, revisionMutation: true, revisionNumbers: map[string]int64{"local": 17}, now: time.Now}
+		rules, err := svc.pluginPublishRuleService()
+		if err != nil {
+			return storage.RevisionMutationDecision{}, err
+		}
+		frontend := "http://plugin-entry.example.com"
+		backends := []HTTPRuleBackend{{URL: "http://127.0.0.1:8096"}}
+		created, err := rules.Create(ctx, "local", HTTPRuleInput{FrontendURL: &frontend, Backends: &backends})
+		if err != nil {
+			return storage.RevisionMutationDecision{}, err
+		}
+		entryID = created.ID
+		frontend = "http://updated-entry.example.com"
+		updated, err := rules.Update(ctx, "local", entryID, HTTPRuleInput{FrontendURL: &frontend})
+		if err != nil {
+			return storage.RevisionMutationDecision{}, err
+		}
+		if updated.FrontendURL != frontend || updated.Revision != 17 {
+			t.Errorf("nested update did not join the plugin revision: %+v", updated)
+		}
+		return storage.RevisionMutationDecision{RollbackResources: true}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.GetService(ctx, entryID); err != nil || found || entryID == 0 {
+		t.Fatalf("rolled back entry %d found=%v err=%v", entryID, found, err)
+	}
+}

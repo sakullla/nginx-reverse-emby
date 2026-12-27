@@ -224,6 +224,14 @@ func (w *serviceRuleWriter) getL4(ctx context.Context, agentID string, id int) (
 // egress dependencies, or directly when the writer already runs inside a
 // mutation (or the store opted into the narrow unit-test fallback).
 func (w *serviceRuleWriter) mutate(ctx context.Context, kind string, agentID string, request any, deleting bool, fn func(context.Context, *serviceRuleWriter) error) error {
+	// Only the outer writer may initialize the catalog. A nested plugin
+	// publication already has a revision transaction and must only lock
+	// its existing row during admission. Deletion admits no new policy.
+	if !deleting && !w.revisionMutation {
+		if err := ensureRulePolicyCatalogFence(ctx, w.store, agentID); err != nil {
+			return err
+		}
+	}
 	if w.revisionMutation || w.executor == nil {
 		if err := requireConfigMutationStore(w.store, w.executor, w.revisionMutation); err != nil {
 			return err
@@ -359,9 +367,6 @@ func (w *serviceRuleWriter) createHTTP(ctx context.Context, agentID string, inpu
 	if err != nil {
 		return HTTPRule{}, err
 	}
-	if err := ensureRulePolicyCatalogFence(ctx, w.store, resolvedID); err != nil {
-		return HTTPRule{}, err
-	}
 	var created HTTPRule
 	err = w.mutate(ctx, "service.create", resolvedID, input, false, func(ctx context.Context, tx *serviceRuleWriter) error {
 		if err := lockRulePolicyCatalogFence(ctx, tx.store, resolvedID, tx.revisionMutation); err != nil {
@@ -420,9 +425,6 @@ func (w *serviceRuleWriter) admitHTTPRule(ctx context.Context, agentID string, i
 func (w *serviceRuleWriter) updateHTTP(ctx context.Context, agentID string, id int, input HTTPRuleInput) (HTTPRule, error) {
 	resolvedID, err := w.helper().ensureAgentExists(ctx, agentID)
 	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := ensureRulePolicyCatalogFence(ctx, w.store, resolvedID); err != nil {
 		return HTTPRule{}, err
 	}
 	var updated HTTPRule
@@ -592,9 +594,6 @@ func (w *serviceRuleWriter) createL4(ctx context.Context, agentID string, input 
 	if err != nil {
 		return L4Rule{}, err
 	}
-	if err := ensureRulePolicyCatalogFence(ctx, w.store, resolvedID); err != nil {
-		return L4Rule{}, err
-	}
 	var created L4Rule
 	err = w.mutate(ctx, "service.create", resolvedID, input, false, func(ctx context.Context, tx *serviceRuleWriter) error {
 		if err := lockRulePolicyCatalogFence(ctx, tx.store, resolvedID, tx.revisionMutation); err != nil {
@@ -630,9 +629,6 @@ func (w *serviceRuleWriter) createL4(ctx context.Context, agentID string, input 
 func (w *serviceRuleWriter) updateL4(ctx context.Context, agentID string, id int, input L4RuleInput) (L4Rule, error) {
 	resolvedID, err := w.ensureAgentSupportsL4(ctx, agentID)
 	if err != nil {
-		return L4Rule{}, err
-	}
-	if err := ensureRulePolicyCatalogFence(ctx, w.store, resolvedID); err != nil {
 		return L4Rule{}, err
 	}
 	var updated L4Rule
