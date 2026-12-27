@@ -47,7 +47,7 @@ const { t } = useI18n()
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-control);
-  background: var(--color-bg-muted, var(--color-bg-hover));
+  background: var(--color-bg-subtle);
 }
 .view-toggle__btn {
   display: grid;
@@ -58,7 +58,7 @@ const { t } = useI18n()
   border: 0;
   border-radius: calc(var(--radius-control) - 2px);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 1rem;
   cursor: pointer;
   transition: color var(--duration-fast), background-color var(--duration-fast);
@@ -66,8 +66,8 @@ const { t } = useI18n()
 .view-toggle__btn:hover { color: var(--color-text-primary); }
 .view-toggle__btn.active {
   background: var(--color-bg-surface);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-xs);
+  color: var(--color-text-primary);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 .view-toggle__btn:focus-visible {
   outline: none;

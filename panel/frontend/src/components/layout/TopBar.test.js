@@ -328,17 +328,15 @@ describe('TopBar avatar menu', () => {
     expect(document.activeElement).toBe(menu.findAll('[role="menuitemradio"], [role="menuitem"]')[0].element)
   })
 
-  it('switches the resolved appearance directly and stays in sync with account preferences', async () => {
+  it('consolidates appearance switching inside the account menu without a duplicate topbar toggle', async () => {
     const wrapper = mountThemedTopBar()
-    const shortcut = wrapper.get('[data-testid="topbar-switch-mode"]')
+    expect(wrapper.find('[data-testid="topbar-switch-mode"]').exists()).toBe(false)
     const { menu } = await openMenu(wrapper)
     await menu.get('[data-theme-option="dark"]').trigger('click')
-    await shortcut.trigger('click')
-    expect(localStorage.getItem('theme')).toBe('light')
-    const reopened = await openMenu(wrapper)
-    expect(reopened.menu.get('[data-theme-option="light"]').attributes('aria-checked')).toBe('true')
-    await shortcut.trigger('click')
     expect(localStorage.getItem('theme')).toBe('dark')
+    await menu.get('[data-theme-option="light"]').trigger('click')
+    expect(localStorage.getItem('theme')).toBe('light')
+    expect(menu.get('[data-theme-option="light"]').attributes('aria-checked')).toBe('true')
   })
 
   it('switches theme mode and accent through ThemeContext and keeps the menu open', async () => {

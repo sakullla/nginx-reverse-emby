@@ -80,9 +80,9 @@ defineExpose({
 .auth-field input {
   width: 100%;
   min-width: 0;
-  height: 2.875rem;
+  height: 2.75rem;
   padding: 0 var(--space-3-5);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -90,6 +90,10 @@ defineExpose({
   outline: none;
   box-sizing: border-box;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.auth-field input:hover:not(:focus):not(:disabled) {
+  border-color: var(--color-border-strong);
 }
 
 .auth-field input::placeholder {

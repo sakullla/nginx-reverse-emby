@@ -37,7 +37,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 .auth-shell {
   min-height: 100dvh;
   box-sizing: border-box;
-  background: var(--color-bg-surface);
+  background: var(--color-bg-canvas);
   color: var(--color-text-primary);
   padding: env(safe-area-inset-top, 0px) max(var(--space-5), env(safe-area-inset-right))
     calc(var(--space-10) + env(safe-area-inset-bottom)) max(var(--space-5), env(safe-area-inset-left));
@@ -53,6 +53,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 .auth-tools :deep(.lang-switcher) {
   border: 0;
+  background: transparent;
 }
 
 .auth-stage {
@@ -77,10 +78,10 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 .auth-mark {
   display: flex;
-  width: 3rem;
-  height: 3rem;
-  margin-bottom: var(--space-2);
-  border-radius: var(--radius-xl);
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-bottom: var(--space-1-5);
+  border-radius: var(--radius-lg);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
 }

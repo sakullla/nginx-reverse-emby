@@ -349,18 +349,18 @@ defineExpose({ open: openPanel, close, isOpen: open })
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  min-width: 1.375rem;
-  height: 1.375rem;
+  min-width: 1.25rem;
+  height: 1.25rem;
   margin-right: var(--space-1);
   padding: 0 var(--space-1);
-  border: 1px solid var(--color-border-default);
-  border-bottom-width: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   line-height: 1;
+  opacity: 0.78;
   pointer-events: none;
   user-select: none;
 }
@@ -428,24 +428,25 @@ defineExpose({ open: openPanel, close, isOpen: open })
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  color: var(--color-text-primary);
+  color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   white-space: nowrap;
-  box-shadow: var(--shadow-xs);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
+  transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .filter-toolbar__trigger:hover,
 .filter-toolbar__trigger--open {
   background: var(--color-bg-hover);
   border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
 }
 
 .filter-toolbar__trigger--active {
-  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border-default));
+  background: var(--color-primary-50);
+  border-color: var(--color-primary-200);
   color: var(--color-primary);
 }
 
@@ -458,13 +459,14 @@ defineExpose({ open: openPanel, close, isOpen: open })
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.25rem;
-  height: 1.25rem;
+  min-width: 1.125rem;
+  height: 1.125rem;
   padding: 0 var(--space-1);
   border-radius: var(--radius-full);
-  background: var(--color-primary);
-  color: var(--color-on-primary);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
   font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   box-sizing: border-box;
 }
@@ -530,9 +532,10 @@ defineExpose({ open: openPanel, close, isOpen: open })
   max-width: 100%;
   height: 1.75rem;
   padding: 0 var(--space-1) 0 var(--space-2-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   box-sizing: border-box;

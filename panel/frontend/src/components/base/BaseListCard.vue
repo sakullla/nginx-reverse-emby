@@ -86,16 +86,14 @@ function onKey(e) {
 .base-list-card {
   position: relative;
   background: var(--color-bg-surface);
-  border: 1px solid transparent;
   border-radius: var(--radius-card);
-  padding: var(--space-4);
+  padding: var(--space-4-5);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   overflow: hidden;
   box-shadow: var(--shadow-surface);
-  transition: border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-normal) var(--ease-default);
+  transition: box-shadow var(--duration-normal) var(--ease-default);
 }
 
 .base-list-card--clickable {
@@ -113,7 +111,7 @@ function onKey(e) {
 
 .base-list-card--disabled {
   background: var(--color-bg-subtle);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 }
 
 .base-list-card--disabled .base-list-card__title {

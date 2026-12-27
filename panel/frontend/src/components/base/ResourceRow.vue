@@ -184,7 +184,6 @@ function onRowKey(event) {
   height: var(--row-leading-size);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
-  box-shadow: inset 0 0 0 1px var(--color-border-default);
   color: var(--color-text-secondary);
   flex-shrink: 0;
 }

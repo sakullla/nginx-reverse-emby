@@ -57,7 +57,7 @@ const { t } = useI18n()
 .base-callout {
   --callout-ink: var(--color-primary);
   --callout-bg: var(--color-primary-50);
-  --callout-border: color-mix(in srgb, var(--color-primary) 20%, transparent);
+  --callout-border: transparent;
   display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
@@ -75,11 +75,11 @@ const { t } = useI18n()
   font-size: var(--text-xs);
 }
 
-.base-callout--info { --callout-ink: var(--color-info-text); --callout-bg: var(--color-info-50); --callout-border: var(--color-info-border); }
-.base-callout--success { --callout-ink: var(--color-success-text); --callout-bg: var(--color-success-50); --callout-border: var(--color-success-border); }
-.base-callout--warning { --callout-ink: var(--color-warning-text); --callout-bg: var(--color-warning-50); --callout-border: var(--color-warning-border); }
-.base-callout--danger { --callout-ink: var(--color-danger-text); --callout-bg: var(--color-danger-50); --callout-border: var(--color-danger-border); }
-.base-callout--neutral { --callout-ink: var(--color-text-tertiary); --callout-bg: var(--color-bg-subtle); --callout-border: var(--color-border-default); }
+.base-callout--info { --callout-ink: var(--color-info-text); --callout-bg: var(--color-info-50); --callout-border: transparent; }
+.base-callout--success { --callout-ink: var(--color-success-text); --callout-bg: var(--color-success-50); --callout-border: transparent; }
+.base-callout--warning { --callout-ink: var(--color-warning-text); --callout-bg: var(--color-warning-50); --callout-border: color-mix(in srgb, var(--color-warning-text) 16%, transparent); }
+.base-callout--danger { --callout-ink: var(--color-danger-text); --callout-bg: var(--color-danger-50); --callout-border: color-mix(in srgb, var(--color-danger-text) 18%, transparent); }
+.base-callout--neutral { --callout-ink: var(--color-text-tertiary); --callout-bg: var(--color-bg-subtle); --callout-border: var(--color-border-subtle); }
 
 .base-callout__icon {
   display: inline-flex;

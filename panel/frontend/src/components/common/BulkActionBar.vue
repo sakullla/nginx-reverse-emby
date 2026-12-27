@@ -125,9 +125,9 @@ const progressText = computed(() => {
   margin: var(--space-3) 0;
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   border-radius: var(--radius-xl);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--color-border-default));
+  border: 0;
   background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-popover);
 }
 
 .bulk-action-bar__summary {

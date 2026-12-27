@@ -276,7 +276,6 @@ defineExpose({ focus: () => inputRef.value?.focus() })
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--text-sm);

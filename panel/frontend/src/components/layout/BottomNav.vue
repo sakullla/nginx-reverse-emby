@@ -69,9 +69,6 @@
             >
               <div class="more-sheet__group-head">
                 <h3 :id="`more-group-${group.key}`" class="more-sheet__group-title">{{ group.label }}</h3>
-                <span v-if="group.externalList && group.items?.length" class="more-sheet__group-count" aria-hidden="true">
-                  {{ group.items.length }}
-                </span>
               </div>
 
               <ul class="more-sheet__list" :class="{ 'more-sheet__list--apps': group.externalList }">
@@ -257,7 +254,7 @@ onMounted(() => {
   padding: 0 var(--space-2) env(safe-area-inset-bottom, 0);
   padding-inline: max(var(--space-2), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
   background: var(--color-bg-chrome);
-  border-top: 1px solid var(--color-border-default);
+  border-top: 1px solid var(--color-border-subtle);
   z-index: var(--z-fixed);
   box-sizing: border-box;
 }
@@ -358,7 +355,7 @@ onMounted(() => {
   flex-direction: column;
   border-radius: var(--radius-container-lg, var(--radius-container)) var(--radius-container-lg, var(--radius-container)) 0 0;
   background: var(--color-bg-surface-raised);
-  box-shadow: 0 0 0 1px var(--color-border-strong), var(--shadow-xl);
+  box-shadow: 0 0 0 1px var(--color-border-subtle), var(--shadow-lg);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   box-sizing: border-box;
   outline: none;
@@ -370,10 +367,10 @@ onMounted(() => {
   left: 50%;
   top: var(--space-2);
   transform: translateX(-50%);
-  width: 2.5rem;
+  width: 2.25rem;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: var(--color-border-strong);
+  background: var(--color-border-default);
 }
 
 .more-sheet__header {
@@ -439,13 +436,6 @@ onMounted(() => {
   color: var(--color-text-tertiary);
 }
 
-.more-sheet__group-count {
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-muted);
-}
-
 .more-sheet__list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -498,9 +488,13 @@ onMounted(() => {
 
 .more-sheet__item--active,
 .more-sheet__item--active:hover {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-sidebar-active-bg);
+  color: var(--color-text-primary);
   font-weight: var(--font-semibold);
+}
+
+.more-sheet__item--active :deep(.nav-icon-glyph) {
+  color: var(--color-primary);
 }
 
 .more-sheet__item--active::after {
@@ -509,7 +503,7 @@ onMounted(() => {
   height: 6px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--color-primary);
 }
 
 @media (max-width: 359px) {

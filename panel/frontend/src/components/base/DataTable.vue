@@ -214,8 +214,8 @@ function onRowClick(row, event) {
 /* Single-level rule: inside a SectionCard the table drops its own surface. */
 :global(.section-block) .data-table {
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
-  border-radius: var(--radius-lg);
+  box-shadow: none;
+  border-radius: 0;
 }
 
 .data-table__table {
@@ -226,19 +226,19 @@ function onRowClick(row, event) {
 
 .data-table__table th {
   height: 2.375rem;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-3-5);
   border-bottom: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+  background: transparent;
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   text-align: left;
   white-space: nowrap;
 }
 
 .data-table__table td {
-  height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
+  height: 2.875rem;
+  padding: var(--space-2-5) var(--space-3-5);
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
   vertical-align: middle;

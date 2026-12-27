@@ -101,14 +101,14 @@ function handleDismiss() {
 <style scoped>
 .beginner-tip {
   --tip-accent: var(--color-primary);
-  --tip-bg: var(--color-primary-50);
-  --tip-border: color-mix(in srgb, var(--color-primary) 20%, var(--color-border-subtle));
+  --tip-bg: var(--color-bg-subtle);
+  --tip-border: var(--color-border-subtle);
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
+  gap: var(--space-2-5);
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--tip-border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-lg);
   background: var(--tip-bg);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
@@ -118,41 +118,38 @@ function handleDismiss() {
 }
 
 .beginner-tip--compact {
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   font-size: var(--text-xs);
 }
 
 .beginner-tip--info {
   --tip-accent: var(--color-info-text);
   --tip-bg: var(--color-info-50);
-  --tip-border: var(--color-info-border);
+  --tip-border: transparent;
 }
 
 .beginner-tip--neutral {
-  --tip-accent: var(--color-text-secondary);
+  --tip-accent: var(--color-text-tertiary);
   --tip-bg: var(--color-bg-subtle);
-  --tip-border: var(--color-border-default);
+  --tip-border: var(--color-border-subtle);
 }
 
 .beginner-tip__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--tip-border);
+  width: 1.25rem;
+  height: 1.375rem;
   color: var(--tip-accent);
-  font-size: 1.05rem;
+  font-size: 1rem;
   flex-shrink: 0;
 }
 
 .beginner-tip--compact .beginner-tip__icon {
-  width: 1.625rem;
-  height: 1.625rem;
+  width: 1.125rem;
+  height: 1.25rem;
   font-size: 0.9rem;
 }
 
@@ -173,14 +170,9 @@ function handleDismiss() {
 .beginner-tip__badge {
   display: inline-flex;
   align-items: center;
-  height: 1.25rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--tip-border);
   color: var(--tip-accent);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   letter-spacing: 0.01em;
 }
 

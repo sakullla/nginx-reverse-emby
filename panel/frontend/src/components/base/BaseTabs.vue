@@ -224,39 +224,44 @@ function handleKeydown(event, currentIndex) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.125rem;
-  height: 1.125rem;
-  padding: 0 0.35rem;
   border-radius: var(--radius-full);
-  font-size: var(--text-2xs);
-  font-weight: var(--font-semibold);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
 .base-tabs__badge--neutral {
-  background: var(--color-bg-hover);
-  color: var(--color-text-secondary);
+  background: transparent;
+  color: var(--color-text-muted);
 }
 
 .base-tabs__badge--primary {
-  background: var(--color-primary-50);
+  background: transparent;
   color: var(--color-primary);
 }
 
 .base-tabs__badge--success {
-  background: var(--color-success-50);
-  color: var(--color-success);
+  background: transparent;
+  color: var(--color-success-text);
 }
 
 .base-tabs__badge--warning {
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.35rem;
   background: var(--color-warning-50);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
+  font-weight: var(--font-semibold);
 }
 
 .base-tabs__badge--danger {
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.35rem;
   background: var(--color-danger-50);
-  color: var(--color-danger);
+  color: var(--color-danger-text);
+  font-weight: var(--font-semibold);
 }
 
 .base-tabs__short { display: none; }

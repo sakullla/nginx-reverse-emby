@@ -118,7 +118,6 @@ defineExpose({ open: openMenu, close: closeMenu })
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  box-shadow: var(--shadow-xs);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
 }

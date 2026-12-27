@@ -48,6 +48,14 @@ const bulkLabel = computed(() => t(props.bulkMode ? 'infra.common.exitBulk' : 'i
 <style scoped>
 .list-actions__create { white-space: nowrap; }
 
+.list-actions__bulk[aria-pressed="false"] {
+  color: var(--color-text-secondary);
+}
+
+.list-actions__bulk[aria-pressed="false"]:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
 @media (max-width: 640px) {
   .list-actions__bulk[aria-pressed="false"] {
     width: var(--control-height-md);

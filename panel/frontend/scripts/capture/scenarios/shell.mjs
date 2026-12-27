@@ -25,11 +25,13 @@ export const steps = [
       try {
         await open('/', L('概览', 'Overview'))
 
-        // Avatar menu: theme mode, accent, language, settings, sign out.
+        // Avatar menu: consolidated theme mode, accent, language, settings, sign out.
         const account = page.locator('[data-testid="topbar-account"]')
         await account.click()
         const menu = page.locator('[data-testid="topbar-account-menu"]')
         await menu.waitFor({ timeout: 5000 })
+        await menu.locator('[data-theme-option="light"]').waitFor()
+        await menu.locator('[data-accent-option="blue"]').waitFor()
         await menu.locator('[data-testid="lang-option-en-US"]').waitFor()
         await capture('account-menu')
         await page.keyboard.press('Escape')

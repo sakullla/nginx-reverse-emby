@@ -257,32 +257,35 @@ defineExpose({ show, hide, open })
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.375rem;
-  height: 1.375rem;
+  width: 1.25rem;
+  height: 1.25rem;
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--color-text-muted);
+  opacity: 0.56;
   cursor: help;
-  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+  transition: opacity var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
 
 .info-tip__trigger:hover,
 .info-tip__trigger--open {
+  opacity: 1;
   color: var(--color-primary);
   background: var(--color-primary-50);
 }
 
 .info-tip__trigger:focus-visible {
   outline: none;
+  opacity: 1;
   box-shadow: var(--shadow-focus);
   color: var(--color-primary);
 }
 
 .info-tip__icon {
-  width: 1rem;
-  height: 1rem;
+  width: 0.9375rem;
+  height: 0.9375rem;
 }
 
 .info-tip__bubble {

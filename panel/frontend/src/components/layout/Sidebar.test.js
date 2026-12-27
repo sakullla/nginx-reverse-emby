@@ -46,6 +46,12 @@ afterEach(() => {
 })
 
 describe('Sidebar navigation (domain-grouped flat sections)', () => {
+  it('keeps the brand header minimal without a subtitle', () => {
+    const sidebar = mountSidebar()
+    expect(sidebar.find('.sidebar__brand').text()).toBeTruthy()
+    expect(sidebar.find('.sidebar__brand-sub').exists()).toBe(false)
+  })
+
   it('organizes Core, Network & Nodes, Certificates & Security, Observe and Plugins cleanly above Settings', () => {
     const sidebar = mountSidebar()
     expect(sectionHrefs(sidebar, 'primary')).toEqual(['/', '/services'])

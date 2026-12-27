@@ -42,18 +42,16 @@ defineProps({
 <style scoped>
 .card {
   background: var(--color-bg-panel, var(--color-bg-surface));
-  border: var(--border-width-thin) solid transparent;
   border-radius: var(--radius-card);
-  padding: var(--space-5);
+  padding: var(--space-6);
   box-shadow: var(--shadow-surface);
-  transition: box-shadow var(--duration-normal) var(--ease-default),
-              border-color var(--duration-normal) var(--ease-default);
+  transition: box-shadow var(--duration-normal) var(--ease-default);
   position: relative;
 }
 
 .card--pad-none { padding: 0; }
-.card--pad-sm { padding: var(--space-3); }
-.card--pad-lg { padding: var(--space-6); }
+.card--pad-sm { padding: var(--space-4); }
+.card--pad-lg { padding: var(--space-7); }
 
 /* Hover is a quiet shadow lift, never a jump. */
 .card-hover:hover {

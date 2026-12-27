@@ -191,7 +191,7 @@ defineExpose({
   height: 100%;
   max-width: 100vw;
   background: var(--color-bg-surface-raised);
-  border-left: 1px solid var(--color-border-default);
+  border-left: 1px solid var(--color-border-subtle);
   box-shadow: var(--shadow-modal-deep);
   overflow: hidden;
   outline: none;
@@ -315,8 +315,8 @@ defineExpose({
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5);
   padding-bottom: max(var(--space-3), env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface-raised);
   flex-shrink: 0;
 }
 

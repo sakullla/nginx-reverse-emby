@@ -101,10 +101,10 @@ function handleKeydown(event) {
   display: inline-flex;
   align-items: stretch;
   gap: 2px;
-  padding: 3px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control-lg);
-  background: var(--color-bg-hover);
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -152,8 +152,9 @@ function handleKeydown(event) {
 
 .base-segmented__item--active {
   background: var(--color-bg-surface);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border-subtle);
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
 .base-segmented__item:focus-visible {
@@ -167,19 +168,15 @@ function handleKeydown(event) {
 }
 
 .base-segmented__count {
-  min-width: 1.25rem;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-full);
-  color: var(--color-text-tertiary);
-  box-sizing: border-box;
+  color: var(--color-text-muted);
   font-size: var(--text-2xs);
+  font-weight: var(--font-normal);
   font-variant-numeric: tabular-nums;
-  line-height: 1.125rem;
+  line-height: 1;
 }
 
 .base-segmented__item--active .base-segmented__count {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
 }
 
 @media (pointer: coarse) {

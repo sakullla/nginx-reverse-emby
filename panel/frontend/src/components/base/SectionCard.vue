@@ -51,10 +51,10 @@ const headingId = `section-card-${useId()}`
 
 <style scoped>
 .section-block {
-  --section-pad: var(--space-5);
+  --section-pad: var(--space-6);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-5);
   min-width: 0;
   padding: var(--section-pad);
   border-radius: var(--radius-card);
@@ -65,8 +65,8 @@ const headingId = `section-card-${useId()}`
 }
 
 .section-block--pad-none { --section-pad: 0; }
-.section-block--pad-sm { --section-pad: var(--space-3-5); }
-.section-block--pad-lg { --section-pad: var(--space-6); }
+.section-block--pad-sm { --section-pad: var(--space-4); }
+.section-block--pad-lg { --section-pad: var(--space-7); }
 
 /* Quiet: an unbordered sunken block for secondary content */
 .section-block--quiet {

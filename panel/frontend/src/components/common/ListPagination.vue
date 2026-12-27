@@ -210,7 +210,7 @@ watch([() => props.page, totalPages], () => resetJump())
 .list-pagination .list-pagination__btn,
 .list-pagination input {
   background: var(--color-bg-surface);
-  border-color: var(--color-border-default);
+  border-color: var(--color-border-subtle);
 }
 
 .list-pagination input {
@@ -223,13 +223,14 @@ watch([() => props.page, totalPages], () => resetJump())
 
 .list-pagination button:hover:not(:disabled) {
   background: var(--color-bg-hover);
-  color: var(--color-primary);
+  color: var(--color-text-primary);
 }
 
 .list-pagination button[aria-current="page"],
 .list-pagination button[aria-current="page"]:hover:not(:disabled) {
-  color: var(--color-on-primary);
-  background: var(--color-primary);
+  color: var(--color-text-primary);
+  background: var(--color-bg-active);
+  font-weight: var(--font-semibold);
   cursor: default;
 }
 

@@ -205,7 +205,7 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-1-5);
-  border: 1px solid var(--color-border-strong);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-popover);
@@ -351,7 +351,7 @@ onUnmounted(() => {
   left: 0;
   top: 0.4375rem;
   bottom: 0.4375rem;
-  width: 2.5px;
+  width: 2px;
   border-radius: 0 var(--radius-full) var(--radius-full) 0;
   background: var(--color-nav-indicator);
 }

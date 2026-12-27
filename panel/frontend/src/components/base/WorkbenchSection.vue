@@ -51,7 +51,8 @@
         </span>
         <BaseBadge
           v-else-if="hasConfiguredBadge"
-          tone="primary"
+          tone="neutral"
+          subtone="secondary"
           size="sm"
           class="workbench-section__configured-badge"
           data-test="workbench-section-configured"
@@ -206,16 +207,15 @@ defineExpose({
 <style scoped>
 .workbench-section {
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
   overflow: hidden;
   transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .workbench-section--open {
-  border-color: var(--color-border-default);
+  border-color: var(--color-border-subtle);
 }
 
 .workbench-section--error {

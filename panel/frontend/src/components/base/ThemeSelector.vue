@@ -262,10 +262,10 @@ onUnmounted(() => {
   z-index: var(--z-dropdown);
   min-width: 12rem;
   padding: var(--space-1);
-  border: 1px solid var(--color-border-default);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-popover);
 }
 
 .theme-menu__item {

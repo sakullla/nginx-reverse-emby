@@ -88,9 +88,9 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   flex-direction: column;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-sunken);
+  background: var(--color-bg-subtle);
   overflow: hidden;
   box-sizing: border-box;
 }
@@ -101,7 +101,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   justify-content: space-between;
   padding: var(--space-1-5) var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
-  background: color-mix(in srgb, var(--color-bg-surface) 60%, var(--color-bg-sunken));
+  background: transparent;
 }
 
 .cmd-snippet__label {
@@ -167,9 +167,9 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
   gap: var(--space-1);
   min-height: 1.75rem;
   padding: 0 var(--space-2);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--color-bg-surface);
+  background: transparent;
   color: var(--color-text-secondary);
   font-family: var(--font-sans);
   font-size: var(--text-xs);
@@ -189,7 +189,6 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 
 .cmd-snippet__copy:hover:not(:disabled) {
   background: var(--color-bg-hover);
-  border-color: var(--color-border-strong);
   color: var(--color-text-primary);
 }
 

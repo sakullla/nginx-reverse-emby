@@ -157,7 +157,6 @@ input {
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
   font-size: var(--text-base);
   line-height: 1.45;
   color: var(--color-text-primary);

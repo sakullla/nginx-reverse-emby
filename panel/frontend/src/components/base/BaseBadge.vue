@@ -64,24 +64,24 @@ defineProps({
   flex-shrink: 0;
 }
 
-/* Status colours pair a soft fill with its matching text. */
+/* Status colours pair a whisper-soft tint with its readable semantic text. */
 .base-badge--success {
-  background: var(--color-success-soft);
+  background: var(--color-success-50);
   color: var(--color-success-text);
 }
 
 .base-badge--warning {
-  background: var(--color-warning-soft);
+  background: var(--color-warning-50);
   color: var(--color-warning-text);
 }
 
 .base-badge--danger {
-  background: var(--color-danger-soft);
+  background: var(--color-danger-50);
   color: var(--color-danger-text);
 }
 
 .base-badge--primary {
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-50);
   color: var(--color-primary);
 }
 
@@ -92,7 +92,8 @@ defineProps({
 }
 
 .base-badge--neutral.base-badge--muted {
-  color: var(--color-text-tertiary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
 }
 
 .base-badge--neutral.base-badge--secondary {
@@ -110,11 +111,11 @@ defineProps({
 .base-badge--sm {
   height: 1.25rem;
   font-size: var(--text-xs);
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1-5);
 }
 
 .base-badge--md {
-  height: 1.5rem;
+  height: 1.375rem;
   font-size: var(--text-xs);
   padding: 0 var(--space-2);
 }

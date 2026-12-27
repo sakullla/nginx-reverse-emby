@@ -3,10 +3,7 @@
     <div class="sidebar__header">
       <RouterLink to="/" class="sidebar__brand-link" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })" :title="BRAND_NAME">
         <span class="sidebar__logo"><BrandMark /></span>
-        <span v-show="!collapsed" class="sidebar__brand-text">
-          <span class="sidebar__brand">{{ BRAND_NAME }}</span>
-          <span class="sidebar__brand-sub">{{ t('brand.subtitle') }}</span>
-        </span>
+        <span v-show="!collapsed" class="sidebar__brand">{{ BRAND_NAME }}</span>
       </RouterLink>
     </div>
 
@@ -179,7 +176,7 @@
             @keydown.escape.prevent="closeFlyout(true)"
           >
             <NavIcon :name="section.icon || 'pluginApps'" />
-            <span class="sidebar__nav-icon-badge" aria-hidden="true">{{ section.items.length }}</span>
+            <span class="sidebar__nav-icon-dot" aria-hidden="true"></span>
           </button>
         </div>
       </template>
@@ -516,14 +513,14 @@ watch([() => route.path, collapsed], async () => {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  height: calc(var(--header-height) + var(--space-4));
-  padding-inline: var(--space-5);
+  height: var(--header-height);
+  padding-inline: var(--space-4);
 }
 
 .sidebar__brand-link {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2-5);
   min-width: 0;
   border-radius: var(--radius-control);
   color: var(--color-sidebar-strong);
@@ -532,32 +529,23 @@ watch([() => route.path, collapsed], async () => {
 
 .sidebar__logo {
   display: flex;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: var(--radius-lg);
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: var(--radius-md);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
   flex-shrink: 0;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), 0 2px 6px rgb(0 0 0 / 0.12);
-}
-
-.sidebar__brand-text {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  white-space: nowrap;
-  line-height: 1.1;
 }
 
 .sidebar__brand {
-  font-size: 1.25rem;
-  font-weight: 720;
-  letter-spacing: -0.035em;
-}
-
-.sidebar__brand-sub {
-  color: var(--color-sidebar-muted);
-  font-size: var(--text-xs);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.0625rem;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
 }
 
 .sidebar__nav,
@@ -629,28 +617,19 @@ watch([() => route.path, collapsed], async () => {
   white-space: nowrap;
 }
 
-.nav-section__badge,
-.sidebar__nav-icon-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.125rem;
-  height: 1.125rem;
-  box-sizing: border-box;
-  padding-inline: var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--color-sidebar-border);
-  color: var(--color-sidebar-text);
+.nav-section__badge {
+  color: var(--color-sidebar-muted);
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-normal);
   font-variant-numeric: tabular-nums;
+  opacity: 0.78;
 }
 
 .nav-section__active-dot {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: currentColor;
+  background: var(--color-primary);
 }
 
 .nav-section__chevron {
@@ -729,17 +708,34 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-icon--active,
 .sidebar__nav-item--active:hover,
 .sidebar__nav-icon--active:hover {
-  background: var(--color-primary);
-  color: var(--color-on-primary);
+  background: var(--color-sidebar-active-bg);
+  color: var(--color-sidebar-active-text, var(--color-sidebar-strong));
   font-weight: var(--font-semibold);
+}
+
+.sidebar__nav-item--active::before,
+.sidebar__nav-icon--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.4375rem;
+  bottom: 0.4375rem;
+  width: 2px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  background: var(--color-nav-indicator);
+}
+
+.sidebar__nav-item:hover :deep(.nav-icon-glyph),
+.sidebar__nav-icon:hover :deep(.nav-icon-glyph),
+.sidebar__collapse-btn:hover .sidebar__collapse-icon {
+  color: var(--color-sidebar-strong);
 }
 
 .sidebar__nav-item--active :deep(.nav-icon-glyph),
 .sidebar__nav-icon--active :deep(.nav-icon-glyph),
-.sidebar__nav-item:hover :deep(.nav-icon-glyph),
-.sidebar__nav-icon:hover :deep(.nav-icon-glyph),
-.sidebar__collapse-btn:hover .sidebar__collapse-icon {
-  color: currentColor;
+.sidebar__nav-item--active:hover :deep(.nav-icon-glyph),
+.sidebar__nav-icon--active:hover :deep(.nav-icon-glyph) {
+  color: var(--color-primary);
 }
 
 .sidebar :is(a, button):focus-visible {
@@ -780,15 +776,14 @@ watch([() => route.path, collapsed], async () => {
   width: var(--nav-item-height);
 }
 
-.sidebar__nav-icon-badge {
+.sidebar__nav-icon-dot {
   position: absolute;
-  top: 0;
-  right: 0;
-  min-width: 1rem;
-  height: 1rem;
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-  font-size: 0.6875rem;
+  top: 7px;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-sidebar-muted);
 }
 
 .sidebar__footer {

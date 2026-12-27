@@ -44,13 +44,10 @@ defineProps({
 <style scoped>
 .stat-card {
   background: var(--color-bg-surface);
-  border: var(--border-width-thin) solid transparent;
   border-radius: var(--radius-card);
   padding: var(--space-5);
   box-shadow: var(--shadow-surface);
-  transition: box-shadow var(--duration-normal) var(--ease-default),
-    border-color var(--duration-normal) var(--ease-default),
-    transform var(--duration-normal) var(--ease-default);
+  transition: box-shadow var(--duration-normal) var(--ease-default);
   position: relative;
   overflow: hidden;
 }
@@ -59,23 +56,14 @@ defineProps({
   box-shadow: var(--shadow-surface-hover);
 }
 
-.stat-card--linked:hover {
-  transform: translateY(-1px);
-}
-
 .stat-card__icon {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   margin-bottom: var(--space-3);
-  transition: transform var(--duration-normal) var(--ease-default);
-}
-
-.stat-card:hover .stat-card__icon {
-  transform: scale(1.05);
 }
 
 .stat-card--primary .stat-card__icon {
@@ -100,18 +88,13 @@ defineProps({
 
 .stat-card__value {
   font-size: var(--text-3xl);
-  font-weight: var(--font-bold);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   margin: 0 0 var(--space-1);
   letter-spacing: -0.02em;
   line-height: 1.2;
   display: inline-block;
   font-variant-numeric: tabular-nums;
-  transition: transform var(--duration-normal) var(--ease-default);
-}
-
-.stat-card:hover .stat-card__value {
-  transform: scale(1.03);
 }
 
 .stat-card__sub-label {
@@ -146,27 +129,6 @@ defineProps({
 .stat-card--success .stat-card__progress-fill { background: var(--color-success); }
 .stat-card--warning .stat-card__progress-fill { background: var(--color-warning); }
 .stat-card--danger .stat-card__progress-fill { background: var(--color-danger); }
-
-.stat-card::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: var(--color-primary);
-  transform: scaleY(0);
-  transform-origin: bottom;
-  transition: transform var(--duration-normal) var(--ease-default);
-}
-
-.stat-card--success::after { background: var(--color-success); }
-.stat-card--warning::after { background: var(--color-warning); }
-.stat-card--danger::after { background: var(--color-danger); }
-
-.stat-card:hover::after {
-  transform: scaleY(1);
-}
 
 .stat-card--linked {
   text-decoration: none;

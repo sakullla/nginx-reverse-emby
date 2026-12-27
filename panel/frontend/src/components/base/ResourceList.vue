@@ -49,10 +49,10 @@ defineProps({
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 2.5rem;
+  min-height: 2.375rem;
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--color-border-subtle);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
 }

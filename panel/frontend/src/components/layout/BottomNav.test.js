@@ -164,6 +164,7 @@ describe('mobile bottom navigation', () => {
     expect(groups).toEqual(['primary', 'network', 'observe', 'plugins', 'security', 'pluginApps', 'system'])
     const appsGroup = drawer().querySelector('[data-nav-section="pluginApps"]')
     expect(appsGroup.textContent).toContain('插件应用')
+    expect(appsGroup.querySelector('.more-sheet__group-count')).toBeNull()
     const link = drawerLinks().find((a) => a.getAttribute('href') === '/plugin-ui/preview')
     expect(appsGroup.contains(link)).toBe(true)
     expect(link.classList.contains('more-sheet__row--app')).toBe(true)

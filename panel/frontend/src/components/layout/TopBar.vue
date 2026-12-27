@@ -35,17 +35,6 @@
       </button>
 
       <button
-        v-if="themeContext"
-        type="button"
-        class="topbar__icon-btn"
-        :aria-label="themeAction"
-        :title="themeAction"
-        data-testid="topbar-switch-mode"
-        @click="themeContext.setTheme(nextScheme)"
-      >
-        <span :class="nextScheme === 'dark' ? 'i-ph-moon' : 'i-ph-sun'" aria-hidden="true"></span>
-      </button>
-      <button
         type="button"
         class="topbar__icon-btn topbar__help"
         :aria-label="t('help.buttonLabel')"
@@ -238,8 +227,6 @@ const themeModes = [
 const currentThemeId = computed(() => themeContext?.currentThemeId?.value ?? 'system')
 const currentAccent = computed(() => themeContext?.currentAccent?.value ?? DEFAULT_ACCENT)
 const resolvedScheme = computed(() => themeContext?.resolvedScheme?.value ?? 'light')
-const nextScheme = computed(() => resolvedScheme.value === 'dark' ? 'light' : 'dark')
-const themeAction = computed(() => `${t('themes.modeGroup')} · ${t('themes.' + nextScheme.value)}`)
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
 const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
@@ -538,29 +525,29 @@ a.topbar__crumb--muted:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: clamp(17rem, 27vw, 22rem);
+  width: clamp(16rem, 26vw, 21rem);
   height: var(--control-height-icon);
-  padding: 0 var(--space-2) 0 var(--space-3);
-  margin-right: var(--space-2);
-  border: 1px solid transparent;
+  padding: 0 var(--space-2-5) 0 var(--space-3);
+  margin-right: var(--space-1-5);
+  border: 0;
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font: inherit;
   cursor: pointer;
   transition:
-    color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
 .topbar__search:hover {
-  border-color: var(--color-border-default);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
 .topbar__search-icon {
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1rem;
+  height: 1rem;
   flex-shrink: 0;
 }
 
@@ -575,16 +562,16 @@ a.topbar__crumb--muted:hover {
 }
 
 .topbar__search-kbd {
-  padding: 2px var(--space-1-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-surface);
-  color: var(--color-text-tertiary);
+  padding: 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
   font-family: var(--font-sans);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   line-height: 1.25;
   white-space: nowrap;
+  opacity: 0.78;
 }
 
 .topbar__icon-btn {
@@ -621,14 +608,6 @@ a.topbar__crumb--muted:hover {
   display: flex;
   align-items: center;
   position: relative;
-}
-
-.topbar:not(.topbar--compact) .topbar__account::before {
-  content: '';
-  width: 1px;
-  height: 1.5rem;
-  background: var(--color-border-default);
-  margin: 0 var(--space-3) 0 var(--space-1-5);
 }
 
 .topbar__avatar {
@@ -795,7 +774,7 @@ a.topbar__crumb--muted:hover {
 .topbar__segment-item--active {
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
-  box-shadow: var(--shadow-xs);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
 .topbar__swatches {
@@ -874,8 +853,9 @@ a.topbar__crumb--muted:hover {
 
 .topbar__menu-sep {
   height: 1px;
-  margin: var(--space-1) 0;
+  margin: var(--space-1-5) var(--space-1);
   background: var(--color-border-subtle);
+  opacity: 0.7;
 }
 
 .dropdown-enter-active,
