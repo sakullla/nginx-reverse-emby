@@ -131,12 +131,13 @@ const hiddenCount = computed(() => {
 
 <style scoped>
 .node-health {
-  --section-pad: var(--space-4);
-  gap: var(--space-2);
+  --section-pad: var(--space-4) var(--space-5);
+  gap: var(--space-3);
   container-type: inline-size;
 }
 .node-health :deep(.section-block__header) { align-items: center; }
-.node-health :deep(.section-block__actions .btn) { padding-inline: var(--space-1); color: var(--color-text-secondary); }
+.node-health :deep(.section-block__title) { font-size: var(--text-base); }
+.node-health :deep(.section-block__actions .btn) { padding-inline: var(--space-1); color: var(--color-text-tertiary); }
 .node-health :deep(.section-block__actions .btn:hover) { color: var(--color-primary); }
 .node-health__arrow { font-size: 0.875rem; }
 .node-health__more { margin: var(--space-2) 0 0; }

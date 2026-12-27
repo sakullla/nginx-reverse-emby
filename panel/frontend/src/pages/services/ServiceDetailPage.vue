@@ -941,7 +941,7 @@ async function confirmDelete() {
 .service-detail-page__stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 
 .service-detail-page__logs-card :deep(.section-block__header) {
@@ -982,8 +982,8 @@ async function confirmDelete() {
 
 .service-detail-page__danger {
   align-items: start;
-  border: 1px solid var(--color-danger-border);
-  box-shadow: none;
+  border: 0;
+  box-shadow: 0 0 0 1px var(--color-danger-border);
 }
 .service-detail-page__danger :deep(.section-block__header) { align-items: center; }
 .service-detail-page__danger :deep(.section-block__body:empty) { display: none; }

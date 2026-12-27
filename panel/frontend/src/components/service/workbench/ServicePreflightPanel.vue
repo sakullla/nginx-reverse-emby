@@ -631,7 +631,7 @@ const hasNonBlockingFailure = computed(() => (
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
 }
 
@@ -690,13 +690,13 @@ const hasNonBlockingFailure = computed(() => (
   gap: var(--space-2);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
   font-size: var(--text-xs);
   line-height: 1.5;
   min-width: 0;
 }
 
 .preflight__item--success {
-  background: var(--color-success-50);
   color: var(--color-success-text);
 }
 
@@ -711,8 +711,7 @@ const hasNonBlockingFailure = computed(() => (
 }
 
 .preflight__item--info {
-  background: var(--color-info-50);
-  color: var(--color-info-text);
+  color: var(--color-text-secondary);
 }
 
 .preflight__icon {

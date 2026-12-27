@@ -104,12 +104,12 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
 
 .entry-address--card {
   gap: var(--space-1-5);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  background: var(--color-bg-subtle);
-  border-radius: var(--radius-md);
-  min-height: 1.75rem;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  min-height: 1.5rem;
 }
 
 .entry-address--card .entry-address__text {

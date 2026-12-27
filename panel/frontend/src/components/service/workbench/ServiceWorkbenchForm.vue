@@ -1957,7 +1957,7 @@ defineExpose({
 .svc-wb__help-body {
   margin-top: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
+  border: 0;
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
 }
@@ -2073,16 +2073,17 @@ defineExpose({
 
 .svc-wb__kind {
   min-height: var(--control-height-lg);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   padding: var(--space-2-5) var(--space-3);
   gap: var(--space-2-5);
   justify-content: flex-start;
   text-align: start;
+  background: var(--color-bg-subtle);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   line-height: 1.4;
-  transition: background-color var(--duration-fast), border-color var(--duration-fast);
+  transition: background-color var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .svc-wb__kind-icon {
@@ -2111,7 +2112,7 @@ defineExpose({
 .svc-wb__kind[aria-checked="true"] {
   background: var(--color-primary-50);
   color: var(--color-primary);
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-300);
 }
 
 @container publisher (max-width: 32rem) {
@@ -2216,7 +2217,7 @@ defineExpose({
 }
 
 .svc-wb__preset-chip[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px currentColor;
+  box-shadow: inset 0 0 0 1px var(--color-primary-300);
   background: var(--color-primary-50);
   color: var(--color-primary);
 }
@@ -2294,7 +2295,7 @@ defineExpose({
   grid-template-columns: minmax(0, 1fr);
   background: var(--wb-surface);
   border-top: 1px solid var(--color-border-subtle);
-  box-shadow: 0 -6px 16px -8px rgb(var(--shadow-color) / var(--shadow-alpha-md));
+  box-shadow: none;
 }
 
 .svc-wb--page .svc-wb__footer-wrap {

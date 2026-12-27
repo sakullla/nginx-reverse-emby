@@ -6,7 +6,7 @@
   >
     <div v-if="!embedded" class="svc-topo__header">
       <h4 class="svc-topo__title">{{ t('serviceCenter.topology.title') }}</h4>
-      <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
+      <span class="svc-topo__path-label">{{ pathInfo.label }}</span>
     </div>
 
     <div class="svc-topo__flow" role="list" :aria-label="t('serviceCenter.topology.aria')">
@@ -170,7 +170,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseBadge, CopyField, StatusPill } from '../../base'
+import { CopyField, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 import { formatServiceProtocol } from '../../../api/serviceModel'
 import {
@@ -319,6 +319,11 @@ function nodeCardClass(node) {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
+}
+
+.svc-topo__path-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 
 .svc-topo__flow {

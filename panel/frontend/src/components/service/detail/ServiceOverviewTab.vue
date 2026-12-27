@@ -315,11 +315,12 @@
     <SectionCard
       :title="t('serviceCenter.overview.metaTitle')"
       heading-tag="h3"
+      padding="sm"
       class="svc-overview__info"
       data-testid="overview-summary-card"
     >
       <template #actions>
-        <span class="svc-overview__muted">
+        <span class="svc-overview__ref tabular-nums">
           #{{ service.id }} · {{ t('serviceCenter.overview.revisionShort', { rev: service.revision || 1 }) }}
         </span>
       </template>
@@ -342,7 +343,7 @@
         </div>
         <div v-if="service.updated_at">
           <dt>{{ t('serviceCenter.fields.updatedAt') }}</dt>
-          <dd>{{ updatedAtDisplay }}</dd>
+          <dd class="svc-overview__timestamp">{{ updatedAtDisplay }}</dd>
         </div>
       </dl>
       <section class="svc-overview__alerts" data-testid="overview-alerts-card">
@@ -691,10 +692,20 @@ function resourceKindLabel(kind) {
 .svc-overview__runtime-actions,
 .svc-overview__muted,
 .svc-overview__label,
-.svc-overview__hint { font-size: var(--text-xs); }
+.svc-overview__hint,
+.svc-overview__ref,
+.svc-overview__timestamp { font-size: var(--text-xs); }
 .svc-overview__muted,
 .svc-overview__label,
 .svc-overview dt { color: var(--color-text-tertiary); }
+.svc-overview__ref {
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
+  opacity: 0.78;
+}
+.svc-overview__timestamp {
+  color: var(--color-text-muted);
+}
 
 .svc-overview [data-tone="danger"] { color: var(--color-danger); }
 .svc-overview [data-tone="warning"] { color: var(--color-warning); }

@@ -170,7 +170,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.svc-strip__traffic:hover:not(:disabled) { background: var(--color-bg-hover); }
+.svc-strip__traffic:hover:not(:disabled) { background: var(--color-bg-subtle); }
 .svc-strip__traffic:disabled { cursor: default; }
 .svc-strip__traffic:focus-visible { outline-offset: -3px; }
 

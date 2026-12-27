@@ -1374,7 +1374,7 @@ async function confirmDelete() {
   box-shadow: var(--shadow-focus);
 }
 
-/* Filter row (behind the toggle): crisp flat panel separating filters from the table. */
+/* Filter row (behind the toggle): quiet soft surface separating filters from the list. */
 .services-list-page__filters.services-list-page__filters--collapsed {
   display: none;
 }
@@ -1382,11 +1382,11 @@ async function confirmDelete() {
 .services-list-page__filters {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
+  padding: var(--space-3) var(--space-3-5);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+  box-shadow: none;
   min-width: 0;
 }
 
@@ -1562,7 +1562,8 @@ async function confirmDelete() {
   min-height: 1.875rem;
   padding: 0;
   border-radius: var(--radius-card) var(--radius-card) 0 0;
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .services-list-page__list :deep(.svc-row) { scroll-margin-block-start: 2.25rem; }

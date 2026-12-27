@@ -411,19 +411,18 @@ function markVerifyDone() {
 .scenario--port { --scenario-color: var(--color-chart-3); }
 
 .scenario:hover, .scenario:focus-within {
-  background: var(--color-primary-subtle);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 26%, transparent);
+  background: var(--color-bg-hover);
 }
 .scenario__icon {
   display: grid;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  margin-bottom: var(--space-1);
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-bottom: var(--space-0-5);
   color: var(--scenario-color);
-  background: color-mix(in srgb, var(--scenario-color) 10%, transparent);
-  border-radius: var(--radius-lg);
-  font-size: 1.375rem;
+  background: color-mix(in srgb, var(--scenario-color) 8%, transparent);
+  border-radius: var(--radius-md);
+  font-size: 1.25rem;
 }
 .scenario h3 { margin: 0; font-size: var(--text-lg); font-weight: var(--font-semibold); line-height: 1.4; }
 

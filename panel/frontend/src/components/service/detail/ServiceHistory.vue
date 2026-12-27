@@ -35,8 +35,11 @@
         >
           <div class="history__heading">
             <strong>{{ actionLabel(entry.action) }}</strong>
-            <BaseBadge v-if="entry.version === history.current_version" tone="primary">{{ t('serviceCenter.history.currentBadge') }}</BaseBadge>
-            <BaseBadge :tone="statusTone(entry.status)" dot>{{ status(entry.status) }}</BaseBadge>
+            <span v-if="entry.version === history.current_version" class="history__current">{{ t('serviceCenter.history.currentBadge') }}</span>
+            <span class="history__status" :class="`history__status--${statusTone(entry.status)}`">
+              <i class="history__dot" aria-hidden="true" />
+              {{ status(entry.status) }}
+            </span>
             <time :datetime="entry.created_at">{{ date(entry.created_at) }}</time>
           </div>
 
@@ -167,7 +170,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { fetchServiceHistory, restoreService } from '../../../api'
 import { useI18n } from '../../../i18n'
-import { BaseBadge, BaseButton, BaseCallout, BaseModal, CopyField, SectionCard, SkeletonList } from '../../base'
+import { BaseButton, BaseCallout, BaseModal, CopyField, SectionCard, SkeletonList } from '../../base'
 import { formatServiceTimestamp, serviceNodeName } from '../list/servicePresenter'
 import { TRACKED_PATHS } from '../editor/serviceDiff'
 import ServiceImpact from '../editor/ServiceImpact.vue'
@@ -405,9 +408,30 @@ async function apply() {
 }
 .history__entry:last-child { padding-bottom: 0; }
 .history__heading { width: 100%; }
-.history__heading strong { font-size: var(--text-base); }
-.history__heading time { margin-left: auto; color: var(--color-text-tertiary); }
-.history__meta { column-gap: var(--space-3); color: var(--color-text-secondary); }
+.history__heading strong { font-size: var(--text-sm); font-weight: var(--font-semibold); }
+.history__current {
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-primary);
+}
+.history__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+.history__dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.history__heading time { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-muted); }
+.history__meta { column-gap: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
 .history__actor, .history__node, .history__operation {
   display: inline-flex;
   align-items: center;

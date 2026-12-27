@@ -229,10 +229,11 @@
         <div v-for="(pathReport, pathIndex) in relayPaths" :key="pathIndex" class="svc-diag__path-card">
           <div class="svc-diag__path-head">
             <strong>{{ t('serviceCenter.diagnostics.pathIndex', { index: pathIndex + 1 }) }}</strong>
-            <BaseBadge v-if="pathReport.selected" tone="success" size="sm">{{ t('serviceCenter.diagnostics.selectedPath') }}</BaseBadge>
-            <BaseBadge :tone="pathReport.success ? 'success' : 'danger'" size="sm">
+            <span v-if="pathReport.selected" class="svc-diag__tag svc-diag__tag--success">{{ t('serviceCenter.diagnostics.selectedPath') }}</span>
+            <span class="svc-diag__status" :class="pathReport.success ? 'svc-diag__status--success' : 'svc-diag__status--danger'">
+              <i class="svc-diag__dot" aria-hidden="true" />
               {{ pathReport.success ? t('serviceCenter.diagnostics.ok') : t('serviceCenter.diagnostics.fail') }}
-            </BaseBadge>
+            </span>
             <span v-if="pathReport.latency_ms" class="svc-diag__mono">{{ pathReport.latency_ms }} ms</span>
           </div>
 
@@ -245,9 +246,10 @@
             >
               <span class="svc-diag__hop-label">{{ formatHopLabel(hop) }}</span>
               <div class="svc-diag__hop-meta">
-                <BaseBadge :tone="hopIsOk(hop) ? 'success' : 'danger'" size="sm">
+                <span class="svc-diag__status" :class="hopIsOk(hop) ? 'svc-diag__status--success' : 'svc-diag__status--danger'">
+                  <i class="svc-diag__dot" aria-hidden="true" />
                   {{ hopIsOk(hop) ? t('serviceCenter.diagnostics.ok') : t('serviceCenter.diagnostics.fail') }}
-                </BaseBadge>
+                </span>
                 <span class="svc-diag__mono" :class="latencyToneClass(hop.latency_ms)">{{ hopHasLatency(hop) ? `${hop.latency_ms} ms` : '—' }}</span>
               </div>
             </div>
@@ -278,12 +280,12 @@
             <div class="svc-diag__backend-head">
               <code class="svc-diag__mono">{{ safeChangeText(backend.backend) }}</code>
               <div class="svc-diag__backend-badges">
-                <BaseBadge v-if="backend.adaptive?.preferred" tone="primary" size="sm">
+                <span v-if="backend.adaptive?.preferred" class="svc-diag__tag svc-diag__tag--primary">
                   {{ t('serviceCenter.diagnostics.preferred') }}
-                </BaseBadge>
-                <BaseBadge v-if="backend.summary?.quality" tone="neutral" size="sm" data-testid="diagnostic-backend-quality">
+                </span>
+                <span v-if="backend.summary?.quality" class="svc-diag__quality" data-testid="diagnostic-backend-quality">
                   {{ qualityLabel(backend.summary.quality) }}
-                </BaseBadge>
+                </span>
               </div>
             </div>
 
@@ -327,10 +329,10 @@
             :class="{ 'svc-diag__sample--failed': !sample.success }"
           >
             <div class="svc-diag__sample-left">
-              <span class="svc-diag__mono">#{{ sample.attempt }}</span>
-              <BaseBadge v-if="isHttp && sample.status_code" :tone="httpStatusTone(sample.status_code)" size="sm" mono>
+              <span class="svc-diag__mono svc-diag__muted">#{{ sample.attempt }}</span>
+              <span v-if="isHttp && sample.status_code" class="svc-diag__mono svc-diag__http-code" :class="`svc-diag__http-code--${httpStatusTone(sample.status_code)}`">
                 {{ sample.status_code }}
-              </BaseBadge>
+              </span>
               <code class="svc-diag__mono">{{ safeChangeText(sample.backend) || '—' }}</code>
             </div>
             <div class="svc-diag__sample-right">
@@ -348,7 +350,7 @@
 import ServiceActionPreview from '../editor/ServiceActionPreview.vue'
 import { serviceActionInput } from '../editor/serviceChanges'
 import { computed, ref, watch } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
+import { BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
 import CopyButton from '../../common/CopyButton.vue'
 import {
   diagnosticFinished,
@@ -755,7 +757,7 @@ defineExpose({ runDiagnostics })
   gap: 0 var(--space-3);
 }
 
-.svc-diag__sub time { font-variant-numeric: tabular-nums; }
+.svc-diag__sub time { font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 .svc-diag__idle { margin-top: calc(-1 * var(--space-2)); }
 
 .svc-diag__running {
@@ -908,6 +910,11 @@ defineExpose({ runDiagnostics })
   gap: var(--space-2);
 }
 
+.svc-diag__hops,
+.svc-diag__sample-list {
+  gap: 0;
+}
+
 .svc-diag__hop-row,
 .svc-diag__sample {
   display: flex;
@@ -915,16 +922,60 @@ defineExpose({ runDiagnostics })
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  padding: var(--space-2) 0;
+  background: transparent;
   font-size: var(--text-xs);
+}
+
+.svc-diag__hop-row + .svc-diag__hop-row,
+.svc-diag__sample + .svc-diag__sample {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-diag__hop-row--failed,
 .svc-diag__sample--failed {
-  box-shadow: inset 3px 0 0 var(--color-danger);
+  padding-inline-start: var(--space-2);
+  box-shadow: inset 2px 0 0 var(--color-danger);
 }
+
+.svc-diag__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.svc-diag__dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.svc-diag__status--success { color: var(--color-success-text); }
+.svc-diag__status--danger { color: var(--color-danger-text); }
+
+.svc-diag__tag {
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+.svc-diag__tag--primary { color: var(--color-primary); }
+.svc-diag__tag--success { color: var(--color-success-text); }
+
+.svc-diag__quality,
+.svc-diag__muted {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.svc-diag__http-code { font-weight: var(--font-semibold); }
+.svc-diag__http-code--success { color: var(--color-success-text); }
+.svc-diag__http-code--primary { color: var(--color-primary); }
+.svc-diag__http-code--warning { color: var(--color-warning-text); }
+.svc-diag__http-code--danger { color: var(--color-danger-text); }
 
 .svc-diag__hop-meta,
 .svc-diag__backend-badges,

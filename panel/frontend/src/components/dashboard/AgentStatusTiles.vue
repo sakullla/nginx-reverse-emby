@@ -116,7 +116,7 @@ function tileClass(agent) {
 .agent-tile--offline { --tone: var(--color-text-secondary); --dot: var(--color-text-muted); }
 .agent-tile--pending { --tone: var(--color-warning); --dot: var(--color-warning-solid); }
 .agent-tile--failed { --tone: var(--color-danger); --dot: var(--color-danger-solid); }
-.agent-tile:hover { background: var(--color-bg-hover); }
+.agent-tile:hover { background: var(--color-bg-subtle); }
 
 .agent-tile__dot {
   flex: 0 0 auto;

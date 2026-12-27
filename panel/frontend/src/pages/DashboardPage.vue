@@ -383,7 +383,7 @@ const heroCerts = computed(() => ({
 
 <style scoped>
 .dashboard {
-  --dashboard-gap: clamp(var(--space-3), 1.25vw, var(--space-5));
+  --dashboard-gap: clamp(var(--space-4), 1.5vw, var(--space-5));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);

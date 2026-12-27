@@ -166,7 +166,7 @@ function actionLabel(item) {
   min-width: 0;
   background: var(--color-bg-surface);
   border-radius: var(--radius-card);
-  padding: var(--space-3-5) var(--space-3) var(--space-2);
+  padding: var(--space-4) var(--space-4) var(--space-3);
   box-shadow: var(--shadow-surface);
   container-type: inline-size;
   scroll-margin-block: var(--space-3);
@@ -179,19 +179,20 @@ function actionLabel(item) {
   flex-wrap: wrap;
   gap: var(--space-2);
   min-height: 2rem;
-  margin: 0 var(--space-1-5) var(--space-1-5);
+  margin: 0 var(--space-1-5) var(--space-2);
 }
 
 .attention-list__header h2 {
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
 .attention-list__filters {
   display: inline-flex;
   gap: 2px;
-  padding: 3px;
+  padding: 2px;
   border-radius: var(--radius-control);
   background: var(--color-bg-subtle);
 }
@@ -206,13 +207,15 @@ function actionLabel(item) {
   color: var(--color-text-secondary);
   background: transparent;
   cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
 
-.attention-list__filters button:hover { color: var(--color-primary); }
+.attention-list__filters button:hover { color: var(--color-text-primary); }
 .attention-list__filters [aria-pressed=true] {
-  color: var(--color-primary);
-  background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-sm);
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  background: var(--color-bg-surface);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
 .attention-list__rows { margin: 0; padding: 0; list-style: none; }
@@ -223,16 +226,16 @@ function actionLabel(item) {
   align-items: center;
   gap: var(--space-2-5);
   box-sizing: border-box;
-  min-height: 3.875rem;
+  min-height: 3.5rem;
   padding: var(--space-2-5) var(--space-1-5);
   border-radius: var(--radius-md);
-  transition: background-color var(--duration-fast);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .attention-row--danger,
 .attention-row--error { --row-tone: var(--color-danger-text); }
 .attention-row--warning { --row-tone: var(--color-warning-text); }
-.attention-row:hover:not(.attention-row--error) { background: var(--color-bg-hover); }
+.attention-row:hover:not(.attention-row--error) { background: var(--color-bg-subtle); }
 
 .attention-row__icon {
   flex-shrink: 0;

@@ -446,7 +446,7 @@ details[open] .path-preview__chevron {
   top: calc(var(--space-2) + 1.75rem);
   bottom: calc(-1 * var(--space-2));
   left: 0.875rem;
-  border-left: 1px solid var(--color-border-default);
+  border-left: 1px solid var(--color-border-subtle);
 }
 
 .path-preview__stop:last-child::before {
@@ -606,7 +606,7 @@ button.path-preview__stop:focus-visible {
 }
 
 .path-preview__pill {
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
   line-height: 1.5;
 }

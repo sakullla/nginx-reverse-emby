@@ -177,41 +177,46 @@ const baseStats = computed(() => {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   list-style: none;
   margin: 0;
-  padding: var(--space-1-5);
+  padding: var(--space-2);
   background: var(--color-bg-surface);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-surface);
 }
 
-.health-hero__stat-cell { display: flex; min-width: 0; }
+.health-hero__stat-cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
 .health-stat {
   --stat-color: var(--color-primary);
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-3) var(--space-4);
+  gap: var(--space-1);
+  padding: var(--space-3-5) var(--space-4);
   min-width: 0;
   border-radius: var(--radius-md);
   color: var(--color-text-primary);
   text-decoration: none;
-  transition: background-color var(--duration-fast);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 a.health-stat:is(:hover, :focus-visible),
 .health-hero__status--action:is(:hover, :focus-within) {
-  background: var(--color-bg-hover);
+  background: var(--color-bg-subtle);
 }
 
 .health-stat__label {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   min-height: 1.25rem;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
 }
 
 .health-hero--danger .health-hero__status { --stat-color: var(--color-danger-text); }
@@ -221,10 +226,12 @@ a.health-stat:is(:hover, :focus-visible),
 
 .health-stat__chevron {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: 0.75rem;
+  opacity: 0.45;
+  transition: opacity var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
-.health-stat:is(:hover, :focus-within) .health-stat__label,
-.health-stat:is(:hover, :focus-within) .health-stat__chevron { color: var(--color-primary); }
+.health-stat:is(:hover, :focus-within) .health-stat__label { color: var(--color-text-primary); }
+.health-stat:is(:hover, :focus-within) .health-stat__chevron { opacity: 1; color: var(--color-primary); }
 
 .health-stat__value,
 .health-hero__headline {
@@ -262,9 +269,9 @@ a.health-stat:is(:hover, :focus-visible),
 .health-hero__headline button:focus-visible::after { box-shadow: var(--shadow-focus); }
 
 .health-stat__detail {
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: 1.45;
 }
 .health-stat--warn .health-stat__detail { color: var(--color-warning-text); }
 .health-stat__detail-part { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }

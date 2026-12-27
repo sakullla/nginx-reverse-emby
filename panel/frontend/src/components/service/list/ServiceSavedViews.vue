@@ -340,18 +340,20 @@ onBeforeUnmount(() => close(false))
   gap: var(--space-1-5);
   max-width: 12rem;
   min-height: var(--control-height-md);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  padding: 0 var(--space-2-5);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
+  background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .svc-views__trigger:hover {
-  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
@@ -364,7 +366,7 @@ onBeforeUnmount(() => close(false))
 }
 
 .svc-views__trigger--active {
-  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border-default));
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
 }
 
@@ -382,11 +384,9 @@ onBeforeUnmount(() => close(false))
 }
 
 .svc-views__count {
-  padding: 0 0.375rem;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .svc-views__panel {
@@ -402,7 +402,7 @@ onBeforeUnmount(() => close(false))
   gap: var(--space-2);
   width: min(22rem, calc(100vw - 2rem));
   padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-popover);

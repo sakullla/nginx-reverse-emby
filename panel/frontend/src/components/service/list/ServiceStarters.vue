@@ -109,17 +109,16 @@ const meta = {
   color: inherit;
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-surface);
-  border: 1px solid transparent;
+  border: 0;
   text-align: left;
   font: inherit;
   cursor: pointer;
-  transition: box-shadow var(--duration-fast), border-color var(--duration-fast);
+  transition: box-shadow var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
 
 .service-starters__item:hover,
 .service-starters__item:focus-visible {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .service-starters__icon {

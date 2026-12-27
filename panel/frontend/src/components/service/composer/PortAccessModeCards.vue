@@ -298,8 +298,10 @@ function undoModeSwitch() {
   max-width: 100%;
   min-height: var(--control-height-sm);
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-default);
+  margin-inline-start: calc(-1 * var(--space-2));
+  border: 0;
   border-radius: var(--radius-control);
+  background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -307,6 +309,7 @@ function undoModeSwitch() {
   cursor: pointer;
   list-style: none;
   user-select: none;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .wiz-modes__summary::-webkit-details-marker { display: none; }
@@ -316,7 +319,6 @@ function undoModeSwitch() {
 .wiz-modes--custom .wiz-modes__summary,
 .wiz-modes[open] .wiz-modes__summary {
   color: var(--color-primary);
-  border-color: var(--color-primary-300);
 }
 
 .wiz-modes__summary:focus-visible,
@@ -345,10 +347,10 @@ function undoModeSwitch() {
 .wiz-mode-card {
   min-height: var(--control-height-md);
   min-width: 0;
-  padding: var(--space-1-5) var(--space-2);
-  border: 1px solid var(--color-border-default);
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
@@ -356,12 +358,13 @@ function undoModeSwitch() {
   line-height: 1.35;
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .wiz-mode-card--active,
 .wiz-mode-card--active:hover {
   color: var(--color-primary);
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-300);
   background: var(--color-primary-50);
 }
 

@@ -1,5 +1,6 @@
 <template>
   <BaseField
+    class="svc-field"
     :id="id"
     :label="label"
     :error="error"
@@ -11,6 +12,7 @@
     <template v-if="description || $slots['label-extra']" #label-extra>
       <InfoTip
         v-if="description"
+        class="svc-field__tip"
         :content="description"
         :label="label ? t('serviceFields.common.aboutField', { field: label }) : ''"
         :learn-more-href="learnMoreHref"
@@ -43,3 +45,26 @@ defineProps({
 
 const { t } = useI18n()
 </script>
+
+<style scoped>
+.svc-field :deep(.svc-field__tip .info-tip__trigger) {
+  opacity: 0.32;
+}
+
+.svc-field:hover :deep(.svc-field__tip .info-tip__trigger),
+.svc-field:focus-within :deep(.svc-field__tip .info-tip__trigger) {
+  opacity: 0.72;
+}
+
+.svc-field :deep(.svc-field__tip .info-tip__trigger:hover),
+.svc-field :deep(.svc-field__tip .info-tip__trigger:focus-visible),
+.svc-field :deep(.svc-field__tip .info-tip__trigger--open) {
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .svc-field :deep(.svc-field__tip .info-tip__trigger) {
+    opacity: 0.56;
+  }
+}
+</style>

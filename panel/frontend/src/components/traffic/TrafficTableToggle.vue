@@ -25,18 +25,25 @@ const showTable = defineModel({ type: Boolean, default: false })
   flex-shrink: 0;
   width: var(--control-height-sm);
   height: var(--control-height-sm);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
+  background: transparent;
+  color: var(--color-text-tertiary);
   font-size: 1rem;
   cursor: pointer;
-  box-shadow: var(--shadow-xs);
+  transition: color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
 }
-.traffic-table-toggle:hover,
+.traffic-table-toggle:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-default);
+}
 .traffic-table-toggle[aria-pressed=true] {
   color: var(--color-primary);
   background: var(--color-primary-subtle);
+  border-color: transparent;
 }
 
 @media (max-width: 640px), (pointer: coarse) {

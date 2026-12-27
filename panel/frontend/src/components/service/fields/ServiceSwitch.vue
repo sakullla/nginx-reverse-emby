@@ -53,4 +53,25 @@ const { t } = useI18n()
 .svc-switch__tip {
   flex-shrink: 0;
 }
+
+.svc-switch :deep(.svc-switch__tip .info-tip__trigger) {
+  opacity: 0.32;
+}
+
+.svc-switch:hover :deep(.svc-switch__tip .info-tip__trigger),
+.svc-switch:focus-within :deep(.svc-switch__tip .info-tip__trigger) {
+  opacity: 0.72;
+}
+
+.svc-switch :deep(.svc-switch__tip .info-tip__trigger:hover),
+.svc-switch :deep(.svc-switch__tip .info-tip__trigger:focus-visible),
+.svc-switch :deep(.svc-switch__tip .info-tip__trigger--open) {
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .svc-switch :deep(.svc-switch__tip .info-tip__trigger) {
+    opacity: 0.56;
+  }
+}
 </style>
