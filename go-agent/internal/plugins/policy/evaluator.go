@@ -245,7 +245,7 @@ func (e *GenerationEvaluator) evaluate(ctx context.Context, ref *model.PolicyRef
 		}
 		detail, hasDetail, emittedEventID := requestHost.flushPolicyEvents(payloadToFlush)
 		if err != nil {
-			failed := e.handleFailure(ctx, definition.ID, stage, failureKind(err), failureCode(err), decision)
+			failed := e.handleFailure(ctx, definition.ID, stage, failureKind(err), failureCode(err), decision, duration)
 			if failed.Action == ActionDeny {
 				return failed
 			}
@@ -253,7 +253,7 @@ func (e *GenerationEvaluator) evaluate(ctx context.Context, ref *model.PolicyRef
 			continue
 		}
 		if !response.Action.valid() {
-			failed := e.handleFailure(ctx, definition.ID, stage, FailureRuntime, "invalid-action", decision)
+			failed := e.handleFailure(ctx, definition.ID, stage, FailureRuntime, "invalid-action", decision, duration)
 			if failed.Action == ActionDeny {
 				return failed
 			}
@@ -278,18 +278,18 @@ func (e *GenerationEvaluator) evaluate(ctx context.Context, ref *model.PolicyRef
 	return decision
 }
 
-func (e *GenerationEvaluator) handleFailure(ctx context.Context, policyID string, stage model.PolicyStage, kind FailureKind, reason string, prior Decision) Decision {
+func (e *GenerationEvaluator) handleFailure(ctx context.Context, policyID string, stage model.PolicyStage, kind FailureKind, reason string, prior Decision, duration time.Duration) Decision {
 	eventName := observability.PolicyDegraded
 	if kind == FailureBudget {
 		eventName = observability.PolicyBudget
 	}
-	e.observe(ctx, eventName, map[FailureKind]string{FailureBudget: "exhausted", FailureRuntime: "degraded"}[kind], stage, policyID, reason, 0)
+	e.observe(ctx, eventName, map[FailureKind]string{FailureBudget: "exhausted", FailureRuntime: "degraded"}[kind], stage, policyID, reason, duration)
 	failureAction := stage.FailurePolicy.OnError
 	if kind == FailureBudget {
 		failureAction = stage.FailurePolicy.OnBudget
 	}
 	if failureAction == "fail-closed" {
-		e.observe(ctx, observability.PolicyRejection, "denied", stage, policyID, reason, 0)
+		e.observe(ctx, observability.PolicyRejection, "denied", stage, policyID, reason, duration)
 		return Decision{Action: ActionDeny, StatusCode: unavailableStatus(prior), Stage: stage.Kind, PolicyID: policyID, Reason: reason, Degraded: true, Observed: prior.Observed}
 	}
 	prior.Action = ActionAllow

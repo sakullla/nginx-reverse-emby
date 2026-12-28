@@ -14,6 +14,8 @@ import (
 
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
@@ -193,6 +195,52 @@ func TestPolicyBudgetFailureIsObservableAndFailOpenByDefault(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Name != observability.PolicyBudget || events[0].Outcome != "exhausted" || events[0].PolicyStage != "waf" {
 		t.Fatalf("events = %+v", events)
+	}
+}
+
+func TestLegacyStageFailureEventsIncludeElapsedTime(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		event string
+	}{
+		{"deadline", BudgetError("deadline", context.DeadlineExceeded), observability.PolicyBudget},
+		{"runtime", RuntimeError("trap", errors.New("guest failed")), observability.PolicyDegraded},
+		{"invalid-action", nil, observability.PolicyDegraded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const elapsed = 2 * time.Millisecond
+				var events []observability.Event
+				observer := observability.ObserverFunc(func(_ context.Context, event observability.Event) {
+					events = append(events, event)
+				})
+				module := &scriptedModule{
+					inspect:   func(ModuleRequest) { time.Sleep(elapsed) },
+					errors:    map[model.PolicyKind]error{model.PolicyKindWAF: tc.err},
+					responses: map[model.PolicyKind]ModuleResponse{model.PolicyKindWAF: {Action: Action("unknown")}},
+				}
+				p := testPolicy("waf", model.PolicyKindWAF)
+				p.Stages[0].FailurePolicy.OnError = "fail-closed"
+				p.Stages[0].FailurePolicy.OnBudget = "fail-closed"
+				evaluator, err := NewGenerationEvaluator("generation-duration", []model.PluginPolicy{p}, module, observer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := evaluator.Evaluate(context.Background(), &model.PolicyRef{ID: "waf"}, testInput(t, ExtensionHTTP, nil, testCompleteBody(t, nil)))
+				if got.Action != ActionDeny || got.StatusCode != 503 || !got.Degraded {
+					t.Fatalf("decision = %+v", got)
+				}
+				if len(events) != 2 || events[0].Name != tc.event || events[1].Name != observability.PolicyRejection {
+					t.Fatalf("events = %+v", events)
+				}
+				for _, event := range events {
+					if event.Duration != elapsed {
+						t.Errorf("%s duration = %s, want %s", event.Name, event.Duration, elapsed)
+					}
+				}
+			})
+		})
 	}
 }
 
