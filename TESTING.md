@@ -9,7 +9,7 @@ not contact production nodes. Run on Linux with sufficient file descriptors:
 ```sh
 cd go-agent
 CGO_ENABLED=0 NRE_SS_PLUGIN_ROOT=/path/to/sakullla-plugins NRE_SS_CAPACITY=3000 \
-  go test -exec 'sudo -n -E --' -tags=integration,ssplugin -count=1 -timeout=5m \
+  go test -exec 'sudo -n --preserve-env=NRE_SS_PLUGIN_ROOT,NRE_SS_CAPACITY --' -tags=integration,ssplugin -count=1 -timeout=5m \
   -run '^TestIntegrationRealShadowsocksManagedHostProcess$' -v ./internal/plugins/rpc
 ```
 
@@ -75,7 +75,12 @@ The canonical Go commands use 16 package workers so package compilation and exec
 
 Go's `-timeout=30s` bounds each package's test binary. CI gives each fast, full, and integration test step 10 minutes overall so dependency downloads and compilation on a cold cache do not consume a 30-second shell timeout. The per-binary test timeout remains active on both cold and warm caches.
 
-On Linux, the full and integration tiers include real sandboxed RPC children. Run these commands with `CGO_ENABLED=0` and add `-exec 'sudo -n -E --'` to `go test`, as CI does. Static test binaries can execute inside the isolated filesystem without a host dynamic loader; running the test parent as root lets the sandbox allocate a separate UID for each child and enforce process and signal isolation without relying on delegated cgroups or Landlock ABI 6. Compilation still runs as the invoking user, and `-E` preserves the integration fixture environment. The fast tier needs neither sudo nor a sandbox. The SQLite-backed local revision and scoped-secret lifecycle fixtures belong to the full tier and are excluded from fast builds and short runs.
+On Linux, run the full and integration tiers with `CGO_ENABLED=0`. Compilation runs as the invoking user. The test parent needs root privileges to allocate separate UIDs and isolate the sandboxed RPC children. Static binaries can run inside the isolated filesystem without a host dynamic loader.
+
+- For untagged full tests, add `-exec 'sudo -n --'` to `go test`.
+- For integration tests, add `-exec 'sudo -n --preserve-env=SSL_CERT_FILE,NRE_ACME_TEST_DIRECTORY_URL,NRE_ACME_TEST_MANAGEMENT_URL,NRE_ACME_TEST_CHALLTESTSRV_URL --'`. For the panel, append `,NRE_TEST_POSTGRES_DSN` to the variable list. Explicit names keep the fixture settings available on runners where sudo-rs ignores `-E`.
+
+The fast tier needs neither sudo nor a sandbox. The SQLite-backed local revision and scoped-secret lifecycle fixtures belong to the full tier and are excluded from fast builds and short runs.
 
 Both `.github/workflows/tests.yml` and the `Run Go release tests` step in `.github/workflows/docker-build.yml` run the full Go tier. Keep their static compilation and privileged test execution settings aligned when changing sandbox test requirements.
 
