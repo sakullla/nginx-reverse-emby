@@ -465,18 +465,26 @@ func (v *Validator) verifyPackageSignature(root string, manifest Manifest, diges
 	if !ok {
 		return validationError("signature_identity", PackageSignatureFile, fmt.Errorf("signer %q is not trusted", manifest.Signature.KeyID))
 	}
-	encoded, err := readBoundedFile(filepath.Join(root, PackageSignatureFile), 4096)
+	signature, err := readLegacyPackageSignature(root)
 	if err != nil {
-		return validationError("signature_missing", PackageSignatureFile, err)
-	}
-	signature, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(string(encoded)))
-	if err != nil || len(signature) != ed25519.SignatureSize {
-		return validationError("signature", PackageSignatureFile, errors.New("signature must be canonical base64 Ed25519 bytes"))
+		return err
 	}
 	if !ed25519.Verify(publicKey, []byte(digest), signature) {
 		return validationError("signature_mismatch", PackageSignatureFile, errors.New("detached package signature does not match canonical digest"))
 	}
 	return nil
+}
+
+func readLegacyPackageSignature(root string) ([]byte, error) {
+	encoded, err := readBoundedFile(filepath.Join(root, PackageSignatureFile), 4096)
+	if err != nil {
+		return nil, validationError("signature_missing", PackageSignatureFile, err)
+	}
+	signature, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(string(encoded)))
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return nil, validationError("signature", PackageSignatureFile, errors.New("signature must be canonical base64 Ed25519 bytes"))
+	}
+	return signature, nil
 }
 
 // ValidatePackageIntegrity applies the full package, schema, permission and
@@ -1349,6 +1357,13 @@ func inspectPackageTree(root string, options ValidatorOptions) (packageStats, er
 			return closeErr
 		}
 		if !runtimeArtifact && hasExecutableMagic(data) {
+			// Base64 signatures can start with "MZ". Only a well-formed
+			// detached signature may proceed to verifyPackageSignature.
+			if canonicalRel == PackageSignatureFile {
+				if _, err := readLegacyPackageSignature(root); err == nil {
+					return nil
+				}
+			}
 			return validationError("executable", filepath.ToSlash(rel), errors.New("binary executable content is forbidden"))
 		}
 		if _, asset := assets[canonicalRel]; asset {

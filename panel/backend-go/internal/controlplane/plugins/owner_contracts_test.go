@@ -407,6 +407,30 @@ func TestValidatePackageAllowsManagedCapabilitiesByDefault(t *testing.T) {
 	}
 }
 
+func TestLegacyPackageSignatureWithExecutablePrefix(t *testing.T) {
+	t.Parallel()
+	// A detached signature is Base64 text. Its first two characters may be
+	// "MZ", which would be rejected as an executable in a payload file.
+	encoded := base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	encoded = "MZ" + encoded[2:]
+	for _, tc := range []struct{ name, path, content, want string }{
+		{"well formed still requires a valid signature", PackageSignatureFile, encoded + "\n", "signature_mismatch"},
+		{"binary in signature slot", PackageSignatureFile, "MZ\x00\x00", "executable"},
+		{"wrong signature length", PackageSignatureFile, "MZAA", "executable"},
+		{"same prefix in payload", ConfigSchemaFile, encoded, "executable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newSignedWASMPackage(t, "")
+			writeOwnerFile(t, root, tc.path, tc.content)
+			_, err := newOwnerValidator().ValidatePackage(root, PackageExpectation{})
+			var validationErr *ValidationError
+			if !errors.As(err, &validationErr) || validationErr.Code != tc.want || validationErr.Path != tc.path {
+				t.Fatalf("want %q on %q, got %v", tc.want, tc.path, err)
+			}
+		})
+	}
+}
+
 func TestValidatePackageRejectsIndependentSecurityFailures(t *testing.T) {
 	t.Parallel()
 	assertCode := func(t *testing.T, err error, code string) {
@@ -447,15 +471,22 @@ func TestValidatePackageRejectsIndependentSecurityFailures(t *testing.T) {
 	_, err = newOwnerValidator().ValidatePackage(digestRoot, PackageExpectation{})
 	assertCode(t, err, "artifact_size")
 
-	modeRoot := newSignedWASMPackage(t, "")
-	if err := os.Chmod(filepath.Join(modeRoot, "artifacts", "policy.wasm"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Stat(filepath.Join(modeRoot, "artifacts", "policy.wasm")); err != nil || info.Mode().Perm()&0o111 == 0 {
-		t.Skip("filesystem does not preserve POSIX execute bits")
-	}
-	_, err = newOwnerValidator().ValidatePackage(modeRoot, PackageExpectation{})
-	assertCode(t, err, "artifact_mode")
+	t.Run("executable artifact mode", func(t *testing.T) {
+		modeRoot := newSignedWASMPackage(t, "")
+		path := filepath.Join(modeRoot, "artifacts", "policy.wasm")
+		if err := os.Chmod(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Skip("filesystem does not preserve POSIX execute bits")
+		}
+		_, err = newOwnerValidator().ValidatePackage(modeRoot, PackageExpectation{})
+		assertCode(t, err, "artifact_mode")
+	})
 
 	uppercaseDigest := newSignedWASMPackage(t, "")
 	artifactDigest := sha256.Sum256(ownerWASMArtifact())
