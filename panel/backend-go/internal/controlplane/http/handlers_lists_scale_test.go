@@ -61,20 +61,21 @@ func newListScaleRouter(t *testing.T, agents int, trafficEnabled bool) *listScal
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
+	// NewRouter borrows the injected audit store. Close it after the handler.
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close list fixture database: %v", err)
+		}
+	})
 	ctx := context.Background()
 	now := time.Now().UTC()
-	fail := func(format string, args ...any) {
-		t.Helper()
-		_ = store.Close()
-		t.Fatalf(format, args...)
-	}
 	for i := 0; i < agents; i++ {
 		if err := store.SaveAgent(ctx, storage.AgentRow{
 			ID: listScaleAgentID(i), Name: fmt.Sprintf("Edge %03d", i), AgentToken: fmt.Sprintf("list-scale-token-%03d", i),
 			TagsJSON: `["edge"]`, CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`, Mode: "pull",
 			LastSeenAt: now.Format(time.RFC3339),
 		}); err != nil {
-			fail("SaveAgent: %v", err)
+			t.Fatalf("SaveAgent: %v", err)
 		}
 		tags := `["hk"]`
 		if i%2 == 1 {
@@ -91,7 +92,7 @@ func newListScaleRouter(t *testing.T, agents int, trafficEnabled bool) *listScal
 			Enabled: i%5 != 4, TLSMode: "pin_or_ca", TransportMode: "tls_tcp", ObfsMode: "off", PinSetJSON: `[]`,
 			TrustedCACertificateIDs: `[]`, TagsJSON: tags, ManagedByServiceID: managed, Revision: 1,
 		}}); err != nil {
-			fail("SaveRelayListeners: %v", err)
+			t.Fatalf("SaveRelayListeners: %v", err)
 		}
 	}
 	services := []storage.Service{}
@@ -117,10 +118,10 @@ func newListScaleRouter(t *testing.T, agents int, trafficEnabled bool) *listScal
 		})
 	}
 	if err := store.SaveServices(ctx, services); err != nil {
-		fail("SaveServices: %v", err)
+		t.Fatalf("SaveServices: %v", err)
 	}
 	if err := store.SaveManagedCertificates(ctx, certs); err != nil {
-		fail("SaveManagedCertificates: %v", err)
+		t.Fatalf("SaveManagedCertificates: %v", err)
 	}
 	hour := now.Truncate(time.Hour)
 	for i := 0; i < agents && trafficEnabled; i++ {
@@ -130,41 +131,41 @@ func newListScaleRouter(t *testing.T, agents int, trafficEnabled bool) *listScal
 			{AgentID: listScaleAgentID(i), ScopeType: storage.ServiceTrafficScopeType, ScopeID: strconv.Itoa(i + 1), BucketStart: hour, RXBytes: uint64(10 * (i + 1)), TXBytes: 1},
 		} {
 			if err := store.IncrementTrafficBuckets(ctx, delta); err != nil {
-				fail("IncrementTrafficBuckets: %v", err)
+				t.Fatalf("IncrementTrafficBuckets: %v", err)
 			}
 		}
 	}
 
 	manager := authz.NewManager(store, authz.Options{})
 	if err := manager.EnsureDefaults(ctx); err != nil {
-		fail("EnsureDefaults: %v", err)
+		t.Fatalf("EnsureDefaults: %v", err)
 	}
 	if _, err := manager.CreateUser(ctx, "list-scale-admin", "", "list-scale-correct-horse", []string{authz.RoleAdministrator}); err != nil {
-		fail("CreateUser admin: %v", err)
+		t.Fatalf("CreateUser admin: %v", err)
 	}
 	adminLogin, err := manager.Login(ctx, "list-scale-admin", "list-scale-correct-horse")
 	if err != nil {
-		fail("Login admin: %v", err)
+		t.Fatalf("Login admin: %v", err)
 	}
 	visible, err := manager.CreateResourceGroup(ctx, "list-scale-visible", "")
 	if err != nil {
-		fail("CreateResourceGroup: %v", err)
+		t.Fatalf("CreateResourceGroup: %v", err)
 	}
 	hidden, err := manager.CreateResourceGroup(ctx, "list-scale-hidden", "")
 	if err != nil {
-		fail("CreateResourceGroup: %v", err)
+		t.Fatalf("CreateResourceGroup: %v", err)
 	}
 	role, err := manager.CreateRole(ctx, "list-scale-reader", "", []string{authz.PermissionResourceRead})
 	if err != nil {
-		fail("CreateRole: %v", err)
+		t.Fatalf("CreateRole: %v", err)
 	}
 	user, err := manager.CreateUser(ctx, "list-scale-scoped", "", "list-scale-correct-horse", []string{role.ID})
 	if err != nil {
-		fail("CreateUser scoped: %v", err)
+		t.Fatalf("CreateUser scoped: %v", err)
 	}
 	bootstrap := authz.BootstrapActor()
 	if err := manager.GrantResourceGroup(ctx, bootstrap, "user", user.ID, visible.ID); err != nil {
-		fail("GrantResourceGroup: %v", err)
+		t.Fatalf("GrantResourceGroup: %v", err)
 	}
 	for i := 0; i < agents; i++ {
 		group := hidden.ID
@@ -172,20 +173,17 @@ func newListScaleRouter(t *testing.T, agents int, trafficEnabled bool) *listScal
 			group = visible.ID
 		}
 		if err := manager.BindResource(ctx, bootstrap, "agent", listScaleAgentID(i), group); err != nil {
-			fail("BindResource: %v", err)
+			t.Fatalf("BindResource: %v", err)
 		}
 	}
 	scopedLogin, err := manager.Login(ctx, "list-scale-scoped", "list-scale-correct-horse")
 	if err != nil {
-		fail("Login scoped: %v", err)
+		t.Fatalf("Login scoped: %v", err)
 	}
 	if err := installListScaleSQLCounter(store); err != nil {
-		fail("SQL counter: %v", err)
+		t.Fatalf("SQL counter: %v", err)
 	}
 
-	previousOpen := openConfiguredStore
-	openConfiguredStore = func(config.Config) (*storage.GormStore, error) { return store, nil }
-	t.Cleanup(func() { openConfiguredStore = previousOpen })
 	handler, err := NewRouter(Dependencies{
 		Config:             cfg,
 		AccessManager:      manager,

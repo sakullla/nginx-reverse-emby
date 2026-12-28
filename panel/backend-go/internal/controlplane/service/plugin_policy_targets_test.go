@@ -21,6 +21,7 @@ func TestNestedPolicyExecutionTargets(t *testing.T) {
 			}
 		}
 		service := NewPluginService(store, t.TempDir())
+		service.SetControlPlanePlatform("linux-amd64")
 		manifest := plugins.Manifest{ID: "waf", Compatibility: plugins.Compatibility{Host: "*", Agent: "*"}, Runtime: pluginsdk.Runtime{
 			Kind: pluginsdk.RuntimeRPCService, ABI: pluginsdk.RPCABIV1,
 			HostScope: pluginsdk.HostScopeControlPlane, PolicyKind: "waf",
