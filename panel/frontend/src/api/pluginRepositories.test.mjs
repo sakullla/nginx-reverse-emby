@@ -46,13 +46,13 @@ describe('plugin repository source API', () => {
     await expect(fetchRepositoryContents('plugins')).resolves.toEqual({ entries: [], directPlugin: { id: 'direct-waf' } })
     await expect(deleteRepositorySource('plugins')).resolves.toEqual({ ok: true })
 
-    expect(get).toHaveBeenNthCalledWith(1, '/marketplace/sources')
+    expect(get).toHaveBeenNthCalledWith(1, '/marketplace/sources', { timeout: 60000, signal: undefined })
     expect(get).toHaveBeenNthCalledWith(2, '/marketplace/sources/plugins')
     expect(post).toHaveBeenNthCalledWith(1, '/marketplace/sources', source)
     expect(patch).toHaveBeenCalledWith('/marketplace/sources/plugins', { ref_name: 'v1', config_revision: 3 })
     expect(post).toHaveBeenNthCalledWith(2, '/marketplace/sources/plugins/refresh', undefined, longRunningRequest)
-    expect(get).toHaveBeenNthCalledWith(3, '/marketplace/sources/plugins/entries')
-    expect(get).toHaveBeenNthCalledWith(4, '/marketplace/sources/plugins/entries')
+    expect(get).toHaveBeenNthCalledWith(3, '/marketplace/sources/plugins/entries', { timeout: 60000, signal: undefined })
+    expect(get).toHaveBeenNthCalledWith(4, '/marketplace/sources/plugins/entries', { timeout: 60000, signal: undefined })
     expect(del).toHaveBeenCalledWith('/marketplace/sources/plugins')
   })
 

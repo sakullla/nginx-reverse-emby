@@ -1,8 +1,61 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchPluginDetail, fetchPluginLogs, invokePluginDynamicAction, publishPlugin } from './plugins'
+import {
+  fetchPluginDetail, fetchPluginLogs, fetchPluginPackageDetail, fetchPlugins,
+  installPlugin, invokePluginDynamicAction, publishPlugin, upgradePlugin
+} from './plugins'
+import { fetchRepositoryContents, fetchRepositorySources, refreshRepositorySource } from './pluginRepositories'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('./client', () => ({ api: mocks, longRunningRequest: { timeout: 0 } }))
+
+describe('marketplace request deadlines', () => {
+  beforeEach(() => { mocks.get.mockReset(); mocks.post.mockReset() })
+
+  it('allows slow catalog reads and forwards cancellation to all three requests', async () => {
+    mocks.get.mockResolvedValue({ data: { plugins: [] } })
+    const { signal } = new AbortController()
+    await fetchPlugins({ marketplace: true, signal })
+    await fetchRepositorySources({ signal })
+    await fetchRepositoryContents('official', { signal })
+    for (const url of ['/plugins', '/marketplace/sources', '/marketplace/sources/official/entries']) {
+      expect(mocks.get).toHaveBeenCalledWith(url, { signal, timeout: 60000 })
+    }
+  })
+
+  it('keeps the default timeout for global search', async () => {
+    mocks.get.mockResolvedValue({ data: { plugins: [] } })
+    await fetchPlugins()
+    expect(mocks.get.mock.calls[0][1]?.timeout).toBeUndefined()
+  })
+
+  it('allows package resolution to finish and keeps the server deadline for repository refresh', async () => {
+    mocks.post.mockResolvedValueOnce({ data: {} })
+      .mockResolvedValueOnce({ data: { plugin: { plugin_id: 'waf' } } })
+      .mockResolvedValueOnce({ data: { result: { plugin_id: 'docker-app' } } })
+    await refreshRepositorySource('official')
+    await installPlugin({ plugin_id: 'waf' })
+    await upgradePlugin('docker-app', { version: '0.7.1' })
+    expect(mocks.post.mock.calls.map(([url, , options]) => [url, options?.timeout])).toEqual([
+      ['/marketplace/sources/official/refresh', 0],
+      ['/plugins/install', 360000],
+      ['/plugins/docker-app/upgrade', 360000]
+    ])
+  })
+
+  it('rejects incomplete and mismatched responses before using their contents', async () => {
+    const invalid = { code: 'invalid_plugin_response' }
+    mocks.get.mockResolvedValue({ data: '<html>proxy unavailable</html>' })
+    await expect(fetchPlugins({ marketplace: true })).rejects.toMatchObject(invalid)
+    mocks.post.mockResolvedValueOnce({ data: { package: { digest: 'b'.repeat(64), permissions: [] } } })
+      .mockResolvedValueOnce({ data: { package: { digest: 'a'.repeat(64) } } })
+      .mockResolvedValueOnce({ data: {} })
+      .mockResolvedValueOnce({ data: { result: { plugin_id: 'other' } } })
+    await expect(fetchPluginPackageDetail({ digest: 'a'.repeat(64) })).rejects.toMatchObject(invalid)
+    await expect(fetchPluginPackageDetail({ digest: 'a'.repeat(64) })).rejects.toMatchObject(invalid)
+    await expect(installPlugin({ plugin_id: 'waf' })).rejects.toMatchObject(invalid)
+    await expect(upgradePlugin('waf', {})).rejects.toMatchObject(invalid)
+  })
+})
 
 describe('plugin dynamic action and log API', () => {
   beforeEach(() => { mocks.get.mockReset(); mocks.post.mockReset() })

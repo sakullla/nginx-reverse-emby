@@ -80,6 +80,16 @@ function buttonByText(wrapper, text) {
   return wrapper.findAll('button').find((button) => button.text().includes(text))
 }
 
+async function submitMarketEntry() {
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-test="marketplace-confirm-submit"]').trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
 function statusSegment(wrapper, value) {
   return wrapper.get(`.filter-toolbar__segments [data-value="${value}"]`)
 }
@@ -126,6 +136,151 @@ beforeEach(() => {
 })
 
 describe('PluginMarketplacePage', () => {
+  it('starts reading package entries before a slow installation status arrives and cancels on exit', async () => {
+    const status = Promise.withResolvers()
+    mocks.fetchPlugins.mockReturnValueOnce(status.promise)
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(mocks.fetchRepositoryContents).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test^="marketplace-card-action-"]').exists()).toBe(false)
+    const { signal, marketplace } = mocks.fetchPlugins.mock.calls[0][0]
+    expect(marketplace).toBe(true)
+    expect(signal.aborted).toBe(false)
+    wrapper.unmount()
+    expect(signal.aborted).toBe(true)
+    status.resolve([])
+    await flushPromises()
+    expect(mocks.installPlugin).not.toHaveBeenCalled()
+  })
+
+  it.each(['install', 'upgrade'])('confirms a lost %s reply only from the newly read active package', async (action) => {
+    const isUpgrade = action === 'upgrade'
+    const before = isUpgrade ? [{ plugin_id: entry.id, active_version: '1.0.0' }] : []
+    const current = {
+      plugin_id: entry.id, active_package_digest: entry.sha256, active_source_id: source.id, active_version: entry.version
+    }
+    mocks.fetchPlugins.mockResolvedValueOnce(before).mockResolvedValueOnce(before).mockResolvedValue([current])
+    const submit = isUpgrade ? mocks.upgradePlugin : mocks.installPlugin
+    submit.mockRejectedValue(new Error('Network Error'))
+    const wrapper = await submitMarketEntry()
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(3)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(mocks.push).toHaveBeenCalledWith(`/plugins/${entry.id}`)
+    expect(wrapper.find('[data-test="marketplace-action-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="marketplace-confirm-submit"]').exists()).toBe(false)
+  })
+
+  it.each([
+    ['different digest', { active_package_digest: 'b'.repeat(64) }, 504],
+    ['malformed digest', { active_package_digest: 123 }, 502],
+    ['different source', { active_source_id: 'other' }, 502],
+    ['different version', { active_version: '1.1.0' }, 504],
+    ['missing source', { active_source_id: undefined }, 503],
+    ['missing version', { active_version: undefined }, 503],
+    ['explicit denial', {}, 403]
+  ])('does not report success after a %s', async (_, override, status) => {
+    const current = {
+      plugin_id: entry.id, active_package_digest: entry.sha256, active_source_id: source.id, active_version: entry.version, ...override
+    }
+    mocks.fetchPlugins.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([current])
+    mocks.installPlugin.mockRejectedValue(Object.assign(new Error('Request failed'), { status }))
+    const wrapper = await submitMarketEntry()
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.installPlugin).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(status === 403 ? 2 : 3)
+    const error = wrapper.get('[data-test="marketplace-action-error"]').text()
+    expect(error).toContain(status === 403 ? 'Request failed' : '请先刷新状态')
+  })
+
+  it('retains a pending operation instead of reporting a timeout or repeating a submission', async () => {
+    mocks.fetchPlugins.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([{
+      plugin_id: entry.id, pending_operation_id: 'operation', pending_kind: 'install', pending_target_digest: entry.sha256
+    }])
+    mocks.installPlugin.mockRejectedValue(new Error('timeout of 360000ms exceeded'))
+    const wrapper = await submitMarketEntry()
+    expect(wrapper.find('[data-test="marketplace-pending-status"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="marketplace-action-error"]').exists()).toBe(false)
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.installPlugin).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not start another read or imply a submission when the final status read times out', async () => {
+    mocks.fetchPlugins.mockResolvedValueOnce([]).mockRejectedValue(new Error('timeout of 60000ms exceeded'))
+    const wrapper = await submitMarketEntry()
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(2)
+    expect(mocks.installPlugin).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="marketplace-action-error"]').text()).toContain('未提交')
+  })
+
+  it('cancels a slow preflight without writing when its late reply arrives', async () => {
+    const status = Promise.withResolvers()
+    mocks.fetchPlugins.mockResolvedValueOnce([]).mockReturnValueOnce(status.promise)
+    const wrapper = await submitMarketEntry()
+    const { signal } = mocks.fetchPlugins.mock.calls[1][0]
+    expect(wrapper.get('[data-test="marketplace-submission-status"]').text()).toContain('尚未提交')
+    await buttonByText(wrapper, '取消').trigger('click')
+    expect(signal.aborted).toBe(true)
+    expect(wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).attributes('disabled')).toBeUndefined()
+    status.resolve([])
+    await flushPromises()
+    expect(wrapper.find('[data-test="marketplace-confirm-modal"]').exists()).toBe(false)
+    expect(mocks.installPlugin).not.toHaveBeenCalled()
+    expect(mocks.upgradePlugin).not.toHaveBeenCalled()
+  })
+
+  it('keeps a subsequent write locked when a cancelled status request finishes late', async () => {
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    mocks.fetchPlugins.mockResolvedValueOnce([]).mockReturnValueOnce(first.promise).mockResolvedValue([])
+    mocks.installPlugin.mockReturnValueOnce(second.promise)
+    const wrapper = await submitMarketEntry()
+    await buttonByText(wrapper, '取消').trigger('click')
+    await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="marketplace-confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(mocks.installPlugin).toHaveBeenCalledTimes(1)
+    first.resolve([])
+    await flushPromises()
+    expect(buttonByText(wrapper, '取消').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="marketplace-confirm-submit"]').attributes('disabled')).toBeDefined()
+    second.resolve({ plugin_id: entry.id })
+    await flushPromises()
+    expect(mocks.installPlugin).toHaveBeenCalledTimes(1)
+    expect(mocks.push).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the operation locked during submission and confirmation of a lost reply', async () => {
+    const submit = Promise.withResolvers()
+    const status = Promise.withResolvers()
+    mocks.installPlugin.mockReturnValueOnce(submit.promise)
+    mocks.fetchPlugins.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockReturnValueOnce(status.promise)
+    const wrapper = await submitMarketEntry()
+    const message = () => wrapper.get('[data-test="marketplace-submission-status"]').text()
+    expect(message()).toContain('提交中')
+    expect(buttonByText(wrapper, '取消').attributes('disabled')).toBeDefined()
+    submit.reject(new Error('Network Error'))
+    await flushPromises()
+    expect(message()).toContain('正在确认提交结果')
+    await wrapper.get('[data-test="marketplace-confirm-submit"]').trigger('click')
+    status.reject(new Error('Network Error'))
+    await flushPromises()
+    expect(mocks.installPlugin).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-test="marketplace-action-error"]').text()).toContain('请先刷新状态')
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('stays on the current page when a submission finishes after leaving the market', async () => {
+    const result = Promise.withResolvers()
+    mocks.installPlugin.mockReturnValueOnce(result.promise)
+    const wrapper = await submitMarketEntry()
+    expect(mocks.installPlugin).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+    result.resolve({ plugin_id: entry.id })
+    await flushPromises()
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+
   it('renders the shared page header with a back link and repository action', async () => {
     const wrapper = mountPage()
     await flushPromises()
@@ -429,6 +584,25 @@ describe('PluginMarketplacePage', () => {
     expect(mocks.push).toHaveBeenCalledWith(`/plugins/${encodeURIComponent(entry.id)}`)
   })
 
+  it('rechecks changed permissions when another admin updates the installed version during review', async () => {
+    mocks.fetchPlugins.mockResolvedValueOnce([{ plugin_id: entry.id, active_version: '1.0.0' }])
+      .mockResolvedValue([{ plugin_id: entry.id, active_version: '1.1.0' }])
+    mocks.fetchPluginPackageDetail.mockResolvedValueOnce({
+      ...packageDetail, permission_diff: { added: [], removed: [] }
+    }).mockResolvedValue(packageDetail)
+    const wrapper = await submitMarketEntry()
+    expect(mocks.fetchPluginPackageDetail).toHaveBeenCalledTimes(2)
+    expect(mocks.upgradePlugin).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="marketplace-permission-added"]').text()).toContain('http.inspect')
+    expect(wrapper.get('[data-test="marketplace-confirm-modal"]').text()).toContain('请重新核对权限')
+    await wrapper.get('[data-test="marketplace-confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(mocks.upgradePlugin).toHaveBeenCalledTimes(1)
+    expect(mocks.upgradePlugin).toHaveBeenCalledWith(entry.id, expect.objectContaining({
+      confirmed_permissions: ['http.inspect']
+    }))
+  })
+
   it('installs from the card action after permission confirm and does not submit on cancel', async () => {
     const wrapper = mountPage()
     await flushPromises()
@@ -520,6 +694,20 @@ describe('PluginMarketplacePage', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="plugin-repositories-modal"]').exists()).toBe(true)
     expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('points a control-plane UI to management without a separate node deployment', async () => {
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.1.0' }])
+    mocks.fetchPluginPackageDetail.mockResolvedValue({
+      ...packageDetail,
+      runtime: { kind: 'rpc-service', host_scope: 'control-plane' },
+      manifest: { ...packageDetail.manifest, extension_points: ['ui.route', 'http.request'] }
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="marketplace-confirm-next"]').text()).toContain('管理页')
   })
 
   it('does not advertise an upgrade when the version is unchanged but the catalog digest was rebuilt', async () => {
@@ -1030,7 +1218,32 @@ describe('PluginMarketplacePage', () => {
     expect(diff.get('[data-test="marketplace-permission-removed"]').text()).toContain('移除')
     expect(diff.get('[data-test="marketplace-permission-removed"]').text()).toContain('管理 DNS 记录')
     expect(diff.get('[data-test="marketplace-permission-removed"]').text()).toContain('dns.manage')
+    const retained = confirm.get('[data-test="marketplace-retained-permissions"]')
+    expect(retained.element.open).toBe(false)
+    expect(retained.get('summary').text()).toContain('1 项')
+    expect(retained.get('.permission-list').text()).toContain('http.inspect')
+    expect(retained.text()).not.toContain('http.outbound')
     expect(confirm.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
+    await confirm.get('[data-test="marketplace-confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(mocks.upgradePlugin).toHaveBeenCalledWith(entry.id, expect.objectContaining({
+      confirmed_permissions: ['http.inspect', 'http.outbound']
+    }))
+  })
+
+  it.each(['new install', 'missing comparison'])('shows the full permission list for a %s', async (scenario) => {
+    if (scenario === 'missing comparison') {
+      mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.0.0' }])
+      mocks.fetchPluginPackageDetail.mockResolvedValue({ ...packageDetail, permission_diff: undefined })
+    }
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+    await flushPromises()
+    const confirm = wrapper.get('[data-test="marketplace-confirm-modal"]')
+    expect(confirm.find('[data-test="marketplace-retained-permissions"]').exists()).toBe(false)
+    expect(confirm.find('[data-test="marketplace-confirm-permission-diff"]').exists()).toBe(false)
+    expect(confirm.get('.permission-list').text()).toContain('http.inspect')
   })
 
   it('keeps preparation indeterminate and ignores a cancelled package that resolves after the next one', async () => {

@@ -36,10 +36,21 @@ const sizeMetaLabel = computed(() => state.packageSizeLabel(state.selected))
 const addedPermissions = computed(() => state.permissionDiff?.added || [])
 const removedPermissions = computed(() => state.permissionDiff?.removed || [])
 
-const otherPermissions = computed(() => state.isUpgrade
+const hasPermissionComparison = computed(() => state.isUpgrade && state.detailPrepared
+  && Array.isArray(state.detail?.permission_diff?.added)
+  && Array.isArray(state.detail?.permission_diff?.removed))
+
+const otherPermissions = computed(() => hasPermissionComparison.value
   ? state.requiredPermissions.filter(permission => !addedPermissions.value.includes(permission))
   : state.requiredPermissions
 )
+
+const submissionStatus = computed(() => {
+  if (state.submissionPhase === 'checking') return t('plugins.marketplace.confirm.checkingStatus')
+  if (state.submissionPhase === 'verifying') return t('plugins.marketplace.confirm.checkingResult')
+  if (state.submissionPhase === 'submitting') return t('plugins.common.submitting')
+  return ''
+})
 
 const modalTitle = computed(() => {
   if (state.hasPendingDetailLink) return t('plugins.marketplace.confirm.titlePending')
@@ -71,7 +82,7 @@ const submitLabel = computed(() => {
     :subtitle="modalSubtitle"
     size="sm"
     fit-content-on-mobile
-    :prevent-close="state.actionBusy"
+    :prevent-close="state.submissionLocked"
     show-footer
     data-test="marketplace-confirm-modal"
     @update:model-value="state.onConfirmVisible"
@@ -125,30 +136,40 @@ const submitLabel = computed(() => {
           </div>
         </div>
         <section
-          v-if="state.isUpgrade && state.detailPrepared"
+          v-if="hasPermissionComparison"
           class="confirmation__diff"
+          :aria-label="t('plugins.marketplace.confirm.permissionDiffTitle')"
           data-test="marketplace-confirm-permission-diff"
         >
-          <h4>{{ t('plugins.marketplace.confirm.permissionDiffTitle') }}</h4>
           <p v-if="!addedPermissions.length && !removedPermissions.length" class="confirmation__diff-unchanged">
             {{ t('plugins.marketplace.confirm.permissionDiffUnchanged') }}
           </p>
           <PluginPermissionList v-if="addedPermissions.length" :permissions="addedPermissions" change="added" />
           <PluginPermissionList v-if="removedPermissions.length" :permissions="removedPermissions" change="removed" />
         </section>
-        <section v-if="state.detailPrepared && (otherPermissions.length || !state.requiredPermissions.length)" class="confirmation__permissions">
+        <details
+          v-if="hasPermissionComparison && otherPermissions.length"
+          class="confirmation__retained"
+          data-test="marketplace-retained-permissions"
+        >
+          <summary>{{ t('plugins.marketplace.confirm.retainedPermissions', { count: otherPermissions.length }) }}</summary>
+          <PluginPermissionList :permissions="otherPermissions" />
+        </details>
+        <section v-else-if="state.detailPrepared && !hasPermissionComparison" class="confirmation__permissions">
           <h4>{{ otherPermissions.length ? t('plugins.marketplace.confirm.requiredPermissionsTitle') : t('plugins.marketplace.confirm.noExtraPermissionsTitle') }}</h4>
           <PluginPermissionList v-if="otherPermissions.length" :permissions="otherPermissions" />
         </section>
         <p v-if="state.detailPrepared && state.source.kind !== 'official'" class="confirmation__risk">{{ t('plugins.marketplace.confirm.unofficialRisk') }}</p>
-        <p v-if="!state.actionError && (state.detailPrepared || state.alreadyInstalled)" data-test="marketplace-confirm-next">{{ state.nextStepHint }}</p>
+        <p v-if="submissionStatus" role="status" data-test="marketplace-submission-status">{{ submissionStatus }}</p>
+        <p v-else-if="state.reviewChanged && !state.actionError" role="status">{{ t('plugins.marketplace.confirm.reviewChanged') }}</p>
+        <p v-else-if="!state.actionError && (state.detailPrepared || state.alreadyInstalled)" data-test="marketplace-confirm-next">{{ state.nextStepHint }}</p>
       </template>
     </div>
     <template #footer>
       <div class="confirmation__actions">
         <BaseButton
           variant="secondary"
-          :disabled="state.actionBusy"
+          :disabled="state.submissionLocked"
           @click="state.cancelConfirm"
         >
           {{ state.hasPendingDetailLink ? t('plugins.common.close') : t('plugins.common.cancel') }}
@@ -208,6 +229,20 @@ const submitLabel = computed(() => {
 
 .confirmation__actions {
   justify-content: flex-end;
+}
+
+.confirmation__retained summary {
+  color: var(--color-text-primary);
+  cursor: pointer;
+  padding-block: var(--space-1);
+}
+
+.confirmation__retained summary:hover {
+  color: var(--color-primary);
+}
+
+.confirmation__retained[open] summary {
+  margin-bottom: var(--space-2);
 }
 
 .confirmation__meta {

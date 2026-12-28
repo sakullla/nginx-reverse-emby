@@ -1,4 +1,5 @@
 import { api, longRunningRequest } from './client'
+import { catalogReadOptions } from './marketplaceRequests'
 
 const sourcesPath = '/marketplace/sources'
 
@@ -8,8 +9,8 @@ function sourcePath(id, suffix = '') {
   return `${sourcesPath}/${encodeURIComponent(value)}${suffix}`
 }
 
-export async function fetchRepositorySources() {
-  const { data } = await api.get(sourcesPath)
+export async function fetchRepositorySources({ signal } = {}) {
+  const { data } = await api.get(sourcesPath, catalogReadOptions(signal))
   return Array.isArray(data?.sources) ? data.sources : []
 }
 
@@ -34,6 +35,7 @@ export async function deleteRepositorySource(id) {
 }
 
 export async function refreshRepositorySource(id) {
+  // A repository clone has its own configurable server deadline.
   const { data } = await api.post(sourcePath(id, '/refresh'), undefined, longRunningRequest)
   return data.snapshot
 }
@@ -42,8 +44,8 @@ export async function fetchRepositoryEntries(id) {
   return (await fetchRepositoryContents(id)).entries
 }
 
-export async function fetchRepositoryContents(id) {
-  const { data } = await api.get(sourcePath(id, '/entries'))
+export async function fetchRepositoryContents(id, { signal } = {}) {
+  const { data } = await api.get(sourcePath(id, '/entries'), catalogReadOptions(signal))
   return {
     entries: Array.isArray(data?.entries) ? data.entries : [],
     directPlugin: data?.direct_plugin || null

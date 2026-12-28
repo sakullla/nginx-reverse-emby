@@ -19,7 +19,7 @@ describe('plugin administration API', () => {
     get.mockResolvedValueOnce({ data: { plugins: [{ plugin_id: 'official.waf' }] } })
     get.mockResolvedValueOnce({ data: { plugin: { plugin_id: 'official.waf' }, instances: [] } })
     get.mockResolvedValueOnce({ data: { operations: [{ id: 'op-1' }] } })
-    post.mockResolvedValueOnce({ data: { package: { digest: 'a'.repeat(64) } } })
+    post.mockResolvedValueOnce({ data: { package: { digest: 'a'.repeat(64), permissions: [] } } })
     post.mockResolvedValueOnce({ data: { plugin: { plugin_id: 'official.waf' } } })
     post.mockResolvedValueOnce({ data: { result: { current_lifecycle: 'active' } } })
 
@@ -30,12 +30,12 @@ describe('plugin administration API', () => {
     await plugins.installPlugin({ source_id: 'official', plugin_id: 'official.waf', version: '1.0.0', digest: 'a'.repeat(64), confirmed_permissions: [], risk_accepted: false })
     await plugins.enablePlugin('official.waf')
 
-    expect(get).toHaveBeenNthCalledWith(1, '/plugins')
+    expect(get).toHaveBeenNthCalledWith(1, '/plugins', { signal: undefined })
     expect(get).toHaveBeenNthCalledWith(2, '/plugins/official.waf', longRunningRequest)
     expect(get).toHaveBeenNthCalledWith(3, '/plugins/official.waf/operations')
     expect(post.mock.calls).toEqual([
       ['/plugins/package-detail', expect.any(Object), { timeout: plugins.PLUGIN_PACKAGE_DETAIL_TIMEOUT_MS }],
-      ['/plugins/install', expect.any(Object), longRunningRequest],
+      ['/plugins/install', expect.any(Object), { timeout: plugins.PLUGIN_PACKAGE_DETAIL_TIMEOUT_MS }],
       ['/plugins/official.waf/enable', {}, longRunningRequest]
     ])
   })

@@ -10,17 +10,19 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <ul class="permission-list">
-    <li v-for="permission in permissions" :key="permission" :data-test="change ? `marketplace-permission-${change}` : undefined">
-      <span>
-        <b v-if="change" :class="{ 'is-added': change === 'added' }">
-          {{ change === 'added' ? t('plugins.marketplace.confirm.permissionAddedTag') : t('plugins.marketplace.confirm.permissionRemovedTag') }}
-        </b>
-        {{ describePluginPermission(permission) }}
-      </span>
-      <code>{{ permission }}</code>
-    </li>
-  </ul>
+  <div :data-test="change ? `marketplace-permission-${change}` : undefined">
+    <strong v-if="change" class="permission-change" :class="{ 'is-added': change === 'added' }">
+      {{ change === 'added'
+        ? t('plugins.marketplace.confirm.addedPermissions', { count: permissions.length })
+        : t('plugins.marketplace.confirm.removedPermissions', { count: permissions.length }) }}
+    </strong>
+    <ul class="permission-list">
+      <li v-for="permission in permissions" :key="permission">
+        <span>{{ describePluginPermission(permission) }}</span>
+        <code>{{ permission }}</code>
+      </li>
+    </ul>
+  </div>
 </template>
 
 <style scoped>
@@ -50,13 +52,14 @@ const { t } = useI18n()
   user-select: all;
 }
 
-.permission-list b {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  margin-inline-end: 0.35rem;
+.permission-change {
+  display: block;
+  margin-bottom: var(--space-2);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
 }
 
-.permission-list .is-added {
+.permission-change.is-added {
   color: var(--color-warning);
 }
 </style>

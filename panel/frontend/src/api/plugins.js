@@ -1,4 +1,5 @@
 import { api, longRunningRequest } from './client'
+import { catalogReadOptions, packageRequest } from './marketplaceRequests'
 import { redactPluginData, redactPluginProjection } from './pluginSecurity'
 
 const pluginRoot = '/plugins'
@@ -42,8 +43,16 @@ function projectPluginPublishedEntries(value) {
   return value
 }
 
-export async function fetchPlugins() {
-  const { data } = await api.get(pluginRoot)
+function invalidPluginResponse() {
+  return Object.assign(new Error('Invalid plugin response'), { code: 'invalid_plugin_response' })
+}
+
+export async function fetchPlugins({ marketplace = false, signal } = {}) {
+  const { data } = await api.get(pluginRoot, marketplace ? catalogReadOptions(signal) : { signal })
+  if (marketplace && !Array.isArray(data?.plugins)) {
+    // A proxy error page must never count as an empty inventory before a write.
+    throw invalidPluginResponse()
+  }
   return Array.isArray(data?.plugins) ? data.plugins.map((item) => redactPluginProjection(item)) : []
 }
 
@@ -129,22 +138,29 @@ export async function waitForPluginOperation(pluginID, operationID, options = {}
   throw new Error(`plugin operation did not complete before timeout (last status: ${lastStatus})`)
 }
 
-export const PLUGIN_PACKAGE_DETAIL_TIMEOUT_MS = 180000
+export const PLUGIN_PACKAGE_DETAIL_TIMEOUT_MS = packageRequest.timeout
 
 export async function fetchPluginPackageDetail(selection) {
-  const { data } = await api.post(`${pluginRoot}/package-detail`, selection, { timeout: PLUGIN_PACKAGE_DETAIL_TIMEOUT_MS })
-  return redactPluginProjection(data?.package || {})
+  const { data } = await api.post(`${pluginRoot}/package-detail`, selection, packageRequest)
+  const detail = data?.package
+  if (!detail?.digest || detail.digest !== selection.digest || !Array.isArray(detail.permissions)) {
+    throw invalidPluginResponse()
+  }
+  return redactPluginProjection(detail)
 }
 
 export async function installPlugin(selection) {
-  const { data } = await api.post(`${pluginRoot}/install`, selection, longRunningRequest)
-  return redactPluginProjection(data?.plugin || {})
+  const { data } = await api.post(`${pluginRoot}/install`, selection, packageRequest)
+  if (!data?.plugin?.plugin_id || data.plugin.plugin_id !== selection.plugin_id) throw invalidPluginResponse()
+  return redactPluginProjection(data.plugin)
 }
 
 export async function runPluginAction(pluginID, action, payload = {}) {
   const allowed = new Set(['enable', 'disable', 'rollback', 'configure', 'upgrade', 'uninstall', 'publish', 'unpublish'])
   if (!allowed.has(action)) throw new Error('plugin action is invalid')
-  const { data } = await api.post(pluginPath(pluginID, `/${action}`), payload, longRunningRequest)
+  const options = action === 'upgrade' ? packageRequest : longRunningRequest
+  const { data } = await api.post(pluginPath(pluginID, `/${action}`), payload, options)
+  if (action === 'upgrade' && data?.result?.plugin_id !== pluginID) throw invalidPluginResponse()
   return projectPluginPublishedEntries(redactPluginProjection(data?.result))
 }
 
