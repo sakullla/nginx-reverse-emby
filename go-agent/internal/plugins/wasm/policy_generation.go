@@ -10,12 +10,11 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/internal/pluginwire"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
-	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 type stageKey struct {
@@ -304,38 +303,28 @@ func clonePolicyStage(stage model.PolicyStage) model.PolicyStage {
 }
 
 func marshalInitRequest(config []byte, grants []string, generation string) ([]byte, error) {
-	message, err := canonicalPolicyMessage("InitRequest")
+	message, err := newPolicyMessage("InitRequest")
 	if err != nil {
 		return nil, err
 	}
-	setCanonicalBytes(message, "config", config)
+	message.Set(canonicalField(message, "config"), protoreflect.ValueOfBytes(config))
 	grantedScopes := message.Mutable(canonicalField(message, "granted_scopes")).List()
 	for _, grant := range grants {
 		grantedScopes.Append(protoreflect.ValueOfString(grant))
 	}
-	setCanonicalString(message, "generation", generation)
+	message.Set(canonicalField(message, "generation"), protoreflect.ValueOfString(generation))
 	return (proto.MarshalOptions{Deterministic: true}).Marshal(message.Interface())
 }
 
-func marshalEvaluateRequest(extensionPoint, requestID string, payload []byte, normalizedHTTP ...[]byte) ([]byte, error) {
-	message, err := canonicalPolicyMessage("EvaluateRequest")
-	if err != nil {
-		return nil, err
-	}
-	setCanonicalString(message, "extension_point", extensionPoint)
-	setCanonicalString(message, "request_id", requestID)
-	setCanonicalBytes(message, "payload", payload)
-	if len(normalizedHTTP) != 0 {
-		setCanonicalBytes(message, "normalized_http", normalizedHTTP[0])
-	}
-	return (proto.MarshalOptions{Deterministic: true}).Marshal(message.Interface())
+func marshalEvaluateRequest(extensionPoint, requestID string, payload, normalizedHTTP []byte) ([]byte, error) {
+	return pluginwire.AppendEvaluateRequest(nil, extensionPoint, requestID, payload, normalizedHTTP)
 }
 
 func decodeEvaluateResponse(encoded []byte) (policy.ModuleResponse, error) {
 	if err := pluginsdk.ValidatePolicyEvaluateResponseFrame(encoded); err != nil {
 		return policy.ModuleResponse{}, policy.RuntimeError("response-wire", err)
 	}
-	message, err := canonicalPolicyMessage("EvaluateResponse")
+	message, err := newPolicyMessage("EvaluateResponse")
 	if err != nil {
 		return policy.ModuleResponse{}, policy.RuntimeError("response-schema", err)
 	}
@@ -384,24 +373,8 @@ func mapRuntimeError(err error) error {
 	return policy.RuntimeError("runtime-error", err)
 }
 
-func canonicalPolicyMessage(name protoreflect.Name) (protoreflect.Message, error) {
-	descriptor, err := protoschema.Message(protoreflect.FullName("nre.plugin.policy.v1." + string(name)))
-	if err != nil {
-		return nil, err
-	}
-	return dynamicpb.NewMessage(descriptor).ProtoReflect(), nil
-}
-
 func canonicalField(message protoreflect.Message, name protoreflect.Name) protoreflect.FieldDescriptor {
 	return message.Descriptor().Fields().ByName(name)
-}
-
-func setCanonicalString(message protoreflect.Message, name protoreflect.Name, value string) {
-	message.Set(canonicalField(message, name), protoreflect.ValueOfString(value))
-}
-
-func setCanonicalBytes(message protoreflect.Message, name protoreflect.Name, value []byte) {
-	message.Set(canonicalField(message, name), protoreflect.ValueOfBytes(append([]byte(nil), value...)))
 }
 
 var _ policy.GenerationRuntime = (*PolicyGeneration)(nil)

@@ -13,12 +13,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/internal/pluginwire"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
-	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -190,17 +191,31 @@ func NewClient(conn grpc.ClientConnInterface, cookie string, deadline time.Durat
 	if deadline <= 0 {
 		deadline = 5 * time.Second
 	}
-	names := []string{"HandshakeRequest", "HandshakeResponse", "LifecycleRequest", "LifecycleResponse", "ActionRequest", "ActionPlanResponse", "ActionQueryRequest", "ActionResponse", "PluginCallRequest", "PluginCallResponse"}
-	messages := make(map[string]protoreflect.MessageDescriptor, len(names))
-	for _, name := range names {
-		descriptor, err := protoschema.Message(protoreflect.FullName("nre.plugin.rpc.v1." + name))
-		if err != nil {
-			return nil, err
-		}
-		messages[name] = descriptor
+	messages, err := clientMessageDescriptors()
+	if err != nil {
+		return nil, err
 	}
 	return &Client{conn: conn, cookie: cookie, deadline: deadline, messages: messages}, nil
 }
+
+// Only this read-only schema is shared. Authentication, the connection and
+// the mutable request/response messages are always local to the client/call.
+var clientMessageDescriptors = sync.OnceValues(func() (map[string]protoreflect.MessageDescriptor, error) {
+	types, err := pluginwire.RPCMessages()
+	if err != nil {
+		return nil, err
+	}
+	names := []string{"HandshakeRequest", "HandshakeResponse", "LifecycleRequest", "LifecycleResponse", "ActionRequest", "ActionPlanResponse", "ActionQueryRequest", "ActionResponse", "PluginCallRequest", "PluginCallResponse"}
+	messages := make(map[string]protoreflect.MessageDescriptor, len(names))
+	for _, name := range names {
+		descriptor := types.ByName(protoreflect.Name(name))
+		if descriptor == nil {
+			return nil, fmt.Errorf("unknown RPC message %q", name)
+		}
+		messages[name] = descriptor
+	}
+	return messages, nil
+})
 
 func (c *Client) Handshake(ctx context.Context, request pluginsdk.RPCHandshakeRequest) (pluginsdk.RPCHandshakeResponse, error) {
 	message := dynamicpb.NewMessage(c.messages["HandshakeRequest"])

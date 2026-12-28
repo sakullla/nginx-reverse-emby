@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/internal/pluginwire"
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
-	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
 	"github.com/tetratelabs/wazero/api"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -17,8 +16,6 @@ import (
 )
 
 type hostContextKey struct{}
-
-var policyMessageDescriptors sync.Map
 
 type hostInvocation struct {
 	generation string
@@ -403,16 +400,7 @@ func hostStatusCode(status pluginsdk.PolicyStatus, dimension pluginsdk.BudgetDim
 }
 
 func newPolicyMessage(name protoreflect.Name) (*dynamicpb.Message, error) {
-	fullName := protoreflect.FullName("nre.plugin.policy.v1." + string(name))
-	if cached, ok := policyMessageDescriptors.Load(fullName); ok {
-		return dynamicpb.NewMessage(cached.(protoreflect.MessageDescriptor)), nil
-	}
-	descriptor, err := protoschema.Message(fullName)
-	if err != nil {
-		return nil, err
-	}
-	actual, _ := policyMessageDescriptors.LoadOrStore(fullName, descriptor)
-	return dynamicpb.NewMessage(actual.(protoreflect.MessageDescriptor)), nil
+	return pluginwire.NewPolicyMessage(name)
 }
 
 func decodePolicyMessage(name protoreflect.Name, encoded []byte) (*dynamicpb.Message, error) {
