@@ -10,11 +10,14 @@
     <template v-if="draft.cors.enabled">
       <div class="svc-grid-2">
         <ServiceField
+          v-slot="{ id, describedBy }"
           :label="t('serviceFields.cors.allowOriginsLabel')"
           :description="t('serviceFields.common.linesHint')"
           :error="errors['options.cors']"
         >
           <textarea
+            :id="id"
+            :aria-describedby="describedBy"
             v-model="draft.cors.allow_origins_text"
             class="svc-textarea"
             rows="2"
@@ -24,10 +27,13 @@
         </ServiceField>
 
         <ServiceField
+          v-slot="{ id, describedBy }"
           :label="t('serviceFields.cors.allowMethodsLabel')"
           :description="t('serviceFields.common.linesHint')"
         >
           <textarea
+            :id="id"
+            :aria-describedby="describedBy"
             v-model="draft.cors.allow_methods_text"
             class="svc-textarea"
             rows="2"

@@ -1,12 +1,14 @@
 <template>
   <div class="svc-field-stack" data-testid="service-routing-field">
     <ServiceField
+      v-slot="{ describedBy }"
       :label="t('serviceFields.routing.pathModeLabel')"
       :description="t('serviceFields.routing.pathModeDesc')"
       :error="errors['routing.path_mode']"
       :learn-more-href="SERVICE_DOC_LINKS.relay"
     >
       <div
+        :aria-describedby="describedBy"
         class="svc-path-grid"
         role="radiogroup"
         :aria-label="t('serviceFields.routing.pathModeLabel')"
@@ -30,12 +32,15 @@
 
     <div v-if="draft.path_mode === 'auto' || draft.path_mode === 'relay'" class="svc-grid-2">
       <ServiceField
+        v-slot="{ id, describedBy }"
         :label="t('serviceFields.routing.relayPortLabel')"
         :description="t('serviceFields.routing.relayPortDesc')"
         :error="errors['routing.relay_listen_port']"
         optional
       >
         <BaseInput
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.relay_listen_port"
           input-type="number"
           inputmode="numeric"
@@ -46,12 +51,15 @@
       </ServiceField>
 
       <ServiceField
+        v-slot="{ id, describedBy }"
         :label="t('serviceFields.routing.relayHostLabel')"
         :description="t('serviceFields.routing.relayHostDesc')"
         :error="errors['routing.relay_public_host']"
         optional
       >
         <BaseInput
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.relay_public_host"
           mono
           :placeholder="t('serviceFields.routing.relayHostPlaceholder')"
@@ -61,13 +69,14 @@
     </div>
 
     <ServiceField
+      v-slot="{ describedBy }"
       v-if="draft.path_mode === 'custom'"
       :label="t('serviceFields.routing.relayLayersLabel')"
       :description="t('serviceFields.routing.relayLayersDesc')"
       :error="errors['routing.relay_layers']"
       :learn-more-href="SERVICE_DOC_LINKS.relay"
     >
-      <ol class="svc-hops" data-testid="relay-layers-editor">
+      <ol class="svc-hops" :aria-describedby="describedBy" data-testid="relay-layers-editor">
         <li
           v-for="(layer, layerIdx) in draft.relay_layers"
           :key="`layer-${layerIdx}`"
@@ -115,12 +124,15 @@
       />
 
       <ServiceField
+        v-slot="{ id, describedBy }"
         :label="t('serviceFields.routing.egressLabel')"
         :description="t('serviceFields.routing.egressDesc')"
         :error="errors['egress_profile_id']"
         :learn-more-href="SERVICE_DOC_LINKS.egress"
       >
         <BaseSelect
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.egress_profile_id"
           :options="egressOptions"
           :aria-label="t('serviceFields.routing.egressLabel')"

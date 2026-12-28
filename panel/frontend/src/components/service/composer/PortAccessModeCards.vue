@@ -1,12 +1,13 @@
 <template>
-  <details
+  <component
+    :is="inline ? 'div' : 'details'"
     ref="root"
     class="wiz-modes"
     :class="{ 'wiz-modes--custom': activePortMode !== 'single' }"
-    :open="Boolean(error) || activePortMode !== 'single'"
+    :open="inline ? undefined : Boolean(error) || activePortMode !== 'single'"
   >
-    <summary class="wiz-modes__summary" data-testid="wizard-port-modes-toggle">
-      <span class="wiz-modes__icon i-ph-arrows-split" aria-hidden="true" />
+    <p v-if="inline" class="wiz-modes__heading">{{ t('serviceWizard.entryStep.portModeLabel') }}</p>
+    <summary v-else class="wiz-modes__summary" data-testid="wizard-port-modes-toggle">
       <span class="wiz-modes__label">
         {{ activePortMode === 'single' ? t('serviceWizard.guide.otherModes') : t('serviceWizard.entryStep.portModeLabel') }}
       </span>
@@ -46,7 +47,7 @@
       <div aria-live="polite">
         <p
           v-for="mode in portModeCards"
-          v-show="activePortMode === mode.id"
+          v-show="activePortMode === mode.id && mode.id !== 'single'"
           :id="`${groupId}-${mode.id}`"
           :key="mode.id"
           class="wiz-mode-card__desc"
@@ -107,7 +108,7 @@
         </BaseButton>
       </template>
     </BaseCallout>
-  </details>
+  </component>
 </template>
 
 <script setup>
@@ -117,7 +118,9 @@ import { useI18n } from '../../../i18n'
 
 const props = defineProps({
   draft: { type: Object, required: true },
-  error: { type: String, default: '' }
+  error: { type: String, default: '' },
+  // Always open, without the disclosure row (inside advanced settings).
+  inline: { type: Boolean, default: false }
 })
 
 const { t } = useI18n()
@@ -193,7 +196,7 @@ function applyPortMode(id) {
 function focusSelection() {
   nextTick(() => {
     const panel = root.value
-    const target = panel?.open ? panel.querySelector('[aria-checked="true"]') : panel?.querySelector('summary')
+    const target = props.inline || panel?.open ? panel?.querySelector('[aria-checked="true"]') : panel?.querySelector('summary')
     target?.focus({ preventScroll: true })
   })
 }
@@ -327,7 +330,16 @@ function undoModeSwitch() {
   box-shadow: var(--shadow-focus);
 }
 
-.wiz-modes__icon, .wiz-modes__chevron {
+.wiz-modes__heading {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
+
+.wiz-modes__heading ~ .wiz-modes__panel { margin-top: var(--space-1-5); }
+
+.wiz-modes__chevron {
   flex-shrink: 0;
   width: 0.9375rem;
   height: 0.9375rem;

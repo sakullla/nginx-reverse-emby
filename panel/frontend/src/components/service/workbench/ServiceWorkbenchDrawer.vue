@@ -12,14 +12,6 @@
     data-testid="service-workbench-drawer"
     @update:model-value="handleModelUpdate"
   >
-    <template v-if="phase === 'form' && activeMode === 'create'" #header-extra>
-      <InfoTip
-        :label="t('serviceWizard.workbench.createTipTitle')"
-        :content="t('serviceWizard.workbench.createTipBody')"
-        placement="bottom"
-      />
-    </template>
-
     <ServiceWorkbenchForm
       v-if="modelValue && phase === 'form'"
       ref="formRef"
@@ -83,7 +75,7 @@ import { useServiceDraftPreview } from './useServiceDraftPreview'
 import { isUncertainPublish } from './publishError'
 import { computed, getCurrentInstance, inject, nextTick, ref, watch } from 'vue'
 import * as VueRouter from 'vue-router'
-import { BaseDrawer, ConfirmDialog, InfoTip } from '../../base'
+import { BaseDrawer, ConfirmDialog } from '../../base'
 import ServiceWorkbenchForm from './ServiceWorkbenchForm.vue'
 import ComposerResult from '../composer/ComposerResult.vue'
 import { rememberEntryAgent } from '../composer/serviceTemplates'

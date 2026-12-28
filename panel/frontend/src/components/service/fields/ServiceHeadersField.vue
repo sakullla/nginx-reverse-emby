@@ -1,11 +1,12 @@
 <template>
   <div class="svc-field-stack" data-testid="service-headers-field">
     <ServiceField
+      v-slot="{ describedBy }"
       :label="t('serviceFields.headers.requestTitle')"
       :description="t('serviceFields.headers.requestDesc')"
       :error="errors['options.custom_headers']"
     >
-      <div class="svc-list-rows">
+      <div class="svc-list-rows" role="group" :aria-label="t('serviceFields.headers.requestTitle')" :aria-describedby="describedBy">
         <div
           v-for="(header, index) in draft.custom_headers"
           :key="`req-header-${index}`"
@@ -39,11 +40,12 @@
     </ServiceField>
 
     <ServiceField
+      v-slot="{ describedBy }"
       :label="t('serviceFields.headers.responseTitle')"
       :description="t('serviceFields.headers.responseDesc')"
       :error="errors['options.response_headers']"
     >
-      <div class="svc-list-rows">
+      <div class="svc-list-rows" role="group" :aria-label="t('serviceFields.headers.responseTitle')" :aria-describedby="describedBy">
         <div
           v-for="(header, index) in draft.response_headers"
           :key="`res-header-${index}`"

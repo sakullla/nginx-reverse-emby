@@ -6,12 +6,14 @@
   >
     <div :class="showListenMode ? 'svc-grid-2' : 'svc-grid-1'">
       <ServiceField
+        v-slot="{ describedBy }"
         :label="t('serviceFields.portEntry.protocolLabel')"
         :description="draft.protocol === 'tcp_udp' ? t('serviceWizard.workbench.portModeSwitch.tcpUdpHint') : t('serviceFields.portEntry.protocolDesc')"
         :error="errors['entry.protocol']"
         required
       >
         <BaseSegmented
+          :aria-describedby="describedBy"
           v-model="draft.protocol"
           :options="protocolOptions"
           :aria-label="t('serviceFields.portEntry.protocolLabel')"
@@ -38,12 +40,15 @@
 
     <div :class="portGridClass">
       <ServiceField
+        v-slot="{ id, describedBy }"
         v-if="showListenHost"
         :label="t('serviceFields.portEntry.listenHostLabel')"
         :description="t('serviceFields.portEntry.listenHostDesc')"
         :error="errors['entry.listen_host']"
       >
         <BaseInput
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.listen_host"
           mono
           :placeholder="t('serviceFields.portEntry.listenHostPlaceholder')"
@@ -52,6 +57,7 @@
       </ServiceField>
 
       <ServiceField
+        v-slot="{ id, describedBy }"
         :label="draft.port_range_enabled && draft.listen_mode === 'tcp'
           ? t('serviceFields.portEntry.listenPortStartLabel')
           : t('serviceFields.portEntry.listenPortLabel')"
@@ -60,6 +66,8 @@
         required
       >
         <BaseInput
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.listen_port"
           :aria-label="t('serviceFields.portEntry.listenPortLabel')"
           input-type="number"
@@ -72,6 +80,7 @@
       </ServiceField>
 
       <ServiceField
+        v-slot="{ id, describedBy }"
         v-if="draft.listen_mode === 'tcp' && draft.port_range_enabled"
         :label="t('serviceFields.portEntry.listenPortEndLabel')"
         :description="t('serviceFields.portEntry.listenPortRangeDesc')"
@@ -79,6 +88,8 @@
         required
       >
         <BaseInput
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.listen_port_end"
           input-type="number"
           inputmode="numeric"
@@ -100,12 +111,15 @@
       />
 
       <ServiceField
+        v-slot="{ id, describedBy }"
         v-if="draft.port_range_enabled"
         :label="t('serviceFields.portEntry.backendPortModeLabel')"
         :description="t('serviceFields.portEntry.backendPortModeDesc')"
         :error="errors['entry.backend_port_mode']"
       >
         <BaseSelect
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.backend_port_mode"
           :options="backendPortModeOptions"
           :aria-label="t('serviceFields.portEntry.backendPortModeLabel')"
@@ -299,10 +313,6 @@ const portGridClass = computed(() => {
 .svc-subcard {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
   min-width: 0;
 }
 

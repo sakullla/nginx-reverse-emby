@@ -58,7 +58,7 @@ export const steps = [
         await field('port-listen-port-input').fill('25566')
         await field('port-backend-host-0').fill('127.0.0.1')
         await field('port-backend-port-0').fill('25565')
-        await page.getByTestId('service-path-preview-bar').waitFor({ timeout: 8000 })
+        await page.locator('[data-testid="wizard-submit-btn"]:not([disabled])').waitFor({ timeout: 8000 })
         await checkHelp('port', 'port-listen-port-input', '25566')
         await page.getByTestId('preview-bar-loading').waitFor({ state: 'hidden' })
         await resetScroll()

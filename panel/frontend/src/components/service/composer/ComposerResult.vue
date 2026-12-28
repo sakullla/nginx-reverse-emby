@@ -635,9 +635,6 @@ function roleLabel(role) {
 .composer-result__access-card {
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
 }
 
 .composer-result__access { max-width: 100%; }
@@ -761,9 +758,7 @@ function roleLabel(role) {
 }
 
 .composer-result:not(.composer-result--drawer) .composer-result__actions {
-  padding-inline: var(--section-pad);
-  margin: 0 calc(-1 * var(--section-pad, 0px)) calc(-1 * var(--section-pad, 0px));
-  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  margin-bottom: calc(-1 * var(--section-pad, 0px));
 }
 
 .composer-result--drawer .composer-result__actions {
@@ -778,7 +773,7 @@ function roleLabel(role) {
   .composer-result__hero { align-items: flex-start; gap: var(--space-2); }
   .composer-result__hero-icon { width: 1.375rem; height: 1.375rem; margin-top: 2px; }
   .composer-result__title { font-size: var(--text-base); }
-  .composer-result__access-card { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-3); }
+  .composer-result__access-card { display: grid; grid-template-columns: minmax(0, 1fr); }
   .composer-result__actions { gap: var(--space-1-5); padding-block: var(--space-2); }
   .composer-result__actions :deep(.btn) { padding-inline: var(--space-2); }
   .composer-result__actions :deep(.btn--primary) { flex: 1 0 auto; }

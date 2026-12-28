@@ -173,30 +173,51 @@ afterEach(() => {
 })
 
 describe('ServiceCreatePage — unified workbench flow', () => {
-  it('uses the route as a shortcut to the real fields without submitting its example values', async () => {
+  it('asks only for the type, the two addresses and the entry node, with explanations on focus and no icons', async () => {
     const { wrapper } = await mountPage()
-    const example = wrapper.get('[data-testid="service-path-example"]')
-    expect(example.get('details').element.open).toBe(false)
-    await example.get('summary').trigger('click')
-    expect(example.get('details').element.open).toBe(true)
-    expect(example.text()).toContain('media.example.com')
-    await example.get('[data-testid="preview-bar-entry"]').trigger('click')
+    const core = wrapper.get('[data-testid="workbench-core-section"]')
+    expect(core.findAll('.base-field__label').map((label) => label.text().replace('*', '').trim())).toEqual(['访问域名', '应用地址', '入口节点'])
+    expect(core.find('[data-testid="workbench-kind-group"]').exists()).toBe(true)
+    for (const id of ['workbench-web-presets', 'wizard-service-name-input', 'workbench-cross-node-switch']) {
+      expect(core.find(`[data-testid="${id}"]`).exists(), id).toBe(false)
+      expect(wrapper.get(`[data-testid="${id}"]`).isVisible(), id).toBe(false)
+    }
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
+
+    // The explanation is linked to the control at all times and shown on focus.
+    const domain = wrapper.get('[data-testid="frontend-host-input"] input')
+    const hint = document.getElementById(domain.attributes('aria-describedby').split(' ')[0])
+    expect(hint.textContent).toContain('80 和 443')
+    expect(hint.closest('p').style.display).toBe('none')
+    domain.element.focus()
+    await nextTick()
+    expect(hint.closest('p').style.display).toBe('')
+
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
+    for (const id of ['workbench-web-presets', 'wizard-service-name-input', 'workbench-cross-node-switch']) {
+      expect(wrapper.get(`[data-testid="${id}"]`).isVisible(), id).toBe(true)
+    }
+  })
+
+  it('focuses the empty required fields from the footer and never shows credentials of the target address', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="composer-missing-entry.frontend_url"]').trigger('click')
     await flushPromises()
     const domain = wrapper.get('[data-testid="frontend-host-input"] input')
     expect(document.activeElement).toBe(domain.element)
     expect(domain.element.value).toBe('')
     await domain.setValue('my.example.org')
-    expect(wrapper.find('[data-testid="service-path-example"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="preview-bar-entry"]').text()).toContain('my.example.org')
-    await wrapper.get('[data-testid="preview-bar-backend"]').trigger('click')
+    await wrapper.get('[data-testid="composer-missing-backends"]').trigger('click')
     await flushPromises()
     const target = wrapper.get('[data-testid="web-backend-url-0"] input')
     expect(document.activeElement).toBe(target.element)
     expect(target.element.value).toBe('')
     await target.setValue('http://user:private@home.example.org:8096/path?token=hidden')
-    const path = wrapper.get('[data-testid="preview-bar-backend"]').text()
-    expect(path).toContain('home.example.org')
-    expect(path).not.toMatch(/private|hidden/)
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    const summary = document.body.querySelector('[data-testid="confirm-create-summary"]').textContent
+    expect(summary).toContain('home.example.org')
+    expect(summary).not.toMatch(/private|hidden/)
     expect(mockCreateMutateAsync).not.toHaveBeenCalled()
   })
 
@@ -204,6 +225,8 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     const { wrapper, router } = await mountPage('/services/new?kind=port&template=portGameTcp')
     const game = wrapper.get('[data-testid="quick-port-portGameTcp"]')
     expect(game.attributes('aria-pressed')).toBe('true')
+    // The preset the link brought in is visible without opening the advanced settings.
+    expect(wrapper.get('[data-testid="workbench-core-section"]').text()).toContain('场景预设：Minecraft Java')
     const external = wrapper.get('[data-testid="port-listen-port-input"] input')
     const host = wrapper.get('[data-testid="port-backend-host-0"] input')
     expect(host.attributes('aria-invalid')).not.toBe('true')
@@ -217,8 +240,8 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(external.element.value).toBe('25566')
     expect(host.element.value).toBe('127.0.0.1')
     await game.trigger('click')
-    expect(wrapper.get('[data-testid="preview-bar-entry"]').text()).toContain('25566')
-    expect(wrapper.get('[data-testid="preview-bar-backend"]').text()).toContain('127.0.0.1:25565')
+    expect(external.element.value).toBe('25566')
+    expect(wrapper.get('[data-testid="port-backend-port-0"] input').element.value).toBe('25565')
     mockPreviewMutateAsync.mockResolvedValue({ valid: true, plan: DIRECT_PLAN })
     mockCreateMutateAsync.mockResolvedValue({
       service: { id: 91, kind: 'port', status: 'active', entry: { protocol: 'tcp', listen_port: 25566 } }
@@ -235,7 +258,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     })
   })
 
-  it('publishes a website immediately without waiting for 600ms preview, shows live path preview bar and streamlined result', async () => {
+  it('publishes a website immediately without waiting for 600ms preview, shows the certificate plan in the footer and a streamlined result', async () => {
     mockPreviewMutateAsync.mockResolvedValue({
       valid: true,
       errors: [],
@@ -259,11 +282,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     const { wrapper } = await mountPage()
 
-    expect(wrapper.find('[data-testid="service-path-preview-bar"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="workbench-advanced-toggle"]').attributes('aria-expanded')).toBe('false')
-    // Optional service name is directly visible on first screen without expanding advanced options.
-    expect(wrapper.get('[data-testid="wizard-service-name-input"]').isVisible()).toBe(true)
-    expect(wrapper.find('[data-testid="web-https-auto-notice"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="redirect-http-switch"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="web-backend-mode"]').exists()).toBe(false)
     expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
@@ -286,10 +305,6 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     // Non-blocking: publish button is IMMEDIATELY enabled before 600ms preview debounce!
     expect(mockPreviewMutateAsync).not.toHaveBeenCalled()
     expect(submitButton(wrapper).attributes('disabled')).toBeUndefined()
-
-    // Live path preview bar reflects entry and backend immediately
-    expect(wrapper.get('[data-testid="preview-bar-entry"]').text()).toContain('https://media.example.com')
-    expect(wrapper.get('[data-testid="preview-bar-backend"]').text()).toContain('http://127.0.0.1:8096')
 
     // Preview runs in background and surfaces non-blocking certificate hint
     await settlePreview()
@@ -335,7 +350,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(single.wrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(false)
     expect(single.wrapper.find('[data-testid="wizard-entry-agent-select"]').exists()).toBe(false)
     await single.wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
-    expect(single.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('直连本机')
+    expect(single.wrapper.find('[data-testid="workbench-cross-node-switch"]').exists()).toBe(false)
     single.wrapper.unmount()
     mounted.pop()
 
@@ -352,19 +367,21 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(multi.wrapper.get('[data-testid="workbench-local-address"]').text()).toContain('Edge HK')
     await multi.wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
     expect(multi.wrapper.find('[data-testid="wizard-service-agent-select"]').exists()).toBe(true)
-    expect(multi.wrapper.find('[data-testid="workbench-cross-node-tip"]').exists()).toBe(true)
     await pickNode(multi.wrapper, 'wizard-service-agent-select', 'local')
     expect(multi.wrapper.get('[data-testid="workbench-local-address"]').text()).toContain('Local Node')
-    expect(multi.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('Edge HK')
-    expect(multi.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('Local Node')
+    await submitButton(multi.wrapper).trigger('click')
+    await flushPromises()
+    const summary = document.body.querySelector('[data-testid="confirm-create-summary"]')
+    expect(summary.querySelector('[data-summary-key="entry"]').textContent).toContain('Edge HK')
+    expect(summary.querySelector('[data-summary-key="service"]').textContent).toContain('Local Node')
   })
 
-  it('retains pasted addresses across DNS help and task switches, and warns on HTTP', async () => {
+  it('retains pasted addresses across task switches, and warns on HTTP', async () => {
     const { wrapper } = await mountPage()
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('http://media.example.com')
     expect(wrapper.get('[data-testid="web-http-warning"]').text()).toContain('HTTP')
-    await wrapper.get('[data-testid="domain-help"] summary').trigger('click')
+    expect(wrapper.get('[data-testid="web-http-warning"]').isVisible()).toBe(true)
     await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
     await wrapper.get('[data-testid="wizard-kind-web"]').trigger('click')
     expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('media.example.com')
@@ -432,6 +449,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     // No duplicate port template strip; quick ports available in single-port mode; listen_host hidden from first screen
     expect(wrapper.find('[data-testid="workbench-web-presets"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="workbench-quick-ports"]').exists()).toBe(true)
+    const core = wrapper.get('[data-testid="workbench-core-section"]')
+    expect(core.find('[data-testid="workbench-quick-ports"]').exists()).toBe(false)
+    expect(core.find('[data-testid="wizard-port-mode-range"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="workbench-core-section"]').find('[data-testid="port-listen-host-input"]').exists()).toBe(false)
 
     // Quick-fill SSH port
@@ -446,7 +466,8 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(wrapper.get('[data-testid="port-listen-port-input"] input').element.value).toBe('')
 
     // Switch to Port Range
-    await wrapper.get('[data-testid="wizard-port-modes-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="wizard-port-mode-range"]').isVisible()).toBe(true)
     for (const mode of ['single', 'range', 'tlsSni', 'proxy']) {
       expect(wrapper.get(`[data-testid="wizard-port-mode-example-${mode}"]`).text().length).toBeGreaterThan(0)
     }
@@ -646,28 +667,71 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('dup.example.com')
     await settlePreview()
 
+    // The footer names the fields; each message is at its field and linked to the control.
     const conflictChips = wrapper.findAll('[data-testid="preview-bar-conflict"]')
-    expect(conflictChips[0].text()).toContain('Domain already in use')
+    expect(conflictChips.map((chip) => chip.text())).toEqual(['访问域名', '入口节点'])
+    const domain = wrapper.get('[data-testid="frontend-host-input"] input')
+    expect(domain.attributes('aria-invalid')).toBe('true')
+    expect(domain.attributes('aria-describedby').split(' ').map((id) => document.getElementById(id)?.textContent).join(' '))
+      .toContain('Domain already in use')
+    expect(wrapper.get('[data-testid="workbench-nodes-block"]').text()).toContain('Entry node offline')
     await conflictChips[0].trigger('click')
     await flushPromises()
     expect(document.activeElement).toBe(wrapper.get('[data-testid="frontend-host-input"] input').element)
 
     // Multi-node entry_agent_id conflict focuses core node selector without opening routingRelay
-    expect(conflictChips[1].text()).toContain('Entry node offline')
     await conflictChips[1].trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-entry-agent-select"] .resource-picker__trigger').element)
   })
 
-  it('renders entry-first order (presets -> entry -> backend) and emits entry-first missing chips in web and port modes', async () => {
+  it('shows the message of a rejected advanced setting in the footer and opens the setting on click', async () => {
+    mockPreviewMutateAsync.mockResolvedValue({
+      valid: false,
+      errors: [
+        { field: 'service_agent_id', message: 'Target node offline' },
+        { field: 'options.timeouts', message: 'Timeout too large' },
+        { message: 'Plan rejected' }
+      ],
+      plan: null
+    })
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('app.example.com')
+    await settlePreview()
+    const issues = wrapper.findAll('[data-testid="preview-bar-conflict"]')
+    expect(issues.map((issue) => issue.text())).toEqual(['Target node offline', 'Timeout too large', 'Plan rejected'])
+    expect(issues[2].element.tagName).toBe('SPAN')
+    const toggle = wrapper.get('[data-testid="workbench-advanced-toggle"]')
+    expect(toggle.text()).toContain('存在错误')
+
+    await issues[0].trigger('click')
+    await flushPromises()
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-service-agent-select"] .resource-picker__trigger').element)
+    await issues[1].trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="timeout-dial-seconds"] input').element)
+  })
+
+  it('keeps a value typed in the collapsed settings visible as a count', async () => {
+    const { wrapper } = await mountPage()
+    const toggle = wrapper.get('[data-testid="workbench-advanced-toggle"]')
+    await toggle.trigger('click')
+    await wrapper.get('[data-testid="wizard-service-name-input"] input').setValue('My app')
+    await toggle.trigger('click')
+    expect(toggle.text()).toContain('已配置 1 项')
+  })
+
+  it('renders entry-first order (entry -> backend -> presets) and emits entry-first missing chips in web and port modes', async () => {
     const { wrapper } = await mountPage()
 
     const presetsEl = wrapper.get('[data-testid="workbench-web-presets"]').element
     const webEntryEl = wrapper.get('[data-testid="service-web-entry-field"]').element
     const backendsEl = wrapper.get('[data-testid="service-backends-field"]').element
 
-    expect(presetsEl.compareDocumentPosition(webEntryEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(backendsEl.compareDocumentPosition(presetsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(webEntryEl.compareDocumentPosition(backendsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     const webMissingIds = wrapper.findAll('[data-testid^="composer-missing-"]').map((n) => n.attributes('data-testid'))
@@ -689,7 +753,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     ])
 
     // Port range mode puts listen_port_end before backends
-    await wrapper.get('[data-testid="wizard-port-modes-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
     await wrapper.get('[data-testid="wizard-port-mode-range"]').trigger('click')
     expect(wrapper.findAll('[data-testid^="composer-missing-"]').map((n) => n.attributes('data-testid'))).toEqual([
       'composer-missing-entry.listen_port',

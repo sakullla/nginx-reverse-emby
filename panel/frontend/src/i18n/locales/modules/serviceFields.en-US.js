@@ -2,7 +2,6 @@
 export default {
   serviceFields: {
     common: {
-      aboutField: 'About “{field}”',
       add: 'Add',
       remove: 'Remove',
       moveUp: 'Move Up',
@@ -23,10 +22,12 @@ export default {
     },
     webEntry: {
       frontendUrl: 'Access URL',
-      frontendUrlDesc: 'The URL visitors open in their browser (e.g. https://emby.example.com). Point your domain’s DNS A / AAAA or CNAME record to the entry node — NRE auto-issues and renews HTTPS certificates.',
+      frontendUrlDesc: 'Point this domain to the entry node and make sure ports 80 and 443 are reachable. HTTPS certificates are issued and renewed automatically.',
+      frontendUrlHttpDesc: 'Point this domain to the entry node and make sure port 80 is reachable.',
+      dnsTarget: 'Entry node address',
       frontendUrlPlaceholder: 'https://media.example.com',
       protocolAria: 'Access protocol',
-      quickDomainLabel: 'Node domains',
+      quickDomainLabel: 'Use a node domain',
       quickDomainHint: 'Click to fill a domain using {domain}',
       redirectLabel: 'Redirect HTTP to HTTPS',
       redirectDesc: 'Automatically redirect http:// traffic to https:// (HTTPS entries not on port 80 only).',
@@ -38,7 +39,7 @@ export default {
     },
     portEntry: {
       protocolLabel: 'Protocol',
-      protocolDesc: 'Choose L4 transport: TCP for SSH, databases, and Minecraft Java; UDP for WireGuard, DNS, or Bedrock; TCP + UDP to forward both together.',
+      protocolDesc: 'TCP suits SSH, databases and Minecraft Java. UDP suits WireGuard, DNS and Bedrock.',
       listenModeLabel: 'Listen Mode',
       listenModeTcp: 'Standard Port Forwarding',
       listenModeTlsSni: 'TLS SNI Routing (TCP only)',
@@ -71,9 +72,9 @@ export default {
     },
     backends: {
       titleWeb: 'Backend Targets',
-      descWeb: 'Enter the internal URL where your app listens (e.g. http://127.0.0.1:8096 for Emby/Jellyfin, or http://192.168.1.20:5000 for a NAS). Supports multiple backends with load balancing.',
+      descWeb: 'Enter an app address the node can reach, such as http://192.168.1.20:5000.',
       titlePort: 'Backend Targets (Host & Port)',
-      descPort: 'Enter the internal IP/hostname and port of your target app (e.g. 127.0.0.1 and 25565). Supports multiple backends with load balancing.',
+      descPort: 'Enter the host and port of your app. You can paste 127.0.0.1:25565.',
       modeLabel: 'Backend Source',
       modeUrl: 'HTTP(S) URL',
       modePluginProvider: 'Plugin',
@@ -186,7 +187,6 @@ export default {
       timeoutTls: 'TLS handshake timeout',
       timeoutRespHeader: 'Response header timeout',
       tlsServerNameDesc: 'SNI hostname sent when connecting over HTTPS and used for certificate verification.',
-      timeoutsDesc: 'Leave empty for defaults: connect {dial}s, TLS handshake {tls}s, response header {header}s (decimals allowed).',
       timeoutDefaultPlaceholder: 'Default {seconds}',
       secondsUnit: 's'
     },
@@ -282,7 +282,7 @@ export default {
         },
         protocol: {
           title: 'Protocol',
-          desc: 'HTTP/3 and HTTPS',
+          desc: 'HTTP redirect and HTTP/3',
           descPort: 'Listen address and PROXY protocol'
         },
         loggingMeta: {
@@ -290,7 +290,6 @@ export default {
           desc: 'Access logs, tags and legacy fields'
         }
       },
-      basicTitle: 'Identity & Nodes',
       basicDesc: 'Renaming does not push a new revision; changing the entry node triggers cross-node entry cutover.',
       nameLabel: 'Service Name',
       namePlaceholder: 'Defaults to entry domain or protocol and port',

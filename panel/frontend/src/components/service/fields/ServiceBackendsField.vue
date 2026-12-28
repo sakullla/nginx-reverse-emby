@@ -4,7 +4,6 @@
       <ServiceField
         v-if="showModeSwitch"
         :label="t('serviceFields.backends.modeLabel')"
-        :learn-more-href="SERVICE_DOC_LINKS.web"
       >
         <BaseSegmented
           v-model="draft.web_backend_mode"
@@ -16,6 +15,7 @@
 
       <ServiceField
         v-if="showList && draft.web_backend_mode !== 'plugin_provider'"
+        v-slot="{ id, describedBy }"
         :label="simple ? t('serviceWizard.guide.appAddress') : t('serviceFields.backends.titleWeb')"
         :description="t('serviceFields.backends.descWeb')"
         :error="backendsError"
@@ -30,7 +30,9 @@
           >
             <span v-if="draft.web_backends.length > 1" class="svc-list-row__idx" aria-hidden="true">#{{ index + 1 }}</span>
             <BaseInput
+              :id="index === 0 ? id : ''"
               v-model="backend.url"
+              :aria-describedby="describedBy"
               class="svc-list-row__grow"
               input-type="url"
               mono
@@ -180,6 +182,7 @@
 
     <template v-else-if="showList">
       <ServiceField
+        v-slot="{ id, describedBy }"
         :label="simple ? t('serviceWizard.guide.appPort') : t('serviceFields.backends.titlePort')"
         :description="t('serviceFields.backends.descPort')"
         :error="backendsError"
@@ -195,7 +198,9 @@
           >
             <span v-if="draft.port_backends.length > 1" class="svc-list-row__idx" aria-hidden="true">#{{ index + 1 }}</span>
             <BaseInput
+              :id="index === 0 ? id : ''"
               v-model="backend.host"
+              :aria-describedby="describedBy"
               :aria-label="t('serviceWizard.guide.host')"
               class="svc-port-backend-row__host"
               mono
@@ -260,22 +265,24 @@
     </template>
 
     <p
-      v-if="addressHint"
+      v-if="showAddressHint && addressHint"
       class="svc-docker-hint"
       :data-testid="hasLoopbackBackend ? 'backend-docker-loopback-hint' : undefined"
       aria-live="polite"
     >
-      <span class="i-ph-info svc-docker-hint__icon" aria-hidden="true" />
       <span :data-testid="dialNode ? 'workbench-local-address' : undefined">{{ addressHint }}</span>
     </p>
 
     <ServiceField
       v-if="showLoadBalancing"
+      v-slot="{ id, describedBy }"
       :label="t('serviceFields.backends.lbLabel')"
       :description="t('serviceFields.backends.lbDesc')"
     >
       <BaseSelect
+        :id="id"
         v-model="draft.load_balancing_strategy"
+        :aria-describedby="describedBy"
         :options="lbOptions"
         :aria-label="t('serviceFields.backends.lbLabel')"
         name="load-balancing-strategy"
@@ -302,6 +309,8 @@ const props = defineProps({
   simple: { type: Boolean, default: false },
   placeholder: { type: String, default: '' },
   allowMultiple: { type: Boolean, default: true },
+  // The loopback / private address note; off for saved, unchanged addresses.
+  showAddressHint: { type: Boolean, default: true },
   showModeSwitch: { type: Boolean, default: false },
   showLoadBalancing: { type: Boolean, default: false },
   // false renders only the mode switch / load balancing (the list lives elsewhere).
@@ -705,22 +714,11 @@ function movePortBackend(index, delta) {
 }
 
 .svc-docker-hint {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1-5);
   margin: calc(-1 * var(--space-2)) 0 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   line-height: 1.45;
   overflow-wrap: anywhere;
-}
-
-.svc-docker-hint__icon {
-  flex-shrink: 0;
-  width: 0.9rem;
-  height: 0.9rem;
-  margin-top: 2px;
-  color: var(--color-primary);
 }
 
 @media (max-width: 640px) {

@@ -36,6 +36,7 @@
 
         <div v-show="manualOpen" class="svc-manual-policy__body" data-testid="policy-manual-override-panel">
           <ServiceField
+            v-slot="{ id, describedBy }"
             :label="t('serviceFields.policyLogging.policyIdLabel')"
             :description="t('serviceFields.policyLogging.policyIdDesc')"
             :error="policyIdError"
@@ -43,6 +44,8 @@
             optional
           >
             <BaseInput
+              :id="id"
+              :aria-describedby="describedBy"
               :model-value="draft.policy_ref_id"
               @update:model-value="updatePolicyId"
               mono
@@ -53,6 +56,7 @@
           </ServiceField>
 
           <ServiceField
+            v-slot="{ id, describedBy }"
             v-if="draft.policy_ref_id"
             :label="t('serviceFields.policyLogging.policyOverlayLabel')"
             :description="t('serviceFields.policyLogging.policyOverlayDesc')"
@@ -60,6 +64,8 @@
             optional
           >
             <textarea
+              :id="id"
+              :aria-describedby="describedBy"
               v-model="draft.policy_ref_overlay_text"
               class="svc-textarea"
               rows="3"
@@ -74,11 +80,13 @@
 
     <template v-if="showAccessLog">
       <ServiceField
+        v-slot="{ describedBy }"
         :label="t('serviceFields.policyLogging.accessLogLabel')"
         :description="t('serviceFields.policyLogging.accessLogDesc')"
         :learn-more-href="SERVICE_DOC_LINKS.observability"
       >
         <BaseSegmented
+          :aria-describedby="describedBy"
           v-model="draft.access_log_mode"
           :options="accessLogOptions"
           :aria-label="t('serviceFields.policyLogging.accessLogLabel')"
@@ -89,12 +97,15 @@
 
     <template v-if="showTags">
       <ServiceField
+        v-slot="{ describedBy }"
         :label="t('serviceFields.policyLogging.tagsLabel')"
         :description="t('serviceFields.policyLogging.tagsDesc')"
         optional
       >
         <ServiceTagsInput
+          :aria-describedby="describedBy"
           v-model="draft.tags_text"
+          role="group"
           :placeholder="t('serviceFields.policyLogging.tagsInputPlaceholder')"
         />
       </ServiceField>

@@ -339,7 +339,7 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(document.activeElement).toBe(backendInput)
   })
 
-  it('surfaces optional service name, HTTPS prerequisite notice, and Docker loopback hint on first screen in create drawer', async () => {
+  it('links the DNS and HTTPS prerequisites to the domain and shows the Docker loopback hint at the address in the create drawer', async () => {
     mountDrawer({
       modelValue: true,
       mode: 'create',
@@ -347,9 +347,9 @@ describe('ServiceWorkbenchDrawer', () => {
     })
     await flushPromises()
 
-    const nameInput = document.body.querySelector('[data-testid="wizard-service-name-input"] input')
-    expect(nameInput).not.toBeNull()
-    expect(document.body.querySelector('[data-testid="web-https-auto-notice"]')).not.toBeNull()
+    const domain = document.body.querySelector('[data-testid="frontend-host-input"] input')
+    expect(document.getElementById(domain.getAttribute('aria-describedby').split(' ')[0]).textContent).toContain('HTTPS 证书会自动申请')
+    expect(document.body.querySelector('[data-testid="wizard-service-name-input"] input')).not.toBeNull()
     expect(document.body.querySelector('[data-testid="backend-docker-loopback-hint"]')).toBeNull()
 
     const backendInput = document.body.querySelector('[data-testid="web-backend-url-0"] input')
@@ -357,6 +357,25 @@ describe('ServiceWorkbenchDrawer', () => {
     backendInput.dispatchEvent(new Event('input'))
     await flushPromises()
     expect(document.body.querySelector('[data-testid="backend-docker-loopback-hint"]')).not.toBeNull()
+  })
+
+  it('shows a preset in use and both nodes of a cross-node copy without opening the advanced settings', async () => {
+    const created = mountDrawer({ modelValue: true, mode: 'create', initialTemplate: 'webEmby' })
+    await flushPromises()
+    const core = () => document.body.querySelector('[data-testid="workbench-core-section"]')
+    expect(core().textContent).toContain('场景预设：Emby / Jellyfin')
+    core().querySelector('[data-testid="workbench-preset-reset"]').click()
+    await flushPromises()
+    expect(core().textContent).not.toContain('场景预设')
+    created.unmount()
+    mounted.pop()
+    document.body.innerHTML = ''
+
+    mountDrawer({ modelValue: true, mode: 'clone', service: { ...EXISTING_WEB_SERVICE, service_agent_id: 'edge-1' } })
+    await flushPromises()
+    expect(core().querySelector('[data-testid="wizard-entry-agent-select"]').textContent).toContain('Local Node')
+    expect(core().querySelector('[data-testid="wizard-service-agent-select"]').textContent).toContain('Edge HK')
+    expect(document.body.querySelector('[data-testid="workbench-cross-node-switch"]')).toBeNull()
   })
 
   it('keeps entry before backend across create, clone, and edit drawer modes', async () => {

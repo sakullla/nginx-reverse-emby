@@ -20,12 +20,15 @@
       />
 
       <ServiceField
+        v-slot="{ id, describedBy }"
         :label="t('serviceFields.proxyProtocol.trustedPeersLabel')"
         :description="t('serviceFields.proxyProtocol.trustedPeersDesc')"
         :error="errors['options.tuning.proxy_protocol.trusted_peers']"
         :learn-more-href="SERVICE_DOC_LINKS.port"
       >
         <textarea
+          :id="id"
+          :aria-describedby="describedBy"
           v-model="draft.proxy_protocol.trusted_peers_text"
           class="svc-textarea"
           rows="2"

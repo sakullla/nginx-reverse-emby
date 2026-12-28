@@ -5,22 +5,16 @@
     data-service-field="options.health_check"
     data-testid="health-policy"
   >
-    <div class="policy__toggle">
-      <BaseSwitch
-        :label="t('serviceFields.diffFields.healthCheck')"
-        :model-value="Boolean(policy)"
-        :disabled="!policy && !supported"
-        :description="errorFor('enabled') || (!supported ? t('serviceFields.healthPolicy.unsupportedHint') : '')"
-        :data-policy-invalid="errorFor('enabled') ? true : undefined"
-        data-testid="enable-monitoring"
-        @update:model-value="toggle"
-      />
-      <InfoTip
-        v-if="supported"
-        :label="t('serviceFields.common.aboutField', { field: t('serviceFields.diffFields.healthCheck') })"
-        :content="t('serviceFields.healthPolicy.supportedHint')"
-      />
-    </div>
+    <BaseSwitch
+      :label="t('serviceFields.diffFields.healthCheck')"
+      :model-value="Boolean(policy)"
+      :disabled="!policy && !supported"
+      :description="errorFor('enabled') || (!supported ? t('serviceFields.healthPolicy.unsupportedHint') : '')"
+      :hint="supported ? t('serviceFields.healthPolicy.supportedHint') : ''"
+      :data-policy-invalid="errorFor('enabled') ? true : undefined"
+      data-testid="enable-monitoring"
+      @update:model-value="toggle"
+    />
     <template v-if="policy">
       <div v-if="draft.kind === 'web'" class="policy__grid policy__web">
         <BaseInput
@@ -57,9 +51,10 @@
       </div>
       <BaseSwitch
         v-model="policy.isolate"
-        :disabled="!policy.isolate && fixedTargets(draft) < 2"
+        :disabled="isolateBlocked"
         :label="t('serviceFields.diffFields.isolate')"
-        :description="errorFor('isolate') || t('serviceFields.healthPolicy.isolateHint')"
+        :description="errorFor('isolate') || (isolateBlocked ? t('serviceFields.healthPolicy.missingTargets') : '')"
+        :hint="isolateBlocked ? '' : t('serviceFields.healthPolicy.isolateHint')"
         :data-policy-invalid="errorFor('isolate') ? true : undefined"
         data-testid="enable-isolation"
       />
@@ -71,7 +66,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseInput, BaseSwitch, InfoTip } from '../../base'
+import { BaseInput, BaseSwitch } from '../../base'
 import { useI18n } from '../../../i18n'
 import { canMonitor, fixedTargets, HEALTH_POLICY_LIMITS } from './serviceHealthPolicy'
 
@@ -79,6 +74,7 @@ const props = defineProps({ draft: { type: Object, required: true }, error: Stri
 const { t } = useI18n()
 const policy = computed(() => props.draft.health_check)
 const supported = computed(() => canMonitor(props.draft))
+const isolateBlocked = computed(() => !policy.value?.isolate && fixedTargets(props.draft) < 2)
 const fields = [
   ['interval_seconds', 'intervalLabel'],
   ['timeout_seconds', 'timeoutLabel'],
@@ -106,7 +102,6 @@ function toggle(enabled) {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
-.policy__toggle { display: flex; align-items: center; gap: var(--space-1-5); }
 .policy__grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .policy__web { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .policy__error,

@@ -3,7 +3,7 @@
     <ServiceField
       v-if="showFrontendUrl"
       :label="simple ? t('serviceWizard.guide.domain') : t('serviceFields.webEntry.frontendUrl')"
-      :description="t('serviceFields.webEntry.frontendUrlDesc')"
+      :description="t(isHttps ? 'serviceFields.webEntry.frontendUrlDesc' : 'serviceFields.webEntry.frontendUrlHttpDesc')"
       :error="errors['entry.frontend_url']"
       :learn-more-href="SERVICE_DOC_LINKS.web"
       required
@@ -26,19 +26,25 @@
             mono
             :placeholder="resolvedPlaceholder"
             :invalid="invalid"
-            :aria-describedby="describedBy"
+            :aria-describedby="[describedBy, dnsTarget && `${id}-dns`].filter(Boolean).join(' ')"
             data-testid="frontend-host-input"
             @update:model-value="handleHostInput"
             @blur="handleHostBlur"
           />
         </div>
-        <div
+        <FieldHint v-if="dnsTarget" :id="`${id}-dns`" class="svc-domain-extra" :show="invalid" data-testid="frontend-dns-target">
+          {{ t('serviceFields.webEntry.dnsTarget') }}
+          <CopyField :value="dnsTarget" :label="t('serviceFields.webEntry.dnsTarget')" inline />
+        </FieldHint>
+        <!-- Shortcuts rather than an explanation, so not part of aria-describedby. -->
+        <FieldHint
           v-if="domainSuggestions.length > 0"
-          class="svc-domain-suggestions"
+          :id="`${id}-domains`"
+          class="svc-domain-extra"
           data-testid="frontend-domain-suggestions"
         >
-          <span class="svc-domain-suggestions__label">{{ t('serviceFields.webEntry.quickDomainLabel') }}</span>
-          <div class="svc-domain-suggestions__chips">
+          <span class="svc-domain-suggestions">
+            {{ t('serviceFields.webEntry.quickDomainLabel') }}
             <button
               v-for="item in domainSuggestions"
               :key="item.raw"
@@ -48,11 +54,10 @@
               data-testid="frontend-domain-suggestion"
               @click="applyDomainSuggestion(item)"
             >
-              <span class="svc-domain-chip__icon" :class="item.isWildcard ? 'i-ph-sparkle' : 'i-ph-globe-simple'" aria-hidden="true" />
-              <span>{{ item.label }}</span>
+              {{ item.label }}
             </button>
-          </div>
-        </div>
+          </span>
+        </FieldHint>
       </template>
     </ServiceField>
 
@@ -60,31 +65,15 @@
       {{ t('serviceWizard.guide.httpWarning') }}
     </p>
 
-    <p
-      v-else-if="simple && isHttps && showHttpsNotice && !showHttpsOptions"
-      class="svc-https-note"
-      data-testid="web-https-auto-notice"
-    >
-      <span class="i-ph-lock-simple" aria-hidden="true" />
-      <span>{{ t('serviceWizard.workbench.httpsAutoNotice') }}</span>
-    </p>
-
     <template v-if="showHttpsOptions && isHttps">
-      <div v-if="showRedirect" class="svc-https-inline">
-        <ServiceField :error="errors['entry.redirect_http_to_https']">
-          <ServiceSwitch
-            v-model="draft.redirect_http_to_https"
-            :label="t('serviceFields.webEntry.redirectLabel')"
-            :description="t('serviceFields.webEntry.redirectDesc')"
-            data-testid="redirect-http-switch"
-          />
-        </ServiceField>
-
-        <p v-if="showHttpsNotice" class="svc-https-note" data-testid="web-https-auto-notice">
-          <span class="i-ph-lock-simple" aria-hidden="true" />
-          <span>{{ t('serviceWizard.workbench.httpsAutoNotice') }}</span>
-        </p>
-      </div>
+      <ServiceField v-if="showRedirect" :error="errors['entry.redirect_http_to_https']">
+        <ServiceSwitch
+          v-model="draft.redirect_http_to_https"
+          :label="t('serviceFields.webEntry.redirectLabel')"
+          :description="t('serviceFields.webEntry.redirectDesc')"
+          data-testid="redirect-http-switch"
+        />
+      </ServiceField>
 
       <div v-if="(showRedirect && showRedirectStatus && draft.redirect_http_to_https) || showHttp3" class="svc-grid-2">
         <ServiceField
@@ -103,6 +92,7 @@
 
         <ServiceField
           v-if="showHttp3"
+          v-slot="{ describedBy }"
           :label="t('serviceFields.webEntry.http3Label')"
           :description="t('serviceFields.webEntry.http3Desc')"
           :error="errors['entry.http3_enabled']"
@@ -110,6 +100,7 @@
         >
           <BaseSegmented
             v-model="draft.http3_mode"
+            :aria-describedby="describedBy"
             :options="http3Options"
             :aria-label="t('serviceFields.webEntry.http3Label')"
             data-testid="http3-mode-segmented"
@@ -122,7 +113,7 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
-import { BaseInput, BaseSegmented, BaseSelect } from '../../base'
+import { BaseInput, BaseSegmented, BaseSelect, CopyField, FieldHint } from '../../base'
 import ServiceField from './ServiceField.vue'
 import ServiceSwitch from './ServiceSwitch.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
@@ -134,12 +125,13 @@ const props = defineProps({
   simple: { type: Boolean, default: false },
   placeholder: { type: String, default: '' },
   domainSuggestions: { type: Array, default: () => [] },
+  // Entry node hostname the domain can point to; shown while the field has focus.
+  dnsTarget: { type: String, default: '' },
   defaultSubdomain: { type: String, default: 'app' },
   showFrontendUrl: { type: Boolean, default: true },
   showHttpsOptions: { type: Boolean, default: true },
   showRedirect: { type: Boolean, default: true },
   showRedirectStatus: { type: Boolean, default: true },
-  showHttpsNotice: { type: Boolean, default: false },
   showHttp3: { type: Boolean, default: true }
 })
 
@@ -251,25 +243,19 @@ function applyDomainSuggestion(item) {
   min-width: 0;
 }
 
+.svc-domain-extra {
+  margin-top: var(--space-1-5);
+}
+
+.svc-domain-extra :deep(.copy-field) {
+  vertical-align: middle;
+}
+
 .svc-domain-suggestions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-5) var(--space-2);
-  margin-top: var(--space-1-5);
-  min-width: 0;
-}
-
-.svc-domain-suggestions__label {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  flex-shrink: 0;
-}
-
-.svc-domain-suggestions__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
   min-width: 0;
 }
 
@@ -301,46 +287,11 @@ function applyDomainSuggestion(item) {
   box-shadow: var(--shadow-focus);
 }
 
-.svc-domain-chip__icon {
-  flex-shrink: 0;
-  width: 0.75rem;
-  height: 0.75rem;
-  opacity: 0.75;
-}
-
 .svc-http-warning {
   color: var(--color-warning-text);
   margin: 0;
   font-size: var(--text-xs);
   line-height: 1.45;
-}
-
-.svc-https-inline {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-  min-width: 0;
-}
-
-.svc-https-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1-5);
-  margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
-
-.svc-https-note > span:first-child {
-  flex-shrink: 0;
-  width: 0.9rem;
-  height: 0.9rem;
-  margin-top: 2px;
-  color: var(--color-primary);
 }
 
 .svc-grid-2 {

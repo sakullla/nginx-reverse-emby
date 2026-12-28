@@ -18,7 +18,6 @@
           data-testid="preflight-run-all-btn"
           @click="runQuickCheck"
         >
-          <span class="i-ph-lightning" aria-hidden="true"></span>
           {{ quickCheckLoading ? label('quickChecking') : label('quickCheck') }}
         </BaseButton>
 
@@ -32,7 +31,6 @@
           data-testid="preflight-test-backend-btn"
           @click="runPreflight({ checkBackend: true, checkDns: false })"
         >
-          <span class="i-ph-plugs-connected" aria-hidden="true"></span>
           {{ backendLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.testingBackend') : label(targets.length > 1 ? 'testAll' : 'testBackend') }}
         </BaseButton>
 
@@ -46,7 +44,6 @@
           data-testid="preflight-check-dns-btn"
           @click="runPreflight({ checkBackend: false, checkDns: true })"
         >
-          <span class="i-ph-globe-hemisphere-west" aria-hidden="true"></span>
           {{ dnsLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.checkingDns') : t('serviceWizard.workbench.preflight.checkDns') }}
         </BaseButton>
       </div>
@@ -59,7 +56,6 @@
         data-testid="preflight-options-toggle"
         @click="optionsOpen = !optionsOpen"
       >
-        <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
         <span>{{ optionsOpen ? label('optionsHide') : label('optionsToggle') }}</span>
         <span v-if="expected && !optionsOpen" :class="{ 'preflight__invalid': !validExpected }">
           HTTP {{ expected }}
@@ -94,10 +90,7 @@
       <span>{{ requestError }}</span>
     </div>
 
-    <p v-if="!canTestBackend" class="preflight__sub">
-      {{ label(draft.kind === 'web' ? 'reasons.plugin_backend' : 'reasons.proxy_mode') }}
-    </p>
-    <template v-else-if="targets.length">
+    <template v-if="canTestBackend && targets.length">
       <div v-if="results.length" class="preflight__results" role="status">
         <p v-if="targets.length > 1" class="preflight__sub" data-testid="preflight-coverage">
           <span>{{ label('coverage', coverage) }}</span>
@@ -351,7 +344,7 @@ const firewallCommand = computed(() => {
 })
 
 const showPanel = computed(() => (
-  !canTestBackend.value || hasBackendInput.value || results.value.length > 0 || hasDomainInput.value || Boolean(dnsResult.value) || Boolean(firewallCommand.value)
+  (canTestBackend.value && hasBackendInput.value) || results.value.length > 0 || hasDomainInput.value || Boolean(dnsResult.value) || Boolean(firewallCommand.value)
 ))
 
 // Invalidate backend preflight immediately when backend target or target node changes.

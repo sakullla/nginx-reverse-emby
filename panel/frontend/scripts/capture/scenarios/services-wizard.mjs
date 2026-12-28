@@ -1,12 +1,12 @@
 // Capture scenario: unified service workbench (/services/new). Web: empty form
-// (required block on top, NodePicker entry node), scene preset + domain with
-// live path preview bar & non-blocking preview hints, multi-node cross-node
-// routing with RelayListenerPicker hops, grouped advanced options
-// (policy capability card, 后端连接 timeouts in seconds, switch
-// scroll-jump regression), local field error & preview conflict hint, publish
-// summary modal, submit result, and single-node hiding (singleNode dev mock
-// flag). Port: 4 access mode cards + quick ports with hidden 0.0.0.0 listen
-// host, range (+ cap error), TLS SNI, proxy.
+// (type, domain, app address, entry node), a preset brought in by a link,
+// scene preset + domain with the background check result in the footer,
+// multi-node cross-node routing with RelayListenerPicker hops, grouped
+// advanced options (policy capability card, 后端连接 timeouts in seconds,
+// switch scroll-jump regression), local field error & check conflict at the
+// field, publish summary modal, submit result, and single-node hiding
+// (singleNode dev mock flag). Port: access modes + quick ports in the advanced
+// settings with hidden 0.0.0.0 listen host, range (+ cap error), TLS SNI, proxy.
 import { isLargeScale } from '../fixtures.mjs'
 
 export function createFixtureState() {
@@ -163,24 +163,35 @@ export const steps = [
       await open('/services/new', L('发布服务', 'Publish Service'))
       await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="web-backend-url-0"] input').waitFor({ timeout: 5000 })
+      for (const id of ['wizard-service-name-input', 'workbench-web-presets', 'workbench-cross-node-switch']) {
+        if (await page.getByTestId(id).isVisible().catch(() => false)) throw new Error(`${id} should start inside the advanced settings`)
+      }
+      if (await page.locator('main [data-testid="info-tip-trigger"]').count()) throw new Error('publish form: explanation icons are back')
       await capture('services-composer-empty')
 
-      // Scene preset + domain: submit unlocks immediately and non-blocking preview adds cert hint.
+      // A preset brought in by a starter link is visible on the first screen.
+      await open('/services/new?template=webEmby', L('发布服务', 'Publish Service'))
+      await page.locator('[data-testid="workbench-core-section"] [data-testid="workbench-preset-banner"]').click()
+      await capture('services-composer-template')
+
+      // Scene preset + domain: submit unlocks immediately and the background check adds the certificate plan.
+      await open('/services/new', L('发布服务', 'Publish Service'))
+      const advanced = page.locator('[data-testid="workbench-advanced-toggle"]')
+      await advanced.click()
       await page.locator('[data-testid="wizard-template-webEmby"]').click()
       await page.locator('[data-testid="workbench-preset-banner"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:8096')
       await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
       await waitSubmitReady()
+      await advanced.click()
       await page.locator('[data-testid="preview-bar-cert"]').waitFor({ timeout: 8000 })
       await capture('services-composer-ready')
 
       // Multi-node routing: enable cross-node switch + expand Routing & Relay section.
+      await advanced.click()
       const crossNodeBtn = page.locator('[data-testid="workbench-cross-node-switch"] button[role="switch"]')
-      if (await crossNodeBtn.isVisible().catch(() => false)) {
-        await crossNodeBtn.click()
-        await page.locator('[data-testid="wizard-service-agent-select"]').waitFor({ timeout: 4000 })
-      }
-      await page.locator('[data-testid="workbench-advanced-toggle"]').click()
+      await crossNodeBtn.click()
+      await page.locator('[data-testid="wizard-service-agent-select"]').waitFor({ timeout: 4000 })
       const routingTrigger = page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger')
       await routingTrigger.click()
       await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
@@ -196,9 +207,8 @@ export const steps = [
       await page.locator('[data-testid="relay-layer-remove-0"]').click()
       await page.locator('[data-testid="routing-path-mode"] [data-value="auto"]').click()
       await routingTrigger.click()
-      if (await crossNodeBtn.isVisible().catch(() => false)) {
-        await crossNodeBtn.click()
-      }
+      await crossNodeBtn.click()
+      await page.locator('[data-testid="wizard-service-agent-select"]').waitFor({ state: 'hidden', timeout: 4000 })
 
       // Intent groups: 访问与安全 (visual policy card), 后端连接 and 媒体优化.
       await page.locator('[data-test="workbench-section-access-security"] .workbench-section__trigger').click()
@@ -268,7 +278,7 @@ export const steps = [
       await backendInput.fill('http://127.0.0.1:8096')
       await hostInput.fill('media.example.com')
       await page.locator('[data-testid="preview-bar-conflict"]').waitFor({ timeout: 8000 })
-      await center(page.locator('[data-testid="service-path-preview-bar"]'))
+      await center(hostInput)
       await capture('services-composer-conflict')
       await hostInput.fill('cinema.example.com')
 
@@ -287,10 +297,12 @@ export const steps = [
       await page.getByTestId('result-details-panel').waitFor({ state: 'hidden' })
       await capture('services-composer-result-help')
 
-      // Port forwarding: deduplicated 4 access mode cards + quick ports + hidden 0.0.0.0 listen host
+      // Port forwarding: protocol, port, target and entry node; everything else in the advanced settings
       await open('/services/new?kind=port', L('发布服务', 'Publish Service'))
-      await page.locator('[data-testid="wizard-port-modes-toggle"]').waitFor({ timeout: 5000 })
-      await page.locator('[data-testid="workbench-quick-ports"]').waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="port-listen-port-input"]').waitFor({ timeout: 5000 })
+      for (const id of ['wizard-port-mode-range', 'workbench-quick-ports']) {
+        if (await page.getByTestId(id).isVisible().catch(() => false)) throw new Error(`${id} should start inside the advanced settings`)
+      }
       if (await page.locator('[data-testid="port-listen-host-input"]').isVisible().catch(() => false)) {
         throw new Error('port first screen: 0.0.0.0 listen_host should be hidden in advanced section by default')
       }
@@ -300,8 +312,18 @@ export const steps = [
       await waitSubmitReady()
       await capture('services-composer-port')
 
-      await page.locator('[data-testid="wizard-port-modes-toggle"]').click()
-      await page.locator('[data-testid="wizard-port-mode-range"]').click()
+      await advanced.click()
+      await page.locator('[data-testid="workbench-quick-ports"]').waitFor({ timeout: 5000 })
+      // Fields appear above the cards; the chosen card must stay under the pointer.
+      const rangeCard = page.locator('[data-testid="wizard-port-mode-range"]')
+      await center(rangeCard)
+      const cardTop = () => rangeCard.evaluate((el) => el.getBoundingClientRect().top)
+      const topBefore = await cardTop()
+      await rangeCard.click()
+      await page.locator('[data-testid="port-listen-port-end-input"]').waitFor({ timeout: 5000 })
+      await page.waitForTimeout(100)
+      const moved = Math.abs(await cardTop() - topBefore)
+      if (moved > 2) throw new Error(`access mode cards moved ${moved}px when the mode changed`)
       await page.locator('[data-testid="port-listen-port-input"] input').fill('30000')
       await page.locator('[data-testid="port-listen-port-end-input"] input').fill('31500')
       await page.locator('[data-testid="port-listen-port-end-input"] input[aria-invalid="true"]').waitFor({ timeout: 5000 })
@@ -339,9 +361,9 @@ export const steps = [
         if (await page.locator('[data-testid="wizard-entry-agent-select"]').count()) {
           throw new Error('single node: the entry node choice should be hidden on first screen')
         }
-        await page.locator('[data-testid="wizard-template-webNas"]').click()
         await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:5000')
         await page.locator('[data-testid="workbench-advanced-toggle"]').click()
+        await page.locator('[data-testid="wizard-template-webNas"]').click()
         await page.locator('[data-testid="frontend-host-input"] input').fill('nas.example.com')
         await waitSubmitReady()
         await page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').click()

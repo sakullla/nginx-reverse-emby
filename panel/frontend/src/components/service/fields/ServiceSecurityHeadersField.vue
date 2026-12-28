@@ -125,9 +125,6 @@ function applyPreset(name) {
 .svc-subcard {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
 }
 
 .svc-toggle-pair {

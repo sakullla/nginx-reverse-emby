@@ -16,16 +16,9 @@
           <span class="i-ph-arrow-left" aria-hidden="true"></span>
         </RouterLink>
       </template>
-      <template v-if="phase === 'compose'" #badge>
-        <InfoTip
-          :label="t('serviceWizard.workbench.createTipTitle')"
-          :content="t('serviceWizard.workbench.createTipBody')"
-          placement="bottom"
-        />
-      </template>
     </PageHeader>
 
-    <SectionCard v-if="phase === 'compose'" padding="lg" class="service-create-page__card">
+    <SectionCard v-if="phase === 'compose'" padding="sm" class="service-create-page__card">
       <ServiceWorkbenchForm
         ref="formRef"
         :key="sessionKey"
@@ -47,7 +40,7 @@
       />
     </SectionCard>
 
-    <SectionCard v-else padding="lg" class="service-create-page__card">
+    <SectionCard v-else padding="sm" class="service-create-page__card">
       <ComposerResult
         :submitting="createLoading"
         :submit-error="createError"
@@ -84,7 +77,7 @@ import { useServiceDraftPreview } from '../../components/service/workbench/useSe
 import { isUncertainPublish } from '../../components/service/workbench/publishError'
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ConfirmDialog, InfoTip, PageHeader, SectionCard } from '../../components/base'
+import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
 import { ServiceWorkbenchForm } from '../../components/service/workbench'
 import { ComposerResult, rememberEntryAgent } from '../../components/service/composer'
 import { newServiceIdempotencyKey } from '../../api/serviceModel'
@@ -244,9 +237,9 @@ function handleCreateAnother() {
 .service-create-page {
   display: grid;
   gap: var(--space-3);
-  max-width: 70rem;
+  /* One column of fields: wider lines only add distance between label and value. */
+  max-width: 48rem;
   width: 100%;
-  margin: 0 auto;
   min-width: 0;
 }
 
@@ -274,11 +267,5 @@ function handleCreateAnother() {
 
 .service-create-page__card {
   min-width: 0;
-}
-
-@media (max-width: 640px) {
-  .service-create-page__card.section-block {
-    --section-pad: var(--space-3-5);
-  }
 }
 </style>

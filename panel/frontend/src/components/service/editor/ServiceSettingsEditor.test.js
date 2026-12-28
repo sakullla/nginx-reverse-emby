@@ -224,7 +224,6 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
       egressProfiles: EGRESS_PROFILES
     })
 
-    expect(wrapper.find('[data-testid="service-path-preview-bar"]').exists()).toBe(true)
     const triggers = wrapper.findAll('.workbench-section__trigger')
     expect(triggers.length).toBe(7)
     for (const trigger of triggers) expect(trigger.attributes('aria-expanded')).toBe('false')
@@ -270,8 +269,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await wrapper.get('[data-testid="cors-allow-credentials"] button').trigger('click')
     expect(group(wrapper, 'headers-cors').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
-    // Required block: more backends and the HTTPS redirect stay on top.
-    await wrapper.get('[data-testid="redirect-http-switch"] button').trigger('click')
+    // Required block: more backends stay on top.
     await wrapper.get('[data-testid="add-web-backend"]').trigger('click')
     await wrapper.get('[data-testid="web-backend-url-1"] input').setValue('http://127.0.0.2:8096')
 
@@ -295,6 +293,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await openGroup(wrapper, 'media')
     await wrapper.get('[data-testid="rillight-switch"] button').trigger('click')
     await openGroup(wrapper, 'protocol')
+    await wrapper.get('[data-testid="redirect-http-switch"] button').trigger('click')
     await wrapper.get('[data-testid="http3-mode-segmented"] [data-value="on"]').trigger('click')
     expect(group(wrapper, 'media').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
     expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
@@ -390,12 +389,36 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
-  it('keeps help text behind InfoTips: no permanent description lines in the form', async () => {
+  it('shows explanations on focus only, linked to their controls, without icons', async () => {
     const wrapper = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS })
     for (const id of WEB_GROUPS) await openGroup(wrapper, id)
     expect(wrapper.findAll('.base-field__description')).toHaveLength(0)
     expect(wrapper.findAll('.base-switch__description')).toHaveLength(0)
-    expect(wrapper.findAll('[data-testid="info-tip-trigger"]').length).toBeGreaterThan(10)
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
+    const hints = wrapper.findAll('[data-testid="field-hint"]')
+    expect(hints.length).toBeGreaterThan(10)
+    for (const hint of hints) {
+      expect(hint.isVisible(), hint.text()).toBe(false)
+      const id = hint.get('span[id]').attributes('id')
+      expect(wrapper.find(`[aria-describedby~="${id}"]`).exists(), hint.text()).toBe(true)
+    }
+    const domain = wrapper.get('[data-testid="frontend-host-input"] input')
+    domain.element.focus()
+    await nextTick()
+    expect(hints.filter((hint) => hint.isVisible())).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('shows both nodes at once for a cross-node service and reminds about loopback only after a change', async () => {
+    const wrapper = mountEditor({ mode: 'edit', service: { ...BASE_WEB_SERVICE, service_agent_id: 'edge-1' }, agents: AGENTS })
+    await flushPromises()
+    const core = wrapper.get('[data-testid="workbench-core-section"]')
+    expect(core.get('[data-testid="editor-entry-agent-select"]').text()).toContain('Local Node')
+    expect(core.get('[data-testid="editor-service-agent-select"]').text()).toContain('Edge HK')
+    expect(core.findAll('.base-callout')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:9000')
+    expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -817,6 +840,44 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
       Element.prototype.scrollIntoView = origScrollIntoView
       wrapper.unmount()
       scrollContainer.remove()
+    }
+  })
+
+  it('reveals a field behind the footer only after the press that focused it', async () => {
+    const container = document.createElement('div')
+    container.className = 'content'
+    document.body.appendChild(container)
+    const wrapper = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS }, { attachTo: container })
+    await flushPromises()
+    const input = wrapper.get('[data-testid="frontend-host-input"] input').element
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect() {
+      if (this === container) return new DOMRect(0, 0, 400, 600)
+      if (this.contains(input)) return new DOMRect(0, 480, 400, 60)
+      return new DOMRect(0, 500, 400, 100)
+    })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+    try {
+      input.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      input.focus()
+      await settle()
+      expect(container.scrollTop).toBe(0)
+
+      input.dispatchEvent(new Event('pointerup', { bubbles: true }))
+      input.click()
+      await settle()
+      const revealed = container.scrollTop
+      expect(revealed).toBeGreaterThan(0)
+
+      // Keyboard focus has no press to wait for.
+      input.blur()
+      container.scrollTop = 0
+      input.focus()
+      await settle()
+      expect(container.scrollTop).toBe(revealed)
+    } finally {
+      rects.mockRestore()
+      wrapper.unmount()
+      container.remove()
     }
   })
 })

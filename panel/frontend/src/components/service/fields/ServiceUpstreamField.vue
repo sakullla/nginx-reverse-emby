@@ -59,10 +59,13 @@
         </ServiceField>
 
         <ServiceField
+          v-slot="{ id, describedBy }"
           :label="t('serviceFields.upstream.userAgentLabel')"
           :description="t('serviceFields.upstream.userAgentDesc')"
         >
           <BaseInput
+            :id="id"
+            :aria-describedby="describedBy"
             v-model="draft.user_agent"
             mono
             :placeholder="t('serviceFields.upstream.userAgentCustomPlaceholder')"
@@ -80,11 +83,14 @@
           data-testid="upstream-tls-insecure-switch"
         />
         <ServiceField
+          v-slot="{ id, describedBy }"
           :label="t('serviceFields.upstream.tlsServerNameLabel')"
           :description="t('serviceFields.upstream.tlsServerNameDesc')"
           :error="errors['options.upstream_tls']"
         >
           <BaseInput
+            :id="id"
+            :aria-describedby="describedBy"
             v-model="draft.upstream_tls.server_name"
             mono
             :placeholder="t('serviceFields.upstream.tlsServerNamePlaceholder')"
@@ -94,14 +100,7 @@
       </div>
 
       <div class="svc-field-group" data-testid="upstream-timeouts-section">
-        <h4 class="svc-field-group__title">
-          {{ t('serviceFields.upstream.timeoutsTitle') }}
-          <InfoTip
-            :content="t('serviceFields.upstream.timeoutsDesc', { dial: TIMEOUT_DEFAULT_SECONDS.dial_ms, tls: TIMEOUT_DEFAULT_SECONDS.tls_handshake_ms, header: TIMEOUT_DEFAULT_SECONDS.response_header_ms })"
-            :label="t('serviceFields.common.aboutField', { field: t('serviceFields.upstream.timeoutsTitle') })"
-            placement="bottom"
-          />
-        </h4>
+        <h4 class="svc-field-group__title">{{ t('serviceFields.upstream.timeoutsTitle') }}</h4>
         <div class="svc-grid-3">
           <ServiceField
             v-for="item in timeoutFields"
@@ -136,7 +135,7 @@
 
 <script setup>
 import { computed, reactive } from 'vue'
-import { BaseInput, BaseSelect, InfoTip } from '../../base'
+import { BaseInput, BaseSelect } from '../../base'
 import ServiceField from './ServiceField.vue'
 import ServiceSwitch from './ServiceSwitch.vue'
 import { TIMEOUT_DEFAULT_SECONDS, USER_AGENT_PRESETS, msToSecondsText, secondsTextToMs } from './serviceFormModel'
