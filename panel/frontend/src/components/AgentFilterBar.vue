@@ -6,10 +6,10 @@
     :search-placeholder="t('agents.filter.searchPlaceholder')"
     :search-label="t('agents.filter.searchLabel')"
     :chips="chips"
-    :filter-count="chips.length"
+    :filter-count="filterChips.length"
     @update:search="(value) => emit('update:searchQuery', value)"
     @remove-chip="removeChip"
-    @clear-all="emit('clear-filters')"
+    @clear-all="clearAll"
   >
     <template #filters>
       <div
@@ -32,53 +32,41 @@
           >{{ option.label }}</button>
         </div>
       </div>
-
-      <div class="agent-filter-bar__field" data-field-key="sort">
-        <span id="agent-filter-sort-label" class="agent-filter-bar__label">{{ t('agents.filter.sortLabel') }}</span>
-        <div class="sort-control">
-          <div class="agent-filter-bar__options sort-select" role="group" :aria-label="t('agents.filter.sortFieldAria')">
-            <button
-              v-for="option in sortOptions"
-              :key="option.value"
-              type="button"
-              class="agent-filter-bar__option"
-              :class="{ 'agent-filter-bar__option--active': sortField === option.value }"
-              :aria-pressed="sortField === option.value ? 'true' : 'false'"
-              :data-value="option.value"
-              @click="emit('update:sortField', option.value)"
-            >{{ option.label }}</button>
-          </div>
-          <button
-            type="button"
-            class="sort-order-btn"
-            :title="sortOrder === 'asc' ? t('agents.filter.sortAscTitle') : t('agents.filter.sortDescTitle')"
-            :aria-label="sortOrder === 'asc' ? t('agents.filter.sortAscAria') : t('agents.filter.sortDescAria')"
-            :aria-pressed="sortOrder === 'asc' ? 'true' : 'false'"
-            @click="emit('toggle-sort-order')"
-          >
-            <span :class="sortOrder === 'asc' ? 'i-ph-sort-ascending' : 'i-ph-sort-descending'" aria-hidden="true"></span>
-          </button>
-        </div>
-      </div>
     </template>
 
-    <template #actions>
-      <slot name="actions" />
-      <ViewToggle :view="view" card-value="monitor" @update:view="emit('update:view', $event)" />
+    <template #more>
+      <ListMoreMenu
+        :can-bulk="canBulk"
+        :bulk-mode="bulkMode"
+        :view="view"
+        card-value="monitor"
+        :sort="sortField"
+        :sort-options="sortOptions"
+        :sort-order="sortOrder"
+        :items="moreItems"
+        @toggle-bulk="emit('toggle-bulk')"
+        @update:view="emit('update:view', $event)"
+        @update:sort="emit('update:sortField', $event)"
+        @update:sort-order="emit('update:sortOrder', $event)"
+        @select="onMoreSelect"
+      />
     </template>
   </FilterToolbar>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import ViewToggle from './common/ViewToggle.vue'
+import ListMoreMenu from './common/ListMoreMenu.vue'
 import { useI18n } from '../i18n/index.js'
 import FilterToolbar from './base/FilterToolbar.vue'
 
 // Nodes list filters on the shared FilterToolbar: the search box stays
-// visible; status, mode, tag and sort live in the Filters popover (bottom
-// drawer on phones); active conditions show as removable chips. The owner
-// (useAgentFilters) keeps the state and the URL query.
+// visible; status, mode and tag live in the Filters popover (bottom drawer on
+// phones); bulk, view, sort and refresh live in the More menu. Active filters
+// and a non-default sort show as removable chips. The owner (useAgentFilters)
+// keeps the state and the URL query.
+const DEFAULT_SORT = { field: 'last_seen_at', order: 'desc' }
+
 const props = defineProps({
   view: { type: String, required: true },
   searchQuery: { type: String, default: '' },
@@ -88,12 +76,14 @@ const props = defineProps({
   sortField: { type: String, required: true },
   sortOrder: { type: String, required: true },
   availableTags: { type: Array, default: () => [] },
-  hasActiveFilters: { type: Boolean, default: false },
+  canBulk: { type: Boolean, default: false },
+  bulkMode: { type: Boolean, default: false },
+  refreshing: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
   'update:view', 'update:searchQuery', 'update:statusFilter', 'update:modeFilter', 'update:tagFilter',
-  'update:sortField', 'update:sortOrder', 'clear-filters', 'toggle-sort-order',
+  'update:sortField', 'update:sortOrder', 'clear-filters', 'toggle-bulk', 'refresh',
 ])
 
 const { t } = useI18n()
@@ -112,6 +102,7 @@ const statusOptions = computed(() => [
   { value: 'offline', label: t('agents.status.offline') },
   { value: 'failed', label: t('agents.status.failed') },
   { value: 'pending', label: t('agents.status.pending') },
+  { value: 'upgrade', label: t('agents.status.needsUpgrade') },
 ])
 
 const modeOptions = computed(() => [
@@ -141,12 +132,41 @@ const filterFields = computed(() => {
   return fields
 })
 
-const chips = computed(() => filterFields.value
+const filterChips = computed(() => filterFields.value
   .filter((field) => field.value)
   .map((field) => {
     const option = field.options.find((item) => item.value === field.value)
     return { key: field.key, label: `${field.label}: ${option?.label || field.value}` }
   }))
+
+const sortChip = computed(() => {
+  if (props.sortField === DEFAULT_SORT.field && props.sortOrder === DEFAULT_SORT.order) return null
+  const field = sortOptions.value.find((item) => item.value === props.sortField)?.label || props.sortField
+  const order = t(props.sortOrder === 'asc' ? 'ui.listMore.ascending' : 'ui.listMore.descending')
+  return { key: 'sort', label: `${t('agents.filter.sortLabel')}: ${field} · ${order}` }
+})
+const chips = computed(() => (sortChip.value ? [...filterChips.value, sortChip.value] : filterChips.value))
+
+const moreItems = computed(() => [{
+  id: 'refresh',
+  label: t(props.refreshing ? 'agents.page.refreshing' : 'agents.page.refreshTitle'),
+  icon: 'i-ph-arrow-clockwise',
+  disabled: props.refreshing,
+}])
+
+function onMoreSelect(id) {
+  if (id === 'refresh') emit('refresh')
+}
+
+function resetSort() {
+  emit('update:sortField', DEFAULT_SORT.field)
+  emit('update:sortOrder', DEFAULT_SORT.order)
+}
+
+function clearAll() {
+  if (sortChip.value) resetSort()
+  emit('clear-filters')
+}
 
 const CHIP_EVENTS = {
   status: 'update:statusFilter',
@@ -155,6 +175,7 @@ const CHIP_EVENTS = {
 }
 
 function removeChip(key) {
+  if (key === 'sort') return resetSort()
   const event = CHIP_EVENTS[key]
   if (event) emit(event, '')
 }
@@ -207,44 +228,6 @@ function removeChip(key) {
   background: var(--color-primary-50);
   color: var(--color-primary);
   font-weight: var(--font-medium);
-}
-
-.sort-control {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.sort-select {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.sort-order-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-  width: var(--control-height-md);
-  height: var(--control-height-md);
-  flex-shrink: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-  font-size: 1.125rem;
-}
-
-.sort-order-btn:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-primary);
-}
-
-.sort-order-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 @media (max-width: 640px), (pointer: coarse) {

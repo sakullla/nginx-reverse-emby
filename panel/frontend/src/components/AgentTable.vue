@@ -21,11 +21,10 @@
       <span v-else>{{ t('agents.table.colNode') }}</span>
       <span>{{ t('agents.table.colStatus') }}</span>
       <span>{{ t('agents.table.colServices') }}</span>
-      <span>{{ t('agents.table.colLastSeen') }}</span>
     </template>
 
     <li
-      v-for="{ agent, name, endpoint, lastSeen } in rows"
+      v-for="{ agent, name, endpoint, offline, lastSeen, services } in rows"
       :key="agent.id"
       class="agent-table__row resource-row"
       :class="{ 'is-selected': selectable && isSelected(agent) }"
@@ -58,6 +57,7 @@
         </span>
         <span class="agent-table__status">
           <AgentStatusBadge :agent="agent" />
+          <span v-if="offline" class="agent-table__time" :title="agent.last_seen_at || undefined" data-testid="agent-table-last-seen">{{ lastSeen }}</span>
           <span
             v-if="isAgentNeedsUpgrade(agent)"
             class="agent-table__upgrade"
@@ -65,29 +65,18 @@
             data-testid="agent-table-needs-upgrade"
           >{{ t('agents.status.needsUpgrade') }}</span>
         </span>
-        <span class="agent-table__services" data-testid="agent-table-services">
-          {{ t('agents.table.webShort', { count: getAgentWebServiceCount(agent) }) }} ·
-          {{ t('agents.table.portShort', { count: getAgentPortServiceCount(agent) }) }}
-        </span>
-        <span class="agent-table__time" :title="agent.last_seen_at || t('agents.card.neverReported')">
-          <span class="visually-hidden">{{ t('agents.table.colLastSeen') }} </span>{{ lastSeen }}
+        <span class="agent-table__services" :title="services.detail" data-testid="agent-table-services">
+          <span aria-hidden="true">{{ services.total }}<span class="agent-table__unit">{{ t('agents.table.servicesUnit') }}</span></span>
+          <span class="visually-hidden">{{ services.detail }}</span>
         </span>
       </component>
       <template v-if="showActions && !selectable">
         <BaseActionMenu
-          v-if="canDelete(agent)"
           :label="t('agents.table.actionsAria', { name })"
-          :items="actions"
+          :items="canDelete(agent) ? actions : localActions"
           data-testid="agent-row-actions"
           @select="item => $emit(item.id === 'edit' ? 'rename' : 'delete', agent)"
         />
-        <BaseIconButton
-          v-else
-          :title="t('agents.table.renameAria', { name })"
-          @click="$emit('rename', agent)"
-        >
-          <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-        </BaseIconButton>
       </template>
     </li>
   </ResourceList>
@@ -97,11 +86,11 @@
 import { computed } from 'vue'
 import AgentStatusBadge from './AgentStatusBadge.vue'
 import BaseActionMenu from './base/BaseActionMenu.vue'
-import BaseIconButton from './base/BaseIconButton.vue'
 import ResourceList from './base/ResourceList.vue'
-import { canDeleteAgent as canDelete, getAgentEndpointDisplay, timeAgoLong } from '../utils/agentHelpers.js'
+import { canDeleteAgent as canDelete, getAgentEndpointDisplay, getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
 import {
   getAgentPortServiceCount,
+  getAgentTotalServiceCount,
   getAgentWebServiceCount,
   isAgentNeedsUpgrade,
 } from './agent/agentUpgrade.js'
@@ -124,12 +113,27 @@ const rows = computed(() => props.agents.map(agent => ({
   agent,
   name: agent.name || agent.id || t('agents.page.unnamed'),
   endpoint: getAgentEndpointDisplay(agent),
-  lastSeen: timeAgoLong(agent.last_seen_at),
+  offline: getAgentStatus(agent) === 'offline',
+  lastSeen: lastSeenText(agent.last_seen_at),
+  services: {
+    total: getAgentTotalServiceCount(agent),
+    detail: t('agents.card.servicesSummary', {
+      web: getAgentWebServiceCount(agent),
+      port: getAgentPortServiceCount(agent),
+    }),
+  },
 })))
 const actions = computed(() => [
   { id: 'edit', label: t('agents.table.renameAction') },
   { id: 'delete', label: t('agents.table.deleteAction'), tone: 'danger' },
 ])
+
+const localActions = computed(() => actions.value.filter((item) => item.id === 'edit'))
+
+function lastSeenText(value) {
+  const time = timeAgoLong(value)
+  return time === '—' ? t('agents.card.neverReported') : t('agents.card.lastOnline', { time })
+}
 
 function isSelected(agent) {
   const key = String(agent.id)
@@ -141,12 +145,11 @@ function isSelected(agent) {
 <style scoped>
 .agent-table {
   container-type: inline-size;
-  --columns: minmax(0, 1.6fr) minmax(6rem, 0.8fr) minmax(9.5rem, 1fr) minmax(6rem, 0.75fr);
-  --gutter: var(--space-5);
+  --columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(5rem, 0.8fr);
   --action: 0px;
 }
 
-.agent-table--actions { --action: 2.5rem; }
+.agent-table--actions { --action: 2.25rem; }
 
 .agent-table :deep(.resource-list__header),
 .agent-table__content {
@@ -158,27 +161,24 @@ function isSelected(agent) {
   min-width: 0;
 }
 
-.agent-table :deep(.resource-list__header) {
-  padding-inline: var(--gutter) calc(var(--gutter) + var(--action));
-}
+.agent-table :deep(.resource-list__header) { padding-right: var(--action); }
 
 .agent-table__row {
   display: flex;
   align-items: center;
-  padding-right: var(--gutter);
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .agent-table__row > :last-child:not(.agent-table__content) {
   width: var(--action);
-  justify-content: center;
+  justify-content: flex-end;
 }
 
 .agent-table__content {
   flex: 1;
   background: transparent;
   border: 0;
-  padding: var(--space-3-5) 0 var(--space-3-5) var(--gutter);
+  padding: var(--space-2-5) 0;
   box-sizing: border-box;
   font: inherit;
   font-size: var(--text-sm);
@@ -193,49 +193,50 @@ label.agent-table__content,
 .agent-table__select-all { cursor: pointer; }
 label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 
+/* Same edge bleed as ResourceRow: text stays in line with the page title. */
 @media (hover: hover) {
-  .agent-table__row:hover { background: var(--color-bg-subtle); }
+  .agent-table__row:hover {
+    background: var(--color-bg-subtle);
+    box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
+  }
   button.agent-table__content:hover .agent-table__name { color: var(--color-primary); }
 }
 
-.agent-table__row.is-selected { background: var(--color-primary-50); }
-.agent-table__content:focus-visible { outline-offset: -3px; }
+.agent-table__row.is-selected {
+  background: var(--color-primary-50);
+  box-shadow: -0.5rem 0 0 var(--color-primary-50), 0.5rem 0 0 var(--color-primary-50);
+}
+.agent-table__content:focus-visible { outline-offset: 1px; }
 .agent-table__checkbox { width: 1rem; height: 1rem; margin: 0; accent-color: var(--color-primary); cursor: inherit; }
-.agent-table__select-all { display: flex; gap: var(--space-2); align-items: center; }
-.agent-table__content > .agent-table__checkbox { position: absolute; left: var(--gutter); }
+.agent-table__select-all { display: flex; gap: var(--space-3); align-items: center; }
+.agent-table__content > .agent-table__checkbox { position: absolute; left: 0; }
 .agent-table--bulk .agent-table__identity { padding-left: var(--space-7); }
 .agent-table__identity,
-.agent-table__status { display: grid; gap: 3px; min-width: 0; }
+.agent-table__status { display: grid; gap: 1px; min-width: 0; }
 .agent-table__name,
 .agent-table__endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-table__name { color: var(--color-text-primary); font-size: var(--text-base); font-weight: var(--font-semibold); }
 .agent-table__address { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; font-size: var(--text-xs); color: var(--color-text-tertiary); }
 .agent-table__address:empty { display: none; }
-.agent-table__local { white-space: nowrap; color: var(--color-text-muted); }
+.agent-table__local { white-space: nowrap; }
 .agent-table__endpoint { font-family: var(--font-mono); }
+.agent-table__time { color: var(--color-text-tertiary); font-size: var(--text-xs); }
 .agent-table__upgrade { color: var(--color-warning-text); font-size: var(--text-xs); }
-.agent-table__services,
-.agent-table__time { overflow-wrap: anywhere; }
-.agent-table__time { color: var(--color-text-tertiary); }
+.agent-table__unit { display: none; }
 
 @container (max-width: 39rem) {
-  .agent-table :deep(.resource-list__header) { display: none; }
-  .agent-table__row { padding-right: var(--space-1); }
+  .agent-table :deep(.resource-list__header:not(:has(label))) { display: none; }
+  .agent-table :deep(.resource-list__header > span) { display: none; }
   .agent-table__content {
-    --gutter: var(--space-3);
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-2);
-    padding-right: var(--space-1);
+    gap: 1px var(--space-3);
   }
-  .agent-table--bulk .agent-table__content {
-    padding-left: calc(var(--gutter) + var(--space-7));
-    padding-right: var(--space-3);
-  }
+  .agent-table--bulk .agent-table__content { padding-left: var(--space-7); }
   .agent-table--bulk .agent-table__identity { padding-left: 0; }
+  .agent-table__identity { grid-row: 1 / span 2; }
   .agent-table__status { justify-items: end; }
-  .agent-table__time { text-align: right; }
-  .agent-table__time,
-  .agent-table__services { font-size: var(--text-xs); color: var(--color-text-tertiary); }
+  .agent-table__services { grid-column: 2; text-align: right; font-size: var(--text-xs); color: var(--color-text-tertiary); }
+  .agent-table__unit { display: inline; margin-left: 0.25em; }
   .agent-table__row > :last-child:not(.agent-table__content) { min-height: 2.5rem; }
 }
 </style>

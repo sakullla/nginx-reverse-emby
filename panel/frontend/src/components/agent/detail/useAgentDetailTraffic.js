@@ -13,8 +13,6 @@ import {
 import { useUpdateAgent } from '../../../hooks/useAgents'
 import { messageStore } from '../../../stores/messages'
 import {
-  agentTrafficBytes,
-  formatBytes,
   formatQuota,
   normalizeTrafficPolicy,
   normalizeTrafficTrendPoints,
@@ -105,18 +103,6 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
   const hasQuota = computed(() => {
     const quota = summary.value.monthly_quota_bytes
     return !(quota == null || quota === '')
-  })
-
-  const usedDisplay = computed(() => (summaryLoading.value || summaryFailed.value ? '—' : formatBytes(agentTrafficBytes(summary.value))))
-
-  const remainingDisplay = computed(() => {
-    if (summaryLoading.value || summaryFailed.value) return '—'
-    if (!hasQuota.value) return t('agents.detail.traffic.unlimited')
-    if (summary.value.remaining_bytes != null && summary.value.remaining_bytes !== '') {
-      return formatBytes(summary.value.remaining_bytes)
-    }
-    const used = agentTrafficBytes(summary.value)
-    return formatBytes(Math.max(0, Number(summary.value.monthly_quota_bytes) - used))
   })
 
   const quotaHint = computed(() => {
@@ -304,9 +290,6 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
     granularity,
     granularityOptions,
     healthBadge,
-    usedDisplay,
-    remainingDisplay,
-    quotaHint,
     managementHint,
     managementTone,
     breakdownTabs,

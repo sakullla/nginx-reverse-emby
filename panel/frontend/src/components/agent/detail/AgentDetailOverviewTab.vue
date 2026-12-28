@@ -1,6 +1,12 @@
 <template>
   <div class="agent-overview" data-testid="detail-tab-overview">
     <SectionCard :title="t('agents.detail.overview.resourcesTitle')" heading-tag="h2" data-testid="detail-zone-overview">
+      <template #actions>
+        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-open-system" @click="$emit('open-tab', 'system')">
+          {{ t('agents.detail.overview.viewSystem') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
       <div class="agent-overview__resources" data-testid="detail-info-grid">
         <ErrorState
           v-if="metricsError"
@@ -48,7 +54,7 @@
       <template #actions>
         <BaseBadge v-if="traffic.healthBadge.tone === 'danger'" data-testid="traffic-health-badge" :tone="traffic.healthBadge.tone" size="sm">{{ traffic.healthBadge.label }}</BaseBadge>
         <span v-else-if="!traffic.summaryFailed" class="visually-hidden" data-testid="traffic-health-badge">{{ traffic.healthBadge.label }}</span>
-        <BaseButton variant="ghost" size="sm" data-testid="detail-overview-open-traffic" @click="$emit('open-tab', 'traffic')">
+        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-open-traffic" @click="$emit('open-tab', 'traffic')">
           {{ t('agents.detail.overview.viewTraffic') }}
           <span class="i-ph-arrow-right" aria-hidden="true"></span>
         </BaseButton>
@@ -66,33 +72,25 @@
         <TrafficSummaryCards
           v-else
           :summary="traffic.summary"
-          :direction="traffic.savedPolicy.direction"
           :network-metrics="networkMetrics"
           :loading="traffic.summaryLoading"
-          @open-analysis="$emit('open-tab', 'traffic', 'breakdown')"
-          @open-management="$emit('open-tab', 'traffic', 'policy')"
         />
       </div>
     </SectionCard>
 
     <SectionCard :title="t('agents.detail.overview.relatedTitle')" heading-tag="h2" data-testid="detail-related-counts">
-      <div class="agent-overview__counts">
-        <button
-          v-for="item in relatedCounts"
-          :key="item.key"
-          type="button"
-          class="agent-overview__count"
-          :data-testid="`detail-count-${item.key}`"
-          @click="$emit('open-tab', 'related', item.key)"
-        >
-          <span class="agent-overview__count-body">
-            <span class="agent-overview__count-value">{{ item.value }}</span>
-            <span class="agent-overview__count-label">{{ item.label }}</span>
-          </span>
-          <span v-if="item.hint" class="agent-overview__count-hint">{{ item.hint }}</span>
-          <span class="i-ph-caret-right agent-overview__arrow" aria-hidden="true"></span>
-        </button>
-      </div>
+      <template #actions>
+        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-open-related" @click="$emit('open-tab', 'related')">
+          {{ t('agents.detail.overview.viewRelated') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
+      <dl class="agent-overview__counts">
+        <div v-for="item in relatedCounts" :key="item.key" class="agent-overview__count" :data-testid="`detail-count-${item.key}`">
+          <dt>{{ item.label }}</dt>
+          <dd :title="item.hint || undefined">{{ item.value }}<span v-if="item.hint" class="visually-hidden"> {{ item.hint }}</span></dd>
+        </div>
+      </dl>
     </SectionCard>
   </div>
 </template>
@@ -151,78 +149,32 @@ const relatedCounts = computed(() => [
 
 <style scoped>
 .agent-overview {
-  --overview-gap: clamp(1.5rem, 3vw, 2rem);
   display: grid;
-  gap: var(--space-5);
-  background: var(--color-bg-surface);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
-  padding: clamp(1.25rem, 2.2vw, 1.5rem);
+  gap: var(--space-6);
   container-type: inline-size;
 }
 
-.agent-overview > :deep(.section-block) {
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 0;
-  gap: var(--space-3-5);
-}
-
-.agent-overview > :deep(.section-block + .section-block) {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--color-border-subtle);
-}
-
 .agent-overview :deep(.section-block__header) { align-items: center; }
+/* The arrow ends in line with the content edge. */
+.agent-overview__link { margin-right: calc(-1 * var(--space-2-5)); color: var(--color-text-secondary); }
 .agent-overview__resources,
 .agent-overview__counts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4) var(--overview-gap);
+  gap: var(--space-4) clamp(1.5rem, 3vw, 2rem);
+  margin: 0;
 }
 .agent-overview__span { grid-column: 1 / -1; }
 .agent-overview__offline {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
-.agent-overview__count {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-md);
-  color: var(--color-text-primary);
-  font: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.agent-overview__count-body {
-  display: flex;
-  flex-wrap: wrap;
-  flex-direction: row-reverse;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-.agent-overview__count-label { color: var(--color-text-secondary); }
-.agent-overview__count-value { font-size: var(--text-lg); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
-.agent-overview__count-hint { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.agent-overview__arrow { flex-shrink: 0; margin-left: auto; color: var(--color-text-tertiary); }
-.agent-overview__count:hover,
-.agent-overview__count:hover :is(.agent-overview__count-label, .agent-overview__arrow) { color: var(--color-primary); }
+.agent-overview__count { display: grid; gap: var(--space-1); min-width: 0; }
+.agent-overview__count dt { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.agent-overview__count dd { margin: 0; color: var(--color-text-primary); font-size: var(--text-xl); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
 
 @container (max-width: 46rem) {
-  .agent-overview__resources,
-  .agent-overview__counts { grid-template-columns: minmax(0, 1fr); }
-  .agent-overview__counts { gap: 0; }
-  .agent-overview__count-value { font-size: var(--text-base); }
-  .agent-overview__count-hint { margin-left: auto; }
-  .agent-overview__count-hint + .agent-overview__arrow { margin-left: 0; }
+  .agent-overview__resources { grid-template-columns: minmax(0, 1fr); }
+  .agent-overview__counts { gap: var(--space-3); }
 }
 </style>

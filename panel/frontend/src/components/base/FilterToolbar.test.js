@@ -103,6 +103,21 @@ describe('FilterToolbar', () => {
     expect(wrapper.find('[data-testid="filter-toolbar-panel"]').exists()).toBe(false)
   })
 
+  it('stays open while an option is picked from a field list rendered in body', async () => {
+    mountToolbar()
+    await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+    await flushPromises()
+    for (const className of ['resource-picker__panel', 'resource-picker__backdrop', 'base-select__list', 'base-combobox__popup']) {
+      const layer = document.createElement('div')
+      layer.className = className
+      const option = layer.appendChild(document.createElement('button'))
+      document.body.appendChild(layer)
+      option.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="filter-toolbar-panel"]').exists(), className).toBe(true)
+    }
+  })
+
   it('shows active conditions as removable chips with a count badge and clear-all', async () => {
     mountToolbar({ chips: [{ key: 'node', label: '节点：edge-1' }, { key: 'status', label: '状态：失败' }] })
     const trigger = wrapper.get('[data-testid="filter-toolbar-trigger"]')

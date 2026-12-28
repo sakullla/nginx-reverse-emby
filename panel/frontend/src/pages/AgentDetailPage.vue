@@ -3,12 +3,10 @@
   <div v-if="agent" class="agent-detail">
     <AgentDetailHeader
       :agent="agent"
-      :needs-upgrade="agentNeedsUpgrade"
       :sync-label="syncStatusLabel"
       :last-seen-text="lastSeenText"
       :ipv4="displayIPv4"
       :ipv6="displayIPv6"
-      :version="runningPackageVersion"
       :ddns-badge="ddnsBadge"
       :refreshing="refreshing"
       @refresh="refreshDetail"
@@ -74,7 +72,7 @@
         :certificate-count="certificates.length"
         :listener-count="relayListeners.length"
         @retry-metrics="retryAgentStats"
-        @open-tab="openTab"
+        @open-tab="setTab"
       />
       <AgentDetailRelatedTab
         v-else-if="activeTab === 'related'"
@@ -87,11 +85,9 @@
       <AgentDetailTrafficTab
         v-else-if="activeTab === 'traffic'"
         :key="agentId"
-        ref="trafficTabRef"
         :agent-id="String(agentId)"
         :local="agent.is_local"
         :traffic="traffic"
-        :metrics="agentMetricsData"
         :refresh-key="agentStatsRefreshKey"
       />
       <AgentDetailSystemTab
@@ -181,7 +177,7 @@
 
 <script setup>
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
@@ -380,7 +376,6 @@ const activeTab = computed({
   set: (value) => setTab(value),
 })
 const activeTabLabel = computed(() => tabs.value.find((tab) => tab.id === activeTab.value)?.label || '')
-const trafficTabRef = ref(null)
 
 watch(() => route.query?.tab, (value) => {
   requestedTab.value = normalizeTab(value)
@@ -393,17 +388,6 @@ function setTab(value) {
   if (next === 'overview') delete query.tab
   else query.tab = next
   if ((route.query?.tab || undefined) !== query.tab) router.replace?.({ query })
-}
-
-async function openTab(tab, section = '') {
-  setTab(tab)
-  if (!section) return
-  await nextTick()
-  if (tab === 'traffic') {
-    trafficTabRef.value?.scrollTo(section)
-  } else if (tab === 'related') {
-    document.getElementById(`detail-related-${section}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  }
 }
 
 // ---- Actions ----
@@ -481,9 +465,7 @@ async function saveDdns() {
 }
 
 .agent-detail__panel { min-width: 0; }
-.agent-detail__panel :deep([tabindex="-1"]),
-.agent-detail__panel :deep(.agent-traffic__management),
-.agent-detail__panel :deep([id^="detail-related-"]) { scroll-margin-top: 3.75rem; }
+.agent-detail__panel :deep(.agent-traffic__management) { scroll-margin-top: 3.75rem; }
 @media (max-width: 640px) {
   .agent-detail { gap: var(--space-3-5); }
 }

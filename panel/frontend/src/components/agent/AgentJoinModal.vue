@@ -9,33 +9,6 @@
     @update:model-value="onModalChange"
   >
     <div class="join-modal" data-testid="agents-join-body">
-      <ol class="join-rail" :aria-label="t('agents.join.railAria')" data-testid="agents-join-rail">
-        <li
-          v-for="(step, idx) in railSteps"
-          :key="step.id"
-          class="join-rail__step"
-          :class="{
-            'join-rail__step--active': activeRailIndex === idx,
-            'join-rail__step--done': activeRailIndex > idx,
-          }"
-        >
-          <span class="join-rail__num" aria-hidden="true">
-            <span v-if="activeRailIndex > idx" class="i-ph-check-bold"></span>
-            <template v-else>{{ idx + 1 }}</template>
-          </span>
-          <span class="join-rail__label">{{ step.label }}</span>
-        </li>
-      </ol>
-
-      <BeginnerTip
-        compact
-        tone="info"
-        icon="i-ph-shield-check"
-        :title="t('agents.join.outboundTipTitle')"
-        :description="t('agents.join.outboundTipDesc')"
-        data-testid="agents-join-outbound-tip"
-      />
-
       <div class="join-platforms" role="tablist" :aria-label="t('agents.join.platformLabel')">
         <button
           v-for="p in platforms"
@@ -61,7 +34,6 @@
         :title="t('agents.join.onlineSuccessTitle', { name: joinedNode.name || joinedNode.id })"
         data-testid="agents-join-online-success"
       >
-        <p class="join-callout-text">{{ t('agents.join.onlineSuccessDesc', { name: joinedNode.name || joinedNode.id }) }}</p>
         <template #actions>
           <BaseButton
             variant="primary"
@@ -82,32 +54,10 @@
         </template>
       </BaseCallout>
 
-      <!-- Live waiting banner after command is copied -->
-      <div
-        v-else-if="waitingForNode"
-        class="join-waiting"
-        role="status"
-        aria-live="polite"
-        data-testid="agents-join-waiting"
-      >
-        <span class="join-waiting__spinner" aria-hidden="true"></span>
-        <div class="join-waiting__copy">
-          <strong>{{ t('agents.join.waitingTitle') }}</strong>
-          <span>{{ t('agents.join.waitingDesc') }}</span>
-        </div>
-        <BaseButton variant="ghost" size="sm" data-testid="agents-join-stop-waiting" @click="stopWaiting">
-          {{ t('agents.join.stopWaiting') }}
-        </BaseButton>
-      </div>
-
       <section class="join-section">
-        <div class="join-section__head">
-          <h3 class="join-section__label">{{ t('agents.join.commandLabel') }}</h3>
-        </div>
         <div v-if="canCopy" class="join-command-wrap" data-testid="agents-join-command">
           <CommandSnippet
             :command="displayCommand"
-            :label="commandSnippetLabel"
             :prompt="platformPrompt"
             wrap
             @copied="onSnippetCopied"
@@ -125,43 +75,8 @@
         >
           <code class="join-command-line">{{ displayCommand }}</code>
         </div>
-        <p v-if="localBootstrap" class="join-section__hint">{{ t('agents.join.localBootstrapHint') }}</p>
-
-        <!-- Windows Firewall flag option -->
-        <label
-          v-if="selectedPlatform === 'windows'"
-          class="join-firewall-toggle"
-          data-testid="agents-join-windows-firewall"
-        >
-          <input
-            v-model="windowsConfigureFirewall"
-            type="checkbox"
-            class="join-token-card__checkbox"
-            data-testid="agents-join-windows-firewall-checkbox"
-          >
-          <span>
-            {{ windowsConfigureFirewall ? t('agents.join.firewallOptionAuto') : t('agents.join.firewallOptionSkip') }}
-          </span>
-        </label>
-      </section>
-
-      <section class="join-section join-token" :class="{ 'join-token--active': useOneTimeToken }">
-        <label class="join-token__toggle">
-          <input
-            class="join-token-card__checkbox"
-            type="checkbox"
-            :checked="useOneTimeToken"
-            data-testid="agents-join-one-time"
-            @change="onOneTimeToggle($event.target.checked)"
-          >
-          <span class="join-token__body">
-            <span class="join-token__title">
-              {{ t('agents.join.oneTimeTitle') }}
-              <BaseBadge tone="neutral" size="sm">{{ t('agents.join.oneTimeDefaultBadge') }}</BaseBadge>
-              <InfoTip :content="t('agents.join.oneTimeDesc')" />
-            </span>
-          </span>
-        </label>
+        <p v-if="selectedPlatform === 'windows'" class="join-section__hint" data-testid="agents-join-admin-hint">{{ t('agents.join.windowsAdminHint') }}</p>
+        <p v-if="localBootstrap" class="join-section__hint" data-testid="agents-join-local-hint">{{ t('agents.join.localBootstrapHint') }}</p>
         <div
           class="join-status"
           :class="`join-status--${statusTone}`"
@@ -180,39 +95,70 @@
             @click="createEnrollmentToken"
           >{{ tokenError ? t('agents.join.retryGenerate') : t('agents.join.regenerate') }}</BaseButton>
         </div>
+        <!-- Starts once the command is copied -->
+        <div
+          v-if="waitingForNode && !joinedNode"
+          class="join-status"
+          role="status"
+          aria-live="polite"
+          data-testid="agents-join-waiting"
+        >
+          <span class="join-waiting__spinner" aria-hidden="true"></span>
+          <span class="join-status__text">{{ t('agents.join.waitingTitle') }}</span>
+          <BaseButton variant="ghost" size="sm" class="join-status__action" data-testid="agents-join-stop-waiting" @click="stopWaiting">
+            {{ t('agents.join.stopWaiting') }}
+          </BaseButton>
+        </div>
       </section>
 
-      <section class="join-section">
-        <h3 class="join-section__label">{{ t('agents.join.stepsLabel') }}</h3>
-        <ol class="join-steps">
-          <li v-for="(step, index) in currentSteps" :key="step">
-            <span class="join-steps__index" aria-hidden="true">{{ index + 1 }}</span>
-            <span class="join-steps__text">{{ step }}</span>
-          </li>
-        </ol>
-      </section>
-
-      <!-- Windows Service vs Scheduled Task guidance -->
-      <BaseCallout
-        v-if="selectedPlatform === 'windows'"
-        tone="info"
-        compact
-        :title="t('agents.join.windowsModeCompareTitle')"
-        data-testid="agents-join-windows-modes"
-      >
-        <ul class="join-mode-list">
-          <li>{{ t('agents.join.windowsModeService') }}</li>
-          <li>{{ t('agents.join.windowsModeTask') }}</li>
-        </ul>
-      </BaseCallout>
-
-      <!-- Slow-network / air-gapped offline package guidance -->
-      <details class="join-offline" data-testid="agents-join-offline-guide">
-        <summary class="join-offline__summary">
-          <span class="i-ph-cloud-arrow-down" aria-hidden="true"></span>
-          <span>{{ t('agents.join.offlineGuideToggle') }}</span>
+      <details class="join-options" data-testid="agents-join-options">
+        <summary class="join-options__summary" data-testid="agents-join-options-toggle">
+          {{ t('agents.join.moreOptions') }}
+          <span class="i-ph-caret-down" aria-hidden="true"></span>
         </summary>
-        <p class="join-offline__body">{{ t('agents.join.offlineGuideBody') }}</p>
+        <div class="join-options__body">
+          <label class="join-option">
+            <input
+              class="join-token-card__checkbox"
+              type="checkbox"
+              :checked="useOneTimeToken"
+              data-testid="agents-join-one-time"
+              @change="onOneTimeToggle($event.target.checked)"
+            >
+            <span>
+              {{ t('agents.join.oneTimeTitle') }}
+              <span class="join-option__note">{{ t('agents.join.oneTimeDesc') }}</span>
+            </span>
+          </label>
+          <label v-if="selectedPlatform === 'windows'" class="join-option" data-testid="agents-join-windows-firewall">
+            <input
+              v-model="windowsConfigureFirewall"
+              type="checkbox"
+              class="join-token-card__checkbox"
+              data-testid="agents-join-windows-firewall-checkbox"
+            >
+            <span>
+              {{ t('agents.join.firewallOptionLabel') }}
+              <span class="join-option__note">{{ windowsConfigureFirewall ? t('agents.join.firewallOptionAuto') : t('agents.join.firewallOptionSkip') }}</span>
+            </span>
+          </label>
+
+          <section class="join-options__group">
+            <h3>{{ t('agents.join.stepsLabel') }}</h3>
+            <ol class="join-steps">
+              <li v-for="step in currentSteps" :key="step">{{ step }}</li>
+            </ol>
+            <p data-testid="agents-join-outbound-tip">{{ t('agents.join.outboundTipDesc') }}</p>
+            <ul v-if="selectedPlatform === 'windows'" data-testid="agents-join-windows-modes">
+              <li>{{ t('agents.join.windowsModeService') }}</li>
+              <li>{{ t('agents.join.windowsModeTask') }}</li>
+            </ul>
+          </section>
+          <section class="join-options__group" data-testid="agents-join-offline-guide">
+            <h3>{{ t('agents.join.offlineGuideToggle') }}</h3>
+            <p>{{ t('agents.join.offlineGuideBody') }}</p>
+          </section>
+        </div>
       </details>
     </div>
   </BaseModal>
@@ -239,13 +185,10 @@ import * as panelApi from '../../api'
 import { systemInfoQuery } from '../../hooks/useSystemInfo'
 import { createPkiEnrollmentToken } from '../../api/pki'
 import { messageStore } from '../../stores/messages'
-import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
-import BeginnerTip from '../base/BeginnerTip.vue'
 import CommandSnippet from '../base/CommandSnippet.vue'
-import InfoTip from '../base/InfoTip.vue'
 
 const POLL_NEW_NODE_MS = 3000
 
@@ -473,22 +416,6 @@ const displayCommand = computed(() => {
 const canCopy = computed(() => Boolean(activeToken.value))
 
 const platformPrompt = computed(() => (selectedPlatform.value === 'windows' ? 'PS>' : '$'))
-const commandSnippetLabel = computed(() => {
-  if (selectedPlatform.value === 'windows') return t('agents.join.snippetLabelWindows')
-  if (selectedPlatform.value === 'macos') return t('agents.join.snippetLabelMacos')
-  return t('agents.join.snippetLabelLinux')
-})
-const railSteps = computed(() => [
-  { id: 'platform', label: t('agents.join.railStep1') },
-  { id: 'command', label: t('agents.join.railStep2') },
-  { id: 'online', label: t('agents.join.railStep3') },
-])
-const activeRailIndex = computed(() => {
-  if (joinedNode.value) return 3
-  if (waitingForNode.value || copied.value) return 2
-  if (canCopy.value) return 1
-  return 0
-})
 
 const statusTone = computed(() => {
   if (useOneTimeToken.value) {
@@ -636,70 +563,6 @@ function onSnippetError(err) {
   min-width: 0;
 }
 
-.join-rail {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0 0 var(--space-3);
-  list-style: none;
-  border: 0;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent;
-}
-
-.join-rail__step {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.join-rail__num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.375rem;
-  height: 1.375rem;
-  flex-shrink: 0;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-}
-
-.join-rail__step--active {
-  color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
-}
-
-.join-rail__step--active .join-rail__num {
-  background: var(--color-primary-100);
-  color: var(--color-primary);
-}
-
-.join-rail__step--done {
-  color: var(--color-success-text, var(--color-success));
-}
-
-.join-rail__step--done .join-rail__num {
-  background: var(--color-success-soft);
-  color: var(--color-success-text, var(--color-success));
-}
-
-.join-rail__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .join-command-wrap {
   min-width: 0;
   max-width: 100%;
@@ -749,21 +612,6 @@ function onSnippetError(err) {
   box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
 }
 
-.join-callout-text {
-  margin: 0;
-  font-size: var(--text-sm);
-}
-
-.join-waiting {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3-5);
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-primary-50);
-}
-
 .join-waiting__spinner {
   flex-shrink: 0;
   width: 1rem;
@@ -774,43 +622,15 @@ function onSnippetError(err) {
   animation: join-spin 0.8s linear infinite;
 }
 
-.join-waiting__copy {
-  display: grid;
-  gap: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-.join-waiting__copy strong {
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-}
-
 .join-section {
   display: grid;
   gap: var(--space-2);
 }
 
-.join-section__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.join-section__label {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-}
-
 .join-section__hint {
   margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
 }
 
 .join-command-card {
@@ -838,55 +658,12 @@ function onSnippetError(err) {
   overflow-wrap: anywhere;
 }
 
-.join-firewall-toggle {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  cursor: pointer;
-}
-
-.join-token {
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--color-border-subtle);
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent;
-}
-
-.join-token--active {
-  background: transparent;
-}
-
-.join-token__toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  cursor: pointer;
-}
-
 .join-token-card__checkbox {
   width: 1rem;
   height: 1rem;
   margin: 0;
   flex-shrink: 0;
   accent-color: var(--color-primary);
-}
-
-.join-token__body {
-  display: grid;
-  min-width: 0;
-}
-
-.join-token__title {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
 }
 
 .join-status {
@@ -924,77 +701,62 @@ function onSnippetError(err) {
 .join-status--error { color: var(--color-danger-text, var(--color-danger)); }
 .join-status--error .join-status__dot { background: var(--color-danger); }
 
-.join-steps {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.join-steps li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2-5);
-}
-
-.join-steps__index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-}
-
-.join-steps__text {
+.join-options {
+  border-top: 1px solid var(--color-border-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.5;
 }
 
-.join-mode-list {
-  margin: 0;
-  padding-left: var(--space-4);
-  display: grid;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-
-.join-offline {
-  padding: var(--space-2-5) 0 0;
-  border: 0;
-  border-top: 1px solid var(--color-border-subtle);
-  border-radius: 0;
-  background: transparent;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-.join-offline__summary {
-  display: inline-flex;
+.join-options__summary {
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  color: var(--color-text-secondary);
+  width: fit-content;
+  padding-top: var(--space-3);
+  border-radius: var(--radius-sm);
   font-weight: var(--font-medium);
+  list-style: none;
   cursor: pointer;
 }
 
-.join-offline__summary:hover {
-  color: var(--color-text-primary);
+.join-options__summary::-webkit-details-marker { display: none; }
+.join-options__summary:hover { color: var(--color-text-primary); }
+.join-options[open] .join-options__summary > span { transform: rotate(180deg); }
+
+.join-options__body {
+  display: grid;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
 }
 
-.join-offline__body {
-  margin: var(--space-2) 0 0;
-  line-height: 1.55;
-  color: var(--color-text-tertiary);
+.join-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  color: var(--color-text-primary);
+  cursor: pointer;
 }
+
+.join-option > input { margin-top: 0.125rem; }
+.join-option__note { display: block; }
+
+.join-option__note,
+.join-options__group {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.join-options__group h3 {
+  margin: 0 0 var(--space-1);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
+
+.join-options__group p { margin: 0; }
+.join-options__group :is(ol, ul) { margin: 0; padding-left: var(--space-4-5); }
+.join-options__group :is(p, ul):not(h3 + *) { margin-top: var(--space-2); }
 
 @keyframes join-spin {
   to { transform: rotate(360deg); }
@@ -1003,18 +765,6 @@ function onSnippetError(err) {
 @media (prefers-reduced-motion: reduce) {
   .join-waiting__spinner {
     animation: none;
-  }
-}
-
-@media (max-width: 640px) {
-  .join-rail {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1-5);
-  }
-
-  .join-section__head {
-    flex-direction: column;
-    align-items: stretch;
   }
 }
 </style>

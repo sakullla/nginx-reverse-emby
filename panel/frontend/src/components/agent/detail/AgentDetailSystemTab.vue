@@ -322,7 +322,7 @@ function levelTone(value) {
 .agent-system {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: var(--space-6);
   min-width: 0;
   container-type: inline-size;
 }
@@ -371,11 +371,6 @@ function levelTone(value) {
 .agent-system__mono { min-width: 0; color: inherit; font-family: var(--font-mono); font-size: var(--text-xs); }
 .agent-system__copy { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
 
-.agent-system__more {
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border-subtle);
-}
-
 .agent-system__more > summary {
   display: flex;
   align-items: center;
@@ -385,7 +380,7 @@ function levelTone(value) {
   min-height: 2rem;
   cursor: pointer;
   font-size: var(--text-sm);
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
   list-style: none;
   overflow-wrap: anywhere;
 }

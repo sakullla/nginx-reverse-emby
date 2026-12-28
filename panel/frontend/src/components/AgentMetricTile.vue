@@ -2,7 +2,7 @@
   <div class="agent-metric-tile" :data-variant="variant" :data-display-mode="effectiveDisplayMode">
     <div v-if="hasNetwork || isRingMode" class="agent-metric-tile__header">
       <i v-if="icon" :class="[icon, 'agent-metric-tile__icon']" />
-      <span class="agent-metric-tile__label">{{ label }}</span>
+      <span class="agent-metric-tile__label" :class="{ 'visually-hidden': isCompact && hasNetwork }">{{ label }}</span>
     </div>
 
     <div v-if="hasNetwork" class="agent-metric-tile__network agent-metric-tile__network--stacked">
@@ -23,6 +23,7 @@
       class="agent-metric-tile__ring"
       data-testid="agent-metric-tile-metric-ring"
       :data-tone="safeTone"
+      :title="isCompact ? formattedDisplayValue : undefined"
     >
       <div class="agent-metric-tile__ring-visual">
         <svg class="agent-metric-tile__ring-svg" aria-hidden="true" viewBox="0 0 36 36">
@@ -52,7 +53,7 @@
           {{ ringPercentLabel }}
         </span>
       </div>
-      <div class="agent-metric-tile__ring-meta">
+      <div class="agent-metric-tile__ring-meta" :class="{ 'visually-hidden': isCompact }">
         <span
           class="agent-metric-tile__ring-value"
           data-testid="agent-metric-tile-ring-value"
@@ -103,6 +104,10 @@ const props = defineProps({
   networkDown: { type: [String, Number], default: null },
   networkUp: { type: [String, Number], default: null },
 })
+
+// Compact tiles show the percentage only; the amounts stay in the tooltip and
+// for screen readers.
+const isCompact = computed(() => props.variant === 'compact')
 
 const hasNetwork = computed(() => props.networkDown != null || props.networkUp != null)
 
@@ -322,22 +327,17 @@ const ringDashOffset = computed(() => {
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual { width: 3.25rem; height: 3.25rem; }
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-track { stroke: var(--color-border-subtle); }
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-percent { font-size: var(--text-xs); }
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-value {
-  overflow-wrap: anywhere;
-  font-weight: var(--font-medium);
-  font-variant-numeric: tabular-nums;
-}
-
 .agent-metric-tile[data-variant="compact"][data-display-mode='network'] {
   flex-direction: row;
-  justify-content: space-between;
-  gap: var(--space-2);
+  justify-content: center;
 }
+
+.agent-metric-tile[data-variant="compact"][data-display-mode='network'] .agent-metric-tile__header { padding: 0; }
 
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network {
   flex-flow: row wrap;
-  justify-content: flex-end;
-  gap: var(--space-1) var(--space-3);
+  justify-content: center;
+  gap: var(--space-1) var(--space-5);
 }
 
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-value {
@@ -345,10 +345,5 @@ const ringDashOffset = computed(() => {
   overflow-wrap: anywhere;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-}
-
-@container (max-width: 18rem) {
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network { column-gap: var(--space-1-5); }
-  .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-value { font-size: 0.6875rem; }
 }
 </style>

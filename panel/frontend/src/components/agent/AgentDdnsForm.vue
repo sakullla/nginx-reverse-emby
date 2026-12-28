@@ -1,55 +1,45 @@
 <template>
   <div class="agent-ddns-form">
     <!-- Current DDNS status summary -->
-    <div
-      class="agent-ddns-form__status"
-      :class="{ 'agent-ddns-form__status--empty': !hasStatusInfo }"
-      data-testid="agent-ddns-form-status"
-    >
-      <template v-if="hasStatusInfo">
-        <div class="agent-ddns-form__status-head">
-          <span class="agent-ddns-form__status-dot" :data-tone="statusBadge.tone" aria-hidden="true" />
-          <div class="agent-ddns-form__status-main">
-            <div class="agent-ddns-form__status-title-row">
-              <span class="agent-ddns-form__status-badge" data-testid="agent-ddns-form-status-badge">{{ statusBadge.label }}</span>
-              <span class="agent-ddns-form__status-domain" data-testid="agent-ddns-form-status-domain">{{ activeDomain || '—' }}</span>
-            </div>
-            <span v-if="lastSuccessText !== '—'" class="agent-ddns-form__status-updated" data-testid="agent-ddns-form-status-updated">
-              {{ t('agents.ddns.statusUpdated', { time: lastSuccessText }) }}
-            </span>
+    <div v-if="hasStatusInfo" class="agent-ddns-form__status" data-testid="agent-ddns-form-status">
+      <div class="agent-ddns-form__status-head">
+        <span class="agent-ddns-form__status-dot" :data-tone="statusBadge.tone" aria-hidden="true" />
+        <div class="agent-ddns-form__status-main">
+          <div class="agent-ddns-form__status-title-row">
+            <span class="agent-ddns-form__status-badge" data-testid="agent-ddns-form-status-badge">{{ statusBadge.label }}</span>
+            <span class="agent-ddns-form__status-domain" data-testid="agent-ddns-form-status-domain">{{ activeDomain || '—' }}</span>
           </div>
-        </div>
-        <div v-if="status?.last_resolved_ipv4 || status?.last_resolved_ipv6" class="agent-ddns-form__status-ips">
-          <span v-if="status?.last_resolved_ipv4" class="agent-ddns-form__status-ip" data-testid="agent-ddns-form-status-ipv4">
-            <span class="agent-ddns-form__status-ip-label">IPv4</span>
-            <span class="agent-ddns-form__status-ip-value">{{ status.last_resolved_ipv4 }}</span>
-          </span>
-          <span v-if="status?.last_resolved_ipv6" class="agent-ddns-form__status-ip" data-testid="agent-ddns-form-status-ipv6">
-            <span class="agent-ddns-form__status-ip-label">IPv6</span>
-            <span class="agent-ddns-form__status-ip-value">{{ status.last_resolved_ipv6 }}</span>
+          <span v-if="lastSuccessText !== '—'" class="agent-ddns-form__status-updated" data-testid="agent-ddns-form-status-updated">
+            {{ t('agents.ddns.statusUpdated', { time: lastSuccessText }) }}
           </span>
         </div>
-        <p v-if="status?.last_error" class="agent-ddns-form__status-error" data-testid="agent-ddns-form-status-error">{{ status.last_error }}</p>
-      </template>
-      <p v-else class="agent-ddns-form__status-empty" data-testid="agent-ddns-form-status-empty">
-        {{ t('agents.ddns.statusEmpty') }}
-      </p>
+      </div>
+      <div v-if="status?.last_resolved_ipv4 || status?.last_resolved_ipv6" class="agent-ddns-form__status-ips">
+        <span v-if="status?.last_resolved_ipv4" class="agent-ddns-form__status-ip" data-testid="agent-ddns-form-status-ipv4">
+          <span class="agent-ddns-form__status-ip-label">IPv4</span>
+          <span class="agent-ddns-form__status-ip-value">{{ status.last_resolved_ipv4 }}</span>
+        </span>
+        <span v-if="status?.last_resolved_ipv6" class="agent-ddns-form__status-ip" data-testid="agent-ddns-form-status-ipv6">
+          <span class="agent-ddns-form__status-ip-label">IPv6</span>
+          <span class="agent-ddns-form__status-ip-value">{{ status.last_resolved_ipv6 }}</span>
+        </span>
+      </div>
+      <p v-if="status?.last_error" class="agent-ddns-form__status-error" data-testid="agent-ddns-form-status-error">{{ status.last_error }}</p>
     </div>
 
     <section class="agent-ddns-form__panel">
       <!-- Master switch -->
       <label class="agent-ddns-form__switch">
-        <span class="agent-ddns-form__switch-copy">
-          <span class="agent-ddns-form__switch-label">{{ t('agents.ddns.enableLabel') }}</span>
-          <span class="agent-ddns-form__switch-hint">{{ t('agents.ddns.enableHint') }}</span>
-        </span>
+        <span class="agent-ddns-form__switch-label">{{ t('agents.ddns.enableLabel') }}</span>
         <input
           :checked="modelValue.enabled"
           class="agent-ddns-form__checkbox agent-ddns-form__checkbox--switch"
           type="checkbox"
+          :aria-describedby="`${uid}-enable`"
           data-testid="agent-ddns-form-enabled"
           @change="updateField('enabled', $event.target.checked)"
         >
+        <FieldHint class="agent-ddns-form__switch-hint" :id="`${uid}-enable`" :text="t('agents.ddns.enableHint')" :show="!modelValue.enabled && Boolean(modelValue.domain)" />
       </label>
 
       <fieldset class="agent-ddns-form__config" :disabled="!modelValue.enabled" data-testid="agent-ddns-form-config">
@@ -60,12 +50,11 @@
             class="agent-ddns-form__input agent-ddns-form__input--domains"
             rows="2"
             :placeholder="t('agents.ddns.domainPlaceholder')"
+            :aria-describedby="`${uid}-domain`"
             data-testid="agent-ddns-form-domain"
             @input="updateField('domain', $event.target.value)"
           ></textarea>
-          <span class="agent-ddns-form__help" data-testid="agent-ddns-form-domain-multiple">
-            {{ t('agents.ddns.domainMultipleHelp') }}
-          </span>
+          <FieldHint :id="`${uid}-domain`" :text="t('agents.ddns.domainMultipleHelp')" data-testid="agent-ddns-form-domain-multiple" />
           <span v-if="domainMissing" class="agent-ddns-form__hint" data-testid="agent-ddns-form-domain-required">
             {{ t('agents.ddns.domainRequired') }}
           </span>
@@ -76,22 +65,18 @@
             v-for="family in families"
             :key="family.key"
             class="agent-ddns-form__family"
-            :class="{ 'agent-ddns-form__family--active': modelValue[family.key].enabled }"
             :data-testid="`agent-ddns-form-family-${family.key}`"
           >
-            <div class="agent-ddns-form__family-head">
-              <label class="agent-ddns-form__check">
-                <input
-                  :checked="modelValue[family.key].enabled"
-                  class="agent-ddns-form__checkbox"
-                  type="checkbox"
-                  :data-testid="`agent-ddns-form-${family.key}-enabled`"
-                  @change="updateFamily(family.key, 'enabled', $event.target.checked)"
-                >
-                <span class="agent-ddns-form__check-label">{{ t('agents.ddns.familyExtract', { label: family.label }) }}</span>
-              </label>
-              <span class="agent-ddns-form__family-tag">{{ family.short }}</span>
-            </div>
+            <label class="agent-ddns-form__check">
+              <input
+                :checked="modelValue[family.key].enabled"
+                class="agent-ddns-form__checkbox"
+                type="checkbox"
+                :data-testid="`agent-ddns-form-${family.key}-enabled`"
+                @change="updateFamily(family.key, 'enabled', $event.target.checked)"
+              >
+              <span class="agent-ddns-form__check-label">{{ t('agents.ddns.familyExtract', { label: family.label }) }}</span>
+            </label>
             <div v-if="modelValue[family.key].enabled" class="agent-ddns-form__family-body">
               <div class="agent-ddns-form__field">
                 <label :for="`agent-ddns-source-${family.key}`" class="agent-ddns-form__label">{{ t('agents.ddns.sourceLabel') }}</label>
@@ -125,7 +110,6 @@
                 >{{ t('agents.ddns.interfaceRequired') }}</span>
               </label>
             </div>
-            <p v-else class="agent-ddns-form__family-idle">{{ t('agents.ddns.familyIdle') }}</p>
           </div>
         </div>
       </fieldset>
@@ -134,9 +118,9 @@
     <InlinePluginCapabilityCard
       data-test="ddns-plugin-capabilities"
       :title="t('agents.ddns.pluginTitle')"
-      :description="t('agents.ddns.pluginDesc')"
       :plugin-ids="DDNS_PLUGIN_IDS"
       compact
+      inline
     />
 
     <div class="agent-ddns-form__footer">
@@ -160,14 +144,16 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import { useI18n } from '../../i18n/index.js'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import FieldHint from '../base/FieldHint.vue'
 import InlinePluginCapabilityCard from '../plugins/InlinePluginCapabilityCard.vue'
 import { localizedDdnsStatusBadge } from './agentUpgrade.js'
 
 const { t, locale } = useI18n()
+const uid = `agent-ddns-${useId()}`
 
 const DDNS_PLUGIN_IDS = ['cloudflare-dns']
 
@@ -186,8 +172,8 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'save', 'cancel'])
 
 const families = [
-  { key: 'ipv4', label: 'IPv4', short: 'A' },
-  { key: 'ipv6', label: 'IPv6', short: 'AAAA' }
+  { key: 'ipv4', label: 'IPv4' },
+  { key: 'ipv6', label: 'IPv6' }
 ]
 
 const anyEnabled = computed(() => !!(props.modelValue.ipv4?.enabled || props.modelValue.ipv6?.enabled))
@@ -231,14 +217,6 @@ function familyInterfaceMissing(key) {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  padding: 0.75rem 0.875rem;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.agent-ddns-form__status--empty {
-  padding: 0.625rem 0.875rem;
 }
 
 .agent-ddns-form__status-head {
@@ -329,13 +307,6 @@ function familyInterfaceMissing(key) {
   word-break: break-all;
 }
 
-.agent-ddns-form__status-empty {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: 0.8125rem;
-  line-height: 1.45;
-}
-
 .agent-ddns-form__status-dot {
   display: inline-block;
   width: 0.5rem;
@@ -363,19 +334,13 @@ function familyInterfaceMissing(key) {
 .agent-ddns-form__switch {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.25rem 0.75rem;
   min-height: 2.5rem;
   padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--color-border-subtle);
   cursor: pointer;
-}
-
-.agent-ddns-form__switch-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  min-width: 0;
 }
 
 .agent-ddns-form__switch-label {
@@ -385,11 +350,7 @@ function familyInterfaceMissing(key) {
   line-height: 1.3;
 }
 
-.agent-ddns-form__switch-hint {
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  line-height: 1.35;
-}
+.agent-ddns-form__switch-hint { flex-basis: 100%; }
 
 .agent-ddns-form__config {
   display: flex;
@@ -430,7 +391,7 @@ function familyInterfaceMissing(key) {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -461,7 +422,7 @@ function familyInterfaceMissing(key) {
 .agent-ddns-form__families {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.625rem;
+  gap: 0.625rem 1.25rem;
 }
 
 .agent-ddns-form__family {
@@ -469,35 +430,6 @@ function familyInterfaceMissing(key) {
   flex-direction: column;
   gap: 0.55rem;
   min-width: 0;
-  padding: 0.7rem 0.75rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.agent-ddns-form__family--active {
-  border-color: var(--color-border-subtle);
-  background: var(--color-bg-surface);
-}
-
-.agent-ddns-form__family-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.agent-ddns-form__family-tag {
-  flex-shrink: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  letter-spacing: 0.03em;
-  line-height: 1.3;
 }
 
 .agent-ddns-form__check {
@@ -533,26 +465,11 @@ function familyInterfaceMissing(key) {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  padding-top: 0.45rem;
-  border-top: 1px solid color-mix(in srgb, var(--color-border-subtle) 90%, transparent);
-}
-
-.agent-ddns-form__family-idle {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  line-height: 1.35;
 }
 
 .agent-ddns-form__hint {
   margin: 0;
   color: var(--color-warning, #d97706);
-  font-size: 0.75rem;
-  line-height: 1.4;
-}
-
-.agent-ddns-form__help {
-  color: var(--color-text-muted);
   font-size: 0.75rem;
   line-height: 1.4;
 }
@@ -572,10 +489,6 @@ function familyInterfaceMissing(key) {
   .agent-ddns-form__families,
   .agent-ddns-form__status-ips {
     grid-template-columns: 1fr;
-  }
-
-  .agent-ddns-form__switch {
-    align-items: flex-start;
   }
 }
 </style>

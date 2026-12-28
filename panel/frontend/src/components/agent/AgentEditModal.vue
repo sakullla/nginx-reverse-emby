@@ -48,9 +48,7 @@
           :data-testid="`${testidPrefix}-download-relay`"
           :disabled="saving"
         />
-        <span :id="`${ids.download}-hint`" class="agent-edit__hint" role="status">
-          {{ downloadHint }}
-        </span>
+        <FieldHint :id="`${ids.download}-hint`" :text="downloadHint" :show="downloadRelayId > 0" role="status" />
       </div>
 
       <div v-if="!isLocal" class="agent-edit__field">
@@ -64,7 +62,7 @@
           :data-testid="`${testidPrefix}-outbound`"
           :placeholder="t('agents.edit.outboundPlaceholder')"
           :aria-invalid="errors.outbound_proxy_url ? 'true' : undefined"
-          :aria-describedby="errors.outbound_proxy_url ? `${ids.outbound}-error` : `${ids.outbound}-hint`"
+          :aria-describedby="errors.outbound_proxy_url ? `${ids.outbound}-hint ${ids.outbound}-error` : `${ids.outbound}-hint`"
           @input="errors.outbound_proxy_url = ''"
           @keyup.enter="confirm"
         />
@@ -75,7 +73,7 @@
         >
           {{ errors.outbound_proxy_url }}
         </FieldError>
-        <span v-else :id="`${ids.outbound}-hint`" class="agent-edit__hint">{{ t('agents.edit.outboundHint') }}</span>
+        <FieldHint :id="`${ids.outbound}-hint`" :text="t('agents.edit.outboundHint')" />
       </div>
 
       <div v-if="!isLocal" class="agent-edit__field">
@@ -151,6 +149,7 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
+import FieldHint from '../base/FieldHint.vue'
 import RelayListenerPicker from '../pickers/RelayListenerPicker.vue'
 import { validateOutboundProxyInput } from './agentEdit.js'
 
@@ -331,11 +330,6 @@ async function confirm() {
   font-family: var(--font-mono);
 }
 
-.agent-edit__hint {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
 .agent-edit__tags {
   display: flex;
   flex-wrap: wrap;
@@ -343,7 +337,7 @@ async function confirm() {
   gap: var(--space-1-5);
   min-height: var(--control-height-md);
   padding: var(--space-1) var(--space-2-5);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   box-sizing: border-box;

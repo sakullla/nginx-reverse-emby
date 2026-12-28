@@ -1,5 +1,5 @@
 // Capture scenario: nodes list (rows, cards, filters, bulk, join, edit,
-// upgrade guide, empty filter result) and node detail (header, More menu,
+// upgrade guide, empty filter result, More menu) and node detail (header menu,
 // the four tabs, DDNS and edit modals, needs-upgrade node).
 // Under NRE_CAPTURE_SCALE=large the remote and needs-upgrade nodes come from
 // the scale fleet of ../scale.mjs instead of the default fixture names.
@@ -37,6 +37,12 @@ async function closeFilters(page) {
     .waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
 }
 
+// Header menu of the node detail page.
+async function openDetailMenu(page) {
+  await page.locator('[data-testid="detail-action-more"] button').first().click()
+  await page.locator('[data-testid="detail-action-more"] [role="menu"]').waitFor({ timeout: 4000 })
+}
+
 async function openTab(page, name) {
   await page.getByRole('tab', { name }).first().click()
   await page.waitForTimeout(250)
@@ -46,12 +52,16 @@ export const steps = [
   {
     name: 'agents',
     order: 200,
-    async run({ page, desktop, L, capture, open, closeDialog, captureBulk }) {
+    async run({ page, desktop, L, capture, open, closeDialog, captureBulk, openListMore, closeListMore, chooseListMore }) {
       await open('/agents', L('节点管理', 'Nodes'))
       await page.locator('[data-testid="agent-table"]').waitFor({ timeout: 8000 })
       await capture('agents')
 
-      // Filters: status / mode / tag / sort in the popover (drawer on phones).
+      await openListMore()
+      await capture('agents-more')
+      await closeListMore()
+
+      // Filters: status / mode / tag in the popover (drawer on phones).
       await openFilters(page)
       await capture('agents-filter')
       await page.locator('[data-field-key="status"] button[data-value="offline"]').filter({ visible: true }).first().click()
@@ -67,34 +77,49 @@ export const steps = [
       await open('/agents?view=list', L('节点管理', 'Nodes'))
       await page.locator('[data-testid="agent-table"]').waitFor({ timeout: 8000 })
 
+      // A non-default sort stays visible as a chip.
+      await chooseListMore('sort-name')
+      await page.locator('[data-testid="filter-chip-sort"]').waitFor({ timeout: 4000 })
+      await capture('agents-sorted')
+      await page.locator('[data-testid="filter-chip-sort"] button').click()
+
       // Optional card view.
-      await page.getByTitle(L('卡片视图', 'Card View')).click()
+      await chooseListMore('view-monitor')
       await page.locator('[data-testid="agent-monitor-grid"]').waitFor({ timeout: 4000 })
       await capture('agents-cards')
-      await page.getByTitle(L('列表视图', 'List View')).click()
+      await chooseListMore('view-list')
       await page.locator('[data-testid="agent-table"]').waitFor({ timeout: 4000 })
 
       // Bulk selection with the floating action bar.
-      await captureBulk('agents-bulk', 'agents-bulk-toggle', '[data-testid="agent-table"] [data-testid="resource-row-select"]:enabled')
+      await captureBulk('agents-bulk', '', '[data-testid="agent-table"] [data-testid="resource-row-select"]:enabled')
 
       // Upgrade guide from the needs-upgrade notice.
-      const guideBtn = page.locator('[data-testid="agents-upgrade-guide-btn"]')
-      if (await guideBtn.isVisible().catch(() => false)) {
-        await guideBtn.click()
-        await page.getByRole('dialog').waitFor()
-        await capture('agents-upgrade-guide')
-        await closeDialog()
-      }
+      await page.locator('[data-testid="agents-upgrade-guide-btn"]').click()
+      await page.locator('[data-testid="agent-upgrade-guide-body"]').waitFor({ timeout: 4000 })
+      await capture('agents-upgrade-guide')
+      await closeDialog()
 
-      // Join node: command, one-time token and the Windows tab.
+      // Join node: command, one-time token, the Windows tab and more options.
       await page.locator('[data-testid="agents-join-btn"]').click()
       await page.locator('[data-testid="agents-join-body"]').waitFor({ timeout: 4000 })
       await page.locator('[data-testid="agents-join-status"]').filter({ hasNotText: L('正在创建', 'Creating') }).waitFor({ timeout: 4000 }).catch(() => {})
       await capture('agents-join')
-      if (desktop) {
-        await page.locator('[data-testid="agents-join-platform-windows"]').click()
-        await capture('agents-join-windows')
+      // The command must be copyable without scrolling on every platform.
+      for (const platform of ['linux', 'macos', 'windows']) {
+        await page.locator(`[data-testid="agents-join-platform-${platform}"]`).click()
+        const fits = await page.locator('[data-testid="command-snippet-copy"]').evaluate((el) => {
+          const body = el.closest('[data-testid="agents-join-body"]').getBoundingClientRect()
+          const button = el.getBoundingClientRect()
+          return { visible: button.top >= 0 && button.bottom <= window.innerHeight, bodyBottom: body.bottom, viewport: window.innerHeight }
+        })
+        if (!fits.visible || (desktop && fits.bodyBottom > fits.viewport)) {
+          throw new Error(`Join dialog needs scrolling on ${platform}: ${JSON.stringify(fits)}`)
+        }
       }
+      await capture('agents-join-windows')
+      await page.locator('[data-testid="agents-join-options-toggle"]').click()
+      await page.locator('[data-testid="agents-join-offline-guide"]').waitFor({ timeout: 4000 })
+      await capture('agents-join-options')
       await closeDialog()
 
       // Shared edit modal from a remote node row.
@@ -113,8 +138,7 @@ export const steps = [
       await page.locator('[data-testid="detail-tab-overview"]').waitFor({ timeout: 8000 })
       await capture('agent-detail')
 
-      await page.locator('[data-testid="detail-action-more"] button').first().click()
-      await page.locator('[data-testid="detail-action-more"] [role="menu"]').waitFor({ timeout: 4000 })
+      await openDetailMenu(page)
       await capture('agent-detail-more')
       await page.keyboard.press('Escape')
       await page.waitForTimeout(150)
@@ -127,8 +151,9 @@ export const steps = [
       await page.locator('[data-testid="detail-tab-traffic"]').waitFor({ timeout: 4000 })
       await capture('agent-detail-traffic')
       if (desktop) {
-        await page.locator('[data-testid="traffic-summary-open-management"]').click()
+        await page.locator('[data-testid="traffic-management-toggle"]').click()
         await page.locator('[data-testid="traffic-policy-card-quota"]').waitFor({ timeout: 4000 })
+        await page.locator('[data-testid="traffic-management-toggle"]').evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
         await capture('agent-detail-policy')
         await page.getByRole('button', { name: L('校准为指定值', 'Calibrate usage') }).click()
         await page.getByRole('dialog').waitFor({ timeout: 4000 })
@@ -141,7 +166,7 @@ export const steps = [
       await capture('agent-detail-system')
 
       // DDNS configuration from the More menu.
-      await page.locator('[data-testid="detail-action-more"] button').first().click()
+      await openDetailMenu(page)
       await page.locator('[data-menu-item="ddns"]').click()
       await page.locator('[data-testid="detail-ddns-modal-body"]').waitFor({ timeout: 4000 })
       await capture('agent-detail-ddns')
@@ -150,7 +175,9 @@ export const steps = [
       // Remote node: shared edit modal and the sync-failure callout.
       const targets = detailTargets(L)
       await open(targets.remote.path, targets.remote.ready)
-      await page.locator('[data-testid="detail-action-edit"]').click()
+      await capture('agent-detail-remote')
+      await openDetailMenu(page)
+      await page.locator('[data-menu-item="edit"]').click()
       await page.locator('[data-testid="detail-edit-modal-body"]').waitFor({ timeout: 4000 })
       await capture('agent-detail-edit')
       await closeDialog()

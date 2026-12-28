@@ -255,11 +255,20 @@ describe('AgentDdnsForm', () => {
     expect(wrapper.find('[data-testid="agent-ddns-form-status-error"]').exists()).toBe(false)
   })
 
-  it('collapses the status area to a single empty hint when nothing is configured', () => {
+  it('leaves the status area out when nothing is configured', () => {
     const wrapper = mountForm({ modelValue: defaultModel() })
-    expect(wrapper.find('[data-testid="agent-ddns-form-status-empty"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="agent-ddns-form-status-badge"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="agent-ddns-form-status-ipv4"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-ddns-form-status"]').exists()).toBe(false)
+  })
+
+  it('shows field explanations on focus and always links them to the control', async () => {
+    const wrapper = mountForm()
+    const domain = wrapper.get('[data-testid="agent-ddns-form-domain"]')
+    const hint = wrapper.get('[data-testid="agent-ddns-form-domain-multiple"]')
+    expect(hint.element.style.display).toBe('none')
+    expect(document.getElementById(domain.attributes('aria-describedby')).textContent).toContain('逗号或换行')
+    domain.element.focus()
+    await flushPromises()
+    expect(hint.element.style.display).toBe('')
   })
 
   it('shows the last error in the status area when present', () => {

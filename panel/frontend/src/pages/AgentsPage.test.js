@@ -3,7 +3,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { computed, nextTick, ref, unref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentsPage from './AgentsPage.vue'
-import { DOC_LINKS } from '../constants/docLinks'
+import AgentTable from '../components/AgentTable.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 const createPkiEnrollmentToken = vi.fn()
@@ -138,6 +138,13 @@ const EmptyStateStub = {
   template: '<div class="empty-state-stub"><slot name="icon" /><slot /><slot name="action" /></div>'
 }
 
+async function chooseMore(wrapper, entry) {
+  await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+  await nextTick()
+  await wrapper.get(`[data-testid="list-more-${entry}"]`).trigger('click')
+  await nextTick()
+}
+
 async function setSearch(wrapper, value) {
   const bar = wrapper.findComponent({ name: 'AgentFilterBar' })
   bar.vm.$emit('update:searchQuery', value)
@@ -158,15 +165,15 @@ describe('AgentsPage header, join and states', () => {
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   })
 
-  it('links the page header to the nodes documentation', () => {
+  it('keeps the page header to the title and the join action', () => {
+    agentsData.value = [{ id: 'edge-1', name: 'Edge', status: 'online' }]
     const wrapper = mount(AgentsPage, {
       global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentJoinModal: true, AgentEditModal: true } }
     })
 
-    const link = wrapper.get('a.agents-page__docs-link')
-    expect(link.attributes('href')).toBe(DOC_LINKS.agents)
-    expect(link.attributes('target')).toBe('_blank')
-    expect(link.attributes('rel')).toBe('noopener')
+    const header = wrapper.get('.page-header')
+    expect(header.findAll('a, button').map((item) => item.attributes('data-testid'))).toEqual(['agents-join-btn'])
+    expect(header.find('.page-header__description').exists()).toBe(false)
   })
 
   it('opens and closes the shared join modal from the header', async () => {
@@ -277,13 +284,13 @@ describe('AgentsPage header, join and states', () => {
     expect(localStorage.getItem('agent-list-view')).toBe('monitor')
   })
 
-  it('triggers a manual refresh from the header', async () => {
+  it('triggers a manual refresh from the More menu', async () => {
     agentsData.value = [{ id: 'edge-1', status: 'online' }]
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub, EmptyState: EmptyStateStub, PageHeader: false } }
+      global: { stubs: { BaseModal: BaseModalStub, AgentFilterBar: false, FilterToolbar: false, ListMoreMenu: false, teleport: true } }
     })
 
-    await wrapper.find('[data-testid="agents-refresh"]').trigger('click')
+    await chooseMore(wrapper, 'item-refresh')
     expect(refetchAgents).toHaveBeenCalledTimes(1)
   })
 })
@@ -683,6 +690,7 @@ describe('AgentsPage bulk actions', () => {
     const wrapper = mount(AgentsPage, {
       global: {
         stubs: {
+          teleport: true,
           OperationStatusList: true,
           BaseModal: BaseModalStub,
           ConfirmDialog: true,
@@ -702,7 +710,7 @@ describe('AgentsPage bulk actions', () => {
 
     expect(wrapper.find('[data-testid="agents-push-config"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="agents-bulk-toggle"]').trigger('click')
+    await chooseMore(wrapper, 'bulk')
     expect(wrapper.get('[data-testid="agent-row-local"] input').element.disabled).toBe(true)
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
@@ -734,7 +742,9 @@ describe('AgentsPage bulk actions', () => {
       global: { stubs: { OperationStatusList: true, BaseModal: BaseModalStub, teleport: true } }
     })
     await flushPromises()
-    expect(wrapper.find('[data-testid="agent-row-local"] [data-testid="agent-row-actions"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="agent-row-local"] [data-testid="agent-row-actions"] button').trigger('click')
+    expect(wrapper.findAll('[role="menuitem"]').map((item) => item.text())).toEqual(['编辑节点'])
+    await wrapper.get('[data-testid="agent-row-local"] [data-testid="agent-row-actions"] button').trigger('click')
     await wrapper.get('[data-testid="agent-row-edge-1"] [data-testid="agent-row-actions"] button').trigger('click')
     await wrapper.get('[data-testid="base-action-menu-item-delete"]').trigger('click')
     const confirm = wrapper.get('.delete-dialog__btn--confirm')
@@ -786,7 +796,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     ])
   })
 
-  it('displays services_count in subtitle and table, and shows needs_upgrade banner with upgrade guide', async () => {
+  it('announces the node counts and links the needs_upgrade notice to the upgrade guide', async () => {
     routeQuery = { view: 'monitor' }
     const wrapper = mount(AgentsPage, {
       global: {
@@ -805,13 +815,11 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
 
     const subtitle = wrapper.get('[data-testid="agents-subtitle"]').text()
     expect(subtitle).toContain('2 个节点 · 2 在线')
-    expect(subtitle).toContain('1 需升级')
     // The banner names come from one status=upgrade page.
     expect(pageCalls.some((call) => call.status === 'upgrade')).toBe(true)
 
-    const banner = wrapper.get('[data-testid="agents-upgrade-banner"]')
-    expect(banner.text()).toContain('1 个节点需要升级')
-    expect(banner.text()).toContain('HK Legacy')
+    expect(wrapper.get('[data-testid="agents-upgrade-guide-btn"]').text()).toContain('1 个节点需要升级')
+    expect(wrapper.get('[data-testid="agents-upgrade-banner-nodes"]').text()).toContain('HK Legacy')
 
     expect(wrapper.find('[data-testid="monitor-card-needs-upgrade"]').exists()).toBe(true)
 
@@ -820,6 +828,21 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('HK Legacy')
     expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('0.9.4')
+  })
+
+  it('keeps the upgrade guide reachable while the list is filtered by needs-upgrade', async () => {
+    routeQuery = { status: 'upgrade' }
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { OperationStatusList: true, BaseModal: true } }
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('需升级')
+    expect(wrapper.findAll('.agent-table__row')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="agents-upgrade-guide-btn"]').exists()).toBe(true)
+
+    wrapper.findComponent({ name: 'AgentFilterBar' }).vm.$emit('update:statusFilter', 'offline')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agents-upgrade-guide-btn"]').exists()).toBe(false)
   })
 
   it('shows services_count and needs_upgrade badge in AgentTable list view', async () => {
@@ -838,6 +861,46 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     const servicesCells = wrapper.findAll('[data-testid="agent-table-services"]').map((cell) => cell.text())
     expect(servicesCells.some((text) => text.includes('5 网站') && text.includes('2 端口'))).toBe(true)
     expect(servicesCells.some((text) => text.includes('3 网站') && text.includes('1 端口'))).toBe(true)
+  })
+})
+
+describe('AgentTable rows', () => {
+  function mountTable(agent) {
+    return mount(AgentTable, { props: { agents: [{ id: 'edge-1', name: 'edge-1', status: 'online', ...agent }] } })
+  }
+
+  it('shows the last activity only for offline nodes', () => {
+    const lastSeen = new Date(Date.now() - 3 * 3600 * 1000).toISOString()
+    expect(mountTable({ last_seen_at: lastSeen }).find('[data-testid="agent-table-last-seen"]').exists()).toBe(false)
+    expect(mountTable({ status: 'offline', last_seen_at: lastSeen }).get('[data-testid="agent-table-last-seen"]').text()).toBe('最后在线 3 小时前')
+    expect(mountTable({ status: 'offline' }).get('[data-testid="agent-table-last-seen"]').text()).toBe('从未上报')
+  })
+
+  it('shows the service total and keeps the split for screen readers and the tooltip', () => {
+    const cell = mountTable({ services_count: { web: 5, port: 2 } }).get('[data-testid="agent-table-services"]')
+    expect(cell.get('[aria-hidden="true"]').text()).toMatch(/^7/)
+    expect(cell.attributes('title')).toBe('5 网站 · 2 端口')
+    expect(cell.get('.visually-hidden').text()).toBe('5 网站 · 2 端口')
+  })
+
+  it('prefers the DDNS domain over the agent URL and leaves the DDNS status out', () => {
+    const wrapper = mountTable({
+      agent_url: 'http://192.0.2.115:8080',
+      ddns_domain: 'nosla-sjc.example.com',
+      last_seen_ip: '192.0.2.115',
+      ddns_status: { status: 'idle' }
+    })
+    expect(wrapper.get('.agent-table__endpoint').text()).toBe('nosla-sjc.example.com')
+    expect(wrapper.text()).not.toContain('待解析')
+    expect(mountTable({ last_seen_ip: '203.0.113.10' }).get('.agent-table__endpoint').text()).toBe('203.0.113.10')
+  })
+
+  it('collapses several DDNS domains to the first one and a count, with the full list in the tooltip', () => {
+    const address = mountTable({ ddns_domain: '*.dmit.sakullla.cyou, sub.sakullla.cyou' }).get('.agent-table__address')
+    expect(address.get('.agent-table__endpoint').text()).toBe('*.dmit.sakullla.cyou')
+    expect(address.text()).toContain('+1')
+    expect(address.attributes('title')).toBe('*.dmit.sakullla.cyou, sub.sakullla.cyou')
+    expect(mountTable({ ddns_domain: 'edge.example.com' }).get('.agent-table__address').text()).toBe('edge.example.com')
   })
 })
 

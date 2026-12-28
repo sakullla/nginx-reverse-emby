@@ -15,9 +15,9 @@
     </div>
     <div class="traffic-breakdown__table-header">
       <span class="traffic-breakdown__th traffic-breakdown__th--name">{{ t('overview.traffic.breakdown.name') }}</span>
-      <span class="traffic-breakdown__th traffic-breakdown__th--usage traffic-breakdown__th--sortable" @click="setSort('accounted_bytes')">
+      <button type="button" class="traffic-breakdown__th traffic-breakdown__th--usage traffic-breakdown__th--sortable" @click="setSort('accounted_bytes')">
         {{ t('overview.traffic.breakdown.usage') }} {{ sortIcon('accounted_bytes') }}
-      </span>
+      </button>
       <span class="traffic-breakdown__th traffic-breakdown__th--share">{{ t('overview.traffic.breakdown.share') }}</span>
       <span class="traffic-breakdown__th traffic-breakdown__th--io">{{ t('overview.traffic.breakdown.io') }}</span>
     </div>
@@ -215,7 +215,7 @@ function rowPercentWidth(row) {
 </script>
 
 <style scoped>
-.traffic-breakdown { display: flex; flex-direction: column; gap: 0.45rem; }
+.traffic-breakdown { display: flex; flex-direction: column; }
 .traffic-breakdown__tabs {
   display: flex;
   gap: 0.3rem;
@@ -250,15 +250,14 @@ function rowPercentWidth(row) {
 .traffic-breakdown__tab--active .traffic-breakdown__tab-count { color: var(--color-primary); }
 .traffic-breakdown__table-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(5.5rem, 0.7fr) minmax(7rem, 1fr) minmax(7.5rem, 0.9fr);
+  grid-template-columns: minmax(0, 1.4fr) minmax(5.5rem, 0.5fr) minmax(7rem, 0.9fr) minmax(13rem, 0.9fr);
   gap: 0.85rem;
   align-items: center;
-  padding: 0.45rem 0.7rem;
-  font-size: 0.75rem;
-  color: var(--color-text-tertiary);
-  font-weight: 600;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-border-default) 85%, transparent);
-  letter-spacing: 0.01em;
+  padding: 0.45rem 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-weight: var(--font-medium);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 .traffic-breakdown__th--sortable {
   cursor: pointer;
@@ -268,31 +267,35 @@ function rowPercentWidth(row) {
   justify-content: flex-end;
   gap: 0.2rem;
   border-radius: var(--radius-sm, 4px);
-  padding: 0.1rem 0.2rem;
-  margin-right: -0.2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   transition: color 0.15s, background 0.15s;
 }
 .traffic-breakdown__th--sortable:hover {
   color: var(--color-text-primary);
-  background: color-mix(in srgb, var(--color-bg-hover) 80%, transparent);
 }
+.traffic-breakdown__th--sortable:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .traffic-breakdown__th--usage,
 .traffic-breakdown__th--share { text-align: right; }
 .traffic-breakdown__th--io { text-align: right; font-weight: 500; color: var(--color-text-muted); }
 .traffic-breakdown__row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(5.5rem, 0.7fr) minmax(7rem, 1fr) minmax(7.5rem, 0.9fr);
+  grid-template-columns: minmax(0, 1.4fr) minmax(5.5rem, 0.5fr) minmax(7rem, 0.9fr) minmax(13rem, 0.9fr);
   gap: 0.85rem;
   align-items: center;
-  padding: 0.65rem 0.7rem;
+  padding: 0.7rem 0;
   background: transparent;
   border-bottom: 1px solid var(--color-border-subtle);
   font-size: var(--text-sm);
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 .traffic-breakdown__row--clickable { cursor: pointer; }
 .traffic-breakdown__row--clickable:hover {
   background: var(--color-bg-subtle);
+  box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
 }
 .traffic-breakdown__row--clickable:focus-visible {
   outline: none;
@@ -308,30 +311,31 @@ function rowPercentWidth(row) {
 }
 .traffic-breakdown__value {
   color: var(--color-text-primary);
-  font-weight: 700;
+  font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: right;
 }
 .traffic-breakdown__share {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.25rem;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 0.6rem;
   min-width: 0;
 }
 .traffic-breakdown__percent {
   color: var(--color-text-secondary);
   font-size: 0.75rem;
-  font-weight: 600;
+  flex-shrink: 0;
+  min-width: 2rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
   line-height: 1.1;
 }
 .traffic-breakdown__share-track {
-  width: 100%;
-  height: 0.35rem;
+  flex: 1;
+  height: 0.25rem;
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
   overflow: hidden;
@@ -339,15 +343,15 @@ function rowPercentWidth(row) {
 .traffic-breakdown__share-bar {
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--color-primary-200, var(--color-primary-100)), var(--color-primary));
+  background: var(--color-primary);
   min-width: 0;
   transition: width 0.2s ease;
 }
 .traffic-breakdown__io {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.1rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-items: end;
+  gap: 0.75rem;
   min-width: 0;
 }
 .traffic-breakdown__io-pair {
@@ -359,8 +363,6 @@ function rowPercentWidth(row) {
 .traffic-breakdown__io-label {
   color: var(--color-text-muted);
   font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
 }
 .traffic-breakdown__io-value {
   color: var(--color-text-tertiary);
@@ -369,13 +371,10 @@ function rowPercentWidth(row) {
   font-variant-numeric: tabular-nums;
 }
 .traffic-breakdown__empty {
-  text-align: center;
-  color: var(--color-text-muted);
-  padding: 1.75rem 1rem;
-  font-size: 0.875rem;
-  margin: 0.15rem 0 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+  padding: 0.7rem 0;
+  font-size: var(--text-sm);
+  margin: 0;
 }
 .traffic-breakdown__pagination {
   display: flex;
@@ -383,7 +382,7 @@ function rowPercentWidth(row) {
   justify-content: flex-end;
   gap: 0.45rem;
   margin-top: 0.15rem;
-  padding: 0.55rem 0.7rem 0.15rem;
+  padding: 0.55rem 0 0;
   font-size: var(--text-sm);
 }
 .traffic-breakdown__page-btn {
@@ -426,13 +425,10 @@ function rowPercentWidth(row) {
   .traffic-breakdown__share {
     grid-column: 1 / -1;
   }
-  .traffic-breakdown__percent { text-align: left; }
   .traffic-breakdown__io {
     grid-column: 1 / -1;
-    flex-direction: row;
+    display: flex;
     flex-wrap: wrap;
-    justify-content: flex-start;
-    gap: 0.65rem;
   }
 }
 </style>

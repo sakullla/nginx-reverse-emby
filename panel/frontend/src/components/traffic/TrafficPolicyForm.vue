@@ -74,16 +74,16 @@
             {{ t('agents.trafficTools.policy.hourlyRetention') }}
             <span class="traffic-policy-form__unit-tag">{{ t('agents.trafficTools.policy.unitDays') }}</span>
           </span>
-          <input :value="modelValue.hourly_retention_days" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('hourly_retention_days', $event.target.valueAsNumber)">
-          <span class="traffic-policy-form__hint">{{ formatRetentionHint(modelValue.hourly_retention_days, 'days') }}</span>
+          <input :value="modelValue.hourly_retention_days" :aria-describedby="`${ids.retention}-hourly_retention_days`" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('hourly_retention_days', $event.target.valueAsNumber)">
+          <FieldHint :id="`${ids.retention}-hourly_retention_days`" :text="formatRetentionHint(modelValue.hourly_retention_days, 'days')" />
         </label>
         <label class="traffic-policy-form__field">
           <span class="traffic-policy-form__label">
             {{ t('agents.trafficTools.policy.dailyRetention') }}
             <span class="traffic-policy-form__unit-tag">{{ t('agents.trafficTools.policy.unitMonths') }}</span>
           </span>
-          <input :value="modelValue.daily_retention_months" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('daily_retention_months', $event.target.valueAsNumber)">
-          <span class="traffic-policy-form__hint">{{ formatRetentionHint(modelValue.daily_retention_months, 'months') }}</span>
+          <input :value="modelValue.daily_retention_months" :aria-describedby="`${ids.retention}-daily_retention_months`" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('daily_retention_months', $event.target.valueAsNumber)">
+          <FieldHint :id="`${ids.retention}-daily_retention_months`" :text="formatRetentionHint(modelValue.daily_retention_months, 'months')" />
         </label>
         <label class="traffic-policy-form__field">
           <span class="traffic-policy-form__label">
@@ -93,13 +93,14 @@
           <input
             :disabled="saving"
             :value="modelValue.monthly_retention_months"
+            :aria-describedby="`${ids.retention}-monthly_retention_months`"
             class="input-base traffic-policy-form__input"
             type="number"
             min="1"
             :placeholder="t('agents.trafficTools.policy.monthlyRetentionPlaceholder')"
             @input="updateField('monthly_retention_months', $event.target.value)"
           >
-          <span class="traffic-policy-form__hint">{{ formatRetentionHint(modelValue.monthly_retention_months, 'months', t('agents.trafficTools.forever')) }}</span>
+          <FieldHint :id="`${ids.retention}-monthly_retention_months`" :text="formatRetentionHint(modelValue.monthly_retention_months, 'months', t('agents.trafficTools.forever'))" />
         </label>
       </div>
     </section>
@@ -132,6 +133,7 @@
 import { computed, useId } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import FieldHint from '../base/FieldHint.vue'
 import { formatRetentionHint } from '../../utils/trafficStats.js'
 import { useI18n } from '../../i18n/index.js'
 
@@ -154,6 +156,7 @@ const uid = useId()
 const ids = {
   quota: `traffic-policy-quota-${uid}`,
   cycle: `traffic-policy-cycle-${uid}`,
+  retention: `traffic-policy-retention-${uid}`,
 }
 
 const quotaUnits = [
@@ -237,11 +240,6 @@ function updateField(key, value) {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-}
-
-.traffic-policy-form__hint {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
 }
 
 .traffic-policy-form__quota {

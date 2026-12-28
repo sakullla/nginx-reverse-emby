@@ -35,6 +35,18 @@ async function openPanel(w) {
   return document.body.querySelector('[data-testid="filter-toolbar-panel"]')
 }
 
+async function openMore(w) {
+  await w.get('[data-testid="list-more-trigger"]').trigger('click')
+  await nextTick()
+  return document.body.querySelector('[data-testid="list-more-panel"]')
+}
+
+async function chooseMore(w, entry) {
+  const panel = await openMore(w)
+  panel.querySelector(`[data-testid="list-more-${entry}"]`).click()
+  await nextTick()
+}
+
 function fieldButton(panel, key, value) {
   return panel.querySelector(`[data-field-key="${key}"] button[data-value="${value}"]`)
 }
@@ -100,42 +112,70 @@ describe('AgentFilterBar', () => {
     expect(panel.querySelector('[data-field-key="status"]')).not.toBeNull()
   })
 
-  it('keeps sort field, sort direction and view toggle controls', async () => {
-    const w = mountBar()
+  it('offers the needs-upgrade status so links from the overview read as a filter', async () => {
+    const w = mountBar({ statusFilter: 'upgrade' })
+    expect(w.get('[data-testid="filter-chip-status"]').text()).toContain('状态: 需升级')
     const panel = await openPanel(w)
+    expect(fieldButton(panel, 'status', 'upgrade').getAttribute('aria-pressed')).toBe('true')
+  })
 
-    fieldButton(panel, 'sort', 'name').click()
+  it('keeps the toolbar to search, filters and more', () => {
+    const w = mountBar({ canBulk: true })
+    expect(w.findAll('button').map((button) => button.attributes('data-testid'))).toEqual(['filter-toolbar-trigger', 'list-more-trigger'])
+  })
+
+  it('switches sort field, sort direction and view from the More menu', async () => {
+    const w = mountBar()
+    await chooseMore(w, 'sort-name')
     expect(w.emitted('update:sortField')?.at(-1)).toEqual(['name'])
+    await chooseMore(w, 'order-asc')
+    expect(w.emitted('update:sortOrder')?.at(-1)).toEqual(['asc'])
 
-    panel.querySelector('.sort-order-btn').click()
-    expect(w.emitted('toggle-sort-order')).toHaveLength(1)
-
-    await w.get('button[aria-label="列表视图"]').trigger('click')
+    await chooseMore(w, 'view-list')
     expect(w.emitted('update:view')?.at(-1)).toEqual(['list'])
-    await w.get('button[aria-label="卡片视图"]').trigger('click')
+    await w.setProps({ view: 'list' })
+    await chooseMore(w, 'view-monitor')
     expect(w.emitted('update:view')?.at(-1)).toEqual(['monitor'])
   })
 
   it('offers service-count sort options instead of legacy rule counts', async () => {
     const w = mountBar()
-    const panel = await openPanel(w)
-
-    fieldButton(panel, 'sort', 'services_count').click()
-    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['services_count'])
-    fieldButton(panel, 'sort', 'web_services_count').click()
-    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['web_services_count'])
-    fieldButton(panel, 'sort', 'port_services_count').click()
-    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['port_services_count'])
-    expect(fieldButton(panel, 'sort', 'http_rules_count')).toBeNull()
+    const panel = await openMore(w)
+    expect([...panel.querySelectorAll('[data-testid^="list-more-sort-"]')].map((item) => item.dataset.testid.replace('list-more-sort-', '')))
+      .toEqual(['last_seen_at', 'name', 'services_count', 'web_services_count', 'port_services_count'])
   })
 
-  it('renders an extra actions slot next to the view toggle', () => {
-    wrapper = mount(AgentFilterBar, {
-      props: baseProps,
-      slots: { actions: '<button data-testid="extra-action">bulk</button>' },
-      attachTo: document.body
-    })
-    expect(wrapper.find('[data-testid="extra-action"]').exists()).toBe(true)
+  it('shows a non-default sort as a chip without counting it as a filter', async () => {
+    const w = mountBar({ sortField: 'name', sortOrder: 'asc' })
+    expect(w.get('[data-testid="filter-chip-sort"]').text()).toContain('排序: 名称')
+    expect(w.find('.filter-toolbar__count').exists()).toBe(false)
+
+    await w.get('[data-testid="filter-chip-sort"] button').trigger('click')
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['last_seen_at'])
+    expect(w.emitted('update:sortOrder')?.at(-1)).toEqual(['desc'])
+
+    await w.setProps({ sortField: 'last_seen_at', sortOrder: 'desc' })
+    expect(w.find('[data-testid="filter-chip-sort"]').exists()).toBe(false)
+  })
+
+  it('resets the sort together with the filters on clear all', async () => {
+    const w = mountBar({ statusFilter: 'online', sortField: 'name' })
+    await w.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
+    expect(w.emitted('clear-filters')).toHaveLength(1)
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['last_seen_at'])
+  })
+
+  it('offers bulk mode only when nodes can be selected, and refresh always', async () => {
+    const w = mountBar({ canBulk: true })
+    await chooseMore(w, 'bulk')
+    expect(w.emitted('toggle-bulk')).toHaveLength(1)
+    await chooseMore(w, 'item-refresh')
+    expect(w.emitted('refresh')).toHaveLength(1)
+
+    await w.setProps({ canBulk: false, refreshing: true })
+    const panel = await openMore(w)
+    expect(panel.querySelector('[data-testid="list-more-bulk"]')).toBeNull()
+    expect(panel.querySelector('[data-testid="list-more-item-refresh"]').disabled).toBe(true)
   })
 })
 
@@ -148,7 +188,9 @@ describe('AgentFilterBar en-US zero-leak', () => {
     expect(w.get('input[type="search"]').attributes('placeholder')).toContain('Search node')
     const panel = await openPanel(w)
     expect(collectLeakedChinese(panel)).toEqual([])
+    await w.setProps({ sortField: 'name' })
+    expect(collectLeakedChinese(w.element)).toEqual([])
+    expect(collectLeakedChinese(await openMore(w))).toEqual([])
   })
-
 
 })

@@ -27,17 +27,14 @@
                 </template>
               </span>
             </div>
-            <div class="upgrade-guide__node-right">
-              <StatusPill status="blocked" size="sm" />
-              <button
-                v-if="showNodeLinks"
-                type="button"
-                class="upgrade-guide__node-link"
-                @click="onViewNode(item)"
-              >
-                {{ t('agents.upgrade.viewNode') }}
-              </button>
-            </div>
+            <button
+              v-if="showNodeLinks"
+              type="button"
+              class="upgrade-guide__node-link"
+              @click="onViewNode(item)"
+            >
+              {{ t('agents.upgrade.viewNode') }}
+            </button>
           </div>
         </div>
       </section>
@@ -77,10 +74,6 @@
         />
         <p class="upgrade-guide__hint" data-testid="agent-upgrade-guide-hint">{{ manualHint }}</p>
       </section>
-
-      <BaseCallout tone="info" compact>
-        {{ t('agents.upgrade.afterUpgradeNote') }}
-      </BaseCallout>
     </div>
 
     <template #footer>
@@ -121,10 +114,8 @@ export function buildWindowsUpgradeCommand(origin) {
 import { computed, ref, watch } from 'vue'
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
-import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import CopyField from '../base/CopyField.vue'
-import StatusPill from '../base/StatusPill.vue'
 import { DOC_LINKS } from '../../constants/docLinks'
 
 const props = defineProps({
@@ -250,7 +241,6 @@ const manualHint = computed(() => {
   gap: 0;
   max-height: 15rem;
   overflow-y: auto;
-  border-top: 1px solid var(--color-border-subtle);
 }
 
 .upgrade-guide__node {
@@ -259,10 +249,9 @@ const manualHint = computed(() => {
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2-5) 0;
-  border: 0;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent;
 }
+
+.upgrade-guide__node + .upgrade-guide__node { border-top: 1px solid var(--color-border-subtle); }
 
 .upgrade-guide__node-main {
   display: flex;
@@ -284,13 +273,6 @@ const manualHint = computed(() => {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-}
-
-.upgrade-guide__node-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  flex-shrink: 0;
 }
 
 .upgrade-guide__node-link {
@@ -401,13 +383,6 @@ const manualHint = computed(() => {
 }
 
 @media (max-width: 640px) {
-  .upgrade-guide__node {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .upgrade-guide__platforms {
-    grid-template-columns: 1fr;
-  }
+  .upgrade-guide__node { align-items: flex-start; }
 }
 </style>

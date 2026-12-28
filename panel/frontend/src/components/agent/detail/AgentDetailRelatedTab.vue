@@ -16,10 +16,10 @@
       id="detail-related-services"
       tabindex="-1"
       :title="t('agents.detail.services.title')"
-      :description="servicesSubtitle"
       heading-tag="h2"
       data-testid="detail-services-section"
     >
+      <template #title>{{ t('agents.detail.services.title') }} <span class="agent-related__count">{{ matchingServices.length }}</span></template>
       <template #actions>
         <BaseButton variant="secondary" size="sm" :to="{ path: '/services/new', query: { agent_id: agentId } }" data-testid="detail-services-publish">
           <span class="i-ph-plus" aria-hidden="true"></span>
@@ -43,14 +43,14 @@
           @open="$emit('navigate', `/services/${service.id}`)"
         >
           <template #badges>
-            <span class="agent-related__kind">
+            <span class="visually-hidden">
               {{ service.kind === 'web' ? t('agents.detail.services.kindWeb') : t('agents.detail.services.kindPort') }}
             </span>
             <span
               v-for="role in serviceNodeRoles(service, agentId, t)"
               :key="role.key"
               class="agent-related__role"
-              :class="'is-' + role.tone"
+              :class="['is-' + role.tone, { 'visually-hidden': role.key === 'entry' }]"
               :data-testid="`detail-service-role-${role.key}`"
             >{{ role.label }}</span>
           </template>
@@ -61,7 +61,7 @@
               <span class="agent-related__mono" :title="serviceBackend(service)">{{ serviceBackend(service) }}</span>
             </template>
           </template>
-          <template v-if="listTags(service.tags).length" #meta>
+          <template v-if="query && listTags(service.tags).length" #meta>
             <span class="agent-related__tags" :title="listTags(service.tags).join(', ')">{{ listTags(service.tags).join(' · ') }}</span>
           </template>
           <template #status>
@@ -85,9 +85,7 @@
       heading-tag="h2"
       data-testid="detail-certificates-section"
     >
-      <template #actions>
-        <span class="agent-related__count">{{ matchingCertificates.length }}</span>
-      </template>
+      <template #title>{{ t('agents.detail.sections.certificates') }} <span class="agent-related__count">{{ matchingCertificates.length }}</span></template>
       <ResourceList
         v-if="matchingCertificates.length"
         flush
@@ -105,7 +103,7 @@
           :data-testid="`detail-certificate-row-${cert.id}`"
           @open="$emit('navigate', managedLink('/certs', cert.id))"
         >
-          <template v-if="listTags(cert.tags).length" #meta>
+          <template v-if="query && listTags(cert.tags).length" #meta>
             <span class="agent-related__tags" :title="listTags(cert.tags).join(', ')">{{ listTags(cert.tags).join(' · ') }}</span>
           </template>
           <template #status>
@@ -129,9 +127,7 @@
       heading-tag="h2"
       data-testid="detail-listeners-section"
     >
-      <template #actions>
-        <span class="agent-related__count">{{ matchingListeners.length }}</span>
-      </template>
+      <template #title>{{ t('agents.detail.sections.relayListeners') }} <span class="agent-related__count">{{ matchingListeners.length }}</span></template>
       <ResourceList
         v-if="matchingListeners.length"
         flush
@@ -160,7 +156,7 @@
               <span class="agent-related__mono" :title="listenerPublicAddr(listener)">{{ listenerPublicAddr(listener) }}</span>
             </template>
           </template>
-          <template v-if="listTags(listener.tags).length" #meta>
+          <template v-if="query && listTags(listener.tags).length" #meta>
             <span class="agent-related__tags" :title="listTags(listener.tags).join(', ')">{{ listTags(listener.tags).join(' · ') }}</span>
           </template>
           <template #status>
@@ -252,12 +248,6 @@ const visibleServices = computed(() => preview(matchingServices.value, 'services
 const visibleCertificates = computed(() => preview(matchingCertificates.value, 'certificates'))
 const visibleListeners = computed(() => preview(matchingListeners.value, 'listeners'))
 
-const servicesSubtitle = computed(() => {
-  const web = matchingServices.value.filter(service => service.kind === 'web').length
-  const port = matchingServices.value.filter(service => service.kind === 'port').length
-  return web || port ? t('agents.detail.services.subtitle', { web, port }) : ''
-})
-
 function toggle(key) {
   expanded.value = { ...expanded.value, [key]: !expanded.value[key] }
 }
@@ -276,11 +266,10 @@ function managedLink(path, id) {
 <style scoped>
 .agent-related {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-6);
 }
 
 .agent-related :deep(.section-block__header) { align-items: center; }
-.agent-related__row { padding: var(--space-3-5) var(--space-1); align-items: center; }
 .agent-related__row :deep(.resource-row__title-line) { flex-wrap: wrap; row-gap: 2px; }
 .agent-related__row :deep(.resource-row__badges) {
   gap: var(--space-2);
@@ -313,11 +302,11 @@ function managedLink(path, id) {
   font-size: var(--text-sm);
   margin: 0;
 }
-.agent-related__count { font-variant-numeric: tabular-nums; }
-.agent-related__more { width: 100%; min-height: 2.25rem; }
+.agent-related__count { margin-left: var(--space-1); font-weight: var(--font-normal); font-variant-numeric: tabular-nums; }
 
 .agent-related__more {
-  padding: var(--space-1) var(--space-2);
+  min-height: 2.25rem;
+  padding: var(--space-1) 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -329,7 +318,7 @@ function managedLink(path, id) {
 }
 
 .agent-related__more:hover {
-  background: var(--color-primary-50);
+  text-decoration: underline;
 }
 
 .agent-related__more:focus-visible {
@@ -340,7 +329,7 @@ function managedLink(path, id) {
 @media (max-width: 760px) {
   .agent-related__row :deep(.resource-row__meta) { display: none; }
   .agent-related__row :deep(.resource-row__status) { min-width: 0; }
-  .agent-related__row { align-items: start; padding-inline: 0; }
+  .agent-related__row { align-items: start; }
   .agent-related__row :deep(.resource-row__subtitle) { display: block; white-space: nowrap; }
   .agent-related__arrow { margin-inline: var(--space-1); }
 }

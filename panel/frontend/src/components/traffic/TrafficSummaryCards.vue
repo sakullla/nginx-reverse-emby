@@ -9,65 +9,27 @@
     >
       {{ t('overview.traffic.summary.loading') }}
     </div>
-    <div v-else class="traffic-summary-cards__grid">
-      <div class="traffic-summary-card__metric traffic-summary-card__metric--primary">
-        <div class="traffic-summary-card__header">
-          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.totalTraffic') }}</span>
-          <button
-            type="button"
-            class="traffic-summary-card__action"
-            data-testid="traffic-summary-open-analysis"
-            :disabled="showLoading"
-            @click.stop="$emit('open-analysis')"
-          >
-            {{ t('overview.traffic.summary.analyze') }}
-          </button>
-        </div>
-        <span class="traffic-summary-card__value" data-testid="traffic-summary-used">{{ formatBytes(displayedUsedBytes) }}</span>
-        <span v-if="usedSub" class="traffic-summary-card__sub" data-testid="traffic-summary-used-sub">{{ usedSub }}</span>
+    <dl v-else class="traffic-summary-cards__grid">
+      <div class="traffic-summary-card__metric">
+        <dt class="traffic-summary-card__label">{{ t('overview.traffic.summary.totalTraffic') }}</dt>
+        <dd class="traffic-summary-card__value" data-testid="traffic-summary-used">{{ formatBytes(displayedUsedBytes) }}</dd>
+        <dd class="traffic-summary-card__sub" data-testid="traffic-summary-updown">
+          <span data-testid="traffic-summary-down">↓ {{ formatBytes(summary.rx_bytes) }}</span>
+          <span data-testid="traffic-summary-up">↑ {{ formatBytes(summary.tx_bytes) }}</span>
+        </dd>
       </div>
-      <div class="traffic-summary-card__metric traffic-summary-card__metric--primary">
-        <div class="traffic-summary-card__header">
-          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.remaining') }}</span>
-          <button
-            type="button"
-            class="traffic-summary-card__action"
-            data-testid="traffic-summary-open-management"
-            :disabled="showLoading"
-            @click.stop="$emit('open-management')"
-          >
-            {{ t('overview.traffic.summary.manage') }}
-          </button>
-        </div>
-        <span class="traffic-summary-card__value" data-testid="traffic-summary-remaining">{{ remainingDisplay }}</span>
+      <div v-if="hasQuota" class="traffic-summary-card__metric">
+        <dt class="traffic-summary-card__label">{{ t('overview.traffic.summary.remaining') }}</dt>
+        <dd class="traffic-summary-card__value" data-testid="traffic-summary-remaining">{{ remainingDisplay }}</dd>
+        <dd v-if="usedSub" class="traffic-summary-card__sub" data-testid="traffic-summary-used-sub">{{ usedSub }}</dd>
       </div>
-      <div class="traffic-summary-card__metric traffic-summary-card__metric--secondary" data-testid="traffic-summary-updown">
-        <div class="traffic-summary-card__header">
-          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.upDown') }}</span>
-        </div>
-        <span class="traffic-summary-card__value traffic-summary-card__value--rates">
-          <span class="traffic-summary-card__rate-row" data-testid="traffic-summary-up">↑ {{ formatBytes(summary.tx_bytes) }}</span>
-          <span class="traffic-summary-card__rate-row" data-testid="traffic-summary-down">↓ {{ formatBytes(summary.rx_bytes) }}</span>
-        </span>
+      <div v-if="rateRows.length" class="traffic-summary-card__metric">
+        <dt class="traffic-summary-card__label">{{ t('overview.traffic.summary.currentRate') }}</dt>
+        <dd class="traffic-summary-card__value traffic-summary-card__value--rates">
+          <span v-for="row in rateRows" :key="row.key" data-testid="traffic-summary-card-rate-row">{{ row.arrow }} {{ row.value }}</span>
+        </dd>
       </div>
-      <div class="traffic-summary-card__metric traffic-summary-card__metric--secondary">
-        <div class="traffic-summary-card__header">
-          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.currentRate') }}</span>
-        </div>
-        <span v-if="rateRows.length" class="traffic-summary-card__value traffic-summary-card__value--rates">
-          <span
-            v-for="row in rateRows"
-            :key="row.key"
-            class="traffic-summary-card__rate-row"
-            data-testid="traffic-summary-card-rate-row"
-          >
-            <span class="traffic-summary-card__rate-arrow">{{ row.arrow }}</span>
-            <span class="traffic-summary-card__rate-value">{{ row.value }}</span>
-          </span>
-        </span>
-        <span v-else class="traffic-summary-card__value">—</span>
-      </div>
-    </div>
+    </dl>
   </div>
 </template>
 
@@ -81,13 +43,10 @@ const { t } = useI18n()
 
 const props = defineProps({
   summary: { type: Object, default: () => ({}) },
-  direction: { type: String, default: 'both' },
   networkMetrics: { type: Object, default: null },
   /** When true, show loading placeholder and never treat empty summary as unlimited. */
   loading: { type: Boolean, default: false }
 })
-
-defineEmits(['open-analysis', 'open-management'])
 
 const showLoading = computed(() => props.loading === true)
 
@@ -109,7 +68,6 @@ const usedSub = computed(() => {
 
 const remainingDisplay = computed(() => {
   if (showLoading.value) return '—'
-  if (!hasQuota.value) return t('overview.traffic.summary.unlimited')
   if (props.summary.remaining_bytes != null && props.summary.remaining_bytes !== '') {
     return formatBytes(props.summary.remaining_bytes)
   }
@@ -139,116 +97,47 @@ const rateRows = computed(() => {
   min-height: 0;
 }
 .traffic-summary-cards__loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 4.5rem;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
   font-size: var(--text-sm);
-  font-weight: var(--font-medium);
 }
 .traffic-summary-cards__grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
-  align-items: stretch;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4) clamp(1.5rem, 3vw, 2rem);
+  margin: 0;
 }
 .traffic-summary-card__metric {
   display: grid;
   align-content: start;
-  gap: var(--space-2);
-  min-width: 0;
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-.traffic-summary-card__header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-.traffic-summary-card__label {
-  min-width: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-.traffic-summary-card__action {
-  flex-shrink: 0;
-  min-height: 2rem;
-  padding-inline: var(--space-1);
-  margin-block: calc(-1 * var(--space-1-5));
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-primary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  line-height: 1.2;
-  cursor: pointer;
-}
-.traffic-summary-card__action:hover:not(:disabled) {
-  background: var(--color-primary-50);
-}
-.traffic-summary-card__action:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.traffic-summary-card__action:disabled {
-  color: var(--color-text-muted);
-  cursor: not-allowed;
-}
-.traffic-summary-card__value {
-  display: block;
-  color: var(--color-text-primary);
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-}
-.traffic-summary-card__metric--primary .traffic-summary-card__value {
-  font-size: clamp(1.125rem, 2.2vw, 1.5rem);
-}
-.traffic-summary-card__metric--secondary .traffic-summary-card__value {
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-}
-.traffic-summary-card__sub {
-  display: block;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.35;
-}
-.traffic-summary-card__value--rates {
-  display: grid;
-  gap: 2px;
-}
-.traffic-summary-card__rate-row {
-  display: flex;
-  align-items: baseline;
   gap: var(--space-1);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
-.traffic-summary-card__rate-arrow {
-  flex-shrink: 0;
+.traffic-summary-card__metric dd { margin: 0; }
+.traffic-summary-card__label,
+.traffic-summary-card__sub {
   color: var(--color-text-tertiary);
-  font-weight: var(--font-bold);
+  font-size: var(--text-xs);
 }
-.traffic-summary-card__rate-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.traffic-summary-card__sub,
+.traffic-summary-card__value--rates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+}
+.traffic-summary-card__value {
+  color: var(--color-text-primary);
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
 }
-@container (max-width: 46rem) {
-  .traffic-summary-cards__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-4) var(--space-3);
-  }
-  .traffic-summary-card__header { flex-wrap: wrap; gap: var(--space-1); }
+.traffic-summary-card__value--rates {
+  align-items: center;
+  min-height: calc(var(--text-xl) * 1.5);
+  font-size: var(--text-base);
+  font-weight: var(--font-medium);
+}
+@container (max-width: 34rem) {
+  .traffic-summary-cards__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

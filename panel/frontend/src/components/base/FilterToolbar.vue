@@ -225,9 +225,14 @@ onMounted(() => {
   media.addEventListener?.('change', onMediaChange)
 })
 
+// Pickers and selects used as filter fields render their list in <body>.
+// Pressing an option there must not close the filters before it is chosen.
+const FIELD_LAYERS = '.resource-picker__panel, .resource-picker__backdrop, .base-select__list, .base-combobox__popup'
+
 function onDocumentPointerDown(event) {
   if (resolvedMode.value !== 'popover') return
   if (popoverAnchorRef.value?.contains(event.target)) return
+  if (event.target?.closest?.(FIELD_LAYERS)) return
   close(false)
 }
 

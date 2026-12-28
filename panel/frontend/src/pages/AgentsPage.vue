@@ -12,58 +12,29 @@
       {{ t('serviceWizard.backToServices') }}
     </BaseButton>
     <PageHeader :title="t('agents.page.title')" compact inline-actions>
-      <template #badge>
-        <a
-          class="agents-page__docs-link"
-          :href="DOC_LINKS.agents"
-          target="_blank"
-          rel="noopener"
-          :aria-label="t('agents.page.docs')"
-          :title="t('agents.page.docs')"
+      <template v-if="showUpgradeNotice" #description>
+        <button
+          type="button"
+          class="agents-page__upgrade"
+          :title="upgradeBannerNodesText || undefined"
+          aria-describedby="agents-upgrade-description"
+          data-testid="agents-upgrade-guide-btn"
+          @click="upgradeGuideOpen = true"
         >
-          <span class="i-ph-book-open" aria-hidden="true" />
-        </a>
-      </template>
-      <template v-if="data && !noAgentsAtAll" #description>
-        <span class="agents-page__counts" data-testid="agents-subtitle">
-          {{ subtitleText }}
-          <span v-if="upgradeCount && !statusFilter" class="agents-page__upgrade-link" data-testid="agents-upgrade-banner">
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              class="agents-page__upgrade"
-              :title="upgradeBannerNodesText || t('agents.upgrade.openGuide')"
-              :aria-label="t('agents.upgrade.openGuide')"
-              aria-describedby="agents-upgrade-description"
-              data-testid="agents-upgrade-guide-btn"
-              @click="upgradeGuideOpen = true"
-            >
-              {{ t('agents.page.subtitleUpgradeSuffix', { count: upgradeCount }) }}
-              <span class="i-ph-caret-right" aria-hidden="true" />
-            </button>
-            <span id="agents-upgrade-description" class="visually-hidden">
-              {{ t('agents.upgrade.bannerTitle', { count: upgradeTotal }) }}
-              <span data-testid="agents-upgrade-banner-nodes">{{ upgradeBannerNodesText }}</span>
-            </span>
-          </span>
-        </span>
+          {{ t('agents.upgrade.bannerTitle', { count: upgradeTotal }) }}
+          <span class="i-ph-caret-right" aria-hidden="true" />
+        </button>
+        <span id="agents-upgrade-description" class="visually-hidden" data-testid="agents-upgrade-banner-nodes">{{ upgradeBannerNodesText }}</span>
       </template>
       <template #actions>
-        <BaseIconButton
-          class="agents-page__refresh"
-          data-testid="agents-refresh"
-          :disabled="isFetching"
-          :title="isFetching ? t('agents.page.refreshing') : t('agents.page.refreshTitle')"
-          @click="refreshAgents"
-        >
-          <span class="i-ph-arrow-clockwise" :class="{ 'agents-page__spin': isFetching }" aria-hidden="true" />
-        </BaseIconButton>
         <BaseButton v-if="!noAgentsAtAll" variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
           <span class="i-ph-plus" aria-hidden="true" />
           {{ t('agents.page.addNode') }}
         </BaseButton>
       </template>
     </PageHeader>
+
+    <p v-if="data && !noAgentsAtAll" class="visually-hidden" role="status" data-testid="agents-subtitle">{{ subtitleText }}</p>
 
     <OperationStatusList />
 
@@ -78,27 +49,13 @@
       v-model:sort-order="sortOrder"
       class="agents-page__filters"
       :available-tags="availableTags"
-      :has-active-filters="hasActiveFilters"
+      :can-bulk="canBulk"
+      :bulk-mode="bulkMode"
+      :refreshing="isFetching"
       @clear-filters="clearFilters"
-      @toggle-sort-order="toggleSortOrder"
-    >
-      <template #actions>
-        <BaseButton
-          v-if="canBulk"
-          variant="ghost"
-          class="agents-page__bulk-toggle"
-          :class="{ 'is-active': bulkMode }"
-          :aria-pressed="bulkMode ? 'true' : 'false'"
-          :title="t('agents.page.bulkTitle')"
-          :aria-label="bulkMode ? t('agents.page.exitBulk') : t('agents.page.bulkTitle')"
-          data-testid="agents-bulk-toggle"
-          @click="toggleBulkMode"
-        >
-          <span class="i-ph-check-square-offset" aria-hidden="true"></span>
-          <span class="agents-page__btn-text">{{ bulkMode ? t('agents.page.exitBulk') : t('agents.page.bulk') }}</span>
-        </BaseButton>
-      </template>
-    </AgentFilterBar>
+      @toggle-bulk="toggleBulkMode"
+      @refresh="refreshAgents"
+    />
 
     <ErrorState
       v-if="isError && !hasResult && !isLoading"
@@ -251,7 +208,6 @@ import { isAgentNeedsUpgrade } from '../components/agent/agentUpgrade.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import BaseButton from '../components/base/BaseButton.vue'
-import BaseIconButton from '../components/base/BaseIconButton.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
@@ -262,7 +218,6 @@ import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import { deleteAgent as apiDeleteAgent } from '../api'
 import { messageStore } from '../stores/messages'
-import { DOC_LINKS } from '../constants/docLinks'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -280,7 +235,6 @@ const {
   listParams,
   hasActiveFilters,
   clearFilters,
-  toggleSortOrder,
 } = useAgentFilters({ defaultView: 'list' })
 
 const AGENT_PAGE_SIZE = 20
@@ -337,15 +291,17 @@ watch(() => Math.ceil(filteredTotal.value / AGENT_PAGE_SIZE), (totalPages) => {
   if (data.value && page.value > totalPages) page.value = Math.max(1, totalPages)
 })
 
-// Upgrade guidance is linked from the list counts.
+// Upgrade guidance is linked under the page title, also while the list is
+// filtered down to exactly those nodes.
 // The server counts nodes that need an upgrade; their names come from one
 // small status=upgrade page, fetched only when there is any.
 const upgradeCount = computed(() => Number(counts.value.upgrade) || 0)
+const showUpgradeNotice = computed(() => upgradeCount.value > 0 && ['', 'upgrade'].includes(statusFilter.value))
 const { data: upgradeData } = useAgentsPage({
   page: 1,
   pageSize: 100,
   status: 'upgrade',
-  enabled: computed(() => upgradeCount.value > 0 && !statusFilter.value),
+  enabled: showUpgradeNotice,
 })
 const needsUpgradeAgents = computed(() => {
   if (!upgradeCount.value) return []
@@ -479,7 +435,7 @@ async function confirmBulkDelete() {
   messageStore.success(summary)
 }
 
-// ---- Header summary (server counts) ----
+// ---- Result summary for screen readers (server counts) ----
 const subtitleText = computed(() => {
   const params = {
     total: Number(counts.value.all) || 0,
@@ -522,48 +478,6 @@ function startEdit(agent) {
   margin-bottom: 0;
 }
 
-.agents-page__docs-link {
-  display: inline-grid;
-  place-items: center;
-  color: var(--color-text-muted);
-  font-size: 0.9375rem;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--radius-full);
-  opacity: 0.56;
-  transition: opacity var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.agents-page__docs-link:hover,
-.agents-page__docs-link:focus-visible {
-  opacity: 1;
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.agents-page__docs-link:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.agents-page__counts {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.agents-page__upgrade-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 .agents-page__upgrade {
   display: inline-flex;
   align-items: center;
@@ -571,7 +485,6 @@ function startEdit(agent) {
   padding: var(--space-1) 0;
   margin-block: calc(-1 * var(--space-1));
   font: inherit;
-  font-weight: var(--font-medium);
   color: var(--color-warning-text);
   border: 0;
   background: transparent;
@@ -580,26 +493,6 @@ function startEdit(agent) {
 }
 
 .agents-page__upgrade:hover { text-decoration: underline; }
-
-.agents-page__spin {
-  animation: agents-page-spin 0.9s linear infinite;
-}
-
-@keyframes agents-page-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agents-page__spin {
-    animation: none;
-  }
-}
-
-.agents-page__bulk-toggle.is-active {
-  border-color: transparent;
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
 
 .agent-list-move {
   transition: transform 0.3s ease;
@@ -624,13 +517,7 @@ function startEdit(agent) {
 
 @media (max-width: 640px) {
   .agents-page { gap: var(--space-3-5); }
-  .agents-page__bulk-toggle { width: 2.5rem; padding-inline: 0; }
-  .agents-page__bulk-toggle > span:first-child { font-size: 1.125rem; }
   .agents-page__upgrade { padding-block: var(--space-2); margin-block: calc(-1 * var(--space-2)); }
-
-  .agents-page__btn-text {
-    display: none;
-  }
 
   .agent-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -4,80 +4,25 @@ import AgentMonitorCard from './AgentMonitorCard.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 describe('AgentMonitorCard', () => {
-  it('does not display DDNS status in the agent list', () => {
+  it('shows only name, status, resources and network, with the address in the name tooltip', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: {
         agent: {
           id: 'edge-1',
           name: 'edge-1',
           status: 'online',
-          last_seen_ip: '203.0.113.10',
+          ddns_domain: 'a.example.com, b.example.com',
+          ddns_status: { status: 'idle' },
+          services_count: { web: 4, port: 2 },
           last_seen_at: '2026-07-22T00:00:00Z',
-          ddns_status: { status: 'idle' }
+          metrics: { cpu_usage_percent: 12 }
         }
       }
     })
 
-    expect(wrapper.get('[data-testid="monitor-card-endpoint"]').text()).toBe('203.0.113.10')
-    expect(wrapper.find('[data-testid="monitor-card-ddns-status"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('待解析')
-  })
-
-  it('prefers configured ddns_domain over agent_url IP hostname', () => {
-    const wrapper = mount(AgentMonitorCard, {
-      props: {
-        agent: {
-          id: 'edge-1',
-          name: 'edge-1',
-          status: 'online',
-          agent_url: 'http://192.0.2.115:8080',
-          ddns_domain: 'nosla-sjc.example.com',
-          last_seen_ip: '192.0.2.115',
-          last_seen_at: '2026-07-22T00:00:00Z'
-        }
-      }
-    })
-
-    expect(wrapper.get('[data-testid="monitor-card-endpoint"]').text()).toBe('nosla-sjc.example.com')
-  })
-
-  it('collapses multi-domain ddns configs to the first domain plus an overflow badge', () => {
-    const wrapper = mount(AgentMonitorCard, {
-      props: {
-        agent: {
-          id: 'dmit-us',
-          name: 'dmit-us',
-          status: 'online',
-          ddns_domain: '*.dmit.sakullla.cyou, sub.sakullla.cyou',
-          last_seen_at: '2026-07-22T00:00:00Z'
-        }
-      }
-    })
-
-    const endpoint = wrapper.get('[data-testid="monitor-card-endpoint"]')
-    expect(endpoint.text()).toBe('*.dmit.sakullla.cyou')
-
-    const more = wrapper.get('[data-testid="monitor-card-endpoint-more"]')
-    expect(more.text()).toBe('+1')
-    // Full list stays reachable via tooltip on both the value and the badge.
-    expect(more.attributes('title')).toBe('*.dmit.sakullla.cyou, sub.sakullla.cyou')
-    expect(endpoint.attributes('title')).toBe('*.dmit.sakullla.cyou, sub.sakullla.cyou')
-  })
-
-  it('hides the overflow badge for single-domain or IP endpoints', () => {
-    const wrapper = mount(AgentMonitorCard, {
-      props: {
-        agent: {
-          id: 'edge-1',
-          name: 'edge-1',
-          status: 'online',
-          ddns_domain: 'edge.example.com',
-          last_seen_at: '2026-07-22T00:00:00Z'
-        }
-      }
-    })
-
-    expect(wrapper.find('[data-testid="monitor-card-endpoint-more"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="monitor-card-name"]').attributes('title')).toBe('edge-1 · a.example.com, b.example.com')
+    expect(wrapper.find('[data-testid="monitor-card-last-seen"]').exists()).toBe(false)
+    for (const text of ['a.example.com', '待解析', '网站', '需升级']) expect(wrapper.text()).not.toContain(text)
   })
 
   it('shows full network rates without truncating KiB/s values', () => {
@@ -156,6 +101,7 @@ describe('AgentMonitorCard', () => {
       .get('[data-testid="agent-metric-tile-ring-value"]')
       .text()
     expect(cpuValue).toBe('1.4/8核')
+    expect(wrapper.get('[data-testid="monitor-card-cpu"] [data-testid="agent-metric-tile-metric-ring"]').attributes('title')).toBe('1.4/8核')
 
     const memoryValue = wrapper
       .get('[data-testid="monitor-card-memory"]')
@@ -191,12 +137,12 @@ describe('AgentMonitorCard', () => {
     })
 
     const panel = wrapper.get('[data-testid="monitor-card-offline"]')
-    expect(panel.get('[data-testid="monitor-card-offline-title"]').text()).toBe('节点离线')
-    expect(panel.get('[data-testid="monitor-card-offline-last-seen"]').text()).toBe('最后在线 3 小时前')
+    // The status badge already says offline; the panel adds the time only.
+    expect(wrapper.get('.agent-status-badge').text()).toBe('离线')
+    expect(panel.text()).toBe('最后在线 3 小时前')
     expect(wrapper.find('[data-testid="monitor-card-cpu"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="monitor-card-network"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('— —')
-    expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('3 小时前')
   })
 
   it('reports never-seen offline nodes instead of a placeholder time', () => {
@@ -204,7 +150,6 @@ describe('AgentMonitorCard', () => {
       props: { agent: { id: 'new', name: 'new', status: 'offline' } }
     })
 
-    expect(wrapper.get('[data-testid="monitor-card-offline-last-seen"]').text()).toBe('从未上报')
     expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('从未上报')
   })
 
@@ -222,11 +167,12 @@ describe('AgentMonitorCard', () => {
     })
 
     expect(wrapper.find('[data-testid="monitor-card-offline"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="monitor-card-offline-last-seen"]').text()).toBe('最后在线 5 分钟前')
+    expect(wrapper.get('[data-testid="monitor-card-offline-title"]').text()).toBe('暂无监控数据')
+    expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('最后在线 5 分钟前')
     expect(wrapper.find('[data-testid="monitor-card-cpu"]').exists()).toBe(false)
   })
 
-  it('shows needs_upgrade badge, hint, and services_count summary', () => {
+  it('shows the needs_upgrade hint', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: {
         agent: {
@@ -243,8 +189,6 @@ describe('AgentMonitorCard', () => {
     })
 
     expect(wrapper.get('[data-testid="monitor-card-needs-upgrade"]').text()).toContain('需升级')
-    expect(wrapper.get('[data-testid="monitor-card-upgrade-hint"]').text()).toContain('需升级')
-    expect(wrapper.get('[data-testid="monitor-card-services-count"]').text()).toContain('4 网站 · 2 端口')
   })
 })
 

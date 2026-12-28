@@ -104,15 +104,24 @@ describe('AgentJoinModal', () => {
     await open(wrapper)
 
     const command = commandText(wrapper)
-    expect(wrapper.find('[data-testid="agents-join-rail"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="agents-join-outbound-tip"]').exists()).toBe(true)
+    // Explanations and rarely used switches wait behind "More options".
+    const options = wrapper.get('[data-testid="agents-join-options"]')
+    expect(options.element.open).toBe(false)
+    for (const id of ['agents-join-one-time', 'agents-join-outbound-tip', 'agents-join-offline-guide']) {
+      expect(options.find(`[data-testid="${id}"]`).exists()).toBe(true)
+    }
+    for (const id of ['agents-join-command', 'agents-join-status', 'agents-join-regenerate']) {
+      expect(options.find(`[data-testid="${id}"]`).exists()).toBe(false)
+      expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(true)
+    }
     expect(wrapper.find('[data-testid="command-snippet"]').exists()).toBe(true)
     expect(command).toContain("--master-url '" + master + "'")
     expect(command).toContain("--control-ca-sha256 '" + fingerprint + "'")
     expect(command).toContain('--install-systemd')
     if (localInstall) {
       expect(command).toMatch(/^sh \.\/join-agent\.sh /)
-      expect(wrapper.text()).toContain('受信管理通道')
+      expect(wrapper.get('[data-testid="agents-join-local-hint"]').text()).toContain('受信管理通道')
+      expect(options.find('[data-testid="agents-join-local-hint"]').exists()).toBe(false)
     } else {
       expect(command).toContain("--proto '=https' --proto-redir '=https'")
       expect(command).toContain("--asset-base-url '" + master + "/panel-api/public/agent-assets'")
@@ -158,6 +167,8 @@ describe('AgentJoinModal', () => {
 
     const stepsText = wrapper.findAll('.join-steps li').map((li) => li.text()).join('\n')
     expect(stepsText).toContain('管理员身份')
+    expect(wrapper.get('[data-testid="agents-join-admin-hint"]').text()).toContain('管理员身份')
+    expect(wrapper.get('[data-testid="agents-join-options"]').find('[data-testid="agents-join-admin-hint"]').exists()).toBe(false)
     expect(stepsText).toContain('SHA-256')
     expect(stepsText).toContain('原生 Windows 服务')
   })
@@ -175,8 +186,9 @@ describe('AgentJoinModal', () => {
     const wrapper = mountModal()
     await open(wrapper)
 
-    await wrapper.get('.join-token-card__checkbox').setValue(false)
+    await wrapper.get('[data-testid="agents-join-one-time"]').setValue(false)
     await nextTick()
+    expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('不会签发 Relay mTLS')
 
     const linuxCommand = commandText(wrapper)
     expect(linuxCommand).toContain(`${window.location.origin}/panel-api/public/join-agent.sh`)

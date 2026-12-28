@@ -342,9 +342,9 @@ describe('AgentDetailPage', () => {
     apiCalls.updateAgent.mockResolvedValue({ id: 'edge-1', name: '新名称' })
 
     const wrapper = await mountPage()
-    expect(wrapper.find('[data-testid="detail-action-edit"]').exists()).toBe(true)
+    expect(headerMenuIds(wrapper)).toContain('edit')
 
-    await wrapper.find('[data-testid="detail-action-edit"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'edit')
     await nextTick()
 
     expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(true)
@@ -369,25 +369,42 @@ describe('AgentDetailPage', () => {
     disposePage(wrapper)
   })
 
-  it('renders the identity row per v4: name, fused status+last-seen, DDNS domain, version', async () => {
+  it('keeps the header to name, status, address and menu, and moves version and DDNS to the system tab', async () => {
     agentRecord.status = 'online'
     agentRecord.mode = 'master'
     agentRecord.version = 'v1.2.3'
     agentRecord.tags = ['prod', 'edge']
+    agentRecord.last_seen_ipv4 = '203.0.113.10'
     agentRecord.ddns_domain = 'edge.example.com'
     agentRecord.ddns_status = { status: 'ok' }
 
     const wrapper = await mountPage()
-
-    // 数据断言:名字、状态徽标、最后活跃、DDNS 域名与解析徽标、版本;
-    // 模式与标签不出现在身份行。
-    expect(wrapper.find('[data-testid="detail-name"]').text()).toContain('边缘节点-01')
-    expect(wrapper.findComponent(AgentStatusBadge).exists()).toBe(true)
-    expect(wrapper.find('[data-testid="detail-header-lastseen"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="detail-ddns-domain"]').text()).toContain('edge.example.com')
-    expect(wrapper.find('[data-testid="detail-ddns-status"]').text()).toContain('已解析')
-    expect(wrapper.find('[data-testid="detail-header-version"]').text()).toContain('v1.2.3')
+    const header = wrapper.get('[data-testid="detail-header"]')
+    expect(header.get('[data-testid="detail-name"]').text()).toContain('边缘节点-01')
+    expect(header.findComponent(AgentStatusBadge).exists()).toBe(true)
+    expect(header.get('[data-testid="detail-header-ipv4"]').text()).toContain('203.0.113.10')
+    expect(header.find('[data-testid="detail-header-lastseen"]').exists()).toBe(false)
+    for (const text of ['v1.2.3', 'edge.example.com', '已解析', 'prod']) expect(header.text()).not.toContain(text)
     expect(headerMenuIds(wrapper)).toContain('ddns')
+
+    await openTab(wrapper, 'system')
+    const system = wrapper.get('[data-testid="detail-system-info"]').text()
+    for (const text of ['v1.2.3', 'edge.example.com', '已解析']) expect(system).toContain(text)
+  })
+
+  it('falls back to the address from the node list when no IP was reported', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-testid="detail-header-endpoint"]').text()).toBe('edge-1.example.com')
+  })
+
+  it('surfaces a failed DDNS update in the header and opens the DDNS form from it', async () => {
+    agentRecord.ddns_domain = 'edge.example.com'
+    agentRecord.ddns_status = { status: 'error' }
+    const wrapper = await mountPage()
+    const status = wrapper.get('[data-testid="detail-ddns-status"]')
+    expect(status.text()).toContain('解析失败')
+    await status.trigger('click')
+    expect(wrapper.find('[data-testid="detail-ddns-modal-body"]').exists()).toBe(true)
   })
 
   it('keeps IPv4 visible in the header on every tab using the resolved DDNS address as fallback', async () => {
@@ -404,12 +421,9 @@ describe('AgentDetailPage', () => {
     expect(wrapper.find('[data-testid="detail-header-ipv4"]').text()).toContain('203.0.113.25')
   })
 
-  it('hides DDNS domain and status in the identity row when unconfigured', async () => {
+  it('offers DDNS configuration without any DDNS state in the header when unconfigured', async () => {
     agentRecord.ddns_domain = ''
     const wrapper = await mountPage()
-
-    // 未配置时身份行不显示域名/解析徽标;右上角配置入口仍在。
-    expect(wrapper.find('[data-testid="detail-ddns-domain"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-ddns-status"]').exists()).toBe(false)
     expect(headerMenuIds(wrapper)).toContain('ddns')
   })
@@ -434,7 +448,7 @@ describe('AgentDetailPage', () => {
     const wrapper = await mountPage()
     const deleteItem = wrapper.getComponent({ name: 'BaseMenu' }).props('items').find((item) => item.id === 'delete')
     expect(deleteItem.disabled).toBe(true)
-    expect(wrapper.find('[data-testid="detail-action-edit"]').exists()).toBe(false)
+    expect(headerMenuIds(wrapper)).not.toContain('edit')
     await wrapper.get('[data-testid="detail-action-more"] .base-menu__trigger').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-menu-item="delete"]').element.disabled).toBe(true)
@@ -444,7 +458,7 @@ describe('AgentDetailPage', () => {
     apiCalls.updateAgent.mockResolvedValue({ id: 'edge-1' })
 
     const wrapper = await mountPage()
-    await wrapper.find('[data-testid="detail-action-edit"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'edit')
     await nextTick()
 
     const tagInput = wrapper.find('[data-testid="detail-edit-tag-input"]')
@@ -515,7 +529,8 @@ describe('AgentDetailPage', () => {
     expect(rows[0].text()).toContain('http://10.0.0.1:8080')
     expect(rows[0].text()).toContain('入口')
     expect(rows[0].text()).toContain('网站')
-    expect(rows[0].text()).toContain('web')
+    // Tags only show up while searching, where they explain a match.
+    expect(rows[0].text()).not.toContain('prod')
 
     expect(rows[1].text()).toContain('Relayed Origin')
     expect(rows[1].text()).toContain('服务侧')
@@ -603,7 +618,7 @@ describe('AgentDetailPage', () => {
     expect(servicesCount).toContain('3')
     expect(servicesCount).toContain('2 网站 · 1 端口')
 
-    await wrapper.get('[data-testid="traffic-summary-open-analysis"]').trigger('click')
+    await wrapper.get('[data-testid="detail-overview-open-traffic"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Relay Hop Only (#32)')
 
@@ -767,8 +782,6 @@ describe('AgentDetailPage', () => {
     expect(rows[0].text()).toContain('cdn.example.com')
     expect(rows[0].text()).toContain('edge-cert')
     expect(rows[0].text()).toContain('生效中')
-    expect(rows[0].text()).toContain('edge')
-    expect(rows[0].text()).toContain('cdn')
     expect(rows[0].text()).toContain('签发')
     expect(rows[0].text()).not.toContain('到期')
     expect(rows[1].text()).toContain('fail.example.com')
@@ -804,13 +817,39 @@ describe('AgentDetailPage', () => {
     expect(rows.length).toBeGreaterThanOrEqual(2)
     expect(rows[0].text()).toContain('public-relay')
     expect(rows[0].text()).toContain('relay.example.com:8443')
-    expect(rows[0].text()).toContain('public')
-    expect(rows[0].text()).toContain('edge')
     expect(rows[0].text()).toContain('QUIC')
     expect(rows[0].text()).toContain('启用')
     expect(rows[1].text()).toContain('offline-relay')
     expect(rows[1].text()).toContain('127.0.0.1:9000')
     expect(rows[1].text()).toContain('禁用')
+  })
+
+  it('searches related resources by tag and shows the matching tags', async () => {
+    mockServices = Array.from({ length: 11 }, (_, i) => ({
+      id: i + 1,
+      kind: 'web',
+      name: `Service ${i + 1}`,
+      entry_agent_id: 'edge-1',
+      entry: { frontend_url: `https://r${i + 1}.example.com` },
+      backends: [],
+      enabled: true,
+      status: 'active',
+      tags: i === 4 ? ['media'] : []
+    }))
+    mockCertificates = [{ id: 11, domain: 'cdn.example.com', status: 'active', enabled: true, tags: ['media', 'cdn'] }]
+    mockRelayListeners = [{ id: 21, name: 'relay', listen_host: '0.0.0.0', listen_port: 8443, enabled: true, tags: ['media'] }]
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'related')
+    const search = wrapper.get('[data-testid="filter-toolbar-search"]')
+    expect(search.attributes('placeholder')).toBe('搜索服务、证书或监听')
+
+    await search.setValue('media')
+    expect(rows(wrapper, 'detail-services-list').map((row) => row.text())).toEqual([expect.stringContaining('Service 5')])
+    for (const list of ['detail-services-list', 'detail-certificates-list', 'detail-listeners-list']) {
+      expect(rows(wrapper, list)[0].get('.agent-related__tags').text()).toContain('media')
+    }
+    await search.setValue('nothing-here')
+    expect(wrapper.text()).toContain('没有匹配的资源')
   })
 
   it('limits long service lists to 10 rows with an expand-all / collapse entry', async () => {
@@ -865,11 +904,14 @@ describe('AgentDetailPage', () => {
     expect(overview.find('[data-testid="detail-traffic-health"]').exists()).toBe(true)
     expect(overview.find('.traffic-summary-cards').exists()).toBe(true)
     expect(overview.text()).toContain('剩余')
-    expect(overview.text()).toContain('分析')
-    expect(overview.text()).toContain('管理')
+    // One way out of each group.
+    expect(overview.findAll('button').map((button) => button.attributes('data-testid')))
+      .toEqual(['detail-overview-open-system', 'detail-overview-open-traffic', 'detail-overview-open-related'])
     expect(overview.find('[data-testid="apexchart"]').exists()).toBe(false)
 
     await openTab(wrapper, 'traffic')
+    // The totals stay on the overview.
+    expect(wrapper.find('.traffic-summary-cards').exists()).toBe(false)
     const trend = wrapper.get('[data-testid="detail-traffic-trend"]')
     expect(trend.find('[data-testid="apexchart"]').exists()).toBe(true)
     // Apex gets measured/default pixels, never CSS percentage height strings.
@@ -911,6 +953,13 @@ describe('AgentDetailPage', () => {
     expect(badge.exists()).toBe(true)
     expect(badge.text()).toContain('已阻断')
     expect(badge.classes().join(' ')).toContain('base-badge--danger')
+
+    await openTab(wrapper, 'traffic')
+    expect(wrapper.get('[data-testid="traffic-tab-blocked"]').text()).toContain('当前已超额阻断')
+    expect(wrapper.get('.agent-traffic__management').element.open).toBe(false)
+    await wrapper.get('[data-testid="traffic-tab-open-management"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.agent-traffic__management').element.open).toBe(true)
   })
 
   it('does not show false 无限制 while traffic summary is still loading', async () => {
@@ -940,7 +989,9 @@ describe('AgentDetailPage', () => {
     await nextTick()
 
     expect(wrapper.find('[data-testid="traffic-summary-loading"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="traffic-summary-remaining"]').text()).toBe('无限制')
+    // Without a quota there is no remaining amount to show.
+    expect(wrapper.find('[data-testid="traffic-summary-used"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="traffic-summary-remaining"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="traffic-health-badge"]').text()).toContain('正常')
   })
 
@@ -966,8 +1017,7 @@ describe('AgentDetailPage', () => {
     expect(apiCalls.fetchTrafficSummary).toHaveBeenCalledTimes(2)
     expect(apiCalls.fetchTrafficPolicy).toHaveBeenCalledTimes(1)
 
-    await wrapper.get('[data-testid="traffic-summary-open-management"]').trigger('click')
-    await flushPromises()
+    await openTab(wrapper, 'traffic')
     expect(wrapper.find('.traffic-policy-form').exists()).toBe(false)
     expect(wrapper.find('[data-testid="traffic-trend-empty"]').exists()).toBe(false)
     await wrapper.get('[data-testid="traffic-policy-error"] button').trigger('click')
@@ -1036,8 +1086,7 @@ describe('AgentDetailPage', () => {
   it('leaves calibration input available on failure and waits for success before closing', async () => {
     apiCalls.calibrateTraffic.mockRejectedValueOnce(new Error('calibration failed'))
     const wrapper = await mountPage()
-    await wrapper.get('[data-testid="traffic-summary-open-management"]').trigger('click')
-    await flushPromises()
+    await openTab(wrapper, 'traffic')
     await wrapper.get('[data-testid="traffic-history-actions-main"] button').trigger('click')
     const input = wrapper.get('.traffic-calibrate-modal__input')
     await input.setValue('1.25')
@@ -1074,13 +1123,11 @@ describe('AgentDetailPage', () => {
     expect(wrapper.get('[data-testid="traffic-summary-used"]').text()).toBe('20.0 GiB')
     expect(wrapper.get('[data-testid="traffic-summary-used"]').text()).not.toContain('360')
 
-    await wrapper.get('[data-testid="traffic-summary-open-analysis"]').trigger('click')
+    await wrapper.get('[data-testid="detail-overview-open-traffic"]').trigger('click')
     await flushPromises()
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { tab: 'traffic' } })
-    const context = wrapper.find('[data-testid="traffic-analysis-context"]')
-    expect(context.text()).toContain('当前总流量')
-    expect(context.text()).toContain('20.0 GiB')
-    expect(context.text()).not.toContain('360')
+    expect(wrapper.get('[data-testid="traffic-analysis-section-breakdown"]').text()).toContain('20.0 GiB')
+    expect(wrapper.text()).not.toContain('360')
   })
 
   it('shows the total-traffic breakdown composition in the traffic tab', async () => {
@@ -1114,12 +1161,11 @@ describe('AgentDetailPage', () => {
     })
 
     const wrapper = await mountPage()
-    await wrapper.get('[data-testid="traffic-summary-open-analysis"]').trigger('click')
+    await wrapper.get('[data-testid="detail-overview-open-traffic"]').trigger('click')
     await flushPromises()
 
     const section = wrapper.get('[data-testid="traffic-analysis-section-breakdown"]')
     expect(section.text()).toContain('分项构成')
-    expect(wrapper.find('[data-testid="traffic-analysis-context"]').text()).toContain('当前总流量')
     expect(wrapper.find('[data-testid="traffic-analysis-breakdown-panel"]').exists()).toBe(true)
     expect(wrapper.find('.traffic-breakdown__th--usage').exists()).toBe(true)
     expect(wrapper.find('.traffic-breakdown__share-bar').exists()).toBe(true)
@@ -1136,8 +1182,7 @@ describe('AgentDetailPage', () => {
 
   it('cleans up traffic history after confirmation', async () => {
     const wrapper = await mountPage()
-    await wrapper.get('[data-testid="traffic-summary-open-management"]').trigger('click')
-    await flushPromises()
+    await openTab(wrapper, 'traffic')
     expect(wrapper.find('[data-testid="traffic-management-section-history"]').exists()).toBe(true)
 
     await wrapper.findAll('button').find((button) => button.text() === '清理过期数据').trigger('click')
@@ -1180,10 +1225,8 @@ describe('AgentDetailPage', () => {
     await openTab(wrapper, 'overview')
     expect(routerReplace).toHaveBeenLastCalledWith({ query: {} })
     // Header actions and the More menu stay available on every tab.
-    expect(wrapper.find('[data-testid="detail-action-refresh"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="detail-action-apply"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="detail-action-edit"]').exists()).toBe(true)
-    expect(headerMenuIds(wrapper)).toEqual(['ddns', 'delete'])
+    expect(headerMenuIds(wrapper)).toEqual(['edit', 'ddns', 'refresh', 'delete'])
   })
 
   it('opens the tab named in ?tab= and falls back to overview for unknown values', async () => {
@@ -1201,7 +1244,7 @@ describe('AgentDetailPage', () => {
     mockCertificates = [{ id: 11, domain: 'cdn.example.com', status: 'active', enabled: true, tags: [] }]
     const wrapper = await mountPage()
     expect(wrapper.get('[data-testid="detail-count-certificates"]').text()).toContain('1')
-    await wrapper.get('[data-testid="detail-count-certificates"]').trigger('click')
+    await wrapper.get('[data-testid="detail-overview-open-related"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="detail-tab-related"]').exists()).toBe(true)
     expect(rows(wrapper, 'detail-certificates-list')).toHaveLength(1)
@@ -1294,7 +1337,7 @@ describe('AgentDetailPage', () => {
     apiCalls.updateAgent.mockRejectedValueOnce(new Error('update rejected'))
 
     const wrapper = await mountPage()
-    await wrapper.find('[data-testid="detail-action-edit"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'edit')
     await nextTick()
 
     await wrapper.get('[data-testid="detail-edit-name"]').setValue('Retained draft')
@@ -1316,7 +1359,7 @@ describe('AgentDetailPage', () => {
     const wrapper = await mountPage()
     expect(fetchAgentStats).toHaveBeenCalledTimes(1)
 
-    await wrapper.find('[data-testid="detail-action-refresh"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'refresh')
     await flushPromises()
 
     expect(fetchAgentStats).toHaveBeenCalledTimes(2)
@@ -1353,7 +1396,7 @@ describe('AgentDetailPage', () => {
     expect(wrapper.find('[data-testid="detail-metric-cpu"]').exists()).toBe(false)
 
     currentAgentStats = { ...currentAgentStats, metrics: { cpu_usage_percent: 12, memory_usage_percent: 40 } }
-    await wrapper.find('[data-testid="detail-action-refresh"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'refresh')
     await flushPromises()
 
     expect(wrapper.find('[data-testid="detail-offline"]').exists()).toBe(false)
@@ -1564,8 +1607,7 @@ describe('AgentDetailPage', () => {
     })
 
     const wrapper = await mountPage()
-    await wrapper.get('[data-testid="traffic-summary-open-management"]').trigger('click')
-    await flushPromises()
+    await openTab(wrapper, 'traffic')
 
     const mgmtModalText = wrapper.text()
     expect(mgmtModalText).not.toContain('扫读当前状态')
@@ -1582,7 +1624,7 @@ describe('AgentDetailPage', () => {
     agentRecord.outbound_proxy_url = 'socks://user:xxxxx@127.0.0.1:1080'
     const wrapper = await mountPage()
 
-    await wrapper.get('[data-testid="detail-action-edit"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'edit')
     await nextTick()
 
     const nameInput = wrapper.get('[data-testid="detail-edit-name"]')
@@ -1620,7 +1662,7 @@ describe('AgentDetailPage', () => {
     const wrapper = await mountPage()
 
     // Clean close proceeds immediately without confirmation
-    await wrapper.get('[data-testid="detail-action-edit"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'edit')
     await nextTick()
     await wrapper.get('[data-testid="detail-edit-cancel"]').trigger('click')
     await flushPromises()
@@ -1628,7 +1670,7 @@ describe('AgentDetailPage', () => {
     expect(wrapper.find('[data-test="detail-edit-unsaved-confirm"]').exists()).toBe(false)
 
     // Dirty cancel prompts ConfirmDialog; continuing edit preserves draft
-    await wrapper.get('[data-testid="detail-action-edit"]').trigger('click')
+    await selectHeaderMenu(wrapper, 'edit')
     await nextTick()
     await wrapper.get('[data-testid="detail-edit-name"]').setValue('未保存的新名称')
     await wrapper.get('[data-testid="detail-edit-cancel"]').trigger('click')
