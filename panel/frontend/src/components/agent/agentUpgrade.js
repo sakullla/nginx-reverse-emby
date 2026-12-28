@@ -1,6 +1,23 @@
 // Helpers shared across agent list, table, card, and detail views.
 import { AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE } from '../../api/serviceReferences.js'
 
+export function packageDigest(value) {
+  const digest = String(value || '').trim().toLowerCase()
+  return /^[0-9a-f]{64}$/.test(digest) ? digest : ''
+}
+
+// The original join label may predate several hot restarts. Prefer the
+// executable's identity and never display an unconfirmed target as running.
+export function runningPackageLabel(agent, t) {
+  const digest = packageDigest(agent?.runtime_package_sha256)
+  if (!digest || agent.is_local) return agent?.runtime_package_version || agent?.version || '—'
+  const desired = String(agent.desired_version || '').trim()
+  const aligned = digest === packageDigest(agent.desired_package_sha256)
+  if (aligned && desired && !desired.startsWith('sha256:')) return desired
+  const key = aligned && !desired ? 'panelBuild' : 'runningBuild'
+  return t(`agents.detail.system.${key}`, { id: digest.slice(0, 8) })
+}
+
 export function isAgentNeedsUpgrade(agent) {
   if (!agent || typeof agent !== 'object') return false
   if (agent.needs_upgrade === true) return true

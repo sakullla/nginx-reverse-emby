@@ -29,7 +29,7 @@
             </div>
             <div v-if="packageStatus" class="agent-system__kv-row">
               <dt>{{ t('agents.detail.system.packageStatus') }}</dt>
-              <dd :class="{ 'is-warning': packageStatus === 'pending' }">{{ packageStatusLabel }}</dd>
+              <dd :class="{ 'is-warning': packageStatus !== 'aligned' }">{{ packageStatusLabel }}</dd>
             </div>
           </dl>
         </section>
@@ -204,6 +204,8 @@ const showSyncEvents = computed(() => Boolean(props.agent.last_apply_message || 
   (props.agent.last_apply_status && props.agent.last_apply_status !== 'success')))
 
 const packageStatusLabel = computed(() => {
+  if (props.packageStatus === 'unavailable') return t('agents.detail.system.packageUnavailable')
+  if (props.agent.desired_version && props.packageStatus === 'aligned') return t('agents.detail.system.packageLocked')
   if (props.packageStatus === 'aligned') return t('agents.detail.system.packageAligned')
   if (props.packageStatus === 'pending') return t('agents.detail.system.packagePending')
   return props.packageStatus || '—'

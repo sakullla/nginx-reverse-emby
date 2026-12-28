@@ -59,6 +59,7 @@ export function useRenameAgent() {
 
 export function useUpdateAgent({ silent = false } = {}) {
   const qc = useQueryClient()
+  const { t } = useI18n()
   return useMutation({
     mutationFn: ({ agentId, payload }) => api.updateAgent(agentId, payload),
     onSuccess: (saved, { agentId, payload }) => {
@@ -68,6 +69,11 @@ export function useUpdateAgent({ silent = false } = {}) {
         const changes = {}
         for (const key of ['name', 'tags', 'outbound_proxy_url', 'download_relay_listener_id']) {
           if (Object.hasOwn(payload, key) && Object.hasOwn(saved, key)) changes[key] = saved[key]
+        }
+        if (Object.hasOwn(payload, 'desired_version')) {
+          for (const key of ['desired_revision', 'desired_version', 'desired_package_sha256', 'package_sync_status']) {
+            if (Object.hasOwn(saved, key)) changes[key] = saved[key]
+          }
         }
         if (Object.keys(changes).length) {
           const update = (row) => row?.id === agentId ? { ...row, ...changes } : row
@@ -80,10 +86,16 @@ export function useUpdateAgent({ silent = false } = {}) {
       }
       invalidateAgentQueries(qc)
       qc.invalidateQueries({ queryKey: ['agent-stats'] })
-      if (!silent) messageStore.success('节点设置已更新')
+      if (!silent) messageStore.success(t('agents.edit.saved'))
     },
     onError: (error) => {
-      if (!silent) messageStore.error(error, '更新节点设置失败')
+      if (silent) return
+      if (error?.code === 'agent_version_unconfirmed') {
+        messageStore.error(t('agents.edit.unconfirmed'), t('agents.edit.unconfirmedTitle'))
+        return
+      }
+      const stale = /node version policy changed|version lock must match|node settings or running package changed/i.test(error?.message || '')
+      messageStore.error(stale ? t('agents.edit.versionChanged') : error, t('agents.edit.saveFailed'))
     }
   })
 }

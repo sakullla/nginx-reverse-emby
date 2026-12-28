@@ -102,6 +102,14 @@
           />
         </div>
       </div>
+      <BaseSwitch
+        v-if="agent?.version_lock_supported && !isLocal"
+        v-model="versionLocked"
+        :label="t('agents.edit.lockVersion')"
+        :description="versionHint"
+        :disabled="saving || (!initialVersion && !initialDigest)"
+        :data-testid="`${testidPrefix}-version-lock`"
+      />
     </div>
 
     <template #footer>
@@ -120,7 +128,7 @@
         :disabled="saving"
         @click="confirm"
       >
-        {{ saving ? t('agents.edit.saving') : t('agents.edit.save') }}
+        {{ saving ? t('agents.edit.saving') : t(unlocking ? 'agents.edit.unlockSave' : 'agents.edit.save') }}
       </BaseButton>
     </template>
   </BaseModal>
@@ -149,10 +157,12 @@ import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedG
 import { buildOutboundProxyPayload } from '../../pages/outboundProxyURL.js'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
+import BaseSwitch from '../base/BaseSwitch.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
 import RelayListenerPicker from '../pickers/RelayListenerPicker.vue'
 import { validateOutboundProxyInput } from './agentEdit.js'
+import { packageDigest } from './agentUpgrade.js'
 
 const props = defineProps({
   agent: { type: Object, default: null },
@@ -181,6 +191,23 @@ const tagInput = ref('')
 const errors = ref({ name: '', outbound_proxy_url: '' })
 const nameInputRef = ref(null)
 const outboundInputRef = ref(null)
+const initialVersion = ref('')
+const initialDigest = ref('')
+const versionLocked = ref(false)
+const unlocking = computed(() => Boolean(initialVersion.value) && !versionLocked.value)
+const versionHint = computed(() => {
+  if (unlocking.value) return t('agents.edit.unlockHint')
+  if (initialVersion.value && props.agent?.package_sync_status === 'unavailable') {
+    const version = initialVersion.value.startsWith('sha256:') ? initialVersion.value.slice(7, 15) : initialVersion.value
+    return t('agents.edit.unavailableVersion', { version })
+  }
+  if (initialVersion.value && !initialVersion.value.startsWith('sha256:')) {
+    return t('agents.edit.namedVersion', { version: initialVersion.value })
+  }
+  const digest = initialVersion.value ? packageDigest(initialVersion.value.slice(7)) : initialDigest.value
+  if (!digest) return t('agents.edit.missingDigest')
+  return t(versionLocked.value ? 'agents.edit.lockedHint' : 'agents.edit.followHint', { id: digest.slice(0, 8) })
+})
 
 const isLocal = computed(() => Boolean(props.agent?.is_local))
 const downloadHint = computed(() => {
@@ -192,6 +219,7 @@ const saving = computed(() => Boolean(updateAgent.isPending?.value))
 
 const { isDirty, markClean } = useDirtySnapshot(() => ({
   name: name.value,
+  versionLocked: versionLocked.value,
   download_relay_listener_id: downloadRelayId.value,
   outbound_proxy_url: outboundProxy.value,
   tags: [...tags.value],
@@ -215,6 +243,9 @@ const {
 
 function seed(agent) {
   name.value = agent?.name || ''
+  initialVersion.value = agent?.version_lock_supported && !agent.is_local ? String(agent.desired_version || '').trim() : ''
+  initialDigest.value = packageDigest(agent?.runtime_package_sha256)
+  versionLocked.value = Boolean(initialVersion.value)
   initialRelayId = agent?.is_local ? 0 : Number(agent?.download_relay_listener_id) || 0
   downloadRelayId.value = initialRelayId
   outboundProxy.value = agent && !agent.is_local ? agent.outbound_proxy_url || '' : ''
@@ -289,6 +320,10 @@ async function confirm() {
   if (trimmedName !== agent.name) payload.name = trimmedName
   if (!agent.is_local) {
     if (downloadRelayId.value !== initialRelayId) payload.download_relay_listener_id = downloadRelayId.value
+    if (agent.version_lock_supported && versionLocked.value !== Boolean(initialVersion.value)) {
+      payload.expected_desired_version = initialVersion.value
+      payload.desired_version = versionLocked.value ? `sha256:${initialDigest.value}` : ''
+    }
     if (proxyPayload && outboundProxy.value.trim() !== (agent.outbound_proxy_url || '').trim()) Object.assign(payload, proxyPayload)
     addTag()
     const currentTags = Array.isArray(agent.tags) ? agent.tags : []

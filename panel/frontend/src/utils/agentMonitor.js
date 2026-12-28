@@ -50,8 +50,25 @@ function samePackageSha(left, right) {
 // the durable agent record itself has switched.
 export function preserveRunningPackage(agent, next) {
   if (!agent || !next) return next
+  // A late monitor snapshot can predate the last settings save. Merge
+  // telemetry, but never restore an obsolete update target over that save.
+  if (next.desired_revision < agent.desired_revision) {
+    return {
+      ...next,
+      desired_revision: agent.desired_revision,
+      desired_version: agent.desired_version,
+      desired_package_sha256: agent.desired_package_sha256,
+      package_sync_status: agent.package_sync_status,
+      runtime_package_sha256: agent.runtime_package_sha256,
+      runtime_package_version: agent.runtime_package_version,
+      runtime_package_platform: agent.runtime_package_platform,
+      runtime_package_arch: agent.runtime_package_arch,
+      version: agent.version
+    }
+  }
+  if (next.package_sync_status === 'unavailable') return next
   const runningSha = packageSha(agent.runtime_package_sha256)
-  const desiredSha = packageSha(agent.desired_package_sha256 || next.desired_package_sha256)
+  const desiredSha = packageSha(next.desired_package_sha256 ?? agent.desired_package_sha256)
   const nextRuntimeSha = packageSha(next.runtime_package_sha256)
   if (runningSha && desiredSha && !samePackageSha(runningSha, desiredSha) && samePackageSha(nextRuntimeSha, desiredSha)) {
     return {

@@ -21,7 +21,7 @@
             <div class="upgrade-guide__node-main">
               <span class="upgrade-guide__node-name">{{ item.name || item.id }}</span>
               <span class="upgrade-guide__node-meta">
-                {{ t('agents.upgrade.currentVersion', { version: item.runtime_package_version || item.version || '—' }) }}
+                {{ t('agents.upgrade.currentVersion', { version: runningPackageLabel(item, t) }) }}
                 <template v-if="item.runtime_package_platform || item.platform">
                   · {{ item.runtime_package_platform || item.platform }}<template v-if="item.runtime_package_arch">/{{ item.runtime_package_arch }}</template>
                 </template>
@@ -126,6 +126,7 @@ import BaseModal from '../base/BaseModal.vue'
 import CopyField from '../base/CopyField.vue'
 import StatusPill from '../base/StatusPill.vue'
 import { DOC_LINKS } from '../../constants/docLinks'
+import { runningPackageLabel } from './agentUpgrade.js'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },

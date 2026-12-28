@@ -7,10 +7,12 @@ import { mergeMonitorAgents, monitorSnapshotAgents, preserveRunningPackage } fro
 export const AGENT_MONITOR_QUERY_KEY = ['agent-monitor']
 export const AGENT_MONITOR_RECONNECT_DELAY_MS = 2000
 
-function mergeAgentList(previous, monitorAgent) {
-  if (!monitorAgent?.id || !Array.isArray(previous)) return previous
+function mergeAgentList(previous, updates) {
+  if (!Array.isArray(previous) || !previous.length || !updates.length) return previous
+  const byId = updates.length > 1 ? new Map(updates.map(item => [item.id, item])) : null
   return previous.map((agent) => {
-    if (agent?.id !== monitorAgent.id) return agent
+    const monitorAgent = byId ? byId.get(agent?.id) : updates[0]
+    if (!monitorAgent?.id || agent?.id !== monitorAgent.id) return agent
     const merged = {
       ...agent,
       name: monitorAgent.name || agent.name,
@@ -29,8 +31,10 @@ function mergeAgentList(previous, monitorAgent) {
       runtime_package_platform: monitorAgent.runtime_package_platform || agent.runtime_package_platform,
       runtime_package_arch: monitorAgent.runtime_package_arch || agent.runtime_package_arch,
       runtime_package_sha256: monitorAgent.runtime_package_sha256 || agent.runtime_package_sha256,
-      desired_package_sha256: monitorAgent.desired_package_sha256 || agent.desired_package_sha256,
-      package_sync_status: monitorAgent.package_sync_status || agent.package_sync_status,
+      desired_version: monitorAgent.desired_version ?? agent.desired_version,
+      desired_revision: monitorAgent.desired_revision ?? agent.desired_revision,
+      desired_package_sha256: monitorAgent.desired_package_sha256 ?? agent.desired_package_sha256,
+      package_sync_status: monitorAgent.package_sync_status ?? agent.package_sync_status,
       mode: monitorAgent.mode || agent.mode,
       tags: Array.isArray(monitorAgent.tags) ? monitorAgent.tags : agent.tags,
       monitor: monitorAgent
@@ -44,15 +48,15 @@ export function applyAgentMonitorMessage(queryClient, message) {
   if (message.type === 'snapshot') {
     const agents = monitorSnapshotAgents(message.payload)
     queryClient.setQueryData(AGENT_MONITOR_QUERY_KEY, agents)
-    agents.forEach((agent) => {
-      queryClient.setQueryData(['agents'], (previous) => mergeAgentList(previous, agent))
-    })
+    // A reconnect sends the whole fleet. Commit it once so observers never
+    // see a partially merged list or recompare every row for every node.
+    queryClient.setQueryData(['agents'], (previous) => mergeAgentList(previous, agents))
     return
   }
   if (message.type === 'update') {
     const agent = message.payload?.agent
     queryClient.setQueryData(AGENT_MONITOR_QUERY_KEY, (previous) => mergeMonitorAgents(previous, message.payload))
-    queryClient.setQueryData(['agents'], (previous) => mergeAgentList(previous, agent))
+    queryClient.setQueryData(['agents'], (previous) => mergeAgentList(previous, [agent]))
   }
 }
 
@@ -111,6 +115,7 @@ export function useAgentMonitorStream(options = {}) {
       await api.consumeAgentMonitorStream({
         signal: currentController.signal,
         onMessage: (message) => {
+          if (currentController.signal.aborted || controller !== currentController) return
           status.value = 'connected'
           applyAgentMonitorMessage(queryClient, message)
           data.value = queryClient.getQueryData(AGENT_MONITOR_QUERY_KEY) || []

@@ -370,8 +370,29 @@ export async function fetchAgentStats(agentId) {
 }
 
 export async function updateAgent(agentId, payload) {
-  const { data } = await api.patch(`/agents/${encodeURIComponent(agentId)}`, payload)
-  return mutationResource(data, 'agent', normalizeAgentSummaryValue)
+  const path = `/agents/${encodeURIComponent(agentId)}`
+  const changingVersion = typeof payload?.desired_version === 'string' &&
+    typeof payload.expected_desired_version === 'string' &&
+    payload.desired_version !== payload.expected_desired_version
+  try {
+    const { data } = changingVersion
+      ? await api.patch(path, payload, { timeout: 90_000 })
+      : await api.patch(path, payload)
+    return mutationResource(data, 'agent', normalizeAgentSummaryValue)
+  } catch (error) {
+    // A proxy may lose the reply after the revision has committed. A single
+    // read can confirm a version-only edit, never a mixed or secret edit.
+    const uncertain = error?.status
+      ? [408, 502, 503, 504].includes(error.status)
+      : /timeout|timed out|network error|failed to fetch|econnaborted/i.test(error?.message || '')
+    if (!changingVersion || Object.keys(payload).length !== 2 || !uncertain) throw error
+    const response = await api.get(path, { timeout: 30_000 }).catch(() => null)
+    const current = response?.data?.agent
+    if (current?.id === agentId && current.version_lock_supported === true && current.desired_version === payload.desired_version) {
+      return normalizeAgentSummaryValue(current)
+    }
+    throw Object.assign(new Error('Agent version change could not be confirmed', { cause: error }), { code: 'agent_version_unconfirmed' })
+  }
 }
 
 function normalizeAgentSummaryValue(agent) {

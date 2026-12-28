@@ -217,6 +217,12 @@ export async function updateAgent(agentId, payload = {}) {
     if (Object.prototype.hasOwnProperty.call(payload, 'download_relay_listener_id')) {
       agent.download_relay_listener_id = Number(payload.download_relay_listener_id) || 0
     }
+    if (Object.hasOwn(payload, 'desired_version') && agent.version_lock_supported) {
+      agent.desired_version = payload.desired_version
+      agent.desired_revision++
+      agent.desired_package_sha256 = agent.desired_version ? agent.runtime_package_sha256 : 'b607011f'.repeat(8)
+      agent.package_sync_status = agent.desired_package_sha256 === agent.runtime_package_sha256 ? 'aligned' : 'pending'
+    }
     if (Array.isArray(payload.tags)) agent.tags = [...payload.tags]
     if (Object.prototype.hasOwnProperty.call(payload, 'traffic_stats_interval')) {
       agent.traffic_stats_interval = String(payload.traffic_stats_interval || '').trim()
