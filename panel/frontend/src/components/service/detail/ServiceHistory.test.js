@@ -73,7 +73,7 @@ it('keeps a late preview disabled if the service changed while it was loading', 
 
 it('compares on demand without requesting a restore preview or changing the current version', async () => {
   await start(true)
-  const compare = wrapper.get('[aria-expanded=false]')
+  const compare = wrapper.get('[data-testid="history-compare"][aria-expanded=false]')
   expect(wrapper.find('[data-testid="service-impact"]').exists()).toBe(false)
   await compare.trigger('click')
   expect(wrapper.get('[data-testid="service-impact"]').text()).toContain('prior')
@@ -112,4 +112,23 @@ it('previews first, binds the restore to the displayed plan and blocks a stale r
   expect(restoreService).toHaveBeenLastCalledWith(7, 'A', expect.objectContaining({ version: 'B', planToken: 'token' }))
   expect(document.querySelector('[data-testid="apply-restore"]').disabled).toBe(true)
   expect(wrapper.emitted('refresh')).toBeUndefined()
+})
+
+it('keeps ids folded but shows a node that failed to apply the version', async () => {
+  client = new QueryClient()
+  fetchServiceHistory.mockResolvedValue({ current_version: 'B', can_restore: true, items: [
+    { version: 'B', status: 'failed', operation_id: 'op-9', nodes: [{ agent_id: 'n1', state: 'applied', revision: 4 }, { agent_id: 'n2', state: 'failed', revision: 4 }] }
+  ] })
+  wrapper = mount(ServiceHistory, {
+    attachTo: document.body, props: { service: { id: 7, version: 'B', enabled: true } },
+    global: { plugins: [[VueQueryPlugin, { queryClient: client }]] }
+  })
+  await flushPromises()
+  const issues = wrapper.findAll('[data-testid="history-node-issue"]')
+  expect(issues).toHaveLength(1)
+  expect(issues[0].text()).toContain('n2')
+  expect(wrapper.text()).not.toContain('op-9')
+  await wrapper.get('[data-testid="history-tech-toggle"]').trigger('click')
+  const tech = wrapper.get('[data-testid="history-tech"]').text()
+  for (const value of ['B', 'n1', 'r4', 'op-9']) expect(tech).toContain(value)
 })

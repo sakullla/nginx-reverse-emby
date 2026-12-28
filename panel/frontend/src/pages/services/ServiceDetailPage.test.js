@@ -407,7 +407,10 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="detail-status"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="detail-entry-copy"]').text()).toContain('https://jf.example.com')
     expect(wrapper.get('[data-testid="detail-open-entry"]').attributes('href')).toBe('https://jf.example.com')
-    expect(wrapper.get('[data-testid="detail-enable-switch"]').text()).toContain('已启用')
+    const enable = wrapper.get('[data-testid="detail-enable-switch"]')
+    expect(enable.attributes('title')).toBe('已启用')
+    expect(enable.get('[role="switch"]').attributes('aria-checked')).toBe('true')
+    expect(enable.get('[role="switch"]').attributes('aria-label')).toContain('Jellyfin Cinema')
     expect(wrapper.get('[data-testid="detail-edit-btn"]').text()).toContain('编辑配置')
     expect(wrapper.find('[data-testid="detail-more-menu"] .base-menu__trigger').exists()).toBe(true)
 
@@ -476,7 +479,7 @@ describe('ServiceDetailPage', () => {
     }
   })
 
-  it('deduplicates Overview into unified runtime path & health card + concise non-duplicate metadata and traffic mini card', async () => {
+  it('states every overview fact once: conclusion with usage, forwarding path, and closed details', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
@@ -500,20 +503,32 @@ describe('ServiceDetailPage', () => {
     expect(links).toHaveLength(1)
     expect(links[0].attributes('rel')).toContain('noopener')
     expect(runtimeCard.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
-    expect(runtimeCard.find('[data-testid="overview-cert-status"]').exists()).toBe(true)
-    // The only probe in this payload belongs to a previous revision.
-    expect(runtimeCard.find('[data-testid="overview-reachability"]').exists()).toBe(false)
+    // The transport, both entries and every entry point are named once.
+    for (const id of ['overview-path-badge', 'topology-entry-node', 'topology-retiring-node', 'health-tile-traffic', 'overview-logs-link', 'overview-alerts-link', 'overview-diagnostics-shortcut']) {
+      expect(wrapper.findAll(`[data-testid="${id}"]`), id).toHaveLength(1)
+    }
+    expect(wrapper.find('[data-testid="overview-open-diagnostics"]').exists()).toBe(false)
+    // Applied nodes carry no state label.
+    expect(runtimeCard.text()).not.toContain('已生效')
 
-    // External client verification command collapses by default and expands on click
-    expect(runtimeCard.get('[data-testid="overview-verify-command"]').isVisible()).toBe(false)
-    await runtimeCard.get('[data-testid="overview-verify-toggle"]').trigger('click')
-    expect(runtimeCard.get('[data-testid="overview-verify-command"]').isVisible()).toBe(true)
-    expect(runtimeCard.get('[data-testid="overview-verify-command"]').text()).toContain('curl -I https://jf.example.com')
+    // Technical facts, the certificate and the verification command are closed by default
+    const details = wrapper.get('[data-testid="overview-details"]')
+    const detailsToggle = details.get('.workbench-section__trigger')
+    expect(detailsToggle.attributes('aria-expanded')).toBe('false')
+    expect(details.get('[data-testid="overview-verify-command"]').isVisible()).toBe(false)
+    expect(details.get('[data-testid="overview-cert-status"]').isVisible()).toBe(false)
+    // The only probe in this payload belongs to a previous revision.
+    expect(wrapper.find('[data-testid="overview-reachability"]').exists()).toBe(false)
+    await detailsToggle.trigger('click')
+    expect(details.get('[data-testid="overview-verify-command"]').isVisible()).toBe(true)
+    expect(details.get('[data-testid="overview-verify-command"]').text()).toContain('curl -I https://jf.example.com')
 
     // Concise metadata card does NOT repeat entry URL, backend URL, or node names
     const metaCard = wrapper.get('[data-testid="overview-summary-card"]')
     expect(metaCard.text()).toContain('网站')
     expect(metaCard.text()).toContain('#media')
+    expect(metaCard.text()).toContain('r4')
+    expect(metaCard.text()).toContain('#1, #2')
     expect(metaCard.text()).not.toContain('https://jf.example.com')
     expect(metaCard.text()).not.toContain('http://192.168.10.24:8096')
     expect(metaCard.text()).not.toContain('Edge HK')
@@ -682,7 +697,11 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     await nextTick()
 
-    expect(failedWrapper.find('[data-testid="overview-status-banner"]').exists()).toBe(true)
+    // The reported reason is readable without opening anything.
+    const failure = failedWrapper.get('[data-testid="overview-status-banner"]')
+    expect(failure.get('[data-testid="overview-failure-reason"]').text()).toBe('upstream connection refused')
+    expect(failure.get('[data-testid="overview-failure-reason"]').element.closest('details')).toBeNull()
+    expect(failedWrapper.findAll('[data-testid="overview-open-diagnostics"], [data-testid="overview-diagnostics-shortcut"]')).toHaveLength(1)
     await failedWrapper.get('[data-testid="overview-retry-btn"]').trigger('click')
     await flushPromises()
     expect(mocks.retryService).toHaveBeenCalledWith(1, expect.any(Object))
@@ -700,11 +719,13 @@ describe('ServiceDetailPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.get('[data-testid="health-tile-access"]').text()).toContain(message)
-    const banner = wrapper.get('[data-testid="overview-cutover-banner"]')
-    if (override.nodes || override.certificate) expect(banner.text()).not.toContain('新入口已就绪')
-    expect(banner.text()).not.toContain('新旧入口并行')
-    expect(banner.text()).not.toContain('完成切换')
-    expect(banner.find('[data-testid="cutover-complete-btn"]').exists()).toBe(false)
+    const overview = wrapper.get('[data-testid="service-overview-tab"]')
+    if (override.nodes || override.certificate) expect(overview.text()).not.toContain('新入口已就绪')
+    expect(overview.text()).not.toContain('新旧入口并行')
+    expect(overview.text()).not.toContain('完成切换')
+    expect(overview.find('[data-testid="cutover-complete-btn"]').exists()).toBe(false)
+    // Cancelling stays possible while the previous entry still serves.
+    expect(overview.find('[data-testid="cutover-cancel-btn"]').exists()).toBe(override.cutover?.mode !== 'replace')
   })
 
   it.each([
@@ -834,8 +855,17 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="service-logs-tab"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-panel-access"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="detail-open-full-logs"]').attributes('href')).toBe('/logs?service_id=1')
-    expect(wrapper.get('[data-testid="detail-open-alerts"]').attributes('href')).toBe('/notifications?service_id=1')
-    expect(wrapper.get('[data-testid="detail-open-mcp"]').attributes('href')).toBe('/settings?tab=mcp')
+    // Related alerts and AI troubleshooting are in the page menu on every tab.
+    for (const [item, target] of [
+      ['alerts', { path: '/notifications', query: { service_id: '1' } }],
+      ['ai', { path: '/settings', query: { tab: 'mcp' } }]
+    ]) {
+      await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
+      await nextTick()
+      document.body.querySelector(`[data-menu-item="${item}"]`).click()
+      await flushPromises()
+      expect(mocks.routerPush).toHaveBeenLastCalledWith(target)
+    }
     expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('edge-1', expect.objectContaining({ service_id: '1' }))
 
     await wrapper.get('[data-testid="access-filter-agent"] .base-select__trigger').trigger('click')
@@ -899,9 +929,6 @@ describe('ServiceDetailPage', () => {
     expect(sharingCalls).toEqual([expect.objectContaining({ relayListenerIds: [1, 2], page: 1 })])
     expect(wrapper.text()).toContain('HK Residential')
     expect(wrapper.text()).toContain('waf:default')
-    expect(wrapper.get('[data-testid="resources-logs-link"]').attributes('href')).toBe('/logs?service_id=1')
-    expect(wrapper.get('[data-testid="resources-alerts-link"]').attributes('href')).toBe('/notifications?service_id=1')
-    expect(wrapper.get('[data-testid="resources-mcp-link"]').attributes('href')).toBe('/settings?tab=mcp')
   })
 
   it('omits certificate section for plain HTTP services and lists shared retained resources in delete modal', async () => {
@@ -1216,7 +1243,10 @@ describe('ServiceDetailPage', () => {
     expect(mocks.fetchTrafficSummary).toHaveBeenCalledTimes(1)
     expect(mocks.fetchTrafficTrend).toHaveBeenCalledTimes(2)
     expect(traffic.find('[data-testid="service-traffic-error"]').exists()).toBe(false)
+    expect(traffic.get('[data-testid="service-traffic-directions"]').text()).toBe('接收 RX 4.00 KiB · 发送 TX 6.00 KiB')
     await traffic.get('[data-testid="service-traffic-table"]').trigger('click')
+    expect(traffic.get('[data-testid="service-traffic-range-total"]').text()).toContain('4.00 KiB')
+    expect(traffic.get('[data-testid="service-traffic-scope-note"]').text()).toContain('Edge HK')
     expect(traffic.get('table').text()).toContain('2026-12-15')
     await traffic.get('[data-value="hour"]').trigger('click')
     await flushPromises()
@@ -1258,6 +1288,9 @@ describe('ServiceDetailPage', () => {
     expect(healthy.get('summary').text()).toContain('nas-0')
     healthy.element.open = true
     expect(affected.element.open).toBe(false)
+    expect(wrapper.get('[data-testid="health-access-detail"]').text()).toBe('https://nas-3.example.com 未通过检查：状态码不符 · HTTP 503。')
+    expect(wrapper.find('[data-testid="health-edit-backend"]').exists()).toBe(true)
+    expect(monitoring.get('[data-testid="monitoring-counts"]').text()).toBe('异常 1 · 正常 3')
     await monitoring.get('[data-testid="monitoring-policy-toggle"]').trigger('click')
     expect(monitoring.get('.monitoring__summary').isVisible()).toBe(true)
     expect(monitoring.get('.monitoring__summary').text()).toContain('/health')
@@ -1280,6 +1313,47 @@ describe('ServiceDetailPage', () => {
     await openTab(wrapper, 0)
     expect(wrapper.get('[data-testid="service-health-strip"]').text()).not.toContain('运行正常')
     expect(mocks.fetchAlertChannels).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a healthy overview to its conclusion, path and one line per remaining section', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 1,
+      options: { health_check: { interval_seconds: 10, path: '/health' } },
+      health: { healthy: 1, unhealthy: 0, agent_id: 'local', targets: [{ backend: 0, state: 'healthy', status_code: 200 }] }
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    const strip = wrapper.get('[data-testid="service-health-strip"]')
+    expect(strip.findAll('button')).toHaveLength(1)
+    expect(strip.get('button').attributes('data-testid')).toBe('health-tile-traffic')
+    const report = wrapper.get('[data-testid="service-monitoring"] details')
+    expect(wrapper.get('[data-testid="monitoring-counts"]').text()).toBe('正常 1')
+    expect(report.element.parentElement.style.display).toBe('none')
+    await wrapper.get('[data-testid="monitoring-policy-toggle"]').trigger('click')
+    expect(report.element.parentElement.style.display).toBe('')
+  })
+
+  it('warns about an expiring certificate in the conclusion and links it', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 1,
+      certificate: { state: 'ready', domain: 'emby.example.com', not_after: new Date(Date.now() + 5.5 * 86_400_000).toISOString() }
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    const strip = wrapper.get('[data-testid="service-health-strip"]')
+    expect(strip.get('[data-testid="overview-cert-notice"]').text()).toContain('5 天后到期')
+    expect(strip.get('[data-testid="overview-open-certificate"]').attributes('href')).toContain('/certs')
+    expect(wrapper.findAll('[data-testid="overview-open-certificate"]')).toHaveLength(1)
+  })
+
+  it('leaves no traffic tile when statistics are off', async () => {
+    mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: false })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="health-tile-traffic"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="health-tile-access"]').exists()).toBe(true)
   })
 
   it('runs diagnostics from the more menu', async () => {
@@ -1309,7 +1383,11 @@ describe('ServiceDetailPage', () => {
     for (let index = 0; index < tabs.length; index += 1) {
       await openTab(wrapper, index)
       if (index === 2) {
-        expect(wrapper.get('[data-testid="detail-open-mcp"]').text()).toContain('Ask AI / MCP')
+        await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
+        await nextTick()
+        expect(document.body.querySelector('[data-menu-item="ai"]').textContent).toContain('Ask AI / MCP')
+        expect(collectLeakedChinese(document.body)).toEqual([])
+        await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
       }
       if (index === 3) {
         expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('Config changed (re-verify)')
@@ -1318,7 +1396,6 @@ describe('ServiceDetailPage', () => {
         expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Forwarding Path')
         expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('Entry Cutover')
         await wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').trigger('click')
-        expect(wrapper.get('[data-testid="resources-mcp-link"]').text()).toContain('Ask AI / MCP')
         await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
         await flushPromises()
         await nextTick()

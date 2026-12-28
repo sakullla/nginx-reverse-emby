@@ -8,29 +8,38 @@
     data-testid="service-monitoring"
     tabindex="-1"
   >
-    <template #actions>
-      <BaseButton size="sm" variant="ghost" :loading="refreshing" @click="$emit('refresh')">
-        <span v-if="!refreshing" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
-        {{ t('serviceCenter.monitoring.refresh') }}
-      </BaseButton>
+    <!-- Healthy backends fit in the heading; their reports open on demand. -->
+    <template #title>
+      {{ t('serviceFields.diffFields.healthCheck') }}
+      <span class="monitoring__counts" data-testid="monitoring-counts">{{ countsText }}</span>
     </template>
-
-    <div class="monitoring__toolbar">
-      <span>{{ t('serviceCenter.guide.backendCounts', counts) }}</span>
-      <button
-        type="button"
+    <template #actions>
+      <BaseButton
+        size="sm"
+        variant="ghost"
         :aria-expanded="policyOpen"
         :aria-controls="policyId"
         data-testid="monitoring-policy-toggle"
         @click="policyOpen = !policyOpen"
       >
-        {{ t('serviceCenter.monitoring.policy') }}
+        {{ t('serviceCenter.monitoring.details') }}
         <span :class="policyOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
-      </button>
-    </div>
+      </BaseButton>
+      <BaseButton
+        size="sm"
+        variant="ghost"
+        :loading="refreshing"
+        :title="t('serviceCenter.monitoring.refresh')"
+        :aria-label="t('serviceCenter.monitoring.refresh')"
+        data-testid="monitoring-refresh"
+        @click="$emit('refresh')"
+      >
+        <span v-if="!refreshing" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+      </BaseButton>
+    </template>
+
     <div v-show="policyOpen" :id="policyId" class="monitoring__summary">
       <span v-if="health?.agent_id" class="monitoring__agent">
-        <span class="i-ph-hard-drives" aria-hidden="true"></span>
         {{ serviceNodeName(service, health.agent_id) }}
       </span>
       <span v-if="policy.interval_seconds">{{ t('serviceCenter.monitoring.intervalUnit', { seconds: policy.interval_seconds }) }}</span>
@@ -44,7 +53,7 @@
     <p v-if="!targets.length" class="monitoring__waiting" role="status">
       {{ t('serviceCenter.monitoring.waiting') }}
     </p>
-    <div v-else class="monitoring__targets">
+    <div v-else v-show="policyOpen || targets.some(needsAttention)" class="monitoring__targets">
       <details
         v-for="target in targets"
         :key="`${service.id}:${target.backend}`"
@@ -130,7 +139,14 @@ const targets = computed(() => {
   const items = health.value?.targets
   return Array.isArray(items) ? [...items].sort((a, b) => priority(a) - priority(b)) : []
 })
-const counts = computed(() => serviceBackendCounts(props.service))
+// Only the counts that say something: failed, unknown, then healthy.
+const countsText = computed(() => {
+  const { healthy, failed, unknown } = serviceBackendCounts(props.service)
+  return [['failedCount', failed], ['unknownCount', unknown], ['healthyCount', healthy]]
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => t(`serviceCenter.guide.${key}`, { count }))
+    .join(' · ')
+})
 const tone = target => target.stale ? 'neutral' : ({ healthy: 'success', unhealthy: 'danger' })[target.state] || 'neutral'
 const needsAttention = target => priority(target) < 2
 const hasTime = iso => typeof iso === 'string' && !iso.startsWith('0001-') && Number.isFinite(Date.parse(iso))
@@ -179,15 +195,9 @@ defineExpose({ focusReport })
   font-variant-numeric: tabular-nums;
 }
 
-.monitoring :deep(.section-block__header) {
-  align-items: center;
-  flex-wrap: wrap;
-}
+.monitoring :deep(.section-block__header) { align-items: center; flex-wrap: nowrap; }
+.monitoring :deep(.section-block__actions) { flex-wrap: nowrap; gap: 0; margin-inline-end: calc(-1 * var(--space-2-5)); }
 
-.monitoring :deep(.section-block__heading) { flex: 1 1 8rem; }
-
-.monitoring__toolbar,
-.monitoring__toolbar button,
 .monitoring__summary,
 .monitoring__agent,
 .monitoring__state,
@@ -201,23 +211,14 @@ defineExpose({ focusReport })
   min-width: 0;
 }
 
-.monitoring__toolbar {
-  margin-top: calc(-1 * var(--space-2));
+.monitoring__counts {
+  margin-inline-start: var(--space-2);
   color: var(--color-text-secondary);
-  justify-content: space-between;
+  font-size: var(--text-sm);
+  font-weight: var(--font-normal);
+  letter-spacing: 0;
 }
 
-.monitoring__toolbar button {
-  border: 0;
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) 0;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  font: inherit;
-}
-
-.monitoring__toolbar button:hover { color: var(--color-primary); }
 .monitoring__summary {
   gap: var(--space-1) var(--space-4);
   color: var(--color-text-secondary);
@@ -267,12 +268,7 @@ defineExpose({ focusReport })
 .monitoring summary:hover .monitoring__identity,
 .monitoring summary:hover .monitoring__expand { color: var(--color-primary); }
 
-.monitoring__report {
-  padding: var(--space-3) var(--space-4);
-  margin-bottom: var(--space-3);
-  background: var(--color-bg-subtle);
-  border-radius: var(--radius-md);
-}
+.monitoring__report { padding-block: var(--space-2) var(--space-4); }
 
 .monitoring__facts {
   display: grid;
@@ -292,8 +288,6 @@ defineExpose({ focusReport })
 .monitoring__report li { padding-block: var(--space-1); color: var(--color-text-secondary); }
 
 @container monitoring (max-width: 33rem) {
-  .monitoring__toolbar { font-size: var(--text-xs); margin-bottom: calc(-1 * var(--space-2)); }
-  .monitoring__toolbar button { min-height: 2.25rem; }
   .monitoring__state { gap: var(--space-2); }
   .monitoring__report li { font-size: var(--text-xs); }
 }

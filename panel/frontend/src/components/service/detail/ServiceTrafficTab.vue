@@ -22,9 +22,6 @@
           />
           <TrafficTableToggle v-model="showTable" data-testid="service-traffic-table" />
         </div>
-        <p class="svc-traffic__subtitle" data-testid="service-traffic-scope-note">
-          {{ t('serviceCenter.traffic.scopeNote', { node: entryAgentLabel, direction: directionLabel }) }}
-        </p>
       </header>
 
       <BaseCallout
@@ -49,39 +46,30 @@
         </template>
       </BaseCallout>
 
-      <dl class="svc-traffic__metrics" data-testid="service-traffic-metrics">
-        <div class="svc-traffic__metric">
-          <dt>{{ t('serviceCenter.traffic.accounted') }}</dt>
-          <dd data-testid="service-traffic-accounted">{{ summaryValue('accounted_bytes') }}</dd>
-          <span v-if="sharePercent != null" class="svc-traffic__metric-hint">
-            {{ t('serviceCenter.traffic.ofNodeShare', { pct: sharePercent }) }}
-          </span>
-        </div>
-        <div class="svc-traffic__metric">
-          <dt>{{ t('serviceCenter.traffic.rx') }}</dt>
-          <dd>{{ summaryValue('rx_bytes') }}</dd>
-        </div>
-        <div class="svc-traffic__metric">
-          <dt>{{ t('serviceCenter.traffic.tx') }}</dt>
-          <dd>{{ summaryValue('tx_bytes') }}</dd>
-        </div>
-        <div class="svc-traffic__metric">
-          <dt>{{ t('serviceCenter.traffic.periodTotal') }}</dt>
-          <dd data-testid="service-traffic-range-total">{{ rangeValue }}</dd>
-          <span v-if="rangeLabel" class="svc-traffic__metric-hint">{{ rangeLabel }}</span>
-        </div>
-      </dl>
+      <!-- One figure; the lines of the chart carry received and sent. -->
+      <div class="svc-traffic__usage" data-testid="service-traffic-metrics">
+        <strong data-testid="service-traffic-accounted">{{ summaryValue('accounted_bytes') }}</strong>
+        <span>{{ t('serviceCenter.healthStrip.trafficCycle') }}</span>
+        <span v-if="sharePercent != null">{{ t('serviceCenter.traffic.ofNodeShare', { pct: sharePercent }) }}</span>
+        <span v-if="hasDirections" data-testid="service-traffic-directions">
+          {{ t('serviceCenter.traffic.cycleDirections', { rx: summaryValue('rx_bytes'), tx: summaryValue('tx_bytes') }) }}
+        </span>
+      </div>
 
-      <section v-if="!trendQuery.isError.value || trendPoints.length" class="svc-traffic__chart-card">
-        <TrafficTrendChart
-          :points="trendPoints"
-          :granularity="granularity"
-          :as-table="showTable"
-          :loading="trendQuery.isLoading.value"
-          :empty-title="t('serviceCenter.traffic.emptyTitle')"
-          :empty-description="t('serviceCenter.traffic.emptyDesc')"
-        />
-      </section>
+      <TrafficTrendChart
+        v-if="!trendQuery.isError.value || trendPoints.length"
+        :points="trendPoints"
+        :granularity="granularity"
+        :as-table="showTable"
+        :loading="trendQuery.isLoading.value"
+        :empty-title="t('serviceCenter.traffic.emptyTitle')"
+        :empty-description="t('serviceCenter.traffic.emptyDesc')"
+      />
+      <!-- Exact numbers and how they are counted belong to the table. -->
+      <p v-if="showTable" class="svc-traffic__note" data-testid="service-traffic-scope-note">
+        <span v-if="rangeLabel" data-testid="service-traffic-range-total">{{ t('serviceCenter.traffic.rangeTotal', { range: rangeLabel, total: rangeValue }) }}</span>
+        <span>{{ t('serviceCenter.traffic.scopeNote', { node: entryAgentLabel, direction: directionLabel }) }}</span>
+      </p>
     </template>
   </div>
 </template>
@@ -146,6 +134,8 @@ const sharePercent = computed(() => {
   return percent > 0 && percent < 1 ? '<1' : Math.round(percent)
 })
 
+const hasDirections = computed(() => bucket.value?.rx_bytes != null || bucket.value?.tx_bytes != null)
+
 const trendPoints = computed(() => normalizeTrafficTrendPoints(trendQuery.data.value, direction.value))
 const rangeLabel = computed(() => {
   const times = trendPoints.value.map(point => formatTrafficPeriod(point, granularity.value)).filter(Boolean).sort()
@@ -191,10 +181,11 @@ function retryFailed() {
 }
 
 .svc-traffic__head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--space-3);
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
 }
 
 .svc-traffic__title {
@@ -204,70 +195,37 @@ function retryFailed() {
   color: var(--color-text-primary);
 }
 
-.svc-traffic__subtitle,
-.svc-traffic__metric dt,
-.svc-traffic__metric-hint {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-  margin: 0;
-}
-
 .svc-traffic__controls {
-  grid-column: 2;
-  grid-row: 1 / span 2;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.svc-traffic__metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
+.svc-traffic__usage,
+.svc-traffic__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
   margin: 0;
-  padding: var(--space-2) 0 var(--space-4);
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.svc-traffic__metric {
-  display: grid;
-  align-content: start;
-  gap: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-  min-width: 0;
-}
-
-.svc-traffic__metric dd {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
   overflow-wrap: anywhere;
 }
 
-.svc-traffic__metric-hint { font-size: var(--text-2xs); color: var(--color-text-muted); }
-.svc-traffic__chart-card { min-width: 0; }
-
-@container service-traffic (max-width: 43rem) {
-  .svc-traffic__metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
-  }
-
-  .svc-traffic__metric dd { font-size: var(--text-base); }
-  .svc-traffic__controls { grid-row: 1; }
-  .svc-traffic__subtitle { grid-column: 1 / -1; }
+.svc-traffic__usage strong {
+  color: var(--color-text-primary);
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.025em;
 }
+.svc-traffic__usage strong + span { margin-inline-start: calc(-1 * var(--space-2)); }
+.svc-traffic__note { font-size: var(--text-xs); }
 
 @container service-traffic (max-width: 23rem) {
-  .svc-traffic__head { grid-template-columns: minmax(0, 1fr); }
-  .svc-traffic__controls {
-    grid-row: 3;
-    grid-column: 1;
-    margin-top: var(--space-2);
-  }
+  .svc-traffic__controls { width: 100%; }
   .svc-traffic__controls :deep(.base-segmented) { flex: 1; }
   .svc-traffic__controls :deep(.base-segmented__item) { flex: 1; padding-inline: var(--space-1-5); }
 }

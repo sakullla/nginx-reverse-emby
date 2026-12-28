@@ -3,18 +3,10 @@
     <ServiceActionPreview ref="actionPreview" />
     <header class="svc-diag__hero">
       <div class="svc-diag__hero-info">
-        <div class="svc-diag__title-row">
-          <h3>{{ kindTitle }}</h3>
-          <StatusPill
-            v-if="task && !readFailed"
-            :status="pillStatus"
-            :label="stateLabel"
-            data-testid="diagnostic-state"
-          />
-        </div>
-        <p class="svc-diag__sub">
+        <h3>{{ kindTitle }}</h3>
+        <p v-if="finished" class="svc-diag__muted">
           <span>{{ t('serviceCenter.diagnostics.entryNode', { node: entryAgentLabel }) }}</span>
-          <time v-if="finished && task.updated_at" :datetime="task.updated_at">{{ formatServiceTimestamp(task.updated_at, locale) }}</time>
+          <time v-if="task.updated_at" :datetime="task.updated_at">{{ formatServiceTimestamp(task.updated_at, locale) }}</time>
         </p>
       </div>
 
@@ -24,7 +16,7 @@
           :value="safeSummary"
           :label="t('serviceCenter.diagnostics.summarySafe')"
           :success-message="t('serviceCenter.diagnostics.copiedSummary')"
-          show-label
+          size="sm"
           data-testid="diagnostic-copy-summary"
         />
         <BaseButton
@@ -35,7 +27,6 @@
           data-testid="diagnostic-run-btn"
           @click="runDiagnostics"
         >
-          <span v-if="!busy" :class="task ? 'i-ph-arrow-clockwise' : 'i-ph-pulse'" aria-hidden="true" />
           {{ t(busy ? 'serviceCenter.diagnostics.running' : task ? 'serviceCenter.diagnostics.rerun' : 'serviceCenter.diagnostics.run') }}
         </BaseButton>
       </div>
@@ -99,7 +90,7 @@
     </BaseCallout>
 
     <p v-else-if="!busy && !task && !runBlocked && !isTcpUdpService" class="svc-diag__idle" data-testid="diagnostic-idle">
-      {{ t('serviceCenter.diagnostics.idleDesc') }}
+      {{ t('serviceCenter.diagnostics.idleDesc', { node: entryAgentLabel }) }}
     </p>
 
     <div v-else-if="busy" class="svc-diag__running" role="status" data-testid="diagnostic-running">
@@ -111,8 +102,15 @@
     </div>
 
     <template v-else-if="finished">
-      <!-- Conclusion Banner -->
+      <!-- A success is one line; problems keep the highlighted notice. -->
+      <div v-if="conclusionTone === 'success'" class="svc-diag__success" role="status" data-testid="diagnostic-conclusion">
+        <strong><span class="i-ph-check-circle" aria-hidden="true"></span>{{ conclusion.headline }}</strong>
+        <ul v-if="conclusion.suggestions?.length" class="svc-diag__suggestions">
+          <li v-for="(item, idx) in conclusion.suggestions" :key="idx">{{ item }}</li>
+        </ul>
+      </div>
       <BaseCallout
+        v-else
         :tone="conclusionTone"
         live
         :title="conclusion.headline"
@@ -129,37 +127,19 @@
         {{ safeChangeText(task.error) }}
       </details>
 
-      <BaseCallout
-        v-if="troubleshootingGuide && conclusion.tone === 'danger'"
-        tone="warning"
-        :title="troubleshootingGuide.title"
-        compact
-      >
+      <div v-if="troubleshootingGuide && conclusion.tone === 'danger'" class="svc-diag__guide">
+        <strong>{{ troubleshootingGuide.title }}</strong>
         <ol class="svc-diag__suggestions">
           <li v-for="(step, idx) in troubleshootingGuide.steps" :key="idx">{{ step }}</li>
         </ol>
-      </BaseCallout>
-
-      <!-- Stats -->
-      <div v-if="summary" class="svc-diag__stats" data-testid="diagnostic-stats">
-        <div class="svc-diag__stat">
-          <span class="svc-diag__stat-label">{{ hasRelayPaths ? t('serviceCenter.diagnostics.totalPaths') : t('serviceCenter.diagnostics.totalProbes') }}</span>
-          <strong class="svc-diag__stat-value">{{ hasRelayPaths ? pathStats.total : (summary.sent ?? 0) }}</strong>
-        </div>
-        <div class="svc-diag__stat svc-diag__stat--success">
-          <span class="svc-diag__stat-label">{{ hasRelayPaths ? t('serviceCenter.diagnostics.successPaths') : t('serviceCenter.diagnostics.succeeded') }}</span>
-          <strong class="svc-diag__stat-value">{{ hasRelayPaths ? pathStats.success : (summary.succeeded ?? 0) }}</strong>
-        </div>
-        <div class="svc-diag__stat" :class="{ 'svc-diag__stat--danger': (hasRelayPaths ? pathStats.failed : summary.failed) > 0 }">
-          <span class="svc-diag__stat-label">{{ hasRelayPaths ? t('serviceCenter.diagnostics.failedPaths') : t('serviceCenter.diagnostics.failed') }}</span>
-          <strong class="svc-diag__stat-value">{{ hasRelayPaths ? pathStats.failed : (summary.failed ?? 0) }}</strong>
-        </div>
-        <div class="svc-diag__stat">
-          <span class="svc-diag__stat-label">{{ t('serviceCenter.diagnostics.avgLatency') }}</span>
-          <strong class="svc-diag__stat-value" :class="latencyToneClass(summary.avg_latency_ms)">{{ formatLatency(summary.avg_latency_ms) }}</strong>
-        </div>
       </div>
 
+      <dl v-if="summary" class="svc-diag__stats" data-testid="diagnostic-stats">
+        <div v-for="stat in stats" :key="stat.id">
+          <dt>{{ stat.label }}</dt>
+          <dd :class="stat.tone">{{ stat.value }}</dd>
+        </div>
+      </dl>
     </template>
 
     <BaseCallout
@@ -226,36 +206,27 @@
     <template v-if="finished">
       <section v-if="hasRelayPaths" class="svc-diag__section" data-testid="diagnostic-relay-paths">
         <h5 class="svc-diag__section-title">{{ t('serviceCenter.diagnostics.relayPathsTitle') }}</h5>
-        <div v-for="(pathReport, pathIndex) in relayPaths" :key="pathIndex" class="svc-diag__path-card">
-          <div class="svc-diag__path-head">
-            <strong>{{ t('serviceCenter.diagnostics.pathIndex', { index: pathIndex + 1 }) }}</strong>
-            <span v-if="pathReport.selected" class="svc-diag__tag svc-diag__tag--success">{{ t('serviceCenter.diagnostics.selectedPath') }}</span>
-            <span class="svc-diag__status" :class="pathReport.success ? 'svc-diag__status--success' : 'svc-diag__status--danger'">
-              <i class="svc-diag__dot" aria-hidden="true" />
-              {{ pathReport.success ? t('serviceCenter.diagnostics.ok') : t('serviceCenter.diagnostics.fail') }}
-            </span>
-            <span v-if="pathReport.latency_ms" class="svc-diag__mono">{{ pathReport.latency_ms }} ms</span>
-          </div>
-
-          <div class="svc-diag__hops">
-            <div
-              v-for="(hop, hopIndex) in pathReport.hops || []"
-              :key="hopIndex"
-              class="svc-diag__hop-row"
-              :class="{ 'svc-diag__hop-row--failed': !hopIsOk(hop) }"
-            >
-              <span class="svc-diag__hop-label">{{ formatHopLabel(hop) }}</span>
-              <div class="svc-diag__hop-meta">
-                <span class="svc-diag__status" :class="hopIsOk(hop) ? 'svc-diag__status--success' : 'svc-diag__status--danger'">
-                  <i class="svc-diag__dot" aria-hidden="true" />
-                  {{ hopIsOk(hop) ? t('serviceCenter.diagnostics.ok') : t('serviceCenter.diagnostics.fail') }}
-                </span>
-                <span class="svc-diag__mono" :class="latencyToneClass(hop.latency_ms)">{{ hopHasLatency(hop) ? `${hop.latency_ms} ms` : '—' }}</span>
-              </div>
+        <ul class="svc-diag__rows">
+          <li v-for="(pathReport, pathIndex) in relayPaths" :key="pathIndex" class="svc-diag__row">
+            <div class="svc-diag__row-main">
+              <strong>{{ t('serviceCenter.diagnostics.pathIndex', { index: pathIndex + 1 }) }}</strong>
+              <span v-if="pathReport.selected" class="svc-diag__muted">{{ t('serviceCenter.diagnostics.selectedPath') }}</span>
             </div>
-          </div>
-          <p v-if="pathReport.error" class="svc-diag__error-text">{{ safeChangeText(pathReport.error) }}</p>
-        </div>
+            <div class="svc-diag__row-side">
+              <span v-if="!pathReport.success" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.fail') }}</span>
+              <span v-if="pathReport.latency_ms" :class="latencyToneClass(pathReport.latency_ms)">{{ pathReport.latency_ms }} ms</span>
+              <span v-else-if="pathReport.success">{{ t('serviceCenter.diagnostics.ok') }}</span>
+            </div>
+            <ul v-if="pathReport.hops?.length" class="svc-diag__hops">
+              <li v-for="(hop, hopIndex) in pathReport.hops" :key="hopIndex">
+                <span>{{ formatHopLabel(hop) }}</span>
+                <span v-if="!hopIsOk(hop)" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.fail') }}</span>
+                <span v-else :class="latencyToneClass(hop.latency_ms)">{{ hopHasLatency(hop) ? `${hop.latency_ms} ms` : t('serviceCenter.diagnostics.ok') }}</span>
+              </li>
+            </ul>
+            <p v-if="pathReport.error" class="svc-diag__error-text svc-diag__row-wide">{{ safeChangeText(pathReport.error) }}</p>
+          </li>
+        </ul>
       </section>
 
       <!-- Backends -->
@@ -275,33 +246,25 @@
           ></span>
         </button>
 
-        <div v-if="showBackends" class="svc-diag__backend-list">
-          <article v-for="backend in backendSummaries" :key="backend.backend" class="svc-diag__backend">
-            <div class="svc-diag__backend-head">
+        <ul v-if="showBackends" class="svc-diag__rows">
+          <li v-for="backend in backendSummaries" :key="backend.backend" class="svc-diag__row">
+            <div class="svc-diag__row-main">
               <code class="svc-diag__mono">{{ safeChangeText(backend.backend) }}</code>
-              <div class="svc-diag__backend-badges">
-                <span v-if="backend.adaptive?.preferred" class="svc-diag__tag svc-diag__tag--primary">
-                  {{ t('serviceCenter.diagnostics.preferred') }}
-                </span>
-                <span v-if="backend.summary?.quality" class="svc-diag__quality" data-testid="diagnostic-backend-quality">
-                  {{ qualityLabel(backend.summary.quality) }}
-                </span>
-              </div>
+              <span v-if="backend.adaptive?.preferred" class="svc-diag__muted">{{ t('serviceCenter.diagnostics.preferred') }}</span>
             </div>
-
-            <div class="svc-diag__backend-metrics">
-              <span>{{ t('serviceCenter.diagnostics.latency') }}: <strong :class="latencyToneClass(backend.summary?.avg_latency_ms)">{{ formatLatency(backend.summary?.avg_latency_ms) }}</strong></span>
-              <span>{{ t('serviceCenter.diagnostics.succeeded') }}: <strong>{{ backend.summary?.succeeded ?? 0 }} / {{ backend.summary?.sent ?? 0 }}</strong></span>
-              <span>{{ t('serviceCenter.diagnostics.failed') }}: <strong>{{ backend.summary?.failed ?? 0 }}</strong></span>
+            <div class="svc-diag__row-side">
+              <span v-if="backend.summary?.failed > 0" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.failed') }} {{ backend.summary.failed }}</span>
+              <span>{{ t('serviceCenter.diagnostics.succeeded') }} {{ backend.summary?.succeeded ?? 0 }} / {{ backend.summary?.sent ?? 0 }}</span>
+              <span v-if="backend.summary?.quality" data-testid="diagnostic-backend-quality">{{ qualityLabel(backend.summary.quality) }}</span>
+              <span :class="latencyToneClass(backend.summary?.avg_latency_ms)">{{ formatLatency(backend.summary?.avg_latency_ms) }}</span>
             </div>
-
-            <div v-if="backend.adaptive" class="svc-diag__adaptive">
-              <span>{{ t('serviceCenter.diagnostics.historyLatency') }}: <strong>{{ formatLatency(backend.adaptive.latency_ms) }}</strong></span>
-              <span>{{ t('serviceCenter.diagnostics.stability') }}: <strong>{{ formatPercent(backend.adaptive.stability) }}</strong></span>
-              <span>{{ t('serviceCenter.diagnostics.recent24h') }}: <strong>{{ backend.adaptive.recent_succeeded ?? 0 }} / {{ backend.adaptive.recent_failed ?? 0 }}</strong></span>
+            <div v-if="backend.adaptive" class="svc-diag__row-wide svc-diag__muted">
+              <span>{{ t('serviceCenter.diagnostics.historyLatency') }} {{ formatLatency(backend.adaptive.latency_ms) }}</span>
+              <span>{{ t('serviceCenter.diagnostics.stability') }} {{ formatPercent(backend.adaptive.stability) }}</span>
+              <span>{{ t('serviceCenter.diagnostics.recent24h') }} {{ backend.adaptive.recent_succeeded ?? 0 }} / {{ backend.adaptive.recent_failed ?? 0 }}</span>
             </div>
-          </article>
-        </div>
+          </li>
+        </ul>
       </section>
 
       <!-- Probe Samples -->
@@ -321,26 +284,19 @@
           ></span>
         </button>
 
-        <div v-if="showSamples" class="svc-diag__sample-list">
-          <div
-            v-for="sample in samples"
-            :key="`${sample.attempt}-${sample.backend}`"
-            class="svc-diag__sample"
-            :class="{ 'svc-diag__sample--failed': !sample.success }"
-          >
-            <div class="svc-diag__sample-left">
-              <span class="svc-diag__mono svc-diag__muted">#{{ sample.attempt }}</span>
-              <span v-if="isHttp && sample.status_code" class="svc-diag__mono svc-diag__http-code" :class="`svc-diag__http-code--${httpStatusTone(sample.status_code)}`">
-                {{ sample.status_code }}
-              </span>
+        <ul v-if="showSamples" class="svc-diag__rows">
+          <li v-for="sample in samples" :key="`${sample.attempt}-${sample.backend}`" class="svc-diag__row">
+            <div class="svc-diag__row-main">
+              <span class="svc-diag__muted">#{{ sample.attempt }}</span>
               <code class="svc-diag__mono">{{ safeChangeText(sample.backend) || '—' }}</code>
             </div>
-            <div class="svc-diag__sample-right">
-              <span v-if="sample.success" class="svc-diag__mono">{{ formatLatency(sample.latency_ms) }}</span>
+            <div class="svc-diag__row-side">
+              <span v-if="isHttp && sample.status_code" :class="{ 'svc-diag__error-text': sample.status_code >= 500, 'svc-diag__lat--warning': sample.status_code >= 400 && sample.status_code < 500 }">HTTP {{ sample.status_code }}</span>
+              <span v-if="sample.success">{{ formatLatency(sample.latency_ms) }}</span>
               <span v-else class="svc-diag__error-text">{{ safeChangeText(sample.error) || t('serviceCenter.diagnostics.fail') }}</span>
             </div>
-          </div>
-        </div>
+          </li>
+        </ul>
       </section>
     </template>
   </div>
@@ -350,11 +306,10 @@
 import ServiceActionPreview from '../editor/ServiceActionPreview.vue'
 import { serviceActionInput } from '../editor/serviceChanges'
 import { computed, ref, watch } from 'vue'
-import { BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
+import { BaseButton, BaseCallout, CopyField } from '../../base'
 import CopyButton from '../../common/CopyButton.vue'
 import {
   diagnosticFinished,
-  diagnosticStateLabel,
   useDiagnoseService,
   useDiagnosticTask
 } from '../../../hooks/useDiagnostics.js'
@@ -450,13 +405,6 @@ function retryRead() {
   if (readFailed.value && canRetryRead.value && !retryingRead.value) taskQuery.refetch()
 }
 
-const pillStatus = computed(() => {
-  if (taskState.value === 'completed') return 'active'
-  if (taskState.value === 'failed') return 'failed'
-  return 'pending'
-})
-const stateLabel = computed(() => diagnosticStateLabel(taskState.value))
-
 const summary = computed(() => task.value?.result?.summary || null)
 const backendSummaries = computed(() => task.value?.result?.backends || [])
 const samples = computed(() => task.value?.result?.samples || [])
@@ -466,6 +414,21 @@ const pathStats = computed(() => {
   const total = relayPaths.value.length
   const success = relayPaths.value.filter((p) => p.success).length
   return { total, success, failed: total - success }
+})
+
+const stats = computed(() => {
+  const result = summary.value || {}
+  const paths = hasRelayPaths.value
+  const failed = paths ? pathStats.value.failed : Number(result.failed) || 0
+  const rows = [
+    { id: 'total', label: t(`serviceCenter.diagnostics.${paths ? 'totalPaths' : 'totalProbes'}`), value: paths ? pathStats.value.total : result.sent ?? 0 },
+    { id: 'ok', label: t(`serviceCenter.diagnostics.${paths ? 'successPaths' : 'succeeded'}`), value: paths ? pathStats.value.success : result.succeeded ?? 0 }
+  ]
+  if (failed > 0) {
+    rows.push({ id: 'failed', label: t(`serviceCenter.diagnostics.${paths ? 'failedPaths' : 'failed'}`), value: failed, tone: 'svc-diag__lat--danger' })
+  }
+  rows.push({ id: 'latency', label: t('serviceCenter.diagnostics.avgLatency'), value: formatLatency(result.avg_latency_ms), tone: latencyToneClass(result.avg_latency_ms) })
+  return rows
 })
 
 const conclusion = computed(() => {
@@ -656,7 +619,7 @@ function latencyToneClass(value) {
   if (!Number.isFinite(n) || n <= 0) return ''
   if (n >= 300) return 'svc-diag__lat--danger'
   if (n >= 100) return 'svc-diag__lat--warning'
-  return 'svc-diag__lat--good'
+  return ''
 }
 
 function formatPercent(value) {
@@ -680,13 +643,6 @@ function formatHopLabel(hop) {
   const to = hop?.to_listener_name
     || (hop?.to_listener_id ? `#${hop.to_listener_id}` : (safeChangeText(hop?.to) || '—'))
   return `${from} → ${to}`
-}
-
-function httpStatusTone(code) {
-  if (code >= 200 && code < 300) return 'success'
-  if (code >= 300 && code < 400) return 'primary'
-  if (code >= 400 && code < 500) return 'warning'
-  return 'danger'
 }
 
 const safeSummary = computed(() => {
@@ -715,59 +671,42 @@ defineExpose({ runDiagnostics })
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
-  container: diagnostics / inline-size;
+  padding-block: var(--space-2);
   overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .svc-diag__hero,
-.svc-diag__title-row,
-.svc-diag__sub,
+.svc-diag__hero-info,
 .svc-diag__hero-actions,
 .svc-diag__running {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: var(--space-2);
+  min-width: 0;
 }
 
-.svc-diag__hero {
-  justify-content: space-between;
-  gap: var(--space-3);
-}
+.svc-diag__hero { justify-content: space-between; gap: var(--space-3); }
+.svc-diag__hero-info { flex-wrap: wrap; column-gap: var(--space-3); }
+.svc-diag__hero-actions { flex-shrink: 0; }
 
-.svc-diag__hero-info { min-width: 0; }
-
-.svc-diag__title-row h3 {
+.svc-diag__hero-info h3 {
   margin: 0;
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
   font-size: var(--text-base);
 }
 
-.svc-diag__sub,
 .svc-diag__idle,
 .svc-diag__running p {
+  margin: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
   line-height: 1.6;
-  margin: var(--space-1) 0 0;
 }
-
-.svc-diag__sub {
-  gap: 0 var(--space-3);
-}
-
-.svc-diag__sub time { font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 .svc-diag__idle { margin-top: calc(-1 * var(--space-2)); }
 
-.svc-diag__running {
-  flex-wrap: nowrap;
-  gap: var(--space-3);
-  background: var(--color-bg-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-3) var(--space-4);
-  font-size: var(--text-sm);
-}
+.svc-diag__running { align-items: baseline; gap: var(--space-3); }
 
 .svc-diag__pulse {
   flex-shrink: 0;
@@ -783,61 +722,41 @@ defineExpose({ runDiagnostics })
   to { transform: rotate(1turn); }
 }
 
-.svc-diag__callout-text {
-  margin: 0;
-  font-size: var(--text-sm);
+.svc-diag__success,
+.svc-diag__guide { display: grid; gap: var(--space-1); }
+.svc-diag__success strong {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-success-text);
+  font-weight: var(--font-semibold);
 }
+.svc-diag__success strong > span { flex-shrink: 0; width: 1.125rem; height: 1.125rem; }
+
+.svc-diag__callout-text { margin: 0; }
 
 .svc-diag__suggestions {
-  margin: var(--space-1-5) 0 0;
-  padding-left: var(--space-4);
-  font-size: var(--text-xs);
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  color: var(--color-text-secondary);
   display: grid;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .svc-diag__stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3) 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-6);
+  margin: 0;
 }
-
-.svc-diag__stat {
-  display: grid;
-  align-content: space-between;
-  gap: var(--space-1);
-  padding-inline: var(--space-4);
-  border-inline-start: 1px solid var(--color-border-subtle);
-}
-
-.svc-diag__stat:first-child {
-  padding-inline-start: 0;
-  border: 0;
-}
-
-.svc-diag__stat-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-.svc-diag__stat-value {
-  font-size: var(--text-lg);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-primary);
-}
-
-.svc-diag__stat--success .svc-diag__stat-value { color: var(--color-success-text); }
-.svc-diag__stat--danger .svc-diag__stat-value { color: var(--color-danger-text); }
+.svc-diag__stats > div { display: flex; gap: var(--space-1-5); }
+.svc-diag__stats dt { color: var(--color-text-secondary); }
+.svc-diag__stats dd { margin: 0; font-weight: var(--font-semibold); }
 
 .svc-diag__section,
 .svc-diag__remediations {
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-border-subtle);
-}
-
-.svc-diag__section {
-  display: grid;
-  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -881,118 +800,58 @@ defineExpose({ runDiagnostics })
 .svc-diag__remediations[open] .svc-diag__caret,
 .svc-diag__caret--open { transform: rotate(180deg); }
 
-.svc-diag__lat--good { color: var(--color-success-text); }
 .svc-diag__lat--warning { color: var(--color-warning-text); }
 .svc-diag__lat--danger { color: var(--color-danger-text); }
 
-.svc-diag__path-card,
-.svc-diag__backend {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
+/* Results are plain rows: subject on the left, figures on the right. */
+.svc-diag__rows,
+.svc-diag__hops { margin: 0; padding: 0; list-style: none; }
 
-.svc-diag__path-head,
-.svc-diag__backend-head {
+.svc-diag__row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  padding-block: var(--space-2-5);
 }
+.svc-diag__row + .svc-diag__row { border-top: 1px solid var(--color-border-subtle); }
 
-.svc-diag__hops,
-.svc-diag__backend-list,
-.svc-diag__sample-list {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.svc-diag__hops,
-.svc-diag__sample-list {
-  gap: 0;
-}
-
-.svc-diag__hop-row,
-.svc-diag__sample {
+.svc-diag__row-main,
+.svc-diag__row-side,
+.svc-diag__row-wide {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
-  background: transparent;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  min-width: 0;
+}
+.svc-diag__row-side { color: var(--color-text-secondary); }
+.svc-diag__row-wide { flex-basis: 100%; }
+
+.svc-diag__hops {
+  flex-basis: 100%;
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
+.svc-diag__hops li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: 2px;
+}
+.svc-diag__hops li > :last-child { flex-shrink: 0; }
 
-.svc-diag__hop-row + .svc-diag__hop-row,
-.svc-diag__sample + .svc-diag__sample {
-  border-top: 1px solid var(--color-border-subtle);
+.svc-diag__hero-info p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  margin: 0;
 }
 
-.svc-diag__hop-row--failed,
-.svc-diag__sample--failed {
-  padding-inline-start: var(--space-2);
-  box-shadow: inset 2px 0 0 var(--color-danger);
-}
-
-.svc-diag__status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.svc-diag__dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex-shrink: 0;
-}
-
-.svc-diag__status--success { color: var(--color-success-text); }
-.svc-diag__status--danger { color: var(--color-danger-text); }
-
-.svc-diag__tag {
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-.svc-diag__tag--primary { color: var(--color-primary); }
-.svc-diag__tag--success { color: var(--color-success-text); }
-
-.svc-diag__quality,
 .svc-diag__muted {
   font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.svc-diag__http-code { font-weight: var(--font-semibold); }
-.svc-diag__http-code--success { color: var(--color-success-text); }
-.svc-diag__http-code--primary { color: var(--color-primary); }
-.svc-diag__http-code--warning { color: var(--color-warning-text); }
-.svc-diag__http-code--danger { color: var(--color-danger-text); }
-
-.svc-diag__hop-meta,
-.svc-diag__backend-badges,
-.svc-diag__sample-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.svc-diag__backend-metrics,
-.svc-diag__adaptive {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
 }
 
 .svc-diag__mono {
@@ -1001,11 +860,7 @@ defineExpose({ runDiagnostics })
   overflow-wrap: anywhere;
 }
 
-.svc-diag__error-text {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-danger-text);
-}
+.svc-diag__error-text { margin: 0; color: var(--color-danger-text); }
 
 .svc-diag__remediation-item {
   display: flex;
@@ -1026,53 +881,12 @@ defineExpose({ runDiagnostics })
   min-width: 0;
   display: grid;
   gap: var(--space-1);
-  font-size: var(--text-sm);
 }
 
 .svc-diag__remediation-desc {
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   line-height: 1.6;
-}
-
-@container diagnostics (min-width: 46rem) {
-  .svc-diag__section:has(.svc-diag__path-card),
-  .svc-diag__backend-list {
-    grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
-  }
-
-  .svc-diag__section-title { grid-column: 1 / -1; }
-  .svc-diag__path-card { align-content: start; }
-}
-
-@container diagnostics (max-width: 34rem) {
-  .svc-diag__hero-actions {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    width: 100%;
-  }
-  .svc-diag__hero-actions > :only-child { grid-column: 1 / -1; }
-  .svc-diag__hero-actions > :deep(.btn) {
-    white-space: normal;
-    text-align: center;
-    padding-inline: var(--space-2);
-    line-height: 1.4;
-  }
-  .svc-diag__backend-metrics,
-  .svc-diag__adaptive {
-    gap: var(--space-1-5) var(--space-3);
-  }
-  .svc-diag__stat { padding-inline: var(--space-2); }
-  .svc-diag__stat:last-child { padding-inline-end: 0; }
-  .svc-diag__stat-value { font-size: var(--text-base); }
-  .svc-diag__path-head { justify-content: flex-start; }
-}
-
-@container diagnostics (width < 19rem) {
-  .svc-diag__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .svc-diag__stat:nth-child(odd) { padding-inline-start: 0; border: 0; }
-  .svc-diag__hero-actions { grid-template-columns: minmax(0, 1fr); }
-  .svc-diag__hero-actions > :last-child { grid-row: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

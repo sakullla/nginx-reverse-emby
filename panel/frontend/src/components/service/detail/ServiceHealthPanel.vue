@@ -21,9 +21,7 @@
       <div class="svc-health__blocks">
         <!-- Node apply progress (clean primary view; revision numbers live in Technical Details) -->
         <section class="svc-health__block" data-testid="overview-nodes-card">
-          <div class="svc-health__block-head">
-            <h4 class="svc-health__block-title">{{ t('serviceCenter.overview.nodesTitle') }}</h4>
-          </div>
+          <h4 class="svc-health__block-title">{{ t('serviceCenter.overview.nodesTitle') }}</h4>
 
           <ul v-if="nodes.length" class="svc-health__list">
             <li
@@ -52,9 +50,7 @@
 
         <!-- System checks (raw probe tokens like "reachable" hidden from main view) -->
         <section class="svc-health__block" data-testid="overview-checks-card">
-          <div class="svc-health__block-head">
-            <h4 class="svc-health__block-title">{{ t('serviceCenter.checks.title') }}</h4>
-          </div>
+          <h4 class="svc-health__block-title">{{ t('serviceCenter.checks.title') }}</h4>
 
           <ul v-if="checks.length" class="svc-health__list">
             <li
@@ -72,7 +68,7 @@
                   </span>
                 </div>
                 <div class="svc-health__meta">
-                  <span v-if="check.agent_id">{{ t('serviceCenter.checks.location') }}: {{ findAgentName(check.agent_id, agents) }}</span>
+                  <span v-if="check.agent_id">{{ findAgentName(check.agent_id, agents) }}</span>
                   <code v-if="check.target && !isRawRevisionTarget(check.target)" class="svc-health__mono">{{ check.target }}</code>
                   <span v-if="check.checked_at">{{ formatServiceTimestamp(check.checked_at, locale) }}</span>
                 </div>
@@ -245,9 +241,8 @@ const syncAlertText = computed(() => {
 
 const clientCheckView = computed(() => clientCheckState(clientCheck.value, t))
 
-const clientCheckNeedsAttention = computed(() => (
-  Boolean(clientCheck.value?.stale) || !clientCheck.value?.confirmed
-))
+// "Not verified yet" is told by the summary; only a changed setup opens it.
+const clientCheckNeedsAttention = computed(() => Boolean(clientCheck.value?.stale))
 
 const userToggledSync = ref(false)
 const syncOpen = ref(expandSync.value)
@@ -332,13 +327,6 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 .svc-health__block + .svc-health__block {
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border-subtle);
-}
-
-.svc-health__block-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
 }
 
 .svc-health__block-title {
@@ -478,9 +466,6 @@ const checkStatusLabel = (check) => statusLabel(check, t)
   display: grid;
   gap: var(--space-1-5);
   margin-top: var(--space-2);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
 }
 
 .svc-health__tech-list {

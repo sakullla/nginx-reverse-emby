@@ -1,37 +1,32 @@
 <template>
   <section
     class="svc-strip"
+    :class="{ 'svc-strip--single': !trafficStatsEnabled }"
     :aria-label="t('serviceCenter.healthStrip.aria')"
     data-testid="service-health-strip"
   >
     <div class="svc-strip__access" data-testid="health-tile-access">
-      <div class="svc-strip__heading">
-        <h2 :data-tone="guidance.tone" :data-testid="pathHealthy ? 'overview-healthy-badge' : undefined">
-          {{ guidance.title }}
-        </h2>
-        <slot name="actions" />
-      </div>
-      <p class="svc-strip__detail" data-testid="health-access-detail">{{ guidance.text }}</p>
+      <h2 class="svc-strip__title" :data-tone="guidance.tone" :data-testid="pathHealthy ? 'overview-healthy-badge' : undefined">
+        {{ guidance.title }}
+      </h2>
+      <p class="svc-strip__detail" data-testid="health-access-detail">{{ detail || guidance.text }}</p>
       <slot />
     </div>
 
+    <!-- The usage itself leads to the trend; without statistics there is no tile. -->
     <button
+      v-if="trafficStatsEnabled"
       type="button"
       class="svc-strip__traffic"
-      :disabled="!trafficStatsEnabled"
+      :title="t('serviceCenter.healthStrip.viewTrend')"
       data-testid="health-tile-traffic"
       @click="$emit('activity')"
     >
-      <div class="svc-strip__label-row">
-        <span class="svc-strip__label">{{ trafficStatsEnabled ? t('serviceCenter.healthStrip.trafficCycle') : t('serviceCenter.healthStrip.trafficDisabled') }}</span>
-        <span v-if="trafficStatsEnabled" class="svc-strip__trend-cue">
-          {{ t('serviceCenter.healthStrip.viewTrend') }}
-          <span class="i-ph-caret-right" aria-hidden="true"></span>
-        </span>
-      </div>
-      <span class="svc-strip__metric" data-testid="health-traffic-total">
-        {{ trafficText }}
+      <span class="svc-strip__label">
+        {{ t('serviceCenter.healthStrip.trafficCycle') }}
+        <span class="svc-strip__caret i-ph-caret-right" aria-hidden="true"></span>
       </span>
+      <span class="svc-strip__metric" data-testid="health-traffic-total">{{ trafficText }}</span>
       <svg
         v-if="sparkPoints"
         class="svc-strip__spark"
@@ -59,6 +54,8 @@ const SPARK_DAYS = 14
 const props = defineProps({
   service: { type: Object, required: true },
   guidance: { type: Object, required: true },
+  // More specific explanation than the one of the guidance.
+  detail: { type: String, default: '' },
   pathHealthy: Boolean,
   trafficStatsEnabled: { type: Boolean, default: true }
 })
@@ -69,7 +66,6 @@ const entryAgentId = computed(() => (props.trafficStatsEnabled ? props.service?.
 const summaryQuery = useTrafficSummary(entryAgentId)
 const trafficState = computed(() => resolveServiceTrafficState(summaryQuery.data.value, props.service?.id, { enabled: props.trafficStatsEnabled }))
 const trafficText = computed(() => {
-  if (!props.trafficStatsEnabled) return '—'
   const used = props.service?.traffic?.used_bytes
   if (used != null && used !== '' && Number.isFinite(Number(used))) return formatBytes(Number(used))
   if (trafficState.value.bucket?.accounted_bytes != null) return formatBytes(trafficState.value.bucket.accounted_bytes)
@@ -110,44 +106,34 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 <style scoped>
 .svc-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(15rem, 30%);
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 22%);
+  align-items: start;
+  gap: var(--space-4) var(--space-8);
   min-width: 0;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
-  overflow: hidden;
+  padding-block: var(--space-2);
 }
 
-.svc-strip__access,
-.svc-strip__traffic {
+.svc-strip--single { grid-template-columns: minmax(0, 1fr); }
+
+.svc-strip__access {
   display: grid;
-  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
 }
 
-.svc-strip__access { grid-template-columns: minmax(0, 1fr); }
-
-.svc-strip__heading,
-.svc-strip__label-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-}
-
-.svc-strip__heading h2 {
+.svc-strip__title {
   margin: 0;
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
+  line-height: var(--leading-tight);
   color: var(--color-text-primary);
 }
 
-.svc-strip__heading [data-tone="danger"] { color: var(--color-danger); }
-.svc-strip__heading [data-tone="warning"] { color: var(--color-warning); }
-.svc-strip__heading [data-tone="success"] { color: var(--color-success); }
+.svc-strip__title[data-tone="danger"] { color: var(--color-danger); }
+.svc-strip__title[data-tone="warning"] { color: var(--color-warning); }
+.svc-strip__title[data-tone="success"] { color: var(--color-success); }
 
 .svc-strip__detail {
   margin: 0;
@@ -157,37 +143,32 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 }
 
 .svc-strip__traffic {
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  column-gap: var(--space-3);
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  padding: 0;
   border: 0;
-  border-inline-start: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
   text-align: start;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.svc-strip__traffic:hover:not(:disabled) { background: var(--color-bg-subtle); }
-.svc-strip__traffic:disabled { cursor: default; }
-.svc-strip__traffic:focus-visible { outline-offset: -3px; }
-
-.svc-strip__label-row {
+.svc-strip__label {
   grid-column: 1 / -1;
-  justify-content: space-between;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.svc-strip__trend-cue {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  color: var(--color-primary);
+  gap: var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  transition: color var(--duration-fast) var(--ease-default);
 }
+
+.svc-strip__traffic:hover .svc-strip__label { color: var(--color-primary); }
 
 .svc-strip__metric {
   font-size: var(--text-xl);
@@ -206,21 +187,13 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 }
 
 @media (max-width: 700px) {
-  .svc-strip { grid-template-columns: minmax(0, 1fr); }
-  .svc-strip__access { padding: var(--space-3) var(--space-4); }
+  .svc-strip { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .svc-strip__traffic {
-    grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
-    min-height: 3rem;
-    padding: var(--space-2) var(--space-4);
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--color-border-subtle);
-    column-gap: var(--space-2);
-    font-size: var(--text-xs);
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 2.5rem;
   }
-  .svc-strip__label-row { display: contents; }
-  .svc-strip__label { color: var(--color-text-secondary); }
-  .svc-strip__metric { grid-column: 2; grid-row: 1; font-size: var(--text-base); }
-  .svc-strip__trend-cue { grid-column: 3; grid-row: 1; }
+  .svc-strip__label { grid-column: auto; font-size: var(--text-sm); }
+  .svc-strip__metric { font-size: var(--text-base); }
   .svc-strip__spark { display: none; }
 }
 </style>

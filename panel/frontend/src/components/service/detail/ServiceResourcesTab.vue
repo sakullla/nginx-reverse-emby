@@ -7,7 +7,6 @@
       data-testid="diagnostics-resources-section"
       :model-value="isOpen"
       :title="t('serviceCenter.diagnostics.resourcesSectionTitle')"
-      :summary="t('serviceCenter.diagnostics.resourcesSectionSummary')"
       :has-error="hasResourceAlert"
       :error-text="resourceAlertText"
       @update:model-value="handleToggle"
@@ -132,39 +131,6 @@
             <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.noPolicy') }}</p>
           </section>
         </div>
-
-        <!-- Observability Links (Logs, Alerts & AI/MCP) -->
-        <section class="svc-resources__group" data-testid="resources-observability-section">
-          <div class="svc-resources__head">
-            <h4 class="svc-resources__title">{{ t('serviceCenter.resources.observabilityTitle') }}</h4>
-          </div>
-          <div class="svc-resources__links-row">
-            <BaseButton
-              variant="ghost"
-              size="sm"
-              :to="{ path: '/logs', query: { service_id: String(service.id), ...timeContext } }"
-              data-testid="resources-logs-link"
-            >
-              {{ t('serviceCenter.links.viewAccessLogs') }}
-            </BaseButton>
-            <BaseButton
-              variant="ghost"
-              size="sm"
-              :to="{ path: '/notifications', query: { service_id: String(service.id), ...timeContext } }"
-              data-testid="resources-alerts-link"
-            >
-              {{ t('serviceCenter.links.viewAlerts') }}
-            </BaseButton>
-            <BaseButton
-              variant="ghost"
-              size="sm"
-              :to="{ path: '/settings', query: { tab: 'mcp' } }"
-              data-testid="resources-mcp-link"
-            >
-              {{ t('serviceCenter.links.openMcp') }}
-            </BaseButton>
-          </div>
-        </section>
       </div>
     </WorkbenchSection>
   </div>
@@ -173,7 +139,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseButton, StatusPill, WorkbenchSection } from '../../base'
+import { StatusPill, WorkbenchSection } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
   serviceAgentRoute,
@@ -342,8 +308,7 @@ function roleLabel(role) {
 }
 
 .svc-resources__body > .svc-resources__group + .svc-resources__group,
-.svc-resources__body > .svc-resources__group + .svc-resources__pair,
-.svc-resources__body > .svc-resources__pair + .svc-resources__group {
+.svc-resources__body > .svc-resources__group + .svc-resources__pair {
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border-subtle);
 }
@@ -432,8 +397,7 @@ function roleLabel(role) {
 .svc-resources [data-tone="danger"] { color: var(--color-danger-text); }
 .svc-resources [data-tone="warning"] { color: var(--color-warning-text); }
 
-.svc-resources__badges,
-.svc-resources__links-row {
+.svc-resources__badges {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);

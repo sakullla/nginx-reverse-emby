@@ -448,11 +448,11 @@ export const steps = [
         await page.locator('[data-testid="services-filters"] .filter-toolbar__segments [data-value="all"]').click()
         await page.locator('[data-testid="service-row-1"]').waitFor({ timeout: 5000 })
 
-        // 1c. Slide-Over Workbench Drawer: Create (first-screen optional service name + compact preflight bar)
+        // 1c. Slide-Over Workbench Drawer: Create (first screen + compact preflight bar)
         await page.locator('[data-testid="services-create"]').click()
         await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 5000 })
-        await page.locator('[data-testid="wizard-service-name-input"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="frontend-host-input"]').waitFor({ timeout: 5000 })
         await capture('services-workbench-create')
         await closeWorkbenchDrawer()
 
@@ -552,8 +552,23 @@ export const steps = [
         await page.locator('[data-testid="service-health-strip"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="overview-runtime-card"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="service-topology-diagram"]').waitFor({ timeout: 5000 })
-        await page.locator('[data-testid="overview-alerts-card"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="overview-details"]').waitFor({ timeout: 5000 })
         await capture('service-detail-overview')
+        // 7a. Ids, tags, verification command and alert coverage open on demand.
+        const detailsToggle = page.locator('[data-testid="overview-details"] .workbench-section__trigger')
+        await detailsToggle.click()
+        await page.locator('[data-testid="overview-alerts-card"]').waitFor({ timeout: 5000 })
+        await capture('service-detail-overview-details')
+        await detailsToggle.click()
+        // 7c. A failed service leads with its reason and the fix; a working
+        // one shows neither.
+        await open('/services/3', '证书签发失败')
+        await page.locator('[data-testid="overview-failure-reason"]').waitFor({ timeout: 5000 })
+        await capture('service-detail-failed')
+        await open('/services/5', 'Minecraft 服务器')
+        await page.locator('[data-testid="overview-diagnostics-shortcut"]').waitFor({ timeout: 5000 })
+        await capture('service-detail-healthy')
+        await open('/services/2', 'Jellyfin 平滑切换')
 
         // 7b. Detail top "Edit Configuration" button opens unified slide-over workbench
         await page.locator('[data-testid="detail-edit-btn"]').click()
@@ -626,6 +641,7 @@ export const steps = [
           if (top <= 0) throw new Error('Expected a scrolled second page of services')
           await card.click()
           const detailPath = await page.getByTestId('service-detail-back').evaluate(() => location.href)
+          if (link === 'overview-open-certificate') await page.locator('[data-testid="overview-details"] .workbench-section__trigger').click()
           await page.getByTestId(link).click()
           await page.getByTestId('service-return').click()
           await page.waitForURL(detailPath, { timeout: 8000 })

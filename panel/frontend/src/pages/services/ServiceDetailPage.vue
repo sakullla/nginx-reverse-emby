@@ -55,8 +55,8 @@
           v-if="service.status !== 'deleting'"
           class="service-detail-page__enable"
           :model-value="service.enabled === true"
-          :label="service.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel')"
           size="sm"
+          :title="service.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel')"
           :disabled="patchMutation.isPending.value"
           :aria-label="t('serviceCenter.actions.toggleEnabled', { name: pageTitle })"
           data-testid="detail-enable-switch"
@@ -70,7 +70,6 @@
           :aria-label="t('serviceCenter.actions.editConfig')"
           @click="openEditDrawer"
         >
-          <span class="i-ph-pencil-simple" aria-hidden="true"></span>
           <span class="service-detail-page__edit-long">{{ t('serviceCenter.actions.editConfig') }}</span>
           <span class="service-detail-page__edit-short">{{ t('serviceCenter.actions.edit') }}</span>
         </BaseButton>
@@ -217,13 +216,11 @@
           />
           <!-- Activity: traffic and access logs -->
           <div v-else-if="activeTab === 'activity'" class="service-detail-page__stack" data-testid="service-activity-tab">
-            <SectionCard padding="md">
-              <ServiceTrafficTab
-                :service="service"
-                :agents="agents"
-                :traffic-stats-enabled="trafficStatsEnabled"
-              />
-            </SectionCard>
+            <ServiceTrafficTab
+              :service="service"
+              :agents="agents"
+              :traffic-stats-enabled="trafficStatsEnabled"
+            />
 
             <SectionCard
               :title="t('serviceCenter.detail.logsTitle')"
@@ -240,22 +237,6 @@
                 >
                   {{ t('serviceCenter.detail.logsOpenFull') }}
                 </BaseButton>
-                <BaseButton
-                  variant="ghost"
-                  size="sm"
-                  :to="{ path: '/notifications', query: linkedQuery }"
-                  data-testid="detail-open-alerts"
-                >
-                  {{ t('serviceCenter.links.viewAlerts') }}
-                </BaseButton>
-                <BaseButton
-                  variant="ghost"
-                  size="sm"
-                  :to="{ path: '/settings', query: { tab: 'mcp' } }"
-                  data-testid="detail-open-mcp"
-                >
-                  {{ t('serviceCenter.links.openMcp') }}
-                </BaseButton>
               </template>
               <AccessLogsPanel
                 :initial-time="timeContext"
@@ -271,15 +252,14 @@
 
           <!-- Keep an in-flight probe and its result only for this service revision. -->
           <KeepAlive :key="diagnosticContext">
-            <SectionCard v-if="activeTab === 'diagnostics'" padding="md">
-              <ServiceDiagnosticsTab
-                ref="diagnosticsRef"
-                :service="service"
-                :agents="agents"
-                @edit-service="openEditDrawer"
-                @refresh="serviceQuery.refetch()"
-              />
-            </SectionCard>
+            <ServiceDiagnosticsTab
+              v-if="activeTab === 'diagnostics'"
+              ref="diagnosticsRef"
+              :service="service"
+              :agents="agents"
+              @edit-service="openEditDrawer"
+              @refresh="serviceQuery.refetch()"
+            />
           </KeepAlive>
           <template v-if="activeTab === 'diagnostics'">
             <ServiceMonitoring :service="service" :refreshing="serviceQuery.isFetching.value" @refresh="serviceQuery.refetch()" />
@@ -674,6 +654,11 @@ const moreItems = computed(() => {
     id: 'diagnose',
     label: t('serviceCenter.actions.runDiagnostics')
   })
+  // Related pages used now and then: one entry for every tab.
+  items.push(
+    { id: 'alerts', label: t('serviceCenter.links.viewAlerts') },
+    { id: 'ai', label: t('serviceCenter.links.openMcp') }
+  )
   items.push({
     id: 'delete',
     label: t('serviceCenter.actions.delete'),
@@ -689,6 +674,8 @@ function handleMoreSelect(item) {
   if (id === 'clone') openCloneDrawer()
   else if (id === 'retry') handleRetry()
   else if (id === 'diagnose') runDiagnosticsFromMenu()
+  else if (id === 'alerts') router.push({ path: '/notifications', query: linkedQuery.value })
+  else if (id === 'ai') router.push({ path: '/settings', query: { tab: 'mcp' } })
   else if (id === 'delete') openDeleteModal()
 }
 
@@ -945,14 +932,8 @@ async function confirmDelete() {
 }
 
 .service-detail-page__logs-card :deep(.section-block__header) {
-  flex-wrap: wrap;
-}
-
-.service-detail-page__logs-card :deep(.section-block__actions) {
-  max-width: 100%;
-  min-width: 0;
-  flex-shrink: 1;
-  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: nowrap;
 }
 
 .service-detail-page__edit-short { display: none; }
@@ -980,10 +961,11 @@ async function confirmDelete() {
   }
 }
 
+/* As wide as the settings form above it. */
 .service-detail-page__danger {
-  align-items: start;
-  border: 0;
-  box-shadow: 0 0 0 1px var(--color-danger-border);
+  max-width: 48rem;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
 }
 .service-detail-page__danger :deep(.section-block__header) { align-items: center; }
 .service-detail-page__danger :deep(.section-block__body:empty) { display: none; }
