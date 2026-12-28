@@ -41,7 +41,7 @@ vi.mock('../../api', () => ({
 const NodePickerStub = {
   name: 'NodePicker',
   props: { modelValue: String, placeholder: String, kind: String, clearable: Boolean, ariaLabel: String },
-  emits: ['update:modelValue'],
+  emits: ['update:modelValue', 'close'],
   template: '<div class="node-picker-stub">{{ modelValue || placeholder }}</div>'
 }
 
@@ -63,6 +63,7 @@ function createQueryClient() {
 
 async function mountModule() {
   const wrapper = mount(DashboardTrafficModule, {
+    attachTo: document.body,
     global: {
       plugins: [[VueQueryPlugin, { queryClient: createQueryClient() }]],
       stubs: {
@@ -82,6 +83,30 @@ async function settleAsyncWork() {
   await flushPromises()
   await nextTick()
 }
+
+// The "More" menu and the ranking dialog are teleported to the body.
+const inBody = (testid) => [...document.querySelectorAll(`[data-testid="${testid}"]`)]
+
+async function openMore(wrapper) {
+  await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+  await nextTick()
+}
+
+async function chooseMore(wrapper, entry) {
+  await openMore(wrapper)
+  inBody(`list-more-${entry}`)[0].click()
+  await settleAsyncWork()
+}
+
+async function openRanking(wrapper, mode = '') {
+  await chooseMore(wrapper, 'item-ranking')
+  if (!mode) return
+  document.querySelector(`.traffic-ranking [data-value="${mode}"]`).click()
+  await nextTick()
+}
+
+const chartSeries = (wrapper) => wrapper.getComponent(ApexChartStub).props('series').map((item) => item.name)
+const granularityButton = (wrapper, value) => wrapper.get(`.dashboard-traffic__tools [data-value="${value}"]`)
 
 function buildAggregate(agentId = null, granularity = 'day') {
   const selectedAgents = agentId
@@ -187,22 +212,51 @@ describe('DashboardTrafficModule', () => {
     expect(fetchTrafficAggregate).toHaveBeenCalledWith(null, 'day')
   })
 
-  it('keeps the latest period first in the data table and follows category changes without refetching', async () => {
+  it('keeps the latest period first in the data table and follows view changes without refetching', async () => {
     const wrapper = await mountModule()
-    const toggle = wrapper.get('[data-testid="trend-table-toggle"]')
-    await toggle.trigger('click')
-    expect(toggle.attributes('aria-pressed')).toBe('true')
+    await chooseMore(wrapper, 'item-table')
     expect(wrapper.get('tbody th').text()).toBe('2026-05-01')
     expect(wrapper.findAll('tbody td').map(cell => cell.text())).toEqual(['120 B', '100 B', '20 B'])
-    await wrapper.get('[data-view="rules"]').trigger('click')
+    await chooseMore(wrapper, 'view-rules')
     expect(wrapper.findAll('tbody td').map(cell => cell.text())).toEqual(['96 B', '24 B'])
     expect(fetchTrafficAggregate).toHaveBeenCalledTimes(1)
-    await toggle.trigger('click')
+    await openMore(wrapper)
+    expect(inBody('list-more-item-table')[0].getAttribute('aria-checked')).toBe('true')
+    inBody('list-more-item-table')[0].click()
+    await settleAsyncWork()
     expect(wrapper.find('table').exists()).toBe(false)
+  })
+
+  it('draws only the total until received and sent traffic is asked for', async () => {
+    const wrapper = await mountModule()
+    expect(chartSeries(wrapper)).toEqual(['用量'])
+    await chooseMore(wrapper, 'item-details')
+    expect(chartSeries(wrapper)).toEqual(['用量', 'RX', 'TX'])
+    await chooseMore(wrapper, 'item-details')
+    expect(chartSeries(wrapper)).toEqual(['用量'])
+  })
+
+  it('has only the period choice and the menu next to the title', async () => {
+    const wrapper = await mountModule()
+    expect(wrapper.findAll('.dashboard-traffic__header button').map((button) => button.text())).toEqual(['小时', '日', '月', '更多'])
+    expect(wrapper.find('.node-picker-stub').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="traffic-quota"]').exists()).toBe(false)
+  })
+
+  it('keeps a stored service view', async () => {
+    localStorage.setItem('pref:dashboard.trafficView', JSON.stringify('rules'))
+    __resetPreferenceCacheForTests()
+    const wrapper = await mountModule()
+    expect(chartSeries(wrapper)).toEqual(['服务', 'Relay'])
+    await openMore(wrapper)
+    expect(inBody('list-more-view-rules')[0].getAttribute('aria-checked')).toBe('true')
+    // Received and sent bytes exist for the total only.
+    expect(inBody('list-more-item-details')[0].disabled).toBe(true)
   })
 
   it('does not show old totals or rankings while changing from the fleet to a node named all', async () => {
     const wrapper = await mountModule()
+    await chooseMore(wrapper, 'item-node')
     let finish
     fetchTrafficAggregate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const picker = wrapper.getComponent({ name: 'NodePicker' })
@@ -210,27 +264,32 @@ describe('DashboardTrafficModule', () => {
     await settleAsyncWork()
     expect(fetchTrafficAggregate).toHaveBeenCalledWith('all', 'day')
     expect(wrapper.find('[data-testid="kpi-used"]').exists()).toBe(false)
-    expect(wrapper.find('.dt-top-item').exists()).toBe(false)
     expect(wrapper.get('[data-testid="traffic-trend-loading"]').exists()).toBe(true)
+    await openRanking(wrapper)
+    expect(inBody('top-node-item')).toHaveLength(0)
     finish({ agents: [], trend: [], top_nodes: [] })
     await settleAsyncWork()
-    expect(wrapper.get('[data-testid="kpi-used"]').text()).toBe('—')
-    expect(wrapper.get('[data-testid="kpi-remaining"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="kpi-used"]').text()).toBe('本周期用量 —')
+    expect(wrapper.find('[data-testid="traffic-quota"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="traffic-trend-empty"]').exists()).toBe(true)
   })
 
-  it('renders the primary health KPIs from the default aggregate without blocked signals', async () => {
+  it('sums the remaining quota in one line and names nodes over it in a warning colour', async () => {
+    agents = [
+      { agent_id: 'edge-1', name: 'edge-1', used_bytes: 3072, quota_bytes: 1024, remaining_bytes: 0 },
+      { agent_id: 'edge-2', name: 'edge-2', used_bytes: 1024, quota_bytes: 4096, remaining_bytes: 3072 },
+      { agent_id: 'edge-3', name: 'edge-3', used_bytes: 1024, quota_bytes: null, remaining_bytes: null }
+    ]
     const wrapper = await mountModule()
-
-    expect(wrapper.find('[data-testid="health-kpi-grid"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="kpi-used"]').text()).toContain('3.00 KiB')
-    expect(wrapper.find('[data-testid="kpi-remaining"]').text()).toBe('无限制')
-    expect(wrapper.find('[data-testid="kpi-usage"]').text()).toBe('—')
-    expect(wrapper.find('[data-testid="kpi-blocked"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="health-badge"]').text()).toBe('概览')
+    const quota = wrapper.get('[data-testid="traffic-quota"]')
+    expect(quota.get('[data-testid="kpi-remaining"]').text()).toBe('剩余额度 3.00 KiB / 5.00 KiB')
+    expect(quota.attributes('title')).toBe('2 个限额节点 · 已用 4.00 KiB / 5.00 KiB')
+    const over = quota.get('[data-testid="traffic-over-quota"]')
+    expect(over.text()).toBe('1 个节点超额')
+    expect(over.classes()).toContain('dashboard-traffic__quota--danger')
   })
 
-  it('switches between node and service views while keeping agent filter and driving TOP', async () => {
+  it('switches the trend to services from the menu and ranks by the same view', async () => {
     aggregateByRequest.all = {
       ...buildAggregate(),
       category_trend: [
@@ -248,31 +307,16 @@ describe('DashboardTrafficModule', () => {
       ]
     }
     const wrapper = await mountModule()
-
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="health-kpi-grid"]').exists()).toBe(true))
-    expect(wrapper.find('.dashboard-traffic__agent-picker').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="top-mode-label"]').text()).toBe('节点')
-    expect(wrapper.find('.dt-top-item').exists()).toBe(true)
-    expect(wrapper.find('.dt-top-rule').exists()).toBe(false)
-
-    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
-    expect(servicesBtn).toBeTruthy()
-    await servicesBtn.trigger('click')
+    await chooseMore(wrapper, 'view-rules')
+    expect(chartSeries(wrapper)).toEqual(['服务'])
+    await openRanking(wrapper)
+    expect(inBody('top-service-item')).toHaveLength(1)
+    expect(inBody('top-node-item')).toHaveLength(0)
+    document.querySelector('.traffic-ranking [data-value="nodes"]').click()
     await nextTick()
-
-    expect(wrapper.find('.dashboard-traffic__agent-picker').exists()).toBe(true)
-    const chart = wrapper.findComponent({ name: 'TrafficTrendChart' })
-    const seriesPoints = chart.props('seriesPoints')
-    expect(Array.isArray(seriesPoints)).toBe(true)
-    expect(seriesPoints.map((s) => s.name)).toEqual(['服务'])
-    expect(wrapper.find('[data-testid="top-mode-label"]').text()).toBe('服务')
-    expect(wrapper.find('.dt-top-rule').exists()).toBe(true)
-    expect(wrapper.find('.dt-top-item').exists()).toBe(false)
-
-    const nodesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按节点')
-    await nodesBtn.trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-testid="top-mode-label"]').text()).toBe('节点')
+    expect(inBody('top-node-item')).toHaveLength(2)
+    // Looking at another ranking does not change the trend.
+    expect(chartSeries(wrapper)).toEqual(['服务'])
   })
 
   it('switches granularity and re-fetches aggregate', async () => {
@@ -280,9 +324,7 @@ describe('DashboardTrafficModule', () => {
 
     expect(fetchTrafficAggregate).toHaveBeenCalledWith(null, 'day')
 
-    const hourBtn = wrapper.findAll('.dashboard-traffic__granularity-btn').find((btn) => btn.text() === '小时')
-    expect(hourBtn).toBeTruthy()
-    await hourBtn.trigger('click')
+    await granularityButton(wrapper, 'hour').trigger('click')
     await settleAsyncWork()
 
     expect(fetchTrafficAggregate).toHaveBeenCalledWith(null, 'hour')
@@ -299,17 +341,15 @@ describe('DashboardTrafficModule', () => {
     }
 
     const wrapper = await mountModule()
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="trend-view-btn"]').exists()).toBe(true))
-    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
-    await servicesBtn.trigger('click')
-    await vi.waitFor(() => expect(wrapper.findAll('.dt-top-rule')).toHaveLength(2))
+    await openRanking(wrapper, 'rules')
+    expect(inBody('top-service-item')).toHaveLength(2)
 
     const duplicateKeyWarning = warnSpy.mock.calls.some((args) =>
       args.some((arg) => String(arg).includes('Duplicate keys'))
     )
     expect(duplicateKeyWarning).toBe(false)
-    expect(wrapper.text()).toContain('edge-1 / Emby (#1)')
-    expect(wrapper.text()).toContain('edge-2 / Emby (#1)')
+    expect(document.body.textContent).toContain('edge-1 / Emby (#1)')
+    expect(document.body.textContent).toContain('edge-2 / Emby (#1)')
 
     warnSpy.mockRestore()
   })
@@ -321,9 +361,12 @@ describe('DashboardTrafficModule', () => {
     ]
 
     const wrapper = await mountModule()
-    await vi.waitFor(() => expect(wrapper.findAll('button.dt-top-item')).toHaveLength(2))
-
-    await wrapper.find('button.dt-top-item').trigger('click')
+    await openRanking(wrapper)
+    const rows = inBody('top-node-item')
+    expect(rows.map((row) => row.tagName)).toEqual(['BUTTON', 'BUTTON'])
+    rows[0].click()
+    await nextTick()
+    expect(inBody('top-node-item')).toHaveLength(0)
 
     expect(routerPush).toHaveBeenCalledWith({
       name: 'agent-detail',
@@ -343,57 +386,42 @@ describe('DashboardTrafficModule', () => {
     }
 
     const wrapper = await mountModule()
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="trend-view-btn"]').exists()).toBe(true))
-    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
-    await servicesBtn.trigger('click')
-    await vi.waitFor(() => expect(wrapper.findAll('button.dt-top-rule')).toHaveLength(4))
+    const follow = async (index) => {
+      await openRanking(wrapper, 'rules')
+      expect(inBody('top-service-item')).toHaveLength(4)
+      inBody('top-service-item')[index].click()
+      await nextTick()
+    }
 
-    const rows = wrapper.findAll('button.dt-top-rule')
-    await rows[0].trigger('click')
+    await follow(0)
     expect(routerPush).toHaveBeenLastCalledWith('/services/1')
 
-    await rows[1].trigger('click')
+    await follow(1)
     expect(routerPush).toHaveBeenLastCalledWith('/services/9')
 
-    await rows[2].trigger('click')
+    await follow(2)
     expect(routerPush).toHaveBeenLastCalledWith({
       path: '/relay-listeners',
       query: { agentId: 'edge-1', search: '#id=7' }
     })
 
-    await rows[3].trigger('click')
+    await follow(3)
     expect(routerPush).toHaveBeenLastCalledWith({
       name: 'agent-detail',
       params: { id: 'edge-3' }
     })
 
-    expect(wrapper.find('.dt-top-rule__fill').attributes('style')).toContain('var(--color-chart-1')
+    await openRanking(wrapper, 'rules')
+    expect(document.querySelectorAll('.traffic-ranking__bar > span')[1].style.width).toBe('50%')
   })
 
-  it('sets aria-pressed on view and granularity segmented buttons', async () => {
+  it('marks the chosen period for screen readers', async () => {
     const wrapper = await mountModule()
-
-    const viewBtns = wrapper.findAll('[data-testid="trend-view-btn"]')
-    const nodesBtn = viewBtns.find((b) => b.text() === '按节点')
-    const servicesBtn = viewBtns.find((b) => b.text() === '按服务')
-    expect(nodesBtn.attributes('aria-pressed')).toBe('true')
-    expect(servicesBtn.attributes('aria-pressed')).toBe('false')
-
-    await servicesBtn.trigger('click')
-    await nextTick()
-    expect(nodesBtn.attributes('aria-pressed')).toBe('false')
-    expect(servicesBtn.attributes('aria-pressed')).toBe('true')
-
-    const granBtns = wrapper.findAll('.dashboard-traffic__granularity-btn')
-    const hourBtn = granBtns.find((b) => b.text() === '小时')
-    const dayBtn = granBtns.find((b) => b.text() === '日')
-    expect(dayBtn.attributes('aria-pressed')).toBe('true')
-    expect(hourBtn.attributes('aria-pressed')).toBe('false')
-
-    await hourBtn.trigger('click')
+    expect(granularityButton(wrapper, 'day').attributes('aria-checked')).toBe('true')
+    await granularityButton(wrapper, 'hour').trigger('click')
     await settleAsyncWork()
-    expect(hourBtn.attributes('aria-pressed')).toBe('true')
-    expect(dayBtn.attributes('aria-pressed')).toBe('false')
+    expect(granularityButton(wrapper, 'hour').attributes('aria-checked')).toBe('true')
+    expect(granularityButton(wrapper, 'day').attributes('aria-checked')).toBe('false')
   })
 
   it('shows SkeletonList while loading and ErrorState with retry on aggregate failure', async () => {
@@ -418,8 +446,7 @@ describe('DashboardTrafficModule', () => {
     expect(wrapper.find('.skeleton-list').exists()).toBe(false)
 
     fetchTrafficAggregate.mockRejectedValueOnce(new Error('aggregate unavailable'))
-    const hourBtn = wrapper.findAll('.dashboard-traffic__granularity-btn').find((b) => b.text() === '小时')
-    await hourBtn.trigger('click')
+    await granularityButton(wrapper, 'hour').trigger('click')
     await settleAsyncWork()
 
     const errorEl = wrapper.get('[data-testid="traffic-error"]')
@@ -429,7 +456,7 @@ describe('DashboardTrafficModule', () => {
     await errorEl.get('button').trigger('click')
     await settleAsyncWork()
     expect(wrapper.find('[data-testid="traffic-error"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="health-kpi-grid"]').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'TrafficTrendChart' }).exists()).toBe(true)
   })
 
   it('filters to one node through NodePicker and back to all nodes on clear', async () => {
@@ -448,6 +475,7 @@ describe('DashboardTrafficModule', () => {
     }
     const wrapper = await mountModule()
     expect(fetchTrafficAggregate).toHaveBeenCalledWith(null, 'day')
+    await chooseMore(wrapper, 'item-node')
     const picker = wrapper.getComponent({ name: 'NodePicker' })
     expect(picker.props('clearable')).toBe(true)
     expect(picker.props('placeholder')).toBe('全部节点')
@@ -455,29 +483,44 @@ describe('DashboardTrafficModule', () => {
     picker.vm.$emit('update:modelValue', 'edge-1')
     await settleAsyncWork()
     expect(fetchTrafficAggregate).toHaveBeenCalledWith('edge-1', 'day')
-    expect(wrapper.get('[data-testid="kpi-used"]').text()).toBeTruthy()
+    expect(wrapper.get('[data-testid="kpi-used"]').text()).toBe('本周期用量 1.00 KiB')
+    // The picker stays as the visible sign that one node is selected.
+    expect(picker.props('modelValue')).toBe('edge-1')
 
     const callsBefore = fetchTrafficAggregate.mock.calls.length
     picker.vm.$emit('update:modelValue', '')
     await settleAsyncWork()
-    expect(picker.props('modelValue')).toBe('')
+    expect(wrapper.findComponent({ name: 'NodePicker' }).exists()).toBe(false)
     // Back to the cached all-nodes aggregate; one aggregate query per view.
     expect(fetchTrafficAggregate.mock.calls.length - callsBefore).toBeLessThanOrEqual(1)
+  })
+
+  it('offers the node picker while the first totals are still loading', async () => {
+    fetchTrafficAggregate.mockImplementationOnce(() => new Promise(() => {}))
+    const wrapper = await mountModule()
+    expect(wrapper.find('.skeleton-list').exists()).toBe(true)
+    await chooseMore(wrapper, 'item-node')
+    expect(wrapper.findComponent({ name: 'NodePicker' }).exists()).toBe(true)
+  })
+
+  it('puts the picker away when it is closed without a choice', async () => {
+    const wrapper = await mountModule()
+    await chooseMore(wrapper, 'item-node')
+    wrapper.getComponent({ name: 'NodePicker' }).vm.$emit('close')
+    await settleAsyncWork()
+    expect(wrapper.findComponent({ name: 'NodePicker' }).exists()).toBe(false)
+    expect(fetchTrafficAggregate).toHaveBeenCalledTimes(1)
   })
 
   it('shows a compact EmptyState with guidance when the TOP services list is empty', async () => {
     aggregateByRequest.all = { ...buildAggregate(), top_rules: [] }
     const wrapper = await mountModule()
 
-    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
-    await servicesBtn.trigger('click')
-    await nextTick()
-
-    const empty = wrapper.find('[data-testid="top-empty"]')
-    expect(empty.exists()).toBe(true)
-    expect(empty.classes()).toContain('empty-state-container--compact')
-    expect(empty.text()).toContain('暂无服务流量数据')
-    expect(empty.text()).toContain('服务产生流量后将在此显示排行')
+    await openRanking(wrapper, 'rules')
+    const [empty] = inBody('top-empty')
+    expect(empty.classList.contains('empty-state-container--compact')).toBe(true)
+    expect(empty.textContent).toContain('暂无服务流量数据')
+    expect(empty.textContent).toContain('服务产生流量后将在此显示排行')
   })
 
   it('passes traffic-specific empty copy to the trend chart', async () => {
@@ -500,10 +543,11 @@ describe('DashboardTrafficModule', () => {
     expect(wrapper.text()).toContain('Traffic Trend')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === 'By Service')
-    expect(servicesBtn).toBeTruthy()
-    await servicesBtn.trigger('click')
-    await nextTick()
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    await openMore(wrapper)
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    inBody('list-more-view-rules')[0].click()
+    await settleAsyncWork()
+    await openRanking(wrapper)
+    expect(collectLeakedChinese(document.body)).toEqual([])
   })
 })

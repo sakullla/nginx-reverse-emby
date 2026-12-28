@@ -1,183 +1,136 @@
 <template>
-  <div v-if="visible" class="dashboard-traffic" :class="{ 'dashboard-traffic--stacked': stacked }">
+  <section v-if="visible" class="dashboard-traffic" data-testid="dashboard-traffic" :aria-labelledby="headingId">
+    <header class="dashboard-traffic__header">
+      <h2 :id="headingId">{{ t('overview.traffic.trendTitle') }}</h2>
+      <div class="dashboard-traffic__tools">
+        <BaseSegmented
+          v-model="granularity"
+          size="sm"
+          :options="granularityOptions"
+          :aria-label="t('overview.traffic.granularityAria')"
+        />
+        <ListMoreMenu
+          ref="moreMenu"
+          :view="activeTrafficView"
+          :view-options="viewOptions"
+          :view-label="t('overview.traffic.viewAria')"
+          :items="menuItems"
+          @update:view="trafficView = $event"
+          @select="onMenuSelect"
+        />
+      </div>
+    </header>
+
+    <!-- The picker doubles as the visible sign that one node is selected. -->
+    <div v-if="pickingNode || selectedAgentId" ref="nodeRow" class="dashboard-traffic__node">
+      <NodePicker
+        ref="nodePicker"
+        :model-value="selectedAgentId"
+        kind="traffic_node"
+        clearable
+        :placeholder="t('overview.traffic.allNodes')"
+        :aria-label="t('overview.traffic.pickNode')"
+        class="dashboard-traffic__agent-picker"
+        @update:model-value="selectNode"
+        @close="onPickerClose"
+      />
+      <span v-if="selectedAgentId && !switching && aggregateQuery.data.value" class="tabular-nums" data-testid="kpi-used">
+        {{ t('overview.traffic.nodeUsed', { used: selectedSummary ? formatBytes(selectedSummary.used) : '—' }) }}
+      </span>
+    </div>
+
     <SkeletonList
       v-if="aggregateQuery.isLoading.value"
-      variant="cards"
-      :count="2"
+      variant="rows"
+      :count="3"
       :label="t('overview.traffic.loading')"
     />
 
     <template v-else>
-      <section class="dt-cell dt-cell--hero">
-        <header class="dt-cell__header">
-          <h2 class="dt-cell__title">{{ t('overview.traffic.trendTitle') }}</h2>
-          <div class="dt-cell__tools">
-            <NodePicker
-              v-model="selectedAgentId"
-              kind="traffic_node"
-              clearable
-              :placeholder="t('overview.traffic.allNodes')"
-              :aria-label="t('overview.traffic.allNodes')"
-              class="dashboard-traffic__agent-picker"
-            />
-            <TrafficTableToggle v-model="showTable" data-testid="trend-table-toggle" />
-          </div>
-        </header>
+      <p v-if="showQuota" class="dashboard-traffic__quota tabular-nums" :title="quotaDetails" data-testid="traffic-quota">
+        <span :class="`dashboard-traffic__quota--${quotaColorThreshold(selectedSummary.percent)}`" data-testid="kpi-remaining">
+          {{ t('overview.traffic.quotaLeft', { remaining: formatBytes(selectedSummary.remaining), quota: formatBytes(selectedSummary.quota) }) }}
+        </span>
+        <span v-if="selectedSummary.exceeded" class="dashboard-traffic__quota--danger" data-testid="traffic-over-quota">
+          <span class="i-ph-warning-circle" aria-hidden="true"></span>
+          {{ t('overview.traffic.over', { count: selectedSummary.exceeded }) }}
+        </span>
+      </p>
 
-        <div class="dashboard-traffic__controls">
-          <div class="dashboard-traffic__view" role="group" :aria-label="t('overview.traffic.viewAria')">
-            <button
-              v-for="option in viewOptions"
-              :key="option.value"
-              type="button"
-              class="dashboard-traffic__view-btn"
-              :aria-pressed="activeTrafficView === option.value"
-              :data-view="option.value"
-              data-testid="trend-view-btn"
-              @click="trafficView = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-          <div class="dashboard-traffic__granularity" role="group" :aria-label="t('overview.traffic.granularityAria')">
-            <button
-              v-for="option in granularityOptions"
-              :key="option.value"
-              type="button"
-              class="dashboard-traffic__granularity-btn"
-              :aria-pressed="granularity === option.value"
-              :data-granularity="option.value"
-              @click="granularity = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-        </div>
+      <ErrorState
+        v-if="showTrafficError"
+        compact
+        data-testid="traffic-error"
+        :title="t('overview.traffic.errorTitle')"
+        :message="trafficErrorMessage"
+        :retrying="retryingTraffic"
+        @retry="retryTraffic"
+      />
 
-        <ErrorState
-          v-if="showTrafficError"
-          compact
-          class="dashboard-traffic__error"
-          data-testid="traffic-error"
-          :title="t('overview.traffic.errorTitle')"
-          :message="trafficErrorMessage"
-          :retrying="retryingTraffic"
-          @retry="retryTraffic"
+      <TrafficTrendChart
+        v-if="aggregateQuery.data.value"
+        class="dashboard-traffic__chart"
+        :class="{ 'dashboard-traffic__chart--plot': !showTable }"
+        defer-until-visible
+        :total-only="!showDetails"
+        :as-table="showTable"
+        :loading="switching"
+        :aria-busy="switching"
+        :points="chartPoints"
+        :series-points="chartSeriesPoints"
+        :granularity="granularity"
+        :quota-bytes="isServicesView || selectedSummary?.mixed ? null : (selectedSummary?.quota ?? null)"
+        :empty-title="t('overview.traffic.emptyTrendTitle')"
+        :empty-description="t('overview.traffic.emptyTrendDesc')"
+      />
+    </template>
+
+    <BaseModal v-model="rankingOpen" :title="t('overview.traffic.topTitle')" fit-content-on-mobile>
+      <div class="traffic-ranking" :aria-busy="switching">
+        <BaseSegmented
+          v-model="rankingMode"
+          class="traffic-ranking__mode"
+          size="sm"
+          :options="rankingOptions"
+          :aria-label="t('overview.traffic.topTitle')"
         />
-
-        <template v-if="aggregateQuery.data.value">
-          <div v-if="switching" class="dt-cell__loading" role="status">{{ t('overview.traffic.loading') }}</div>
-          <div
-            v-else
-            class="dt-kpi-row tabular-nums"
-            data-testid="health-kpi-grid"
-            :aria-label="t('overview.traffic.healthBadge')"
-          >
-            <div class="dt-kpi">
-              <span class="dt-kpi__label">{{ t('overview.traffic.used') }}</span>
-              <strong class="dt-kpi__value" data-testid="kpi-used">{{ selectedSummary ? formatBytes(selectedSummary.used) : '—' }}</strong>
-              <span class="dt-kpi__sub" data-testid="kpi-used-sub">
-                <span class="visually-hidden" data-testid="health-badge">{{ t('overview.traffic.healthBadge') }}</span>
-                {{ t('overview.traffic.nodesCount', { count: scopedAgents.length }) }}
+        <SkeletonList v-if="switching || aggregateQuery.isLoading.value" variant="rows" :count="3" :label="t('overview.traffic.loading')" />
+        <ol v-else-if="ranking.length" class="traffic-ranking__list">
+          <li v-for="(row, index) in ranking" :key="row.key">
+            <button
+              type="button"
+              class="traffic-ranking__item"
+              :data-testid="rankingMode === 'rules' ? 'top-service-item' : 'top-node-item'"
+              :title="row.label"
+              @click="openRanked(row)"
+            >
+              <span class="traffic-ranking__rank" aria-hidden="true">{{ index + 1 }}</span>
+              <span class="traffic-ranking__name">{{ row.label }}</span>
+              <span class="traffic-ranking__value tabular-nums">{{ formatBytes(row.bytes) }}</span>
+              <span class="traffic-ranking__bar" aria-hidden="true">
+                <span :style="barStyle(row.bytes, ranking[0].bytes)"></span>
               </span>
-            </div>
-            <div class="dt-kpi">
-              <span class="dt-kpi__label">{{ t('overview.traffic.remaining') }}</span>
-              <strong class="dt-kpi__value" data-testid="kpi-remaining">{{ remainingLabel }}</strong>
-              <span class="dt-kpi__sub" data-testid="kpi-remaining-sub">{{ remainingSubLabel }}</span>
-            </div>
-            <div class="dt-kpi dt-kpi--percent" :title="usageSubLabel">
-              <span class="dt-kpi__label">{{ t('overview.traffic.usage') }}</span>
-              <strong class="dt-kpi__value" data-testid="kpi-usage">{{ usageLabel }}</strong>
-              <div v-if="selectedSummary?.percent != null" class="dt-kpi__quota">
-                <span class="dt-kpi__meter" aria-hidden="true">
-                  <span
-                    v-if="selectedSummary.percent > 0"
-                    :class="`dt-kpi__fill--${quotaColorThreshold(selectedSummary.percent)}`"
-                    :style="{ width: selectedSummary.percent + '%' }"
-                  ></span>
-                </span>
-                <span v-if="selectedSummary.exceeded" class="dt-kpi__over">{{ t('overview.traffic.over', { count: selectedSummary.exceeded }) }}</span>
-              </div>
-              <span class="visually-hidden" data-testid="kpi-usage-sub">{{ usageSubLabel }}</span>
-            </div>
-          </div>
-
-          <div class="dt-cell__body" :aria-busy="switching">
-            <TrafficTrendChart
-              defer-until-visible
-              :as-table="showTable"
-              :loading="switching"
-              :points="chartPoints"
-              :series-points="chartSeriesPoints"
-              :granularity="granularity"
-              :quota-bytes="isServicesView || selectedSummary?.mixed ? null : (selectedSummary?.quota ?? null)"
-              :empty-title="t('overview.traffic.emptyTrendTitle')"
-              :empty-description="t('overview.traffic.emptyTrendDesc')"
-            />
-          </div>
-        </template>
-      </section>
-
-      <section v-if="aggregateQuery.data.value" class="dt-cell dt-cell--top" :aria-busy="switching">
-        <div class="dt-cell__header">
-          <h2 class="dt-cell__title">{{ t('overview.traffic.topTitle') }}</h2>
-          <span class="dt-top-mode" data-testid="top-mode-label">{{ topModeLabel }}</span>
-        </div>
-        <SkeletonList v-if="switching" variant="rows" :count="3" :label="t('overview.traffic.loading')" />
-        <template v-else-if="isServicesView">
-          <button
-            v-for="(item, i) in topServices"
-            :key="topServiceKey(item)"
-            type="button"
-            class="dt-top-rule"
-            data-testid="top-service-item"
-            :title="item.label"
-            @click="navigateToTopService(item)"
-          >
-            <span class="dt-top-item__rank">{{ i + 1 }}</span>
-            <span class="dt-top-rule__name">{{ item.label }}</span>
-            <span class="dt-top-rule__value">{{ formatBytes(item.accounted_bytes) }}</span>
-            <span class="dt-top-rule__bar" aria-hidden="true">
-              <span class="dt-top-rule__fill" :style="barStyle(item.accounted_bytes, topServices[0]?.accounted_bytes)" />
-            </span>
-          </button>
-        </template>
-        <template v-else>
-          <button
-            v-for="(node, i) in topNodes"
-            :key="node.agent_id"
-            type="button"
-            class="dt-top-item"
-            :title="node.name || node.agent_id"
-            @click="navigateToAgent(node)"
-          >
-            <span class="dt-top-item__rank">{{ i + 1 }}</span>
-            <span class="dt-top-item__name">{{ node.name || node.agent_id }}</span>
-            <span class="dt-top-item__value">{{ formatBytes(node.used_bytes) }}</span>
-            <span class="dt-top-rule__bar" aria-hidden="true">
-              <span class="dt-top-rule__fill" :style="barStyle(node.used_bytes, topNodes[0]?.used_bytes)" />
-            </span>
-          </button>
-        </template>
+            </button>
+          </li>
+        </ol>
         <EmptyState
-          v-if="!switching && !(isServicesView ? topServices.length : topNodes.length)"
+          v-else
           compact
-          class="dt-cell__empty"
           data-testid="top-empty"
-          :title="t(isServicesView ? 'overview.traffic.emptyServicesTitle' : 'overview.traffic.emptyNodesTitle')"
-          :description="t(isServicesView ? 'overview.traffic.emptyServicesDesc' : 'overview.traffic.emptyNodesDesc')"
+          :title="t(rankingMode === 'rules' ? 'overview.traffic.emptyServicesTitle' : 'overview.traffic.emptyNodesTitle')"
+          :description="t(rankingMode === 'rules' ? 'overview.traffic.emptyServicesDesc' : 'overview.traffic.emptyNodesDesc')"
         >
           <template #icon><span class="i-ph-chart-bar" aria-hidden="true"></span></template>
         </EmptyState>
-      </section>
-    </template>
-  </div>
+      </div>
+    </BaseModal>
+  </section>
 </template>
 
 <script setup>
-import TrafficTableToggle from './TrafficTableToggle.vue'
-import { ref, computed } from 'vue'
+// Total usage as one line. Everything else (per-service view, one node, data
+// table, RX/TX, ranking) is opened from the "More" menu.
+import { computed, nextTick, ref, useId } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSystemInfo } from '../../hooks/useSystemInfo'
 import { useTrafficAggregate } from '../../hooks/useTrafficAggregate.js'
@@ -185,17 +138,21 @@ import { usePreference } from '../../hooks/usePreference.js'
 import { getPreferenceDefinition, normalizeTrafficView } from '../../preferences/definitions.js'
 import TrafficTrendChart from './TrafficTrendChart.vue'
 import NodePicker from '../pickers/NodePicker.vue'
+import BaseModal from '../base/BaseModal.vue'
+import BaseSegmented from '../base/BaseSegmented.vue'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
 import EmptyState from '../base/EmptyState.vue'
 import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
-import { formatBytes, formatPercentage, quotaColorThreshold, summarizeTrafficUsage } from '../../utils/trafficStats.js'
+import { formatBytes, quotaColorThreshold, summarizeTrafficUsage } from '../../utils/trafficStats.js'
 import { useI18n } from '../../i18n/index.js'
 
 const router = useRouter()
 const { t } = useI18n()
 
-defineProps({ stacked: { type: Boolean, default: false } })
+const headingId = `dashboard-traffic-${useId()}`
 const showTable = ref(false)
+const showDetails = ref(false)
 
 const { data: systemInfo } = useSystemInfo()
 
@@ -215,13 +172,59 @@ const trafficView = usePreference('dashboard.trafficView', viewDef?.defaultValue
 if (trafficView.value === 'business' || trafficView.value === 'services') trafficView.value = 'rules'
 
 const viewOptions = computed(() => [
-  { value: 'nodes', label: t('overview.traffic.byNode') },
-  { value: 'rules', label: t('overview.traffic.byService') }
+  { value: 'nodes', label: t('overview.traffic.total'), icon: 'i-ph-chart-line' },
+  { value: 'rules', label: t('overview.traffic.byService'), icon: 'i-ph-stack' }
 ])
 
 const activeTrafficView = computed(() => normalizeTrafficView(trafficView.value, 'nodes'))
 const isServicesView = computed(() => activeTrafficView.value === 'rules')
-const topModeLabel = computed(() => (isServicesView.value ? t('overview.traffic.modeService') : t('overview.traffic.modeNode')))
+
+const menuItems = computed(() => [
+  { id: 'node', label: t('overview.traffic.pickNode'), icon: 'i-ph-hard-drives' },
+  { id: 'details', label: t('overview.traffic.rxTx'), icon: 'i-ph-arrows-down-up', checked: showDetails.value, disabled: isServicesView.value },
+  { id: 'table', label: t('overview.traffic.dataTable'), icon: 'i-ph-table', checked: showTable.value },
+  { id: 'ranking', label: t('overview.traffic.topTitle'), icon: 'i-ph-chart-bar' }
+])
+
+function onMenuSelect(id) {
+  if (id === 'node') pickNode()
+  else if (id === 'details') showDetails.value = !showDetails.value
+  else if (id === 'table') showTable.value = !showTable.value
+  else if (id === 'ranking') {
+    rankingMode.value = activeTrafficView.value
+    rankingOpen.value = true
+  }
+}
+
+// ---- One node ----
+const moreMenu = ref(null)
+const nodeRow = ref(null)
+const nodePicker = ref(null)
+const pickingNode = ref(false)
+
+async function pickNode() {
+  pickingNode.value = true
+  await nextTick()
+  nodePicker.value?.open?.()
+}
+
+function selectNode(id) {
+  selectedAgentId.value = id || ''
+  if (!id) hidePicker()
+}
+
+// Closed without a choice: back to the plain chart.
+async function onPickerClose() {
+  await nextTick()
+  if (selectedAgentId.value) pickingNode.value = false
+  else hidePicker()
+}
+
+function hidePicker() {
+  const focused = nodeRow.value?.contains(document.activeElement)
+  pickingNode.value = false
+  if (focused) moreMenu.value?.focus()
+}
 
 const aggregateQuery = useTrafficAggregate(selectedAgentId, trafficStatsEnabled, granularity)
 const showTrafficError = computed(() => Boolean(aggregateQuery.isError?.value))
@@ -284,8 +287,37 @@ const chartPoints = computed(() => (isServicesView.value ? [] : trendPoints.valu
 const chartSeriesPoints = computed(() => (isServicesView.value ? categorySeriesPoints.value : null))
 
 const selectedSummary = computed(() => summarizeTrafficUsage(scopedAgents.value))
-const topNodes = computed(() => (aggregateQuery.data.value?.top_nodes ?? []).slice(0, 5))
-const topServices = computed(() => (aggregateQuery.data.value?.top_rules ?? []).slice(0, 5))
+const showQuota = computed(() => !switching.value && selectedSummary.value?.quota != null)
+const quotaDetails = computed(() => t('overview.traffic.quotaDetails', {
+  count: selectedSummary.value.limited,
+  used: formatBytes(selectedSummary.value.limitedUsed),
+  quota: formatBytes(selectedSummary.value.quota)
+}))
+
+// ---- Ranking ----
+const rankingOpen = ref(false)
+const rankingMode = ref('nodes')
+const rankingOptions = computed(() => [
+  { value: 'nodes', label: t('overview.traffic.modeNode') },
+  { value: 'rules', label: t('overview.traffic.modeService') }
+])
+const ranking = computed(() => {
+  const data = aggregateQuery.data.value
+  if (rankingMode.value === 'rules') {
+    return (data?.top_rules ?? []).slice(0, 5).map((item) => ({
+      key: topServiceKey(item), label: item.label, bytes: item.accounted_bytes, item
+    }))
+  }
+  return (data?.top_nodes ?? []).slice(0, 5).map((item) => ({
+    key: item.agent_id, label: item.name || item.agent_id, bytes: item.used_bytes, item
+  }))
+})
+
+function openRanked(row) {
+  rankingOpen.value = false
+  if (rankingMode.value === 'rules') navigateToTopService(row.item)
+  else navigateToAgent(row.item)
+}
 
 function navigateToAgent(agent) {
   if (agent?.agent_id) {
@@ -314,39 +346,12 @@ function navigateToTopService(item) {
 
 function barStyle(value, maximum) {
   const ratio = maximum > 0 ? Math.min(1, Math.max(0, value / maximum)) : 0
-  return { width: `${ratio * 100}%`, background: 'var(--color-chart-1)' }
+  return { width: `${ratio * 100}%` }
 }
 
 function topServiceKey(item) {
   return item.key || [item.agent_id, item.scope_type, item.scope_id].filter(Boolean).join(':')
 }
-
-const remainingLabel = computed(() => {
-  const summary = selectedSummary.value
-  if (!summary) return '—'
-  return summary.remaining == null ? t('overview.traffic.unlimited') : formatBytes(summary.remaining)
-})
-
-const remainingSubLabel = computed(() => {
-  const summary = selectedSummary.value
-  if (!summary) return ''
-  if (summary.mixed) return t('overview.traffic.limitedNodes', { count: summary.limited })
-  if (summary.quota == null) return t('overview.traffic.noQuota')
-  return t('overview.traffic.totalQuota', { quota: formatBytes(summary.quota) })
-})
-
-const usageLabel = computed(() => formatPercentage(selectedSummary.value?.percent))
-
-const usageSubLabel = computed(() => {
-  const summary = selectedSummary.value
-  if (!summary) return ''
-  if (summary.quota == null) return t('overview.traffic.noQuota')
-  return t('overview.traffic.quotaDetails', {
-    count: summary.limited,
-    used: formatBytes(summary.limitedUsed),
-    quota: formatBytes(summary.quota)
-  })
-})
 
 function normalizePoints(raw) {
   return (raw || []).map((p) => ({
@@ -362,278 +367,88 @@ function normalizePoints(raw) {
 <style scoped>
 .dashboard-traffic {
   display: grid;
-  grid-template-columns: minmax(0, 1.86fr) minmax(20rem, 1fr);
-  gap: var(--dashboard-gap, var(--space-4));
-  align-items: stretch;
-}
-.dashboard-traffic--stacked { grid-template-columns: minmax(0, 1fr); }
-.dashboard-traffic > :deep(.skeleton-list) { grid-column: 1 / -1; }
-
-.dt-cell {
-  --dt-pad: var(--space-5);
-  min-width: 0;
-  padding: var(--dt-pad);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
-  container-type: inline-size;
-}
-
-.dt-cell--hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-auto-rows: auto;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--space-3-5) var(--space-3);
+  gap: var(--space-3);
+  min-width: 0;
 }
 
-.dt-cell--hero:only-child { grid-column: 1 / -1; }
-
-.dt-cell__header,
-.dt-cell__tools,
-.dashboard-traffic__controls {
+.dashboard-traffic__header,
+.dashboard-traffic__tools,
+.dashboard-traffic__node,
+.dashboard-traffic__quota {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.dt-cell__header { justify-content: space-between; }
-.dt-cell--hero .dt-cell__header { display: contents; }
-
-.dt-cell__title {
+.dashboard-traffic__header { justify-content: space-between; min-height: var(--control-height-md); }
+.dashboard-traffic__header h2 {
   margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  line-height: 1.35;
   color: var(--color-text-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.01em;
 }
-.dt-cell__tools { grid-area: 1 / 2; justify-content: flex-end; }
-.dt-cell__tools .dashboard-traffic__agent-picker { width: 9rem; }
-.dt-cell__tools :deep(.resource-picker__control) { min-height: var(--control-height-sm); }
+.dashboard-traffic__tools { flex-shrink: 0; }
 
-.dashboard-traffic__controls {
-  grid-column: 1 / -1;
-  justify-content: space-between;
+.dashboard-traffic__node,
+.dashboard-traffic__quota {
   flex-wrap: wrap;
-}
-
-.dashboard-traffic__view,
-.dashboard-traffic__granularity {
-  display: inline-flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-}
-
-.dashboard-traffic__controls button {
-  min-width: 2rem;
-  min-height: 1.625rem;
-  padding: var(--space-1) var(--space-2-5);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
-}
-
-.dashboard-traffic__controls button:hover { color: var(--color-text-primary); }
-.dashboard-traffic__controls [aria-pressed=true] {
-  color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
-  background: var(--color-segment-active-bg, var(--color-bg-surface));
-  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
-}
-
-.dt-kpi-row,
-.dt-cell__body,
-.dt-cell__loading,
-.dashboard-traffic__error {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-
-.dt-kpi-row, .dt-cell__loading {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
-  padding: var(--space-2) 0 var(--space-4);
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.dt-cell__loading {
-  display: flex;
-  min-height: 4.25rem;
-  align-items: center;
-  justify-content: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-sm);
 }
+.dashboard-traffic__agent-picker { width: min(16rem, 100%); }
+.dashboard-traffic__quota > span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.dashboard-traffic__quota--warning { color: var(--color-warning-text); }
+.dashboard-traffic__quota--danger { color: var(--color-danger-text); font-weight: var(--font-medium); }
 
-.dt-kpi {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: var(--space-1);
-}
+.dashboard-traffic .dashboard-traffic__chart { width: auto; height: clamp(15rem, 28vw, 25rem); }
+/* ApexCharts pads its axis labels; pull them back to the section edge. */
+.dashboard-traffic .dashboard-traffic__chart--plot { margin-left: calc(-1 * var(--space-3)); }
 
-.dt-kpi__label,
-.dt-kpi__sub {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
-.dt-kpi__value {
-  font-weight: var(--font-semibold);
-  font-size: 1.25rem;
-  line-height: 1.3;
-  letter-spacing: -0.025em;
-  color: var(--color-text-primary);
-  overflow-wrap: anywhere;
-}
-
-.dt-kpi__quota {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 1.125rem;
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
-.dt-kpi__over { color: var(--color-danger-text); }
-.dt-kpi__meter {
-  flex: 1;
-  min-width: 1rem;
-  max-width: 7rem;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-active);
-  overflow: hidden;
-}
-.dt-kpi__meter > span {
-  display: block;
-  min-width: 3px;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-primary);
-}
-.dt-kpi__meter .dt-kpi__fill--warning { background: var(--color-warning-solid); }
-.dt-kpi__meter .dt-kpi__fill--danger { background: var(--color-danger-solid); }
-
-.dt-cell__body { align-self: stretch; }
-.dt-cell__body :deep(.traffic-trend-chart) { height: clamp(15rem, 19vw, 20rem); }
-
-.dt-cell--top .dt-cell__header { min-height: 2rem; margin-bottom: var(--space-2); }
-.dt-cell--top:has(button:nth-of-type(5)) { display: grid; grid-template-rows: auto repeat(5, 1fr); }
-.dt-top-mode {
-  font-size: var(--text-xs);
-  font-weight: var(--font-normal);
-  color: var(--color-text-muted);
-}
-
-.dt-top-rule,
-.dt-top-item {
-  align-content: center;
+.traffic-ranking { display: grid; gap: var(--space-3); }
+.traffic-ranking__mode { justify-self: start; }
+.traffic-ranking__list { margin: 0; padding: 0; list-style: none; }
+.traffic-ranking__item {
   display: grid;
-  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
-  width: 100%;
-  gap: var(--space-1) var(--space-2);
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
   align-items: center;
-  min-height: 3.5rem;
+  gap: var(--space-1-5) var(--space-2);
+  width: 100%;
+  min-height: 3.25rem;
+  padding: var(--space-2) 0;
   border: 0;
-  border-radius: var(--radius-control);
-  padding: var(--space-2) var(--space-1-5);
-  color: var(--color-text-primary);
+  border-radius: var(--radius-sm);
   background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
   font-size: var(--text-sm);
   text-align: start;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default);
 }
-
-.dt-top-rule:hover,
-.dt-top-item:hover { background: var(--color-bg-subtle); }
-.dt-top-item__rank {
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--font-medium);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  text-align: center;
-}
-.dt-top-rule__name,
-.dt-top-item__name {
-  min-width: 0;
-  font-weight: var(--font-medium);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.dt-top-rule__value,
-.dt-top-item__value {
-  text-align: end;
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-}
-.dt-top-rule__bar {
+.traffic-ranking__item:hover .traffic-ranking__name { color: var(--color-primary); }
+.traffic-ranking__item:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.traffic-ranking__rank { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.traffic-ranking__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.traffic-ranking__value { font-weight: var(--font-semibold); }
+.traffic-ranking__bar {
   grid-column: 2 / -1;
-  display: block;
-  height: 4px;
+  height: 3px;
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
 }
-.dt-top-rule__fill {
+.traffic-ranking__bar > span {
   display: block;
   height: 100%;
   border-radius: inherit;
+  background: var(--color-chart-1);
 }
 
-@container (min-width: 500px) {
-  .dt-top-item, .dt-top-rule {
-    grid-template-columns: 1.5rem minmax(0, 1fr) minmax(22%, 1fr) minmax(5.75rem, auto);
-    column-gap: var(--space-3);
-    min-height: 2.75rem;
-  }
-  .dt-top-item__value, .dt-top-rule__value { grid-area: 1 / 4; }
-  .dt-top-rule__bar { grid-area: 1 / 3; height: 4px; }
-}
-
-@container (max-width: 640px) {
-  .dt-kpi-row { gap: var(--space-3); }
-  .dt-kpi__value { font-size: var(--text-xl); }
-}
-
-@container (max-width: 430px) {
-  .dt-kpi-row { gap: var(--space-2); padding: var(--space-1) 0 var(--space-3); }
-  .dt-kpi__value { font-size: var(--text-md); }
-  .dt-cell__tools .dashboard-traffic__agent-picker { width: min(9rem, 48cqi); }
-  .dt-cell__body :deep(.traffic-trend-chart) { height: 14rem; }
-  .dashboard-traffic__controls button { padding-inline: var(--space-2); }
-}
-
-@container (max-width: 320px) {
-  .dt-kpi__quota:has(.dt-kpi__over) .dt-kpi__meter { display: none; }
-  .dt-cell__title { font-size: var(--text-base); }
-  .dt-cell__tools .dashboard-traffic__agent-picker { width: min(8rem, 46cqi); }
-  .dt-kpi__value { font-size: var(--text-base); }
-  .dashboard-traffic__controls { gap: var(--space-1); }
-  .dashboard-traffic__controls button { padding-inline: var(--space-1); min-width: 1.875rem; }
-}
-
-@media (max-width: 900px) {
-  .dashboard-traffic { grid-template-columns: minmax(0, 1fr); }
-}
-
-@media (max-width: 640px), (pointer: coarse) {
-  .dt-cell { --dt-pad: var(--space-3-5); }
-  .dt-cell--hero { gap: var(--space-3) var(--space-1-5); }
-  .dt-cell__tools :deep(.resource-picker__control) { min-height: 2.5rem; }
-  .dashboard-traffic__controls button { min-height: 2.125rem; }
+@media (max-width: 640px) {
+  .dashboard-traffic .dashboard-traffic__chart { height: 14rem; }
 }
 </style>

@@ -34,11 +34,12 @@ const emptyAttention = {
   services: { total: 0, web: 0, port: 0, by_status: {}, attention: [] }
 }
 
-const { useCertificatesSpy, agentsState, attentionState, servicesState } = vi.hoisted(() => ({
+const { useCertificatesSpy, agentsState, attentionState, servicesState, trafficState } = vi.hoisted(() => ({
   useCertificatesSpy: vi.fn(),
   agentsState: { list: [], ref: null, isError: false, error: null, isFetching: false, refetch: null },
-  attentionState: { data: null, ref: null, error: false, refetch: null },
-  servicesState: { list: [], ref: null, isLoading: false }
+  attentionState: { data: null, ref: null, error: false, refetch: null, updatedAt: 0 },
+  servicesState: { list: [], ref: null, isLoading: false },
+  trafficState: { enabled: true }
 }))
 
 const RouterLinkStub = vi.hoisted(() => ({
@@ -78,11 +79,16 @@ const fetchAgentsPage = vi.fn(async (params = {}) => {
   const size = params.pageSize || params.page_size || 20
   return { items: matched.slice(0, size), total: matched.length, page: 1, page_size: size, counts }
 })
+const fetchTrafficAggregate = vi.fn(async () => ({
+  ok: true,
+  agents: [{ agent_id: 'a1', name: 'edge-1', used_bytes: 1024 }, { agent_id: 'a2', name: 'edge-2', used_bytes: 2048 }]
+}))
 const fetchServicesPage = vi.fn(async () => ({ items: servicesState.list, total: servicesState.list.length, page: 1, page_size: 20 }))
 
 vi.mock('../hooks/useAttention', () => ({
   useAttention: () => ({
     data: attentionState.ref,
+    dataUpdatedAt: ref(attentionState.updatedAt),
     isError: ref(attentionState.error),
     isFetching: ref(false),
     refetch: attentionState.refetch
@@ -94,7 +100,8 @@ vi.mock('../hooks/useCertificates', () => ({
 }))
 
 vi.mock('../api', () => ({
-  fetchSystemInfo: vi.fn().mockResolvedValue({ traffic_stats_enabled: true }),
+  fetchSystemInfo: async () => ({ traffic_stats_enabled: trafficState.enabled }),
+  fetchTrafficAggregate: (...args) => fetchTrafficAggregate(...args),
   fetchAgentsPage: (...args) => fetchAgentsPage(...args),
   fetchServicesPage: (...args) => fetchServicesPage(...args),
   fetchAgents: () => { throw new Error('the overview must not load every node') },
@@ -139,9 +146,12 @@ beforeEach(() => {
   agentsState.isFetching = false
   agentsState.refetch = vi.fn()
   attentionState.error = false
+  attentionState.updatedAt = 0
   attentionState.refetch = vi.fn()
   fetchAgentsPage.mockClear()
   fetchServicesPage.mockClear()
+  fetchTrafficAggregate.mockClear()
+  trafficState.enabled = true
   setAttention(issuesAttention)
   servicesState.list = [
     { id: 1, kind: 'web', name: 'Emby', entry: { frontend_url: 'https://emby.example.com' } }
@@ -159,17 +169,6 @@ afterEach(() => {
 const indexOf = (wrapper, testid) => wrapper.html().indexOf(`data-testid="${testid}"`)
 
 describe('DashboardPage health overview', () => {
-  it('reviews every alert from the health summary after filtering, moving focus to the list', async () => {
-    const wrapper = await mountPage()
-    await wrapper.get('[data-testid="attention-filter-warning"]').trigger('click')
-    expect(wrapper.findAll('[data-severity]')).toHaveLength(1)
-    await wrapper.get('[data-testid="health-review"]').trigger('click')
-    await nextTick()
-    expect(wrapper.get('[data-testid="attention-filter-all"]').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.findAll('[data-severity]')).toHaveLength(3)
-    expect(document.activeElement).toBe(wrapper.get('[data-testid="attention-list"]').element)
-  })
-
   it('refreshes active queries once and keeps refresh disabled until the pending summary settles', async () => {
     let finish
     attentionState.refetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
@@ -187,34 +186,53 @@ describe('DashboardPage health overview', () => {
     expect(button.attributes('aria-busy')).toBe('false')
   })
 
-  it('opens with the health hero, then the sorted attention list, nodes and traffic', async () => {
+  it('keeps the last update time on the refresh action', async () => {
+    attentionState.updatedAt = new Date(2026, 0, 1, 9, 8, 7).getTime()
     const wrapper = await mountPage()
-    const order = ['health-hero', 'attention-list', 'dashboard-nodes', 'traffic-module'].map((id) => indexOf(wrapper, id))
+    const button = wrapper.get('[data-testid="dashboard-refresh"]')
+    expect(button.attributes('title')).toBe('刷新概览 · 09:08:07 更新')
+    expect(button.attributes('aria-label')).toBe('刷新概览')
+    expect(wrapper.text()).not.toContain('09:08:07')
+  })
+
+  it('shows the key numbers, then the sorted attention list and the traffic trend', async () => {
+    const wrapper = await mountPage()
+    const order = ['health-hero', 'attention-list', 'traffic-module'].map((id) => indexOf(wrapper, id))
     expect(order.every((idx) => idx >= 0), wrapper.html()).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
 
-    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('3 项待处理')
     const rows = wrapper.findAll('[data-severity]').map((row) => row.attributes('data-testid'))
     expect(rows).toEqual(['attention-services', 'attention-offline', 'attention-certs'])
-    expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('data-to')).toBe('/agents?status=offline')
+    expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('data-to')).toBe('/agents/a2')
     expect(wrapper.get('[data-testid="attention-action-services"]').attributes('data-to')).toBe('/services/7')
     expect(wrapper.get('[data-testid="dashboard-publish-service"]').attributes('data-to')).toBe('/services/new')
+    // Publishing has one entry once there are services.
+    expect(wrapper.find('[data-testid="dashboard-quick-launch"]').exists()).toBe(false)
   })
 
-  it('shows key numbers from the attention summary without querying certificates separately', async () => {
+  it('shows key numbers from the summaries without querying certificates separately', async () => {
     const wrapper = await mountPage()
     // Node numbers come from server counts: one paged request while healthy.
     expect(fetchAgentsPage).toHaveBeenCalledTimes(1)
     expect(fetchAgentsPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'offline', page: 1, pageSize: 6 }))
     expect(wrapper.get('[data-testid="health-stat-services"]').text()).toContain('3')
-    expect(wrapper.get('[data-testid="health-stat-services"]').text()).toContain('网站 2 · 端口 1')
     expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('1 / 2')
     expect(wrapper.get('[data-testid="health-stat-certs"]').text()).toContain('4')
-    expect(wrapper.get('[data-testid="health-stat-certs"]').text()).toContain('2 个即将过期')
+    expect(wrapper.get('[data-testid="health-stat-traffic"]').text()).toContain('3.00 KiB')
+    expect(fetchTrafficAggregate).toHaveBeenCalledTimes(1)
     expect(useCertificatesSpy).not.toHaveBeenCalled()
   })
 
-  it('labels offline nodes in the hero with the same count as the attention list, failed nodes apart', async () => {
+  it('leaves no traffic number, section or empty column when traffic statistics are off', async () => {
+    trafficState.enabled = false
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('[data-testid^="health-stat-"]')).toHaveLength(3)
+    expect(wrapper.find('[data-testid="traffic-module"]').exists()).toBe(false)
+    expect(wrapper.find('.dashboard__grid--split').exists()).toBe(false)
+    expect(fetchTrafficAggregate).not.toHaveBeenCalled()
+  })
+
+  it('reports each node problem once, with node names that open the node', async () => {
     agentsState.list = [
       { id: 'a1', name: 'edge-1', status: 'online' },
       { id: 'a2', name: 'edge-2', status: 'offline' },
@@ -222,18 +240,15 @@ describe('DashboardPage health overview', () => {
       { id: 'a4', name: 'edge-4', status: 'online', sync_status: 'failed' }
     ]
     const wrapper = await mountPage()
-    const nodes = wrapper.get('[data-testid="health-stat-nodes"]')
     // Server counts: online 1, offline 1, failed 2. Failed nodes are connected, not offline.
-    expect(nodes.text()).toContain('3 / 4')
-    expect(nodes.get('[data-testid="health-stat-detail"]').text()).toBe('1 个离线 · 2 个同步失败')
-    expect(wrapper.get('[data-testid="attention-offline"]').text()).toContain('1 个节点离线')
-  })
-
-  it('lists only nodes that need attention', async () => {
-    const wrapper = await mountPage()
-    const tiles = wrapper.get('[data-testid="dashboard-nodes"]').findAll('[data-testid="agent-tile"]')
-    expect(tiles.map((tile) => tile.attributes('data-to'))).toEqual(['/agents/a2'])
-    expect(wrapper.get('[data-testid="dashboard-view-all-nodes"]').attributes('data-to')).toBe('/agents')
+    expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('3 / 4')
+    const links = (key) => wrapper.get(`[data-testid="attention-${key}"]`).findAll('[data-testid="attention-node"]')
+      .map((link) => [link.text(), link.attributes('data-to')])
+    expect(links('offline')).toEqual([['edge-2', '/agents/a2']])
+    expect(links('sync')).toEqual([['edge-3', '/agents/a3'], ['edge-4', '/agents/a4']])
+    expect(wrapper.text().match(/离线/g)).toHaveLength(1)
+    expect(wrapper.text().match(/同步失败/g)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('edge-1')
   })
 
   it('counts upgrade nodes from the server, not from the loaded page', async () => {
@@ -245,48 +260,36 @@ describe('DashboardPage health overview', () => {
     ]
     setAttention(healthyAttention)
     const wrapper = await mountPage()
-    // One page of 6 upgrade nodes is loaded; the chip shows all 40.
+    // One page of 6 upgrade nodes is loaded; the row counts all 40.
     expect(fetchAgentsPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'upgrade', pageSize: 6 }))
     expect(wrapper.get('[data-testid="attention-upgrade"]').text()).toContain('40 个节点需要升级')
-    // 1 offline + 40 upgrade, 6 tiles shown.
-    expect(wrapper.get('[data-testid="dashboard-nodes-more"]').text()).toContain('还有 35 个')
+    const more = wrapper.get('[data-testid="attention-more-upgrade"]')
+    expect(more.text()).toBe('还有 37 个')
+    expect(more.attributes('data-to')).toBe('/agents?status=upgrade')
+    // The node list is newer than the attention summary: still reported.
+    expect(wrapper.get('[data-testid="attention-offline"]').text()).toContain('1 个节点离线')
   })
 
-  it('counts a node that is offline and needs an upgrade once', async () => {
-    const upgrade = (id, status = 'online') => ({ id, name: id, status, config_blocked: 'needs_upgrade', needs_upgrade: true })
-    agentsState.list = [
-      { id: 'a2', name: 'edge-2', status: 'offline' },
-      ...Array.from({ length: 5 }, (_, index) => ({ id: `d${index}`, name: `d${index}`, status: 'offline' })),
-      upgrade('u1'),
-      upgrade('u2', 'offline')
-    ]
-    setAttention(healthyAttention)
-    const wrapper = await mountPage()
-    expect(wrapper.get('[data-testid="attention-upgrade"]').text()).toContain('2 个节点需要升级')
-    // Distinct: 7 offline (one also needs an upgrade) + 1 online upgrade = 8; 6 shown.
-    expect(wrapper.get('[data-testid="dashboard-nodes-more"]').text()).toContain('还有 2 个')
-  })
-
-  it('says All clear and only summarizes nodes when everything is healthy', async () => {
+  it('shrinks to one line when everything is healthy', async () => {
     agentsState.list = [{ id: 'local', status: 'online', services_count: { web: 3, port: 0 } }]
     setAttention(healthyAttention)
     const wrapper = await mountPage()
-    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('运行正常')
+    expect(wrapper.get('[data-testid="attention-clear"]').text()).toBe('运行正常')
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('全部在线并已同步')
+    expect(wrapper.find('.dashboard__grid--split').exists()).toBe(false)
     expect(wrapper.get('[data-testid="health-stat-nodes"]').attributes('data-to')).toBe('/agents')
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="dashboard-quick-launch"]').exists()).toBe(true)
   })
 
   it('handles attention and node load failures per block, each with retry', async () => {
     attentionState.error = true
     setAttention(undefined)
     const withAttErr = await mountPage()
-    expect(withAttErr.get('[data-testid="health-hero"]').attributes('data-state')).toBe('error')
+    expect(withAttErr.find('[data-testid="attention-clear"]').exists()).toBe(false)
     await withAttErr.get('[data-testid="attention-retry"]').trigger('click')
     expect(attentionState.refetch).toHaveBeenCalledTimes(1)
-    expect(withAttErr.find('[data-testid="dashboard-nodes"]').exists()).toBe(true)
+    // The node list still names offline nodes while the summary is down.
+    expect(withAttErr.get('[data-testid="attention-offline"]').text()).toContain('edge-2')
 
     attentionState.error = false
     setAttention(issuesAttention)
@@ -358,7 +361,6 @@ describe('DashboardPage with zero services', () => {
     expect(wrapper.get('[data-testid="health-hero"]').isVisible()).toBe(false)
     await wrapper.get('[data-testid="dashboard-toggle-details"]').trigger('click')
     expect(wrapper.get('[data-testid="health-hero"]').isVisible()).toBe(true)
-    expect(wrapper.get('[data-testid="health-hero"]').attributes('data-state')).toBe('empty')
     expect(wrapper.find('[data-testid="dashboard-empty-services"]').exists()).toBe(false)
 
     // A real service completes step 2 (the attention summary counts it).
@@ -406,7 +408,7 @@ describe('DashboardPage with zero services', () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('Overview')
     expect(wrapper.text()).toContain('Publish your first service')
-    expect(wrapper.text()).toContain('No services yet')
+    expect(wrapper.text()).toContain('All healthy')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })
@@ -415,7 +417,8 @@ describe('DashboardPage en-US with issues', () => {
   it('renders cleanly with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = await mountPage()
-    expect(wrapper.get('[data-testid="health-hero-headline"]').text()).toBe('3 issues')
+    expect(wrapper.text()).toContain('Needs attention')
+    expect(wrapper.text()).toContain('1 node offline')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

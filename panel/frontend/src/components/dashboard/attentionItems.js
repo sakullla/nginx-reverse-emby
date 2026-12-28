@@ -1,6 +1,6 @@
-// Overview attention items. Same six sources and deep links as the former
-// AttentionBar chips (GET /dashboard/attention plus agents flagged as needing
-// an upgrade), turned into rows sorted by severity: danger > warning > info.
+// Overview attention items: GET /dashboard/attention plus the offline, failed
+// and upgrade pages of the node list, as rows sorted by severity
+// (danger > warning > info).
 import { AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE } from '../../api/serviceReferences'
 
 export const SEVERITY_RANK = Object.freeze({ danger: 0, warning: 1, info: 2 })
@@ -16,8 +16,7 @@ function groupedServiceTarget(byStatus, keys) {
   return nonZero.length === 1 ? `/services?status=${encodeURIComponent(nonZero[0])}` : '/services?status=attention'
 }
 
-function agentTarget(group, fallback = '/agents') {
-  const ids = group?.agent_ids || []
+function agentTarget(ids, fallback) {
   return ids.length === 1 ? `/agents/${encodeURIComponent(ids[0])}` : fallback
 }
 
@@ -34,15 +33,34 @@ export function agentNeedsUpgrade(agent) {
   return agent?.needs_upgrade === true || agent?.config_blocked === AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE
 }
 
+// Two sources describe the same nodes: the attention summary (counts, ids and
+// affected services) and the node list (counts and names). The larger count
+// wins, so a failed or slightly older source never hides a problem.
+function nodeIssue(group, listed, names) {
+  const ids = Array.isArray(group?.agent_ids) ? group.agent_ids : []
+  const rows = Array.isArray(listed?.nodes) ? listed.nodes : []
+  const nodes = rows.length
+    ? rows.filter((node) => node?.id).map((node) => ({ id: node.id, name: node.name || node.id }))
+    : ids.filter((id) => names.get(id)).map((id) => ({ id, name: names.get(id) }))
+  return {
+    count: Math.max(Number(group?.count) || 0, Number(listed?.count) || 0, 0),
+    affected: uniqueAffectedCount(group?.affected_services),
+    ids: ids.length ? ids : nodes.map((node) => node.id),
+    nodes
+  }
+}
+
 /**
- * Build the attention rows. Each row: { key, severity, count, affected, to }.
- * `attention` may be null (not loaded or failed); agent-derived upgrade rows
- * still show in that case. `upgradeCount` (the server's counts.upgrade) is
- * the upgrade row's count when given; `agents` then only supplies the link
- * target (one node), so a short loaded page never caps the count.
+ * Build the attention rows: { key, severity, count, affected, to, nodes }.
+ * `nodes` ({ id, name }) names the first affected nodes; `count` may be larger.
+ *
+ * `attention` may be null (not loaded or failed). `fleet` comes from the node
+ * list: { offline, sync, upgrade } each { count, nodes }, and `names`, a Map
+ * of node names for issues the node list cannot be filtered by.
  */
-export function buildAttentionItems(attention, agents = [], { upgradeCount = null } = {}) {
+export function buildAttentionItems(attention, fleet = {}) {
   const a = attention && typeof attention === 'object' ? attention : null
+  const names = fleet.names || new Map()
   const list = []
 
   const attentionServices = Array.isArray(a?.services?.attention) ? a.services.attention : []
@@ -50,58 +68,30 @@ export function buildAttentionItems(attention, agents = [], { upgradeCount = nul
     const to = attentionServices.length === 1 && attentionServices[0]?.id != null
       ? `/services/${encodeURIComponent(attentionServices[0].id)}`
       : groupedServiceTarget(a?.services?.by_status, ATTENTION_SERVICE_STATUS_KEYS)
-    list.push({ key: 'services', severity: 'danger', count: attentionServices.length, affected: 0, to })
+    list.push({ key: 'services', severity: 'danger', count: attentionServices.length, affected: 0, to, nodes: [] })
   }
 
-  const upgradeAgents = (Array.isArray(agents) ? agents : []).filter(agentNeedsUpgrade)
-  const serverUpgradeCount = Number(upgradeCount)
-  const upgradeTotal = upgradeCount != null && Number.isFinite(serverUpgradeCount)
-    ? Math.max(0, serverUpgradeCount)
-    : upgradeAgents.length
-  if (upgradeTotal > 0) {
-    const ids = upgradeAgents.map((agent) => agent.id).filter(Boolean)
-    const to = upgradeTotal === 1 && ids.length === 1 ? `/agents/${encodeURIComponent(ids[0])}` : '/agents'
-    list.push({ key: 'upgrade', severity: 'warning', count: upgradeTotal, affected: 0, to })
+  const addNodes = (key, severity, group, listed, fallback) => {
+    const { count, affected, ids, nodes } = nodeIssue(group, listed, names)
+    if (count > 0) {
+      list.push({ key, severity, count, affected, to: count === 1 ? agentTarget(ids, fallback) : fallback, nodes })
+    }
   }
+  addNodes('offline', 'danger', a?.offline, fleet.offline, '/agents?status=offline')
+  addNodes('blocked', 'danger', a?.blocked, null, '/agents')
+  addNodes('sync', 'danger', a?.sync_failed, fleet.sync, '/agents?status=failed')
+  addNodes('upgrade', 'warning', null, fleet.upgrade, '/agents?status=upgrade')
 
-  if (a) {
-    if (a.offline?.count > 0) {
-      list.push({
-        key: 'offline',
-        severity: 'danger',
-        count: a.offline.count,
-        affected: uniqueAffectedCount(a.offline.affected_services),
-        to: '/agents?status=offline'
-      })
-    }
-    if (a.blocked?.count > 0) {
-      list.push({
-        key: 'blocked',
-        severity: 'danger',
-        count: a.blocked.count,
-        affected: uniqueAffectedCount(a.blocked.affected_services),
-        to: agentTarget(a.blocked)
-      })
-    }
-    if (a.expiring_certs?.count > 0) {
-      const certAffected = (a.expiring_certs.items || []).flatMap((item) => item?.affected_services || [])
-      list.push({
-        key: 'certs',
-        severity: 'warning',
-        count: a.expiring_certs.count,
-        affected: uniqueAffectedCount(certAffected),
-        to: '/certs?expiring=true'
-      })
-    }
-    if (a.sync_failed?.count > 0) {
-      list.push({
-        key: 'sync',
-        severity: 'danger',
-        count: a.sync_failed.count,
-        affected: uniqueAffectedCount(a.sync_failed.affected_services),
-        to: agentTarget(a.sync_failed, '/agents?status=failed')
-      })
-    }
+  if (a?.expiring_certs?.count > 0) {
+    const certAffected = (a.expiring_certs.items || []).flatMap((item) => item?.affected_services || [])
+    list.push({
+      key: 'certs',
+      severity: 'warning',
+      count: a.expiring_certs.count,
+      affected: uniqueAffectedCount(certAffected),
+      to: '/certs?expiring=true',
+      nodes: []
+    })
   }
 
   return sortAttentionItems(list)
@@ -114,9 +104,4 @@ export function sortAttentionItems(items) {
     const impact = (row) => row.key === 'services' ? row.count : row.affected
     return impact(right) - impact(left) || KEY_ORDER.indexOf(left.key) - KEY_ORDER.indexOf(right.key)
   })
-}
-
-/** Highest severity among the items, or '' when there are none. */
-export function topSeverity(items) {
-  return items.length ? items[0].severity : ''
 }

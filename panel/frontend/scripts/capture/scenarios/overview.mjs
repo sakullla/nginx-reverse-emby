@@ -1,18 +1,43 @@
 // Capture scenario: overview in its three states (issues from the default
 // fixtures, allHealthy, emptyServices with the onboarding checklist) and the
 // global search.
+import { DEV_MOCK_FLAGS_KEY } from '../config.mjs'
+
 const ONBOARDING_PREF_KEY = 'pref:onboarding.checklist.v1'
 
 export const steps = [
   {
     name: 'dashboard',
     order: 100,
-    async run({ page, L, capture, open, closeDialog }) {
+    async run({ page, L, capture, open, closeDialog, openListMore, closeListMore, chooseListMore }) {
       // Default fixtures: offline nodes, failing services, expiring certificates.
       await open('/', L('概览', 'Overview'))
-      await page.locator('[data-testid="health-hero"][data-state="attention"]').waitFor({ timeout: 10000 })
       await page.locator('[data-testid="attention-list"] [data-severity]').first().waitFor({ timeout: 5000 })
+      await page.getByTestId('attention-node').first().waitFor({ timeout: 5000 })
       await capture('dashboard')
+
+      // Everything beyond the total is reached from the trend's "More" menu.
+      const traffic = page.getByTestId('dashboard-traffic')
+      await openListMore(traffic)
+      await capture('dashboard-traffic-menu')
+      await closeListMore()
+      await chooseListMore('item-details', traffic)
+      await capture('dashboard-traffic-details')
+      await chooseListMore('item-table', traffic)
+      await traffic.locator('table').waitFor({ timeout: 5000 })
+      await capture('dashboard-traffic-table')
+      await chooseListMore('item-table', traffic)
+      await chooseListMore('view-rules', traffic)
+      await capture('dashboard-traffic-services')
+      await chooseListMore('view-nodes', traffic)
+      await chooseListMore('item-ranking', traffic)
+      await page.getByTestId('top-node-item').first().waitFor({ timeout: 5000 })
+      await capture('dashboard-traffic-ranking')
+      await closeDialog()
+      await chooseListMore('item-node', traffic)
+      await page.getByRole('option').nth(1).click({ timeout: 5000 })
+      await traffic.getByTestId('kpi-used').waitFor({ timeout: 5000 })
+      await capture('dashboard-traffic-node')
 
       // Global search on every width
       await page.getByRole('button', { name: L('全局搜索', 'Global Search') }).click()
@@ -28,11 +53,27 @@ export const steps = [
     order: 101,
     async run({ page, L, capture, withMockFlags }) {
       await withMockFlags({ allHealthy: true }, async () => {
-        await page.locator('[data-testid="health-hero"][data-state="clear"]').waitFor({ timeout: 15000 })
-        await page.getByTestId('health-hero').getByText(L('运行正常', 'All healthy'), { exact: true }).waitFor({ timeout: 5000 })
-        await page.getByTestId('health-stat-nodes').getByText(L('全部在线并已同步', 'All online and synced')).waitFor({ timeout: 5000 })
+        await page.getByTestId('attention-clear').getByText(L('运行正常', 'All healthy'), { exact: true }).waitFor({ timeout: 15000 })
+        if (await page.getByTestId('attention-list').count()) throw new Error('A healthy overview must not list problems')
         await capture('dashboard-healthy')
       }, { urlPath: '/' })
+    }
+  },
+  {
+    name: 'dashboard-no-traffic',
+    order: 101.5,
+    async run({ page, L, capture, open, clearMockFlags }) {
+      // setMockFlags() drops false values, so this switch is written directly.
+      await open('/', L('概览', 'Overview'))
+      await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ trafficStatsEnabled: false })), DEV_MOCK_FLAGS_KEY)
+      try {
+        await open('/', L('概览', 'Overview'))
+        await page.getByTestId('attention-node').first().waitFor({ timeout: 10000 })
+        await capture('dashboard-no-traffic')
+        if (await page.getByTestId('dashboard-traffic').count()) throw new Error('Traffic must be hidden when statistics are off')
+      } finally {
+        await clearMockFlags({ reload: false })
+      }
     }
   },
   {

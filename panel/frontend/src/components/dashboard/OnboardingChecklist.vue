@@ -295,11 +295,6 @@ function markVerifyDone() {
 .onboarding {
   --guide-pad: clamp(var(--space-4), 2.25vw, var(--space-8));
   container-type: inline-size;
-  padding: var(--guide-pad);
-  padding-top: var(--space-4);
-  background: var(--color-bg-surface);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
   min-width: 0;
   scroll-margin-block: var(--space-4);
 }
@@ -403,15 +398,15 @@ function markVerifyDone() {
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: clamp(var(--space-4), 2cqi, var(--space-6));
-  background: var(--color-bg-subtle);
   border-radius: var(--radius-lg);
-  transition: background-color var(--duration-normal), box-shadow var(--duration-normal);
+  box-shadow: var(--shadow-tile);
+  transition: box-shadow var(--duration-normal);
 }
 .scenario--media { --scenario-color: var(--color-primary); }
 .scenario--port { --scenario-color: var(--color-chart-3); }
 
 .scenario:hover, .scenario:focus-within {
-  background: var(--color-bg-hover);
+  box-shadow: var(--shadow-tile-hover);
 }
 .scenario__icon {
   display: grid;
@@ -500,7 +495,6 @@ function markVerifyDone() {
 }
 
 @media (max-width: 640px) {
-  .onboarding { padding-top: var(--space-2); }
   .onboarding__actions .btn { min-height: 2.625rem; flex: 1 1 auto; }
 }
 </style>

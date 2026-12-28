@@ -46,6 +46,17 @@ afterEach(() => {
 })
 
 describe('TrafficTrendChart', () => {
+  it('draws usage, RX and TX by default and only usage with totalOnly', async () => {
+    const wrapper = mountChart()
+    const names = () => wrapper.getComponent(ApexChartStub).props('series').map((item) => item.name)
+    expect(names()).toEqual(['用量', 'RX', 'TX'])
+    await wrapper.setProps({ totalOnly: true })
+    expect(names()).toEqual(['用量'])
+    // The data table keeps every column.
+    await wrapper.setProps({ asTable: true })
+    expect(wrapper.findAll('thead th').map((cell) => cell.text())).toEqual(['时间', '用量', 'RX', 'TX'])
+  })
+
   it('renders a compact EmptyState with caller-provided title and description', () => {
     const wrapper = mountChart({
       points: [],

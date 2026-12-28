@@ -1,86 +1,87 @@
 <template>
-  <section ref="panel" class="attention-list" data-testid="attention-list" tabindex="-1" :aria-label="t('overview.attentionList.ariaLabel')">
-    <header class="attention-list__header">
-      <h2>{{ t('overview.attentionList.title') }}</h2>
-      <div v-if="levels.length > 1" class="attention-list__filters" role="group" :aria-label="t('overview.attentionList.ariaLabel')">
-        <button
-          v-for="level in ['all', ...levels]"
-          :key="level"
-          type="button"
-          :aria-pressed="activeLevel === level"
-          :data-testid="`attention-filter-${level}`"
-          @click="selectLevel(level)"
-        >
-          {{ t(level === 'all' ? 'overview.attentionList.all' : `overview.attentionList.severity.${level}`) }}
-        </button>
+  <!-- Nothing to do: one line instead of an empty section. -->
+  <p v-if="clear" class="attention-clear" data-testid="attention-clear">
+    <span class="i-ph-check-circle" aria-hidden="true"></span>
+    {{ t('overview.attentionList.clear') }}
+  </p>
+
+  <section v-else class="attention-list" data-testid="attention-list" :aria-labelledby="headingId">
+    <h2 :id="headingId">{{ t('overview.attentionList.title') }}</h2>
+
+    <div v-if="error" class="attention-row attention-row--danger" data-testid="attention-error" role="alert">
+      <span class="attention-row__icon i-ph-cloud-slash" aria-hidden="true"></span>
+      <div class="attention-row__text">
+        <strong class="attention-row__title">{{ t('overview.attentionList.error') }}</strong>
+        <span class="attention-row__detail">{{ t('overview.attentionList.errorHint') }}</span>
       </div>
-    </header>
-    <ul v-if="visibleItems.length" :id="listId" class="attention-list__rows" :aria-label="t('overview.attentionList.ariaLabel')">
+      <BaseButton variant="secondary" size="sm" data-testid="attention-retry" :loading="retrying" @click="emit('retry')">
+        {{ t('overview.attentionList.retry') }}
+      </BaseButton>
+    </div>
+
+    <div v-if="nodesError" class="attention-row attention-row--danger" data-testid="dashboard-agents-error" role="alert">
+      <span class="attention-row__icon i-ph-cloud-slash" aria-hidden="true"></span>
+      <div class="attention-row__text">
+        <strong class="attention-row__title">{{ t('overview.agentsErrorTitle') }}</strong>
+        <span class="attention-row__detail">{{ nodesError }}</span>
+      </div>
+      <BaseButton variant="secondary" size="sm" data-testid="dashboard-agents-retry" :loading="nodesRetrying" @click="emit('retry-nodes')">
+        {{ t('common.retry') }}
+      </BaseButton>
+    </div>
+
+    <ul v-if="items.length" class="attention-list__rows">
       <li
-        v-for="item in visibleItems"
+        v-for="item in items"
         :key="item.key"
         class="attention-row"
         :class="`attention-row--${item.severity}`"
         :data-testid="`attention-${item.key}`"
         :data-severity="item.severity"
       >
-        <span class="attention-row__icon" aria-hidden="true">
-          <span :class="ICONS[item.key] || 'i-ph-warning'"></span>
-        </span>
-        <span class="attention-row__text">
-          <span class="visually-hidden">{{ t('overview.attentionList.severityPrefix', { label: t(`overview.attentionList.severity.${item.severity}`) }) }}</span>
-          <strong class="attention-row__title tabular-nums">{{ t(`overview.attentionList.items.${item.key}.title`, { count: item.count }) }}</strong>
-          <span class="attention-row__impact tabular-nums">{{ impactText(item) }}</span>
-        </span>
-        <BaseButton
-          :to="item.to"
-          variant="ghost"
-          size="sm"
-          class="attention-row__action"
-          :aria-label="actionLabel(item)"
-          :title="actionLabel(item)"
-          :data-testid="`attention-action-${item.key}`"
-        >
-          <span class="visually-hidden">{{ t(`overview.attentionList.items.${item.key}.action`) }}</span>
-          <span class="i-ph-caret-right attention-row__arrow" aria-hidden="true"></span>
-        </BaseButton>
+        <span class="attention-row__icon" :class="ICONS[item.key]" aria-hidden="true"></span>
+        <div class="attention-row__text">
+          <div class="attention-row__head">
+            <!-- The link covers the whole row; the node links sit above it. -->
+            <RouterLink
+              :to="item.to"
+              class="attention-row__title attention-row__link tabular-nums"
+              :title="t(`overview.attentionList.items.${item.key}.action`)"
+              :data-testid="`attention-action-${item.key}`"
+            ><span class="visually-hidden">{{ t('overview.attentionList.severityPrefix', { label: t(`overview.attentionList.severity.${item.severity}`) }) }}</span>{{ t(`overview.attentionList.items.${item.key}.title`, { count: item.count }) }}</RouterLink>
+            <span v-if="item.affected > 0" class="attention-row__detail tabular-nums">{{ t('overview.attentionList.affects', { count: item.affected }) }}</span>
+          </div>
+          <div v-if="item.nodes.length" class="attention-row__nodes">
+            <RouterLink
+              v-for="node in item.nodes.slice(0, MAX_NODES)"
+              :key="node.id"
+              :to="`/agents/${encodeURIComponent(node.id)}`"
+              class="attention-row__node"
+              :title="node.name"
+              data-testid="attention-node"
+            >{{ node.name }}</RouterLink>
+            <RouterLink
+              v-if="hiddenNodes(item) > 0"
+              :to="item.to"
+              class="attention-row__node attention-row__node--more tabular-nums"
+              :data-testid="`attention-more-${item.key}`"
+            >{{ t('overview.attentionList.moreNodes', { count: hiddenNodes(item) }) }}</RouterLink>
+          </div>
+        </div>
       </li>
     </ul>
-    <button
-      v-if="compact && filteredItems.length > LIMIT"
-      type="button"
-      class="attention-list__more"
-      :aria-controls="listId"
-      :aria-expanded="expanded"
-      data-testid="attention-toggle"
-      @click="expanded = !expanded"
-    >
-      {{ expanded ? t('overview.attentionList.collapse') : t('overview.attentionList.more', { count: filteredItems.length - LIMIT }) }}
-      <span :class="expanded ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
-    </button>
 
-    <div v-if="error" class="attention-row attention-row--error" data-testid="attention-error" role="alert">
-      <span class="attention-row__icon" aria-hidden="true">
-        <span class="i-ph-cloud-slash"></span>
-      </span>
-      <span class="attention-row__text">
-        <strong class="attention-row__title">{{ t('overview.attentionList.error') }}</strong>
-        <span class="attention-row__impact">{{ t('overview.attentionList.errorHint') }}</span>
-      </span>
-      <BaseButton
-        variant="secondary"
-        size="sm"
-        class="attention-row__retry"
-        data-testid="attention-retry"
-        :loading="retrying"
-        @click="emit('retry')"
-      >
-        {{ t('overview.attentionList.retry') }}
-      </BaseButton>
+    <div v-if="noNodes" class="attention-row" data-testid="dashboard-empty-nodes">
+      <span class="attention-row__icon i-ph-hard-drives" aria-hidden="true"></span>
+      <div class="attention-row__text">
+        <strong class="attention-row__title">{{ t('overview.emptyNodesTitle') }}</strong>
+        <span class="attention-row__detail">{{ t('overview.emptyNodesDesc') }}</span>
+      </div>
+      <BaseButton to="/agents" variant="secondary" size="sm">{{ t('overview.emptyNodesAction') }}</BaseButton>
     </div>
 
     <div
-      v-else-if="loading && !items.length"
+      v-if="loading && !items.length"
       class="attention-list__loading"
       role="status"
       :aria-label="t('overview.attentionList.loading')"
@@ -93,8 +94,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, useId, watch } from 'vue'
-import { useMediaQuery } from '@vueuse/core'
+// The only place on the overview that reports problems: attention items with
+// the names of the nodes behind them, and failures to find out.
+import { computed, useId } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
 
@@ -103,43 +106,18 @@ const props = defineProps({
   items: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
   error: { type: Boolean, default: false },
-  retrying: { type: Boolean, default: false }
+  retrying: { type: Boolean, default: false },
+  // Why the node list could not be loaded; empty when it was.
+  nodesError: { type: String, default: '' },
+  nodesRetrying: { type: Boolean, default: false },
+  // The node list loaded and is empty.
+  noNodes: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['retry'])
+const emit = defineEmits(['retry', 'retry-nodes'])
 const { t } = useI18n()
-const listId = useId()
-const panel = ref(null)
-const compact = useMediaQuery('(max-width: 640px)')
-const LIMIT = 3
-const activeLevel = ref('all')
-const expanded = ref(false)
-const levels = computed(() => [...new Set(props.items.map(item => item.severity))])
-const filteredItems = computed(() => activeLevel.value === 'all'
-  ? props.items
-  : props.items.filter(item => item.severity === activeLevel.value))
-const visibleItems = computed(() => compact.value && !expanded.value
-  ? filteredItems.value.slice(0, LIMIT)
-  : filteredItems.value)
-
-function selectLevel(level) {
-  activeLevel.value = level
-  expanded.value = false
-}
-
-watch(levels, (next) => {
-  if (activeLevel.value !== 'all' && (next.length < 2 || !next.includes(activeLevel.value))) selectLevel('all')
-})
-
-async function reviewAll() {
-  selectLevel('all')
-  expanded.value = true
-  await nextTick()
-  panel.value?.focus({ preventScroll: true })
-  panel.value?.scrollIntoView?.({ block: 'nearest' })
-}
-
-defineExpose({ reviewAll })
+const headingId = `attention-${useId()}`
+const MAX_NODES = 3
 
 const ICONS = {
   offline: 'i-ph-wifi-slash',
@@ -150,99 +128,58 @@ const ICONS = {
   certs: 'i-ph-clock-countdown'
 }
 
-function impactText(item) {
-  if (item.affected > 0) return t('overview.attentionList.affects', { count: item.affected })
-  return t(`overview.attentionList.items.${item.key}.hint`)
-}
+const clear = computed(() =>
+  !props.items.length && !props.loading && !props.error && !props.nodesError && !props.noNodes
+)
 
-function actionLabel(item) {
-  const key = `overview.attentionList.items.${item.key}`
-  return [t(`${key}.title`, { count: item.count }), t(`${key}.action`)].join(' · ')
+function hiddenNodes(item) {
+  return item.count - Math.min(item.nodes.length, MAX_NODES)
 }
 </script>
 
 <style scoped>
-.attention-list {
-  min-width: 0;
-  background: var(--color-bg-surface);
-  border-radius: var(--radius-card);
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  box-shadow: var(--shadow-surface);
-  container-type: inline-size;
-  scroll-margin-block: var(--space-3);
-}
-
-.attention-list__header {
+.attention-clear {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: var(--space-2);
-  min-height: 2rem;
-  margin: 0 var(--space-1-5) var(--space-2);
-}
-
-.attention-list__header h2 {
   margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.attention-list__filters {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-}
-
-.attention-list__filters button {
-  min-height: 1.625rem;
-  padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  font-weight: var(--font-medium);
-  font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  background: transparent;
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+  font-size: var(--text-sm);
+}
+.attention-clear > span { color: var(--color-success); font-size: 1.125rem; }
+
+.attention-list {
+  min-width: 0;
+  container-type: inline-size;
 }
 
-.attention-list__filters button:hover { color: var(--color-text-primary); }
-.attention-list__filters [aria-pressed=true] {
+.attention-list h2 {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height-md);
+  margin: 0 0 var(--space-2);
   color: var(--color-text-primary);
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
-  background: var(--color-segment-active-bg, var(--color-bg-surface));
-  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
+  letter-spacing: -0.01em;
 }
 
 .attention-list__rows { margin: 0; padding: 0; list-style: none; }
+
 .attention-row {
-  --row-tone: var(--color-info);
+  --row-tone: var(--color-text-tertiary);
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2-5);
-  box-sizing: border-box;
-  min-height: 3.5rem;
-  padding: var(--space-2-5) var(--space-1-5);
-  border-radius: var(--radius-md);
-  transition: background-color var(--duration-fast) var(--ease-default);
+  padding-block: var(--space-2-5);
 }
-
-.attention-row--danger,
-.attention-row--error { --row-tone: var(--color-danger-text); }
+.attention-row--danger { --row-tone: var(--color-danger-text); }
 .attention-row--warning { --row-tone: var(--color-warning-text); }
-.attention-row:hover:not(.attention-row--error) { background: var(--color-bg-subtle); }
 
 .attention-row__icon {
   flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 1.25rem;
-  height: 1.5rem;
+  margin-top: 1px;
   color: var(--row-tone);
   font-size: 1.125rem;
 }
@@ -251,72 +188,69 @@ function actionLabel(item) {
   display: grid;
   flex: 1;
   min-width: 0;
-  gap: 2px;
+  gap: var(--space-1);
   overflow-wrap: anywhere;
+}
+
+.attention-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
 }
 
 .attention-row__title {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
+  text-decoration: none;
 }
 
-.attention-row__impact {
-  font-size: var(--text-xs);
+.attention-row__detail {
   color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
 }
 
-.attention-row .attention-row__action {
-  position: static;
-  flex-shrink: 0;
-  width: 1.25rem;
-  min-width: 0;
-  padding: 0;
-  color: var(--color-text-muted);
-  background: none;
-  transform: none;
-}
-
-.attention-row__arrow { font-size: 0.9375rem; }
-.attention-row:hover .attention-row__action { color: var(--color-primary); }
-.attention-row__action::after {
+.attention-row__link::after {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
-.attention-row .attention-row__action:focus-visible { box-shadow: none; outline: none; }
-.attention-row .attention-row__action:focus-visible::after { box-shadow: var(--shadow-focus); }
+.attention-row__link:hover { color: var(--color-primary); }
+.attention-row__link:focus-visible { outline: none; }
+.attention-row__link:focus-visible::after { box-shadow: var(--shadow-focus); }
 
-.attention-list__more {
+.attention-row__nodes {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1-5);
-  width: 100%;
-  min-height: 2.625rem;
-  border: 0;
-  border-top: 1px solid var(--color-border-subtle);
-  background: transparent;
-  color: var(--color-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  cursor: pointer;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
 }
 
-.attention-list__loading { display: grid; gap: var(--space-3); padding: var(--space-2); }
-.attention-list__shimmer { height: 2.875rem; border-radius: var(--radius-md); background: var(--color-bg-subtle); }
+.attention-row__node {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attention-row__node--more { color: var(--color-text-tertiary); }
+.attention-row__node:hover { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
+
+.attention-list__loading { display: grid; gap: var(--space-3); }
+.attention-list__shimmer { height: 2.5rem; border-radius: var(--radius-md); background: var(--color-bg-subtle); }
 .attention-list__shimmer--short { width: 75%; }
 
-@container (min-width: 560px) {
-  .attention-list__rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); }
+@container (min-width: 600px) {
+  .attention-list__rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-10); }
 }
 @media (max-width: 640px), (pointer: coarse) {
-  .attention-list__filters button { min-height: 2rem; padding-inline: var(--space-2-5); }
   .attention-row__title { font-size: var(--text-base); }
-}
-@media (max-width: 360px) {
-  .attention-list { padding-inline: var(--space-2); }
-  .attention-list__filters button { padding-inline: var(--space-2); }
+  .attention-row__node { padding-block: var(--space-1); font-size: var(--text-sm); }
 }
 </style>

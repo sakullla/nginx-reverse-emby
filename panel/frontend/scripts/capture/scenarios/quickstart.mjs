@@ -7,7 +7,7 @@ export const steps = [
   {
     name: 'quickstart',
     order: 315,
-    async run({ page, desktop, open, capture, withMockFlags }) {
+    async run({ page, desktop, open, capture, chooseListMore, withMockFlags }) {
       if (isLargeScale) return
       await open('/services', 'Emby')
       const field = (name) => page.getByTestId(name).locator('input')
@@ -28,10 +28,10 @@ export const steps = [
         await page.getByTestId('services-data-table').getByText(/emby/i).first().waitFor({ timeout: 12000 })
         await capture('guide-services')
         if (desktop) {
-          await page.getByTestId('services-view-cards').click()
+          await chooseListMore('view-cards')
           await page.getByTestId('services-cards-grid').waitFor()
           await capture('guide-cards')
-          await page.getByTestId('services-view-list').click()
+          await chooseListMore('view-list')
         }
       }, { urlPath: '/services?q=local.' })
 

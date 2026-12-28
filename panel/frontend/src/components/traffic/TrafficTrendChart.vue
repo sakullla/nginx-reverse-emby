@@ -89,6 +89,8 @@ const props = defineProps({
    */
   seriesPoints: { type: Array, default: null },
   prevPoints: { type: Array, default: null },
+  /** Draw the total only. The data table keeps its RX and TX columns. */
+  totalOnly: { type: Boolean, default: false },
   granularity: { type: String, default: 'day' },
   quotaBytes: { type: Number, default: null },
   budgetBytes: { type: Number, default: null },
@@ -288,7 +290,7 @@ const chartKey = computed(() => {
   // reaches it before its async mount finishes — e.g. the ResizeObserver
   // reporting the modal host height right after open — leaving a blank chart.
   // themeTick remounts the chart with the new theme colours (see above).
-  return `${themeTick.value}-${props.granularity}-${props.quotaBytes ?? ''}-${props.budgetBytes ?? ''}-${props.refreshKey}-${dataVersion.value}-${apexHeight.value}-${pointSignature}-${categorySignature}-${prevSignature}`
+  return `${themeTick.value}-${props.granularity}-${props.totalOnly}-${props.quotaBytes ?? ''}-${props.budgetBytes ?? ''}-${props.refreshKey}-${dataVersion.value}-${apexHeight.value}-${pointSignature}-${categorySignature}-${prevSignature}`
 })
 
 function localDateParts(value) {
@@ -427,8 +429,10 @@ const series = computed(() => {
     data: points.map((point) => point?.accounted_bytes ?? null)
   })
 
-  datasets.push({ name: 'RX', data: points.map((point) => point?.rx_bytes ?? null) })
-  datasets.push({ name: 'TX', data: points.map((point) => point?.tx_bytes ?? null) })
+  if (!props.totalOnly || props.asTable) {
+    datasets.push({ name: 'RX', data: points.map((point) => point?.rx_bytes ?? null) })
+    datasets.push({ name: 'TX', data: points.map((point) => point?.tx_bytes ?? null) })
+  }
 
   if (Array.isArray(props.prevPoints) && props.prevPoints.length > 0) {
     datasets.push({
