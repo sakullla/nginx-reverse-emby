@@ -99,6 +99,7 @@
 
 <script setup>
 import { computed, nextTick, ref, useId, watch } from 'vue'
+import { useAnchorTracking } from '../../composables/useAnchorTracking'
 import { getViewportBounds } from '../../composables/useOverlayViewport'
 import { locale } from '../../i18n'
 import { translateZhText } from '../../i18n/domTranslator'
@@ -382,6 +383,8 @@ function handleClickOutside(event) {
   if (rootRef.value?.contains(target) || listRef.value?.contains(target)) return
   closeList()
 }
+
+useAnchorTracking(open, () => (props.teleport ? triggerRef.value : null), updatePosition)
 
 function handleResize() {
   if (open.value && props.teleport) updatePosition()

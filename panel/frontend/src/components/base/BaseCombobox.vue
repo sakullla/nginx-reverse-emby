@@ -67,6 +67,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { useAnchorTracking } from '../../composables/useAnchorTracking'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
@@ -241,6 +242,8 @@ function onBlur() {
 function onViewportChange() {
   if (open.value) position()
 }
+
+useAnchorTracking(open, () => rootRef.value, position)
 
 watch(open, (value) => {
   if (typeof window === 'undefined') return

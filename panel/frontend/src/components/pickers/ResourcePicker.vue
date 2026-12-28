@@ -258,6 +258,7 @@
 // `total` the server total, and the picker asks for more with `load-more`
 // and re-queries through `update:search` / `update:filters`.
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from 'vue'
+import { useAnchorTracking } from '../../composables/useAnchorTracking'
 import { getTabStops } from '../../composables/useDialogFocus'
 import { getViewportBounds } from '../../composables/useOverlayViewport'
 import VirtualList from './VirtualList.vue'
@@ -824,6 +825,8 @@ function onViewportChange(event) {
   if (target && typeof target.closest === 'function' && target.closest('.resource-picker__panel')) return
   position()
 }
+
+useAnchorTracking(open, () => rootRef.value, position)
 
 function bindGlobal(active) {
   if (typeof window === 'undefined') return

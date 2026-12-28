@@ -122,6 +122,34 @@ describe('FieldHint', () => {
     expect(hint().isVisible()).toBe(false)
   })
 
+  it('stays as it is while the option list of the field is open', async () => {
+    const input = wrapper.get('input').element
+    const list = document.body.appendChild(document.createElement('ul'))
+    list.tabIndex = -1
+    input.setAttribute('aria-haspopup', 'listbox')
+    input.focus()
+    await nextTick()
+    expect(hint().isVisible()).toBe(true)
+
+    // Pressing the trigger again opens the list, which takes the focus.
+    pointer('pointerdown', input)
+    pointer('pointerup', input)
+    pointer('click', input)
+    input.setAttribute('aria-expanded', 'true')
+    list.focus()
+    vi.runAllTimers()
+    await nextTick()
+    expect(hint().isVisible()).toBe(true)
+
+    // Tabbing on from the list closes it and leaves the field.
+    input.setAttribute('aria-expanded', 'false')
+    wrapper.get('.save').element.focus()
+    vi.runAllTimers()
+    await nextTick()
+    expect(hint().isVisible()).toBe(false)
+    list.remove()
+  })
+
   it('still opens when a press ends without a click', async () => {
     const input = wrapper.get('input').element
     pointer('pointerdown', input)

@@ -64,7 +64,19 @@ function onFocusIn() {
 
 function onFocusOut(event) {
   if (event.relatedTarget && field.contains(event.relatedTarget)) return
-  if (!pressing) focused.value = false
+  if (!pressing && !popupOpen()) focused.value = false
+}
+
+// An open option list belongs to the field although it is rendered elsewhere
+// and takes the focus. The hint stays as it is until the list closes, so the
+// control does not move away from its list.
+function popupOpen() {
+  return Boolean(field?.querySelector('[aria-haspopup="listbox"][aria-expanded="true"]'))
+}
+
+// Tabbing out of the list never passes through the field.
+function onDocumentFocusIn(event) {
+  if (focused.value && !pressing && !field?.contains(event.target)) settleAfter(0)
 }
 
 function onPointerDown() {
@@ -90,7 +102,7 @@ function settleAfter(delay) {
   clearTimeout(settleTimer)
   settleTimer = setTimeout(() => {
     endPress()
-    focused.value = Boolean(field?.contains(document.activeElement))
+    if (!popupOpen()) focused.value = Boolean(field?.contains(document.activeElement))
   }, delay)
 }
 
@@ -107,12 +119,14 @@ onMounted(() => {
   field?.addEventListener('focusin', onFocusIn)
   field?.addEventListener('focusout', onFocusOut)
   document.addEventListener('pointerdown', onPointerDown, true)
+  document.addEventListener('focusin', onDocumentFocusIn)
   if (field?.contains(document.activeElement)) focused.value = true
 })
 
 onBeforeUnmount(() => {
   endPress()
   document.removeEventListener('pointerdown', onPointerDown, true)
+  document.removeEventListener('focusin', onDocumentFocusIn)
   field?.removeEventListener('focusin', onFocusIn)
   field?.removeEventListener('focusout', onFocusOut)
 })
