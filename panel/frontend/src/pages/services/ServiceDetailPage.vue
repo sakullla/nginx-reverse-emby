@@ -807,6 +807,8 @@ async function handleSaveSettings(payload) {
     settingsEditorRef.value?.acceptSaved?.(saved?.service)
   } catch (err) {
     settingsErrors.value = err?.fieldErrors && typeof err.fieldErrors === 'object' ? { ...err.fieldErrors } : {}
+    const firstField = err?.fields?.[0]?.field || Object.keys(settingsErrors.value)[0]
+    if (firstField) settingsEditorRef.value?.jumpToField?.(firstField)
     settingsSubmitError.value = err?.conflict
       ? protectionError(err, locale.value === 'en-US') + (locale.value === 'en-US' ? ' Reopen Save to compare.' : ' 再次点击保存可比较草稿。')
       : err?.message || ''

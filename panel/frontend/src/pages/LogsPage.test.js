@@ -51,11 +51,15 @@ vi.mock('../api', () => ({
   fetchAllServices: () => { throw new Error('the logs page must not load every service') }
 }))
 
+const nodePickerOpenMock = vi.fn()
 const NodePickerStub = {
   name: 'NodePicker',
   inheritAttrs: false,
   props: ['modelValue', 'placeholder', 'kind', 'clearable', 'disabled', 'ariaLabel'],
   emits: ['update:modelValue'],
+  methods: {
+    open: () => nodePickerOpenMock()
+  },
   template: '<div class="node-picker-stub" :data-testid="$attrs[\'data-testid\']">{{ modelValue }}</div>'
 }
 
@@ -1439,5 +1443,132 @@ describe('LogsPage', () => {
     await nextTick()
     expect(auditRowEnter.defaultPrevented).toBe(true)
     expect(document.querySelector('[data-testid="log-detail-drawer"]')).not.toBeNull()
+  })
+
+  it('opens NodePicker directly from summary node button and toggles error/warning counts on and off', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    // Clicking node in Access summary opens filter panel and directly invokes NodePicker.open()
+    await wrapper.get('[data-testid="logs-current-node"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('[data-testid="access-filter-agent"]').exists()).toBe(true)
+    expect(nodePickerOpenMock).toHaveBeenCalledTimes(1)
+
+    // Access error count toggles errors-only on and stays visible so clicking again clears it
+    const errBtn = () => wrapper.get('[data-testid="access-show-errors"]')
+    expect(errBtn().attributes('aria-pressed')).toBe('false')
+    await errBtn().trigger('click')
+    await flushPromises()
+    expect(errBtn().attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(1)
+
+    await errBtn().trigger('click')
+    await flushPromises()
+    expect(errBtn().attributes('aria-pressed')).toBe('false')
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(2)
+
+    // Switch to Runtime tab: node click invokes NodePicker.open(), error & warning counts toggle cleanly
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-current-node"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(nodePickerOpenMock).toHaveBeenCalledTimes(2)
+
+    const rtErrBtn = () => wrapper.get('[data-testid="runtime-show-errors"]')
+    expect(rtErrBtn().attributes('aria-pressed')).toBe('false')
+    await rtErrBtn().trigger('click')
+    await flushPromises()
+    expect(rtErrBtn().attributes('aria-pressed')).toBe('true')
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ level: 'error' }))
+
+    await rtErrBtn().trigger('click')
+    await flushPromises()
+    expect(rtErrBtn().attributes('aria-pressed')).toBe('false')
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ level: '' }))
+
+    const rtWarnBtn = () => wrapper.get('[data-testid="runtime-show-warnings"]')
+    await rtWarnBtn().trigger('click')
+    await flushPromises()
+    expect(rtWarnBtn().attributes('aria-pressed')).toBe('true')
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ level: 'warn' }))
+
+    await rtWarnBtn().trigger('click')
+    await flushPromises()
+    expect(rtWarnBtn().attributes('aria-pressed')).toBe('false')
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ level: '' }))
+  })
+
+  it('supports continuous prev/next navigation, boundary disabling, keyboard shortcuts, and body scroll reset in LogDetailDrawer', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    // Access tab: 2 entries
+    await wrapper.findAll('[data-testid="access-log-row"]')[0].trigger('click')
+    await nextTick()
+
+    const drawer = () => document.querySelector('[data-testid="log-detail-drawer"]')
+    const prevBtn = () => drawer().querySelector('[data-testid="log-detail-prev"]')
+    const nextBtn = () => drawer().querySelector('[data-testid="log-detail-next"]')
+    const pos = () => drawer().querySelector('[data-testid="log-detail-position"]')
+
+    expect(pos().textContent.trim()).toBe('1 / 2')
+    expect(prevBtn().disabled).toBe(true)
+    expect(nextBtn().disabled).toBe(false)
+    expect(drawer().querySelector('[data-testid="log-detail-fields"]').textContent).toContain('Media Theater (#12)')
+
+    // Scroll body down, then navigate next -> scrollTop resets to 0 and entry updates
+    const body = drawer().querySelector('.drawer__body')
+    body.scrollTop = 200
+    nextBtn().click()
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('2 / 2')
+    expect(prevBtn().disabled).toBe(false)
+    expect(nextBtn().disabled).toBe(true)
+    expect(drawer().querySelector('[data-testid="log-detail-error"]').textContent).toContain('connection refused')
+    expect(drawer().querySelector('[data-testid="log-detail-fields"]').textContent).toContain('#99')
+    expect(body.scrollTop).toBe(0)
+
+    // Keyboard K / ArrowUp moves back to 1 / 2, J / ArrowDown moves forward to 2 / 2
+    body.scrollTop = 150
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('1 / 2')
+    expect(body.scrollTop).toBe(0)
+
+    // Boundary ArrowUp at index 0 stays at 1 / 2 without error
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('1 / 2')
+
+    // ArrowDown moves to 2 / 2
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('2 / 2')
+
+    // Focused input does not hijack J/K shortcuts
+    const tempInput = document.createElement('input')
+    drawer().appendChild(tempInput)
+    tempInput.focus()
+    tempInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('2 / 2')
+    tempInput.remove()
+
+    drawer().querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+
+    // Audit tab: 3 entries, stepping updates service label & position
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('[data-testid="audit-log-row"]')[0].trigger('click')
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('1 / 3')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('2 / 3')
+    expect(drawer().querySelector('[data-testid="log-detail-fields"]').textContent).toContain('Minecraft Server (#5)')
   })
 })

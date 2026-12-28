@@ -1094,6 +1094,66 @@ describe('versioned editor', () => {
     expect(wrapper.vm.getInput().options.health_check).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('shows live path summary, sticky dirty footer state, and supports Ctrl+S / Cmd+S with error focus in edit mode', async () => {
+    const wrapper = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS })
+    await flushPromises()
+
+    const pathSummary = () => wrapper.get('[data-testid="workbench-path-summary"]').text()
+    expect(pathSummary()).toContain('https://media.example.com')
+    expect(pathSummary()).toContain('Local Node')
+    expect(pathSummary()).toContain('http://127.0.0.1:8096')
+
+    const footerWrap = wrapper.get('[data-testid="workbench-footer-wrap"]')
+    expect(footerWrap.classes()).toContain('svc-wb__footer-wrap--clean')
+    expect(footerWrap.classes()).not.toContain('svc-wb__footer-wrap--dirty')
+
+    // Ctrl+S while clean prevents default browser save without opening modal
+    const hostInput = wrapper.get('[data-testid="frontend-host-input"] input')
+    const cleanEvt = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
+    hostInput.element.dispatchEvent(cleanEvt)
+    await flushPromises()
+    expect(cleanEvt.defaultPrevented).toBe(true)
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+
+    // Editing domain updates path summary and activates dirty sticky footer
+    await hostInput.setValue('cinema.example.com')
+    await flushPromises()
+    expect(pathSummary()).toContain('https://cinema.example.com')
+    expect(footerWrap.classes()).toContain('svc-wb__footer-wrap--dirty')
+    expect(footerWrap.classes()).not.toContain('svc-wb__footer-wrap--clean')
+
+    // Invalid policy JSON in collapsed group -> Cmd+S expands and focuses error field
+    await openGroup(wrapper, 'access-security')
+    await wrapper.get('[data-testid="policy-manual-override-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.waf:default')
+    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{invalid')
+    await group(wrapper, 'access-security').get('.workbench-section__trigger').trigger('click')
+    const errEvt = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+    hostInput.element.dispatchEvent(errEvt)
+    await flushPromises()
+    expect(errEvt.defaultPrevented).toBe(true)
+    expect(group(wrapper, 'access-security').get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="policy-ref-overlay-textarea"]').element)
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+
+    // Fix error -> Ctrl+S opens confirm modal
+    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
+    const saveEvt = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
+    hostInput.element.dispatchEvent(saveEvt)
+    await flushPromises()
+    expect(saveEvt.defaultPrevented).toBe(true)
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
+    await confirmModal()
+    expect(wrapper.emitted('save')).toHaveLength(1)
+
+    // Reset restores clean footer
+    await wrapper.get('[data-testid="editor-reset-btn"]').trigger('click')
+    await flushPromises()
+    expect(footerWrap.classes()).toContain('svc-wb__footer-wrap--clean')
+    expect(footerWrap.classes()).not.toContain('svc-wb__footer-wrap--dirty')
+    wrapper.unmount()
+  })
 })
 
 describe('ServiceSettingsEditor en-US zero-leak', () => {

@@ -164,15 +164,15 @@
             </td>
           </tr>
           <tr
-            v-for="ev in auditEvents"
+            v-for="(ev, idx) in auditEvents"
             :key="ev.id"
             class="logs-row"
             tabindex="0"
             aria-haspopup="dialog"
             data-testid="audit-log-row"
-            @click="inspectRow($event, ev)"
-            @keydown.enter="inspectRow($event, ev)"
-            @keydown.space="inspectRow($event, ev)"
+            @click="inspectRow($event, ev, idx)"
+            @keydown.enter="inspectRow($event, ev, idx)"
+            @keydown.space="inspectRow($event, ev, idx)"
           >
             <td class="logs-time-cell" :title="formatLogTime(ev.created_at, locale)">
               {{ shortLogTime(ev.created_at) }}
@@ -215,13 +215,17 @@
       v-model="localDrawerOpen"
       kind="audit"
       :entry="localDrawerEntry"
+      :index="localDrawerIndex"
+      :total="auditEvents.length"
       :service-label="localDrawerServiceLabel"
+      @prev="stepLocalDrawer(-1)"
+      @next="stepLocalDrawer(1)"
     />
   </section>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
@@ -292,7 +296,7 @@ const auditNotice = ref('')
 const auditError = ref('')
 
 const localDrawerOpen = ref(false)
-const localDrawerEntry = ref(null)
+const localDrawerIndex = ref(-1)
 
 const hasAuditFilters = computed(() =>
   Boolean(
@@ -349,32 +353,64 @@ function auditServiceTooltip(ev) {
   return [label, formatAuditTarget(ev), t('logs.openServiceHint')].join(' · ')
 }
 
+const localDrawerEntry = computed(() => (
+  localDrawerIndex.value >= 0 ? auditEvents.value[localDrawerIndex.value] || null : null
+))
+
 const localDrawerServiceLabel = computed(() => {
   if (!localDrawerEntry.value) return ''
   const sid = resolveAuditServiceId(localDrawerEntry.value)
   return sid ? lookupServiceName(sid) : ''
 })
 
+watch(localDrawerOpen, (open) => {
+  if (!open) localDrawerIndex.value = -1
+})
+
+watch(auditEvents, (list) => {
+  if (!localDrawerOpen.value) return
+  if (!list.length) {
+    localDrawerOpen.value = false
+    localDrawerIndex.value = -1
+  } else if (localDrawerIndex.value >= list.length) {
+    localDrawerIndex.value = list.length - 1
+  }
+})
+
+function stepLocalDrawer(delta) {
+  const next = localDrawerIndex.value + delta
+  if (next >= 0 && next < auditEvents.value.length) {
+    localDrawerIndex.value = next
+  }
+}
+
 function handleServiceLinkClick(event, serviceId) {
   navigateToService(router, event, serviceId)
 }
 
-function inspectRow(event, ev) {
-  if (shouldInspectRow(event)) handleInspect(ev)
+function inspectRow(event, ev, idx) {
+  if (shouldInspectRow(event)) handleInspect(ev, idx)
 }
 
-function handleInspect(ev) {
+function handleInspect(ev, idx = -1) {
+  const resolvedIdx = idx >= 0 ? idx : auditEvents.value.indexOf(ev)
   const sid = resolveAuditServiceId(ev)
   const serviceLabel = sid ? lookupServiceName(sid) : ''
   if (props.manageDrawer) {
-    localDrawerEntry.value = ev
+    localDrawerIndex.value = resolvedIdx >= 0 ? resolvedIdx : 0
     localDrawerOpen.value = true
   } else {
     emit('inspect', {
       kind: 'audit',
       entry: ev,
+      index: resolvedIdx,
+      entries: auditEvents.value,
       serviceLabel,
-      agentName: ''
+      agentName: '',
+      resolveServiceLabel: (item) => {
+        const id = resolveAuditServiceId(item)
+        return id ? lookupServiceName(id) : ''
+      }
     })
   }
 }

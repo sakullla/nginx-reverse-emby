@@ -345,7 +345,20 @@ export default {
       quickPorts: {
         ssh: 'SSH (22)',
         game: 'Minecraft Java (25565)',
-        database: '数据库 (3306)'
+        database: '数据库 (3306)',
+        proxy: '代理入口'
+      },
+      saveShortcutHint: '支持 Ctrl+S / ⌘S 保存',
+      publishShortcutHint: '支持 Ctrl+S / ⌘S 或 Ctrl+Enter 提交',
+      pathSummary: {
+        label: '转发路径',
+        entryPlaceholderWeb: '访问域名',
+        entryPlaceholderPort: '对外端口',
+        targetPlaceholder: '后端目标',
+        proxyTarget: '动态代理出口',
+        relay: 'Relay 中继',
+        customRelay: '自定义 Relay',
+        customRelayHops: '自定义 Relay（{count} 跳）'
       },
       crossNodeToggle: '通过其他节点访问应用',
       crossNodeHint: '例如，入口在云服务器，应用在家里。选择家里可以打开应用的节点。',

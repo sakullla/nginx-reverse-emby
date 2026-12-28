@@ -22,6 +22,7 @@
         <div v-if="nodePicker" class="logs-filter-field">
           <span class="logs-field__label">{{ t('logs.agentLabel') }}</span>
           <NodePicker
+            ref="nodePickerRef"
             kind="logs_node"
             :model-value="agentId"
             :aria-label="t('logs.agentLabel')"
@@ -122,23 +123,30 @@
       :show-node="nodePicker"
       :node="detailAgentName"
       :total="runtimeEntries.length"
+      :active="runtimeFilter.level === 'error' || runtimeFilter.level === 'warn'"
       :auto-refresh="autoRefresh"
-      @pick-node="toolbar?.open()"
+      @pick-node="openNodePicker"
       @toggle-auto-refresh="emit('toggle-auto-refresh')"
     >
       <button
-        v-if="runtimeErrorCount && runtimeFilter.level !== 'error'"
+        v-if="runtimeErrorCount || runtimeFilter.level === 'error'"
         type="button"
         data-tone="danger"
+        :aria-pressed="runtimeFilter.level === 'error' ? 'true' : 'false'"
+        :data-active="runtimeFilter.level === 'error' ? 'true' : undefined"
         data-testid="runtime-show-errors"
-        @click="selectRuntimeLevel('error')"
+        :title="runtimeFilter.level === 'error' ? t('logs.clearLevelFilter') : t('logs.filterErrorsOnly')"
+        @click="selectRuntimeLevel(runtimeFilter.level === 'error' ? '' : 'error')"
       >{{ t('logs.errorCount', { count: runtimeErrorCount }) }}</button>
       <button
-        v-if="runtimeWarnCount && runtimeFilter.level !== 'warn'"
+        v-if="runtimeWarnCount || runtimeFilter.level === 'warn'"
         type="button"
         data-tone="warning"
+        :aria-pressed="runtimeFilter.level === 'warn' ? 'true' : 'false'"
+        :data-active="runtimeFilter.level === 'warn' ? 'true' : undefined"
         data-testid="runtime-show-warnings"
-        @click="selectRuntimeLevel('warn')"
+        :title="runtimeFilter.level === 'warn' ? t('logs.clearLevelFilter') : t('logs.filterWarningsOnly')"
+        @click="selectRuntimeLevel(runtimeFilter.level === 'warn' ? '' : 'warn')"
       >{{ t('logs.warnCount', { count: runtimeWarnCount }) }}</button>
       <template v-if="runtimeTruncated" #hint>
         <span data-testid="runtime-window-hint">{{ t('logs.truncatedHint', { count: runtimeEntries.length }) }}</span>
@@ -198,9 +206,9 @@
             tabindex="0"
             aria-haspopup="dialog"
             data-testid="runtime-log-row"
-            @click="inspectRow($event, entry)"
-            @keydown.enter="inspectRow($event, entry)"
-            @keydown.space="inspectRow($event, entry)"
+            @click="inspectRow($event, entry, idx)"
+            @keydown.enter="inspectRow($event, entry, idx)"
+            @keydown.space="inspectRow($event, entry, idx)"
           >
             <td class="logs-time-cell" :title="formatLogTime(entry.timestamp, locale)">
               {{ shortLogTime(entry.timestamp) }}
@@ -234,13 +242,17 @@
       v-model="localDrawerOpen"
       kind="runtime"
       :entry="localDrawerEntry"
+      :index="localDrawerIndex"
+      :total="pagedRuntimeEntries.length"
       :agent-name="detailAgentName"
+      @prev="stepLocalDrawer(-1)"
+      @next="stepLocalDrawer(1)"
     />
   </section>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
 import LogPagination from './LogPagination.vue'
@@ -272,6 +284,13 @@ const { locale, t } = useI18n()
 
 const toolbar = ref(null)
 const timeFilter = ref(null)
+const nodePickerRef = ref(null)
+
+async function openNodePicker() {
+  await toolbar.value?.open?.()
+  await nextTick()
+  nodePickerRef.value?.open?.()
+}
 
 const props = defineProps({
   resolving: Boolean,
@@ -308,7 +327,7 @@ const runtimeError = ref('')
 const runtimeOfflineNotice = ref('')
 
 const localDrawerOpen = ref(false)
-const localDrawerEntry = ref(null)
+const localDrawerIndex = ref(-1)
 
 const selectedAgent = computed(() => props.agents.find((a) => a.id === props.agentId) || null)
 const effectiveRuntimeError = computed(() => runtimeError.value || props.agentsError)
@@ -358,28 +377,56 @@ const detailAgentName = computed(() => {
   return props.agentId || ''
 })
 
+const localDrawerEntry = computed(() => (
+  localDrawerIndex.value >= 0 ? pagedRuntimeEntries.value[localDrawerIndex.value] || null : null
+))
+
+watch(localDrawerOpen, (open) => {
+  if (!open) localDrawerIndex.value = -1
+})
+
+watch(pagedRuntimeEntries, (list) => {
+  if (!localDrawerOpen.value) return
+  if (!list.length) {
+    localDrawerOpen.value = false
+    localDrawerIndex.value = -1
+  } else if (localDrawerIndex.value >= list.length) {
+    localDrawerIndex.value = list.length - 1
+  }
+})
+
+function stepLocalDrawer(delta) {
+  const next = localDrawerIndex.value + delta
+  if (next >= 0 && next < pagedRuntimeEntries.value.length) {
+    localDrawerIndex.value = next
+  }
+}
+
 const moreItems = computed(() => autoRefreshItems(t, props.autoRefresh, !props.agentId))
 
 function selectMore() {
   emit('toggle-auto-refresh')
 }
 
-function handleInspect(entry) {
+function handleInspect(entry, idx = -1) {
+  const resolvedIdx = idx >= 0 ? idx : pagedRuntimeEntries.value.indexOf(entry)
   if (props.manageDrawer) {
-    localDrawerEntry.value = entry
+    localDrawerIndex.value = resolvedIdx >= 0 ? resolvedIdx : 0
     localDrawerOpen.value = true
   } else {
     emit('inspect', {
       kind: 'runtime',
       entry,
+      index: resolvedIdx,
+      entries: pagedRuntimeEntries.value,
       serviceLabel: '',
       agentName: detailAgentName.value
     })
   }
 }
 
-function inspectRow(event, entry) {
-  if (shouldInspectRow(event)) handleInspect(entry)
+function inspectRow(event, entry, idx) {
+  if (shouldInspectRow(event)) handleInspect(entry, idx)
 }
 
 function handleAgentChange(nextId) {

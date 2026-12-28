@@ -291,6 +291,8 @@ async function handleCreateSubmit({ input, planToken }) {
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
       serverErrors.value = { ...error.fieldErrors }
       idempotencyKey.value = newServiceIdempotencyKey()
+      const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
+      if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
       if (error?.conflict) {
         resetPreview()
@@ -337,6 +339,8 @@ async function handleEditSave(payload) {
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
       serverErrors.value = { ...error.fieldErrors }
       idempotencyKey.value = newServiceIdempotencyKey()
+      const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
+      if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
       submitError.value = error?.conflict
         ? protectionError(error, en.value) + (en.value ? ' Reopen Save to compare.' : ' 再次点击保存可比较草稿。')

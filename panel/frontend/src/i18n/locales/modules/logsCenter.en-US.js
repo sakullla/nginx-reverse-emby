@@ -133,6 +133,16 @@ export default {
     copySummary: 'Copy Summary',
     copiedJson: 'JSON Copied',
     copiedSummary: 'Summary Copied',
-    inspectHint: 'Click to inspect details'
+    inspectHint: 'Click to inspect details',
+    detailNavAria: 'Navigate log entries',
+    detailPrev: 'Previous',
+    detailNext: 'Next',
+    detailPrevShortcut: 'Previous (↑ / K)',
+    detailNextShortcut: 'Next (↓ / J)',
+    detailPosition: 'Entry {current} of {total}',
+    clearErrorsFilter: 'Click to clear errors-only filter',
+    filterErrorsOnly: 'Show errors only',
+    filterWarningsOnly: 'Show warnings only',
+    clearLevelFilter: 'Click to clear level filter'
   }
 }

@@ -78,8 +78,12 @@
       v-model="detailOpen"
       :kind="detailKind"
       :entry="detailEntry"
+      :index="detailIndex"
+      :total="detailEntries.length"
       :service-label="detailServiceLabel"
       :agent-name="detailAgentName"
+      @prev="stepDetail(-1)"
+      @next="stepDetail(1)"
     />
   </div>
 </template>
@@ -172,17 +176,65 @@ const autoRefreshState = computed(() => {
 // Shared detail drawer state
 const detailOpen = ref(false)
 const detailKind = ref('access')
-const detailEntry = ref(null)
-const detailServiceLabel = ref('')
+const detailEntries = ref([])
+const detailIndex = ref(-1)
+const detailFallbackEntry = ref(null)
+const detailFallbackServiceLabel = ref('')
+const detailResolveServiceLabel = ref(null)
 const detailAgentName = ref('')
 
-function handleInspect({ kind, entry, serviceLabel = '', agentName = '' }) {
+const detailEntry = computed(() => (
+  detailIndex.value >= 0 && detailEntries.value[detailIndex.value]
+    ? detailEntries.value[detailIndex.value]
+    : detailFallbackEntry.value
+))
+
+const detailServiceLabel = computed(() => {
+  const item = detailEntry.value
+  if (!item) return ''
+  if (typeof detailResolveServiceLabel.value === 'function') {
+    return detailResolveServiceLabel.value(item) || ''
+  }
+  return detailFallbackServiceLabel.value
+})
+
+function handleInspect({
+  kind,
+  entry,
+  index = -1,
+  entries = null,
+  serviceLabel = '',
+  agentName = '',
+  resolveServiceLabel = null
+}) {
   detailKind.value = kind
-  detailEntry.value = entry
-  detailServiceLabel.value = serviceLabel
+  if (Array.isArray(entries) && entries.length) {
+    detailEntries.value = entries
+    detailIndex.value = index >= 0 && index < entries.length ? index : Math.max(0, entries.indexOf(entry))
+  } else {
+    detailEntries.value = entry ? [entry] : []
+    detailIndex.value = entry ? 0 : -1
+  }
+  detailFallbackEntry.value = entry
+  detailFallbackServiceLabel.value = serviceLabel
+  detailResolveServiceLabel.value = typeof resolveServiceLabel === 'function' ? resolveServiceLabel : null
   detailAgentName.value = agentName
   detailOpen.value = true
 }
+
+function stepDetail(delta) {
+  const next = detailIndex.value + delta
+  if (next >= 0 && next < detailEntries.value.length) {
+    detailIndex.value = next
+  }
+}
+
+watch(detailOpen, (open) => {
+  if (!open) {
+    detailIndex.value = -1
+    detailEntries.value = []
+  }
+})
 
 function clearAutoRefreshTimer() {
   if (autoRefreshTimer !== null) {
@@ -239,6 +291,7 @@ function handlePollPause() {
 
 function selectTab(tab) {
   const next = normalizeTab(tab)
+  if (activeTab.value !== next) detailOpen.value = false
   activeTab.value = next
   router?.replace?.({ query: { ...route.query, tab: next } }).catch?.(() => {})
 }
@@ -248,6 +301,7 @@ watch(
   (next) => {
     const normalized = normalizeTab(next)
     if (activeTab.value !== normalized) {
+      detailOpen.value = false
       activeTab.value = normalized
     }
   }

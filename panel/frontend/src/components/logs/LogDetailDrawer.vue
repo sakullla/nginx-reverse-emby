@@ -1,5 +1,6 @@
 <template>
   <BaseDrawer
+    ref="drawerRef"
     :model-value="modelValue"
     :title="drawerTitle"
     :subtitle="drawerSubtitle"
@@ -7,6 +8,39 @@
     data-testid="log-detail-drawer"
     @update:model-value="emit('update:modelValue', $event)"
   >
+    <template v-if="hasNav" #header-extra>
+      <div class="log-detail__nav" role="group" :aria-label="t('logs.detailNavAria')" data-testid="log-detail-nav">
+        <button
+          type="button"
+          class="log-detail__nav-btn"
+          :disabled="!canPrev"
+          :aria-label="t('logs.detailPrev')"
+          :title="t('logs.detailPrevShortcut')"
+          data-testid="log-detail-prev"
+          @click="emit('prev')"
+        >
+          <span class="i-ph-caret-up" aria-hidden="true" />
+        </button>
+        <span
+          class="log-detail__nav-pos"
+          aria-live="polite"
+          :aria-label="t('logs.detailPosition', { current: index + 1, total })"
+          data-testid="log-detail-position"
+        >{{ index + 1 }} / {{ total }}</span>
+        <button
+          type="button"
+          class="log-detail__nav-btn"
+          :disabled="!canNext"
+          :aria-label="t('logs.detailNext')"
+          :title="t('logs.detailNextShortcut')"
+          data-testid="log-detail-next"
+          @click="emit('next')"
+        >
+          <span class="i-ph-caret-down" aria-hidden="true" />
+        </button>
+      </div>
+    </template>
+
     <template v-if="entry">
       <div class="log-detail">
         <div class="log-detail__headline">
@@ -100,7 +134,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ManualCopy from '../common/ManualCopy.vue'
 import BaseDrawer from '../base/BaseDrawer.vue'
@@ -133,13 +167,20 @@ const props = defineProps({
     validator: (v) => ['access', 'runtime', 'audit'].includes(v)
   },
   entry: { type: Object, default: null },
+  index: { type: Number, default: -1 },
+  total: { type: Number, default: 0 },
   serviceLabel: { type: String, default: '' },
   /** @deprecated alias for serviceLabel */
   ruleLabel: { type: String, default: '' },
   agentName: { type: String, default: '' }
 })
 
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'prev', 'next'])
+
+const drawerRef = ref(null)
+const hasNav = computed(() => props.total > 0 && props.index >= 0 && props.index < props.total)
+const canPrev = computed(() => hasNav.value && props.index > 0)
+const canNext = computed(() => hasNav.value && props.index < props.total - 1)
 
 const resolvedServiceLabel = computed(() => props.serviceLabel || props.ruleLabel || '')
 
@@ -314,9 +355,101 @@ function copyJson() {
   resetSummary()
   copyJsonText()
 }
+
+watch(
+  () => [props.entry, props.index],
+  () => {
+    resetSummary()
+    resetJson()
+    if (!props.modelValue) return
+    drawerRef.value?.resetBodyScroll?.()
+  },
+  { flush: 'post' }
+)
+
+function isEditableTarget(el) {
+  if (!el || typeof el !== 'object') return false
+  if (el.isContentEditable) return true
+  const tag = String(el.tagName || '').toUpperCase()
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
+function handleNavKeydown(event) {
+  if (!props.modelValue || !hasNav.value) return
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return
+  if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+  const modals = document.querySelectorAll('[aria-modal="true"]')
+  const topModal = modals[modals.length - 1]
+  const ownModal = drawerRef.value?.drawerRef
+  if (topModal && ownModal && topModal !== ownModal) return
+
+  const key = event.key
+  if (key === 'ArrowUp' || key === 'k' || key === 'K') {
+    event.preventDefault()
+    if (canPrev.value) emit('prev')
+  } else if (key === 'ArrowDown' || key === 'j' || key === 'J') {
+    event.preventDefault()
+    if (canNext.value) emit('next')
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('keydown', handleNavKeydown)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', handleNavKeydown)
+})
 </script>
 
 <style scoped>
+.log-detail__nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.log-detail__nav-pos {
+  min-width: 2.5rem;
+  text-align: center;
+  color: var(--color-text-tertiary);
+}
+
+.log-detail__nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.log-detail__nav-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.log-detail__nav-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  color: var(--color-primary);
+}
+
+.log-detail__nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .log-detail {
   display: grid;
   gap: var(--space-4);

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="showNode || total || autoRefresh === 'on' || autoRefresh === 'paused' || $slots.hint" class="log-summary" data-testid="logs-metrics-strip">
+  <div v-if="showNode || total || active || autoRefresh === 'on' || autoRefresh === 'paused' || $slots.hint" class="log-summary" data-testid="logs-metrics-strip">
     <button
       v-if="showNode"
       type="button"
@@ -40,6 +40,7 @@ defineProps({
   showNode: Boolean,
   node: { type: String, default: '' },
   total: { type: Number, default: 0 },
+  active: Boolean,
   // '' | 'off' | 'on' | 'paused'
   autoRefresh: { type: String, default: '' }
 })
@@ -84,8 +85,34 @@ const { t } = useI18n()
 .log-summary :deep([data-tone="warning"]) { color: var(--color-warning-text); }
 .log-summary :deep([data-tone="danger"]) { color: var(--color-danger-text); }
 
+.log-summary :deep(button[aria-pressed="true"]),
+.log-summary :deep(button[data-active="true"]) {
+  padding-inline: var(--space-2);
+  font-weight: var(--font-semibold);
+}
+
+.log-summary :deep(button[data-tone="danger"][aria-pressed="true"]),
+.log-summary :deep(button[data-tone="danger"][data-active="true"]) {
+  background: var(--color-danger-50, color-mix(in srgb, var(--color-danger) 12%, transparent));
+}
+
+.log-summary :deep(button[data-tone="warning"][aria-pressed="true"]),
+.log-summary :deep(button[data-tone="warning"][data-active="true"]) {
+  background: var(--color-warning-50, color-mix(in srgb, var(--color-warning) 14%, transparent));
+}
+
 .log-summary :deep(button:hover),
 .log-summary button:hover { background: var(--color-bg-hover); }
+
+.log-summary :deep(button[data-tone="danger"][aria-pressed="true"]:hover),
+.log-summary :deep(button[data-tone="danger"][data-active="true"]:hover) {
+  background: var(--color-danger-100, color-mix(in srgb, var(--color-danger) 18%, transparent));
+}
+
+.log-summary :deep(button[data-tone="warning"][aria-pressed="true"]:hover),
+.log-summary :deep(button[data-tone="warning"][data-active="true"]:hover) {
+  background: var(--color-warning-100, color-mix(in srgb, var(--color-warning) 20%, transparent));
+}
 
 .log-summary :deep(button:focus-visible),
 .log-summary button:focus-visible {

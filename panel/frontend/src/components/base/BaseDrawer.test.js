@@ -347,4 +347,27 @@ describe('BaseDrawer', () => {
     expect(closeBtn.getAttribute('aria-label')).toBe('Close')
     expect(backdrop.textContent).not.toMatch(/[\u4e00-\u9fff]/)
   })
+
+  it('exposes resetBodyScroll to reset the scrollable drawer body to top', async () => {
+    const wrapper = track(mount(BaseDrawer, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        title: 'Scrollable Drawer',
+        dataTest: 'scroll-reset-drawer',
+      },
+      slots: {
+        default: '<div style="height: 2000px">Long content</div>',
+      },
+    }))
+    await nextTick()
+
+    const body = document.querySelector('[data-test="scroll-reset-drawer"] .drawer__body')
+    expect(body).not.toBeNull()
+    body.scrollTop = 240
+    expect(body.scrollTop).toBe(240)
+
+    wrapper.vm.resetBodyScroll()
+    expect(body.scrollTop).toBe(0)
+  })
 })

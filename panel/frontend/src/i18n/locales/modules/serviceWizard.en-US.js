@@ -345,7 +345,20 @@ export default {
       quickPorts: {
         ssh: 'SSH (22)',
         game: 'Minecraft Java (25565)',
-        database: 'Database (3306)'
+        database: 'Database (3306)',
+        proxy: 'Proxy Entry'
+      },
+      saveShortcutHint: 'Press Ctrl+S / ⌘S to save',
+      publishShortcutHint: 'Press Ctrl+S / ⌘S or Ctrl+Enter to publish',
+      pathSummary: {
+        label: 'Forwarding path',
+        entryPlaceholderWeb: 'Public domain',
+        entryPlaceholderPort: 'External port',
+        targetPlaceholder: 'Backend target',
+        proxyTarget: 'Dynamic proxy',
+        relay: 'Relay',
+        customRelay: 'Custom Relay',
+        customRelayHops: 'Custom Relay ({count} hops)'
       },
       crossNodeToggle: 'Use another node to reach the app',
       crossNodeHint: 'For a cloud entry and a home app, choose a node at home that can reach the app.',

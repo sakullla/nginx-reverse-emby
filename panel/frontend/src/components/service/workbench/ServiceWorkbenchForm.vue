@@ -40,21 +40,80 @@
       data-testid="workbench-core-section"
       :aria-label="t('serviceWizard.workbench.requiredAria')"
     >
-      <BaseSegmented
-        v-if="mode === 'create'"
-        class="svc-wb__kind"
-        :model-value="draft.kind"
-        :options="kindOptions"
-        :aria-label="t('serviceWizard.typeStep.kindAria')"
-        data-testid="workbench-kind-group"
-        @update:model-value="selectKind"
-      />
+      <div v-if="mode === 'create'" class="svc-wb__kind-row">
+        <BaseSegmented
+          class="svc-wb__kind"
+          :model-value="draft.kind"
+          :options="kindOptions"
+          :aria-label="t('serviceWizard.typeStep.kindAria')"
+          data-testid="workbench-kind-group"
+          @update:model-value="selectKind"
+        />
+
+        <div
+          v-if="showTopPresets && draft.kind === 'web'"
+          class="svc-wb__top-presets"
+          data-testid="workbench-web-presets"
+        >
+          <div class="svc-wb__preset-chips" role="group" :aria-label="t('serviceWizard.workbench.presetLabel')">
+            <button
+              v-for="tpl in webScenePresets"
+              :key="tpl.id"
+              type="button"
+              class="svc-wb__preset-chip"
+              :aria-pressed="selectedTemplate === tpl.id"
+              :title="t(`serviceWizard.typeStep.templates.${tpl.id}.desc`)"
+              :data-testid="`wizard-template-${tpl.id}`"
+              @click="selectWebPreset(tpl.id)"
+            >
+              {{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-else-if="showTopPresets && draft.kind === 'port' && ((draft.listen_mode === 'tcp' && !draft.port_range_enabled) || portPreset === 'portProxy')"
+          class="svc-wb__top-presets"
+          data-testid="workbench-quick-ports"
+        >
+          <div class="svc-wb__preset-chips" role="group" :aria-label="t('serviceWizard.workbench.quickPortsLabel')">
+            <button
+              v-for="preset in PORT_QUICK_PRESETS"
+              :key="preset.id"
+              type="button"
+              class="svc-wb__preset-chip"
+              :aria-pressed="portPreset === preset.id"
+              :title="t('serviceWizard.workbench.portPresetApplied', { name: t(preset.labelKey), entry: preset.listen_port, target: preset.backend_port })"
+              :data-testid="`quick-port-${preset.id}`"
+              @click="handlePortQuickPreset(preset.id)"
+            >
+              {{ t(preset.labelKey) }}
+            </button>
+            <button
+              type="button"
+              class="svc-wb__preset-chip"
+              :aria-pressed="portPreset === 'portProxy'"
+              :title="t('serviceWizard.typeStep.templates.portProxy.desc')"
+              data-testid="quick-port-portProxy"
+              @click="handlePortProxyPreset"
+            >
+              {{ t('serviceWizard.workbench.quickPorts.proxy') }}
+            </button>
+          </div>
+        </div>
+      </div>
 
       <ServicePresetSummary
         v-if="linkedPresetLabel"
         :label="linkedPresetLabel"
         :effects="activePresetPills"
         @clear="clearLinkedPreset"
+      />
+      <ServicePresetSummary
+        v-else-if="showTopPresets && activePresetPills.length"
+        :label="t('serviceWizard.workbench.presetConfiguresTitle')"
+        :effects="activePresetPills"
+        @clear="resetActivePreset"
       />
 
       <!-- WEB -->
@@ -190,6 +249,32 @@
       </BaseCallout>
     </section>
 
+    <div
+      class="svc-wb__path-summary"
+      :aria-label="t('serviceWizard.workbench.pathSummary.label')"
+      data-testid="workbench-path-summary"
+    >
+      <span class="svc-wb__path-icon i-ph-flow-arrow" aria-hidden="true" />
+      <ol class="svc-wb__path-steps">
+        <li
+          v-for="(step, idx) in livePathSteps"
+          :key="step.key"
+          class="svc-wb__path-step"
+        >
+          <span v-if="idx > 0" class="svc-wb__path-arrow" aria-hidden="true">→</span>
+          <span
+            class="svc-wb__path-token"
+            :class="{
+              'svc-wb__path-token--mono': step.mono,
+              'svc-wb__path-token--placeholder': step.placeholder,
+              'svc-wb__path-token--tag': step.tag
+            }"
+            :title="step.text"
+          >{{ step.text }}</span>
+        </li>
+      </ol>
+    </div>
+
     <div class="svc-wb__advanced-head">
       <button
         v-if="mode === 'create'"
@@ -231,7 +316,7 @@
         data-testid="workbench-basics"
       >
         <template v-if="mode === 'create'">
-          <div v-if="draft.kind === 'web'" class="svc-wb__presets svc-wb__presets--web" data-testid="workbench-web-presets">
+          <div v-if="!showTopPresets && draft.kind === 'web'" class="svc-wb__presets svc-wb__presets--web" data-testid="workbench-web-presets">
             <span :id="presetLabelId" class="svc-wb__presets-label">{{ t('serviceWizard.workbench.presetLabel') }}</span>
             <div class="svc-wb__preset-chips" role="group" :aria-labelledby="presetLabelId">
               <button
@@ -254,12 +339,12 @@
               @clear="resetActivePreset"
             />
           </div>
-          <template v-else>
+          <template v-else-if="draft.kind === 'port'">
             <div v-if="!accessModeInCore" ref="accessModeRef">
               <PortAccessModeCards inline :draft="draft" :error="mergedErrors['entry.listen_mode']" />
             </div>
             <div
-              v-if="draft.listen_mode === 'tcp' && !draft.port_range_enabled"
+              v-if="!showTopPresets && draft.listen_mode === 'tcp' && !draft.port_range_enabled"
               class="svc-wb__presets"
               data-testid="workbench-quick-ports"
             >
@@ -511,7 +596,11 @@
       v-if="!hideFooter"
       ref="footerRef"
       class="svc-wb__footer-wrap"
-      :class="{ 'svc-wb__footer-wrap--clean': mode === 'edit' && !diff.hasChanges && !hasLocalValidationErrors && !missing.length }"
+      :class="{
+        'svc-wb__footer-wrap--clean': mode === 'edit' && !diff.hasChanges && !hasLocalValidationErrors && !missing.length,
+        'svc-wb__footer-wrap--dirty': mode === 'edit' && diff.hasChanges
+      }"
+      data-testid="workbench-footer-wrap"
     >
       <div
         v-if="mode === 'edit' && changesOpen && humanChanges.length"
@@ -561,6 +650,7 @@
         <template v-else-if="mode === 'edit'">
           <div v-if="diff.hasChanges" class="svc-wb__dirty-summary" data-testid="editor-footer-status">
             <span class="svc-wb__status svc-wb__status--dirty">
+              <span class="svc-wb__dirty-dot" aria-hidden="true" />
               {{ t('serviceFields.editor.changedCount', { count: diff.changes.length }) }}
             </span>
             <button
@@ -640,7 +730,8 @@
             variant="primary"
             :loading="loading"
             :disabled="missing.length > 0 || loading"
-            aria-keyshortcuts="Control+Enter Meta+Enter"
+            aria-keyshortcuts="Control+S Meta+S Control+Enter Meta+Enter"
+            :title="t('serviceWizard.workbench.publishShortcutHint')"
             data-testid="wizard-submit-btn"
             @click="handlePrimarySubmit"
           >
@@ -661,6 +752,7 @@
             :disabled="!diff.hasChanges || loading"
             :loading="loading"
             aria-keyshortcuts="Control+S Meta+S"
+            :title="t('serviceWizard.workbench.saveShortcutHint')"
             data-testid="editor-save-btn"
             @click="handlePrimarySubmit"
           >
@@ -873,6 +965,7 @@ const extrasOpen = ref(false)
 const extrasTrigger = ref(null)
 const extraId = useId()
 const showExtras = computed(() => props.mode !== 'create' || extrasOpen.value)
+const showTopPresets = computed(() => props.mode === 'create' && !String(props.initialTemplate || '').trim())
 const domainExample = computed(() => ({
   webNas: 'nas.example.com',
   webSite: 'app.example.com'
@@ -1171,12 +1264,21 @@ async function revealFocusedField() {
 function onFormKeydown(event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || event.altKey) return
   if (props.hideFooter || confirmModalOpen.value || !(event.metaKey || event.ctrlKey)) return
-  if (props.mode === 'edit' ? event.key.toLowerCase() !== 's' : event.key !== 'Enter') return
+  const key = String(event.key || '').toLowerCase()
+  const isSave = key === 's' && !event.shiftKey
+  const isEnter = event.key === 'Enter'
+  if (props.mode === 'edit' ? !isSave : !(isSave || isEnter)) return
   const root = rootRef.value
   if (!root) return
   const target = event.target === window || event.target === document ? document.activeElement : event.target
-  if (target !== document.body && target !== root.closest('[aria-modal="true"]') && !root.contains(target)) return
-  if (document.querySelector('[aria-modal="true"]') && !root.closest('[aria-modal="true"]')) return
+  const inModal = root.closest('[aria-modal="true"]')
+  if (
+    target !== document.body &&
+    target !== document.documentElement &&
+    target !== inModal &&
+    !root.contains(target)
+  ) return
+  if (document.querySelector('[aria-modal="true"]') && !inModal) return
   event.preventDefault()
   handlePrimarySubmit()
 }
@@ -1321,7 +1423,13 @@ const kindOptions = computed(() => ['web', 'port'].map((kind) => ({
 
 // Another access mode adds or removes fields above the cards; keep the cards
 // where they are on screen.
-watch(() => [draft.listen_mode, draft.port_range_enabled], () => keepInPlace(accessModeRef.value))
+watch(() => [draft.listen_mode, draft.port_range_enabled], () => {
+  if (portPreset.value === 'portProxy' && draft.listen_mode !== 'proxy') {
+    portPreset.value = ''
+    portBefore = null
+  }
+  keepInPlace(accessModeRef.value)
+})
 
 function selectWebPreset(templateId) {
   if (selectedTemplate.value === templateId) {
@@ -1364,6 +1472,12 @@ function clearLinkedPreset() {
 }
 
 function clearPortPreset() {
+  if (portPreset.value === 'portProxy') {
+    revertWizardTemplate(draft, 'portProxy', portBefore)
+    portPreset.value = ''
+    portBefore = null
+    return
+  }
   const preset = PORT_QUICK_PRESETS.find(item => item.id === portPreset.value)
   if (!preset) return
   if (draft.listen_port === preset.listen_port) draft.listen_port = portBefore?.listen_port || ''
@@ -1381,6 +1495,17 @@ function handlePortQuickPreset(presetId) {
   const before = JSON.parse(takeSnapshot())
   if (applyPortQuickPreset(draft, presetId)) {
     portPreset.value = presetId
+    portBefore = before
+  }
+}
+
+function handlePortProxyPreset() {
+  const resetOnly = portPreset.value === 'portProxy'
+  if (portPreset.value) clearPortPreset()
+  if (resetOnly) return
+  const before = JSON.parse(takeSnapshot())
+  if (applyWizardTemplate(draft, 'portProxy')) {
+    portPreset.value = 'portProxy'
     portBefore = before
   }
 }
@@ -1652,6 +1777,122 @@ function agentLabel(id) {
   const found = (knownAgents.value || []).find((agent) => agent.id === clean)
   return found?.name || clean
 }
+
+const livePathSteps = computed(() => {
+  const steps = []
+  const isWeb = draft.kind === 'web'
+
+  if (isWeb) {
+    const cleanHost = String(draft.frontend_host || '').trim().replace(/^https?:\/\//i, '')
+    if (cleanHost) {
+      steps.push({
+        key: 'entry',
+        text: safeChangeText(composeFrontendUrl(draft.frontend_protocol, draft.frontend_host)),
+        mono: true
+      })
+    } else {
+      steps.push({
+        key: 'entry',
+        text: t('serviceWizard.workbench.pathSummary.entryPlaceholderWeb'),
+        placeholder: true
+      })
+    }
+  } else {
+    const rawPort = String(draft.listen_port ?? '').trim()
+    if (rawPort) {
+      const proto = formatServiceProtocol(draft.protocol)
+      const rangeEnd = draft.listen_mode === 'tcp' && draft.port_range_enabled && String(draft.listen_port_end ?? '').trim()
+        ? `-${String(draft.listen_port_end).trim()}`
+        : ''
+      const modeSuffix = draft.listen_mode === 'tls_sni' ? ' SNI' : ''
+      steps.push({
+        key: 'entry',
+        text: `${proto} :${rawPort}${rangeEnd}${modeSuffix}`,
+        mono: true
+      })
+    } else {
+      steps.push({
+        key: 'entry',
+        text: t('serviceWizard.workbench.pathSummary.entryPlaceholderPort'),
+        placeholder: true
+      })
+    }
+  }
+
+  const entryNodeName = agentLabel(draft.entry_agent_id)
+  if (entryNodeName) {
+    steps.push({ key: 'entry-node', text: entryNodeName })
+  }
+
+  const hasCrossNode = Boolean(draft.service_agent_id && draft.service_agent_id !== draft.entry_agent_id)
+  if (draft.path_mode === 'custom') {
+    const hopCount = (draft.relay_layers || []).filter((layer) => Array.isArray(layer) && layer.length > 0).length
+    steps.push({
+      key: 'relay',
+      text: hopCount > 0
+        ? t('serviceWizard.workbench.pathSummary.customRelayHops', { count: hopCount })
+        : t('serviceWizard.workbench.pathSummary.customRelay'),
+      tag: true
+    })
+  } else if (hasCrossNode || draft.path_mode === 'relay') {
+    steps.push({
+      key: 'relay',
+      text: t('serviceWizard.workbench.pathSummary.relay'),
+      tag: true
+    })
+  }
+
+  if (hasCrossNode) {
+    steps.push({ key: 'service-node', text: agentLabel(draft.service_agent_id) })
+  }
+
+  if (isWeb) {
+    if (draft.web_backend_mode === 'plugin_provider') {
+      const inst = String(draft.plugin_provider?.instance_id || '').trim()
+      const prov = String(draft.plugin_provider?.provider_id || '').trim()
+      if (inst && prov) {
+        steps.push({ key: 'target', text: `${inst} · ${prov}`, mono: true })
+      } else {
+        steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
+      }
+    } else {
+      const urls = (draft.web_backends || []).map((item) => String(item?.url || '').trim()).filter(Boolean)
+      if (urls.length) {
+        const first = safeChangeText(urls[0])
+        const label = urls.length > 1
+          ? t('serviceCenter.common.multipleBackends', { first, count: urls.length })
+          : first
+        steps.push({ key: 'target', text: label, mono: true })
+      } else {
+        steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
+      }
+    }
+  } else if (draft.listen_mode === 'proxy') {
+    steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.proxyTarget') })
+  } else {
+    const targets = (draft.port_backends || [])
+      .map((item) => {
+        const host = String(item?.host || '').trim()
+        const port = String(item?.port ?? '').trim()
+        if (host && port) return `${host}:${port}`
+        if (host) return host
+        if (port) return `:${port}`
+        return ''
+      })
+      .filter(Boolean)
+    if (targets.length) {
+      const first = targets[0]
+      const label = targets.length > 1
+        ? t('serviceCenter.common.multipleBackends', { first, count: targets.length })
+        : first
+      steps.push({ key: 'target', text: label, mono: true })
+    } else {
+      steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
+    }
+  }
+
+  return steps
+})
 
 const createSummary = computed(() => {
   if (props.mode === 'edit') return []
@@ -2001,8 +2242,90 @@ defineExpose({
   min-width: 0;
 }
 
+.svc-wb__kind-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
 .svc-wb__kind {
   justify-self: start;
+  flex-shrink: 0;
+}
+
+.svc-wb__top-presets {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.svc-wb__path-summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  min-width: 0;
+}
+
+.svc-wb__path-icon {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  transform: translateY(1px);
+}
+
+.svc-wb__path-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.svc-wb__path-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.svc-wb__path-arrow {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.svc-wb__path-token {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  color: var(--color-text-primary);
+  font-weight: var(--font-medium);
+}
+
+.svc-wb__path-token--mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.svc-wb__path-token--placeholder {
+  color: var(--color-text-muted);
+  font-weight: var(--font-normal);
+}
+
+.svc-wb__path-token--tag {
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
 }
 
 /* Settings a first-time publisher rarely needs, above the option groups. */
@@ -2226,6 +2549,13 @@ defineExpose({
   background: var(--wb-surface);
   border-top: 1px solid var(--color-border-subtle);
   box-shadow: none;
+  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.svc-wb__footer-wrap--dirty {
+  z-index: 4;
+  border-top-color: var(--color-border-default);
+  box-shadow: 0 -6px 18px -8px rgb(0 0 0 / 0.14);
 }
 
 .svc-wb--page .svc-wb__footer-wrap {
@@ -2246,7 +2576,7 @@ defineExpose({
 }
 
 @media (max-height: 30rem) {
-  .svc-wb--page .svc-wb__footer-wrap { position: static; }
+  .svc-wb--page .svc-wb__footer-wrap:not(.svc-wb__footer-wrap--dirty) { position: static; }
 }
 
 .svc-wb--in-drawer .svc-wb__footer-wrap {
@@ -2366,8 +2696,19 @@ defineExpose({
 }
 
 .svc-wb__status--dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   color: var(--color-primary);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+}
+
+.svc-wb__dirty-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  flex-shrink: 0;
 }
 
 .svc-wb__status--error {

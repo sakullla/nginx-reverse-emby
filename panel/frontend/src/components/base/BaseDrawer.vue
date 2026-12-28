@@ -49,7 +49,7 @@
             </div>
           </header>
 
-          <div class="drawer__body" :class="bodyClass">
+          <div ref="bodyRef" class="drawer__body" :class="bodyClass">
             <slot />
           </div>
 
@@ -116,6 +116,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'confirm', 'close'])
 
 const drawerRef = ref(null)
+const bodyRef = ref(null)
 useAutoI18n(drawerRef)
 const titleId = `drawer-title-${useId()}`
 const backdropStyle = useDialogFocus({
@@ -161,9 +162,15 @@ function confirm() {
   emit('confirm')
 }
 
+function resetBodyScroll() {
+  if (bodyRef.value) bodyRef.value.scrollTop = 0
+}
+
 defineExpose({
   requestClose,
   drawerRef,
+  bodyRef,
+  resetBodyScroll,
 })
 </script>
 

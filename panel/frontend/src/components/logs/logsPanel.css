@@ -169,7 +169,8 @@
 
 .logs-message-text { -webkit-line-clamp: 3; }
 .logs-method { font-weight: var(--font-semibold); margin-right: var(--space-1); }
-.logs-target__main { word-break: break-all; }
+.logs-target { overflow-wrap: break-word; }
+.logs-target__main { word-break: normal; overflow-wrap: break-word; }
 .logs-result { font-weight: var(--font-medium); }
 .logs-target__err { margin-top: 2px; font-size: var(--text-xs); }
 

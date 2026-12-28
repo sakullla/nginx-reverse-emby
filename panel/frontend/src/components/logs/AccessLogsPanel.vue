@@ -22,6 +22,7 @@
         <div v-if="showAgentSelector && useNodePicker" class="logs-filter-field">
           <span class="logs-field__label">{{ t('logs.agentLabel') }}</span>
           <NodePicker
+            ref="nodePickerRef"
             kind="logs_node"
             :model-value="currentAgentId"
             :aria-label="t('logs.agentLabel')"
@@ -160,17 +161,20 @@
       :show-node="showAgentSelector && useNodePicker"
       :node="detailAgentName"
       :total="filteredAccessEntries.length"
+      :active="accessFilter.statusClass === 'errors'"
       :auto-refresh="autoRefresh"
-      @pick-node="toolbar?.open()"
+      @pick-node="openNodePicker"
       @toggle-auto-refresh="emit('toggle-auto-refresh')"
     >
       <button
-        v-if="accessErrorCount && accessFilter.statusClass !== 'errors'"
+        v-if="accessErrorCount || accessFilter.statusClass === 'errors'"
         type="button"
         data-tone="danger"
+        :aria-pressed="accessFilter.statusClass === 'errors' ? 'true' : 'false'"
+        :data-active="accessFilter.statusClass === 'errors' ? 'true' : undefined"
         data-testid="access-show-errors"
-        :title="t('logs.statusErrorsOnly')"
-        @click="selectAccessStatus('errors')"
+        :title="accessFilter.statusClass === 'errors' ? t('logs.clearErrorsFilter') : t('logs.statusErrorsOnly')"
+        @click="selectAccessStatus(accessFilter.statusClass === 'errors' ? '' : 'errors')"
       >{{ t('logs.errorCount', { count: accessErrorCount }) }}</button>
       <template v-if="accessTruncated" #hint>
         <span data-testid="access-window-hint">{{ t('logs.truncatedHint', { count: accessEntries.length }) }}</span>
@@ -232,9 +236,9 @@
             tabindex="0"
             aria-haspopup="dialog"
             data-testid="access-log-row"
-            @click="inspectRow($event, entry)"
-            @keydown.enter="inspectRow($event, entry)"
-            @keydown.space="inspectRow($event, entry)"
+            @click="inspectRow($event, entry, idx)"
+            @keydown.enter="inspectRow($event, entry, idx)"
+            @keydown.space="inspectRow($event, entry, idx)"
           >
             <td class="logs-time-cell">
               <time :datetime="entry.timestamp" :title="formatLogTime(entry.timestamp, locale)">
@@ -285,15 +289,19 @@
       v-model="localDrawerOpen"
       kind="access"
       :entry="localDrawerEntry"
+      :index="localDrawerIndex"
+      :total="pagedAccessEntries.length"
       :service-label="localDrawerServiceLabel"
       :agent-name="detailAgentName"
+      @prev="stepLocalDrawer(-1)"
+      @next="stepLocalDrawer(1)"
     />
   </section>
 </template>
 
 <script setup>
 import { localLogTime, serviceTimeContext } from '../service/detail/serviceContext.js'
-import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
@@ -342,6 +350,13 @@ const router = useRouter()
 
 const toolbar = ref(null)
 const timeFilter = ref(null)
+const nodePickerRef = ref(null)
+
+async function openNodePicker() {
+  await toolbar.value?.open?.()
+  await nextTick()
+  nodePickerRef.value?.open?.()
+}
 
 const props = defineProps({
   resolving: Boolean,
@@ -498,7 +513,7 @@ const accessOfflineNotice = ref('')
 
 // Standalone drawer state
 const localDrawerOpen = ref(false)
-const localDrawerEntry = ref(null)
+const localDrawerIndex = ref(-1)
 
 const effectiveAgentsError = computed(() => props.agentsError || ownAgentsError.value)
 const effectiveAccessError = computed(() => accessError.value || effectiveAgentsError.value)
@@ -642,10 +657,35 @@ const detailAgentName = computed(() => {
   return currentAgentId.value || ''
 })
 
+const localDrawerEntry = computed(() => (
+  localDrawerIndex.value >= 0 ? pagedAccessEntries.value[localDrawerIndex.value] || null : null
+))
+
 const localDrawerServiceLabel = computed(() => {
   if (!localDrawerEntry.value) return ''
   return resolveServiceName(localDrawerEntry.value)
 })
+
+watch(localDrawerOpen, (open) => {
+  if (!open) localDrawerIndex.value = -1
+})
+
+watch(pagedAccessEntries, (list) => {
+  if (!localDrawerOpen.value) return
+  if (!list.length) {
+    localDrawerOpen.value = false
+    localDrawerIndex.value = -1
+  } else if (localDrawerIndex.value >= list.length) {
+    localDrawerIndex.value = list.length - 1
+  }
+})
+
+function stepLocalDrawer(delta) {
+  const next = localDrawerIndex.value + delta
+  if (next >= 0 && next < pagedAccessEntries.value.length) {
+    localDrawerIndex.value = next
+  }
+}
 
 // Actions & Event handlers
 const moreItems = computed(() => autoRefreshItems(t, props.autoRefresh, !currentAgentId.value))
@@ -658,21 +698,25 @@ function handleServiceLinkClick(event, serviceId) {
   navigateToService(router, event, serviceId)
 }
 
-function inspectRow(event, entry) {
-  if (shouldInspectRow(event)) handleInspect(entry)
+function inspectRow(event, entry, idx) {
+  if (shouldInspectRow(event)) handleInspect(entry, idx)
 }
 
-function handleInspect(entry) {
+function handleInspect(entry, idx = -1) {
+  const resolvedIdx = idx >= 0 ? idx : pagedAccessEntries.value.indexOf(entry)
   const serviceLabel = resolveServiceName(entry)
   if (props.manageDrawer) {
-    localDrawerEntry.value = entry
+    localDrawerIndex.value = resolvedIdx >= 0 ? resolvedIdx : 0
     localDrawerOpen.value = true
   } else {
     emit('inspect', {
       kind: 'access',
       entry,
+      index: resolvedIdx,
+      entries: pagedAccessEntries.value,
       serviceLabel,
-      agentName: detailAgentName.value
+      agentName: detailAgentName.value,
+      resolveServiceLabel: (item) => resolveServiceName(item)
     })
   }
 }

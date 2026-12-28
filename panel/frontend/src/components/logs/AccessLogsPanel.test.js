@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -11,6 +13,8 @@ import {
 import { setLocale } from '../../i18n'
 import { resetModalStack } from '../../composables/useModalStack'
 import { collectLeakedChinese } from '../../test/zeroLeak'
+
+const logsPanelCss = readFileSync(resolve(process.cwd(), 'src/components/logs/logsPanel.css'), 'utf8')
 
 const mockRouter = {
   push: vi.fn(() => Promise.resolve()),
@@ -314,5 +318,119 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
       'edge-2',
       expect.objectContaining({ service_id: '26' })
     )
+  })
+
+  it('supports prev/next buttons, keyboard navigation, and scroll reset in embedded manageDrawer mode, plus error toggle and readable path CSS', async () => {
+    expect(logsPanelCss).not.toMatch(/\.logs-target__main\s*\{[^}]*word-break:\s*break-all/)
+    expect(logsPanelCss).toMatch(/\.logs-target__main\s*\{[^}]*overflow-wrap:\s*break-word/)
+
+    fetchAgentAccessLogsMock.mockResolvedValue({
+      agent_id: 'local',
+      enabled: true,
+      entries: [
+        {
+          timestamp: '2026-12-16T09:00:00Z',
+          protocol: 'https',
+          service_id: 12,
+          method: 'GET',
+          host: 'emby.example.com',
+          path: '/System/Info/Public',
+          status: 200,
+          outcome: 'ok',
+          duration_ms: 12
+        },
+        {
+          timestamp: '2026-12-16T09:01:00Z',
+          protocol: 'https',
+          service_id: 12,
+          method: 'POST',
+          host: 'emby.example.com',
+          path: '/Items/PlaybackInfo/VeryLongSegmentName',
+          status: 502,
+          outcome: 'error',
+          duration_ms: 480,
+          error: 'upstream timeout'
+        },
+        {
+          timestamp: '2026-12-16T09:02:00Z',
+          protocol: 'https',
+          service_id: 12,
+          method: 'GET',
+          host: 'emby.example.com',
+          path: '/Users/Authenticate',
+          status: 200,
+          outcome: 'ok',
+          duration_ms: 25
+        }
+      ],
+      total: 3,
+      truncated: false
+    })
+
+    const service = {
+      id: 12,
+      kind: 'web',
+      name: 'Emby Media',
+      entry_agent_id: 'local',
+      nodes: [{ agent_id: 'local', name: 'Local Node', online: true }]
+    }
+
+    const wrapper = trackMount({
+      serviceId: 12,
+      service,
+      agentId: 'local',
+      embedded: true,
+      manageDrawer: true
+    })
+    await flushPromises()
+
+    // Open row 0 in embedded drawer
+    await wrapper.findAll('[data-testid="access-log-row"]')[0].trigger('click')
+    await nextTick()
+
+    const drawer = () => document.querySelector('[data-testid="log-detail-drawer"]')
+    const prevBtn = () => drawer().querySelector('[data-testid="log-detail-prev"]')
+    const nextBtn = () => drawer().querySelector('[data-testid="log-detail-next"]')
+    const pos = () => drawer().querySelector('[data-testid="log-detail-position"]')
+
+    expect(pos().textContent.trim()).toBe('1 / 3')
+    expect(prevBtn().disabled).toBe(true)
+    expect(nextBtn().disabled).toBe(false)
+
+    // Scroll body, click next -> resets scrollTop and shows entry 2
+    const body = drawer().querySelector('.drawer__body')
+    body.scrollTop = 160
+    nextBtn().click()
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('2 / 3')
+    expect(body.scrollTop).toBe(0)
+    expect(drawer().querySelector('[data-testid="log-detail-error"]').textContent).toContain('upstream timeout')
+
+    // Press J -> entry 3, next disabled
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('3 / 3')
+    expect(nextBtn().disabled).toBe(true)
+    expect(prevBtn().disabled).toBe(false)
+
+    // Press ArrowUp -> back to entry 2
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(pos().textContent.trim()).toBe('2 / 3')
+
+    drawer().querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+
+    // Error count toggle works in embedded mode too
+    const errBtn = () => wrapper.get('[data-testid="access-show-errors"]')
+    await errBtn().trigger('click')
+    await flushPromises()
+    expect(errBtn().attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(1)
+
+    await errBtn().trigger('click')
+    await flushPromises()
+    expect(errBtn().attributes('aria-pressed')).toBe('false')
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(3)
   })
 })

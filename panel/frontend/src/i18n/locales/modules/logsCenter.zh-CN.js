@@ -133,6 +133,16 @@ export default {
     copySummary: '复制摘要',
     copiedJson: '已复制 JSON',
     copiedSummary: '已复制摘要',
-    inspectHint: '点击查看完整详情'
+    inspectHint: '点击查看完整详情',
+    detailNavAria: '切换日志条目',
+    detailPrev: '上一条',
+    detailNext: '下一条',
+    detailPrevShortcut: '上一条 (↑ / K)',
+    detailNextShortcut: '下一条 (↓ / J)',
+    detailPosition: '第 {current} 条，共 {total} 条',
+    clearErrorsFilter: '点击取消仅看错误筛选',
+    filterErrorsOnly: '仅看错误',
+    filterWarningsOnly: '仅看警告',
+    clearLevelFilter: '点击取消级别筛选'
   }
 }

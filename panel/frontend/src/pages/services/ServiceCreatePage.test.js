@@ -178,7 +178,9 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     const core = wrapper.get('[data-testid="workbench-core-section"]')
     expect(core.findAll('.base-field__label').map((label) => label.text().replace('*', '').trim())).toEqual(['访问域名', '应用地址', '入口节点'])
     expect(core.find('[data-testid="workbench-kind-group"]').exists()).toBe(true)
-    for (const id of ['workbench-web-presets', 'wizard-service-name-input', 'workbench-cross-node-switch']) {
+    expect(core.find('[data-testid="workbench-web-presets"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="workbench-web-presets"]').isVisible()).toBe(true)
+    for (const id of ['wizard-service-name-input', 'workbench-cross-node-switch']) {
       expect(core.find(`[data-testid="${id}"]`).exists(), id).toBe(false)
       expect(wrapper.get(`[data-testid="${id}"]`).isVisible(), id).toBe(false)
     }
@@ -194,7 +196,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(hint.closest('p').style.display).toBe('')
 
     await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
-    for (const id of ['workbench-web-presets', 'wizard-service-name-input', 'workbench-cross-node-switch']) {
+    for (const id of ['wizard-service-name-input', 'workbench-cross-node-switch']) {
       expect(wrapper.get(`[data-testid="${id}"]`).isVisible(), id).toBe(true)
     }
   })
@@ -446,11 +448,12 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     const { wrapper } = await mountPage('/services/new?kind=port')
     expect(wrapper.get('[data-testid="wizard-kind-port"]').attributes('aria-checked')).toBe('true')
-    // No duplicate port template strip; quick ports available in single-port mode; listen_host hidden from first screen
+    // Quick ports exposed at top in no-template port create mode; listen_host and extra modes stay hidden
     expect(wrapper.find('[data-testid="workbench-web-presets"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="workbench-quick-ports"]').exists()).toBe(true)
     const core = wrapper.get('[data-testid="workbench-core-section"]')
-    expect(core.find('[data-testid="workbench-quick-ports"]').exists()).toBe(false)
+    expect(core.find('[data-testid="workbench-quick-ports"]').exists()).toBe(true)
+    expect(core.find('[data-testid="quick-port-portProxy"]').exists()).toBe(true)
     expect(core.find('[data-testid="wizard-port-mode-range"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="workbench-core-section"]').find('[data-testid="port-listen-host-input"]').exists()).toBe(false)
 
@@ -767,14 +770,14 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(toggle.text()).toContain('已配置 1 项')
   })
 
-  it('renders entry-first order (entry -> backend -> presets) and emits entry-first missing chips in web and port modes', async () => {
+  it('renders presets at top, entry-first order (entry -> backend) and emits entry-first missing chips in web and port modes', async () => {
     const { wrapper } = await mountPage()
 
     const presetsEl = wrapper.get('[data-testid="workbench-web-presets"]').element
     const webEntryEl = wrapper.get('[data-testid="service-web-entry-field"]').element
     const backendsEl = wrapper.get('[data-testid="service-backends-field"]').element
 
-    expect(backendsEl.compareDocumentPosition(presetsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(presetsEl.compareDocumentPosition(webEntryEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(webEntryEl.compareDocumentPosition(backendsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     const webMissingIds = wrapper.findAll('[data-testid^="composer-missing-"]').map((n) => n.attributes('data-testid'))
@@ -892,6 +895,73 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await portHostInput.trigger('blur')
     expect(portHostInput.element.value).toBe('2001:db8::1')
     expect(portNumInput.element.value).toBe('3306')
+  })
+
+  it('shows a live forwarding path summary that updates with inputs, relay nodes, proxy preset, and strips backend credentials', async () => {
+    const { wrapper } = await mountPage()
+    const pathEl = () => wrapper.get('[data-testid="workbench-path-summary"]').text()
+
+    expect(pathEl()).toContain('访问域名')
+    expect(pathEl()).toContain('Local Node')
+    expect(pathEl()).toContain('后端目标')
+
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('cinema.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://user:secret@192.168.1.20:8096/?token=abc')
+    expect(pathEl()).toContain('https://cinema.example.com')
+    expect(pathEl()).toContain('192.168.1.20:8096')
+    expect(pathEl()).not.toMatch(/secret|token=abc/)
+
+    // Cross-node Relay reflects in path summary
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
+    await pickNode(wrapper, 'wizard-service-agent-select', 'edge-1')
+    expect(pathEl()).toContain('Relay')
+    expect(pathEl()).toContain('Edge HK')
+
+    // Port mode with quick proxy preset
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    await wrapper.get('[data-testid="quick-port-portProxy"]').trigger('click')
+    expect(wrapper.get('[data-testid="quick-port-portProxy"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="wizard-proxy-no-backend"]').exists()).toBe(true)
+    expect(pathEl()).toContain('TCP :1080')
+    expect(pathEl()).toContain('动态代理出口')
+
+    // Clicking quick proxy preset again reverts to TCP forwarding
+    await wrapper.get('[data-testid="quick-port-portProxy"]').trigger('click')
+    expect(wrapper.get('[data-testid="quick-port-portProxy"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.find('[data-testid="wizard-proxy-no-backend"]').exists()).toBe(false)
+  })
+
+  it('supports Ctrl+S and Cmd+S submission in create mode and focuses first invalid/missing field on error', async () => {
+    const { wrapper } = await mountPage()
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+
+    // Ctrl+S while required fields are empty prevents default and focuses first missing field
+    const missingEvt = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
+    host.element.dispatchEvent(missingEvt)
+    await flushPromises()
+    expect(missingEvt.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(host.element)
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
+
+    // Invalid URL: Cmd+S focuses the invalid backend field
+    await host.setValue('app.example.com')
+    const backend = wrapper.get('[data-testid="web-backend-url-0"] input')
+    await backend.setValue('ftp://invalid-scheme')
+    const invalidEvt = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+    host.element.dispatchEvent(invalidEvt)
+    await flushPromises()
+    expect(invalidEvt.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(backend.element)
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
+
+    // Valid draft: Ctrl+S opens publish confirmation modal
+    await backend.setValue('http://192.168.1.20:8096')
+    const validEvt = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
+    host.element.dispatchEvent(validEvt)
+    await flushPromises()
+    expect(validEvt.defaultPrevented).toBe(true)
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).not.toBeNull()
   })
 })
 
