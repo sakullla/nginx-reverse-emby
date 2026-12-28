@@ -192,6 +192,7 @@ func (e *GenerationEvaluator) evaluate(ctx context.Context, ref *model.PolicyRef
 			payloadToFlush = response.Payload
 		}
 		duration := time.Since(started)
+		requestHost.flushSignals(ctx)
 		if typed {
 			check := pluginsdk.PolicyCheckResult{Outcome: pluginsdk.PolicyCheckAllow}
 			if requestHost.checkFailure != "" {
