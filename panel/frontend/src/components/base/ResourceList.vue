@@ -13,11 +13,11 @@
 </template>
 
 <script setup>
-// Single-level container for compact ResourceRow items: one soft surface,
-// rows separated by hairlines instead of individual bordered cards.
+// Container for compact ResourceRow items. It has no frame and no side
+// padding: rows line up with the page title and are split by hairlines.
 defineProps({
   ariaLabel: { type: String, default: '' },
-  // Drop the surface (e.g. inside a SectionCard or drawer).
+  // Kept for older call sites; every list is flush now.
   flush: { type: Boolean, default: false },
 })
 </script>
@@ -25,24 +25,6 @@ defineProps({
 <style scoped>
 .resource-list {
   min-width: 0;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
-  overflow: hidden;
-}
-
-.resource-list--flush {
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-/* Single-level rule: inside a SectionCard the list drops its own surface
-   and keeps hairlines between rows only. */
-:global(.section-block) .resource-list:not(.resource-list--flush) {
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
 }
 
 .resource-list__header {
@@ -50,7 +32,7 @@ defineProps({
   align-items: center;
   gap: var(--space-3);
   min-height: 2.375rem;
-  padding: 0 var(--space-4);
+  padding: 0;
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -68,7 +50,7 @@ defineProps({
 }
 
 .resource-list__footer {
-  padding: var(--space-2-5) var(--space-4);
+  padding: var(--space-2-5) 0;
   border-top: 1px solid var(--color-border-subtle);
 }
 </style>

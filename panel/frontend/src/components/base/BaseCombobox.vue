@@ -273,7 +273,7 @@ defineExpose({ focus: () => inputRef.value?.focus() })
   width: 100%;
   min-height: var(--control-height-md);
   padding: var(--space-2) 3.25rem var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);

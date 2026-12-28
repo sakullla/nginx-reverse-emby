@@ -155,7 +155,7 @@ input {
   min-height: var(--control-height-md);
   padding: var(--space-1-5) var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   background: var(--color-bg-surface);
   font-size: var(--text-base);
   line-height: 1.45;
@@ -184,7 +184,7 @@ input {
 }
 
 input:hover:not(:focus):not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 input:focus {

@@ -614,7 +614,8 @@ const baseMessages = {
       pill: '胶囊'
     },
     shadow: {
-      surface: '内容面',
+      surface: '内容面（无边界）',
+      tile: '可点选卡片',
       popover: '浮层',
       modal: '弹窗',
       focus: '焦点环'
@@ -626,8 +627,6 @@ const baseMessages = {
       danger: '失败',
       neutral: '已停用'
     },
-    infoTip: '后端地址是入口节点能访问到的地址，例如 http://127.0.0.1:8096。',
-    infoTipLabel: '后端地址说明',
     linkButton: '链接按钮',
     filterKind: '服务类型',
     filterSearch: '搜索名称、域名或后端',
@@ -635,9 +634,9 @@ const baseMessages = {
     chipNode: '节点：{name}',
     chipStatus: '状态：{status}',
     sectionCardTitle: '访问方式',
-    sectionCardDesc: '页面内容只用一层容器，内部分组使用浅色块。',
+    sectionCardDesc: '页面区块不画外框，由标题和间距分组。',
     nestedTitle: '分组示例',
-    nestedBody: '嵌套的分区不再画边框和阴影，只保留浅色底。',
+    nestedBody: '嵌套的分区不画边框、阴影和底色，只用一条细分隔线与上方内容隔开。',
     splitTitle: '发布摘要',
     splitCompact: '经本机直连 · 可以发布',
     splitCertValue: '自动申请 Let’s Encrypt 证书',

@@ -43,11 +43,49 @@ export const steps = [
         await capture('help-drawer')
         await closeDialog()
 
+        // Page notes that replaced the "i" icons next to page titles, and the
+        // full list of feature notes in the glossary tab.
+        await open('/logs', L('日志中心', 'Log Center'))
+        await page.locator('[data-testid="help-entry-btn"]').click()
+        await page.locator('[data-testid="help-page-notes"]').waitFor({ timeout: 5000 })
+        await capture('help-drawer-notes')
+        await page.locator('[data-testid="help-tab-glossary"]').click()
+        const note = page.locator('[data-testid="help-note-pkiArchive"]')
+        await note.locator('summary').click()
+        await note.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+        await capture('help-drawer-glossary-notes')
+        await closeDialog()
+        await open('/', L('概览', 'Overview'))
+
         if (desktop) {
           // Expanded domain-grouped sidebar with 5 plugin apps in their own section.
           await page.locator('#sidebar-group-network.nav-section__collapse--open').waitFor()
           await page.locator('#sidebar-group-pluginApps.nav-section__collapse--open').waitFor()
           await capture('sidebar-advanced')
+
+          // Open groups show their caret on hover and focus only; the search
+          // box keeps its position on list and detail pages.
+          const heading = page.locator('[data-nav-group-toggle="observe"]')
+          const caretOpacity = () => heading.locator('.nav-section__chevron').evaluate((el) => Number(getComputedStyle(el).opacity))
+          if (await caretOpacity() !== 0) throw new Error('sidebar caret is visible without hover')
+          await heading.hover()
+          await page.waitForTimeout(250)
+          if (await caretOpacity() !== 1) throw new Error('sidebar caret is missing on hover')
+          await heading.focus()
+          await page.keyboard.press('Enter')
+          await page.locator('#sidebar-group-observe:not(.nav-section__collapse--open)').waitFor({ state: 'attached', timeout: 3000 })
+          await page.mouse.move(700, 500)
+          await page.locator('[data-testid="topbar-search"]').focus()
+          await page.waitForTimeout(250)
+          if (await caretOpacity() !== 1) throw new Error('folded sidebar group lost its caret')
+          await heading.focus()
+          await page.keyboard.press('Enter')
+          await page.locator('#sidebar-group-observe.nav-section__collapse--open').waitFor()
+          const searchLeft = async () => Math.round((await page.locator('[data-testid="topbar-search"]').boundingBox()).x)
+          const listLeft = await searchLeft()
+          await open('/services/new', L('发布服务', 'Publish Service'))
+          if (await searchLeft() !== listLeft) throw new Error('top bar search moved between a list and a nested page')
+          await open('/', L('概览', 'Overview'))
 
           // Collapsed icon rail with the Plugin Apps flyout pinned open.
           await page.locator('.sidebar__collapse-btn').click()
@@ -76,9 +114,26 @@ export const steps = [
   {
     name: 'design-system',
     order: 120,
-    async run({ page, L, capture, open, closeDialog }) {
+    async run({ page, L, capture, open, closeDialog, openListMore, closeListMore }) {
       await open('/design-system', L('设计系统样张', 'Design System'))
       await capture('design-system')
+
+      // Shared list toolbar with the "More" menu, and an on-demand field hint.
+      const lists = page.locator('[data-ds-section="data"]')
+      await lists.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+      await openListMore(lists)
+      const box = await page.locator('[data-testid="list-more-panel"]').boundingBox()
+      const viewport = page.viewportSize()
+      if (box.x < 0 || box.y < 0 || box.x + box.width > viewport.width || box.y + box.height > viewport.height) {
+        throw new Error('the list "More" menu leaves the viewport')
+      }
+      await capture('design-system-list-more')
+      await closeListMore()
+      const hinted = page.locator('[data-ds-section="actions"] .base-field').filter({ has: page.locator('[data-testid="field-hint"]') }).first()
+      await hinted.locator('input').focus()
+      await page.keyboard.press('Escape')
+      await hinted.locator('[data-testid="field-hint"]').waitFor({ state: 'visible', timeout: 2000 })
+      await capture('design-system-field-hint')
       await page.locator('[data-testid="ds-open-drawer"]').click()
       await page.getByRole('dialog').waitFor()
       await capture('design-system-drawer')

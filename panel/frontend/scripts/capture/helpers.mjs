@@ -93,9 +93,32 @@ export function createHelpers({ page, theme, width, failures }) {
     await visibleMenu().first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {})
   }
 
-  // Enter bulk mode via the page toggle, select the first two rows, capture, then exit.
+  // The "More" menu at the end of a list toolbar (components/common/ListMoreMenu.vue).
+  const listMorePanel = () => page.locator('[data-testid="list-more-panel"]')
+
+  async function openListMore(scope = page) {
+    await scope.locator('[data-testid="list-more-trigger"]:visible').first().click()
+    await listMorePanel().waitFor({ timeout: 4000 })
+  }
+
+  async function closeListMore() {
+    await page.keyboard.press('Escape')
+    await listMorePanel().waitFor({ state: 'hidden', timeout: 2000 })
+  }
+
+  // Pick one entry: 'bulk', 'view-<value>', 'sort-<value>', 'order-<value>' or 'item-<id>'.
+  async function chooseListMore(entry, scope = page) {
+    await openListMore(scope)
+    await listMorePanel().locator(`[data-testid="list-more-${entry}"]`).click()
+    await listMorePanel().waitFor({ state: 'hidden', timeout: 2000 })
+  }
+
+  // Enter bulk mode, select the first two rows, capture, then exit. Pages with
+  // the "More" menu have no toggle of their own; pass '' as toggleTestId.
   async function captureBulk(name, toggleTestId, checkboxSelector) {
-    await page.locator(`[data-testid="${toggleTestId}"]`).click()
+    const toggle = toggleTestId ? page.locator(`[data-testid="${toggleTestId}"]:visible`) : null
+    if (toggle && await toggle.count()) await toggle.first().click()
+    else await chooseListMore('bulk')
     const boxes = page.locator(checkboxSelector)
     await boxes.first().waitFor({ timeout: 4000 })
     await boxes.nth(0).check()
@@ -178,6 +201,9 @@ export function createHelpers({ page, theme, width, failures }) {
     visibleMenu,
     openFirstMoreMenu,
     closeMenu,
+    openListMore,
+    closeListMore,
+    chooseListMore,
     captureBulk,
     closeDialog,
     setMockFlags,

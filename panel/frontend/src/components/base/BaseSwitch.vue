@@ -1,5 +1,5 @@
 <template>
-  <div class="base-switch" :class="[`base-switch--${size}`, { 'base-switch--disabled': disabled }]">
+  <div class="base-switch" :class="[`base-switch--${size}`, { 'base-switch--disabled': disabled, 'base-switch--hinted': hint }]">
     <button
       :id="switchId"
       type="button"
@@ -8,28 +8,32 @@
       :aria-checked="modelValue ? 'true' : 'false'"
       :aria-labelledby="label ? labelId : undefined"
       :aria-label="!label && ariaLabel ? ariaLabel : undefined"
-      :aria-describedby="description ? descriptionId : undefined"
+      :aria-describedby="[description && descriptionId, hint && hintId].filter(Boolean).join(' ') || undefined"
       :disabled="disabled"
       :data-state="modelValue ? 'on' : 'off'"
       @click="toggle"
     >
       <span class="base-switch__thumb" aria-hidden="true"></span>
     </button>
-    <div v-if="label || description" class="base-switch__text">
+    <div v-if="label || description || hint" class="base-switch__text">
       <span :id="labelId" class="base-switch__label" @click="toggle">{{ label }}</span>
       <span v-if="description" :id="descriptionId" class="base-switch__description">{{ description }}</span>
     </div>
+    <FieldHint v-if="hint" :id="hintId" class="base-switch__hint" :text="hint" />
   </div>
 </template>
 
 <script setup>
 import { useId } from 'vue'
+import FieldHint from './FieldHint.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   label: { type: String, default: '' },
   ariaLabel: { type: String, default: '' },
   description: { type: String, default: '' },
+  // Explanation shown under the switch only while it has focus (FieldHint).
+  hint: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
   size: {
     type: String,
@@ -45,6 +49,7 @@ const uid = useId()
 const switchId = props.id || `base-switch-${uid}`
 const labelId = `${switchId}-label`
 const descriptionId = `${switchId}-description`
+const hintId = `${switchId}-hint`
 
 function toggle() {
   if (props.disabled) return
@@ -120,6 +125,21 @@ function toggle() {
 .base-switch__control:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+/* The hint takes its own line under the control, aligned with the label. */
+.base-switch--hinted { flex-wrap: wrap; }
+.base-switch--hinted .base-switch__text { flex: 1; }
+
+.base-switch__hint {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  margin-top: calc(-1 * var(--space-2));
+  padding-left: calc(2.25rem + var(--space-2-5));
+}
+
+.base-switch--sm .base-switch__hint {
+  padding-left: calc(1.875rem + var(--space-2-5));
 }
 
 .base-switch__text {

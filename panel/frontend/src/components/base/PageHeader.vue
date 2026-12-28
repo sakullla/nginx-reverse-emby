@@ -19,8 +19,9 @@
 </template>
 
 <script setup>
-// Compact page header: title, an optional one-sentence description and the
-// primary actions. Longer explanations belong in an InfoTip or help link.
+// Compact page header: the title and the primary actions. Explanations
+// belong in the help drawer, not next to the title; the description, badge
+// and meta slots are for facts about the object itself (state, address).
 defineProps({
   title: { type: String, required: true },
   headingTag: { type: String, default: 'h1', validator: value => ['h1', 'h2', 'h3'].includes(value) },
@@ -62,16 +63,6 @@ defineProps({
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-}
-
-.page-header__title-row :deep(.info-tip__trigger) {
-  opacity: 0.48;
-}
-
-.page-header__title-row :deep(.info-tip__trigger:hover),
-.page-header__title-row :deep(.info-tip__trigger:focus-visible),
-.page-header__title-row :deep(.info-tip__trigger--open) {
-  opacity: 1;
 }
 
 .page-header__title {

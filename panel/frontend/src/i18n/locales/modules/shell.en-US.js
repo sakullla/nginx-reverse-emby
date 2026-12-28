@@ -75,6 +75,17 @@ export default {
       optional: 'Optional',
       learnMore: 'Learn more'
     },
+    // ListMoreMenu: the last control of a list toolbar.
+    listMore: {
+      label: 'More',
+      bulk: 'Bulk actions',
+      exitBulk: 'Exit bulk',
+      view: 'Layout',
+      sort: 'Sort by',
+      order: 'Order',
+      ascending: 'Ascending',
+      descending: 'Descending'
+    },
     pagination: {
       label: 'Pagination',
       count: '{count} item | {count} items',
@@ -184,7 +195,7 @@ export default {
     }
   },
   designSystem: {
-    intro: 'Neutral cool-grey tokens and components: near-white / near-black canvas, hairlines, one accent, and status colours used only for status. Switch the mode and accent, or compare light and dark side by side below, to check hierarchy, states and contrast.',
+    intro: 'Canvas and content share one colour. Headings, spacing and hairlines group the blocks, with one accent and status colours used only for status. Switch the mode and accent, or compare light and dark side by side below, to check hierarchy, states and contrast.',
     nestedBody: 'Nested sections drop their border, shadow and fill and are separated by a single hairline.',
     toneBorder: 'Border',
     swatchGroups: {
@@ -258,6 +269,7 @@ export default {
     switchHttps: 'Automatic HTTPS',
     switchHttpsHelp: 'Issue and renew certificates automatically and redirect HTTP to HTTPS.',
     switchHttp3: 'HTTP/3',
+    switchHttp3Hint: 'The entry node must allow UDP port 443.',
     switchDisabled: 'Locked option',
     calloutInfoTitle: 'Access path is chosen for you',
     calloutInfoBody: 'The entry connects directly when it can reach the backend; otherwise it relays automatically.',

@@ -262,7 +262,7 @@ const OPAQUE_BACKGROUNDS = [
 
 const EXPECTED = {
   light: {
-    '--color-bg-canvas': '#f8f9fb',
+    '--color-bg-canvas': '#ffffff',
     '--color-bg-sidebar': '#f3f4f7',
     '--color-bg-surface': '#ffffff',
     '--color-bg-surface-raised': '#ffffff',
@@ -290,10 +290,10 @@ const EXPECTED = {
   dark: {
     '--color-bg-canvas': '#12141a',
     '--color-bg-sidebar': '#161820',
-    '--color-bg-surface': '#1b1e27',
+    '--color-bg-surface': '#12141a',
     '--color-bg-surface-raised': '#222631',
     '--color-bg-sunken': '#0e1015',
-    '--color-bg-subtle': '#1f232d',
+    '--color-bg-subtle': '#1a1d26',
     '--color-bg-hover': '#262b37',
     '--color-bg-active': '#2e3443',
     '--color-sidebar-text': '#c7cedb',
@@ -320,6 +320,29 @@ describe('design tokens (themes.css)', () => {
     const map = tokens(scheme)
     for (const [token, value] of Object.entries(EXPECTED[scheme])) {
       expect(resolve(map, `var(${token})`).toLowerCase(), token).toBe(value)
+    }
+  })
+
+  it.each(SCHEMES)('%s content surfaces and the top bar share the canvas colour; only floating layers and tiles have an edge', (scheme) => {
+    const map = tokens(scheme)
+    const canvas = rgbOf(map, '--color-bg-canvas')
+    for (const token of ['--color-bg-surface', '--color-bg-chrome', '--color-bg-panel', '--color-bg-atmosphere']) {
+      expect(rgbOf(map, token), token).toEqual(canvas)
+    }
+    expect(rgbOf(map, '--color-bg-sidebar')).not.toEqual(canvas)
+    expect(map['--shadow-surface']).toBe('0 0 0 0 transparent')
+    expect(map['--shadow-surface-hover']).toBe('0 0 0 0 transparent')
+    expect(map['--shadow-tile']).toBe('0 0 0 1px var(--color-border-default)')
+    expect(map['--shadow-popover']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
+    expect(map['--shadow-modal-deep']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
+  })
+
+  it.each(SCHEMES)('%s controls and the keyboard focus ring stand out from the shared surface', (scheme) => {
+    const edge = (token) => tokenContrast(tokens(scheme), token, '--color-bg-surface')
+    expect(edge('--color-border-control')).toBeGreaterThan(edge('--color-border-default'))
+    expect(edge('--color-border-control')).toBeGreaterThanOrEqual(1.5)
+    for (const { id } of accents) {
+      expect(contrast(tokens(scheme, id), '--color-focus-ring', '--color-bg-surface'), id).toBeGreaterThanOrEqual(3)
     }
   })
 
@@ -443,8 +466,12 @@ describe('accent ids stay in sync', () => {
     for (const [legacy, { mode, accent }] of Object.entries(LEGACY_THEME_MAP)) {
       expect(html).toContain(`'${legacy}': ['${mode}', '${accent}']`)
     }
-    expect(html).toContain('<meta name="theme-color" content="#f8f9fb" media="(prefers-color-scheme: light)">')
-    expect(html).toContain('<meta name="theme-color" content="#12141a" media="(prefers-color-scheme: dark)">')
+    // First paint and browser chrome use the page canvas of each scheme.
+    for (const scheme of SCHEMES) {
+      const canvas = resolve(tokens(scheme), 'var(--color-bg-canvas)')
+      expect(html).toContain(`<meta name="theme-color" content="${canvas}" media="(prefers-color-scheme: ${scheme})">`)
+      expect(html).toContain(`:where(html[data-theme="${scheme}"]){background:${canvas}}`)
+    }
   })
 
   it('capture config maps retired ids the same way', async () => {

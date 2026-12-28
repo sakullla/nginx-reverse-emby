@@ -1,25 +1,20 @@
 <template>
   <header class="topbar" :class="{ 'topbar--compact': compact }">
-    <div class="topbar__left" :class="{ 'visually-hidden': !compact && !hasParentLink }">
-      <RouterLink v-if="compact" to="/" class="topbar__brand" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })">
-        <span class="topbar__logo"><BrandMark /></span>
-        <span class="topbar__name">{{ BRAND_NAME }}</span>
-      </RouterLink>
-      <nav v-else-if="crumbs.title" class="topbar__crumbs" :aria-label="t('nav.breadcrumbAria')">
-        <template v-for="(ancestor, idx) in crumbs.ancestors" :key="`${idx}-${ancestor.label}`">
-          <RouterLink
-            v-if="ancestor.to"
-            :to="ancestor.to"
-            class="topbar__crumb topbar__crumb--muted"
-          >{{ ancestor.label }}</RouterLink>
-          <span v-else class="topbar__crumb topbar__crumb--muted">{{ ancestor.label }}</span>
-          <span class="topbar__crumb-sep i-ph-caret-right" aria-hidden="true"></span>
-        </template>
-        <span class="topbar__crumb" aria-current="page">{{ crumbs.title }}</span>
-      </nav>
+    <RouterLink v-if="compact" to="/" class="topbar__brand" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })">
+      <span class="topbar__logo"><BrandMark /></span>
+      <span class="topbar__name">{{ BRAND_NAME }}</span>
+    </RouterLink>
+    <!-- Location for screen readers only. It holds no links: detail pages have
+         their own back button, and a hidden link would take invisible focus. -->
+    <div v-else-if="crumbs.title" class="topbar__crumbs visually-hidden" role="group" :aria-label="t('nav.breadcrumbAria')">
+      <template v-for="ancestor in crumbs.ancestors" :key="ancestor.label">
+        <span class="topbar__crumb topbar__crumb--muted">{{ ancestor.label }}</span>
+        <span aria-hidden="true"> / </span>
+      </template>
+      <span class="topbar__crumb" aria-current="page">{{ crumbs.title }}</span>
     </div>
 
-    <div class="topbar__actions" :class="{ 'topbar__actions--wide': !compact && !hasParentLink }">
+    <div class="topbar__actions">
       <button
         type="button"
         class="topbar__search"
@@ -255,8 +250,8 @@ const ROUTE_TITLE_KEYS = {
   'design-system': 'routes.designSystem'
 }
 
-// Keep search anchored on first-level pages. Only nested routes need a
-// visible path back to a parent list. Screen readers retain the full trail.
+// Where the current page sits in the navigation (announced, not shown). The
+// search box therefore keeps one position on list and detail pages.
 const crumbs = computed(() => {
   const ancestors = navBreadcrumbs(route.name, t)
   // The desktop brand lives in the Sidebar; a route without a title shows no crumbs.
@@ -270,7 +265,6 @@ const crumbs = computed(() => {
   const title = String(rawTitle || '').split(' · ')[0]
   return { ancestors, title }
 })
-const hasParentLink = computed(() => crumbs.value.ancestors.some(item => item.to))
 
 const helpOpen = ref(false)
 
@@ -426,7 +420,6 @@ async function handleLogout() {
   gap: var(--space-4);
   padding-inline: var(--content-gutter);
   background: var(--color-bg-chrome);
-  border-bottom: 1px solid var(--color-border-subtle);
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
@@ -439,12 +432,6 @@ async function handleLogout() {
   gap: var(--space-2);
   padding-top: env(safe-area-inset-top, 0px);
   padding-inline: max(var(--content-gutter), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
-}
-
-.topbar__left {
-  display: flex;
-  align-items: center;
-  min-width: 0;
 }
 
 .topbar__brand {
@@ -473,52 +460,21 @@ async function handleLogout() {
   white-space: nowrap;
 }
 
-.topbar__crumbs {
+.topbar__actions {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
-  font-size: var(--text-sm);
 }
 
-.topbar__crumb {
-  color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-decoration: none;
-}
-
-.topbar__crumb--muted {
-  color: var(--color-text-tertiary);
-  font-weight: var(--font-medium);
-}
-
-a.topbar__crumb--muted:hover {
-  color: var(--color-text-primary);
-}
-
-.topbar__crumb-sep {
-  width: 0.875rem;
-  height: 0.875rem;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-
-.topbar__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  flex-shrink: 0;
-}
-
-.topbar__actions--wide {
-  flex: 1;
-}
-
-.topbar__actions--wide .topbar__search {
+/* Desktop: search is pinned to the left edge of every page. */
+.topbar:not(.topbar--compact) .topbar__search {
   margin-right: auto;
+}
+
+.topbar--compact .topbar__actions {
+  justify-content: flex-end;
 }
 
 .topbar__search {
@@ -735,7 +691,7 @@ a.topbar__crumb--muted:hover {
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  background: var(--color-segment-bg, var(--color-bg-subtle));
 }
 
 .topbar__segment-item {

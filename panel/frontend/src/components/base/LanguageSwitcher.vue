@@ -40,7 +40,7 @@ const { locale, localeOptions, setLocale, t } = useI18n()
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   background: var(--color-bg-surface);
   height: var(--control-height-icon);
   box-sizing: border-box;

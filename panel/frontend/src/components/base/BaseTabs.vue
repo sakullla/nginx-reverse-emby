@@ -288,6 +288,8 @@ function handleKeydown(event, currentIndex) {
     position: sticky;
     top: calc(-1 * var(--content-inset-top, 0px));
     z-index: 6;
+    /* Cover the row fills that bleed past the content edge while scrolling. */
+    box-shadow: -0.5rem 0 0 var(--color-bg-canvas), 0.5rem 0 0 var(--color-bg-canvas);
   }
 }
 

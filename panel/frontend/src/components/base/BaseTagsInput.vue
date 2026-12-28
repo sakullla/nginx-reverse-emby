@@ -154,7 +154,7 @@ function focusInput() {
   gap: var(--space-1-5);
   min-height: var(--control-height-md);
   padding: var(--space-1) var(--space-2-5);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   cursor: text;

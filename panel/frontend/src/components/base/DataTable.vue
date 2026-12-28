@@ -205,17 +205,6 @@ function onRowClick(row, event) {
 .data-table {
   width: 100%;
   overflow-x: auto;
-  border: 0;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
-}
-
-/* Single-level rule: inside a SectionCard the table drops its own surface. */
-:global(.section-block) .data-table {
-  background: transparent;
-  box-shadow: none;
-  border-radius: 0;
 }
 
 .data-table__table {
@@ -226,7 +215,7 @@ function onRowClick(row, event) {
 
 .data-table__table th {
   height: 2.375rem;
-  padding: 0 var(--space-3-5);
+  padding: 0 var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
   background: transparent;
   color: var(--color-text-muted);
@@ -238,11 +227,15 @@ function onRowClick(row, event) {
 
 .data-table__table td {
   height: 2.875rem;
-  padding: var(--space-2-5) var(--space-3-5);
+  padding: var(--space-2-5) var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
   vertical-align: middle;
 }
+
+/* First and last columns line up with the page title and actions. */
+.data-table__table :is(th, td):first-child { padding-left: 0; }
+.data-table__table :is(th, td):last-child { padding-right: 0; }
 
 .data-table--dense .data-table__table td {
   height: 2.25rem;
@@ -356,14 +349,9 @@ function onRowClick(row, event) {
   .data-table__hide-md { display: none; }
 }
 
-/* Narrow screens: rows fold into cards with inline labels. */
+/* Narrow screens: rows fold into labelled blocks split by hairlines. */
 @media (max-width: 720px) {
-  .data-table--stack,
-  :global(.section-block) .data-table--stack {
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
+  .data-table--stack {
     overflow: visible;
   }
 
@@ -383,12 +371,11 @@ function onRowClick(row, event) {
   .data-table--stack .data-table__table tbody tr {
     display: grid;
     gap: var(--space-1-5);
-    margin-bottom: var(--space-2);
-    padding: var(--space-3);
-    border: 0;
-    border-radius: var(--radius-card);
-    background: var(--color-bg-surface);
-    box-shadow: var(--shadow-surface);
+    padding: var(--space-3) 0;
+  }
+
+  .data-table--stack .data-table__table tbody tr + tr {
+    border-top: 1px solid var(--color-border-subtle);
   }
 
   .data-table--stack .data-table__table td {
@@ -416,13 +403,6 @@ function onRowClick(row, event) {
   .data-table--stack .data-table__actions {
     width: auto;
     justify-content: flex-end !important;
-  }
-
-  .data-table--stack .data-table__empty {
-    border: 0;
-    border-radius: var(--radius-card);
-    background: var(--color-bg-surface);
-    box-shadow: var(--shadow-surface);
   }
 }
 </style>

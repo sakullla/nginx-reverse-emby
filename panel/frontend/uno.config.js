@@ -36,6 +36,7 @@ export default defineConfig({
       hover: 'var(--color-bg-hover)',
       active: 'var(--color-bg-active)',
       default: 'var(--color-border-default)',
+      control: 'var(--color-border-control)',
       hairline: 'var(--color-border-subtle)',
       strong: 'var(--color-border-strong)',
       success: 'var(--color-success)',
@@ -63,7 +64,6 @@ export default defineConfig({
   shortcuts: {
     // Buttons are defined once in styles/utilities.css; no shape shortcuts here
     // so the stylesheet stays the single source of truth.
-    'card': 'bg-surface rounded-card border border-hairline',
-    'input-base': 'w-full px-3 py-2 rounded-lg bg-surface border border-default shadow-none text-sm outline-none focus:border-primary transition-all duration-150'
+    'input-base': 'w-full px-3 py-2 rounded-lg bg-surface border border-control shadow-none text-sm outline-none focus:border-primary transition-all duration-150'
   }
 })

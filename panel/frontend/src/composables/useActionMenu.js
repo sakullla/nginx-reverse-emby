@@ -1,8 +1,14 @@
 import { nextTick, ref, watch } from 'vue'
 import { getViewportBounds } from './useOverlayViewport'
 
+const ITEM_SELECTOR = ['menuitem', 'menuitemradio', 'menuitemcheckbox']
+  .map((role) => `[role="${role}"]:not(:disabled)`)
+  .join(', ')
+
 // The compact row menu stays in its row, while table menus escape clipping
 // through Teleport. Both use the same keyboard and viewport behavior.
+// Single choices (menuitemradio) and toggles (menuitemcheckbox) take part in
+// arrow-key navigation like plain items.
 export function useActionMenu({ root, trigger, panel, props, emit, teleported = false }) {
   const open = ref(false)
   const panelStyle = ref()
@@ -49,7 +55,7 @@ export function useActionMenu({ root, trigger, panel, props, emit, teleported = 
   }
 
   function enabledItems() {
-    return Array.from(panel.value?.querySelectorAll('[role="menuitem"]:not(:disabled)') || [])
+    return Array.from(panel.value?.querySelectorAll(ITEM_SELECTOR) || [])
   }
 
   function focusAt(index) {

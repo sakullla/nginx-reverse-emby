@@ -75,6 +75,17 @@ export default {
       optional: '可选',
       learnMore: '了解更多'
     },
+    // ListMoreMenu: the last control of a list toolbar.
+    listMore: {
+      label: '更多',
+      bulk: '批量操作',
+      exitBulk: '退出批量',
+      view: '显示方式',
+      sort: '排序',
+      order: '顺序',
+      ascending: '升序',
+      descending: '降序'
+    },
     pagination: {
       label: '分页',
       count: '共 {count} 条',
@@ -184,7 +195,7 @@ export default {
     }
   },
   designSystem: {
-    intro: '中性冷灰的令牌与组件：近白/近黑底色、细分隔线、单一强调色，状态色只表达状态。切换外观模式和强调色，或对照下方的明暗并排预览，检查层次、状态与对比度。',
+    intro: '画布与内容面同色，区块靠标题、间距和细分隔线分组，只有一种强调色，状态色只表达状态。切换外观模式和强调色，或对照下方的明暗并排预览，检查层次、状态与对比度。',
     nestedBody: '嵌套的分区不画边框、阴影和底色，只用一条细分隔线与上方内容隔开。',
     toneBorder: '描边',
     swatchGroups: {
@@ -258,6 +269,7 @@ export default {
     switchHttps: '自动 HTTPS',
     switchHttpsHelp: '自动申请并续期证书，HTTP 访问跳转到 HTTPS。',
     switchHttp3: 'HTTP/3',
+    switchHttp3Hint: '入口节点需要放行 UDP 443 端口。',
     switchDisabled: '已锁定的选项',
     calloutInfoTitle: '自动选择访问路径',
     calloutInfoBody: '入口节点能直接访问后端时直连，否则自动通过 Relay 中继。',

@@ -120,14 +120,14 @@
 .btn--secondary {
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
-  border-color: var(--color-border-default);
+  border-color: var(--color-border-control);
   box-shadow: none;
 }
 
 .btn-secondary:hover:not(:disabled),
 .btn--secondary:hover:not(:disabled) {
   background: var(--color-bg-hover);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
   color: var(--color-text-primary);
 }
 
@@ -346,7 +346,7 @@
   width: 100%;
   min-height: var(--control-height-md);
   padding: 0 var(--space-2) 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   box-shadow: none;
@@ -355,7 +355,7 @@
 }
 
 .search-field:hover {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 .search-field:focus-within {
@@ -425,7 +425,7 @@
   padding: var(--space-2-5) var(--space-4);
   padding-right: var(--space-8);
   border-radius: var(--radius-control);
-  border: var(--border-width-thick) solid var(--color-border-default);
+  border: var(--border-width-thick) solid var(--color-border-control);
   background: var(--color-bg-surface);
   box-shadow: none;
   font-size: var(--text-sm);
@@ -469,7 +469,7 @@
     width: 36px;
     height: 36px;
     border-radius: var(--radius-md);
-    border: var(--border-width-thick) solid var(--color-border-default);
+    border: var(--border-width-thick) solid var(--color-border-control);
     background: var(--color-bg-surface);
     cursor: pointer;
     display: flex;
@@ -571,10 +571,6 @@
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  border: 0;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
 }
 
 .plugin-catalog-table {
@@ -977,7 +973,7 @@
   min-height: var(--control-height-md);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
-  border: var(--border-width-thick) solid var(--color-border-default);
+  border: var(--border-width-thick) solid var(--color-border-control);
   background: var(--color-bg-surface);
   box-shadow: none;
   font-size: var(--text-sm);
@@ -990,7 +986,7 @@
 }
 
 .input-base:hover:not(:focus) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 .input-base:focus {

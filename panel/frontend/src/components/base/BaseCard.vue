@@ -18,6 +18,8 @@
 </template>
 
 <script setup>
+// Plain titled block. Like SectionCard it draws no frame; `hover` and
+// `glass` are accepted for older call sites and have no visual effect.
 defineProps({
   title: {
     type: String,
@@ -41,26 +43,12 @@ defineProps({
 
 <style scoped>
 .card {
-  background: var(--color-bg-panel, var(--color-bg-surface));
-  border-radius: var(--radius-card);
-  padding: var(--space-6);
-  box-shadow: var(--shadow-surface);
-  transition: box-shadow var(--duration-normal) var(--ease-default);
+  padding-block: var(--space-2);
   position: relative;
 }
 
-.card--pad-none { padding: 0; }
-.card--pad-sm { padding: var(--space-4); }
-.card--pad-lg { padding: var(--space-7); }
-
-/* Hover is a quiet shadow lift, never a jump. */
-.card-hover:hover {
-  box-shadow: var(--shadow-surface-hover);
-}
-
-.card-glass {
-  background: var(--color-bg-surface);
-}
+.card--pad-none { padding-block: 0; }
+.card--pad-lg { padding-block: var(--space-4); }
 
 .card-header {
   display: flex;

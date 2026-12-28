@@ -210,7 +210,7 @@ watch([() => props.page, totalPages], () => resetJump())
 .list-pagination .list-pagination__btn,
 .list-pagination input {
   background: var(--color-bg-surface);
-  border-color: var(--color-border-subtle);
+  border-color: var(--color-border-control);
 }
 
 .list-pagination input {

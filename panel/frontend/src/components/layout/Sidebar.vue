@@ -591,8 +591,7 @@ watch([() => route.path, collapsed], async () => {
   color: var(--color-sidebar-muted);
   font: inherit;
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  letter-spacing: 0.025em;
+  font-weight: var(--font-normal);
   text-align: left;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-default);
@@ -637,11 +636,19 @@ watch([() => route.path, collapsed], async () => {
   height: 0.875rem;
   flex-shrink: 0;
   transform: rotate(-90deg);
-  transition: transform var(--duration-normal) var(--ease-default);
+  transition: transform var(--duration-normal) var(--ease-default), opacity var(--duration-fast) var(--ease-default);
 }
 
+/* An open group shows its caret only while the heading is hovered or
+   focused. A folded group keeps it, so hidden entries stay discoverable. */
 .nav-section__chevron--open {
   transform: none;
+  opacity: 0;
+}
+
+.nav-section__header:hover .nav-section__chevron--open,
+.nav-section__header:focus-visible .nav-section__chevron--open {
+  opacity: 1;
 }
 
 .nav-section__collapse {

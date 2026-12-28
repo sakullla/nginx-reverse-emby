@@ -434,7 +434,7 @@ watch(open, (visible, _, onCleanup) => {
   min-height: var(--control-height-md, 36px);
   padding: var(--space-1-5) var(--space-2-5) var(--space-1-5) var(--space-3);
   border-radius: var(--radius-md);
-  border: var(--border-width-thick) solid var(--color-border-default);
+  border: var(--border-width-thick) solid var(--color-border-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -454,7 +454,7 @@ watch(open, (visible, _, onCleanup) => {
 }
 
 .base-select__trigger:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 .base-select__trigger:focus-visible,

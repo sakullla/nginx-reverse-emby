@@ -83,6 +83,7 @@ function onKey(e) {
 </script>
 
 <style scoped>
+/* Selectable tile: the one place on a page that keeps a hairline edge. */
 .base-list-card {
   position: relative;
   background: var(--color-bg-surface);
@@ -92,7 +93,7 @@ function onKey(e) {
   flex-direction: column;
   gap: var(--space-2-5);
   overflow: hidden;
-  box-shadow: var(--shadow-surface);
+  box-shadow: var(--shadow-tile);
   transition: box-shadow var(--duration-normal) var(--ease-default);
 }
 
@@ -101,12 +102,12 @@ function onKey(e) {
 }
 
 .base-list-card--clickable:hover {
-  box-shadow: var(--shadow-surface-hover);
+  box-shadow: var(--shadow-tile-hover);
 }
 
 .base-list-card--clickable:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-surface), var(--shadow-focus);
+  box-shadow: var(--shadow-focus);
 }
 
 .base-list-card--disabled {

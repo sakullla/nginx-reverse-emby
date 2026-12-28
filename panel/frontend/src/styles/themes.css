@@ -1,8 +1,8 @@
 /* =============================================
-   Panel colours and spacing. Minimalist cool-grey neutral surfaces surround
-   the working area. Both light and dark schemes use harmonious neutral
-   sidebars (soft light grey in light mode, calm charcoal in dark mode),
-   with restrained active fills and a thin accent indicator.
+   Panel colours and spacing. The page canvas and the content surface are one
+   colour in each scheme: blocks are grouped by headings, spacing and
+   hairlines, never by an outer frame. Only the sidebar (soft light grey /
+   calm charcoal), floating layers and selectable tiles stand apart.
 
    Two schemes (light / dark) are written to <html data-theme>; the accent is
    written to <html data-accent>. Accents: blue (default), violet, green,
@@ -42,8 +42,8 @@
   --space-16: 4rem;
   --space-20: 5rem;
 
-  /* Page rhythm: generous vertical breathing space between page blocks */
-  --page-gap: var(--space-6);
+  /* Page rhythm: spacing alone separates page blocks */
+  --page-gap: var(--space-8);
   --page-gap-lg: var(--space-10);
 
   /* Control heights */
@@ -133,7 +133,7 @@
   --border-width-thick: 1px;
   --focus-outline-width: 2px;
 
-  /* Shadows — flattened Linear / Stripe hairline hierarchy */
+  /* Shadows — depth is reserved for floating layers */
   --shadow-color: 18 24 38;
   --shadow-alpha-xs: 0.025;
   --shadow-alpha-sm: 0.04;
@@ -162,14 +162,14 @@
     0 18px 40px -12px rgb(var(--shadow-color) / var(--shadow-alpha-xl)),
     0 6px 16px -6px rgb(var(--shadow-color) / var(--shadow-alpha-xl-2));
   --shadow-2xl: 0 24px 52px -16px rgb(var(--shadow-color) / var(--shadow-alpha-2xl));
-  /* Flat hairline outline + whisper-soft depth for primary work surfaces. */
-  --shadow-surface:
-    0 0 0 1px var(--color-border-subtle),
-    0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-xs));
-  --shadow-surface-hover:
-    0 0 0 1px var(--color-border-default),
-    0 2px 6px -2px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
-  --shadow-card: var(--shadow-surface);
+  /* Content blocks draw no outline and no depth. The value is an invisible
+     shadow instead of `none` so it can still be combined with a focus ring. */
+  --shadow-surface: 0 0 0 0 transparent;
+  --shadow-surface-hover: 0 0 0 0 transparent;
+  /* Hairline edge for tiles that are clickable as a whole (grid cards). */
+  --shadow-tile: 0 0 0 1px var(--color-border-default);
+  --shadow-tile-hover: 0 0 0 1px var(--color-border-strong);
+  --shadow-card: var(--shadow-tile);
   --shadow-popover:
     0 0 0 1px var(--color-border-default),
     0 10px 24px -8px rgb(var(--shadow-color) / var(--shadow-alpha-lg)),
@@ -199,7 +199,7 @@
   --status-dot-size: 8px;
 
   /* Identity tokens — schemes below declare sidebar tokens per mode */
-  --color-bg-chrome: var(--color-bg-surface);
+  --color-bg-chrome: var(--color-bg-canvas);
   --color-bg-panel: var(--color-bg-surface);
   --color-bg-elevated: var(--color-bg-surface-raised);
   --color-bg-atmosphere: var(--color-bg-canvas);
@@ -256,6 +256,11 @@
   --color-info-soft: var(--color-info-subtle);
   --color-info-text: var(--color-info);
 
+  /* Edge of inputs, selects and secondary buttons. Clearer than the
+     hairlines because these controls share the page colour. */
+  --color-border-control: var(--color-border-strong);
+  --color-border-control-hover: color-mix(in srgb, var(--color-text-muted) 72%, var(--color-bg-surface));
+
   /* Semantic aliases kept for older call sites */
   --color-border-muted: var(--color-border-subtle);
   --color-danger-muted: var(--color-danger-subtle);
@@ -273,7 +278,7 @@
   --color-text-muted: #616b7f;
   --color-text-inverse: #ffffff;
 
-  --color-bg-canvas: #f8f9fb;
+  --color-bg-canvas: #ffffff;
   --color-bg-sidebar: #f3f4f7;
   --color-bg-surface: #ffffff;
   --color-bg-surface-raised: #ffffff;
@@ -281,8 +286,9 @@
   --color-bg-subtle: #f4f6f9;
   --color-bg-hover: #eceff4;
   --color-bg-active: #e4e8f0;
+  --color-segment-bg: var(--color-bg-sunken);
   --color-segment-active-bg: var(--color-bg-surface);
-  --color-segment-active-border: var(--color-border-subtle);
+  --color-segment-active-border: var(--color-border-strong);
 
   --color-sidebar-text: #3a4150;
   --color-sidebar-muted: #586174;
@@ -345,7 +351,6 @@
   --color-primary-300: rgba(51, 88, 212, 0.36);
   --color-border-focus: rgba(51, 88, 212, 0.48);
 
-  --color-bg-chrome: #ffffff;
   --color-bg-atmosphere: var(--color-bg-canvas);
   --color-overlay: rgb(16 20 29 / 0.34);
   --color-button-bg: var(--color-primary);
@@ -366,14 +371,15 @@
 
   --color-bg-canvas: #12141a;
   --color-bg-sidebar: #161820;
-  --color-bg-surface: #1b1e27;
+  --color-bg-surface: #12141a;
   --color-bg-surface-raised: #222631;
   --color-bg-sunken: #0e1015;
-  --color-bg-subtle: #1f232d;
+  --color-bg-subtle: #1a1d26;
   --color-bg-hover: #262b37;
   --color-bg-active: #2e3443;
+  --color-segment-bg: var(--color-bg-subtle);
   --color-segment-active-bg: var(--color-bg-active);
-  --color-segment-active-border: var(--color-border-default);
+  --color-segment-active-border: var(--color-border-strong);
 
   --color-sidebar-text: #c7cedb;
   --color-sidebar-muted: #949eb3;
@@ -449,7 +455,6 @@
   --color-primary-300: rgba(132, 169, 255, 0.44);
   --color-border-focus: rgba(132, 169, 255, 0.54);
 
-  --color-bg-chrome: #1b1e27;
   --color-bg-atmosphere: var(--color-bg-canvas);
   --color-overlay: rgb(4 6 12 / 0.68);
   --color-button-bg: var(--color-primary);

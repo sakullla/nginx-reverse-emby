@@ -63,28 +63,12 @@ const resolvedLabel = computed(() => {
   flex-direction: column;
 }
 
-/* Row variant — resembles a list table wrapped in a surface card */
-.skeleton-list--rows {
-  background: var(--color-bg-surface);
-  border: 0;
-  box-shadow: var(--shadow-surface);
-  border-radius: var(--radius-card);
-  overflow: hidden;
-}
-
-/* Single-level rule (same as ResourceList): inside a SectionCard the
-   placeholder drops its own surface and keeps a hairline frame only. */
-:global(.section-block) .skeleton-list--rows {
-  border-radius: var(--radius-lg);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
-}
-
+/* Row variant — mirrors ResourceList: no frame, rows split by hairlines */
 .skeleton-list--rows .skeleton-list__item {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) 0;
   border-bottom: var(--border-width-thin) solid var(--color-border-subtle);
   animation: fadeInUp var(--duration-normal) var(--ease-default) both;
 }
@@ -140,11 +124,7 @@ const resolvedLabel = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5) var(--space-5);
-  background: var(--color-bg-surface);
-  border: 0;
-  box-shadow: var(--shadow-surface);
-  border-radius: var(--radius-card);
+  padding: var(--space-4) 0 var(--space-5);
   animation: fadeInUp var(--duration-normal) var(--ease-default) both;
 }
 

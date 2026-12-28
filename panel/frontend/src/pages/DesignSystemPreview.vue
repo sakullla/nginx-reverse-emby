@@ -191,7 +191,7 @@
       <div class="ds-grid">
         <BaseField
           :label="t('designSystem.fieldBackend')"
-          :description="t('designSystem.fieldBackendHelp')"
+          :hint="t('designSystem.fieldBackendHelp')"
           learn-more-href="https://sakullla.github.io/nginx-reverse-emby/"
           required
         >
@@ -217,12 +217,6 @@
           <BaseSegmented v-model="protocol" :options="protocolOptions" :aria-label="t('designSystem.fieldProtocol')" block />
         </BaseField>
         <div class="ds-inline-help">
-          <span>{{ t('designSystem.fieldBackend') }}</span>
-          <InfoTip
-            :content="t('designSystem.infoTip')"
-            :label="t('designSystem.infoTipLabel')"
-            learn-more-href="https://sakullla.github.io/nginx-reverse-emby/"
-          />
           <BaseTooltip :content="t('designSystem.tooltip')">
             <BaseButton variant="ghost" size="sm">{{ t('designSystem.hoverMe') }}</BaseButton>
           </BaseTooltip>
@@ -231,7 +225,7 @@
 
       <div class="ds-row ds-row--switches">
         <BaseSwitch v-model="https" :label="t('designSystem.switchHttps')" :description="t('designSystem.switchHttpsHelp')" />
-        <BaseSwitch v-model="http3" :label="t('designSystem.switchHttp3')" size="sm" />
+        <BaseSwitch v-model="http3" :label="t('designSystem.switchHttp3')" :hint="t('designSystem.switchHttp3Hint')" size="sm" />
         <span class="ds-force-focus ds-force-focus--switch"><BaseSwitch :model-value="true" :label="t('designSystem.states.focus')" size="sm" /></span>
         <BaseSwitch :model-value="false" :label="t('designSystem.switchDisabled')" disabled />
       </div>
@@ -288,16 +282,33 @@
             <BaseSelect v-model="filterStatus" :options="filterStatusOptions" :aria-label="t('designSystem.colStatus')" :teleport="false" />
           </BaseField>
         </template>
+        <template #more>
+          <ListMoreMenu
+            can-bulk
+            :bulk-mode="bulkMode"
+            v-model:view="listView"
+            v-model:sort="listSort"
+            :sort-options="listSortOptions"
+            @toggle-bulk="bulkMode = !bulkMode"
+          />
+        </template>
       </FilterToolbar>
 
-      <ResourceList :aria-label="t('designSystem.tableAria')" class="ds-list">
+      <div v-if="listView === 'card'" class="ds-tiles">
+        <BaseListCard v-for="service in filteredServices" :key="service.id" :title="service.name" as="div">
+          <template #header-left><StatusPill :status="service.status" size="sm" /></template>
+          <template #header-right><BaseMenu variant="icon" :aria-label="t('common.moreActions')" :items="menuItems" /></template>
+          <span class="ds-meta">{{ service.entry }}</span>
+        </BaseListCard>
+      </div>
+      <ResourceList v-else :aria-label="t('designSystem.tableAria')" class="ds-list">
         <ResourceRow
           v-for="service in filteredServices"
           :key="service.id"
           :title="service.name"
           :subtitle="service.entry"
           :status="service.status"
-          selectable
+          :selectable="bulkMode"
           :selected="selectedRows.includes(service.id)"
           :muted="service.status === 'disabled'"
           clickable
@@ -435,7 +446,7 @@
 </template>
 
 <script setup>
-// Development-only gallery for the v4 "neutral cool grey" design system
+// Development-only gallery for the frameless neutral design system
 // (route /design-system): every token, component state and shared building
 // block, switchable between light/dark and the four accents (blue, violet,
 // green, orange), plus a side-by-side light/dark comparison.
@@ -444,9 +455,11 @@ import {
   BaseBadge, BaseButton, BaseCallout, BaseCombobox, BaseDrawer, BaseField, BaseInput,
   BaseKeyValue, BaseMenu, BaseModal, BaseSegmented, BaseSelect, BaseSkeleton, BaseSwitch,
   BaseTabs, BaseTooltip, CopyField, DataTable, EmptyIllustration, EmptyState, ErrorState,
-  FilterToolbar, InfoTip, PageHeader, ResourceList, ResourceRow, SectionCard, SkeletonList,
+  FilterToolbar, PageHeader, ResourceList, ResourceRow, SectionCard, SkeletonList,
   SplitLayout, StatusPill,
 } from '../components/base'
+import BaseListCard from '../components/base/BaseListCard.vue'
+import ListMoreMenu from '../components/common/ListMoreMenu.vue'
 import { accents, themes, useOptionalTheme } from '../context/ThemeContext'
 import { useI18n } from '../i18n'
 
@@ -509,6 +522,7 @@ const radii = computed(() => [
 
 const shadows = computed(() => [
   { token: '--shadow-surface', label: t('designSystem.shadow.surface') },
+  { token: '--shadow-tile', label: t('designSystem.shadow.tile') },
   { token: '--shadow-popover', label: t('designSystem.shadow.popover') },
   { token: '--shadow-modal-deep', label: t('designSystem.shadow.modal') },
   { token: '--shadow-focus', label: t('designSystem.shadow.focus') },
@@ -597,13 +611,21 @@ const chips = computed(() => [
   filterNode.value ? { key: 'node', label: t('designSystem.chipNode', { name: filterNode.value }) } : null,
   filterStatus.value ? { key: 'status', label: t('designSystem.chipStatus', { status: t(`ui.status.${filterStatus.value}`) }) } : null,
 ].filter(Boolean))
+const bulkMode = ref(false)
+const listView = ref('list')
+const listSort = ref('id')
+const listSortOptions = computed(() => [
+  { value: 'id', label: 'ID' },
+  { value: 'name', label: t('designSystem.colName') },
+  { value: 'status', label: t('designSystem.colStatus') },
+])
 const filteredServices = computed(() => services.value.filter((item) => {
   if (kind.value !== 'all' && item.kind !== kind.value) return false
   if (filterNode.value && item.node !== filterNode.value) return false
   if (filterStatus.value && item.status !== filterStatus.value) return false
   const q = query.value.trim().toLowerCase()
   return !q || [item.name, item.entry, item.backend].some((value) => value.toLowerCase().includes(q))
-}))
+}).sort((a, b) => (listSort.value === 'id' ? a.id - b.id : String(a[listSort.value]).localeCompare(String(b[listSort.value])))))
 function removeChip(key) {
   if (key === 'node') filterNode.value = ''
   if (key === 'status') filterStatus.value = ''
@@ -915,7 +937,7 @@ const modalOpen = ref(false)
   padding: var(--space-4);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
+  box-shadow: var(--shadow-tile);
 }
 
 .ds-compare__head {
@@ -1036,6 +1058,12 @@ const modalOpen = ref(false)
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.ds-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  gap: var(--space-4);
 }
 
 .ds-list {

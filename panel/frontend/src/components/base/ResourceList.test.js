@@ -3,6 +3,9 @@ import { mount } from '@vue/test-utils'
 import { parse } from '@vue/compiler-sfc'
 import ResourceList from './ResourceList.vue'
 import ResourceRow from './ResourceRow.vue'
+import SkeletonList from './SkeletonList.vue'
+import resourceListSource from './ResourceList.vue?raw'
+import skeletonListSource from './SkeletonList.vue?raw'
 import resourceRowSource from './ResourceRow.vue?raw'
 
 let wrapper
@@ -127,6 +130,21 @@ describe('ResourceList / ResourceRow', () => {
     const row = wrapper.get('[data-testid="row-5"]')
     expect(row.classes()).toEqual(expect.arrayContaining(['resource-row--muted', 'resource-row--has-leading', 'resource-row--selectable']))
     expect(row.find('.resource-row__leading').attributes('aria-hidden')).toBe('true')
+  })
+
+  it('draws no frame or side padding around rows and their loading placeholder', () => {
+    const styles = (source) => parse(source).descriptor.styles.map((style) => style.content).join('\n')
+    const list = styles(resourceListSource)
+    expect(list).not.toMatch(/box-shadow|border-radius|background|overflow/)
+    expect(list).toMatch(/\.resource-list__header \{[^}]*padding: 0;/)
+    const row = styles(resourceRowSource).match(/\.resource-row \{[^}]*\}/)[0]
+    expect(row).toContain('padding: var(--space-2) 0;')
+
+    const skeleton = styles(skeletonListSource)
+    expect(skeleton).not.toMatch(/box-shadow|--color-bg-surface|--radius-card/)
+    wrapper = mount(SkeletonList, { props: { count: 2, label: '加载服务' } })
+    expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('加载服务')
+    expect(wrapper.findAll('.skeleton-list__item')).toHaveLength(2)
   })
 
   it('folds into multiple lines at phone widths without hiding content', () => {

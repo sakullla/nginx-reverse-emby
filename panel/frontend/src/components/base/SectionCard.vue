@@ -24,10 +24,10 @@
 <script setup>
 import { useId } from 'vue'
 
-// Single-level content container: one soft white surface (shadow + faint
-// hairline, no visible border). A SectionCard nested in another SectionCard
-// drops its surface and becomes a quiet tinted block, so pages never show a
-// bordered card inside a bordered card.
+// Titled page block. It draws no frame, no fill and no side padding: the
+// heading and the vertical spacing group the content, which lines up with the
+// page title. A SectionCard nested in another one becomes a sub-section
+// separated by a single hairline.
 defineProps({
   title: { type: String, default: '' },
   description: { type: String, default: '' },
@@ -37,12 +37,13 @@ defineProps({
     default: 'h2',
     validator: (value) => ['h2', 'h3', 'h4'].includes(value),
   },
+  // Vertical breathing space only; side padding exists on quiet blocks.
   padding: {
     type: String,
     default: 'md',
     validator: (value) => ['none', 'sm', 'md', 'lg'].includes(value),
   },
-  // Tinted block without a surface — for groups inside another container.
+  // Tinted block for a secondary group inside a drawer or dialog.
   quiet: { type: Boolean, default: false },
 })
 
@@ -50,39 +51,38 @@ const headingId = `section-card-${useId()}`
 </script>
 
 <style scoped>
+/* The block padding is symmetric, so sections placed side by side stay
+   aligned while stacked ones get extra distance on top of the page gap. */
 .section-block {
-  --section-pad: var(--space-6);
+  --section-pad: var(--space-2);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: var(--space-4);
   min-width: 0;
-  padding: var(--section-pad);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
+  padding-block: var(--section-pad);
   box-sizing: border-box;
-  transition: box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.section-block--pad-none { --section-pad: 0; }
-.section-block--pad-sm { --section-pad: var(--space-4); }
-.section-block--pad-lg { --section-pad: var(--space-7); }
+.section-block--pad-none { --section-pad: 0px; }
+.section-block--pad-sm { --section-pad: var(--space-1); }
+.section-block--pad-lg { --section-pad: var(--space-4); }
 
-/* Quiet: an unbordered sunken block for secondary content */
+/* Quiet: a tinted block for secondary content */
 .section-block--quiet {
+  padding: var(--space-4);
   background: var(--color-bg-subtle);
-  box-shadow: none;
   border-radius: var(--radius-lg);
 }
 
-/* One container level only: a section inside a section drops its own
-   surface and becomes a hairline-separated sub-section. */
+.section-block--quiet.section-block--pad-none { padding: 0; }
+
+/* One level only: a section inside a section is a hairline-separated
+   sub-section. */
 .section-block .section-block {
   padding: var(--space-4) 0 0;
   border-top: 1px solid var(--color-border-subtle);
   border-radius: 0;
   background: transparent;
-  box-shadow: none;
 }
 
 .section-block__header {
@@ -151,12 +151,6 @@ h4.section-block__title {
 }
 
 @media (max-width: 640px) {
-  .section-block {
-    --section-pad: var(--space-4);
-  }
-
-  .section-block--pad-none { --section-pad: 0; }
-
   .section-block__header {
     flex-wrap: wrap;
   }

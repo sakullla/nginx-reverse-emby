@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, reactive, ref } from 'vue'
+import { parse } from '@vue/compiler-sfc'
 import Sidebar from './Sidebar.vue'
+import sidebarSource from './Sidebar.vue?raw'
 
 const pluginRoutes = ref([])
 const route = reactive({ name: 'dashboard', path: '/' })
@@ -142,6 +144,26 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     const sidebar = mountSidebar()
     expect(sidebar.find('[data-nav-section="pluginApps"]').exists()).toBe(false)
     expect(sidebar.find('[data-testid="nav-group-count-pluginApps"]').exists()).toBe(false)
+  })
+
+  it('shows a group caret only on hover, focus or while the group is folded, and folds from the keyboard target', async () => {
+    const css = parse(sidebarSource).descriptor.styles.map((style) => style.content).join('\n')
+    expect(css).toMatch(/\.nav-section__chevron--open \{[^}]*opacity: 0;/)
+    expect(css).toMatch(/\.nav-section__header:hover \.nav-section__chevron--open,\s*\.nav-section__header:focus-visible \.nav-section__chevron--open \{\s*opacity: 1;/)
+    expect(css.match(/\.nav-section__chevron \{[^}]*\}/)[0]).not.toMatch(/opacity: 0/)
+
+    const sidebar = mountSidebar()
+    const header = groupHeader(sidebar, 'observe')
+    const caret = () => header.get('.nav-section__chevron').classes()
+    // A native button in the tab order: Enter and Space fold the group.
+    expect(header.element.tagName).toBe('BUTTON')
+    expect(header.attributes('tabindex')).toBeUndefined()
+    expect(caret()).toContain('nav-section__chevron--open')
+    header.element.focus()
+    expect(document.activeElement).toBe(header.element)
+    await header.trigger('click')
+    expect(header.attributes('aria-expanded')).toBe('false')
+    expect(caret()).not.toContain('nav-section__chevron--open')
   })
 
   it('persists manual group toggles and ignores legacy group keys', async () => {

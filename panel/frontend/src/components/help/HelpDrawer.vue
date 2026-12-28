@@ -68,6 +68,17 @@
           </div>
         </section>
 
+        <!-- What page titles used to explain behind an icon -->
+        <section v-if="pageNotes.length" class="help-section" data-testid="help-page-notes">
+          <h3 class="help-section__title">{{ t('help.pageNotesTitle') }}</h3>
+          <dl class="help-notes">
+            <div v-for="note in pageNotes" :key="note.id" :data-testid="`help-page-note-${note.id}`">
+              <dt class="help-notes__title">{{ noteTitle(note) }}</dt>
+              <dd class="help-notes__body">{{ noteBody(note) }}</dd>
+            </div>
+          </dl>
+        </section>
+
         <!-- Onboarding section -->
         <section class="help-section help-section--onboarding" data-testid="help-onboarding-section">
           <div class="help-section__head">
@@ -218,6 +229,22 @@
                 <span>{{ t(`help.glossary.${card.id}.cta`) }}</span>
                 <span class="i-ph-arrow-right" aria-hidden="true"></span>
               </RouterLink>
+            </details>
+          </div>
+        </section>
+
+        <!-- Every feature note, reachable from any page -->
+        <section class="help-section" data-testid="help-notes">
+          <h3 class="help-section__title">{{ t('help.notesTitle') }}</h3>
+          <div class="glossary-list">
+            <details v-for="note in notes" :key="note.id" class="help-guide" :data-testid="`help-note-${note.id}`">
+              <summary class="help-guide__summary">
+                <span class="help-guide__title">{{ noteTitle(note) }}</span>
+                <span class="help-guide__chevron i-ph-caret-down" aria-hidden="true"></span>
+              </summary>
+              <div class="help-guide__body">
+                <p class="help-guide__desc help-guide__desc--last">{{ noteBody(note) }}</p>
+              </div>
             </details>
           </div>
         </section>
@@ -432,6 +459,28 @@ const topic = computed(() => {
   }
   return { key, ...topics[key] }
 })
+// Feature notes and the pages they belong to (topic keys).
+const notes = [
+  { id: 'logTypes', topic: 'logs' },
+  { id: 'logLimit', topic: 'logs' },
+  { id: 'certRenewal', topic: 'certs' },
+  { id: 'certUpload', topic: 'certs' },
+  { id: 'relayAuto', topic: 'relay-listeners' },
+  { id: 'relayManual', topic: 'relay-listeners' },
+  { id: 'egress', topic: 'egress-profiles' },
+  { id: 'pkiRotation', topic: 'pki' },
+  { id: 'pkiArchive', topic: 'pki' },
+  { id: 'pluginPublish', topic: 'plugins' },
+  { id: 'pluginAttention', topic: 'plugins' },
+  { id: 'pluginRepositories', topic: 'plugins' }
+]
+// Same value as LOG_WINDOW_LIMIT in components/logs/logHelpers.js (checked by
+// HelpDrawer.test.js); importing it would pull the log code into the shell.
+const LOG_WINDOW = 200
+const pageNotes = computed(() => notes.filter((note) => note.topic === topic.value.key))
+const noteTitle = (note) => t(`help.notes.${note.id}.title`)
+const noteBody = (note) => t(`help.notes.${note.id}.body`, { count: LOG_WINDOW })
+
 const glossaryCards = computed(() => {
   const first = ({
     agents: 'localVsRemote',
@@ -618,6 +667,16 @@ function handleReopenOnboarding() {
 .help-link-card__desc, .help-glossary-teaser__desc { font-size: var(--text-xs); color: var(--color-text-tertiary); line-height: 1.5; }
 .help-link-card__external, .help-glossary-teaser__arrow { color: var(--color-text-tertiary); flex-shrink: 0; font-size: 1rem; }
 
+.help-notes { display: grid; gap: var(--space-4); margin: 0; }
+.help-notes__title { font-size: var(--text-sm); font-weight: var(--font-medium); line-height: 1.5; }
+.help-notes__body {
+  margin: var(--space-0-5) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.65;
+}
+.help-guide__desc--last { padding-bottom: var(--space-2); }
+
 .glossary-list, .help-guides {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -713,8 +772,7 @@ details[open] .help-guide__chevron { transform: rotate(180deg); }
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-1) 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
-  box-shadow: var(--shadow-xs);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   color: var(--color-text-tertiary);
   background: var(--color-bg-surface);

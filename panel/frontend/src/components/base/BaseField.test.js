@@ -4,6 +4,52 @@ import BaseField from './BaseField.vue'
 import BaseInput from './BaseInput.vue'
 
 describe('BaseField', () => {
+  it('shows a hint only with focus or an error and always links it through aria-describedby', async () => {
+    const wrapper = mount({
+      components: { BaseField, BaseInput },
+      data: () => ({ error: '' }),
+      template: `
+        <div>
+          <BaseField label="目标地址" hint="填写节点能访问到的地址" learn-more-href="https://docs.example/backend" :error="error">
+            <template #default="{ id, describedBy, invalid }">
+              <BaseInput :id="id" :invalid="invalid" :aria-describedby="describedBy" />
+            </template>
+          </BaseField>
+          <button type="button" class="next">下一步</button>
+        </div>`,
+    }, { attachTo: document.body })
+    try {
+      const input = wrapper.get('input')
+      const hint = wrapper.get('[data-testid="field-hint"]')
+      const described = () => input.attributes('aria-describedby').split(' ').map((id) => document.getElementById(id)?.textContent.trim())
+      expect(wrapper.find('.info-tip, [class*="i-ph-info"]').exists()).toBe(false)
+      expect(hint.isVisible()).toBe(false)
+      expect(described()).toEqual(['填写节点能访问到的地址'])
+      // The documentation link sits in the hint, not next to the label.
+      expect(wrapper.find('a.base-field__learn').exists()).toBe(false)
+      expect(hint.get('a').attributes('href')).toBe('https://docs.example/backend')
+
+      input.element.focus()
+      await wrapper.vm.$nextTick()
+      expect(hint.isVisible()).toBe(true)
+      hint.get('a').element.focus()
+      await wrapper.vm.$nextTick()
+      expect(hint.isVisible()).toBe(true)
+      wrapper.get('.next').element.focus()
+      await wrapper.vm.$nextTick()
+      expect(hint.isVisible()).toBe(false)
+
+      await wrapper.setData({ error: '地址无法访问' })
+      expect(hint.isVisible()).toBe(true)
+      expect(described()).toEqual(['填写节点能访问到的地址', '地址无法访问'])
+      await wrapper.setData({ error: '' })
+      expect(hint.isVisible()).toBe(false)
+      expect(described()).toEqual(['填写节点能访问到的地址'])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('wires label, description and error to the slotted control', async () => {
     const wrapper = mount({
       components: { BaseField, BaseInput },

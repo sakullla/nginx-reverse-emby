@@ -47,7 +47,7 @@ const { t } = useI18n()
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  background: var(--color-segment-bg, var(--color-bg-subtle));
 }
 .view-toggle__btn {
   display: grid;

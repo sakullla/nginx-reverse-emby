@@ -38,7 +38,7 @@ import { ref, useId, watch } from 'vue'
 import { useI18n } from '../../i18n'
 
 // Form + live summary layout. ≥ 1024px: the form on the left and a sticky
-// summary card on the right (#aside, then #aside-actions). Below 1024px the
+// summary column on the right (#aside, then #aside-actions). Below 1024px the
 // summary becomes a bar pinned to the bottom of the scrolling content with a
 // one-line #aside-compact and the actions; the toggle expands the full
 // summary above the bar. Each slot renders exactly once.
@@ -77,7 +77,7 @@ function setExpanded(value) {
   min-width: 0;
 }
 
-/* Desktop: sticky summary card */
+/* Desktop: sticky summary column, set off by a single hairline */
 .split-layout__aside {
   position: sticky;
   top: var(--space-6);
@@ -86,9 +86,9 @@ function setExpanded(value) {
   min-width: 0;
   max-height: calc(100vh - var(--header-height) - var(--space-12));
   max-height: calc(100dvh - var(--header-height) - var(--space-12));
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
+  padding-left: var(--space-6);
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
   box-sizing: border-box;
 }
 
@@ -96,7 +96,7 @@ function setExpanded(value) {
   display: grid;
   gap: var(--space-4);
   min-height: 0;
-  padding: var(--space-5);
+  padding: 0 0 var(--space-5);
   overflow-y: auto;
 }
 
@@ -115,7 +115,7 @@ function setExpanded(value) {
   flex: 1 1 auto;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-5) var(--space-5);
+  padding: var(--space-4) 0 0;
   border-top: 1px solid var(--color-border-subtle);
 }
 
@@ -135,6 +135,8 @@ function setExpanded(value) {
     bottom: 0;
     z-index: var(--z-sticky);
     max-height: none;
+    padding-left: 0;
+    border-left: 0;
     border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
     background: var(--color-bg-surface-raised);
     box-shadow: 0 -1px 0 var(--color-border-subtle), 0 -12px 28px -16px rgb(var(--shadow-color) / var(--shadow-alpha-lg));

@@ -46,14 +46,14 @@ defineProps({
   background: var(--color-bg-surface);
   border-radius: var(--radius-card);
   padding: var(--space-5);
-  box-shadow: var(--shadow-surface);
+  box-shadow: var(--shadow-tile);
   transition: box-shadow var(--duration-normal) var(--ease-default);
   position: relative;
   overflow: hidden;
 }
 
 .stat-card:hover {
-  box-shadow: var(--shadow-surface-hover);
+  box-shadow: var(--shadow-tile-hover);
 }
 
 .stat-card__icon {

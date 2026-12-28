@@ -46,13 +46,13 @@ describe('SectionCard', () => {
     expect(wrapper.find('h3.section-block__title').exists()).toBe(true)
   })
 
-  it('stays single-level: the surface is a shadow, never a border, and nested cards flatten', () => {
+  it('draws no frame, fill or side padding, and nested cards become hairline sub-sections', () => {
     const { descriptor } = parse(sectionCardSource)
     const css = descriptor.styles.map((style) => style.content).join('\n')
     const base = css.match(/\.section-block \{[^}]*\}/)[0]
-    expect(base).toContain('box-shadow: var(--shadow-surface)')
-    expect(base).not.toMatch(/\bborder:/)
-    expect(css).toMatch(/\.section-block \.section-block \{[^}]*box-shadow: none/)
+    expect(base).not.toMatch(/\b(border|border-radius|background|box-shadow|padding|padding-inline):/)
+    expect(css).not.toContain('--shadow-surface')
+    expect(css).toMatch(/\.section-block \.section-block \{[^}]*border-top: 1px solid/)
 
     wrapper = mount({
       components: { SectionCard },

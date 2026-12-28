@@ -614,7 +614,8 @@ const baseMessages = {
       pill: 'Pill'
     },
     shadow: {
-      surface: 'Surface',
+      surface: 'Surface (no edge)',
+      tile: 'Selectable tile',
       popover: 'Popover',
       modal: 'Dialog',
       focus: 'Focus ring'
@@ -626,8 +627,6 @@ const baseMessages = {
       danger: 'Failed',
       neutral: 'Disabled'
     },
-    infoTip: 'The backend address is where the entry node reaches your service, for example http://127.0.0.1:8096.',
-    infoTipLabel: 'About the backend address',
     linkButton: 'Link button',
     filterKind: 'Service type',
     filterSearch: 'Search name, domain or backend',
@@ -635,9 +634,9 @@ const baseMessages = {
     chipNode: 'Node: {name}',
     chipStatus: 'Status: {status}',
     sectionCardTitle: 'Access',
-    sectionCardDesc: 'Page content uses a single container level; groups inside use a tinted block.',
+    sectionCardDesc: 'Page blocks draw no frame; headings and spacing group them.',
     nestedTitle: 'Group example',
-    nestedBody: 'Nested sections drop their border and shadow and keep only a tinted background.',
+    nestedBody: 'Nested sections drop their border, shadow and fill and are separated by a single hairline.',
     splitTitle: 'Publish summary',
     splitCompact: 'Direct via Local · Ready to publish',
     splitCertValue: "Automatic Let's Encrypt certificate",

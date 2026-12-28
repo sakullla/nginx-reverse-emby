@@ -162,16 +162,6 @@ html[data-theme] .apexcharts-tooltip .apexcharts-tooltip-text {
   padding: 0 var(--content-gutter);
 }
 
-/* Section card wrapper (legacy class; new code uses <SectionCard>) */
-.section-card {
-  background: var(--color-bg-surface);
-  border: 0;
-  border-radius: var(--radius-card);
-  overflow: hidden;
-  box-shadow: var(--shadow-surface);
-  margin-bottom: var(--page-gap);
-}
-
 /* Wide-screen content width steps */
 @media (min-width: 1920px) {
   [data-theme] { --page-max-width: 1600px; }

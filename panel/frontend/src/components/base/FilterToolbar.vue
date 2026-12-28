@@ -48,7 +48,7 @@
       />
 
       <slot name="after-segments" />
-      <div v-if="hasFilters || $slots.actions" class="filter-toolbar__tools">
+      <div v-if="hasFilters || $slots.actions || $slots.more" class="filter-toolbar__tools">
         <div v-if="hasFilters" ref="popoverAnchorRef" class="filter-toolbar__filter">
           <button
             ref="triggerRef"
@@ -93,6 +93,7 @@
           </div>
         </div>
         <slot name="actions" />
+        <slot name="more" />
       </div>
     </div>
 
@@ -151,6 +152,11 @@ import BaseSegmented from './BaseSegmented.vue'
 // filter controls come from the #filters slot and open in a popover on wide
 // screens or a bottom drawer on phones. Active conditions are shown as
 // removable chips; the owner keeps the filter state (and URL) itself.
+//
+// The visible controls are search, segments, filters and more, in this order.
+// Put <ListMoreMenu> into #more: it is always the last control, on wide
+// screens and on phones. #actions is for the rare control that must stay in
+// sight next to it.
 const props = defineProps({
   search: { type: String, default: '' },
   showSearch: { type: Boolean, default: true },
@@ -302,7 +308,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   max-width: 26rem;
   min-height: var(--control-height-md);
   padding: 0 var(--space-1-5) 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   box-sizing: border-box;
@@ -310,7 +316,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
 }
 
 .filter-toolbar__search:hover {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 .filter-toolbar__search:focus-within {
@@ -425,7 +431,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   gap: var(--space-1-5);
   min-height: var(--control-height-md);
   padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-secondary);
@@ -440,7 +446,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
 .filter-toolbar__trigger:hover,
 .filter-toolbar__trigger--open {
   background: var(--color-bg-hover);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
   color: var(--color-text-primary);
 }
 
@@ -611,7 +617,8 @@ defineExpose({ open: openPanel, close, isOpen: open })
     gap: var(--space-1-5);
   }
 
-  .filter-toolbar--compact .filter-toolbar__trigger {
+  .filter-toolbar--compact .filter-toolbar__trigger,
+  .filter-toolbar--compact :deep(.list-more__trigger) {
     min-width: 2.5rem;
     justify-content: center;
     padding: 0 var(--space-2);

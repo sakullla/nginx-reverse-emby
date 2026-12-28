@@ -104,7 +104,7 @@ function handleKeydown(event) {
   padding: 2px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  background: var(--color-segment-bg, var(--color-bg-subtle));
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;

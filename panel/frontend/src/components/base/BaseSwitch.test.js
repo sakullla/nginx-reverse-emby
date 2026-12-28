@@ -3,6 +3,25 @@ import { mount } from '@vue/test-utils'
 import BaseSwitch from './BaseSwitch.vue'
 
 describe('BaseSwitch', () => {
+  it('links an on-demand hint to the control and shows it on focus', async () => {
+    const wrapper = mount(BaseSwitch, { props: { label: '自动 HTTPS', description: '始终可见', hint: '按需说明' }, attachTo: document.body })
+    try {
+      const control = wrapper.get('[role="switch"]')
+      const texts = control.attributes('aria-describedby').split(' ').map((id) => document.getElementById(id).textContent)
+      expect(texts).toEqual(['始终可见', '按需说明'])
+      const hint = wrapper.get('[data-testid="field-hint"]')
+      expect(hint.isVisible()).toBe(false)
+      control.element.focus()
+      await wrapper.vm.$nextTick()
+      expect(hint.isVisible()).toBe(true)
+      control.element.blur()
+      await wrapper.vm.$nextTick()
+      expect(hint.isVisible()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('exposes switch semantics labelled by its visible label and toggles on click and keyboard activation', async () => {
     const wrapper = mount(BaseSwitch, {
       props: { modelValue: false, label: '自动 HTTPS', description: '自动续期', 'onUpdate:modelValue': (value) => wrapper.setProps({ modelValue: value }) },

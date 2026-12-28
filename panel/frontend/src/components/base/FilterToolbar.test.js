@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
 import FilterToolbar from './FilterToolbar.vue'
 
 let wrapper
@@ -117,6 +118,38 @@ describe('FilterToolbar', () => {
 
     await wrapper.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
     expect(wrapper.emitted('clear-all')).toHaveLength(1)
+  })
+
+  it('keeps the More entry last and leaves chips, count and clear-all working', async () => {
+    wrapper = mount({
+      components: { FilterToolbar, ListMoreMenu },
+      data: () => ({ view: 'list', chips: [{ key: 'node', label: '节点：edge-1' }, { key: 'sort', label: '排序：名称' }] }),
+      template: `
+        <FilterToolbar search="" mode="popover" :segments="[{ value: 'all', label: '全部' }]" segment="all" :chips="chips" @clear-all="chips = []">
+          <template #filters><label>节点<input /></label></template>
+          <template #more><ListMoreMenu can-bulk v-model:view="view" /></template>
+        </FilterToolbar>`,
+    }, { attachTo: document.body })
+    const tools = wrapper.get('.filter-toolbar__tools')
+    expect(tools.findAll('button').map((button) => button.attributes('data-testid'))).toEqual(['filter-toolbar-trigger', 'list-more-trigger'])
+    expect(wrapper.get('[data-testid="filter-toolbar-trigger"]').text()).toContain('2')
+
+    await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+    await flushPromises()
+    document.body.querySelector('[data-testid="list-more-view-card"]').click()
+    await flushPromises()
+    expect(wrapper.vm.view).toBe('card')
+    expect(wrapper.findAll('[data-testid^="filter-chip-"]')).toHaveLength(2)
+
+    await wrapper.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="list-more-trigger"]').exists()).toBe(true)
+  })
+
+  it('renders the More entry without filters', () => {
+    wrapper = mount(FilterToolbar, { slots: { more: '<button type="button" class="only-more">更多</button>' } })
+    expect(wrapper.find('.filter-toolbar__tools .only-more').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="filter-toolbar-trigger"]').exists()).toBe(false)
   })
 
   it('uses an explicit filterCount for the badge', () => {

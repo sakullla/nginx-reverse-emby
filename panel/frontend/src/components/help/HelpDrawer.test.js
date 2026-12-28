@@ -6,6 +6,7 @@ import { __resetPreferenceCacheForTests } from '../../hooks/usePreference'
 import { ONBOARDING_CHECKLIST_KEY } from '../dashboard/onboardingState'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
+import { LOG_WINDOW_LIMIT } from '../logs/logHelpers.js'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -223,6 +224,41 @@ describe('HelpDrawer', () => {
     expect(tabTrouble.getAttribute('aria-selected')).toBe('true')
     expect(drawer.querySelector('[data-testid="help-guide-port"]')).toBeTruthy()
     expect(collectLeakedChinese(document.body)).toEqual([])
+  })
+
+  const NOTES = {
+    '/logs': ['logTypes', 'logLimit'],
+    '/certs': ['certRenewal', 'certUpload'],
+    '/relay-listeners': ['relayAuto', 'relayManual'],
+    '/egress-profiles': ['egress'],
+    '/pki': ['pkiRotation', 'pkiArchive'],
+    '/plugins/repositories': ['pluginPublish', 'pluginAttention', 'pluginRepositories'],
+    '/services': []
+  }
+
+  it.each(Object.entries(NOTES))('explains %s on the current-page tab and lists every feature note in the glossary', async (path, expected) => {
+    mocks.routePath = path
+    for (const lang of ['zh-CN', 'en-US']) {
+      setLocale(lang, { persist: false })
+      wrapper = mount(HelpHarness, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+      await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+      await nextTick()
+      const drawer = document.body.querySelector('[data-testid="help-drawer"]')
+      const shown = [...drawer.querySelectorAll('[data-testid^="help-page-note-"]')]
+      expect(shown.map((el) => el.dataset.testid.replace('help-page-note-', ''))).toEqual(expected)
+      const all = [...drawer.querySelectorAll('[data-testid^="help-note-"]')]
+      expect(all.map((el) => el.dataset.testid.replace('help-note-', '')).sort()).toEqual(Object.values(NOTES).flat().sort())
+      for (const el of [...shown, ...all]) {
+        expect(el.textContent).not.toContain('help.notes.')
+        expect(el.textContent).not.toMatch(/\{\w+\}/)
+      }
+      const limit = drawer.querySelector('[data-testid="help-note-logLimit"]').textContent
+      expect(limit).toContain(String(LOG_WINDOW_LIMIT))
+      if (lang === 'en-US') expect(collectLeakedChinese(drawer)).toEqual([])
+      wrapper.unmount()
+      wrapper = null
+      document.body.innerHTML = ''
+    }
   })
 
   it('renders cleanly in en-US with zero leaked Chinese', async () => {

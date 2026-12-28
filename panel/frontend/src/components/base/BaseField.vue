@@ -1,6 +1,6 @@
 <template>
   <div class="base-field" :class="{ 'base-field--invalid': Boolean(error), 'base-field--inline': inline }">
-    <div v-if="label || learnMoreHref || $slots['label-extra']" class="base-field__head">
+    <div v-if="label || headLearnMore || $slots['label-extra']" class="base-field__head">
       <label v-if="label" :id="labelId" :for="controlId" class="base-field__label">
         {{ label }}
         <span v-if="required" class="base-field__required" aria-hidden="true">*</span>
@@ -8,7 +8,7 @@
       </label>
       <slot name="label-extra" />
       <a
-        v-if="learnMoreHref"
+        v-if="headLearnMore"
         class="base-field__learn"
         :href="learnMoreHref"
         target="_blank"
@@ -27,6 +27,15 @@
       />
     </div>
     <p v-if="description" :id="descriptionId" class="base-field__description">{{ description }}</p>
+    <FieldHint
+      v-if="hint"
+      :id="hintId"
+      class="base-field__hint"
+      :text="hint"
+      :show="Boolean(error)"
+      :learn-more-href="learnMoreHref"
+      :learn-more-label="learnMoreLabel"
+    />
     <FieldError v-if="error" :id="errorId">{{ error }}</FieldError>
   </div>
 </template>
@@ -34,11 +43,17 @@
 <script setup>
 import { computed, useId } from 'vue'
 import FieldError from './FieldError.vue'
+import FieldHint from './FieldHint.vue'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
   label: { type: String, default: '' },
+  // Always visible. Use it only when the field cannot be filled in without it.
   description: { type: String, default: '' },
+  // Shown under the control while the field has focus or an error; always part
+  // of `describedBy`, so bind that slot prop to the control. The learn-more
+  // link moves into the hint when there is one.
+  hint: { type: String, default: '' },
   error: { type: String, default: '' },
   required: { type: Boolean, default: false },
   optional: { type: Boolean, default: false },
@@ -53,12 +68,16 @@ const uid = useId()
 const controlId = props.id || `base-field-${uid}`
 const labelId = `${controlId}-label`
 const descriptionId = `${controlId}-description`
+const hintId = `${controlId}-hint`
 const errorId = `${controlId}-error`
+const headLearnMore = computed(() => Boolean(props.learnMoreHref) && !props.hint)
 
-// Space-separated ids for the control's aria-describedby (description + error).
+// Space-separated ids for the control's aria-describedby (description, hint
+// and error).
 const describedBy = computed(() => {
   const ids = []
   if (props.description) ids.push(descriptionId)
+  if (props.hint) ids.push(hintId)
   if (props.error) ids.push(errorId)
   return ids.length ? ids.join(' ') : undefined
 })
@@ -78,6 +97,7 @@ const describedBy = computed(() => {
 }
 
 .base-field--inline .base-field__description,
+.base-field--inline .base-field__hint,
 .base-field--inline :deep(.form-error) {
   grid-column: 2;
 }
@@ -141,6 +161,7 @@ const describedBy = computed(() => {
   }
 
   .base-field--inline .base-field__description,
+  .base-field--inline .base-field__hint,
   .base-field--inline :deep(.form-error) {
     grid-column: 1;
   }

@@ -88,7 +88,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('TopBar title and breadcrumb', () => {
+describe('TopBar location', () => {
   it('shows the page title instead of the brand on desktop', () => {
     const wrapper = mountTopBar()
     expect(wrapper.find('.topbar__brand').exists()).toBe(false)
@@ -96,18 +96,33 @@ describe('TopBar title and breadcrumb', () => {
     expect(wrapper.find('[aria-current="page"]').text()).toBe('概览')
   })
 
-  it('keeps search openable as a list turns into a detail page and provides a usable return link', async () => {
+  it('keeps search in the same place and focused as a list turns into a detail page', async () => {
     setRoute({ name: 'agents', path: '/agents', meta: { titleKey: 'routes.agents' } })
     const wrapper = mountTopBar()
     const search = wrapper.get('[data-testid="topbar-search"]')
+    const layout = () => [...wrapper.element.children].map((el) => el.className)
+    const listLayout = layout()
     search.element.focus()
-    expect(wrapper.find('a.topbar__crumb').exists()).toBe(false)
     setRoute({ name: 'agent-detail', path: '/agents/local', meta: { titleKey: 'routes.agentDetail' } })
     await nextTick()
-    expect(wrapper.get('a.topbar__crumb').attributes('href')).toBe('/agents')
+    expect(layout()).toEqual(listLayout)
+    expect(wrapper.get('.topbar__actions').element.firstElementChild).toBe(search.element)
     expect(document.activeElement).toBe(search.element)
     await search.trigger('click')
     expect(wrapper.emitted('open-search')).toHaveLength(1)
+  })
+
+  it.each([
+    ['services', '/services', 'routes.services'],
+    ['service-detail', '/services/12', 'routes.serviceDetail'],
+    ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories'],
+  ])('announces the location of %s without showing a breadcrumb or hiding focusable links in it', (name, path, titleKey) => {
+    setRoute({ name, path, meta: { titleKey } })
+    const wrapper = mountTopBar()
+    const crumbs = wrapper.get('.topbar__crumbs')
+    expect(crumbs.classes()).toContain('visually-hidden')
+    expect(crumbs.attributes('aria-label')).toBe('当前位置')
+    expect(crumbs.findAll('a, button')).toHaveLength(0)
   })
 
   it('renders the primary title segment under its domain section for nested titles', () => {
@@ -146,20 +161,14 @@ describe('TopBar title and breadcrumb', () => {
   })
 
   it.each([
-    ['service-detail', '/services/12', 'routes.serviceDetail', '服务详情', '服务', '/services', null],
-    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '/agents', '接入管理'],
-    ['plugin-detail', '/plugins/waf', 'routes.pluginDetail', '插件详情', '已安装', '/plugins', '插件'],
-    ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件市场', '/plugins/marketplace', '插件'],
-  ])('links the sub-page %s back to its list (with group ancestor when grouped)', (name, path, titleKey, title, section, href, group) => {
+    ['service-detail', '/services/12', 'routes.serviceDetail', '服务详情', '服务', null],
+    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '接入管理'],
+    ['plugin-detail', '/plugins/waf', 'routes.pluginDetail', '插件详情', '已安装', '插件'],
+    ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件市场', '插件'],
+  ])('announces the parent list of the sub-page %s (with group ancestor when grouped)', (name, path, titleKey, title, section, group) => {
     setRoute({ name, path, meta: { title, titleKey } })
     const wrapper = mountTopBar()
-    const link = wrapper.get('a.topbar__crumb--muted')
-    expect(link.text()).toBe(section)
-    expect(link.attributes('href')).toBe(href)
-    if (group) {
-      const spanCrumb = wrapper.get('span.topbar__crumb--muted')
-      expect(spanCrumb.text()).toBe(group)
-    }
+    expect(wrapper.findAll('.topbar__crumb--muted').map((crumb) => crumb.text())).toEqual([group, section].filter(Boolean))
     expect(wrapper.find('[aria-current="page"]').text()).toBe(title)
   })
 
