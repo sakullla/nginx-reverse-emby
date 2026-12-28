@@ -723,18 +723,7 @@ func (d Dependencies) handleRemoteRevisionReport(w http.ResponseWriter, r *http.
 }
 
 func (d Dependencies) authenticateRevisionAgent(w http.ResponseWriter, r *http.Request) (service.AgentSummary, bool) {
-	token := strings.TrimSpace(r.Header.Get("X-Agent-Token"))
-	if token == "" {
-		writeJSON(w, http.StatusUnauthorized, errorPayload("Unauthorized: missing agent token"))
-		return service.AgentSummary{}, false
-	}
-	agent, err := d.AgentService.GetByToken(r.Context(), token)
-	if err != nil {
-		status, payload := mapServiceError(err)
-		writeJSON(w, status, payload)
-		return service.AgentSummary{}, false
-	}
-	return agent, true
+	return d.authenticateAgentRequest(w, r)
 }
 
 func (d Dependencies) requireRevisionService(w http.ResponseWriter) bool {

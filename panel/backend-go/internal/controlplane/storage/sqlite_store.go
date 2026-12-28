@@ -80,6 +80,22 @@ func (s *GormStore) ListAgents(ctx context.Context) ([]AgentRow, error) {
 	return agents, nil
 }
 
+// AgentTokenCandidates avoids loading every agent's statistics and settings
+// for an identity check. The caller still checks exact token bytes (database
+// collations can be case insensitive), the verified TLS identity and locality.
+func (s *GormStore) AgentTokenCandidates(ctx context.Context, token, verifiedID string) ([]AgentRow, error) {
+	if token == "" {
+		return nil, nil
+	}
+	q := s.db.WithContext(ctx).Select("id", "agent_token", "is_local", "mode").Where("agent_token = ?", token)
+	if verifiedID != "" {
+		q = q.Where("id = ?", verifiedID)
+	}
+	var rows []AgentRow
+	err := q.Order("id").Find(&rows).Error
+	return rows, err
+}
+
 // GetAgent reads one agent row by ID (a single-row lookup instead of loading
 // the whole agents table). found is false when no such agent exists.
 func (s *GormStore) GetAgent(ctx context.Context, agentID string) (AgentRow, bool, error) {

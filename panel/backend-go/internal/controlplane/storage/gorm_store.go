@@ -30,6 +30,7 @@ func newStoreGormConfig() *gorm.Config {
 				SlowThreshold:             200 * time.Millisecond,
 				LogLevel:                  logger.Warn,
 				IgnoreRecordNotFoundError: true,
+				ParameterizedQueries:      true,
 				Colorful:                  false,
 			},
 		),

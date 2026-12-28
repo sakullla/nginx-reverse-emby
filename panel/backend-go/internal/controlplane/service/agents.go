@@ -725,6 +725,33 @@ func (s *agentService) GetByToken(ctx context.Context, agentToken string) (Agent
 	return s.summaryForRow(ctx, row)
 }
 
+// AuthenticateRemoteAgentToken returns only the identity needed by control
+// routes. Rebuilding the UI summary here would compile every service on
+// every heartbeat, task and package request.
+func (s *agentService) AuthenticateRemoteAgentToken(ctx context.Context, agentToken string) (AgentSummary, error) {
+	token := strings.TrimSpace(agentToken)
+	if token == "" {
+		return AgentSummary{}, ErrAgentUnauthorized
+	}
+	identities, ok := s.store.(interface {
+		AgentTokenCandidates(context.Context, string, string) ([]storage.AgentRow, error)
+	})
+	if !ok {
+		return s.GetByToken(ctx, token)
+	}
+	verifiedID, _ := ctx.Value(remoteAgentIdentityKey{}).(string)
+	rows, err := identities.AgentTokenCandidates(ctx, token, verifiedID)
+	if err != nil {
+		return AgentSummary{}, err
+	}
+	for i := range rows {
+		if s.matchesRemoteAgent(&rows[i], token, verifiedID) {
+			return AgentSummary{ID: rows[i].ID}, nil
+		}
+	}
+	return AgentSummary{}, ErrAgentUnauthorized
+}
+
 func (s *agentService) Register(ctx context.Context, request RegisterRequest, headerAgentToken string) (AgentSummary, error) {
 	defer s.invalidate()
 	name := strings.TrimSpace(request.Name)
@@ -2223,25 +2250,36 @@ type agentRowGetter interface {
 }
 
 func (s *agentService) findAgentByToken(ctx context.Context, agentToken string) (storage.AgentRow, error) {
+	tlsAgentID, _ := ctx.Value(remoteAgentIdentityKey{}).(string)
+	if tlsAgentID != "" {
+		// Only the already verified certificate can restrict this lookup.
+		// Re-read the live token so a revoke takes effect on pooled connections.
+		row, err := s.findAgentByID(ctx, tlsAgentID)
+		if err != nil {
+			return storage.AgentRow{}, err
+		}
+		if !s.matchesRemoteAgent(&row, agentToken, tlsAgentID) {
+			return storage.AgentRow{}, ErrAgentNotFound
+		}
+		return row, nil
+	}
 	rows, err := s.store.ListAgents(ctx)
 	if err != nil {
 		return storage.AgentRow{}, err
 	}
-	tlsAgentID, _ := ctx.Value(remoteAgentIdentityKey{}).(string)
-	for _, row := range rows {
-		// Local snapshots contain control-plane-owned secrets and are consumed
-		// exclusively through the in-process bridge. Local rows must therefore
-		// never participate in any public token-authenticated endpoint, including
-		// when upgrading from a database that still contains the legacy "local"
-		// token.
-		if row.IsLocal || row.ID == s.cfg.LocalAgentID || strings.EqualFold(strings.TrimSpace(row.Mode), "local") {
-			continue
-		}
-		if row.AgentToken == agentToken && (tlsAgentID == "" || tlsAgentID == row.ID) {
-			return row, nil
+	for i := range rows {
+		if s.matchesRemoteAgent(&rows[i], agentToken, tlsAgentID) {
+			return rows[i], nil
 		}
 	}
 	return storage.AgentRow{}, ErrAgentNotFound
+}
+
+// Local snapshots contain control-plane-owned secrets. Legacy rows can
+// identify the embedded agent by any of these three markers.
+func (s *agentService) matchesRemoteAgent(row *storage.AgentRow, token, verifiedID string) bool {
+	return token != "" && row.AgentToken == token && row.ID != "" && (verifiedID == "" || verifiedID == row.ID) &&
+		!row.IsLocal && row.ID != s.cfg.LocalAgentID && !strings.EqualFold(strings.TrimSpace(row.Mode), "local")
 }
 
 func (s *agentService) findAgentByID(ctx context.Context, agentID string) (storage.AgentRow, error) {
