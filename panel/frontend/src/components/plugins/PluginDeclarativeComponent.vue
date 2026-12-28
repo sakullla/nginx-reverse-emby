@@ -572,10 +572,11 @@ const error = computed(() => {
 }
 
 /* --- notice --- */
-.declarative-notice { padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-subtle); border-left: 3px solid var(--color-border-default); display: grid; gap: var(--space-1); }
+.declarative-notice { display: grid; gap: var(--space-1); }
 .declarative-notice p { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
-.declarative-notice[data-tone='warning'] { border-left-color: var(--color-warning); }
-.declarative-notice[data-tone='danger'] { border-left-color: var(--color-danger); }
+/* Only notices that need attention are filled, as in BaseCallout. */
+.declarative-notice:is([data-tone='warning'], [data-tone='danger']) { padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-warning-50); }
+.declarative-notice[data-tone='danger'] { background: var(--color-danger-50); }
 
 /* --- toggle switch --- */
 .declarative-toggle { display: flex; align-items: center; gap: var(--space-3); cursor: pointer; padding: var(--space-1) 0; }

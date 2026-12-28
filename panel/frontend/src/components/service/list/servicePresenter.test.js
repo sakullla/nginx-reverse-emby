@@ -146,6 +146,19 @@ describe('servicePresenter relay listener ownership and delete impact', () => {
     expect(impact.retained.some((item) => item.kind === 'relay_listener' && item.id === 'shared-listener-20 (#20)')).toBe(true)
   })
 
+  it('names a retained certificate by its own domain, or else by the service that uses it', () => {
+    const translate = (key, params) => (params ? `${key}:${params.domain}` : key)
+    const web = (id, frontend_url, certificate) => ({ id, kind: 'web', name: `s${id}`, entry_agent_id: 'local', entry: { frontend_url }, certificate })
+    const certificates = (...services) => computeDeleteImpact(services, { agents, t: translate }).retained
+      .filter((item) => item.kind === 'certificate')
+      .map(({ id, label }) => ({ id, label }))
+    const usedBy = (domain) => ({ id: '', label: `serviceCenter.delete.retainedCertificateOf:${domain}` })
+
+    expect(certificates(web(1, 'https://app.example.com', { domain: '*.example.com' }))).toEqual([{ id: '*.example.com', label: '' }])
+    expect(certificates(web(1, 'https://a.example.com:8443/x'), web(2, 'https://b.example.com'))).toEqual([usedBy('a.example.com'), usedBy('b.example.com')])
+    expect(certificates(web(1, 'https://'))).toEqual([{ id: '', label: '' }])
+  })
+
   it('adds conservative generic retained listener note only when relay service has no known listener IDs', () => {
     const svc = {
       id: 3,

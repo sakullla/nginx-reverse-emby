@@ -492,7 +492,6 @@
             data-testid="alert-draft-test-btn"
             @click="handleDraftTest"
           >
-            <span v-if="!testingDraft" class="i-ph-paper-plane-tilt" aria-hidden="true"></span>
             {{ testingDraft ? t('settings.alerts.draftTestingBtn') : t('settings.alerts.draftTestBtn') }}
           </BaseButton>
           <BaseButton variant="ghost" :disabled="busy" data-testid="alert-cancel-btn" @click="cancel">

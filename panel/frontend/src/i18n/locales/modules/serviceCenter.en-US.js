@@ -308,6 +308,7 @@ export default {
       cleanedDedicatedListener: 'Created automatically for this service and unused elsewhere; will be removed',
       retainedSharedListener: 'Referenced by other services or custom-managed; kept intact',
       retainedSharedCertificate: 'Shared or independently managed certificates are kept intact',
+      retainedCertificateOf: 'Certificate used by {domain}',
       retainedNodes: 'Entry and target nodes remain intact',
       retainedGeneric: 'Shared resource will be kept',
       sharingIncomplete: 'Not every service sharing these Relay listeners could be checked. Shared resources still used elsewhere are retained regardless.',

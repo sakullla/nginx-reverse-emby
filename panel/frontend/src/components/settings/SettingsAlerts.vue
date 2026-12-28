@@ -10,15 +10,11 @@
         <BaseButton
           v-if="!muteState.active"
           variant="ghost"
-          class="alerts-mute"
           :disabled="loadingMute || Boolean(muteLoadError)"
-          :aria-label="t('settings.alerts.muteBtn')"
-          :title="t('settings.alerts.muteBtn')"
           data-testid="alert-mute-btn"
           @click="openMuteDialog"
         >
-          <span class="i-ph-bell-slash" aria-hidden="true"></span>
-          <span class="alerts-action-label">{{ t('settings.alerts.muteBtn') }}</span>
+          {{ t('settings.alerts.muteBtn') }}
         </BaseButton>
         <BaseButton
           variant="primary"
@@ -1126,6 +1122,8 @@ onUnmounted(() => {
   z-index: 2;
   overflow-wrap: anywhere;
 }
+/* It stays in view above the scrolling list. */
+.alerts-feedback.base-callout--success { padding-block: var(--space-2); background: var(--color-bg-canvas); }
 
 .alerts-content {
   display: grid;
@@ -1229,8 +1227,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 640px) {
-  .alerts-mute { width: var(--control-height-md); padding-inline: 0; }
-  .alerts-mute .alerts-action-label { display: none; }
   .alerts-content { gap: var(--space-5); }
 }
 

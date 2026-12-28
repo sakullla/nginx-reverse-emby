@@ -74,25 +74,15 @@
           />
         </div>
       </template>
-      <template #actions>
-        <BaseButton
-          type="button"
-          variant="ghost"
-          class="delivery-refresh"
-          :loading="loading"
-          :disabled="clearing"
-          :aria-label="t('common.refresh')"
-          :title="t('common.refresh')"
-          data-testid="delivery-refresh-btn"
-          @click="$emit('refresh')"
-        >
-          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
-        </BaseButton>
-      </template>
       <template #more>
-        <ListMoreMenu :items="moreItems" @select="$emit($event)" />
+        <ListMoreMenu :items="moreItems" @select="onMoreSelect" />
       </template>
     </FilterToolbar>
+
+    <!-- The line keeps its height, so refreshing never moves the list. -->
+    <div class="delivery-progress" :class="{ 'delivery-progress--busy': refreshing }" data-testid="delivery-refresh-status">
+      <span role="status">{{ refreshStatus }}</span>
+    </div>
 
     <ErrorState
       v-if="error"
@@ -173,7 +163,6 @@
           data-testid="delivery-retry-btn"
           @click.stop="$emit('retry', item)"
         >
-          <span class="i-ph-arrow-counter-clockwise" aria-hidden="true"></span>
           {{ t('settings.alerts.retryBtn') }}
         </BaseButton>
       </li>
@@ -192,7 +181,7 @@
 </template>
 
 <script setup>
-import { computed, inject, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, routerKey } from 'vue-router'
 import {
   BaseSegmented,
@@ -269,7 +258,39 @@ const rows = computed(() => props.deliveries.map(item => {
 const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
 
+// Refreshing from the menu shows its progress and result above the list.
+const refreshRequested = ref(false)
+const refreshed = ref(false)
+let refreshedTimer
+const refreshing = computed(() => props.loading && (refreshRequested.value || props.deliveries.length > 0))
+const refreshStatus = computed(() => {
+  if (refreshing.value) return t('settings.alerts.refreshingHistory')
+  return refreshed.value ? t('settings.alerts.historyRefreshed') : ''
+})
+
+watch(() => props.loading, (loading) => {
+  clearTimeout(refreshedTimer)
+  refreshed.value = false
+  if (loading || !refreshRequested.value) return
+  refreshRequested.value = false
+  if (props.error) return
+  refreshed.value = true
+  refreshedTimer = setTimeout(() => { refreshed.value = false }, 4000)
+})
+onBeforeUnmount(() => clearTimeout(refreshedTimer))
+
+function onMoreSelect(id) {
+  if (id === 'refresh') refreshRequested.value = true
+  emit(id)
+}
+
 const moreItems = computed(() => [
+  {
+    id: 'refresh',
+    label: t('common.refresh'),
+    icon: 'i-ph-arrow-clockwise',
+    disabled: props.loading || props.clearing
+  },
   {
     id: 'clear',
     label: t('settings.alerts.clearHistoryBtn'),
@@ -342,11 +363,30 @@ function changePage(page) {
   scroll-margin-top: 4.5rem;
 }
 
-.delivery-refresh {
-  width: var(--control-height-md);
-  padding: 0;
-  flex-shrink: 0;
-  font-size: 1.125rem;
+.delivery-progress {
+  position: relative;
+  box-sizing: border-box;
+  height: 1.75rem;
+  margin-block: calc(-1 * var(--space-3));
+  padding-top: var(--space-1);
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.25rem;
+}
+.delivery-progress--busy::after {
+  content: '';
+  position: absolute;
+  inset: auto auto 0 0;
+  width: 30%;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  animation: delivery-progress 1.1s ease-in-out infinite;
+}
+@keyframes delivery-progress { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .delivery-progress--busy::after { width: 100%; animation: none; }
 }
 
 .delivery-filter {
@@ -479,10 +519,6 @@ function changePage(page) {
   }
   .delivery-services { gap: var(--space-1) var(--space-2); }
   .delivery-meta, .delivery-service { color: var(--color-text-muted); }
-}
-
-@media (max-width: 640px) {
-  .delivery-refresh { width: 2.5rem; }
 }
 
 @media (max-width: 850px) {

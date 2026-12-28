@@ -36,9 +36,6 @@
             :data-testid="`settings-nav-${tab.id}`"
             @click="$emit('update:activeTab', tab.id)"
           >
-            <span v-if="$slots['tab-icon'] || tab.icon" class="settings-nav__icon" aria-hidden="true">
-              <slot name="tab-icon" :tab="tab"><span :class="tab.icon"></span></slot>
-            </span>
             <span class="settings-nav__text">{{ tab.label }}</span>
           </button>
         </div>
@@ -103,7 +100,6 @@ const groupedTabs = computed(() => {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-2-5);
   width: 100%;
   min-height: 2.375rem;
   padding: var(--space-1-5) var(--space-3);
@@ -138,16 +134,6 @@ const groupedTabs = computed(() => {
   width: 2px;
   border-radius: var(--radius-full);
   background: var(--color-primary);
-}
-
-.settings-nav__item.active .settings-nav__icon {
-  color: var(--color-primary);
-}
-
-.settings-nav__icon {
-  display: flex;
-  font-size: 1.125rem;
-  flex: none;
 }
 
 .settings-nav__text { overflow-wrap: anywhere; }

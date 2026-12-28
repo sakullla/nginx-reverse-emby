@@ -61,7 +61,7 @@ export default {
       }
     },
     glossaryTitle: '核心概念一目了然',
-    glossaryDesc: '不用背专业术语，每张卡片用一句话讲清它在 NRE 里的作用。',
+    glossaryDesc: '不用背专业术语，每条用一句话讲清它在 NRE 里的作用。',
     glossaryJumpHint: '不确定“反向代理”“DNS-01”或“中继链”是什么意思？',
     glossaryJumpAction: '查看新手概念词典',
     glossary: {

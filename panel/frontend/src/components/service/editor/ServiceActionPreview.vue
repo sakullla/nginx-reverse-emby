@@ -231,6 +231,7 @@ defineExpose({ review })
 }
 .action-review__summary { flex-wrap: wrap; column-gap: var(--space-4); }
 .action-review__warning, .action-review__error { color: var(--color-warning-text); }
+.action-review__error { padding-left: var(--space-6); }
 
 .action-review__filter {
   font: inherit;
@@ -244,11 +245,6 @@ defineExpose({ review })
 .action-review__filter:hover { text-decoration: underline; }
 
 .action-review__list { list-style: none; margin: 0; padding: 0; min-width: 0; }
-.action-review__list--many {
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-}
 .action-review__list--many li { padding-block: var(--space-2-5); gap: var(--space-1); }
 .action-review__list li + li { border-top: 1px solid var(--color-border-subtle); }
 .action-review__name { font-weight: var(--font-semibold); overflow-wrap: anywhere; }

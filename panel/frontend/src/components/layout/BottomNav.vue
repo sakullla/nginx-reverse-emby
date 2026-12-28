@@ -459,7 +459,6 @@ onMounted(() => {
   padding: var(--space-2) var(--space-3);
   box-sizing: border-box;
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-base);
   line-height: 1.35;

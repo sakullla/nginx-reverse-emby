@@ -313,6 +313,8 @@ export default {
       paginationNext: '下一页',
       troubleshootingTitle: '排查建议',
       clearHistoryBtn: '清空历史',
+      refreshingHistory: '正在刷新…',
+      historyRefreshed: '已刷新',
       clearingHistory: '清空中…',
       clearHistoryTitle: '确认清空投递历史',
       clearHistoryMessage: '将永久删除全部投递记录，包括当前筛选范围外的记录。通知渠道会保留。',

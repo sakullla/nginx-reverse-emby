@@ -308,6 +308,7 @@ export default {
       cleanedDedicatedListener: '由本服务自动创建且无其他服务引用，将随服务一并清理',
       retainedSharedListener: '仍被其他服务引用或为自定义监听器，将保留',
       retainedSharedCertificate: '共享或独立管理的证书将保留，不影响其他服务',
+      retainedCertificateOf: '{domain} 使用的证书',
       retainedNodes: '入口节点与服务侧节点本身将保留',
       retainedGeneric: '共享资源将保留',
       sharingIncomplete: '未能检查全部共用这些 Relay 监听器的服务，共享资源列表可能不完整；仍被其他服务使用的资源均会保留。',

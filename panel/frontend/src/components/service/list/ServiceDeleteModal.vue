@@ -38,7 +38,7 @@
         <h4 class="svc-delete__title">{{ t('serviceCenter.delete.retainedTitle') }}</h4>
         <ul class="svc-delete__list">
           <li v-for="(item, index) in impact.retained" :key="`${item.kind}-${index}`">
-            <span>{{ kindLabel(item.kind) }}<template v-if="item.id">{{ ' ' }}<code>{{ item.id }}</code></template></span>
+            <span>{{ item.label || kindLabel(item.kind) }}<template v-if="item.id">{{ ' ' }}<code>{{ item.id }}</code></template></span>
             <span class="svc-delete__detail">{{ item.reason }}</span>
           </li>
         </ul>

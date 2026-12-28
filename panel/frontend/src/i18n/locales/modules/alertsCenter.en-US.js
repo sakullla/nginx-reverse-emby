@@ -314,6 +314,8 @@ export default {
       paginationNext: 'Next',
       troubleshootingTitle: 'Troubleshooting Suggestions',
       clearHistoryBtn: 'Clear History',
+      refreshingHistory: 'Refreshing…',
+      historyRefreshed: 'Refreshed',
       clearingHistory: 'Clearing…',
       clearHistoryTitle: 'Clear Delivery History',
       clearHistoryMessage: 'This permanently deletes all deliveries, including those outside the current filters. Your channels will be kept.',

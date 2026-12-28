@@ -2,8 +2,9 @@
 import path from 'node:path'
 import { baseURL, DEV_MOCK_FLAGS_KEY, isEnglishLocale, L, outDir } from './config.mjs'
 import { json } from './fixtures.mjs'
+import { findNestedBoxes } from './nested-boxes.mjs'
 
-export function createHelpers({ page, theme, width, failures }) {
+export function createHelpers({ page, theme, width, failures, overlayBoxes = [] }) {
   const desktop = width >= 1024
 
   async function settle() {
@@ -41,9 +42,18 @@ export function createHelpers({ page, theme, width, failures }) {
       .slice(0, 8)
       .map((el) => ({ tag: el.tagName, text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80) })))
     if (over.length) failures.push({ name, theme: theme.slug, width, over })
+    const boxes = await findNestedBoxes(page)
+    overlayBoxes.push(...boxes.map((box) => ({ name, theme: theme.slug, width, ...box })))
+    // The "-end" shot shows the end of the open dialog or drawer, or else of the page.
     const scrolled = await page.evaluate(() => {
-      const el = document.querySelector('.app-shell .content')
+      const scrolls = (node) => node.scrollHeight > node.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(node).overflowY)
+      const overlay = [...document.querySelectorAll('[aria-modal="true"]')].filter((node) => node.getClientRects().length).at(-1)
+      const el = overlay
+        ? [overlay, ...overlay.querySelectorAll('*')].filter((node) => scrolls(node) && node.clientHeight > 160)
+            .sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0]
+        : document.querySelector('.app-shell .content')
       if (!el || el.scrollHeight <= el.clientHeight + 40) return false
+      window.__nreCaptureScroll = { el, top: overlay ? el.scrollTop : 0 }
       el.scrollTop = el.scrollHeight
       return true
     })
@@ -52,8 +62,8 @@ export function createHelpers({ page, theme, width, failures }) {
       const endFile = path.join(outDir, `${name}-end-${theme.slug}-${width}.png`)
       await page.screenshot({ path: endFile, animations: 'disabled' })
       await page.evaluate(() => {
-        const el = document.querySelector('.app-shell .content')
-        if (el) el.scrollTop = 0
+        const { el, top } = window.__nreCaptureScroll
+        el.scrollTop = top
       })
     }
     console.log(file)

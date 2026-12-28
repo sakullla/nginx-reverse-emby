@@ -148,12 +148,8 @@ watch(
 }
 
 .confirm-dialog__detail {
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
   color: var(--color-text-primary);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-family: var(--font-mono);
   word-break: break-all;
 }

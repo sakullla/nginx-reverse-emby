@@ -421,10 +421,10 @@
         <StatusPill status="active" size="sm" />
       </template>
       <div class="ds-stack">
-        <SectionCard :title="t('designSystem.drawerRoutingTitle')" heading-tag="h3" padding="sm" quiet>
+        <SectionCard :title="t('designSystem.drawerRoutingTitle')" heading-tag="h3" padding="sm">
           <BaseKeyValue :items="drawerRoutingItems" :columns="1" dense />
         </SectionCard>
-        <SectionCard :title="t('designSystem.drawerRuntimeTitle')" heading-tag="h3" padding="sm" quiet>
+        <SectionCard :title="t('designSystem.drawerRuntimeTitle')" heading-tag="h3" padding="sm">
           <BaseKeyValue :items="drawerRuntimeItems" :columns="1" dense />
           <BaseSwitch v-model="https" class="ds-drawer-switch" :label="t('designSystem.switchHttps')" :description="t('designSystem.switchHttpsHelp')" size="sm" />
         </SectionCard>

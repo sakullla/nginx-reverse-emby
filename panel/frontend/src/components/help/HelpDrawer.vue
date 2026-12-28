@@ -29,7 +29,6 @@
           :data-testid="`help-tab-${tab.id}`"
           @click="selectTab(tab.id)"
         >
-          <span :class="tab.icon" class="help-tab__icon" aria-hidden="true"></span>
           <span class="help-tab__label">{{ t(`help.tabs.${tab.id}`) }}</span>
         </button>
       </div>
@@ -43,9 +42,8 @@
         aria-labelledby="help-tab-quickstart"
         data-testid="help-panel-quickstart"
       >
-        <section class="help-section help-section--hero" data-testid="help-context">
+        <section class="help-section" data-testid="help-context">
           <div class="help-section__head">
-            <span class="help-section__icon" aria-hidden="true"><span class="i-ph-compass"></span></span>
             <div class="help-section__heading">
               <h3 class="help-section__title">{{ t(`help.topics.${topic.key}.title`) }}</h3>
               <p class="help-section__desc">{{ t(`help.topics.${topic.key}.hint`) }}</p>
@@ -82,7 +80,6 @@
         <!-- Onboarding section -->
         <section class="help-section help-section--onboarding" data-testid="help-onboarding-section">
           <div class="help-section__head">
-            <span class="help-section__icon" aria-hidden="true"><span class="i-ph-rocket-launch"></span></span>
             <div class="help-section__heading">
               <h3 class="help-section__title">{{ t('help.onboardingTitle') }}</h3>
               <p class="help-section__desc">{{ t('help.onboardingDesc') }}</p>
@@ -123,7 +120,6 @@
           data-testid="help-jump-glossary"
           @click="selectTab('glossary')"
         >
-          <span class="help-glossary-teaser__icon i-ph-book-bookmark" aria-hidden="true"></span>
           <span class="help-glossary-teaser__body">
             <strong class="help-glossary-teaser__title">{{ t('help.glossaryJumpAction') }}</strong>
             <span class="help-glossary-teaser__desc">{{ t('help.glossaryJumpHint') }}</span>
@@ -134,7 +130,6 @@
         <!-- Quick links & docs -->
         <section class="help-section" data-testid="help-docs-section">
           <div class="help-section__head">
-            <span class="help-section__icon" aria-hidden="true"><span class="i-ph-book-open"></span></span>
             <div class="help-section__heading">
               <h3 class="help-section__title">{{ t('help.quickLinksTitle') }}</h3>
             </div>
@@ -145,7 +140,6 @@
               class="help-link-card"
               @click="closeDrawer"
             >
-              <span class="help-link-card__icon i-ph-globe" aria-hidden="true"></span>
               <span class="help-link-card__text">
                 <strong class="help-link-card__title">{{ t('help.linkWebTitle') }}</strong>
                 <span class="help-link-card__desc">{{ t('help.linkWebDesc') }}</span>
@@ -156,7 +150,6 @@
               class="help-link-card"
               @click="closeDrawer"
             >
-              <span class="help-link-card__icon i-ph-arrows-left-right" aria-hidden="true"></span>
               <span class="help-link-card__text">
                 <strong class="help-link-card__title">{{ t('help.linkPortTitle') }}</strong>
                 <span class="help-link-card__desc">{{ t('help.linkPortDesc') }}</span>
@@ -169,7 +162,6 @@
               class="help-link-card"
               data-testid="help-docs-link"
             >
-              <span class="help-link-card__icon i-ph-book-open" aria-hidden="true"></span>
               <span class="help-link-card__text">
                 <strong class="help-link-card__title">{{ t('help.linkDocsTitle') }}</strong>
                 <span class="help-link-card__desc">{{ t('help.linkDocsDesc') }}</span>
@@ -191,7 +183,6 @@
       >
         <section class="help-section">
           <div class="help-section__head">
-            <span class="help-section__icon" aria-hidden="true"><span class="i-ph-book-bookmark"></span></span>
             <div class="help-section__heading">
               <h3 class="help-section__title">{{ t('help.glossaryTitle') }}</h3>
               <p class="help-section__desc">{{ t('help.glossaryDesc') }}</p>
@@ -207,9 +198,6 @@
               :data-testid="`help-glossary-${card.id}`"
             >
               <summary class="glossary-card__head">
-                <span class="glossary-card__icon" aria-hidden="true">
-                  <span :class="card.icon"></span>
-                </span>
                 <span class="glossary-card__title-wrap">
                   <strong class="glossary-card__title">{{ t(`help.glossary.${card.id}.title`) }}</strong>
                   <span class="glossary-card__tag">{{ t(`help.glossary.${card.id}.tag`) }}</span>
@@ -261,7 +249,6 @@
       >
         <section class="help-section">
           <div class="help-section__head">
-            <span class="help-section__icon" aria-hidden="true"><span class="i-ph-first-aid-kit"></span></span>
             <div class="help-section__heading">
               <h3 class="help-section__title">{{ t('help.troubleshootingTitle') }}</h3>
               <p class="help-section__desc">{{ t('help.troubleshootingDesc') }}</p>
@@ -361,11 +348,7 @@ const route = useRoute()
 const { locale, t } = useI18n()
 const onboardingPref = useOnboardingPreference()
 
-const tabs = [
-  { id: 'quickstart', icon: 'i-ph-compass' },
-  { id: 'glossary', icon: 'i-ph-book-bookmark' },
-  { id: 'troubleshooting', icon: 'i-ph-first-aid-kit' }
-]
+const tabs = [{ id: 'quickstart' }, { id: 'glossary' }, { id: 'troubleshooting' }]
 const activeTab = ref('quickstart')
 const query = ref('')
 const searchField = ref(null)
@@ -406,27 +389,22 @@ function onTabsKeydown(event) {
 const concepts = [
   {
     id: 'reverseProxy',
-    icon: 'i-ph-arrows-merge',
     to: { path: '/services/new', query: { kind: 'web' } }
   },
   {
     id: 'webVsPort',
-    icon: 'i-ph-signpost',
     to: '/services/new'
   },
   {
     id: 'autoHttps',
-    icon: 'i-ph-shield-check',
     to: '/certs'
   },
   {
     id: 'localVsRemote',
-    icon: 'i-ph-hard-drives',
     to: '/agents'
   },
   {
     id: 'relayChain',
-    icon: 'i-ph-graph',
     to: '/relay-listeners'
   }
 ]
@@ -576,7 +554,6 @@ function handleReopenOnboarding() {
   height: 2px;
   background: currentColor;
 }
-.help-tab__icon { font-size: 1rem; }
 .help-panel {
   position: relative;
   display: flex;
@@ -595,19 +572,9 @@ function handleReopenOnboarding() {
 }
 
 .help-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-.help-section--hero {
-  padding: var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-primary-subtle);
-}
+/* Hairlines and space separate the blocks; the drawer is the only surface. */
+.help-panel > * + * { padding-top: var(--space-5); border-top: 1px solid var(--color-border-subtle); }
 .help-section__head { display: flex; align-items: flex-start; gap: var(--space-2-5); }
-.help-section__icon {
-  display: grid;
-  place-items: center;
-  height: 1.5rem;
-  color: var(--color-primary);
-  font-size: 1.25rem;
-}
 .help-section__heading { flex: 1; min-width: 0; }
 .help-section__title {
   margin: 0;
@@ -625,12 +592,7 @@ function handleReopenOnboarding() {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding-left: 1.875rem;
 }
-.help-section--onboarding { gap: var(--space-2); }
-.help-section--onboarding .help-section__head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2-5); }
-.help-section--onboarding .help-section__heading { display: contents; }
-.help-section--onboarding .help-section__desc { grid-area: 2 / 2 / 3 / 4; margin: 0; }
 
 .help-link-card,
 .help-glossary-teaser {
@@ -639,24 +601,17 @@ function handleReopenOnboarding() {
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  padding: var(--space-3) var(--space-2-5);
+  padding: var(--space-2) 0;
   border: 0;
-  border-radius: var(--radius-md);
   background: none;
   color: inherit;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color var(--duration-fast);
+  transition: color var(--duration-fast);
 }
-.help-glossary-teaser { background: var(--color-bg-subtle); }
 .help-links { display: grid; gap: var(--space-1); }
-.help-link-card:hover, .help-glossary-teaser:hover { background: var(--color-bg-hover); }
-.help-link-card__icon, .help-glossary-teaser__icon, .glossary-card__icon {
-  flex-shrink: 0;
-  font-size: 1.25rem;
-  color: var(--color-primary);
-}
+.help-link-card:hover, .help-glossary-teaser:hover { color: var(--color-primary); }
 .help-link-card__text, .help-glossary-teaser__body {
   display: grid;
   gap: 2px;
@@ -680,18 +635,16 @@ function handleReopenOnboarding() {
 .glossary-list, .help-guides {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
 }
-.glossary-card, .help-guide { border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
+.glossary-card + .glossary-card, .help-guide + .help-guide { border-top: 1px solid var(--color-border-subtle); }
 .glossary-card__head, .help-guide__summary {
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2-5);
-  padding: var(--space-3) var(--space-3-5);
+  padding: var(--space-3) 0;
   min-height: 3rem;
-  border-radius: inherit;
   cursor: pointer;
   list-style: none;
   font-size: var(--text-base);
@@ -700,7 +653,6 @@ function handleReopenOnboarding() {
 }
 summary::-webkit-details-marker { display: none; }
 summary:hover { color: var(--color-primary); }
-.glossary-card__icon { display: flex; font-size: 1.125rem; }
 .glossary-card__title-wrap {
   display: flex;
   flex-wrap: wrap;
@@ -718,14 +670,9 @@ summary:hover { color: var(--color-primary); }
   color: var(--color-text-secondary);
   line-height: 1.65;
 }
-.glossary-card__summary, .glossary-card__example, .glossary-card__cta {
-  margin-inline: var(--space-3-5);
-}
 .glossary-card__example {
-  padding: var(--space-2) var(--space-2-5);
-  margin-block: var(--space-2-5) var(--space-1);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  margin-block: var(--space-2) var(--space-1);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
 .glossary-card__example code { font-family: var(--font-mono); overflow-wrap: anywhere; }
@@ -736,7 +683,7 @@ summary:hover { color: var(--color-primary); }
   transition: transform var(--duration-fast);
 }
 details[open] .help-guide__chevron { transform: rotate(180deg); }
-.help-guide__body { padding: 0 var(--space-3-5) var(--space-2); }
+.help-guide__body { padding-bottom: var(--space-2); }
 .help-guide__steps {
   padding-left: 1.2rem;
   display: grid;
@@ -811,9 +758,7 @@ details[open] .help-guide__chevron { transform: rotate(180deg); }
   .help-drawer { --help-pad: var(--space-4); height: calc(var(--overlay-height, 100dvh) - 7rem); }
   .help-tabs { gap: var(--space-1); padding-inline: var(--space-2); }
   .help-tab { font-size: var(--text-xs); padding: 0 var(--space-1); }
-  .help-tab__icon { display: none; }
   .help-panel { scrollbar-gutter: auto; }
-  .help-section__actions { padding-left: 0; }
   .help-section__actions .btn { white-space: normal; min-height: 2.5rem; padding: var(--space-2); }
   .help-search input { font-size: 1rem; }
   .help-guide__link, .glossary-card__cta { min-height: 2.5rem; }

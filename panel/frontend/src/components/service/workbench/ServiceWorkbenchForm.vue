@@ -2233,7 +2233,7 @@ defineExpose({
   margin-bottom: calc(-1 * var(--section-pad, 0px));
 }
 
-.svc-wb--page .svc-wb__footer {
+.svc-wb--page :is(.svc-wb__footer, .svc-wb__changes-panel) {
   padding-inline: 0;
 }
 
@@ -2258,7 +2258,6 @@ defineExpose({
   overflow-y: auto;
   padding: var(--space-2-5) var(--space-4);
   border-bottom: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
   min-width: 0;
 }
 

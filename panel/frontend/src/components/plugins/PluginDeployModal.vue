@@ -935,19 +935,15 @@ async function deploy(payload) {
   display: grid;
   max-height: 11.5rem;
   overflow: auto;
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
 }
 .plugin-service-picker__item {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border-subtle);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
-.plugin-service-picker__item:last-child { border-bottom: 0; }
 .plugin-service-picker__item:hover { background: var(--color-bg-hover); }
 .plugin-service-picker__item--selected { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }
 .plugin-service-picker__item input { flex-shrink: 0; accent-color: var(--color-primary); }

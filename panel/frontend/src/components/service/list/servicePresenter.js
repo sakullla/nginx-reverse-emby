@@ -709,6 +709,14 @@ export function findListenerReferencingServices(listenerId, { allServices = [], 
   return [...byId.values()]
 }
 
+function serviceDomain(service) {
+  try {
+    return new URL(text(service?.entry?.frontend_url)).hostname
+  } catch {
+    return ''
+  }
+}
+
 /**
  * Compute deletion impact for single or batch service delete confirmation (R9):
  * - stopped: entries that will stop accepting traffic
@@ -732,7 +740,7 @@ export function computeDeleteImpact(servicesInput, { agents = [], relayListeners
   }
 
   const addRetained = (item) => {
-    const key = `${item.kind}:${item.id || ''}:${item.reason}`
+    const key = `${item.kind}:${item.id || item.label || ''}:${item.reason}`
     if (seenRetained.has(key)) return
     seenRetained.add(key)
     retained.push(item)
@@ -805,9 +813,13 @@ export function computeDeleteImpact(servicesInput, { agents = [], relayListeners
 
     if (isHttpsWebService(service)) {
       const domain = text(service.certificate?.domain || service.state?.certificate?.domain)
+      // Without a certificate domain, say whose certificate it is; the
+      // service domain is not the certificate's own name.
+      const host = domain ? '' : serviceDomain(service)
       addRetained({
         kind: 'certificate',
         id: domain,
+        label: host ? t('serviceCenter.delete.retainedCertificateOf', { domain: host }) : '',
         reason: t('serviceCenter.delete.retainedSharedCertificate')
       })
     }

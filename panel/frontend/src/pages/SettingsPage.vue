@@ -33,18 +33,17 @@ import { useI18n } from '../i18n'
 const { t } = useI18n()
 
 const TAB_SPECS = Object.freeze([
-  { id: 'preferences', icon: 'i-ph-sliders-horizontal', group: 'appearance' },
-  { id: 'about', icon: 'i-ph-info', group: 'appearance' },
-  { id: 'backup', icon: 'i-ph-database', group: 'operations' },
-  { id: 'egress', icon: 'i-ph-arrow-square-out', group: 'operations' },
-  { id: 'alerts', icon: 'i-ph-bell', group: 'integrations' },
-  { id: 'telegram', icon: 'i-ph-paper-plane-tilt', group: 'integrations' },
-  { id: 'mcp', icon: 'i-ph-plugs-connected', group: 'integrations' }
+  { id: 'preferences', group: 'appearance' },
+  { id: 'about', group: 'appearance' },
+  { id: 'backup', group: 'operations' },
+  { id: 'egress', group: 'operations' },
+  { id: 'alerts', group: 'integrations' },
+  { id: 'telegram', group: 'integrations' },
+  { id: 'mcp', group: 'integrations' }
 ])
 const TAB_IDS = TAB_SPECS.map((item) => item.id)
 const tabs = computed(() => TAB_SPECS.map((spec) => ({
   id: spec.id,
-  icon: spec.icon,
   group: spec.group,
   groupLabel: t(`settings.navGroups.${spec.group}`),
   label: t(`settings.tabs.${spec.id}`)

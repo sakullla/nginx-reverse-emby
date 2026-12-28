@@ -884,9 +884,8 @@ defineExpose({
 }
 
 .capability-card__notice--info {
-  background: var(--color-primary-subtle, rgba(59, 130, 246, 0.08));
-  color: var(--color-primary, #2563eb);
-  border: 1px solid color-mix(in srgb, var(--color-primary, #3b82f6) 22%, transparent);
+  padding: 0;
+  color: var(--color-text-secondary);
 }
 
 .capability-card__notice-copy {

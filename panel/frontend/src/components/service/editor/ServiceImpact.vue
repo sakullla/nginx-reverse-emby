@@ -75,18 +75,14 @@ const changes = computed(() => buildHumanReadableChanges(computeServiceDiff(prop
 .impact__scope:empty { display: none; }
 .impact__scope dt, .impact__values > :first-child { color: var(--color-text-secondary); }
 .impact__scope dd { margin: 0; color: var(--color-text-primary); font-weight: var(--font-medium); }
-.impact__row {
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
-  padding: var(--space-2) var(--space-3);
-  color: var(--color-text-primary);
-}
-.impact__row strong { font-size: var(--text-xs); }
+.impact__row { color: var(--color-text-primary); }
+.impact__row strong { color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--font-medium); }
 .impact__values {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
 }
+.impact__values > span { min-width: 0; }
 .impact__values > :last-child { font-weight: var(--font-medium); }
 .impact__warning {
   display: flex;

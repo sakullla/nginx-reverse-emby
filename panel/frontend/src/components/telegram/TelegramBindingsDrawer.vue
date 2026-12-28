@@ -833,9 +833,7 @@ async function executeDeleteBinding() {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-1);
-  background: var(--color-bg-subtle);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-control);
+  padding-block: var(--space-1);
 }
 .tg-pairing-code-card :deep(.copy-field) { justify-self: start; }
 .tg-manual-form__duplicate { color: var(--color-text-secondary); }

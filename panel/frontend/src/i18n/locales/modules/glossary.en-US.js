@@ -61,7 +61,7 @@ export default {
       }
     },
     glossaryTitle: 'Key Concepts in Plain Language',
-    glossaryDesc: 'No networking jargon required—each card explains what it does and where to use it.',
+    glossaryDesc: 'No networking jargon required—each entry explains what it does and where to use it.',
     glossaryJumpHint: 'Unsure about Reverse Proxy, DNS-01, or Relay Chains?',
     glossaryJumpAction: 'Browse Beginner Glossary',
     glossary: {

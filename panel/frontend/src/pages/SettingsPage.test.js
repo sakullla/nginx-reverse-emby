@@ -150,7 +150,8 @@ describe('SettingsPage', () => {
       'settings-nav-mcp'
     ])
     for (const item of items) {
-      expect(item.find('.settings-nav__icon [class^="i-ph-"]').exists()).toBe(true)
+      expect(item.find('[class*="i-ph-"]').exists()).toBe(false)
+      expect(item.text()).not.toBe('')
     }
     expect(wrapper.get('.settings-content').attributes('data-settings-tab')).toBe('backup')
     expect(wrapper.get('[data-testid="settings-nav-backup"]').attributes('aria-current')).toBe('page')

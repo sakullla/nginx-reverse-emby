@@ -208,6 +208,7 @@ const steps = scenarioModules
 const METRIC_STEP = 'service-first-screen'
 const failures = []
 const consoleErrors = []
+const overlayBoxes = []
 const serviceFirstScreen = []
 const stepRecords = []
 const browser = await launchBrowser()
@@ -258,7 +259,7 @@ try {
           consoleErrors.push({ step: activeStepName, theme: theme.slug, width, text: msg.text() })
         }
       })
-      const ctx = { ...createHelpers({ page, theme, width, failures }), state }
+      const ctx = { ...createHelpers({ page, theme, width, failures, overlayBoxes }), state }
 
       const beginStep = (name = '') => {
         activeStepName = name
@@ -334,6 +335,7 @@ fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({
     longTaskMs: stepRecords.reduce((sum, entry) => sum + entry.longTasks.totalMs, 0)
   },
   stepRecords,
+  overlayBoxes,
   consoleErrors,
   failures
 }, null, 2))

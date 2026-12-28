@@ -54,32 +54,32 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
+/* Notes and results are plain text with an icon. Only warnings and errors,
+   which need action, are filled. */
 .base-callout {
-  --callout-ink: var(--color-primary);
-  --callout-bg: var(--color-primary-50);
-  --callout-border: transparent;
+  --callout-ink: var(--color-info-text);
   display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
-  padding: var(--space-3-5) var(--space-4);
-  border: 1px solid var(--callout-border);
-  border-radius: var(--radius-lg);
-  background: var(--callout-bg);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.55;
 }
 
-.base-callout--compact {
-  padding: var(--space-2) var(--space-2-5);
-  font-size: var(--text-xs);
-}
+.base-callout--compact { font-size: var(--text-xs); }
 
-.base-callout--info { --callout-ink: var(--color-info-text); --callout-bg: var(--color-info-50); --callout-border: transparent; }
-.base-callout--success { --callout-ink: var(--color-success-text); --callout-bg: var(--color-success-50); --callout-border: transparent; }
+.base-callout--warning, .base-callout--danger {
+  padding: var(--space-3-5) var(--space-4);
+  border: 1px solid var(--callout-border);
+  border-radius: var(--radius-lg);
+  background: var(--callout-bg);
+}
+.base-callout--compact:is(.base-callout--warning, .base-callout--danger) { padding: var(--space-2) var(--space-2-5); }
+
+.base-callout--success { --callout-ink: var(--color-success-text); }
 .base-callout--warning { --callout-ink: var(--color-warning-text); --callout-bg: var(--color-warning-50); --callout-border: color-mix(in srgb, var(--color-warning-text) 16%, transparent); }
 .base-callout--danger { --callout-ink: var(--color-danger-text); --callout-bg: var(--color-danger-50); --callout-border: color-mix(in srgb, var(--color-danger-text) 18%, transparent); }
-.base-callout--neutral { --callout-ink: var(--color-text-tertiary); --callout-bg: var(--color-bg-subtle); --callout-border: var(--color-border-subtle); }
+.base-callout--neutral { --callout-ink: var(--color-text-tertiary); }
 
 .base-callout__icon {
   display: inline-flex;

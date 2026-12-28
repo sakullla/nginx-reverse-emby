@@ -96,24 +96,45 @@ it('links a single service once in matching titles and leaves unrelated titles i
   expect(wrapper.get('[data-testid="delivery-detail-drawer"]').text()).toContain(event.title)
 })
 
-it('shows that a refresh of the listed deliveries is running', async () => {
-  fetchAlertChannels.mockResolvedValue([])
-  fetchAlertDeliveries.mockResolvedValue([{ id: 1, status: 'sent', title: 'Node online', channel_name: 'Ops' }])
-  wrapper = mount(SettingsAlerts, { props: { initialView: 'deliveries' }, global: { stubs: { teleport: true } } })
-  await flushPromises()
-  const refresh = wrapper.get('[data-testid="delivery-refresh-btn"]')
-  expect(refresh.attributes('aria-busy')).not.toBe('true')
+it('refreshes the deliveries from the More menu with visible progress and result', async () => {
+  vi.useFakeTimers()
+  try {
+    const refresh = async () => {
+      await wrapper.get('.delivery-history [data-testid="list-more-trigger"]').trigger('click')
+      await wrapper.get('[data-testid="list-more-item-refresh"]').trigger('click')
+    }
+    const status = () => wrapper.get('[data-testid="delivery-refresh-status"]')
+    fetchAlertChannels.mockResolvedValue([])
+    fetchAlertDeliveries.mockResolvedValue([{ id: 1, status: 'sent', title: 'Node online', channel_name: 'Ops' }])
+    wrapper = mount(SettingsAlerts, { props: { initialView: 'deliveries' }, global: { stubs: { teleport: true } } })
+    await flushPromises()
+    expect(status().text()).toBe('')
+    expect(wrapper.find('[data-testid="delivery-refresh-btn"]').exists()).toBe(false)
 
-  let finish
-  fetchAlertDeliveries.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
-  await refresh.trigger('click')
-  expect(refresh.attributes('aria-busy')).toBe('true')
-  expect(wrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(1)
+    let finish
+    fetchAlertDeliveries.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    await refresh()
+    expect(status().text()).toBe('正在刷新…')
+    expect(status().classes()).toContain('delivery-progress--busy')
+    expect(wrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(1)
 
-  finish([{ id: 2, status: 'sent', title: 'Node offline', channel_name: 'Ops' }])
-  await flushPromises()
-  expect(refresh.attributes('aria-busy')).not.toBe('true')
-  expect(wrapper.get('[data-testid="alert-delivery-row"]').text()).toContain('Node offline')
+    finish([{ id: 2, status: 'sent', title: 'Node offline', channel_name: 'Ops' }])
+    await flushPromises()
+    expect(status().text()).toBe('已刷新')
+    expect(status().classes()).not.toContain('delivery-progress--busy')
+    expect(wrapper.get('[data-testid="alert-delivery-row"]').text()).toContain('Node offline')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(status().text()).toBe('')
+
+    // A failure shows the error, never the finished message.
+    fetchAlertDeliveries.mockRejectedValueOnce(new Error('offline'))
+    await refresh()
+    await flushPromises()
+    expect(status().text()).toBe('')
+    expect(wrapper.get('.delivery-history').text()).toContain('offline')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('retries a channel failure outside the filtered history and refreshes its status without clearing filters', async () => {

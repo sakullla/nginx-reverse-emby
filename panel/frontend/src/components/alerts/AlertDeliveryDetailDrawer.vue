@@ -137,7 +137,6 @@
           data-testid="delivery-detail-retry-btn"
           @click="$emit('retry', delivery)"
         >
-          <span class="i-ph-arrow-counter-clockwise" aria-hidden="true"></span>
           <span>{{ retrying ? t('settings.alerts.retryingBtn') : t('settings.alerts.retryBtn') }}</span>
         </BaseButton>
         <BaseButton v-else variant="secondary" @click="close">{{ t('common.close') }}</BaseButton>
