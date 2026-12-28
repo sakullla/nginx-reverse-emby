@@ -90,6 +90,9 @@ describe('ServicePreflightPanel', () => {
     draft.web_backends = [{ url: 'http://127.0.0.1:8096' }]
 
     const wrapper = mountPanel({ draft })
+    // Only the combined check is offered at first; the separate ones are one click away.
+    expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['快速检查', '检测选项'])
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
     await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
     expect(preflightService).toHaveBeenCalledTimes(1)
 
@@ -163,6 +166,9 @@ describe('ServicePreflightPanel', () => {
       entryAgent: { id: 'win-01', name: 'Win Home', platform: 'windows/amd64' }
     })
 
+    // A port service has a single check, so there is nothing to open first.
+    expect(wrapper.find('[data-testid="preflight-options-toggle"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="preflight-test-backend-btn"]').text()).toBe('测后端')
     const fw = wrapper.get('[data-testid="preflight-firewall-hint"]').text()
     expect(fw).toContain('Windows')
     expect(fw).toContain('New-NetFirewallRule')
@@ -292,6 +298,7 @@ describe('ServicePreflightPanel', () => {
       backends: [{ index: 1, checked: true, mode: 'http', reachable: true, status: 'reachable', http_status_code: 200 }]
     })
     const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
     await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
     await flushPromises()
     const summary = wrapper.get('[data-testid="preflight-coverage"]')
@@ -326,6 +333,7 @@ describe('ServicePreflightPanel', () => {
     await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
     expect(wrapper.find('[data-testid="preflight-expected"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="preflight-options-toggle"]').text()).toContain('HTTP 200')
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
     await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
     await flushPromises()
     expect(preflightService.mock.calls[0][0].expected_http_status).toBe(200)
@@ -343,7 +351,6 @@ describe('ServicePreflightPanel', () => {
     draft.path_mode = 'direct'
     await nextTick()
     expect(wrapper.find('[data-testid="preflight-backend-result"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
     await wrapper.get('[data-testid="preflight-expected"]').setValue('700')
     expect(wrapper.get('[data-testid="preflight-test-backend-btn"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="preflight-run-all-btn"]').attributes('disabled')).toBeDefined()
@@ -407,6 +414,7 @@ describe('ServicePreflightPanel', () => {
     draft.web_backends = [{ url: '' }]
 
     const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-options-toggle"]').trigger('click')
     await wrapper.get('[data-testid="preflight-run-all-btn"]').trigger('click')
     await nextTick()
 

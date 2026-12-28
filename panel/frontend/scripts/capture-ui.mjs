@@ -116,6 +116,9 @@ const t5UpgradeScenario = {
         await open('/services/new', L('发布服务', 'Publish Service'))
         await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
         await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:8096')
+        // The first screen offers the combined check only.
+        if (await page.getByTestId('preflight-test-backend-btn').count()) throw new Error('separate checks should start inside the check options')
+        await page.locator('[data-testid="preflight-options-toggle"]').click()
         await page.locator('[data-testid="preflight-test-backend-btn"]').click()
         await page.locator('[data-testid="preflight-backend-result"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="preflight-check-dns-btn"]').click()
@@ -127,7 +130,6 @@ const t5UpgradeScenario = {
           await page.locator('[data-testid="add-web-backend"]').click()
           await page.locator(`[data-testid="web-backend-url-${index}"] input`).fill(`https://${host}.example.com`)
         }
-        await page.locator('[data-testid="preflight-options-toggle"]').click()
         await page.locator('[data-testid="preflight-expected"]').waitFor({ timeout: 4000 })
         await page.locator('[data-testid="preflight-expected"]').fill('200')
         await page.locator('[data-testid="preflight-test-backend-btn"]').press('Enter')

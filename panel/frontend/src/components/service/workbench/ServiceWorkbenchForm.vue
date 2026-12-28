@@ -231,7 +231,7 @@
         data-testid="workbench-basics"
       >
         <template v-if="mode === 'create'">
-          <div v-if="draft.kind === 'web'" class="svc-wb__presets" data-testid="workbench-web-presets">
+          <div v-if="draft.kind === 'web'" class="svc-wb__presets svc-wb__presets--web" data-testid="workbench-web-presets">
             <span :id="presetLabelId" class="svc-wb__presets-label">{{ t('serviceWizard.workbench.presetLabel') }}</span>
             <div class="svc-wb__preset-chips" role="group" :aria-labelledby="presetLabelId">
               <button
@@ -581,42 +581,49 @@
         </template>
         <!-- Background check of the draft (never blocks); messages for the
              required fields show at the field, with a shortcut here. -->
-        <template v-else>
+        <div v-else class="svc-wb__check">
           <span v-if="previewLoading" class="svc-wb__status" role="status" data-testid="preview-bar-loading">
             {{ t('serviceWizard.workbench.previewBar.checkingHint') }}
           </span>
           <span v-else-if="previewFailed" class="svc-wb__status svc-wb__status--warning" role="status" data-testid="preview-bar-unavailable">
             {{ t('serviceWizard.workbench.previewBar.unavailable') }}
           </span>
-          <div v-else-if="checkIssues.length" class="svc-wb__missing" role="status">
-            <span class="svc-wb__missing-label">{{ t('serviceWizard.composer.fixTitle') }}:</span>
-            <component
-              :is="issue.field ? 'button' : 'span'"
-              v-for="(issue, index) in checkIssues"
-              :key="index"
-              :type="issue.field ? 'button' : undefined"
-              class="svc-wb__missing-chip svc-wb__missing-chip--danger"
-              data-testid="preview-bar-conflict"
-              @click="issue.field && jumpToField(issue.field)"
-            >
-              {{ issue.label || issue.message }}
-            </component>
+          <!-- While a check runs, the last result keeps its space but is hidden. -->
+          <div
+            v-if="shownCheck && (preview || previewLoading)"
+            class="svc-wb__check-result"
+            :class="{ 'svc-wb__check-result--stale': previewLoading }"
+          >
+            <div v-if="checkIssues.length" class="svc-wb__missing" role="status">
+              <span class="svc-wb__missing-label">{{ t('serviceWizard.composer.fixTitle') }}:</span>
+              <component
+                :is="issue.field ? 'button' : 'span'"
+                v-for="(issue, index) in checkIssues"
+                :key="index"
+                :type="issue.field ? 'button' : undefined"
+                class="svc-wb__missing-chip svc-wb__missing-chip--danger"
+                data-testid="preview-bar-conflict"
+                @click="issue.field && jumpToField(issue.field)"
+              >
+                {{ issue.label || issue.message }}
+              </component>
+            </div>
+            <template v-else-if="shownCheck.valid">
+              <span
+                v-for="(warning, index) in checkWarnings"
+                :key="index"
+                class="svc-wb__status svc-wb__status--warning"
+                role="status"
+                data-testid="preview-bar-warning"
+              >{{ warning }}</span>
+              <span v-if="certHint || !checkWarnings.length" class="svc-wb__status svc-wb__status--ready" role="status">
+                <span class="i-ph-check-circle" aria-hidden="true" />
+                <span v-if="certHint" data-testid="preview-bar-cert">{{ certHint }}</span>
+                <template v-else>{{ t('serviceWizard.workbench.checked') }}</template>
+              </span>
+            </template>
           </div>
-          <template v-else-if="preview?.valid">
-            <span
-              v-for="(warning, index) in checkWarnings"
-              :key="index"
-              class="svc-wb__status svc-wb__status--warning"
-              role="status"
-              data-testid="preview-bar-warning"
-            >{{ warning }}</span>
-            <span v-if="certHint || !checkWarnings.length" class="svc-wb__status svc-wb__status--ready" role="status">
-              <span class="i-ph-check-circle" aria-hidden="true" />
-              <span v-if="certHint" data-testid="preview-bar-cert">{{ certHint }}</span>
-              <template v-else>{{ t('serviceWizard.workbench.checked') }}</template>
-            </span>
-          </template>
-        </template>
+        </div>
       </div>
 
       <div class="svc-wb__footer-actions">
@@ -691,7 +698,7 @@
 
 <script setup>
 import { RouterLink } from 'vue-router'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, watch } from 'vue'
 import { BaseButton, BaseCallout, BaseInput, BaseSegmented, WorkbenchSection } from '../../base'
 import {
   ServiceBackendsField,
@@ -1030,6 +1037,7 @@ watch(
     if (props.mode === 'edit' && baselineService.value?.version && baselineService.value.id === props.service?.id &&
       takeSnapshot() !== baselineSnapshot.value) return
     initDraft()
+    holdIssues([])
   }
 )
 
@@ -1058,6 +1066,7 @@ const PRESS_GRACE_MS = 350
 let pressing = false
 let revealAfterPress = false
 let pressTimer = null
+let pressed = null
 
 function onFieldFocus() {
   if (pressing) revealAfterPress = true
@@ -1066,11 +1075,12 @@ function onFieldFocus() {
 
 function onPressStart() {
   clearTimeout(pressTimer)
+  pressed = null
   if (pressing) return
   pressing = true
   document.addEventListener('pointerup', onPressRelease, true)
   document.addEventListener('pointercancel', onPressEnd, true)
-  document.addEventListener('click', onPressEnd, true)
+  document.addEventListener('click', onPressClick, true)
 }
 
 function onPressRelease() {
@@ -1082,10 +1092,58 @@ function onPressEnd() {
   settlePress(0)
 }
 
+// Runs before the handlers of the click, so `top` is where the user pressed.
+function onPressClick({ target }) {
+  if (rootRef.value?.contains(target) && !footerRef.value?.contains(target)) {
+    pressed = {
+      target,
+      top: target.getBoundingClientRect().top,
+      scrollTop: scrollerOf(target)?.scrollTop,
+      hints: [...rootRef.value.querySelectorAll('.field-hint-line')].filter((hint) => hint.getClientRects().length)
+    }
+  }
+  onPressEnd()
+}
+
+// The explanation of the field left by this press has closed by now. Scroll by
+// its height so that the next control stays under the pointer. At the top there
+// is nothing to scroll: in the settings, leave the space of the explanation.
+function keepPressedInPlace() {
+  const { target, top, scrollTop, hints } = pressed
+  const container = scrollerOf(target)
+  if (!container || !target.getClientRects().length) return
+  // Scrolled since, other than by the content getting shorter: leave it there.
+  const atEnd = container.scrollHeight - container.clientHeight - container.scrollTop < 2
+  if (container.scrollTop !== scrollTop && !atEnd) return
+  const scrollBack = () => {
+    container.scrollTop += target.getBoundingClientRect().top - top
+    return top - target.getBoundingClientRect().top
+  }
+  hints.forEach((hint) => { delete hint.dataset.spaceKept })
+  if (scrollBack() < 1 || !target.closest('.svc-wb__extras')) return
+  hints.filter((hint) => hint.style.display === 'none').forEach((hint) => { hint.dataset.spaceKept = '' })
+  scrollBack()
+}
+
+function scrollerOf(el) {
+  return el?.closest('.drawer__body, .content')
+}
+
+// Keep a control where it is while the next render changes what is above it.
+async function keepInPlace(el) {
+  const container = scrollerOf(el)
+  if (!container) return
+  const top = el.getBoundingClientRect().top
+  await nextTick()
+  if (el.isConnected) container.scrollTop += el.getBoundingClientRect().top - top
+  if (pressed) pressed.scrollTop = container.scrollTop
+}
+
 function settlePress(delay) {
   clearTimeout(pressTimer)
   pressTimer = setTimeout(() => {
     const reveal = revealAfterPress
+    if (pressed) keepPressedInPlace()
     stopPress()
     if (reveal) revealFocusedField()
   }, delay)
@@ -1095,9 +1153,10 @@ function stopPress() {
   clearTimeout(pressTimer)
   pressing = false
   revealAfterPress = false
+  pressed = null
   document.removeEventListener('pointerup', onPressRelease, true)
   document.removeEventListener('pointercancel', onPressEnd, true)
-  document.removeEventListener('click', onPressEnd, true)
+  document.removeEventListener('click', onPressClick, true)
 }
 
 // Native focus scrolling doesn't reserve space for sticky actions or the phone keyboard.
@@ -1106,7 +1165,7 @@ async function revealFocusedField() {
   const field = document.activeElement
   if (!rootRef.value?.contains(field) || footerRef.value?.contains(field)) return
   if (!field.matches('input, textarea, select, :focus-visible')) return
-  const container = rootRef.value.closest('.drawer__body, .content')
+  const container = scrollerOf(rootRef.value)
   if (!container) return
   const viewport = getViewportBounds()
   const footerTop = footerRef.value?.getBoundingClientRect().top ?? viewport.bottom
@@ -1204,8 +1263,11 @@ const dnsTarget = computed(() => {
   return concrete || ''
 })
 
+// The last check still names the right node as long as the route is the same.
+const routeKey = computed(() => JSON.stringify([draft.entry_agent_id, draft.service_agent_id, candidateInput.value.routing]))
+const checkedDial = shallowRef({})
 const dialNodeLabel = computed(() => props.mode === 'create'
-  ? agentLabel(props.preview?.plan?.path?.dial_agent_id || draft.service_agent_id || draft.entry_agent_id)
+  ? agentLabel((checkedDial.value.route === routeKey.value && checkedDial.value.id) || draft.service_agent_id || draft.entry_agent_id)
   : '')
 
 const isSingleNodeEnv = computed(() => {
@@ -1267,14 +1329,7 @@ const kindOptions = computed(() => ['web', 'port'].map((kind) => ({
 
 // Another access mode adds or removes fields above the cards; keep the cards
 // where they are on screen.
-watch(() => [draft.listen_mode, draft.port_range_enabled], async () => {
-  const cards = accessModeRef.value
-  const container = cards?.closest('.drawer__body, .content')
-  if (!container) return
-  const top = cards.getBoundingClientRect().top
-  await nextTick()
-  if (cards.isConnected) container.scrollTop += cards.getBoundingClientRect().top - top
-})
+watch(() => [draft.listen_mode, draft.port_range_enabled], () => keepInPlace(accessModeRef.value))
 
 function selectWebPreset(templateId) {
   if (selectedTemplate.value === templateId) {
@@ -1374,10 +1429,9 @@ const humanChanges = computed(() => (
 const validation = computed(() => validateComposerDraft(draft, t))
 const localPolicyIssue = computed(() => healthPolicyIssue(draft, t))
 const policyProblem = computed(() => {
-  const serverIssue = Object.entries(props.errors || {}).find(([key, value]) => value && isPolicyField(key))
-  if (!serverIssue) return localPolicyIssue.value
-  const [key, message] = serverIssue
-  return { field: key.split('health_check.')[1] || '', message }
+  const issue = fieldIssues.value.find(({ field }) => isPolicyField(field))
+  if (!issue) return localPolicyIssue.value
+  return { field: issue.field.split('health_check.')[1] || '', message: issue.message }
 })
 
 const localErrors = computed(() => {
@@ -1391,26 +1445,63 @@ const hasLocalValidationErrors = computed(() => Object.keys(localErrors.value).l
 
 // ---- Background check (/services/preview): field messages and the footer line ----
 
+// Every edit clears `preview` until the next check is back.
+const shownCheck = shallowRef(null)
+
 const checkIssues = computed(() => {
-  if (props.preview?.valid !== false) return []
-  return (props.preview.errors || []).map((error) => ({
+  if (shownCheck.value?.valid !== false) return []
+  return (shownCheck.value.errors || []).map((error) => ({
     field: error.field || '',
     message: safeChangeText(error.message),
     label: requiredFieldLabel(error.field)
   }))
 })
 
-const checkFieldErrors = computed(() => Object.fromEntries(
-  checkIssues.value.filter((issue) => issue.field).map((issue) => [issue.field, issue.message])
-))
+// Field messages from the last check or rejected submit. They never block
+// submitting. Each stays until its field changes or a newer answer arrives:
+// clearing them on every edit would move the whole form up and down.
+const heldIssues = shallowRef([])
+const fieldIssues = computed(() => heldIssues.value.filter(({ field, value }) => value === fieldValue(field)))
 
-const checkWarnings = computed(() => (props.preview?.plan?.warnings || [])
+function holdIssues(issues) {
+  heldIssues.value = issues
+    .filter(({ field, message }) => field && message)
+    .map(({ field, message }) => ({ field, message, value: fieldValue(field) }))
+}
+
+// Submitted value of a field path; a path without a value uses its parent.
+function fieldValue(field) {
+  let value = candidateInput.value
+  for (const key of field.match(/[^.[\]]+/g) || []) {
+    if (value?.[key] === undefined) break
+    value = value[key]
+  }
+  return JSON.stringify(value)
+}
+
+watch(() => props.preview, (result) => {
+  if (!result) return
+  shownCheck.value = result
+  holdIssues(checkIssues.value)
+  const id = result.plan?.path?.dial_agent_id
+  if (id) checkedDial.value = { id, route: routeKey.value }
+}, { immediate: true })
+
+// A message that comes or goes above the control in use must not move it.
+watch(() => fieldIssues.value.map(({ field, message }) => field + message).join(), () => {
+  const el = document.activeElement
+  if (!rootRef.value?.contains(el) || footerRef.value?.contains(el)) return
+  const { top, bottom } = el.getBoundingClientRect()
+  if (bottom > 0 && top < window.innerHeight) keepInPlace(el)
+})
+
+const checkWarnings = computed(() => (shownCheck.value?.plan?.warnings || [])
   .map((warning) => (typeof warning === 'string' ? warning : warning?.message))
   .filter(Boolean)
   .slice(0, 2))
 
 const certHint = computed(() => {
-  const { domain, action } = props.preview?.plan?.certificate || {}
+  const { domain, action } = shownCheck.value?.plan?.certificate || {}
   if (!domain || !['reuse', 'issue'].includes(action)) return ''
   return t(`serviceWizard.workbench.previewBar.${action === 'reuse' ? 'certReuseHint' : 'certIssueHint'}`, { domain })
 })
@@ -1438,8 +1529,7 @@ function requiredFieldLabel(field) {
 
 const mergedErrors = computed(() => ({
   ...localErrors.value,
-  ...checkFieldErrors.value,
-  ...(props.errors || {})
+  ...Object.fromEntries(fieldIssues.value.map(({ field, message }) => [field, message]))
 }))
 
 const customizations = computed(() => computeAdvancedGroupCustomizations(draft))
@@ -1537,6 +1627,8 @@ function expandErrorSections(errorsObj) {
 watch(
   () => props.errors,
   (nextErrors) => {
+    const issues = Object.entries(nextErrors || {}).filter(([, message]) => message)
+    if (issues.length) holdIssues(issues.map(([field, message]) => ({ field, message })))
     const firstField = expandErrorSections(nextErrors)
     if (firstField) {
       jumpToField(firstField)
@@ -1669,6 +1761,7 @@ function scrollToElement(el) {
 
 /** Missing-field chips, errors and preview conflicts: open the group, then focus the field. */
 async function jumpToField(field) {
+  pressed = null
   if (sectionForField(field) !== 'core' || /^backends\[[1-9]/.test(field)) extrasOpen.value = true
   if (!isSingleNodeEnv.value && field === 'service_agent_id') {
     crossNodeEnabled.value = true
@@ -1700,6 +1793,7 @@ async function jumpToField(field) {
 
 function resetDraft() {
   initDraft()
+  holdIssues([])
   emit('reset')
 }
 
@@ -1733,6 +1827,7 @@ function rebase(choice) {
   baselineSnapshot.value = JSON.stringify(draftFromServiceView(latest.value))
   replaceDraft(next)
   placeFields()
+  holdIssues([])
   confirmModalOpen.value = false
   emit('reset')
 }
@@ -1742,6 +1837,7 @@ function acceptSaved(view) {
   baselineService.value = view
   replaceDraft(draftFromServiceView(view))
   placeFields()
+  holdIssues([])
   baselineSnapshot.value = takeSnapshot()
 }
 
@@ -1786,6 +1882,7 @@ watch([confirmModalOpen, candidateInput, () => draft.cutover_mode, retryCheck], 
       return
     }
     confirmedPlan.value = result
+    if (result) holdIssues([])
   } catch (error) {
     if (seq !== checkSeq) return
     checkError.value = protectionError(error, en.value)
@@ -2013,6 +2110,30 @@ defineExpose({
   font-weight: var(--font-medium);
 }
 
+/* The effects of the chosen preset open from the heading row, so choosing one
+   does not move the settings below. */
+.svc-wb__presets--web {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(var(--control-height-sm), auto);
+  align-items: center;
+}
+
+.svc-wb__presets--web :deep(.preset-summary) {
+  display: contents;
+}
+
+.svc-wb__presets--web :deep(.preset-summary__row) {
+  grid-area: 1 / 2;
+  justify-content: flex-end;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.svc-wb__presets--web > .svc-wb__preset-chips,
+.svc-wb__presets--web :deep(.preset-summary__details) {
+  grid-column: 1 / -1;
+}
+
 .svc-wb__preset-chips {
   display: flex;
   align-items: center;
@@ -2094,6 +2215,12 @@ defineExpose({
 }
 
 .svc-wb__sections { min-width: 0; }
+
+/* See keepPressedInPlace(). */
+.svc-wb :deep(.field-hint-line[data-space-kept][style*="none"]) {
+  display: block !important;
+  visibility: hidden;
+}
 
 /* Same surface as the page or drawer around it. */
 .svc-wb__sections :deep(:is(.workbench-section, .workbench-section__body)) { background: transparent; }
@@ -2212,6 +2339,26 @@ defineExpose({
   min-height: 1.75rem;
   flex: 1 1 12rem;
 }
+
+.svc-wb__check {
+  display: grid;
+  min-width: 0;
+}
+
+.svc-wb__check > * {
+  grid-area: 1 / 1;
+  align-self: center;
+}
+
+.svc-wb__check-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.svc-wb__check-result--stale { visibility: hidden; }
 
 .svc-wb__footer-actions {
   margin-inline-start: auto;

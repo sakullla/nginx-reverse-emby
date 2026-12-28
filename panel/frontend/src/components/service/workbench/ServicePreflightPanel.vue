@@ -6,49 +6,19 @@
     :aria-label="t('serviceWizard.workbench.preflight.title')"
     data-testid="service-preflight-panel"
   >
-    <div class="preflight__bar">
-      <div class="preflight__actions">
-        <BaseButton
-          v-if="draft.kind === 'web' && canTestBackend"
-          type="button"
-          variant="secondary"
-          size="sm"
-          :loading="quickCheckLoading"
-          :disabled="backendLoading || dnsLoading || (!hasBackendInput && !hasDomainInput) || (hasBackendInput && !validExpected)"
-          data-testid="preflight-run-all-btn"
-          @click="runQuickCheck"
-        >
-          {{ quickCheckLoading ? label('quickChecking') : label('quickCheck') }}
-        </BaseButton>
-
-        <BaseButton
-          v-if="canTestBackend"
-          type="button"
-          :variant="draft.kind === 'web' ? 'ghost' : 'secondary'"
-          size="sm"
-          :loading="backendLoading && !quickCheckActive"
-          :disabled="backendLoading || !hasBackendInput || !validExpected"
-          data-testid="preflight-test-backend-btn"
-          @click="runPreflight({ checkBackend: true, checkDns: false })"
-        >
-          {{ backendLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.testingBackend') : label(targets.length > 1 ? 'testAll' : 'testBackend') }}
-        </BaseButton>
-
-        <BaseButton
-          v-if="draft.kind === 'web'"
-          type="button"
-          :variant="canTestBackend ? 'ghost' : 'secondary'"
-          size="sm"
-          :loading="dnsLoading && !quickCheckActive"
-          :disabled="dnsLoading || !hasDomainInput"
-          data-testid="preflight-check-dns-btn"
-          @click="runPreflight({ checkBackend: false, checkDns: true })"
-        >
-          {{ dnsLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.checkingDns') : t('serviceWizard.workbench.preflight.checkDns') }}
-        </BaseButton>
-      </div>
+    <div v-if="hasQuickCheck" class="preflight__bar">
+      <BaseButton
+        type="button"
+        variant="secondary"
+        size="sm"
+        :loading="quickCheckLoading"
+        :disabled="backendLoading || dnsLoading || (!hasBackendInput && !hasDomainInput) || (hasBackendInput && !validExpected)"
+        data-testid="preflight-run-all-btn"
+        @click="runQuickCheck"
+      >
+        {{ quickCheckLoading ? label('quickChecking') : label('quickCheck') }}
+      </BaseButton>
       <button
-        v-if="draft.kind === 'web' && canTestBackend && targets.length"
         type="button"
         class="preflight__options-toggle"
         :class="{ 'preflight__options-toggle--active': optionsOpen || Boolean(expected) }"
@@ -63,12 +33,9 @@
       </button>
     </div>
 
-    <div
-      v-if="optionsOpen && draft.kind === 'web' && canTestBackend && targets.length"
-      class="preflight__options"
-      data-testid="preflight-options-panel"
-    >
-      <label class="preflight__expected">
+    <!-- The separate checks; shown directly when there is only one. -->
+    <div v-if="!hasQuickCheck || optionsOpen" class="preflight__options" data-testid="preflight-options-panel">
+      <label v-if="hasQuickCheck" class="preflight__expected">
         {{ label('expected') }}
         <input
           v-model.trim="expected"
@@ -83,6 +50,32 @@
           {{ label(!validExpected ? 'invalidExpected' : expected ? 'expectedHint' : 'networkOnly') }}
         </span>
       </label>
+      <div class="preflight__actions">
+        <BaseButton
+          v-if="canTestBackend"
+          type="button"
+          variant="secondary"
+          size="sm"
+          :loading="backendLoading && !quickCheckActive"
+          :disabled="backendLoading || !hasBackendInput || !validExpected"
+          data-testid="preflight-test-backend-btn"
+          @click="runPreflight({ checkBackend: true, checkDns: false })"
+        >
+          {{ backendLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.testingBackend') : label(targets.length > 1 ? 'testAll' : 'testBackend') }}
+        </BaseButton>
+        <BaseButton
+          v-if="draft.kind === 'web'"
+          type="button"
+          variant="secondary"
+          size="sm"
+          :loading="dnsLoading && !quickCheckActive"
+          :disabled="dnsLoading || !hasDomainInput"
+          data-testid="preflight-check-dns-btn"
+          @click="runPreflight({ checkBackend: false, checkDns: true })"
+        >
+          {{ dnsLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.checkingDns') : t('serviceWizard.workbench.preflight.checkDns') }}
+        </BaseButton>
+      </div>
     </div>
 
     <div v-if="requestError" class="preflight__item preflight__item--warning" role="status" data-testid="preflight-error">
@@ -288,6 +281,9 @@ const canTestBackend = computed(() => {
   if (props.draft.kind === 'web') return props.draft.web_backend_mode !== 'plugin_provider'
   return props.draft.listen_mode !== 'proxy'
 })
+
+// A website has two checks, which "quick check" runs together.
+const hasQuickCheck = computed(() => props.draft.kind === 'web' && canTestBackend.value)
 
 const hasBackendInput = computed(() => {
   if (!props.draft.entry_agent_id) return false
@@ -598,8 +594,14 @@ const hasNonBlockingFailure = computed(() => (
   align-items: center;
 }
 
-.preflight__actions:empty,
-.preflight__bar:has(.preflight__actions:empty):not(:has(button)) {
+.preflight__options {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Proxy mode has no backend to check. */
+.preflight__options:has(> .preflight__actions:only-child:empty) {
   display: none;
 }
 

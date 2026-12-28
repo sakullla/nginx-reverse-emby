@@ -387,6 +387,22 @@ describe('serviceFormModel', () => {
       loggingMeta: 1
     })
 
+    // Settings that used to be visible in the required block: a redirect that
+    // is off or answers 308 differs from the default. Neither applies to http://.
+    const redirect = createEmptyDraft('web')
+    redirect.redirect_http_status = 308
+    expect(computeAdvancedGroupCustomizations(redirect).protocol).toBe(1)
+    redirect.redirect_http_to_https = false
+    expect(computeAdvancedGroupCustomizations(redirect).protocol).toBe(1)
+    redirect.http3_mode = 'off'
+    expect(computeAdvancedGroupCustomizations(redirect).protocol).toBe(2)
+    redirect.frontend_protocol = 'http://'
+    expect(computeAdvancedGroupCustomizations(redirect).protocol).toBe(0)
+
+    // Stored accounts are kept while the password is switched off.
+    const accounts = draftFromServiceView({ kind: 'web', options: { basic_auth: { enabled: false, users: [{ username: 'ops' }] } } })
+    expect(computeAdvancedGroupCustomizations(accounts).accessSecurity).toBe(1)
+
     // UDP drops PROXY protocol from the 协议 count
     port.protocol = 'udp'
     expect(computeAdvancedGroupCustomizations(port).protocol).toBe(1)

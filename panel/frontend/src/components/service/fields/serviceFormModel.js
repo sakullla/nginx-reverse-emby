@@ -769,7 +769,7 @@ export function computeAdvancedGroupCustomizations(draft) {
   if (draft.kind === 'web') {
     const sec = draft.security_headers || {}
     counts.accessSecurity =
-      (draft.basic_auth?.enabled ? 1 : 0) +
+      (draft.basic_auth?.enabled || (draft.basic_auth?.users || []).some((user) => text(user?.username)) ? 1 : 0) +
       ((sec.hsts || text(sec.x_frame_options) || text(sec.referrer_policy)) ? 1 : 0) +
       (splitListText(draft.trusted_proxy_ranges_text).length > 0 ? 1 : 0) +
       (text(draft.policy_ref_id) ? 1 : 0)
@@ -785,7 +785,11 @@ export function computeAdvancedGroupCustomizations(draft) {
       (draft.proxy_redirect === false ? 1 : 0) +
       (hasCustomTimeouts(draft) ? 1 : 0)
     counts.media = draft.rillight_acceleration ? 1 : 0
-    counts.protocol = draft.http3_mode && draft.http3_mode !== 'inherit' ? 1 : 0
+    // Neither setting exists for an http:// address.
+    counts.protocol = draft.frontend_protocol === 'https://'
+      ? (!draft.redirect_http_to_https || Number(draft.redirect_http_status) === 308 ? 1 : 0) +
+        (draft.http3_mode && draft.http3_mode !== 'inherit' ? 1 : 0)
+      : 0
     return counts
   }
 

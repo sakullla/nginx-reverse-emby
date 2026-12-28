@@ -292,8 +292,11 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     // 媒体优化 and 协议
     await openGroup(wrapper, 'media')
     await wrapper.get('[data-testid="rillight-switch"] button').trigger('click')
+    // This service does not redirect to HTTPS: visible before the group is opened.
+    expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
     await openGroup(wrapper, 'protocol')
     await wrapper.get('[data-testid="redirect-http-switch"] button').trigger('click')
+    expect(group(wrapper, 'protocol').find('[data-test="workbench-section-configured"]').exists()).toBe(false)
     await wrapper.get('[data-testid="http3-mode-segmented"] [data-value="on"]').trigger('click')
     expect(group(wrapper, 'media').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
     expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
@@ -760,6 +763,32 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
+  it('keeps a rejected field marked while other fields change, and clears it with the field or an accepted check', async () => {
+    const wrapper = mountEditor({ mode: 'edit', service: { ...BASE_WEB_SERVICE, version: 'v1' } })
+    await flushPromises()
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+    await host.setValue('taken.example.com')
+    const reject = async () => {
+      await wrapper.setProps({ errors: { 'entry.frontend_url': 'Domain already in use' } })
+      // The drawer drops its errors on the next edit.
+      await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://10.0.0.8:8096')
+      await wrapper.setProps({ errors: {} })
+    }
+    await reject()
+    expect(wrapper.text()).toContain('Domain already in use')
+    await host.setValue('free.example.com')
+    expect(wrapper.text()).not.toContain('Domain already in use')
+
+    await reject()
+    expect(host.attributes('aria-invalid')).toBe('true')
+    preview.mockResolvedValueOnce({ valid: true, plan_token: 'plan-1' })
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]').disabled).toBe(false)
+    expect(wrapper.text()).not.toContain('Domain already in use')
+    wrapper.unmount()
+  })
+
   it('hides node choices on the first screen in single-node setups and keeps them under 路由与 Relay', async () => {
     const wrapper = mountEditor({
       mode: 'edit',
@@ -875,6 +904,71 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
       await settle()
       expect(container.scrollTop).toBe(revealed)
     } finally {
+      rects.mockRestore()
+      wrapper.unmount()
+      container.remove()
+    }
+  })
+
+  it('keeps the pressed setting in place when the explanation of the previous field closes', async () => {
+    const container = document.createElement('div')
+    container.className = 'content'
+    document.body.appendChild(container)
+    const wrapper = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS }, { attachTo: container })
+    await flushPromises()
+    const input = wrapper.get('[data-testid="web-backend-url-0"] input').element
+    const hint = input.closest('.base-field').querySelector('.field-hint-line')
+    const toggle = wrapper.get('[data-testid="enable-monitoring"] button').element
+    // One 24px explanation above the switch; everything else is fixed.
+    const hintHeight = () => (hint.style.display === 'none' && !('spaceKept' in hint.dataset) ? 0 : 24)
+    const boxes = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function rects() {
+      return this.style.display === 'none' && !('spaceKept' in this.dataset) ? [] : [{}]
+    })
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect() {
+      if (this === container) return new DOMRect(0, 0, 400, 700)
+      if (this.matches('.svc-wb__footer-wrap')) return new DOMRect(0, 640, 400, 60)
+      return new DOMRect(0, this === toggle ? 400 + hintHeight() - container.scrollTop : 0, 400, 20)
+    })
+    let scrollTop = 0
+    Object.defineProperty(container, 'scrollTop', { get: () => scrollTop, set: (value) => { scrollTop = Math.max(0, value) } })
+    Object.defineProperty(container, 'scrollHeight', { value: 2000 })
+    const press = async (meanwhile = () => {}) => {
+      toggle.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      toggle.focus()
+      toggle.dispatchEvent(new Event('pointerup', { bubbles: true }))
+      toggle.click()
+      meanwhile()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const openHintAt = async (top) => {
+      input.focus()
+      await flushPromises()
+      container.scrollTop = top
+    }
+    try {
+      await openHintAt(200)
+      expect(toggle.getBoundingClientRect().top).toBe(224)
+      await press()
+      expect(hint.style.display).toBe('none')
+      expect(toggle.getBoundingClientRect().top).toBe(224)
+      expect(container.scrollTop).toBe(176)
+
+      // Nothing to scroll back at the top: the space stays until it can go.
+      await openHintAt(0)
+      await press()
+      expect(hint.style.display).toBe('none')
+      expect(toggle.getBoundingClientRect().top).toBe(424)
+      container.scrollTop = 100
+      await press()
+      expect(toggle.getBoundingClientRect().top).toBe(324)
+      expect('spaceKept' in hint.dataset).toBe(false)
+
+      // Scrolling right after the press is not undone.
+      await openHintAt(200)
+      await press(() => { container.scrollTop = 500 })
+      expect(container.scrollTop).toBe(500)
+    } finally {
+      boxes.mockRestore()
       rects.mockRestore()
       wrapper.unmount()
       container.remove()

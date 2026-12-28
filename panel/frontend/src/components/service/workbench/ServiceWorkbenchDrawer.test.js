@@ -162,6 +162,29 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(mockFetchAgents).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['off', { redirect_http_to_https: false }],
+    ['308', { redirect_http_to_https: true, redirect_http_status: 308 }]
+  ])('shows a copied HTTPS redirect (%s) on the closed group and in the publish summary', async (_label, entry) => {
+    mountDrawer({
+      modelValue: true,
+      mode: 'clone',
+      service: { ...EXISTING_WEB_SERVICE, entry: { frontend_url: 'https://emby.example.com', ...entry } }
+    })
+    await flushPromises()
+    const group = document.body.querySelector('[data-test="workbench-section-protocol"]')
+    expect(group.querySelector('.workbench-section__trigger').getAttribute('aria-expanded')).toBe('false')
+    expect(group.textContent).toContain('已配置 1 项')
+
+    const host = document.body.querySelector('[data-testid="frontend-host-input"] input')
+    host.value = 'emby-2.example.com'
+    host.dispatchEvent(new Event('input'))
+    await flushPromises()
+    document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="confirm-create-summary"]').textContent).toContain('协议 (1)')
+  })
+
   it('supports edit mode: confirmed save via PATCH for rename, closes drawer cleanly, and guards unsaved edits on close', async () => {
     mockPatchMutateAsync.mockResolvedValue({
       service: { ...EXISTING_WEB_SERVICE, name: 'Emby Renamed' }

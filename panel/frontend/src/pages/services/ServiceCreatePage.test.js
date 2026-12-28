@@ -686,6 +686,49 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-entry-agent-select"] .resource-picker__trigger').element)
   })
 
+  it('keeps a conflict at its field while other fields are edited, without blocking or outliving the next check', async () => {
+    const conflict = { valid: false, errors: [{ field: 'entry.frontend_url', message: 'Domain already in use' }], plan: null }
+    mockPreviewMutateAsync.mockResolvedValueOnce(conflict)
+    const { wrapper } = await mountPage()
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+    const address = wrapper.get('[data-testid="web-backend-url-0"] input')
+    const shown = () => wrapper.get('[data-testid="service-web-entry-field"]').text().includes('Domain already in use')
+    await address.setValue('http://192.168.1.20:8096')
+    await host.setValue('dup.example.com')
+    await settlePreview()
+    expect(shown()).toBe(true)
+
+    // Stays through the wait, the running check and a failed check.
+    let finish
+    mockPreviewMutateAsync.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = reject }))
+    await address.setValue('http://192.168.1.21:8096')
+    expect(shown()).toBe(true)
+    expect(host.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.find('[data-testid="preview-bar-loading"]').exists()).toBe(true)
+    await settlePreview()
+    expect(shown()).toBe(true)
+    finish(new Error('offline'))
+    await flushPromises()
+    expect(shown()).toBe(true)
+    expect(wrapper.find('[data-testid="preview-bar-unavailable"]').exists()).toBe(true)
+
+    // The field itself was changed: the message no longer applies.
+    mockPreviewMutateAsync.mockResolvedValueOnce(conflict)
+    await host.setValue('dup2.example.com')
+    expect(shown()).toBe(false)
+    await settlePreview()
+    expect(shown()).toBe(true)
+
+    // Never blocks publishing, and goes away once a check passes.
+    mockPreviewMutateAsync.mockResolvedValueOnce({ valid: true, plan_token: 'plan-ok', plan: DIRECT_PLAN })
+    await address.setValue('http://192.168.1.22:8096')
+    expect(submitButton(wrapper).attributes('disabled')).toBeUndefined()
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]').disabled).toBe(false)
+    expect(shown()).toBe(false)
+  })
+
   it('shows the message of a rejected advanced setting in the footer and opens the setting on click', async () => {
     mockPreviewMutateAsync.mockResolvedValue({
       valid: false,
