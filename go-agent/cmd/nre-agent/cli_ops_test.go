@@ -36,6 +36,21 @@ func clearAgentEnvForTest(t *testing.T) {
 	}
 }
 
+func TestRunningAgentVersionPrefersTheExecutable(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	for _, label := range []string{"1", "1.5.36"} {
+		if got := runningAgentVersion("dev", label, sha); got != "build-abababababab" {
+			t.Fatalf("container: %q", got)
+		}
+		if got := runningAgentVersion("v2.0", label, sha); got != "v2.0" {
+			t.Fatalf("release: %q", got)
+		}
+		if got := runningAgentVersion("", label, sha); got != label {
+			t.Fatalf("local: %q", got)
+		}
+	}
+}
+
 func TestRunStatusCommandJSONAndAutoEnvFile(t *testing.T) {
 	clearAgentEnvForTest(t)
 

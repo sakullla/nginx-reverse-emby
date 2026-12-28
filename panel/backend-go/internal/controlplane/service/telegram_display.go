@@ -183,7 +183,15 @@ func telegramIssue(issue ServiceIssue, nodeName string) string {
 }
 
 func telegramNodeVersion(ag AgentSummary) string {
-	version := defaultString(ag.Version, strings.TrimSpace(ag.RuntimePackageVersion))
+	version := defaultString(ag.RuntimePackageVersion, strings.TrimSpace(ag.Version))
+	if digest := agentPackageDigestHex(ag.RuntimePackageSHA256); digest != "" && !ag.IsLocal {
+		if ag.PackageSyncStatus == "aligned" && ag.DesiredVersion != "" && !strings.HasPrefix(ag.DesiredVersion, "sha256:") &&
+			strings.EqualFold(digest, strings.TrimSpace(ag.DesiredPackageSHA256)) {
+			version = ag.DesiredVersion
+		} else {
+			return "包 <code>" + digest[:8] + "</code>"
+		}
+	}
 	if version == "" {
 		return "版本未上报"
 	}

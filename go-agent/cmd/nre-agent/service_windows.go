@@ -82,7 +82,7 @@ func (h *windowsServiceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, 
 		return false, 1
 	}
 
-	cfg, err := model.LoadFromEnv()
+	cfg, err := loadAgentRuntimeConfig()
 	if err != nil {
 		log.Printf("[agent] Windows Service %q configuration error: %v", h.serviceName, err)
 		return false, 1

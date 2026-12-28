@@ -357,6 +357,47 @@ func isPermissionDenied(err error) bool {
 	return errors.As(err, &runtimeError) && runtimeError.Code == pluginsdk.ErrorPermissionDenied
 }
 
+func TestSlowPolicyLogCannotChangeGuestDecision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		def := testPolicy("slow-log", model.PolicyKindWAF)
+		def.Stages[0].GrantedScopes = append(def.Stages[0].GrantedScopes, "event.emit")
+		var events []observability.Event
+		observer := observability.ObserverFunc(func(_ context.Context, event observability.Event) {
+			if event.Name == observability.PolicyHostEvent || event.Name == observability.PolicyHostMetric {
+				time.Sleep(40 * time.Millisecond)
+				events = append(events, event)
+			}
+		})
+		module := mockEnrichModuleEvaluator{fn: func(ctx context.Context, req ModuleRequest) (ModuleResponse, error) {
+			if err := req.Host.EmitEvent(ctx, pluginsdk.PolicySecurityEvent{
+				Code: pluginsdk.PolicySecurityEventCodeWAFRuleMatch, Action: pluginsdk.PolicySecurityEventActionDeny,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := req.Host.AddMetric(ctx, "waf.matches", 3); err != nil {
+				t.Fatal(err)
+			}
+			if ctx.Err() != nil || len(events) != 0 {
+				t.Fatal("observer ran while the guest deadline was active")
+			}
+			return ModuleResponse{Action: ActionDeny}, nil
+		}}
+		evaluator, err := NewGenerationEvaluator("slow-log", []model.PluginPolicy{def}, module, observer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evaluator.eventOutbox = NewPolicyEventOutbox(2)
+		d := evaluator.Evaluate(t.Context(), &model.PolicyRef{ID: def.ID}, testInput(t, ExtensionHTTP, nil, testCompleteBody(t, nil)))
+		if d.Action != ActionDeny || d.Degraded || len(evaluator.eventOutbox.Snapshot(2)) != 1 {
+			t.Fatalf("slow observer affected enforcement: %+v", d)
+		}
+		if len(events) != 2 || events[0].SecurityCode != "waf.rule_match" || events[0].SecurityAction != "deny" ||
+			events[0].RequestID != "request-1" || events[1].GuestMetric != "waf.matches" || events[1].MetricDelta != 3 {
+			t.Fatalf("observation order or contents changed: %+v", events)
+		}
+	})
+}
+
 func testPolicy(id string, kinds ...model.PolicyKind) model.PluginPolicy {
 	policy := model.PluginPolicy{ID: id, Revision: 1}
 	for _, kind := range kinds {

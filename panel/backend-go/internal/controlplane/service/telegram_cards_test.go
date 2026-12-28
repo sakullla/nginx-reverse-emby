@@ -149,7 +149,7 @@ func TestTelegramNodesShowRunningVersion(t *testing.T) {
 	card := svc.renderNodesCard(t.Context(), telegramEffectiveAccess{CanRead: true, Actor: authz.BootstrapActor()}, 1)
 	for _, want := range []string{
 		"🟢 在线    <b>在线节点</b> · v1.5.36",
-		"🟡 待同步    <b>同步节点</b> · v2.1 · 已固定 · 同步 5/6",
+		"🟡 待同步    <b>同步节点</b> · v2.1 · 已锁定 · 同步 5/6",
 		"🔴 离线    <b>离线节点</b> · v2.0&lt;rc&gt;",
 		"<b>新节点</b> · 版本未上报",
 		"🟡 需升级    <b>受限节点</b> · dev &amp; test",
@@ -164,26 +164,41 @@ func TestTelegramNodesShowRunningVersion(t *testing.T) {
 }
 
 func TestTelegramNodePackageAlignment(t *testing.T) {
+	digest := strings.Repeat("ab", 32)
 	agents := &stubTelegramAgents{items: []AgentSummary{
 		{ID: "local", IsLocal: true, Version: "dev"},
-		{ID: "a", Name: "东区", Version: "1", PackageSyncStatus: "aligned"},
-		{ID: "b", Name: "西区", Version: "1.5.36", PackageSyncStatus: "aligned"},
+		{ID: "a", Name: "东区", Version: "1", RuntimePackageVersion: "1", RuntimePackageSHA256: digest, DesiredPackageSHA256: digest, PackageSyncStatus: "aligned"},
+		{ID: "b", Name: "西区", Version: "1.5.36", RuntimePackageVersion: "1.5.36", RuntimePackageSHA256: strings.ToUpper(digest), DesiredPackageSHA256: digest, PackageSyncStatus: "aligned"},
 	}}
 	svc := NewTelegramBotService(nil, nil, TelegramBotServiceOptions{Agents: agents})
 	defer svc.Close()
 	render := func() string {
 		return svc.renderNodesCard(t.Context(), telegramEffectiveAccess{CanRead: true, Actor: authz.BootstrapActor()}, 1).Text
 	}
-	if text := render(); !strings.Contains(text, "2 个远程节点均与面板包一致") {
+	if text := render(); !strings.Contains(text, "2 个远程节点均与面板包一致") || strings.Contains(text, "v1") || strings.Count(text, "abababab") != 1 {
 		t.Fatal(text)
 	}
+	agents.items[1].DesiredVersion = "sha256:" + digest
+	if text := render(); strings.Contains(text, "均与面板包一致") || strings.Contains(text, "v1") ||
+		!strings.Contains(text, "1 个已锁定") || !strings.Contains(text, "<b>东区</b> · 已锁定") ||
+		strings.Count(text, "abababab") != 1 || strings.Contains(text, digest) {
+		t.Fatal(text)
+	}
+	agents.items[1].DesiredVersion = "v2.0"
+	agents.items[1].PackageSyncStatus = "unavailable"
+	if text := render(); !strings.Contains(text, "固定包不可用") || strings.Contains(text, "均与面板包一致") {
+		t.Fatal(text)
+	}
+	agents.items[1].PackageSyncStatus = "aligned"
 	agents.items[1].DesiredVersion = "1"
-	if text := render(); strings.Contains(text, "均与面板包一致") || !strings.Contains(text, "已固定") {
+	if text := render(); strings.Contains(text, "均与面板包一致") || !strings.Contains(text, "v1 · 已锁定") {
 		t.Fatal(text)
 	}
 	agents.items[1].DesiredVersion = ""
 	agents.items[2].PackageSyncStatus = "pending"
-	if text := render(); strings.Contains(text, "均与面板包一致") || !strings.Contains(text, "包待同步") {
+	agents.items[2].RuntimePackageSHA256 = strings.Repeat("cd", 32)
+	if text := render(); strings.Contains(text, "均与面板包一致") || !strings.Contains(text, "包待同步") ||
+		!strings.Contains(text, "abababab") || !strings.Contains(text, "cdcdcdcd") {
 		t.Fatal(text)
 	}
 }

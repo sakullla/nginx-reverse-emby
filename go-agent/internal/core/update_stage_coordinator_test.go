@@ -29,6 +29,38 @@ type coordinatorActivation struct {
 	desiredVersion string
 }
 
+func TestVersionLockCancelsDownloadAndFencesOldPackage(t *testing.T) {
+	const url = "https://updates.example.test/agent"
+	pkg := coordinatorTestPackage(url, "b")
+	updater := newCoordinatorTestUpdater(url)
+	defer close(updater.release[url])
+	controller := &SyncController{Updater: updater, PackageStages: NewPackageStageCoordinator(), CurrentPackageSHA256: strings.Repeat("a", 64)}
+	snapshot := model.Snapshot{Revision: 3, VersionPackage: &pkg}
+	if err := controller.HandlePendingUpdate(t.Context(), snapshot); !errors.Is(err, errPackageStagePending) {
+		t.Fatalf("start download: %v", err)
+	}
+	waitForCoordinatorSignal(t, updater.started[url])
+	locked := snapshot
+	locked.DesiredVersion = "sha256:" + controller.CurrentPackageSHA256
+	if err := controller.HandlePendingUpdate(t.Context(), locked); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	waitForCoordinatorSignal(t, updater.canceled[url])
+	if len(updater.activations()) != 0 || updater.calls(url) != 1 {
+		t.Fatal("stale package activated or restaged")
+	}
+	locked.VersionPackage = nil
+	if merged := MergeSnapshotPayload(locked, snapshot); merged.VersionPackage != nil {
+		t.Fatal("legacy sync resurrected the old package")
+	}
+	if active, ok := revisionActivationSnapshot(locked, snapshot); !ok || active.VersionPackage != nil || snapshot.VersionPackage == nil {
+		t.Fatal("withheld package restored from an immutable revision")
+	}
+	if _, pending := controller.pendingUpdatePackage(snapshot); !pending {
+		t.Fatal("unlock did not resume panel updates")
+	}
+}
+
 type coordinatorContextLifecycleUpdater struct {
 	stageContextDone chan (<-chan struct{})
 }

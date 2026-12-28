@@ -6,15 +6,59 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
+
+func TestRPCClientsShareOnlySchema(t *testing.T) {
+	first, err := NewClient(&recordingPluginCallConn{}, "first", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 16 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			conn := &recordingPluginCallConn{response: []byte("{}")}
+			client, err := NewClient(conn, t.Name(), time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if client.conn != conn || client.cookie != t.Name() || client.deadline != time.Minute || first.cookie != "first" || first.deadline != time.Second {
+				t.Fatal("shared connection state")
+			}
+			for name, desc := range first.messages {
+				if client.messages[name] != desc {
+					t.Fatalf("descriptor was relinked for %q", name)
+				}
+			}
+			if _, err := client.Call(t.Context(), "generation", "compose.apply", []byte("{}")); err != nil {
+				t.Fatal(err)
+			}
+			if conn.request == nil || first.conn.(*recordingPluginCallConn).request != nil {
+				t.Fatal("request used the wrong client")
+			}
+		})
+	}
+}
+
+func BenchmarkNewPluginClient(b *testing.B) {
+	conn := &recordingPluginCallConn{}
+	b.ReportAllocs()
+	for b.Loop() {
+		client, err := NewClient(conn, "test-only", time.Second)
+		if err != nil || client == nil {
+			b.Fatal(err)
+		}
+	}
+}
 
 func TestRPCHandshakeRejectsIdentityAndCapabilityMismatch(t *testing.T) {
 	request := pluginsdk.RPCHandshakeRequest{ABI: pluginsdk.RPCABIV1, PluginID: "example", PluginVersion: "1.0.0", PackageDigest: strings.Repeat("a", 64), ArtifactDigest: strings.Repeat("b", 64), GrantedScopes: []string{"relay.read"}, Generation: "g1"}

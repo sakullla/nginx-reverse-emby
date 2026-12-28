@@ -397,7 +397,7 @@ func loadEffectiveAgentConfig(opts cliOptions, dataDirOverride string) (model.Co
 		}
 	}
 
-	cfg, err := model.LoadFromEnv()
+	cfg, err := loadAgentRuntimeConfig()
 	if err != nil {
 		fallback := model.Default()
 		if dataDir != "" {

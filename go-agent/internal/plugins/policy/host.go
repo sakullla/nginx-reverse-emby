@@ -124,6 +124,7 @@ type requestHost struct {
 	observer          observability.Observer
 	eventOutbox       *PolicyEventOutbox
 	bufferEvents      bool
+	signals           []policySignal
 	pendingEvents     []model.PluginPolicyEventReport
 	emittedEventIDs   []string
 	clock             *hostapi.MonotonicClock
@@ -342,10 +343,7 @@ func (host *requestHost) EmitEvent(ctx context.Context, event pluginsdk.PolicySe
 		}
 		host.checkFailure = reason
 	}
-	host.observe(ctx, observability.Event{
-		Name: observability.PolicyHostEvent, Outcome: "observed", Reason: event.Code.String(),
-		SecurityCode: event.Code.String(), SecurityAction: event.Action.String(), SecurityTemplate: event.Template(),
-	})
+	host.signal(ctx, policySignal{security: event})
 	host.recordPolicyEvent(event)
 	return nil
 }
@@ -464,10 +462,7 @@ func (host *requestHost) AddMetric(ctx context.Context, name string, delta int64
 	if _, ok := observability.PolicyGuestMetric(name); !ok {
 		return errors.New("policy metric name is not in the host catalog")
 	}
-	host.observe(ctx, observability.Event{
-		Name: observability.PolicyHostMetric, Outcome: "observed", Reason: name,
-		GuestMetric: name, MetricDelta: delta,
-	})
+	host.signal(ctx, policySignal{metric: name, delta: delta})
 	return nil
 }
 
@@ -556,9 +551,47 @@ func resourceExhausted(code, message string) error {
 	return BudgetErrorFor(pluginsdk.BudgetDimensionState, code, &pluginsdk.RuntimeError{Code: pluginsdk.ErrorResourceExhausted, Message: message})
 }
 
-func (host *requestHost) observe(ctx context.Context, event observability.Event) {
+// Hold only validated guest values until evaluation returns. A slow logger
+// (including first-use local time initialization) must not consume the
+// guest's execution deadline. Keep delivery synchronous and in call order.
+type policySignal struct {
+	security pluginsdk.PolicySecurityEvent
+	metric   string
+	delta    int64
+}
+
+func (host *requestHost) signal(ctx context.Context, signal policySignal) {
 	if host == nil || host.observer == nil {
 		return
+	}
+	if !host.bufferEvents {
+		host.observe(ctx, signal)
+		return
+	}
+	// Bound temporary storage even for a guest repeatedly emitting metrics.
+	// Excess batches apply backpressure without dropping observations.
+	if len(host.signals) == 128 {
+		host.flushSignals(ctx)
+	}
+	host.signals = append(host.signals, signal)
+}
+
+func (host *requestHost) flushSignals(ctx context.Context) {
+	for _, signal := range host.signals {
+		host.observe(ctx, signal)
+	}
+	host.signals = host.signals[:0]
+}
+
+func (host *requestHost) observe(ctx context.Context, signal policySignal) {
+	event := observability.Event{Outcome: "observed"}
+	if signal.metric != "" {
+		event.Name, event.Reason = observability.PolicyHostMetric, signal.metric
+		event.GuestMetric, event.MetricDelta = signal.metric, signal.delta
+	} else {
+		event.Name, event.Reason = observability.PolicyHostEvent, signal.security.Code.String()
+		event.SecurityCode, event.SecurityAction = event.Reason, signal.security.Action.String()
+		event.SecurityTemplate = signal.security.Template()
 	}
 	event.PluginID = host.stage.PluginID
 	event.InstanceID = host.instanceID

@@ -2,25 +2,53 @@ package policy
 
 import (
 	"fmt"
+	"sync"
 
-	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
-	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/internal/pluginwire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 func PolicyEvaluateRequestFrameBytes(extensionPoint, requestID string, payload []byte) (int, error) {
-	return pluginsdk.PolicyV1EvaluateRequestFrameBytes(extensionPoint, requestID, payload)
+	return evaluateFrameBytes(extensionPoint, requestID, payload, nil)
 }
 
 // PolicyWAFEvaluateRequestFrameBytes returns the complete worst-case frame
 // emitted by the Agent's HTTP WAF adapter, including Host-authored normalized
 // path, query, headers, trusted source, and body-window metadata.
 func PolicyWAFEvaluateRequestFrameBytes(extensionPoint, requestID string, payload []byte) (int, error) {
-	normalized, err := canonicalPolicyWireMessage("NormalizedHTTPResponse")
+	normalizedFrame, err := maxNormalizedHTTPFrame()
 	if err != nil {
 		return 0, err
+	}
+	return evaluateFrameBytes(extensionPoint, requestID, payload, normalizedFrame)
+}
+
+// Admission must marshal the complete deterministic request just as dispatch
+// does. Reuse only the cleared scratch space for this synchronous size check.
+var admissionFrames = sync.Pool{New: func() any { return new([]byte) }}
+
+func evaluateFrameBytes(extensionPoint, requestID string, payload, normalized []byte) (int, error) {
+	buffer := admissionFrames.Get().(*[]byte)
+	encoded, err := pluginwire.AppendEvaluateRequest(*buffer, extensionPoint, requestID, payload, normalized)
+	if err != nil {
+		return 0, fmt.Errorf("marshal deterministic policy evaluate request: %w", err)
+	}
+	if cap(encoded) <= int(MaxPolicyInputBytes) {
+		clear(encoded)
+		*buffer = encoded[:0]
+		admissionFrames.Put(buffer)
+	}
+	return len(encoded), nil
+}
+
+// This synthetic maximum projection is independent of user traffic,
+// configuration and generation. It is never returned to a guest.
+var maxNormalizedHTTPFrame = sync.OnceValues(func() ([]byte, error) {
+	normalized, err := pluginwire.NewPolicyMessage("NormalizedHTTPResponse")
+	if err != nil {
+		return nil, err
 	}
 	setPolicyWireBytes(normalized, "path", make([]byte, MaxWAFHTTPFieldValueBytes))
 	setPolicyWireBytes(normalized, "query", make([]byte, MaxWAFHTTPFieldValueBytes))
@@ -32,46 +60,10 @@ func PolicyWAFEvaluateRequestFrameBytes(extensionPoint, requestID string, payloa
 	setPolicyWireBytes(normalized, "method", make([]byte, MaxWAFHTTPMethodBytes))
 	normalizedFrame, err := (proto.MarshalOptions{Deterministic: true}).Marshal(normalized)
 	if err != nil {
-		return 0, fmt.Errorf("marshal deterministic normalized HTTP projection: %w", err)
+		return nil, fmt.Errorf("marshal deterministic normalized HTTP projection: %w", err)
 	}
-
-	request, err := canonicalPolicyWireMessage("EvaluateRequest")
-	if err != nil {
-		return 0, err
-	}
-	request.Set(request.Descriptor().Fields().ByName("extension_point"), protoreflect.ValueOfString(extensionPoint))
-	request.Set(request.Descriptor().Fields().ByName("request_id"), protoreflect.ValueOfString(requestID))
-	setPolicyWireBytes(request, "payload", payload)
-	setPolicyWireBytes(request, "normalized_http", normalizedFrame)
-	encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(request)
-	if err != nil {
-		return 0, fmt.Errorf("marshal deterministic WAF evaluate request: %w", err)
-	}
-	return len(encoded), nil
-}
-
-func policyBytesResponseFrameBytes(value []byte, found bool) (int, error) {
-	message, err := canonicalPolicyWireMessage("BytesResponse")
-	if err != nil {
-		return 0, err
-	}
-	setPolicyWireBytes(message, "value", value)
-	foundField := message.Descriptor().Fields().ByName("found")
-	message.Set(foundField, protoreflect.ValueOfBool(found))
-	encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(message.Interface())
-	if err != nil {
-		return 0, fmt.Errorf("marshal deterministic policy bytes response: %w", err)
-	}
-	return len(encoded), nil
-}
-
-func canonicalPolicyWireMessage(name string) (*dynamicpb.Message, error) {
-	descriptor, err := protoschema.Message(protoreflect.FullName("nre.plugin.policy.v1." + name))
-	if err != nil {
-		return nil, err
-	}
-	return dynamicpb.NewMessage(descriptor), nil
-}
+	return normalizedFrame, nil
+})
 
 func setPolicyWireBytes(message *dynamicpb.Message, name string, value []byte) {
 	field := message.Descriptor().Fields().ByName(protoreflect.Name(name))

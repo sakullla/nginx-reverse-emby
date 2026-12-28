@@ -16,6 +16,32 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/dockerproxy"
 )
 
+// Set by the release workflow or the container builder. Local development
+// binaries without a build label keep the configured registration version.
+var agentVersion string
+
+func loadAgentRuntimeConfig() (model.Config, error) {
+	cfg, err := model.LoadFromEnv()
+	if err == nil {
+		cfg.CurrentVersion = runningAgentVersion(agentVersion, cfg.CurrentVersion, cfg.RuntimePackageSHA256)
+	}
+	return cfg, err
+}
+
+func runningAgentVersion(build, configured, digest string) string {
+	switch version := strings.TrimSpace(build); version {
+	case "":
+		return configured
+	case "dev":
+		if len(digest) == 64 {
+			return "build-" + digest[:12]
+		}
+		return version
+	default:
+		return version
+	}
+}
+
 func main() {
 	if strings.EqualFold(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), "docker") && os.Getenv(dockerproxy.EndpointEnv) != "" {
 		os.Exit(dockerproxy.RunCLI(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
@@ -70,7 +96,7 @@ func main() {
 			return
 		}
 	}
-	cfg, err := model.LoadFromEnv()
+	cfg, err := loadAgentRuntimeConfig()
 	if err != nil {
 		log.Fatal(err)
 	}

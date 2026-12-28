@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentDetailPage from './AgentDetailPage.vue'
 import AgentStatusBadge from '../components/AgentStatusBadge.vue'
@@ -311,6 +311,30 @@ afterEach(() => {
 })
 
 describe('AgentDetailPage', () => {
+  it('displays the verified build instead of a stale join label and never shows the pending target as running', async () => {
+    const running = 'abcd1234'.repeat(8)
+    agentRecord = reactive({
+      ...agentRecord,
+      version: '1.5.36', runtime_package_version: '1', runtime_package_sha256: running,
+      desired_package_sha256: running.toUpperCase(), desired_version: '', package_sync_status: 'aligned'
+    })
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'system')
+    const runningLabel = () => wrapper.get('[data-testid="detail-system-package"]').text()
+    expect(runningLabel()).toContain('面板包 abcd1234')
+    expect(runningLabel()).not.toContain('1.5.36')
+    agentRecord.desired_version = 'v2.3.4'
+    agentRecord.desired_package_sha256 = 'c'.repeat(64)
+    agentRecord.package_sync_status = 'pending'
+    await nextTick()
+    expect(runningLabel()).toContain('运行包 abcd1234')
+    expect(runningLabel()).not.toContain('v2.3.4')
+    agentRecord.runtime_package_sha256 = 'c'.repeat(64)
+    agentRecord.package_sync_status = 'aligned'
+    await nextTick()
+    expect(runningLabel()).toContain('v2.3.4')
+  })
+
   it('restores accepted mutation status for the current agent after navigation or reload', async () => {
     recordAcceptedOperation({
       operation_id: 'operation-other-agent',

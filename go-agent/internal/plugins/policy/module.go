@@ -516,10 +516,11 @@ func validatePolicyRef(ref *model.PolicyRef, definitions map[string]model.Plugin
 		if err != nil {
 			return err
 		}
-		frameBytes, err := PolicyEvaluateRequestFrameBytes(extensionPoint, strings.Repeat("r", MaxPolicyRequestIDBytes), payload)
+		frameSize := PolicyEvaluateRequestFrameBytes
 		if stage.Kind == model.PolicyKindWAF && extensionPoint == ExtensionHTTP {
-			frameBytes, err = PolicyWAFEvaluateRequestFrameBytes(extensionPoint, strings.Repeat("r", MaxPolicyRequestIDBytes), payload)
+			frameSize = PolicyWAFEvaluateRequestFrameBytes
 		}
+		frameBytes, err := frameSize(extensionPoint, strings.Repeat("r", MaxPolicyRequestIDBytes), payload)
 		if err != nil {
 			return err
 		}

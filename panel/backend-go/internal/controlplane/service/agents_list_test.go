@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -176,6 +177,67 @@ func (s *countingAgentStore) ListL4Rules(ctx context.Context, agentID string) ([
 func (s *countingAgentStore) ListAgents(ctx context.Context) ([]storage.AgentRow, error) {
 	s.listAgents.Add(1)
 	return s.SQLiteStore.ListAgents(ctx)
+}
+
+func TestControlTokenLookupUsesVerifiedIdentityWithoutCompilingServices(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite control identity lifecycle")
+	}
+	sqlite, err := newServiceSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlite.Close() })
+	store := &countingAgentStore{SQLiteStore: sqlite}
+	svc := NewAgentService(config.Config{LocalAgentID: "local"}, store)
+	ctx := t.Context()
+	remote := storage.AgentRow{ID: "edge-1", AgentToken: "Fixture-a", LastReportedStatsJSON: `{"bytes":1234}`}
+	for _, row := range []storage.AgentRow{
+		remote,
+		{ID: "edge-2", AgentToken: "Fixture-b"},
+		{ID: "local", AgentToken: "fixture-id"},
+		{ID: "legacy-local", AgentToken: "fixture-mode", Mode: " Local "},
+		{ID: "embedded", AgentToken: "fixture-flag", IsLocal: true},
+	} {
+		if err := sqlite.SaveAgent(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := svc.AuthenticateRemoteAgentToken(ctx, remote.AgentToken)
+	if err != nil || first.ID != remote.ID {
+		t.Fatalf("initial authentication: id=%q err=%v", first.ID, err)
+	}
+	pinned := WithRemoteAgentIdentity(ctx, first.ID)
+	row, err := svc.findAgentByToken(pinned, remote.AgentToken)
+	if err != nil || row.ID != remote.ID || row.LastReportedStatsJSON != remote.LastReportedStatsJSON {
+		t.Fatalf("heartbeat lookup: id=%q err=%v", row.ID, err)
+	}
+	for _, tc := range []struct{ id, token string }{
+		{"edge-1", "Fixture-b"}, {"edge-1", "fixture-a"}, {"edge-1", ""},
+		{"missing", remote.AgentToken}, {"local", "fixture-id"}, {"legacy-local", "fixture-mode"}, {"embedded", "fixture-flag"},
+	} {
+		bound := WithRemoteAgentIdentity(ctx, tc.id)
+		if _, err := svc.AuthenticateRemoteAgentToken(bound, tc.token); !errors.Is(err, ErrAgentUnauthorized) {
+			t.Errorf("identity check for %q: %v", tc.id, err)
+		}
+		if _, err := svc.findAgentByToken(bound, tc.token); !errors.Is(err, ErrAgentNotFound) {
+			t.Errorf("heartbeat check for %q: %v", tc.id, err)
+		}
+	}
+	revoked := remote
+	revoked.AgentToken = ""
+	if err := sqlite.SaveAgent(ctx, revoked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AuthenticateRemoteAgentToken(ctx, remote.AgentToken); !errors.Is(err, ErrAgentUnauthorized) {
+		t.Fatalf("revoked token accepted: %v", err)
+	}
+	if _, err := svc.findAgentByToken(pinned, remote.AgentToken); !errors.Is(err, ErrAgentNotFound) {
+		t.Fatalf("pooled connection kept a revoked token: %v", err)
+	}
+	if store.listAgents.Load() != 0 || store.summaryInputs.Load() != 0 {
+		t.Fatal("identity lookup loaded all nodes or compiled service counts")
+	}
 }
 
 // Agent list on the SQL store: one services compile per build (the local

@@ -58,6 +58,67 @@ afterEach(() => {
 })
 
 describe('AgentEditModal', () => {
+  it('pins exactly the package shown when editing and never saves on a background refresh', async () => {
+    const sha = 'ab'.repeat(32)
+    const node = { ...remote(), version_lock_supported: true, desired_version: '', runtime_package_sha256: sha.toUpperCase() }
+    const wrapper = mountModal(node)
+    const control = wrapper.get('[data-testid="agents-edit-version-lock"] [role="switch"]')
+    expect(control.attributes('aria-checked')).toBe('false')
+    await control.trigger('click')
+    expect(control.attributes('aria-checked')).toBe('true')
+    expect(wrapper.text()).toContain('abababab')
+    await wrapper.setProps({ agent: { ...node, runtime_package_sha256: 'c'.repeat(64) } })
+    expect(mutateAsync).not.toHaveBeenCalled()
+    mutateAsync.mockRejectedValueOnce(new Error('package changed'))
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenCalledWith({ agentId: node.id, payload: {
+      desired_version: 'sha256:' + sha, expected_desired_version: ''
+    } })
+    expect(wrapper.emitted('close')).toBeUndefined()
+  })
+
+  it.each(['v2.0', 'sha256:' + 'a'.repeat(64)])('preserves %s until explicitly unlocked', async (desired) => {
+    const node = { ...remote(), version_lock_supported: true, desired_version: desired }
+    const wrapper = mountModal(node)
+    const toggle = wrapper.get('[data-testid="agents-edit-version-lock"] button')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    expect(wrapper.text()).toContain('热重启')
+    expect(mutateAsync).not.toHaveBeenCalled()
+    await toggle.trigger('click')
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('Renamed')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenCalledWith({ agentId: node.id, payload: { name: 'Renamed' } })
+    const reopened = mountModal(node)
+    await reopened.get('[data-testid="agents-edit-version-lock"] button').trigger('click')
+    const save = reopened.get('[data-testid="agents-edit-save"]')
+    expect(save.text()).toBe('保存并解锁')
+    await save.trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenLastCalledWith({ agentId: node.id, payload: {
+      desired_version: '', expected_desired_version: desired
+    } })
+  })
+
+  it('explains an unavailable version and preserves the lock on a rename', async () => {
+    const wrapper = mountModal({ ...remote(), version_lock_supported: true, desired_version: 'v2.1', package_sync_status: 'unavailable' })
+    expect(wrapper.text()).toContain('v2.1 不可用')
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('Renamed')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenCalledWith({ agentId: 'edge-1', payload: { name: 'Renamed' } })
+  })
+
+  it('requires a supported remote node and an actual reported package to lock', () => {
+    const selector = '[data-testid="agents-edit-version-lock"]'
+    expect(mountModal({ ...remote(), is_local: true, version_lock_supported: true }).find(selector).exists()).toBe(false)
+    expect(mountModal(remote()).find(selector).exists()).toBe(false)
+    expect(mountModal({ ...remote(), version_lock_supported: true, runtime_package_sha256: 'abcdef' })
+      .get(selector + ' button').element.disabled).toBe(true)
+  })
+
   it('stays closed without an agent and uses the given test id prefix', () => {
     const closed = mountModal(null)
     expect(closed.find('.modal-stub').exists()).toBe(false)
@@ -211,7 +272,8 @@ describe('AgentEditModal en-US zero-leak', () => {
   useEnglishLocale()
 
   it('renders labels, hints and errors without Chinese', async () => {
-    const wrapper = mountModal(remote())
+    const wrapper = mountModal({ ...remote(), version_lock_supported: true, desired_version: 'v2.1' })
+    await wrapper.get('[data-testid="agents-edit-version-lock"] button').trigger('click')
     await wrapper.get('[data-testid="agents-edit-name"]').setValue('')
     await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
     await flushPromises()

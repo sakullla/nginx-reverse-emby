@@ -201,7 +201,7 @@ import AgentDetailSystemTab from '../components/agent/detail/AgentDetailSystemTa
 import AgentDetailTrafficTab from '../components/agent/detail/AgentDetailTrafficTab.vue'
 import { metricsAreEmpty, metricsFromAgentStats, normalizeDdnsForm } from '../components/agent/detail/agentDetailFormat.js'
 import { useAgentDetailTraffic } from '../components/agent/detail/useAgentDetailTraffic.js'
-import { isAgentNeedsUpgrade, localizedDdnsStatusBadge } from '../components/agent/agentUpgrade.js'
+import { isAgentNeedsUpgrade, localizedDdnsStatusBadge, runningPackageLabel } from '../components/agent/agentUpgrade.js'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { useUpdateAgent } from '../hooks/useAgents'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
@@ -238,8 +238,9 @@ function retryAgents() {
 
 const runningPackageSha = computed(() => String(agent.value?.runtime_package_sha256 || '').trim())
 const desiredPackageSha = computed(() => String(agent.value?.desired_package_sha256 || '').trim())
-const runningPackageVersion = computed(() => agent.value?.runtime_package_version || agent.value?.version || '—')
+const runningPackageVersion = computed(() => runningPackageLabel(agent.value, t))
 const runningPackageStatus = computed(() => {
+  if (agent.value?.package_sync_status === 'unavailable') return 'unavailable'
   const running = runningPackageSha.value
   const desired = desiredPackageSha.value
   if (running && desired && running.toLowerCase() !== desired.toLowerCase()) return 'pending'

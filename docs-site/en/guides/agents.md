@@ -16,6 +16,16 @@ Agents always initiate outbound connections to the control plane, so servers beh
 
 ![Agent Nodes List](/screenshots/panel-agents.png)
 
+## Lock a remote agent version
+
+Under **Nodes → Edit Node**, turn on **Lock version** and save. The panel stops sending new agent binaries to this node. Service configuration continues to sync. The embedded agent updates with the panel and has no lock switch.
+
+- The lock uses the full SHA-256 digest of the running executable. If the switch is disabled, wait for the node to report its package. If the executable changes while you edit, reopen the dialog to review it.
+- Nodes pinned to a named version keep their existing policy. The panel pauses updates if the package is missing, targets a different platform, or the locked executable was replaced manually.
+- To follow the panel again, turn off the switch and choose **Save and unlock**. If the package differs, the node downloads the new binary and performs a hot restart.
+
+The node details and Telegram card show a short package digest because the original installation label can outlive a hot restart. When all remote nodes follow the panel and run the same package, the card shows the shared digest once.
+
 ## Downloading through a relay
 
 When a node sends heartbeats reliably but downloads slowly, choose a single [Relay](./relay.md) on another node that has a better connection to the panel.

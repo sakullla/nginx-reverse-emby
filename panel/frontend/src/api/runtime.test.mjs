@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const requests = vi.hoisted(() => ({
   get: vi.fn(),
+  patch: vi.fn(),
   post: vi.fn(),
   put: vi.fn()
 }))
@@ -11,6 +12,7 @@ const requests = vi.hoisted(() => ({
 vi.mock('./client', () => ({
   api: {
     get: requests.get,
+    patch: requests.patch,
     post: requests.post,
     put: requests.put
   },
@@ -24,6 +26,42 @@ const runtime = await import('./runtime.js')
 describe('runtime service references', () => {
   beforeEach(() => {
     requests.get.mockReset()
+    requests.patch.mockReset()
+  })
+
+  it.each([true, false])('confirms a lost version change response with one read and no retry (lock=%s)', async (lock) => {
+    const digest = 'sha256:' + 'ab'.repeat(32)
+    const payload = { desired_version: lock ? digest : '', expected_desired_version: lock ? '' : digest }
+    requests.patch.mockRejectedValueOnce(lock ? new Error('Network Error') : { status: 504 })
+    const agent = { id: 'edge', version_lock_supported: true, desired_version: payload.desired_version }
+    requests.get.mockResolvedValueOnce({ data: { agent } })
+    await expect(runtime.updateAgent('edge', payload)).resolves.toMatchObject(agent)
+    expect(requests.patch).toHaveBeenCalledTimes(1)
+    expect(requests.patch).toHaveBeenCalledWith('/agents/edge', payload, { timeout: 90_000 })
+    expect(requests.get).toHaveBeenCalledTimes(1)
+    expect(requests.get).toHaveBeenCalledWith('/agents/edge', { timeout: 30_000 })
+  })
+
+  it.each([
+    [403, {}, {}, 0],
+    [409, {}, {}, 0],
+    [504, { name: 'Edited' }, {}, 0],
+    [504, {}, { id: 'other', version_lock_supported: true, desired_version: '' }, 1],
+    [504, {}, { id: 'edge', desired_version: '' }, 1],
+    [504, {}, { id: 'edge', version_lock_supported: true, desired_version: 'v1' }, 1],
+    [504, {}, { id: 'edge', version_lock_supported: true }, 1],
+    [504, {}, null, 1]
+  ])('does not claim success for an unconfirmed unlock (status=%s, extras=%j, agent=%j)', async (status, extra, agent, reads) => {
+    const error = { status, message: 'timeout' }
+    requests.patch.mockRejectedValueOnce(error)
+    if (agent) requests.get.mockResolvedValueOnce({ data: { agent } })
+    else requests.get.mockRejectedValueOnce(new Error('Network Error'))
+    const payload = { desired_version: '', expected_desired_version: 'v1', ...extra }
+    const update = runtime.updateAgent('edge', payload)
+    if (reads) await expect(update).rejects.toMatchObject({ code: 'agent_version_unconfirmed', cause: error })
+    else await expect(update).rejects.toBe(error)
+    expect(requests.patch).toHaveBeenCalledTimes(1)
+    expect(requests.get).toHaveBeenCalledTimes(reads)
   })
 
   it('normalizes agent service counts, the needs_upgrade gate and the deprecated rule count aliases', async () => {

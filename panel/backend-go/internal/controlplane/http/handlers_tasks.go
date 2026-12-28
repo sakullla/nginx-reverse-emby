@@ -322,7 +322,13 @@ func (d Dependencies) authenticateAgentRequest(w http.ResponseWriter, r *http.Re
 		return service.AgentSummary{}, false
 	}
 
-	agent, err := d.AgentService.GetByToken(r.Context(), agentToken)
+	authenticate := d.AgentService.GetByToken
+	if identities, ok := d.AgentService.(interface {
+		AuthenticateRemoteAgentToken(context.Context, string) (service.AgentSummary, error)
+	}); ok {
+		authenticate = identities.AuthenticateRemoteAgentToken
+	}
+	agent, err := authenticate(r.Context(), agentToken)
 	if err != nil {
 		status, body := mapServiceError(err)
 		writeJSON(w, status, body)
