@@ -90,9 +90,9 @@ function mountPage() {
         OperationStatusList: true,
         InfraListToolbar: {
           name: 'InfraListToolbar',
-          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'pickerKind', 'showViewToggle', 'view'],
-          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters', 'filters-open'],
-          template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
+          props: ['search', 'searchPlaceholder', 'fields', 'values', 'canBulk', 'bulkMode', 'busy', 'showViewToggle', 'view'],
+          emits: ['update:search', 'update:filter', 'update:view', 'toggle-bulk', 'clear-filters', 'filters-open'],
+          template: '<div class="filter-bar-stub"><button v-if="canBulk" data-testid="bulk-stub" @click="$emit(\'toggle-bulk\')" /><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
         ListPagination: true,
@@ -189,7 +189,7 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     localStorage.removeItem('view:relay')
   })
 
-  it('keeps counts in pagination and exposes service setup from the header help', async () => {
+  it('keeps counts in pagination and the header to the title and the create action', async () => {
     listenersPageData = {
       items: [
         { id: 1, name: 'relay-us', agent_id: 1, enabled: true, listen_port: 8443 },
@@ -203,10 +203,23 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: 'ListPagination' }).props('total')).toBe(27)
-    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
+    expect(wrapper.get('.page-header').findAll('button').map((button) => button.text())).toEqual(['新建监听器'])
+  })
+
+  it('makes the node scope a condition that clears to every node', async () => {
+    agentsData = [{ id: '1', name: 'master' }, { id: '2', name: 'edge' }]
+    route.query = { agentId: '2', enabled: 'true' }
+    const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('自动创建或复用')
-    expect(wrapper.get('[data-testid="relay-tip-services"]').exists()).toBe(true)
+    const toolbar = wrapper.findComponent({ name: 'InfraListToolbar' })
+    expect(toolbar.props('values').agentId).toBe('2')
+    expect(toolbar.props('fields')[0].options).toEqual([{ value: '2', label: 'edge' }])
+    toolbar.vm.$emit('clear-filters')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '__all__' } })
+    expect(lastListOptions.agentFilter.value).toBe('__all__')
+    expect(toolbar.props('values').agentId).toBe('')
   })
 
   it('opens the traffic trend modal and toggles listeners from compact rows', async () => {
@@ -460,7 +473,7 @@ describe('RelayListenersPage bulk actions', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.get('[data-testid="relay-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="bulk-stub"]').trigger('click')
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
 
@@ -485,7 +498,7 @@ describe('RelayListenersPage bulk actions', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.get('[data-testid="relay-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="bulk-stub"]').trigger('click')
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     await wrapper.get('[data-bulk-action="enable"]').trigger('click')
     await flushPromises()
@@ -528,7 +541,6 @@ describe('Relay listener managed ownership and service references', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="relay-auto-manage-callout"]').exists()).toBe(true)
     expect(wrapper.findAll('.relay-card-stub')).toHaveLength(0)
     await wrapper.findComponent({ name: 'InfraListToolbar' }).vm.$emit('update:view', 'card')
     await flushPromises()
@@ -753,9 +765,10 @@ describe('RelayTable compact rows', () => {
 
     await rows[0].get('[data-testid="relay-row-toggle"] [role="switch"]').trigger('click')
     expect(wrapper.emitted('toggle')[0][0]).toMatchObject({ id: 1 })
-    await rows[0].get('[data-testid="relay-row-traffic"]').trigger('click')
-    expect(wrapper.emitted('traffic-click')[0][0]).toMatchObject({ id: 1 })
-    await rows[1].get('[data-testid="relay-row-delete"]').trigger('click')
+    // One menu ends the row; the state is spelled out only when it is off.
+    expect(rows[0].get('[data-testid="resource-row-actions"]').findAll('button')).toHaveLength(1)
+    expect(rows[0].find('.relay-list__state').exists()).toBe(false)
+    wrapper.findAllComponents({ name: 'BaseActionMenu' })[1].vm.$emit('select', { id: 'delete' })
     expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 2 })
     await rows[1].trigger('click')
     expect(wrapper.emitted('edit')[0][0]).toMatchObject({ id: 2 })
@@ -771,8 +784,12 @@ describe('RelayTable compact rows', () => {
     expect(endpoints).toHaveLength(2)
     expect(endpoints[0].text()).toContain('r1.example.com:7443')
     expect(endpoints[1].text()).toContain('10.0.0.2:8443')
-    await wrapper.get('summary').trigger('click')
-    expect(wrapper.get('details').text()).toContain('兼容')
+    const details = wrapper.get('[data-testid="relay-row-details"]')
+    expect(details.element.style.display).toBe('none')
+    await wrapper.get('[data-testid="row-details-toggle"]').trigger('click')
+    expect(details.element.style.display).toBe('')
+    expect(details.text()).toContain('兼容')
+    expect(details.text()).toContain('QUIC')
     await wrapper.get('[data-testid="resource-tags-more"]').trigger('click')
     await wrapper.findAll('[data-testid="resource-tag"]').at(-1).trigger('click')
     expect(wrapper.emitted('select-tag')).toEqual([['c']])
@@ -801,7 +818,7 @@ describe('RelayTable compact rows', () => {
 
     const rows = wrapper.findAll('[data-testid="relay-row"]')
     expect(rows[1].get('[data-testid="resource-row-select"]').element.checked).toBe(true)
-    expect(rows[0].find('[data-testid="relay-row-edit"]').exists()).toBe(false)
+    expect(rows[0].find('[data-testid="relay-row-menu"]').exists()).toBe(false)
     await rows[0].trigger('click')
     expect(wrapper.emitted('select')[0][0]).toMatchObject({ id: 1 })
     expect(wrapper.emitted('edit')).toBeUndefined()

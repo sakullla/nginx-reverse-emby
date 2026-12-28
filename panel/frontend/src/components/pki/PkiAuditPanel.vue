@@ -28,8 +28,11 @@
       <li v-for="event in events" :key="event.id" data-test="event-row">
         <details>
           <summary>
-            <strong>{{ eventTypeLabel(event.type) }}</strong>
-            <PkiStatusBadge :status="event.result" :label="eventResultLabel(event.result)" />
+            <span class="audit-row__event">
+              <strong>{{ eventTypeLabel(event.type) }}</strong>
+              <span v-if="succeeded(event)" class="visually-hidden">{{ eventResultLabel(event.result) }}</span>
+              <PkiStatusBadge v-else :status="event.result" :label="eventResultLabel(event.result)" />
+            </span>
             <span class="audit-row__object">{{ event.object_label || event.object_type_label || '—' }}</span>
             <span class="audit-row__source">{{ sourceLabel(event.source) }}<template v-if="event.operator_id"> · {{ event.operator_id }}</template></span>
             <time class="audit-row__time">{{ formatDate(event.occurred_at) }}</time>
@@ -108,6 +111,11 @@ const props = defineProps({
 const emit = defineEmits(['search', 'update:query', 'update:page', 'update:filters'])
 const { locale, t } = useI18n()
 
+// Only an outcome other than success needs a mark in the list.
+function succeeded(event) {
+  return ['success', 'succeeded'].includes(String(event.result || '').toLowerCase())
+}
+
 function options(key, label) {
   const values = new Set([...props.choices[key], props.filters[key]])
   return [...values].filter(Boolean).map(value => ({ value, label: label(value) }))
@@ -151,21 +159,17 @@ function reset() {
 
 .audit-list {
   margin: 0;
-  padding: 0 var(--space-4);
+  padding: 0;
   list-style: none;
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
-  box-shadow: none;
 }
 
 .audit-list li + li { border-top: 1px solid var(--color-border-subtle); }
 .audit-list summary {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(5rem, .75fr) minmax(0, 1.3fr) minmax(0, 1fr) auto 1rem;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1fr) auto 1rem;
   gap: var(--space-3);
   align-items: center;
-  min-height: 4rem;
+  min-height: 3.25rem;
   padding-block: var(--space-2);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
@@ -178,6 +182,7 @@ function reset() {
 .audit-list summary::-webkit-details-marker { display: none; }
 .audit-list summary strong { color: var(--color-text-primary); font-weight: var(--font-semibold); }
 .audit-list details[open] .i-ph-caret-down { transform: rotate(180deg); }
+.audit-row__event { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); min-width: 0; }
 .audit-row__source { color: var(--color-text-muted); font-size: var(--text-xs); }
 .audit-row__time { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 .audit-list dl {
@@ -193,13 +198,13 @@ function reset() {
 .audit-list code { font-size: var(--text-xs); }
 
 @media (max-width: 800px) {
-  .audit-list { padding-inline: var(--space-3); }
   .audit-list summary {
     grid-template-columns: minmax(0, 1fr) auto 1rem;
-    gap: var(--space-1-5) var(--space-2);
+    gap: var(--space-1) var(--space-2);
     padding-block: var(--space-3);
   }
   .audit-list .i-ph-caret-down { grid-area: 1 / 3; }
+  .audit-row__event { grid-area: 1 / 1 / auto / 3; }
   .audit-row__object { grid-area: 2 / 1 / auto / -1; }
   .audit-row__time { grid-area: 3 / 2 / auto / 4; justify-self: end; }
   .audit-row__source { grid-area: 3 / 1; font-size: var(--text-xs); }

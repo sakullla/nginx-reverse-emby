@@ -9,18 +9,16 @@
           :model-value="selectedTemplate"
           :options="modeOptions"
           :aria-label="t('infra.certForm.templateTitle')"
+          aria-describedby="cert-mode-hint"
           class="cert-form__modes"
           block
           @update:model-value="selectTemplate"
         />
-        <p class="cert-form__note" aria-live="polite">{{ modeHint }}</p>
+        <FieldHint id="cert-mode-hint" :text="modeHint" />
       </div>
 
       <div class="form-group">
-        <div class="form-label-row">
-          <label for="cert-domain" class="form-label form-label--required">{{ t('infra.certForm.domainLabel') }}</label>
-          <InfoTip :label="t('infra.certForm.domainLabel')" :content="t('infra.certForm.domainTip')" />
-        </div>
+        <label for="cert-domain" class="form-label form-label--required">{{ t('infra.certForm.domainLabel') }}</label>
         <input
           id="cert-domain"
           v-model="form.domain"
@@ -29,7 +27,7 @@
           :placeholder="form.scope === 'ip' ? '203.0.113.10' : selectedTemplate === 'https' ? t('infra.certForm.domainPlaceholder') : 'media.example.com'"
           :disabled="isProtectedSystemRelayCA"
           :aria-invalid="errors.domain ? 'true' : undefined"
-          :aria-describedby="domainFix || errors.domain ? 'cert-domain-error' : undefined"
+          :aria-describedby="domainFix || errors.domain ? 'cert-domain-hint cert-domain-error' : 'cert-domain-hint'"
           aria-required="true"
           autocapitalize="none"
           autocomplete="off"
@@ -41,6 +39,7 @@
           <button type="button" @click="applyDomainFix">{{ domainFix.action }}</button>
         </div>
         <FieldError v-else-if="errors.domain" id="cert-domain-error">{{ errors.domain }}</FieldError>
+        <FieldHint id="cert-domain-hint" :text="t('infra.certForm.domainTip')" :show="Boolean(errors.domain)" />
       </div>
 
       <InlinePluginCapabilityCard
@@ -77,21 +76,11 @@
         </div>
       </div>
 
-      <div v-if="!isProtectedSystemRelayCA || form.tags.length" class="form-group">
-        <label class="form-label" for="cert-tags">{{ t('infra.certForm.tagsLabel') }}</label>
-        <BaseTagsInput
-          id="cert-tags"
-          v-model="form.tags"
-          :key="initialData?.id || 'create'"
-          :aria-label="t('infra.certForm.tagsLabel')"
-          :disabled="isProtectedSystemRelayCA"
-        />
-      </div>
-
       <BaseSwitch
-        v-if="!isProtectedSystemRelayCA"
+        v-if="startedDisabled"
         v-model="form.enabled"
         :label="t('infra.certForm.enabledNormal')"
+        data-test="cert-enabled"
       />
 
       <WorkbenchSection
@@ -104,61 +93,61 @@
         <div class="advanced-panel">
           <div class="form-row">
             <div class="form-group">
-              <div class="form-label-row">
-                <label class="form-label">{{ t('infra.certForm.scopeLabel') }}</label>
-                <InfoTip :label="t('infra.certForm.scopeLabel')" :content="t('infra.certForm.scopeTip')" />
-              </div>
+              <label for="cert-scope" class="form-label">{{ t('infra.certForm.scopeLabel') }}</label>
               <BaseSelect
                 v-model="form.scope"
+                id="cert-scope"
                 name="scope"
+                aria-describedby="cert-scope-hint"
                 :aria-label="t('infra.certForm.scopeLabel')"
                 :disabled="isProtectedSystemRelayCA"
                 :options="scopeOptions"
                 @update:model-value="normalizeIssuance"
               />
+              <FieldHint id="cert-scope-hint" :text="t('infra.certForm.scopeTip')" />
             </div>
             <div class="form-group">
-              <div class="form-label-row">
-                <label class="form-label">{{ t('infra.certForm.issuerModeLabel') }}</label>
-                <InfoTip :label="t('infra.certForm.issuerModeLabel')" :content="t('infra.certForm.issuerModeTip')" />
-              </div>
+              <label for="cert-issuer-mode" class="form-label">{{ t('infra.certForm.issuerModeLabel') }}</label>
               <BaseSelect
                 v-model="form.issuer_mode"
+                id="cert-issuer-mode"
                 name="issuer-mode"
+                aria-describedby="cert-issuer-mode-hint"
                 :aria-label="t('infra.certForm.issuerModeLabel')"
                 :disabled="form.scope === 'ip' || form.certificate_type !== 'acme' || isProtectedSystemRelayCA"
                 :options="issuerModeOptions"
               />
+              <FieldHint id="cert-issuer-mode-hint" :text="t('infra.certForm.issuerModeTip')" />
             </div>
           </div>
 
           <div class="form-row">
             <div class="form-group">
-              <div class="form-label-row">
-                <label class="form-label">{{ t('infra.certForm.usageLabel') }}</label>
-                <InfoTip :label="t('infra.certForm.usageLabel')" :content="t('infra.certForm.usageTip')" />
-              </div>
+              <label for="cert-usage" class="form-label">{{ t('infra.certForm.usageLabel') }}</label>
               <BaseSelect
                 v-model="form.usage"
+                id="cert-usage"
                 name="usage"
+                aria-describedby="cert-usage-hint"
                 :aria-label="t('infra.certForm.usageLabel')"
                 :disabled="isProtectedSystemRelayCA"
                 :options="usageOptions"
               />
+              <FieldHint id="cert-usage-hint" :text="t('infra.certForm.usageTip')" />
             </div>
             <div class="form-group">
-              <div class="form-label-row">
-                <label class="form-label">{{ t('infra.certForm.certTypeLabel') }}</label>
-                <InfoTip :label="t('infra.certForm.certTypeLabel')" :content="t('infra.certForm.certTypeTip')" />
-              </div>
+              <label for="cert-certificate-type" class="form-label">{{ t('infra.certForm.certTypeLabel') }}</label>
               <BaseSelect
                 v-model="form.certificate_type"
+                id="cert-certificate-type"
                 name="certificate-type"
+                aria-describedby="cert-certificate-type-hint"
                 :aria-label="t('infra.certForm.certTypeLabel')"
                 :disabled="isProtectedSystemRelayCA || editingUpload"
                 :options="certificateTypeOptions"
                 @update:model-value="normalizeIssuance"
               />
+              <FieldHint id="cert-certificate-type-hint" :text="t('infra.certForm.certTypeTip')" />
             </div>
           </div>
 
@@ -167,6 +156,24 @@
             v-model="form.self_signed"
             :disabled="isProtectedSystemRelayCA"
             :label="t('infra.certForm.selfSignedLabel')"
+          />
+
+          <div v-if="!isProtectedSystemRelayCA || form.tags.length" class="form-group">
+            <label class="form-label" for="cert-tags">{{ t('infra.certForm.tagsLabel') }}</label>
+            <BaseTagsInput
+              id="cert-tags"
+              v-model="form.tags"
+              :key="initialData?.id || 'create'"
+              :aria-label="t('infra.certForm.tagsLabel')"
+              :disabled="isProtectedSystemRelayCA"
+            />
+          </div>
+
+          <BaseSwitch
+            v-if="!isProtectedSystemRelayCA && !startedDisabled"
+            v-model="form.enabled"
+            :label="t('infra.certForm.enabledNormal')"
+            data-test="cert-enabled"
           />
         </div>
       </WorkbenchSection>
@@ -209,7 +216,7 @@ import BaseTagsInput from './base/BaseTagsInput.vue'
 import BaseButton from './base/BaseButton.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
-import InfoTip from './base/InfoTip.vue'
+import FieldHint from './base/FieldHint.vue'
 import WorkbenchSection from './base/WorkbenchSection.vue'
 import InlinePluginCapabilityCard from './plugins/InlinePluginCapabilityCard.vue'
 import {
@@ -312,6 +319,8 @@ const isLoading = computed(() => (
 ))
 
 const formRef = ref(null)
+// A certificate that is off when the form opens shows its switch up front.
+const startedDisabled = computed(() => isEdit.value && props.initialData.enabled === false && !isProtectedSystemRelayCA.value)
 const isProtectedSystemRelayCA = computed(() => isSystemRelayCA(props.initialData))
 const isSystemManagedRelayListener = computed(() => isSystemManagedRelayListenerCertificate(props.initialData))
 
@@ -398,11 +407,13 @@ const usageOptions = computed(() => {
 })
 
 const advancedSummary = computed(() => {
-  const { scope, usage, self_signed } = form.value
+  const { scope, usage, self_signed, enabled, tags } = form.value
   return [
+    !enabled && !startedDisabled.value && !isProtectedSystemRelayCA.value && t('infra.common.disabled'),
     scope === 'ip' && t('infra.certForm.scopeIp'),
     usage !== 'https' && usageOptions.value.find((o) => o.value === usage)?.label,
-    self_signed && t('infra.certForm.selfSignedLabel')
+    self_signed && t('infra.certForm.selfSignedLabel'),
+    ...tags.map((tag) => `#${tag}`)
   ].filter(Boolean).join(' · ')
 })
 
@@ -573,21 +584,14 @@ async function handleSubmit() {
   white-space: normal;
 }
 
-.cert-form :deep(.info-tip__trigger) {
-  width: 1.125rem;
-  height: 1.125rem;
-  opacity: 0.34;
-}
+/* Advanced fields line up with the ones above; the form body leaves room for
+   their focus rings. */
+.cert-form :deep(.workbench-section) { overflow: visible; }
+.cert-form :deep(.workbench-section__content) { padding-inline: 0; }
 
-.cert-form .form-group:hover :deep(.info-tip__trigger),
-.cert-form .form-group:focus-within :deep(.info-tip__trigger) {
-  opacity: 0.72;
-}
-
-.cert-form :deep(.info-tip__trigger:hover),
-.cert-form :deep(.info-tip__trigger:focus-visible),
-.cert-form :deep(.info-tip__trigger--open) {
-  opacity: 1;
+/* A working DNS plugin needs one line: its state and the way to the credentials. */
+.cert-form :deep(.capability-item[data-state='enabled'] :is(.capability-item__providers, .capability-card__refresh)) {
+  display: none;
 }
 
 .cert-form__note {
@@ -618,10 +622,6 @@ async function handleSubmit() {
   font-weight: var(--font-medium);
   color: var(--color-primary);
   cursor: pointer;
-}
-
-.cert-form__footer {
-  border-top: 1px solid var(--color-border-subtle);
 }
 
 @media (max-width: 640px) {

@@ -29,7 +29,14 @@ function serveServicesPage() {
 }
 
 async function openServiceRefs(wrapper) {
-  await wrapper.get('[data-testid="lazy-service-refs-toggle"]').trigger('click')
+  await chooseRowAction(wrapper, 'services')
+}
+
+// Every row action is in the menu at the end of the row.
+async function chooseRowAction(wrapper, id) {
+  await wrapper.get('[data-testid="egress-card"] .base-action-menu__trigger').trigger('click')
+  await flushPromises()
+  document.body.querySelector(`[data-testid="base-action-menu-item-${id}"]`).click()
   await flushPromises()
 }
 
@@ -71,7 +78,7 @@ vi.mock('../../hooks/useEgressProfiles', () => ({
 const mountedWrappers = []
 const queryClients = []
 
-function mountEgress({ withQuery = false, stubActionMenu = false } = {}) {
+function mountEgress({ withQuery = false } = {}) {
   document.body.innerHTML = '<div id="app"></div>'
   const plugins = []
   if (withQuery) {
@@ -86,9 +93,6 @@ function mountEgress({ withQuery = false, stubActionMenu = false } = {}) {
     global: {
       plugins,
       stubs: {
-        // BaseActionMenu (design-system component) carries a zh trigger title that the
-        // runtime phrase dictionary translates; en-US checks stub it to cover this area's strings.
-        ...(stubActionMenu ? { BaseActionMenu: { props: ['items'], template: '<button type="button" aria-label="More actions" />' } } : {}),
         RouterLink: {
           props: ['to'],
           template: '<a :href="typeof to === \'string\' ? to : JSON.stringify(to)"><slot /></a>'
@@ -163,9 +167,7 @@ describe('SettingsNetworkEgress', () => {
     const wrapper = mountEgress()
     await flushPromises()
 
-    const deleteBtn = wrapper.get('[data-testid="egress-row-delete"]')
-    await deleteBtn.trigger('click')
-    await flushPromises()
+    await chooseRowAction(wrapper, 'delete')
 
     const confirmBtn = document.body.querySelector('.delete-dialog__btn--confirm')
     expect(confirmBtn).toBeTruthy()
@@ -181,8 +183,7 @@ describe('SettingsNetworkEgress', () => {
     await flushPromises()
     expect(document.body.querySelector('.delete-dialog')).toBeFalsy()
 
-    await deleteBtn.trigger('click')
-    await flushPromises()
+    await chooseRowAction(wrapper, 'delete')
     expect(document.body.querySelector('.delete-dialog__error')).toBeFalsy()
   })
 
@@ -231,15 +232,13 @@ describe('SettingsNetworkEgress', () => {
     await openServiceRefs(wrapper)
     expect(apiMocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ egressProfileId: '7', pageSize: 20 }))
 
-    const refsBlock = wrapper.find('[data-testid="egress-lazy-service-refs"]')
+    const refsBlock = wrapper.find('[data-testid="egress-service-refs"]')
     expect(refsBlock.exists()).toBe(true)
     expect(refsBlock.text()).toContain('Emby Media')
     expect(refsBlock.text()).not.toContain('Other App')
     expect(refsBlock.find('a').attributes('href')).toBe('/services/21')
 
-    const deleteBtn = wrapper.get('[data-testid="egress-row-delete"]')
-    await deleteBtn.trigger('click')
-    await flushPromises()
+    await chooseRowAction(wrapper, 'delete')
     document.body.querySelector('.delete-dialog__btn--confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flushPromises()
 
@@ -355,8 +354,7 @@ describe('SettingsNetworkEgress list pattern', () => {
   it('keeps failed submissions editable and saves the corrected profile without a discard warning', async () => {
     egressState.updateMutateAsync.mockReset().mockRejectedValueOnce(new Error('Name already exists')).mockResolvedValueOnce({})
     const wrapper = mountEgress()
-    await wrapper.get('[data-testid="egress-row-edit"]').trigger('click')
-    await flushPromises()
+    await chooseRowAction(wrapper, 'edit')
     const form = wrapper.getComponent(EgressProfileForm)
     await form.get('[name="name"]').setValue('Draft')
     await form.get('form').trigger('submit')
@@ -400,7 +398,7 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
   })
 
   it('renders egress profiles page and form in en-US without Chinese leaks', async () => {
-    const wrapper = mountEgress({ withQuery: true, stubActionMenu: true })
+    const wrapper = mountEgress({ withQuery: true })
     await flushPromises()
 
     expect(wrapper.text()).toContain('Egress Profiles')

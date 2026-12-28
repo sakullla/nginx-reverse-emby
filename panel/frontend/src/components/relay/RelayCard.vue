@@ -33,14 +33,15 @@
       />
     </template>
 
-    <div v-if="!agent || !listener.enabled || selectable" class="relay-card__sub">
+    <div v-if="!agent || !listener.enabled" class="relay-card__sub">
       <AgentBadge v-if="!agent" :item="listener" plain />
-      <span v-if="!listener.enabled || selectable">{{ row.status }}</span>
+      <span v-if="!listener.enabled">{{ row.status }}</span>
     </div>
 
-    <div class="relay-card__endpoint">
-      <code>{{ row.endpoint || '—' }}</code>
+    <div v-if="row.endpoint" class="relay-card__endpoint">
+      <code>{{ row.endpoint }}</code>
       <CopyButton
+        class="relay-card__copy"
         v-if="!selectable"
         :value="row.endpoint"
         :label="t('infra.relay.copyEndpointLabel')"
@@ -62,18 +63,11 @@
 
     <details class="relay-card__more" @click.stop>
       <summary>
-        <span>{{ row.transport }}</span>
+        <span>{{ t('infra.certs.details') }}</span>
         <span class="i-ph-caret-down" aria-hidden="true"></span>
       </summary>
       <div class="relay-card__details">
-        <span>#{{ listener.id }} · {{ row.trust }}</span>
-        <RouterLink
-          v-if="listener.certificate_id"
-          :to="{ path: '/certs', query: { search: '#id=' + listener.certificate_id } }"
-          @click.stop
-        >{{ row.certificate }}</RouterLink>
-        <span v-else>{{ row.certificate }}</span>
-        <span v-if="row.options">{{ row.options }}</span>
+        <RelayFacts :row="row" />
       </div>
       <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
     </details>
@@ -82,7 +76,6 @@
 
 <script setup>
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 import BaseListCard from '../base/BaseListCard.vue'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
@@ -91,6 +84,7 @@ import AgentBadge from '../common/AgentBadge.vue'
 import CopyButton from '../common/CopyButton.vue'
 import ResourceTags from '../common/ResourceTags.vue'
 import TrafficBar from '../traffic/TrafficBar.vue'
+import RelayFacts from './RelayFacts.vue'
 import RelayServiceLinks from './RelayServiceLinks.vue'
 import { normalizeTrafficSummaryBucket } from '../../utils/trafficStats'
 import { enabledStatusTone } from '../../utils/resourceCardStatus'
@@ -146,11 +140,12 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
 }
 
 .relay-card__sub { margin-top: calc(-1 * var(--space-1-5)); color: var(--color-text-muted); }
-.relay-card__more {
-  min-width: 0;
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border-subtle);
+.relay-card__more { min-width: 0; }
+
+@media (hover: hover) {
+  .relay-card:not(:hover, :focus-within) :deep(.relay-card__copy) { opacity: 0; }
 }
+
 .relay-card__more summary {
   display: inline-flex;
   align-items: center;
@@ -167,8 +162,6 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
   margin-top: var(--space-2);
   color: var(--color-text-muted);
 }
-.relay-card__details a { color: var(--color-primary); text-decoration: none; }
-.relay-card__details a:hover { text-decoration: underline; }
 .relay-card__endpoint {
   flex-wrap: nowrap;
   min-height: 1.75rem;

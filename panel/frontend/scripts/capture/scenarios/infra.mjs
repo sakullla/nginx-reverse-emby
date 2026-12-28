@@ -260,32 +260,59 @@ export function handleApi({ route, url, pathname, method, state, json }) {
   return undefined
 }
 
-// Node scope NodePicker in the list toolbar (scoped so hidden dialogs with
-// their own node pickers never match). `local` picks the local agent through
-// the picker search; otherwise the scope is cleared to all nodes.
-async function chooseToolbarAgent(page, L, isEnglishLocale, which) {
-  const picker = page.locator('.infra-toolbar [data-testid="infra-toolbar-node"]').first()
-  const trigger = picker.locator('.resource-picker__trigger').first()
-  await trigger.waitFor({ timeout: 8000 })
-  if (which !== 'local') {
-    const clear = picker.locator('.resource-picker__clear').first()
-    if (await clear.isVisible().catch(() => false)) {
-      await clear.click()
-      await page.waitForTimeout(300)
-    }
-    return
-  }
-  const label = isEnglishLocale ? /Local Agent|本机 Agent/ : /本机 Agent/
-  if (label.test((await trigger.textContent()) || '')) return
-  await trigger.click()
-  await page.locator('.resource-picker__panel .resource-picker__search-input').first().fill('local')
-  await page.locator('.resource-picker__panel [role="option"]').filter({ hasText: label }).first().click()
-  await page.waitForTimeout(300)
+const SCOPE_CHIP = '[data-testid="filter-chip-agentId"]'
+
+// The remembered node scopes the list on open; its chip clears it to all nodes.
+async function clearNodeScope(page) {
+  await page.waitForTimeout(500)
+  const chip = page.locator(SCOPE_CHIP)
+  if (!(await chip.count())) return
+  await chip.locator('button').click()
+  await chip.waitFor({ state: 'detached', timeout: 4000 })
+}
+
+// Picks a node in the Filters panel with the mouse and checks the result: a
+// chip, the count on the button, the URL and only rows of that node. Then
+// "clear" goes back to every node and a reload keeps it that way.
+async function captureNodeScope(page, capture, name, rowSelector) {
+  // The scale fixtures have other nodes; scale.mjs picks from those.
+  if (process.env.NRE_CAPTURE_SCALE === 'large') return
+  const allRows = await page.locator(rowSelector).count()
+  await openFilters(page)
+  const field = page.locator('[data-group="agentId"]').filter({ visible: true }).first()
+  await field.locator('.resource-picker__trigger').click()
+  await page.locator('.resource-picker__panel .resource-picker__search-input').fill('edge-1')
+  await page.waitForTimeout(500)
+  const option = page.locator('.resource-picker__panel [role="option"]').first()
+  await option.waitFor({ timeout: 8000 })
+  await option.click()
+  await page.locator('.resource-picker__panel').waitFor({ state: 'detached', timeout: 4000 })
+  await closeFilters(page)
+  await page.locator(SCOPE_CHIP).waitFor({ timeout: 4000 })
+  const count = ((await page.locator('.filter-toolbar__count').first().textContent()) || '').trim()
+  if (count !== '1') throw new Error(`node scope is not counted as a condition: ${count}`)
+  if (!new URL(page.url()).searchParams.get('agentId')) throw new Error('node scope is missing from the URL')
+  await page.waitForTimeout(500)
+  if ((await page.locator(rowSelector).count()) >= allRows) throw new Error('node scope did not narrow the list')
+  await capture(name)
+  await page.locator(`${SCOPE_CHIP} button`).click()
+  await page.locator(SCOPE_CHIP).waitFor({ state: 'detached', timeout: 4000 })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator(rowSelector).nth(allRows - 1).waitFor({ timeout: 15000 })
+  if (await page.locator(SCOPE_CHIP).count()) throw new Error('the cleared node scope came back after a reload')
+}
+
+// The toolbar is search, segments, Filters and More at most.
+async function checkToolbar(page) {
+  const controls = await page.locator('.filter-toolbar__bar').first().evaluate((bar) => (
+    bar.querySelectorAll('.filter-toolbar__search, .filter-toolbar__segments, .filter-toolbar__trigger, .list-more__trigger, .filter-toolbar__tools > *:not(.filter-toolbar__filter, .list-more)').length
+  ))
+  if (controls > 4) throw new Error(`list toolbar has ${controls} controls`)
 }
 
 // Bulk mode with one or two selected rows (the dev fixtures may hold a single row).
-async function captureRowsBulk(page, L, capture, name, toggleTestId, checkboxSelector) {
-  await page.locator(`[data-testid="${toggleTestId}"]`).click()
+async function captureRowsBulk(page, L, capture, chooseListMore, name, checkboxSelector) {
+  await chooseListMore('bulk')
   const boxes = page.locator(checkboxSelector)
   await boxes.first().waitFor({ timeout: 4000 })
   await boxes.nth(0).check()
@@ -297,14 +324,8 @@ async function captureRowsBulk(page, L, capture, name, toggleTestId, checkboxSel
   await boxes.first().waitFor({ state: 'detached', timeout: 4000 })
 }
 
-// Row action: wide screens show icon buttons, phones fold them into the row
-// "more" menu. `buttonSelector` targets the wide button inside the row.
-async function rowAction(page, row, buttonSelector, menuItemId, capture, menuCaptureName = '') {
-  const button = row.locator(buttonSelector).first()
-  if (await button.isVisible().catch(() => false)) {
-    await button.click()
-    return
-  }
+// Row actions live in the one menu at the end of the row.
+async function rowAction(page, row, menuItemId, capture, menuCaptureName = '') {
   const trigger = row.locator('.base-action-menu__trigger').first()
   const item = page.locator(`[data-testid="base-action-menu-item-${menuItemId}"]:visible`).first()
   await trigger.click()
@@ -319,6 +340,16 @@ async function rowAction(page, row, buttonSelector, menuItemId, capture, menuCap
     await item.waitFor({ timeout: 4000 })
   }
   await item.click()
+}
+
+// Technical fields of a row open from the caret after its title.
+async function captureRowDetails(page, capture, name, rowSelector) {
+  const row = page.locator(rowSelector).first()
+  await row.hover()
+  await row.locator('[data-testid="row-details-toggle"]').click()
+  await capture(name)
+  await row.hover()
+  await row.locator('[data-testid="row-details-toggle"]').click()
 }
 
 // Opens the list Filters panel (popover on wide screens, bottom drawer on phones).
@@ -344,29 +375,35 @@ async function closeDeleteDialog(page) {
   await page.locator('.delete-dialog').waitFor({ state: 'detached', timeout: 4000 })
 }
 
-async function openInfoTip(page, scope) {
-  await page.locator(`${scope} [data-testid="info-tip-trigger"]`).first().click()
-  await page.locator('[data-testid="info-tip-bubble"]').first().waitFor({ timeout: 4000 })
-}
-
-async function closeInfoTip(page) {
-  await page.keyboard.press('Escape')
-  await page.locator('[data-testid="info-tip-bubble"]').first().waitFor({ state: 'detached', timeout: 2000 }).catch(() => {})
+// The explanation of a page is in the help drawer.
+async function openHelp(page) {
+  await page.locator('[data-testid="help-entry-btn"]').click()
+  await page.locator('[data-testid="help-drawer"]').waitFor({ timeout: 5000 })
 }
 
 export const steps = [
   {
     name: 'certs',
     order: 600,
-    async run({ page, L, isEnglishLocale, capture, open, closeDialog }) {
+    async run({ page, L, capture, open, closeDialog, visibleMenu, closeMenu, openListMore, closeListMore, chooseListMore }) {
       await open('/certs', L('公网证书', 'Public Certificates'))
-      await chooseToolbarAgent(page, L, isEnglishLocale, 'all')
+      await clearNodeScope(page)
+      await checkToolbar(page)
       await page.locator('[data-testid="cert-row"]').first().waitFor()
       await capture('certs')
 
-      await openInfoTip(page, '.cert-center')
+      // Wildcard, upload and the internal PKI are in the header menu.
+      await page.locator('[data-testid="cert-center-menu"] button').click()
+      await visibleMenu().first().waitFor({ timeout: 4000 })
       await capture('certs-domain-tip')
-      await closeInfoTip(page)
+      await closeMenu()
+
+      await captureRowDetails(page, capture, 'certs-details', '[data-testid="cert-row"]')
+      await captureNodeScope(page, capture, 'certs-node-scope', '[data-testid="cert-row"]')
+
+      await openListMore()
+      await capture('certs-more')
+      await closeListMore()
 
       await openFilters(page)
       await capture('certs-filter')
@@ -378,15 +415,15 @@ export const steps = [
       await page.locator('[data-testid="filter-chip-status"] button').click()
       await page.locator('[data-testid="filter-chip-status"]').waitFor({ state: 'detached' })
 
-      await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+      await chooseListMore('view-card')
       await page.locator('.cert-grid .base-list-card').first().waitFor()
       await capture('certs-cards')
-      await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
+      await chooseListMore('view-list')
       await page.locator('[data-testid="cert-row"]').first().waitFor()
 
-      await captureRowsBulk(page, L, capture, 'certs-bulk', 'certs-bulk-toggle', '[data-testid="cert-row"] [data-testid="resource-row-select"]')
+      await captureRowsBulk(page, L, capture, chooseListMore, 'certs-bulk', '[data-testid="cert-row"] [data-testid="resource-row-select"]')
 
-      await rowAction(page, page.locator('[data-testid="cert-row"]').first(), '[data-testid="cert-row-delete"]', 'delete', capture, 'certs-row-menu')
+      await rowAction(page, page.locator('[data-testid="cert-row"]').first(), 'delete', capture, 'certs-row-menu')
       await page.locator('.delete-dialog').waitFor()
       await capture('certs-delete')
       await closeDeleteDialog(page)
@@ -396,6 +433,8 @@ export const steps = [
       await page.getByRole('button', { name: L('新建证书', 'New Certificate') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('certs-create')
+      await page.locator('[data-test="cert-form-advanced"] .workbench-section__trigger').click()
+      await capture('certs-create-advanced')
       await closeDialog()
 
       await open('/certs?search=no-such-domain', L('没有匹配的证书', 'No matching certificates'))
@@ -451,15 +490,19 @@ export const steps = [
   {
     name: 'relays',
     order: 620,
-    async run({ page, L, isEnglishLocale, capture, open, closeDialog }) {
+    async run({ page, L, capture, open, closeDialog, chooseListMore }) {
       await open('/relay-listeners', L('Relay 监听器', 'Relay Listeners'))
-      await chooseToolbarAgent(page, L, isEnglishLocale, 'all')
+      await clearNodeScope(page)
+      await checkToolbar(page)
       await page.locator('[data-testid="relay-row"]').first().waitFor()
       await capture('relays')
 
-      await openInfoTip(page, '.page-header')
+      await openHelp(page)
       await capture('relays-auto-manage-tip')
-      await closeInfoTip(page)
+      await closeDialog()
+
+      await captureRowDetails(page, capture, 'relays-details', '[data-testid="relay-row"]')
+      await captureNodeScope(page, capture, 'relays-node-scope', '[data-testid="relay-row"]')
 
       await openFilters(page)
       await capture('relays-filter')
@@ -470,20 +513,20 @@ export const steps = [
       await page.keyboard.press('Escape')
       await closeFilters(page)
 
-      await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+      await chooseListMore('view-card')
       await page.locator('.relay-grid .base-list-card').first().waitFor()
       await capture('relays-cards')
-      await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
+      await chooseListMore('view-list')
       await page.locator('[data-testid="relay-row"]').first().waitFor()
 
-      await captureRowsBulk(page, L, capture, 'relays-bulk', 'relay-bulk-toggle', '[data-testid="relay-row"] [data-testid="resource-row-select"]')
+      await captureRowsBulk(page, L, capture, chooseListMore, 'relays-bulk', '[data-testid="relay-row"] [data-testid="resource-row-select"]')
 
-      await rowAction(page, page.locator('[data-testid="relay-row"]').first(), '[data-testid="relay-row-traffic"]', 'traffic', capture, 'relays-row-menu')
+      await rowAction(page, page.locator('[data-testid="relay-row"]').first(), 'traffic', capture, 'relays-row-menu')
       await page.getByRole('dialog').waitFor()
       await capture('relays-traffic')
       await closeDialog()
 
-      await rowAction(page, page.locator('[data-testid="relay-row"]').first(), '[data-testid="relay-row-delete"]', 'delete', capture)
+      await rowAction(page, page.locator('[data-testid="relay-row"]').first(), 'delete', capture)
       await page.locator('.delete-dialog').waitFor()
       await capture('relays-delete')
       await closeDeleteDialog(page)
@@ -493,11 +536,10 @@ export const steps = [
       await page.getByRole('button', { name: L('新建监听器', 'New Listener') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('relays-create')
-      await page.locator('[data-test="relay-form-transport-section"] .workbench-section__trigger').click()
+      await page.locator('[data-test="relay-form-advanced"] .workbench-section__trigger').click()
       await page.getByRole('button', { name: L('传输协议', 'Transport'), exact: true }).last().scrollIntoViewIfNeeded()
       await capture('relays-transport')
-      await page.locator('[data-test="relay-form-trust-section"] .workbench-section__trigger').click()
-      await page.getByText(L('监听证书来源', 'Listener Certificate Source'), { exact: true }).scrollIntoViewIfNeeded()
+      await page.locator('#relay-tags').scrollIntoViewIfNeeded()
       await capture('relays-trust')
       await closeDialog()
 
@@ -511,14 +553,19 @@ export const steps = [
     async run({ page, L, capture, open, closeDialog }) {
       await open('/egress-profiles', L('出口', 'Egress'))
       await page.locator('[data-testid="egress-card"]').first().waitFor()
+      await checkToolbar(page)
       await capture('egress')
 
-      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '[data-testid="egress-row-edit"]', 'edit', capture, 'egress-row-menu')
+      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), 'services', capture)
+      await page.locator('[data-testid="egress-service-refs"]').waitFor({ timeout: 4000 })
+      await capture('egress-services')
+
+      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), 'edit', capture, 'egress-row-menu')
       await page.getByRole('dialog').waitFor()
       await capture('egress-edit')
       await closeDialog()
 
-      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '[data-testid="egress-row-delete"]', 'delete', capture)
+      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), 'delete', capture)
       await page.locator('.delete-dialog').waitFor()
       await capture('egress-delete')
       await closeDeleteDialog(page)
@@ -526,6 +573,11 @@ export const steps = [
       await page.locator('[data-testid="filter-toolbar-search"]').fill('no-such-profile')
       await page.locator('[data-testid="egress-clear-filters"]').waitFor()
       await capture('egress-no-match')
+
+      // The same list inside Settings.
+      await open('/settings?tab=egress', L('出口', 'Egress'))
+      await page.locator('[data-testid="egress-card"]').first().waitFor()
+      await capture('egress-settings')
     }
   }
 ]

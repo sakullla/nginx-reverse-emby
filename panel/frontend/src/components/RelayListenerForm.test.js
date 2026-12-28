@@ -99,7 +99,7 @@ describe('RelayListenerForm transport behavior', () => {
     const wrapper = mountForm()
     const portInput = wrapper.get('input[type="number"]')
     expect(portInput.element.value).toBe('')
-    expect(wrapper.get('[data-test="relay-form-transport-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('[data-test="relay-form-advanced"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
   })
 
   it('associates field errors with their inputs for screen readers', async () => {
@@ -137,7 +137,7 @@ describe('RelayListenerForm transport behavior', () => {
 
   it('loads and clears node acceleration independently of the transport', async () => {
     const wrapper = mountForm({ initialData: baseInitialData({ relay_acceleration: true }) })
-    await wrapper.get('[data-test="relay-form-transport-section"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-test="relay-form-advanced"] .workbench-section__trigger').trigger('click')
     const toggle = wrapper.get('#relay-acceleration')
 
     expect(toggle.attributes('aria-checked')).toBe('true')
@@ -289,7 +289,7 @@ describe('RelayListenerForm transport behavior', () => {
     expect(wrapper.find('#relay-cert').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('绑定监听证书')
     expect(wrapper.text()).not.toContain('信任策略')
-    expect(wrapper.find('[data-test="relay-form-trust-section"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="relay-form-trust"]').exists()).toBe(false)
     expect(wrapper.emitted('success')).toHaveLength(1)
   })
 
@@ -396,7 +396,7 @@ describe('RelayListenerForm transport behavior', () => {
     await chooseByLabel(wrapper, '信任策略', 'custom')
     await flushPromises()
     // Collapse advanced panel manually before submit.
-    await wrapper.get('[data-test="relay-form-trust-section"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-test="relay-form-advanced"] .workbench-section__trigger').trigger('click')
     expect(wrapper.find('.advanced-panel').exists()).toBe(false)
 
     await submit(wrapper)
@@ -428,15 +428,59 @@ describe('RelayListenerForm transport behavior', () => {
   })
 })
 
+describe('RelayListenerForm default fields', () => {
+  const isFolded = (wrapper, selector) => {
+    const panel = wrapper.get(selector).element.closest('.workbench-section__body')
+    return Boolean(panel?.hasAttribute('hidden'))
+  }
+
+  it('asks only for name, port and public entry and keeps the rest in advanced settings', async () => {
+    const wrapper = mountForm()
+    for (const selector of ['#relay-name', '#relay-port', '#relay-endpoint']) expect(isFolded(wrapper, selector)).toBe(false)
+    for (const selector of ['#relay-tags', '#relay-bind-hosts', '#relay-transport-mode', '[data-test="relay-enabled"]']) {
+      expect(isFolded(wrapper, selector)).toBe(true)
+    }
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
+    // Defaults are not worth a summary.
+    expect(wrapper.find('.workbench-section__summary').exists()).toBe(false)
+  })
+
+  it('shows the switch of a disabled listener up front and names non-default settings', async () => {
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    const wrapper = mountForm({ initialData: baseInitialData({ enabled: false, transport_mode: 'quic', tags: ['hk'] }) })
+    expect(wrapper.findAll('[data-test="relay-enabled"]')).toHaveLength(1)
+    expect(isFolded(wrapper, '[data-test="relay-enabled"]')).toBe(false)
+    expect(wrapper.get('.workbench-section__summary').text()).toBe('QUIC · #hk')
+    await wrapper.get('[data-test="relay-enabled"] [role="switch"]').trigger('click')
+    expect(isFolded(wrapper, '[data-test="relay-enabled"]')).toBe(false)
+    await submit(wrapper)
+    expect(mocks.updateMutateAsync.mock.calls[0][0]).toMatchObject({ enabled: true })
+  })
+
+  it('explains a field while it has focus or an error and always to screen readers', async () => {
+    const wrapper = mountForm()
+    const port = wrapper.get('#relay-port')
+    const hint = wrapper.get('#relay-port-hint').element.closest('p')
+    expect(port.attributes('aria-describedby')).toBe('relay-port-hint')
+    expect(hint.style.display).toBe('none')
+    port.element.focus()
+    await flushPromises()
+    expect(hint.style.display).toBe('')
+    port.element.blur()
+    await submit(wrapper)
+    expect(port.attributes('aria-describedby')).toBe('relay-port-hint relay-port-error')
+    expect(hint.style.display).toBe('')
+  })
+})
+
 describe('RelayListenerForm en-US zero-leak', () => {
   useEnglishLocale()
 
   it('renders Basic and WorkbenchSection Advanced disclosures without Chinese leaks', async () => {
     const wrapper = mountForm()
     await flushPromises()
-    expect(wrapper.find('[data-test="relay-form-transport-section"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="relay-form-trust-section"]').exists()).toBe(true)
-    await wrapper.get('[data-test="relay-form-trust-section"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.find('[data-test="relay-form-advanced"]').exists()).toBe(true)
+    await wrapper.get('[data-test="relay-form-advanced"] .workbench-section__trigger').trigger('click')
     await flushPromises()
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

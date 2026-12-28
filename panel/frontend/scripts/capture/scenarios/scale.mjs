@@ -82,8 +82,8 @@ export const steps = [
       await capture('scale-agents')
       await open('/relay-listeners', L('Relay 监听器', 'Relay Listeners'))
       // The node scope starts on the local node, which hosts no scale listener: clear it.
-      const scopeClear = page.locator('[data-testid="infra-toolbar-node"] .resource-picker__clear').first()
-      await page.locator('[data-testid="infra-toolbar-node"] .resource-picker__trigger').first().waitFor({ timeout: 8000 })
+      const scopeClear = page.locator('[data-testid="filter-chip-agentId"] button').first()
+      await scopeClear.waitFor({ timeout: 8000 }).catch(() => {})
       if (await scopeClear.isVisible().catch(() => false)) await scopeClear.click()
       await page.locator('[data-testid="relay-row"]').first().waitFor({ timeout: 15000 })
       await capture('scale-relays')
@@ -94,8 +94,9 @@ export const steps = [
     order: 951,
     async run({ page, L, capture, open, closeDialog }) {
       if (!large) return
-      // Single NodePicker: the Certs node scope (open, search, scroll to the end).
+      // Single NodePicker: the Certs node scope in the Filters panel (open, search, scroll to the end).
       await open('/certs', L('证书', 'Certificates'))
+      await page.locator('[data-testid="filter-toolbar-trigger"]').first().click()
       const scope = page.locator('[data-testid="infra-toolbar-node"] .resource-picker__trigger').first()
       await scope.click()
       await waitOptions(page)
@@ -108,6 +109,7 @@ export const steps = [
       await scrollPickerToLast(page)
       await capture('scale-node-picker-end')
       await closePicker(page)
+      await page.locator('[data-testid="filter-toolbar-done"]').filter({ visible: true }).first().click()
 
       // Multi NodePicker: plugin deployment targets (multi-select, select all matching).
       await open('/plugins/official.waf', L('网站防火墙', 'Web Application Firewall'))

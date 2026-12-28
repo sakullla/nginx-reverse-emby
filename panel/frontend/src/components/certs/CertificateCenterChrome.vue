@@ -1,68 +1,42 @@
 <template>
   <PageHeader class="cert-center" :title="title" compact inline-actions>
-    <template #badge>
-      <InfoTip
-        :label="t('infra.certCenter.hintLabel')"
-        :learn-more-href="publicDomain ? DOC_LINKS.certificates : ''"
-        placement="bottom"
-      >
-        {{ t(publicDomain ? 'infra.certCenter.publicHint' : 'infra.certCenter.internalHint') }}
-        <span v-if="$slots.help" class="cert-center__shortcuts">
-          <slot name="help" />
-        </span>
-        <RouterLink class="cert-center__switch" :to="publicDomain ? '/pki' : '/certs'">
-          {{ t(publicDomain ? 'infra.certCenter.internalTab' : 'infra.certCenter.publicTab') }}
-          <span class="i-ph-arrow-right" aria-hidden="true"></span>
-        </RouterLink>
-      </InfoTip>
-    </template>
-    <template v-if="$slots.actions" #actions>
+    <template #actions>
       <slot name="actions" />
+      <BaseActionMenu :items="menuItems" data-testid="cert-center-menu" @select="onSelect" />
     </template>
   </PageHeader>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
-import { DOC_LINKS } from '../../constants/docLinks'
-import InfoTip from '../base/InfoTip.vue'
+import { useRouter } from 'vue-router'
+import BaseActionMenu from '../base/BaseActionMenu.vue'
 import PageHeader from '../base/PageHeader.vue'
 import { useI18n } from '../../i18n'
 
+// Header of the two certificate pages. The menu holds the page's occasional
+// actions (`items`, emitted by id through `select`) and the way to the other
+// certificate page.
 const props = defineProps({
   domain: {
     type: String,
     required: true,
     validator: value => ['public', 'internal'].includes(value)
   },
-  title: { type: String, required: true }
+  title: { type: String, required: true },
+  items: { type: Array, default: () => [] }
 })
+const emit = defineEmits(['select'])
 
 const { t } = useI18n()
-const publicDomain = computed(() => props.domain === 'public')
+const router = useRouter()
+const other = computed(() => (props.domain === 'public'
+  ? { path: '/pki', label: t('infra.certCenter.internalTab') }
+  : { path: '/certs', label: t('infra.certCenter.publicTab') }))
+const menuItems = computed(() => [...props.items, { id: 'other-certificates', label: other.value.label }])
+
+function onSelect(item) {
+  if (item.id === 'other-certificates') router.push(other.value.path)
+  else emit('select', item.id)
+}
 </script>
-
-<style scoped>
-.cert-center__shortcuts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-block: var(--space-2);
-}
-
-.cert-center__switch {
-  display: flex;
-  width: fit-content;
-  align-items: center;
-  gap: var(--space-1);
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border-subtle);
-  color: var(--color-primary);
-  text-decoration: none;
-  font-weight: var(--font-medium);
-}
-
-.cert-center__switch:hover { text-decoration: underline; }
-</style>

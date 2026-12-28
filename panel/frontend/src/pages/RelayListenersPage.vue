@@ -4,31 +4,13 @@
       :title="t('infra.relay.title')"
       compact
       inline-actions
-      class="relay-page__header"
     >
-      <template #badge>
-        <InfoTip
-          :label="t('infra.relay.autoManageBannerTitle')"
-          :learn-more-href="DOC_LINKS.relay"
-          placement="bottom"
-          data-testid="relay-auto-manage-callout"
-        >
-          {{ t('infra.relay.autoManageBannerBody') }}
-          <BaseButton variant="ghost" size="sm" to="/services" data-testid="relay-tip-services">
-            {{ t('infra.relay.goToServicesCta') }}
-            <span class="i-ph-arrow-right" aria-hidden="true"></span>
-          </BaseButton>
-        </InfoTip>
-      </template>
       <template #actions>
         <ResourceListActions
           prefix="relay"
-          :can-bulk="canBulk"
           :bulk-mode="bulkMode"
-          :busy="bulkBusy"
           :can-create="canCreate"
           :create-label="t('infra.relay.createBtn')"
-          @toggle-bulk="toggleBulkMode"
           @create="startCreate"
         />
       </template>
@@ -42,15 +24,16 @@
       :search-placeholder="t('infra.relay.searchPlaceholder')"
       :fields="filterFields"
       :values="filterValues"
-      :agent-id="agentFilter"
-      picker-kind="relay_scope"
+      :can-bulk="canBulk"
+      :bulk-mode="bulkMode"
+      :busy="bulkBusy"
       :show-view-toggle="showViewToggle"
       :view="view"
       @update:search="searchQuery = $event"
       @update:filter="onFilterUpdate"
-      @update:agent-id="handleAgentSelect"
       @update:view="view = $event"
-      @clear-filters="clearFilterFields"
+      @toggle-bulk="toggleBulkMode"
+      @clear-filters="clearFilters()"
       @filters-open="filterOptionsWanted = true"
     />
 
@@ -82,7 +65,7 @@
       :description="activeFilterDescription"
     >
       <template #action>
-        <BaseButton variant="secondary" data-testid="relay-clear-filters" @click="clearAllFilters">
+        <BaseButton variant="secondary" data-testid="relay-clear-filters" @click="clearFilters(true)">
           {{ t('infra.common.clearFilters') }}
         </BaseButton>
       </template>
@@ -260,7 +243,6 @@ import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForReso
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
-import InfoTip from '../components/base/InfoTip.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import PageHeader from '../components/base/PageHeader.vue'
@@ -279,13 +261,13 @@ import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import ListPagination from '../components/common/ListPagination.vue'
 import RelayTable from '../components/relay/RelayTable.vue'
-import { useListFirstView } from '../components/certs/infraFilters.js'
+import { isFilterActive, useListFirstView } from '../components/certs/infraFilters.js'
+import { NODE_SCOPE_KEY, nodeScopeField, nodeScopeQuery } from '../components/certs/nodeScopeField.js'
 import { useListFilterUrl } from '../composables/useListFilterUrl'
 import TrafficTrendModal from '../components/traffic/TrafficTrendModal.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
 import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
-import { DOC_LINKS } from '../constants/docLinks'
 import { messageStore } from '../stores/messages'
 import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
 
@@ -305,6 +287,8 @@ const {
   agentFilter: scopeFilter,
   agentId,
   hasNodes,
+  canFilterByNode,
+  scopeValue,
   selectedAgent,
   agentById,
   resolveCreateOwner
@@ -330,6 +314,7 @@ const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
   router,
   schema: {
     search: { key: 'search', type: 'string', baseline: '' },
+    agentId: { key: 'agentId', type: 'string', baseline: '' },
     enabled: { key: 'enabled', type: 'enum', values: ['true', 'false'], baseline: '' },
     sync: { key: 'sync', type: 'enum', values: ['applied', 'pending'], baseline: '' },
     ownership: { key: 'ownership', type: 'enum', values: ['managed', 'manual'], baseline: '' },
@@ -362,6 +347,7 @@ const tagsValue = computed(() => (Array.isArray(urlFilters.tags) ? urlFilters.ta
 const certificateIdValue = computed(() => urlFilters.certificate_id ?? '')
 
 const filterValues = computed(() => ({
+  agentId: idSearch.value ? '' : scopeValue.value,
   enabled: enabledStatusValue.value,
   ownership: ownershipValue.value,
   sync: syncValue.value,
@@ -376,7 +362,7 @@ function filterByTag(tag) {
 }
 
 function onFilterUpdate({ key, value }) {
-  setUrlFilter(key, value, { immediate: true })
+  setUrlFilter(key, key === NODE_SCOPE_KEY ? nodeScopeQuery(value) : value, { immediate: true })
 }
 
 // Tag choices load once the Filters panel opens: the tag facet of the whole
@@ -398,6 +384,7 @@ const certificateOptions = computed(() => {
 const certificatePicker = markRaw(CertificatePicker)
 
 const filterFields = computed(() => [
+  ...(canFilterByNode.value ? [nodeScopeField(t, 'relay_scope', selectedAgent.value)] : []),
   {
     key: 'enabled',
     label: t('infra.relay.filterEnabled'),
@@ -441,11 +428,7 @@ const filterFields = computed(() => [
 
 const hasActiveFilters = computed(() => (
   Boolean(String(searchQuery.value || '').trim())
-  || enabledStatusValue.value !== ''
-  || ownershipValue.value !== ''
-  || syncValue.value !== ''
-  || tagsValue.value.length > 0
-  || certificateIdValue.value !== ''
+  || filterFields.value.some((field) => isFilterActive(field, filterValues.value[field.key]))
 ))
 
 watch(
@@ -539,15 +522,11 @@ const activeFilterDescription = computed(() => {
   return parts.length ? t('infra.common.activeFiltersPrefix', { parts: parts.join(joiner) }) : ''
 })
 
-function clearFilterFields() {
+// Resets every condition in one URL update; `search` clears the search as well.
+function clearFilters(search = false) {
+  if (scopeValue.value) setUrlFilter('agentId', ALL_AGENTS_FILTER)
+  if (search) setUrlFilter('search', '')
   const keys = ['enabled', 'ownership', 'sync', 'tags', 'certificate_id']
-  keys.forEach((key, index) => {
-    setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
-  })
-}
-
-function clearAllFilters() {
-  const keys = ['search', 'enabled', 'ownership', 'sync', 'tags', 'certificate_id']
   keys.forEach((key, index) => {
     setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
   })
@@ -620,10 +599,6 @@ function confirmCreateAgent(agent) {
   formDirty.value = false
   showCreateAgentPicker.value = false
   showAddForm.value = true
-}
-
-function handleAgentSelect(id) {
-  router.replace({ query: { ...route.query, agentId: id } })
 }
 
 function startEdit(listener) {
@@ -821,14 +796,6 @@ async function confirmBulkDelete() {
 
 .relay-page--bulk-active {
   padding-bottom: 4.5rem;
-}
-
-.relay-page__header [data-testid="relay-tip-services"] {
-  display: flex;
-  width: fit-content;
-  padding-inline: 0;
-  margin-top: var(--space-1);
-  color: var(--color-primary);
 }
 
 .relay-page__empty-actions {

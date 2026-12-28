@@ -14,7 +14,7 @@
       :max-visible="card ? 3 : 2"
       compact
     />
-    <LazyServiceRefs v-else-if="!row.owner" :relay-listener-id="row.listener.id" :label="t('infra.relay.colServices')" :max-visible="2" compact />
+    <LazyServiceRefs v-else-if="!row.owner" :relay-listener-id="row.listener.id" :max-visible="2" compact />
   </div>
 </template>
 

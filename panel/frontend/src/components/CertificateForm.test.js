@@ -321,6 +321,42 @@ describe('CertificateForm', () => {
   })
 })
 
+describe('CertificateForm default fields', () => {
+  beforeEach(() => {
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({ marketplace_available: true, capabilities: [] })
+  })
+
+  const isFolded = (wrapper, selector) => {
+    const panel = wrapper.get(selector).element.closest('.workbench-section__body')
+    return Boolean(panel?.hasAttribute('hidden'))
+  }
+
+  it('keeps tags, the enabled switch and the remaining parameters in advanced settings', () => {
+    const wrapper = mountForm()
+    expect(isFolded(wrapper, '#cert-domain')).toBe(false)
+    for (const selector of ['#cert-tags', '[data-test="cert-enabled"]', '#cert-scope', '#cert-usage']) {
+      expect(isFolded(wrapper, selector)).toBe(true)
+    }
+    expect(wrapper.get('[data-test="cert-enabled"] [role="switch"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
+    expect(wrapper.get('#cert-domain').attributes('aria-describedby')).toBe('cert-domain-hint')
+    expect(wrapper.get('#cert-domain-hint').text()).toContain('DNS-01')
+  })
+
+  it('shows that an edited certificate is disabled without opening advanced settings', async () => {
+    const wrapper = mountForm({ initialData: { id: 4, domain: 'off.example.com', certificate_type: 'acme', enabled: false, tags: ['edge'] } })
+    expect(wrapper.findAll('[data-test="cert-enabled"]')).toHaveLength(1)
+    expect(isFolded(wrapper, '[data-test="cert-enabled"]')).toBe(false)
+    expect(wrapper.get('[data-test="cert-enabled"] [role="switch"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.get('.workbench-section__summary').text()).toBe('#edge')
+    await wrapper.get('[data-test="cert-enabled"] [role="switch"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: 4, enabled: true }))
+  })
+})
+
 describe('CertificateForm en-US zero-leak', () => {
   useEnglishLocale()
 

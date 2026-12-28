@@ -9,13 +9,23 @@ const statusKeys = {
   error: ['failed', 'statusError']
 }
 
+// State and validity read as one fact: an active certificate shows the time it
+// has left, every other state shows its name with the validity as a detail.
 function statusOf(cert, expiry, t) {
   if (!cert.enabled) return { status: 'disabled', label: t('infra.certs.statusDisabled') }
   if (cert.status === 'active' && expiry?.expired) {
-    return { status: 'danger', label: t('infra.certs.statusExpired') }
+    return { status: 'danger', label: expiry.remainingLabel }
   }
-  const [status, label] = statusKeys[cert.status] || ['unknown']
-  return { status, label: label ? t(`infra.certs.${label}`) : t('infra.common.unknown') }
+  const [status, key] = statusKeys[cert.status] || ['unknown']
+  const label = key ? t(`infra.certs.${key}`) : t('infra.common.unknown')
+  if (cert.status !== 'active' || !expiry) {
+    return { status, label, validity: expiry?.remainingLabel || '', validityTone: expiry?.tone }
+  }
+  return {
+    status: { danger: 'danger', warning: 'warning' }[expiry.tone] || status,
+    label: expiry.remainingLabel,
+    state: label
+  }
 }
 
 export function usageLabel(cert, t) {
@@ -62,8 +72,10 @@ export function presentCertificate(cert, locale, t) {
   const status = statusOf(cert, expiry, t)
   const canDelete = !isSystemRelayCA(cert)
   const canIssue = canDelete && cert.certificate_type !== 'uploaded' && (cert.status === 'error' || cert.status === 'pending')
+  const retry = retryLabel(cert, locale, t)
   const actions = []
-  if (canIssue) actions.push({ id: 'issue', label: t('infra.certs.actionIssue') })
+  const failed = cert.enabled && cert.status === 'error'
+  if (canIssue) actions.push({ id: 'issue', label: t(failed ? 'infra.common.retry' : 'infra.certs.actionIssue') })
   actions.push({ id: 'edit', label: canDelete ? t('infra.common.edit') : t('infra.certs.details') })
   if (canDelete) actions.push({ id: 'delete', label: t('infra.common.delete'), tone: 'danger' })
 
@@ -72,15 +84,13 @@ export function presentCertificate(cert, locale, t) {
     ...status,
     meta: meta.filter(Boolean).join(' · '),
     expiry,
-    remaining: expiry?.expired && cert.enabled && cert.status === 'active'
-      ? new Date(cert.not_after).toLocaleDateString(locale)
-      : expiry?.remainingLabel,
     issued: cert.last_issue_at ? formatTime(Date.parse(cert.last_issue_at), locale) : '',
-    retry: retryLabel(cert, locale, t),
+    retry,
+    problem: Boolean(cert.last_error || retry || (canIssue && failed)),
     tags,
     services,
     showUsage: services.length > 0 || !['relay_ca', 'relay_tunnel'].includes(cert.usage),
-    canIssue,
+    canRetry: canIssue && failed,
     canDelete,
     actions
   }

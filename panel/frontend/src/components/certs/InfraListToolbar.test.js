@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import InfraListToolbar from './InfraListToolbar.vue'
 import InfraFilterFields from './InfraFilterFields.vue'
 import { buildFilterChips, filterPunctuation, isFilterActive } from './infraFilters.js'
+import { nodeScopeField, nodeScopeQuery } from './nodeScopeField.js'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const fields = [
@@ -28,13 +29,6 @@ const fields = [
     ]
   }
 ]
-
-const NodePickerStub = {
-  name: 'NodePicker',
-  props: ['modelValue', 'placeholder', 'kind', 'ariaLabel'],
-  emits: ['update:modelValue'],
-  template: '<div class="node-picker-stub">{{ placeholder }}</div>'
-}
 
 const mounted = []
 afterEach(() => {
@@ -80,7 +74,7 @@ describe('InfraFilterFields', () => {
 })
 
 describe('InfraListToolbar', () => {
-  it('keeps search, node scope and view visible and turns active filters into removable chips', async () => {
+  it('offers search, Filters and More, and turns active filters into removable chips', async () => {
     const wrapper = mount(InfraListToolbar, {
       attachTo: document.body,
       props: {
@@ -88,22 +82,21 @@ describe('InfraListToolbar', () => {
         searchPlaceholder: '搜索证书',
         fields,
         values: { enabled: 'false', tags: ['hk'], cert: '' },
-        agentId: '__all__',
+        canBulk: true,
         showViewToggle: true,
         view: 'list'
-      },
-      global: { stubs: { NodePicker: NodePickerStub } }
+      }
     })
     mounted.push(wrapper)
 
     expect(wrapper.get('[data-testid="filter-toolbar-search"]').element.value).toBe('media')
-    const picker = wrapper.findComponent({ name: 'NodePicker' })
-    expect(picker.props('modelValue')).toBe('')
-    picker.vm.$emit('update:modelValue', 'edge-1')
-    expect(wrapper.emitted('update:agentId').at(-1)).toEqual(['edge-1'])
-    picker.vm.$emit('update:modelValue', '')
-    expect(wrapper.emitted('update:agentId').at(-1)).toEqual(['__all__'])
-    expect(wrapper.find('.view-toggle').exists()).toBe(true)
+    expect(wrapper.get('.filter-toolbar__tools').element.children).toHaveLength(2)
+    await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+    document.body.querySelector('[data-testid="list-more-view-card"]').click()
+    expect(wrapper.emitted('update:view')).toEqual([['card']])
+    await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+    document.body.querySelector('[data-testid="list-more-bulk"]').click()
+    expect(wrapper.emitted('toggle-bulk')).toHaveLength(1)
     expect(wrapper.get('[data-testid="filter-toolbar-trigger"]').text()).toContain('2')
 
     await wrapper.get('[data-testid="filter-chip-enabled"] button').trigger('click')
@@ -124,6 +117,23 @@ describe('InfraListToolbar', () => {
     expect(wrapper.emitted('filters-open')).toHaveLength(1)
   })
 
+  it('treats the node scope as a condition: chip, count, single and full removal', async () => {
+    const scoped = [nodeScopeField((key) => key, 'certs_scope', { id: 'edge-1', name: '香港边缘' }), ...fields]
+    const wrapper = mount(InfraListToolbar, {
+      props: { fields: scoped, values: { agentId: 'edge-1', enabled: 'true', tags: [], cert: '' } }
+    })
+    mounted.push(wrapper)
+    expect(wrapper.get('[data-testid="filter-chip-agentId"]').text()).toContain('香港边缘')
+    expect(wrapper.get('.filter-toolbar__count').text()).toBe('2')
+    await wrapper.get('[data-testid="filter-chip-agentId"] button').trigger('click')
+    expect(wrapper.emitted('update:filter')[0][0]).toEqual({ key: 'agentId', value: '' })
+    await wrapper.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
+    expect(wrapper.emitted('clear-filters')[0][0]).toEqual(['agentId', 'enabled'])
+    // A cleared scope is written as "every node", never dropped.
+    expect(nodeScopeQuery('')).toBe('__all__')
+    expect(nodeScopeQuery('edge-1')).toBe('edge-1')
+  })
+
   describe('en-US', () => {
     useEnglishLocale()
 
@@ -133,7 +143,6 @@ describe('InfraListToolbar', () => {
           searchPlaceholder: 'Search certificates',
           fields: [{ key: 'status', label: 'Status', type: 'chip', options: [{ value: '', label: 'All' }, { value: 'error', label: 'Failed' }] }],
           values: { status: 'error' },
-          showAgentSelect: false,
           showViewToggle: true,
           view: 'card'
         }

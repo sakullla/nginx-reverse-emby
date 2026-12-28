@@ -122,12 +122,8 @@ const { t } = useI18n()
 <style scoped>
 .pki-alerts {
   margin: 0;
-  padding: 0 var(--space-4);
+  padding: 0;
   list-style: none;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: none;
 }
 
 .pki-alerts li {
@@ -137,7 +133,7 @@ const { t } = useI18n()
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   gap: var(--space-3);
-  padding-block: var(--space-3);
+  padding-block: var(--space-2);
   overflow-wrap: anywhere;
 }
 .pki-alerts li + li { border-top: 1px solid var(--color-border-subtle); }
@@ -167,7 +163,6 @@ const { t } = useI18n()
 .danger-text { color: var(--color-danger-text); }
 
 @media (max-width: 720px) {
-  .pki-alerts { padding-inline: var(--space-3); }
   .pki-alerts li { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2); }
   .pki-alerts li > .status-pill { grid-area: 1 / 2; justify-self: end; }
   .pki-alert__body { display: contents; }

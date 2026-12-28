@@ -15,21 +15,6 @@
         :aria-label="t('infra.certs.selectCertAria', { id: cert.id })"
         @change="$emit('select', cert)"
       />
-      <StatusPill :status="row.status" :label="row.label" size="sm" />
-      <AgentBadge v-if="!agent" class="cert-card__agent" :item="cert" plain />
-    </template>
-    <template v-if="!selectable" #header-right>
-      <BaseButton v-if="row.canIssue" variant="ghost" size="sm" @click="$emit('issue', cert)">
-        {{ t('infra.certs.actionIssue') }}
-      </BaseButton>
-      <BaseActionMenu
-        :items="row.actions.filter(item => item.id !== 'issue')"
-        :label="`${t('common.moreActions')} · ${cert.domain || cert.id}`"
-        @select="item => $emit(item.id, cert)"
-      />
-    </template>
-
-    <div class="cert-card__name-group">
       <strong class="cert-card__name">{{ cert.domain || `#${cert.id}` }}</strong>
       <CopyButton
         :value="cert.domain"
@@ -38,38 +23,32 @@
         class="cert-card__copy"
         data-testid="cert-copy-domain"
       />
-    </div>
-
-    <div v-if="cert.last_error || row.retry" class="cert-card__error">
-      <div class="cert-card__error-text">
-        <span v-if="cert.last_error" class="cert-card__error-reason">{{ cert.last_error }}</span>
-        <span v-if="row.retry" class="cert-card__retry">{{ row.retry }}</span>
-      </div>
-      <CopyButton
-        v-if="cert.last_error"
-        :value="cert.last_error"
-        :label="t('infra.certs.copyErrorLabel')"
-        data-testid="cert-copy-error"
+    </template>
+    <template v-if="!selectable" #header-right>
+      <BaseActionMenu
+        :items="row.actions"
+        :label="`${t('common.moreActions')} · ${cert.domain || cert.id}`"
+        @select="item => $emit(item.id, cert)"
       />
+    </template>
+
+    <div class="cert-card__state">
+      <CertStatus :row="row" />
+      <AgentBadge v-if="!agent" class="cert-card__agent" :item="cert" plain />
     </div>
 
-    <dl v-if="row.expiry || row.showUsage" class="cert-card__facts">
-      <div v-if="row.expiry">
-        <dt>{{ t('infra.certs.colExpiresAt') }}</dt>
-        <dd :title="row.expiry.dateLabel">
-          <span :data-tone="row.expiry.expired ? 'danger' : row.expiry.tone">{{ row.remaining || row.expiry.dateLabel }}</span>
-        </dd>
-      </div>
-      <div v-if="row.showUsage" data-testid="cert-used-by-services">
-        <dt>{{ t('infra.certs.usedByLabel') }}</dt>
-        <dd>
-          <ServiceRefLinks
-            :services="row.services"
-            :empty-text="t('infra.certs.unusedByServices')"
-            compact
-          />
-        </dd>
-      </div>
+    <CertProblem v-if="row.problem" :row="row" :readonly="selectable" @retry="$emit('issue', cert)" />
+
+    <dl
+      v-if="row.showUsage"
+      class="cert-card__facts"
+      :class="{ 'visually-hidden': !row.services.length }"
+      data-testid="cert-used-by-services"
+    >
+      <dt>{{ t('infra.certs.usedByLabel') }}</dt>
+      <dd>
+        <ServiceRefLinks :services="row.services" :empty-text="t('infra.certs.unusedByServices')" compact />
+      </dd>
     </dl>
 
     <template v-if="hasDetails" #footer>
@@ -98,12 +77,12 @@
 <script setup>
 import { computed } from 'vue'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
-import BaseButton from '../base/BaseButton.vue'
 import BaseListCard from '../base/BaseListCard.vue'
-import StatusPill from '../base/StatusPill.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import CopyButton from '../common/CopyButton.vue'
 import ResourceTags from '../common/ResourceTags.vue'
+import CertProblem from './CertProblem.vue'
+import CertStatus from './CertStatus.vue'
 import ServiceRefLinks from './ServiceRefLinks.vue'
 import { presentCertificate } from './certificatePresentation'
 import { certCardStatusTone } from '../../utils/resourceCardStatus'
@@ -139,86 +118,57 @@ const hasDetails = computed(() => Boolean(
   accent-color: var(--color-primary);
 }
 
-.cert-card__agent,
-.cert-card__meta,
-.cert-card__facts,
-.cert-card__error,
-.cert-card__timestamps {
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-  margin: 0;
-}
-
-.cert-card__name-group,
-.cert-card__meta,
-.cert-card__error {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
+.cert-card :deep(.base-list-card__header-left) { flex-wrap: nowrap; }
 
 .cert-card__name {
-  font-size: var(--text-base);
+  min-width: 0;
   color: var(--color-text-primary);
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  overflow-wrap: anywhere;
   letter-spacing: -0.015em;
-}
-
-.cert-card__copy {
-  transition: opacity var(--duration-fast) var(--ease-default);
+  overflow-wrap: anywhere;
 }
 
 @media (hover: hover) {
-  .cert-card:not(:hover, :focus-within) .cert-card__copy {
-    opacity: 0.45;
-  }
+  .cert-card:not(:hover, :focus-within) :deep(.cert-card__copy),
+  .cert-card:not(:hover, :focus-within) :deep(.cert-problem__copy) { opacity: 0; }
+}
+
+.cert-card__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-width: 0;
+}
+
+.cert-card__agent,
+.cert-card__meta,
+.cert-card__facts,
+.cert-card__timestamps {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .cert-card__meta {
+  display: flex;
   flex-wrap: wrap;
   gap: 2px var(--space-2);
-  color: var(--color-text-muted);
 }
 
-.cert-card__facts {
-  display: grid;
-  gap: var(--space-1-5);
-  margin-top: var(--space-1);
-  font-variant-numeric: tabular-nums;
-}
-
-.cert-card__facts > div {
-  display: grid;
-  grid-template-columns: 5.5em minmax(0, 1fr);
+.cert-card__facts:not(.visually-hidden) {
+  display: flex;
+  align-items: baseline;
   gap: var(--space-2);
 }
 
-.cert-card__facts dt { color: var(--color-text-tertiary); }
-.cert-card__facts dd {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px var(--space-2);
-  margin: 0;
-}
+.cert-card__facts dt { flex-shrink: 0; }
+.cert-card__facts dd { min-width: 0; margin: 0; }
 
-.cert-card__facts [data-tone="danger"],
-.cert-card__error { color: var(--color-danger-text); }
-.cert-card__facts [data-tone="warning"] { color: var(--color-warning-text); }
-.cert-card__error { align-items: flex-start; }
-.cert-card__error-text { flex: 1; min-width: 0; }
-.cert-card__error-reason { white-space: pre-wrap; }
-.cert-card__retry { display: block; color: var(--color-text-secondary); }
-
-.cert-card__details {
-  width: 100%;
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border-subtle);
-}
+.cert-card__details { width: 100%; }
 
 .cert-card__details-summary {
   display: inline-flex;
@@ -246,7 +196,6 @@ const hasDetails = computed(() => Boolean(
 .cert-card__timestamps {
   display: grid;
   gap: 2px;
-  color: var(--color-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 </style>

@@ -1,0 +1,82 @@
+<template>
+  <div class="cert-problem" data-testid="cert-problem">
+    <span v-if="row.cert.last_error" class="cert-problem__reason" :title="row.cert.last_error">{{ row.cert.last_error }}</span>
+    <span v-if="row.retry" class="cert-problem__retry">{{ row.retry }}</span>
+    <span class="cert-problem__actions">
+      <button
+        v-if="row.canRetry && !readonly"
+        type="button"
+        class="cert-problem__action"
+        :aria-label="`${t('infra.common.retry')} · ${row.cert.domain || row.cert.id}`"
+        data-testid="cert-retry"
+        @click.stop="$emit('retry')"
+      >{{ t('infra.common.retry') }}</button>
+      <CopyButton
+        v-if="row.cert.last_error"
+        class="cert-problem__copy"
+        :value="row.cert.last_error"
+        :label="t('infra.certs.copyErrorLabel')"
+        data-testid="cert-copy-error"
+      />
+    </span>
+  </div>
+</template>
+
+<script setup>
+import CopyButton from '../common/CopyButton.vue'
+import { useI18n } from '../../i18n'
+
+// Why a certificate could not be issued, with the retry next to the reason.
+defineProps({
+  row: { type: Object, required: true },
+  // Bulk selection: the reason stays, the row action does not.
+  readonly: { type: Boolean, default: false }
+})
+defineEmits(['retry'])
+const { t } = useI18n()
+</script>
+
+<style scoped>
+.cert-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.cert-problem__reason {
+  min-width: 0;
+  color: var(--color-danger-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cert-problem__retry { color: var(--color-text-tertiary); }
+
+.cert-problem__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.cert-problem__action {
+  min-height: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.cert-problem__action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cert-problem__action:focus-visible { outline: none; border-radius: var(--radius-xs); box-shadow: var(--shadow-focus); }
+
+@media (pointer: coarse) {
+  .cert-problem__action { min-height: 2.25rem; padding-inline: var(--space-1); }
+}
+</style>

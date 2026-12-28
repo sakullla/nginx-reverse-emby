@@ -24,6 +24,8 @@ export function createInfraNodeScopeStub(getAgents) {
       agentId,
       hasNodes: computed(() => agents().length > 0),
       nodeTotal: computed(() => agents().length),
+      canFilterByNode: computed(() => agents().length !== 1),
+      scopeValue: computed(() => (agents().length !== 1 && agentId.value) || ''),
       selectedAgent: computed(() => (agentId.value ? (agentById(agentId.value) || { id: agentId.value }) : null)),
       agentById,
       resolveCreateOwner: () => {

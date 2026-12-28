@@ -4,25 +4,16 @@
     <CertificateCenterChrome
       domain="public"
       :title="t('infra.certs.title')"
+      :items="headerItems"
+      @select="startCreate"
     >
-      <template v-if="canCreate && !bulkMode" #help>
-        <BaseButton variant="secondary" size="sm" data-testid="certs-tip-wildcard" @click="startCreate('https')">
-          {{ t('infra.certs.quickWildcardCta') }}
-        </BaseButton>
-        <BaseButton variant="ghost" size="sm" data-testid="certs-tip-upload" @click="startCreate('uploaded')">
-          {{ t('infra.certs.quickUploadCta') }}
-        </BaseButton>
-      </template>
       <template #actions>
         <ResourceListActions
           prefix="certs"
-          :can-bulk="canBulk"
           :bulk-mode="bulkMode"
-          :busy="bulkBusy"
           :can-create="canCreate"
           :create-label="t('infra.certs.createBtn')"
-          @toggle-bulk="toggleBulkMode"
-          @create="startCreate"
+          @create="startCreate()"
         />
       </template>
     </CertificateCenterChrome>
@@ -35,15 +26,16 @@
       :search-placeholder="t('infra.certs.searchPlaceholder')"
       :fields="filterFields"
       :values="filterValues"
-      :agent-id="agentFilter"
-      picker-kind="certs_scope"
+      :can-bulk="canBulk"
+      :bulk-mode="bulkMode"
+      :busy="bulkBusy"
       :show-view-toggle="showViewToggle"
       :view="view"
       @update:search="searchQuery = $event"
       @update:filter="onFilterUpdate"
-      @update:agent-id="handleAgentSelect"
       @update:view="view = $event"
-      @clear-filters="clearFilterFields"
+      @toggle-bulk="toggleBulkMode"
+      @clear-filters="clearFilters()"
       @filters-open="filterOptionsWanted = true"
     />
 
@@ -75,7 +67,7 @@
       :description="activeFilterDescription"
     >
       <template #action>
-        <BaseButton variant="secondary" data-testid="certs-clear-filters" @click="clearAllFilters">
+        <BaseButton variant="secondary" data-testid="certs-clear-filters" @click="clearFilters(true)">
           {{ t('infra.common.clearFilters') }}
         </BaseButton>
       </template>
@@ -255,7 +247,8 @@ import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import CertTable from '../components/certs/CertTable.vue'
-import { useListFirstView } from '../components/certs/infraFilters.js'
+import { isFilterActive, useListFirstView } from '../components/certs/infraFilters.js'
+import { NODE_SCOPE_KEY, nodeScopeField, nodeScopeQuery } from '../components/certs/nodeScopeField.js'
 import { useListFilterUrl } from '../composables/useListFilterUrl'
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
 import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
@@ -280,6 +273,7 @@ const { locale, t } = useI18n()
 const { view } = useListFirstView('certs')
 const { selectedAgentId } = useAgent()
 
+const bulkMode = ref(false)
 const formAgentId = ref('')
 const createPreset = ref('')
 const showCreateAgentPicker = ref(false)
@@ -289,6 +283,8 @@ const {
   agentFilter: scopeFilter,
   agentId,
   hasNodes,
+  canFilterByNode,
+  scopeValue,
   selectedAgent,
   agentById,
   resolveCreateOwner
@@ -309,6 +305,7 @@ const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
   router,
   schema: {
     search: { key: 'search', type: 'string', baseline: '' },
+    agentId: { key: 'agentId', type: 'string', baseline: '' },
     enabled: { key: 'enabled', type: 'enum', values: ['true', 'false'], baseline: '' },
     status: { key: 'status', type: 'enum', values: ['active', 'pending', 'issuing', 'error'], baseline: '' },
     tags: { key: 'tags', type: 'list', baseline: [] },
@@ -348,6 +345,7 @@ const expiringValue = computed(() => urlFilters.expiring ?? '')
 const expiringOnly = computed(() => expiringValue.value === 'true')
 
 const filterValues = computed(() => ({
+  agentId: idSearch.value ? '' : scopeValue.value,
   enabled: enabledStatusValue.value,
   status: certStatusValue.value,
   tags: tagsValue.value,
@@ -362,7 +360,7 @@ function filterByTag(tag) {
 }
 
 function onFilterUpdate({ key, value }) {
-  setUrlFilter(key, value, { immediate: true })
+  setUrlFilter(key, key === NODE_SCOPE_KEY ? nodeScopeQuery(value) : value, { immediate: true })
 }
 
 // Tag choices load once the Filters panel opens: the tag facet of the whole
@@ -371,6 +369,7 @@ const filterOptionsWanted = ref(false)
 const tagOptions = computed(() => tagFilterOptions(tagFacets.tags.value, tagsValue.value))
 
 const filterFields = computed(() => [
+  ...(canFilterByNode.value ? [nodeScopeField(t, 'certs_scope', selectedAgent.value)] : []),
   {
     key: 'enabled',
     label: t('infra.certs.filterEnabled'),
@@ -417,11 +416,7 @@ const filterFields = computed(() => [
 
 const hasActiveFilters = computed(() => (
   Boolean(String(searchQuery.value || '').trim())
-  || enabledStatusValue.value !== ''
-  || certStatusValue.value !== ''
-  || tagsValue.value.length > 0
-  || referencedValue.value !== ''
-  || expiringValue.value !== ''
+  || filterFields.value.some((field) => isFilterActive(field, filterValues.value[field.key]))
 ))
 
 watch(
@@ -492,6 +487,14 @@ function startCreate(preset = '') {
   messageStore.error(t('infra.common.selectNodeFirst'))
 }
 
+// Entries of the header menu; the ids are the form presets.
+const headerItems = computed(() => (canCreate.value && !bulkMode.value
+  ? [
+      { id: 'https', label: t('infra.certs.quickWildcardCta') },
+      { id: 'uploaded', label: t('infra.certs.quickUploadCta') }
+    ]
+  : []))
+
 defineExpose({ startCreate: () => startCreate('https') })
 
 function confirmCreateAgent(agent) {
@@ -506,9 +509,6 @@ function confirmCreateAgent(agent) {
   showAddForm.value = true
 }
 
-function handleAgentSelect(id) {
-  router.replace({ query: { ...route.query, agentId: id } })
-}
 const deleteCertificate = useDeleteCertificate(agentId)
 const issueCertificate = useIssueCertificate(agentId)
 const certificates = computed(() => certsPage.value?.items ?? [])
@@ -571,15 +571,11 @@ const activeFilterDescription = computed(() => {
   return parts.length ? t('infra.common.activeFiltersPrefix', { parts: parts.join(joiner) }) : ''
 })
 
-function clearFilterFields() {
+// Resets every condition in one URL update; `search` clears the search as well.
+function clearFilters(search = false) {
+  if (scopeValue.value) setUrlFilter('agentId', ALL_AGENTS_FILTER)
+  if (search) setUrlFilter('search', '')
   const keys = ['enabled', 'status', 'tags', 'referenced', 'expiring']
-  keys.forEach((key, index) => {
-    setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
-  })
-}
-
-function clearAllFilters() {
-  const keys = ['search', 'enabled', 'status', 'tags', 'referenced', 'expiring']
   keys.forEach((key, index) => {
     setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
   })
@@ -639,7 +635,6 @@ async function confirmDelete() {
 }
 
 const queryClient = useQueryClient()
-const bulkMode = ref(false)
 const bulkBusy = ref(false)
 const bulkProgress = ref(null)
 const bulkDeleteOpen = ref(false)
@@ -790,7 +785,7 @@ async function confirmBulkDelete() {
 .cert-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
 @media (min-width: 1280px) {

@@ -11,6 +11,7 @@ import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 let route
 let routerReplace
+const routerPush = vi.fn()
 let selectedAgentId
 let agentsData
 let certsPageData
@@ -23,7 +24,7 @@ const queryClients = []
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
-  useRouter: () => ({ replace: routerReplace }),
+  useRouter: () => ({ replace: routerReplace, push: routerPush }),
   RouterLink: { props: ['to'], template: '<a><slot /></a>' }
 }))
 
@@ -86,9 +87,9 @@ function mountPage() {
         OperationStatusList: true,
         InfraListToolbar: {
           name: 'InfraListToolbar',
-          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'pickerKind', 'showViewToggle', 'view'],
-          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters', 'filters-open'],
-          template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
+          props: ['search', 'searchPlaceholder', 'fields', 'values', 'canBulk', 'bulkMode', 'busy', 'showViewToggle', 'view'],
+          emits: ['update:search', 'update:filter', 'update:view', 'toggle-bulk', 'clear-filters', 'filters-open'],
+          template: '<div class="filter-bar-stub"><button v-if="canBulk" data-testid="bulk-stub" @click="$emit(\'toggle-bulk\')" /><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
         ListPagination: true,
@@ -320,9 +321,43 @@ describe('CertsPage toolbar & boundary states', () => {
     await flushPromises()
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
 
-    toolbar.vm.$emit('update:agentId', '__all__')
+  })
+
+  it('makes the node scope a condition that clears to every node and survives a reload', async () => {
+    agentsData = [{ id: '1', name: 'master' }, { id: '2', name: 'edge' }]
+    route.query = { agentId: '2', status: 'error' }
+    const wrapper = mountPage()
     await flushPromises()
+    const toolbar = wrapper.findComponent({ name: 'InfraListToolbar' })
+    const scope = toolbar.props('fields')[0]
+    expect(scope).toMatchObject({ key: 'agentId', label: '节点', options: [{ value: '2', label: 'edge' }] })
+    expect(toolbar.props('values').agentId).toBe('2')
+    expect(lastListOptions.agentFilter.value).toBe('2')
+    expect(wrapper.text()).toContain('节点：edge')
+
+    // Removing only the scope keeps the other conditions.
+    toolbar.vm.$emit('update:filter', { key: 'agentId', value: '' })
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '__all__', status: 'error' } })
+    expect(toolbar.props('values').agentId).toBe('')
+    expect(lastListOptions.agentFilter.value).toBe('__all__')
+
+    toolbar.vm.$emit('update:filter', { key: 'agentId', value: '2' })
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '2', status: 'error' } })
+
+    // Clear all resets it together with the rest, in one update.
+    routerReplace.mockClear()
+    toolbar.vm.$emit('clear-filters')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenCalledTimes(1)
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '__all__' } })
+
+    // The remembered node (selectedAgentId = 1) does not come back on reload.
+    const reloaded = mountPage()
+    await flushPromises()
+    expect(reloaded.findComponent({ name: 'InfraListToolbar' }).props('values').agentId).toBe('')
+    expect(lastListOptions.agentFilter.value).toBe('__all__')
   })
 
   it('shows ErrorState when the list fails with no data and retries via refetch', async () => {
@@ -467,6 +502,46 @@ describe('CertsPage toolbar & boundary states', () => {
   })
 })
 
+describe('CertsPage header menu', () => {
+  it('opens the wildcard and upload forms and leads to the internal PKI', async () => {
+    route = reactive({ query: { agentId: '1' } })
+    routerReplace = vi.fn()
+    selectedAgentId = '1'
+    agentsData = [{ id: 1, name: 'master' }]
+    certsPageData = { items: [], total: 0, page: 1, page_size: 20 }
+    const chrome = mount(CertificateCenterChrome, {
+      props: { domain: 'public', title: '公网证书', items: [{ id: 'uploaded', label: '手动上传 PEM' }] }
+    })
+    mountedWrappers.push(chrome)
+    const menu = chrome.findComponent({ name: 'BaseActionMenu' })
+    menu.vm.$emit('select', { id: 'uploaded' })
+    expect(chrome.emitted('select')).toEqual([['uploaded']])
+    menu.vm.$emit('select', { id: 'other-certificates' })
+    expect(routerPush).toHaveBeenCalledWith('/pki')
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClients.push(queryClient)
+    const page = mount(CertsPage, {
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient }]],
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+          OperationStatusList: true, InfraListToolbar: true, NodePickDialog: true, DeleteConfirmDialog: true,
+          BaseModal: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
+          CertificateForm: { name: 'CertificateForm', props: ['initialPreset'], template: '<div />' }
+        }
+      }
+    })
+    mountedWrappers.push(page)
+    await flushPromises()
+    const header = page.findComponent(CertificateCenterChrome)
+    expect(header.props('items').map((item) => item.id)).toEqual(['https', 'uploaded'])
+    header.vm.$emit('select', 'uploaded')
+    await flushPromises()
+    expect(page.findComponent({ name: 'CertificateForm' }).props('initialPreset')).toBe('uploaded')
+  })
+})
+
 describe('CertCard copy actions', () => {
   let writeText
 
@@ -516,8 +591,8 @@ describe('CertCard copy actions', () => {
     })
     mountedWrappers.push(wrapper)
 
-    expect(wrapper.get('.cert-card__error-reason').text()).toBe(lastError)
-    expect(wrapper.get('.cert-card__retry').text()).toContain('下次重试')
+    expect(wrapper.get('.cert-problem__reason').text()).toBe(lastError)
+    expect(wrapper.get('.cert-problem__retry').text()).toContain('下次重试')
     await wrapper.get('[data-testid="cert-copy-error"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith(lastError)
@@ -525,7 +600,7 @@ describe('CertCard copy actions', () => {
     expect(wrapper.emitted('edit')).toBeUndefined()
 
     await wrapper.setProps({ cert: { ...cert, status: 'active', last_error: '', next_retry_at_unix: 0 } })
-    expect(wrapper.find('.cert-card__error').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cert-problem"]').exists()).toBe(false)
   })
 })
 
@@ -555,7 +630,7 @@ describe('CertsPage bulk actions', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.get('[data-testid="certs-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="bulk-stub"]').trigger('click')
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
 
@@ -580,7 +655,7 @@ describe('CertsPage bulk actions', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.get('[data-testid="certs-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="bulk-stub"]').trigger('click')
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     await wrapper.get('[data-bulk-action="delete"]').trigger('click')
 
@@ -680,6 +755,8 @@ describe('Certificates en-US zero-leak rendering', () => {
     })
     mountedWrappers.push(chrome)
     expect(collectLeakedChinese(chrome.element)).toEqual([])
+    const chromeItems = chrome.findComponent({ name: 'BaseActionMenu' }).props('items')
+    expect(chromeItems.map((item) => item.label)).toEqual(['Internal PKI'])
 
     const card = mount(CertCard, { props: { cert, agent: { id: 'local', name: 'Local Agent' } } })
     mountedWrappers.push(card)
@@ -721,20 +798,20 @@ describe('CertTable compact rows', () => {
     expect(rows[0].text()).toContain('+1')
     expect(rows[1].text()).toContain('签发失败')
     expect(rows[1].text()).toContain('dns timeout')
-    expect(rows[0].find('[data-testid="cert-row-issue"]').exists()).toBe(false)
-    expect(rows[2].find('[data-testid="cert-row-delete"]').exists()).toBe(false)
+    // Only the failed row offers a direct action; every row ends in one menu.
+    expect(rows[0].find('[data-testid="cert-retry"]').exists()).toBe(false)
+    expect(rows.map((row) => row.get('[data-testid="resource-row-actions"]').findAll('button').length)).toEqual([1, 1, 1])
 
-    await rows[1].get('[data-testid="cert-row-issue"]').trigger('click')
+    await rows[1].get('[data-testid="cert-retry"]').trigger('click')
     expect(wrapper.emitted('issue')[0][0]).toMatchObject({ id: 2 })
-    await rows[0].get('[data-testid="cert-row-delete"]').trigger('click')
-    expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 1 })
+    expect(wrapper.emitted('edit')).toBeUndefined()
 
     await rows[0].trigger('click')
     expect(wrapper.emitted('edit')[0][0]).toMatchObject({ id: 1 })
     expect(wrapper.emitted('select')).toBeUndefined()
   })
 
-  it('folds row actions into one menu for phone widths', async () => {
+  it('keeps every row action in one menu', async () => {
     const wrapper = mount(CertTable, { props: { certificates: certs, agent: { id: 'local', name: 'Local' } } })
     mountedWrappers.push(wrapper)
 
@@ -771,7 +848,14 @@ describe('CertTable compact rows', () => {
     expect(dates.text()).toContain('签发')
     expect(dates.text()).toContain('到期')
 
-    await row.get('summary').trigger('click')
+    const toggle = row.get('[data-testid="row-details-toggle"]')
+    const details = row.get('[data-testid="cert-row-details"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(details.element.style.display).toBe('none')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(toggle.attributes('aria-controls')).toBe(details.attributes('id'))
+    expect(details.element.style.display).toBe('')
     expect(wrapper.emitted('edit')).toBeUndefined()
   })
 
@@ -781,11 +865,33 @@ describe('CertTable compact rows', () => {
     mountedWrappers.push(wrapper)
     expect(wrapper.text()).toContain('已过期')
     expect(wrapper.text()).not.toContain('生效中')
-    await wrapper.get('summary').trigger('click')
+    await wrapper.get('[data-testid="row-details-toggle"]').trigger('click')
     await wrapper.get('[data-testid="resource-tags-more"]').trigger('click')
     await wrapper.findAll('[data-testid="resource-tag"]')[2].trigger('click')
     expect(wrapper.emitted('select-tag')).toEqual([['c']])
     expect(wrapper.emitted('edit')).toBeUndefined()
+  })
+
+  it('reads state and remaining validity as one status', () => {
+    const inDays = (days) => new Date(Date.now() + (days + 0.5) * 24 * 60 * 60 * 1000).toISOString()
+    const wrapper = mount(CertTable, {
+      props: {
+        certificates: [
+          { ...certs[0], id: 1, not_after: inDays(80) },
+          { ...certs[0], id: 2, not_after: inDays(20) },
+          { ...certs[0], id: 3, not_after: inDays(3) },
+          { ...certs[1], id: 4, not_after: inDays(3) },
+          { ...certs[0], id: 5, enabled: false, not_after: inDays(80) }
+        ]
+      }
+    })
+    mountedWrappers.push(wrapper)
+    const pills = wrapper.findAll('.status-pill')
+    expect(pills.map((pill) => pill.attributes('data-status'))).toEqual(['active', 'warning', 'danger', 'failed', 'disabled'])
+    expect(pills[0].text()).toContain('剩余 80 天')
+    expect(pills[3].text()).toBe('签发失败')
+    expect(wrapper.findAll('.cert-status')[3].text()).toContain('剩余 3 天')
+    expect(pills[4].text()).toBe('已禁用')
   })
 
   it('selects rows instead of editing in bulk mode and exposes select-all', async () => {
@@ -796,7 +902,8 @@ describe('CertTable compact rows', () => {
 
     const rows = wrapper.findAll('[data-testid="cert-row"]')
     expect(rows[0].get('[data-testid="resource-row-select"]').element.checked).toBe(true)
-    expect(rows[0].get('[data-testid="cert-row-edit"]').attributes('disabled')).toBeDefined()
+    expect(rows[0].find('[data-testid="cert-row-menu"]').exists()).toBe(false)
+    expect(rows[1].find('[data-testid="cert-retry"]').exists()).toBe(false)
 
     await rows[1].trigger('click')
     expect(wrapper.emitted('select')[0][0]).toMatchObject({ id: 2 })

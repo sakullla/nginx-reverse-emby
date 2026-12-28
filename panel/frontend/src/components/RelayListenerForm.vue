@@ -19,10 +19,7 @@
           <FieldError v-if="errors.name" id="relay-name-error">{{ errors.name }}</FieldError>
         </div>
         <div class="form-group">
-          <div class="form-label-row">
-            <label for="relay-port" class="form-label form-label--required">{{ t('infra.relayForm.listenPortLabel') }}</label>
-            <InfoTip :label="t('infra.relayForm.listenPortLabel')" :content="t('infra.relayForm.listenPortTip')" />
-          </div>
+          <label for="relay-port" class="form-label form-label--required">{{ t('infra.relayForm.listenPortLabel') }}</label>
           <input
             id="relay-port"
             v-model.number="form.listen_port"
@@ -36,17 +33,15 @@
             :class="{ 'input--error': errors.listen_port }"
             placeholder="7443"
             :aria-invalid="errors.listen_port ? 'true' : undefined"
-            :aria-describedby="errors.listen_port ? 'relay-port-error' : undefined"
+            :aria-describedby="errors.listen_port ? 'relay-port-hint relay-port-error' : 'relay-port-hint'"
           >
           <FieldError v-if="errors.listen_port" id="relay-port-error">{{ errors.listen_port }}</FieldError>
+          <FieldHint id="relay-port-hint" :text="t('infra.relayForm.listenPortTip')" :show="Boolean(errors.listen_port)" />
         </div>
       </div>
 
       <div class="form-group">
-        <div class="form-label-row">
-          <label for="relay-endpoint" class="form-label" :class="{ 'form-label--required': !bindEndpoint }">{{ publicEndpointLabel }}</label>
-          <InfoTip :label="publicEndpointLabel" :content="t('infra.relayForm.publicEndpointTip')" />
-        </div>
+        <label for="relay-endpoint" class="form-label" :class="{ 'form-label--required': !bindEndpoint }">{{ publicEndpointLabel }}</label>
         <input
           id="relay-endpoint"
           v-model="form.public_endpoint"
@@ -59,9 +54,10 @@
           @input="errors.public_endpoint = ''"
           spellcheck="false"
           :aria-invalid="errors.public_endpoint ? 'true' : undefined"
-          :aria-describedby="errors.public_endpoint ? 'relay-endpoint-error' : undefined"
+          :aria-describedby="errors.public_endpoint ? 'relay-endpoint-hint relay-endpoint-error' : 'relay-endpoint-hint'"
         >
         <FieldError v-if="errors.public_endpoint" id="relay-endpoint-error">{{ errors.public_endpoint }}</FieldError>
+        <FieldHint id="relay-endpoint-hint" :text="t('infra.relayForm.publicEndpointTip')" :show="Boolean(errors.public_endpoint)" />
         <button
           v-if="suggestedPort"
           type="button"
@@ -71,31 +67,23 @@
         <p v-else-if="portMapping" class="field-hint">{{ portMapping }}</p>
       </div>
 
-      <div class="form-group">
-        <label for="relay-tags" class="form-label">{{ t('infra.relayForm.tagsLabel') }}</label>
-        <BaseTagsInput
-          id="relay-tags"
-          :key="initialData?.id || 'new'"
-          v-model="form.tags"
-          :aria-label="t('infra.relayForm.tagsLabel')"
-        />
-      </div>
-
-      <BaseSwitch v-model="form.enabled" :label="t('infra.relayForm.enableTitle')" />
+      <BaseSwitch
+        v-if="startedDisabled"
+        v-model="form.enabled"
+        :label="t('infra.relayForm.enableTitle')"
+        data-test="relay-enabled"
+      />
 
       <WorkbenchSection
-        v-model="showTransportSection"
-        :title="t('infra.relayForm.transportTitle')"
-        :summary="showTransportSection ? '' : transportSectionSummary"
-        :has-error="Boolean(errors.bind_hosts)"
-        section-id="relay-transport"
-        data-test="relay-form-transport-section"
+        v-model="showAdvanced"
+        :title="t('infra.certForm.advancedSectionTitle')"
+        :summary="showAdvanced ? '' : advancedSummary"
+        :has-error="Boolean(errors.bind_hosts || errors.certificate_id || errors.trust_material)"
+        section-id="relay-advanced"
+        data-test="relay-form-advanced"
       >
         <div class="form-group">
-          <div class="form-label-row">
-            <label for="relay-bind-hosts" class="form-label form-label--required">{{ t('infra.relayForm.bindHostsLabel') }}</label>
-            <InfoTip :label="t('infra.relayForm.bindHostsLabel')" :content="t('infra.relayForm.bindHostsTip')" />
-          </div>
+          <label for="relay-bind-hosts" class="form-label form-label--required">{{ t('infra.relayForm.bindHostsLabel') }}</label>
           <textarea
             id="relay-bind-hosts"
             v-model="form.bind_hosts_text"
@@ -107,36 +95,37 @@
             @input="errors.bind_hosts = ''; errors.public_endpoint = ''"
             spellcheck="false"
             :aria-invalid="errors.bind_hosts ? 'true' : undefined"
-            :aria-describedby="errors.bind_hosts ? 'relay-bind-hosts-error' : undefined"
+            :aria-describedby="errors.bind_hosts ? 'relay-bind-hosts-hint relay-bind-hosts-error' : 'relay-bind-hosts-hint'"
           ></textarea>
           <FieldError v-if="errors.bind_hosts" id="relay-bind-hosts-error">{{ errors.bind_hosts }}</FieldError>
+          <FieldHint id="relay-bind-hosts-hint" :text="t('infra.relayForm.bindHostsTip')" :show="Boolean(errors.bind_hosts)" />
         </div>
 
         <div class="form-row">
           <div class="form-group">
-            <div class="form-label-row">
-              <label class="form-label">{{ t('infra.relayForm.transportLabel') }}</label>
-              <InfoTip :label="t('infra.relayForm.transportLabel')" :content="t('infra.relayForm.transportTip')" />
-            </div>
+            <label for="relay-transport-mode" class="form-label">{{ t('infra.relayForm.transportLabel') }}</label>
             <BaseSelect
               v-model="form.transport_mode"
+              id="relay-transport-mode"
               name="transport-mode"
+              aria-describedby="relay-transport-mode-hint"
               :aria-label="t('infra.relayForm.transportLabel')"
               :options="TRANSPORT_MODE_OPTIONS"
             />
+            <FieldHint id="relay-transport-mode-hint" :text="t('infra.relayForm.transportTip')" />
           </div>
 
           <div v-if="form.transport_mode === 'tls_tcp'" class="form-group">
-            <div class="form-label-row">
-              <label class="form-label">{{ t('infra.relayForm.obfsLabel') }}</label>
-              <InfoTip :label="t('infra.relayForm.obfsLabel')" :content="t('infra.relayForm.obfsTip')" />
-            </div>
+            <label for="relay-obfs-mode" class="form-label">{{ t('infra.relayForm.obfsLabel') }}</label>
             <BaseSelect
               v-model="form.obfs_mode"
+              id="relay-obfs-mode"
               name="obfs-mode"
+              aria-describedby="relay-obfs-mode-hint"
               :aria-label="t('infra.relayForm.obfsLabel')"
               :options="OBFS_MODE_OPTIONS"
             />
+            <FieldHint id="relay-obfs-mode-hint" :text="t('infra.relayForm.obfsTip')" />
           </div>
 
           <div v-else class="form-group">
@@ -153,49 +142,39 @@
           id="relay-acceleration"
           v-model="form.relay_acceleration"
           :label="t('infra.relayForm.accelerationLabel')"
-          :description="t('infra.relayForm.accelerationDesc')"
+          :hint="t('infra.relayForm.accelerationDesc')"
         />
-      </WorkbenchSection>
 
-      <p v-if="isPkiManaged" class="field-hint">{{ t('infra.relayForm.pkiManagedBanner') }}</p>
-      <WorkbenchSection
-        v-else
-        v-model="showAdvanced"
-        :title="t('infra.relayForm.advancedToggle')"
-        :summary="showAdvanced ? '' : trustSectionSummary"
-        :has-error="Boolean(errors.certificate_id || errors.trust_material)"
-        section-id="relay-trust"
-        data-test="relay-form-trust-section"
-      >
-        <div class="form-row">
+        <p v-if="isPkiManaged" class="field-hint">{{ t('infra.relayForm.pkiManagedBanner') }}</p>
+        <div v-else class="form-row" data-test="relay-form-trust">
           <div class="form-group">
-            <div class="form-label-row">
-              <label class="form-label">{{ t('infra.relayForm.certSourceLabel') }}</label>
-              <InfoTip :label="t('infra.relayForm.certSourceLabel')" :content="t('infra.relayForm.certSourceTip')" />
-            </div>
+            <label for="relay-certificate-source" class="form-label">{{ t('infra.relayForm.certSourceLabel') }}</label>
             <BaseSelect
               v-model="form.certificate_source"
+              id="relay-certificate-source"
               name="certificate-source"
+              aria-describedby="relay-certificate-source-hint"
               :aria-label="t('infra.relayForm.certSourceLabel')"
               :options="CERTIFICATE_SOURCE_OPTIONS"
             />
+            <FieldHint id="relay-certificate-source-hint" :text="t('infra.relayForm.certSourceTip')" />
           </div>
 
           <div class="form-group">
-            <div class="form-label-row">
-              <label class="form-label">{{ t('infra.relayForm.trustSourceLabel') }}</label>
-              <InfoTip :label="t('infra.relayForm.trustSourceLabel')" :content="t('infra.relayForm.trustSourceTip')" />
-            </div>
+            <label for="relay-trust-source" class="form-label">{{ t('infra.relayForm.trustSourceLabel') }}</label>
             <BaseSelect
               v-model="form.trust_mode_source"
+              id="relay-trust-source"
               name="trust-mode-source"
+              aria-describedby="relay-trust-source-hint"
               :aria-label="t('infra.relayForm.trustSourceLabel')"
               :options="TRUST_MODE_SOURCE_OPTIONS"
             />
+            <FieldHint id="relay-trust-source-hint" :text="t('infra.relayForm.trustSourceTip')" />
           </div>
         </div>
 
-        <div v-if="showAdvanced && form.certificate_source === 'existing_certificate'" class="form-group">
+        <div v-if="showAdvanced && !isPkiManaged && form.certificate_source === 'existing_certificate'" class="form-group">
           <label for="relay-cert" class="form-label" :class="{ 'form-label--required': form.enabled }">{{ t('infra.relayForm.boundCertLabel') }}</label>
           <CertificatePicker
             id="relay-cert"
@@ -210,7 +189,7 @@
           <FieldError v-if="errors.certificate_id" id="relay-cert-error">{{ errors.certificate_id }}</FieldError>
         </div>
 
-        <div v-if="showAdvanced && form.trust_mode_source === 'custom'" class="advanced-panel">
+        <div v-if="showAdvanced && !isPkiManaged && form.trust_mode_source === 'custom'" class="advanced-panel">
           <div class="form-group">
             <label for="relay-tls-mode" class="form-label">{{ t('infra.relayForm.tlsModeLabel') }}</label>
             <BaseSelect
@@ -253,6 +232,23 @@
           <FieldError v-if="errors.trust_material" id="relay-trust-material-error">{{ errors.trust_material }}</FieldError>
           <BaseSwitch v-model="form.allow_self_signed" :label="t('infra.relayForm.allowSelfSignedLabel')" />
         </div>
+
+        <div class="form-group">
+          <label for="relay-tags" class="form-label">{{ t('infra.relayForm.tagsLabel') }}</label>
+          <BaseTagsInput
+            id="relay-tags"
+            :key="initialData?.id || 'new'"
+            v-model="form.tags"
+            :aria-label="t('infra.relayForm.tagsLabel')"
+          />
+        </div>
+
+        <BaseSwitch
+          v-if="!startedDisabled"
+          v-model="form.enabled"
+          :label="t('infra.relayForm.enableTitle')"
+          data-test="relay-enabled"
+        />
       </WorkbenchSection>
     </div>
 
@@ -294,7 +290,7 @@ import BaseSwitch from './base/BaseSwitch.vue'
 import BaseTagsInput from './base/BaseTagsInput.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
-import InfoTip from './base/InfoTip.vue'
+import FieldHint from './base/FieldHint.vue'
 import WorkbenchSection from './base/WorkbenchSection.vue'
 import {
   parsePublicEndpoint,
@@ -345,6 +341,8 @@ const updateRelayListener = useUpdateRelayListener(props.agentId)
 const formRef = ref(null)
 const submitting = ref(false)
 const isEdit = computed(() => !!props.initialData?.id)
+// A listener that is off when the form opens shows its switch up front.
+const startedDisabled = computed(() => isEdit.value && props.initialData.enabled === false)
 const isPkiManaged = computed(() => props.initialData?.tls_mode === 'pki_mtls')
 const isLoading = computed(() => (
   submitting.value
@@ -353,7 +351,6 @@ const isLoading = computed(() => (
 ))
 const publicEndpointLabel = computed(() => t('infra.relayForm.publicEndpointLabel'))
 const form = ref(createDefaultForm())
-const showTransportSection = ref(false)
 const showAdvanced = ref(false)
 const pinSetText = ref('')
 const trustedCaIds = ref([])
@@ -383,28 +380,27 @@ function applyPort() {
   formRef.value?.querySelector('#relay-port')?.focus()
 }
 
-const transportSectionSummary = computed(() => {
-  const transport = form.value.transport_mode === 'quic' ? 'QUIC' : 'TLS/TCP'
+// Only what differs from the defaults; an empty summary means "nothing special".
+const advancedSummary = computed(() => {
+  const { transport_mode, obfs_mode, relay_acceleration, enabled, tags } = form.value
   const hosts = normalizeBindHosts(form.value.bind_hosts_text)
   return [
-    transport,
-    hosts.length > 1 ? t('infra.relayForm.bindCount', { count: hosts.length }) : hosts[0],
-    form.value.transport_mode === 'tls_tcp' && form.value.obfs_mode !== 'off' && t('infra.relay.obfsLabel'),
-    form.value.relay_acceleration && t('infra.relayForm.accelerationLabel')
+    !enabled && !startedDisabled.value && t('infra.common.disabled'),
+    transport_mode === 'quic' && 'QUIC',
+    hosts.length > 1 ? t('infra.relayForm.bindCount', { count: hosts.length }) : hosts[0] !== '0.0.0.0' && hosts[0],
+    transport_mode === 'tls_tcp' && obfs_mode !== 'off' && t('infra.relay.obfsLabel'),
+    relay_acceleration && t('infra.relayForm.accelerationLabel'),
+    ...(isPkiManaged.value ? [] : trustSummary.value),
+    ...tags.map((tag) => `#${tag}`)
   ].filter(Boolean).join(' · ')
 })
 
-const trustSectionSummary = computed(() => {
-  const cert = form.value.certificate_source === 'auto_relay_ca'
-    ? t('infra.relayForm.certSourceAuto')
-    : form.value.certificate_id
-      ? t('infra.relay.certChipLabel', { id: form.value.certificate_id })
-      : t('infra.relay.certMissingLabel')
-  const trust = form.value.trust_mode_source === 'auto'
-    ? t('infra.relay.trustAutoLabel')
-    : TLS_MODE_OPTIONS.value.find(o => o.value === form.value.tls_mode)?.label
-  return [cert, trust].filter(Boolean).join(' · ')
-})
+const trustSummary = computed(() => [
+  form.value.certificate_source === 'existing_certificate' && (form.value.certificate_id
+    ? t('infra.relay.certChipLabel', { id: form.value.certificate_id })
+    : t('infra.relay.certMissingLabel')),
+  form.value.trust_mode_source === 'custom' && TLS_MODE_OPTIONS.value.find(o => o.value === form.value.tls_mode)?.label
+])
 
 const certificateIdModel = computed({
   get() {
@@ -464,10 +460,7 @@ function describeSubmitError(err) {
 }
 
 async function focusFirstInvalidField() {
-  if (errors.value.bind_hosts) {
-    showTransportSection.value = true
-  }
-  if (errors.value.trust_material || errors.value.certificate_id) {
+  if (errors.value.bind_hosts || errors.value.trust_material || errors.value.certificate_id) {
     showAdvanced.value = true
   }
   await focusInvalidField(formRef.value)
@@ -477,10 +470,7 @@ watch(
   () => props.initialData,
   (value) => {
     form.value = createFormState(value)
-    showTransportSection.value = false
-    showAdvanced.value = !isPkiManaged.value && (
-      form.value.trust_mode_source === 'custom' || form.value.certificate_source === 'existing_certificate'
-    )
+    showAdvanced.value = false
     pinSetText.value = (form.value.pin_set || [])
       .map((item) => `${item.type}:${item.value}`)
       .join('\n')
@@ -491,16 +481,12 @@ watch(
   { immediate: true }
 )
 
-watch(
-  [showTransportSection, showAdvanced],
-  async ([network, trust], [prevNetwork, prevTrust]) => {
-    const section = network && !prevNetwork ? 'relay-transport' : trust && !prevTrust ? 'relay-trust' : ''
-    if (!section) return
-    await nextTick()
-    if (Object.values(errors.value).some(Boolean)) return
-    formRef.value?.querySelector(`[data-section-id="${section}"]`)?.scrollIntoView?.({ block: 'nearest' })
-  }
-)
+watch(showAdvanced, async (open) => {
+  if (!open) return
+  await nextTick()
+  if (Object.values(errors.value).some(Boolean)) return
+  formRef.value?.querySelector('[data-section-id="relay-advanced"]')?.scrollIntoView?.({ block: 'nearest' })
+})
 
 watch(
   () => form.value.trust_mode_source,
@@ -797,16 +783,10 @@ async function handleSubmit() {
   align-items: start;
 }
 
-.relay-listener-form :deep(.form-label-row .info-tip__trigger) {
-  opacity: 0.36;
-}
-
-.relay-listener-form :deep(.form-label-row:hover .info-tip__trigger),
-.relay-listener-form :deep(.form-label-row .info-tip__trigger:hover),
-.relay-listener-form :deep(.form-label-row .info-tip__trigger:focus-visible),
-.relay-listener-form :deep(.form-label-row .info-tip__trigger--open) {
-  opacity: 1;
-}
+/* Advanced fields line up with the ones above; the form body leaves room for
+   their focus rings. */
+.relay-listener-form :deep(.workbench-section) { overflow: visible; }
+.relay-listener-form :deep(.workbench-section__content) { padding-inline: 0; }
 
 .relay-listener-form__fallback {
   min-height: var(--control-height-md);

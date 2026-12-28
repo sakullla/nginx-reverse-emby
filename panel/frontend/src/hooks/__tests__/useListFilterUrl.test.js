@@ -103,6 +103,17 @@ describe('useListFilterUrl', () => {
     expect(router.replace).toHaveBeenCalledWith({ query: { search: '#id=7' } })
   })
 
+  it('keeps an explicit "every node" value in the URL next to other changes', () => {
+    const { router, setValue } = createHarness({
+      query: { agentId: 'edge-1', enabled: '1' },
+      schema: { ...SCHEMA, agentId: { key: 'agentId', type: 'string', baseline: '' } }
+    })
+    setValue('agentId', '__all__')
+    setValue('enabled', '', { immediate: true })
+    expect(router.replace).toHaveBeenCalledTimes(1)
+    expect(router.replace).toHaveBeenCalledWith({ query: { agentId: '__all__' } })
+  })
+
   it('flushes immediately when opts.immediate is set', () => {
     const { router, setValue } = createHarness({ schema: SCHEMA })
     setValue('sync', 'pending', { immediate: true })

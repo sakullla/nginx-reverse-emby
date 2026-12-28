@@ -6,13 +6,20 @@
     >
       <template #actions>
         <PkiStatusBadge
-          v-if="hasLoadedOnce"
+          v-if="hasLoadedOnce && !healthy"
+          data-test="pki-health"
           :status="overview.pki_domain_id ? overview.runtime_status : 'warning'"
           :label="overview.pki_domain_id ? runtimeStatusLabel(overview.runtime_status) : t('infra.pki.statTrustNotInit')"
         />
-        <BaseButton variant="ghost" :disabled="loading || eventLoading" :aria-label="t('infra.common.refresh')" :loading="loading" @click="loadAll">
-          <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
-          <span class="pki-refresh-label">{{ t('infra.common.refresh') }}</span>
+        <BaseButton
+          variant="ghost"
+          :disabled="loading || eventLoading"
+          :aria-label="t('infra.common.refresh')"
+          :title="t('infra.common.refresh')"
+          :loading="loading"
+          @click="loadAll"
+        >
+          <span v-if="!loading" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
         </BaseButton>
       </template>
     </CertificateCenterChrome>
@@ -325,6 +332,7 @@ const pageError = ref('')
 const isMockPreview = computed(() => route?.query?.preview === '1')
 const PKI_PAGE_SIZE = 5
 const overview = ref({})
+const healthy = computed(() => Boolean(overview.value.pki_domain_id) && overview.value.runtime_status === 'healthy')
 const authorities = ref([])
 const identities = ref([])
 const certificates = ref([])
@@ -1281,7 +1289,6 @@ onMounted(loadAll)
 .pki-attention-link span { color: var(--color-primary); }
 .pki-attention-link .i-ph-warning-circle { color: var(--color-warning-text); }
 .pki-attention-link:hover { color: var(--color-primary); }
-.pki-refresh-label { font-weight: var(--font-medium); }
 
 .pki-dialog-form {
   display: flex;
@@ -1320,7 +1327,7 @@ onMounted(loadAll)
   width: 100%;
   box-sizing: border-box;
   min-height: 2.5rem;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -1370,7 +1377,6 @@ onMounted(loadAll)
 }
 
 @media (max-width: 640px) {
-  .pki-refresh-label { display: none; }
   .pki-content, .pki-trust { gap: var(--space-3); }
   .pki-page {
     gap: var(--space-2);

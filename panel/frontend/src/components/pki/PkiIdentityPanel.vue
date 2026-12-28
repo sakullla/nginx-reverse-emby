@@ -15,7 +15,6 @@
           <span>{{ t('infra.pki.identityOwner') }}</span>
           <span>{{ t('infra.pki.identityPurpose') }}</span>
           <span>{{ t('infra.pki.identityStateTitle') }}</span>
-          <span>{{ t('infra.pki.identityValidTo') }}</span>
         </div>
       </template>
       <ResourceRow
@@ -33,13 +32,13 @@
             <template v-if="row.ownerKind === t('infra.pki.kinds.listener')">{{ row.ownerKind }} · </template>
             {{ purposeLabel(row.purpose) }}
           </span>
-          <span class="identity-expiry" :title="formatDate(row.notAfter)">
-            <span class="identity-expiry__day">{{ row.notAfterLabel }}</span>
-            <span class="identity-expiry__summary">{{ rowValidityText(row) }}</span>
-          </span>
         </template>
         <template #status>
-          <PkiStatusBadge :status="row.badge.status" :label="row.badge.label" />
+          <span class="identity-state" :title="row.notAfter ? formatDate(row.notAfter) : undefined">
+            <PkiStatusBadge :status="row.badge.status" :label="row.badge.normal ? rowValidityText(row) : row.badge.label" />
+            <span v-if="row.badge.normal" class="visually-hidden">{{ row.badge.label }}</span>
+            <span v-else-if="row.notAfter && !row.revoked" class="identity-expiry">{{ rowValidityText(row) }}</span>
+          </span>
         </template>
         <template #actions>
           <BaseButton
@@ -49,7 +48,6 @@
             :aria-label="t('infra.pki.identityDetailsAria', { name: row.ownerTitle || row.owner })"
             @click="emit('inspect', row.id)"
           >
-            <span class="identity-action">{{ t('infra.pki.identityDetailsBtn') }}</span>
             <span class="i-ph-caret-right" aria-hidden="true"></span>
           </BaseButton>
         </template>
@@ -196,7 +194,7 @@ function identityBadge(row = {}) {
   if (row.revoked) return { status: 'revoked', label: t('infra.pki.identityState.revoked') }
   const phase = rotationLabel(row.rotationPhase)
   if (phase) return { status: row.rotationPhase, label: phase }
-  if (row.canRotate) return { status: 'active', label: t('infra.pki.identityState.active') }
+  if (row.canRotate) return { status: 'active', label: t('infra.pki.identityState.active'), normal: Boolean(row.notAfter) }
   return { status: row.state === 'expired' ? 'expired' : 'warning', label: stateLabel(row.state || row.revocation) }
 }
 
@@ -217,7 +215,7 @@ function rowValidityText(row = {}) {
 
 .identity-catalog {
   container: identities / inline-size;
-  --cols: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .9fr) minmax(6rem, 1fr) 6rem;
+  --cols: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr) 2.25rem;
 }
 
 .identity-catalog__head,
@@ -230,8 +228,7 @@ function rowValidityText(row = {}) {
 
 .identity-catalog__head { width: 100%; }
 .identity-catalog :deep(.resource-row) {
-  grid-template-areas: 'owner purpose state expiry actions';
-  min-height: 4rem;
+  grid-template-areas: 'owner purpose state actions';
 }
 
 .identity-catalog :deep(.resource-row__main) { grid-area: owner; }
@@ -240,8 +237,14 @@ function rowValidityText(row = {}) {
 .identity-catalog :deep(.resource-row__actions) { grid-area: actions; }
 .identity-name { overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-semibold); }
 .identity-purpose { grid-area: purpose; overflow-wrap: anywhere; }
-.identity-expiry { grid-area: expiry; font-variant-numeric: tabular-nums; }
-.identity-expiry__summary { display: none; }
+.identity-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+.identity-expiry { color: var(--color-text-tertiary); font-size: var(--text-xs); }
 
 .identity-inspect {
   display: grid;
@@ -272,18 +275,15 @@ function rowValidityText(row = {}) {
 .danger-text { color: var(--color-danger-text); margin: 0; }
 
 @container identities (max-width: 40rem) {
-  .identity-catalog :deep(.resource-list__header),
-  .identity-action,
-  .identity-expiry__day { display: none; }
-  .identity-expiry__summary { display: inline; }
+  .identity-catalog :deep(.resource-list__header) { display: none; }
   .identity-catalog :deep(.resource-row) {
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
       'owner state actions'
-      'purpose expiry expiry';
-    gap: var(--space-1) var(--space-2);
-    padding: var(--space-2-5) var(--space-3);
+      'purpose purpose purpose';
+    gap: 0 var(--space-2);
+    padding-block: var(--space-2-5);
   }
-  .identity-expiry { justify-self: end; overflow-wrap: anywhere; }
+  .identity-state { flex-direction: column; align-items: flex-end; }
 }
 </style>

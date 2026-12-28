@@ -68,6 +68,13 @@ export function useInfraNodeScope({ route, selectedAgentId, extraIds } = {}) {
   const selectedAgent = computed(() => (agentId.value ? (agentById(agentId.value) || { id: agentId.value, name: '' }) : null))
 
   /**
+   * The scope as a visible filter condition: a concrete node among several.
+   * With a single node there is nothing to choose or to clear.
+   */
+  const canFilterByNode = computed(() => nodeTotal.value !== 1)
+  const scopeValue = computed(() => (canFilterByNode.value && agentId.value) || '')
+
+  /**
    * Owner of a new resource: the concrete scope, else the only node, else
    * ask (needsSelection) when nodes exist.
    */
@@ -85,6 +92,8 @@ export function useInfraNodeScope({ route, selectedAgentId, extraIds } = {}) {
     agentId,
     hasNodes,
     nodeTotal,
+    canFilterByNode,
+    scopeValue,
     selectedAgent,
     agentById,
     resolveCreateOwner

@@ -6,14 +6,6 @@
       inline-actions
       class="settings-egress__header"
     >
-      <template #badge>
-        <InfoTip
-          :label="t('infra.egress.helpLabel')"
-          :content="t('infra.egress.helpBody')"
-          :learn-more-href="SERVICE_DOC_LINKS.egress"
-          placement="bottom"
-        />
-      </template>
       <template #actions>
         <BaseButton variant="primary" class="settings-egress__create-btn" @click="startCreate">
           <span class="i-ph-plus-bold" aria-hidden="true"></span>
@@ -87,67 +79,46 @@
           <div class="egress-list__head" aria-hidden="true">
             <span>{{ t('infra.egressForm.nameLabel') }}</span>
             <span>{{ t('infra.egress.route') }}</span>
-            <span>{{ t('infra.egress.usedByLabel') }}</span>
             <span>{{ t('infra.relay.colStatus') }}</span>
-            <span>{{ t('infra.relay.colActions') }}</span>
           </div>
         </template>
         <ResourceRow
-          v-for="{ profile, name, address, services } in visibleProfiles"
+          v-for="{ profile, name, address, services, disabled } in visibleProfiles"
           :key="profile.id"
           :title="name"
-          :muted="profile.enabled === false"
+          :muted="disabled"
           data-testid="egress-card"
           clickable
           @open="startEdit(profile)"
         >
           <template #meta>
             <span class="egress-list__address" :class="{ 'egress-list__address--proxy': address }">{{ address || typeLabel(profile.type) }}</span>
-            <div class="settings-egress__services">
-              <ServiceRefLinks
-                v-if="services.length"
-                :services="services"
-                :label="t('infra.egress.usedByLabel')"
-                :max-visible="2"
-                compact
-                data-testid="egress-service-refs"
-              />
+            <div
+              v-if="openServices === profile.id"
+              class="settings-egress__services"
+              data-testid="egress-service-refs"
+              @click.stop
+            >
+              <span>{{ t('infra.egress.usedByLabel') }}</span>
+              <ServiceRefLinks v-if="services.length" :services="services" :max-visible="6" compact />
               <!-- No reference list on the row: one filtered /services page on demand. -->
-              <LazyServiceRefs
-                v-else
-                :label="t('infra.egress.usedByLabel')"
-                :egress-profile-id="profile.id"
-                :max-visible="2"
-                compact
-                data-testid="egress-lazy-service-refs"
-              />
+              <LazyServiceRefsBody v-else :egress-profile-id="profile.id" :max-visible="6" />
+              <button type="button" class="settings-egress__hide" @click="openServices = null">{{ t('infra.common.hideReferences') }}</button>
             </div>
           </template>
           <template #status>
             <StatusPill
-              :status="profile.enabled === false ? 'disabled' : 'active'"
-              :label="profile.enabled === false ? t('infra.common.disabled') : t('infra.common.enabled')"
+              :status="disabled ? 'disabled' : 'active'"
+              :label="disabled ? t('infra.common.disabled') : t('infra.common.enabled')"
               size="sm"
             />
           </template>
           <template #actions>
             <BaseActionMenu
-              class="settings-egress__menu"
               :items="rowMenuItems"
               :label="t('common.moreActions') + ' · ' + name"
               @select="onRowMenu(profile, $event)"
             />
-            <BaseIconButton
-              v-for="item in rowMenuItems"
-              :key="item.id"
-              :title="item.label + ' · ' + name"
-              :tone="item.tone"
-              class="settings-egress__btn"
-              :data-testid="'egress-row-' + item.id"
-              @click="onRowMenu(profile, item)"
-            >
-              <span :class="item.id === 'edit' ? 'i-ph-pencil-simple' : 'i-ph-trash'" aria-hidden="true"></span>
-            </BaseIconButton>
           </template>
         </ResourceRow>
       </ResourceList>
@@ -207,7 +178,6 @@ import {
   useDeleteEgressProfile
 } from '../../hooks/useEgressProfiles'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
-import BaseIconButton from '../base/BaseIconButton.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import { useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import { parseProxyAddress } from '../egress/proxyAddress'
@@ -215,7 +185,6 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import EmptyState from '../base/EmptyState.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
-import InfoTip from '../base/InfoTip.vue'
 import ResourceList from '../base/ResourceList.vue'
 import ResourceRow from '../base/ResourceRow.vue'
 import ErrorState from '../base/ErrorState.vue'
@@ -225,10 +194,9 @@ import StatusPill from '../base/StatusPill.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import EgressProfileForm from '../egress/EgressProfileForm.vue'
 import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
-import LazyServiceRefs from '../certs/LazyServiceRefs.vue'
+import LazyServiceRefsBody from '../certs/LazyServiceRefsBody.vue'
 import { formatResourceInUseError, resolveEgressServiceLinks } from '../relay/serviceReferences.js'
 import { useI18n } from '../../i18n'
-import { SERVICE_DOC_LINKS } from '../../constants/docLinks'
 
 const { t } = useI18n()
 
@@ -254,6 +222,7 @@ const searchQuery = ref('')
 const statusFilter = ref('all')
 const rows = computed(() => profiles.value.map(profile => ({
   profile,
+  disabled: profile.enabled === false,
   name: profile.name || t('infra.egress.fallbackName', { id: profile.id }),
   address: profile.type !== 'direct' && parseProxyAddress(profile.proxy_url)?.address,
   services: resolveEgressServiceLinks(profile)
@@ -278,14 +247,17 @@ const visibleProfiles = computed(() => searchedProfiles.value.filter(({ profile 
   return true
 }))
 
-// Phone widths fold Edit / Delete into one row menu.
+// The profile whose linked services are shown below its row.
+const openServices = ref(null)
 const rowMenuItems = computed(() => [
   { id: 'edit', label: t('infra.common.edit') },
+  { id: 'services', label: t('infra.common.viewServices') },
   { id: 'delete', label: t('infra.common.delete'), tone: 'danger' }
 ])
 
 function onRowMenu(profile, item) {
   if (item?.id === 'edit') startEdit(profile)
+  else if (item?.id === 'services') openServices.value = profile.id
   else if (item?.id === 'delete') openDeleteConfirm(profile)
 }
 
@@ -390,7 +362,7 @@ function confirmDelete() {
 
 .egress-list {
   container: egress / inline-size;
-  --cols: minmax(0, 1fr) minmax(0, 1.55fr) minmax(6rem, 1fr) 5.5rem 4.5rem;
+  --cols: minmax(0, 1fr) minmax(0, 1.5fr) 7rem 2.25rem;
 }
 
 .egress-list__head,
@@ -398,16 +370,15 @@ function confirmDelete() {
   display: grid;
   grid-template-columns: var(--cols);
   align-items: center;
-  gap: var(--space-3);
+  gap: 0 var(--space-4);
 }
 
 .egress-list__head { width: 100%; }
-.egress-list__head > :last-child { text-align: end; }
 
 .egress-list :deep(.resource-row) {
-  grid-template-areas: 'main address services status actions';
-  min-height: 4rem;
-  padding-block: var(--space-3-5);
+  grid-template-areas:
+    'main address status actions'
+    'services services services services';
 }
 
 .egress-list :deep(.resource-row__main) { grid-area: main; }
@@ -418,8 +389,32 @@ function confirmDelete() {
 .egress-list :deep(.resource-row__meta) { display: contents; }
 .egress-list :deep(.resource-row__actions) { grid-area: actions; }
 .egress-list :deep(.resource-row__status) { grid-area: status; justify-content: flex-start; }
-.egress-list .settings-egress__menu { display: none; }
-.settings-egress__services { grid-area: services; min-width: 0; }
+
+.settings-egress__services {
+  grid-area: services;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-width: 0;
+  padding-top: var(--space-1-5);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  cursor: auto;
+}
+
+.settings-egress__hide {
+  min-height: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-egress__hide:hover { color: var(--color-primary); }
+.settings-egress__hide:focus-visible { outline: none; border-radius: var(--radius-xs); box-shadow: var(--shadow-focus); }
 
 .egress-list__address {
   grid-area: address;
@@ -435,16 +430,14 @@ function confirmDelete() {
 }
 
 @container egress (max-width: 42rem) {
-  .egress-list :deep(.resource-list__header),
-  .egress-list .settings-egress__btn { display: none; }
-  .egress-list .settings-egress__menu { display: inline-flex; }
+  .egress-list :deep(.resource-list__header) { display: none; }
   .egress-list :deep(.resource-row) {
     grid-template-areas:
       'main status actions'
       'address address address'
       'services services services';
     grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: var(--space-1-5) var(--space-2);
+    gap: 0 var(--space-2);
   }
 }
 

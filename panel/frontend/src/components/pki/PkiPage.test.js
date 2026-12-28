@@ -364,10 +364,13 @@ describe('PkiPage behavior boundary', () => {
     const wrapper = await mountPage()
     await flushPromises()
 
-    // The domain explanation moved behind the certificate-center InfoTip.
-    expect(wrapper.text()).not.toContain('当前为内部 PKI 域')
-    await wrapper.get('.cert-center [data-testid="info-tip-trigger"]').trigger('click')
-    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('当前为内部 PKI 域')
+    // Explanations are in the help drawer; the header menu leads to the public certificates.
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="pki-health"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="cert-center-menu"] button').trigger('click')
+    findInPage('[data-testid="base-action-menu-item-other-certificates"]').click()
+    await flushPromises()
+    expect(wrapper.vm.$router.currentRoute.value.path).toBe('/certs')
     expect(wrapper.text()).toContain('内部 PKI')
     expect(wrapper.text()).toContain('香港边缘节点')
     expect(wrapper.text()).toContain('本机 Agent')
@@ -386,6 +389,20 @@ describe('PkiPage behavior boundary', () => {
     expect(inspect?.textContent).toContain('01ab')
     expect(inspect?.textContent).toContain('cert-fingerprint')
     expect(inspect?.textContent).toContain('renew at one-third lifetime')
+  })
+
+  it.each([
+    [{ pki_domain_id: 'domain-1', runtime_status: 'degraded' }, 'warning', '降级'],
+    [{ pki_domain_id: 'domain-1', runtime_status: 'unavailable' }, 'danger', '不可用'],
+    [{ pki_domain_id: 'domain-1' }, 'neutral', '未知'],
+    [{}, 'warning', '尚未初始化']
+  ])('shows the health badge only when something is wrong: %o', async (overview, tone, label) => {
+    pki.overview.mockResolvedValue(overview)
+    const wrapper = await mountPage()
+    await flushPromises()
+    const badge = wrapper.get('[data-test="pki-health"]')
+    expect(badge.text()).toBe(label)
+    expect(badge.attributes('data-status')).toBe(tone)
   })
 
   it('opens the identity details modal from a keyboard-focusable Details button', async () => {
