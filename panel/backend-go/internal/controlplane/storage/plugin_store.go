@@ -1174,11 +1174,14 @@ func pluginInstanceExplicitTargets(raw string) ([]string, error) {
 // every pending generation. Lifecycle preflight previews just its own plugin
 // against the committed state of all others.
 type policyCatalogView struct {
+	// Only the package evidence is shared within one catalog pass. Scopes,
+	// targets and entry overrides must still be projected for each Agent.
+	official        officialAgentPackageVerifier
 	allPending      bool
 	pendingPluginID string
 }
 
-func (v policyCatalogView) includesPending(pluginID string) bool {
+func (v *policyCatalogView) includesPending(pluginID string) bool {
 	return v.allPending || (v.pendingPluginID != "" && v.pendingPluginID == pluginID)
 }
 
@@ -1192,14 +1195,14 @@ type agentPluginPolicyCatalog struct {
 }
 
 func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string) ([]PluginPolicy, error) {
-	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, policyCatalogView{})
+	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, &policyCatalogView{})
 	if err != nil {
 		return nil, err
 	}
 	return catalog.policies, nil
 }
 
-func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID string, view policyCatalogView) (*agentPluginPolicyCatalog, error) {
+func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID string, view *policyCatalogView) (*agentPluginPolicyCatalog, error) {
 	if !s.transactionScoped {
 		var catalog *agentPluginPolicyCatalog
 		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -1253,7 +1256,6 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 	ipChains := make(map[string]PolicyStage)
 	catalog := &agentPluginPolicyCatalog{revision: catalogRevision.Revision, unauthorizedChains: make(map[string]struct{})}
 	firstUnauthorizedWAF := ""
-	var official officialAgentPackageVerifier
 	for _, instance := range instances {
 		if err := ValidatePluginPolicyIdentity(instance.ID); err != nil {
 			return nil, fmt.Errorf("plugin instance identity %q: %w", instance.ID, err)
@@ -1329,7 +1331,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		if manifest.Metadata["policy.ip-stage"] != "" && !integrated {
 			return nil, fmt.Errorf("plugin instance %s has an unsupported IP stage", instance.ID)
 		}
-		if err := official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
+		if err := view.official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
 			if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
 				if integrated {
 					catalog.unavailableDefaultIP = true
@@ -1526,7 +1528,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 	return catalog, nil
 }
 
-func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, instances []PluginInstanceRow, view policyCatalogView) error {
+func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, instances []PluginInstanceRow, view *policyCatalogView) error {
 	type topology struct {
 		targets string
 		kinds   map[string]string

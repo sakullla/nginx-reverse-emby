@@ -5,6 +5,7 @@ package storage
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -195,6 +196,45 @@ func seedPolicyCatalogPackage(t *testing.T, store *GormStore, cacheRoot string, 
 	return seed
 }
 
+func TestPolicyTransitionKeepsHTTPAndL4ReferencesOnTheirOwnAgents(t *testing.T) {
+	store, err := newStorageTestSQLiteStore(t, t.TempDir(), "local", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+	const ref = `{"id":"shared"}`
+	const policy = `[{"id":"shared"}]`
+	if err := store.SeedHTTPRuleServices(ctx, "web", []HTTPRuleRow{{
+		ID: 1, Enabled: true, FrontendURL: "http://web.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: ref,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SeedL4RuleServices(ctx, "tcp", []L4RuleRow{{
+		ID: 2, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241,
+		BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`, PolicyRefJSON: ref,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{"web": policy, "tcp": policy, "unused": policy}
+	for _, tc := range []struct{ agent, conflict string }{
+		{"web", "HTTP rule 1"}, {"tcp", "L4 rule 2"}, {"unused", ""},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			after := map[string]string{"web": policy, "tcp": policy, "unused": policy}
+			after[tc.agent] = "[]"
+			err := store.validatePluginPolicyReferenceTransition(ctx, before, after)
+			if tc.conflict == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, ErrPluginConflict) || !strings.Contains(err.Error(), tc.conflict) {
+				t.Fatalf("expected conflict for %s, got %v", tc.conflict, err)
+			}
+		})
+	}
+}
+
 func TestLoadAgentIntentSnapshotProjectsPendingPolicyLifecycle(t *testing.T) {
 	store, err := newStorageTestSQLiteStore(t, t.TempDir(), "local", true)
 	if err != nil {
@@ -357,7 +397,7 @@ func TestLoadAgentIntentSnapshotProjectsPendingPolicyLifecycle(t *testing.T) {
 		{"other", strings.Repeat("a", 64), []string{"http.inspect"}},
 	} {
 		view := policyCatalogView{pendingPluginID: test.pluginID}
-		catalog, err := store.loadAgentPluginPolicyCatalog(ctx, "local", view)
+		catalog, err := store.loadAgentPluginPolicyCatalog(ctx, "local", &view)
 		if err != nil || len(catalog.policies) != 1 || len(catalog.policies[0].Stages) != 1 {
 			t.Fatalf("preflight for %s: catalog=%+v err=%v", test.pluginID, catalog, err)
 		}

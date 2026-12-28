@@ -18,7 +18,7 @@ import (
 func (s *GormStore) capturePluginPolicyCatalogs(ctx context.Context, agents []string, view policyCatalogView) (map[string]string, error) {
 	result := make(map[string]string, len(agents))
 	for _, agentID := range agents {
-		semantic, err := s.semanticPluginPolicyCatalog(ctx, agentID, view)
+		semantic, err := s.semanticPluginPolicyCatalog(ctx, agentID, &view)
 		if err != nil {
 			return nil, err
 		}
@@ -76,14 +76,28 @@ func (s *GormStore) validateProspectivePluginPolicyTransition(ctx context.Contex
 }
 
 func (s *GormStore) validatePluginPolicyReferenceTransition(ctx context.Context, before, after map[string]string) error {
-	agents := make(map[string]struct{}, len(before)+len(after))
-	for agentID := range before {
-		agents[agentID] = struct{}{}
+	// The runtime rows cover all Agents and both protocols. Compiling the
+	// entire service inventory for each protocol on each Agent multiplies
+	// the cost of a single upgrade by twice the size of the fleet.
+	changed := make(map[string]struct{})
+	for id, previous := range before {
+		if previous != after[id] {
+			changed[id] = struct{}{}
+		}
 	}
-	for agentID := range after {
-		agents[agentID] = struct{}{}
+	for id := range after {
+		if _, exists := before[id]; !exists {
+			changed[id] = struct{}{}
+		}
 	}
-	for agentID := range agents {
+	if len(changed) == 0 {
+		return nil
+	}
+	httpRows, l4Rows, err := runtimeRuleRowsForBootstrap(s.db.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	for agentID := range changed {
 		beforePolicies, err := decodeSemanticPluginPolicies(before[agentID])
 		if err != nil {
 			return err
@@ -92,10 +106,10 @@ func (s *GormStore) validatePluginPolicyReferenceTransition(ctx context.Context,
 		if err != nil {
 			return err
 		}
-		if err := s.validateHTTPPolicyReferenceTransition(ctx, agentID, beforePolicies, afterPolicies); err != nil {
+		if err := validateHTTPPolicyReferenceTransition(httpRows, agentID, beforePolicies, afterPolicies); err != nil {
 			return err
 		}
-		if err := s.validateL4PolicyReferenceTransition(ctx, agentID, beforePolicies, afterPolicies); err != nil {
+		if err := validateL4PolicyReferenceTransition(l4Rows, agentID, beforePolicies, afterPolicies); err != nil {
 			return err
 		}
 	}
@@ -117,12 +131,9 @@ func decodeSemanticPluginPolicies(raw string) (map[string]PluginPolicy, error) {
 	return result, nil
 }
 
-func (s *GormStore) validateHTTPPolicyReferenceTransition(ctx context.Context, agentID string, before, after map[string]PluginPolicy) error {
-	runtimeHTTP, _, err := runtimeRuleRowsForBootstrap(s.db.WithContext(ctx))
-	if err != nil {
-		return err
-	}
-	for _, row := range runtimeHTTP {
+func validateHTTPPolicyReferenceTransition(rows []HTTPRuleRow, agentID string, before, after map[string]PluginPolicy) error {
+	for i := range rows {
+		row := &rows[i]
 		if row.AgentID != agentID || !row.Enabled {
 			continue
 		}
@@ -142,12 +153,9 @@ func (s *GormStore) validateHTTPPolicyReferenceTransition(ctx context.Context, a
 	return nil
 }
 
-func (s *GormStore) validateL4PolicyReferenceTransition(ctx context.Context, agentID string, before, after map[string]PluginPolicy) error {
-	_, runtimeL4, err := runtimeRuleRowsForBootstrap(s.db.WithContext(ctx))
-	if err != nil {
-		return err
-	}
-	for _, row := range runtimeL4 {
+func validateL4PolicyReferenceTransition(rows []L4RuleRow, agentID string, before, after map[string]PluginPolicy) error {
+	for i := range rows {
+		row := &rows[i]
 		if row.AgentID != agentID || !row.Enabled {
 			continue
 		}
@@ -415,7 +423,7 @@ func slicesCompactStrings(values []string) []string {
 	return values[:write]
 }
 
-func (s *GormStore) semanticPluginPolicyCatalog(ctx context.Context, agentID string, view policyCatalogView) (string, error) {
+func (s *GormStore) semanticPluginPolicyCatalog(ctx context.Context, agentID string, view *policyCatalogView) (string, error) {
 	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, view)
 	if err != nil {
 		return "", err

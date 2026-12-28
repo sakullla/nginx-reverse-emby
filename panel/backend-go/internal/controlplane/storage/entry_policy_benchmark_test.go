@@ -77,3 +77,47 @@ func BenchmarkComposeSitePolicies(b *testing.B) {
 	}
 	b.ReportMetric(float64(queries)/float64(b.N), "queries/op")
 }
+
+// A WAF upgrade changes the policy for every Agent. The services for the
+// whole fleet should only need to be decoded and compiled once per check.
+func BenchmarkPluginPolicyTransition(b *testing.B) {
+	ctx := b.Context()
+	store, err := NewSQLiteStore(b.TempDir(), "local")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.Close()
+	before, after := make(map[string]string), make(map[string]string)
+	for a := range 8 {
+		id := fmt.Sprintf("edge-%d", a)
+		before[id] = "[]"
+		after[id] = `[{"id":"web"}]`
+		rows := make([]HTTPRuleRow, 16)
+		for i := range rows {
+			number := a*len(rows) + i + 1
+			rows[i] = HTTPRuleRow{ID: number, Enabled: true, FrontendURL: fmt.Sprintf("https://site-%d.example", number)}
+		}
+		if err := store.SeedHTTPRuleServices(ctx, id, rows); err != nil {
+			b.Fatal(err)
+		}
+	}
+	reads := 0
+	if err := store.db.Callback().Query().Before("gorm:query").Register("bench:service-reads", func(query *gorm.DB) {
+		if query.Statement.Table == (ServiceRow{}).TableName() {
+			reads++
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if err := store.validatePluginPolicyReferenceTransition(ctx, before, after); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if reads != b.N {
+		b.Fatalf("expected a single service inventory read per check, got %d reads for %d checks", reads, b.N)
+	}
+	b.ReportMetric(float64(reads)/float64(b.N), "service-reads/op")
+}

@@ -682,7 +682,7 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID, policyCatalogView{allPending: true})
+	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID, &policyCatalogView{allPending: true})
 	if err != nil {
 		return Snapshot{}, err
 	}
