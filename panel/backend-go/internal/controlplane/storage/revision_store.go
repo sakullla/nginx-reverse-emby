@@ -531,6 +531,13 @@ func (s *GormStore) verifyRevisionPolicyArtifactRefs(tx *gorm.DB, revision Agent
 // immutable issued revision and its snapshot digest, never from the live
 // plugin catalog. On success the caller owns the returned payload.
 func (s *GormStore) ResolveAgentRevisionPolicyArtifact(ctx context.Context, agentID string, revision int64, snapshotDigest, artifactID string) (GenerationArtifactRow, bool, error) {
+	return s.ResolveAgentRevisionPolicyArtifactFrom(ctx, agentID, revision, snapshotDigest, artifactID, ArtifactPrefix{})
+}
+
+// ResolveAgentRevisionPolicyArtifactFrom verifies the whole issued artifact.
+// Only Payload is shortened for a resume. SizeBytes and SHA256 always describe
+// the complete file. Discard the prefix hash on failure.
+func (s *GormStore) ResolveAgentRevisionPolicyArtifactFrom(ctx context.Context, agentID string, revision int64, snapshotDigest, artifactID string, prefix ArtifactPrefix) (GenerationArtifactRow, bool, error) {
 	agentID, snapshotDigest, artifactID = strings.TrimSpace(agentID), strings.ToLower(strings.TrimSpace(snapshotDigest)), strings.TrimSpace(artifactID)
 	if agentID == "" || revision <= 0 || len(snapshotDigest) != sha256.Size*2 || artifactID == "" {
 		return GenerationArtifactRow{}, false, nil
@@ -593,7 +600,7 @@ func (s *GormStore) ResolveAgentRevisionPolicyArtifact(ctx context.Context, agen
 	if blob.Kind != kind || !strings.EqualFold(blob.SHA256, digest) || blob.SizeBytes != sizeBytes {
 		return GenerationArtifactRow{}, false, fmt.Errorf("revision plugin artifact identity is inconsistent")
 	}
-	materialized, err := s.materializeGenerationArtifact(blob)
+	materialized, err := s.materializeGenerationArtifactFrom(blob, prefix)
 	if err != nil {
 		return GenerationArtifactRow{}, false, err
 	}

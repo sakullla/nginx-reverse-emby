@@ -184,7 +184,7 @@ type PluginUICatalogAPI interface {
 }
 
 type AgentPluginArtifactService interface {
-	ResolveAgentPluginArtifact(context.Context, string, int64, string, string) (service.AgentPluginArtifact, error)
+	ResolveAgentPluginArtifact(context.Context, string, int64, string, string, storage.ArtifactPrefix) (service.AgentPluginArtifact, error)
 }
 
 type AgentPluginSecretService interface {

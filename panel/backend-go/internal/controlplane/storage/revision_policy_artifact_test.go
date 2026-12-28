@@ -84,6 +84,15 @@ func TestRevisionPolicyArtifactSurvivesLivePackageRemovalAndBindsRevisionIdentit
 	if err != nil || !found || string(resolved.Payload) != string(payload) {
 		t.Fatalf("ResolveAgentRevisionPolicyArtifact() = found %t, payload %q, %v", found, resolved.Payload, err)
 	}
+	prefix := ArtifactPrefix{Size: 5, Hash: sha256.New()}
+	resumed, found, err := store.ResolveAgentRevisionPolicyArtifactFrom(t.Context(), "edge-a", revisionNumber, snapshotDigest, artifactRow.ID, prefix)
+	if err != nil || !found || string(resumed.Payload) != string(payload[5:]) || resumed.SizeBytes != int64(len(payload)) {
+		t.Fatalf("resume inline policy: %q, %t, %v", resumed.Payload, found, err)
+	}
+	_, _ = prefix.Hash.Write(resumed.Payload)
+	if hex.EncodeToString(prefix.Hash.Sum(nil)) != artifactDigest {
+		t.Fatal("inline prefix and payload do not match original digest")
+	}
 	for _, invalid := range []struct {
 		agent    string
 		revision int64
@@ -95,6 +104,11 @@ func TestRevisionPolicyArtifactSurvivesLivePackageRemovalAndBindsRevisionIdentit
 	} {
 		if _, found, err := store.ResolveAgentRevisionPolicyArtifact(t.Context(), invalid.agent, invalid.revision, invalid.digest, artifactRow.ID); err != nil || found {
 			t.Fatalf("invalid binding %q/%d/%q = found %t, %v", invalid.agent, invalid.revision, invalid.digest, found, err)
+		}
+		prefix := ArtifactPrefix{Size: 5, Hash: sha256.New()}
+		_, found, err := store.ResolveAgentRevisionPolicyArtifactFrom(t.Context(), invalid.agent, invalid.revision, invalid.digest, artifactRow.ID, prefix)
+		if err != nil || found || hex.EncodeToString(prefix.Hash.Sum(nil)) != hex.EncodeToString(sumBytes(nil)) {
+			t.Fatalf("invalid binding returned artifact data: %t, %v", found, err)
 		}
 	}
 }

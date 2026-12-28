@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -124,6 +125,29 @@ func TestRuntimeRevisionArtifactUsesExternalContentAddressedFile(t *testing.T) {
 	if string(retry.Payload) != string(payload) {
 		t.Fatal("concurrent downloads share mutable payload bytes")
 	}
+	for _, offset := range []int64{1, int64(len(payload)) - 1, int64(len(payload)), 1<<63 - 1} {
+		prefix := ArtifactPrefix{Size: offset, Hash: sha256.New()}
+		tail, found, err := store.ResolveAgentRevisionPolicyArtifactFrom(t.Context(), "edge-a", revision, snapshotDigest, artifactRow.ID, prefix)
+		start := min(offset, int64(len(payload)))
+		if err != nil || !found || tail.SizeBytes != int64(len(payload)) || tail.SHA256 != artifactDigest ||
+			!bytes.Equal(tail.Payload, payload[start:]) || hex.EncodeToString(prefix.Hash.Sum(nil)) != generationArtifactTestDigest(payload[:start]) {
+			t.Fatalf("resume from %d = %q, found %t, err %v", offset, tail.Payload, found, err)
+		}
+	}
+	// Replacing a byte exclusively in the discarded prefix must still
+	// invalidate the entire request, even when the suffix is unchanged.
+	corrupt := bytes.Clone(payload)
+	corrupt[0] ^= 1
+	if err := os.WriteFile(externalPath, corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prefix := ArtifactPrefix{Size: 1, Hash: sha256.New()}
+	if tail, found, err := store.ResolveAgentRevisionPolicyArtifactFrom(t.Context(), "edge-a", revision, snapshotDigest, artifactRow.ID, prefix); err == nil || found || len(tail.Payload) != 0 {
+		t.Fatal("resume accepted a changed prefix")
+	}
+	if err := os.WriteFile(externalPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// Multiple instances may share the exact same issued binary. A matching
 	// artifact ID alone is insufficient to merge their verification.
@@ -147,6 +171,23 @@ func TestRuntimeRevisionArtifactUsesExternalContentAddressedFile(t *testing.T) {
 	}
 	if _, _, err := store.ResolveAgentRevisionPolicyArtifact(t.Context(), "edge-a", revision, snapshotDigest, artifactRow.ID); err == nil {
 		t.Fatal("download accepted a modified external runtime artifact")
+	}
+}
+
+func TestArtifactResumeBufferBoundedBySuffix(t *testing.T) {
+	payload := bytes.Repeat([]byte("fixture"), 1<<18)
+	digest := generationArtifactTestDigest(payload)
+	path := filepath.Join(t.TempDir(), "runtime")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const tail = 1024
+	buf := generationArtifactBuffer{prefix: ArtifactPrefix{Size: int64(len(payload)) - tail, Hash: sha256.New()}}
+	if err := verifyGenerationArtifactFile(path, digest, int64(len(payload)), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if buf.data.Cap() > 2*tail || !bytes.Equal(buf.data.Bytes(), payload[len(payload)-tail:]) {
+		t.Fatalf("resume retained %d bytes for a %d byte suffix", buf.data.Cap(), tail)
 	}
 }
 

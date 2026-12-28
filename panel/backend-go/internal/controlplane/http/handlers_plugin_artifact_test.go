@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 type artifactAuthAgentService struct{ AgentService }
@@ -89,8 +90,12 @@ func TestAgentPluginArtifactCompression(t *testing.T) {
 
 type staticAgentPluginArtifactService struct{ artifact service.AgentPluginArtifact }
 
-func (fake staticAgentPluginArtifactService) ResolveAgentPluginArtifact(context.Context, string, int64, string, string) (service.AgentPluginArtifact, error) {
-	return fake.artifact, nil
+func (fake staticAgentPluginArtifactService) ResolveAgentPluginArtifact(_ context.Context, _ string, _ int64, _, _ string, prefix storage.ArtifactPrefix) (service.AgentPluginArtifact, error) {
+	a := fake.artifact
+	start := min(prefix.Size, int64(len(a.Payload)))
+	_, _ = prefix.Hash.Write(a.Payload[:start])
+	a.Payload = a.Payload[start:]
+	return a, nil
 }
 
 func TestAgentPluginArtifactSupportsResumeRange(t *testing.T) {
@@ -117,6 +122,63 @@ func TestAgentPluginArtifactSupportsResumeRange(t *testing.T) {
 	}
 	if got, want := response.Header().Get("Content-Range"), "bytes 9-29/30"; got != want {
 		t.Fatalf("Content-Range = %q, want %q", got, want)
+	}
+}
+
+func TestAgentPluginArtifactRangeConditions(t *testing.T) {
+	payload := []byte("verified-artifact")
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	for _, tc := range []struct {
+		name, byteRange, ifRange string
+		skip                     int64
+		status                   int
+		body                     string
+	}{
+		{"resume", "bytes=9-", "", 9, 206, "artifact"},
+		{"one byte", "bytes=16-", "", 16, 206, "t"},
+		{"whole file", "bytes=0-", "", 0, 206, string(payload)},
+		{"past end", "bytes=17-", "", 17, 416, ""},
+		{"too large", "bytes=9223372036854775808-", "", 0, 416, ""},
+		{"bounded", "bytes=1-3", "", 0, 206, "eri"},
+		{"suffix", "bytes=-3", "", 0, 206, "act"},
+		{"multiple", "bytes=0-1,9-", "", 0, 206, ""},
+		{"if range mismatch", "bytes=9-", `"stale"`, 0, 200, string(payload)},
+		{"invalid", "bytes=nonsense-", "", 0, 416, ""},
+		{"changed prefix", "bytes=9-", "", 9, 500, ""},
+		{"changed suffix", "bytes=9-", "", 9, 500, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := service.AgentPluginArtifact{Payload: bytes.Clone(payload), SHA256: digest, SizeBytes: int64(len(payload))}
+			switch tc.name {
+			case "changed prefix":
+				a.Payload[0] ^= 1
+			case "changed suffix":
+				a.Payload[len(payload)-1] ^= 1
+			}
+			d := Dependencies{AgentService: artifactAuthAgentService{}, PluginArtifactService: staticAgentPluginArtifactService{artifact: a}}
+			r := httptest.NewRequest(http.MethodGet, "/api/agent-plugin-artifacts/id?revision=7&snapshot_digest="+strings.Repeat("a", 64), nil)
+			r.SetPathValue("artifactID", "id")
+			r.Header.Set("X-Agent-Token", "agent-token")
+			r.Header.Set("Range", tc.byteRange)
+			if tc.ifRange != "" {
+				r.Header.Set("If-Range", tc.ifRange)
+			}
+			if got := artifactResumeOffset(r.Header); got != tc.skip {
+				t.Fatalf("skip = %d, want %d", got, tc.skip)
+			}
+			response := httptest.NewRecorder()
+			d.handleAgentPluginArtifact(response, r)
+			body := response.Body.String()
+			if response.Code != tc.status || (tc.body != "" && body != tc.body) {
+				t.Fatalf("status %d, body %q", response.Code, body)
+			}
+			if tc.name == "multiple" && (!strings.Contains(body, "bytes 0-1/17") || !strings.Contains(body, "bytes 9-16/17")) {
+				t.Fatalf("missing multipart ranges: %q", body)
+			}
+			if tc.status == 500 && (response.Header().Get("Content-Range") != "" || strings.Contains(body, "verified-")) {
+				t.Fatal("corrupt attempt returned artifact bytes")
+			}
+		})
 	}
 }
 

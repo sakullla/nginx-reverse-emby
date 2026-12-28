@@ -152,8 +152,8 @@ type PluginArtifactDetail struct {
 	GOARCH string `json:"goarch,omitempty"`
 }
 
-// AgentPluginArtifact is a revision-bound immutable artifact. Each request
-// owns its payload from the revision ledger for the entire transfer.
+// AgentPluginArtifact is bound to an immutable revision. Payload holds the
+// requested suffix. SHA256 and SizeBytes describe the complete file.
 type AgentPluginArtifact struct {
 	Payload   []byte
 	SHA256    string
@@ -755,14 +755,14 @@ func (s *PluginService) Operations(ctx context.Context, pluginID string) ([]Plug
 }
 
 type agentRevisionPluginArtifactStore interface {
-	ResolveAgentRevisionPolicyArtifact(context.Context, string, int64, string, string) (storage.GenerationArtifactRow, bool, error)
+	ResolveAgentRevisionPolicyArtifactFrom(context.Context, string, int64, string, string, storage.ArtifactPrefix) (storage.GenerationArtifactRow, bool, error)
 }
 
 // ResolveAgentPluginArtifact binds an opaque artifact ID to the requesting
 // Agent's immutable issued revision. Later disable, retarget, upgrade or
 // uninstall operations cannot revoke a valid retry while that revision is
 // retained.
-func (s *PluginService) ResolveAgentPluginArtifact(ctx context.Context, agentID string, revision int64, snapshotDigest, artifactID string) (AgentPluginArtifact, error) {
+func (s *PluginService) ResolveAgentPluginArtifact(ctx context.Context, agentID string, revision int64, snapshotDigest, artifactID string, prefix storage.ArtifactPrefix) (AgentPluginArtifact, error) {
 	artifactID = strings.TrimSpace(artifactID)
 	if revision <= 0 || len(strings.TrimSpace(snapshotDigest)) != 64 {
 		return AgentPluginArtifact{}, ErrPluginArtifactUnavailable
@@ -774,7 +774,7 @@ func (s *PluginService) ResolveAgentPluginArtifact(ctx context.Context, agentID 
 	if !ok {
 		return AgentPluginArtifact{}, ErrPluginArtifactUnavailable
 	}
-	artifact, found, err := revisionStore.ResolveAgentRevisionPolicyArtifact(ctx, agentID, revision, snapshotDigest, artifactID)
+	artifact, found, err := revisionStore.ResolveAgentRevisionPolicyArtifactFrom(ctx, agentID, revision, snapshotDigest, artifactID, prefix)
 	if err != nil {
 		return AgentPluginArtifact{}, err
 	}

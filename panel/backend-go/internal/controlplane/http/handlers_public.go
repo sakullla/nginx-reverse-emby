@@ -24,6 +24,36 @@ import (
 
 const maxAgentHeartbeatBodyBytes int64 = 8 << 20
 
+// Only the Agent's unconditional, open-ended resume can discard a prefix.
+// ServeContent may need the complete file for other requests (e.g. If-Range).
+func artifactResumeOffset(header http.Header) int64 {
+	if header.Get("If-Range") != "" || len(header.Values("Range")) != 1 {
+		return 0
+	}
+	start, ok := strings.CutPrefix(header.Get("Range"), "bytes=")
+	if !ok || !strings.HasSuffix(start, "-") {
+		return 0
+	}
+	offset, err := strconv.ParseUint(strings.TrimSuffix(start, "-"), 10, 63)
+	if err != nil {
+		return 0
+	}
+	return int64(offset)
+}
+
+// artifactSuffix keeps ServeContent's offsets relative to the complete file.
+type artifactSuffix struct {
+	start int64
+	data  *bytes.Reader
+}
+
+func (s artifactSuffix) ReadAt(p []byte, offset int64) (int, error) {
+	if offset < s.start {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return s.data.ReadAt(p, offset-s.start)
+}
+
 func (d Dependencies) handleAgentPluginArtifact(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
@@ -43,7 +73,8 @@ func (d Dependencies) handleAgentPluginArtifact(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusBadRequest, errorPayload("revision-bound artifact identity is required"))
 		return
 	}
-	artifact, err := d.PluginArtifactService.ResolveAgentPluginArtifact(r.Context(), agent.ID, revision, snapshotDigest, r.PathValue("artifactID"))
+	prefix := storage.ArtifactPrefix{Size: artifactResumeOffset(r.Header), Hash: sha256.New()}
+	artifact, err := d.PluginArtifactService.ResolveAgentPluginArtifact(r.Context(), agent.ID, revision, snapshotDigest, r.PathValue("artifactID"), prefix)
 	if err != nil {
 		if errors.Is(err, service.ErrPluginArtifactUnavailable) {
 			writeJSON(w, http.StatusNotFound, errorPayload("plugin artifact not found"))
@@ -52,11 +83,12 @@ func (d Dependencies) handleAgentPluginArtifact(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusInternalServerError, errorPayload("plugin artifact integrity check failed"))
 		return
 	}
-	// The service returns a request-owned buffer. Verify and serve those
-	// exact bytes, including for range retries on slow connections.
+	// The service hashed the discarded prefix. Finish the independent
+	// whole-file check with exactly the bytes we will serve.
 	verified := artifact.Payload
-	digest := sha256.Sum256(verified)
-	if int64(len(verified)) != artifact.SizeBytes || !strings.EqualFold(hex.EncodeToString(digest[:]), artifact.SHA256) {
+	start := min(prefix.Size, artifact.SizeBytes)
+	_, _ = prefix.Hash.Write(verified)
+	if artifact.SizeBytes <= 0 || int64(len(verified)) != artifact.SizeBytes-start || !strings.EqualFold(hex.EncodeToString(prefix.Hash.Sum(nil)), artifact.SHA256) {
 		writeJSON(w, http.StatusInternalServerError, errorPayload("plugin artifact integrity check failed"))
 		return
 	}
@@ -79,7 +111,12 @@ func (d Dependencies) handleAgentPluginArtifact(w http.ResponseWriter, r *http.R
 	// ServeContent gives slow agents byte-range resume while preserving the
 	// revision-bound integrity check above. This prevents a transient transfer
 	// failure from forcing a multi-MiB plugin artifact back to byte zero.
-	http.ServeContent(w, r, artifact.SHA256, time.Time{}, bytes.NewReader(verified))
+	reader := bytes.NewReader(verified)
+	if start > 0 {
+		http.ServeContent(w, r, artifact.SHA256, time.Time{}, io.NewSectionReader(artifactSuffix{start: start, data: reader}, 0, artifact.SizeBytes))
+		return
+	}
+	http.ServeContent(w, r, artifact.SHA256, time.Time{}, reader)
 }
 
 func (d Dependencies) handleAgentPluginSecretRedemption(w http.ResponseWriter, r *http.Request) {

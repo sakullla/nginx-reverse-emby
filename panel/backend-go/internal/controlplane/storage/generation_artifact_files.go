@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -130,7 +131,19 @@ func writeGenerationArtifactFile(dataRoot, digest string, payload []byte) (strin
 	return relative, nil
 }
 
-func verifyGenerationArtifactFile(path, digest string, size int64, payload *bytes.Buffer) error {
+// ArtifactPrefix lets a resuming caller include the already downloaded bytes
+// in its own integrity check without keeping them in the response buffer.
+type ArtifactPrefix struct {
+	Size int64
+	Hash hash.Hash
+}
+
+type generationArtifactBuffer struct {
+	prefix ArtifactPrefix
+	data   bytes.Buffer
+}
+
+func verifyGenerationArtifactFile(path, digest string, size int64, payload *generationArtifactBuffer) error {
 	lstat, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -150,21 +163,33 @@ func verifyGenerationArtifactFile(path, digest string, size int64, payload *byte
 	if !info.Mode().IsRegular() || !os.SameFile(lstat, info) || info.Size() != size {
 		return errors.New("generation artifact file size is inconsistent")
 	}
-	hash := sha256.New()
-	var dest io.Writer = hash
+	checksum := sha256.New()
+	var dest io.Writer = checksum
+	remaining := size
 	if payload != nil {
+		if skip := min(payload.prefix.Size, size); skip > 0 {
+			if payload.prefix.Hash == nil {
+				return errors.New("missing artifact prefix hash")
+			}
+			// Verify the entire file through the same descriptor and digest,
+			// including any bytes that will not be sent again.
+			if _, err := io.CopyN(io.MultiWriter(checksum, payload.prefix.Hash), file, skip); err != nil {
+				return err
+			}
+			remaining -= skip
+		}
 		// Preallocate only after checking the actual file and bounding the
 		// size, so a corrupt size field cannot demand an arbitrary allocation.
-		if size > 0 && size <= plugins.MaxArtifactBytes {
-			payload.Grow(int(size))
+		if remaining > 0 && remaining <= plugins.MaxArtifactBytes {
+			payload.data.Grow(int(remaining))
 		}
-		dest = io.MultiWriter(hash, payload)
+		dest = io.MultiWriter(checksum, &payload.data)
 	}
-	written, err := io.Copy(dest, io.LimitReader(file, size+1))
+	written, err := io.Copy(dest, io.LimitReader(file, remaining+1))
 	if err != nil {
 		return err
 	}
-	if written != size || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), digest) {
+	if written != remaining || !strings.EqualFold(hex.EncodeToString(checksum.Sum(nil)), digest) {
 		return errors.New("generation artifact file digest is inconsistent")
 	}
 	return nil
@@ -184,7 +209,7 @@ func syncDirectory(path string) error {
 
 // A nil destination verifies an external runtime or dataset without retaining
 // its bytes. Inline payloads are already checked by validateGenerationArtifact.
-func (s *GormStore) verifyGenerationArtifact(row GenerationArtifactRow, externalPayload *bytes.Buffer) error {
+func (s *GormStore) verifyGenerationArtifact(row GenerationArtifactRow, externalPayload *generationArtifactBuffer) error {
 	if err := validateGenerationArtifact(row); err != nil {
 		return err
 	}
@@ -199,12 +224,24 @@ func (s *GormStore) verifyGenerationArtifact(row GenerationArtifactRow, external
 }
 
 func (s *GormStore) materializeGenerationArtifact(row GenerationArtifactRow) (GenerationArtifactRow, error) {
-	var payload bytes.Buffer
+	return s.materializeGenerationArtifactFrom(row, ArtifactPrefix{})
+}
+
+func (s *GormStore) materializeGenerationArtifactFrom(row GenerationArtifactRow, prefix ArtifactPrefix) (GenerationArtifactRow, error) {
+	payload := generationArtifactBuffer{prefix: prefix}
 	if err := s.verifyGenerationArtifact(row, &payload); err != nil {
 		return GenerationArtifactRow{}, err
 	}
 	if strings.TrimSpace(row.ExternalPath) != "" {
-		row.Payload = payload.Bytes()
+		row.Payload = payload.data.Bytes()
+	} else if skip := min(prefix.Size, row.SizeBytes); skip > 0 {
+		if prefix.Hash == nil {
+			return GenerationArtifactRow{}, errors.New("missing artifact prefix hash")
+		}
+		if _, err := prefix.Hash.Write(row.Payload[:skip]); err != nil {
+			return GenerationArtifactRow{}, err
+		}
+		row.Payload = bytes.Clone(row.Payload[skip:])
 	}
 	return row, nil
 }
