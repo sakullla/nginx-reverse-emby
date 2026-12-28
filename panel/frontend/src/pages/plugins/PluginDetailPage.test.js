@@ -278,6 +278,10 @@ async function openTab(wrapper, tabId) {
   return wrapper.get('[data-test="plugin-overview-panel"]')
 }
 
+function pluginDetails(wrapper) {
+  return wrapper.get('[data-test="plugin-details"]')
+}
+
 function firstScreenRoot(wrapper) {
   const clone = wrapper.element.cloneNode(true)
   clone.querySelectorAll('[data-test="plugin-deploy-modal"], [data-test="plugin-instance-config-modal"], .base-modal-stub, .delete-dialog-stub').forEach((node) => node.remove())
@@ -415,10 +419,10 @@ describe('PluginDetailPage', () => {
       mocks.fetchPluginDetail.mockResolvedValueOnce(fresh)
       await chooseMenuAction(wrapper, 'plugin-header-menu', 'refresh')
       await flushPromises()
-      expect(wrapper.get('.plugin-detail-summary').text()).toContain('v2.7.0')
+      expect(pluginDetails(wrapper).text()).toContain('v2.7.0')
       resolvePoll(makeDetail())
       await flushPromises()
-      expect(wrapper.get('.plugin-detail-summary').text()).toContain('v2.7.0')
+      expect(pluginDetails(wrapper).text()).toContain('v2.7.0')
     } finally {
       vi.useRealTimers()
     }
@@ -1904,9 +1908,62 @@ describe('PluginDetailPage', () => {
     expect(overview.findAll('section').map((section) => section.attributes('data-test'))).toEqual(['plugin-published-entries', 'plugin-instances'])
     expect(overview.text()).not.toContain('已可用')
     expect(overview.find('[data-test="plugin-target-state"]').exists()).toBe(false)
-    const details = overview.get('[data-test="plugin-instance-details"]')
+    const details = pluginDetails(wrapper)
     expect(details.element.open).toBeFalsy()
     expect(details.text()).toContain('waf-a')
+  })
+
+  it('keeps the version in the collapsed details and only the available update in the header', async () => {
+    const wrapper = await mountPage(publishedHTTPDetail({ available_update: { version: '1.1.0', source_id: 'official', source_kind: 'official' } }))
+    const header = wrapper.get('.page-header')
+    expect(header.text()).not.toContain('v1.0.0')
+    expect(header.get('[data-test="plugin-available-update"]').text()).toContain('v1.1.0')
+    expect(pluginDetails(wrapper).element.open).toBeFalsy()
+    expect(pluginDetails(wrapper).text()).toContain('插件版本v1.0.0')
+
+    const undeployed = await mountPage(undeployedDetail())
+    expect(undeployed.get('.page-header').text()).not.toContain('v1.0.0')
+    expect(pluginDetails(undeployed).text()).toBe('详细信息插件版本v1.0.0')
+  })
+
+  const dualFaces = [
+    { face_id: 'local-management', host_scope: 'control-plane' },
+    { face_id: 'agent-execution', host_scope: 'agent' }
+  ]
+
+  it.each([
+    ['with', ['ui.route', 'resource.group'], []],
+    ['without', [], ['开始部署']]
+  ])('states a dual-face plugin %s a management surface as undeployed only once', async (_, extensionPoints, deployButtons) => {
+    const base = undeployedDetail()
+    const wrapper = await mountPage({
+      ...base,
+      package: { ...base.package, manifest: { ...base.package.manifest, extension_points: extensionPoints } },
+      faces: dualFaces,
+      target_eligibility: { canonical_local_target_id: 'local', agent_targets_allowed: true }
+    })
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(wrapper.find('[data-test="plugin-instances"]').exists()).toBe(false)
+    expect(firstScreenText(wrapper).match(/还没部署|尚未部署/g)).toHaveLength(1)
+    expect(firstScreenButtons(wrapper).map((button) => button.text()).filter((text) => text.includes('部署'))).toEqual(deployButtons)
+  })
+
+  it.each([
+    ['repeats nothing when the header already says it', { current_lifecycle: 'degraded' }, 'degraded', '已降级', null],
+    ['names a face problem the header does not show', { current_lifecycle: 'active' }, 'degraded', '已部署', '管理面降级'],
+    ['names a face problem hidden behind an upgrade', { current_lifecycle: 'degraded', pending_kind: 'upgrade', pending_operation_id: 'op-upgrade' }, 'degraded', '正在升级', '管理面降级']
+  ])('compares the face state with the shown status: %s', async (_, plugin, currentState, status, faceState) => {
+    const base = makeDetail()
+    const wrapper = await mountPage({
+      ...base,
+      plugin: { ...base.plugin, ...plugin },
+      faces: dualFaces,
+      instances: [makeInstance({ current_state: currentState })]
+    })
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe(status)
+    const states = wrapper.findAll('[data-test="plugin-target-state"]')
+    expect(states.map((state) => state.text())).toEqual(faceState ? [faceState] : [])
+    if (faceState) expect(states[0].attributes('data-tone')).toBe('danger')
   })
 
   it('names the node of an entry when several nodes are involved', async () => {

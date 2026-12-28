@@ -895,7 +895,7 @@ describe('PluginDetailPage task-center production API projection', () => {
   })
 
   it('keeps a control-plane-only plugin on the local management face without a deployment action', async () => {
-    const wrapper = await mountDetail(productionDetail({
+    const localOnly = (overrides) => productionDetail({
       package: {
         ...productionDetail().package,
         manifest: httpBackendManifest({
@@ -903,9 +903,18 @@ describe('PluginDetailPage task-center production API projection', () => {
         })
       },
       faces: [{ face_id: 'local-management', host_scope: 'control-plane' }],
-      target_eligibility: { canonical_local_target_id: 'local-control', agent_targets_allowed: false }
-    }))
+      target_eligibility: { canonical_local_target_id: 'local-control', agent_targets_allowed: false },
+      ...overrides
+    })
 
+    const undeployed = await mountDetail(localOnly())
+    expect(undeployed.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(undeployed.find('[data-test="plugin-instances"]').exists()).toBe(false)
+    expect(undeployed.find('[data-test="plugin-tab-nodes"]').exists()).toBe(false)
+    expect(buttonByText(undeployed, '开始部署')).toBeFalsy()
+    expect(buttonByText(undeployed, '部署')).toBeFalsy()
+
+    const wrapper = await mountDetail(localOnly({ instances: [deployedInstance()] }))
     const localFace = wrapper.get('[data-test="plugin-face-local-management"]')
     expect(localFace.text()).toMatch(/本地管理面|管理面.*local/i)
     expect(wrapper.find('[data-test="plugin-face-agent-execution"]').exists()).toBe(false)

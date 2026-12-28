@@ -280,11 +280,41 @@ describe('PluginDeployModal target authority', () => {
     const domainInput = wrapper.get('[data-test="deployment-domain"]')
     await domainInput.trigger('blur')
     expect(wrapper.get('[data-test="deployment-host-error"]').text()).toContain('请填写一条有效的入口地址')
+    expect(wrapper.find('[data-test="plugin-deploy-disabled-reason"]').exists()).toBe(false)
+    expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
 
     await domainInput.setValue('media.example.com')
     expect(wrapper.find('[data-test="deployment-host-error"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="plugin-deploy-disabled-reason"]').exists()).toBe(false)
     expect(submitButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it('names a field problem once, at the field or in the footer', async () => {
+    const wrapper = mountModal({ declaresHTTPBackend: true })
+    await openModal(wrapper)
+    const footer = () => wrapper.find('[data-test="plugin-deploy-disabled-reason"]')
+
+    // An entry error does not hide that the node is still missing.
+    await wrapper.get('[data-test="deployment-domain"]').trigger('blur')
+    expect(wrapper.find('[data-test="deployment-host-error"]').exists()).toBe(true)
+    expect(footer().text()).toContain('请选择一个节点')
+
+    // The node picker reports its own error once touched.
+    wrapper.getComponent({ name: 'NodePicker' }).vm.$emit('update:modelValue', '')
+    await flushPromises()
+    expect(wrapper.get('[data-test="deployment-targets-error"]').text()).toContain('请选择一个节点')
+    expect(footer().exists()).toBe(false)
+
+    wrapper.getComponent({ name: 'NodePicker' }).vm.$emit('update:modelValue', 'edge-a')
+    await flushPromises()
+    expect(wrapper.find('[data-test="deployment-targets-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="deployment-host-error"]').exists()).toBe(true)
+    expect(footer().exists()).toBe(false)
+
+    // The reason that no field explains stays in the footer.
+    await wrapper.setProps({ canSubmit: false })
+    expect(footer().text()).not.toBe('')
+    wrapper.unmount()
   })
 
   it('shows inline FieldError on submit failure and enables preventClose while busy', async () => {

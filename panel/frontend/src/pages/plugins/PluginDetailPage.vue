@@ -121,6 +121,7 @@ const showsLifecycle = computed(() => !isUpgrading.value && (
   LIFECYCLES_BEFORE_TASK.has(currentLifecycle.value)
   || (currentLifecycle.value === 'disabled' && hasInstances.value)
 ))
+const headerState = computed(() => (showsLifecycle.value ? currentLifecycle.value : taskState.value))
 const statusLabel = computed(() => (showsLifecycle.value ? lifecycleLabel.value : taskStateLabel.value))
 const statusTone = computed(() => (showsLifecycle.value ? lifecycleTone.value : taskStateTone(taskState.value)))
 const isAlreadyEnabled = computed(() => (
@@ -280,15 +281,16 @@ const nodeScopeOptions = computed(() => [
 ])
 const showInstanceTabs = computed(() => instanceTabs.value.length > 1)
 
-// Deployment targets, one line per runtime face. The state is only named
-// while it is not simply working.
+// Deployment targets of the selected instance, one line per runtime face. The
+// state is only named while it is neither simply working nor what the header says.
 const READY_STATES = new Set(['active', 'ready'])
 const targetRows = computed(() => {
   const instance = selectedInstance.value
+  if (!instance) return []
   const state = localManagementState(instance)
-  const stateLabel = READY_STATES.has(state) || state === currentLifecycle.value ? '' : localManagementStateLabel(instance)
+  const stateLabel = READY_STATES.has(state) || state === headerState.value ? '' : localManagementStateLabel(instance)
   if (!hasDeclaredFaceProjection.value) {
-    return instance ? [{ id: 'targets', targets: targetSummary(instance), title: instanceTargetLabels(instance), stateLabel, tone: faceStateTone(state) }] : []
+    return [{ id: 'targets', targets: targetSummary(instance), title: instanceTargetLabels(instance), stateLabel, tone: faceStateTone(state) }]
   }
   const rows = []
   if (hasLocalManagementFace.value) {
@@ -304,22 +306,26 @@ const targetRows = computed(() => {
     rows.push({
       id: 'agent-execution',
       label: t('plugins.detail.agentExecutionFace'),
-      targets: instanceTargetIDs(instance).length ? targetSummary(instance) : t(instance ? 'plugins.detail.noAgentSelected' : 'plugins.detail.undeployed'),
-      title: instance ? instanceTargetLabels(instance) : undefined,
+      targets: instanceTargetIDs(instance).length ? targetSummary(instance) : t('plugins.detail.noAgentSelected'),
+      title: instanceTargetLabels(instance),
       stateLabel: hasLocalManagementFace.value ? '' : stateLabel,
       tone: faceStateTone(state)
     })
   }
   return rows
 })
-const instanceFacts = computed(() => {
+// The plugin version is known without any instance; the rest describes the
+// selected one.
+const detailFacts = computed(() => {
   const instance = selectedInstance.value
-  if (!instance) return []
   return [
-    [t('plugins.detail.factInstance'), instance.id],
-    [t('plugins.detail.factResourceGroup'), instanceGroupLabel(instance)],
-    [t('plugins.detail.factConfigVersion'), instance.config_version],
-    [t('plugins.detail.factBoundServices'), instance.bindings?.length]
+    [t('plugins.detail.factPluginVersion'), pluginVersion.value],
+    ...(instance ? [
+      [t('plugins.detail.factInstance'), instance.id],
+      [t('plugins.detail.factResourceGroup'), instanceGroupLabel(instance)],
+      [t('plugins.detail.factConfigVersion'), instance.config_version],
+      [t('plugins.detail.factBoundServices'), instance.bindings?.length]
+    ] : [])
   ].filter(([, value]) => value != null && value !== '' && value !== 0)
 })
 const instanceMenuItems = computed(() => [
@@ -1126,7 +1132,6 @@ async function retryAgent(status) {
         <template #meta>
           <div class="plugin-detail-summary">
             <span :data-tone="statusTone" data-test="plugin-task-status">{{ statusLabel }}</span>
-            <span v-if="pluginVersion">{{ pluginVersion }}</span>
             <span v-if="source.kind !== 'official'" class="is-unofficial">{{ sourceLabel }}</span>
             <RouterLink
               v-if="availableUpdate && availableUpdateHref && !isUpgrading"
@@ -1260,7 +1265,7 @@ async function retryAgent(status) {
             </ul>
           </section>
 
-          <section v-if="hasInstances || hasLocalManagementFace" class="plugin-section plugin-instances" data-test="plugin-instances">
+          <section v-if="hasInstances" class="plugin-section plugin-instances" data-test="plugin-instances">
             <div class="plugin-section-heading">
               <h2>{{ t('plugins.detail.targetsTitle') }}</h2>
               <BaseButton
@@ -1305,17 +1310,18 @@ async function retryAgent(status) {
                 <BaseActionMenu :items="instanceMenuItems" data-test="plugin-instance-menu" @select="startDeleteInstance" />
               </div>
             </div>
-            <details v-if="instanceFacts.length" class="plugin-disclosure" data-test="plugin-instance-details">
-              <summary>{{ t('plugins.detail.instanceDetails') }}</summary>
-              <dl>
-                <div v-for="[label, value] in instanceFacts" :key="label">
-                  <dt>{{ label }}</dt>
-                  <dd>{{ value }}</dd>
-                </div>
-              </dl>
-            </details>
             <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">{{ t('plugins.detail.readonlyInstance') }}</p>
           </section>
+
+          <details v-if="detailFacts.length" class="plugin-disclosure" data-test="plugin-details">
+            <summary>{{ t('plugins.detail.detailsTitle') }}</summary>
+            <dl>
+              <div v-for="[label, value] in detailFacts" :key="label">
+                <dt>{{ label }}</dt>
+                <dd>{{ value }}</dd>
+              </div>
+            </dl>
+          </details>
         </div>
 
         <section

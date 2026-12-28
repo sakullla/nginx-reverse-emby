@@ -266,26 +266,31 @@ const showBoundServicesPicker = computed(() => (
   && (servicesLoading.value || bindableServices.value.length > 0)
 ))
 
-const persistentBlocker = computed(() => {
-  if (!props.resourceGroups.length) return t('plugins.deploy.blockers.noResourceGroups')
-  if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
+// What keeps the form from being submitted, and the field it belongs to.
+const blocker = computed(() => {
+  if (!props.resourceGroups.length) return { field: 'resourceGroup', message: t('plugins.deploy.blockers.noResourceGroups') }
+  if (localTargetAuthorityBlocker.value) return { field: 'targets', message: localTargetAuthorityBlocker.value }
   if (isProcessSandboxPlugin.value && panelProcessSandboxUnavailable.value && declaresControlPlaneHostScope.value) {
-    return t('plugins.deploy.windowsLocalSandboxBlocker')
+    return { field: '', message: t('plugins.deploy.windowsLocalSandboxBlocker') }
   }
-  if (showingAgentExecutionFace.value && !usesCanonicalLocalTarget.value && noSelectableNodes.value) return t('plugins.deploy.blockers.noAgents')
+  if (showingAgentExecutionFace.value && !usesCanonicalLocalTarget.value && noSelectableNodes.value) {
+    return { field: 'targets', message: t('plugins.deploy.blockers.noAgents') }
+  }
   if (needsServiceOptions.value && !servicesLoading.value && documentHasEmptyServiceSelect(submitDocument.value)) {
-    return t('plugins.deploy.blockers.noServices')
+    return { field: '', message: t('plugins.deploy.blockers.noServices') }
   }
-  return ''
-})
-const submitBlocker = computed(() => {
-  if (persistentBlocker.value) return persistentBlocker.value
   if (showingAgentExecutionFace.value && !selectedTargets.value.length) {
-    return singleAgent.value ? t('plugins.deploy.blockers.chooseSingleNode') : t('plugins.deploy.blockers.chooseMultiNode')
+    return {
+      field: 'targets',
+      message: singleAgent.value ? t('plugins.deploy.blockers.chooseSingleNode') : t('plugins.deploy.blockers.chooseMultiNode')
+    }
   }
-  if (hasHTTPBackend.value && !buildFrontendURL(deployment.host, deployment.https)) return t('plugins.deploy.blockers.enterEntryUrl')
-  return ''
+  if (hasHTTPBackend.value && !buildFrontendURL(deployment.host, deployment.https)) {
+    return { field: 'host', message: t('plugins.deploy.blockers.enterEntryUrl') }
+  }
+  return { field: '', message: '' }
 })
+const submitBlocker = computed(() => blocker.value.message)
 const submitDisabled = computed(() => busy.value || (needsServiceOptions.value && servicesLoading.value) || !!submitBlocker.value || !props.canSubmit)
 const disabledReason = computed(() => {
   if (busy.value) return ''
@@ -293,10 +298,13 @@ const disabledReason = computed(() => {
   if (needsServiceOptions.value && servicesLoading.value) return t('plugins.deploy.blockers.loadingServices')
   return submitBlocker.value
 })
-// A reason already shown at its field is not repeated in the footer.
-const footerReason = computed(() => (
-  [resourceGroupError.value, targetsError.value, hostError.value].includes(disabledReason.value) ? '' : disabledReason.value
-))
+// A field that already shows its own error is not named again in the footer,
+// whatever the wording of the two messages.
+const footerReason = computed(() => {
+  const fieldErrors = { resourceGroup: resourceGroupError.value, targets: targetsError.value, host: hostError.value }
+  const shownAtField = disabledReason.value === submitBlocker.value && Boolean(fieldErrors[blocker.value.field])
+  return shownAtField ? '' : disabledReason.value
+})
 const resourceGroupError = computed(() => {
   if (!props.resourceGroups.length) return t('plugins.deploy.blockers.noResourceGroups')
   if (submitAttempted.value && !props.resourceGroups.some((group) => group.id === String(deployment.resourceGroupID || '').trim())) {
@@ -308,8 +316,10 @@ const resourceGroupError = computed(() => {
 const showsResourceGroup = computed(() => Boolean(resourceGroupError.value)
   || (props.resourceGroups.length > 1 && !lockedScope.value))
 const targetsError = computed(() => {
+  // The target field is not rendered on the local management face.
+  if (!showingAgentExecutionFace.value) return ''
   if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
-  if (!showingAgentExecutionFace.value || usesCanonicalLocalTarget.value) return ''
+  if (usesCanonicalLocalTarget.value) return ''
   if (noSelectableNodes.value) return t('plugins.deploy.blockers.noAgents')
   if ((targetsTouched.value || submitAttempted.value) && !selectedTargets.value.length) {
     return singleAgent.value ? t('plugins.deploy.blockers.chooseSingleNode') : t('plugins.deploy.blockers.chooseMultiNode')
