@@ -682,7 +682,11 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID, &policyCatalogView{allPending: true})
+	view := &policyCatalogView{allPending: true}
+	if runtimeFiltered && s.rootStore != nil {
+		view.official.sources = &s.rootStore.agentPackageSources
+	}
+	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID, view)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -690,7 +694,7 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	pluginGenerations, err := s.loadAgentPluginGenerations(ctx, resolvedAgentID, input.Platform)
+	pluginGenerations, err := s.loadAgentPluginGenerations(ctx, resolvedAgentID, input.Platform, &view.official)
 	if err != nil {
 		return Snapshot{}, err
 	}

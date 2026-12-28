@@ -70,7 +70,8 @@ func (v *Validator) VerifyHistoricalOfficialPackageIntegrity(root string, expect
 		}
 		validator.historicalOfficialSigner = &historicalOfficialSigner{keyID: expected.SignatureKeyID, key: key}
 	}
-	return validator.validatePackage(root, expected, validator.validateOfficialPackageV1Snapshot)
+	result, _, err := validator.validatePackage(root, expected, validator.validateOfficialPackageV1Snapshot)
+	return result, err
 }
 
 // WithOfficialMarketTrust strips custom signers from the base validator, then

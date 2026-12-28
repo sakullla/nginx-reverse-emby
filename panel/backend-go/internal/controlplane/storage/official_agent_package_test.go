@@ -59,6 +59,35 @@ func TestOfficialAgentRevisionRevalidatesPolicyAndPreservesIssuedArtifacts(t *te
 			if err != nil {
 				t.Fatalf("publish authorized revision: %v", err)
 			}
+			warm, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
+			if err != nil || len(warm.Snapshot.PluginPolicies)+len(warm.Snapshot.PluginGenerations) != 1 {
+				t.Fatalf("warm heartbeat: %v", err)
+			}
+			t.Run("unchanged heartbeats need no temporary copy", func(t *testing.T) {
+				// The lock is a regular file, so a new private snapshot cannot
+				// be created under it. This also tests the publication boundary.
+				for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+					t.Setenv(name, lockPath)
+				}
+				errs := make(chan error, 4)
+				for range cap(errs) {
+					go func() {
+						reply, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
+						if err == nil && len(reply.Snapshot.PluginPolicies)+len(reply.Snapshot.PluginGenerations) != 1 {
+							err = errors.New("unchanged projection disappeared")
+						}
+						errs <- err
+					}()
+				}
+				for range cap(errs) {
+					if err := <-errs; err != nil {
+						t.Errorf("repeated heartbeat: %v", err)
+					}
+				}
+				if _, _, err := store.BuildAgentRevisionPolicyArtifacts(t.Context(), "edge", snapshot.Revision, snapshot, now); err == nil {
+					t.Fatal("publication reused heartbeat evidence")
+				}
+			})
 			replacement, err := mldsa.GenerateKey(mldsa.MLDSA65())
 			if err != nil {
 				t.Fatal(err)
@@ -70,8 +99,8 @@ func TestOfficialAgentRevisionRevalidatesPolicyAndPreservesIssuedArtifacts(t *te
 				t.Fatalf("retired package remained in Agent projection: policies=%d, generations=%d, err=%v", len(newProjection.PluginPolicies), len(newProjection.PluginGenerations), err)
 			}
 			heartbeat, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
-			if err != nil || heartbeat.Snapshot.Revision != issued.Revision {
-				t.Fatalf("heartbeat lost the durable revision pointer: revision=%d, err=%v", heartbeat.Snapshot.Revision, err)
+			if err != nil || heartbeat.Snapshot.Revision != issued.Revision || len(heartbeat.Snapshot.PluginPolicies)+len(heartbeat.Snapshot.PluginGenerations) != 0 {
+				t.Fatalf("heartbeat retained a retired projection or lost the durable pointer: revision=%d, err=%v", heartbeat.Snapshot.Revision, err)
 			}
 			stale := snapshot
 			stale.Revision++
@@ -103,6 +132,49 @@ func TestOfficialAgentRevisionRevalidatesPolicyAndPreservesIssuedArtifacts(t *te
 			}
 		})
 	}
+}
+
+func TestHeartbeatRechecksStoredOfficialProjection(t *testing.T) {
+	store, lockPath, _ := setupOfficialAgentEntryFixture(t)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := writeAgentOfficialPolicy(t, lockPath, key)
+	artifact := seedOfficialAgentPackage(t, store, lock, key, pluginsdk.RuntimeRPCService, time.Now().UTC())
+	var pkg PluginPackageRow
+	if err := store.db.First(&pkg).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantSuccess bool) {
+		t.Helper()
+		reply, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
+		if (err == nil) != wantSuccess || wantSuccess && len(reply.Snapshot.PluginGenerations) != 1 {
+			t.Fatalf("heartbeat success=%t: generations=%d, err=%v", wantSuccess, len(reply.Snapshot.PluginGenerations), err)
+		}
+	}
+	check(true)
+	for _, change := range []struct {
+		row                       any
+		column, original, changed string
+	}{
+		{&pkg, "manifest_json", pkg.ManifestJSON, strings.Replace(pkg.ManifestJSON, "Official Agent fixture", "Changed Agent fixture", 1)},
+		{&pkg, "runtime_abi", pkg.RuntimeABI, "stale"},
+		{&artifact, "sha256", artifact.SHA256, strings.Repeat("b", 64)},
+	} {
+		if err := store.db.Model(change.row).Update(change.column, change.changed).Error; err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+		if err := store.db.Model(change.row).Update(change.column, change.original).Error; err != nil {
+			t.Fatal(err)
+		}
+		check(true)
+	}
+	if err := store.db.Where("plugin_id = ?", pkg.PluginID).Delete(&OfficialPackageVersionRow{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }
 
 func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *testing.T) {

@@ -52,6 +52,7 @@ type GormStore struct {
 	storeConfig              StoreConfig
 	pluginRuntimeSchemaReady atomic.Bool
 	knownTables              sync.Map
+	agentPackageSources      agentPackageSources
 	auditPruneRunning        atomic.Bool
 	auditPruneMu             sync.Mutex
 	auditPruneCancel         context.CancelFunc

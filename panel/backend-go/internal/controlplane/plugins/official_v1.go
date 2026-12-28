@@ -417,6 +417,7 @@ func (v *Validator) verifyOfficialPackageEnvelopeV1(root string, entry officialM
 func collectOfficialPackageFilesV1(root string, options ValidatorOptions) ([]officialFileRecordV1, packageStats, error) {
 	var records []officialFileRecordV1
 	var stats packageStats
+	buffer := make([]byte, 32<<10)
 	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -433,11 +434,10 @@ func collectOfficialPackageFilesV1(root string, options ValidatorOptions) ([]off
 		if err != nil || !info.Mode().IsRegular() || entry.Type()&fs.ModeSymlink != 0 {
 			return validationError("file_type", relative, errors.New("only regular non-symlink package files are allowed"))
 		}
-		data, err := readBoundedFile(name, options.MaxFileBytes)
+		digest, err := hashStableRegularFile(name, info, options.MaxFileBytes, buffer)
 		if err != nil {
 			return validationError("package_payload", relative, err)
 		}
-		digest := sha256.Sum256(data)
 		records = append(records, officialFileRecordV1{Path: relative, SHA256: hex.EncodeToString(digest[:]), Size: info.Size()})
 		stats.files++
 		stats.bytes += info.Size()

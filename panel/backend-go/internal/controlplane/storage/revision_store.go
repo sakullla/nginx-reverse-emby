@@ -136,13 +136,8 @@ func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoo
 	runtimeIdentities := make(map[string]revisionRuntimeArtifactIdentity)
 	runtimeGenerations := make(map[string]PluginGeneration)
 	for _, generation := range snapshot.PluginGenerations {
-		artifactID := strings.TrimSpace(generation.Artifact.ArtifactID)
-		identity := revisionRuntimeArtifactIdentity{
-			ArtifactID: artifactID, PackageIdentity: strings.TrimSpace(generation.Artifact.PackageIdentity),
-			PackageDigest: strings.ToLower(strings.TrimSpace(generation.PackageDigest)), RelativePath: generation.Artifact.RelativePath,
-			ArtifactDigest: strings.ToLower(strings.TrimSpace(generation.Artifact.SHA256)), SizeBytes: generation.Artifact.SizeBytes,
-			SignerKeyID: generation.Artifact.SignerKeyID, SignerFingerprint: strings.ToLower(strings.TrimSpace(generation.Artifact.SignerFingerprint)),
-		}
+		identity := runtimeArtifactIdentity(generation)
+		artifactID := identity.ArtifactID
 		if artifactID == "" || identity.PackageIdentity == "" || identity.RelativePath == "" || identity.SizeBytes <= 0 ||
 			!validSHA256(identity.PackageDigest) || !validSHA256(identity.ArtifactDigest) || !validSHA256(identity.SignerFingerprint) {
 			return nil, nil, fmt.Errorf("plugin runtime artifact %q has incomplete snapshot identity", artifactID)
@@ -498,8 +493,16 @@ func (s *GormStore) verifyRevisionPolicyArtifactRefs(tx *gorm.DB, revision Agent
 			}
 		}
 	}
+	runtimeIdentities := make(map[string]revisionRuntimeArtifactIdentity)
 	for _, generation := range snapshot.PluginGenerations {
 		identity := runtimeArtifactIdentity(generation)
+		if previous, found := runtimeIdentities[identity.ArtifactID]; found {
+			if previous != identity {
+				return false, fmt.Errorf("plugin runtime artifact %q has conflicting revision identities", identity.ArtifactID)
+			}
+			continue
+		}
+		runtimeIdentities[identity.ArtifactID] = identity
 		var ref AgentRevisionArtifactRow
 		if err := tx.Where("agent_id = ? AND revision = ? AND role = ?", revision.AgentID, revision.Revision, revisionRuntimeArtifactRole(identity.ArtifactID)).First(&ref).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -517,10 +520,7 @@ func (s *GormStore) verifyRevisionPolicyArtifactRefs(tx *gorm.DB, revision Agent
 		if blob.Kind != revisionRuntimeArtifactKind || !strings.EqualFold(blob.SHA256, identity.ArtifactDigest) || blob.SizeBytes != identity.SizeBytes {
 			return false, fmt.Errorf("revision plugin runtime artifact %q identity is inconsistent", identity.ArtifactID)
 		}
-		if err := validateGenerationArtifact(blob); err != nil {
-			return false, err
-		}
-		if _, err := s.materializeGenerationArtifact(blob); err != nil {
+		if err := s.verifyGenerationArtifact(blob, nil); err != nil {
 			return false, err
 		}
 	}
@@ -529,7 +529,7 @@ func (s *GormStore) verifyRevisionPolicyArtifactRefs(tx *gorm.DB, revision Agent
 
 // ResolveAgentRevisionPolicyArtifact authorizes an artifact solely from an
 // immutable issued revision and its snapshot digest, never from the live
-// plugin catalog.
+// plugin catalog. On success the caller owns the returned payload.
 func (s *GormStore) ResolveAgentRevisionPolicyArtifact(ctx context.Context, agentID string, revision int64, snapshotDigest, artifactID string) (GenerationArtifactRow, bool, error) {
 	agentID, snapshotDigest, artifactID = strings.TrimSpace(agentID), strings.ToLower(strings.TrimSpace(snapshotDigest)), strings.TrimSpace(artifactID)
 	if agentID == "" || revision <= 0 || len(snapshotDigest) != sha256.Size*2 || artifactID == "" {
@@ -592,9 +592,6 @@ func (s *GormStore) ResolveAgentRevisionPolicyArtifact(ctx context.Context, agen
 	}
 	if blob.Kind != kind || !strings.EqualFold(blob.SHA256, digest) || blob.SizeBytes != sizeBytes {
 		return GenerationArtifactRow{}, false, fmt.Errorf("revision plugin artifact identity is inconsistent")
-	}
-	if err := validateGenerationArtifact(blob); err != nil {
-		return GenerationArtifactRow{}, false, err
 	}
 	materialized, err := s.materializeGenerationArtifact(blob)
 	if err != nil {

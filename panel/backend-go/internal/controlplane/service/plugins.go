@@ -152,8 +152,8 @@ type PluginArtifactDetail struct {
 	GOARCH string `json:"goarch,omitempty"`
 }
 
-// AgentPluginArtifact is a revision-bound immutable artifact. Payload comes
-// from the revision ledger rather than the mutable package cache.
+// AgentPluginArtifact is a revision-bound immutable artifact. Each request
+// owns its payload from the revision ledger for the entire transfer.
 type AgentPluginArtifact struct {
 	Payload   []byte
 	SHA256    string
@@ -781,7 +781,7 @@ func (s *PluginService) ResolveAgentPluginArtifact(ctx context.Context, agentID 
 	if !found {
 		return AgentPluginArtifact{}, ErrPluginArtifactUnavailable
 	}
-	return AgentPluginArtifact{Payload: append([]byte(nil), artifact.Payload...), SHA256: strings.ToLower(artifact.SHA256), SizeBytes: artifact.SizeBytes}, nil
+	return AgentPluginArtifact{Payload: artifact.Payload, SHA256: strings.ToLower(artifact.SHA256), SizeBytes: artifact.SizeBytes}, nil
 }
 
 func (s *PluginService) InstallMutation(ctx context.Context, request PluginInstallRequest) (PluginSummary, error) {

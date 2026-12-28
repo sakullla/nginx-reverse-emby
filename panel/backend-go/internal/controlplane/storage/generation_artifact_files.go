@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"gorm.io/gorm"
 )
 
@@ -91,7 +92,7 @@ func writeGenerationArtifactFile(dataRoot, digest string, payload []byte) (strin
 		return "", err
 	}
 	directory = filepath.Dir(path)
-	if err := validateGenerationArtifactFile(path, digest, int64(len(payload))); err == nil {
+	if err := verifyGenerationArtifactFile(path, digest, int64(len(payload)), nil); err == nil {
 		return relative, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
@@ -118,7 +119,7 @@ func writeGenerationArtifactFile(dataRoot, digest string, payload []byte) (strin
 		return "", err
 	}
 	if err := os.Rename(temporaryPath, path); err != nil {
-		if validationErr := validateGenerationArtifactFile(path, digest, int64(len(payload))); validationErr == nil {
+		if validationErr := verifyGenerationArtifactFile(path, digest, int64(len(payload)), nil); validationErr == nil {
 			return relative, nil
 		}
 		return "", err
@@ -129,7 +130,7 @@ func writeGenerationArtifactFile(dataRoot, digest string, payload []byte) (strin
 	return relative, nil
 }
 
-func validateGenerationArtifactFile(path, digest string, size int64) error {
+func verifyGenerationArtifactFile(path, digest string, size int64, payload *bytes.Buffer) error {
 	lstat, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -146,11 +147,20 @@ func validateGenerationArtifactFile(path, digest string, size int64) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() != size {
+	if !info.Mode().IsRegular() || !os.SameFile(lstat, info) || info.Size() != size {
 		return errors.New("generation artifact file size is inconsistent")
 	}
 	hash := sha256.New()
-	written, err := io.Copy(hash, io.LimitReader(file, size+1))
+	var dest io.Writer = hash
+	if payload != nil {
+		// Preallocate only after checking the actual file and bounding the
+		// size, so a corrupt size field cannot demand an arbitrary allocation.
+		if size > 0 && size <= plugins.MaxArtifactBytes {
+			payload.Grow(int(size))
+		}
+		dest = io.MultiWriter(hash, payload)
+	}
+	written, err := io.Copy(dest, io.LimitReader(file, size+1))
 	if err != nil {
 		return err
 	}
@@ -172,40 +182,30 @@ func syncDirectory(path string) error {
 	return directory.Sync()
 }
 
-func (s *GormStore) materializeGenerationArtifact(row GenerationArtifactRow) (GenerationArtifactRow, error) {
+// A nil destination verifies an external runtime or dataset without retaining
+// its bytes. Inline payloads are already checked by validateGenerationArtifact.
+func (s *GormStore) verifyGenerationArtifact(row GenerationArtifactRow, externalPayload *bytes.Buffer) error {
 	if err := validateGenerationArtifact(row); err != nil {
-		return GenerationArtifactRow{}, err
+		return err
 	}
 	if strings.TrimSpace(row.ExternalPath) == "" {
-		return row, nil
+		return nil
 	}
 	path, err := generationArtifactFilePath(s.dataRoot, row.ExternalPath, row.SHA256)
 	if err != nil {
-		return GenerationArtifactRow{}, err
+		return err
 	}
-	lstat, err := os.Lstat(path)
-	if err != nil {
-		return GenerationArtifactRow{}, err
-	}
-	if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() {
-		return GenerationArtifactRow{}, errors.New("generation artifact external file must be a regular non-symlink")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return GenerationArtifactRow{}, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != row.SizeBytes {
-		return GenerationArtifactRow{}, errors.New("generation artifact external file size is inconsistent")
-	}
-	hash := sha256.New()
+	return verifyGenerationArtifactFile(path, row.SHA256, row.SizeBytes, externalPayload)
+}
+
+func (s *GormStore) materializeGenerationArtifact(row GenerationArtifactRow) (GenerationArtifactRow, error) {
 	var payload bytes.Buffer
-	written, err := io.Copy(io.MultiWriter(hash, &payload), io.LimitReader(file, row.SizeBytes+1))
-	if err != nil || written != row.SizeBytes || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), row.SHA256) {
-		return GenerationArtifactRow{}, errors.New("generation artifact external file digest is inconsistent")
+	if err := s.verifyGenerationArtifact(row, &payload); err != nil {
+		return GenerationArtifactRow{}, err
 	}
-	row.Payload = payload.Bytes()
+	if strings.TrimSpace(row.ExternalPath) != "" {
+		row.Payload = payload.Bytes()
+	}
 	return row, nil
 }
 

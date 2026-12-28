@@ -483,6 +483,61 @@ func TestValidatePackageRejectsIndependentSecurityFailures(t *testing.T) {
 	}
 }
 
+func TestPackageSourceChecksContentAndIdentity(t *testing.T) {
+	root := newSignedWASMPackage(t, "")
+	_, source, err := newOwnerValidator().ValidatePackageWithSource(root, PackageExpectation{})
+	if err != nil || !source.Matches(root) || source.Matches(t.TempDir()) {
+		t.Fatalf("verified source does not bind its original tree: %v", err)
+	}
+	for _, path := range []string{PackageManifestFile, PackageSignatureFile, "artifacts/policy.wasm"} {
+		name := filepath.Join(root, path)
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			data[len(data)-1] ^= 1
+			if err := os.WriteFile(name, data, info.Mode()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(name, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			if source.Matches(root) != (i == 1) {
+				t.Fatalf("source check did not distinguish same-size edits to %s from restoration", path)
+			}
+		}
+	}
+	extra := filepath.Join(root, "extra")
+	if err := os.Mkdir(extra, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if source.Matches(root) {
+		t.Fatal("unexpected directory accepted")
+	}
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(root, PackageManifestFile)
+	replaced := filepath.Join(t.TempDir(), "manifest")
+	if err := os.Rename(original, replaced); err != nil {
+		t.Fatal(err)
+	}
+	if source.Matches(root) {
+		t.Fatal("missing manifest accepted")
+	}
+	if err := os.Link(filepath.Join(root, ConfigSchemaFile), original); err != nil {
+		t.Fatal(err)
+	}
+	if source.Matches(root) {
+		t.Fatal("replaced manifest accepted")
+	}
+}
+
 func newSignedWASMPackage(t *testing.T, extraManifest string) string {
 	t.Helper()
 	root := t.TempDir()

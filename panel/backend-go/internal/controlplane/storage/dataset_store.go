@@ -209,7 +209,7 @@ func (s *GormStore) ResolveLocalDatasetArtifact(ctx context.Context, entry Datas
 	if json.Unmarshal([]byte(row.VersionJSON), &version) != nil || version != entry.Version || entry.Artifact.Kind != DatasetArtifactKind || entry.Artifact.ID != row.ArtifactID || entry.Artifact.SHA256 != row.ArtifactSHA256 || entry.Artifact.SizeBytes != row.ArtifactSizeBytes {
 		return "", errors.New("embedded dataset differs from prepared version")
 	}
-	if _, err := s.materializeGenerationArtifact(datasetArtifactRow(row)); err != nil {
+	if err := s.verifyGenerationArtifact(datasetArtifactRow(row), nil); err != nil {
 		return "", err
 	}
 	return generationArtifactFilePath(s.dataRoot, row.ArtifactPath, row.ArtifactSHA256)

@@ -52,7 +52,9 @@ func (d Dependencies) handleAgentPluginArtifact(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusInternalServerError, errorPayload("plugin artifact integrity check failed"))
 		return
 	}
-	verified := append([]byte(nil), artifact.Payload...)
+	// The service returns a request-owned buffer. Verify and serve those
+	// exact bytes, including for range retries on slow connections.
+	verified := artifact.Payload
 	digest := sha256.Sum256(verified)
 	if int64(len(verified)) != artifact.SizeBytes || !strings.EqualFold(hex.EncodeToString(digest[:]), artifact.SHA256) {
 		writeJSON(w, http.StatusInternalServerError, errorPayload("plugin artifact integrity check failed"))

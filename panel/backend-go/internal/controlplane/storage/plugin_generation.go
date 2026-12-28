@@ -50,25 +50,24 @@ type PluginGenerationReport struct {
 // loads call the transaction-scoped helper so the whole graph is coherent.
 func (s *GormStore) LoadAgentPluginGenerations(ctx context.Context, agentID, platform string) ([]PluginGeneration, error) {
 	if s.transactionScoped {
-		return s.loadAgentPluginGenerations(ctx, agentID, platform)
+		return s.loadAgentPluginGenerations(ctx, agentID, platform, &officialAgentPackageVerifier{})
 	}
 	var generations []PluginGeneration
 	err := s.readSnapshotTransaction(ctx, func(scoped *GormStore) error {
 		var err error
-		generations, err = scoped.loadAgentPluginGenerations(ctx, agentID, platform)
+		generations, err = scoped.loadAgentPluginGenerations(ctx, agentID, platform, &officialAgentPackageVerifier{})
 		return err
 	})
 	return generations, err
 }
 
-func (s *GormStore) loadAgentPluginGenerations(ctx context.Context, agentID, platform string) ([]PluginGeneration, error) {
+func (s *GormStore) loadAgentPluginGenerations(ctx context.Context, agentID, platform string, official *officialAgentPackageVerifier) ([]PluginGeneration, error) {
 	agentID = s.resolveAgentID(agentID)
 	var installed []InstalledPluginRow
 	if err := s.db.WithContext(ctx).Where("desired_lifecycle = ?", "enabled").Order("plugin_id").Find(&installed).Error; err != nil {
 		return nil, err
 	}
 	result := make([]PluginGeneration, 0)
-	var official officialAgentPackageVerifier
 	for _, plugin := range installed {
 		var instances []PluginInstanceRow
 		if err := s.db.WithContext(ctx).Where("plugin_id = ? AND desired_enabled = ?", plugin.PluginID, true).Order("id").Find(&instances).Error; err != nil {

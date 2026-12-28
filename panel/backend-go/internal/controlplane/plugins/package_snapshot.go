@@ -14,10 +14,16 @@ import (
 type packageSnapshot struct {
 	temporaryRoot string
 	packageRoot   string
-	sourceRoot    string
-	rootInfo      os.FileInfo
-	entries       map[string]snapshotEntry
-	options       ValidatorOptions
+	PackageSource
+}
+
+// PackageSource holds only the file identities and digests observed while
+// validating a private snapshot. It does not retain payloads or open files.
+type PackageSource struct {
+	sourceRoot   string
+	rootInfo     os.FileInfo
+	entries      map[string]snapshotEntry
+	maxFileBytes int64
 }
 
 type snapshotEntry struct {
@@ -43,10 +49,12 @@ func createPackageSnapshot(root string, options ValidatorOptions) (result packag
 	snapshot := packageSnapshot{
 		temporaryRoot: temporaryRoot,
 		packageRoot:   filepath.Join(temporaryRoot, "package"),
-		sourceRoot:    sourceRoot,
-		rootInfo:      rootInfo,
-		entries:       make(map[string]snapshotEntry),
-		options:       options,
+		PackageSource: PackageSource{
+			sourceRoot:   sourceRoot,
+			rootInfo:     rootInfo,
+			entries:      make(map[string]snapshotEntry),
+			maxFileBytes: options.MaxFileBytes,
+		},
 	}
 	cleanup := true
 	defer func() {
@@ -194,7 +202,17 @@ func copyStableRegularFile(source, destination string, expected os.FileInfo) ([s
 	return digest, nil
 }
 
-func (snapshot packageSnapshot) verifySource() error {
+// PathCount includes directories so callers can bound retained metadata.
+func (snapshot PackageSource) PathCount() int { return len(snapshot.entries) }
+
+// Matches re-reads every file, including the manifest and signature. The
+// caller must independently bind the original verification to current trust.
+func (snapshot PackageSource) Matches(root string) bool {
+	resolved, err := resolvePackageRoot(root)
+	return err == nil && snapshot.sourceRoot == resolved && snapshot.verifySource() == nil
+}
+
+func (snapshot PackageSource) verifySource() error {
 	rootInfo, err := os.Lstat(snapshot.sourceRoot)
 	if err != nil || rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() || !os.SameFile(snapshot.rootInfo, rootInfo) {
 		if err == nil {
@@ -203,6 +221,7 @@ func (snapshot packageSnapshot) verifySource() error {
 		return validationError("snapshot_changed", ".", err)
 	}
 	seen := make(map[string]struct{}, len(snapshot.entries))
+	buffer := make([]byte, 32<<10)
 	err = filepath.WalkDir(snapshot.sourceRoot, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -221,7 +240,7 @@ func (snapshot packageSnapshot) verifySource() error {
 			return validationError("snapshot_changed", canonical, err)
 		}
 		info, err := os.Lstat(current)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() != expected.isDir || !os.SameFile(expected.info, info) {
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || info.Mode() != expected.info.Mode() || !os.SameFile(expected.info, info) {
 			if err == nil {
 				err = errors.New("package entry identity changed during validation")
 			}
@@ -230,7 +249,7 @@ func (snapshot packageSnapshot) verifySource() error {
 		if expected.isDir {
 			return nil
 		}
-		digest, err := hashStableRegularFile(current, expected.info, snapshot.options.MaxFileBytes)
+		digest, err := hashStableRegularFile(current, expected.info, snapshot.maxFileBytes, buffer)
 		if err != nil || info.Size() != expected.size || digest != expected.digest {
 			if err == nil {
 				err = errors.New("package file content changed during validation")
@@ -255,8 +274,11 @@ func (snapshot packageSnapshot) verifySource() error {
 	return nil
 }
 
-func hashStableRegularFile(name string, expected os.FileInfo, limit int64) ([sha256.Size]byte, error) {
+func hashStableRegularFile(name string, expected os.FileInfo, limit int64, buffer []byte) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
+	if expected.Size() > limit {
+		return digest, errFileTooLarge
+	}
 	file, err := os.Open(name)
 	if err != nil {
 		return digest, err
@@ -274,14 +296,21 @@ func hashStableRegularFile(name string, expected os.FileInfo, limit int64) ([sha
 		return digest, errors.New("source file identity changed during verification")
 	}
 	hash := sha256.New()
-	written, err := io.Copy(hash, io.LimitReader(file, limit+1))
+	written, err := io.CopyBuffer(hash, io.LimitReader(file, expected.Size()+1), buffer)
 	if err != nil {
 		return digest, err
 	}
 	after, err := file.Stat()
-	if err != nil || written != expected.Size() || !os.SameFile(expected, after) || !after.ModTime().Equal(expected.ModTime()) {
+	if err != nil || written != expected.Size() || !os.SameFile(expected, after) || after.Size() != expected.Size() || after.Mode() != expected.Mode() || !after.ModTime().Equal(expected.ModTime()) {
 		if err == nil {
 			err = errors.New("source file changed during verification")
+		}
+		return digest, err
+	}
+	final, err := os.Lstat(name)
+	if err != nil || final.Mode()&os.ModeSymlink != 0 || !os.SameFile(after, final) {
+		if err == nil {
+			err = errors.New("source file identity changed during verification")
 		}
 		return digest, err
 	}

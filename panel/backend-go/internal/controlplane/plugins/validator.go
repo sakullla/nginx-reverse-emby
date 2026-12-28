@@ -270,31 +270,39 @@ func DefaultTrustedSigners() map[string]ed25519.PublicKey {
 }
 
 func (v *Validator) ValidatePackage(root string, expected PackageExpectation) (ValidatedPackage, error) {
+	result, _, err := v.ValidatePackageWithSource(root, expected)
+	return result, err
+}
+
+// ValidatePackageWithSource also returns the source evidence from the same
+// private snapshot. A second walk after validation could record different bytes.
+func (v *Validator) ValidatePackageWithSource(root string, expected PackageExpectation) (ValidatedPackage, PackageSource, error) {
 	return v.validatePackage(root, expected, v.validatePackageSnapshot)
 }
 
-func (v *Validator) validatePackage(root string, expected PackageExpectation, validateSnapshot func(string, string, PackageExpectation) (ValidatedPackage, error)) (result ValidatedPackage, resultErr error) {
+func (v *Validator) validatePackage(root string, expected PackageExpectation, validateSnapshot func(string, string, PackageExpectation) (ValidatedPackage, error)) (result ValidatedPackage, source PackageSource, resultErr error) {
 	snapshot, err := createPackageSnapshot(root, v.options)
 	if err != nil {
-		return ValidatedPackage{}, err
+		return ValidatedPackage{}, PackageSource{}, err
 	}
 	defer func() {
 		if err := os.RemoveAll(snapshot.temporaryRoot); err != nil {
 			result = ValidatedPackage{}
+			source = PackageSource{}
 			resultErr = errors.Join(resultErr, validationError("snapshot_cleanup", ".", err))
 		}
 	}()
 	v.runSnapshotHook("copied", snapshot.sourceRoot, snapshot.packageRoot)
 	result, resultErr = validateSnapshot(snapshot.packageRoot, snapshot.sourceRoot, expected)
 	if resultErr != nil {
-		return ValidatedPackage{}, resultErr
+		return ValidatedPackage{}, PackageSource{}, resultErr
 	}
 	v.runSnapshotHook("validated", snapshot.sourceRoot, snapshot.packageRoot)
 	if err := snapshot.verifySource(); err != nil {
-		return ValidatedPackage{}, err
+		return ValidatedPackage{}, PackageSource{}, err
 	}
 	result.Root = snapshot.sourceRoot
-	return result, nil
+	return result, snapshot.PackageSource, nil
 }
 
 // ValidateDirectPlugin validates a repository whose root is one plugin

@@ -116,6 +116,38 @@ func TestRuntimeRevisionArtifactUsesExternalContentAddressedFile(t *testing.T) {
 	if err != nil || !found || string(resolved.Payload) != string(payload) {
 		t.Fatalf("resolve external runtime artifact = found %t, payload %q, %v", found, resolved.Payload, err)
 	}
+	retry, found, err := store.ResolveAgentRevisionPolicyArtifact(t.Context(), "edge-a", revision, snapshotDigest, artifactRow.ID)
+	if err != nil || !found {
+		t.Fatalf("retry external runtime artifact: %v, %v", found, err)
+	}
+	resolved.Payload[0] ^= 1
+	if string(retry.Payload) != string(payload) {
+		t.Fatal("concurrent downloads share mutable payload bytes")
+	}
+
+	// Multiple instances may share the exact same issued binary. A matching
+	// artifact ID alone is insufficient to merge their verification.
+	issued := AgentRevisionRow{AgentID: "edge-a", Revision: revision}
+	other := generation
+	other.InstanceID = "instance-2"
+	shared := Snapshot{Revision: revision, PluginGenerations: []PluginGeneration{generation, other}}
+	if complete, err := store.verifyRevisionPolicyArtifactRefs(store.db, issued, shared); err != nil || !complete {
+		t.Fatalf("verify shared artifact: %v, %v", complete, err)
+	}
+	shared.PluginGenerations[1].Artifact.SignerFingerprint = strings.Repeat("e", 64)
+	if _, err := store.verifyRevisionPolicyArtifactRefs(store.db, issued, shared); err == nil {
+		t.Fatal("conflicting artifact identities were merged")
+	}
+	payload[len(payload)-1] ^= 1
+	if err := os.WriteFile(externalPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureAgentHeartbeatRevision(t.Context(), "edge-a", snapshot, snapshotPayload, snapshotDigest, time.Now().UTC()); err == nil {
+		t.Fatal("heartbeat accepted a modified external runtime artifact")
+	}
+	if _, _, err := store.ResolveAgentRevisionPolicyArtifact(t.Context(), "edge-a", revision, snapshotDigest, artifactRow.ID); err == nil {
+		t.Fatal("download accepted a modified external runtime artifact")
+	}
 }
 
 func TestExternalizeRuntimeArtifactsMigratesLegacyBlobAndPrunesOrphan(t *testing.T) {

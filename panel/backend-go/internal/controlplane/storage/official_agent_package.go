@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,17 +10,58 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/marketplace"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"gorm.io/gorm"
 )
 
+// Only runtime projections may reuse source evidence. New publications and
+// intent checks still validate their own private copies. Keep the metadata
+// bounded even when the catalog has many versions or very large trees.
+type agentPackageSources struct {
+	mu      sync.Mutex
+	entries map[agentPackageKey]plugins.PackageSource
+}
+
+type agentPackageKey struct {
+	policy, id, version, digest, signer string
+	manifest                            [sha256.Size]byte
+}
+
+func (c *agentPackageSources) matches(key agentPackageKey, root string) bool {
+	c.mu.Lock()
+	source, ok := c.entries[key]
+	c.mu.Unlock()
+	// Do not serialize the file reads of independent heartbeats.
+	return ok && source.Matches(root)
+}
+
+func (c *agentPackageSources) remember(key agentPackageKey, source plugins.PackageSource) {
+	if source.PathCount() == 0 || source.PathCount() > 256 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[agentPackageKey]plugins.PackageSource)
+	}
+	if _, ok := c.entries[key]; !ok && len(c.entries) >= 32 {
+		for old := range c.entries {
+			delete(c.entries, old)
+			break
+		}
+	}
+	c.entries[key] = source
+}
+
 // Official trust is read again at publication. Within each projection or
 // publication pass, reuse one policy and one validated copy of each package.
 type officialAgentPackageVerifier struct {
 	validator *plugins.Validator
 	results   map[PluginPackageRow]error
+	sources   *agentPackageSources
 }
 
 func (v *officialAgentPackageVerifier) verify(ctx context.Context, db *gorm.DB, dataRoot string, pkg PluginPackageRow) error {
@@ -72,17 +114,33 @@ func (v *officialAgentPackageVerifier) verifyPackage(db *gorm.DB, dataRoot strin
 	if err := marketplace.ValidateCachePath(filepath.Join(dataRoot, "plugins", "packages"), pkg.CachePath, pkg.Digest, pkg.SignatureFingerprint); err != nil {
 		return err
 	}
-	verified, err := v.validator.ValidatePackage(pkg.CachePath, plugins.PackageExpectation{
-		ID: pkg.PluginID, Version: pkg.Version, SHA256: pkg.Digest, SignatureKeyID: pkg.SignatureKeyID,
-	})
-	if err != nil {
-		return err
-	}
 	var manifest plugins.Manifest
-	if err := json.Unmarshal([]byte(pkg.ManifestJSON), &manifest); err != nil || !reflect.DeepEqual(manifest, verified.Manifest) {
+	if err := json.Unmarshal([]byte(pkg.ManifestJSON), &manifest); err != nil {
 		return errors.New("official package manifest differs from the verified cache")
 	}
-	projected, artifacts, err := ProjectPluginPackage(pkg, verified.Manifest)
+	// The exact stored manifest was compared to the signed manifest on the
+	// initial pass. Never reuse a verdict for changed bytes, policy or signer.
+	var key agentPackageKey
+	var source plugins.PackageSource
+	if v.sources != nil {
+		key = agentPackageKey{
+			policy: v.validator.OfficialPolicyID(), id: pkg.PluginID, version: pkg.Version,
+			digest: pkg.Digest, signer: pkg.SignatureKeyID, manifest: sha256.Sum256([]byte(pkg.ManifestJSON)),
+		}
+	}
+	if v.sources == nil || !v.sources.matches(key, pkg.CachePath) {
+		verified, observed, err := v.validator.ValidatePackageWithSource(pkg.CachePath, plugins.PackageExpectation{
+			ID: pkg.PluginID, Version: pkg.Version, SHA256: pkg.Digest, SignatureKeyID: pkg.SignatureKeyID,
+		})
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(manifest, verified.Manifest) {
+			return errors.New("official package manifest differs from the verified cache")
+		}
+		source = observed
+	}
+	projected, artifacts, err := ProjectPluginPackage(pkg, manifest)
 	if err != nil {
 		return err
 	}
@@ -98,6 +156,9 @@ func (v *officialAgentPackageVerifier) verifyPackage(db *gorm.DB, dataRoot strin
 	slices.SortFunc(artifacts, func(a, b PluginArtifactRow) int { return strings.Compare(a.Path, b.Path) })
 	if !samePluginArtifactRows(storedArtifacts, artifacts) {
 		return errors.New("official package artifact projection differs from the verified cache")
+	}
+	if v.sources != nil {
+		v.sources.remember(key, source)
 	}
 	return nil
 }
