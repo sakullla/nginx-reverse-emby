@@ -67,6 +67,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatBytes, formatTrafficPeriod } from '../../utils/trafficStats.js'
+import { computeNiceByteAxis } from './trafficTrendHelpers.mjs'
 import { useI18n } from '../../i18n'
 import EmptyState from '../base/EmptyState.vue'
 
@@ -337,6 +338,12 @@ function formatChartBytes(value) {
   }
 }
 
+function formatAxisBytes(value) {
+  const formatted = formatChartBytes(value)
+  if (!formatted) return ''
+  return formatted.replace(/(\.\d*?[1-9])0+(?=\s)|\.0+(?=\s)/, '$1')
+}
+
 function bucketKey(point) {
   return String(point?.bucket_start || '')
 }
@@ -469,31 +476,43 @@ const dataRows = computed(() => labelSourcePoints.value.map((point, index) => ({
 const tickIndices = computed(() => {
   const last = labels.value.length - 1
   if (last <= 0) return new Set([0])
-  const room = Math.max(1, (observedWidth.value || 620) - 98)
+  const narrow = observedWidth.value > 0 && observedWidth.value < 430
+  const room = Math.max(1, (observedWidth.value || 620) - (narrow ? 86 : 98))
   const spacing = props.granularity === 'hour' ? 48 : 60
   const stride = Math.ceil(spacing * last / room)
   const intervals = Math.max(1, Math.floor(last / stride))
   return new Set(Array.from({ length: intervals + 1 }, (_, i) => Math.round(i * last / intervals)))
 })
 
+const maxSeriesValue = computed(() => {
+  let max = 0
+  for (const item of series.value) {
+    for (const raw of item.data || []) {
+      const value = Number(raw)
+      if (Number.isFinite(value) && value > max) max = value
+    }
+  }
+  return max
+})
+
 // `token` is the theme chart colour token. Outside a themed document (no
 // computed value) the token reference itself is used, so no colour is hard-coded.
 const seriesStyles = {
-  '用量': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
-  Usage: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
-  '服务': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
-  Services: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  '用量': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
+  Usage: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
+  '服务': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
+  Services: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
   RX: { token: '--color-chart-2', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
   TX: { token: '--color-chart-3', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
-  '上期': { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
-  Previous: { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
+  '上期': { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.1 },
+  Previous: { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.1 },
   '日均预算': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
   'Daily Budget': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
   '月额度': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
   'Monthly Quota': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  HTTP: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
-  L4: { token: '--color-chart-2', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
-  Relay: { token: '--color-chart-3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 }
+  HTTP: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.14 },
+  L4: { token: '--color-chart-2', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.14 },
+  Relay: { token: '--color-chart-3', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.14 }
 }
 
 const fallbackSeriesStyle = { token: '--color-text-muted', width: 1.5, dashArray: 4, fillType: 'none', fillOpacity: 0 }
@@ -508,6 +527,7 @@ const chartSeriesStyles = computed(() => {
 const chartOptions = computed(() => {
   const narrow = observedWidth.value > 0 && observedWidth.value < 430
   const ticks = tickIndices.value
+  const yAxis = computeNiceByteAxis(maxSeriesValue.value, narrow ? 3 : 4)
   return {
     chart: {
       type: 'area',
@@ -525,7 +545,14 @@ const chartOptions = computed(() => {
     },
     fill: {
       type: chartSeriesStyles.value.map((style) => style.fillType),
-      opacity: chartSeriesStyles.value.map((style) => style.fillOpacity)
+      opacity: chartSeriesStyles.value.map((style) => style.fillOpacity),
+      gradient: {
+        type: 'vertical',
+        shadeIntensity: 0,
+        opacityFrom: 0.16,
+        opacityTo: 0,
+        stops: [0, 92, 100]
+      }
     },
     dataLabels: { enabled: false },
     legend: {
@@ -561,19 +588,21 @@ const chartOptions = computed(() => {
       axisTicks: { show: false }
     },
     yaxis: {
-      tickAmount: narrow ? 3 : 4,
+      tickAmount: yAxis.tickAmount,
       min: 0,
+      ...(yAxis.max != null ? { max: yAxis.max, forceNiceScale: false } : {}),
       labels: {
         style: { fontSize: '11px' },
-        offsetX: -5,
-        formatter: formatChartBytes
+        offsetX: narrow ? -2 : -5,
+        formatter: formatAxisBytes
       }
     },
     grid: {
       borderColor: 'var(--color-border-subtle)',
       strokeDashArray: 3,
-      padding: { top: 0, right: 6, left: 5, bottom: 0 },
-      xaxis: { lines: { show: false } }
+      padding: { top: 4, right: narrow ? 8 : 6, left: narrow ? 8 : 5, bottom: narrow ? 8 : 4 },
+      xaxis: { lines: { show: false } },
+      yaxis: { lines: { show: true } }
     },
     markers: {
       size: labels.value.length === 1 ? 4 : 0,

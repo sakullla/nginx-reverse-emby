@@ -185,6 +185,15 @@ describe('TopBar location', () => {
     expect(wrapper.find('.topbar__crumbs').exists()).toBe(false)
   })
 
+  it('toggles the scrolled hairline modifier from the scrolled prop', async () => {
+    const wrapper = mountTopBar()
+    expect(wrapper.classes()).not.toContain('topbar--scrolled')
+    await wrapper.setProps({ scrolled: true })
+    expect(wrapper.classes()).toContain('topbar--scrolled')
+    await wrapper.setProps({ scrolled: false })
+    expect(wrapper.classes()).not.toContain('topbar--scrolled')
+  })
+
   it('every named app route defines a title for the breadcrumb', async () => {
     const { default: router } = await import('../../router/index.js')
     const named = router.getRoutes().filter((r) => r.name && r.name !== 'login')

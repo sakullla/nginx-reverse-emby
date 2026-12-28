@@ -34,8 +34,9 @@ const emptyAttention = {
   services: { total: 0, web: 0, port: 0, by_status: {}, attention: [] }
 }
 
-const { useCertificatesSpy, agentsState, attentionState, servicesState, trafficState } = vi.hoisted(() => ({
+const { useCertificatesSpy, openRankingSpy, agentsState, attentionState, servicesState, trafficState } = vi.hoisted(() => ({
   useCertificatesSpy: vi.fn(),
+  openRankingSpy: vi.fn(),
   agentsState: { list: [], ref: null, isError: false, error: null, isFetching: false, refetch: null },
   attentionState: { data: null, ref: null, error: false, refetch: null, updatedAt: 0 },
   servicesState: { list: [], ref: null, isLoading: false },
@@ -109,7 +110,14 @@ vi.mock('../api', () => ({
 }))
 
 vi.mock('../components/traffic/DashboardTrafficModule.vue', () => ({
-  default: { name: 'DashboardTrafficModule', template: '<div data-testid="traffic-module" />' }
+  default: {
+    name: 'DashboardTrafficModule',
+    setup(_, { expose }) {
+      expose({ openRanking: openRankingSpy, refresh: vi.fn() })
+      return {}
+    },
+    template: '<div data-testid="traffic-module" />'
+  }
 }))
 
 const mountedWrappers = []
@@ -219,6 +227,8 @@ describe('DashboardPage health overview', () => {
     expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('1 / 2')
     expect(wrapper.get('[data-testid="health-stat-certs"]').text()).toContain('4')
     expect(wrapper.get('[data-testid="health-stat-traffic"]').text()).toContain('3.00 KiB')
+    await wrapper.get('[data-testid="health-stat-traffic"]').trigger('click')
+    expect(openRankingSpy).toHaveBeenCalledTimes(1)
     expect(fetchTrafficAggregate).toHaveBeenCalledTimes(1)
     expect(useCertificatesSpy).not.toHaveBeenCalled()
   })

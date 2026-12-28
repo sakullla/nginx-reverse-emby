@@ -1,17 +1,36 @@
 <template>
   <ul class="health-hero" data-testid="health-hero" :aria-label="t('overview.health.statsAria')">
     <li v-for="stat in stats" :key="stat.key">
-      <component
-        :is="stat.to ? RouterLink : 'div'"
+      <RouterLink
+        v-if="stat.to"
         :to="stat.to"
-        class="health-stat"
+        class="health-stat health-stat--interactive"
+        :data-tone="stat.tone || undefined"
         :title="stat.hint || undefined"
         :data-testid="`health-stat-${stat.key}`"
       >
-        <span class="health-stat__label">{{ stat.label }}</span>
+        <span class="health-stat__label">
+          <span v-if="stat.tone" class="health-stat__dot" :class="`health-stat__dot--${stat.tone}`" aria-hidden="true"></span>
+          <span>{{ stat.label }}</span>
+          <span class="health-stat__arrow i-ph-arrow-up-right" aria-hidden="true"></span>
+        </span>
         <span class="health-stat__value tabular-nums">{{ stat.value }}</span>
-        <span v-if="stat.hint" class="visually-hidden">{{ stat.hint }}</span>
-      </component>
+        <span v-if="stat.srHint" class="visually-hidden">{{ stat.srHint }}</span>
+      </RouterLink>
+      <button
+        v-else
+        type="button"
+        class="health-stat health-stat--interactive health-stat--button"
+        :title="stat.hint || undefined"
+        :data-testid="`health-stat-${stat.key}`"
+        @click="emit('open-traffic')"
+      >
+        <span class="health-stat__label">
+          <span>{{ stat.label }}</span>
+          <span class="health-stat__arrow i-ph-chart-bar" aria-hidden="true"></span>
+        </span>
+        <span class="health-stat__value tabular-nums">{{ stat.value }}</span>
+      </button>
     </li>
   </ul>
 </template>
@@ -35,6 +54,7 @@ const props = defineProps({
   showTraffic: { type: Boolean, default: false }
 })
 
+const emit = defineEmits(['open-traffic'])
 const { t } = useI18n()
 
 function known(value) {
@@ -46,7 +66,12 @@ const stats = computed(() => {
   // Connected nodes that still sync or failed to sync count as online.
   const total = props.nodes?.all
   const online = connectedAgentCount(props.nodes)
+  const offline = Number(props.nodes?.offline) || 0
   const pending = Number(props.nodes?.pending) || 0
+  const nodeTone = known(total) && known(online) && offline > 0
+    ? (online === 0 && total > 0 ? 'danger' : 'warning')
+    : ''
+  const syncingHint = pending > 0 ? t('overview.health.syncing', { count: pending }) : ''
   const list = [
     {
       key: 'services',
@@ -59,7 +84,9 @@ const stats = computed(() => {
       to: '/agents',
       label: t('overview.health.nodes'),
       value: known(total) && known(online) ? `${online} / ${total}` : unknown,
-      hint: pending > 0 ? t('overview.health.syncing', { count: pending }) : ''
+      tone: nodeTone,
+      hint: syncingHint,
+      srHint: syncingHint
     },
     {
       key: 'certs',
@@ -72,6 +99,7 @@ const stats = computed(() => {
     list.push({
       key: 'traffic',
       label: t('overview.health.traffic'),
+      hint: t('overview.health.trafficHint'),
       value: known(props.traffic) ? formatBytes(props.traffic) : unknown
     })
   }
@@ -100,9 +128,49 @@ const stats = computed(() => {
   text-decoration: none;
 }
 
+.health-stat--button {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.health-stat:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 .health-stat__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   color: var(--color-text-tertiary);
   font-size: var(--text-sm);
+  transition: color var(--duration-fast) var(--ease-default);
+}
+
+.health-stat__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.health-stat__dot--warning { background: var(--color-warning-solid); }
+.health-stat__dot--danger { background: var(--color-danger-solid); }
+
+.health-stat__arrow {
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+  opacity: 0;
+  transform: translateX(-2px);
+  transition:
+    opacity var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
 .health-stat__value {
@@ -114,7 +182,29 @@ const stats = computed(() => {
   transition: color var(--duration-fast) var(--ease-default);
 }
 
-a.health-stat:hover .health-stat__value { color: var(--color-primary); }
+.health-stat--interactive:hover .health-stat__label,
+.health-stat--interactive:focus-visible .health-stat__label {
+  color: var(--color-text-secondary);
+}
+
+.health-stat--interactive:hover .health-stat__arrow,
+.health-stat--interactive:focus-visible .health-stat__arrow {
+  opacity: 1;
+  transform: translateX(0);
+  color: var(--color-primary);
+}
+
+.health-stat--interactive:hover .health-stat__value,
+.health-stat--interactive:focus-visible .health-stat__value {
+  color: var(--color-primary);
+}
+
+@media (hover: none) {
+  .health-stat__arrow {
+    opacity: 0.5;
+    transform: none;
+  }
+}
 
 @media (max-width: 640px) {
   .health-hero {

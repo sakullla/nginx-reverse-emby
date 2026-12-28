@@ -1,3 +1,66 @@
+const BINARY_BASE = 1024
+const MAX_BINARY_UNIT_EXP = 4 // TiB (matches formatBytes: B, KiB, MiB, GiB, TiB)
+const NICE_BINARY_STEPS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500]
+const BINARY_BRIDGE_STEPS = [256, 512]
+const DECIMAL_NICE_MANTISSAS = [1, 2, 2.5, 5, 10]
+
+export function computeNiceByteAxis(maxBytes, tickAmount = 4) {
+  const safeTicks = Number.isInteger(tickAmount) && tickAmount > 0 ? tickAmount : 4
+  const maxVal = Number(maxBytes)
+  if (!Number.isFinite(maxVal) || maxVal <= 0) {
+    return { max: undefined, tickAmount: safeTicks, step: 0 }
+  }
+
+  const rawStep = maxVal / safeTicks
+  for (let exp = 0; exp < MAX_BINARY_UNIT_EXP; exp += 1) {
+    const unitScale = BINARY_BASE ** exp
+    const candidates = []
+    for (const step of NICE_BINARY_STEPS) {
+      if (exp === 0 && !Number.isInteger(step)) continue
+      if (step * safeTicks < BINARY_BASE) {
+        candidates.push(step)
+      }
+    }
+    for (const bridge of BINARY_BRIDGE_STEPS) {
+      if (bridge < BINARY_BASE) candidates.push(bridge)
+    }
+    candidates.sort((a, b) => a - b)
+
+    for (const stepInUnit of candidates) {
+      const stepBytes = stepInUnit * unitScale
+      if (stepBytes >= rawStep) {
+        return {
+          max: stepBytes * safeTicks,
+          tickAmount: safeTicks,
+          step: stepBytes
+        }
+      }
+    }
+  }
+
+  const tibScale = BINARY_BASE ** MAX_BINARY_UNIT_EXP
+  const rawTibStep = rawStep / tibScale
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(rawTibStep, 1)))
+  for (const mantissa of DECIMAL_NICE_MANTISSAS) {
+    const stepTib = mantissa * magnitude
+    if (stepTib >= rawTibStep) {
+      const stepBytes = stepTib * tibScale
+      return {
+        max: stepBytes * safeTicks,
+        tickAmount: safeTicks,
+        step: stepBytes
+      }
+    }
+  }
+
+  const fallbackStep = 10 * magnitude * tibScale
+  return {
+    max: fallbackStep * safeTicks,
+    tickAmount: safeTicks,
+    step: fallbackStep
+  }
+}
+
 export function dateInputToRFC3339(value, endOfDay = false) {
   if (!value) return ''
   const text = String(value).trim()

@@ -65,4 +65,27 @@ describe('HealthHero', () => {
     expect(wrapper.text()).toContain('Traffic this cycle')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
+
+  it('renders traffic as a semantic button that emits open-traffic and marks offline nodes subtly', async () => {
+    const wrapper = mountHero()
+    const trafficBtn = stat(wrapper, 'traffic')
+    expect(trafficBtn.element.tagName).toBe('BUTTON')
+    expect(trafficBtn.attributes('type')).toBe('button')
+    expect(trafficBtn.attributes('href')).toBeUndefined()
+    expect(trafficBtn.attributes('title')).toBe('查看流量排行')
+
+    await trafficBtn.trigger('click')
+    expect(wrapper.emitted('open-traffic')).toHaveLength(1)
+
+    expect(stat(wrapper, 'nodes').attributes('data-tone')).toBe('warning')
+    expect(stat(wrapper, 'nodes').find('.health-stat__dot--warning').exists()).toBe(true)
+
+    const allOffline = mountHero({ nodes: { all: 3, online: 0, offline: 3, pending: 0 } })
+    expect(stat(allOffline, 'nodes').attributes('data-tone')).toBe('danger')
+    expect(stat(allOffline, 'nodes').find('.health-stat__dot--danger').exists()).toBe(true)
+
+    const allHealthy = mountHero({ nodes: { all: 3, online: 3, offline: 0, pending: 0 } })
+    expect(stat(allHealthy, 'nodes').attributes('data-tone')).toBeUndefined()
+    expect(stat(allHealthy, 'nodes').find('.health-stat__dot').exists()).toBe(false)
+  })
 })

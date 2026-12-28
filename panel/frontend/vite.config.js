@@ -22,7 +22,6 @@ export default defineConfig({
       'src/utils/resourceCardStatus.test.js',
       'src/components/traffic/TrafficHistoryManager.test.js',
       'src/components/traffic/TrafficPolicyForm.test.js',
-      'src/components/traffic/TrafficTrendChart.test.js',
       'src/utils/__tests__/scrollHighlight.test.js'
     ],
     include: [

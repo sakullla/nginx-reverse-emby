@@ -701,4 +701,8 @@ function onRepositoriesUpdated() {
   border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
 }
+
+.marketplace-rows :deep(.resource-row__actions .btn) {
+  min-width: 4.25rem;
+}
 </style>

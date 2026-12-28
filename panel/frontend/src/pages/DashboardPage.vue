@@ -70,6 +70,7 @@
         :certs="certsTotal"
         :traffic="trafficUsed"
         :show-traffic="trafficEnabled"
+        @open-traffic="openTrafficRanking"
       />
 
       <div class="dashboard__grid" :class="{ 'dashboard__grid--split': trafficEnabled && !allClear }">
@@ -206,6 +207,14 @@ async function focusDashboardAction() {
   const action = dashboard.value?.querySelector('.dashboard__resume, .quick-launch__card, [data-testid="dashboard-publish-service"]')
   action?.focus({ preventScroll: true })
   action?.scrollIntoView?.({ block: 'nearest' })
+}
+
+function openTrafficRanking() {
+  if (typeof trafficPanel.value?.openRanking === 'function') {
+    trafficPanel.value.openRanking()
+    return
+  }
+  dashboard.value?.querySelector('[data-testid="dashboard-traffic"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
 }
 
 async function refreshOverview() {

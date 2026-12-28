@@ -34,7 +34,7 @@
       <li
         v-for="item in items"
         :key="item.key"
-        class="attention-row"
+        class="attention-row attention-row--interactive"
         :class="`attention-row--${item.severity}`"
         :data-testid="`attention-${item.key}`"
         :data-severity="item.severity"
@@ -68,6 +68,7 @@
             >{{ t('overview.attentionList.moreNodes', { count: hiddenNodes(item) }) }}</RouterLink>
           </div>
         </div>
+        <span class="attention-row__chevron i-ph-caret-right" aria-hidden="true"></span>
       </li>
     </ul>
 
@@ -87,8 +88,8 @@
       :aria-label="t('overview.attentionList.loading')"
       data-testid="attention-loading"
     >
-      <span class="attention-list__shimmer"></span>
-      <span class="attention-list__shimmer attention-list__shimmer--short"></span>
+      <span class="attention-list__shimmer skeleton"></span>
+      <span class="attention-list__shimmer attention-list__shimmer--short skeleton"></span>
     </div>
   </section>
 </template>
@@ -174,8 +175,38 @@ function hiddenNodes(item) {
   gap: var(--space-2-5);
   padding-block: var(--space-2-5);
 }
+.attention-row--interactive {
+  padding: var(--space-2-5) var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
+.attention-row--interactive:hover,
+.attention-row--interactive:focus-within {
+  background: var(--color-bg-subtle);
+}
 .attention-row--danger { --row-tone: var(--color-danger-text); }
 .attention-row--warning { --row-tone: var(--color-warning-text); }
+
+.attention-row__chevron {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--color-text-muted);
+  font-size: 0.9375rem;
+  opacity: 0.35;
+  transform: translateX(-2px);
+  transition:
+    opacity var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.attention-row--interactive:hover .attention-row__chevron,
+.attention-row--interactive:focus-within .attention-row__chevron {
+  opacity: 1;
+  transform: translateX(0);
+  color: var(--color-primary);
+}
 
 .attention-row__icon {
   flex-shrink: 0;
@@ -216,7 +247,7 @@ function hiddenNodes(item) {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 .attention-row__link:hover { color: var(--color-primary); }
 .attention-row__link:focus-visible { outline: none; }
@@ -243,8 +274,15 @@ function hiddenNodes(item) {
 .attention-row__node:hover { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
 
 .attention-list__loading { display: grid; gap: var(--space-3); }
-.attention-list__shimmer { height: 2.5rem; border-radius: var(--radius-md); background: var(--color-bg-subtle); }
+.attention-list__shimmer { display: block; height: 2.5rem; border-radius: var(--radius-md); }
 .attention-list__shimmer--short { width: 75%; }
+
+@media (hover: none) {
+  .attention-row__chevron {
+    opacity: 0.55;
+    transform: none;
+  }
+}
 
 @container (min-width: 600px) {
   .attention-list__rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-10); }

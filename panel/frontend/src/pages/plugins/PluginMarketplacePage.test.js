@@ -634,6 +634,8 @@ describe('PluginMarketplacePage', () => {
     await flushPromises()
     const action = wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`)
     expect(action.text()).toBe('打开')
+    expect(action.classes()).toContain('btn--secondary')
+    expect(action.classes()).not.toContain('btn--ghost')
     await action.trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(false)

@@ -1,5 +1,5 @@
 <template>
-  <header class="topbar" :class="{ 'topbar--compact': compact }">
+  <header class="topbar" :class="{ 'topbar--compact': compact, 'topbar--scrolled': scrolled }">
     <RouterLink v-if="compact" to="/" class="topbar__brand" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })">
       <span class="topbar__logo"><BrandMark /></span>
       <span class="topbar__name">{{ BRAND_NAME }}</span>
@@ -204,7 +204,8 @@ import { translateZhText } from '../../i18n/domTranslator'
 import { navBreadcrumbs } from './navigation'
 
 defineProps({
-  compact: { type: Boolean, default: false }
+  compact: { type: Boolean, default: false },
+  scrolled: { type: Boolean, default: false }
 })
 defineEmits(['open-search'])
 
@@ -420,11 +421,17 @@ async function handleLogout() {
   gap: var(--space-4);
   padding-inline: var(--content-gutter);
   background: var(--color-bg-chrome);
+  border-bottom: 1px solid transparent;
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
   flex-shrink: 0;
   box-sizing: border-box;
+  transition: border-color var(--duration-normal) var(--ease-default);
+}
+
+.topbar--scrolled {
+  border-bottom-color: var(--color-border-subtle);
 }
 
 .topbar--compact {

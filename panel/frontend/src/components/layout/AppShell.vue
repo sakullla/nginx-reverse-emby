@@ -10,8 +10,8 @@
     <!-- Desktop sidebar (brand + navigation) -->
     <Sidebar v-if="!isMobile" />
     <div class="app-main">
-      <TopBar :compact="isMobile" @open-search="searchOpen = true" />
-      <main id="main-content" class="content" tabindex="-1">
+      <TopBar :compact="isMobile" :scrolled="contentScrolled" @open-search="searchOpen = true" />
+      <main id="main-content" ref="mainRef" class="content" tabindex="-1" @scroll.passive="syncContentScrolled">
         <div class="content__inner">
           <OperationStatusList v-if="showGlobalOperationList" />
           <RouterView v-slot="{ Component }">
@@ -25,7 +25,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue'
+import { computed, nextTick, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TopBar from './TopBar.vue'
 import Sidebar from './Sidebar.vue'
@@ -48,12 +48,20 @@ const ROUTES_WITH_LOCAL_OPERATION_LIST = new Set([
 
 const route = useRoute()
 const router = useRouter()
+const mainRef = ref(null)
 const currentPage = ref(null)
 const searchOpen = ref(false)
+const contentScrolled = ref(false)
 const isMobile = ref(window.innerWidth < 1024)
 const showGlobalOperationList = computed(
   () => !route?.meta?.localOperationList && !ROUTES_WITH_LOCAL_OPERATION_LIST.has(String(route?.name || ''))
 )
+
+function syncContentScrolled() {
+  contentScrolled.value = (mainRef.value?.scrollTop || 0) > 4
+}
+
+watch(() => route.fullPath, syncContentScrolled, { flush: 'post' })
 
 // These actions run only after an explicit selection in the palette. In
 // particular, returning to a URL must never mint a new enrollment token.
@@ -70,6 +78,7 @@ function checkMobile() {
 
 onMounted(() => {
   window.addEventListener('resize', checkMobile)
+  syncContentScrolled()
 })
 
 onUnmounted(() => {

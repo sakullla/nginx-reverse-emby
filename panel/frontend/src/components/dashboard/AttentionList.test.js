@@ -159,7 +159,9 @@ describe('AttentionList', () => {
     ])
 
     const offline = wrapper.get('[data-testid="attention-offline"]')
+    expect(offline.classes()).toContain('attention-row--interactive')
     expect(offline.find('.attention-row__icon').attributes('aria-hidden')).toBe('true')
+    expect(offline.find('.attention-row__chevron').attributes('aria-hidden')).toBe('true')
     expect(offline.text()).toContain('2 个节点离线')
     expect(offline.text()).toContain('影响 2 个服务')
     expect(offline.text()).toContain('严重')
@@ -187,7 +189,11 @@ describe('AttentionList', () => {
 
   it('shows a loading placeholder while nothing is known yet', () => {
     const wrapper = mountList({ items: [], loading: true })
-    expect(wrapper.get('[data-testid="attention-loading"]').attributes('role')).toBe('status')
+    const loading = wrapper.get('[data-testid="attention-loading"]')
+    expect(loading.attributes('role')).toBe('status')
+    const shimmers = loading.findAll('.attention-list__shimmer')
+    expect(shimmers).toHaveLength(2)
+    expect(shimmers.every((el) => el.classes().includes('skeleton'))).toBe(true)
   })
 
   it('surfaces a load failure with retry, next to agent-derived rows', async () => {

@@ -190,10 +190,12 @@ function onMenuSelect(id) {
   if (id === 'node') pickNode()
   else if (id === 'details') showDetails.value = !showDetails.value
   else if (id === 'table') showTable.value = !showTable.value
-  else if (id === 'ranking') {
-    rankingMode.value = activeTrafficView.value
-    rankingOpen.value = true
-  }
+  else if (id === 'ranking') openRanking()
+}
+
+function openRanking(mode = '') {
+  rankingMode.value = mode === 'nodes' || mode === 'rules' ? mode : activeTrafficView.value
+  rankingOpen.value = true
 }
 
 // ---- One node ----
@@ -238,7 +240,10 @@ function retryTraffic() {
   return aggregateQuery.refetch?.()
 }
 
-defineExpose({ refresh: (options) => aggregateQuery.refetch(options) })
+defineExpose({
+  refresh: (options) => aggregateQuery.refetch(options),
+  openRanking
+})
 
 // Keep the filter available while waiting. Never present the previous
 // node's numbers or ranking under the name of a newly selected node.
@@ -412,8 +417,11 @@ function normalizePoints(raw) {
 .dashboard-traffic__quota--danger { color: var(--color-danger-text); font-weight: var(--font-medium); }
 
 .dashboard-traffic .dashboard-traffic__chart { width: auto; height: clamp(15rem, 28vw, 25rem); }
-/* ApexCharts pads its axis labels; pull them back to the section edge. */
-.dashboard-traffic .dashboard-traffic__chart--plot { margin-left: calc(-1 * var(--space-3)); }
+
+@media (min-width: 641px) {
+  /* ApexCharts pads its axis labels; pull them back to the section edge on wide viewports. */
+  .dashboard-traffic .dashboard-traffic__chart--plot { margin-left: calc(-1 * var(--space-3)); }
+}
 
 .traffic-ranking { display: grid; gap: var(--space-3); }
 .traffic-ranking__mode { justify-self: start; }
@@ -454,6 +462,9 @@ function normalizePoints(raw) {
 }
 
 @media (max-width: 640px) {
-  .dashboard-traffic .dashboard-traffic__chart { height: 14rem; }
+  .dashboard-traffic .dashboard-traffic__chart {
+    height: 15.5rem;
+    padding-bottom: var(--space-1);
+  }
 }
 </style>

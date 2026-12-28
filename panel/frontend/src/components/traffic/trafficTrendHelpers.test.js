@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   alignSeriesByPosition,
+  computeNiceByteAxis,
   dateInputToRFC3339,
   hostTotalForLast24h,
   previousPeriodRange
@@ -44,5 +45,67 @@ describe('trafficTrendHelpers', () => {
     ]
 
     expect(hostTotalForLast24h(points, now)).toBe(500)
+  })
+
+  it('computes clean binary byte axis steps without non-round MiB/GiB fractions', () => {
+    const MiB = 1024 ** 2
+    const GiB = 1024 ** 3
+    const TiB = 1024 ** 4
+
+    expect(computeNiceByteAxis(143_100_000, 4)).toEqual({
+      max: 200 * MiB,
+      tickAmount: 4,
+      step: 50 * MiB
+    })
+    expect(computeNiceByteAxis(143_100_000, 3)).toEqual({
+      max: 150 * MiB,
+      tickAmount: 3,
+      step: 50 * MiB
+    })
+    expect(computeNiceByteAxis(1024 * MiB, 4)).toEqual({
+      max: 1 * GiB,
+      tickAmount: 4,
+      step: 256 * MiB
+    })
+    expect(computeNiceByteAxis(1.5 * GiB, 4)).toEqual({
+      max: 2 * GiB,
+      tickAmount: 4,
+      step: 512 * MiB
+    })
+    expect(computeNiceByteAxis(3 * GiB, 4)).toEqual({
+      max: 4 * GiB,
+      tickAmount: 4,
+      step: 1 * GiB
+    })
+    expect(computeNiceByteAxis(1000, 4)).toEqual({
+      max: 1000,
+      tickAmount: 4,
+      step: 250
+    })
+    expect(computeNiceByteAxis(5, 4)).toEqual({
+      max: 8,
+      tickAmount: 4,
+      step: 2
+    })
+    expect(computeNiceByteAxis(3 * TiB, 4)).toEqual({
+      max: 4 * TiB,
+      tickAmount: 4,
+      step: 1 * TiB
+    })
+    expect(computeNiceByteAxis(0, 4)).toEqual({
+      max: undefined,
+      tickAmount: 4,
+      step: 0
+    })
+    expect(computeNiceByteAxis(-100, 3)).toEqual({
+      max: undefined,
+      tickAmount: 3,
+      step: 0
+    })
+    expect(computeNiceByteAxis(Number.NaN)).toEqual({
+      max: undefined,
+      tickAmount: 4,
+      step: 0
+    })
   })
 })

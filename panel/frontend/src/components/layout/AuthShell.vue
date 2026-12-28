@@ -35,9 +35,17 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 <style scoped>
 .auth-shell {
+  display: flex;
+  flex-direction: column;
   min-height: 100dvh;
   box-sizing: border-box;
-  background: var(--color-bg-canvas);
+  background:
+    radial-gradient(
+      ellipse 68% 42% at 50% 0%,
+      color-mix(in srgb, var(--color-primary) 4.5%, transparent),
+      transparent 72%
+    ),
+    var(--color-bg-canvas);
   color: var(--color-text-primary);
   padding: env(safe-area-inset-top, 0px) max(var(--space-5), env(safe-area-inset-right))
     calc(var(--space-10) + env(safe-area-inset-bottom)) max(var(--space-5), env(safe-area-inset-left));
@@ -48,7 +56,11 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
+  width: 100%;
+  max-width: var(--page-max-width);
+  margin-inline: auto;
   padding-block: var(--space-4);
+  flex-shrink: 0;
 }
 
 .auth-tools :deep(.lang-switcher) {
@@ -58,20 +70,21 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 .auth-stage {
   width: 100%;
-  max-width: 23rem;
-  margin: clamp(1.5rem, 32svh - 6rem, 17rem) auto 0;
+  max-width: 24rem;
+  margin: auto;
+  padding-block: var(--space-6) clamp(2.5rem, 9svh, 5.5rem);
 }
 
 .auth-shell--setup .auth-stage {
-  max-width: 28rem;
-  margin-top: clamp(1rem, 21svh - 6.5rem, 11rem);
+  max-width: 28.5rem;
+  padding-block: var(--space-4) clamp(1.5rem, 6svh, 4rem);
 }
 
 .auth-heading {
   display: grid;
   justify-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-8);
+  gap: var(--space-2-5);
+  margin-bottom: var(--space-7);
   text-align: center;
   text-wrap: balance;
 }
@@ -80,23 +93,27 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   display: flex;
   width: 2.75rem;
   height: 2.75rem;
-  margin-bottom: var(--space-1-5);
+  margin-bottom: var(--space-2);
   border-radius: var(--radius-lg);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
+  box-shadow: 0 0 0 6px var(--color-primary-50);
 }
 
 .auth-heading h1 {
-  font-size: clamp(1.5rem, 4vw, var(--text-3xl));
-  line-height: 1.3;
-  letter-spacing: -0.035em;
+  font-size: clamp(1.375rem, 3.6vw, var(--text-3xl));
+  font-weight: var(--font-semibold);
+  line-height: 1.28;
+  letter-spacing: -0.03em;
   margin: 0;
   outline: none;
 }
 
 .auth-heading :slotted(p) {
   margin: 0;
+  max-width: 36ch;
   color: var(--color-text-secondary);
+  font-size: var(--text-sm);
   line-height: 1.6;
 }
 
@@ -112,27 +129,31 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   }
 
   .auth-stage {
-    margin-top: clamp(1.5rem, 24svh - 5rem, 9rem);
+    margin: clamp(1.5rem, 16svh, 5rem) auto auto;
+    padding-block: 0;
   }
 
   .auth-shell--setup .auth-stage {
-    margin-top: var(--space-5);
+    margin: var(--space-4) auto auto;
+    padding-block: 0;
   }
 }
 
 @media (max-height: 680px) {
   .auth-stage, .auth-shell--setup .auth-stage {
-    margin-top: var(--space-3);
+    margin: var(--space-3) auto auto;
+    padding-block: 0;
   }
 
   .auth-heading {
-    margin-bottom: var(--space-6);
+    margin-bottom: var(--space-5);
     gap: var(--space-2);
   }
 
   .auth-mark {
     width: 2.5rem;
     height: 2.5rem;
+    margin-bottom: var(--space-1);
   }
 }
 </style>

@@ -35,6 +35,7 @@ export default {
       syncing: 'Syncing on {count} node | Syncing on {count} nodes',
       certs: 'Certificates',
       traffic: 'Traffic this cycle',
+      trafficHint: 'View top traffic',
       unknown: '—'
     },
     attentionList: {

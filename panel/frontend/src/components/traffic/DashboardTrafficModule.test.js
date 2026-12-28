@@ -571,6 +571,19 @@ describe('DashboardTrafficModule', () => {
     expect(chart.props('emptyDescription')).toBe('节点上报流量后将在此显示趋势')
   })
 
+  it('exposes openRanking so the overview hero traffic stat can open the ranking modal directly', async () => {
+    const wrapper = await mountModule()
+    expect(inBody('top-node-item')).toHaveLength(0)
+
+    wrapper.vm.openRanking()
+    await nextTick()
+    expect(inBody('top-node-item')).toHaveLength(2)
+
+    wrapper.vm.openRanking('rules')
+    await nextTick()
+    expect(inBody('top-empty')).toHaveLength(1)
+  })
+
   it('renders cleanly in en-US with zero leaked Chinese across both node and service views', async () => {
     setLocale('en-US', { persist: false })
     aggregateByRequest.all = {

@@ -35,6 +35,7 @@ export default {
       syncing: '{count} 个节点正在同步',
       certs: '证书',
       traffic: '本周期流量',
+      trafficHint: '查看流量排行',
       unknown: '—'
     },
     attentionList: {

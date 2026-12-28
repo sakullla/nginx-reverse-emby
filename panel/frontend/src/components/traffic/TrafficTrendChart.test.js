@@ -253,4 +253,64 @@ describe('TrafficTrendChart', () => {
       expect(nextOptions.tooltip.y.formatter(10000000000)).toMatch(/GiB$/)
     }
   })
+
+  it('uses restrained vertical gradient fills for area series while keeping line overlays unfilled', () => {
+    const wrapper = mountChart({
+      points: [
+        basePoint,
+        { bucket_start: '2026-05-02T00:00:00Z', accounted_bytes: 2000, rx_bytes: 1200, tx_bytes: 800 }
+      ],
+      budgetBytes: 1500
+    })
+
+    const options = wrapper.getComponent(ApexChartStub).props('options')
+    expect(options.fill.type).toEqual(['gradient', 'none', 'none', 'none'])
+    expect(options.fill.opacity).toEqual([0.16, 0, 0, 0])
+    expect(options.fill.gradient).toMatchObject({
+      type: 'vertical',
+      opacityFrom: 0.16,
+      opacityTo: 0
+    })
+    expect(options.grid.yaxis.lines.show).toBe(true)
+    expect(options.grid.xaxis.lines.show).toBe(false)
+  })
+
+  it('computes clean binary byte axis bounds and compact axis labels', () => {
+    const MiB = 1024 ** 2
+    const wrapper = mountChart({
+      points: [
+        { bucket_start: '2026-05-01T00:00:00Z', accounted_bytes: 143_100_000, rx_bytes: 100_000_000, tx_bytes: 43_100_000 }
+      ]
+    })
+
+    const options = wrapper.getComponent(ApexChartStub).props('options')
+    expect(options.yaxis.min).toBe(0)
+    expect(options.yaxis.tickAmount).toBe(4)
+    expect(options.yaxis.max).toBe(200 * MiB)
+    expect(options.yaxis.forceNiceScale).toBe(false)
+    expect(options.yaxis.labels.formatter(50 * MiB)).toBe('50 MiB')
+    expect(options.yaxis.labels.formatter(100 * MiB)).toBe('100 MiB')
+    expect(options.yaxis.labels.formatter(150 * MiB)).toBe('150 MiB')
+    expect(options.yaxis.labels.formatter(200 * MiB)).toBe('200 MiB')
+    expect(options.yaxis.labels.formatter(2.5 * 1024 ** 3)).toBe('2.5 GiB')
+  })
+
+  it('adds bottom axis padding and reduces y-axis ticks at 390px mobile width', async () => {
+    const MiB = 1024 ** 2
+    const wrapper = mountChart({
+      points: [
+        { bucket_start: '2026-05-01T00:00:00Z', accounted_bytes: 143_100_000, rx_bytes: 100_000_000, tx_bytes: 43_100_000 }
+      ]
+    }, { attachTo: document.body })
+
+    Object.defineProperty(wrapper.element, 'clientWidth', { configurable: true, value: 362 })
+    await wrapper.setProps({ loading: true })
+    await wrapper.setProps({ loading: false })
+    await wrapper.vm.$nextTick()
+
+    const options = wrapper.getComponent(ApexChartStub).props('options')
+    expect(options.yaxis.tickAmount).toBe(3)
+    expect(options.yaxis.max).toBe(150 * MiB)
+    expect(options.grid.padding.bottom).toBeGreaterThanOrEqual(8)
+  })
 })

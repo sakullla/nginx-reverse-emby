@@ -30,7 +30,7 @@ function mountShell() {
             return () => slots.default({ Component })
           }
         }),
-        TopBar: true,
+        TopBar: { name: 'TopBar', props: ['compact', 'scrolled'], template: '<header data-test="topbar" :data-scrolled="String(Boolean(scrolled))" />' },
         Sidebar: true,
         BottomNav: true,
         GlobalSearch: true,
@@ -101,5 +101,36 @@ describe('AppShell global OperationStatusList mounting', () => {
     await nextTick()
     expect(w.find('[data-test="global-operation-status-list"]').exists()).toBe(false)
     route.meta = {}
+  })
+
+  it('passes scrolled state to TopBar as main content scrolls and resets on route change', async () => {
+    const w = mountShell()
+    const main = w.get('#main-content')
+    const topBar = () => w.findComponent({ name: 'TopBar' })
+
+    expect(topBar().props('scrolled')).toBe(false)
+
+    main.element.scrollTop = 4
+    await main.trigger('scroll')
+    expect(topBar().props('scrolled')).toBe(false)
+
+    main.element.scrollTop = 12
+    await main.trigger('scroll')
+    expect(topBar().props('scrolled')).toBe(true)
+
+    main.element.scrollTop = 0
+    await main.trigger('scroll')
+    expect(topBar().props('scrolled')).toBe(false)
+
+    main.element.scrollTop = 48
+    await main.trigger('scroll')
+    expect(topBar().props('scrolled')).toBe(true)
+
+    main.element.scrollTop = 0
+    route.path = '/services'
+    route.fullPath = '/services'
+    route.name = 'services'
+    await flushPromises()
+    expect(topBar().props('scrolled')).toBe(false)
   })
 })

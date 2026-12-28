@@ -616,7 +616,7 @@ export function useMarketplaceCatalog() {
   }
 
   function tableActionClass(item) {
-    return installedStatusCode(item) === 'installed' ? 'btn btn--ghost btn--sm' : 'btn btn--primary btn--sm'
+    return installedStatusCode(item) === 'installed' ? 'btn btn--secondary btn--sm' : 'btn btn--primary btn--sm'
   }
 
   async function startCardAction(item) {
