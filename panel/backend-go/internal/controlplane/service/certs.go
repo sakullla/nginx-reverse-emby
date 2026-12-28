@@ -708,18 +708,32 @@ func (s *certificateService) withServiceUsage(ctx context.Context, certs []Manag
 
 func (s *certificateService) listCertificates(ctx context.Context, agentID string) ([]ManagedCertificate, error) {
 	if strings.TrimSpace(agentID) == "" {
+		names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
+		if err != nil {
+			return nil, err
+		}
 		rows, err := s.store.ListManagedCertificates(ctx)
 		if err != nil {
 			return nil, err
 		}
 		certs := make([]ManagedCertificate, 0, len(rows))
 		for _, row := range rows {
-			certs = append(certs, managedCertificateFromRow(row))
+			cert := managedCertificateFromRow(row)
+			if len(cert.TargetAgentIDs) > 0 {
+				cert.AgentID = cert.TargetAgentIDs[0]
+				cert.AgentName = resolveAgentDisplayName(names, cert.AgentID)
+			}
+			certs = append(certs, cert)
 		}
 		return certs, nil
 	}
 
 	resolvedID, err := s.ensureAgentExists(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+
+	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
 	if err != nil {
 		return nil, err
 	}
@@ -734,6 +748,8 @@ func (s *certificateService) listCertificates(ctx context.Context, agentID strin
 		cert := managedCertificateFromRow(row)
 		if containsString(cert.TargetAgentIDs, resolvedID) {
 			cert = overlayManagedCertificateForAgent(cert, resolvedID)
+			cert.AgentID = resolvedID
+			cert.AgentName = resolveAgentDisplayName(names, resolvedID)
 			certs = append(certs, cert)
 		}
 	}

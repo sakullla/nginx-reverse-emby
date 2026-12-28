@@ -2,7 +2,7 @@
 // services a TCP/UDP entry. Seeds cover every mock agent and the observable
 // states the UI distinguishes (active, pending, degraded, failed, disabled,
 // blocked by needs_upgrade, parallel cutover, deleting).
-import { isDev, sleep } from './_shared.js'
+import { isDev, readDevMockFlags, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { makeServiceHealthy, readMockScenario } from './_scenarios.js'
 import { buildMockDiagnosticResult, queueMockDiagnosticCompletion } from './tasks.js'
@@ -754,12 +754,16 @@ function serviceUsesRelayListener(view, listenerId) {
     || Number(view.routing?.managed_listener_id) === id
 }
 
+function mockTrafficStatsEnabled() {
+  return readDevMockFlags().trafficStatsEnabled !== false
+}
+
 // Mirrors ServiceService.ListPage (02 ADR-3):
 // - agent_id matches the entry node only; via_agent_id any path node;
 // - counts (all/web/port/attention) follow every filter except kind;
 // - facets=tags counts tags over every filter except tag;
 // - filters apply before paging; page_size 0 (omitted) lists everything;
-// - page items carry traffic {used_bytes, cycle_start, cycle_end}.
+// - page items carry traffic {used_bytes, cycle_start, cycle_end} when enabled.
 function queryServices(params = {}) {
   const query = buildServiceListParams(params)
   const views = listViews()
@@ -790,11 +794,32 @@ function queryServices(params = {}) {
     counts[view.kind] = (counts[view.kind] || 0) + 1
     if (serviceNeedsAttention(view)) counts.attention += 1
   }
-  const filtered = sortViews(views.filter((view) => matches(view)), query.sort)
+  const trafficEnabled = mockTrafficStatsEnabled()
+  const matched = views.filter((view) => matches(view))
+  const isTrafficSort = query.sort === 'traffic' || query.sort === '-traffic'
+  let trafficById = null
+  let filtered
+  if (isTrafficSort && trafficEnabled) {
+    trafficById = new Map(matched.map((view) => [view.id, mockServiceTrafficUsage(view)]))
+    const desc = query.sort.startsWith('-')
+    filtered = [...matched].sort((a, b) => {
+      const left = Number(trafficById.get(a.id)?.used_bytes) || 0
+      const right = Number(trafficById.get(b.id)?.used_bytes) || 0
+      if (left !== right) return desc ? right - left : left - right
+      return a.id - b.id
+    })
+  } else {
+    const effectiveSort = isTrafficSort ? '' : query.sort
+    filtered = sortViews(matched, effectiveSort)
+  }
   const page = query.page || 1
   const pageSize = query.page_size ? Math.min(query.page_size, SERVICE_LIST_MAX_PAGE_SIZE) : Math.max(filtered.length, 1)
   const start = (page - 1) * pageSize
-  const items = filtered.slice(start, start + pageSize).map((view) => ({ ...view, traffic: mockServiceTrafficUsage(view) }))
+  const items = filtered.slice(start, start + pageSize).map((view) => {
+    if (!trafficEnabled) return { ...view }
+    const traffic = trafficById ? trafficById.get(view.id) : mockServiceTrafficUsage(view)
+    return traffic ? { ...view, traffic } : { ...view }
+  })
   const result = { items, total: filtered.length, page, page_size: pageSize, counts }
   const facets = String(query.facets || '').split(',').map(text).filter(Boolean)
   if (facets.includes('tags')) {

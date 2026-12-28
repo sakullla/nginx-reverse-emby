@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -132,6 +133,30 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 		}
 		query.Visible = visible
 	}
+	if trafficDesc, isTrafficSort := parseTrafficSort(query.Sort); isTrafficSort {
+		if d.Config.TrafficStatsEnabled {
+			if _, ok := d.TrafficService.(serviceTrafficSource); ok {
+				allQuery := query
+				allQuery.Sort = ""
+				allQuery.Page = 1
+				allQuery.PageSize = 0
+				allPage, err := d.ServiceService.ListPage(r.Context(), allQuery)
+				if err != nil {
+					writeServiceError(w, err)
+					return
+				}
+				items := append([]service.ServiceView(nil), allPage.Items...)
+				traffic := d.servicePageTraffic(r.Context(), items)
+				if traffic != nil {
+					sortServiceViewsByTraffic(items, traffic, trafficDesc)
+				}
+				paged := sliceServiceListPage(allPage, items, query.Page, query.PageSize)
+				writeServiceListPage(w, paged, traffic)
+				return
+			}
+		}
+		query.Sort = ""
+	}
 	page, err := d.ServiceService.ListPage(r.Context(), query)
 	if err != nil {
 		// Visibility checks fail with access-control errors (401/403).
@@ -139,6 +164,64 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeServiceListPage(w, page, d.servicePageTraffic(r.Context(), page.Items))
+}
+
+func parseTrafficSort(raw string) (desc bool, ok bool) {
+	switch strings.TrimSpace(raw) {
+	case "traffic":
+		return false, true
+	case "-traffic":
+		return true, true
+	default:
+		return false, false
+	}
+}
+
+func sortServiceViewsByTraffic(items []service.ServiceView, traffic map[int]service.ServiceTraffic, desc bool) {
+	sort.SliceStable(items, func(i, j int) bool {
+		leftUsage := traffic[items[i].ID].UsedBytes
+		rightUsage := traffic[items[j].ID].UsedBytes
+		if leftUsage != rightUsage {
+			if desc {
+				return leftUsage > rightUsage
+			}
+			return leftUsage < rightUsage
+		}
+		return items[i].ID < items[j].ID
+	})
+}
+
+func sliceServiceListPage(base service.ServiceListPage, items []service.ServiceView, requestedPage, requestedPageSize int) service.ServiceListPage {
+	page, pageSize := requestedPage, requestedPageSize
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = len(items)
+		if pageSize == 0 {
+			pageSize = 1
+		}
+	}
+	start, end := len(items), len(items)
+	if len(items) > 0 {
+		if pageIndex := page - 1; pageIndex <= (len(items)-1)/pageSize {
+			start = pageIndex * pageSize
+			end = start + pageSize
+			if end > len(items) {
+				end = len(items)
+			}
+		}
+	}
+	pageItems := make([]service.ServiceView, 0, end-start)
+	pageItems = append(pageItems, items[start:end]...)
+	return service.ServiceListPage{
+		Items:    pageItems,
+		Total:    len(items),
+		Page:     page,
+		PageSize: pageSize,
+		Counts:   base.Counts,
+		Facets:   base.Facets,
+	}
 }
 
 // serviceTrafficSource computes the current-cycle traffic of services on

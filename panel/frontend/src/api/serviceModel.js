@@ -7,7 +7,7 @@ export const SERVICE_PROTOCOLS = Object.freeze(['tcp', 'udp', 'tcp_udp'])
 export const SERVICE_STATUSES = Object.freeze(['active', 'pending', 'degraded', 'failed', 'disabled', 'blocked', 'deleting'])
 export const SERVICE_ATTENTION_STATUS = 'attention'
 export const SERVICE_BATCH_ACTIONS = Object.freeze(['enable', 'disable', 'delete'])
-export const SERVICE_SORT_KEYS = Object.freeze(['id', 'name', 'updated_at', 'status'])
+export const SERVICE_SORT_KEYS = Object.freeze(['id', 'name', 'updated_at', 'status', 'traffic'])
 export const SERVICE_PATH_MODES = Object.freeze(['auto', 'direct', 'relay', 'custom'])
 export const SERVICE_CUTOVER_MODES = Object.freeze(['replace', 'parallel'])
 /** Backend clamps page_size to this value (service.MaxListPageSize). */

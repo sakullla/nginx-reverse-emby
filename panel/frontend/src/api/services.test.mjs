@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const requests = vi.hoisted(() => ({
   get: vi.fn(),
@@ -78,8 +78,10 @@ describe('service list queries', () => {
     expect(page.items[0]).toMatchObject({ id: 12, kind: 'web', status: 'pending', tags: ['media'] })
   })
 
-  it('treats kind "all", the all-agents filter and unknown sort keys as no filter', () => {
+  it('treats kind "all", the all-agents filter and unknown sort keys as no filter while allowing traffic sort', () => {
     expect(services.buildServiceListParams({ kind: 'all', agentFilter: '__all__', sort: 'bogus' })).toEqual({ page: 1, page_size: 20 })
+    expect(services.buildServiceListParams({ sort: 'traffic', page: 1, pageSize: 20 })).toEqual({ sort: 'traffic', page: 1, page_size: 20 })
+    expect(services.buildServiceListParams({ sort: '-traffic', page: 2, pageSize: 10 })).toEqual({ sort: '-traffic', page: 2, page_size: 10 })
     expect(services.buildServiceListParams({ tags: ['', 'edge'], all: true })).toEqual({ tag: 'edge' })
   })
 
@@ -308,5 +310,93 @@ describe('service model helpers', () => {
     const second = services.newServiceIdempotencyKey()
     expect(first).toMatch(/^svc:/)
     expect(first).not.toBe(second)
+  })
+})
+
+describe('dev mock traffic sorting and certificate agent_name parity', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  async function loadAreaMocks(flags = {}) {
+    vi.resetModules()
+    vi.stubEnv('DEV', true)
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+      if (Number(delay) < 2000) callback(...args)
+      return 0
+    })
+    vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key) => (key === 'panel_dev_mock_flags' ? JSON.stringify(flags) : null)),
+      setItem: vi.fn(),
+      removeItem: vi.fn()
+    })
+    const [servicesMock, certsMock] = await Promise.all([
+      import('./devMocks/areas/services.js'),
+      import('./devMocks/areas/certs.js')
+    ])
+    return { servicesMock, certsMock }
+  }
+
+  it('sorts all matched mock services by cycle traffic with ID ascending tie-breaker before paging', async () => {
+    const { servicesMock } = await loadAreaMocks({ trafficStatsEnabled: true })
+    const allDesc = await servicesMock.fetchServicesPage({ sort: '-traffic', all: true })
+    const page1 = await servicesMock.fetchServicesPage({ sort: '-traffic', page: 1, pageSize: 5 })
+    const page2 = await servicesMock.fetchServicesPage({ sort: '-traffic', page: 2, pageSize: 5 })
+    const allAsc = await servicesMock.fetchServicesPage({ sort: 'traffic', all: true })
+
+    expect(allDesc.items.length).toBeGreaterThan(10)
+    for (let i = 1; i < allDesc.items.length; i += 1) {
+      const prev = allDesc.items[i - 1]
+      const curr = allDesc.items[i]
+      const prevBytes = prev.traffic?.used_bytes ?? 0
+      const currBytes = curr.traffic?.used_bytes ?? 0
+      expect(prevBytes).toBeGreaterThanOrEqual(currBytes)
+      if (prevBytes === currBytes) expect(prev.id).toBeLessThan(curr.id)
+    }
+    expect(page1.items.map((item) => item.id)).toEqual(allDesc.items.slice(0, 5).map((item) => item.id))
+    expect(page2.items.map((item) => item.id)).toEqual(allDesc.items.slice(5, 10).map((item) => item.id))
+
+    for (let i = 1; i < allAsc.items.length; i += 1) {
+      const prev = allAsc.items[i - 1]
+      const curr = allAsc.items[i]
+      const prevBytes = prev.traffic?.used_bytes ?? 0
+      const currBytes = curr.traffic?.used_bytes ?? 0
+      expect(prevBytes).toBeLessThanOrEqual(currBytes)
+      if (prevBytes === currBytes) expect(prev.id).toBeLessThan(curr.id)
+    }
+  })
+
+  it('falls back to default id ascending order and omits traffic when trafficStatsEnabled=false', async () => {
+    const { servicesMock } = await loadAreaMocks({ trafficStatsEnabled: false })
+    const page = await servicesMock.fetchServicesPage({ sort: '-traffic', page: 1, pageSize: 10 })
+    const defaultPage = await servicesMock.fetchServicesPage({ page: 1, pageSize: 10 })
+
+    expect(page.items.map((item) => item.id)).toEqual(defaultPage.items.map((item) => item.id))
+    expect(page.items.every((item) => item.traffic === undefined)).toBe(true)
+  })
+
+  it('populates agent_name on mock certificates and supports agent_name sorting', async () => {
+    const { certsMock } = await loadAreaMocks()
+    const localCerts = await certsMock.fetchCertificates('local')
+    const allPage = await certsMock.fetchCertificatesPage({ page: 1, pageSize: 50 })
+    const ascPage = await certsMock.fetchCertificatesPage({ sort: 'agent_name', page: 1, pageSize: 50 })
+    const descPage = await certsMock.fetchCertificatesPage({ sort: '-agent_name', page: 1, pageSize: 50 })
+
+    expect(localCerts.length).toBeGreaterThan(0)
+    expect(localCerts.every((cert) => cert.agent_id === 'local' && cert.agent_name === '本机 Agent')).toBe(true)
+    expect(allPage.items.length).toBeGreaterThan(0)
+    for (const cert of allPage.items) {
+      expect(cert.agent_id).toBeTruthy()
+      expect(cert.agent_name).toBeTruthy()
+      if (cert.agent_id === 'local') expect(cert.agent_name).toBe('本机 Agent')
+      if (cert.agent_id === 'edge-1') expect(cert.agent_name).toBe('边缘节点-01')
+    }
+    const ascNames = ascPage.items.map((cert) => cert.agent_name)
+    const descNames = descPage.items.map((cert) => cert.agent_name)
+    expect(ascNames).toEqual([...ascNames].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())))
+    expect(descNames).toEqual([...descNames].sort((a, b) => b.toLowerCase().localeCompare(a.toLowerCase())))
   })
 })

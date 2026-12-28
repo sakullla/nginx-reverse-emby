@@ -9,6 +9,7 @@ import {
   SYSTEM_RELAY_CA_TAG,
   SYSTEM_RELAY_TUNNEL_TAG
 } from './_shared.js'
+import { mockAgents } from './_agentFixtures.js'
 import { mockServicesUsingDomain } from './services.js'
 import { LOCAL_AGENT_ID, makeCertificateHealthy, readMockScenario } from './_scenarios.js'
 
@@ -68,8 +69,21 @@ function isMockSystemManagedRelayListenerPayload(payload) {
   return payload?.usage === 'relay_tunnel' && payload?.certificate_type === 'internal_ca'
 }
 
+function mockAgentNameMap() {
+  return new Map(mockAgents.map((agent) => [String(agent.id), agent.name || agent.id]))
+}
+
+function decorateMockCertificate(cert, fallbackAgentId, agentNameById = mockAgentNameMap()) {
+  const resolvedAgentId = String(cert.agent_id || fallbackAgentId || '')
+  return {
+    ...withUsedByServices(cert),
+    agent_id: resolvedAgentId,
+    agent_name: cert.agent_name || agentNameById.get(resolvedAgentId) || resolvedAgentId
+  }
+}
+
 export async function fetchCertificates(agentId) {
-  if (isDev) { await sleep(); return (mockCertsByAgent[agentId] || []).map(withUsedByServices) }
+  if (isDev) { await sleep(); return listMockCertificates(agentId) }
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/certificates`)
   return data.certificates || []
 }
@@ -153,17 +167,12 @@ export async function issueCertificate(agentId, id) {
 }
 
 function listMockCertificates(agentId) {
+  const agentNameById = mockAgentNameMap()
   if (agentId) {
-    return (mockCertsByAgent[agentId] || []).map((cert) => ({
-      ...withUsedByServices(cert),
-      agent_id: String(cert.agent_id || agentId)
-    }))
+    return (mockCertsByAgent[agentId] || []).map((cert) => decorateMockCertificate(cert, agentId, agentNameById))
   }
   return Object.entries(mockCertsByAgent).flatMap(([id, certs]) =>
-    (certs || []).map((cert) => ({
-      ...withUsedByServices(cert),
-      agent_id: String(cert.agent_id || id)
-    }))
+    (certs || []).map((cert) => decorateMockCertificate(cert, id, agentNameById))
   )
 }
 
@@ -172,7 +181,8 @@ const CERT_SORT_ACCESSORS = Object.freeze({
   domain: (item) => item.domain,
   not_after: (item) => Date.parse(item.not_after || '') || 0,
   status: (item) => item.status,
-  last_issue_at: (item) => Date.parse(item.last_issue_at || '') || 0
+  last_issue_at: (item) => Date.parse(item.last_issue_at || '') || 0,
+  agent_name: (item) => item.agent_name || item.agent_id || ''
 })
 
 const DAY_MS = 24 * 60 * 60 * 1000

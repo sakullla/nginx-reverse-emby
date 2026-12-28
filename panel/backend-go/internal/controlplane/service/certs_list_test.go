@@ -155,3 +155,76 @@ func TestCertificateServiceUsageUsesOneIndex(t *testing.T) {
 		t.Fatalf("paged usage = %+v %v", page, err)
 	}
 }
+
+func TestCertificateListPopulatesAgentIDAndAgentName(t *testing.T) {
+	svc, store := newCertsListFixture(t)
+	ctx := context.Background()
+
+	// Add a multi-target cert and an unnamed agent cert to verify primary
+	// agent resolution and ID fallback.
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-unnamed", Name: "", AgentToken: "edge-unnamed-token"}); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := store.ListManagedCertificates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	existing = append(existing,
+		storage.ManagedCertificateRow{
+			ID: 6, Domain: "multi.example", Enabled: true, Scope: "domain", IssuerMode: "master_cf_dns",
+			TargetAgentIDs: `["edge-a","edge-b"]`, Status: "active", AgentReports: `{}`, ACMEInfo: `{}`,
+			Usage: "https", CertificateType: "acme", TagsJSON: `[]`, Revision: 1,
+		},
+		storage.ManagedCertificateRow{
+			ID: 7, Domain: "unnamed.example", Enabled: true, Scope: "domain", IssuerMode: "local_http01",
+			TargetAgentIDs: `["edge-unnamed"]`, Status: "active", AgentReports: `{}`, ACMEInfo: `{}`,
+			Usage: "https", CertificateType: "acme", TagsJSON: `[]`, Revision: 1,
+		},
+	)
+	if err := store.SaveManagedCertificates(ctx, existing); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := svc.List(ctx, "")
+	if err != nil {
+		t.Fatalf("List(\"\") error = %v", err)
+	}
+	byID := make(map[int]ManagedCertificate, len(all))
+	for _, cert := range all {
+		byID[cert.ID] = cert
+	}
+	for _, want := range []struct {
+		id        int
+		agentID   string
+		agentName string
+	}{
+		{1, "edge-a", "Alpha node"},
+		{2, "edge-a", "Alpha node"},
+		{3, "edge-b", "Bravo node"},
+		{4, "edge-b", "Bravo node"},
+		{5, "edge-b", "Bravo node"},
+		{6, "edge-a", "Alpha node"},
+		{7, "edge-unnamed", "edge-unnamed"},
+	} {
+		got, ok := byID[want.id]
+		if !ok {
+			t.Fatalf("missing cert %d in List(\"\")", want.id)
+		}
+		if got.AgentID != want.agentID || got.AgentName != want.agentName {
+			t.Fatalf("cert %d: got (%q, %q), want (%q, %q)", want.id, got.AgentID, got.AgentName, want.agentID, want.agentName)
+		}
+	}
+
+	edgeB, err := svc.List(ctx, "edge-b")
+	if err != nil {
+		t.Fatalf("List(\"edge-b\") error = %v", err)
+	}
+	if len(edgeB) != 4 {
+		t.Fatalf("List(\"edge-b\") len = %d, want 4", len(edgeB))
+	}
+	for _, cert := range edgeB {
+		if cert.AgentID != "edge-b" || cert.AgentName != "Bravo node" {
+			t.Fatalf("List(\"edge-b\") cert %d: got (%q, %q), want (\"edge-b\", \"Bravo node\")", cert.ID, cert.AgentID, cert.AgentName)
+		}
+	}
+}

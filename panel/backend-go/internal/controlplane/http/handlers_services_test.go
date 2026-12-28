@@ -671,3 +671,152 @@ func TestTCPUDPVisibilityAndAccessLogExpansionNormalization(t *testing.T) {
 		}
 	})
 }
+
+func TestHandleCertificatesPopulatesAgentNameWithVisibilityBoundary(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.NewSQLiteStore(t.TempDir(), filepath.Join(t.TempDir(), "local-state.json"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	manager := authz.NewManager(store, authz.Options{})
+	if err := manager.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admin := authz.BootstrapActor()
+	visibleGroup, err := manager.CreateResourceGroup(ctx, "cert-visible", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hiddenGroup, err := manager.CreateResourceGroup(ctx, "cert-hidden", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := manager.CreateRole(ctx, "cert-scoped-viewer", "", []string{authz.PermissionResourceRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := manager.CreateUser(ctx, "cert-scoped-user", "", "correct-horse-battery", []string{role.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.GrantResourceGroup(ctx, admin, "user", user.ID, visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []storage.AgentRow{
+		{ID: "edge-a", Name: "Alpha Node", AgentToken: "tok-a"},
+		{ID: "edge-b", Name: "Secret Node", AgentToken: "tok-b"},
+	} {
+		if err := store.SaveAgent(ctx, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manager.BindResource(ctx, admin, "agent", "edge-a", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, admin, "agent", "edge-b", hiddenGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveManagedCertificates(ctx, []storage.ManagedCertificateRow{
+		{ID: 1, Domain: "visible.example.com", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-a"]`, Status: "active", AgentReports: `{}`, ACMEInfo: `{}`, Usage: "https", CertificateType: "acme", TagsJSON: `[]`, Revision: 1},
+		{ID: 2, Domain: "hidden.example.com", Enabled: true, Scope: "domain", IssuerMode: "local_http01", TargetAgentIDs: `["edge-b"]`, Status: "active", AgentReports: `{}`, ACMEInfo: `{}`, Usage: "https", CertificateType: "acme", TagsJSON: `[]`, Revision: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, admin, "certificate", "1", visibleGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, admin, "certificate", "2", hiddenGroup.ID); err != nil {
+		t.Fatal(err)
+	}
+	login, err := manager.Login(ctx, user.Username, "correct-horse-battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedActor, err := manager.AuthenticateSession(ctx, login.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedCtx := context.WithValue(ctx, actorContextKey{}, scopedActor)
+
+	cfg := config.Config{EnableLocalAgent: true, LocalAgentID: "local", LocalAgentName: "Local Node"}
+	deps := Dependencies{
+		Config:             cfg,
+		AccessManager:      manager,
+		CertificateService: service.NewCertificateService(cfg, store),
+	}
+
+	t.Run("non-paged global list populates agent_name and hides unauthorized node certificates", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/panel-api/certificates", nil).WithContext(scopedCtx)
+		rec := httptest.NewRecorder()
+		deps.handleGlobalCertificates(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "Secret Node") {
+			t.Fatalf("response leaked unauthorized agent_name: %s", rec.Body.String())
+		}
+		var payload struct {
+			OK           bool                         `json:"ok"`
+			Certificates []service.ManagedCertificate `json:"certificates"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if !payload.OK || len(payload.Certificates) != 1 {
+			t.Fatalf("certificates = %+v, want only cert #1", payload.Certificates)
+		}
+		cert := payload.Certificates[0]
+		if cert.ID != 1 || cert.AgentID != "edge-a" || cert.AgentName != "Alpha Node" {
+			t.Fatalf("cert = %+v, want ID=1 AgentID=edge-a AgentName=Alpha Node", cert)
+		}
+	})
+
+	t.Run("non-paged agent list populates agent_name", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/panel-api/agents/edge-a/certificates", nil).WithContext(scopedCtx)
+		req.SetPathValue("agentID", "edge-a")
+		rec := httptest.NewRecorder()
+		deps.handleCertificates(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			OK           bool                         `json:"ok"`
+			Certificates []service.ManagedCertificate `json:"certificates"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if !payload.OK || len(payload.Certificates) != 1 {
+			t.Fatalf("certificates = %+v, want only cert #1", payload.Certificates)
+		}
+		cert := payload.Certificates[0]
+		if cert.ID != 1 || cert.AgentID != "edge-a" || cert.AgentName != "Alpha Node" {
+			t.Fatalf("cert = %+v, want ID=1 AgentID=edge-a AgentName=Alpha Node", cert)
+		}
+	})
+
+	t.Run("non-paged unauthorized agent list hides certificates and agent_name", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/panel-api/agents/edge-b/certificates", nil).WithContext(scopedCtx)
+		req.SetPathValue("agentID", "edge-b")
+		rec := httptest.NewRecorder()
+		deps.handleCertificates(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "Secret Node") {
+			t.Fatalf("response leaked unauthorized agent_name: %s", rec.Body.String())
+		}
+		var payload struct {
+			OK           bool                         `json:"ok"`
+			Certificates []service.ManagedCertificate `json:"certificates"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if !payload.OK || len(payload.Certificates) != 0 {
+			t.Fatalf("certificates = %+v, want empty", payload.Certificates)
+		}
+	})
+}
