@@ -402,6 +402,9 @@ func (c *SyncController) performRevisionSyncPlan(
 func revisionActivationSnapshot(heartbeatSnapshot, revisionSnapshot model.Snapshot) (model.Snapshot, bool) {
 	activation := revisionSnapshot
 	if heartbeatSnapshot.VersionPackage == nil {
+		// The current heartbeat can withdraw a package or defer it while
+		// recovering. A historical revision cannot authorize it again.
+		activation.VersionPackage = nil
 		return activation, true
 	}
 	if heartbeatSnapshot.Revision != revisionSnapshot.Revision ||

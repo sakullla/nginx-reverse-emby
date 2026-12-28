@@ -40,6 +40,8 @@ type AgentMonitorAgent struct {
 	RuntimePackageSHA256   string               `json:"runtime_package_sha256"`
 	DesiredPackageSHA256   string               `json:"desired_package_sha256"`
 	PackageSyncStatus      string               `json:"package_sync_status"`
+	DesiredVersion         string               `json:"desired_version"`
+	DesiredRevision        int                  `json:"desired_revision"`
 	Mode                   string               `json:"mode"`
 	Tags                   []string             `json:"tags"`
 	IsLocal                bool                 `json:"is_local"`
@@ -240,10 +242,9 @@ func (s *agentService) monitorSummaryForRow(row storage.AgentRow, desiredPackage
 		DdnsStatus:             parseDdnsStatus(row.DdnsStatusJSON),
 		Capabilities:           parseStringArray(row.CapabilitiesJSON),
 	}
-	if desiredPackage != nil {
-		summary.DesiredPackageSHA256 = strings.TrimSpace(desiredPackage.SHA256)
-		summary.PackageSyncStatus = derivePackageSyncStatus(row, desiredPackage)
-	}
+	summary.DesiredVersion = row.DesiredVersion
+	summary.DesiredRevision = row.DesiredRevision
+	summary.DesiredPackageSHA256, summary.PackageSyncStatus = agentPackageTarget(row, desiredPackage)
 	if ddnsConfig := parseDDNSConfig(row.DdnsConfigJSON); ddnsConfig != nil {
 		summary.DdnsDomain = strings.TrimSpace(ddnsConfig.Domain)
 	}
@@ -270,6 +271,8 @@ func (s *agentService) monitorAgentFromSummary(ctx context.Context, summary Agen
 		RuntimePackageSHA256:   summary.RuntimePackageSHA256,
 		DesiredPackageSHA256:   summary.DesiredPackageSHA256,
 		PackageSyncStatus:      summary.PackageSyncStatus,
+		DesiredVersion:         summary.DesiredVersion,
+		DesiredRevision:        summary.DesiredRevision,
 		Mode:                   summary.Mode,
 		Tags:                   append([]string(nil), summary.Tags...),
 		IsLocal:                summary.IsLocal,

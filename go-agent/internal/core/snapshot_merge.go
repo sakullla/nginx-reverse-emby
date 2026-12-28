@@ -12,10 +12,9 @@ func MergeSnapshotPayload(next, previous model.Snapshot) model.Snapshot {
 	if next.PluginDependencies == nil {
 		next.PluginDependencies = previous.PluginDependencies
 	}
+	// Package delivery is live. Never resurrect a withdrawn or superseded
+	// download from a previous desired snapshot.
 	merged := next
-	if next.VersionPackage == nil {
-		merged.VersionPackage = previous.VersionPackage
-	}
 	if !next.HasAgentConfig() {
 		merged.AgentConfig = previous.AgentConfig
 	}

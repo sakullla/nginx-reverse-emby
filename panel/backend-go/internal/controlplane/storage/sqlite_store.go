@@ -1275,6 +1275,57 @@ func (s *GormStore) SaveAgent(ctx context.Context, row AgentRow) error {
 		Create(&row).Error
 }
 
+// PatchRemoteAgentSettings never upserts a deleted row and only writes the
+// edited fields. A rename must not restore a previous version policy, token,
+// revision, or set of runtime statistics. Version changes additionally fence
+// the selected policy and executable at the instant of the write.
+func (s *GormStore) PatchRemoteAgentSettings(ctx context.Context, before, after AgentRow) (AgentRow, bool, error) {
+	if before.ID == "" || before.ID != after.ID || before.IsLocal || after.IsLocal {
+		return AgentRow{}, false, nil
+	}
+	changes := make(map[string]any)
+	set := func(column string, old, value any) {
+		if old != value {
+			changes[column] = value
+		}
+	}
+	set("name", before.Name, after.Name)
+	set("agent_url", before.AgentURL, after.AgentURL)
+	set("agent_token", before.AgentToken, after.AgentToken)
+	set("mode", before.Mode, after.Mode)
+	set("version", before.Version, after.Version)
+	set("tags", before.TagsJSON, after.TagsJSON)
+	set("capabilities", before.CapabilitiesJSON, after.CapabilitiesJSON)
+	set("download_relay_listener_id", before.DownloadRelayListenerID, after.DownloadRelayListenerID)
+	set("outbound_proxy_url", before.OutboundProxyURL, after.OutboundProxyURL)
+	set("traffic_stats_interval", before.TrafficStatsInterval, after.TrafficStatsInterval)
+	set("ddns_config", before.DdnsConfigJSON, after.DdnsConfigJSON)
+	set("desired_version", before.DesiredVersion, after.DesiredVersion)
+	set("desired_revision", before.DesiredRevision, after.DesiredRevision)
+
+	var saved AgentRow
+	var applied bool
+	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		if len(changes) > 0 {
+			q := tx.Model(&AgentRow{}).Where("id = ? AND is_local = ? AND agent_token = ?", before.ID, false, before.AgentToken)
+			if before.DesiredVersion != after.DesiredVersion {
+				q = q.Where("COALESCE(desired_version, '') = ?", before.DesiredVersion)
+				if strings.HasPrefix(after.DesiredVersion, "sha256:") {
+					q = q.Where("runtime_package_sha256 = ?", before.RuntimePackageSHA256)
+				}
+			}
+			result := q.Updates(changes)
+			if result.Error != nil || result.RowsAffected != 1 {
+				return result.Error
+			}
+		}
+		var err error
+		saved, applied, err = s.transactionView(tx).GetAgent(ctx, before.ID)
+		return err
+	})
+	return saved, applied, err
+}
+
 // SaveAuthenticatedAgentRegistration updates only registration metadata and
 // only while the credential authenticated by the caller is still current. It
 // cannot recreate a token that a concurrent revoke has cleared.
@@ -1353,8 +1404,38 @@ func (s *GormStore) SaveAgentHeartbeat(ctx context.Context, row AgentRow) error 
 	}
 	normalizeAgentRow(&current)
 
+	return s.saveHeartbeatChanges(ctx, current, row, false)
+}
+
+// SaveRemoteAgentHeartbeat uses the authenticated row already read for this
+// heartbeat. Never write a stale desired_version, revision, credentials or
+// settings back over an administrator's concurrent edit.
+func (s *GormStore) SaveRemoteAgentHeartbeat(ctx context.Context, previous, row AgentRow) error {
+	if previous.ID == "" || previous.ID != row.ID || previous.AgentToken == "" || row.AgentToken != previous.AgentToken || previous.IsLocal || row.IsLocal {
+		return ErrAgentControlTokenChanged
+	}
+	normalizeAgentRow(&previous)
+	normalizeAgentRow(&row)
+	return s.saveHeartbeatChanges(ctx, previous, row, true)
+}
+
+func (s *GormStore) saveHeartbeatChanges(ctx context.Context, current, row AgentRow, remote bool) error {
 	updates := map[string]any{
 		"last_seen_at": row.LastSeenAt,
+	}
+	if remote {
+		if current.AgentURL != row.AgentURL {
+			updates["agent_url"] = row.AgentURL
+		}
+		if current.TagsJSON != row.TagsJSON {
+			updates["tags"] = row.TagsJSON
+		}
+		if current.CapabilitiesJSON != row.CapabilitiesJSON {
+			updates["capabilities"] = row.CapabilitiesJSON
+		}
+		if current.Mode != row.Mode {
+			updates["mode"] = row.Mode
+		}
 	}
 	if current.Version != row.Version {
 		updates["version"] = row.Version
@@ -1403,9 +1484,18 @@ func (s *GormStore) SaveAgentHeartbeat(ctx context.Context, row AgentRow) error 
 	}
 
 	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&AgentRow{}).
-			Where("id = ?", row.ID).
-			Updates(updates).Error
+		q := tx.Model(&AgentRow{}).Where("id = ?", row.ID)
+		if remote {
+			q = q.Where("agent_token = ?", current.AgentToken)
+		}
+		result := q.Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if remote && result.RowsAffected != 1 {
+			return ErrAgentControlTokenChanged
+		}
+		return nil
 	})
 }
 
@@ -3384,7 +3474,9 @@ func buildManagedCertificateViewForAgent(row ManagedCertificateRow, agentID stri
 func resolveVersionPackageForPlatform(rows []VersionPolicyRow, desiredVersion string, platform string) *VersionPackage {
 	desiredVersion = strings.TrimSpace(desiredVersion)
 	platform = strings.TrimSpace(platform)
-	if desiredVersion == "" || platform == "" {
+	// Digest pins hold an existing executable. They must never resolve a
+	// download from a named version policy, including in revision artifacts.
+	if desiredVersion == "" || platform == "" || strings.HasPrefix(desiredVersion, "sha256:") {
 		return nil
 	}
 

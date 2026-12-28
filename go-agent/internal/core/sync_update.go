@@ -93,7 +93,9 @@ func (c *SyncController) preflightPendingUpdate(snapshot model.Snapshot) error {
 }
 
 func (c *SyncController) pendingUpdatePackage(snapshot model.Snapshot) (*model.VersionPackage, bool) {
-	if snapshot.VersionPackage == nil {
+	// A digest pin holds the installed executable. Older panels may still
+	// attach their bundled package when no named version policy resolves.
+	if snapshot.VersionPackage == nil || strings.HasPrefix(strings.TrimSpace(snapshot.DesiredVersion), "sha256:") {
 		return nil, false
 	}
 	desiredSHA := strings.TrimSpace(snapshot.VersionPackage.SHA256)

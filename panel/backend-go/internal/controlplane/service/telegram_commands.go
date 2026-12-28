@@ -638,18 +638,37 @@ func (s *TelegramBotService) renderNodesCard(ctx context.Context, access telegra
 	page, pages, start, end := telegramPage(page, len(agents))
 	var b strings.Builder
 	b.WriteString(telegramListHeading("🖥️ 节点", len(agents), page, pages))
-	remote, aligned := 0, 0
+	remote, aligned, pinned := 0, 0, 0
+	commonDigest := ""
 	for _, ag := range agents {
 		if ag.IsLocal {
 			continue
 		}
 		remote++
-		if ag.PackageSyncStatus == "aligned" && ag.DesiredVersion == "" {
+		digest := agentPackageDigestHex(ag.RuntimePackageSHA256)
+		if remote == 1 {
+			commonDigest = digest
+		} else if digest != commonDigest {
+			commonDigest = ""
+		}
+		if ag.DesiredVersion != "" {
+			pinned++
+		} else if ag.PackageSyncStatus == "aligned" {
 			aligned++
 		}
 	}
-	if remote > 0 && aligned == remote {
+	allAligned := remote > 0 && aligned == remote
+	shared := commonDigest != "" && (allAligned || remote > 1)
+	if allAligned {
 		fmt.Fprintf(&b, "\n%d 个远程节点均与面板包一致", remote)
+		if shared {
+			fmt.Fprintf(&b, " · <code>%s</code>", commonDigest[:8])
+		}
+	} else if shared {
+		fmt.Fprintf(&b, "\n%d 个远程节点 · 运行包 <code>%s</code>", remote, commonDigest[:8])
+		if pinned > 0 {
+			fmt.Fprintf(&b, " · %d 个已锁定", pinned)
+		}
 	}
 	if len(agents) == 0 {
 		b.WriteString("\n\n暂无可见节点。")
@@ -657,9 +676,17 @@ func (s *TelegramBotService) renderNodesCard(ctx context.Context, access telegra
 	for _, ag := range agents[start:end] {
 		_, state := telegramNodeState(ag)
 		name := NodeDisplayName(ag.ID, ag.Name)
-		fmt.Fprintf(&b, "\n%s    <b>%s</b> · %s", state, telegramText(name, 54), telegramNodeVersion(ag))
+		fmt.Fprintf(&b, "\n%s    <b>%s</b>", state, telegramText(name, 54))
+		named := ag.DesiredVersion != "" && !strings.HasPrefix(ag.DesiredVersion, "sha256:")
+		if ag.IsLocal || !shared || (named && ag.PackageSyncStatus == "aligned" && strings.EqualFold(commonDigest, ag.DesiredPackageSHA256)) {
+			b.WriteString(" · " + telegramNodeVersion(ag))
+		}
 		if ag.DesiredVersion != "" {
-			b.WriteString(" · 已固定")
+			if ag.PackageSyncStatus == "unavailable" {
+				b.WriteString(" · 固定包不可用")
+			} else {
+				b.WriteString(" · 已锁定")
+			}
 		}
 		if ag.PackageSyncStatus == "pending" {
 			b.WriteString(" · 包待同步")

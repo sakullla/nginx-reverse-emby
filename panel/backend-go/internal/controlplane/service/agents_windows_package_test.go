@@ -139,7 +139,7 @@ func TestWindowsAgentResolveDesiredPackageAndSyncStatus(t *testing.T) {
 	}
 
 	// Falls back to bundled .exe when no explicit VersionPolicy package is set.
-	resolved := svc.resolveDesiredPackage(nil, "windows-amd64")
+	resolved := svc.resolveDesiredPackage(nil, "windows-amd64", "")
 	if resolved == nil || resolved.Filename != "nre-agent-windows-amd64.exe" || resolved.SHA256 != bundledSHA {
 		t.Fatalf("resolveDesiredPackage(nil, windows-amd64) = %+v", resolved)
 	}
@@ -153,13 +153,13 @@ func TestWindowsAgentResolveDesiredPackageAndSyncStatus(t *testing.T) {
 		SHA256:   explicitSHA,
 		Size:     4096,
 	}
-	gotExplicit := svc.resolveDesiredPackage(explicit, "windows-amd64")
+	gotExplicit := svc.resolveDesiredPackage(explicit, "windows-amd64", "2.0.0")
 	if gotExplicit == nil || gotExplicit.SHA256 != explicitSHA || gotExplicit.URL != explicit.URL {
 		t.Fatalf("resolveDesiredPackage(explicit, windows-amd64) = %+v", gotExplicit)
 	}
 
 	// Unsupported platform returns nil even when explicit package is passed.
-	if gotUnsupported := svc.resolveDesiredPackage(explicit, "darwin-amd64"); gotUnsupported != nil {
+	if gotUnsupported := svc.resolveDesiredPackage(explicit, "darwin-amd64", "2.0.0"); gotUnsupported != nil {
 		t.Fatalf("resolveDesiredPackage(explicit, darwin-amd64) = %+v, want nil", gotUnsupported)
 	}
 

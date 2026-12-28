@@ -92,7 +92,7 @@ type agentStore interface {
 }
 
 type agentHeartbeatStore interface {
-	SaveAgentHeartbeat(context.Context, storage.AgentRow) error
+	SaveRemoteAgentHeartbeat(context.Context, storage.AgentRow, storage.AgentRow) error
 }
 
 type agentSummaryInputStore interface {
@@ -152,6 +152,7 @@ type AgentSummary struct {
 	DesiredPackageSHA256   string              `json:"desired_package_sha256"`
 	PackageSyncStatus      string              `json:"package_sync_status"`
 	DesiredVersion         string              `json:"desired_version"`
+	VersionLockSupported   bool                `json:"version_lock_supported,omitempty"`
 	Tags                   []string            `json:"tags"`
 	OutboundProxyURL       string              `json:"outbound_proxy_url"`
 	TrafficStatsInterval   string              `json:"traffic_stats_interval"`
@@ -419,16 +420,17 @@ type PKIControlCredential struct {
 }
 
 type UpdateAgentRequest struct {
-	Name                 *string             `json:"name,omitempty"`
-	AgentURL             *string             `json:"agent_url,omitempty"`
-	AgentToken           *string             `json:"agent_token,omitempty"`
-	Version              *string             `json:"version,omitempty"`
-	DesiredVersion       *string             `json:"desired_version,omitempty"`
-	Tags                 *[]string           `json:"tags,omitempty"`
-	Capabilities         *[]string           `json:"capabilities,omitempty"`
-	OutboundProxyURL     *string             `json:"outbound_proxy_url,omitempty"`
-	TrafficStatsInterval *string             `json:"traffic_stats_interval,omitempty"`
-	DdnsConfig           *storage.DDNSConfig `json:"ddns_config,omitempty"`
+	Name                   *string             `json:"name,omitempty"`
+	AgentURL               *string             `json:"agent_url,omitempty"`
+	AgentToken             *string             `json:"agent_token,omitempty"`
+	Version                *string             `json:"version,omitempty"`
+	DesiredVersion         *string             `json:"desired_version,omitempty"`
+	ExpectedDesiredVersion *string             `json:"expected_desired_version,omitempty"`
+	Tags                   *[]string           `json:"tags,omitempty"`
+	Capabilities           *[]string           `json:"capabilities,omitempty"`
+	OutboundProxyURL       *string             `json:"outbound_proxy_url,omitempty"`
+	TrafficStatsInterval   *string             `json:"traffic_stats_interval,omitempty"`
+	DdnsConfig             *storage.DDNSConfig `json:"ddns_config,omitempty"`
 
 	DownloadRelayListenerID *int `json:"download_relay_listener_id,omitempty"`
 }
@@ -961,6 +963,7 @@ func (s *agentService) Update(ctx context.Context, agentID string, input UpdateA
 		return AgentSummary{}, err
 	}
 
+	before := row
 	name := strings.TrimSpace(row.Name)
 	if input.Name != nil {
 		name = strings.TrimSpace(*input.Name)
@@ -1003,6 +1006,9 @@ func (s *agentService) Update(ctx context.Context, agentID string, input UpdateA
 	configChanged := false
 	if input.DesiredVersion != nil {
 		desiredVersion := strings.TrimSpace(*input.DesiredVersion)
+		if err := validateAgentVersionChange(row, input); err != nil {
+			return AgentSummary{}, err
+		}
 		if desiredVersion != strings.TrimSpace(row.DesiredVersion) {
 			configChanged = true
 		}
@@ -1107,7 +1113,7 @@ func (s *agentService) Update(ctx context.Context, agentID string, input UpdateA
 				ReplayResource:      func() any { return replaySummary },
 				Mutate: func(mutateCtx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
 					row.DesiredRevision = int(revisions[row.ID])
-					if err := tx.SaveAgent(mutateCtx, row); err != nil {
+					if err := saveAgentSettings(mutateCtx, tx, before, &row); err != nil {
 						return err
 					}
 					snapshot, err := buildAgentSettingsSnapshot(mutateCtx, tx, validationTarget)
@@ -1143,13 +1149,31 @@ func (s *agentService) Update(ctx context.Context, agentID string, input UpdateA
 		row.DesiredRevision = allocator.AllocateRevisionForAgent(row.ID, row.DesiredRevision)
 	}
 
-	if err := s.store.SaveAgent(ctx, row); err != nil {
+	if err := saveAgentSettings(ctx, s.store, before, &row); err != nil {
 		return AgentSummary{}, err
 	}
 	if isLocal {
 		return s.localSummary(ctx)
 	}
 	return s.summaryForRow(ctx, row)
+}
+
+func saveAgentSettings(ctx context.Context, store agentStore, before storage.AgentRow, row *storage.AgentRow) error {
+	patcher, ok := store.(interface {
+		PatchRemoteAgentSettings(context.Context, storage.AgentRow, storage.AgentRow) (storage.AgentRow, bool, error)
+	})
+	if !ok || row.IsLocal {
+		return store.SaveAgent(ctx, *row)
+	}
+	saved, applied, err := patcher.PatchRemoteAgentSettings(ctx, before, *row)
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return fmt.Errorf("%w: node settings or running package changed, refresh before saving", ErrInvalidArgument)
+	}
+	*row = saved
+	return nil
 }
 
 func updatedDDNSConfigJSON(current string, next *storage.DDNSConfig) (string, bool) {
@@ -1650,8 +1674,11 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	row.LastApplyMessage = request.LastApplyMessage
 	row.LastSeenAt = currentSeenAt
 
-	if heartbeatStore, ok := s.store.(agentHeartbeatStore); ok && !agentHeartbeatRequiresFullSave(previousRow, row) {
-		if err := heartbeatStore.SaveAgentHeartbeat(ctx, row); err != nil {
+	if heartbeatStore, ok := s.store.(agentHeartbeatStore); ok {
+		if err := heartbeatStore.SaveRemoteAgentHeartbeat(ctx, previousRow, row); err != nil {
+			if errors.Is(err, storage.ErrAgentControlTokenChanged) {
+				return HeartbeatReply{}, ErrAgentUnauthorized
+			}
 			return HeartbeatReply{}, err
 		}
 	} else {
@@ -1835,11 +1862,15 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	// before the gate (desired > current) clears the deadlock through the
 	// revision pull API.
 	deferVersionPackage := shouldDeferVersionPackageForHotRestartRecovery(request, previousRow, snapshot.Revision)
+	// Report the actual target even when its delivery is deferred for a
+	// recovery heartbeat. Use the same read as the package selection.
+	row.DesiredVersion = snapshotMetadata.DesiredVersion
+	row.DesiredRevision = snapshotMetadata.DesiredRevision
+	s.broadcastMonitorUpdate(ctx, row, versionPackage)
 	if deferVersionPackage {
 		versionPackage = nil
 	}
 	snapshot.VersionPackage = versionPackage
-	s.broadcastMonitorUpdate(ctx, row, versionPackage)
 	reply := HeartbeatReply{
 		HealthAck:            healthAck,
 		AuthenticatedAgentID: row.ID,
@@ -2181,7 +2212,7 @@ func (s *agentService) loadCoherentHeartbeatSnapshot(ctx context.Context, row st
 			return storage.AgentHeartbeatSnapshot{}, err
 		}
 		result.Snapshot.PKISecurity = nil
-		result.Snapshot.VersionPackage = s.resolveDesiredPackage(result.Snapshot.VersionPackage, result.Metadata.Platform)
+		result.Snapshot.VersionPackage = s.resolveDesiredPackage(result.Snapshot.VersionPackage, result.Metadata.Platform, result.Metadata.DesiredVersion)
 		return result, nil
 	}
 	snapshot, err := s.store.LoadAgentSnapshot(ctx, row.ID, storage.AgentSnapshotInput{
@@ -2199,7 +2230,7 @@ func (s *agentService) loadCoherentHeartbeatSnapshot(ctx context.Context, row st
 		return storage.AgentHeartbeatSnapshot{}, err
 	}
 	snapshot.PKISecurity = nil
-	snapshot.VersionPackage = s.resolveDesiredPackage(snapshot.VersionPackage, row.Platform)
+	snapshot.VersionPackage = s.resolveDesiredPackage(snapshot.VersionPackage, row.Platform, row.DesiredVersion)
 	return storage.AgentHeartbeatSnapshot{
 		Snapshot: snapshot,
 		Metadata: storage.AgentSnapshotMetadata{
@@ -2447,13 +2478,8 @@ func (s *agentService) agentSummaryFromInputs(row storage.AgentRow, inputs stora
 }
 
 func (s *agentService) projectAgentSummary(row storage.AgentRow, versionPackage *storage.VersionPackage, ddnsConfig *storage.DDNSConfig, httpCount, l4Count int) AgentSummary {
-	versionPackage = s.resolveDesiredPackage(versionPackage, row.Platform)
-	desiredPackageSHA256 := ""
-	packageSyncStatus := ""
-	if versionPackage != nil {
-		desiredPackageSHA256 = strings.TrimSpace(versionPackage.SHA256)
-		packageSyncStatus = derivePackageSyncStatus(row, versionPackage)
-	}
+	versionPackage = s.resolveDesiredPackage(versionPackage, row.Platform, row.DesiredVersion)
+	desiredPackageSHA256, packageSyncStatus := agentPackageTarget(row, versionPackage)
 	// DDNS fields: domain is flattened for display; the full dispatched config is
 	// also exposed so the edit form can seed and round-trip family state without
 	// clobbering it; resolution status comes from the master-written runtime
@@ -2477,6 +2503,7 @@ func (s *agentService) projectAgentSummary(row storage.AgentRow, versionPackage 
 		DesiredPackageSHA256:   desiredPackageSHA256,
 		PackageSyncStatus:      packageSyncStatus,
 		DesiredVersion:         row.DesiredVersion,
+		VersionLockSupported:   true,
 		Tags:                   parseStringArray(row.TagsJSON),
 		OutboundProxyURL:       strings.TrimSpace(row.OutboundProxyURL),
 		TrafficStatsInterval:   strings.TrimSpace(row.TrafficStatsInterval),
@@ -2538,7 +2565,8 @@ func parseDdnsStatus(raw string) storage.DdnsStatus {
 func applyHeartbeatRuntimePackage(row *storage.AgentRow, previous storage.AgentRow, request HeartbeatRequest) {
 	incomingSHA := strings.TrimSpace(request.RuntimePackage.SHA256)
 	storedSHA := strings.TrimSpace(previous.RuntimePackageSHA256)
-	if request.RuntimePackage.Staging && storedSHA != "" && incomingSHA != "" && !strings.EqualFold(incomingSHA, storedSHA) {
+	if request.RuntimePackage.Staging {
+		row.Version = previous.Version
 		row.RuntimePackageVersion = previous.RuntimePackageVersion
 		row.RuntimePackagePlatform = previous.RuntimePackagePlatform
 		row.RuntimePackageArch = previous.RuntimePackageArch
@@ -2551,23 +2579,21 @@ func applyHeartbeatRuntimePackage(row *storage.AgentRow, previous storage.AgentR
 	row.RuntimePackageSHA256 = defaultString(incomingSHA, storedSHA)
 }
 
-func derivePackageSyncStatus(row storage.AgentRow, pkg *storage.VersionPackage) string {
-	if pkg == nil || strings.TrimSpace(pkg.SHA256) == "" {
-		return ""
-	}
-	if strings.EqualFold(strings.TrimSpace(row.RuntimePackageSHA256), strings.TrimSpace(pkg.SHA256)) {
-		return "aligned"
-	}
-	return "pending"
-}
-
-func (s *agentService) resolveDesiredPackage(pkg *storage.VersionPackage, platform string) *storage.VersionPackage {
-	if !supportsBundledAgentPackage(platform) {
+func (s *agentService) resolveDesiredPackage(pkg *storage.VersionPackage, platform, desiredVersion string) *storage.VersionPackage {
+	desiredVersion = strings.TrimSpace(desiredVersion)
+	if !supportsBundledAgentPackage(platform) || strings.HasPrefix(desiredVersion, "sha256:") {
 		return nil
 	}
-	if pkg != nil && strings.TrimSpace(pkg.SHA256) != "" {
+	if pkg != nil && agentPackageDigestHex(pkg.SHA256) != "" && strings.TrimSpace(pkg.URL) != "" &&
+		(strings.TrimSpace(pkg.Platform) == "" || strings.EqualFold(strings.TrimSpace(pkg.Platform), strings.TrimSpace(platform))) {
 		copyValue := *pkg
+		copyValue.SHA256 = strings.ToLower(strings.TrimSpace(pkg.SHA256))
 		return &copyValue
+	}
+	// A missing platform or withdrawn policy cannot authorize a different
+	// binary. Only unpinned agents follow the panel bundle.
+	if desiredVersion != "" {
+		return nil
 	}
 	return s.bundledAgentPackageInfo(platform)
 }
@@ -2952,7 +2978,7 @@ func monitorPersistentAgentStats(stats AgentStats) AgentStats {
 // cached read models; its effect is bounded by their TTL.
 func agentHeartbeatChangesSummary(previous, next storage.AgentRow, previousStatus string) bool {
 	return previousStatus != "online" ||
-		agentHeartbeatRequiresFullSave(previous, next) ||
+		agentHeartbeatMetadataChanged(previous, next) ||
 		previous.Version != next.Version ||
 		previous.Platform != next.Platform ||
 		previous.RuntimePackageVersion != next.RuntimePackageVersion ||
@@ -2968,7 +2994,7 @@ func agentHeartbeatChangesSummary(previous, next storage.AgentRow, previousStatu
 		previous.LastSeenIPv6 != next.LastSeenIPv6
 }
 
-func agentHeartbeatRequiresFullSave(previous, next storage.AgentRow) bool {
+func agentHeartbeatMetadataChanged(previous, next storage.AgentRow) bool {
 	trim := func(value string) string {
 		return strings.TrimSpace(value)
 	}

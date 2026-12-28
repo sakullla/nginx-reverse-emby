@@ -10,7 +10,8 @@ RUN npm run build && \
 
 FROM golang:1.27.4-trixie AS go-builder
 ENV GOTOOLCHAIN=local
-ARG GO_AGENT_LDFLAGS="-s -w"
+ARG APP_VERSION=dev
+ARG GO_AGENT_LDFLAGS="-s -w -X main.agentVersion=${APP_VERSION}"
 WORKDIR /src
 COPY plugin-sdk/go.mod plugin-sdk/go.sum ./plugin-sdk/
 COPY go-agent/go.mod go-agent/go.sum ./go-agent/
