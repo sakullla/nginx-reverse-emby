@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/datasets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	sdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
@@ -37,6 +41,82 @@ func newWAFTransferFixture(t *testing.T, enabled bool) (*PluginService, *storage
 	manager, _ := installConsumptionFixture(t, root, store, "waf", "waf-default", false)
 	manager.plugins.SetControlPlanePlatform("linux-amd64")
 	return manager.plugins, store
+}
+
+func TestWAFUpgradeUsesConfirmedCandidateGrants(t *testing.T) {
+	manager, _ := newPolicyConsumptionFixtureFor(t, "waf", "waf-default")
+	service := manager.plugins
+	service.SetControlPlanePlatform("linux-amd64")
+	store := manager.datasets.store
+	ctx := WithSystemMutationPrincipal(t.Context(), "system:waf-upgrade")
+	active := mustInstalledPlugin(t, store, "waf")
+	old, found, err := store.GetPluginPackageByIdentity(ctx, active.ActivePackageIdentity)
+	if err != nil || !found {
+		t.Fatal("missing installed WAF", err)
+	}
+	var manifest plugins.Manifest
+	if err := json.Unmarshal([]byte(old.ManifestJSON), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Version = "2.0.0"
+	manifest.Permissions = append(manifest.Permissions, plugins.Permission{Name: "event.emit"})
+	wasm, rpc, path, key, lock, data := loadPolicyConsumptionStaticAssets(t)
+	root := filepath.Dir(filepath.Dir(service.cacheRoot))
+	_, _, candidate := signedPolicyConsumptionPackage(t, store, root, service.cacheRoot, manifest, path, rpc, wasm, key, lock, data, old.VerifiedAt)
+	req := PluginUpgradeRequest{PluginID: "waf", Package: candidate, ActorID: "admin"}
+	if _, err := service.UpgradeMutation(ctx, req); !errors.Is(err, ErrPluginPermissionConfirmation) {
+		t.Fatalf("unconfirmed new grant: got %v, want permission confirmation", err)
+	}
+	assertActive := func(digest string, upgraded bool) {
+		t.Helper()
+		policies, err := store.LoadAgentPluginPolicies(ctx, "local")
+		if err != nil || len(policies) != 2 {
+			t.Fatal("committed policies", len(policies), err)
+		}
+		for _, policy := range policies {
+			stage := policy.Stages[0]
+			if stage.PackageDigest != digest || !slices.Contains(stage.GrantedScopes, "http.inspect") || slices.Contains(stage.GrantedScopes, "event.emit") != upgraded {
+				t.Fatalf("unexpected active %s grants %v for %s", stage.Kind, stage.GrantedScopes, stage.PackageDigest)
+			}
+		}
+	}
+	assertActive(old.Digest, false)
+	req.ConfirmedPermissions = normalizedPermissions(manifest.Permissions)
+	for _, applied := range []bool{false, true} {
+		if _, err := service.UpgradeMutation(ctx, req); err != nil {
+			t.Fatal("stage WAF upgrade", err)
+		}
+		pending := mustInstalledPlugin(t, store, "waf")
+		if pending.ActivePackageIdentity != old.Identity || pending.StagedPackageDigest != candidate.Package.Digest || pending.PendingOperationID == "" {
+			t.Fatal("upgrade must keep the original WAF active until promotion")
+		}
+		assertActive(old.Digest, false)
+		intent, err := store.LoadAgentIntentSnapshot(ctx, "local", storage.AgentSnapshotInput{})
+		if err != nil || len(intent.PluginPolicies) != 2 {
+			t.Fatal("staged policies", len(intent.PluginPolicies), err)
+		}
+		for _, policy := range intent.PluginPolicies {
+			stage := policy.Stages[0]
+			if stage.PackageDigest != candidate.Package.Digest || !slices.Contains(stage.GrantedScopes, "event.emit") {
+				t.Fatalf("unexpected staged %s grants %v for %s", stage.Kind, stage.GrantedScopes, stage.PackageDigest)
+			}
+		}
+		_, err = service.CompleteUpgrade(ctx, PluginApplyResult{
+			PluginID: "waf", OperationID: pending.PendingOperationID, ActorID: "admin", Applied: applied,
+			TargetDigest: pending.PendingTargetDigest, TargetRevision: pending.PendingRevision, AgentResults: map[string]any{},
+		})
+		if err != nil {
+			t.Fatal("finish WAF upgrade", applied, err)
+		}
+		if row := mustInstalledPlugin(t, store, "waf"); row.PendingOperationID != "" || row.StagedPackageDigest != "" {
+			t.Fatal("WAF upgrade left a pending operation")
+		}
+		if applied {
+			assertActive(candidate.Package.Digest, true)
+		} else {
+			assertActive(old.Digest, false)
+		}
+	}
 }
 
 func TestWAFAdoptsOldIPOnlyAfterSuccess(t *testing.T) {

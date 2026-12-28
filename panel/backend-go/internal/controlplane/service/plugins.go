@@ -1482,7 +1482,7 @@ func (s *PluginService) executeRevisionLifecycleMutation(
 			txService := &PluginService{
 				store: tx, validator: s.validator, cacheRoot: s.cacheRoot, now: s.now, cfg: s.cfg,
 				revisionMutation: true, revisionNumbers: revisions, secretVault: s.secretVault,
-				postCommitActions: s.postCommitActions,
+				postCommitActions: s.postCommitActions, controlPlanePlatform: s.controlPlanePlatform,
 			}
 			return mutate(txService, ctx)
 		},

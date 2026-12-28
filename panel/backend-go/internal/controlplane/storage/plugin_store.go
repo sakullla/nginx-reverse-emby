@@ -1170,6 +1170,18 @@ func pluginInstanceExplicitTargets(raw string) ([]string, error) {
 	return targets, nil
 }
 
+// The committed catalog reads only active generations. An Agent intent sees
+// every pending generation. Lifecycle preflight previews just its own plugin
+// against the committed state of all others.
+type policyCatalogView struct {
+	allPending      bool
+	pendingPluginID string
+}
+
+func (v policyCatalogView) includesPending(pluginID string) bool {
+	return v.allPending || (v.pendingPluginID != "" && v.pendingPluginID == pluginID)
+}
+
 type agentPluginPolicyCatalog struct {
 	policies              []PluginPolicy
 	automatic             []PolicyStage
@@ -1180,20 +1192,20 @@ type agentPluginPolicyCatalog struct {
 }
 
 func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string) ([]PluginPolicy, error) {
-	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, false)
+	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, policyCatalogView{})
 	if err != nil {
 		return nil, err
 	}
 	return catalog.policies, nil
 }
 
-func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID string, includePending bool) (*agentPluginPolicyCatalog, error) {
+func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID string, view policyCatalogView) (*agentPluginPolicyCatalog, error) {
 	if !s.transactionScoped {
 		var catalog *agentPluginPolicyCatalog
 		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			scoped := s.transactionView(tx)
 			var err error
-			catalog, err = scoped.loadAgentPluginPolicyCatalog(ctx, agentID, includePending)
+			catalog, err = scoped.loadAgentPluginPolicyCatalog(ctx, agentID, view)
 			return err
 		}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 		return catalog, err
@@ -1203,7 +1215,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 	if err := s.pluginPolicyGraphQuery(ctx).Order("id").Find(&instances).Error; err != nil {
 		return nil, err
 	}
-	if includePending {
+	if view.includesPending("waf") {
 		for _, candidate := range instances {
 			if candidate.WAFIPTransferJSON == "" {
 				continue
@@ -1225,7 +1237,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 			break
 		}
 	}
-	if err := s.validatePolicyChainMembershipTopology(ctx, instances, includePending); err != nil {
+	if err := s.validatePolicyChainMembershipTopology(ctx, instances, view); err != nil {
 		return nil, err
 	}
 	var catalogRevision PluginPolicyAgentRevisionRow
@@ -1255,6 +1267,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		} else if err != nil {
 			return nil, fmt.Errorf("plugin instance %s installed state: %w", instance.ID, err)
 		}
+		includePending := view.includesPending(instance.PluginID)
 		if !installedProjectsPolicy(installed, includePending) {
 			continue
 		}
@@ -1513,7 +1526,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 	return catalog, nil
 }
 
-func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, instances []PluginInstanceRow, includePending bool) error {
+func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, instances []PluginInstanceRow, view policyCatalogView) error {
 	type topology struct {
 		targets string
 		kinds   map[string]string
@@ -1526,6 +1539,7 @@ func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, i
 		} else if err != nil {
 			return fmt.Errorf("plugin instance %s installed state: %w", instance.ID, err)
 		}
+		includePending := view.includesPending(instance.PluginID)
 		if !installedProjectsPolicy(installed, includePending) {
 			continue
 		}
@@ -3996,7 +4010,7 @@ func (s *GormStore) ApplyPluginMutation(ctx context.Context, mutation PluginMuta
 		if err := scoped.lockPluginPolicyAgentCatalogs(ctx, agents, mutation.Operation.CreatedAt); err != nil {
 			return err
 		}
-		before, err := scoped.capturePluginPolicyCatalogs(ctx, agents)
+		before, err := scoped.capturePluginPolicyCatalogs(ctx, agents, policyCatalogView{})
 		if err != nil {
 			return err
 		}
@@ -5235,7 +5249,7 @@ func (s *GormStore) PutPluginInstanceConfigJSON(ctx context.Context, instanceID 
 		if err := scoped.lockPluginPolicyAgentCatalogs(ctx, agents, now); err != nil {
 			return err
 		}
-		before, err := scoped.capturePluginPolicyCatalogs(ctx, agents)
+		before, err := scoped.capturePluginPolicyCatalogs(ctx, agents, policyCatalogView{})
 		if err != nil {
 			return err
 		}

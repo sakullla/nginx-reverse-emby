@@ -176,7 +176,7 @@ func installConsumptionFixture(t *testing.T, root string, store *storage.GormSto
 		manifest.Artifacts = manifest.Artifacts[:1]
 		manifest.ExtensionPoints = []string{pluginsdk.ExtensionUIRoute}
 	}
-	projected, projectedArtifacts := signedPolicyConsumptionPackage(t, store, root, cacheRoot, manifest, rpcPath, rpc, wasm, key, lock, lockData, now)
+	projected, projectedArtifacts, _ := signedPolicyConsumptionPackage(t, store, root, cacheRoot, manifest, rpcPath, rpc, wasm, key, lock, lockData, now)
 	digest, identity := projected.Digest, projected.Identity
 
 	installOp := storage.PluginOperationRow{
@@ -258,7 +258,7 @@ func installConsumptionFixture(t *testing.T, root string, store *storage.GormSto
 	return &PluginCapabilityManager{store: store, plugins: service, datasets: datasets}, candidate
 }
 
-func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root, cacheRoot string, manifest plugins.Manifest, rpcPath string, rpc, wasm []byte, key *mldsa.PrivateKey, lock marketplace.OfficialMarketLock, lockData []byte, now time.Time) (storage.PluginPackageRow, []storage.PluginArtifactRow) {
+func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root, cacheRoot string, manifest plugins.Manifest, rpcPath string, rpc, wasm []byte, key *mldsa.PrivateKey, lock marketplace.OfficialMarketLock, lockData []byte, now time.Time) (storage.PluginPackageRow, []storage.PluginArtifactRow, PluginPackageCandidate) {
 	t.Helper()
 	source := marketplace.OfficialSource()
 	const signer = policyConsumptionSignerID
@@ -329,7 +329,7 @@ func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
-	snapshotID := "snapshot_policy_consumption_" + manifest.ID
+	snapshotID := "snapshot_policy_consumption_" + manifest.ID + "_" + digest[:12]
 	snapshot := marketplace.Snapshot{
 		ID: snapshotID, SourceID: source.ID, Commit: strings.Repeat("1", 40), ValidatedAt: time.Now().UTC(),
 		Path: filepath.Join(root, "marketplace", "snapshots", source.ID, snapshotID),
@@ -354,7 +354,11 @@ func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pkg, artifacts
+	return pkg, artifacts, PluginPackageCandidate{
+		Package: verified, Runtime: verified.Manifest.Runtime, Artifacts: verified.Manifest.Artifacts,
+		SignatureTrust: trust, CachePath: cachePath, validator: validator,
+		sourceID: source.ID, sourceKind: source.Kind, requireAcquisition: true,
+	}
 }
 
 func TestPolicyConsumptionTransactionsAndPublishedSnapshots(t *testing.T) {

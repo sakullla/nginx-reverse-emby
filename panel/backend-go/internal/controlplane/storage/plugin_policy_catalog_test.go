@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,6 +345,26 @@ func TestLoadAgentIntentSnapshotProjectsPendingPolicyLifecycle(t *testing.T) {
 	}
 	if len(committed) != 1 || committed[0].Stages[0].PluginVersion != "1.0.0" {
 		t.Fatalf("committed policies during upgrade = %+v, want v1.0.0", committed)
+	}
+
+	// An unrelated operation must continue seeing the committed WAF even
+	// while a different package and its grants are staged for this Agent.
+	for _, test := range []struct {
+		pluginID, digest string
+		grants           []string
+	}{
+		{"official.waf", v2Digest, []string{"event.emit", "http.inspect"}},
+		{"other", strings.Repeat("a", 64), []string{"http.inspect"}},
+	} {
+		view := policyCatalogView{pendingPluginID: test.pluginID}
+		catalog, err := store.loadAgentPluginPolicyCatalog(ctx, "local", view)
+		if err != nil || len(catalog.policies) != 1 || len(catalog.policies[0].Stages) != 1 {
+			t.Fatalf("preflight for %s: catalog=%+v err=%v", test.pluginID, catalog, err)
+		}
+		got := catalog.policies[0].Stages[0]
+		if got.PackageDigest != test.digest || !slices.Equal(got.GrantedScopes, test.grants) {
+			t.Fatalf("preflight for %s mixed package %s and grants %v", test.pluginID, got.PackageDigest, got.GrantedScopes)
+		}
 	}
 
 	// Pending disable: intent snapshot must omit the policy so broken WASM can be cleanly unloaded,

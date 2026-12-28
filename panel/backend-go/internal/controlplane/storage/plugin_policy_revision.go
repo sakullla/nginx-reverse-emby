@@ -15,10 +15,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func (s *GormStore) capturePluginPolicyCatalogs(ctx context.Context, agents []string) (map[string]string, error) {
+func (s *GormStore) capturePluginPolicyCatalogs(ctx context.Context, agents []string, view policyCatalogView) (map[string]string, error) {
 	result := make(map[string]string, len(agents))
 	for _, agentID := range agents {
-		semantic, err := s.semanticPluginPolicyCatalog(ctx, agentID)
+		semantic, err := s.semanticPluginPolicyCatalog(ctx, agentID, view)
 		if err != nil {
 			return nil, err
 		}
@@ -28,7 +28,7 @@ func (s *GormStore) capturePluginPolicyCatalogs(ctx context.Context, agents []st
 }
 
 func (s *GormStore) reconcilePluginPolicyCatalogRevisions(ctx context.Context, agents []string, before map[string]string, now time.Time) error {
-	after, err := s.capturePluginPolicyCatalogs(ctx, agents)
+	after, err := s.capturePluginPolicyCatalogs(ctx, agents, policyCatalogView{})
 	if err != nil {
 		return err
 	}
@@ -61,75 +61,18 @@ func (s *GormStore) validateProspectivePluginPolicyTransition(ctx context.Contex
 	if mutation.CompleteOperation || (mutation.Operation.Status != "applying" && mutation.Operation.Status != "staged") {
 		return nil
 	}
-	const savepoint = "plugin_policy_prospective"
-	if err := s.db.WithContext(ctx).SavePoint(savepoint).Error; err != nil {
+	// The confirmed permissions exist in PendingGrantsJSON until promotion.
+	// Use the same projection as Agent intent for the staged package, grants,
+	// config and IP transfer. Temporarily swapping just the active package
+	// would look up grants for a digest that is not active yet.
+	if mutation.Installed == nil || mutation.Operation.ID == "" || mutation.Installed.PendingOperationID != mutation.Operation.ID {
+		return fmt.Errorf("%w: pending plugin operation changed during policy validation", ErrPluginConflict)
+	}
+	after, err := s.capturePluginPolicyCatalogs(ctx, agents, policyCatalogView{pendingPluginID: mutation.PluginID})
+	if err != nil {
 		return err
 	}
-	rollback := func() error { return s.db.WithContext(ctx).RollbackTo(savepoint).Error }
-	var prospectiveErr error
-	func() {
-		var installed InstalledPluginRow
-		if err := s.db.WithContext(ctx).Where("plugin_id = ?", mutation.PluginID).First(&installed).Error; err != nil {
-			prospectiveErr = err
-			return
-		}
-		if installed.StagedPackageIdentity != "" && installed.StagedPackageDigest != "" {
-			var candidate PluginPackageRow
-			if err := s.db.WithContext(ctx).Where("identity = ? AND digest = ?", installed.StagedPackageIdentity, installed.StagedPackageDigest).First(&candidate).Error; err != nil {
-				prospectiveErr = err
-				return
-			}
-			installed.ActivePackageDigest = installed.StagedPackageDigest
-			installed.ActivePackageIdentity = installed.StagedPackageIdentity
-			installed.RuntimeKind, installed.RuntimeABI, installed.HostScope = candidate.RuntimeKind, candidate.RuntimeABI, candidate.HostScope
-			installed.ActiveSourceID, installed.ActiveSourceKind, installed.ActiveSourceRiskLabel = installed.StagedSourceID, installed.StagedSourceKind, installed.StagedSourceRiskLabel
-			installed.ActiveSignatureKeyID, installed.ActiveSignaturePublicKey, installed.ActiveSignatureFingerprint = installed.StagedSignatureKeyID, installed.StagedSignaturePublicKey, installed.StagedSignatureFingerprint
-		}
-		if installed.DesiredLifecycle == "enabled" {
-			installed.CurrentLifecycle = "active"
-		} else {
-			installed.CurrentLifecycle = "disabled"
-		}
-		if err := s.db.WithContext(ctx).Model(&InstalledPluginRow{}).Where("plugin_id = ?", installed.PluginID).Select(
-			"active_package_digest", "active_package_identity", "runtime_kind", "runtime_abi", "host_scope",
-			"active_source_id", "active_source_kind", "active_source_risk_label", "active_signature_key_id",
-			"active_signature_public_key", "active_signature_fingerprint", "current_lifecycle",
-		).Updates(&installed).Error; err != nil {
-			prospectiveErr = err
-			return
-		}
-		var instances []PluginInstanceRow
-		if err := s.db.WithContext(ctx).Where("plugin_id = ?", mutation.PluginID).Find(&instances).Error; err != nil {
-			prospectiveErr = err
-			return
-		}
-		for _, instance := range instances {
-			if instance.PendingOperationID != mutation.Operation.ID || instance.PendingVersion == 0 {
-				continue
-			}
-			updates := map[string]any{
-				"config_json": instance.PendingConfigJSON, "config_version": instance.PendingVersion,
-				"policy_chains_json": instance.PendingPolicyChainsJSON,
-			}
-			if instance.PendingTargetJSON != "" {
-				updates["target_json"] = instance.PendingTargetJSON
-			}
-			if instance.PendingResourceGroupID != "" {
-				updates["resource_group_id"] = instance.PendingResourceGroupID
-			}
-			if err := s.db.WithContext(ctx).Model(&PluginInstanceRow{}).Where("id = ?", instance.ID).Updates(updates).Error; err != nil {
-				prospectiveErr = err
-				return
-			}
-		}
-		after, err := s.capturePluginPolicyCatalogs(ctx, agents)
-		if err != nil {
-			prospectiveErr = err
-			return
-		}
-		prospectiveErr = s.validatePluginPolicyReferenceTransition(ctx, before, after)
-	}()
-	return errors.Join(prospectiveErr, rollback())
+	return s.validatePluginPolicyReferenceTransition(ctx, before, after)
 }
 
 func (s *GormStore) validatePluginPolicyReferenceTransition(ctx context.Context, before, after map[string]string) error {
@@ -472,11 +415,12 @@ func slicesCompactStrings(values []string) []string {
 	return values[:write]
 }
 
-func (s *GormStore) semanticPluginPolicyCatalog(ctx context.Context, agentID string) (string, error) {
-	policies, err := s.loadAgentPluginPolicies(ctx, agentID)
+func (s *GormStore) semanticPluginPolicyCatalog(ctx context.Context, agentID string, view policyCatalogView) (string, error) {
+	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, view)
 	if err != nil {
 		return "", err
 	}
+	policies := catalog.policies
 	if policies == nil {
 		policies = []PluginPolicy{}
 	}
