@@ -46,7 +46,7 @@
         :aria-controls="`service-facts-${service.id}`"
         :aria-label="factsLabel"
         data-testid="service-row-more"
-        @click="factsOpen = !factsOpen"
+        @click.stop="factsOpen = !factsOpen"
       >
         <span v-if="trafficStatsEnabled && traffic && !factsOpen" :title="trafficTitle">{{ formatBytes(traffic.usedBytes) }}</span>
         <span :class="factsOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
@@ -144,11 +144,23 @@ const {
 
 const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="menu"], [role="switch"], .base-switch, .svc-row__actions'
 
+function isInteractiveTarget(event) {
+  if (typeof event.composedPath === 'function') {
+    for (const node of event.composedPath()) {
+      if (node === event.currentTarget) break
+      if (node instanceof Element && node.matches(INTERACTIVE)) return true
+    }
+  }
+  return event.target instanceof Element && (
+    !event.target.isConnected || Boolean(event.target.closest(INTERACTIVE))
+  )
+}
+
 function onRowClick(event) {
   if (props.selectable || event.defaultPrevented) return
   if (event.button && event.button !== 0) return
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-  if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return
+  if (isInteractiveTarget(event)) return
   const selection = window.getSelection?.()
   if (selection && !selection.isCollapsed && (
     event.currentTarget?.contains?.(selection.anchorNode) ||

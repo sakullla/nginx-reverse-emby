@@ -268,7 +268,7 @@ describe('TrafficTrendChart', () => {
     expect(options.fill.opacity).toEqual([0.16, 0, 0, 0])
     expect(options.fill.gradient).toMatchObject({
       type: 'vertical',
-      opacityFrom: 0.16,
+      opacityFrom: [0.16, 0, 0, 0],
       opacityTo: 0
     })
     expect(options.grid.yaxis.lines.show).toBe(true)

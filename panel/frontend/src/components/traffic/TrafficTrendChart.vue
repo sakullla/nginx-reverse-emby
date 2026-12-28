@@ -549,7 +549,7 @@ const chartOptions = computed(() => {
       gradient: {
         type: 'vertical',
         shadeIntensity: 0,
-        opacityFrom: 0.16,
+        opacityFrom: chartSeriesStyles.value.map((style) => style.fillOpacity),
         opacityTo: 0,
         stops: [0, 92, 100]
       }

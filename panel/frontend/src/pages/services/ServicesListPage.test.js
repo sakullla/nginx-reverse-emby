@@ -1554,6 +1554,25 @@ describe('ServicesListPage', () => {
     expect(route.query.status).toBeUndefined()
   })
 
+  it('toggling mobile row facts disclosure does not navigate to detail even when inner traffic span unmounts on click', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    const row = wrapper.get('[data-testid="service-row-1"]')
+    const moreBtn = row.get('[data-testid="service-row-more"]')
+    const innerSpan = moreBtn.get('span')
+
+    await innerSpan.trigger('click')
+    await nextTick()
+    expect(moreBtn.attributes('aria-expanded')).toBe('true')
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+
+    await moreBtn.trigger('click')
+    await nextTick()
+    expect(moreBtn.attributes('aria-expanded')).toBe('false')
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+  })
+
   it('preselects the active entry-node list filter when opening the create service drawer', async () => {
     route.query = { agent_id: 'edge-1' }
     const wrapper = mountPage()

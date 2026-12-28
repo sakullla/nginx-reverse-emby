@@ -163,9 +163,10 @@ export const steps = [
       await open('/services/new', L('发布服务', 'Publish Service'))
       await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="web-backend-url-0"] input').waitFor({ timeout: 5000 })
-      for (const id of ['wizard-service-name-input', 'workbench-web-presets', 'workbench-cross-node-switch']) {
+      for (const id of ['wizard-service-name-input', 'workbench-cross-node-switch']) {
         if (await page.getByTestId(id).isVisible().catch(() => false)) throw new Error(`${id} should start inside the advanced settings`)
       }
+      await page.getByTestId('workbench-web-presets').waitFor({ timeout: 5000 })
       if (await page.locator('main [data-testid="info-tip-trigger"]').count()) throw new Error('publish form: explanation icons are back')
       await capture('services-composer-empty')
 
@@ -177,13 +178,11 @@ export const steps = [
       // Scene preset + domain: submit unlocks immediately and the background check adds the certificate plan.
       await open('/services/new', L('发布服务', 'Publish Service'))
       const advanced = page.locator('[data-testid="workbench-advanced-toggle"]')
-      await advanced.click()
       await page.locator('[data-testid="wizard-template-webEmby"]').click()
       await page.locator('[data-testid="workbench-preset-banner"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:8096')
       await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
       await waitSubmitReady()
-      await advanced.click()
       await page.locator('[data-testid="preview-bar-cert"]').waitFor({ timeout: 8000 })
       await capture('services-composer-ready')
 
@@ -297,12 +296,13 @@ export const steps = [
       await page.getByTestId('result-details-panel').waitFor({ state: 'hidden' })
       await capture('services-composer-result-help')
 
-      // Port forwarding: protocol, port, target and entry node; everything else in the advanced settings
+      // Port forwarding: protocol, port, target and entry node; access modes stay in advanced settings
       await open('/services/new?kind=port', L('发布服务', 'Publish Service'))
       await page.locator('[data-testid="port-listen-port-input"]').waitFor({ timeout: 5000 })
-      for (const id of ['wizard-port-mode-range', 'workbench-quick-ports']) {
-        if (await page.getByTestId(id).isVisible().catch(() => false)) throw new Error(`${id} should start inside the advanced settings`)
+      if (await page.getByTestId('wizard-port-mode-range').isVisible().catch(() => false)) {
+        throw new Error('wizard-port-mode-range should start inside the advanced settings')
       }
+      await page.getByTestId('workbench-quick-ports').waitFor({ timeout: 5000 })
       if (await page.locator('[data-testid="port-listen-host-input"]').isVisible().catch(() => false)) {
         throw new Error('port first screen: 0.0.0.0 listen_host should be hidden in advanced section by default')
       }
@@ -313,7 +313,7 @@ export const steps = [
       await capture('services-composer-port')
 
       await advanced.click()
-      await page.locator('[data-testid="workbench-quick-ports"]').waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="wizard-port-mode-range"]').waitFor({ timeout: 5000 })
       // Fields appear above the cards; the chosen card must stay under the pointer.
       const rangeCard = page.locator('[data-testid="wizard-port-mode-range"]')
       await center(rangeCard)
@@ -362,10 +362,10 @@ export const steps = [
           throw new Error('single node: the entry node choice should be hidden on first screen')
         }
         await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:5000')
-        await page.locator('[data-testid="workbench-advanced-toggle"]').click()
         await page.locator('[data-testid="wizard-template-webNas"]').click()
         await page.locator('[data-testid="frontend-host-input"] input').fill('nas.example.com')
         await waitSubmitReady()
+        await page.locator('[data-testid="workbench-advanced-toggle"]').click()
         await page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').click()
         await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="workbench-adv-entry-agent-select"]').waitFor({ timeout: 5000 })

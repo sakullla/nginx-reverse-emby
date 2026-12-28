@@ -267,12 +267,15 @@ export const steps = [
       await accessItem.waitFor({ timeout: 8000 })
       await capture('logs-access')
 
-      // The node is picked in the filter panel; its name stays above the list.
-      await page.locator('[data-testid="logs-current-node"]').click()
+      // Open filter popover first, then verify clicking the node badge opens the node picker directly.
+      await page.locator('[data-testid="filter-toolbar-trigger"]').click()
       const nodePicker = page.locator('[data-testid="access-filter-agent"], .logs-filter-field .node-picker').first()
       await nodePicker.waitFor({ timeout: 4000 })
       await capture('logs-access-filters')
-      await nodePicker.locator('.resource-picker__trigger').click()
+      await page.keyboard.press('Escape')
+      await nodePicker.waitFor({ state: 'hidden', timeout: 4000 })
+
+      await page.locator('[data-testid="logs-current-node"]').click()
       const otherNode = page.locator('.resource-picker__panel [role="option"][aria-selected="false"]').first()
       await otherNode.waitFor({ timeout: 4000 })
       await capture('logs-access-node-picker')
