@@ -2555,6 +2555,9 @@ defineExpose({
 .svc-wb__footer-wrap--dirty {
   z-index: 4;
   border-top-color: var(--color-border-default);
+}
+
+.svc-wb--page .svc-wb__footer-wrap--dirty {
   box-shadow: 0 -6px 18px -8px rgb(0 0 0 / 0.14);
 }
 
