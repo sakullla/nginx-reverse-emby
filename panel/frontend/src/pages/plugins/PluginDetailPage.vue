@@ -32,10 +32,12 @@ import {
   fetchVisibleServices,
   filterAndNormalizeBindings
 } from '../../components/plugins/pluginServiceSelection.js'
-import BaseBadge from '../../components/base/BaseBadge.vue'
+import BaseActionMenu from '../../components/base/BaseActionMenu.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseCallout from '../../components/base/BaseCallout.vue'
+import BaseSegmented from '../../components/base/BaseSegmented.vue'
 import BaseTabs from '../../components/base/BaseTabs.vue'
+import ListBackLink from '../../components/common/ListBackLink.vue'
 import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
@@ -112,6 +114,15 @@ const lifecycleTone = computed(() => {
   if (['upgrading', 'applying', 'rolling_back'].includes(currentLifecycle.value)) return 'warning'
   return 'neutral'
 })
+// The header carries the one status of the plugin. An abnormal or changing
+// lifecycle explains more than the deployment step, so it wins.
+const LIFECYCLES_BEFORE_TASK = new Set(['degraded', 'failed', 'crashed', 'applying', 'rolling_back'])
+const showsLifecycle = computed(() => !isUpgrading.value && (
+  LIFECYCLES_BEFORE_TASK.has(currentLifecycle.value)
+  || (currentLifecycle.value === 'disabled' && hasInstances.value)
+))
+const statusLabel = computed(() => (showsLifecycle.value ? lifecycleLabel.value : taskStateLabel.value))
+const statusTone = computed(() => (showsLifecycle.value ? lifecycleTone.value : taskStateTone(taskState.value)))
 const isAlreadyEnabled = computed(() => (
   ['active', 'enabled'].includes(currentLifecycle.value) && desiredLifecycle.value !== 'disabled'
 ))
@@ -263,15 +274,79 @@ const instanceTabs = computed(() => (detail.value?.instances || []).map((instanc
   id: instance.id,
   label: instanceTabLabel(instance)
 })))
+const nodeScopeOptions = computed(() => [
+  { value: 'instance', label: t('plugins.detail.nodesScopeInstance'), testId: 'plugin-agent-scope-instance' },
+  { value: 'all', label: t('plugins.detail.nodesScopeAll'), testId: 'plugin-agent-scope-all' }
+])
 const showInstanceTabs = computed(() => instanceTabs.value.length > 1)
-const faceTabs = computed(() => declaredFaces.value.map((face) => ({
-  id: face.face_id,
-  label: face.face_id === 'local-management'
-    ? t('plugins.detail.localManagementFace')
-    : face.face_id === 'agent-execution'
-      ? t('plugins.detail.agentExecutionFace')
-      : face.face_id
-})))
+
+// Deployment targets, one line per runtime face. The state is only named
+// while it is not simply working.
+const READY_STATES = new Set(['active', 'ready'])
+const targetRows = computed(() => {
+  const instance = selectedInstance.value
+  const state = localManagementState(instance)
+  const stateLabel = READY_STATES.has(state) || state === currentLifecycle.value ? '' : localManagementStateLabel(instance)
+  if (!hasDeclaredFaceProjection.value) {
+    return instance ? [{ id: 'targets', targets: targetSummary(instance), title: instanceTargetLabels(instance), stateLabel, tone: faceStateTone(state) }] : []
+  }
+  const rows = []
+  if (hasLocalManagementFace.value) {
+    rows.push({
+      id: 'local-management',
+      label: t('plugins.detail.localManagementFace'),
+      targets: '',
+      stateLabel,
+      tone: faceStateTone(state)
+    })
+  }
+  if (hasAgentExecutionFace.value) {
+    rows.push({
+      id: 'agent-execution',
+      label: t('plugins.detail.agentExecutionFace'),
+      targets: instanceTargetIDs(instance).length ? targetSummary(instance) : t(instance ? 'plugins.detail.noAgentSelected' : 'plugins.detail.undeployed'),
+      title: instance ? instanceTargetLabels(instance) : undefined,
+      stateLabel: hasLocalManagementFace.value ? '' : stateLabel,
+      tone: faceStateTone(state)
+    })
+  }
+  return rows
+})
+const instanceFacts = computed(() => {
+  const instance = selectedInstance.value
+  if (!instance) return []
+  return [
+    [t('plugins.detail.factInstance'), instance.id],
+    [t('plugins.detail.factResourceGroup'), instanceGroupLabel(instance)],
+    [t('plugins.detail.factConfigVersion'), instance.config_version],
+    [t('plugins.detail.factBoundServices'), instance.bindings?.length]
+  ].filter(([, value]) => value != null && value !== '' && value !== 0)
+})
+const instanceMenuItems = computed(() => [
+  { id: 'delete', label: t('plugins.detail.deleteInstance'), tone: 'danger', disabled: Boolean(busy.value) }
+])
+// Several nodes: an entry has to say which one serves it.
+const showsEntryNode = computed(() => new Set([
+  ...publishedEntries.value.map((entry) => entry.agent_id),
+  ...(detail.value?.instances || []).flatMap(instanceTargetIDs)
+]).size > 1)
+const headerMenuItems = computed(() => {
+  const items = [{ id: 'refresh', label: t('plugins.common.refresh'), disabled: manualRefreshing.value || Boolean(busy.value) }]
+  if (admin.value && !hasPendingOperation.value && !isAlreadyDisabled.value && (isAlreadyEnabled.value || desiredLifecycle.value === 'enabled')) {
+    items.push({ id: 'disable', label: t('plugins.detail.disableTitle'), disabled: Boolean(busy.value) })
+  }
+  return items
+})
+const showsTask = computed(() => Boolean(taskHint.value || showPrimaryTask.value))
+
+function onHeaderMenu(item) {
+  if (item.id === 'refresh') void handleManualRefresh()
+  else handleLifecycleAction(item.id)
+}
+
+function startDeleteInstance() {
+  confirmDialog.value = { visible: true, loading: false, action: 'delete-instance', entry: selectedInstance.value }
+}
 
 const filteredAgentStatuses = computed(() => {
   const list = Array.isArray(detail.value?.agent_statuses) ? detail.value.agent_statuses : []
@@ -796,11 +871,6 @@ const logViewerAgents = computed(() => instanceTargetIDs(selectedInstance.value)
   })
   .filter(Boolean))
 
-function faceHostScope(faceID) {
-  const face = declaredFaces.value.find((item) => item?.face_id === faceID)
-  return sanitizePluginText(face?.host_scope || '')
-}
-
 function faceStateTone(state) {
   const value = String(state || '').trim().toLowerCase()
   if (['failed', 'degraded', 'crashed'].includes(value)) return 'danger'
@@ -828,10 +898,12 @@ function taskStateTone(state) {
   return 'neutral'
 }
 
-function agentExecutionTargetLabels(instance) {
-  if (!instance) return t('plugins.detail.undeployed')
-  const labels = instanceTargetLabels(instance)
-  return labels === '—' ? t('plugins.detail.noAgentSelected') : labels
+// Long target lists name the first nodes; the nodes tab lists all of them.
+function targetSummary(instance) {
+  const ids = instanceTargetIDs(instance)
+  if (usesCanonicalLocalTarget.value || ids.length <= 4) return instanceTargetLabels(instance)
+  const names = ids.slice(0, 3).map((id) => agentLabel(id)).join(locale.value === 'en-US' ? ', ' : '、')
+  return t('plugins.detail.targetsMore', { names, count: ids.length })
 }
 
 function lifecycleSuccessMessage(action) {
@@ -1049,20 +1121,13 @@ async function retryAgent(status) {
     <template v-else-if="detail">
       <PageHeader class="plugin-detail-header" :title="pluginName" inline-actions>
         <template #leading>
-          <RouterLink
-            to="/plugins"
-            class="back-link"
-            :aria-label="t('plugins.detail.backToListBtn')"
-            :title="t('plugins.detail.backToListBtn')"
-          >
-            <span class="i-ph-arrow-left" aria-hidden="true"></span>
-          </RouterLink>
+          <ListBackLink to="/plugins" :label="t('plugins.detail.backToListBtn')" />
         </template>
         <template #meta>
           <div class="plugin-detail-summary">
-            <span :data-tone="lifecycleTone">{{ lifecycleLabel }}</span>
+            <span :data-tone="statusTone" data-test="plugin-task-status">{{ statusLabel }}</span>
             <span v-if="pluginVersion">{{ pluginVersion }}</span>
-            <span :class="{ 'is-unofficial': source.kind !== 'official' }">{{ sourceLabel }}</span>
+            <span v-if="source.kind !== 'official'" class="is-unofficial">{{ sourceLabel }}</span>
             <RouterLink
               v-if="availableUpdate && availableUpdateHref && !isUpgrading"
               data-test="plugin-available-update"
@@ -1074,42 +1139,25 @@ async function retryAgent(status) {
         </template>
         <template #actions>
           <div class="plugin-lifecycle-controls" data-test="plugin-lifecycle-controls">
+            <a
+              v-if="manageHref"
+              class="btn"
+              :class="showPrimaryTask ? 'btn--secondary' : 'btn--primary'"
+              data-test="plugin-open-manage"
+              :href="manageHref"
+            >{{ t('plugins.common.openManagePage') }}</a>
             <BaseButton
-              variant="ghost"
-              class="plugin-detail-refresh"
-              data-test="plugin-detail-refresh"
-              :title="t('plugins.common.refresh')"
-              :aria-label="t('plugins.common.refresh')"
-              :loading="manualRefreshing"
-              :disabled="manualRefreshing || !!busy"
-              @click="handleManualRefresh"
+              v-if="admin && !hasPendingOperation && !isAlreadyEnabled"
+              variant="secondary"
+              data-test="plugin-lifecycle-enable"
+              :loading="busy === 'enable'"
+              :disabled="Boolean(busy)"
+              :title="t('plugins.detail.enableTitle')"
+              @click="handleLifecycleAction('enable')"
             >
-              <span v-if="!manualRefreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+              {{ t('plugins.common.enable') }}
             </BaseButton>
-            <template v-if="admin && !hasPendingOperation">
-              <BaseButton
-                v-if="!isAlreadyEnabled"
-                variant="secondary"
-                data-test="plugin-lifecycle-enable"
-                :loading="busy === 'enable'"
-                :disabled="Boolean(busy)"
-                :title="t('plugins.detail.enableTitle')"
-                @click="handleLifecycleAction('enable')"
-              >
-                {{ t('plugins.common.enable') }}
-              </BaseButton>
-              <BaseButton
-                v-if="!isAlreadyDisabled && (isAlreadyEnabled || desiredLifecycle === 'enabled')"
-                variant="secondary"
-                data-test="plugin-lifecycle-disable"
-                :loading="busy === 'disable'"
-                :disabled="Boolean(busy)"
-                :title="t('plugins.detail.disableTitle')"
-                @click="handleLifecycleAction('disable')"
-              >
-                {{ t('plugins.common.disable') }}
-              </BaseButton>
-            </template>
+            <BaseActionMenu :items="headerMenuItems" data-test="plugin-header-menu" @select="onHeaderMenu" />
           </div>
         </template>
       </PageHeader>
@@ -1138,14 +1186,12 @@ async function retryAgent(status) {
 
       <section
         v-if="hasPendingOperation"
-        class="plugin-ops-panel"
+        class="plugin-section"
         data-test="plugin-pending-progress"
         :aria-label="t('plugins.detail.pendingProgressAria')"
       >
-        <div class="plugin-section-heading">
-          <h2>{{ t('plugins.detail.pendingProgressTitle') }}</h2>
-          <span class="plugin-task__hint" role="status">{{ t('plugins.detail.pendingProgressDesc') }}</span>
-        </div>
+        <h2>{{ t('plugins.detail.pendingProgressTitle') }}</h2>
+        <span class="visually-hidden" role="status">{{ t('plugins.detail.pendingProgressDesc') }}</span>
         <PluginOperationTimeline v-if="pendingOperations.length" compact :operations="pendingOperations" :agents="agents" />
       </section>
 
@@ -1168,72 +1214,55 @@ async function retryAgent(status) {
           role="tabpanel"
           data-test="plugin-overview-panel"
         >
-          <section class="plugin-task" data-test="plugin-task-center" :aria-label="t('plugins.detail.taskAria')">
-            <div class="plugin-task__head">
-              <div class="plugin-task__body">
-                <h2 data-test="plugin-task-status" :data-tone="taskStateTone(taskState)">{{ taskStateLabel }}</h2>
-                <p v-if="pluginPurpose" class="plugin-task__purpose">{{ pluginPurpose }}</p>
-                <p v-if="taskHint" class="plugin-task__hint">{{ taskHint }}</p>
-                <p v-if="!admin && showPrimaryTask" class="plugin-task__hint">{{ t('plugins.detail.readonlyNextHint') }}</p>
-              </div>
-              <div v-if="manageHref || showPrimaryTask" class="plugin-task__actions">
-                <div v-if="manageHref" data-test="plugin-manage-open">
-                  <a
-                    class="btn"
-                    :class="showPrimaryTask ? 'btn--secondary' : 'btn--primary'"
-                    data-test="plugin-open-manage"
-                    :href="manageHref"
-                  >{{ t('plugins.common.openManagePage') }}</a>
-                </div>
-                <BaseButton
-                  v-if="showPrimaryTask"
-                  variant="primary"
-                  data-test="plugin-task-primary"
-                  :disabled="!!busy || !admin || hasPendingOperation"
-                  @click="startPrimaryTask"
-                >
-                  {{ primaryTaskLabel }}
-                </BaseButton>
-              </div>
+          <section v-if="showsTask" class="plugin-task" data-test="plugin-task-center" :aria-label="t('plugins.detail.taskAria')">
+            <div class="plugin-task__body">
+              <p v-if="taskState === 'undeployed' && pluginPurpose" class="plugin-task__purpose">{{ pluginPurpose }}</p>
+              <p v-if="taskHint" class="plugin-task__hint">{{ taskHint }}</p>
+              <p v-if="!admin && showPrimaryTask" class="plugin-task__hint">{{ t('plugins.detail.readonlyNextHint') }}</p>
             </div>
+            <BaseButton
+              v-if="showPrimaryTask"
+              variant="primary"
+              data-test="plugin-task-primary"
+              :disabled="!!busy || !admin || hasPendingOperation"
+              @click="startPrimaryTask"
+            >
+              {{ primaryTaskLabel }}
+            </BaseButton>
+          </section>
 
-            <div v-if="publishedEntries.length" class="plugin-http-entries" data-test="plugin-published-entries">
-              <header class="plugin-section-heading">
-                <h2>{{ t('plugins.detail.httpEntriesTitle') }}</h2>
-                <BaseButton
-                  v-if="admin && hasHTTPBackend"
-                  variant="secondary"
-                  size="sm"
-                  data-test="plugin-publish-entry"
-                  :disabled="!!busy"
-                  @click="startExtraDomain"
-                >
-                  <span class="i-ph-plus" aria-hidden="true"></span>
-                  {{ t('plugins.detail.addEntry') }}
-                </BaseButton>
-              </header>
-              <ul class="plugin-http-entries__list">
-                <PluginPublishedEntry
-                  v-for="entry in publishedEntries"
-                  :key="publishedEntryKey(entry)"
-                  :entry="entry"
-                  :agent="agentLabel(entry.agent_id)"
-                  :service-id="publishedEntryServiceID(entry)"
-                  :editable="admin"
-                  :busy="!!busy"
-                  @edit="startEditEntry"
-                  @remove="startDeleteEntry"
-                />
-              </ul>
-            </div>
+          <section v-if="publishedEntries.length" class="plugin-section" data-test="plugin-published-entries">
+            <header class="plugin-section-heading">
+              <h2>{{ t('plugins.detail.httpEntriesTitle') }}</h2>
+              <BaseButton
+                v-if="admin && hasHTTPBackend"
+                variant="secondary"
+                size="sm"
+                data-test="plugin-publish-entry"
+                :disabled="!!busy"
+                @click="startExtraDomain"
+              >
+                {{ t('plugins.detail.addEntry') }}
+              </BaseButton>
+            </header>
+            <ul class="plugin-http-entries__list">
+              <PluginPublishedEntry
+                v-for="entry in publishedEntries"
+                :key="publishedEntryKey(entry)"
+                :entry="entry"
+                :agent="showsEntryNode ? agentLabel(entry.agent_id) : ''"
+                :service-id="publishedEntryServiceID(entry)"
+                :editable="admin"
+                :busy="!!busy"
+                @edit="startEditEntry"
+                @remove="startDeleteEntry"
+              />
+            </ul>
           </section>
 
           <section v-if="hasInstances || hasLocalManagementFace" class="plugin-section plugin-instances" data-test="plugin-instances">
-            <div v-if="hasInstances" class="plugin-section-heading">
-              <h2>
-                {{ t('plugins.detail.instancesTitle') }}
-                <span v-if="!showInstanceTabs && selectedInstance">{{ instanceTabLabel(selectedInstance) }}</span>
-              </h2>
+            <div class="plugin-section-heading">
+              <h2>{{ t('plugins.detail.targetsTitle') }}</h2>
               <BaseButton
                 v-if="admin && canCreateInstance"
                 variant="secondary"
@@ -1263,72 +1292,28 @@ async function retryAgent(status) {
               data-test="plugin-instance-tabs"
               @update:model-value="selectedInstanceID = $event"
             />
-            <BaseTabs
-              v-if="faceTabs.length > 1"
-              :tabs="faceTabs"
-              :model-value="selectedFaceID"
-              data-test="plugin-face-switch"
-              @update:model-value="selectedFaceID = $event"
-            />
-            <div v-if="hasDeclaredFaceProjection" class="plugin-face-list" :aria-label="t('plugins.detail.facesAria')">
-              <section
-                v-if="hasLocalManagementFace && selectedFaceID === 'local-management'"
-                class="plugin-face"
-                data-test="plugin-face-local-management"
-              >
-                <div class="plugin-face__heading">
-                  <div>
-                    <strong>{{ t('plugins.detail.localManagementFace') }}</strong>
-                    <small v-if="faceHostScope('local-management')">{{ faceHostScope('local-management') }}</small>
-                  </div>
-                  <BaseBadge :tone="faceStateTone(localManagementState(selectedInstance))" size="sm" dot>
-                    {{ localManagementStateLabel(selectedInstance) }}
-                  </BaseBadge>
-                </div>
-                <p>{{ t('plugins.detail.localManagementDesc', { target: canonicalLocalTargetID || t('plugins.detail.localTargetDefault') }) }}</p>
-              </section>
-              <section
-                v-if="hasAgentExecutionFace && selectedFaceID === 'agent-execution'"
-                class="plugin-face"
-                data-test="plugin-face-agent-execution"
-              >
-                <div class="plugin-face__heading">
-                  <div>
-                    <strong>{{ t('plugins.detail.agentExecutionFace') }}</strong>
-                    <small v-if="faceHostScope('agent-execution')">{{ faceHostScope('agent-execution') }}</small>
-                  </div>
-                  <BaseBadge tone="neutral" size="sm">{{ t('plugins.detail.agentTargetsCount', { count: instanceTargetIDs(selectedInstance).length }) }}</BaseBadge>
-                </div>
-                <p>{{ t('plugins.detail.agentExecutionDesc', { targets: agentExecutionTargetLabels(selectedInstance) }) }}</p>
-              </section>
-            </div>
-            <div v-if="selectedInstance" class="instance-facts">
-              <div class="instance-facts__details">
-                <span v-if="selectedInstance.config_version != null">{{ t('plugins.detail.configVersionLabel', { version: selectedInstance.config_version }) }}</span>
-                <template v-if="!hasDeclaredFaceProjection">
-                  <span>{{ t('plugins.detail.targetLabel', { targets: instanceTargetLabels(selectedInstance) }) }}</span>
-                  <span>{{ t('plugins.detail.statusLabel', { status: localManagementStateLabel(selectedInstance) }) }}</span>
-                </template>
-                <span v-if="selectedInstance.bindings?.length" class="instance-facts__bindings" data-test="plugin-instance-bindings-count">
-                  {{ t('plugins.detail.boundServicesLabel', { count: selectedInstance.bindings.length }) }}
-                </span>
-              </div>
-              <div v-if="canWrite" class="instance-actions">
+            <div class="plugin-target">
+              <ul class="plugin-target__list">
+                <li v-for="row in targetRows" :key="row.id" :data-test="row.label ? `plugin-face-${row.id}` : 'plugin-targets'">
+                  <strong v-if="row.label">{{ row.label }}</strong>
+                  <component :is="row.label ? 'span' : 'strong'" v-if="row.targets" :title="row.title">{{ row.targets }}</component>
+                  <span v-if="row.stateLabel" :data-tone="row.tone" data-test="plugin-target-state">{{ row.stateLabel }}</span>
+                </li>
+              </ul>
+              <div v-if="selectedInstance && canWrite" class="instance-actions">
                 <BaseButton v-if="!formEmpty" variant="secondary" size="sm" @click="openConfigModal">{{ t('plugins.detail.editConfig') }}</BaseButton>
-                <BaseButton
-                  variant="ghost"
-                  size="sm"
-                  class="plugin-delete-instance"
-                  :aria-label="t('plugins.detail.deleteInstance')"
-                  :title="t('plugins.detail.deleteInstance')"
-                  data-test="plugin-delete-instance"
-                  :disabled="!!busy"
-                  @click="confirmDialog = { visible: true, loading: false, action: 'delete-instance', entry: selectedInstance }"
-                >
-                  <span class="i-ph-trash" aria-hidden="true"></span>
-                </BaseButton>
+                <BaseActionMenu :items="instanceMenuItems" data-test="plugin-instance-menu" @select="startDeleteInstance" />
               </div>
             </div>
+            <details v-if="instanceFacts.length" class="plugin-disclosure" data-test="plugin-instance-details">
+              <summary>{{ t('plugins.detail.instanceDetails') }}</summary>
+              <dl>
+                <div v-for="[label, value] in instanceFacts" :key="label">
+                  <dt>{{ label }}</dt>
+                  <dd>{{ value }}</dd>
+                </div>
+              </dl>
+            </details>
             <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">{{ t('plugins.detail.readonlyInstance') }}</p>
           </section>
         </div>
@@ -1336,44 +1321,21 @@ async function retryAgent(status) {
         <section
           v-else-if="activeTab === 'nodes' && showAgentExecutionStatus"
           id="tab-panel-nodes"
-          class="plugin-section plugin-status-section"
+          class="plugin-section"
           role="tabpanel"
           data-test="plugin-agent-status-panel"
           :aria-label="t('plugins.detail.nodesPanelAria')"
         >
-          <header class="plugin-ops-panel__head plugin-status-section__head">
-            <div>
-              <h2>{{ t('plugins.detail.nodesPanelTitle') }}</h2>
-            </div>
-            <div
-              v-if="showInstanceTabs"
-              class="plugin-scope-toggle"
-              role="group"
-              :aria-label="t('plugins.detail.nodesScopeAria')"
-              data-test="plugin-agent-scope-toggle"
-            >
-              <button
-                type="button"
-                class="plugin-scope-toggle__btn"
-                :class="{ 'is-active': agentStatusScope === 'instance' }"
-                :aria-pressed="agentStatusScope === 'instance'"
-                data-test="plugin-agent-scope-instance"
-                @click="agentStatusScope = 'instance'"
-              >
-                {{ t('plugins.detail.nodesScopeInstance') }}
-              </button>
-              <button
-                type="button"
-                class="plugin-scope-toggle__btn"
-                :class="{ 'is-active': agentStatusScope === 'all' }"
-                :aria-pressed="agentStatusScope === 'all'"
-                data-test="plugin-agent-scope-all"
-                @click="agentStatusScope = 'all'"
-              >
-                {{ t('plugins.detail.nodesScopeAll') }}
-              </button>
-            </div>
-          </header>
+          <h2 class="visually-hidden">{{ t('plugins.detail.nodesPanelTitle') }}</h2>
+          <BaseSegmented
+            v-if="showInstanceTabs"
+            v-model="agentStatusScope"
+            class="plugin-scope-toggle"
+            size="sm"
+            :options="nodeScopeOptions"
+            :aria-label="t('plugins.detail.nodesScopeAria')"
+            data-test="plugin-agent-scope-toggle"
+          />
           <BaseTabs
             v-if="showInstanceTabs && agentStatusScope === 'instance'"
             :tabs="instanceTabs"
@@ -1400,8 +1362,8 @@ async function retryAgent(status) {
           role="tabpanel"
           data-test="plugin-logs-panel"
         >
-          <section class="plugin-ops-panel" data-test="plugin-instance-logs-panel">
-            <h2>{{ t('plugins.detail.logsPanelTitle') }}</h2>
+          <section class="plugin-section" data-test="plugin-instance-logs-panel">
+            <h2 class="visually-hidden">{{ t('plugins.detail.logsPanelTitle') }}</h2>
             <BaseTabs
               v-if="showInstanceTabs"
               :tabs="instanceTabs"
@@ -1423,7 +1385,7 @@ async function retryAgent(status) {
         <section
           v-else-if="activeTab === 'audit'"
           id="tab-panel-audit"
-          class="plugin-ops-panel"
+          class="plugin-section"
           role="tabpanel"
           :aria-label="t('plugins.detail.auditPanelTitle')"
           data-test="plugin-audit-panel"
@@ -1439,16 +1401,17 @@ async function retryAgent(status) {
           role="tabpanel"
           data-test="plugin-maintenance-tab-panel"
         >
-          <section class="plugin-ops-panel" data-test="plugin-maintenance-panel">
-            <div class="plugin-section-heading">
-              <h2>{{ t('plugins.detail.maintenanceTitle') }}</h2>
+          <section class="plugin-maintenance" data-test="plugin-maintenance-panel">
+            <h2 class="visually-hidden">{{ t('plugins.detail.maintenanceTitle') }}</h2>
+            <div class="plugin-maintenance__row">
+              <strong>{{ t('plugins.detail.diagnosticsTitle') }}</strong>
               <BaseButton variant="secondary" size="sm" @click="exportSafeDiagnostics">{{ t('plugins.detail.exportDiagnostics') }}</BaseButton>
             </div>
-            <div v-if="admin" class="plugin-rollback">
+            <div v-if="admin" class="plugin-maintenance__row">
               <div>
-                <strong>{{ t('plugins.common.rollback') }}</strong>
+                <strong>{{ t('plugins.detail.rollbackTitle') }}</strong>
                 <p v-if="!detail.plugin.rollback_package_digest">{{ t('plugins.detail.noRollback') }}</p>
-                <details v-else class="plugin-rollback-preview" data-test="plugin-rollback-permissions">
+                <details v-else class="plugin-disclosure plugin-rollback-preview" data-test="plugin-rollback-permissions">
                   <summary>{{ t('plugins.detail.rollbackPermissionsTitle') }}</summary>
                   <PluginPermissionList v-if="rollbackPermissions.length" :permissions="rollbackPermissions" />
                   <p v-else>{{ t('plugins.detail.rollbackNoPermissions') }}</p>
@@ -1465,8 +1428,8 @@ async function retryAgent(status) {
               </BaseButton>
             </div>
 
-            <div v-if="admin" class="plugin-danger-zone" data-test="plugin-danger-zone">
-              <div class="plugin-danger-zone__copy">
+            <div v-if="admin" class="plugin-maintenance__row" data-test="plugin-danger-zone">
+              <div>
                 <strong>{{ t('plugins.detail.dangerUninstallTitle') }}</strong>
                 <p>{{ t('plugins.detail.dangerUninstallDesc') }}</p>
               </div>
@@ -1550,9 +1513,11 @@ async function retryAgent(status) {
 <style scoped>
 .plugin-detail-page,
 .plugin-workbench,
-.plugin-workbench__panel {
+.plugin-workbench__panel,
+.plugin-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: var(--space-4);
   min-width: 0;
 }
@@ -1568,25 +1533,14 @@ async function retryAgent(status) {
 }
 
 .plugin-detail-header { margin-bottom: 0; }
+.plugin-workbench { container: plugin-content / inline-size; }
+.plugin-workbench__panel { gap: var(--space-8); padding-top: var(--space-2); }
+.plugin-section { gap: var(--space-3); }
 
-.back-link {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 1.75rem;
-  height: 2.5rem;
-  color: var(--color-text-secondary);
-  font-size: 1.125rem;
-  text-decoration: none;
-}
-
-.back-link:hover { color: var(--color-primary); }
 .plugin-detail-empty-actions,
 .plugin-detail-summary,
 .plugin-lifecycle-controls,
-.plugin-task__actions,
-.instance-actions,
-.plugin-scope-toggle {
+.instance-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1603,60 +1557,21 @@ async function retryAgent(status) {
 .plugin-detail-summary a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .plugin-detail-summary [data-tone="success"] { color: var(--color-success); }
 .plugin-detail-summary .is-unofficial,
-.plugin-detail-summary [data-tone="warning"] { color: var(--color-warning); }
-.plugin-detail-summary [data-tone="danger"], .plugin-task h2[data-tone="danger"] { color: var(--color-danger); }
-.plugin-detail-refresh, .plugin-delete-instance { font-size: 1.125rem; padding-inline: var(--space-2); min-width: var(--control-height-md); }
-.plugin-delete-instance { color: var(--color-text-secondary); }
-.plugin-delete-instance:hover { color: var(--color-danger); }
+.plugin-detail-page [data-tone="warning"] { color: var(--color-warning); }
+.plugin-detail-page [data-tone="danger"] { color: var(--color-danger); }
 
-.plugin-workbench {
-  container: plugin-content / inline-size;
-}
-
-.plugin-workbench__panel,
-.plugin-ops-panel,
-.plugin-status-section {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
-  box-shadow: none;
-  min-width: 0;
-  padding: clamp(1rem, 2cqi, 1.5rem);
-}
-
-.plugin-workbench__panel > .plugin-ops-panel { padding: 0; border: 0; box-shadow: none; border-radius: 0; }
-.plugin-workbench__panel { gap: var(--space-5); }
-.plugin-ops-panel,
-.plugin-section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.plugin-detail-page h2 {
+.plugin-detail-page h2:not(.visually-hidden) {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
-  line-height: 1.45;
-}
-
-.plugin-section-heading h2 span {
-  margin-inline-start: var(--space-2);
-  font-size: var(--text-sm);
-  font-weight: var(--font-normal);
-  color: var(--color-text-secondary);
+  line-height: var(--leading-tight);
 }
 
 .plugin-section-heading,
-.plugin-task__head,
-.plugin-ops-panel__head,
-.plugin-face__heading,
-.instance-facts,
-.plugin-rollback,
-.plugin-danger-zone {
+.plugin-task,
+.plugin-target,
+.plugin-maintenance__row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1665,78 +1580,51 @@ async function retryAgent(status) {
   min-width: 0;
 }
 
-.plugin-task__body { display: grid; gap: var(--space-1-5); flex: 1 1 17rem; }
-.plugin-task__head h2 { font-size: var(--text-lg); }
-.plugin-task__actions { flex: 0 1 auto; }
-.plugin-task__hint,
+.plugin-section-heading { min-height: var(--control-height-sm); }
+.plugin-task__body { display: grid; gap: var(--space-1); flex: 1 1 17rem; }
 .plugin-task p,
-.plugin-face p,
-.plugin-danger-zone p,
-.plugin-rollback p,
+.plugin-maintenance p,
 .plugin-config-empty {
   margin: 0;
-  font-size: var(--text-sm);
   color: var(--color-text-secondary);
   line-height: 1.6;
 }
 
-.plugin-http-entries { margin-top: var(--space-5); }
-.plugin-http-entries__list { padding: 0; margin: 0; list-style: none; }
-.plugin-instances, .plugin-rollback, .plugin-danger-zone {
-  border-top: 1px solid var(--color-border-subtle);
-  padding-top: var(--space-4);
-}
-
-.plugin-face { display: grid; gap: var(--space-2); }
-.plugin-face small { color: var(--color-text-secondary); margin-inline-start: var(--space-2); font-size: var(--text-xs); }
-.instance-facts__details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5) var(--space-4);
-  color: var(--color-text-secondary);
-  line-height: 1.6;
-}
+.plugin-task .plugin-task__purpose { color: var(--color-text-primary); }
+.plugin-http-entries__list, .plugin-target__list { padding: 0; margin: 0; list-style: none; }
+.plugin-target__list { display: grid; gap: var(--space-2); flex: 1 1 14rem; min-width: 0; color: var(--color-text-secondary); }
+.plugin-target__list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-0-5) var(--space-3); }
+.plugin-target__list strong { color: var(--color-text-primary); font-size: var(--text-base); font-weight: var(--font-medium); }
 .instance-actions { margin-inline-start: auto; }
-.plugin-scope-toggle { gap: var(--space-1); }
-.plugin-scope-toggle__btn {
-  font: inherit;
-  color: var(--color-text-secondary);
-  background: transparent;
-  border: 0;
-  min-height: 2.25rem;
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-}
-.plugin-scope-toggle__btn:hover { background: var(--color-bg-hover); }
-.plugin-scope-toggle__btn.is-active { background: var(--color-primary-50); color: var(--color-primary); font-weight: var(--font-medium); }
 
-.plugin-rollback > div, .plugin-danger-zone__copy {
-  display: grid;
-  min-width: 0;
-  gap: var(--space-1-5);
-  flex: 1 1 14rem;
-}
+.plugin-disclosure summary { width: fit-content; cursor: pointer; color: var(--color-text-secondary); line-height: 1.7; }
+.plugin-disclosure summary:hover { color: var(--color-primary); }
+.plugin-disclosure[open] > summary { margin-bottom: var(--space-3); }
+.plugin-disclosure dl { display: grid; gap: var(--space-2); margin: 0; }
+.plugin-disclosure dl > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: var(--space-3); }
+.plugin-disclosure dt { color: var(--color-text-secondary); }
+.plugin-disclosure dd { margin: 0; }
+.plugin-scope-toggle { justify-self: start; }
 
-.plugin-rollback .btn, .plugin-danger-zone .btn { min-width: 5rem; }
+.plugin-maintenance__row { padding-block: var(--space-4); }
+.plugin-maintenance__row:first-of-type { padding-top: 0; }
+.plugin-maintenance__row + .plugin-maintenance__row { border-top: 1px solid var(--color-border-subtle); }
+.plugin-maintenance__row > div { display: grid; gap: var(--space-1); flex: 1 1 14rem; min-width: 0; }
+.plugin-maintenance strong { font-weight: var(--font-medium); }
+.plugin-maintenance .btn { min-width: 5rem; }
 .plugin-rollback-preview { max-width: 38rem; }
-.plugin-rollback-preview summary { cursor: pointer; color: var(--color-text-secondary); line-height: 1.7; }
-.plugin-rollback-preview summary:hover { color: var(--color-primary); }
-.plugin-rollback-preview[open] summary { margin-bottom: var(--space-3); }
 
 @container plugin-page (max-width: 640px) {
   .plugin-lifecycle-controls { gap: var(--space-1); }
   .plugin-lifecycle-controls .btn { padding-inline: var(--space-2-5); }
   .plugin-workbench__tabs :deep(.base-tabs__tab) { padding-inline: var(--space-2); }
   .plugin-workbench__tabs :deep(.base-tabs__badge) { padding-inline: var(--space-1); }
-  .plugin-task__actions { flex-basis: 100%; }
-  .plugin-task__actions > * { flex: 1; }
-  .plugin-task__actions a { width: 100%; }
+  .plugin-task > .btn { flex: 1 1 100%; }
+  .plugin-maintenance__row > div { flex: 1 1 0; }
 }
 
 @container plugin-page (max-width: 380px) {
   .plugin-workbench__tabs :deep(.base-tabs__tab) { padding-inline: var(--space-1-5); }
   .plugin-workbench__tabs:lang(en) :deep(.base-tabs__tab) { font-size: 0.8125rem; }
-  .plugin-scope-toggle__btn { padding-inline: var(--space-2); }
 }
 </style>

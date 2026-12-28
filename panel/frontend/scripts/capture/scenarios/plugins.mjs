@@ -250,6 +250,10 @@ const pluginFixtureOperations = [
 
 export function handleApi({ route, request, url, pathname, method, json }) {
   if (pathname === '/plugins' && method === 'GET') return json(route, { plugins })
+  // The deploy dialog needs a group to deploy into; other pages keep their own answer.
+  if (pathname === '/access/resource-groups' && method === 'GET' && new URL(request.frame().url()).pathname.startsWith('/plugins')) {
+    return json(route, { resource_groups: [{ id: 'default', name: 'Default' }] })
+  }
   if (pathname === '/plugins/package-detail') {
     const selection = request.postDataJSON() || {}
     const entry = Object.values(catalog).flat().find((item) => item.id === selection.plugin_id)
@@ -272,7 +276,9 @@ export function handleApi({ route, request, url, pathname, method, json }) {
     })
   }
   if (/^\/plugins\/[^/]+\/instances\/[^/]+\/logs$/.test(pathname) && method === 'GET') {
-    return json(route, pluginFixtureLogs(url.searchParams.get('cursor') || ''))
+    const agentID = url.searchParams.get('agent_id')
+    const logs = pluginFixtureLogs(url.searchParams.get('cursor') || '')
+    return json(route, agentID ? { ...logs, entries: logs.entries.filter((entry) => entry.agent_id === agentID) } : logs)
   }
   if (/^\/plugins\/[^/]+\/operations$/.test(pathname)) return json(route, { operations: pluginFixtureOperations })
   const pluginMatch = pathname.match(/^\/plugins\/([^/]+)$/)
@@ -286,11 +292,29 @@ export function handleApi({ route, request, url, pathname, method, json }) {
   return undefined
 }
 
+// Pick a node inside the filter panel: the panel must stay open, and the chip
+// and the request must follow the choice.
+async function captureLogNodeFilter({ page, capture }) {
+  await page.locator('[data-testid="filter-toolbar-trigger"]').click()
+  await capture('plugin-detail-logs-filter')
+  const request = page.waitForRequest((item) => /\/instances\/[^/]+\/logs\?.*agent_id=local/.test(item.url()), { timeout: 6000 })
+  await page.locator('.plugin-log-viewer__filter .node-picker button').first().click()
+  await page.getByRole('option', { name: /Local Agent|本机 Agent/ }).first().click()
+  await request
+  await page.locator('[data-testid="filter-toolbar-done"]').waitFor({ timeout: 2000 })
+  await page.locator('[data-testid="filter-toolbar-done"]').click()
+  await page.locator('[data-testid="filter-chip-agent"]').waitFor({ timeout: 4000 })
+  await page.waitForFunction(() => document.querySelectorAll('.plugin-log-list > li').length === 2, null, { timeout: 4000 })
+  await capture('plugin-detail-logs-filtered')
+  await page.locator('[data-testid="filter-chip-agent"] button').click()
+  await page.locator('[data-testid="filter-chip-agent"]').waitFor({ state: 'detached', timeout: 4000 })
+}
+
 export const steps = [
   {
     name: 'plugins',
     order: 700,
-    async run({ page, L, json, capture, open, closeDialog }) {
+    async run({ page, L, json, capture, open, closeDialog, chooseListMore }) {
       await page.route('**/panel-api/services*', (route) => {
         if (route.request().method() === 'GET') {
           return json(route, { items: servicesFixture, total: servicesFixture.length, page: 1, page_size: 100 })
@@ -300,24 +324,36 @@ export const steps = [
       try {
         await open('/plugins', L('已安装插件', 'Installed Plugins'))
         await capture('plugins')
-        await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+        await chooseListMore('view-card')
         await capture('plugins-cards')
-        await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
+        await chooseListMore('view-list')
         await open('/plugins/official.emby-helper', 'Emby 助手')
         await capture('plugin-detail')
         await page.locator('[data-test="plugin-tab-nodes"]').click()
         await page.locator('[data-test="plugin-agent-status-panel"]').waitFor({ timeout: 4000 })
         await capture('plugin-detail-nodes')
+        await page.locator('[data-test="plugin-agent-details-toggle"]').first().click()
+        await capture('plugin-detail-nodes-expanded')
         await page.locator('[data-test="plugin-tab-logs"]').click()
         await page.locator('[data-test="plugin-logs-panel"]').waitFor({ timeout: 4000 })
         await page.locator('.plugin-log-list li').first().waitFor({ timeout: 4000 })
         await capture('plugin-detail-logs')
+        await captureLogNodeFilter({ page, capture })
+        await page.locator('[data-test="plugin-tab-audit"]').click()
+        await page.locator('.plugin-operation-timeline li').first().waitFor({ timeout: 4000 })
+        await capture('plugin-detail-audit')
         await page.locator('[data-test="plugin-tab-maintenance"]').click()
         await page.locator('[data-test="plugin-maintenance-panel"]').waitFor({ timeout: 4000 })
         await capture('plugin-detail-maintenance')
+        await open('/plugins/official.waf', '网站防火墙')
+        await page.locator('[data-test="plugin-task-primary"]').click()
+        await page.locator('[data-test="plugin-deploy-modal"]').waitFor({ timeout: 4000 })
+        await capture('plugin-deploy')
+        await page.locator('[data-test="plugin-modal-cancel"]').click()
+        await page.locator('[data-test="plugin-deploy-modal"]').waitFor({ state: 'hidden', timeout: 4000 })
         await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
         await capture('marketplace-list')
-        await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+        await chooseListMore('view-card')
         await capture('marketplace')
         await page.locator('[data-test="marketplace-package-community.ddns"]').click()
         await capture('marketplace-inspect')

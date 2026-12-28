@@ -8,6 +8,7 @@ import { createNodePickerStub, serveAgentOptions } from '../../test/nodePickerSt
 const fleetRef = shallowRef([])
 config.global.stubs = { ...config.global.stubs, NodePicker: createNodePickerStub(() => fleetRef.value) }
 import PluginDetailPage from './PluginDetailPage.vue'
+import { actionMenuEntry, chooseMenuAction } from '../../components/plugins/pluginTestHelpers.js'
 import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
 
 const mountedWrappers = []
@@ -298,6 +299,10 @@ async function mountDetail(detail) {
 async function openTaskGuide(wrapper, actionLabel) {
   const existing = wrapper.find('[data-test="plugin-task-guide"]')
   if (existing.exists() && ['开始部署', '发布到域名'].includes(actionLabel)) return existing
+  if (actionLabel === '修改入口') {
+    await chooseMenuAction(wrapper, 'plugin-entry-menu', 'edit')
+    return taskGuide(wrapper)
+  }
   const button = buttonByText(wrapper, actionLabel)
   if (!button) throw new Error(`${actionLabel} was not rendered`)
   await button.trigger('click')
@@ -761,7 +766,7 @@ describe('PluginDetailPage task-center production API projection', () => {
         accessible: true
       }]
     }))
-    await wrapper.get('[data-test="plugin-delete-entry"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-entry-menu', 'remove')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认删除入口')
     await wrapper.find('.delete-dialog-confirm').trigger('click')
     await flushPromises()
@@ -799,7 +804,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
     expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual([])
     expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(true)
+    expect(await actionMenuEntry(wrapper, 'plugin-header-menu', 'disable')).toBeTruthy()
     expect(mocks.get.mock.calls.some((call) => String(call[0]).includes('/logs'))).toBe(false)
     for (const pattern of MORE_ONLY_SECTION_PATTERNS) {
       expect(mainPathText(wrapper)).not.toMatch(pattern)
@@ -828,7 +833,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(maintPanel.find('.plugin-technical').exists()).toBe(false)
     expect(maintPanel.text()).not.toContain('插件包与风险')
 
-    await wrapper.get('[data-test="plugin-lifecycle-disable"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-header-menu', 'disable')
     expect(wrapper.find('.delete-dialog-stub').exists()).toBe(true)
     await wrapper.find('.delete-dialog-cancel').trigger('click')
     await flushPromises()
@@ -932,18 +937,14 @@ describe('PluginDetailPage task-center production API projection', () => {
     const localFace = wrapper.get('[data-test="plugin-face-local-management"]')
     expect(localFace.text()).toMatch(/本地管理面|管理面.*local/i)
     expect(localFace.text()).not.toContain('activation_failed')
-    expect(wrapper.find('[data-test="plugin-face-agent-execution"]').exists()).toBe(false)
-    await buttonByText(wrapper.get('[data-test="plugin-face-switch"]'), 'Agent 执行面').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[data-test="plugin-face-local-management"]').exists()).toBe(false)
+    expect(localFace.find('[data-test="plugin-target-state"]').exists()).toBe(false)
     const agentFace = wrapper.get('[data-test="plugin-face-agent-execution"]')
     expect(agentFace.text()).toContain('Edge A')
     expect(agentFace.text()).toContain('Agent 执行面')
     await openTab(wrapper, 'nodes')
     const executionStatus = wrapper.get('[data-test="plugin-agent-execution-status"]')
     expect(executionStatus.text()).toContain('generation-edge-a-4')
-    expect(executionStatus.text()).toContain('activation_failed')
-    expect(executionStatus.text()).toContain('Agent 执行面')
+    expect(executionStatus.get('[data-test="plugin-agent-problem"]').text()).toContain('activation_failed')
   })
 
   it('binds the rule_ref select in the config modal to visible HTTP rules', async () => {

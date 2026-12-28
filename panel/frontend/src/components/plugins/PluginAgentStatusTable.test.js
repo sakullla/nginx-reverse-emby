@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
+
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PluginAgentStatusTable from './PluginAgentStatusTable.vue'
+import { chooseMenuAction } from './pluginTestHelpers.js'
 import { setPanelTimeZone } from '../../utils/panelDateTime.js'
 
 describe('PluginAgentStatusTable', () => {
@@ -17,8 +20,7 @@ describe('PluginAgentStatusTable', () => {
       }
     })
     expect(wrapper.text()).toContain('nosla-hk')
-    expect(wrapper.text()).toContain('Agent 执行面')
-    expect(wrapper.find('.agent-status-card__name').text()).not.toContain('a4ae8a0d7d39f1f94d0dd862196784a8')
+    expect(wrapper.find('.agent-status__name').text()).not.toContain('a4ae8a0d7d39f1f94d0dd862196784a8')
   })
 
   it('formats the last report time in the panel timezone', () => {
@@ -73,11 +75,14 @@ describe('PluginAgentStatusTable', () => {
     expect(wrapper.text()).toContain('当前生效')
     expect(wrapper.text()).toContain('配置更新 · 失败')
     expect(wrapper.text()).toContain('同步或启动失败')
-    expect(wrapper.text()).toContain('Agent 执行面：')
+    // The reason and its code are readable without opening the details.
+    const problem = wrapper.get('[data-test="plugin-agent-problem"]')
+    expect(problem.attributes('role')).toBe('alert')
+    expect(problem.text()).toContain('budget_exceeded')
     const summary = wrapper.get('[data-test="plugin-agent-runtime-summary"]')
-    expect(summary.text()).toContain('内存预算：1.0 KiB')
-    expect(summary.text()).toContain('崩溃次数：2 次')
-    expect(summary.text()).toContain('重启次数：3 次')
+    expect(summary.text()).toContain('内存预算1.0 KiB')
+    expect(summary.text()).toContain('崩溃次数2 次')
+    expect(summary.text()).toContain('重启次数3 次')
     expect(summary.text()).not.toContain('runtime-token')
     expect(wrapper.text()).not.toContain('raw-token')
     expect(wrapper.text()).not.toContain('runtime-token')
@@ -107,7 +112,7 @@ describe('PluginAgentStatusTable', () => {
     const cards = wrapper.findAll('[data-test="plugin-agent-execution-status"]')
     expect(cards).toHaveLength(2)
     expect(cards[0].text()).toContain('Agent 离线')
-    expect(cards[1].text()).toContain('运行时世代未同步')
+    expect(cards[1].text()).toContain('配置未同步')
     expect(wrapper.text()).not.toContain('本地管理面失败')
   })
 
@@ -132,7 +137,7 @@ describe('PluginAgentStatusTable', () => {
     const cards = wrapper.findAll('[data-test="plugin-agent-execution-status"]')
     expect(cards).toHaveLength(1)
     expect(cards[0].text()).toContain('generation-8')
-    expect(cards[0].text()).toContain('执行面就绪')
+    expect(cards[0].text()).toContain('运行正常')
     expect(cards[0].text()).toContain('待生效')
   })
 
@@ -165,7 +170,31 @@ describe('PluginAgentStatusTable', () => {
       current_revision: 4, desired_revision: 4
     }
     const wrapper = mount(PluginAgentStatusTable, { props: { actionable: true, statuses: [status] } })
-    await wrapper.get('[data-test="plugin-agent-uninstall"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-agent-menu', 'uninstall')
     expect(wrapper.emitted('uninstall')[0][0]).toMatchObject({ agent_id: 'edge', instance_id: 'rpc' })
+  })
+
+  it('keeps a healthy node to one line until its details are opened', async () => {
+    const wrapper = mount(PluginAgentStatusTable, {
+      attachTo: document.body,
+      props: {
+        agents: [{ id: 'edge', name: 'Edge' }],
+        statuses: [{
+          face_id: 'agent-execution', instance_id: 'rpc', agent_id: 'edge', runtime_state: 'active',
+          current_revision: 4, desired_revision: 4, generation_id: 'generation-4', runtime_budget: { memory_bytes: 1024 }
+        }]
+      }
+    })
+    const details = wrapper.get('[data-test="plugin-agent-details"]')
+    const toggle = wrapper.get('[data-test="plugin-agent-details-toggle"]')
+    expect(details.element.style.display).toBe('none')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.attributes('aria-controls')).toBe(details.attributes('id'))
+    expect(wrapper.find('[data-test="plugin-agent-problem"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(details.element.style.display).toBe('')
+    expect(details.text()).toContain('generation-4')
+    wrapper.unmount()
   })
 })

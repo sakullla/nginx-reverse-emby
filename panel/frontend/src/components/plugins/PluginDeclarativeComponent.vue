@@ -10,6 +10,7 @@ import { evaluateCondition, resolvePointer } from '../../api/pluginCondition.js'
 import { fieldConstraintError, secretConstraintError } from '../../api/pluginSecurity.js'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import FieldHint from '../base/FieldHint.vue'
 import PluginServicePicker from './PluginServicePicker.vue'
 import { PLUGIN_SERVICE_PICKER_KEY } from './pluginServiceSelection.js'
 import { useI18n } from '../../i18n'
@@ -392,6 +393,7 @@ const error = computed(() => {
           :required="component.required && !secretPresent(fullPointer)"
           :readonly="component.read_only"
           :aria-invalid="error ? 'true' : undefined"
+          :aria-describedby="`${secretFieldId}-hint`"
           :placeholder="secretPlaceholder"
           @input="changeSecret($event.target.value)"
         >
@@ -440,7 +442,7 @@ const error = computed(() => {
           {{ t('plugins.declarative.secretUndoClearBtn') }}
         </BaseButton>
       </div>
-      <small class="declarative-hint">{{ secretHintText }}</small>
+      <FieldHint :id="`${secretFieldId}-hint`" :text="secretHintText" :show="Boolean(error) || secretMarkedForClear" />
       <small v-if="error" class="declarative-error">{{ error }}</small>
     </div>
 
@@ -526,7 +528,7 @@ const error = computed(() => {
 .declarative-array-scalar input,
 .declarative-keyvalue__row input {
   width: 100%; box-sizing: border-box; padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-default); border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-control); border-radius: var(--radius-md);
   background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit;
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
@@ -545,12 +547,11 @@ const error = computed(() => {
 
 /* --- section --- */
 .declarative-section {
-  min-width: 0; margin: 0; padding: var(--space-4);
-  border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  min-width: 0; margin: 0; padding: var(--space-4) 0 0;
+  border: 0; border-top: 1px solid var(--color-border-subtle);
   display: grid; gap: var(--space-3);
 }
-.declarative-section__legend { padding: 0 var(--space-1); color: var(--color-text-primary); font-size: var(--text-sm); font-weight: 600; }
+.declarative-section__legend { padding: 0 var(--space-2) 0 0; color: var(--color-text-primary); font-size: var(--text-sm); font-weight: 600; }
 .declarative-section__toggle {
   display: flex; align-items: center; gap: var(--space-2); justify-self: start;
   padding: var(--space-1) var(--space-2); margin-left: calc(-1 * var(--space-2));
@@ -610,7 +611,7 @@ const error = computed(() => {
 .declarative-choice input { position: absolute; opacity: 0; width: 0; height: 0; }
 .declarative-choice__control {
   flex-shrink: 0; width: 1rem; height: 1rem; margin-top: .15rem; border-radius: 50%;
-  border: 2px solid var(--color-border-default); background: var(--color-bg-surface);
+  border: 2px solid var(--color-border-control); background: var(--color-bg-surface);
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 .declarative-choice__control--box { border-radius: var(--radius-sm, 4px); }
@@ -639,7 +640,7 @@ const error = computed(() => {
 }
 .declarative-secret__toggle {
   padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
@@ -687,19 +688,15 @@ const error = computed(() => {
 /* --- array --- */
 .declarative-array-head { display: flex; gap: var(--space-2); align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
 .declarative-array__empty {
-  padding: var(--space-3);
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
 .declarative-array-item {
-  min-width: 0; margin: 0; padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  min-width: 0; margin: 0; padding: 0;
+  border: 0;
   display: grid; gap: var(--space-3);
 }
+fieldset.declarative-array-item { padding-top: var(--space-3); border-top: 1px solid var(--color-border-subtle); }
 .declarative-array-item__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .declarative-array-item__index { color: var(--color-text-muted); font-size: var(--text-xs); font-weight: 600; }
 .declarative-array-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }

@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginsPage from './PluginsPage.vue'
+import { chooseListMore, listMoreEntry } from '../../components/plugins/pluginTestHelpers.js'
 
 const mocks = vi.hoisted(() => ({
   fetchPlugins: vi.fn(),
@@ -151,7 +152,8 @@ describe('PluginsPage', () => {
     expect(wrapper.text()).toContain('foreign')
     expect(wrapper.text()).toContain('已可用')
     expect(wrapper.text()).toContain('尚未部署')
-    expect(wrapper.text()).toContain('官方来源')
+    // Only a source that is not official is worth a mark.
+    expect(wrapper.text()).not.toContain('官方来源')
     expect(wrapper.text()).not.toContain('nre:rpc/v1')
     expect(wrapper.text()).not.toContain('可见实例')
   })
@@ -175,7 +177,7 @@ describe('PluginsPage', () => {
     await wrapper.get('[data-test="plugin-row"]').trigger('click')
     expect(mocks.push).toHaveBeenCalledWith('/plugins/fresh')
     mocks.push.mockClear()
-    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    await chooseListMore(wrapper, 'view-card')
     expect(wrapper.find('a[data-test="plugin-card-title-link"]').attributes('href')).toBe('/plugins/fresh')
     expect(wrapper.findAll('a a, a button')).toHaveLength(0)
     await wrapper.get('[data-test="plugin-card"]').trigger('click')
@@ -186,11 +188,10 @@ describe('PluginsPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('已安装插件')
-    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
-    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toMatch(/部署|发布/)
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="plugins-open-marketplace"]').attributes('href')).toBe('/plugins/marketplace')
     expect(wrapper.find('.plugins-toolbar [data-testid="filter-toolbar"]').exists() || wrapper.find('[data-testid="filter-toolbar"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="filter-toolbar"] .view-toggle').exists()).toBe(true)
+    expect((await listMoreEntry(wrapper, 'view-list')).getAttribute('aria-checked')).toBe('true')
     expect(wrapper.find('[data-test="installed-plugins-table"]').exists()).toBe(true)
     expect(wrapper.find('.plugin-grid').exists()).toBe(false)
     expect(localStorage.getItem('view:installed-plugins')).toBe('list')
@@ -506,7 +507,7 @@ describe('PluginsPage', () => {
     await flushPromises()
 
     // Card view also renders an inline same-window <a> without target="_blank".
-    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    await chooseListMore(wrapper, 'view-card')
     const cardManage = wrapper.get('[data-test="plugin-open-manage"]')
     expect(cardManage.element.tagName).toBe('A')
     expect(cardManage.attributes('href')).toBe('/ui/managed/')
@@ -515,7 +516,7 @@ describe('PluginsPage', () => {
     expect(openSpy).not.toHaveBeenCalled()
     expect(mocks.push).not.toHaveBeenCalled()
 
-    await wrapper.get('button[title="列表视图"]').trigger('click')
+    await chooseListMore(wrapper, 'view-list')
     const manage = wrapper.get('[data-test="installed-plugins-table"] [data-test="plugin-open-manage"]')
     expect(manage.element.tagName).toBe('A')
     expect(manage.attributes('href')).toBe('/ui/managed/')
@@ -565,7 +566,7 @@ describe('PluginsPage', () => {
     await wrapper.find('[data-test="plugin-row"]').trigger('click')
     expect(mocks.push).toHaveBeenCalledWith('/plugins/ready')
 
-    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    await chooseListMore(wrapper, 'view-card')
     expect(wrapper.find('.plugin-grid').exists()).toBe(true)
     expect(wrapper.find('[data-test="installed-plugins-table"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(1)
@@ -681,16 +682,16 @@ describe('PluginsPage', () => {
 
     expect(mocks.fetchPlugins).toHaveBeenCalledTimes(1)
     expect(mocks.fetchPluginDetail).not.toHaveBeenCalled()
-    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    await chooseListMore(wrapper, 'view-card')
     expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(2)
     expect(wrapper.text()).toContain('Emby 助手')
     expect(wrapper.text()).toContain('网站防火墙')
     expect(wrapper.get('[data-test="plugin-task-status-available"]').text()).toBe('已可用')
     expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('异常')
-    expect(wrapper.findAll('[data-test="plugin-ops-summary"]').map((el) => el.text())).toEqual([
-      '3 个节点',
-      '2 个节点 · 1 个异常'
-    ])
+    // A healthy plugin says what it does, a broken one what is wrong.
+    expect(wrapper.text()).toContain('媒体访问入口')
+    expect(wrapper.findAll('[data-test="plugin-item-note"]').map((el) => el.text())).toEqual(['1 个节点异常'])
+    expect(wrapper.findAll('[data-test="plugin-unofficial-source"]')).toHaveLength(1)
 
     // Available update link points directly to the marketplace detail page and stops card click propagation.
     const updateLink = wrapper.get('[data-test="plugin-available-update"]')
@@ -705,12 +706,10 @@ describe('PluginsPage', () => {
     expect(manageLink.attributes('href')).toBe('/ui/waf-admin/')
     expect(manageLink.attributes('target')).toBeUndefined()
 
-    // The compact list also renders ops summary and available update link cleanly.
-    await wrapper.get('button[title="列表视图"]').trigger('click')
-    expect(wrapper.findAll('[data-test="installed-plugins-table"] [data-test="plugin-ops-summary"]').map((el) => el.text())).toEqual([
-      '3 个节点',
-      '2 个节点 · 1 个异常'
-    ])
+    // The compact list carries the same note, source mark and update link.
+    await chooseListMore(wrapper, 'view-list')
+    expect(wrapper.findAll('[data-test="installed-plugins-table"] [data-test="plugin-item-note"]').map((el) => el.text())).toEqual(['1 个节点异常'])
+    expect(wrapper.findAll('[data-test="installed-plugins-table"] [data-test="plugin-unofficial-source"]')).toHaveLength(1)
     const tableUpdateLink = wrapper.get('[data-test="installed-plugins-table"] [data-test="plugin-available-update"]')
     expect(tableUpdateLink.text()).toBe('可升级至 v1.5.0')
     expect(tableUpdateLink.attributes('href')).toBe('/plugins/marketplace/official.media?source=official')
@@ -895,7 +894,6 @@ describe('PluginsPage', () => {
     ])
     await flushPromises()
     expect(wrapper.text()).toContain('Alpha v2')
-    expect(wrapper.text()).toContain('2 个节点')
     expect(refreshBtn.attributes('disabled')).toBeUndefined()
   })
 
@@ -968,7 +966,7 @@ describe('PluginsPage', () => {
     expect(overview('all').text()).toContain('2')
     expect(overview('attention').text()).toContain('1')
     expect(overview('updates').text()).toContain('1')
-    expect(wrapper.findAll('.plugin-row__version').map((el) => el.text())).toEqual(['v1.4.0', 'v2.0.0'])
+    expect(wrapper.get('[data-test="plugin-available-update"]').text()).toBe('可升级至 v1.5.0')
     expect(wrapper.get('[data-test="plugin-quick-action"]').text()).toBe('去部署')
 
     expect(wrapper.get('[data-test="plugin-quick-action"]').attributes('href')).toBe('/plugins/official.waf?action=deploy')
@@ -980,5 +978,13 @@ describe('PluginsPage', () => {
     await overview('all').trigger('click')
     expect(routeState.query.scope).toBeUndefined()
     expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(2)
+  })
+
+  it('leaves out the attention and update categories while no plugin needs them', async () => {
+    mocks.fetchPlugins.mockResolvedValue([summaryItem('ready')])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(1)
+    expect(wrapper.find('.filter-toolbar__segments').exists()).toBe(false)
   })
 })

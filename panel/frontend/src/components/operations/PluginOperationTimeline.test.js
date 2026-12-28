@@ -48,21 +48,21 @@ describe('PluginOperationTimeline', () => {
     ]
     const wrapper = mount(PluginOperationTimeline, { props: { operations } })
     expect(wrapper.findAll('li')).toHaveLength(3)
-    expect(wrapper.text()).toContain('操作人 系统')
+    expect(wrapper.text()).toContain('系统')
 
-    await wrapper.get('[data-test="plugin-operation-filter-failed"]').trigger('click')
+    await wrapper.get('[data-testid="plugin-operation-filter-failed"]').trigger('click')
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain('升级')
 
-    await wrapper.get('[data-test="plugin-operation-filter-in_progress"]').trigger('click')
+    await wrapper.get('[data-testid="plugin-operation-filter-in_progress"]').trigger('click')
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain('启用')
 
-    await wrapper.get('[data-test="plugin-operation-filter-succeeded"]').trigger('click')
+    await wrapper.get('[data-testid="plugin-operation-filter-succeeded"]').trigger('click')
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain('配置更新')
 
-    await wrapper.get('[data-test="plugin-operation-filter-all"]').trigger('click')
+    await wrapper.get('[data-testid="plugin-operation-filter-all"]').trigger('click')
     expect(wrapper.findAll('li')).toHaveLength(3)
     expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
@@ -70,10 +70,16 @@ describe('PluginOperationTimeline', () => {
   it('shows a reset action when a status filter matches no operations', async () => {
     const wrapper = mount(PluginOperationTimeline, {
       props: {
-        operations: [{ id: 'op-1', kind: 'configure', status: 'succeeded', created_at: '2026-08-03T00:00:00Z' }]
+        operations: [
+          { id: 'op-1', kind: 'configure', status: 'succeeded', created_at: '2026-08-03T00:00:00Z' },
+          { id: 'op-2', kind: 'upgrade', status: 'failed', created_at: '2026-08-02T00:00:00Z' }
+        ]
       }
     })
-    await wrapper.get('[data-test="plugin-operation-filter-failed"]').trigger('click')
+    await wrapper.get('[data-testid="plugin-operation-filter-failed"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    // A reload can drop the last match while its filter is still on.
+    await wrapper.setProps({ operations: [{ id: 'op-1', kind: 'configure', status: 'succeeded', created_at: '2026-08-03T00:00:00Z' }] })
     expect(wrapper.findAll('li')).toHaveLength(0)
     expect(wrapper.text()).toContain('当前筛选条件下暂无操作记录')
     await wrapper.get('[data-test="plugin-operation-filter-reset"]').trigger('click')
@@ -88,6 +94,7 @@ describe('PluginOperationTimeline', () => {
           { id: 'edge-b', name: '东京节点' }
         ],
         operations: [
+          { id: 'op-running', kind: 'enable', status: 'running', created_at: '2026-08-04T00:00:00Z' },
           {
             id: 'op-superseded',
             kind: 'upgrade',
@@ -108,10 +115,11 @@ describe('PluginOperationTimeline', () => {
     })
 
     // Superseded operation must NOT appear under 进行中, and MUST appear under 失败.
-    await wrapper.get('[data-test="plugin-operation-filter-in_progress"]').trigger('click')
-    expect(wrapper.findAll('li')).toHaveLength(0)
+    await wrapper.get('[data-testid="plugin-operation-filter-in_progress"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.get('li').text()).toContain('启用')
 
-    await wrapper.get('[data-test="plugin-operation-filter-failed"]').trigger('click')
+    await wrapper.get('[data-testid="plugin-operation-filter-failed"]').trigger('click')
     expect(wrapper.findAll('li')).toHaveLength(1)
 
     const summary = wrapper.get('[data-test="plugin-operation-agent-summary"]').text()
@@ -188,5 +196,21 @@ describe('PluginOperationTimeline', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get('time').text()).toBe('2026/08/24 14:55:53')
     expect(wrapper.get('time').attributes('data-timezone')).toBe('Asia/Shanghai')
+  })
+
+  it('offers no filter for a single outcome and names failed nodes without opening details', () => {
+    const wrapper = mount(PluginOperationTimeline, {
+      props: {
+        agents: [{ id: 'edge-a', name: 'Edge A' }, { id: 'edge-b', name: 'Edge B' }],
+        operations: [{
+          id: 'op-1', kind: 'upgrade', status: 'failed', created_at: '2026-08-03T00:00:00Z',
+          agent_results: { 'edge-a': { state: 'failed' }, 'edge-b': { state: 'succeeded' } }
+        }]
+      }
+    })
+    expect(wrapper.find('[data-test="plugin-operation-filter"]').exists()).toBe(false)
+    const open = wrapper.get('[data-test="plugin-operation-open-results"]').text()
+    expect(open).toContain('Edge A · 失败')
+    expect(open).not.toContain('Edge B')
   })
 })

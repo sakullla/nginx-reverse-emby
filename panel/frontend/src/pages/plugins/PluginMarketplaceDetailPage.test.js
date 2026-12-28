@@ -72,8 +72,11 @@ function buttonByText(wrapper, text) {
   return wrapper.findAll('button').find((button) => button.text().includes(text))
 }
 
-function nextStep(wrapper) {
-  return wrapper.find('[data-test="marketplace-next-step"]').text()
+// What happens after the install is told while confirming it.
+async function confirmedNextStep(wrapper) {
+  await wrapper.get('[data-test="marketplace-detail-action"]').trigger('click')
+  await flushPromises()
+  return wrapper.get('[data-test="marketplace-confirm-next"]').text()
 }
 
 function actionButtons(wrapper) {
@@ -101,11 +104,9 @@ describe('PluginMarketplaceDetailPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('WAF')
-    expect(wrapper.find('.back-link').attributes('href')).toBe('/plugins/marketplace')
+    expect(wrapper.find('.list-back-link').attributes('href')).toBe('/plugins/marketplace')
     expect(wrapper.text()).toContain('非官方来源')
     expect(wrapper.text()).toContain('未安装')
-    expect(nextStep(wrapper)).toContain('选择部署节点')
-    expect(nextStep(wrapper)).not.toContain('发布域名')
     expect(wrapper.get('[data-test="marketplace-detail-action"]').text()).toBe('安装')
     expect(wrapper.text()).toContain('确认安装前会下载并校验插件包')
     expect(wrapper.find('.marketplace-technical').exists()).toBe(true)
@@ -243,11 +244,10 @@ describe('PluginMarketplaceDetailPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.get('[data-test="marketplace-detail-action"]').text()).toBe('更新')
-    expect(nextStep(wrapper)).toContain('升级后会进入详情')
-    expect(nextStep(wrapper)).toContain('部署到节点')
-    expect(nextStep(wrapper)).not.toContain('发布域名')
-    await wrapper.get('[data-test="marketplace-detail-action"]').trigger('click')
-    await flushPromises()
+    const next = await confirmedNextStep(wrapper)
+    expect(next).toContain('升级后会进入详情')
+    expect(next).toContain('部署到节点')
+    expect(next).not.toContain('发布域名')
     expect(wrapper.find('.modal-title').text()).toBe('确认升级插件')
     await buttonByText(wrapper, '确认升级').trigger('click')
     await flushPromises()
@@ -263,7 +263,6 @@ describe('PluginMarketplaceDetailPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.text()).toContain('已安装')
-    expect(nextStep(wrapper)).toContain('打开详情继续部署')
     expect(wrapper.get('[data-test="marketplace-detail-action"]').text()).toBe('打开')
     await wrapper.get('[data-test="marketplace-detail-action"]').trigger('click')
     await flushPromises()
@@ -289,15 +288,14 @@ describe('PluginMarketplaceDetailPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.text()).toContain('把站点流量交给这个插件处理。')
-    expect(nextStep(wrapper)).toContain('发布')
-    expect(nextStep(wrapper)).toContain('入口域名')
-    await wrapper.get('[data-test="marketplace-detail-action"]').trigger('click')
+    const next = await confirmedNextStep(wrapper)
     expect(wrapper.find('.modal-title').text()).toBe('确认安装插件')
-    expect(wrapper.find('[data-test="marketplace-confirm-next"]').text()).toContain('发布')
+    expect(next).toContain('发布')
+    expect(next).toContain('入口域名')
     expect(wrapper.find('.modal-stub').text()).toContain('http.inspect')
   })
 
-  it('points an already-installed HTTP backend package at publish as the next detail step', async () => {
+  it('opens an already-installed HTTP backend package instead of installing it again', async () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_package_digest: entry.sha256 }])
     mocks.fetchRepositoryContents.mockResolvedValue({
       entries: [{ ...entry, capabilities: ['http.backend-provider'] }],
@@ -312,9 +310,11 @@ describe('PluginMarketplaceDetailPage', () => {
     })
     const wrapper = mountPage()
     await flushPromises()
-    expect(nextStep(wrapper)).toContain('打开详情继续部署')
-    expect(nextStep(wrapper)).toContain('发布域名')
     expect(wrapper.get('[data-test="marketplace-detail-action"]').text()).toBe('打开')
+    await wrapper.get('[data-test="marketplace-detail-action"]').trigger('click')
+    await flushPromises()
+    expect(mocks.installPlugin).not.toHaveBeenCalled()
+    expect(mocks.push).toHaveBeenCalledWith(`/plugins/${encodeURIComponent(entry.id)}`)
   })
   it('opens progress for a pending plugin and avoids a second installation from the detail page', async () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: entry.version, pending_operation_id: 'op-configure', pending_kind: 'configure' }])

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginRepositoriesPage from './PluginRepositoriesPage.vue'
+import { chooseListMore } from '../../components/plugins/pluginTestHelpers.js'
 import { messageStore } from '../../stores/messages'
 
 const {
@@ -29,6 +30,7 @@ const routerState = vi.hoisted(() => ({ route: { query: {} } }))
 
 vi.mock('vue-router', () => ({
   useRoute: () => routerState.route,
+  useRouter: () => ({ push: vi.fn(), back: vi.fn(), options: { history: { state: {} } } }),
   RouterLink: { props: ['to'], template: '<a><slot /></a>' }
 }))
 
@@ -195,7 +197,7 @@ describe('PluginRepositoriesPage', () => {
     await mountPage()
 
     expect(wrapper.get('[data-test="repository-card-error"]').text()).toContain('刷新失败：credential rejected')
-    expect(wrapper.get('[data-test="repository-catalog-bar"]').text()).toContain('1 个刷新异常')
+    expect(wrapper.get('[data-testid="repository-filter-failed"]').text().replace(/\s+/g, '')).toBe('刷新异常1')
 
     await openSource('Team Plugins')
     expect(wrapper.text()).toContain('刷新失败')
@@ -205,14 +207,14 @@ describe('PluginRepositoriesPage', () => {
   it('filters failures including those without error text and clears the filter after recovery', async () => {
     fetchRepositorySources.mockResolvedValueOnce([{ ...customSource, last_result: 'failed' }, officialSource])
     await mountPage()
-    const filter = wrapper.get('[data-test="repository-filter-failed"]')
+    const filter = wrapper.get('[data-testid="repository-filter-failed"]')
     await filter.trigger('click')
-    expect(filter.attributes('aria-pressed')).toBe('true')
+    expect(filter.attributes('aria-checked')).toBe('true')
     expect(wrapper.findAll('.repository-card')).toHaveLength(1)
     expect(wrapper.get('.repository-card').text()).toContain('Team Plugins')
     await wrapper.get('[data-test="repository-card-refresh-team-plugins"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="repository-filter-failed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="repository-filter-failed"]').exists()).toBe(false)
     expect(wrapper.findAll('.repository-card')).toHaveLength(2)
   })
 
@@ -232,7 +234,7 @@ describe('PluginRepositoriesPage', () => {
   it('preserves the list when reloading fails and supports retry without another refresh', async () => {
     await mountPage()
     fetchRepositorySources.mockRejectedValueOnce(new Error('read interrupted'))
-    await wrapper.get('[data-test="repository-refresh-all"]').trigger('click')
+    await chooseListMore(wrapper, 'item-refresh-all')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('read interrupted')
     expect(wrapper.findAll('.repository-card')).toHaveLength(2)
@@ -272,7 +274,7 @@ describe('PluginRepositoriesPage', () => {
       .mockRejectedValueOnce(new Error('network timeout'))
     await mountPage()
 
-    await wrapper.get('[data-test="repository-refresh-all"]').trigger('click')
+    await chooseListMore(wrapper, 'item-refresh-all')
     await flushPromises()
 
     expect(refreshRepositorySource).toHaveBeenCalledTimes(2)

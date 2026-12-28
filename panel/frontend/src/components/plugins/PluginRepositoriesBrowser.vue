@@ -37,32 +37,14 @@
         compact
         :search-placeholder="t('plugins.repositories.searchPlaceholder')"
         :search-label="t('plugins.repositories.searchPlaceholder')"
+        :segments="stateOptions"
+        :segment="failedOnly ? 'failed' : 'all'"
+        :segment-label="t('plugins.repositories.stateFilterAria')"
         data-test="repository-catalog-bar"
+        @update:segment="failedOnly = $event === 'failed'"
       >
-        <template #actions>
-          <BaseButton
-            v-if="failedCount"
-            class="repository-failures"
-            :variant="failedOnly ? 'secondary' : 'ghost'"
-            :aria-pressed="failedOnly"
-            data-test="repository-filter-failed"
-            @click="failedOnly = !failedOnly"
-          >
-            {{ t('plugins.repositories.summaryFailed', { count: failedCount }) }}
-          </BaseButton>
-          <BaseButton
-            variant="secondary"
-            class="repository-refresh"
-            :loading="refreshingAll"
-            :disabled="refreshingAll || hasAnyRefreshing || saving"
-            :title="t('plugins.repositories.refreshAll')"
-            :aria-label="t('plugins.repositories.refreshAll')"
-            data-test="repository-refresh-all"
-            @click="refreshAll"
-          >
-            <span v-if="!refreshingAll" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
-            <span class="repository-refresh__label">{{ refreshingAll ? t('plugins.repositories.refreshingAll') : t('plugins.repositories.refreshAll') }}</span>
-          </BaseButton>
+        <template #more>
+          <ListMoreMenu :items="moreItems" @select="refreshAll" />
         </template>
       </FilterToolbar>
 
@@ -110,8 +92,9 @@
               @click="openSource(source)"
             >{{ sourceDisplayName(source) }}</button>
           </template>
-          <template #badges>
-            <span class="repository-card__state">{{ statusOf(source).label }}</span>
+          <template v-if="!isOfficial(source) || statusOf(source).tone !== 'current'" #badges>
+            <span v-if="!isOfficial(source)" class="repository-card__risk">{{ sourceKindLabel(source) }}</span>
+            <span v-if="statusOf(source).tone !== 'current'" class="repository-card__state">{{ statusOf(source).label }}</span>
           </template>
           <template #subtitle>
             <span class="repository-card__url" :title="sanitizePluginText(source.url)">{{ sanitizePluginText(source.url) }}</span>
@@ -123,18 +106,6 @@
             >
               {{ t('plugins.repositories.refreshFailedPrefix', { error: sanitizePluginText(source.last_error) }) }}
             </span>
-          </template>
-          <template #meta>
-            <span>{{ purposeLabel(source.purpose) }}</span>
-            <span :class="{ 'repository-card__risk': !isOfficial(source) }">{{ sourceKindLabel(source) }}</span>
-            <time
-              v-if="source.last_completed_at"
-              :datetime="source.last_completed_at"
-              :title="formatPanelDateTime(source.last_completed_at, '')"
-              data-test="repository-card-updated"
-            >
-              {{ t('plugins.repositories.updatedAtPrefix', { time: formatShortDate(source.last_completed_at) }) }}
-            </time>
           </template>
           <template #actions>
             <BaseButton
@@ -225,8 +196,8 @@ import BaseModal from '../base/BaseModal.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import ResourceList from '../base/ResourceList.vue'
 import ResourceRow from '../base/ResourceRow.vue'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
 import { repositorySourceStatus } from '../../utils/pluginSourceStatus'
-import { formatPanelDateTime } from '../../utils/panelDateTime.js'
 import { messageStore } from '../../stores/messages'
 
 const { t, locale } = useI18n()
@@ -285,6 +256,17 @@ const visibleSources = computed(() => {
     ].join(' ').toLowerCase().includes(needle)
   })
 })
+
+const stateOptions = computed(() => failedCount.value ? [
+  { value: 'all', label: t('plugins.common.all'), count: sources.value.length },
+  { value: 'failed', label: t('plugins.repositories.failedState'), count: failedCount.value, testId: 'repository-filter-failed' }
+] : [])
+const moreItems = computed(() => [{
+  id: 'refresh-all',
+  label: refreshingAll.value ? t('plugins.repositories.refreshingAll') : t('plugins.repositories.refreshAll'),
+  icon: 'i-ph-arrow-clockwise',
+  disabled: refreshingAll.value || hasAnyRefreshing.value || saving.value
+}])
 
 watch(failedCount, count => {
   if (!count) failedOnly.value = false
@@ -564,10 +546,6 @@ function statusOf(source) {
   return repositorySourceStatus(source, { refreshing: isRefreshing(source?.id) })
 }
 
-function formatShortDate(value) {
-  return formatPanelDateTime(value, '').replace(/:\d\d$/, '')
-}
-
 defineExpose({
   loadSources,
   openCreate,
@@ -585,27 +563,13 @@ defineExpose({
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
-  container: repositories / inline-size;
 }
 
-.repository-toolbar .repository-failures {
-  padding-inline: var(--space-2);
-  color: var(--color-danger);
-}
-.repository-toolbar .repository-refresh > .i-ph-arrow-clockwise { font-size: 1.125rem; }
 .repository-catalog :deep(.resource-row) { min-width: 0; padding-block: var(--space-3-5); }
 .repository-catalog :deep(.resource-row__main) { gap: var(--space-1); }
-.repository-catalog :deep(.resource-row__badges) { flex: 0 0 auto; max-width: 55%; }
-.repository-catalog :deep(.resource-row__title-line) { flex-wrap: nowrap; }
+.repository-catalog :deep(.resource-row__title-line),
+.repository-catalog :deep(.resource-row__badges) { gap: 0 var(--space-2); }
 .repository-catalog :deep(.resource-row__subtitle) { display: grid; gap: var(--space-1); }
-.repository-catalog :deep(.resource-row__meta) {
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  max-width: 52%;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-1) var(--space-3);
-}
 
 .repository-card__name {
   display: block;
@@ -633,25 +597,10 @@ defineExpose({
   color: var(--color-text-secondary);
 }
 
-.repository-card__state { font-size: var(--text-xs); line-height: 1.4; color: var(--color-success); }
+.repository-card__state, .repository-card__risk { font-size: var(--text-xs); line-height: 1.5; }
 .repository-card__risk,
 .repository-card[data-status="pending"] .repository-card__state { color: var(--color-warning); }
 .repository-card__error,
 .repository-card[data-status="error"] .repository-card__state { color: var(--color-danger); }
 .repository-card__refresh { min-width: var(--control-height-md); padding-inline: var(--space-2); font-size: 1.125rem; }
-
-@container repositories (max-width: 700px) {
-  .repository-catalog :deep(.resource-row) { flex-wrap: wrap; row-gap: var(--space-1-5); }
-  .repository-catalog :deep(.resource-row__meta) {
-    order: 10;
-    flex: 1 0 100%;
-    max-width: 100%;
-    justify-content: flex-start;
-  }
-}
-
-@container repositories (max-width: 480px) {
-  .repository-toolbar .repository-refresh { padding-inline: var(--space-2-5); }
-  .repository-refresh__label { display: none; }
-}
 </style>

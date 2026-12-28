@@ -113,7 +113,7 @@ describe('PluginDeployModal target authority', () => {
     })
     await openModal(wrapper)
 
-    expect(wrapper.get('[data-test="plugin-deployment-local-target"]').text()).toContain('本地管理面')
+    expect(wrapper.get('[data-test="plugin-deployment-local-target"]').text()).toContain('固定目标 local')
     expect(wrapper.find('[data-test="deployment-agent"]').exists()).toBe(false)
     await submitButton(wrapper).trigger('click')
     await flushPromises()

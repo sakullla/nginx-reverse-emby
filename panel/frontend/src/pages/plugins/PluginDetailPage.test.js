@@ -8,26 +8,30 @@ import { createNodePickerStub, enabledPickerChoices, pickStubNode, serveAgentOpt
 const fleetRef = shallowRef([])
 config.global.stubs = { ...config.global.stubs, NodePicker: createNodePickerStub(() => fleetRef.value) }
 import PluginDetailPage from './PluginDetailPage.vue'
+import { actionMenuEntry, chooseMenuAction, openFilterPanel } from '../../components/plugins/pluginTestHelpers.js'
 import { messageStore } from '../../stores/messages'
 import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
 
 // Node filter: NodePicker (stubbed over the fleet) plus a control-plane toggle.
 async function agentChoices(root) {
+  await openFilterPanel(root)
   const choices = [
     { value: '', label: root.findComponent({ name: 'NodePicker' }).props('placeholder') },
     ...enabledPickerChoices(root, 'plugin-log-agent-option')
   ]
   const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
-  if (controlPlane.exists()) choices.push({ value: 'control-plane', label: controlPlane.text() })
+  if (controlPlane.exists()) choices.push({ value: 'control-plane', label: '控制面' })
   return choices
 }
 async function pickAgent(root, id) {
-  if (id === 'control-plane') await root.get('[data-test="plugin-log-control-plane"]').trigger('click')
+  await openFilterPanel(root)
+  if (id === 'control-plane') await root.get('[data-test="plugin-log-control-plane"]').setValue(true)
   else await pickStubNode(root, 'plugin-log-agent-option', id)
 }
-function agentValue(root) {
+async function agentValue(root) {
+  await openFilterPanel(root)
   const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
-  if (controlPlane.exists() && controlPlane.attributes('aria-pressed') === 'true') return 'control-plane'
+  if (controlPlane.exists() && controlPlane.element.checked) return 'control-plane'
   return root.findComponent({ name: 'NodePicker' }).props('modelValue') || ''
 }
 
@@ -386,7 +390,7 @@ describe('PluginDetailPage', () => {
       let resolvePoll
       mocks.fetchPluginDetail.mockImplementationOnce(() => new Promise(resolve => { resolvePoll = resolve }))
       await vi.advanceTimersByTimeAsync(5000)
-      await wrapper.get('[data-test="plugin-delete-instance"]').trigger('click')
+      await chooseMenuAction(wrapper, 'plugin-instance-menu', 'delete')
       resolvePoll(makeDetail({ instances: [makeInstance({ id: 'new-instance', bindings: [] })] }))
       await flushPromises()
       const confirm = wrapper.get('.delete-dialog-confirm')
@@ -409,7 +413,7 @@ describe('PluginDetailPage', () => {
       const fresh = makeDetail()
       fresh.package.version = '2.7.0'
       mocks.fetchPluginDetail.mockResolvedValueOnce(fresh)
-      await wrapper.get('[data-test="plugin-detail-refresh"]').trigger('click')
+      await chooseMenuAction(wrapper, 'plugin-header-menu', 'refresh')
       await flushPromises()
       expect(wrapper.get('.plugin-detail-summary').text()).toContain('v2.7.0')
       resolvePoll(makeDetail())
@@ -444,7 +448,6 @@ describe('PluginDetailPage', () => {
         pending_kind: 'upgrade'
       }
     }))
-    expect(wrapper.get('.page-header').text()).toContain('升级中')
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('正在升级')
     expect(wrapper.get('[data-test="plugin-task-center"] .plugin-task__hint').text()).toContain('新版本正在应用到节点')
     expect(wrapper.find('[data-test="plugin-task-primary"]').exists()).toBe(false)
@@ -465,7 +468,8 @@ describe('PluginDetailPage', () => {
     expect(wrapper.find('[data-test="plugin-task-center"] .declarative-field').exists()).toBe(false)
     expectMaintenanceOnlyInMaintenanceTab(wrapper)
     expect(wrapper.get('[data-test="plugin-lifecycle-enable"]').classes()).not.toContain('btn--primary')
-    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(false)
+    expect(await actionMenuEntry(wrapper, 'plugin-header-menu', 'refresh')).toBeTruthy()
+    expect(await actionMenuEntry(wrapper, 'plugin-header-menu', 'disable')).toBeNull()
     const maint = await openTab(wrapper, 'maintenance')
     expect(buttonByText(maint, '回滚')?.classes() || []).not.toContain('btn--primary')
     expect(buttonByText(maint, '导出脱敏诊断')?.classes() || []).not.toContain('btn--primary')
@@ -703,14 +707,14 @@ describe('PluginDetailPage', () => {
     const entries = wrapper.get('[data-test="plugin-published-entries"]')
     expect(entries.text()).toContain('HTTP 入口')
     expect(entries.get('[data-test="plugin-published-entry"]').text()).toContain('https://media.example.com')
-    expect(entries.get('[data-test="plugin-published-entry"]').text()).toContain('可访问')
-    expect(entries.get('[data-test="plugin-published-entry"]').text()).toContain('Edge A')
+    // Reachable on the only node: neither is repeated at the entry.
+    expect(entries.get('[data-test="plugin-published-entry"]').text()).not.toContain('可访问')
+    expect(wrapper.get('[data-test="plugin-targets"]').text()).toContain('Edge A')
     expect(entries.get('[data-test="plugin-published-entry"]').text()).not.toContain('edge-a')
     expect(entries.find('a.plugin-http-entry__url').attributes('href')).toBe('https://media.example.com')
     expectNoProviderOrRuleDetour(wrapper)
 
-    await buttonByText(wrapper, '修改入口').trigger('click')
-    await flushPromises()
+    await chooseMenuAction(wrapper, 'plugin-entry-menu', 'edit')
     const guide = taskGuide(wrapper)
     await fillDomain(guide, { host: 'media-v2.example.com', https: true })
     await guideSubmit(guide).trigger('click')
@@ -745,7 +749,7 @@ describe('PluginDetailPage', () => {
   it('confirms deletion of one published HTTP entry without opening the rules page', async () => {
     const wrapper = await mountPage(publishedHTTPDetail())
     mocks.fetchPluginDetail.mockResolvedValue(unpublishedHTTPDetail())
-    await wrapper.get('[data-test="plugin-delete-entry"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-entry-menu', 'remove')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认删除入口')
     expect(wrapper.find('.delete-dialog-stub').text()).toContain('https://media.example.com')
     expect(mocks.unpublishPlugin).not.toHaveBeenCalled()
@@ -872,7 +876,7 @@ describe('PluginDetailPage', () => {
         makeInstance({ id: 'waf-b', targets: ['edge-b'], bindings: [], config: { mode: 'block' } })
       ]
     }))
-    await wrapper.get('[data-test="plugin-delete-instance"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-instance-menu', 'delete')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认删除部署实例')
     await wrapper.find('.delete-dialog-confirm').trigger('click')
     await flushPromises()
@@ -887,16 +891,16 @@ describe('PluginDetailPage', () => {
     })
     const wrapper = await mountPage(disabledDetail)
     expect(wrapper.get('[data-test="plugin-lifecycle-enable"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(false)
+    expect(await actionMenuEntry(wrapper, 'plugin-header-menu', 'refresh')).toBeTruthy()
+    expect(await actionMenuEntry(wrapper, 'plugin-header-menu', 'disable')).toBeNull()
 
     mocks.fetchPluginDetail.mockResolvedValue(makeDetail())
     await wrapper.get('[data-test="plugin-lifecycle-enable"]').trigger('click')
     await flushPromises()
     expect(mocks.enablePlugin).toHaveBeenCalledWith('official.waf')
     expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-test="plugin-lifecycle-disable"]').attributes('disabled')).toBeUndefined()
 
-    await wrapper.get('[data-test="plugin-lifecycle-disable"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-header-menu', 'disable')
     expect(mocks.disablePlugin).not.toHaveBeenCalled()
     expect(wrapper.find('.delete-dialog-stub').exists()).toBe(true)
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认停用插件')
@@ -910,12 +914,12 @@ describe('PluginDetailPage', () => {
     detail.plugin.rollback_package_digest = 'sha256:rollback-digest'
     const wrapper = await mountPage(detail)
 
-    await wrapper.get('[data-test="plugin-lifecycle-disable"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-header-menu', 'disable')
     await wrapper.find('.delete-dialog-cancel').trigger('click')
     expect(mocks.disablePlugin).not.toHaveBeenCalled()
     expect(wrapper.find('.delete-dialog-stub').exists()).toBe(false)
 
-    await wrapper.get('[data-test="plugin-delete-instance"]').trigger('click')
+    await chooseMenuAction(wrapper, 'plugin-instance-menu', 'delete')
     await wrapper.find('.delete-dialog-cancel').trigger('click')
     expect(mocks.deletePluginInstance).not.toHaveBeenCalled()
 
@@ -957,7 +961,8 @@ describe('PluginDetailPage', () => {
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])
     expectMaintenanceOnlyInMaintenanceTab(wrapper)
     expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(false)
+    expect(await actionMenuEntry(wrapper, 'plugin-header-menu', 'refresh')).toBeTruthy()
+    expect(await actionMenuEntry(wrapper, 'plugin-header-menu', 'disable')).toBeNull()
 
     const nodes = await openTab(wrapper, 'nodes')
     expect(nodes.text()).toMatch(/节点执行状态/)
@@ -1433,7 +1438,7 @@ describe('PluginDetailPage', () => {
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('已部署')
     expect(firstScreenButtons(wrapper).some((button) => button.text() === '编辑配置')).toBe(true)
     expect(wrapper.find('[data-test="plugin-task-center"] .declarative-field').exists()).toBe(false)
-    expect(wrapper.get('[data-test="plugin-delete-instance"]').attributes('aria-label')).toBe('删除实例')
+    expect((await actionMenuEntry(wrapper, 'plugin-instance-menu', 'delete')).textContent.trim()).toBe('删除实例')
     expectMaintenanceOnlyInMaintenanceTab(wrapper)
 
     const nodes = await openTab(wrapper, 'nodes')
@@ -1529,9 +1534,7 @@ describe('PluginDetailPage', () => {
       })]
     })
 
-    await wrapper.get('[data-test="plugin-face-switch"] button:last-child').trigger('click')
     const face = wrapper.get('[data-test="plugin-face-agent-execution"]')
-    expect(face.text()).toContain('2 个目标')
     expect(face.text()).toContain('Edge A、Edge B')
     const deploy = wrapper.get('[data-test="plugin-deploy-execution-face"]')
     expect(deploy.text()).toBe('节点变更应用中…')
@@ -1563,7 +1566,7 @@ describe('PluginDetailPage', () => {
       }]
     }))
     const statusPanel = await openTab(wrapper, 'nodes')
-    await statusPanel.get('[data-test="plugin-agent-uninstall"]').trigger('click')
+    await chooseMenuAction(statusPanel, 'plugin-agent-menu', 'uninstall')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认卸载节点执行面')
     await wrapper.find('.delete-dialog-confirm').trigger('click')
     await flushPromises()
@@ -1594,7 +1597,7 @@ describe('PluginDetailPage', () => {
       { id: 'official.waf', label: 'WAF', href: '/panel-api/plugins/official.waf/' }
     ])
     const wrapper = await mountPage(publishedHTTPDetail())
-    const manage = wrapper.get('[data-test="plugin-task-center"] [data-test="plugin-open-manage"]')
+    const manage = wrapper.get('.page-header [data-test="plugin-open-manage"]')
     expect(manage.text()).toBe('打开管理页')
     expect(manage.attributes('href')).toBe('/panel-api/plugins/official.waf/')
     expect(manage.attributes('href')).not.toBe('https://media.example.com')
@@ -1629,7 +1632,7 @@ describe('PluginDetailPage', () => {
     mocks.fetchPluginUIRoutes.mockRejectedValue(new Error('ui routes unavailable'))
     const wrapper = await mountPage(makeDetail())
     expect(wrapper.find('[data-test="plugin-open-manage"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="plugin-task-center"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="plugin-overview-panel"]').exists()).toBe(true)
   })
 
   it('passes selected instance targets into logs and omits unrelated fleet agents', async () => {
@@ -1645,8 +1648,8 @@ describe('PluginDetailPage', () => {
     expect(options.find((option) => option.value === 'edge-a')?.label).toBe('Edge A')
     expect(options.some((option) => option.value === 'edge-b')).toBe(false)
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
-    expect(logs.get('li strong').text()).toBe('Edge A')
-    expect(logs.get('li > span').text()).toBe('hello')
+    expect(logs.get('.plugin-log-list strong').text()).toBe('Edge A')
+    expect(logs.get('.plugin-log-list li > span').text()).toBe('hello')
     await pickAgent(logs, 'edge-a')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-a', expect.objectContaining({ agentID: 'edge-a', limit: 50 }))
@@ -1703,7 +1706,7 @@ describe('PluginDetailPage', () => {
     await wrapper.get('[data-test="plugin-logs-instance-tabs"] button:last-child').trigger('click')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-b', expect.objectContaining({ agentID: '' }))
-    expect(agentValue(logsPanel)).toBe('')
+    expect(await agentValue(logsPanel)).toBe('')
     const nextOptions = await agentChoices(logsPanel)
     expect(nextOptions.map((option) => option.value)).toEqual(['', 'edge-b'])
     expect(nextOptions.some((option) => option.value === 'edge-a')).toBe(false)
@@ -1729,7 +1732,7 @@ describe('PluginDetailPage', () => {
     // An id that is not a known node is not offered by NodePicker, yet its rows still read the id.
     expect(options.some((option) => option.value === 'ghost')).toBe(false)
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
-    expect(logs.findAll('li strong').map((node) => node.text())).toEqual(['edge-a', 'ghost'])
+    expect(logs.findAll('.plugin-log-list strong').map((node) => node.text())).toEqual(['edge-a', 'ghost'])
   })
 
   it('filters host control-plane logs from the named agent dropdown', async () => {
@@ -1743,7 +1746,7 @@ describe('PluginDetailPage', () => {
     const options = await agentChoices(logs)
     expect(options.find((option) => option.value === 'control-plane')?.label).toBe('控制面')
     expect(options.some((option) => option.value === 'edge-b')).toBe(false)
-    expect(logs.get('li strong').text()).toBe('控制面')
+    expect(logs.get('.plugin-log-list strong').text()).toBe('控制面')
     await pickAgent(logs, 'control-plane')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-a', expect.objectContaining({ agentID: 'control-plane', limit: 50 }))
@@ -1774,7 +1777,7 @@ describe('PluginDetailPage', () => {
     })
     const wrapper = await mountPage()
     const logsPanel = await openTab(wrapper, 'logs')
-    const row = logsPanel.get('.plugin-log-viewer li')
+    const row = logsPanel.get('.plugin-log-list li')
     expect(row.get('.plugin-log-level').text()).toBe('info')
     expect(row.get('strong').text()).toBe('Edge A')
     expect(row.get('header + span').text()).toBe('无日志正文')
@@ -1854,7 +1857,7 @@ describe('PluginDetailPage', () => {
     expect(nodes.text()).toContain('Edge A')
     expect(nodes.text()).not.toContain('Edge B')
 
-    await nodes.get('[data-test="plugin-agent-scope-all"]').trigger('click')
+    await nodes.get('[data-testid="plugin-agent-scope-all"]').trigger('click')
     await flushPromises()
     expect(nodes.findAll('[data-test="plugin-agent-execution-status"]')).toHaveLength(2)
     expect(nodes.text()).toContain('Edge A')
@@ -1891,5 +1894,25 @@ describe('PluginDetailPage', () => {
 
     await openTab(wrapper, 'maintenance')
     expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
+  })
+
+  it('states one status in the header and only entry and targets in the overview', async () => {
+    const wrapper = await mountPage(publishedHTTPDetail())
+    const overview = wrapper.get('[data-test="plugin-overview-panel"]')
+    expect(wrapper.findAll('[data-test="plugin-task-status"]')).toHaveLength(1)
+    expect(wrapper.find('[data-test="plugin-task-center"]').exists()).toBe(false)
+    expect(overview.findAll('section').map((section) => section.attributes('data-test'))).toEqual(['plugin-published-entries', 'plugin-instances'])
+    expect(overview.text()).not.toContain('已可用')
+    expect(overview.find('[data-test="plugin-target-state"]').exists()).toBe(false)
+    const details = overview.get('[data-test="plugin-instance-details"]')
+    expect(details.element.open).toBeFalsy()
+    expect(details.text()).toContain('waf-a')
+  })
+
+  it('names the node of an entry when several nodes are involved', async () => {
+    const wrapper = await mountPage(publishedHTTPDetail({
+      instances: [makeInstance({ targets: ['edge-a', 'edge-b'], bindings: [] })]
+    }))
+    expect(wrapper.get('[data-test="plugin-published-entry"]').text()).toContain('Edge A')
   })
 })

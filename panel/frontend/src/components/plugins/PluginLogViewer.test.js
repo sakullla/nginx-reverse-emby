@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginLogViewer from './PluginLogViewer.vue'
 import { setPanelTimeZone } from '../../utils/panelDateTime.js'
-import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
+import { selectOption } from '../../test/selectHelpers.js'
 import { createNodePickerStub, enabledPickerChoices, pickStubNode } from '../../test/nodePickerStub.js'
+import { chooseListMore, listMoreEntry, openFilterPanel } from './pluginTestHelpers.js'
 
 // Nodes the server knows (NodePicker stub); the viewer limits picks to its scope.
 const FLEET = [
@@ -23,26 +24,33 @@ const mocks = vi.hoisted(() => ({ fetchPluginLogs: vi.fn(), copyText: vi.fn() })
 vi.mock('../../api/plugins', () => ({ fetchPluginLogs: mocks.fetchPluginLogs }))
 vi.mock('../../utils/clipboard.js', () => ({ copyText: mocks.copyText }))
 
-const agentFilter = () => '[data-test="plugin-log-agent-filter"]'
-const levelFilter = () => '[data-test="plugin-log-level-filter"]'
+const searchInput = '[data-testid="filter-toolbar-search"]'
+
+async function pickLevel(root, value) {
+  await openFilterPanel(root)
+  await selectOption(root, '[data-test="plugin-log-level-filter"]', value)
+}
 
 // Node filter: NodePicker (stubbed over the fleet) plus a control-plane toggle.
 async function agentChoices(root) {
+  await openFilterPanel(root)
   const choices = [
     { value: '', label: root.findComponent({ name: 'NodePicker' }).props('placeholder') },
     ...enabledPickerChoices(root, 'plugin-log-agent-option')
   ]
   const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
-  if (controlPlane.exists()) choices.push({ value: 'control-plane', label: controlPlane.text() })
+  if (controlPlane.exists()) choices.push({ value: 'control-plane', label: '控制面' })
   return choices
 }
 async function pickAgent(root, id) {
-  if (id === 'control-plane') await root.get('[data-test="plugin-log-control-plane"]').trigger('click')
+  await openFilterPanel(root)
+  if (id === 'control-plane') await root.get('[data-test="plugin-log-control-plane"]').setValue(true)
   else await pickStubNode(root, 'plugin-log-agent-option', id)
 }
-function agentValue(root) {
+async function agentValue(root) {
+  await openFilterPanel(root)
   const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
-  if (controlPlane.exists() && controlPlane.attributes('aria-pressed') === 'true') return 'control-plane'
+  if (controlPlane.exists() && controlPlane.element.checked) return 'control-plane'
   return root.findComponent({ name: 'NodePicker' }).props('modelValue') || ''
 }
 
@@ -83,8 +91,8 @@ describe('PluginLogViewer', () => {
     await flushPromises()
     expect(wrapper.find('select').exists()).toBe(false)
     expect(mocks.fetchPluginLogs).toHaveBeenCalledWith('official.rpc', 'rpc-a', expect.objectContaining({ agentID: '', limit: 50 }))
-    expect(wrapper.findAll('li')).toHaveLength(50)
-    expect(wrapper.findAll('li')[0].text()).toContain('log-52')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(50)
+    expect(wrapper.findAll('.plugin-log-list > li')[0].text()).toContain('log-52')
     expect(wrapper.text()).not.toContain('token=[REDACTED]')
     expect(wrapper.text()).not.toContain('plaintext-credential')
     const options = await agentChoices(wrapper)
@@ -127,7 +135,7 @@ describe('PluginLogViewer', () => {
       agents: [{ id: 'edge-b', name: 'Edge B' }]
     })
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-b', expect.objectContaining({ agentID: '', limit: 50 }))
-    expect(agentValue(wrapper)).toBe('')
+    expect(await agentValue(wrapper)).toBe('')
     let nextOptions = await agentChoices(wrapper)
     expect(nextOptions.map((option) => option.value)).toEqual(['', 'edge-b'])
     expect(nextOptions.some((option) => option.value === 'edge-a')).toBe(false)
@@ -141,7 +149,7 @@ describe('PluginLogViewer', () => {
       next_cursor: ''
     })
     await flushPromises()
-    expect(agentValue(wrapper)).toBe('')
+    expect(await agentValue(wrapper)).toBe('')
     nextOptions = await agentChoices(wrapper)
     expect(nextOptions.map((option) => option.value)).toEqual(['', 'edge-b'])
     expect(wrapper.text()).toContain('from-b')
@@ -177,7 +185,7 @@ describe('PluginLogViewer', () => {
     })
     await flushPromises()
     const options = await agentChoices(wrapper)
-    expect(options.map((option) => option.label)).toEqual(['全部可见 Agent', 'Edge A', 'edge-b', 'edge-c'])
+    expect(options.map((option) => option.label)).toEqual(['全部节点', 'Edge A', 'edge-b', 'edge-c'])
     expect(options.map((option) => option.value)).toEqual(['', 'edge-a', 'edge-b', 'edge-c'])
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
     expect(wrapper.get('li strong').text()).toBe('Edge A')
@@ -269,7 +277,7 @@ describe('PluginLogViewer', () => {
       props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] }
     })
     await flushPromises()
-    const rows = wrapper.findAll('li')
+    const rows = wrapper.findAll('.plugin-log-list > li')
     expect(rows).toHaveLength(3)
     expect(rows.map((row) => row.get('header + span').text())).toEqual(['无日志正文', '无日志正文', '无日志正文'])
     expect(rows[0].text()).toContain('info')
@@ -298,17 +306,17 @@ describe('PluginLogViewer', () => {
     const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
     await flushPromises()
     const callsBefore = mocks.fetchPluginLogs.mock.calls.length
-    await selectOption(wrapper, levelFilter(), 'error')
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    await pickLevel(wrapper, 'error')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('bootstrap failed')
-    await selectOption(wrapper, levelFilter(), 'warning')
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    await pickLevel(wrapper, 'warning')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('retry scheduled')
-    await selectOption(wrapper, levelFilter(), 'info')
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    await pickLevel(wrapper, 'info')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('instance became ready')
-    await selectOption(wrapper, levelFilter(), '')
-    expect(wrapper.findAll('li')).toHaveLength(3)
+    await pickLevel(wrapper, '')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(3)
     expect(mocks.fetchPluginLogs.mock.calls.length).toBe(callsBefore)
   })
 
@@ -325,13 +333,13 @@ describe('PluginLogViewer', () => {
       props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }, { id: 'edge-b' }] }
     })
     await flushPromises()
-    await wrapper.get('[data-test="plugin-log-text-filter"]').setValue('edge a')
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    await wrapper.get(searchInput).setValue('edge a')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('bootstrap failed')
-    await wrapper.get('[data-test="plugin-log-text-filter"]').setValue('retry')
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    await wrapper.get(searchInput).setValue('retry')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('retry scheduled')
-    await wrapper.get('[data-test="plugin-log-text-filter"]').setValue('no-such-text')
+    await wrapper.get(searchInput).setValue('no-such-text')
     expect(wrapper.find('.plugin-log-list').exists()).toBe(false)
     expect(wrapper.text()).toContain('没有匹配的日志条目')
   })
@@ -342,14 +350,15 @@ describe('PluginLogViewer', () => {
     const wrapper = mount(PluginLogViewer, { global: { stubs: { NodePicker: NodePickerStub } }, props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(1)
-    await wrapper.get('[data-test="plugin-log-auto-refresh"]').setValue(true)
+    await chooseListMore(wrapper, 'item-auto')
+    expect(wrapper.get('[data-test="plugin-log-auto-status"]').text()).toBe('自动刷新中')
     await vi.advanceTimersByTimeAsync(10000)
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(20000)
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(4)
-    await wrapper.get('[data-test="plugin-log-auto-refresh"]').setValue(false)
+    await chooseListMore(wrapper, 'item-auto')
     await vi.advanceTimersByTimeAsync(30000)
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(4)
@@ -361,12 +370,13 @@ describe('PluginLogViewer', () => {
     const wrapper = mount(PluginLogViewer, { global: { stubs: { NodePicker: NodePickerStub } }, props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(1)
-    await wrapper.get('[data-test="plugin-log-auto-refresh"]').setValue(true)
+    await chooseListMore(wrapper, 'item-auto')
     await vi.advanceTimersByTimeAsync(30000)
     await flushPromises()
     // Initial load + three failing polls turn the switch back off.
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(4)
-    expect(wrapper.get('[data-test="plugin-log-auto-refresh"]').element.checked).toBe(false)
+    expect(wrapper.find('[data-test="plugin-log-auto-status"]').exists()).toBe(false)
+    expect((await listMoreEntry(wrapper, 'item-auto')).getAttribute('aria-checked')).toBe('false')
     await vi.advanceTimersByTimeAsync(30000)
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(4)
@@ -409,8 +419,8 @@ describe('PluginLogViewer', () => {
       agents: [{ id: 'edge-a', name: 'Edge A' }]
     })
     await flushPromises()
-    expect(wrapper.findAll('li')).toHaveLength(2)
-    expect(wrapper.get('[data-test="plugin-log-meta"]').text()).toContain('已加载 2 条')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(2)
+    expect(wrapper.find('[data-test="plugin-log-meta"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(true)
 
     await wrapper.get('[data-test="plugin-log-load-more"]').trigger('click')
@@ -420,13 +430,13 @@ describe('PluginLogViewer', () => {
       cursor: 'cursor-101',
       limit: 50
     }))
-    expect(wrapper.findAll('li')).toHaveLength(3)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(3)
     expect(wrapper.text()).toContain('older-entry')
     expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(false)
 
     await pickAgent(wrapper, 'edge-a')
     await flushPromises()
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('filtered-latest')
     expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(true)
   })
@@ -443,10 +453,10 @@ describe('PluginLogViewer', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('existing-log')
 
-    await wrapper.get('[data-test="plugin-log-refresh"]').trigger('click')
+    await chooseListMore(wrapper, 'item-refresh')
     await flushPromises()
     expect(wrapper.get('[data-test="plugin-log-error"]').text()).toContain('temporary refresh timeout')
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('existing-log')
   })
 
@@ -461,22 +471,25 @@ describe('PluginLogViewer', () => {
     const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
     await flushPromises()
 
-    expect(wrapper.find('[data-test="plugin-log-clear-filters"]').exists()).toBe(false)
-    await selectOption(wrapper, levelFilter(), 'error')
-    await wrapper.get('[data-test="plugin-log-text-filter"]').setValue('boom')
-    expect(wrapper.findAll('li')).toHaveLength(1)
-    expect(wrapper.find('[data-test="plugin-log-clear-filters"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
+    await pickLevel(wrapper, 'error')
+    await wrapper.get(searchInput).setValue('boom')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="filter-chip-level"]').text()).toContain('级别：错误')
+    expect(wrapper.get('[data-test="plugin-log-meta"]').text()).toContain('匹配 1 / 2 条')
 
-    await wrapper.get('[data-test="plugin-log-copy"]').trigger('click')
+    await chooseListMore(wrapper, 'item-copy')
     await flushPromises()
     expect(mocks.copyText).toHaveBeenCalledTimes(1)
     expect(mocks.copyText.mock.calls[0][0]).toContain('boom error')
     expect(mocks.copyText.mock.calls[0][0]).not.toContain('normal info')
 
-    await wrapper.get('[data-test="plugin-log-clear-filters"]').trigger('click')
+    await openFilterPanel(wrapper)
+    await wrapper.get('[data-testid="filter-toolbar-clear"]').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('li')).toHaveLength(2)
-    expect(wrapper.find('[data-test="plugin-log-clear-filters"]').exists()).toBe(false)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(2)
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
+    expect(wrapper.get(searchInput).element.value).toBe('')
     expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
 
@@ -497,7 +510,7 @@ describe('PluginLogViewer', () => {
 
     const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
     await flushPromises()
-    await wrapper.get('[data-test="plugin-log-auto-refresh"]').setValue(true)
+    await chooseListMore(wrapper, 'item-auto')
 
     await wrapper.get('[data-test="plugin-log-load-more"]').trigger('click')
     expect(wrapper.get('[data-test="plugin-log-load-more"]').attributes('disabled')).toBeDefined()
@@ -512,13 +525,33 @@ describe('PluginLogViewer', () => {
       next_cursor: 'cursor-9'
     })
     await flushPromises()
-    expect(wrapper.findAll('li')).toHaveLength(2)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(2)
     expect(wrapper.get('[data-test="plugin-log-load-more"]').attributes('disabled')).toBeUndefined()
 
     await wrapper.get('[data-test="plugin-log-load-more"]').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('li')).toHaveLength(3)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(3)
     expect(wrapper.text()).toContain('page-3')
+  })
+
+  it('keeps only search, filter and more in the toolbar and names a single node in hidden text', async () => {
+    mocks.fetchPluginLogs.mockResolvedValue({
+      entries: [{ id: 1, agent_id: 'edge-a', level: 'info', message: 'ready', created_at: '2026-08-01T00:00:00Z' }],
+      next_cursor: ''
+    })
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
+    await flushPromises()
+    const buttons = wrapper.get('[data-testid="filter-toolbar"]').findAll('button').map((button) => button.attributes('data-testid'))
+    expect(buttons).toEqual(['filter-toolbar-trigger', 'list-more-trigger'])
+    expect(wrapper.find('[data-test="plugin-log-meta"]').exists()).toBe(false)
+    expect(wrapper.get('li strong').classes()).toContain('visually-hidden')
+
+    await pickAgent(wrapper, 'edge-a')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="filter-chip-agent"]').text()).toContain('节点：Edge A')
+    await wrapper.get('[data-testid="filter-chip-agent"] button').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-a', expect.objectContaining({ agentID: '' }))
   })
 
   it('normalizes log levels onto data-level-group for consistent visual stripes', async () => {
@@ -534,7 +567,7 @@ describe('PluginLogViewer', () => {
     })
     const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
     await flushPromises()
-    const groups = wrapper.findAll('li').map((row) => row.attributes('data-level-group'))
+    const groups = wrapper.findAll('.plugin-log-list > li').map((row) => row.attributes('data-level-group'))
     expect(groups).toEqual(['error', 'error', 'warning', 'info', 'debug'])
   })
 
@@ -551,15 +584,15 @@ describe('PluginLogViewer', () => {
     await flushPromises()
 
     await wrapper.get('[data-test="plugin-log-quick-error"]').trigger('click')
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
     expect(wrapper.text()).toContain('boom error')
 
     await wrapper.get('[data-test="plugin-log-quick-error"]').trigger('click')
-    expect(wrapper.findAll('li')).toHaveLength(3)
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(3)
 
-    await wrapper.get('[data-test="plugin-log-text-filter"]').setValue('warn')
-    expect(wrapper.findAll('li')).toHaveLength(1)
-    await wrapper.get('[data-test="plugin-log-text-clear"]').trigger('click')
-    expect(wrapper.findAll('li')).toHaveLength(3)
+    await wrapper.get(searchInput).setValue('warn')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(1)
+    await wrapper.get('[data-testid="filter-toolbar-search-clear"]').trigger('click')
+    expect(wrapper.findAll('.plugin-log-list > li')).toHaveLength(3)
   })
 })

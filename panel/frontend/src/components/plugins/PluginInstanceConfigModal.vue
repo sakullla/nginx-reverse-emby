@@ -14,6 +14,7 @@ import BaseModal from '../base/BaseModal.vue'
 import BaseTabs from '../base/BaseTabs.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
+import FieldHint from '../base/FieldHint.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 import {
@@ -79,6 +80,7 @@ const declarativeDirty = ref(false)
 const declarativeWrapRef = ref(null)
 const declarativeUIRef = ref(null)
 const publishHostInputId = `plugin-publish-host-${useId()}`
+const targetsHintId = `plugin-config-targets-hint-${useId()}`
 const publishHostErrorId = `plugin-publish-host-error-${useId()}`
 const editableTargets = ref([...new Set((props.instance?.targets || []).map((target) => String(target || '').trim()).filter(Boolean))])
 const anyBusy = computed(() => busy.value || publishBusy.value || actionBusy.value)
@@ -178,14 +180,6 @@ const isPublishSectionActive = computed(() => (
 const modalTitle = computed(() => {
   if (isPublishSectionActive.value) return t('plugins.common.publish')
   return t('plugins.instanceConfig.titleEdit', { id: props.instance?.id || '' })
-})
-const modalSubtitle = computed(() => {
-  if (isPublishSectionActive.value) {
-    return t('plugins.instanceConfig.subtitlePublish')
-  }
-  return props.instance
-    ? t('plugins.instanceConfig.subtitleMeta', { group: props.instance.resource_group_id, version: props.instance.config_version })
-    : ''
 })
 const publishSubmitLabel = computed(() => {
   if (publishBusy.value) return editingServiceID.value > 0 ? t('plugins.instanceConfig.savingEntry') : t('plugins.common.publishing')
@@ -667,7 +661,6 @@ async function runDynamicAction({ action, target_id, confirmed }) {
   <BaseModal
     :model-value="modelValue"
     :title="modalTitle"
-    :subtitle="modalSubtitle"
     size="lg"
     :show-footer="true"
     :close-on-click-modal="false"
@@ -717,10 +710,6 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         data-test="plugin-config-agent-targets"
       >
         <legend>{{ t('plugins.instanceConfig.executionTargetsLegend') }}</legend>
-        <p v-if="dualFaceRuntime" class="plugin-execution-targets__hint" data-test="plugin-config-dual-face-note">
-          {{ t('plugins.deploy.dualFaceNote') }}
-        </p>
-        <p v-else class="plugin-execution-targets__hint">{{ t('plugins.instanceConfig.executionTargetsHint') }}</p>
         <BaseCallout
           v-if="isProcessSandboxPlugin"
           tone="info"
@@ -738,8 +727,15 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           :aria-label="t('plugins.instanceConfig.executionTargetsLegend')"
           :placeholder="t('plugins.deploy.blockers.chooseMultiNode')"
           :search-placeholder="t('plugins.deploy.searchNodePlaceholder')"
+          :aria-describedby="dualFaceRuntime ? targetsHintId : undefined"
           data-test="plugin-config-agent-picker"
           data-item-test="plugin-config-agent-target"
+        />
+        <FieldHint
+          v-if="dualFaceRuntime"
+          :id="targetsHintId"
+          :text="t('plugins.deploy.dualFaceNote')"
+          data-test="plugin-config-dual-face-note"
         />
       </fieldset>
       <fieldset
@@ -748,7 +744,6 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         data-test="plugin-config-bound-services"
       >
         <legend>{{ t('plugins.deploy.boundServicesLegend') }}</legend>
-        <p class="plugin-execution-targets__hint">{{ t('plugins.deploy.boundServicesHint') }}</p>
         <div class="plugin-service-picker">
           <label
             v-for="service in bindableServices"
@@ -956,21 +951,16 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 .plugin-face-switch__button--active { background: var(--color-segment-active-bg, var(--color-bg-surface)) !important; color: var(--color-text-primary) !important; border-color: var(--color-segment-active-border, var(--color-border-default)) !important; font-weight: var(--font-semibold); box-shadow: none; }
 .plugin-target-authority {
   margin: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
 .plugin-execution-targets { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .plugin-execution-targets legend { color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
-.plugin-execution-targets__hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
 .plugin-service-picker {
   display: grid;
   max-height: 11.5rem;
   overflow: auto;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
 }
@@ -992,12 +982,12 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 .plugin-config-section { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-publish { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-next-step { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
-.plugin-published-entries { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.plugin-published-entries { margin: 0; padding: 0; list-style: none; }
 .plugin-published-entry {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
-  padding: var(--space-3); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  padding-block: var(--space-3);
 }
+.plugin-published-entry + .plugin-published-entry { border-top: 1px solid var(--color-border-subtle); }
 .plugin-published-entry div { min-width: 0; display: grid; gap: 2px; }
 .plugin-published-entry strong, .plugin-published-entry small { overflow-wrap: anywhere; }
 .plugin-published-entry small { color: var(--color-text-muted); }
@@ -1014,7 +1004,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 .plugin-publish__node, .plugin-publish__host { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-publish__host { display: grid; gap: var(--space-2); }
 .plugin-publish__host input {
-  min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-default);
+  min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit;
 }
 .plugin-publish__host input:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle)); }

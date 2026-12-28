@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginRepositoriesModal from './PluginRepositoriesModal.vue'
+import { chooseListMore } from './pluginTestHelpers.js'
 import { messageStore } from '../../stores/messages'
 import { resetModalStack } from '../../composables/useModalStack'
 
@@ -156,7 +157,7 @@ describe('PluginRepositoriesModal', () => {
     const wrapper = mountModal({ modelValue: true })
     await flushPromises()
 
-    await wrapper.get('[data-test="repository-refresh-all"]').trigger('click')
+    await chooseListMore(wrapper, 'item-refresh-all')
     await flushPromises()
 
     expect(refreshRepositorySource).toHaveBeenCalledTimes(2)

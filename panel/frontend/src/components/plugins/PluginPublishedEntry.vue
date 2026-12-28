@@ -3,12 +3,14 @@ import { computed } from 'vue'
 import { useI18n } from '../../i18n'
 import { sanitizePluginText } from '../../api/pluginSecurity'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
+import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseButton from '../base/BaseButton.vue'
 import ManualCopy from '../common/ManualCopy.vue'
 
 const props = defineProps({
   entry: { type: Object, required: true },
-  agent: { type: String, required: true },
+  // Empty when there is only one node to serve it.
+  agent: { type: String, default: '' },
   serviceId: { type: Number, default: 0 },
   editable: { type: Boolean, default: false },
   busy: { type: Boolean, default: false }
@@ -25,6 +27,10 @@ const href = computed(() => {
     return ''
   }
 })
+const menuItems = computed(() => [
+  { id: 'edit', label: t('plugins.detail.editEntry'), disabled: props.busy },
+  { id: 'remove', label: t('plugins.detail.deleteEntry'), tone: 'danger', disabled: props.busy }
+])
 const { copyable, state, copy } = useCopyFeedback(address)
 </script>
 
@@ -53,10 +59,8 @@ const { copyable, state, copy } = useCopyFeedback(address)
       <ManualCopy v-if="state === 'error'" :text="address" />
       <div class="plugin-http-entry__meta">
         <span v-if="!entry.enabled">{{ t('plugins.common.disabled') }}</span>
-        <span v-else :class="entry.accessible ? 'entry-ok' : 'entry-warning'">
-          {{ entry.accessible ? t('plugins.common.accessible') : t('plugins.common.notAccessible') }}
-        </span>
-        <span>{{ t('plugins.common.nodePrefix', { name: agent }) }}</span>
+        <span v-else-if="!entry.accessible" class="entry-warning">{{ t('plugins.common.notAccessible') }}</span>
+        <span v-if="agent">{{ t('plugins.common.nodePrefix', { name: agent }) }}</span>
         <RouterLink
           v-if="serviceId"
           :to="`/services/${serviceId}`"
@@ -66,29 +70,12 @@ const { copyable, state, copy } = useCopyFeedback(address)
         </RouterLink>
       </div>
     </div>
-    <div v-if="editable" class="plugin-http-entry__actions">
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        data-test="plugin-edit-entry"
-        :disabled="busy"
-        @click="emit('edit', entry)"
-      >
-        {{ t('plugins.detail.editEntry') }}
-      </BaseButton>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        class="plugin-entry-icon plugin-entry-delete"
-        data-test="plugin-delete-entry"
-        :disabled="busy"
-        :title="t('plugins.detail.deleteEntry')"
-        :aria-label="t('plugins.detail.deleteEntry')"
-        @click="emit('remove', entry)"
-      >
-        <span class="i-ph-trash" aria-hidden="true"></span>
-      </BaseButton>
-    </div>
+    <BaseActionMenu
+      v-if="editable"
+      :items="menuItems"
+      data-test="plugin-entry-menu"
+      @select="emit($event.id, entry)"
+    />
   </li>
 </template>
 
@@ -103,9 +90,8 @@ const { copyable, state, copy } = useCopyFeedback(address)
 }
 
 .plugin-http-entry + .plugin-http-entry { border-top: 1px solid var(--color-border-subtle); }
-.plugin-http-entry:last-child { padding-bottom: 0; }
-.plugin-http-entry__main { min-width: 0; overflow-wrap: anywhere; display: grid; gap: var(--space-2); }
-.plugin-http-entry__address, .plugin-http-entry__actions, .plugin-http-entry__meta {
+.plugin-http-entry__main { min-width: 0; overflow-wrap: anywhere; display: grid; gap: var(--space-1); }
+.plugin-http-entry__address, .plugin-http-entry__meta {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -130,17 +116,7 @@ const { copyable, state, copy } = useCopyFeedback(address)
 
 .plugin-http-entry__meta a { color: var(--color-primary); text-decoration: none; }
 .plugin-http-entry a:hover { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
-.plugin-http-entry__actions { flex: none; }
 .plugin-http-entry .plugin-entry-icon { color: var(--color-text-secondary); padding-inline: var(--space-2); font-size: 1rem; }
 .plugin-http-entry__address .plugin-entry-icon { margin-block: -0.25rem; }
-.plugin-http-entry .plugin-entry-delete:hover { color: var(--color-danger); }
-.entry-ok { color: var(--color-success); }
 .entry-warning { color: var(--color-warning); }
-
-@container plugin-content (max-width: 540px) {
-  .plugin-http-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
-  .plugin-http-entry__address { justify-content: space-between; }
-  .plugin-http-entry__actions { justify-content: flex-end; }
-  .plugin-http-entry__meta { font-size: var(--text-xs); }
-}
 </style>

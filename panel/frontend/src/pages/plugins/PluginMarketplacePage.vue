@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import InfoTip from '../../components/base/InfoTip.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseCallout from '../../components/base/BaseCallout.vue'
 import PluginMarketplaceConfirmModal from '../../components/plugins/PluginMarketplaceConfirmModal.vue'
@@ -15,7 +14,7 @@ import SkeletonList from '../../components/base/SkeletonList.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarketplaceInspectModal.vue'
 import PluginRepositoriesModal from '../../components/plugins/PluginRepositoriesModal.vue'
-import ViewToggle from '../../components/common/ViewToggle.vue'
+import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
@@ -108,7 +107,6 @@ const {
   isUpgrade,
   requiredPermissions,
   pluginPurpose,
-  nextStepHint,
   catalogUpdatedLabel,
   load,
   refreshCatalog,
@@ -116,11 +114,8 @@ const {
   showCatalogItem,
   startCardAction,
   isSelected,
-  hasUpgradeVersionDiff,
-  versionComparisonLabel,
   installedStatus,
   installedStatusCode,
-  statusTone,
   cardActionLabel,
   tableActionClass,
   pluginTitle,
@@ -240,11 +235,15 @@ const statusFilterOptions = computed(() => {
     if (code !== 'not_installed') installedCount += 1
     if (code === 'upgrade') updatesCount += 1
   }
-  return [
+  const options = [
     { value: 'all', label: t('plugins.marketplace.statusAll'), count: list.length },
-    { value: 'installed', label: t('plugins.marketplace.statusInstalled'), count: installedCount },
-    { value: 'updates', label: t('plugins.marketplace.statusUpdates'), count: updatesCount },
+    { value: 'installed', label: t('plugins.marketplace.statusInstalled'), count: installedCount }
   ]
+  // "Updates" is a category only while there is something to update.
+  if (statusFilter.value === 'updates' || packages.value.some((item) => installedStatusCode(item) === 'upgrade')) {
+    options.push({ value: 'updates', label: t('plugins.marketplace.statusUpdates'), count: updatesCount })
+  }
+  return options
 })
 
 const categoryOptions = computed(() => {
@@ -344,10 +343,17 @@ const filterChips = computed(() => {
   return chips
 })
 
+// Sorting has its own chip but is not a filter.
+const filterCount = computed(() => filterChips.value.filter((chip) => chip.key !== 'sort').length)
+
 function removeChip(key) {
   if (key === 'source') sourceFilter.value = 'all'
   else if (key === 'category') categoryFilter.value = 'all'
   else if (key === 'sort') sortBy.value = 'default'
+}
+
+function hasMarks(item) {
+  return item.source.kind !== 'official' || ['pending', 'upgrade'].includes(installedStatusCode(item))
 }
 
 function onInspectPermissions() {
@@ -384,19 +390,6 @@ function onRepositoriesUpdated() {
 <template>
   <div class="plugin-marketplace-page plugin-catalog-page">
     <PageHeader :title="t('plugins.marketplace.title')" compact inline-actions>
-      <template #leading>
-        <RouterLink
-          to="/plugins"
-          class="back-link"
-          :aria-label="t('plugins.list.title')"
-          :title="t('plugins.list.title')"
-        >
-          <span class="i-ph-arrow-left" aria-hidden="true"></span>
-        </RouterLink>
-      </template>
-      <template #badge>
-        <InfoTip :label="t('plugins.marketplace.title')" :content="t('plugins.marketplace.subtitle') + ' ' + catalogUpdatedLabel" />
-      </template>
       <template #actions>
         <span class="catalog-sync visually-hidden" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
         <BaseButton
@@ -437,6 +430,7 @@ function onRepositoriesUpdated() {
         :segment="statusFilter"
         :segment-label="t('plugins.marketplace.statusFilterAria')"
         :chips="filterChips"
+        :filter-count="filterCount"
         :filter-title="t('plugins.marketplace.filtersTitle')"
         @update:search="query = $event"
         @update:segment="statusFilter = $event"
@@ -484,27 +478,10 @@ function onRepositoriesUpdated() {
                 </option>
               </select>
             </label>
-            <label class="marketplace-source-filter">
-              <span class="marketplace-source-filter__label">{{ t('plugins.marketplace.sortFilterAria') }}</span>
-              <select
-                v-model="sortBy"
-                class="marketplace-source-select"
-                :aria-label="t('plugins.marketplace.sortFilterAria')"
-                data-test="marketplace-sort-filter"
-              >
-                <option
-                  v-for="opt in sortOptions"
-                  :key="opt.value"
-                  :value="opt.value"
-                >
-                  {{ opt.label }}
-                </option>
-              </select>
-            </label>
           </div>
         </template>
-        <template #actions>
-          <ViewToggle v-model:view="view" />
+        <template #more>
+          <ListMoreMenu v-model:view="view" v-model:sort="sortBy" :sort-options="sortOptions" />
         </template>
       </FilterToolbar>
 
@@ -595,38 +572,24 @@ function onRepositoriesUpdated() {
                   :aria-label="t('plugins.marketplace.viewDetailsAria', { name: pluginTitle(item) })"
                   @click="openMarketplaceInspect(item)"
                 >{{ pluginTitle(item) }}</button>
+              </template>
+              <template v-if="hasMarks(item)" #badges>
                 <span
-                  v-if="installedStatusCode(item) === 'pending'"
-                  class="catalog-pending"
+                  v-if="item.source.kind !== 'official'"
+                  class="catalog-mark"
+                  data-tone="warning"
+                  :title="sourceName(item.source) || undefined"
+                  data-test="marketplace-unofficial-source"
+                >{{ sourceKindLabel(item.source.kind) }}</span>
+                <span
+                  v-if="['pending', 'upgrade'].includes(installedStatusCode(item))"
+                  class="catalog-mark"
+                  :data-tone="installedStatusCode(item) === 'pending' ? 'warning' : 'primary'"
+                  :data-test="`marketplace-status-${installedStatusCode(item)}`"
                 >{{ installedStatus(item) }}</span>
               </template>
-              <template v-if="pluginBlurb(item) || view === 'card'" #subtitle>
-                <p v-if="pluginBlurb(item)" class="catalog-description">{{ pluginBlurb(item) }}</p>
-                <div v-if="view === 'card'" class="catalog-facts">
-                  <span v-if="installedStatusCode(item) !== 'pending'">{{ installedStatus(item) }}</span>
-                  <span v-if="pluginCategoryLabel(item, t)" data-test="marketplace-package-category">{{ pluginCategoryLabel(item, t) }}</span>
-                </div>
-              </template>
-              <template #meta>
-                <div class="catalog-facts">
-                  <span
-                    class="marketplace-version"
-                  :class="{ 'marketplace-version--upgrade': hasUpgradeVersionDiff(item) }"
-                    :data-test="hasUpgradeVersionDiff(item) ? 'marketplace-version-diff' : undefined"
-                  >{{ versionComparisonLabel(item) }}</span>
-                  <span v-if="packageSizeLabel(item)" data-test="marketplace-package-size">{{ packageSizeLabel(item) }}</span>
-                  <span
-                    class="marketplace-source"
-                    :data-tone="item.source.kind === 'official' ? undefined : 'warning'"
-                    :title="[sourceName(item.source), sourceKindLabel(item.source.kind)].filter(Boolean).join(' · ')"
-                  >
-                    <span v-if="item.source.kind !== 'official'" class="i-ph-git-branch" aria-hidden="true"></span>
-                    <span class="marketplace-source-name" data-test="marketplace-source-name">{{ sourceName(item.source) || sourceKindLabel(item.source.kind) }}</span>
-                    <span v-if="item.source.kind !== 'official' && sourceName(item.source)" class="visually-hidden">
-                      {{ sourceKindLabel(item.source.kind) }}
-                    </span>
-                  </span>
-                </div>
+              <template v-if="pluginBlurb(item)" #subtitle>
+                <p class="catalog-description">{{ pluginBlurb(item) }}</p>
               </template>
               <template #actions>
                 <button
@@ -666,10 +629,10 @@ function onRepositoriesUpdated() {
       :package-size="selected ? packageSizeLabel(selected) : ''"
       :detail-href="selected ? marketplaceDetailHref(selected) : ''"
       :status="selected ? installedStatus(selected) : ''"
+      :category="selected ? pluginCategoryLabel(selected, t) : ''"
       :error="actionError"
       :source-label="sourceKindLabel(source.kind)"
       :purpose="pluginPurpose"
-      :next-step="nextStepHint"
       :is-upgrade="isUpgrade"
       :required-permissions="requiredPermissions"
       :action-busy="actionBusy"
@@ -691,37 +654,6 @@ function onRepositoriesUpdated() {
 
 <style scoped src="../../components/plugins/plugin-catalog.css"></style>
 <style scoped>
-.back-link {
-  display: inline-grid;
-  place-items: center;
-  color: var(--color-text-secondary);
-  text-decoration: none;
-  font-size: var(--text-lg);
-  min-width: var(--control-height-md);
-  height: var(--control-height-md);
-  margin-left: calc(-1 * var(--space-2));
-  border-radius: var(--radius-md);
-}
-
-.back-link:hover { background: var(--color-bg-hover); color: var(--color-primary); }
-.catalog-sync { color: var(--color-text-tertiary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.catalog-pending { color: var(--color-warning); font-size: var(--text-xs); }
-.marketplace-version { font-variant-numeric: tabular-nums; }
-.marketplace-version--upgrade { color: var(--color-primary); }
-.marketplace-source {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  max-width: 14rem;
-}
-
-.marketplace-source > [aria-hidden] { flex: none; }
-.marketplace-source-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.marketplace-rows .catalog-facts { font-size: var(--text-xs); }
-.marketplace-rows:not(.catalog-grid) .catalog-facts { justify-content: end; }
-.marketplace-rows:not(.catalog-grid) :deep(.resource-row__actions) { min-width: 4.75rem; }
-.marketplace-rows:not(.catalog-grid) :deep(.resource-row__meta) { flex: 0 1 37%; justify-content: end; }
 .marketplace-filter-stack {
   display: grid;
   gap: var(--space-3);
@@ -744,7 +676,7 @@ function onRepositoriesUpdated() {
   width: 100%;
   min-height: var(--control-height-md);
   padding: 0 2rem 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background-color: var(--color-bg-surface);
   background-image: linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
@@ -761,23 +693,12 @@ function onRepositoriesUpdated() {
 }
 
 .marketplace-source-select:hover {
-  border-color: var(--color-border-strong);
-  background-color: var(--color-bg-subtle);
+  border-color: var(--color-border-control-hover);
 }
 
 .marketplace-source-select:focus-visible {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
-}
-
-@container plugin-page (max-width: 40rem) {
-  .marketplace-rows:not(.catalog-grid) .catalog-facts { width: 100%; justify-content: start; }
-  .marketplace-rows:not(.catalog-grid) :deep(.resource-row__actions) { min-width: 0; }
-  .marketplace-rows:not(.catalog-grid) :deep(.resource-row__meta) { margin-top: var(--space-2); }
-}
-
-@media (max-width: 800px) {
-  .catalog-sync { display: none; }
 }
 </style>

@@ -13,6 +13,7 @@ import BaseModal from '../base/BaseModal.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
+import FieldHint from '../base/FieldHint.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import { lookupPluginNodes, probePluginNodes } from './pluginNodeTargets.js'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
@@ -81,6 +82,8 @@ const lockedAgentRow = ref(null)
 const resourceGroupSelectId = `deployment-resource-group-${useId()}`
 const hostInputId = `deployment-host-${useId()}`
 const hostErrorId = `deployment-host-error-${useId()}`
+const hostHintId = `deployment-host-hint-${useId()}`
+const targetsHintId = `deployment-targets-hint-${useId()}`
 
 const resourceGroupOptions = computed(() => {
   if (!props.resourceGroups.length) {
@@ -205,18 +208,6 @@ const modalTitle = computed(() => {
     ? t('plugins.deploy.modalTitleDualFace')
     : (hasHTTPBackend.value ? t('plugins.deploy.modalTitleDeployPublish') : t('plugins.deploy.modalTitleDeployInstance'))
 })
-const modalSubtitle = computed(() => {
-  if (mode.value === 'update') return t('plugins.deploy.modalSubtitleUpdate')
-  if (mode.value === 'publish') return t('plugins.deploy.modalSubtitlePublish')
-  if (usesCanonicalLocalTarget.value) return t('plugins.deploy.modalSubtitleLocalOnly')
-  if (dualFaceRuntime.value) {
-    return showingAgentExecutionFace.value
-      ? t('plugins.deploy.modalSubtitleDualAgent')
-      : t('plugins.deploy.modalSubtitleDualLocal')
-  }
-  if (hasHTTPBackend.value) return t('plugins.deploy.modalSubtitleHttp')
-  return t('plugins.deploy.modalSubtitleDefault')
-})
 const showConfig = computed(() => mode.value === 'deploy' && !props.formEmpty)
 const lockedScope = computed(() => mode.value === 'update')
 const needsServiceOptions = computed(() => documentNeedsServiceOptions(props.document))
@@ -302,6 +293,10 @@ const disabledReason = computed(() => {
   if (needsServiceOptions.value && servicesLoading.value) return t('plugins.deploy.blockers.loadingServices')
   return submitBlocker.value
 })
+// A reason already shown at its field is not repeated in the footer.
+const footerReason = computed(() => (
+  [resourceGroupError.value, targetsError.value, hostError.value].includes(disabledReason.value) ? '' : disabledReason.value
+))
 const resourceGroupError = computed(() => {
   if (!props.resourceGroups.length) return t('plugins.deploy.blockers.noResourceGroups')
   if (submitAttempted.value && !props.resourceGroups.some((group) => group.id === String(deployment.resourceGroupID || '').trim())) {
@@ -309,6 +304,9 @@ const resourceGroupError = computed(() => {
   }
   return ''
 })
+// A single visible group is already selected, and an entry keeps its group.
+const showsResourceGroup = computed(() => Boolean(resourceGroupError.value)
+  || (props.resourceGroups.length > 1 && !lockedScope.value))
 const targetsError = computed(() => {
   if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
   if (!showingAgentExecutionFace.value || usesCanonicalLocalTarget.value) return ''
@@ -694,7 +692,6 @@ async function deploy(payload) {
   <BaseModal
     :model-value="modelValue"
     :title="modalTitle"
-    :subtitle="modalSubtitle"
     size="lg"
     :close-on-click-modal="false"
     :prevent-close="busy"
@@ -724,7 +721,7 @@ async function deploy(payload) {
           @click="activeFace = 'agent-execution'"
         >{{ t('plugins.detail.agentExecutionFace') }}</button>
       </div>
-      <div class="plugin-deployment__metadata">
+      <div v-if="showsResourceGroup" class="plugin-deployment__metadata">
         <div class="plugin-deployment__field">
           <label :for="resourceGroupSelectId">{{ t('plugins.deploy.resourceGroup') }}</label>
           <BaseSelect
@@ -739,27 +736,14 @@ async function deploy(payload) {
           <FieldError v-if="resourceGroupError" data-test="deployment-resource-group-error">{{ resourceGroupError }}</FieldError>
         </div>
       </div>
-      <div v-if="dualFaceRuntime && !showingAgentExecutionFace" class="plugin-deployment__local-target" data-test="plugin-deployment-management-only">
-        <span class="plugin-deployment__local-target-dot" aria-hidden="true" />
-        <span><strong>{{ t('plugins.detail.localManagementFace') }}</strong><small>{{ t('plugins.deploy.managementOnlyNote') }}</small></span>
-      </div>
+      <p v-if="dualFaceRuntime && !showingAgentExecutionFace" class="plugin-deployment__note" data-test="plugin-deployment-management-only">
+        {{ t('plugins.deploy.managementOnlyNote') }}
+      </p>
       <fieldset v-else class="plugin-deployment__agents">
         <legend>{{ deploymentTargetLegend }}</legend>
-        <div
-          v-if="usesCanonicalLocalTarget"
-          class="plugin-deployment__local-target"
-          data-test="plugin-deployment-local-target"
-        >
-          <span class="plugin-deployment__local-target-dot" aria-hidden="true" />
-          <span>
-            <strong>{{ t('plugins.detail.localManagementFace') }}</strong>
-            <small>{{ t('plugins.deploy.localTargetNote', { id: canonicalLocalTargetID || t('plugins.deploy.unavailable') }) }}</small>
-          </span>
-        </div>
-        <p v-if="dualFaceRuntime" class="plugin-deployment__agent-hint" data-test="plugin-deployment-dual-face-note">
-          {{ t('plugins.deploy.dualFaceNote') }}
+        <p v-if="usesCanonicalLocalTarget" class="plugin-deployment__note" data-test="plugin-deployment-local-target">
+          {{ t('plugins.deploy.localTargetNote', { id: canonicalLocalTargetID || t('plugins.deploy.unavailable') }) }}
         </p>
-        <p v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__agent-hint">{{ singleAgent ? t('plugins.deploy.singleNodeHint') : t('plugins.deploy.multiNodeHint') }}</p>
         <BaseCallout
           v-if="isProcessSandboxPlugin && !usesCanonicalLocalTarget"
           tone="info"
@@ -768,18 +752,13 @@ async function deploy(payload) {
         >
           {{ t('plugins.deploy.windowsSandboxNotice') }}
         </BaseCallout>
-        <div v-if="!usesCanonicalLocalTarget && lockedScope && selectedAgent" class="plugin-deployment__picker">
-          <div class="plugin-deployment__locked-agent">
-            <span
-              class="plugin-deployment__agent-dot"
-              :class="`plugin-deployment__agent-dot--${getAgentStatus(selectedAgent)}`"
-              aria-hidden="true"
-            />
-            <span class="plugin-deployment__agent-copy">
-              <strong>{{ selectedAgent.name || selectedAgent.id }}</strong>
-              <small>{{ t('plugins.deploy.lockedAgentHint') }}</small>
-            </span>
-          </div>
+        <div v-if="!usesCanonicalLocalTarget && lockedScope && selectedAgent" class="plugin-deployment__locked-agent">
+          <span
+            class="plugin-deployment__agent-dot"
+            :class="`plugin-deployment__agent-dot--${getAgentStatus(selectedAgent)}`"
+            aria-hidden="true"
+          />
+          <strong>{{ selectedAgent.name || selectedAgent.id }}</strong>
         </div>
         <div v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__agent">
           <NodePicker
@@ -790,18 +769,25 @@ async function deploy(payload) {
             :disabled-item="targetUnavailableReason"
             :clearable="!singleAgent"
             :aria-label="t('plugins.deploy.selectNodeAria')"
-            :placeholder="singleAgent ? t('plugins.deploy.blockers.chooseSingleNode') : t('plugins.deploy.blockers.chooseMultiNode')"
+            :aria-describedby="dualFaceRuntime ? targetsHintId : undefined"
+            :placeholder="t('plugins.deploy.selectNodeAria')"
             :search-placeholder="t('plugins.deploy.searchNodePlaceholder')"
             data-test="deployment-targets"
             data-item-test="deployment-agent"
             @update:model-value="setDeploymentTargets"
           />
         </div>
+        <FieldHint
+          v-if="dualFaceRuntime"
+          :id="targetsHintId"
+          :text="t('plugins.deploy.dualFaceNote')"
+          :show="Boolean(targetsError)"
+          data-test="plugin-deployment-dual-face-note"
+        />
         <FieldError v-if="targetsError" data-test="deployment-targets-error">{{ targetsError }}</FieldError>
       </fieldset>
       <fieldset v-if="showBoundServicesPicker" class="plugin-deployment__services" data-test="deployment-bound-services">
         <legend>{{ t('plugins.deploy.boundServicesLegend') }}</legend>
-        <p class="plugin-deployment__agent-hint">{{ t('plugins.deploy.boundServicesHint') }}</p>
         <p v-if="servicesLoading" class="plugin-deployment__empty">{{ t('plugins.deploy.boundServicesLoading') }}</p>
         <div v-else-if="bindableServices.length" class="plugin-service-picker">
           <label
@@ -829,11 +815,10 @@ async function deploy(payload) {
         </div>
         <p v-else class="plugin-deployment__empty">{{ t('plugins.deploy.boundServicesEmpty') }}</p>
       </fieldset>
-      <fieldset v-if="hasHTTPBackend" class="plugin-deployment__entry">
-        <legend>{{ t('plugins.deploy.entryLegend') }}</legend>
+      <div v-if="hasHTTPBackend" class="plugin-deployment__entry">
         <div class="plugin-deployment__entry-fields">
           <label :for="hostInputId">
-            <span>{{ t('plugins.deploy.hostLabel') }}</span>
+            <span class="plugin-deployment__label">{{ t('plugins.deploy.entryLegend') }}</span>
             <input
               :id="hostInputId"
               v-model="deployment.host"
@@ -843,7 +828,7 @@ async function deploy(payload) {
               spellcheck="false"
               :placeholder="t('plugins.deploy.hostPlaceholder')"
               :aria-invalid="hostError ? 'true' : undefined"
-              :aria-describedby="hostError ? hostErrorId : undefined"
+              :aria-describedby="hostError ? `${hostHintId} ${hostErrorId}` : hostHintId"
               :disabled="!canSubmit || busy"
               @blur="hostTouched = true"
             >
@@ -854,16 +839,11 @@ async function deploy(payload) {
           </label>
         </div>
         <FieldError v-if="hostError" :id="hostErrorId" data-test="deployment-host-error">{{ hostError }}</FieldError>
-        <p class="plugin-deployment__empty">{{ t('plugins.deploy.entryHint') }}</p>
-      </fieldset>
-      <FieldError v-if="submitError" block data-test="plugin-deploy-submit-error">{{ submitError }}</FieldError>
-      <p v-if="!canSubmit" class="plugin-deployment__readonly">{{ t('plugins.deploy.readonlyHint') }}</p>
-      <p v-else-if="persistentBlocker && !resourceGroupError && !targetsError" class="plugin-deployment__empty">{{ persistentBlocker }}</p>
-      <div v-if="formEmpty && mode === 'deploy'" class="plugin-deployment__empty-config">
-        <p class="plugin-config-empty">{{ t('plugins.deploy.noConfigNeeded', { action: hasHTTPBackend ? t('plugins.common.publish') : t('plugins.common.deploy') }) }}</p>
+        <FieldHint :id="hostHintId" :text="t('plugins.deploy.entryHint')" :show="Boolean(hostError)" />
       </div>
+      <FieldError v-if="submitError" block data-test="plugin-deploy-submit-error">{{ submitError }}</FieldError>
       <div
-        v-else-if="showConfig"
+        v-if="showConfig"
         ref="declarativeWrapRef"
         class="plugin-deployment__declarative"
         @input="markDeclarativeDirty"
@@ -885,8 +865,8 @@ async function deploy(payload) {
     </section>
     <template #footer>
       <div class="plugin-modal-footer">
-        <span v-if="disabledReason" class="plugin-modal-footer__reason" data-test="plugin-deploy-disabled-reason">
-          {{ disabledReason }}
+        <span v-if="footerReason" class="plugin-modal-footer__reason" data-test="plugin-deploy-disabled-reason">
+          {{ footerReason }}
         </span>
         <div class="plugin-modal-footer__actions">
           <BaseButton
@@ -932,7 +912,7 @@ async function deploy(payload) {
 .plugin-deployment__metadata { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .plugin-deployment__field, .plugin-deployment__entry-fields label { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-deployment__field :deep(.base-select) { width: 100%; }
-.plugin-deployment__entry-fields input[type="text"] { min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit; }
+.plugin-deployment__entry-fields input[type="text"] { min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-control); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit; }
 .plugin-deployment__entry-fields input[type="text"]:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle)); }
 .plugin-deployment__entry-fields input[aria-invalid="true"] { border-color: var(--color-danger); }
 .plugin-deployment__declarative :deep(.declarative-actions) { display: none; }
@@ -940,12 +920,12 @@ async function deploy(payload) {
 .plugin-modal-footer__reason { margin-right: auto; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.4; }
 .plugin-modal-footer__actions { display: flex; align-items: center; gap: var(--space-2); }
 .plugin-deployment__agents, .plugin-deployment__entry, .plugin-deployment__services { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
-.plugin-deployment__agents legend, .plugin-deployment__entry legend, .plugin-deployment__services legend { margin-bottom: var(--space-1); color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
+.plugin-deployment__label, .plugin-deployment__agents legend, .plugin-deployment__services legend { margin-bottom: var(--space-1); color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
 .plugin-service-picker {
   display: grid;
   max-height: 11.5rem;
   overflow: auto;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
 }
@@ -964,52 +944,22 @@ async function deploy(payload) {
 .plugin-service-picker__copy { display: grid; gap: 0.1rem; min-width: 0; flex: 1; }
 .plugin-service-picker__copy strong { color: var(--color-text-primary); font-size: var(--text-sm); font-weight: var(--font-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-service-picker__copy small { color: var(--color-text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-deployment__local-target {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-.plugin-deployment__local-target > span:last-child { display: grid; gap: 0.15rem; min-width: 0; }
-.plugin-deployment__local-target strong { color: var(--color-text-primary); font-size: var(--text-sm); }
-.plugin-deployment__local-target small { color: var(--color-text-muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
-.plugin-deployment__local-target-dot { width: var(--space-2); height: var(--space-2); flex-shrink: 0; border-radius: 50%; background: var(--color-success); }
-.plugin-deployment__agent-hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.plugin-deployment__note { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .plugin-deployment__agent { min-width: 0; }
-.plugin-deployment__picker {
-  min-width: 0; overflow: hidden;
-  border: 1px solid var(--color-border-default); border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-}
-.plugin-deployment__locked-agent {
-  display: flex; align-items: center; gap: .55rem; margin: 0; min-height: 2.25rem;
-  padding: 0 .7rem; background: transparent; cursor: default;
-}
+.plugin-deployment__locked-agent { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-sm); }
 .plugin-deployment__agent-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--color-text-muted); }
 .plugin-deployment__agent-dot--online { background: var(--color-success); }
 .plugin-deployment__agent-dot--offline { background: var(--color-text-muted); }
 .plugin-deployment__agent-dot--failed { background: var(--color-danger); }
 .plugin-deployment__agent-dot--pending { background: var(--color-warning); }
-.plugin-deployment__agent-copy {
-  min-width: 0; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: .75rem;
-}
-.plugin-deployment__locked-agent strong, .plugin-deployment__locked-agent small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-deployment__locked-agent strong { font-size: .8125rem; font-weight: 600; }
-.plugin-deployment__locked-agent small, .plugin-deployment__empty, .plugin-deployment__readonly { color: var(--color-text-muted); }
-.plugin-deployment__empty, .plugin-deployment__readonly { margin: 0; font-size: var(--text-sm); }
+.plugin-deployment__locked-agent strong { min-width: 0; overflow-wrap: anywhere; font-weight: var(--font-medium); }
+.plugin-deployment__empty { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
 .plugin-deployment__entry-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4); align-items: end; }
 .plugin-deployment__https { display: flex !important; align-items: center; gap: var(--space-2); min-height: 2.6rem; }
 .plugin-deployment__https input { accent-color: var(--color-primary); }
-.plugin-deployment__empty-config { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.plugin-deployment__empty-config p { margin: 0; }
-.plugin-config-empty { color: var(--color-text-muted); font-size: var(--text-xs); }
 
 @media (max-width: 640px) {
   .plugin-deployment__entry-fields { grid-template-columns: 1fr; }
-  .plugin-deployment__empty-config { align-items: stretch; flex-direction: column; }
   .plugin-modal-footer__actions { width: 100%; }
   .plugin-modal-footer__actions :deep(.btn) { flex: 1; justify-content: center; }
 }

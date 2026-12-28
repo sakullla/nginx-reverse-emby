@@ -136,12 +136,13 @@
               v-model="form.refresh_interval"
               :label="t('plugins.repositories.form.refreshIntervalLabel')"
               :error="errors.refresh_interval"
+              aria-describedby="repository-refresh-hint"
               autocomplete="off"
               placeholder="30m"
               :disabled="saving"
               @update:model-value="clearError('refresh_interval')"
             />
-            <p v-if="!errors.refresh_interval" class="repository-form__hint">{{ t('plugins.repositories.form.refreshIntervalHint') }}</p>
+            <FieldHint id="repository-refresh-hint" :text="t('plugins.repositories.form.refreshIntervalHint')" :show="Boolean(errors.refresh_interval)" />
           </div>
         </div>
       </details>
@@ -192,6 +193,7 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
+import FieldHint from '../base/FieldHint.vue'
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import { useI18n } from '../../i18n'
 
@@ -414,7 +416,7 @@ async function submit() {
   min-height: var(--control-height-md);
   border-radius: var(--radius-md);
   background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   padding: var(--space-1-5) var(--space-2);
   font-size: var(--text-base);
   color: inherit;

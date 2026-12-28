@@ -8,6 +8,8 @@ import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js
 import { messageStore } from '../../stores/messages'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 
 const { t } = useI18n()
@@ -51,12 +53,10 @@ const error = ref('')
 const levelFilter = ref('')
 const textFilter = ref('')
 const autoRefresh = ref(false)
-const copied = ref(false)
 let generation = 0
 let controller = null
 let moreController = null
 let autoRefreshTimer = 0
-let copiedTimer = 0
 let consecutiveLoadFailures = 0
 
 const levelOptions = computed(() => [
@@ -98,7 +98,38 @@ function levelGroup(level) {
 }
 
 const hasLocalFilters = computed(() => Boolean(levelFilter.value || textFilter.value.trim()))
-const hasActiveFilters = computed(() => Boolean(agentID.value || hasLocalFilters.value))
+
+const filterChips = computed(() => {
+  const chips = []
+  if (agentID.value) chips.push({ key: 'agent', label: t('plugins.logs.agentChip', { name: agentLabel(agentID.value) }) })
+  if (levelFilter.value) {
+    chips.push({
+      key: 'level',
+      label: t('plugins.logs.levelChip', { label: levelOptions.value.find((option) => option.value === levelFilter.value)?.label || levelFilter.value })
+    })
+  }
+  return chips
+})
+
+function removeChip(key) {
+  if (key === 'agent') agentID.value = ''
+  else levelFilter.value = ''
+}
+
+const moreItems = computed(() => [
+  { id: 'auto', label: t('plugins.logs.autoRefresh'), icon: 'i-ph-timer', checked: autoRefresh.value },
+  { id: 'refresh', label: t('plugins.common.refresh'), icon: 'i-ph-arrow-clockwise', disabled: loading.value },
+  { id: 'copy', label: t('plugins.logs.copyLogs'), icon: 'i-ph-copy', disabled: !filteredEntries.value.length }
+])
+
+function onMore(id) {
+  if (id === 'auto') autoRefresh.value = !autoRefresh.value
+  else if (id === 'refresh') void load({ force: true })
+  else void copyVisibleLogs()
+}
+
+// The node is only worth a column when the lines come from several.
+const showsAgent = computed(() => new Set(entries.value.map((entry) => entry?.agent_id)).size > 1)
 
 const levelCounts = computed(() => {
   let errorCount = 0
@@ -110,6 +141,9 @@ const levelCounts = computed(() => {
   }
   return { error: errorCount, warning: warningCount }
 })
+
+const showsMeta = computed(() => autoRefresh.value
+  || (entries.value.length > 0 && Boolean(hasLocalFilters.value || levelCounts.value.error || levelCounts.value.warning)))
 
 function toggleQuickLevel(level) {
   levelFilter.value = levelFilter.value === level ? '' : level
@@ -146,7 +180,6 @@ watch(autoRefresh, (enabled) => {
 })
 onBeforeUnmount(() => {
   stopAutoRefresh()
-  if (copiedTimer) window.clearTimeout(copiedTimer)
   controller?.abort()
   moreController?.abort()
 })
@@ -255,9 +288,6 @@ async function copyVisibleLogs() {
     .join('\n')
   const result = await copyText(payload)
   if (result.ok) {
-    copied.value = true
-    if (copiedTimer) window.clearTimeout(copiedTimer)
-    copiedTimer = window.setTimeout(() => { copied.value = false }, 2000)
     messageStore.success(t('plugins.logs.copiedCount', { count: filteredEntries.value.length }))
   } else {
     messageStore.error(result.error || t('plugins.logs.copyFailed'))
@@ -299,10 +329,20 @@ function displayMessage(value) {
 
 <template>
   <div class="plugin-log-viewer">
-    <div class="plugin-log-viewer__toolbar">
-      <div class="plugin-log-viewer__filter">
-        <label :for="agentFilterId">{{ t('plugins.logs.agentFilter') }}</label>
-        <div class="plugin-log-viewer__node-filter">
+    <FilterToolbar
+      v-model:search="textFilter"
+      compact
+      :search-placeholder="t('plugins.logs.textPlaceholder')"
+      :search-label="t('plugins.logs.textAria')"
+      :chips="filterChips"
+      :filter-title="t('plugins.logs.filtersTitle')"
+      data-test="plugin-log-toolbar"
+      @remove-chip="removeChip"
+      @clear-all="clearFilters"
+    >
+      <template #filters>
+        <div class="plugin-log-viewer__filter">
+          <label :for="agentFilterId">{{ t('plugins.logs.agentFilter') }}</label>
           <NodePicker
             :id="agentFilterId"
             :model-value="pickedNodeId"
@@ -315,119 +355,57 @@ function displayMessage(value) {
             data-item-test="plugin-log-agent-option"
             @update:model-value="pickLogNode"
           />
-          <button
-            v-if="showControlPlaneFilter"
-            type="button"
-            class="plugin-log-viewer__control-plane"
-            :class="{ 'plugin-log-viewer__control-plane--active': agentID === CONTROL_PLANE_AGENT_ID }"
-            :aria-pressed="agentID === CONTROL_PLANE_AGENT_ID ? 'true' : 'false'"
-            data-test="plugin-log-control-plane"
-            @click="toggleControlPlane"
-          >
-            {{ t('plugins.logs.controlPlane') }}
-          </button>
+          <label v-if="showControlPlaneFilter" class="plugin-log-viewer__control-plane">
+            <input
+              type="checkbox"
+              :checked="agentID === CONTROL_PLANE_AGENT_ID"
+              data-test="plugin-log-control-plane"
+              @change="toggleControlPlane"
+            >
+            {{ t('plugins.logs.controlPlaneOnly') }}
+          </label>
         </div>
-      </div>
-      <div class="plugin-log-viewer__filter">
-        <label :for="levelFilterId">{{ t('plugins.logs.levelFilter') }}</label>
-        <BaseSelect
-          :id="levelFilterId"
-          v-model="levelFilter"
-          :options="levelOptions"
-          :aria-label="t('plugins.logs.levelFilter')"
-          data-test="plugin-log-level-filter"
-        />
-      </div>
-      <label class="plugin-log-viewer__filter">
-        <span>{{ t('plugins.logs.textFilter') }}</span>
-        <span class="plugin-log-viewer__search">
-          <span class="i-ph-magnifying-glass plugin-log-viewer__search-icon" aria-hidden="true"></span>
-          <input
-            v-model="textFilter"
-            type="search"
-            :placeholder="t('plugins.logs.textPlaceholder')"
-            :aria-label="t('plugins.logs.textAria')"
-            data-test="plugin-log-text-filter"
-            @keydown.esc.prevent="textFilter = ''"
-          >
-          <button
-            v-if="textFilter"
-            type="button"
-            class="plugin-log-viewer__search-clear"
-            :aria-label="t('plugins.logs.clearSearchAria')"
-            data-test="plugin-log-text-clear"
-            @click.prevent="textFilter = ''"
-          >
-            <span class="i-ph-x" aria-hidden="true"></span>
-          </button>
-        </span>
-      </label>
-      <div class="plugin-log-viewer__controls">
-        <label class="plugin-log-viewer__auto" :class="{ 'is-active': autoRefresh }">
-          <input v-model="autoRefresh" type="checkbox" data-test="plugin-log-auto-refresh">
-          <span class="plugin-log-viewer__auto-dot" aria-hidden="true"></span>
-          <span>{{ t('plugins.logs.autoRefresh') }}</span>
-        </label>
-        <BaseButton
-          variant="ghost"
-          size="sm"
-          :loading="loading"
-          :disabled="loading"
-          data-test="plugin-log-refresh"
-          @click="load({ force: true })"
-        >
-          {{ t('plugins.common.refresh') }}
-        </BaseButton>
-        <BaseButton
-          v-if="hasActiveFilters"
-          variant="ghost"
-          size="sm"
-          data-test="plugin-log-clear-filters"
-          @click="clearFilters"
-        >
-          {{ t('plugins.logs.clearFilters') }}
-        </BaseButton>
-        <BaseButton
-          variant="ghost"
-          size="sm"
-          :disabled="!filteredEntries.length"
-          data-test="plugin-log-copy"
-          @click="copyVisibleLogs"
-        >
-          {{ copied ? t('plugins.common.copied') : t('plugins.logs.copyLogs') }}
-        </BaseButton>
-      </div>
-    </div>
+        <div class="plugin-log-viewer__filter">
+          <label :for="levelFilterId">{{ t('plugins.logs.levelFilter') }}</label>
+          <BaseSelect
+            :id="levelFilterId"
+            v-model="levelFilter"
+            :options="levelOptions"
+            :aria-label="t('plugins.logs.levelFilter')"
+            data-test="plugin-log-level-filter"
+          />
+        </div>
+      </template>
+      <template #more>
+        <ListMoreMenu :items="moreItems" @select="onMore" />
+      </template>
+    </FilterToolbar>
 
-    <div v-if="entries.length" class="plugin-log-viewer__meta" data-test="plugin-log-meta">
-      <div class="plugin-log-viewer__meta-left">
-        <span>
-          {{ t('plugins.logs.loadedCount', { count: entries.length }) }}<template v-if="hasLocalFilters">{{ t('plugins.logs.matchedCount', { count: filteredEntries.length }) }}</template>
-        </span>
-        <button
-          v-if="levelCounts.error > 0"
-          type="button"
-          class="plugin-log-viewer__level-pill plugin-log-viewer__level-pill--error"
-          :class="{ 'is-active': levelFilter === 'error' }"
-          :aria-pressed="levelFilter === 'error'"
-          data-test="plugin-log-quick-error"
-          @click="toggleQuickLevel('error')"
-        >
-          {{ t('plugins.logs.quickErrors', { count: levelCounts.error }) }}
-        </button>
-        <button
-          v-if="levelCounts.warning > 0"
-          type="button"
-          class="plugin-log-viewer__level-pill plugin-log-viewer__level-pill--warning"
-          :class="{ 'is-active': levelFilter === 'warning' }"
-          :aria-pressed="levelFilter === 'warning'"
-          data-test="plugin-log-quick-warning"
-          @click="toggleQuickLevel('warning')"
-        >
-          {{ t('plugins.logs.quickWarnings', { count: levelCounts.warning }) }}
-        </button>
-      </div>
-      <span>{{ nextCursor ? t('plugins.logs.hasMore') : t('plugins.logs.allLoaded') }}</span>
+    <div v-if="showsMeta" class="plugin-log-viewer__meta" data-test="plugin-log-meta">
+      <span v-if="autoRefresh" role="status" data-test="plugin-log-auto-status">{{ t('plugins.logs.autoRefreshOn') }}</span>
+      <span v-if="hasLocalFilters">{{ t('plugins.logs.matchedOf', { count: filteredEntries.length, total: entries.length }) }}</span>
+      <button
+        v-if="levelCounts.error > 0"
+        type="button"
+        class="plugin-log-viewer__level-pill plugin-log-viewer__level-pill--error"
+        :class="{ 'is-active': levelFilter === 'error' }"
+        :aria-pressed="levelFilter === 'error'"
+        data-test="plugin-log-quick-error"
+        @click="toggleQuickLevel('error')"
+      >
+        {{ t('plugins.logs.quickErrors', { count: levelCounts.error }) }}
+      </button>
+      <button
+        v-if="levelCounts.warning > 0"
+        type="button"
+        class="plugin-log-viewer__level-pill plugin-log-viewer__level-pill--warning"
+        :class="{ 'is-active': levelFilter === 'warning' }"
+        :aria-pressed="levelFilter === 'warning'"
+        data-test="plugin-log-quick-warning"
+        @click="toggleQuickLevel('warning')"
+      >
+        {{ t('plugins.logs.quickWarnings', { count: levelCounts.warning }) }}
+      </button>
     </div>
 
     <div v-if="error" class="plugin-log-viewer__error" role="alert" data-test="plugin-log-error">
@@ -445,9 +423,9 @@ function displayMessage(value) {
           :data-level-group="levelGroup(entry.level)"
         >
           <header>
-            <span class="plugin-log-level" :data-tone="levelTone(entry.level)">{{ entry.level || 'info' }}</span>
-            <strong>{{ agentLabel(entry.agent_id) }}</strong>
             <time :datetime="entry.created_at" :title="entry.created_at" :data-timezone="panelTimeZone">{{ formatStamp(entry.created_at) }}</time>
+            <span class="plugin-log-level" :data-tone="levelTone(entry.level)">{{ entry.level || 'info' }}</span>
+            <strong :class="{ 'visually-hidden': !showsAgent }">{{ agentLabel(entry.agent_id) }}</strong>
           </header>
           <span data-i18n-ignore>{{ displayMessage(entry.message) }}</span>
           <em v-if="entry.truncated">{{ t('plugins.logs.truncated') }}</em>
@@ -480,192 +458,42 @@ function displayMessage(value) {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-}
-
-.plugin-log-viewer__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.65rem 0.85rem;
-}
-
-.plugin-log-viewer__node-filter {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.plugin-log-viewer__node-filter > :first-child {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.plugin-log-viewer__control-plane {
-  flex: none;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-
-.plugin-log-viewer__control-plane--active {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-}
-
-.plugin-log-viewer__control-plane:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  container: plugin-logs / inline-size;
 }
 
 .plugin-log-viewer__filter {
   display: grid;
-  gap: 0.35rem;
-  flex: 0 1 16rem;
+  gap: var(--space-1-5);
   min-width: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.plugin-log-viewer__filter :deep(.base-select) {
-  width: 100%;
-}
-
-.plugin-log-viewer__search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.plugin-log-viewer__search-icon {
-  position: absolute;
-  left: 0.65rem;
-  color: var(--color-text-tertiary);
-  font-size: 0.9rem;
-  pointer-events: none;
-}
-
-.plugin-log-viewer__filter input {
-  min-width: 0;
-  width: 100%;
-  min-height: var(--control-height-sm, 2.25rem);
-  padding: 0.45rem 1.9rem 0.45rem 2rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control, var(--radius-md));
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font: inherit;
   font-size: var(--text-sm);
-  transition: border-color var(--duration-fast) var(--ease-default);
 }
 
-.plugin-log-viewer__filter input:focus-visible {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.plugin-log-viewer__search-clear {
-  position: absolute;
-  right: 0.35rem;
-  display: inline-grid;
-  place-items: center;
-  width: 1.4rem;
-  height: 1.4rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-}
-
-.plugin-log-viewer__search-clear:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-}
-
-.plugin-log-viewer__controls {
+.plugin-log-viewer__filter :deep(.base-select) { width: 100%; }
+.plugin-log-viewer__control-plane {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  margin-left: auto;
-}
-
-.plugin-log-viewer__auto {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 2rem;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  gap: var(--space-2);
+  min-height: 2.25rem;
   cursor: pointer;
-  user-select: none;
-  transition: background var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
 }
 
-.plugin-log-viewer__auto:hover {
-  background: var(--color-bg-hover);
-}
-
-.plugin-log-viewer__auto.is-active {
-  background: var(--color-success-50, var(--color-success-subtle));
-  color: var(--color-success-text, var(--color-success));
-}
-
-.plugin-log-viewer__auto input {
-  width: 0.9rem;
-  height: 0.9rem;
-  margin: 0;
-  accent-color: var(--color-primary);
-}
-
-.plugin-log-viewer__auto-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--color-text-muted);
-}
-
-.plugin-log-viewer__auto.is-active .plugin-log-viewer__auto-dot {
-  background: var(--color-success);
-}
+.plugin-log-viewer__control-plane input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--color-primary); }
 
 .plugin-log-viewer__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem 0.75rem;
-  color: var(--color-text-muted);
+  gap: var(--space-1) var(--space-3);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-}
-
-.plugin-log-viewer__meta-left {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
 }
 
 .plugin-log-viewer__level-pill {
   display: inline-flex;
   align-items: center;
-  padding: var(--space-0-5) var(--space-1-5);
+  padding: var(--space-0-5) 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -684,16 +512,13 @@ function displayMessage(value) {
   color: var(--color-danger-text, var(--color-danger));
 }
 
-.plugin-log-viewer__level-pill--error.is-active {
-  background: var(--color-danger-50, var(--color-danger-subtle));
+.plugin-log-viewer__level-pill.is-active {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .plugin-log-viewer__level-pill--warning {
   color: var(--color-warning-text, var(--color-warning));
-}
-
-.plugin-log-viewer__level-pill--warning.is-active {
-  background: var(--color-warning-50, var(--color-warning-subtle));
 }
 
 .plugin-log-viewer__error {
@@ -703,10 +528,6 @@ function displayMessage(value) {
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
   margin: 0;
-  padding: 0.65rem 0.8rem;
-  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-subtle);
   color: var(--color-danger);
   font-size: var(--text-sm);
 }
@@ -733,80 +554,53 @@ function displayMessage(value) {
 }
 
 .plugin-log-list {
-  display: grid;
-  gap: 0;
-  max-height: 28rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
 }
 
+/* Time, level and node line up in columns; the text takes the rest. */
 .plugin-log-list li {
   display: grid;
-  gap: var(--space-1-5);
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-0-5) var(--space-4);
+  align-items: baseline;
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  transition: background-color var(--duration-fast) var(--ease-default);
+  padding-block: var(--space-2-5);
 }
 
-.plugin-log-list li + li {
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.plugin-log-list li:hover {
-  background: var(--color-bg-subtle);
-}
+.plugin-log-list li + li { border-top: 1px solid var(--color-border-subtle); }
 
 .plugin-log-list header {
   display: flex;
   align-items: baseline;
-  gap: var(--space-2-5);
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .plugin-log-level {
+  min-width: 4.25rem;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
   text-transform: uppercase;
-  letter-spacing: 0.02em;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
+  color: var(--color-text-tertiary);
 }
 
-.plugin-log-level[data-tone="danger"] {
-  color: var(--color-danger);
-}
+.plugin-log-level[data-tone="danger"] { color: var(--color-danger); font-weight: var(--font-semibold); }
+.plugin-log-level[data-tone="warning"] { color: var(--color-warning); font-weight: var(--font-semibold); }
 
-.plugin-log-level[data-tone="warning"] {
-  color: var(--color-warning);
-}
-
-.plugin-log-level[data-tone="primary"] {
-  color: var(--color-text-secondary);
-}
-
-.plugin-log-list strong {
-  min-width: 0;
+.plugin-log-list strong:not(.visually-hidden) {
+  width: 8rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-normal);
   color: var(--color-text-secondary);
 }
 
 .plugin-log-list time {
-  margin-left: auto;
-  color: var(--color-text-muted);
+  color: var(--color-text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -821,30 +615,16 @@ function displayMessage(value) {
 }
 
 .plugin-log-list em {
+  grid-column: 2;
   color: var(--color-warning);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-style: normal;
 }
 
-@media (max-width: 42rem) {
-  .plugin-log-viewer__toolbar,
-  .plugin-log-viewer__filter {
-    width: 100%;
-    flex-basis: 100%;
-  }
-
-  .plugin-log-viewer__controls {
-    width: 100%;
-    margin-left: 0;
-  }
-
-  .plugin-log-list header {
-    flex-wrap: wrap;
-  }
-
-  .plugin-log-list time {
-    margin-left: 0;
-    width: 100%;
-  }
+@container plugin-logs (max-width: 46rem) {
+  .plugin-log-list li { grid-template-columns: minmax(0, 1fr); }
+  .plugin-log-list strong:not(.visually-hidden) { width: auto; }
+  .plugin-log-level { min-width: 0; }
+  .plugin-log-list em { grid-column: 1; }
 }
 </style>

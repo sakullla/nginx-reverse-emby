@@ -164,8 +164,8 @@ defineExpose({ submit: submitForm })
 
 <template>
   <section ref="rootRef" class="declarative-ui">
-    <header class="declarative-ui__header">
-      <h3>{{ document.title }}</h3>
+    <header v-if="document.title || document.description" class="declarative-ui__header">
+      <h3 v-if="document.title">{{ document.title }}</h3>
       <p v-if="document.description">{{ document.description }}</p>
     </header>
     <div v-if="canConfigure" class="declarative-ui__body">
@@ -208,7 +208,7 @@ defineExpose({ submit: submitForm })
 .declarative-ui { display: grid; gap: var(--space-5); min-width: 0; }
 .declarative-ui__header { display: grid; gap: var(--space-1); }
 .declarative-ui__header h3, .declarative-ui__header p { margin: 0; }
-.declarative-ui__header h3 { font-size: var(--text-lg); }
+.declarative-ui__header h3 { font-size: var(--text-base); }
 .declarative-ui__header p, .declarative-boundary { color: var(--color-text-muted); }
 .declarative-ui__header p, .declarative-boundary { font-size: var(--text-sm); }
 .declarative-ui__body { display: grid; gap: var(--space-4); min-width: 0; }
@@ -218,6 +218,6 @@ defineExpose({ submit: submitForm })
   padding-top: var(--space-4); border-top: 1px solid var(--color-border-subtle);
 }
 .declarative-target { min-width: 12rem; display: grid; gap: var(--space-1); color: var(--color-text-secondary); font-size: var(--text-sm); }
-.declarative-target input { padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); }
+.declarative-target input { padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-control); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); }
 .declarative-confirm__message { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.65; overflow-wrap: anywhere; }
 </style>

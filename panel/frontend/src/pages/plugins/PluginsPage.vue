@@ -8,7 +8,6 @@ import { sanitizePluginText } from '../../api/pluginSecurity'
 import { filterPluginDetailForActor, useAccessControl } from '../../context/useAccessControl'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseCallout from '../../components/base/BaseCallout.vue'
-import InfoTip from '../../components/base/InfoTip.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import FilterToolbar from '../../components/base/FilterToolbar.vue'
@@ -17,7 +16,7 @@ import ResourceList from '../../components/base/ResourceList.vue'
 import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
-import ViewToggle from '../../components/common/ViewToggle.vue'
+import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
 import { pluginVisual } from '../../utils/pluginPresentation.js'
@@ -283,12 +282,6 @@ function taskStatusTone(status) {
   return 'neutral'
 }
 
-function sourceLabel(item) {
-  return item.active_source_kind === 'official'
-    ? t('plugins.common.officialSource')
-    : t('plugins.common.unofficialSource')
-}
-
 function publishedEntryHref(rawURL) {
   const raw = String(rawURL || '').trim()
   if (!raw) return ''
@@ -310,12 +303,6 @@ function formatVersionTag(version) {
   const text = String(version || '').trim()
   if (!text) return ''
   return /^v/i.test(text) ? text : `v${text}`
-}
-
-function displayVersion(version) {
-  const text = String(version || '').trim()
-  if (!text || text === '—') return '—'
-  return formatVersionTag(text)
 }
 
 function quickActionLabel(item) {
@@ -342,21 +329,17 @@ function availableUpdateHref(item) {
   return sourceID ? `${base}?source=${encodeURIComponent(sourceID)}` : base
 }
 
-function opsSummary(item) {
-  if (item.detail_load_error || item.instance_count <= 0) return null
-  const parts = []
-  if (item.target_agent_count > 0) {
-    parts.push(t('plugins.list.opsNodes', { count: item.target_agent_count }))
-  } else {
-    parts.push(t('plugins.list.opsInstances', { count: item.instance_count }))
+// One line per plugin: what is wrong with it, otherwise what it does.
+function itemNote(item) {
+  if (item.detail_load_error) return t('plugins.list.nextStep.detailError')
+  if (item.instance_count > 0 && item.abnormal_agent_count > 0) {
+    return t('plugins.list.abnormalNodes', { count: item.abnormal_agent_count })
   }
-  if (item.abnormal_agent_count > 0) {
-    parts.push(t('plugins.list.opsAbnormal', { count: item.abnormal_agent_count }))
-  }
-  return {
-    text: parts.join(' · '),
-    hasAbnormal: item.abnormal_agent_count > 0
-  }
+  return ''
+}
+
+function showsDescription(item) {
+  return pluginTaskStatus(item) === 'available' && Boolean(item.description)
 }
 
 function actionHref(item) {
@@ -417,12 +400,17 @@ const statusMatches = computed(() => searchFilteredPlugins.value.filter((item) =
   !taskFilter.value || pluginTaskStatus(item) === taskFilter.value
 ))
 
+// Categories without any plugin are left out; the active one always stays.
 const summaryOptions = computed(() => {
   const list = statusMatches.value
+  const options = [
+    { value: 'attention', label: t('plugins.list.summary.attention'), match: needsAttention },
+    { value: 'updates', label: t('plugins.list.summary.updates'), match: canUpgrade }
+  ].filter(({ value, match }) => scope.value === value || plugins.value.some(match))
+  if (!options.length) return []
   return [
     { value: 'all', label: t('plugins.common.all'), count: list.length },
-    { value: 'attention', label: t('plugins.list.summary.attention'), count: list.filter(needsAttention).length },
-    { value: 'updates', label: t('plugins.list.summary.updates'), count: list.filter(canUpgrade).length }
+    ...options.map(({ value, label, match }) => ({ value, label, count: list.filter(match).length }))
   ]
 })
 
@@ -548,9 +536,6 @@ function openDetail(item) {
 <template>
   <div class="plugins-page plugin-catalog-page">
     <PageHeader :title="t('plugins.list.title')" compact inline-actions>
-      <template #badge>
-        <InfoTip :label="t('plugins.list.title')" :content="t('plugins.list.subtitle')" />
-      </template>
       <template #actions>
         <BaseButton
           variant="ghost"
@@ -613,8 +598,8 @@ function openDetail(item) {
             </button>
           </div>
         </template>
-        <template #actions>
-          <ViewToggle v-model:view="view" />
+        <template #more>
+          <ListMoreMenu v-model:view="view" />
         </template>
       </FilterToolbar>
 
@@ -694,31 +679,31 @@ function openDetail(item) {
                 data-testid="resource-row-title"
                 :data-test="view === 'card' ? 'plugin-card-title-link' : undefined"
               >{{ item.name }}</RouterLink>
-              <span class="plugin-row__version">{{ displayVersion(item.version) }}</span>
             </template>
-            <template #subtitle>
-              <div class="catalog-facts">
-                <span
-                  :data-tone="taskStatusTone(pluginTaskStatus(item))"
-                  :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
-                >{{ taskStatusLabel(pluginTaskStatus(item)) }}</span>
-                <span
-                  v-if="opsSummary(item)"
-                  :data-tone="opsSummary(item).hasAbnormal ? 'danger' : undefined"
-                  data-test="plugin-ops-summary"
-                >{{ opsSummary(item).text }}</span>
-                <span :data-tone="item.active_source_kind === 'official' ? undefined : 'warning'">{{ sourceLabel(item) }}</span>
-              </div>
-              <p v-if="item.detail_load_error" class="catalog-description">{{ t('plugins.list.nextStep.detailError') }}</p>
-              <p v-else-if="view === 'card' && item.description" class="catalog-description">{{ item.description }}</p>
-            </template>
-            <template v-if="canUpgrade(item)" #meta>
+            <template v-if="item.active_source_kind !== 'official' || canUpgrade(item)" #badges>
+              <span
+                v-if="item.active_source_kind !== 'official'"
+                class="catalog-mark"
+                data-tone="warning"
+                data-test="plugin-unofficial-source"
+              >{{ t('plugins.common.unofficialSource') }}</span>
               <RouterLink
+                v-if="canUpgrade(item)"
                 class="catalog-update"
                 :to="availableUpdateHref(item)"
                 data-test="plugin-available-update"
                 @click.stop
               >{{ t('plugins.common.updateTo', { version: formatVersionTag(item.available_update.version) }) }}</RouterLink>
+            </template>
+            <template #subtitle>
+              <p class="catalog-facts" :class="{ 'visually-hidden': showsDescription(item) }">
+                <span
+                  :data-tone="taskStatusTone(pluginTaskStatus(item))"
+                  :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
+                >{{ taskStatusLabel(pluginTaskStatus(item)) }}</span>
+                <span v-if="itemNote(item)" data-test="plugin-item-note">{{ itemNote(item) }}</span>
+              </p>
+              <p v-if="showsDescription(item)" class="catalog-description">{{ item.description }}</p>
             </template>
             <template #actions>
               <a
@@ -780,16 +765,6 @@ function openDetail(item) {
 .plugins-filter:hover { background: var(--color-bg-hover); }
 .plugins-filter[aria-pressed="true"] { background: var(--color-primary-50); color: var(--color-primary); font-weight: var(--font-medium); }
 .plugins-filter:focus-visible { outline: 2px solid var(--color-focus-ring); }
-.plugin-row__version {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  font-variant-numeric: tabular-nums;
-  max-width: 42%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .plugin-quick-action { color: var(--color-primary); }
 .catalog-plugins:not(.catalog-grid) :deep(.resource-row__actions) { min-width: min(8rem, 24cqi); }
 @container plugin-page (max-width: 40rem) {

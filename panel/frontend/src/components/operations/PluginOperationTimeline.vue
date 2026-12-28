@@ -4,8 +4,8 @@ import { safePluginJSON, sanitizePluginText } from '../../api/pluginSecurity'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { pluginOperationKindLabel, pluginOperationStatusLabel } from '../../utils/pluginOperationLabels.js'
 import { useI18n } from '../../i18n'
-import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
+import BaseSegmented from '../base/BaseSegmented.vue'
 
 const { t, locale } = useI18n()
 
@@ -129,12 +129,17 @@ const filterCounts = computed(() => {
   return counts
 })
 
-const filterOptions = computed(() => [
-  { value: 'all', label: t('plugins.operations.timeline.filterAll'), count: filterCounts.value.all },
-  { value: 'failed', label: t('plugins.operations.timeline.filterFailed'), count: filterCounts.value.failed },
-  { value: 'in_progress', label: t('plugins.operations.timeline.filterInProgress'), count: filterCounts.value.in_progress },
-  { value: 'succeeded', label: t('plugins.operations.timeline.filterSucceeded'), count: filterCounts.value.succeeded }
-])
+// Only outcomes that occurred are offered; one outcome needs no filter.
+const filterOptions = computed(() => {
+  const outcomes = [
+    { value: 'failed', label: t('plugins.operations.timeline.filterFailed') },
+    { value: 'in_progress', label: t('plugins.operations.timeline.filterInProgress') },
+    { value: 'succeeded', label: t('plugins.operations.timeline.filterSucceeded') }
+  ].filter(({ value }) => filterCounts.value[value] > 0 || statusFilter.value === value)
+  if (outcomes.length < 2) return []
+  return [{ value: 'all', label: t('plugins.operations.timeline.filterAll') }, ...outcomes]
+    .map((option) => ({ ...option, count: filterCounts.value[option.value], testId: `plugin-operation-filter-${option.value}` }))
+})
 
 const filteredOperations = computed(() => {
   if (statusFilter.value === 'all') return sortedOperations.value
@@ -215,6 +220,10 @@ function summarizeAgentResults(agentResults) {
   }
 }
 
+function openResults(operation) {
+  return (summarizeAgentResults(operation.agent_results)?.items || []).filter((item) => item.tone !== 'success')
+}
+
 function formatStamp(value) {
   return formatPanelDateTime(value, '')
 }
@@ -222,27 +231,15 @@ function formatStamp(value) {
 
 <template>
   <div class="plugin-operation-timeline-wrap">
-    <div
-      v-if="!compact && sortedOperations.length"
+    <BaseSegmented
+      v-if="!compact && filterOptions.length"
+      v-model="statusFilter"
       class="plugin-operation-timeline__filters"
-      role="group"
+      size="sm"
+      :options="filterOptions"
       :aria-label="t('plugins.operations.timeline.filterAria')"
       data-test="plugin-operation-filter"
-    >
-      <button
-        v-for="option in filterOptions"
-        :key="option.value"
-        type="button"
-        class="plugin-operation-timeline__filter-btn"
-        :class="{ 'is-active': statusFilter === option.value }"
-        :aria-pressed="statusFilter === option.value"
-        :data-test="`plugin-operation-filter-${option.value}`"
-        @click="statusFilter = option.value"
-      >
-        <span>{{ option.label }}</span>
-        <span class="plugin-operation-timeline__filter-count">{{ option.count }}</span>
-      </button>
-    </div>
+    />
 
     <p v-if="!sortedOperations.length" class="plugin-operation-timeline__empty">{{ t('plugins.operations.timeline.emptyAll') }}</p>
     <div v-else-if="!visibleOperations.length" class="plugin-operation-timeline__empty-filtered">
@@ -253,32 +250,30 @@ function formatStamp(value) {
       <li v-for="operation in visibleOperations" :key="operation.id">
         <div class="plugin-operation-timeline__heading">
           <strong :title="operation.kind">{{ pluginOperationKindLabel(operation.kind) }}</strong>
-          <BaseBadge :tone="statusTone(operation.status)" :title="operation.status">{{ pluginOperationStatusLabel(operation.status) }}</BaseBadge>
+          <span class="plugin-operation-timeline__status" :data-tone="statusTone(operation.status)" :title="operation.status">{{ pluginOperationStatusLabel(operation.status) }}</span>
+          <span class="plugin-operation-timeline__meta">{{ actorLabel(operation.actor_id) }}</span>
           <time :datetime="operation.completed_at || operation.created_at" :title="operation.completed_at || operation.created_at" :data-timezone="panelTimeZone">{{ formatStamp(operation.completed_at || operation.created_at) }}</time>
         </div>
-        <p class="plugin-operation-timeline__meta">{{ t('plugins.operations.timeline.metaLine', { actor: actorLabel(operation.actor_id), rev: operation.target_revision || '—' }) }}</p>
         <p v-if="operation.error" class="plugin-operation-timeline__error">{{ sanitizePluginText(operation.error) }}</p>
-        <template v-if="summarizeAgentResults(operation.agent_results)">
-          <div class="plugin-operation-timeline__agent-summary" data-test="plugin-operation-agent-summary">
-            <span class="plugin-operation-timeline__agent-totals">
-              {{ t('plugins.operations.timeline.nodeResultsSummary', { total: summarizeAgentResults(operation.agent_results).total }) }}<template v-if="summarizeAgentResults(operation.agent_results).succeeded">{{ t('plugins.operations.timeline.nodeResultsSucceeded', { count: summarizeAgentResults(operation.agent_results).succeeded }) }}</template><template v-if="summarizeAgentResults(operation.agent_results).failed">{{ t('plugins.operations.timeline.nodeResultsFailed', { count: summarizeAgentResults(operation.agent_results).failed }) }}</template><template v-if="summarizeAgentResults(operation.agent_results).inProgress">{{ t('plugins.operations.timeline.nodeResultsInProgress', { count: summarizeAgentResults(operation.agent_results).inProgress }) }}</template>
-            </span>
-            <div class="plugin-operation-timeline__agent-badges">
-              <BaseBadge
-                v-for="item in summarizeAgentResults(operation.agent_results).items"
-                :key="item.agentID"
-                :tone="item.tone"
-                size="sm"
-              >
-                {{ item.label }} · {{ item.stateLabel }}
-              </BaseBadge>
+        <!-- Nodes that failed or are still working are named right away. -->
+        <p v-if="openResults(operation).length" class="plugin-operation-timeline__results" data-test="plugin-operation-open-results">
+          <span v-for="item in openResults(operation)" :key="item.agentID" :data-tone="item.tone">{{ item.label }} · {{ item.stateLabel }}</span>
+        </p>
+        <details v-if="operation.target_revision || summarizeAgentResults(operation.agent_results)" class="plugin-operation-timeline__details">
+          <summary>{{ t('plugins.operations.timeline.details') }}</summary>
+          <p v-if="operation.target_revision">{{ t('plugins.operations.timeline.revision', { rev: operation.target_revision }) }}</p>
+          <template v-if="summarizeAgentResults(operation.agent_results)">
+            <div data-test="plugin-operation-agent-summary">
+              <p>
+                {{ t('plugins.operations.timeline.nodeResultsSummary', { total: summarizeAgentResults(operation.agent_results).total }) }}<template v-if="summarizeAgentResults(operation.agent_results).succeeded">{{ t('plugins.operations.timeline.nodeResultsSucceeded', { count: summarizeAgentResults(operation.agent_results).succeeded }) }}</template><template v-if="summarizeAgentResults(operation.agent_results).failed">{{ t('plugins.operations.timeline.nodeResultsFailed', { count: summarizeAgentResults(operation.agent_results).failed }) }}</template><template v-if="summarizeAgentResults(operation.agent_results).inProgress">{{ t('plugins.operations.timeline.nodeResultsInProgress', { count: summarizeAgentResults(operation.agent_results).inProgress }) }}</template>
+              </p>
+              <p class="plugin-operation-timeline__results">
+                <span v-for="item in summarizeAgentResults(operation.agent_results).items" :key="item.agentID" :data-tone="item.tone">{{ item.label }} · {{ item.stateLabel }}</span>
+              </p>
             </div>
-          </div>
-          <details class="plugin-operation-timeline__details">
-            <summary>{{ t('plugins.operations.timeline.viewNodeDetails', { count: summarizeAgentResults(operation.agent_results).total }) }}</summary>
             <pre>{{ safePluginJSON(operation.agent_results) }}</pre>
-          </details>
-        </template>
+          </template>
+        </details>
       </li>
     </ol>
     <button
@@ -301,201 +296,77 @@ function formatStamp(value) {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
+  font-size: var(--text-sm);
+  container: plugin-operations / inline-size;
 }
 
-.plugin-operation-timeline__filters {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.plugin-operation-timeline__filter-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-height: 2rem;
-  padding: 0.3rem 0.65rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
-}
-
-.plugin-operation-timeline__filter-btn:hover {
-  border-color: var(--color-primary);
-  color: var(--color-text-primary);
-}
-
-.plugin-operation-timeline__filter-btn.is-active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.plugin-operation-timeline__filter-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.plugin-operation-timeline__filter-count {
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
-}
-
-.plugin-operation-timeline {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+.plugin-operation-timeline__filters { justify-self: start; }
+.plugin-operation-timeline { margin: 0; padding: 0; list-style: none; }
 
 .plugin-operation-timeline__empty {
   margin: 0;
-  padding: 1.1rem 0.5rem;
+  padding: var(--space-5) var(--space-2);
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
   text-align: center;
 }
 
-.plugin-operation-timeline__empty-filtered {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-2);
-  padding: 0.75rem 0.5rem;
-}
+.plugin-operation-timeline__empty-filtered { display: grid; justify-items: center; padding-bottom: var(--space-3); }
 
 .plugin-operation-timeline li {
-  position: relative;
   display: grid;
-  gap: 0.4rem;
+  gap: var(--space-1-5);
   min-width: 0;
-  margin: 0;
-  padding: 0.85rem 0.9rem 0.85rem 1.35rem;
-  border: 1px solid var(--color-border-subtle);
-  border-bottom-width: 0;
-  background: var(--color-bg-surface);
+  padding-block: var(--space-3);
 }
 
-.plugin-operation-timeline li:first-child {
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-}
-
-.plugin-operation-timeline li:last-child {
-  border-bottom-width: 1px;
-  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-}
-
-.plugin-operation-timeline li:only-child {
-  border-radius: var(--radius-xl);
-}
-
-.plugin-operation-timeline li::before {
-  content: '';
-  position: absolute;
-  left: 0.55rem;
-  top: 1.2rem;
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: var(--radius-full);
-  background: var(--color-primary);
-  box-shadow: var(--shadow-dot-ring);
-}
+.plugin-operation-timeline li:first-child { padding-top: 0; }
+.plugin-operation-timeline li + li { border-top: 1px solid var(--color-border-subtle); }
 
 .plugin-operation-timeline__heading {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.55rem;
+  align-items: baseline;
+  gap: var(--space-0-5) var(--space-3);
   min-width: 0;
 }
 
-.plugin-operation-timeline__heading strong {
-  color: var(--color-text-primary);
-  font-size: 0.875rem;
-}
-
-time,
-p {
-  color: var(--color-text-muted);
+.plugin-operation-timeline__heading strong { color: var(--color-text-primary); font-size: var(--text-base); font-weight: var(--font-medium); }
+.plugin-operation-timeline__status, .plugin-operation-timeline__meta { color: var(--color-text-secondary); }
+.plugin-operation-timeline time {
+  margin-inline-start: auto;
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
-p {
-  margin: 0;
-}
+.plugin-operation-timeline p { margin: 0; color: var(--color-text-secondary); line-height: 1.6; overflow-wrap: anywhere; }
+.plugin-operation-timeline .plugin-operation-timeline__error,
+.plugin-operation-timeline [data-tone="danger"] { color: var(--color-danger); }
+.plugin-operation-timeline [data-tone="warning"] { color: var(--color-warning); }
+.plugin-operation-timeline__results { display: flex; flex-wrap: wrap; gap: var(--space-0-5) var(--space-4); }
 
-time {
-  margin-left: auto;
-  font-family: var(--font-mono);
-}
-
-.plugin-operation-timeline__error {
-  color: var(--color-danger);
-  overflow-wrap: anywhere;
-}
-
-.plugin-operation-timeline__agent-summary {
-  display: grid;
-  gap: 0.35rem;
-  padding: 0.5rem 0.65rem;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-}
-
-.plugin-operation-timeline__agent-totals {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.plugin-operation-timeline__agent-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
+.plugin-operation-timeline__details summary { width: fit-content; cursor: pointer; color: var(--color-text-tertiary); font-size: var(--text-xs); line-height: 1.7; }
+.plugin-operation-timeline__details summary:hover { color: var(--color-primary); }
+.plugin-operation-timeline__details[open] summary { margin-bottom: var(--space-1); }
 
 .plugin-operation-timeline__more {
-  display: block;
-  width: 100%;
-  padding: 0.55rem 0.7rem;
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.plugin-operation-timeline__more:hover {
-  border-color: var(--color-primary);
+  justify-self: start;
+  min-height: 2.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--color-primary);
-}
-
-.plugin-operation-timeline__more:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-summary {
+  font: inherit;
   cursor: pointer;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
 }
+
+.plugin-operation-timeline__more:hover { text-decoration: underline; text-underline-offset: 3px; }
+.plugin-operation-timeline__more:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 
 pre {
   overflow: auto;
-  margin: 0.45rem 0 0;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--color-border-subtle);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   white-space: pre-wrap;
@@ -503,10 +374,7 @@ pre {
   font-size: var(--text-xs);
 }
 
-@media (max-width: 42rem) {
-  time {
-    margin-left: 0;
-    width: 100%;
-  }
+@container plugin-operations (max-width: 30rem) {
+  .plugin-operation-timeline time { margin-inline-start: 0; flex-basis: 100%; }
 }
 </style>

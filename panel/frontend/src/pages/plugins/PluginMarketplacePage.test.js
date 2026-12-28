@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginMarketplacePage from './PluginMarketplacePage.vue'
 import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarketplaceInspectModal.vue'
+import { chooseListMore, listMoreEntry } from '../../components/plugins/pluginTestHelpers.js'
 import { messageStore } from '../../stores/messages'
 
 const mocks = vi.hoisted(() => ({
@@ -70,10 +71,14 @@ const packageDetail = {
   config_schema: { type: 'object', properties: {} }
 }
 
+const mountedWrappers = []
+
 function mountPage() {
-  return mount(PluginMarketplacePage, {
+  const wrapper = mount(PluginMarketplacePage, {
     global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
 
 function buttonByText(wrapper, text) {
@@ -113,6 +118,7 @@ function detailHref() {
 }
 
 afterEach(() => {
+  while (mountedWrappers.length) mountedWrappers.pop().unmount()
   messageStore.clearAll()
 })
 
@@ -281,14 +287,11 @@ describe('PluginMarketplacePage', () => {
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
-  it('renders the shared page header with a back link and repository action', async () => {
+  it('renders the shared page header with a repository action', async () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('插件市场')
-    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
-    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('部署')
-    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('发布')
-    expect(wrapper.find('.back-link').attributes('href')).toBe('/plugins')
+    expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
     expect(wrapper.find('a[href="/plugins/repositories"]').exists()).toBe(false)
     const repoButton = wrapper.get('[data-test="marketplace-repositories"]')
     expect(repoButton.element.tagName).toBe('BUTTON')
@@ -413,9 +416,7 @@ describe('PluginMarketplacePage', () => {
     expect(inspect.get('[data-test="marketplace-inspect-version"]').text()).toBe('1.2.0')
     expect(inspect.text()).toContain('未安装')
     expect(inspect.text()).toContain('非官方来源')
-    expect(inspect.get('[data-test="marketplace-inspect-next"]').text()).toContain('选择部署节点')
     expect(inspect.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
-    expect(inspect.get('[data-test="marketplace-inspect-close"]').text()).toBe('关闭')
     expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').text()).toBe('独立详情页')
     expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
     expect(inspect.get('[data-test="marketplace-inspect-action"]').text()).toBe('安装')
@@ -642,7 +643,7 @@ describe('PluginMarketplacePage', () => {
     expect(mocks.push).not.toHaveBeenCalledWith(detailHref())
   })
 
-  it('opens installed detail from inspect open, and offers close + standalone detail link in footer', async () => {
+  it('opens installed detail from inspect open, and offers the standalone detail link in the footer', async () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: entry.version, active_package_digest: entry.sha256 }])
     const wrapper = mountPage()
     await flushPromises()
@@ -650,7 +651,6 @@ describe('PluginMarketplacePage', () => {
     await flushPromises()
     const inspect = wrapper.get('[data-test="marketplace-inspect-modal"]')
     expect(inspect.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
-    expect(inspect.get('[data-test="marketplace-inspect-close"]').text()).toBe('关闭')
     expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
     expect(inspect.get('[data-test="marketplace-inspect-action"]').text()).toBe('打开')
     await inspect.get('[data-test="marketplace-inspect-action"]').trigger('click')
@@ -1047,16 +1047,17 @@ describe('PluginMarketplacePage', () => {
     expect(inspect.find('.modal-title').text()).toBe('WAF')
     expect(inspect.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
     expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
-    await inspect.get('[data-test="marketplace-inspect-close"]').trigger('click')
+    wrapper.getComponent(PluginMarketplaceInspectModal).vm.$emit('update:modelValue', false)
+    await flushPromises()
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(false)
 
-    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    await chooseListMore(wrapper, 'view-card')
     expect(wrapper.find('.plugin-marketplace-catalog').exists()).toBe(true)
     expect(wrapper.find('[data-test="marketplace-table"]').exists()).toBe(false)
     expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
   })
 
-  it('places ViewToggle in the filter toolbar, opens rows from the keyboard, and paginates large catalogs', async () => {
+  it('places the view choice in the More menu, opens rows from the keyboard, and paginates large catalogs', async () => {
     const many = Array.from({ length: 23 }, (_, idx) => ({
       ...entry,
       id: `official.pkg-${String(idx + 1).padStart(2, '0')}`,
@@ -1067,7 +1068,7 @@ describe('PluginMarketplacePage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="filter-toolbar"] .view-toggle').exists()).toBe(true)
+    expect((await listMoreEntry(wrapper, 'view-list')).getAttribute('aria-checked')).toBe('true')
     expect(packageItems(wrapper)).toHaveLength(20)
     expect(wrapper.text()).toContain('第 1 / 2 页')
 
@@ -1176,7 +1177,7 @@ describe('PluginMarketplacePage', () => {
     expect(wrapper.find(`[data-test="marketplace-package-${officialPkg.id}"]`).exists()).toBe(true)
   })
 
-  it('displays upgrade version comparison, source name, and package size in both card and table views', async () => {
+  it('marks an upgrade and an unofficial source in both views and leaves version, source and size to the preview', async () => {
     const sizedEntry = { ...entry, blob_size: Math.round(2.5 * 1024 * 1024) }
     mocks.fetchRepositoryContents.mockResolvedValue({ entries: [sizedEntry], directPlugin: null })
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.0.0', active_package_digest: 'c'.repeat(64) }])
@@ -1184,16 +1185,24 @@ describe('PluginMarketplacePage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    const table = wrapper.get('[data-test="marketplace-table"]')
-    expect(table.get('[data-test="marketplace-version-diff"]').text()).toBe('v1.0.0 → v1.2.0')
-    expect(table.get('[data-test="marketplace-source-name"]').text()).toBe('Community')
-    expect(table.get('[data-test="marketplace-package-size"]').text()).toBe('2.5 MB')
-
-    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    const expectMarks = (item) => {
+      expect(item.get('[data-test="marketplace-status-upgrade"]').text()).toContain('可升级')
+      expect(item.get('[data-test="marketplace-unofficial-source"]').text()).toBe('非官方来源')
+      expect(item.text()).not.toContain('Community')
+      expect(item.text()).not.toContain('2.5 MB')
+    }
+    expectMarks(wrapper.get('[data-test="marketplace-table"]'))
+    await chooseListMore(wrapper, 'view-card')
     const card = wrapper.get(`[data-test="marketplace-package-${entry.id}"]`)
-    expect(card.get('[data-test="marketplace-version-diff"]').text()).toBe('v1.0.0 → v1.2.0')
-    expect(card.get('[data-test="marketplace-source-name"]').text()).toBe('Community')
-    expect(card.get('[data-test="marketplace-package-size"]').text()).toBe('2.5 MB')
+    expectMarks(card)
+
+    await card.trigger('click')
+    await flushPromises()
+    const inspect = wrapper.get('[data-test="marketplace-inspect-modal"]')
+    expect(inspect.get('[data-test="marketplace-inspect-version"]').text()).toBe('v1.0.0 → v1.2.0')
+    expect(inspect.get('[data-test="marketplace-inspect-source-name"]').text()).toBe('Community')
+    expect(inspect.get('[data-test="marketplace-inspect-size"]').text()).toBe('2.5 MB')
+    expect(inspect.get('[data-test="marketplace-inspect-category"]').text()).toBe('安全策略')
   })
 
   it('shows upgrade version diff and highlighted Chinese permission_diff in confirm modal without legacy btn-* classes', async () => {
@@ -1301,10 +1310,9 @@ describe('PluginMarketplacePage', () => {
         installedVersion: '1.0.0',
         packageSize: '1.5 MB',
         status: '可升级',
-        statusTone: 'warning',
+        category: '安全策略',
         sourceLabel: '非官方来源',
         purpose: '测试用途',
-        nextStep: '升级后会进入详情。',
         isUpgrade: true,
         requiredPermissions: ['http.inspect', 'dns.manage'],
         actionLabel: '更新'
@@ -1324,7 +1332,6 @@ describe('PluginMarketplacePage', () => {
     expect(summaryText).toContain('管理 DNS 记录')
     expect(summaryText).toContain('访问外部 HTTP 服务')
     expect(inspectWrapper.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
-    expect(inspectWrapper.get('[data-test="marketplace-inspect-close"]').text()).toBe('关闭')
     expect(inspectWrapper.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
     expect(inspectWrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
@@ -1362,8 +1369,7 @@ describe('PluginMarketplacePage', () => {
     await wrapper.get('[data-testid="filter-chip-category"] button').trigger('click')
     expect(packageItems(wrapper)).toHaveLength(2)
 
-    await openFilters(wrapper)
-    await wrapper.get('[data-test="marketplace-sort-filter"]').setValue('name')
+    await chooseListMore(wrapper, 'sort-name')
     expect(wrapper.findAll('.marketplace-name-button').map((el) => el.text())).toEqual(['Alpha WAF', 'Emby 助手'])
     expect(routeState.query).toEqual({ sort: 'name' })
 

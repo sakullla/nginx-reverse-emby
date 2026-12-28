@@ -23,7 +23,7 @@ const props = defineProps({
   error: { type: String, default: '' },
   sourceLabel: { type: String, default: '' },
   purpose: { type: String, default: '' },
-  nextStep: { type: String, default: '' },
+  category: { type: String, default: '' },
   isUpgrade: { type: Boolean, default: false },
   requiredPermissions: { type: Array, default: () => [] },
   actionBusy: { type: Boolean, default: false },
@@ -74,11 +74,14 @@ function onInspectPermissions(event) {
   >
     <div v-if="item && detail" class="marketplace-inspect">
       <div class="marketplace-inspect__meta">
+        <span>{{ status }}</span>
         <span :class="{ 'is-warning': hasVersionDiff }" data-test="marketplace-inspect-version">{{ displayedVersion }}</span>
         <span v-if="resolvedPackageSize" data-test="marketplace-inspect-size">{{ resolvedPackageSize }}</span>
-        <span v-if="resolvedSourceName" data-test="marketplace-inspect-source-name">{{ resolvedSourceName }}</span>
-        <span :class="{ 'is-warning': source.kind !== 'official' }">{{ sourceLabel }}</span>
-        <span>{{ status }}</span>
+        <span v-if="category" data-test="marketplace-inspect-category">{{ category }}</span>
+        <span :class="{ 'is-warning': source.kind !== 'official' }">
+          <span v-if="resolvedSourceName" data-test="marketplace-inspect-source-name">{{ resolvedSourceName }}</span>
+          <template v-if="!resolvedSourceName || source.kind !== 'official'">{{ resolvedSourceName ? ' · ' : '' }}{{ sourceLabel }}</template>
+        </span>
       </div>
       <PluginPermissionReview
         in-modal
@@ -87,7 +90,6 @@ function onInspectPermissions(event) {
         :source="source"
         :permissions="requiredPermissions"
         :purpose="purpose"
-        :next-step="nextStep"
         :is-upgrade="isUpgrade"
         :disabled="actionBusy"
         :loading="detailLoading"
@@ -106,25 +108,16 @@ function onInspectPermissions(event) {
         >
           {{ t('plugins.marketplace.inspect.standalonePage') }}
         </RouterLink>
-        <div class="marketplace-inspect__footer-actions">
-          <BaseButton
-            variant="secondary"
-            data-test="marketplace-inspect-close"
-            :disabled="actionBusy"
-            @click.stop="onVisible(false)"
-          >
-            {{ t('plugins.common.close') }}
-          </BaseButton>
-          <BaseButton
-            variant="primary"
-            data-test="marketplace-inspect-action"
-            :loading="detailLoading"
-            :disabled="actionBusy || detailLoading"
-            @click.stop="onAction"
-          >
-            {{ resolvedActionLabel }}
-          </BaseButton>
-        </div>
+        <BaseButton
+          variant="primary"
+          class="marketplace-inspect__action"
+          data-test="marketplace-inspect-action"
+          :loading="detailLoading"
+          :disabled="actionBusy || detailLoading"
+          @click.stop="onAction"
+        >
+          {{ resolvedActionLabel }}
+        </BaseButton>
       </div>
     </template>
   </BaseModal>
@@ -138,8 +131,7 @@ function onInspectPermissions(event) {
 }
 
 .marketplace-inspect__meta,
-.marketplace-inspect__footer,
-.marketplace-inspect__footer-actions {
+.marketplace-inspect__footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -160,7 +152,7 @@ function onInspectPermissions(event) {
   justify-content: space-between;
 }
 
-.marketplace-inspect__footer-actions { margin-inline-start: auto; }
+.marketplace-inspect__action { margin-inline-start: auto; }
 
 @media (max-width: 480px) {
   .marketplace-inspect__footer .btn { padding-inline: var(--space-2-5); }

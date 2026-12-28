@@ -15,7 +15,6 @@ defineProps({
   disabled: { type: Boolean, default: false },
   error: { type: String, default: '' },
   purpose: { type: String, default: '' },
-  nextStep: { type: String, default: '' },
   isUpgrade: { type: Boolean, default: false },
   inModal: { type: Boolean, default: false }
 })
@@ -24,12 +23,9 @@ defineEmits(['inspect'])
 
 <template>
   <div class="package-review">
-    <div v-if="purpose || nextStep || isUpgrade" class="package-review__intro">
+    <div v-if="purpose || isUpgrade" class="package-review__intro">
       <p v-if="purpose" class="package-review__description">{{ purpose }}</p>
-      <p :data-test="inModal ? 'marketplace-inspect-next' : 'marketplace-next-step'">
-        {{ nextStep }}
-        <span v-if="isUpgrade">{{ t('plugins.marketplace.detail.upgradeNotice') }}</span>
-      </p>
+      <p v-if="isUpgrade" data-test="marketplace-upgrade-notice">{{ t('plugins.marketplace.detail.upgradeNotice') }}</p>
     </div>
     <section class="permission-review" :aria-busy="loading">
       <div class="permission-review__head">
