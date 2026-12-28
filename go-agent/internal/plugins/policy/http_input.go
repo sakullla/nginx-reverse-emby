@@ -52,7 +52,7 @@ func integratedIP(first model.PolicyStage) bool {
 // Unknown packages and versions must retain the host's full 64 KiB contract.
 func supportsWebBodyLimit(stage model.PolicyStage) bool {
 	switch stage.PluginVersion {
-	case "0.5.0", "0.5.1", "0.5.2":
+	case "0.5.0", "0.5.1", "0.5.2", "0.5.3":
 		return stage.Kind == model.PolicyKindWAF && stage.PluginID == "waf" &&
 			stage.SignatureVerified && stage.PolicyID == stage.InstanceID &&
 			stage.PolicySettings == nil && len(stage.Config) != 0
