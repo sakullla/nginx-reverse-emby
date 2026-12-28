@@ -76,4 +76,20 @@ describe('BulkActionBar', () => {
     await selectAll.trigger('click')
     expect(wrapper.emitted('toggle-all')).toBeUndefined()
   })
+
+  it('supports declarative actions and emits action id when clicked', async () => {
+    const wrapper = mount(BulkActionBar, {
+      props: {
+        count: 2,
+        actions: [
+          { id: 'sync', label: '同步配置', variant: 'secondary' },
+          { id: 'remove', label: '删除', variant: 'danger-soft', disabled: true }
+        ]
+      }
+    })
+    expect(wrapper.find('[data-bulk-action="enable"]').exists()).toBe(false)
+    await button(wrapper, 'sync').trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['sync']])
+    expect(button(wrapper, 'remove').attributes('disabled')).toBeDefined()
+  })
 })

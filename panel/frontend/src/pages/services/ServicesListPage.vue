@@ -2,7 +2,7 @@
   <div
     ref="pageRef"
     class="services-list-page"
-    :class="{ 'services-list-page--selecting': bulkMode }"
+    :class="{ 'services-list-page--selecting': bulkMode || selectedIds.length > 0 }"
     data-testid="services-list-page"
     :aria-busy="isLoading || isRefetching ? 'true' : undefined"
   >
@@ -15,31 +15,19 @@
       </template>
     </PageHeader>
 
-    <!-- Needs-upgrade notice: one thin line, dismissible for this session -->
-    <div
+    <!-- Needs-upgrade notice: shared thin single-line notice, dismissible for this session -->
+    <AgentUpgradeNotice
       v-if="showUpgradeNotice && !trulyEmpty"
-      class="services-list-page__notice"
-      role="status"
-      data-testid="services-upgrade-banner"
-    >
-      <span class="services-list-page__notice-icon i-ph-arrow-circle-up" aria-hidden="true"></span>
-      <span class="services-list-page__notice-text">
-        {{ t('serviceCenter.list.upgradeNotice', { count: upgradeCount }) }}
-      </span>
-      <RouterLink class="services-list-page__notice-link" to="/agents" data-testid="services-upgrade-link">
-        {{ t('serviceCenter.needsUpgrade.viewGuide') }}
-      </RouterLink>
-      <button
-        type="button"
-        class="services-list-page__notice-close"
-        :aria-label="t('serviceCenter.list.dismissNotice')"
-        :title="t('serviceCenter.list.dismissNotice')"
-        data-testid="services-upgrade-dismiss"
-        @click="dismissUpgradeNotice"
-      >
-        <span class="i-ph-x" aria-hidden="true"></span>
-      </button>
-    </div>
+      :count="upgradeCount"
+      :message="t('serviceCenter.list.upgradeNotice', { count: upgradeCount })"
+      :action-label="t('serviceCenter.needsUpgrade.viewGuide')"
+      :dismiss-label="t('serviceCenter.list.dismissNotice')"
+      to="/agents?upgrade=1"
+      banner-testid="services-upgrade-banner"
+      action-testid="services-upgrade-link"
+      dismiss-testid="services-upgrade-dismiss"
+      @dismiss="dismissUpgradeNotice"
+    />
 
     <template v-if="!trulyEmpty">
       <!-- Search, category, filters, more. Active conditions show below. -->
@@ -304,7 +292,23 @@
                 ></span>
               </button>
               <span>{{ t('serviceCenter.fields.backends') }}</span>
-              <span v-if="trafficStatsEnabled" class="services-list-page__col-right">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
+              <button
+                v-if="trafficStatsEnabled"
+                type="button"
+                class="services-list-page__col-sort services-list-page__col-sort--right"
+                :class="{ 'services-list-page__col-sort--active': isTrafficSorted }"
+                :aria-label="t('serviceCenter.list.sortColumnAria', { column: t('serviceCenter.fields.cycleTraffic') })"
+                :aria-pressed="isTrafficSorted"
+                data-testid="services-sort-col-traffic"
+                @click="toggleTrafficSort"
+              >
+                <span>{{ t('serviceCenter.fields.cycleTraffic') }}</span>
+                <span
+                  class="services-list-page__col-sort-icon"
+                  :class="trafficSortIcon"
+                  aria-hidden="true"
+                ></span>
+              </button>
               <span class="services-list-page__col-right">{{ t('serviceCenter.list.columnActions') }}</span>
             </div>
           </template>
@@ -321,6 +325,7 @@
             :toggling="togglingIds.has(service.id) || retryingIds.has(service.id)"
             :retrying="retryingIds.has(service.id)"
             :inert="resultsChanging || batchBusy || undefined"
+            @open="goToDetail"
             @toggle-select="toggleSelectId"
             @toggle-enabled="handleToggleEnabled"
             @edit="openEditWorkbench"
@@ -433,7 +438,7 @@
 import ServiceActionPreview from '../../components/service/editor/ServiceActionPreview.vue'
 import { writeOptions, batchInput, serviceActionInput } from '../../components/service/editor/serviceChanges'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   BaseButton,
   BaseCallout,
@@ -445,6 +450,7 @@ import {
   ResourceList,
   SkeletonList
 } from '../../components/base'
+import AgentUpgradeNotice from '../../components/common/AgentUpgradeNotice.vue'
 import BulkActionBar from '../../components/common/BulkActionBar.vue'
 import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
@@ -862,13 +868,28 @@ const sortableColumns = computed(() => [
   { value: 'name', label: t('serviceCenter.list.columnService') },
   { value: 'status', label: t('serviceCenter.fields.status') }
 ])
-const sortOptions = computed(() => [
-  { value: 'id', label: t('serviceCenter.filters.sortIdAsc') },
-  { value: '-id', label: t('serviceCenter.filters.sortIdDesc') },
-  { value: '-updated_at', label: t('serviceCenter.filters.sortUpdatedDesc') },
-  { value: 'name', label: t('serviceCenter.filters.sortNameAsc') },
-  { value: 'status', label: t('serviceCenter.filters.sortStatusAsc') }
-])
+const isTrafficSorted = computed(() => sortKey.value === '-traffic' || sortKey.value === 'traffic')
+const trafficSortIcon = computed(() => {
+  if (sortKey.value === '-traffic') return 'i-ph-sort-descending'
+  if (sortKey.value === 'traffic') return 'i-ph-sort-ascending'
+  return 'i-ph-caret-up-down'
+})
+const sortOptions = computed(() => {
+  const options = [
+    { value: 'id', label: t('serviceCenter.filters.sortIdAsc') },
+    { value: '-id', label: t('serviceCenter.filters.sortIdDesc') },
+    { value: '-updated_at', label: t('serviceCenter.filters.sortUpdatedDesc') },
+    { value: 'name', label: t('serviceCenter.filters.sortNameAsc') },
+    { value: 'status', label: t('serviceCenter.filters.sortStatusAsc') }
+  ]
+  if (trafficStatsEnabled.value) {
+    options.push(
+      { value: '-traffic', label: t('serviceCenter.filters.sortTrafficDesc') },
+      { value: 'traffic', label: t('serviceCenter.filters.sortTrafficAsc') }
+    )
+  }
+  return options
+})
 
 const pageSizeOptions = computed(() => PAGE_SIZES.map((size) => ({
   value: String(size),
@@ -931,6 +952,12 @@ function toggleColumnSort(column) {
   setQueryFilter('sort', sortKey.value === column ? DEFAULT_SORT : column)
 }
 
+function toggleTrafficSort() {
+  if (sortKey.value === '-traffic') setQueryFilter('sort', 'traffic')
+  else if (sortKey.value === 'traffic') setQueryFilter('sort', DEFAULT_SORT)
+  else setQueryFilter('sort', '-traffic')
+}
+
 function removeChip(key) {
   updateQuery({ [key]: '' })
 }
@@ -981,6 +1008,11 @@ async function setPageSize(next) {
 }
 
 // Navigation helpers
+function goToDetail(service) {
+  if (!service?.id) return
+  router.push({ name: 'service-detail', params: { id: String(service.id) } })
+}
+
 function goToDiagnostics(service) {
   const query = { tab: 'diagnostics' }
   if (serviceCanDiagnose(service)) query.run = '1'
@@ -1216,65 +1248,6 @@ async function confirmDelete() {
   height: 0.875rem;
 }
 
-.services-list-page__notice {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  min-height: 2rem;
-  padding: 2px var(--space-1) 2px var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--color-warning-50);
-  color: var(--color-warning-text);
-  font-size: var(--text-sm);
-}
-
-.services-list-page__notice-icon {
-  flex-shrink: 0;
-  width: 1rem;
-  height: 1rem;
-}
-
-.services-list-page__notice-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.services-list-page__notice-link {
-  flex-shrink: 0;
-  color: inherit;
-  font-weight: var(--font-semibold);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.services-list-page__notice-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.services-list-page__notice-close:hover {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-
-.services-list-page__notice-close:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .services-list-page__summary {
   display: flex;
   align-items: center;
@@ -1364,7 +1337,7 @@ async function confirmDelete() {
   --svc-selection: [check] 1.375rem;
   --svc-gap: var(--space-4);
   --svc-main-cols: minmax(0, 1.45fr) 5.5rem minmax(0, 1.25fr);
-  --svc-cols: var(--svc-main-cols) 5.5rem 5rem;
+  --svc-cols: var(--svc-main-cols) 6rem 5rem;
   position: relative;
   container: svc-list / inline-size;
   min-width: 0;
@@ -1450,8 +1423,15 @@ async function confirmDelete() {
   background: transparent;
   color: inherit;
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+}
+
+.services-list-page__col-sort--right {
+  justify-self: end;
+  margin-left: 0;
+  margin-right: calc(var(--space-1) * -1);
 }
 
 .services-list-page__col-sort:hover {
@@ -1466,10 +1446,12 @@ async function confirmDelete() {
 .services-list-page__col-sort-icon {
   width: 0.75rem;
   height: 0.75rem;
-  opacity: 0;
+  flex-shrink: 0;
+  opacity: 0.42;
+  transition: opacity var(--duration-fast) var(--ease-default);
 }
 
-.services-list-page__col-sort:is(:hover, :focus-visible) .services-list-page__col-sort-icon { opacity: 0.7; }
+.services-list-page__col-sort:is(:hover, :focus-visible) .services-list-page__col-sort-icon { opacity: 0.85; }
 
 .services-list-page__col-sort--active .services-list-page__col-sort-icon {
   opacity: 1;
@@ -1506,6 +1488,14 @@ async function confirmDelete() {
 .services-list-page__grid:focus { outline: none; }
 .services-list-page__list-wrap:focus-visible,
 .services-list-page__grid:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
+
+.services-list-page--selecting {
+  padding-bottom: 4.5rem;
+}
+
+.services-list-page--selecting :deep(.svc-row :is(button, input, a)) {
+  scroll-margin-block-end: 5.5rem;
+}
 
 @media (max-width: 1023px) {
   .services-list-page--selecting { padding-bottom: 8rem; }
@@ -1550,18 +1540,6 @@ async function confirmDelete() {
     width: auto;
     margin-left: auto;
     gap: var(--space-1);
-  }
-
-  .services-list-page__notice {
-    padding-inline: var(--space-2) var(--space-1);
-    line-height: 1.4;
-    font-size: var(--text-xs);
-    gap: var(--space-1-5);
-  }
-  .services-list-page__notice-close { min-height: 2.125rem; width: 2rem; }
-
-  .services-list-page__notice-text {
-    white-space: normal;
   }
 }
 

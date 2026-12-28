@@ -4,7 +4,7 @@ import {
   formatShortDate,
   serviceAgentRoute,
   serviceAttentionSummary,
-  serviceBackendsSummary,
+  serviceBackendSegments,
   serviceCanRetry,
   serviceCertificateNotice,
   serviceCertificateRoute,
@@ -30,6 +30,7 @@ export const serviceListItemProps = {
 }
 
 export const serviceListItemEvents = [
+  'open',
   'toggle-select',
   'toggle-enabled',
   'edit',
@@ -47,7 +48,8 @@ export function useServiceListItem(props, emit) {
   const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
   const displayName = computed(() => serviceDisplayName(props.service, t))
   const pathBadge = computed(() => servicePathBadge(props.service, t))
-  const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
+  const backendSegments = computed(() => serviceBackendSegments(props.service, t))
+  const backendsSummary = computed(() => backendSegments.value.map((segment) => segment.text).join(' · '))
   const canRetry = computed(() => serviceCanRetry(props.service))
   const attention = computed(() => serviceAttentionSummary(props.service, t))
   const traffic = computed(() => serviceCycleTraffic(props.service))
@@ -128,7 +130,7 @@ export function useServiceListItem(props, emit) {
   }
 
   return {
-    t, detailRoute, displayName, pathBadge, backendsSummary, backendTitle, notices, traffic,
+    t, detailRoute, displayName, pathBadge, backendSegments, backendsSummary, backendTitle, notices, traffic,
     showRouteInfo, routeNotable, nodesText, nodesTitle, trafficTitle, menuItems, handleMenuSelect
   }
 }

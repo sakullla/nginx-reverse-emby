@@ -2,12 +2,14 @@
   <li
     class="svc-row"
     :class="{
+      'svc-row--clickable': !selectable,
       'svc-row--selectable': selectable,
       'svc-row--selected': selected,
       'svc-row--muted': service.enabled === false,
       'svc-row--deleting': service.status === 'deleting'
     }"
     :data-testid="`service-row-${service.id}`"
+    @click="onRowClick"
   >
     <label v-if="selectable" class="svc-row__select">
       <input
@@ -54,7 +56,15 @@
         <div class="svc-row__target" :title="backendTitle">
           <span class="svc-row__cell" data-testid="service-row-backend">
             <span class="svc-row__cell-label">{{ t('serviceCenter.fields.backends') }}</span>
-            <span class="svc-row__mono">{{ backendsSummary }}</span>
+            <span class="svc-row__mono">
+              <template v-for="(segment, index) in backendSegments" :key="index">
+                <span v-if="index > 0" class="svc-row__sep" aria-hidden="true"> · </span>
+                <span
+                  :class="segment.tone !== 'neutral' ? `svc-row__backend--${segment.tone}` : undefined"
+                  :data-tone="segment.tone !== 'neutral' ? segment.tone : undefined"
+                >{{ segment.text }}</span>
+              </template>
+            </span>
           </span>
           <span
             v-if="showRouteInfo"
@@ -128,9 +138,24 @@ import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from 
 const props = defineProps(serviceListItemProps)
 const emit = defineEmits(serviceListItemEvents)
 const {
-  t, detailRoute, displayName, pathBadge, backendsSummary, backendTitle, notices, traffic,
+  t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic,
   showRouteInfo, routeNotable, nodesText, nodesTitle, trafficTitle, menuItems, handleMenuSelect
 } = useServiceListItem(props, emit)
+
+const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="menu"], [role="switch"], .base-switch, .svc-row__actions'
+
+function onRowClick(event) {
+  if (props.selectable || event.defaultPrevented) return
+  if (event.button && event.button !== 0) return
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return
+  const selection = window.getSelection?.()
+  if (selection && !selection.isCollapsed && (
+    event.currentTarget?.contains?.(selection.anchorNode) ||
+    event.currentTarget?.contains?.(selection.focusNode)
+  )) return
+  emit('open', props.service)
+}
 
 const factsOpen = ref(false)
 const factsLabel = computed(() => {
@@ -162,6 +187,7 @@ const factsLabel = computed(() => {
   transition: background var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
+.svc-row--clickable { cursor: pointer; }
 .svc-row--selectable { grid-template-columns: var(--svc-selection) var(--svc-cols); }
 .svc-row:last-child { border-bottom: 0; }
 
@@ -271,7 +297,20 @@ const factsLabel = computed(() => {
 .svc-row__more,
 .svc-row__cell-label { display: none; }
 
-.svc-row__mono { user-select: all; }
+.svc-row__mono {
+  font-family: var(--font-mono);
+  user-select: all;
+}
+
+.svc-row__backend--danger {
+  color: var(--color-danger-text);
+  font-weight: var(--font-medium);
+}
+
+.svc-row__backend--warning {
+  color: var(--color-warning-text);
+  font-weight: var(--font-medium);
+}
 
 .svc-row__node {
   gap: var(--space-1);

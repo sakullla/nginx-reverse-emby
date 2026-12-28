@@ -1222,7 +1222,150 @@ describe('ServicesListPage', () => {
     const wrapper = mountPage()
     await settle()
     expect(wrapper.find('[data-testid="service-row-traffic"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="services-sort-col-traffic"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="services-list-columns"]').element.children).toHaveLength(4)
+    await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="list-more-sort--traffic"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="list-more-sort-traffic"]')).toBeNull()
     expect(mocks.fetchTrafficSummary).not.toHaveBeenCalled()
+  })
+
+  it('navigates to service detail on whole-row click while ignoring interactive controls, text selection, and bulk mode', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    const row1 = wrapper.get('[data-testid="service-row-1"]')
+    expect(row1.classes()).toContain('svc-row--clickable')
+    await row1.get('[data-testid="service-row-status"]').trigger('click')
+    expect(mocks.routerPush).toHaveBeenCalledWith({ name: 'service-detail', params: { id: '1' } })
+
+    // Clicking interactive controls inside a row must not trigger row navigation.
+    mocks.routerPush.mockClear()
+    await row1.get('[data-testid="resource-row-title"]').trigger('click')
+    await row1.get('[data-testid="service-row-copy"]').trigger('click')
+    await row1.get('[data-testid="service-row-tag"]').trigger('click')
+    await row1.get('[data-testid="service-row-node-filter"]').trigger('click')
+    await row1.get('[data-testid="service-row-toggle"]').trigger('click')
+    await row1.get('[data-testid="service-row-toggle"] [role="switch"]').trigger('click')
+    await row1.get('.base-menu__trigger').trigger('click')
+    await nextTick()
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    // Inline notice action button stops propagation and runs its own action without jumping to detail.
+    await wrapper.get('[data-testid="service-row-4"] [data-testid="service-row-attention-action"]').trigger('click')
+    await settle()
+    expect(mocks.retryService).toHaveBeenCalledWith(4, expect.any(Object))
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+
+    // Inline notice RouterLink stops propagation too.
+    await wrapper.get('[data-testid="service-row-3"] [data-testid="service-row-attention-action"]').trigger('click')
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+
+    // Clicking cycle traffic navigates once to the activity tab, without double-pushing plain detail.
+    await row1.get('[data-testid="service-row-traffic"] button').trigger('click')
+    expect(mocks.routerPush).toHaveBeenCalledTimes(1)
+    expect(mocks.routerPush).toHaveBeenCalledWith({
+      name: 'service-detail',
+      params: { id: '1' },
+      query: { tab: 'activity' }
+    })
+    mocks.routerPush.mockClear()
+
+    // Drag-selecting text inside the row must not trigger navigation.
+    const getSelectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      anchorNode: row1.element.firstChild,
+      focusNode: row1.element.firstChild
+    })
+    try {
+      await row1.get('[data-testid="service-row-status"]').trigger('click')
+      expect(mocks.routerPush).not.toHaveBeenCalled()
+    } finally {
+      getSelectionSpy.mockRestore()
+    }
+
+    // Bulk mode disables whole-row navigation and activates bottom buffer class.
+    await chooseMore(wrapper, 'bulk')
+    await nextTick()
+    expect(wrapper.classes()).toContain('services-list-page--selecting')
+    expect(wrapper.get('[data-testid="service-row-1"]').classes()).not.toContain('svc-row--clickable')
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-status"]').trigger('click')
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+  })
+
+  it('cycles cycle-traffic sorting (-traffic -> traffic -> default id) from header and syncs with the More menu', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    const trafficCol = wrapper.get('[data-testid="services-sort-col-traffic"]')
+    expect(trafficCol.attributes('aria-pressed')).toBe('false')
+    expect(trafficCol.find('.i-ph-caret-up-down').exists()).toBe(true)
+
+    await trafficCol.trigger('click')
+    await settle()
+    expect(route.query.sort).toBe('-traffic')
+    expect(listRequests().at(-1)).toMatchObject({ sort: '-traffic' })
+    expect(trafficCol.attributes('aria-pressed')).toBe('true')
+    expect(trafficCol.find('.i-ph-sort-descending').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="filter-chip-sort"]').text()).toContain('流量由高到低')
+
+    await trafficCol.trigger('click')
+    await settle()
+    expect(route.query.sort).toBe('traffic')
+    expect(listRequests().at(-1)).toMatchObject({ sort: 'traffic' })
+    expect(trafficCol.find('.i-ph-sort-ascending').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="filter-chip-sort"]').text()).toContain('流量由低到高')
+
+    await trafficCol.trigger('click')
+    await settle()
+    expect(route.query.sort).toBeUndefined()
+    expect(trafficCol.attributes('aria-pressed')).toBe('false')
+    expect(trafficCol.find('.i-ph-caret-up-down').exists()).toBe(true)
+
+    // More menu exposes both traffic sort directions and stays in sync.
+    await chooseMore(wrapper, 'sort--traffic')
+    await settle()
+    expect(route.query.sort).toBe('-traffic')
+    expect(listRequests().at(-1)).toMatchObject({ sort: '-traffic' })
+  })
+
+  it('highlights failed and unknown multi-backend summary segments with semantic danger and warning classes', async () => {
+    const multiBackendService = {
+      ...sampleServices[0],
+      id: 88,
+      name: 'Multi Backend Cluster',
+      backends: [
+        { url: 'http://10.0.0.1:8096' },
+        { url: 'http://10.0.0.2:8096' },
+        { url: 'http://10.0.0.3:8096' },
+        { url: 'http://10.0.0.4:8096' }
+      ],
+      health: { unhealthy: 2, unknown: 1, healthy: 1 }
+    }
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: [multiBackendService],
+      total: 1,
+      page: 1,
+      page_size: 50,
+      counts: { all: 1, web: 1, port: 0, attention: 1 }
+    })
+
+    const wrapper = mountPage()
+    await settle()
+
+    const rowBackend = wrapper.get('[data-testid="service-row-88"] [data-testid="service-row-backend"]')
+    expect(rowBackend.text()).toContain('异常 2')
+    expect(rowBackend.text()).toContain('未知 1')
+    expect(rowBackend.text()).toContain('正常 1')
+    expect(rowBackend.get('.svc-row__backend--danger').text()).toBe('异常 2')
+    expect(rowBackend.get('.svc-row__backend--warning').text()).toBe('未知 1')
+
+    await chooseMore(wrapper, 'view-cards')
+    await nextTick()
+    const cardBackend = wrapper.get('[data-testid="service-card-88"] [data-testid="service-card-backend"]')
+    expect(cardBackend.get('.svc-card__backend--danger').text()).toBe('异常 2')
+    expect(cardBackend.get('.svc-card__backend--warning').text()).toBe('未知 1')
   })
 
   it('shows the upgrade notice from /agents/options?status=upgrade as one dismissible line remembered for the session', async () => {
@@ -1231,8 +1374,9 @@ describe('ServicesListPage', () => {
 
     expect(mocks.fetchAgentOptions).toHaveBeenCalledWith(expect.objectContaining({ status: 'upgrade', pageSize: 1 }))
     const notice = wrapper.get('[data-testid="services-upgrade-banner"]')
+    expect(notice.classes()).toContain('agent-upgrade-notice')
     expect(notice.text()).toContain('1')
-    expect(notice.get('[data-testid="services-upgrade-link"]').attributes('href')).toBe('/agents')
+    expect(notice.get('[data-testid="services-upgrade-link"]').attributes('href')).toBe('/agents?upgrade=1')
     await notice.get('[data-testid="services-upgrade-dismiss"]').trigger('click')
     expect(wrapper.find('[data-testid="services-upgrade-banner"]').exists()).toBe(false)
     expect(sessionStorage.getItem('nre_services_upgrade_notice_dismissed')).toBe('1')

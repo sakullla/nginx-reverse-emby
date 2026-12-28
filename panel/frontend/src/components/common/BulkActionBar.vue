@@ -122,12 +122,12 @@ const progressText = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
-  margin: var(--space-3) 0;
+  margin: var(--space-4) 0 var(--space-2);
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   border-radius: var(--radius-xl);
-  border: 0;
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-lg);
 }
 
 .bulk-action-bar__summary {

@@ -58,7 +58,15 @@
     <dl class="svc-card__facts">
       <div>
         <dt>{{ t('serviceCenter.fields.backends') }}</dt>
-        <dd :title="backendTitle" data-testid="service-card-backend">{{ backendsSummary }}</dd>
+        <dd :title="backendTitle" data-testid="service-card-backend">
+          <template v-for="(segment, index) in backendSegments" :key="index">
+            <span v-if="index > 0" aria-hidden="true"> · </span>
+            <span
+              :class="segment.tone !== 'neutral' ? `svc-card__backend--${segment.tone}` : undefined"
+              :data-tone="segment.tone !== 'neutral' ? segment.tone : undefined"
+            >{{ segment.text }}</span>
+          </template>
+        </dd>
       </div>
       <div v-if="trafficStatsEnabled" data-testid="service-card-traffic">
         <dt>{{ t('serviceCenter.fields.cycleTraffic') }}</dt>
@@ -91,7 +99,7 @@ import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from 
 const props = defineProps(serviceListItemProps)
 const emit = defineEmits(serviceListItemEvents)
 const {
-  t, detailRoute, displayName, backendsSummary, backendTitle, notices, traffic, trafficTitle,
+  t, detailRoute, displayName, backendSegments, backendTitle, notices, traffic, trafficTitle,
   menuItems, handleMenuSelect
 } = useServiceListItem(props, emit)
 </script>
@@ -215,6 +223,14 @@ const {
   color: var(--color-text-primary);
   text-align: right;
   overflow-wrap: anywhere;
+}
+.svc-card__backend--danger {
+  color: var(--color-danger-text);
+  font-weight: var(--font-medium);
+}
+.svc-card__backend--warning {
+  color: var(--color-warning-text);
+  font-weight: var(--font-medium);
 }
 .svc-card__value {
   color: inherit;

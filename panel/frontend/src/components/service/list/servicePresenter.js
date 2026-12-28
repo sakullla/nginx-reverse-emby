@@ -188,19 +188,26 @@ export function serviceBackendLabels(service = {}, t) {
   return backends.map(backend => serviceBackendLabel(backend, t)).filter(Boolean)
 }
 
-export function serviceBackendsSummary(service = {}, t) {
+export function serviceBackendSegments(service = {}, t) {
   if (service?.kind === 'port' && service?.entry?.listen_mode === 'proxy') {
-    return t('serviceCenter.common.proxyEntryNoBackend')
+    return [{ text: t('serviceCenter.common.proxyEntryNoBackend'), tone: 'neutral' }]
   }
   const labels = serviceBackendLabels(service, t)
-  if (!labels.length) return t('serviceCenter.common.noBackend')
-  if (labels.length === 1) return labels[0]
+  if (!labels.length) return [{ text: t('serviceCenter.common.noBackend'), tone: 'neutral' }]
+  if (labels.length === 1) return [{ text: labels[0], tone: 'neutral' }]
   const { healthy, failed, unknown } = serviceBackendCounts(service)
-  const statuses = []
-  if (failed) statuses.push(t('serviceCenter.guide.failedCount', { count: failed }))
-  if (unknown) statuses.push(t('serviceCenter.guide.unknownCount', { count: unknown }))
-  if (healthy) statuses.push(t('serviceCenter.guide.healthyCount', { count: healthy }))
-  return statuses.join(' · ') || t('serviceCenter.guide.unknownCount', { count: labels.length })
+  const segments = []
+  if (failed) segments.push({ text: t('serviceCenter.guide.failedCount', { count: failed }), tone: 'danger' })
+  if (unknown) segments.push({ text: t('serviceCenter.guide.unknownCount', { count: unknown }), tone: 'warning' })
+  if (healthy) segments.push({ text: t('serviceCenter.guide.healthyCount', { count: healthy }), tone: 'neutral' })
+  if (!segments.length) {
+    segments.push({ text: t('serviceCenter.guide.unknownCount', { count: labels.length }), tone: 'warning' })
+  }
+  return segments
+}
+
+export function serviceBackendsSummary(service = {}, t) {
+  return serviceBackendSegments(service, t).map((segment) => segment.text).join(' · ')
 }
 
 export function findAgentName(agentId, agents = []) {

@@ -230,6 +230,8 @@ export default {
       sortIdDesc: 'ID 降序',
       sortNameAsc: '名称 A–Z',
       sortStatusAsc: '按状态排序',
+      sortTrafficDesc: '流量由高到低',
+      sortTrafficAsc: '流量由低到高',
       viaNode: '经过节点',
       viaNodeAria: '按转发路径经过的节点筛选'
     },

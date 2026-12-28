@@ -230,6 +230,8 @@ export default {
       sortIdDesc: 'ID descending',
       sortNameAsc: 'Name A–Z',
       sortStatusAsc: 'By status',
+      sortTrafficDesc: 'Traffic: high to low',
+      sortTrafficAsc: 'Traffic: low to high',
       viaNode: 'Via node',
       viaNodeAria: 'Filter by a node on the forwarding path'
     },

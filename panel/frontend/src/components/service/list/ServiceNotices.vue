@@ -13,6 +13,7 @@
         class="svc-notice__action"
         :to="notice.to"
         :data-testid="`${testPrefix}-${notice.id}-action`"
+        @click.stop
       >{{ notice.action.label }}</RouterLink>
       <button
         v-else-if="notice.action"
@@ -20,7 +21,7 @@
         class="svc-notice__action"
         :disabled="notice.action.key === 'retry' && retrying"
         :data-testid="`${testPrefix}-${notice.id}-action`"
-        @click="$emit('action', notice.action.key)"
+        @click.stop="$emit('action', notice.action.key)"
       >{{ notice.action.key === 'retry' && retrying ? t('serviceCenter.list.retrying') : notice.action.label }}</button>
     </div>
   </div>
@@ -86,10 +87,25 @@ const { t } = useI18n()
   .svc-notice {
     justify-content: space-between;
     gap: var(--space-2);
-    min-height: 1.5rem;
+    min-height: 2.25rem;
   }
   .svc-notice__text { white-space: normal; overflow-wrap: anywhere; }
-  .svc-notice__action { display: inline-flex; align-items: center; min-height: 2rem; }
+  .svc-notice__action {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+    padding: 0 var(--space-1-5);
+    margin-right: calc(var(--space-1-5) * -1);
+  }
+}
+
+@media (max-width: 640px) {
+  .svc-notice__action {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+    padding: 0 var(--space-1-5);
+  }
 }
 
 /* A larger touch target without a taller row. */
