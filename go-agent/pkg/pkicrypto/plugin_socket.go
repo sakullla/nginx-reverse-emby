@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"syscall"
 	"time"
 )
 
@@ -20,7 +19,7 @@ func PluginSocketDialer(network, address string, checkPolicy func() error) func(
 				return nil, err
 			}
 			conn, err := dialer.DialContext(ctx, network, address)
-			if !errors.Is(err, syscall.ECONNREFUSED) && !(network == "unix" && errors.Is(err, os.ErrNotExist)) {
+			if !errors.Is(err, pluginSocketRefused) && !(network == "unix" && errors.Is(err, os.ErrNotExist)) {
 				return conn, err
 			}
 			select {
