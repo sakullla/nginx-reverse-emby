@@ -530,6 +530,7 @@ describe('MCP access', () => {
     await flushPromises()
     await wrapper.get('[data-testid="mcp-audit-toggle"]').trigger('click')
     await wrapper.get('[data-testid="mcp-clients-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="mcp-client-details"]').trigger('click')
     await wrapper.get('[data-testid="mcp-client-audit"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="mcp-audit-inspect"]').text()).toContain('service_update')

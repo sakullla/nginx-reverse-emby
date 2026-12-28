@@ -86,7 +86,7 @@ input {
   padding-inline: var(--space-3);
   font: inherit;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   color: var(--color-text-primary);
 }

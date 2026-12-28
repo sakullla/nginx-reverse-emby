@@ -12,7 +12,7 @@ export default {
       accentTitle: 'Accent Colour',
       accentDesc: 'Used for buttons, selection, and highlights',
       languageDesc: 'Applies instantly and is saved in this browser',
-      behaviorDesc: 'Changes take effect immediately and stay in this browser.',
+      behaviorDesc: 'Preferences stay in this browser.',
       trafficViewDesc: 'Show traffic trends and top rankings grouped by node or by service',
       trafficViewRules: 'By Service'
     },

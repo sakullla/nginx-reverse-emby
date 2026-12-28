@@ -12,7 +12,7 @@ export default {
       accentTitle: '强调色',
       accentDesc: '用于按钮、选中态与高亮',
       languageDesc: '立即生效，保存在当前浏览器',
-      behaviorDesc: '更改立即生效，仅保存在当前浏览器。',
+      behaviorDesc: '偏好仅保存在当前浏览器。',
       trafficViewDesc: '流量趋势与 TOP 默认展示节点视角，或按服务视角',
       trafficViewRules: '按服务'
     },

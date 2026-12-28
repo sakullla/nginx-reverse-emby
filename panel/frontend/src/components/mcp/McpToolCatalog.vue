@@ -227,6 +227,7 @@ p, .tool-row > span, .operation > span, small { margin: 0; color: var(--color-te
   padding-block: var(--space-3);
 }
 
+.catalog-item + .catalog-item { border-top: 1px solid var(--color-border-subtle); }
 summary.tool-row { list-style: none; }
 summary.tool-row::-webkit-details-marker { display: none; }
 .tool-row > span { font-weight: var(--font-normal); }

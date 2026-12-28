@@ -80,7 +80,7 @@
             <p v-if="verifyResult.hint" class="tg-drawer-hint-line">{{ verifyResult.hint }}</p>
           </template>
         </BaseCallout>
-        <div class="tg-drawer-grid">
+        <div :class="{ 'tg-drawer-grid': startedDisabled }">
           <BaseField v-slot="{ id }" :label="t('telegramCenter.drawer.nameLabel')" :required="Boolean(editingBot)">
             <BaseInput
               :id="id"
@@ -93,6 +93,7 @@
           </BaseField>
 
           <BaseSwitch
+            v-if="startedDisabled"
             v-model="form.enabled"
             :label="t('telegramCenter.drawer.enabledLabel')"
             data-testid="telegram-bot-enabled-switch"
@@ -103,7 +104,10 @@
       <details ref="advanced" class="tg-advanced">
         <summary data-testid="telegram-advanced-toggle">
           {{ t('telegramCenter.drawer.advanced') }}
-          <span>{{ form.mode === 'webhook' ? t('telegramCenter.modes.webhook') : t('telegramCenter.modes.polling') }}</span>
+          <span>
+            <template v-if="!form.enabled && !startedDisabled">{{ t('common.disabled') }} · </template>
+            {{ form.mode === 'webhook' ? t('telegramCenter.modes.webhook') : t('telegramCenter.modes.polling') }}
+          </span>
           <i class="i-ph-caret-down" aria-hidden="true"></i>
         </summary>
         <section class="tg-drawer-section">
@@ -174,7 +178,7 @@
                 :disabled="Boolean(form.secrets.webhook_secret.trim())"
                 size="sm"
                 :label="t('telegramCenter.drawer.rotateWebhookSecretLabel')"
-                :description="t('telegramCenter.drawer.rotateWebhookSecretDesc')"
+                :hint="t('telegramCenter.drawer.rotateWebhookSecretDesc')"
                 data-testid="telegram-webhook-rotate-switch"
               />
             </div>
@@ -195,7 +199,8 @@
 
           <BaseField
             :label="t('telegramCenter.drawer.proxyUrlLabel')"
-            :description="proxyDescription"
+            :description="proxySummary"
+            :hint="t('telegramCenter.drawer.proxyUrlHint')"
           >
             <template #label-extra>
               <div v-if="editingBot?.has_proxy_url" class="tg-secret-controls">
@@ -228,9 +233,15 @@
         </section>
         <section class="tg-drawer-section">
           <BaseSwitch
+            v-if="!startedDisabled"
+            v-model="form.enabled"
+            :label="t('telegramCenter.drawer.enabledLabel')"
+            data-testid="telegram-bot-enabled-switch"
+          />
+          <BaseSwitch
             v-model="form.unauthorized_reply"
             :label="t('telegramCenter.drawer.unauthorizedReplyLabel')"
-            :description="t('telegramCenter.drawer.unauthorizedReplyDesc')"
+            :hint="t('telegramCenter.drawer.unauthorizedReplyDesc')"
             data-testid="telegram-bot-unauth-switch"
           />
         </section>
@@ -294,6 +305,9 @@ const { t } = useI18n()
 const formRef = ref(null)
 const localError = ref('')
 const advanced = ref(null)
+// New bots start enabled, so the switch waits under the advanced settings. A
+// disabled bot shows its state next to the name.
+const startedDisabled = ref(false)
 let verificationRevision = 0
 let verificationRequest = 0
 let suggestedName = ''
@@ -358,13 +372,9 @@ const secretError = computed(() => form.mode === 'webhook' && !isValidWebhookSec
   ? t('telegramCenter.drawer.webhookSecretHint')
   : '')
 
-const proxyDescription = computed(() => {
-  const hint = t('telegramCenter.drawer.proxyUrlHint')
-  if (props.editingBot?.proxy_summary && !isProxyMarkedClear.value) {
-    return `${t('telegramCenter.drawer.proxyCurrentSummary', { summary: props.editingBot.proxy_summary })} · ${hint}`
-  }
-  return hint
-})
+const proxySummary = computed(() => props.editingBot?.proxy_summary && !isProxyMarkedClear.value
+  ? t('telegramCenter.drawer.proxyCurrentSummary', { summary: props.editingBot.proxy_summary })
+  : '')
 
 function resetFromProps() {
   localError.value = ''
@@ -386,6 +396,7 @@ watch(
     verifying.value = false
     if (open) {
       resetFromProps()
+      startedDisabled.value = !form.enabled
       if (advanced.value) advanced.value.open = false
     } else {
       Object.assign(form, createBotFormState())

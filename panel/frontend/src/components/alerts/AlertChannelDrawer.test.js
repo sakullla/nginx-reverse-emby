@@ -109,3 +109,49 @@ describe('Telegram alert recipients', () => {
     })
   })
 })
+
+describe('Alert channel defaults', () => {
+  afterEach(() => { drawer?.unmount() })
+
+  function open(props = {}) {
+    drawer = mount(AlertChannelDrawer, {
+      props: { modelValue: true, ...props },
+      global: { stubs: { teleport: true } }
+    })
+    return id => drawer.get(`[data-testid="${id}"]`)
+  }
+
+  it('asks for the device key only and keeps the Bark defaults in a closed group', async () => {
+    const get = open({ initialType: 'bark' })
+    await flushPromises()
+    expect(drawer.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
+    expect(get('bark-options').element.open).toBe(false)
+    expect(get('alert-rules').element.open).toBe(false)
+    expect(get('alert-rules').find('[data-testid="channel-enabled-switch"]').exists()).toBe(true)
+
+    await get('channel-name-input').get('input').setValue('Phone')
+    await get('bark-device-key-input').get('input').setValue('key')
+    await get('bark-server-url-input').get('input').setValue('nope')
+    await get('alert-submit-btn').trigger('click')
+    expect(drawer.emitted('submit')).toBeUndefined()
+    expect(get('bark-options').element.open).toBe(true)
+
+    await get('bark-server-url-input').get('input').setValue('https://api.day.app')
+    await get('alert-submit-btn').trigger('click')
+    expect(drawer.emitted('submit')[0][0]).toMatchObject({ enabled: true, config: { server_url: 'https://api.day.app', group: 'NRE' } })
+  })
+
+  it('shows the state of a disabled channel next to its name and opens changed options', async () => {
+    const get = open({
+      editingChannel: { id: 'b', name: 'Phone', type: 'bark', enabled: false, config: { sound: 'alarm' }, secret_fields: ['device_key'] }
+    })
+    await flushPromises()
+    expect(get('alert-rules').find('[data-testid="channel-enabled-switch"]').exists()).toBe(false)
+    const toggle = get('channel-enabled-switch').get('[role="switch"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(get('bark-options').element.open).toBe(true)
+    await toggle.trigger('click')
+    await get('alert-submit-btn').trigger('click')
+    expect(drawer.emitted('submit')[0][0].enabled).toBe(true)
+  })
+})

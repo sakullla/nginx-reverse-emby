@@ -24,24 +24,24 @@
         </template>
       </span>
     </button>
-    <BaseButton
-      size="sm"
-      variant="ghost"
-      :aria-label="t('mcpCenter.clients.auditBtn') + ' · ' + client.name"
-      data-testid="mcp-client-audit"
-      @click="$emit('audit', client.id)"
-    >
-      {{ t('mcpCenter.clients.auditBtn') }}
-    </BaseButton>
     <div v-if="expanded" :id="detailId" class="client-panel">
-      <div v-if="!inactive" class="client-actions">
-        <BaseButton v-if="client.resource_scope" size="sm" variant="ghost" :disabled="busy" data-testid="mcp-restrict" @click="$emit('restrict', client)">
+      <div class="client-actions">
+        <BaseButton
+          size="sm"
+          variant="ghost"
+          :aria-label="t('mcpCenter.clients.auditBtn') + ' · ' + client.name"
+          data-testid="mcp-client-audit"
+          @click="$emit('audit', client.id)"
+        >
+          {{ t('mcpCenter.clients.auditBtn') }}
+        </BaseButton>
+        <BaseButton v-if="!inactive && client.resource_scope" size="sm" variant="ghost" :disabled="busy" data-testid="mcp-restrict" @click="$emit('restrict', client)">
           {{ t('mcpCenter.clients.restrictBtn') }}
         </BaseButton>
-        <BaseButton v-if="client.resource_scope" size="sm" variant="ghost" :disabled="busy || !secure" data-testid="mcp-rotate" @click="$emit('rotate', client)">
+        <BaseButton v-if="!inactive && client.resource_scope" size="sm" variant="ghost" :disabled="busy || !secure" data-testid="mcp-rotate" @click="$emit('rotate', client)">
           {{ t('mcpCenter.clients.rotateBtn') }}
         </BaseButton>
-        <BaseButton size="sm" variant="ghost" class="revoke" :disabled="busy" data-testid="mcp-revoke" @click="$emit('revoke', client)">
+        <BaseButton v-if="!inactive" size="sm" variant="ghost" class="revoke" :disabled="busy" data-testid="mcp-revoke" @click="$emit('revoke', client)">
           {{ t('mcpCenter.clients.revokeBtn') }}
         </BaseButton>
       </div>
@@ -201,14 +201,12 @@ function formatDate(value) {
 <style scoped>
 .mcp-client {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding-block: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-block: var(--space-3);
   overflow-wrap: anywhere;
 }
 
-.mcp-client:last-child { padding-bottom: 0; }
 .client-summary {
   display: grid;
   gap: var(--space-1);
@@ -241,8 +239,7 @@ function formatDate(value) {
 .client-identity span { flex: none; }
 .warning { color: var(--color-warning-text); }
 .client-meta { line-height: 1.65; }
-.client-panel { grid-column: 1 / -1; }
-.client-actions { gap: var(--space-2); }
+.client-actions { gap: var(--space-2); margin-inline-start: calc(-1 * var(--space-1)); }
 .client-actions .btn { padding-inline: var(--space-1); }
 .client-actions .revoke { color: var(--color-danger-text); }
 .client-details {
@@ -263,8 +260,6 @@ dd { margin: 0; }
 
 @container mcp (max-width: 425px) {
   .client-key, .client-permissions, .client-scope { grid-column: 1 / -1; }
-  .mcp-client { column-gap: var(--space-1); }
-  .mcp-client > .btn { padding-inline: var(--space-1); }
 }
 @container mcp (max-width: 306px) {
   .client-details { grid-template-columns: minmax(0, 1fr); }

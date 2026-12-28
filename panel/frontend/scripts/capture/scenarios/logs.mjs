@@ -261,11 +261,35 @@ export const steps = [
   {
     name: 'logs',
     order: 500,
-    async run({ page, L, capture, open, closeDialog }) {
+    async run({ page, L, capture, open, closeDialog, chooseListMore }) {
       await open('/logs', L('日志中心', 'Log Center'))
       const accessItem = page.locator('[data-testid="access-log-row"]').filter({ visible: true }).first()
       await accessItem.waitFor({ timeout: 8000 })
       await capture('logs-access')
+
+      // The node is picked in the filter panel; its name stays above the list.
+      await page.locator('[data-testid="logs-current-node"]').click()
+      const nodePicker = page.locator('[data-testid="access-filter-agent"], .logs-filter-field .node-picker').first()
+      await nodePicker.waitFor({ timeout: 4000 })
+      await capture('logs-access-filters')
+      await nodePicker.locator('.resource-picker__trigger').click()
+      const otherNode = page.locator('.resource-picker__panel [role="option"][aria-selected="false"]').first()
+      await otherNode.waitFor({ timeout: 4000 })
+      await capture('logs-access-node-picker')
+      const previousNode = await page.locator('[data-testid="logs-current-node"]').textContent()
+      await otherNode.click()
+      await page.waitForFunction((name) => {
+        const current = document.querySelector('[data-testid="logs-current-node"]')?.textContent
+        return current && current !== name
+      }, previousNode, { timeout: 4000 })
+      await open('/logs', L('日志中心', 'Log Center'))
+      await accessItem.waitFor({ timeout: 8000 })
+
+      await chooseListMore('item-auto-refresh')
+      await page.locator('[data-testid="logs-auto-refresh-toggle"][data-state="on"]').waitFor({ timeout: 4000 })
+      await capture('logs-access-auto-refresh')
+      await page.locator('[data-testid="logs-auto-refresh-toggle"]').click()
+
       await accessItem.click()
       await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
       await capture('logs-access-detail')

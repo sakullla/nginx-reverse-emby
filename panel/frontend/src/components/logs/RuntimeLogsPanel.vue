@@ -19,6 +19,18 @@
       @clear-all="resetRuntimeFilters"
     >
       <template #filters="{ close }">
+        <div v-if="nodePicker" class="logs-filter-field">
+          <span class="logs-field__label">{{ t('logs.agentLabel') }}</span>
+          <NodePicker
+            kind="logs_node"
+            :model-value="agentId"
+            :aria-label="t('logs.agentLabel')"
+            :placeholder="t('logs.pickNode')"
+            :clearable="false"
+            data-testid="runtime-filter-agent"
+            @update:model-value="handleAgentChange"
+          />
+        </div>
         <LogFilterChoices
           :label="t('logs.levelLabel')"
           :model-value="runtimeFilter.level"
@@ -37,20 +49,8 @@
       </template>
 
       <template #actions>
-        <div class="logs-agent-select">
-          <NodePicker
-            v-if="nodePicker"
-            class="logs-agent-select__picker"
-            kind="logs_node"
-            :model-value="agentId"
-            :aria-label="t('logs.agentLabel')"
-            :placeholder="t('logs.pickNode')"
-            :clearable="false"
-            data-testid="runtime-filter-agent"
-            @update:model-value="handleAgentChange"
-          />
+        <div v-if="!nodePicker" class="logs-agent-select">
           <BaseSelect
-            v-else
             :model-value="agentId"
             :options="serviceNodeOptions"
             :aria-label="t('logs.agentLabel')"
@@ -72,6 +72,9 @@
         >
           <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
+      </template>
+      <template #more>
+        <ListMoreMenu :items="moreItems" @select="selectMore" />
       </template>
     </FilterToolbar>
 
@@ -115,8 +118,14 @@
       </template>
     </BaseCallout>
 
-    <div v-if="runtimeEntries.length" class="logs-metrics" data-testid="logs-metrics-strip">
-      <span>{{ t('ui.pagination.count', { count: runtimeEntries.length }) }}</span>
+    <LogSummary
+      :show-node="nodePicker"
+      :node="detailAgentName"
+      :total="runtimeEntries.length"
+      :auto-refresh="autoRefresh"
+      @pick-node="toolbar?.open()"
+      @toggle-auto-refresh="emit('toggle-auto-refresh')"
+    >
       <button
         v-if="runtimeErrorCount && runtimeFilter.level !== 'error'"
         type="button"
@@ -131,10 +140,10 @@
         data-testid="runtime-show-warnings"
         @click="selectRuntimeLevel('warn')"
       >{{ t('logs.warnCount', { count: runtimeWarnCount }) }}</button>
-    </div>
-    <p v-if="runtimeTruncated" class="logs-window-hint" data-testid="runtime-window-hint">
-      {{ t('logs.truncatedHint', { count: runtimeEntries.length }) }}
-    </p>
+      <template v-if="runtimeTruncated" #hint>
+        <span data-testid="runtime-window-hint">{{ t('logs.truncatedHint', { count: runtimeEntries.length }) }}</span>
+      </template>
+    </LogSummary>
 
     <div
       v-if="runtimeEntries.length || (!effectiveRuntimeError && !runtimeOfflineNotice)"
@@ -238,12 +247,15 @@ import LogPagination from './LogPagination.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
+import LogSummary from './LogSummary.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
 import * as logsApi from '../../api/logs'
 import { useI18n } from '../../i18n'
 import {
+  autoRefreshItems,
   formatLogTime,
   shortLogTime,
   isAgentReachable,
@@ -270,10 +282,12 @@ const props = defineProps({
   // short fixed list offered as a select.
   nodePicker: { type: Boolean, default: false },
   embedded: { type: Boolean, default: false },
+  // Auto-refresh state owned by the Logs page; empty when it is not offered.
+  autoRefresh: { type: String, default: '' },
   manageDrawer: { type: Boolean, default: true }
 })
 
-const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'poll-pause'])
+const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'poll-pause', 'toggle-auto-refresh'])
 
 let runtimeRequestSeq = 0
 
@@ -343,6 +357,12 @@ const detailAgentName = computed(() => {
   if (selectedAgent.value) return selectedAgent.value.name || selectedAgent.value.id
   return props.agentId || ''
 })
+
+const moreItems = computed(() => autoRefreshItems(t, props.autoRefresh, !props.agentId))
+
+function selectMore() {
+  emit('toggle-auto-refresh')
+}
 
 function handleInspect(entry) {
   if (props.manageDrawer) {

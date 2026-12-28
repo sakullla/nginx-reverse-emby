@@ -46,7 +46,7 @@
       <BaseField
         v-if="selectedMode === 'custom'"
         :label="t('settings.alerts.muteCustomUntilLabel')"
-        :description="!localError ? t('settings.alerts.muteCustomUntilHint') : ''"
+        :hint="t('settings.alerts.muteCustomUntilHint')"
         :error="localError"
         :data-testid="localError ? 'mute-error' : undefined"
         required
@@ -75,8 +75,6 @@
           data-testid="mute-reason-input"
         />
       </BaseField>
-
-      <p class="mute-modal__note">{{ t('settings.alerts.muteNoteManualAllowed') }}</p>
     </form>
 
     <template #footer>
@@ -245,20 +243,13 @@ function submit() {
   box-shadow: var(--shadow-focus);
 }
 
-.mute-modal__note {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  line-height: 1.6;
-}
-
 .mute-modal__datetime[aria-invalid="true"] { border-color: var(--color-danger); }
 
 .mute-modal__datetime {
   width: 100%;
   min-height: var(--control-height-md);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);

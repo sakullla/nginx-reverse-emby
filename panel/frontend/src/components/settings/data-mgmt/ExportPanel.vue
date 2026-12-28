@@ -125,7 +125,6 @@ async function handleExport() {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-2);
-  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .export-selection label { font-weight: var(--font-semibold); }

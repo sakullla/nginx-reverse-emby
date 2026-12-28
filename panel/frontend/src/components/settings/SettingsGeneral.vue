@@ -198,9 +198,6 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   position: relative;
   flex: 1;
   margin: 8%;
-  background: var(--color-bg-surface);
-  border-radius: var(--radius-xs);
-  box-shadow: 0 0 0 1px var(--color-border-subtle);
 }
 
 .theme-preview__content::before, .theme-preview__content::after {

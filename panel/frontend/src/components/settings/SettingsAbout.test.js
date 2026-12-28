@@ -81,7 +81,7 @@ describe('SettingsAbout 定位与入口', () => {
 
   it('项目入口统一使用 Phosphor 图标并在新窗口打开', () => {
     const wrapper = mountAbout()
-    const links = wrapper.findAll('.project-link')
+    const links = wrapper.findAll('a.project-link')
     expect(links).toHaveLength(3)
     for (const link of links) {
       expect(link.attributes('target')).toBe('_blank')

@@ -62,18 +62,6 @@
         <span class="i-ph-chats-circle" aria-hidden="true"></span>
         {{ bindingLabel }}
       </BaseButton>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        :disabled="busy"
-        :title="t('telegramCenter.card.actionEdit')"
-        class="tg-bot__edit"
-        :aria-label="t('telegramCenter.card.actionEdit') + ' · ' + bot.name"
-        data-testid="telegram-bot-edit-btn"
-        @click="$emit('edit', bot)"
-      >
-        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-      </BaseButton>
       <BaseActionMenu
         :items="menuItems"
         :label="t('common.moreActions') + ' · ' + bot.name"
@@ -135,6 +123,7 @@ const hasCustomApiBase = computed(() => {
   return Boolean(base && base !== DEFAULT_TELEGRAM_API_BASE)
 })
 const menuItems = computed(() => [
+  { id: 'edit', label: t('telegramCenter.card.actionEdit'), disabled: busy.value },
   { id: 'test', label: t('telegramCenter.card.actionTest'), disabled: busy.value },
   { id: 'sync', label: t('telegramCenter.card.actionSync'), disabled: busy.value },
   { id: 'audit', label: t('telegramCenter.card.actionAudit') },
@@ -230,19 +219,17 @@ const menuItems = computed(() => [
 }
 
 .tg-bot__url { flex-basis: 100%; }
-.tg-bot__edit { padding-inline: 0; width: var(--control-height-md); }
 
 @container telegram (max-width: 570px) {
   .tg-bot {
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
-    grid-template-areas: 'name toggle edit menu' 'summary bindings bindings bindings';
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'name toggle menu' 'summary bindings bindings';
     gap: 0 var(--space-1);
   }
   .tg-bot__identity, .tg-bot__actions { display: contents; }
   .tg-bot__name { grid-area: name; }
   .tg-bot__summary { grid-area: summary; gap: 0 var(--space-2); margin: 0; }
   .tg-bot__bindings { grid-area: bindings; justify-self: end; padding-inline: var(--space-1); }
-  .tg-bot__edit { grid-area: edit; }
   .tg-bot__switch { margin-inline-end: var(--space-1); }
   .tg-bot__actions > :last-child { grid-area: menu; justify-self: end; }
   .tg-bot__details, .tg-bot__error { margin-top: var(--space-2); }

@@ -408,7 +408,7 @@ function formatDate(iso, compact = false) {
   font: inherit;
   color: var(--color-text-primary);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
 }
 
@@ -443,6 +443,7 @@ function formatDate(iso, compact = false) {
   cursor: pointer;
 }
 
+.audit-row + .audit-row { border-top: 1px solid var(--color-border-subtle); }
 .audit-line { grid-area: title; }
 .audit-subject { grid-area: subject; }
 .audit-record time { grid-area: time; font-variant-numeric: tabular-nums; }

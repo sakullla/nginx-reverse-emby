@@ -1,25 +1,7 @@
 <template>
   <div class="logs-page">
     <ServiceReturnLink />
-    <PageHeader :title="t('logs.title')" compact inline-actions>
-      <template #badge>
-        <InfoTip :content="t('logs.help', { count: LOG_WINDOW_LIMIT })" :label="t('logs.helpLabel')" />
-      </template>
-      <template #actions>
-        <BaseButton
-          variant="ghost"
-          class="logs-auto-refresh"
-          :aria-pressed="autoRefreshEnabled"
-          :disabled="activeTab !== 'audit' && Boolean(targetError || !selectedAgentId)"
-          :title="t(autoRefreshEnabled ? 'logs.pauseRefresh' : 'logs.startRefresh')"
-          data-testid="logs-auto-refresh-toggle"
-          @click="toggleAutoRefresh"
-        >
-          <span :class="autoRefreshEnabled ? 'i-ph-pause' : 'i-ph-play'" aria-hidden="true"></span>
-          {{ autoRefreshLabel }}
-        </BaseButton>
-      </template>
-    </PageHeader>
+    <PageHeader :title="t('logs.title')" compact />
 
     <BaseTabs
       :model-value="activeTab"
@@ -45,6 +27,8 @@
         :key="JSON.stringify([routeAgentId, initialServiceId, route.query?.since, route.query?.until])"
         :initial-time="route.query"
         ref="accessPanelRef"
+        :auto-refresh="autoRefreshState"
+        @toggle-auto-refresh="toggleAutoRefresh"
         :agents="agents"
         :agents-error="agentsError"
         :resolving="resolvingAgent"
@@ -64,6 +48,8 @@
         v-else-if="activeTab === 'runtime'"
         :key="routeAgentId"
         ref="runtimePanelRef"
+        :auto-refresh="autoRefreshState"
+        @toggle-auto-refresh="toggleAutoRefresh"
         :agents="agents"
         :agents-error="agentsError"
         :resolving="resolvingAgent"
@@ -79,6 +65,8 @@
       <AuditLogsPanel
         v-else
         ref="auditPanelRef"
+        :auto-refresh="autoRefreshState"
+        @toggle-auto-refresh="toggleAutoRefresh"
         :service-map="serviceMap"
         :manage-drawer="false"
         @inspect="handleInspect"
@@ -100,10 +88,7 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
-import BaseButton from '../components/base/BaseButton.vue'
 import BaseTabs from '../components/base/BaseTabs.vue'
-import InfoTip from '../components/base/InfoTip.vue'
-import { LOG_WINDOW_LIMIT } from '../components/logs/logHelpers.js'
 import ErrorState from '../components/base/ErrorState.vue'
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import {
@@ -179,10 +164,9 @@ const autoRefreshEnabled = ref(false)
 const autoRefreshPaused = ref(false)
 let autoRefreshTimer = null
 
-const autoRefreshLabel = computed(() => {
-  if (autoRefreshEnabled.value) return t('logs.autoRefreshOn')
-  if (autoRefreshPaused.value) return t('logs.autoRefreshPaused')
-  return t('logs.autoRefresh')
+const autoRefreshState = computed(() => {
+  if (autoRefreshEnabled.value) return 'on'
+  return autoRefreshPaused.value ? 'paused' : 'off'
 })
 
 // Shared detail drawer state
@@ -227,7 +211,8 @@ function toggleAutoRefresh() {
     stopAutoRefresh({ paused: false })
   } else {
     startAutoRefresh()
-    runAutoRefreshTick()
+    // Once the menu it was chosen from has closed.
+    nextTick(runAutoRefreshTick)
   }
 }
 
@@ -435,9 +420,5 @@ onUnmounted(() => {
 
 .logs-page [role="tabpanel"] {
   margin-top: var(--space-5);
-}
-
-.logs-auto-refresh[aria-pressed="true"] {
-  color: var(--color-primary);
 }
 </style>

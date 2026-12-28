@@ -88,7 +88,8 @@ watch(activeTab, () => {
 
 .settings-sections {
   position: sticky;
-  top: var(--space-5);
+  /* The scroll container's own padding already keeps the distance. */
+  top: 0;
   min-width: 0;
 }
 

@@ -62,13 +62,9 @@
         >
           <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
-        <BaseMenu
-          variant="icon"
-          :aria-label="t('logs.auditActions')"
-          :items="[{ id: 'clear', label: t('logs.clearAuditBtn'), danger: true, disabled: auditLoading || auditClearing || !auditTotal }]"
-          data-testid="audit-menu"
-          @select="openClearDialog"
-        />
+      </template>
+      <template #more>
+        <ListMoreMenu :items="moreItems" @select="selectMore" />
       </template>
     </FilterToolbar>
 
@@ -116,6 +112,8 @@
         </BaseButton>
       </template>
     </BaseCallout>
+
+    <LogSummary :auto-refresh="autoRefresh" @toggle-auto-refresh="emit('toggle-auto-refresh')" />
 
     <div
       v-if="auditEvents.length || (!auditError)"
@@ -184,25 +182,14 @@
             </td>
             <td class="logs-mono logs-action-cell">{{ ev.action }}</td>
             <td class="logs-audit-target-cell">
-              <div v-if="resolveAuditServiceId(ev)" class="logs-audit-service">
-                <a
-                  class="logs-service-link logs-audit-service__link"
-                  :href="resolveServiceHref(router, resolveAuditServiceId(ev))"
-                  :title="auditServiceTooltip(ev)"
-                  data-testid="audit-service-link"
-                  @click="handleServiceLinkClick($event, resolveAuditServiceId(ev))"
-                >
-                  <span class="logs-service-link__name">{{ formatAuditServiceLabel(ev) }}</span>
-                </a>
-                <span
-                  v-if="isLegacyRuleAuditTarget(ev)"
-                  class="logs-audit-service__legacy logs-mono"
-                  :title="formatAuditTarget(ev)"
-                  data-testid="audit-legacy-target"
-                >
-                  {{ formatAuditTarget(ev) }}
-                </span>
-              </div>
+              <a
+                v-if="resolveAuditServiceId(ev)"
+                class="logs-service-link"
+                :href="resolveServiceHref(router, resolveAuditServiceId(ev))"
+                :title="auditServiceTooltip(ev)"
+                data-testid="audit-service-link"
+                @click="handleServiceLinkClick($event, resolveAuditServiceId(ev))"
+              >{{ formatAuditServiceLabel(ev) }}</a>
               <span v-else class="logs-mono">{{ formatAuditTarget(ev) }}</span>
             </td>
             <td class="logs-result" :data-tone="auditResultTone(ev.result)">
@@ -240,7 +227,8 @@ import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
 import LogPagination from './LogPagination.vue'
 import BaseButton from '../base/BaseButton.vue'
-import BaseMenu from '../base/BaseMenu.vue'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
+import LogSummary from './LogSummary.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
@@ -250,13 +238,13 @@ import { clearAuditEvents, fetchAuditEventsPage } from '../../api/access'
 import { useI18n } from '../../i18n'
 import {
   auditResultTone,
+  autoRefreshItems,
   formatAuditResultLabel,
   formatAuditTarget,
   formatLogTime,
   shortLogTime,
   shouldInspectRow,
   logTimeLabel,
-  isLegacyRuleAuditTarget,
   logFilterChip,
   navigateToService,
   resolveAuditServiceId,
@@ -273,10 +261,12 @@ const timeFilter = ref(null)
 const props = defineProps({
   serviceMap: { type: Object, default: () => new Map() },
   embedded: { type: Boolean, default: false },
+  // Auto-refresh state owned by the Logs page; empty when it is not offered.
+  autoRefresh: { type: String, default: '' },
   manageDrawer: { type: Boolean, default: true }
 })
 
-const emit = defineEmits(['inspect', 'poll-pause'])
+const emit = defineEmits(['inspect', 'poll-pause', 'toggle-auto-refresh'])
 
 let auditRequestSeq = 0
 
@@ -356,7 +346,7 @@ function formatAuditServiceLabel(ev) {
 
 function auditServiceTooltip(ev) {
   const label = formatAuditServiceLabel(ev)
-  return `${label} · ${t('logs.openServiceHint')}`
+  return [label, formatAuditTarget(ev), t('logs.openServiceHint')].join(' · ')
 }
 
 const localDrawerServiceLabel = computed(() => {
@@ -513,6 +503,22 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false, afterClear = fa
       auditLoading.value = false
     }
   }
+}
+
+const moreItems = computed(() => [
+  ...autoRefreshItems(t, props.autoRefresh),
+  {
+    id: 'clear',
+    label: t('logs.clearAuditBtn'),
+    icon: 'i-ph-trash',
+    danger: true,
+    disabled: auditLoading.value || auditClearing.value || !auditTotal.value
+  }
+])
+
+function selectMore(id) {
+  if (id === 'clear') openClearDialog()
+  else emit('toggle-auto-refresh')
 }
 
 function openClearDialog() {

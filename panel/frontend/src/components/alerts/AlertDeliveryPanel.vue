@@ -74,26 +74,8 @@
           />
         </div>
       </template>
-      <template #actions>
-        <BaseButton
-          variant="ghost"
-          class="delivery-refresh"
-          :loading="loading"
-          :disabled="clearing"
-          :aria-label="t('common.refresh')"
-          :title="t('common.refresh')"
-          data-testid="delivery-refresh-btn"
-          @click="$emit('refresh')"
-        >
-          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
-        </BaseButton>
-        <BaseMenu
-          variant="icon"
-          :aria-label="t('settings.alerts.historyActions')"
-          :items="[{ id: 'clear', label: t('settings.alerts.clearHistoryBtn'), danger: true, disabled: loading || clearing || sending || Boolean(retryingDeliveryId) || !total }]"
-          data-testid="delivery-menu"
-          @select="$emit('clear')"
-        />
+      <template #more>
+        <ListMoreMenu :items="moreItems" @select="$emit($event)" />
       </template>
     </FilterToolbar>
 
@@ -198,7 +180,6 @@
 import { computed, inject, ref } from 'vue'
 import { RouterLink, routerKey } from 'vue-router'
 import {
-  BaseMenu,
   BaseSegmented,
   BaseButton,
   BaseSelect,
@@ -206,6 +187,7 @@ import {
   FilterToolbar,
   SkeletonList
 } from '../base'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
 import ListPagination from '../common/ListPagination.vue'
 import { deliveryServiceLink } from '../service/detail/serviceContext.js'
 import {
@@ -272,6 +254,17 @@ const rows = computed(() => props.deliveries.map(item => {
 const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
 
+const moreItems = computed(() => [
+  { id: 'refresh', label: t('common.refresh'), icon: 'i-ph-arrow-clockwise', disabled: props.loading || props.clearing },
+  {
+    id: 'clear',
+    label: t('settings.alerts.clearHistoryBtn'),
+    icon: 'i-ph-trash',
+    danger: true,
+    disabled: props.loading || props.clearing || props.sending || Boolean(props.retryingDeliveryId) || !props.total
+  }
+])
+
 const statusFilterOptions = computed(() => [
   { value: '', label: t('common.allStatus') },
   { value: 'sent', label: t('common.succeeded') },
@@ -335,7 +328,6 @@ function changePage(page) {
   scroll-margin-top: 4.5rem;
 }
 
-.delivery-refresh { width: var(--control-height-md); padding-inline: 0; }
 .delivery-filter {
   min-width: 0;
   display: grid;
@@ -359,8 +351,6 @@ function changePage(page) {
   container: deliveries / inline-size;
   margin: 0;
   padding: 0;
-  background: var(--color-bg-surface);
-  border-radius: var(--radius-card);
   list-style: none;
   min-width: 0;
 }
@@ -372,8 +362,8 @@ function changePage(page) {
   grid-template-areas: "main meta state retry";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3-5) var(--space-5);
-  min-height: 4rem;
+  padding: var(--space-3) 0;
+  min-height: 3.5rem;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
@@ -381,10 +371,12 @@ function changePage(page) {
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.alert-delivery-row:first-child { border-radius: var(--radius-card) var(--radius-card) 0 0; }
-.alert-delivery-row:last-child { border-radius: 0 0 var(--radius-card) var(--radius-card); }
-.alert-delivery-row:hover { background: var(--color-bg-subtle); }
-.alert-delivery-row:only-child { border-radius: var(--radius-card); }
+.alert-delivery-row + .alert-delivery-row { border-top: 1px solid var(--color-border-subtle); }
+/* The fill bleeds past both ends so it never touches the text. */
+.alert-delivery-row:hover {
+  background: var(--color-bg-subtle);
+  box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
+}
 .delivery-state { grid-area: state; justify-self: end; color: var(--color-text-secondary); font-size: var(--text-xs); }
 .delivery-state[data-tone="danger"] { color: var(--color-danger-text); font-weight: var(--font-semibold); }
 .delivery-state[data-tone="warning"] { color: var(--color-warning-text); }
@@ -442,7 +434,7 @@ function changePage(page) {
   text-decoration: none;
 }
 .delivery-service:hover { color: var(--color-primary); text-decoration: underline; }
-.delivery-retry { grid-area: retry; justify-self: end; color: var(--color-primary); white-space: nowrap; }
+.delivery-retry { grid-area: retry; justify-self: end; margin-inline-end: calc(-1 * var(--space-2-5)); color: var(--color-primary); white-space: nowrap; }
 
 @container deliveries (width > 42rem) {
   .alert-delivery-row:not(.alert-delivery-row--failed) .delivery-state { grid-column: state-start / -1; }
@@ -454,7 +446,7 @@ function changePage(page) {
     grid-template-areas: "main state" "meta retry";
     align-items: start;
     gap: var(--space-1-5) var(--space-2);
-    padding: var(--space-3);
+    padding: var(--space-3) 0;
   }
   .delivery-state { line-height: 1.75; }
   .delivery-meta { font-size: var(--text-xs); gap: 2px; align-self: center; }

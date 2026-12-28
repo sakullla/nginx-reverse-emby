@@ -262,11 +262,25 @@ describe('SettingsTelegram', () => {
     expect(wrapper.find('[data-testid="telegram-bindings-drawer"]').exists()).toBe(true)
   })
 
+  it('keeps the enable switch under advanced settings unless the bot is disabled', async () => {
+    telegramApi.fetchTelegramBots.mockResolvedValue({ bots: [{ ...SAMPLE_BOT, enabled: false }] })
+    wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
+    await flushPromises()
+    await wrapper.get('[data-testid="telegram-create-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.tg-advanced').find('[data-testid="telegram-bot-enabled-switch"]').exists()).toBe(true)
+
+    await chooseBotAction(wrapper, 'edit')
+    await flushPromises()
+    expect(wrapper.get('.tg-advanced').find('[data-testid="telegram-bot-enabled-switch"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="telegram-bot-enabled-switch"] [role="switch"]').attributes('aria-checked')).toBe('false')
+  })
+
   it('rejects credentials in webhook URLs and invalid secrets before updating a bot', async () => {
     telegramApi.updateTelegramBot.mockResolvedValueOnce(SAMPLE_BOT)
     wrapper = mount(SettingsTelegram, { global: { stubs: uiStubs } })
     await flushPromises()
-    await wrapper.get('[data-testid="telegram-bot-edit-btn"]').trigger('click')
+    await chooseBotAction(wrapper, 'edit')
     await wrapper.get('[data-testid="telegram-mode-webhook"]').trigger('click')
     const base = wrapper.get('[data-testid="telegram-webhook-base-input"] input')
     const secret = wrapper.get('[data-testid="telegram-webhook-secret-input"] input')
@@ -363,7 +377,7 @@ describe('SettingsTelegram', () => {
     expect(telegramApi.syncTelegramBotCommands).toHaveBeenCalledWith('tgbot_1')
 
     // Edit: Vault badge visible, token input empty (never echoes plaintext)
-    await wrapper.get('[data-testid="telegram-bot-edit-btn"]').trigger('click')
+    await chooseBotAction(wrapper, 'edit')
     await flushPromises()
     expect(wrapper.find('[data-testid="telegram-drawer-vault-badge"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="telegram-bot-token-input"] input').element.value).toBe('')

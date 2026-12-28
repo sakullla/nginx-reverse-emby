@@ -22,7 +22,7 @@
           </label>
         </fieldset>
 
-        <div class="alert-name-row">
+        <div :class="{ 'alert-name-row': startedDisabled }">
           <BaseField v-slot="{ id, invalid, describedBy }" :label="t('settings.alerts.channelNameLabel')" :error="errors.name" required>
             <BaseInput
               :id="id"
@@ -34,26 +34,20 @@
               data-testid="channel-name-input"
             />
           </BaseField>
-          <BaseSwitch v-model="form.enabled" :label="t('settings.alerts.channelEnabled')" data-testid="channel-enabled-switch" />
+          <BaseSwitch v-if="startedDisabled" v-model="form.enabled" :label="t('settings.alerts.channelEnabled')" data-testid="channel-enabled-switch" />
         </div>
 
         <template v-if="form.type === 'webhook'">
           <div class="alert-stack alert-compact">
-            <div class="alert-label">
-              {{ t('settings.alerts.webhookPresetLabel') }}
-              <InfoTip
-                :label="t('settings.alerts.webhookPresetHintTitle')"
-                :content="t(`settings.alerts.webhookPresets.${form.webhook.preset}.hint`)"
-                data-testid="webhook-preset-hint"
-              />
-            </div>
-            <fieldset class="alert-choices alert-platforms" :aria-label="t('settings.alerts.webhookPresetLabel')">
+            <div class="alert-label">{{ t('settings.alerts.webhookPresetLabel') }}</div>
+            <fieldset class="alert-choices alert-platforms" :aria-label="t('settings.alerts.webhookPresetLabel')" :aria-describedby="presetHintId">
               <label v-for="preset in WEBHOOK_PRESETS" :key="preset" data-testid="webhook-preset-card" :data-preset="preset">
                 <input v-model="form.webhook.preset" type="radio" name="webhook-preset" :value="preset" />
                 <AlertChannelIcon :preset="preset" class="webhook-preset-card__icon" />
                 {{ webhookPresetLabel(preset, t) }}
               </label>
             </fieldset>
+            <FieldHint :id="presetHintId" :text="t(`settings.alerts.webhookPresets.${form.webhook.preset}.hint`)" data-testid="webhook-preset-hint" />
           </div>
 
           <BaseInput
@@ -192,27 +186,17 @@
               {{ t('settings.alerts.telegram.managedBotDisabledHint') }}
             </BaseCallout>
           </template>
-          <div v-else class="alert-pair">
-            <AlertSecretField
-              v-model="form.secrets.bot_token"
-              field="bot_token"
-              :label="t('settings.alerts.secretToken')"
-              :stored="hasStoredSecret('bot_token')"
-              :required="!hasStoredSecret('bot_token')"
-              :error="errors.botToken"
-              placeholder="123456:ABC-DEF…"
-              test-id="telegram-bot-token-input"
-            />
-            <BaseInput
-              v-model="form.telegram.api_base_url"
-              :label="t('settings.alerts.apiBaseUrlLabel')"
-              :error="errors.apiBase"
-              input-type="url"
-              mono
-              placeholder="https://api.telegram.org"
-              data-testid="telegram-api-base-input"
-            />
-          </div>
+          <AlertSecretField
+            v-else
+            v-model="form.secrets.bot_token"
+            field="bot_token"
+            :label="t('settings.alerts.secretToken')"
+            :stored="hasStoredSecret('bot_token')"
+            :required="!hasStoredSecret('bot_token')"
+            :error="errors.botToken"
+            placeholder="123456:ABC-DEF…"
+            test-id="telegram-bot-token-input"
+          />
 
           <AlertTelegramChat
             :model-value="form.telegram.chat_id"
@@ -265,8 +249,18 @@
                 v-if="managed"
                 v-model="form.telegram.inline_actions"
                 :label="t('settings.alerts.telegram.inlineActionsLabel')"
-                :description="t('settings.alerts.telegram.inlineActionsDesc')"
+                :hint="t('settings.alerts.telegram.inlineActionsDesc')"
                 data-testid="telegram-inline-actions-switch"
+              />
+              <BaseInput
+                v-else
+                v-model="form.telegram.api_base_url"
+                :label="t('settings.alerts.apiBaseUrlLabel')"
+                :error="errors.apiBase"
+                input-type="url"
+                mono
+                placeholder="https://api.telegram.org"
+                data-testid="telegram-api-base-input"
               />
             </div>
           </details>
@@ -357,25 +351,34 @@
             placeholder="Bark Device Key"
             test-id="bark-device-key-input"
           />
-          <BaseInput
-            v-model="form.bark.server_url"
-            :label="t('settings.alerts.barkServerUrlLabel')"
-            :error="errors.server"
-            input-type="url"
-            mono
-            placeholder="https://api.day.app"
-            data-testid="bark-server-url-input"
-          />
-          <div class="alert-pair">
-            <BaseInput v-model="form.bark.group" :label="t('settings.alerts.barkGroupLabel')" placeholder="NRE" data-testid="bark-group-input" />
-            <BaseInput v-model="form.bark.sound" :label="t('settings.alerts.barkSoundLabel')" placeholder="alarm" data-testid="bark-sound-input" />
-          </div>
+          <details ref="barkOptions" class="alert-more" :open="showBarkOptions" data-testid="bark-options">
+            <summary>
+              {{ t('settings.alerts.barkAdvanced') }}
+              <span class="i-ph-caret-down" aria-hidden="true"></span>
+            </summary>
+            <div class="alert-stack">
+              <BaseInput
+                v-model="form.bark.server_url"
+                :label="t('settings.alerts.barkServerUrlLabel')"
+                :error="errors.server"
+                input-type="url"
+                mono
+                placeholder="https://api.day.app"
+                data-testid="bark-server-url-input"
+              />
+              <div class="alert-pair">
+                <BaseInput v-model="form.bark.group" :label="t('settings.alerts.barkGroupLabel')" placeholder="NRE" data-testid="bark-group-input" />
+                <BaseInput v-model="form.bark.sound" :label="t('settings.alerts.barkSoundLabel')" placeholder="alarm" data-testid="bark-sound-input" />
+              </div>
+            </div>
+          </details>
         </template>
 
         <details ref="rules" class="alert-more alert-rules" :open="showRules" data-testid="alert-rules">
           <summary data-testid="alert-rules-toggle">
             <span class="alert-drawer-section__title">{{ t('settings.alerts.channelSectionEvents') }}</span>
             <small>
+              <template v-if="!form.enabled && !startedDisabled">{{ t('common.disabled') }} · </template>
               {{ form.receiveAllEvents ? t('settings.alerts.allEvents') : t('settings.alerts.eventCount', { count: form.events.length }) }}
               · {{ formatCooldown(form.cooldown_seconds, t) }}
             </small>
@@ -388,23 +391,24 @@
               data-testid="alert-receive-all-toggle"
               @update:model-value="toggleReceiveAllEvents"
             />
+            <BaseSwitch v-if="!startedDisabled" v-model="form.enabled" :label="t('settings.alerts.channelEnabled')" data-testid="channel-enabled-switch" />
           </div>
-          <div class="alert-between">
-            <div class="alert-label">
-              {{ t('settings.alerts.cooldownPresetsLabel') }}
-              <InfoTip :label="t('settings.alerts.cooldownPresetsLabel')" :content="t('settings.alerts.cooldownHint')" />
+          <div class="alert-stack alert-compact">
+            <div class="alert-between">
+              <div class="alert-label">{{ t('settings.alerts.cooldownPresetsLabel') }}</div>
+              <fieldset class="alert-choices alert-cooldown" :aria-label="t('settings.alerts.cooldownPresetsLabel')" :aria-describedby="cooldownHintId">
+                <label
+                  v-for="preset in cooldownPresets"
+                  :key="preset.value"
+                  :data-testid="preset.value === 'custom' ? 'cooldown-custom-btn' : 'cooldown-preset-btn'"
+                  :data-cooldown="preset.value"
+                >
+                  <input v-model="cooldownChoice" type="radio" name="cooldown" :value="preset.value" />
+                  {{ preset.label }}
+                </label>
+              </fieldset>
             </div>
-            <fieldset class="alert-choices alert-cooldown" :aria-label="t('settings.alerts.cooldownPresetsLabel')">
-              <label
-                v-for="preset in cooldownPresets"
-                :key="preset.value"
-                :data-testid="preset.value === 'custom' ? 'cooldown-custom-btn' : 'cooldown-preset-btn'"
-                :data-cooldown="preset.value"
-              >
-                <input v-model="cooldownChoice" type="radio" name="cooldown" :value="preset.value" />
-                {{ preset.label }}
-              </label>
-            </fieldset>
+            <FieldHint :id="cooldownHintId" :text="t('settings.alerts.cooldownHint')" />
           </div>
           <BaseInput
             v-if="form.customCooldownMode"
@@ -536,9 +540,9 @@ import {
   BaseSelect,
   BaseSwitch,
   ConfirmDialog,
-  FieldError,
-  InfoTip
+  FieldError
 } from '../base'
+import FieldHint from '../base/FieldHint.vue'
 import { focusInvalidField } from '../common/focusInvalidField'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import AlertSecretField from './AlertSecretField.vue'
@@ -556,6 +560,9 @@ import {
   validateChannelForm,
   webhookPresetLabel
 } from './alertModel'
+
+const DEFAULT_TELEGRAM_API = 'https://api.telegram.org'
+const DEFAULT_BARK_SERVER = 'https://api.day.app'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -575,6 +582,8 @@ const router = inject(routerKey, null)
 const manageBotsUrl = router?.resolve('/settings?tab=telegram').href || '/settings?tab=telegram'
 const eventErrorId = useId()
 const headerErrorId = useId()
+const presetHintId = useId()
+const cooldownHintId = useId()
 const formRef = ref(null)
 const advancedWebhook = ref(null)
 const rules = ref(null)
@@ -594,6 +603,11 @@ const headerError = computed(() => validation.value.header)
 const showWebhookOptions = ref(false)
 const showTelegramOptions = ref(false)
 const telegramOptions = ref(null)
+const showBarkOptions = ref(false)
+const barkOptions = ref(null)
+// New channels start enabled, so the switch waits under the notification
+// rules. A disabled channel shows its state next to the name.
+const startedDisabled = ref(false)
 let revision = 0
 let lastCustomCooldown = null
 let customEventsInitialized = false
@@ -697,11 +711,13 @@ watch(
       cloneSuffix: t('settings.alerts.cloneNameSuffix'),
       managedBots: props.managedBots
     }))
+    startedDisabled.value = !form.enabled
     customEventsInitialized = !form.receiveAllEvents
     showRules.value = customEventsInitialized || form.customCooldownMode
     showWebhookOptions.value = Boolean(form.webhook.method !== 'POST' || form.webhook.headers.length || hasStoredSecret('secret') || hasStoredSecret('bearer_token'))
     const tg = form.telegram
-    showTelegramOptions.value = Boolean(tg.message_thread_id) || tg.parse_mode !== 'html' || tg.disable_notification || tg.mute_low_severity || !tg.disable_web_page_preview || tg.inline_actions
+    showTelegramOptions.value = Boolean(tg.message_thread_id) || tg.parse_mode !== 'html' || tg.disable_notification || tg.mute_low_severity || !tg.disable_web_page_preview || tg.inline_actions || tg.api_base_url !== DEFAULT_TELEGRAM_API
+    showBarkOptions.value = form.bark.server_url !== DEFAULT_BARK_SERVER || form.bark.group !== 'NRE' || Boolean(form.bark.sound)
     markClean()
   },
   { immediate: true }
@@ -825,7 +841,8 @@ function validatedPayload(channelId = '') {
   const { error, payload } = buildChannelPayload(form, { channelId, t, storedSecrets: storedSecrets.value })
   if (error) {
     if (headerError.value && advancedWebhook.value) advancedWebhook.value.open = true
-    if (errors.value.thread && telegramOptions.value) telegramOptions.value.open = true
+    if ((errors.value.thread || errors.value.apiBase) && telegramOptions.value) telegramOptions.value.open = true
+    if (errors.value.server && barkOptions.value) barkOptions.value.open = true
     if ((errors.value.events || errors.value.cooldown) && rules.value) rules.value.open = true
     focusInvalidField(formRef.value)
     return null
@@ -904,11 +921,6 @@ async function handleDraftTest() {
 .alert-locked { color: var(--color-text-secondary); }
 .alert-locked > span { color: var(--color-primary); font-size: var(--text-lg); }
 .alert-label { font-size: var(--text-sm); font-weight: var(--font-medium); gap: var(--space-1); }
-.alert-label :deep(.info-tip__trigger) { opacity: 0.42; }
-.alert-label:hover :deep(.info-tip__trigger),
-.alert-label :deep(.info-tip__trigger:hover),
-.alert-label :deep(.info-tip__trigger:focus-visible),
-.alert-label :deep(.info-tip__trigger--open) { opacity: 1; }
 .alert-choices {
   display: flex;
   flex-wrap: wrap;
@@ -965,6 +977,7 @@ async function handleDraftTest() {
 .alert-more > .alert-stack { padding-top: var(--space-3); gap: var(--space-3); }
 .alert-rules > :not(summary) { margin-block-start: var(--space-3); }
 .alert-rules > .alert-stack { padding-top: 0; }
+.alert-rules > .alert-compact { gap: var(--space-1-5); }
 .alert-rules small {
   margin-inline-start: auto;
   color: var(--color-text-muted);

@@ -114,7 +114,7 @@ defineExpose({ apply })
   min-height: var(--control-height-md);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-control);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font: inherit;

@@ -172,7 +172,7 @@
             v-slot="field"
             data-field="rpm"
             :label="t('mcpCenter.grant.rpmLabel')"
-            :description="t('mcpCenter.grant.range', { max: maxRpm })"
+            :hint="t('mcpCenter.grant.range', { max: maxRpm })"
             :error="message('rpm')"
           >
             <BaseInput
@@ -192,7 +192,7 @@
             v-slot="field"
             data-field="diagnostics"
             :label="t('mcpCenter.grant.maxDiagLabel')"
-            :description="t('mcpCenter.grant.range', { max: maxDiagnostics })"
+            :hint="t('mcpCenter.grant.range', { max: maxDiagnostics })"
             :error="message('diagnostics')"
           >
             <BaseInput
@@ -651,7 +651,7 @@ async function save() {
   min-width: 0;
   min-height: var(--control-height-md);
   padding: var(--space-1-5) var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);

@@ -5,7 +5,7 @@
     </BaseCallout>
 
     <template v-else>
-      <SectionCard class="tg-workspace" data-testid="telegram-hero-card">
+      <SectionCard data-testid="telegram-hero-card">
         <div class="tg-header">
           <h2>{{ t('telegramCenter.hero.title') }}</h2>
           <BaseButton
@@ -606,7 +606,6 @@ onBeforeUnmount(() => {
   container: telegram / inline-size;
 }
 
-.tg-workspace { border: 0; box-shadow: none; }
 .tg-header,
 .tg-empty__actions,
 .tg-audit-toggle {
@@ -624,8 +623,7 @@ onBeforeUnmount(() => {
 
 .tg-header > [data-testid="telegram-refresh-btn"] { font-size: 1.1rem; }
 .tg-bot-list { padding: 0; margin: 0; list-style: none; }
-.tg-bot-list > :first-child { padding-top: var(--space-1); }
-.tg-bot-list > :last-child { padding-bottom: 0; }
+.tg-bot-list > * + * { border-top: 1px solid var(--color-border-subtle); }
 .tg-refresh-error { color: var(--color-danger-text); overflow-wrap: anywhere; }
 .tg-no-match { font-size: var(--text-sm); color: var(--color-text-muted); text-align: center; }
 

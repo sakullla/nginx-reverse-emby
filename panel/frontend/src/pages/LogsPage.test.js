@@ -90,8 +90,9 @@ async function filterControl(wrapper, selector) {
   return wrapper.get(selector)
 }
 
-// Node selection goes through NodePicker (server-side search).
+// Node selection goes through NodePicker (server-side search) in the filter panel.
 async function pickNode(wrapper, testId, id) {
+  await filterControl(wrapper, `[data-testid="${testId}"]`)
   const picker = wrapper.findAllComponents({ name: 'NodePicker' }).find((item) => item.attributes('data-testid') === testId)
   if (!picker) throw new Error(`NodePicker ${testId} not found`)
   picker.vm.$emit('update:modelValue', id)
@@ -113,11 +114,14 @@ async function selectBaseOption(wrapper, testId, value) {
   await flushPromises()
 }
 
-async function openAuditClearDialog(wrapper) {
-  await wrapper.get('[data-testid="audit-menu"] [aria-haspopup="menu"]').trigger('click')
-  await wrapper.get('[data-menu-item="clear"]').trigger('click')
+async function chooseMore(wrapper, id) {
+  await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+  await nextTick()
+  document.querySelector(`[data-testid="list-more-item-${id}"]`).click()
   await nextTick()
 }
+
+const openAuditClearDialog = wrapper => chooseMore(wrapper, 'clear')
 
 describe('LogsPage', () => {
   beforeEach(() => {
@@ -273,13 +277,11 @@ describe('LogsPage', () => {
     // One filtered services page (services through the selected node).
     expect(fetchServicesPageMock).toHaveBeenCalledTimes(1)
     expect(fetchServicesPageMock).toHaveBeenCalledWith(expect.objectContaining({ viaAgentId: 'local', pageSize: 100 }))
-    await wrapper.get('[data-testid="info-tip-trigger"]').trigger('click')
-    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('200')
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ limit: 200, service_id: '' }))
 
     const tableText = wrapper.get('[data-testid="access-logs-table"]').text()
     expect(tableText).toContain('media.example.com/play?token=[REDACTED]')
-    expect(tableText).toContain('http://127.0.0.1:8096')
+    expect(tableText).toContain('connection refused')
     expect(tableText).toContain('200')
     expect(tableText).toContain('Media Theater')
     expect(wrapper.get('[data-testid="access-service-link"]').attributes('title')).toContain('#12')
@@ -288,7 +290,8 @@ describe('LogsPage', () => {
     const metricsText = wrapper.get('[data-testid="logs-metrics-strip"]').text()
     expect(metricsText).toContain('2')
     expect(metricsText).toContain('1')
-    expect(metricsText).toContain('317 ms')
+    // The node whose records are listed stays in sight without opening filters.
+    expect(metricsText).toContain('Local Node')
 
     // Clicking the service link navigates to /services/12 without opening the detail drawer
     const serviceLinks = wrapper.findAll('[data-testid="access-service-link"]')
@@ -379,6 +382,23 @@ describe('LogsPage', () => {
     expect(wrapper.find('[data-testid="logs-agent-offline"]').text()).toContain('Edge Offline')
   })
 
+  it('opens the node choice from the current node name and keeps it out of the active filters', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="access-filter-agent"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="logs-current-node"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="access-filter-agent"]').exists()).toBe(true)
+    await pickNode(wrapper, 'access-filter-agent', 'edge-offline')
+    expect(wrapper.get('[data-testid="logs-current-node"]').text()).toBe('Edge Offline')
+    expect(wrapper.find('[data-testid="filter-toolbar-chips"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-current-node"]').exists()).toBe(false)
+  })
+
   it('passes RFC3339 since/until from quick time-range pills and custom inputs on access logs', async () => {
     const wrapper = trackMount()
     await flushPromises()
@@ -450,11 +470,9 @@ describe('LogsPage', () => {
     expect(auditLinks[1].text()).toContain('Minecraft Server (#5)')
     expect(auditLinks[2].attributes('href')).toBe('/services/12')
 
-    // Raw legacy target label is preserved for traceability
-    const legacyBadges = auditTable.findAll('[data-testid="audit-legacy-target"]')
-    expect(legacyBadges).toHaveLength(2)
-    expect(legacyBadges[0].text()).toContain('http_rule:local:12')
-    expect(legacyBadges[1].text()).toContain('l4_rule:local:5')
+    // The raw legacy target stays available for traceability
+    expect(auditLinks[0].attributes('title')).toContain('http_rule:local:12')
+    expect(auditLinks[1].attributes('title')).toContain('l4_rule:local:5')
 
     // Clicking an audit service link navigates without opening drawer
     await auditLinks[1].trigger('click')
@@ -640,12 +658,12 @@ describe('LogsPage', () => {
 
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(1)
 
-    const toggle = wrapper.get('[data-testid="logs-auto-refresh-toggle"]')
-    expect(toggle.attributes('aria-pressed')).toBe('false')
-
-    await toggle.trigger('click')
+    // Off by default: offered in the "More" menu, nothing on the page.
+    expect(wrapper.find('[data-testid="logs-auto-refresh-toggle"]').exists()).toBe(false)
+    await chooseMore(wrapper, 'auto-refresh')
     await flushPromises()
-    expect(toggle.attributes('aria-pressed')).toBe('true')
+    const toggle = wrapper.get('[data-testid="logs-auto-refresh-toggle"]')
+    expect(toggle.attributes('data-state')).toBe('on')
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(2)
 
     await vi.advanceTimersByTimeAsync(5000)
@@ -660,7 +678,7 @@ describe('LogsPage', () => {
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(4)
-    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(toggle.attributes('data-state')).toBe('paused')
     expect(toggle.text()).toContain('暂停')
 
     // Advancing further should not poll while paused
@@ -683,7 +701,7 @@ describe('LogsPage', () => {
     vi.useFakeTimers()
     const wrapper = trackMount()
     await flushPromises()
-    await wrapper.get('[data-testid="logs-auto-refresh-toggle"]').trigger('click')
+    await chooseMore(wrapper, 'auto-refresh')
     await flushPromises()
     await wrapper.get('[data-testid="access-log-row"]').trigger('click')
     await vi.advanceTimersByTimeAsync(10000)
@@ -1170,14 +1188,22 @@ describe('LogsPage', () => {
     const wrapper = trackMount()
     await flushPromises()
     const row = wrapper.get('[data-testid="access-log-row"]')
-    for (const value of ['203.0.113.10', 'HTTPS', 'Media Theater', 'GET', 'media.example.com/play?token=[REDACTED]', 'http://127.0.0.1:8096', '200', '14 ms']) {
+    for (const value of ['Media Theater', 'GET', 'media.example.com/play?token=[REDACTED]', '200', '14 ms']) {
       expect(row.text()).toContain(value)
     }
+    // Client, protocol and upstream are one click away and still searchable.
+    for (const value of ['203.0.113.10', 'HTTPS', 'http://127.0.0.1:8096']) {
+      expect(row.text()).not.toContain(value)
+    }
+    expect(wrapper.get('[data-testid="filter-toolbar-search"]').attributes('placeholder')).toContain('IP')
 
     await row.trigger('click')
     await nextTick()
     const fields = document.querySelector('[data-testid="log-detail-fields"]').textContent
     expect(fields).toContain('Media Theater (#12)')
+    expect(fields).toContain('203.0.113.10')
+    expect(fields).toContain('http://127.0.0.1:8096')
+    expect(document.querySelector('[data-testid="log-detail-drawer"]').textContent).toContain('HTTPS')
     expect(fields).toContain('128 B')
     expect(fields).toContain('4.0 KB')
   })

@@ -13,7 +13,6 @@
         @click="activeTab = 'export'"
         @keydown="handleTabKeydown"
       >
-        <span class="i-ph-download-simple" aria-hidden="true"></span>
         {{ t('settings.backup.tabExport') }}
       </button>
       <button
@@ -28,7 +27,6 @@
         @click="activeTab = 'import'"
         @keydown="handleTabKeydown"
       >
-        <span class="i-ph-upload-simple" aria-hidden="true"></span>
         {{ t('settings.backup.tabImport') }}
       </button>
     </div>

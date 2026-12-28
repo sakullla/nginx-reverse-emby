@@ -161,7 +161,7 @@ const groupedTabs = computed(() => {
 
   .settings-nav__picker :deep(.base-select__trigger) {
     background: var(--color-bg-surface);
-    border: 1px solid var(--color-border-default);
+    border: 1px solid var(--color-border-control);
     box-shadow: none;
     font-weight: var(--font-medium);
   }

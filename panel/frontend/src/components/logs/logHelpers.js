@@ -54,6 +54,12 @@ export function logTimeOptions(t) {
   ]
 }
 
+/** The auto-refresh entry of the panels' "More" menu; none without a state. */
+export function autoRefreshItems(t, state, disabled = false) {
+  if (!state) return []
+  return [{ id: 'auto-refresh', label: t('logs.startRefresh'), checked: state === 'on', disabled }]
+}
+
 export function logTimeLabel(t, filter) {
   if (filter.timeRange !== 'custom') {
     return logTimeOptions(t).find(item => item.value === filter.timeRange)?.label || ''

@@ -428,12 +428,8 @@ onBeforeUnmount(() => {
 }
 .mcp-empty { padding-block: var(--space-4); }
 .mcp-error { color: var(--color-danger-text); }
-.mcp-center :deep(.base-tabs--page) {
-  background: var(--color-bg-surface);
-  border-color: var(--color-border-subtle);
-}
-
 .mcp-panel { min-width: 0; }
+.mcp-clients > * + * { border-top: 1px solid var(--color-border-subtle); }
 .mcp-clients + .btn { margin-top: var(--space-4); padding-inline: 0; color: var(--color-text-secondary); }
 .mcp-panel :deep(:is(button, input, summary, [tabindex])) { scroll-margin-block: 3.5rem 1rem; }
 .mcp-hero + :not(.mcp-clients) { margin-top: var(--space-3); }

@@ -19,6 +19,18 @@
       @clear-all="resetAccessFilters"
     >
       <template #filters="{ close }">
+        <div v-if="showAgentSelector && useNodePicker" class="logs-filter-field">
+          <span class="logs-field__label">{{ t('logs.agentLabel') }}</span>
+          <NodePicker
+            kind="logs_node"
+            :model-value="currentAgentId"
+            :aria-label="t('logs.agentLabel')"
+            :placeholder="t('logs.pickNode')"
+            :clearable="false"
+            data-testid="access-filter-agent"
+            @update:model-value="handleAgentChange"
+          />
+        </div>
         <div v-if="!lockedServiceId" class="logs-filter-field">
           <span class="logs-field__label">{{ t('logs.protocolLabel') }}</span>
           <BaseSelect
@@ -63,22 +75,9 @@
       </template>
 
       <template #actions>
-        <div v-if="showAgentSelector" class="logs-agent-select">
-          <NodePicker
-            v-if="useNodePicker"
-            class="logs-agent-select__picker"
-            kind="logs_node"
-            :model-value="currentAgentId"
-            :aria-label="t('logs.agentLabel')"
-            :placeholder="t('logs.pickNode')"
-            :clearable="false"
-            :disabled="lockAgent"
-            data-testid="access-filter-agent"
-            @update:model-value="handleAgentChange"
-          />
-          <!-- A service's own nodes (Service detail): a short, fixed list. -->
+        <!-- A service's own nodes (Service detail): a short, fixed list. -->
+        <div v-if="showAgentSelector && !useNodePicker" class="logs-agent-select">
           <BaseSelect
-            v-else
             :model-value="currentAgentId"
             :options="serviceNodeOptions"
             :aria-label="t('logs.agentLabel')"
@@ -101,6 +100,9 @@
         >
           <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
+      </template>
+      <template #more>
+        <ListMoreMenu :items="moreItems" @select="selectMore" />
       </template>
     </FilterToolbar>
 
@@ -154,8 +156,14 @@
       <strong>{{ t('logs.accessDisabledTitle') }}</strong>{{ t('logs.accessDisabledDesc') }}
     </BaseCallout>
 
-    <div v-if="filteredAccessEntries.length" class="logs-metrics" data-testid="logs-metrics-strip">
-      <span>{{ t('ui.pagination.count', { count: filteredAccessEntries.length }) }}</span>
+    <LogSummary
+      :show-node="showAgentSelector && useNodePicker"
+      :node="detailAgentName"
+      :total="filteredAccessEntries.length"
+      :auto-refresh="autoRefresh"
+      @pick-node="toolbar?.open()"
+      @toggle-auto-refresh="emit('toggle-auto-refresh')"
+    >
       <button
         v-if="accessErrorCount && accessFilter.statusClass !== 'errors'"
         type="button"
@@ -164,11 +172,10 @@
         :title="t('logs.statusErrorsOnly')"
         @click="selectAccessStatus('errors')"
       >{{ t('logs.errorCount', { count: accessErrorCount }) }}</button>
-      <span v-if="accessAvgLatencyLabel">{{ t('logs.average', { duration: accessAvgLatencyLabel }) }}</span>
-    </div>
-    <p v-if="accessTruncated" class="logs-window-hint" data-testid="access-window-hint">
-      {{ t('logs.truncatedHint', { count: accessEntries.length }) }}
-    </p>
+      <template v-if="accessTruncated" #hint>
+        <span data-testid="access-window-hint">{{ t('logs.truncatedHint', { count: accessEntries.length }) }}</span>
+      </template>
+    </LogSummary>
 
     <div
       v-if="filteredAccessEntries.length || (!effectiveAccessError && !accessOfflineNotice && accessLogEnabled)"
@@ -186,9 +193,9 @@
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">{{ t('logs.colTimeClient') }}</th>
+            <th scope="col">{{ t('logs.colTime') }}</th>
             <th v-if="!lockedServiceId" scope="col">{{ t('logs.serviceFilterLabel') }}</th>
-            <th scope="col">{{ t('logs.colRequestTarget') }}</th>
+            <th scope="col">{{ t('logs.colRequest') }}</th>
             <th scope="col">{{ t('logs.statusLabel') }}</th>
             <th scope="col">{{ t('logs.colDuration') }}</th>
           </tr>
@@ -229,11 +236,10 @@
             @keydown.enter="inspectRow($event, entry)"
             @keydown.space="inspectRow($event, entry)"
           >
-            <td class="logs-time-stack">
-              <time class="logs-time-cell" :datetime="entry.timestamp" :title="formatLogTime(entry.timestamp, locale)">
+            <td class="logs-time-cell">
+              <time :datetime="entry.timestamp" :title="formatLogTime(entry.timestamp, locale)">
                 {{ shortLogTime(entry.timestamp) }}
               </time>
-              <span class="logs-client logs-mono" :title="entry.client_ip">{{ entry.client_ip || '—' }}</span>
             </td>
             <td v-if="!lockedServiceId" class="logs-service-cell">
               <a
@@ -244,19 +250,13 @@
                 data-testid="access-service-link"
                 @click="handleServiceLinkClick($event, getEntryServiceId(entry))"
               >{{ resolveServiceName(entry) || t('logs.serviceUnknown', { id: getEntryServiceId(entry) }) }}</a>
-              <span v-else>—</span>
-              <span v-if="entry.protocol" class="logs-protocol">{{ entry.protocol.toUpperCase() }}</span>
+              <span v-else class="visually-hidden">{{ t('logs.noService') }}</span>
             </td>
             <td class="logs-target">
               <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)">
                 <span v-if="entry.method" class="logs-method">{{ entry.method }}</span>
                 {{ formatAccessTarget(entry) }}
               </div>
-              <div
-                v-if="entry.upstream && (entry.host || entry.path)"
-                class="logs-mono logs-target__upstream logs-ellipsis"
-                :title="entry.upstream"
-              >→ {{ entry.upstream }}</div>
               <div v-if="entry.error" class="logs-target__err" :title="entry.error">{{ entry.error }}</div>
             </td>
             <td class="logs-result logs-mono" :data-tone="accessStatusTone(entry)">
@@ -301,6 +301,8 @@ import LogPagination from './LogPagination.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import ListMoreMenu from '../common/ListMoreMenu.vue'
+import LogSummary from './LogSummary.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
@@ -309,6 +311,7 @@ import * as logsApi from '../../api/logs'
 import { useI18n } from '../../i18n'
 import {
   accessStatusTone,
+  autoRefreshItems,
   buildServiceLookupMap,
   formatAccessTarget,
   formatLogTime,
@@ -362,6 +365,8 @@ const props = defineProps({
   // Embedded presentation (drops outer card chrome for tab containers).
   embedded: { type: Boolean, default: false },
   hideServiceFilter: { type: Boolean, default: false },
+  // Auto-refresh state owned by the Logs page; empty when it is not offered.
+  autoRefresh: { type: String, default: '' },
   // When true, manages its own LogDetailDrawer; LogsPage passes false to share one drawer.
   manageDrawer: { type: Boolean, default: true },
   // Allow parent to pass an initial service_id filter (e.g. from URL query).
@@ -369,7 +374,7 @@ const props = defineProps({
   initialServiceId: { type: [String, Number], default: '' }
 })
 
-const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'poll-pause'])
+const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'poll-pause', 'toggle-auto-refresh'])
 
 // Monotonic request guard
 let accessRequestSeq = 0
@@ -569,16 +574,6 @@ const pagedAccessEntries = computed(() => {
 
 const accessErrorCount = computed(() => filteredAccessEntries.value.filter(isAccessErrorEntry).length)
 
-const accessAvgLatencyLabel = computed(() => {
-  const durations = filteredAccessEntries.value
-    .filter(e => e?.duration_ms != null)
-    .map(e => Number(e.duration_ms))
-    .filter((n) => Number.isFinite(n) && n >= 0)
-  if (!durations.length) return ''
-  const avg = Math.round(durations.reduce((acc, n) => acc + n, 0) / durations.length)
-  return `${avg} ms`
-})
-
 // Service name resolution & dropdown options
 function resolveServiceRecord(entry) {
   const id = getEntryServiceId(entry)
@@ -653,6 +648,12 @@ const localDrawerServiceLabel = computed(() => {
 })
 
 // Actions & Event handlers
+const moreItems = computed(() => autoRefreshItems(t, props.autoRefresh, !currentAgentId.value))
+
+function selectMore() {
+  emit('toggle-auto-refresh')
+}
+
 function handleServiceLinkClick(event, serviceId) {
   navigateToService(router, event, serviceId)
 }

@@ -294,12 +294,13 @@ describe('SettingsPage', () => {
 
     expect(wrapper.findAll('[data-testid="alert-channel-card"]')).toHaveLength(1)
     const channel = wrapper.get('[data-testid="alert-channel-card"]')
-    expect(channel.text()).toContain('hooks.example.com')
+    expect(wrapper.get('[data-testid="alert-edit-btn"]').attributes('title')).toContain('hooks.example.com')
     expect(channel.html()).not.toContain('/alerts')
     expect(channel.html()).not.toContain('secret')
     expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(false)
 
-    await wrapper.find('[data-testid="alert-test-btn"]').trigger('click')
+    await wrapper.get('[data-testid="alert-channel-menu"] button').trigger('click')
+    await wrapper.get('[data-menu-item="test"]').trigger('click')
     await flushPromises()
 
     expect(alertsApi.testAlertChannel).toHaveBeenCalledWith('alch_1')
@@ -695,8 +696,8 @@ describe('SettingsPage', () => {
 
     // Clear history opens ConfirmDialog and executes clearAlertDeliveries
     alertsApi.fetchAlertDeliveries.mockResolvedValueOnce([])
-    await wrapper.get('[data-testid="delivery-menu"] button').trigger('click')
-    await wrapper.get('[data-menu-item="clear"]').trigger('click')
+    await wrapper.get('[data-testid="list-more-trigger"]').trigger('click')
+    document.querySelector('[data-testid="list-more-item-clear"]').click()
     await flushPromises()
     const confirmDialog = wrapper.get('[data-test="clear-deliveries-confirm"]')
     await confirmDialog.get('[data-test="confirm-dialog-confirm"]').trigger('click')
@@ -932,8 +933,10 @@ describe('SettingsPage', () => {
     const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="alert-channel-card"]').text()).toContain('飞书')
+    expect(wrapper.get('[data-testid="alert-edit-btn"]').attributes('title')).toContain('飞书')
+    // A failed delivery names itself and leads to the reason without a menu.
     expect(wrapper.get('[data-testid="alert-channel-health"]').text()).toContain('失败')
+    expect(wrapper.get('[data-testid="alert-channel-health"]').text()).toContain('查看原因')
 
     // Focus view switcher toggles sections
     await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
@@ -996,8 +999,11 @@ describe('SettingsPage', () => {
     // All 7 webhook presets rendered
     expect(wrapper.findAll('[data-testid="webhook-preset-card"]')).toHaveLength(7)
     await wrapper.get('[data-testid="webhook-preset-card"][data-preset="dingtalk"] input').setValue()
-    await wrapper.get('[data-testid="webhook-preset-hint"] button').trigger('click')
-    expect(wrapper.get('[data-testid="webhook-preset-hint"]').text()).toContain('钉钉')
+    const presetHint = wrapper.get('[data-testid="webhook-preset-hint"]')
+    expect(presetHint.text()).toContain('钉钉')
+    expect(presetHint.element.style.display).toBe('none')
+    await wrapper.get('[data-testid="webhook-preset-card"][data-preset="dingtalk"] input').trigger('focusin')
+    expect(presetHint.element.style.display).toBe('')
 
     // Add forbidden Authorization header -> blocked with validation error
     await wrapper.get('[data-testid="webhook-header-add-btn"]').trigger('click')
@@ -1523,7 +1529,7 @@ describe('SettingsPage', () => {
       .findAll('[data-testid="alert-channel-card"] .alert-channel-card__icon span')
       .map((el) => el.attributes('class'))
     expect(cardIcons).toEqual([
-      'i-ph-webhooks-logo',
+      'i-ph-chats-circle',
       'i-ph-paper-plane-tilt',
       'i-ph-envelope-simple',
       'i-ph-bell-ringing'
@@ -1601,7 +1607,7 @@ describe('SettingsPage', () => {
     const wrapper = mount(SettingsAlerts, { global: { stubs: alertsStubs } })
     await flushPromises()
 
-    const destination = wrapper.get('[data-testid="alert-channel-card"]').text()
+    const destination = wrapper.get('[data-testid="alert-edit-btn"]').attributes('title')
     expect(destination).toContain('Ops Primary Bot')
     expect(destination).toContain('#42')
 

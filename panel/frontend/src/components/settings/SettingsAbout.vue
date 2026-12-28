@@ -60,16 +60,13 @@
         <span class="project-link__icon" aria-hidden="true"><span :class="link.icon"></span></span>
         {{ t('settings.about.' + link.key + 'Link') }}
       </a>
-    </nav>
-
-    <template #footer>
-      <div class="about-onboarding" data-testid="about-onboarding">
-        <BaseButton variant="ghost" data-testid="reopen-onboarding" @click="reopenOnboarding">
-          <span class="i-ph-rocket-launch" aria-hidden="true"></span>
+      <span data-testid="about-onboarding">
+        <button type="button" class="project-link" data-testid="reopen-onboarding" @click="reopenOnboarding">
+          <span class="project-link__icon" aria-hidden="true"><span class="i-ph-rocket-launch"></span></span>
           {{ t('settings.about.reopenOnboarding') }}
-        </BaseButton>
-      </div>
-    </template>
+        </button>
+      </span>
+    </nav>
   </SectionCard>
 </template>
 
@@ -77,7 +74,7 @@
 import { computed, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useRouter } from 'vue-router'
-import { BaseButton, CopyField, ErrorState, SectionCard, StatusPill } from '../base'
+import { CopyField, ErrorState, SectionCard, StatusPill } from '../base'
 import BrandMark from '../base/BrandMark.vue'
 import { useSystemInfo } from '../../hooks/useSystemInfo'
 import { reopenOnboardingChecklist } from '../dashboard/onboardingState'
@@ -209,6 +206,11 @@ function uptime(startedAt) {
 .project-link {
   gap: var(--space-1-5);
   min-height: 2.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
   color: var(--color-primary);
   font-size: var(--text-sm);
   text-decoration: none;
@@ -216,7 +218,6 @@ function uptime(startedAt) {
 
 .project-link:hover { text-decoration: underline; }
 .project-link__icon { display: flex; font-size: 1rem; }
-.about-onboarding { margin-inline-end: auto; margin-inline-start: calc(-1 * var(--space-2)); }
 
 @container about (max-width: 460px) {
   .project-links { column-gap: var(--space-3); }

@@ -272,6 +272,7 @@ function submitSearch() {
   cursor: pointer;
 }
 
+.tg-audit__row + .tg-audit__row { border-top: 1px solid var(--color-border-subtle); }
 .tg-audit__row summary::-webkit-details-marker { display: none; }
 .tg-audit__row summary > :last-child { color: var(--color-text-muted); }
 .tg-audit__row[open] summary > :last-child { transform: rotate(180deg); }
