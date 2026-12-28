@@ -11,6 +11,14 @@
         data-testid="cert-retry"
         @click.stop="$emit('retry')"
       >{{ t('infra.common.retry') }}</button>
+      <button
+        v-if="row.needsReplacement && !readonly"
+        type="button"
+        class="cert-problem__action"
+        :aria-label="`${t('infra.certs.actionReplace')} · ${row.cert.domain || row.cert.id}`"
+        data-testid="cert-replace"
+        @click.stop="$emit('replace')"
+      >{{ t('infra.certs.actionReplace') }}</button>
       <CopyButton
         v-if="row.cert.last_error"
         class="cert-problem__copy"
@@ -26,13 +34,14 @@
 import CopyButton from '../common/CopyButton.vue'
 import { useI18n } from '../../i18n'
 
-// Why a certificate could not be issued, with the retry next to the reason.
+// What is wrong with a certificate, with the next step beside it: retry the
+// issuance, or replace an uploaded certificate.
 defineProps({
   row: { type: Object, required: true },
   // Bulk selection: the reason stays, the row action does not.
   readonly: { type: Boolean, default: false }
 })
-defineEmits(['retry'])
+defineEmits(['retry', 'replace'])
 const { t } = useI18n()
 </script>
 
@@ -77,6 +86,6 @@ const { t } = useI18n()
 .cert-problem__action:focus-visible { outline: none; border-radius: var(--radius-xs); box-shadow: var(--shadow-focus); }
 
 @media (pointer: coarse) {
-  .cert-problem__action { min-height: 2.25rem; padding-inline: var(--space-1); }
+  .cert-problem__action { min-height: 2.25rem; padding-inline: var(--space-1); margin-inline: calc(var(--space-1) * -1); }
 }
 </style>

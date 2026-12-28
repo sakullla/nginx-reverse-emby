@@ -238,6 +238,14 @@ describe('SettingsNetworkEgress', () => {
     expect(refsBlock.text()).not.toContain('Other App')
     expect(refsBlock.find('a').attributes('href')).toBe('/services/21')
 
+    // Collapsing removes the button that has the focus; the row menu gets it.
+    document.body.appendChild(wrapper.element)
+    refsBlock.get('.settings-egress__hide').element.focus()
+    await refsBlock.get('.settings-egress__hide').trigger('click')
+    expect(wrapper.find('[data-testid="egress-service-refs"]').exists()).toBe(false)
+    expect(document.activeElement?.closest('[data-testid="egress-card"]')?.textContent).toContain(wrapper.get('[data-testid="egress-card"]').text().slice(0, 4))
+    expect(document.activeElement?.classList.contains('base-action-menu__trigger')).toBe(true)
+
     await chooseRowAction(wrapper, 'delete')
     document.body.querySelector('.delete-dialog__btn--confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flushPromises()

@@ -103,7 +103,7 @@
               <ServiceRefLinks v-if="services.length" :services="services" :max-visible="6" compact />
               <!-- No reference list on the row: one filtered /services page on demand. -->
               <LazyServiceRefsBody v-else :egress-profile-id="profile.id" :max-visible="6" />
-              <button type="button" class="settings-egress__hide" @click="openServices = null">{{ t('infra.common.hideReferences') }}</button>
+              <button type="button" class="settings-egress__hide" @click="hideServices">{{ t('infra.common.hideReferences') }}</button>
             </div>
           </template>
           <template #status>
@@ -254,6 +254,13 @@ const rowMenuItems = computed(() => [
   { id: 'services', label: t('infra.common.viewServices') },
   { id: 'delete', label: t('infra.common.delete'), tone: 'danger' }
 ])
+
+// The button goes away with the block it closes; the row menu that opened the
+// block takes the focus back.
+function hideServices(event) {
+  event.currentTarget.closest('[data-testid="egress-card"]')?.querySelector('.base-action-menu__trigger')?.focus()
+  openServices.value = null
+}
 
 function onRowMenu(profile, item) {
   if (item?.id === 'edit') startEdit(profile)

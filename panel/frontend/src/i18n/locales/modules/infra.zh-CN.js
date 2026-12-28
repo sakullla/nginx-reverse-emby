@@ -108,6 +108,7 @@ export default {
       bulkIssuePartialTitle: '批量签发/续期未全部成功',
       bulkDeleteVerb: '删除',
       actionIssue: '签发',
+      actionReplace: '更新证书',
       actionEdit: '编辑',
       actionDelete: '删除',
       filterEnabled: '启用状态',

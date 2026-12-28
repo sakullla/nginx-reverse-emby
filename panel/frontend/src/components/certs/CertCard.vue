@@ -37,7 +37,7 @@
       <AgentBadge v-if="!agent" class="cert-card__agent" :item="cert" plain />
     </div>
 
-    <CertProblem v-if="row.problem" :row="row" :readonly="selectable" @retry="$emit('issue', cert)" />
+    <CertProblem v-if="row.problem" :row="row" :readonly="selectable" @retry="$emit('issue', cert)" @replace="$emit('edit', cert)" />
 
     <dl
       v-if="row.showUsage"

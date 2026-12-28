@@ -47,57 +47,72 @@ const hintRef = ref(null)
 const focused = ref(false)
 const visible = computed(() => props.show || focused.value)
 
+// Showing or hiding the hint moves everything below it, and a centred dialog
+// moves as a whole. While a press is under way that would pull the control out
+// from under the pointer and lose the click, so changes wait until the press
+// has settled. On touch the focus only moves after pointerup, just before the
+// click, which is why pointerup alone does not end a press.
+const CLICK_GRACE_MS = 350
+
 let field = null
-let pressed = false
-let hideTimer = null
+let pressing = false
+let settleTimer = null
 
 function onFocusIn() {
-  clearTimeout(hideTimer)
-  if (focused.value) return
-  focused.value = true
-  document.addEventListener('pointerdown', onPointerDown, true)
-  document.addEventListener('pointerup', onPointerEnd, true)
-  document.addEventListener('pointercancel', onPointerEnd, true)
+  if (!pressing) focused.value = true
 }
 
 function onFocusOut(event) {
   if (event.relatedTarget && field.contains(event.relatedTarget)) return
-  // Hiding moves everything below the field. While the mouse is down that
-  // would pull the button out from under the pointer and lose the click.
-  if (!pressed) hide()
+  if (!pressing) focused.value = false
 }
 
 function onPointerDown() {
-  pressed = true
+  clearTimeout(settleTimer)
+  if (pressing) return
+  pressing = true
+  document.addEventListener('pointerup', onPointerUp, true)
+  document.addEventListener('pointercancel', onPressEnd, true)
+  document.addEventListener('click', onPressEnd, true)
 }
 
-function onPointerEnd() {
-  pressed = false
-  clearTimeout(hideTimer)
-  // After the click that belongs to this press.
-  hideTimer = setTimeout(() => {
-    if (!field?.contains(document.activeElement)) hide()
-  })
+function onPointerUp() {
+  // No click follows when the pointer was released elsewhere.
+  settleAfter(CLICK_GRACE_MS)
 }
 
-function hide() {
-  clearTimeout(hideTimer)
-  pressed = false
-  focused.value = false
-  document.removeEventListener('pointerdown', onPointerDown, true)
-  document.removeEventListener('pointerup', onPointerEnd, true)
-  document.removeEventListener('pointercancel', onPointerEnd, true)
+function onPressEnd() {
+  // After the handlers of this click.
+  settleAfter(0)
+}
+
+function settleAfter(delay) {
+  clearTimeout(settleTimer)
+  settleTimer = setTimeout(() => {
+    endPress()
+    focused.value = Boolean(field?.contains(document.activeElement))
+  }, delay)
+}
+
+function endPress() {
+  clearTimeout(settleTimer)
+  pressing = false
+  document.removeEventListener('pointerup', onPointerUp, true)
+  document.removeEventListener('pointercancel', onPressEnd, true)
+  document.removeEventListener('click', onPressEnd, true)
 }
 
 onMounted(() => {
   field = hintRef.value?.parentElement
   field?.addEventListener('focusin', onFocusIn)
   field?.addEventListener('focusout', onFocusOut)
-  if (field?.contains(document.activeElement)) onFocusIn()
+  document.addEventListener('pointerdown', onPointerDown, true)
+  if (field?.contains(document.activeElement)) focused.value = true
 })
 
 onBeforeUnmount(() => {
-  hide()
+  endPress()
+  document.removeEventListener('pointerdown', onPointerDown, true)
   field?.removeEventListener('focusin', onFocusIn)
   field?.removeEventListener('focusout', onFocusOut)
 })

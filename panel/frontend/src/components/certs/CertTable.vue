@@ -54,7 +54,7 @@
       </template>
       <template v-if="!agent || row.problem" #subtitle>
         <span v-if="!agent" class="cert-list__sub"><AgentBadge :item="row.cert" plain /></span>
-        <CertProblem v-if="row.problem" :row="row" :readonly="selectable" data-testid="cert-row-problem" @retry="$emit('issue', row.cert)" />
+        <CertProblem v-if="row.problem" :row="row" :readonly="selectable" data-testid="cert-row-problem" @retry="$emit('issue', row.cert)" @replace="$emit('edit', row.cert)" />
       </template>
 
       <template #status>

@@ -81,6 +81,57 @@ describe('FieldHint', () => {
     expect(hint().isVisible()).toBe(true)
   })
 
+  it('waits for the click before it opens, so the first press on a control lands', async () => {
+    const input = wrapper.get('input').element
+    pointer('pointerdown', input)
+    input.focus()
+    await nextTick()
+    expect(hint().isVisible()).toBe(false)
+    pointer('pointerup', input)
+    pointer('click', input)
+    await nextTick()
+    expect(hint().isVisible()).toBe(false)
+    vi.advanceTimersByTime(0)
+    await nextTick()
+    expect(hint().isVisible()).toBe(true)
+  })
+
+  it('does not move the page between pointerup and click on touch, where focus moves late', async () => {
+    const input = wrapper.get('input').element
+    const save = wrapper.get('.save').element
+    pointer('pointerdown', input)
+    pointer('pointerup', input)
+    vi.advanceTimersByTime(50)
+    input.focus()
+    await nextTick()
+    expect(hint().isVisible()).toBe(false)
+    pointer('click', input)
+    vi.advanceTimersByTime(0)
+    await nextTick()
+    expect(hint().isVisible()).toBe(true)
+
+    pointer('pointerdown', save)
+    pointer('pointerup', save)
+    vi.advanceTimersByTime(50)
+    save.focus()
+    await nextTick()
+    expect(hint().isVisible()).toBe(true)
+    pointer('click', save)
+    vi.advanceTimersByTime(0)
+    await nextTick()
+    expect(hint().isVisible()).toBe(false)
+  })
+
+  it('still opens when a press ends without a click', async () => {
+    const input = wrapper.get('input').element
+    pointer('pointerdown', input)
+    input.focus()
+    pointer('pointerup', document.body)
+    vi.runAllTimers()
+    await nextTick()
+    expect(hint().isVisible()).toBe(true)
+  })
+
   it('removes its document listeners with the field', async () => {
     const remove = vi.spyOn(document, 'removeEventListener')
     wrapper.get('input').element.focus()

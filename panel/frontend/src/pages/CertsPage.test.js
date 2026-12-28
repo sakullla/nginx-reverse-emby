@@ -872,6 +872,30 @@ describe('CertTable compact rows', () => {
     expect(wrapper.emitted('edit')).toBeUndefined()
   })
 
+  it('offers the replacement next to an uploaded certificate that runs out, and only there', async () => {
+    const inDays = (days) => new Date(Date.now() + (days + 0.5) * 24 * 60 * 60 * 1000).toISOString()
+    const uploaded = { ...certs[0], certificate_type: 'uploaded', status: 'active', last_error: '' }
+    const wrapper = mount(CertTable, {
+      props: {
+        certificates: [
+          { ...uploaded, id: 1, not_after: '2020-01-02T00:00:00Z' },
+          { ...uploaded, id: 2, not_after: inDays(5) },
+          { ...uploaded, id: 3, not_after: inDays(80) },
+          { ...uploaded, id: 4, certificate_type: 'acme', not_after: inDays(5) },
+          { ...uploaded, id: 5, enabled: false, not_after: '2020-01-02T00:00:00Z' }
+        ]
+      }
+    })
+    mountedWrappers.push(wrapper)
+    const rows = wrapper.findAll('[data-testid="cert-row"]')
+    expect(rows.map((row) => row.find('[data-testid="cert-replace"]').exists())).toEqual([true, true, false, false, false])
+    await rows[0].get('[data-testid="cert-replace"]').trigger('click')
+    expect(wrapper.emitted('edit')).toHaveLength(1)
+    expect(wrapper.emitted('edit')[0][0].id).toBe(1)
+    await wrapper.setProps({ selectable: true })
+    expect(wrapper.find('[data-testid="cert-replace"]').exists()).toBe(false)
+  })
+
   it('reads state and remaining validity as one status', () => {
     const inDays = (days) => new Date(Date.now() + (days + 0.5) * 24 * 60 * 60 * 1000).toISOString()
     const wrapper = mount(CertTable, {

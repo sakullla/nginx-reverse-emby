@@ -72,6 +72,10 @@ export function presentCertificate(cert, locale, t) {
   const status = statusOf(cert, expiry, t)
   const canDelete = !isSystemRelayCA(cert)
   const canIssue = canDelete && cert.certificate_type !== 'uploaded' && (cert.status === 'error' || cert.status === 'pending')
+  // Nobody renews an uploaded certificate but its owner, so an outdated or
+  // failed one offers the replacement right where it is reported.
+  const needsReplacement = cert.enabled && canDelete && cert.certificate_type === 'uploaded'
+    && (cert.status === 'error' || ['danger', 'warning'].includes(expiry?.tone))
   const retry = retryLabel(cert, locale, t)
   const actions = []
   const failed = cert.enabled && cert.status === 'error'
@@ -86,7 +90,8 @@ export function presentCertificate(cert, locale, t) {
     expiry,
     issued: cert.last_issue_at ? formatTime(Date.parse(cert.last_issue_at), locale) : '',
     retry,
-    problem: Boolean(cert.last_error || retry || (canIssue && failed)),
+    problem: Boolean(cert.last_error || retry || (canIssue && failed) || needsReplacement),
+    needsReplacement,
     tags,
     services,
     showUsage: services.length > 0 || !['relay_ca', 'relay_tunnel'].includes(cert.usage),

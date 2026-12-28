@@ -108,6 +108,7 @@ export default {
       bulkIssuePartialTitle: 'Bulk issue/renew completed with errors',
       bulkDeleteVerb: 'Delete',
       actionIssue: 'issue',
+      actionReplace: 'Update certificate',
       actionEdit: 'edit',
       actionDelete: 'delete',
       filterEnabled: 'Status',
