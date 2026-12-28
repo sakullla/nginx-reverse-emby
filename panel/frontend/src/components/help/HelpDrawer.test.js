@@ -227,6 +227,8 @@ describe('HelpDrawer', () => {
   })
 
   const NOTES = {
+    '/agents': ['agentUpgradeGate'],
+    '/notifications': ['alertMute'],
     '/logs': ['logTypes', 'logLimit'],
     '/certs': ['certRenewal', 'certUpload'],
     '/relay-listeners': ['relayAuto', 'relayManual'],

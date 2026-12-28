@@ -1,56 +1,82 @@
 <template>
-  <header class="agent-detail-header" data-testid="detail-header">
-    <div class="agent-detail-header__row">
+  <PageHeader
+    class="agent-detail-header"
+    :title="agentTitle"
+    compact
+    inline-actions
+    data-testid="detail-header"
+  >
+    <template #leading>
       <ListBackLink to="/agents" :label="t('agents.detail.backToAgents')" />
-      <h1 class="agent-detail-header__name" data-testid="detail-name">{{ agent.name || agent.id || t('agents.page.unnamed') }}</h1>
-      <div class="agent-detail-header__actions">
-        <BaseMenu
-          data-testid="detail-action-more"
-          variant="icon"
-          :aria-label="t('common.moreActions')"
-          :items="menuItems"
-          @select="onMenuSelect"
-        />
-      </div>
-    </div>
+    </template>
 
-    <div class="agent-detail-header__meta" data-testid="detail-header-badges">
-      <AgentStatusBadge :agent="agent" />
-      <span v-if="agent.last_apply_status" class="visually-hidden" data-testid="detail-header-sync">{{ syncLabel }}</span>
-      <span v-if="offline" class="agent-detail-header__quiet" data-testid="detail-header-lastseen">{{ lastSeenText }}</span>
-      <span v-if="ipv4 || ipv6" class="agent-detail-header__addresses" data-testid="detail-info-ip">
-        <span v-if="ipv4" class="agent-detail-header__address" data-testid="detail-header-ipv4">
-          <span data-testid="detail-info-ipv4">{{ ipv4 }}</span>
-          <CopyButton
-            :value="ipv4"
-            :label="t('agents.detail.metrics.copyIpv4')"
-            :success-message="t('agents.detail.metrics.copiedIpv4')"
-            data-testid="detail-copy-ipv4"
-          />
-        </span>
-        <span v-if="ipv6" class="agent-detail-header__address">
-          <span data-testid="detail-info-ipv6">{{ ipv6 }}</span>
-          <CopyButton
-            :value="ipv6"
-            :label="t('agents.detail.metrics.copyIpv6')"
-            :success-message="t('agents.detail.metrics.copiedIpv6')"
-            data-testid="detail-copy-ipv6"
-          />
-        </span>
+    <template #badge>
+      <span class="agent-detail-header__badges" data-testid="detail-header-badges">
+        <AgentStatusBadge :agent="agent" />
+        <span v-if="agent.last_apply_status" class="visually-hidden" data-testid="detail-header-sync">{{ syncLabel }}</span>
       </span>
-      <span v-else-if="endpoint" class="agent-detail-header__address" :title="endpoint.full" data-testid="detail-header-endpoint">
-        {{ endpoint.primary }}<template v-if="endpoint.extraCount"> +{{ endpoint.extraCount }}</template>
-      </span>
-      <button
-        v-if="agent.ddns_domain && ddnsBadge.tone === 'danger'"
-        type="button"
-        class="agent-detail-header__ddns"
-        data-testid="detail-ddns-status"
-        :title="agent.ddns_domain"
-        @click="$emit('ddns')"
-      >DDNS {{ ddnsBadge.label }}</button>
-    </div>
-  </header>
+    </template>
+
+    <template v-if="hasMeta" #meta>
+      <div class="agent-detail-header__meta">
+        <span v-if="offline" class="agent-detail-header__quiet" data-testid="detail-header-lastseen">{{ lastSeenText }}</span>
+        <span v-if="ipv4 || ipv6" class="agent-detail-header__addresses" data-testid="detail-info-ip">
+          <span v-if="ipv4" class="agent-detail-header__address" data-testid="detail-header-ipv4">
+            <span data-testid="detail-info-ipv4">{{ ipv4 }}</span>
+            <CopyButton
+              :value="ipv4"
+              :label="t('agents.detail.metrics.copyIpv4')"
+              :success-message="t('agents.detail.metrics.copiedIpv4')"
+              data-testid="detail-copy-ipv4"
+            />
+          </span>
+          <span v-if="ipv6" class="agent-detail-header__address">
+            <span data-testid="detail-info-ipv6">{{ ipv6 }}</span>
+            <CopyButton
+              :value="ipv6"
+              :label="t('agents.detail.metrics.copyIpv6')"
+              :success-message="t('agents.detail.metrics.copiedIpv6')"
+              data-testid="detail-copy-ipv6"
+            />
+          </span>
+        </span>
+        <span v-else-if="endpoint" class="agent-detail-header__address" :title="endpoint.full" data-testid="detail-header-endpoint">
+          {{ endpoint.primary }}<template v-if="endpoint.extraCount"> +{{ endpoint.extraCount }}</template>
+        </span>
+        <button
+          v-if="ddnsFailed"
+          type="button"
+          class="agent-detail-header__ddns"
+          data-testid="detail-ddns-status"
+          :title="agent.ddns_domain"
+          @click="$emit('ddns')"
+        >DDNS {{ ddnsBadge.label }}</button>
+      </div>
+    </template>
+
+    <template #actions>
+      <BaseButton
+        variant="ghost"
+        size="sm"
+        class="agent-detail-header__refresh"
+        :disabled="refreshing"
+        :loading="refreshing"
+        :aria-label="refreshing ? t('agents.detail.refreshingTitle') : t('agents.detail.refreshTitle')"
+        :title="refreshing ? t('agents.detail.refreshingTitle') : t('agents.detail.refreshTitle')"
+        data-testid="detail-action-refresh"
+        @click="$emit('refresh')"
+      >
+        <span v-if="!refreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+      </BaseButton>
+      <BaseMenu
+        data-testid="detail-action-more"
+        variant="icon"
+        :aria-label="t('common.moreActions')"
+        :items="menuItems"
+        @select="onMenuSelect"
+      />
+    </template>
+  </PageHeader>
 </template>
 
 <script setup>
@@ -58,7 +84,9 @@ import { computed } from 'vue'
 import { useI18n } from '../../../i18n/index.js'
 import { canDeleteAgent, getAgentEndpointDisplay, getAgentStatus } from '../../../utils/agentHelpers.js'
 import AgentStatusBadge from '../../AgentStatusBadge.vue'
+import BaseButton from '../../base/BaseButton.vue'
 import BaseMenu from '../../base/BaseMenu.vue'
+import PageHeader from '../../base/PageHeader.vue'
 import CopyButton from '../../common/CopyButton.vue'
 import ListBackLink from '../../common/ListBackLink.vue'
 
@@ -75,12 +103,16 @@ const props = defineProps({
 const emit = defineEmits(['refresh', 'edit', 'ddns', 'delete'])
 const { t } = useI18n()
 
+const agentTitle = computed(() => props.agent.name || props.agent.id || t('agents.page.unnamed'))
 const offline = computed(() => getAgentStatus(props.agent) === 'offline')
+const ddnsFailed = computed(() => Boolean(props.agent.ddns_domain && props.ddnsBadge.tone === 'danger'))
 // Without a reported IP the node keeps the address shown in the list.
 const endpoint = computed(() => {
   const display = getAgentEndpointDisplay(props.agent)
   return display.primary === '—' ? null : display
 })
+const hasMeta = computed(() => Boolean(offline.value || props.ipv4 || props.ipv6 || endpoint.value || ddnsFailed.value))
+
 const menuItems = computed(() => [
   ...(props.agent.is_local ? [] : [{ id: 'edit', label: t('agents.detail.editAction') }]),
   { id: 'ddns', label: t('agents.ddns.configButtonTitle') },
@@ -105,10 +137,33 @@ function onMenuSelect(item) {
 </script>
 
 <style scoped>
-.agent-detail-header { min-width: 0; display: grid; gap: var(--space-1-5); }
+.agent-detail-header {
+  margin-bottom: 0;
+  row-gap: var(--space-2);
+}
 
-.agent-detail-header__row,
-.agent-detail-header__actions,
+.agent-detail-header :deep(.page-header__main) {
+  max-width: 100%;
+}
+
+.agent-detail-header :deep(.page-header__title-row) {
+  flex-wrap: wrap;
+}
+
+.agent-detail-header :deep(.page-header__title) {
+  max-width: calc(100% - 3rem);
+}
+
+.agent-detail-header :deep(.page-header__meta) {
+  margin-top: 0;
+}
+
+.agent-detail-header__badges {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
 .agent-detail-header__meta,
 .agent-detail-header__addresses,
 .agent-detail-header__address {
@@ -118,18 +173,6 @@ function onMenuSelect(item) {
   min-width: 0;
 }
 
-.agent-detail-header__name {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
-  font-weight: var(--font-semibold);
-  line-height: var(--leading-tight);
-  letter-spacing: -0.025em;
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.agent-detail-header__row { gap: var(--space-2); }
-.agent-detail-header__actions { margin-left: auto; flex-shrink: 0; gap: var(--space-1); }
 .agent-detail-header__meta,
 .agent-detail-header__addresses {
   flex-wrap: wrap;
@@ -138,16 +181,35 @@ function onMenuSelect(item) {
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
-.agent-detail-header__quiet { color: var(--color-text-muted); }
-.agent-detail-header__address { font-family: var(--font-mono); }
+
+.agent-detail-header__quiet {
+  color: var(--color-text-muted);
+}
+
+.agent-detail-header__address {
+  font-family: var(--font-mono);
+}
+
 .agent-detail-header__address :deep(.copy-btn) {
   opacity: 0.56;
   transition: opacity var(--duration-fast) var(--ease-default);
 }
+
 .agent-detail-header__address:hover :deep(.copy-btn),
 .agent-detail-header__address:focus-within :deep(.copy-btn) {
   opacity: 1;
 }
+
+.agent-detail-header__refresh {
+  min-width: 2rem;
+  padding-inline: var(--space-1-5);
+  color: var(--color-text-secondary);
+}
+
+.agent-detail-header__refresh:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
 .agent-detail-header__ddns {
   padding: 0;
   border: 0;
@@ -158,10 +220,18 @@ function onMenuSelect(item) {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.agent-detail-header__ddns:hover { text-decoration: underline; }
+
+.agent-detail-header__ddns:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 640px) {
-  .agent-detail-header__actions { gap: 0; margin-right: calc(-1 * var(--space-1-5)); }
-  .agent-detail-header__row { gap: var(--space-1); }
-  .agent-detail-header__ddns { min-height: 2rem; }
+  .agent-detail-header :deep(.page-header__title-row) {
+    gap: var(--space-1-5) var(--space-2);
+  }
+
+  .agent-detail-header__ddns {
+    min-height: 2rem;
+  }
 }
 </style>

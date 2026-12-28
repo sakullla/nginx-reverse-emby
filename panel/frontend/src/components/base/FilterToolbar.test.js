@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
+import ResourcePicker from '../pickers/ResourcePicker.vue'
 import FilterToolbar from './FilterToolbar.vue'
 
 let wrapper
@@ -231,5 +233,77 @@ describe('FilterToolbar', () => {
     expect(wrapper.find('[data-testid="filter-toolbar-trigger"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="filter-toolbar-search"]').attributes('placeholder')).toBe('Search…')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
+  it('constrains an embedded desktop ResourcePicker list height within available space, aligns width, and keeps the filter popover open on pick', async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 })
+    try {
+      const items = Array.from({ length: 12 }, (_, idx) => ({ id: `edge-${idx}`, name: `Edge ${idx}` }))
+      const filterGroups = [{ key: 'status', label: 'Status', options: [{ value: 'all', label: '全部' }, { value: 'online', label: '在线' }] }]
+      wrapper = mount({
+        components: { FilterToolbar, ResourcePicker },
+        data: () => ({ selected: '', items, filterGroups }),
+        template: `
+          <FilterToolbar search="" mode="popover">
+            <template #filters>
+              <ResourcePicker
+                v-model="selected"
+                kind="test_embedded_node"
+                :items="items"
+                :total="items.length"
+                :filter-groups="filterGroups"
+                :item-height="48"
+                :list-height="320"
+              />
+            </template>
+          </FilterToolbar>`,
+      }, { attachTo: document.body })
+
+      await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+      await flushPromises()
+      const pickerRoot = wrapper.get('.resource-picker').element
+      vi.spyOn(pickerRoot, 'getBoundingClientRect').mockReturnValue({
+        top: 300,
+        bottom: 336,
+        left: 520,
+        right: 812,
+        width: 292,
+        height: 36,
+      })
+
+      await wrapper.get('.resource-picker__trigger').trigger('click')
+      await nextTick()
+      await nextTick()
+
+      const pickerPanel = document.body.querySelector('.resource-picker__panel')
+      expect(pickerPanel).not.toBeNull()
+      // Matches the field width inside the filter popover instead of overhanging to 320px.
+      expect(parseFloat(pickerPanel.style.width)).toBe(292)
+      const maxHeight = parseFloat(pickerPanel.style.maxHeight)
+      expect(maxHeight).toBeLessThanOrEqual(700 - 336)
+
+      // VirtualList shrinks below 320px so options and footer fit inside maxHeight without clipping.
+      const virtualList = pickerPanel.querySelector('.virtual-list')
+      const listHeight = parseFloat(virtualList.style.height)
+      expect(listHeight).toBeGreaterThanOrEqual(48)
+      expect(listHeight).toBeLessThan(320)
+      expect(listHeight).toBeLessThan(maxHeight - 90)
+      expect(pickerPanel.querySelector('.resource-picker__footer')).not.toBeNull()
+
+      // Picking a node inside the teleported panel keeps the outer filter popover open.
+      const option = pickerPanel.querySelector('[role="option"][data-key="edge-2"]')
+      option.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      option.click()
+      await flushPromises()
+      expect(wrapper.vm.selected).toBe('edge-2')
+      expect(document.body.querySelector('.resource-picker__panel')).toBeNull()
+      expect(wrapper.find('[data-testid="filter-toolbar-panel"]').exists()).toBe(true)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
   })
 })

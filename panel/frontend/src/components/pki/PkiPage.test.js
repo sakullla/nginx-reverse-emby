@@ -125,7 +125,6 @@ async function mountPage(path = '/pki') {
     global: {
       plugins: [router],
       stubs: {
-        RouterLink: { template: '<a><slot /></a>' },
         PkiAutomaticMigration: { template: '<div />', methods: { refresh: vi.fn() } }
       }
     }
@@ -364,11 +363,11 @@ describe('PkiPage behavior boundary', () => {
     const wrapper = await mountPage()
     await flushPromises()
 
-    // Explanations are in the help drawer; the header menu leads to the public certificates.
+    // Explanations are in the help drawer; the header links directly to public certificates without a duplicate More menu.
     expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="pki-health"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="cert-center-menu"] button').trigger('click')
-    findInPage('[data-testid="base-action-menu-item-other-certificates"]').click()
+    expect(wrapper.find('[data-testid="cert-center-menu"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="cert-center-switch"]').trigger('click')
     await flushPromises()
     expect(wrapper.vm.$router.currentRoute.value.path).toBe('/certs')
     expect(wrapper.text()).toContain('内部 PKI')

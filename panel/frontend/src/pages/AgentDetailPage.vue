@@ -73,6 +73,7 @@
         :listener-count="relayListeners.length"
         @retry-metrics="retryAgentStats"
         @open-tab="setTab"
+        @open-related="openRelatedSection"
       />
       <AgentDetailRelatedTab
         v-else-if="activeTab === 'related'"
@@ -177,7 +178,7 @@
 
 <script setup>
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
@@ -391,6 +392,16 @@ function setTab(value) {
   if ((route.query?.tab || undefined) !== query.tab) router.replace?.({ query })
 }
 
+async function openRelatedSection(anchorId) {
+  setTab('related')
+  if (!anchorId || typeof document === 'undefined') return
+  await nextTick()
+  const target = document.getElementById(anchorId)
+  if (!target) return
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  target.focus?.({ preventScroll: true })
+}
+
 // ---- Actions ----
 const updateAgent = useUpdateAgent({ silent: true })
 const { deletingAgent, deleting, deleteError, startDelete, cancelDelete, confirmDelete } = useAgentDeletion(id => {
@@ -466,7 +477,8 @@ async function saveDdns() {
 }
 
 .agent-detail__panel { min-width: 0; }
-.agent-detail__panel :deep(.agent-traffic__management) { scroll-margin-top: 3.75rem; }
+.agent-detail__panel :deep(.agent-traffic__management),
+.agent-detail__panel :deep([id^="detail-related-"]) { scroll-margin-top: 3.75rem; }
 @media (max-width: 640px) {
   .agent-detail { gap: var(--space-3-5); }
 }

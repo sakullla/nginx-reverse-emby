@@ -257,7 +257,7 @@
 // wrapper (NodePicker, RelayListenerPicker): `items` is every loaded row,
 // `total` the server total, and the picker asks for more with `load-more`
 // and re-queries through `update:search` / `update:filters`.
-import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useId, useSlots, watch } from 'vue'
 import { useAnchorTracking } from '../../composables/useAnchorTracking'
 import { getTabStops } from '../../composables/useDialogFocus'
 import { getViewportBounds } from '../../composables/useOverlayViewport'
@@ -316,6 +316,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'update:search', 'update:filters', 'change', 'load-more', 'retry', 'open', 'close', 'intent'])
 
+const slots = useSlots()
 const uid = useId()
 const triggerId = props.id || `resource-picker-${uid}`
 const panelId = `${triggerId}-panel`
@@ -334,6 +335,8 @@ const query = ref(props.search || '')
 const searchTerm = computed({ get: () => query.value, set: setQuery })
 const activeIndex = ref(-1)
 const viewportHeight = ref(typeof window !== 'undefined' ? window.innerHeight : 800)
+const desktopMaxHeight = ref(null)
+const measuredChromeHeight = ref(0)
 const selectAll = reactive({ busy: false, message: '', failed: false })
 let selectionRequest = 0
 const recentPicks = useRecentPicks(props.kind)
@@ -459,10 +462,59 @@ const showFooter = computed(() => props.loadingMore || (props.error && props.ite
   )
 ))
 
-const effectiveListHeight = computed(() => {
-  if (!sheet.value) return props.listHeight
-  return Math.max(props.itemHeight * 2, Math.min(480, Math.round(viewportHeight.value * 0.5)))
+const estimatedChromeHeight = computed(() => {
+  let height = 58
+  height += props.filterGroups.length * 36
+  if (slots.filters) height += 36
+  if (props.multiple) height += 28
+  if (selectAll.message) height += 24
+  if (props.loadingMore || (props.error && props.items.length) || (props.total > 0 && props.items.length > 0)) {
+    height += 34
+  }
+  return height
 })
+
+const effectiveListHeight = computed(() => {
+  if (sheet.value) {
+    return Math.max(props.itemHeight * 2, Math.min(480, Math.round(viewportHeight.value * 0.5)))
+  }
+  if (desktopMaxHeight.value == null) return props.listHeight
+  const chrome = measuredChromeHeight.value > 0 ? measuredChromeHeight.value : estimatedChromeHeight.value
+  const available = desktopMaxHeight.value - chrome
+  return Math.max(props.itemHeight, Math.min(props.listHeight, Math.floor(available)))
+})
+
+function measureChrome() {
+  const panel = panelRef.value
+  if (!panel || sheet.value) {
+    measuredChromeHeight.value = 0
+    return
+  }
+  const panelRect = panel.getBoundingClientRect?.()
+  if (!panelRect || panelRect.height <= 0) {
+    measuredChromeHeight.value = 0
+    return
+  }
+  const style = window.getComputedStyle(panel)
+  const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+  const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0)
+  const gap = parseFloat(style.rowGap || style.gap) || 0
+  let chrome = padY + borderY
+  let visibleChildren = 0
+  let hasFooter = false
+  for (const child of panel.children) {
+    if (window.getComputedStyle(child).display === 'none') continue
+    visibleChildren += 1
+    if (child.classList.contains('resource-picker__list') || child.classList.contains('resource-picker__state')) continue
+    if (child.classList.contains('resource-picker__footer')) hasFooter = true
+    chrome += child.getBoundingClientRect().height
+  }
+  if (visibleChildren > 1) chrome += gap * (visibleChildren - 1)
+  if (!hasFooter && props.total > 0 && props.items.length > 0 && desktopMaxHeight.value != null) {
+    if (rows.value.length * props.itemHeight > desktopMaxHeight.value - chrome) chrome += 30 + gap
+  }
+  measuredChromeHeight.value = Math.ceil(chrome)
+}
 
 function optionId(index) {
   return `${listId}-option-${index}`
@@ -518,6 +570,8 @@ function position() {
   sheet.value = window.innerWidth < props.sheetBreakpoint
     || (viewport.height < 420 && window.matchMedia?.('(pointer: coarse)')?.matches)
   if (sheet.value) {
+    desktopMaxHeight.value = null
+    measuredChromeHeight.value = 0
     setPanelStyle({
       zIndex: layerZ(1),
       bottom: `${Math.max(0, window.innerHeight - viewport.bottom)}px`,
@@ -528,16 +582,21 @@ function position() {
   const el = rootRef.value
   if (!el || typeof el.getBoundingClientRect !== 'function') return
   const rect = el.getBoundingClientRect()
-  const width = Math.min(Math.max(rect.width, 320), window.innerWidth - 16)
+  const inFilterPopover = Boolean(el.closest?.('.filter-toolbar__popover, .filter-toolbar__drawer-body'))
+  const minWidth = inFilterPopover && rect.width > 0 ? 240 : 320
+  const width = Math.min(Math.max(rect.width, minWidth), window.innerWidth - 16)
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
   const below = viewport.bottom - rect.bottom
   const above = rect.top - viewport.top
-  const placeAbove = below < props.listHeight + 160 && above > below
+  const chrome = measuredChromeHeight.value > 0 ? measuredChromeHeight.value : estimatedChromeHeight.value
+  const placeAbove = below < props.listHeight + chrome + 16 && above > below
+  const maxHeight = Math.max(144, Math.floor((placeAbove ? above : below) - 12))
+  desktopMaxHeight.value = maxHeight
   const style = {
     position: 'fixed',
     left: `${Math.round(left)}px`,
     width: `${Math.round(width)}px`,
-    maxHeight: `${Math.max(144, Math.floor((placeAbove ? above : below) - 12))}px`,
+    maxHeight: `${maxHeight}px`,
     zIndex: layerZ(1)
   }
   if (placeAbove) style.bottom = `${Math.round(window.innerHeight - rect.top + 4)}px`
@@ -556,6 +615,7 @@ function openPanel(seed = '') {
   activeIndex.value = initialActive()
   emit('open')
   nextTick(() => {
+    measureChrome()
     searchRef.value?.focus({ preventScroll: true })
     if (activeIndex.value >= 0) listRef.value?.scrollToIndex(activeIndex.value)
   })
@@ -564,6 +624,8 @@ function openPanel(seed = '') {
 function close({ focusTrigger = true } = {}) {
   if (!open.value) return
   open.value = false
+  desktopMaxHeight.value = null
+  measuredChromeHeight.value = 0
   cancelPendingSelection()
   removePicker(stackEntry)
   activeIndex.value = -1
@@ -838,6 +900,13 @@ function bindGlobal(active) {
   window.visualViewport?.[method]('resize', onViewportChange)
   window.visualViewport?.[method]('scroll', onViewportChange)
 }
+
+watch(
+  () => [props.filterGroups.length, props.multiple, Boolean(selectAll.message), props.loading, rows.value.length, props.total, showFooter.value],
+  () => {
+    if (open.value && !sheet.value) nextTick(measureChrome)
+  }
+)
 
 watch(open, (value) => bindGlobal(value))
 onBeforeUnmount(() => {
@@ -1148,6 +1217,7 @@ defineExpose({
 
 .resource-picker__filters {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   gap: var(--space-1);
 }
@@ -1176,6 +1246,7 @@ defineExpose({
 
 .resource-picker__bulk {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -1206,6 +1277,7 @@ defineExpose({
 }
 
 .resource-picker__notice {
+  flex-shrink: 0;
   margin: 0;
   padding: 0 var(--space-1);
   color: var(--color-warning-text);
@@ -1272,6 +1344,7 @@ defineExpose({
 }
 
 .resource-picker__list {
+  flex: 1 1 auto;
   margin: 0 calc(-1 * var(--space-1));
   min-height: 0;
 }
@@ -1366,6 +1439,7 @@ defineExpose({
 
 .resource-picker__footer {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);

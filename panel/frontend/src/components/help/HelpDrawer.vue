@@ -439,6 +439,8 @@ const topic = computed(() => {
 })
 // Feature notes and the pages they belong to (topic keys).
 const notes = [
+  { id: 'agentUpgradeGate', topic: 'agents' },
+  { id: 'alertMute', topic: 'notifications' },
   { id: 'logTypes', topic: 'logs' },
   { id: 'logLimit', topic: 'logs' },
   { id: 'certRenewal', topic: 'certs' },

@@ -502,22 +502,22 @@ describe('CertsPage toolbar & boundary states', () => {
   })
 })
 
-describe('CertsPage header menu', () => {
-  it('opens the wildcard and upload forms and leads to the internal PKI', async () => {
+describe('CertsPage header switch and single toolbar More menu', () => {
+  it('links directly to internal PKI without a second More menu and exposes wildcard/upload presets in the toolbar More menu', async () => {
     route = reactive({ query: { agentId: '1' } })
     routerReplace = vi.fn()
     selectedAgentId = '1'
     agentsData = [{ id: 1, name: 'master' }]
     certsPageData = { items: [], total: 0, page: 1, page_size: 20 }
     const chrome = mount(CertificateCenterChrome, {
-      props: { domain: 'public', title: '公网证书', items: [{ id: 'uploaded', label: '手动上传 PEM' }] }
+      props: { domain: 'public', title: '公网证书' },
+      global: { stubs: { RouterLink: { name: 'RouterLink', props: ['to'], template: '<a :data-to="to"><slot /></a>' } } }
     })
     mountedWrappers.push(chrome)
-    const menu = chrome.findComponent({ name: 'BaseActionMenu' })
-    menu.vm.$emit('select', { id: 'uploaded' })
-    expect(chrome.emitted('select')).toEqual([['uploaded']])
-    menu.vm.$emit('select', { id: 'other-certificates' })
-    expect(routerPush).toHaveBeenCalledWith('/pki')
+    expect(chrome.find('[data-testid="cert-center-menu"]').exists()).toBe(false)
+    const switchLink = chrome.get('[data-testid="cert-center-switch"]')
+    expect(switchLink.text()).toContain('内部 PKI')
+    expect(switchLink.attributes('data-to')).toBe('/pki')
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClients.push(queryClient)
@@ -525,8 +525,16 @@ describe('CertsPage header menu', () => {
       global: {
         plugins: [[VueQueryPlugin, { queryClient }]],
         stubs: {
-          RouterLink: { props: ['to'], template: '<a><slot /></a>' },
-          OperationStatusList: true, InfraListToolbar: true, NodePickDialog: true, DeleteConfirmDialog: true,
+          RouterLink: { props: ['to'], template: '<a :data-to="to"><slot /></a>' },
+          OperationStatusList: true,
+          InfraListToolbar: {
+            name: 'InfraListToolbar',
+            props: ['moreItems'],
+            emits: ['select-more'],
+            template: '<div class="toolbar-stub" />'
+          },
+          NodePickDialog: true,
+          DeleteConfirmDialog: true,
           BaseModal: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
           CertificateForm: { name: 'CertificateForm', props: ['initialPreset'], template: '<div />' }
         }
@@ -534,9 +542,11 @@ describe('CertsPage header menu', () => {
     })
     mountedWrappers.push(page)
     await flushPromises()
-    const header = page.findComponent(CertificateCenterChrome)
-    expect(header.props('items').map((item) => item.id)).toEqual(['https', 'uploaded'])
-    header.vm.$emit('select', 'uploaded')
+    expect(page.find('[data-testid="cert-center-menu"]').exists()).toBe(false)
+    expect(page.get('[data-testid="cert-center-switch"]').attributes('data-to')).toBe('/pki')
+    const toolbar = page.findComponent({ name: 'InfraListToolbar' })
+    expect(toolbar.props('moreItems').map((item) => item.id)).toEqual(['https', 'uploaded'])
+    toolbar.vm.$emit('select-more', 'uploaded')
     await flushPromises()
     expect(page.findComponent({ name: 'CertificateForm' }).props('initialPreset')).toBe('uploaded')
   })
@@ -751,12 +761,12 @@ describe('Certificates en-US zero-leak rendering', () => {
     certsPageData = { items: [cert], total: 1, page: 1, page_size: 20 }
 
     const chrome = mount(CertificateCenterChrome, {
-      props: { domain: 'public', title: 'Public Certificates' }
+      props: { domain: 'public', title: 'Public Certificates' },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a :data-to="to"><slot /></a>' } } }
     })
     mountedWrappers.push(chrome)
     expect(collectLeakedChinese(chrome.element)).toEqual([])
-    const chromeItems = chrome.findComponent({ name: 'BaseActionMenu' }).props('items')
-    expect(chromeItems.map((item) => item.label)).toEqual(['Internal PKI'])
+    expect(chrome.get('[data-testid="cert-center-switch"]').text()).toContain('Internal PKI')
 
     const card = mount(CertCard, { props: { cert, agent: { id: 'local', name: 'Local Agent' } } })
     mountedWrappers.push(card)

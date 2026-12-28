@@ -85,12 +85,25 @@
           <span class="i-ph-arrow-right" aria-hidden="true"></span>
         </BaseButton>
       </template>
-      <dl class="agent-overview__counts">
-        <div v-for="item in relatedCounts" :key="item.key" class="agent-overview__count" :data-testid="`detail-count-${item.key}`">
-          <dt>{{ item.label }}</dt>
-          <dd :title="item.hint || undefined">{{ item.value }}<span v-if="item.hint" class="visually-hidden"> {{ item.hint }}</span></dd>
-        </div>
-      </dl>
+      <div class="agent-overview__counts">
+        <button
+          v-for="item in relatedCounts"
+          :key="item.key"
+          type="button"
+          class="agent-overview__count"
+          :title="item.hint || undefined"
+          :data-testid="`detail-count-${item.key}`"
+          @click="$emit('open-related', item.anchor)"
+        >
+          <span class="agent-overview__count-label">
+            {{ item.label }}
+            <span class="i-ph-caret-right agent-overview__count-arrow" aria-hidden="true"></span>
+          </span>
+          <span class="agent-overview__count-value">
+            {{ item.value }}<span v-if="item.hint" class="visually-hidden"> {{ item.hint }}</span>
+          </span>
+        </button>
+      </div>
     </SectionCard>
   </div>
 </template>
@@ -119,7 +132,7 @@ const props = defineProps({
   listenerCount: { type: Number, default: 0 },
 })
 
-defineEmits(['retry-metrics', 'open-tab'])
+defineEmits(['retry-metrics', 'open-tab', 'open-related'])
 
 const { t } = useI18n()
 
@@ -128,18 +141,21 @@ const networkMetrics = computed(() => props.metrics?.network || null)
 const relatedCounts = computed(() => [
   {
     key: 'services',
+    anchor: 'detail-related-services',
     value: props.webCount + props.portCount,
     label: t('agents.detail.overview.services'),
     hint: t('agents.detail.services.subtitle', { web: props.webCount, port: props.portCount }),
   },
   {
     key: 'certificates',
+    anchor: 'detail-related-certificates',
     value: props.certificateCount,
     label: t('agents.detail.overview.certificates'),
     hint: '',
   },
   {
     key: 'listeners',
+    anchor: 'detail-related-listeners',
     value: props.listenerCount,
     label: t('agents.detail.overview.listeners'),
     hint: '',
@@ -169,9 +185,65 @@ const relatedCounts = computed(() => [
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
-.agent-overview__count { display: grid; gap: var(--space-1); min-width: 0; }
-.agent-overview__count dt { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.agent-overview__count dd { margin: 0; color: var(--color-text-primary); font-size: var(--text-xl); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
+.agent-overview__count {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+  margin: calc(-1 * var(--space-2));
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
+.agent-overview__count:hover {
+  background: var(--color-bg-subtle);
+}
+.agent-overview__count:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.agent-overview__count-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  transition: color var(--duration-fast) var(--ease-default);
+}
+.agent-overview__count-arrow {
+  width: 0.75rem;
+  height: 0.75rem;
+  opacity: 0.45;
+  transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
+}
+.agent-overview__count:hover .agent-overview__count-label,
+.agent-overview__count:focus-visible .agent-overview__count-label {
+  color: var(--color-primary);
+}
+.agent-overview__count:hover .agent-overview__count-arrow,
+.agent-overview__count:focus-visible .agent-overview__count-arrow {
+  opacity: 1;
+  transform: translateX(2px);
+}
+.agent-overview__count-value {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-overview__count,
+  .agent-overview__count-label,
+  .agent-overview__count-arrow {
+    transition: none;
+  }
+}
 
 @container (max-width: 46rem) {
   .agent-overview__resources { grid-template-columns: minmax(0, 1fr); }

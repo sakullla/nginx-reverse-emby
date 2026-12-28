@@ -20,7 +20,7 @@
       </label>
       <span v-else>{{ t('agents.table.colNode') }}</span>
       <span>{{ t('agents.table.colStatus') }}</span>
-      <span>{{ t('agents.table.colServices') }}</span>
+      <span class="agent-table__col-services">{{ t('agents.table.colServices') }}</span>
     </template>
 
     <li
@@ -145,11 +145,16 @@ function isSelected(agent) {
 <style scoped>
 .agent-table {
   container-type: inline-size;
-  --columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(5rem, 0.8fr);
+  --columns: minmax(0, 1fr) minmax(9.5rem, 14rem) 5.5rem;
   --action: 0px;
 }
 
 .agent-table--actions { --action: 2.25rem; }
+
+.agent-table__col-services,
+.agent-table__services {
+  text-align: right;
+}
 
 .agent-table :deep(.resource-list__header),
 .agent-table__content {

@@ -765,6 +765,7 @@ describe('AgentsPage bulk actions', () => {
 describe('AgentsPage service counts and needs_upgrade gate', () => {
   beforeEach(() => {
     localStorage.clear()
+    sessionStorage.clear()
     routeQuery = {}
     routerReplace.mockClear()
     refetchAgents.mockClear()
@@ -818,7 +819,8 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     // The banner names come from one status=upgrade page.
     expect(pageCalls.some((call) => call.status === 'upgrade')).toBe(true)
 
-    expect(wrapper.get('[data-testid="agents-upgrade-guide-btn"]').text()).toContain('1 个节点需要升级')
+    expect(wrapper.get('[data-testid="agents-upgrade-banner"]').text()).toContain('1 个节点需要升级')
+    expect(wrapper.get('[data-testid="agents-upgrade-guide-btn"]').text()).toContain('查看升级指引')
     expect(wrapper.get('[data-testid="agents-upgrade-banner-nodes"]').text()).toContain('HK Legacy')
 
     expect(wrapper.find('[data-testid="monitor-card-needs-upgrade"]').exists()).toBe(true)
@@ -828,6 +830,37 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('HK Legacy')
     expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('0.9.4')
+  })
+
+  it('auto-opens the upgrade guide modal when ?upgrade=1 is present and dismisses the notice for the session', async () => {
+    routeQuery = { upgrade: '1' }
+    const wrapper = mount(AgentsPage, {
+      global: {
+        stubs: {
+          OperationStatusList: true,
+          BaseModal: {
+            name: 'BaseModal',
+            props: ['modelValue', 'title', 'subtitle', 'showFooter'],
+            emits: ['update:modelValue'],
+            template: '<div v-if="modelValue" class="modal-stub"><slot /><slot name="footer" /></div>'
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('HK Legacy')
+
+    wrapper.findComponent({ name: 'AgentUpgradeGuideModal' }).vm.$emit('update:modelValue', false)
+    await nextTick()
+    expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(false)
+    expect(routerReplace).toHaveBeenCalledWith({ query: {} })
+
+    await wrapper.get('[data-testid="agents-upgrade-dismiss"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="agents-upgrade-banner"]').exists()).toBe(false)
+    expect(sessionStorage.getItem('nre:agents-upgrade-notice-dismissed')).toBe('1')
   })
 
   it('keeps the upgrade guide reachable while the list is filtered by needs-upgrade', async () => {
@@ -909,6 +942,7 @@ describe('AgentsPage en-US zero-leak', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    sessionStorage.clear()
     routeQuery = {}
     agentsError = ref(false)
     monitorData = ref([])

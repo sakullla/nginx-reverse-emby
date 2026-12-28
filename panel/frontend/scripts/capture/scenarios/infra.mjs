@@ -392,11 +392,13 @@ export const steps = [
       await page.locator('[data-testid="cert-row"]').first().waitFor()
       await capture('certs')
 
-      // Wildcard, upload and the internal PKI are in the header menu.
-      await page.locator('[data-testid="cert-center-menu"] button').click()
-      await visibleMenu().first().waitFor({ timeout: 4000 })
+      // Internal PKI link sits in the header; wildcard and upload live in the single toolbar More menu.
+      await page.locator('[data-testid="cert-center-switch"]').waitFor({ timeout: 4000 })
+      await openListMore()
+      await page.locator('[data-testid="list-more-item-https"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="list-more-item-uploaded"]').waitFor({ timeout: 4000 })
       await capture('certs-domain-tip')
-      await closeMenu()
+      await closeListMore()
 
       await captureRowDetails(page, capture, 'certs-details', '[data-testid="cert-row"]')
       await captureNodeScope(page, capture, 'certs-node-scope', '[data-testid="cert-row"]')

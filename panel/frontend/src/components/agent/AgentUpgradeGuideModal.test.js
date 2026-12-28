@@ -125,6 +125,15 @@ describe('AgentUpgradeGuideModal', () => {
     wrapper.unmount()
   })
 
+  it('explains that restarting after upgrade automatically clears the config gate', () => {
+    const wrapper = mountModal()
+    const subtitle = wrapper.get('.modal-subtitle').text()
+    expect(subtitle).toContain('重启')
+    expect(subtitle).toContain('门控会自动解除')
+    expect(subtitle).toContain('同步最新配置')
+    wrapper.unmount()
+  })
+
   it('emits view-node and closes when clicking a node link', async () => {
     const wrapper = mountModal()
     await wrapper.get('.upgrade-guide__node-link').trigger('click')
@@ -139,6 +148,7 @@ describe('AgentUpgradeGuideModal en-US zero-leak', () => {
 
   it('renders all three platform tabs without Chinese text', async () => {
     const wrapper = mountModal()
+    expect(wrapper.get('.modal-subtitle').text()).toContain('gate clears automatically')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     for (const tab of wrapper.findAll('[role="tab"]')) {

@@ -12,20 +12,6 @@
       {{ t('serviceWizard.backToServices') }}
     </BaseButton>
     <PageHeader :title="t('agents.page.title')" compact inline-actions>
-      <template v-if="showUpgradeNotice" #description>
-        <button
-          type="button"
-          class="agents-page__upgrade"
-          :title="upgradeBannerNodesText || undefined"
-          aria-describedby="agents-upgrade-description"
-          data-testid="agents-upgrade-guide-btn"
-          @click="upgradeGuideOpen = true"
-        >
-          {{ t('agents.upgrade.bannerTitle', { count: upgradeTotal }) }}
-          <span class="i-ph-caret-right" aria-hidden="true" />
-        </button>
-        <span id="agents-upgrade-description" class="visually-hidden" data-testid="agents-upgrade-banner-nodes">{{ upgradeBannerNodesText }}</span>
-      </template>
       <template #actions>
         <BaseButton v-if="!noAgentsAtAll" variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
           <span class="i-ph-plus" aria-hidden="true" />
@@ -33,6 +19,18 @@
         </BaseButton>
       </template>
     </PageHeader>
+
+    <AgentUpgradeNotice
+      v-if="showUpgradeNotice"
+      :count="upgradeTotal"
+      :detail="upgradeBannerNodesText"
+      banner-testid="agents-upgrade-banner"
+      action-testid="agents-upgrade-guide-btn"
+      detail-testid="agents-upgrade-banner-nodes"
+      dismiss-testid="agents-upgrade-dismiss"
+      @action="upgradeGuideOpen = true"
+      @dismiss="dismissUpgradeNotice"
+    />
 
     <p v-if="data && !noAgentsAtAll" class="visually-hidden" role="status" data-testid="agents-subtitle">{{ subtitleText }}</p>
 
@@ -188,7 +186,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
 import { canDeleteAgent, connectedAgentCount } from '../utils/agentHelpers.js'
@@ -204,6 +202,7 @@ import AgentTable from '../components/AgentTable.vue'
 import AgentEditModal from '../components/agent/AgentEditModal.vue'
 import AgentJoinModal from '../components/agent/AgentJoinModal.vue'
 import AgentUpgradeGuideModal from '../components/agent/AgentUpgradeGuideModal.vue'
+import AgentUpgradeNotice from '../components/common/AgentUpgradeNotice.vue'
 import { isAgentNeedsUpgrade } from '../components/agent/agentUpgrade.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
@@ -219,6 +218,7 @@ import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import { deleteAgent as apiDeleteAgent } from '../api'
 import { messageStore } from '../stores/messages'
 
+const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 
@@ -291,25 +291,33 @@ watch(() => Math.ceil(filteredTotal.value / AGENT_PAGE_SIZE), (totalPages) => {
   if (data.value && page.value > totalPages) page.value = Math.max(1, totalPages)
 })
 
-// Upgrade guidance is linked under the page title, also while the list is
-// filtered down to exactly those nodes.
-// The server counts nodes that need an upgrade; their names come from one
-// small status=upgrade page, fetched only when there is any.
+// Shared upgrade notice below the page header (dismissible per session),
+// plus deep-link support via /agents?upgrade=1 from ServicesListPage.
+const UPGRADE_DISMISS_KEY = 'nre:agents-upgrade-notice-dismissed'
+const upgradeNoticeDismissed = ref((() => {
+  try { return sessionStorage.getItem(UPGRADE_DISMISS_KEY) === '1' } catch { return false }
+})())
+function dismissUpgradeNotice() {
+  upgradeNoticeDismissed.value = true
+  try { sessionStorage.setItem(UPGRADE_DISMISS_KEY, '1') } catch { /* ignore */ }
+}
+
 const upgradeCount = computed(() => Number(counts.value.upgrade) || 0)
-const showUpgradeNotice = computed(() => upgradeCount.value > 0 && ['', 'upgrade'].includes(statusFilter.value))
+const hasUpgradeStatus = computed(() => upgradeCount.value > 0 && ['', 'upgrade'].includes(statusFilter.value))
+const showUpgradeNotice = computed(() => hasUpgradeStatus.value && !upgradeNoticeDismissed.value)
+const upgradeGuideOpen = ref(false)
 const { data: upgradeData } = useAgentsPage({
   page: 1,
   pageSize: 100,
   status: 'upgrade',
-  enabled: showUpgradeNotice,
+  enabled: computed(() => hasUpgradeStatus.value || upgradeGuideOpen.value),
 })
 const needsUpgradeAgents = computed(() => {
-  if (!upgradeCount.value) return []
+  if (!upgradeCount.value && !upgradeGuideOpen.value) return []
   return (upgradeData.value?.items || []).filter(isAgentNeedsUpgrade)
 })
 // The server count; the loaded page (≤100) only supplies names and links.
 const upgradeTotal = computed(() => Math.max(upgradeCount.value, needsUpgradeAgents.value.length))
-const upgradeGuideOpen = ref(false)
 const upgradeBannerNodesText = computed(() => {
   const list = needsUpgradeAgents.value
   if (!list.length) return ''
@@ -318,6 +326,21 @@ const upgradeBannerNodesText = computed(() => {
   return t('agents.upgrade.bannerNodes', {
     names: t('agents.upgrade.bannerMoreNodes', { names: preview, count: upgradeTotal.value }),
   })
+})
+
+watch(() => route?.query?.upgrade, (value) => {
+  const raw = Array.isArray(value) ? value[0] : value
+  if (raw === '1' || raw === 'true') {
+    upgradeGuideOpen.value = true
+  }
+}, { immediate: true })
+
+watch(upgradeGuideOpen, (open) => {
+  if (!open && route?.query?.upgrade !== undefined) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.upgrade
+    router.replace?.({ query: nextQuery })
+  }
 })
 
 function refreshAgents() {
@@ -478,22 +501,6 @@ function startEdit(agent) {
   margin-bottom: 0;
 }
 
-.agents-page__upgrade {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: var(--space-1) 0;
-  margin-block: calc(-1 * var(--space-1));
-  font: inherit;
-  color: var(--color-warning-text);
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  border-radius: var(--radius-sm);
-}
-
-.agents-page__upgrade:hover { text-decoration: underline; }
-
 .agent-list-move {
   transition: transform 0.3s ease;
 }
@@ -517,7 +524,6 @@ function startEdit(agent) {
 
 @media (max-width: 640px) {
   .agents-page { gap: var(--space-3-5); }
-  .agents-page__upgrade { padding-block: var(--space-2); margin-block: calc(-1 * var(--space-2)); }
 
   .agent-grid {
     grid-template-columns: minmax(0, 1fr);

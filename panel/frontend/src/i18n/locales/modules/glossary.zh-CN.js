@@ -11,6 +11,14 @@ export default {
     notesTitle: '功能说明',
     // Facts that used to sit behind "i" icons next to page titles.
     notes: {
+      agentUpgradeGate: {
+        title: '节点提示“需升级”时会怎样',
+        body: '当节点版本低于当前服务协议要求时，面板会暂停向其下发新配置，原有最后生效的配置会继续运行。升级并重启节点 Agent 后，门控会自动解除并同步最新配置。'
+      },
+      alertMute: {
+        title: '开启全局临时静默后有哪些影响',
+        body: '临时静默会暂停所有渠道的自动告警推送，到期后自动恢复。静默期间仍可手动发送测试通知或重试失败记录。'
+      },
       logTypes: {
         title: '三类日志有什么区别',
         body: '访问日志记录访客请求，可查看状态码和耗时。运行日志记录节点自身的事件，用来排查证书签发、配置同步等问题。操作审计记录谁在面板中改了什么。'

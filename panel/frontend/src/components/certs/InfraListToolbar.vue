@@ -19,8 +19,10 @@
         :bulk-mode="bulkMode"
         :bulk-disabled="busy"
         :view="showViewToggle ? view : ''"
+        :items="moreItems"
         @toggle-bulk="$emit('toggle-bulk')"
         @update:view="$emit('update:view', $event)"
+        @select="$emit('select-more', $event)"
       />
     </template>
   </FilterToolbar>
@@ -48,10 +50,11 @@ const props = defineProps({
   busy: { type: Boolean, default: false },
   showViewToggle: { type: Boolean, default: false },
   view: { type: String, default: 'list' },
+  moreItems: { type: Array, default: () => [] },
 })
 
 // clear-filters carries the active keys; the owner resets them in one URL update.
-const emit = defineEmits(['update:search', 'update:filter', 'update:view', 'toggle-bulk', 'clear-filters', 'filters-open'])
+const emit = defineEmits(['update:search', 'update:filter', 'update:view', 'toggle-bulk', 'clear-filters', 'filters-open', 'select-more'])
 const { locale } = useI18n()
 
 const chips = computed(() => buildFilterChips(props.fields, props.values, filterPunctuation(locale.value)))

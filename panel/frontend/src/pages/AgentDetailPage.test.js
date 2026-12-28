@@ -404,8 +404,9 @@ describe('AgentDetailPage', () => {
 
     const wrapper = await mountPage()
     const header = wrapper.get('[data-testid="detail-header"]')
-    expect(header.get('[data-testid="detail-name"]').text()).toContain('边缘节点-01')
-    expect(header.findComponent(AgentStatusBadge).exists()).toBe(true)
+    const titleRow = header.get('.page-header__title-row')
+    expect(titleRow.get('h1').text()).toContain('边缘节点-01')
+    expect(titleRow.findComponent(AgentStatusBadge).exists()).toBe(true)
     expect(header.get('[data-testid="detail-header-ipv4"]').text()).toContain('203.0.113.10')
     expect(header.find('[data-testid="detail-header-lastseen"]').exists()).toBe(false)
     for (const text of ['v1.2.3', 'edge.example.com', '已解析', 'prod']) expect(header.text()).not.toContain(text)
@@ -928,9 +929,16 @@ describe('AgentDetailPage', () => {
     expect(overview.find('[data-testid="detail-traffic-health"]').exists()).toBe(true)
     expect(overview.find('.traffic-summary-cards').exists()).toBe(true)
     expect(overview.text()).toContain('剩余')
-    // One way out of each group.
+    // Section links plus direct clickable related resource counts.
     expect(overview.findAll('button').map((button) => button.attributes('data-testid')))
-      .toEqual(['detail-overview-open-system', 'detail-overview-open-traffic', 'detail-overview-open-related'])
+      .toEqual([
+        'detail-overview-open-system',
+        'detail-overview-open-traffic',
+        'detail-overview-open-related',
+        'detail-count-services',
+        'detail-count-certificates',
+        'detail-count-listeners',
+      ])
     expect(overview.find('[data-testid="apexchart"]').exists()).toBe(false)
 
     await openTab(wrapper, 'traffic')
@@ -1531,7 +1539,7 @@ describe('AgentDetailPage', () => {
   it('renders the node name as an h1 landmark and exposes aria-pressed on traffic granularity buttons', async () => {
     const wrapper = await mountPage()
 
-    const heading = wrapper.get('[data-testid="detail-name"]')
+    const heading = wrapper.get('[data-testid="detail-header"] h1')
     expect(heading.element.tagName).toBe('H1')
     expect(heading.text()).toBe('边缘节点-01')
 
@@ -1725,6 +1733,48 @@ describe('AgentDetailPage', () => {
     editModal.vm.$emit('update:modelValue', false)
     await nextTick()
     expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(false)
+  })
+
+  it.each([
+    ['services', 'detail-related-services'],
+    ['certificates', 'detail-related-certificates'],
+    ['listeners', 'detail-related-listeners'],
+  ])('jumps from overview %s count button directly to #%s on the related tab', async (key, anchorId) => {
+    const queryClient = createQueryClient()
+    const wrapper = mount(AgentDetailPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient }]],
+        stubs: {
+          RouterLink: { name: 'RouterLink', props: ['to'], template: '<a><slot /></a>' },
+          apexchart: { name: 'apexchart', props: ['type', 'options', 'series', 'height', 'width'], template: '<div />' }
+        }
+      }
+    })
+    mountedPages.set(wrapper, queryClient)
+    await flushPromises()
+
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy
+
+    const countBtn = wrapper.get(`[data-testid="detail-count-${key}"]`)
+    expect(countBtn.element.tagName).toBe('BUTTON')
+    await countBtn.trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    expect(routerReplace).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ tab: 'related' }) }))
+    const target = document.getElementById(anchorId)
+    expect(target).not.toBeNull()
+    expect(scrollSpy).toHaveBeenCalled()
+    expect(document.activeElement).toBe(target)
+  })
+
+  it('triggers refresh directly from the header refresh button', async () => {
+    const wrapper = await mountPage()
+    await wrapper.get('[data-testid="detail-action-refresh"]').trigger('click')
+    await flushPromises()
+    expect(refetchAgentsMock).toHaveBeenCalledTimes(1)
   })
 })
 

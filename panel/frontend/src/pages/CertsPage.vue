@@ -4,8 +4,6 @@
     <CertificateCenterChrome
       domain="public"
       :title="t('infra.certs.title')"
-      :items="headerItems"
-      @select="startCreate"
     >
       <template #actions>
         <ResourceListActions
@@ -31,12 +29,14 @@
       :busy="bulkBusy"
       :show-view-toggle="showViewToggle"
       :view="view"
+      :more-items="moreMenuItems"
       @update:search="searchQuery = $event"
       @update:filter="onFilterUpdate"
       @update:view="view = $event"
       @toggle-bulk="toggleBulkMode"
       @clear-filters="clearFilters()"
       @filters-open="filterOptionsWanted = true"
+      @select-more="startCreate"
     />
 
     <EmptyState
@@ -487,11 +487,11 @@ function startCreate(preset = '') {
   messageStore.error(t('infra.common.selectNodeFirst'))
 }
 
-// Entries of the header menu; the ids are the form presets.
-const headerItems = computed(() => (canCreate.value && !bulkMode.value
+// Quick creation presets live inside the single toolbar More menu.
+const moreMenuItems = computed(() => (canCreate.value && !bulkMode.value
   ? [
-      { id: 'https', label: t('infra.certs.quickWildcardCta') },
-      { id: 'uploaded', label: t('infra.certs.quickUploadCta') }
+      { id: 'https', label: t('infra.certs.quickWildcardCta'), icon: 'i-ph-cloud-check' },
+      { id: 'uploaded', label: t('infra.certs.quickUploadCta'), icon: 'i-ph-upload-simple' }
     ]
   : []))
 

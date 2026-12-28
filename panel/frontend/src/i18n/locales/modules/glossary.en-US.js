@@ -11,6 +11,14 @@ export default {
     notesTitle: 'How features work',
     // Facts that used to sit behind "i" icons next to page titles.
     notes: {
+      agentUpgradeGate: {
+        title: 'What happens when a node needs an upgrade?',
+        body: 'When a node runs an older agent protocol, the panel pauses pushing new configuration while its last applied setup keeps running. After upgrading and restarting the agent, the gate clears automatically and the latest configuration syncs.'
+      },
+      alertMute: {
+        title: 'What does global alert mute affect?',
+        body: 'Temporary mute pauses automatic notifications across all channels until the deadline expires. Manual test sends and delivery retries still work while muted.'
+      },
       logTypes: {
         title: 'Which log should I check?',
         body: 'Access logs record visitor requests with status codes and timing. Runtime logs record events on the node itself, such as certificate issuance and config sync. The audit log records who changed what in the panel.'
