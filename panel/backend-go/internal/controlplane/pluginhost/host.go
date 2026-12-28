@@ -1216,7 +1216,7 @@ func (i *Instance) stop(ctx context.Context) error {
 	if rpcStopEligible {
 		i.rpcStopOnce.Do(func() { i.rpcStopErr = i.stopRPC(ctx) })
 	}
-	var signalErr, killErr, joinErr, waitErr error
+	var killErr, joinErr, waitErr error
 	terminated := false
 	if i.process != nil {
 		grace := i.grace
@@ -1287,6 +1287,16 @@ func (i *Instance) stop(ctx context.Context) error {
 			i.mu.RLock()
 			processWaitErr, logErr, exitErrorConsumed := i.processWaitErr, i.logErr, i.exitErrorConsumed
 			i.mu.RUnlock()
+			// A graceful exit can race the fallback signal before monitor
+			// closes done. Only a successful Wait confirms this case.
+			if processWaitErr == nil {
+				if i.signalErr == os.ErrProcessDone {
+					i.signalErr = nil
+				}
+				if killErr == os.ErrProcessDone || platformKillAfterExit(killErr) {
+					killErr = nil
+				}
+			}
 			if !exitErrorConsumed {
 				processWaitErr = normalizeExpectedTerminationWaitError(processWaitErr, i.interruptAccepted, i.killAccepted)
 				waitErr = errors.Join(processWaitErr, logErr)
@@ -1319,7 +1329,7 @@ func (i *Instance) stop(ctx context.Context) error {
 	if processExited && runtime.GOOS == "windows" && errors.Is(interruptErr, errors.ErrUnsupported) {
 		interruptErr = nil
 	}
-	return errors.Join(i.rpcStopErr, interruptErr, signalErr, killErr, joinErr, waitErr, closeErr, cleanupErr)
+	return errors.Join(i.rpcStopErr, interruptErr, killErr, joinErr, waitErr, closeErr, cleanupErr)
 }
 
 func (i *Instance) cleanupSecurity() error {

@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+func platformKillAfterExit(error) bool { return false }
+
 func platformExpectedTerminationWaitError(err error, interruptAccepted, killAccepted bool) bool {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
