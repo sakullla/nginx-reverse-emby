@@ -14,11 +14,12 @@ let agentsError
 let monitorData
 let monitorActive
 let routeQuery
+const routerPush = vi.fn()
 const routerReplace = vi.fn()
 const refetchAgents = vi.fn()
 
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: routerReplace }),
+  useRouter: () => ({ push: routerPush, replace: routerReplace }),
   useRoute: () => ({ query: routeQuery })
 }))
 
@@ -767,6 +768,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     localStorage.clear()
     sessionStorage.clear()
     routeQuery = {}
+    routerPush.mockClear()
     routerReplace.mockClear()
     refetchAgents.mockClear()
     agentsError = ref(false)
@@ -861,6 +863,33 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="agents-upgrade-banner"]').exists()).toBe(false)
     expect(sessionStorage.getItem('nre:agents-upgrade-notice-dismissed')).toBe('1')
+  })
+
+  it('navigates to node detail from ?upgrade=1 modal without cancelling push via router.replace', async () => {
+    routeQuery = { upgrade: '1' }
+    const wrapper = mount(AgentsPage, {
+      global: {
+        stubs: {
+          OperationStatusList: true,
+          BaseModal: {
+            name: 'BaseModal',
+            props: ['modelValue', 'title', 'subtitle', 'showFooter'],
+            emits: ['update:modelValue'],
+            template: '<div v-if="modelValue" class="modal-stub"><slot /><slot name="footer" /></div>'
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(true)
+    await wrapper.get('.upgrade-guide__node-link').trigger('click')
+    await nextTick()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(false)
+    expect(routerPush).toHaveBeenCalledWith('/agents/edge-old')
+    expect(routerReplace).not.toHaveBeenCalled()
   })
 
   it('keeps the upgrade guide reachable while the list is filtered by needs-upgrade', async () => {

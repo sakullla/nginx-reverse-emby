@@ -248,5 +248,9 @@ const relatedCounts = computed(() => [
 @container (max-width: 46rem) {
   .agent-overview__resources { grid-template-columns: minmax(0, 1fr); }
   .agent-overview__counts { gap: var(--space-3); }
+  .agent-overview__count {
+    padding: var(--space-1-5);
+    margin: calc(-1 * var(--space-1-5));
+  }
 }
 </style>

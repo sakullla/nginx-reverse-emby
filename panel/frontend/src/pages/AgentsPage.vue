@@ -150,7 +150,7 @@
       v-model="upgradeGuideOpen"
       :agents="needsUpgradeAgents"
       :show-node-links="true"
-      @view-node="item => router.push(`/agents/${item.id}`)"
+      @view-node="openUpgradeNode"
     />
 
     <!-- Mounted on first use: no token or system-info request before that. -->
@@ -328,6 +328,14 @@ const upgradeBannerNodesText = computed(() => {
   })
 })
 
+let skipUpgradeQueryCleanup = false
+
+function openUpgradeNode(item) {
+  skipUpgradeQueryCleanup = true
+  upgradeGuideOpen.value = false
+  router.push(`/agents/${item.id}`)
+}
+
 watch(() => route?.query?.upgrade, (value) => {
   const raw = Array.isArray(value) ? value[0] : value
   if (raw === '1' || raw === 'true') {
@@ -336,7 +344,15 @@ watch(() => route?.query?.upgrade, (value) => {
 }, { immediate: true })
 
 watch(upgradeGuideOpen, (open) => {
-  if (!open && route?.query?.upgrade !== undefined) {
+  if (open) {
+    skipUpgradeQueryCleanup = false
+    return
+  }
+  if (skipUpgradeQueryCleanup) {
+    skipUpgradeQueryCleanup = false
+    return
+  }
+  if (route?.query?.upgrade !== undefined) {
     const nextQuery = { ...route.query }
     delete nextQuery.upgrade
     router.replace?.({ query: nextQuery })
