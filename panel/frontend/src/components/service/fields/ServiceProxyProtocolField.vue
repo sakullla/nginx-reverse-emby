@@ -67,7 +67,7 @@ const isUdp = computed(() => props.draft.protocol === 'udp')
 .svc-textarea {
   width: 100%;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);

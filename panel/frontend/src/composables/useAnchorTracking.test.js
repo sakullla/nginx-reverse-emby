@@ -44,4 +44,29 @@ describe('useAnchorTracking', () => {
     wrapper.unmount()
     expect(frames.size).toBe(0)
   })
+
+  it('follows an anchor that moves less than the threshold per frame', async () => {
+    const open = ref(false)
+    const rect = { top: 100, left: 10, width: 200, height: 36 }
+    let placedAt = rect.top
+    const reposition = vi.fn(() => { placedAt = rect.top })
+    const wrapper = mount({
+      setup() { useAnchorTracking(open, () => ({ getBoundingClientRect: () => ({ ...rect }) }), reposition) },
+      template: '<div />',
+    })
+    open.value = true
+    await nextTick()
+    for (let step = 0; step < 100; step++) {
+      rect.top += 0.2
+      tick()
+      expect(Math.abs(rect.top - placedAt)).toBeLessThan(0.5)
+    }
+    expect(reposition.mock.calls.length).toBeLessThan(100)
+
+    const calls = reposition.mock.calls.length
+    tick()
+    tick()
+    expect(reposition).toHaveBeenCalledTimes(calls)
+    wrapper.unmount()
+  })
 })

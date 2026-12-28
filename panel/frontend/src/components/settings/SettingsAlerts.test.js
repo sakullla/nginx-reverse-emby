@@ -96,6 +96,26 @@ it('links a single service once in matching titles and leaves unrelated titles i
   expect(wrapper.get('[data-testid="delivery-detail-drawer"]').text()).toContain(event.title)
 })
 
+it('shows that a refresh of the listed deliveries is running', async () => {
+  fetchAlertChannels.mockResolvedValue([])
+  fetchAlertDeliveries.mockResolvedValue([{ id: 1, status: 'sent', title: 'Node online', channel_name: 'Ops' }])
+  wrapper = mount(SettingsAlerts, { props: { initialView: 'deliveries' }, global: { stubs: { teleport: true } } })
+  await flushPromises()
+  const refresh = wrapper.get('[data-testid="delivery-refresh-btn"]')
+  expect(refresh.attributes('aria-busy')).not.toBe('true')
+
+  let finish
+  fetchAlertDeliveries.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  await refresh.trigger('click')
+  expect(refresh.attributes('aria-busy')).toBe('true')
+  expect(wrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(1)
+
+  finish([{ id: 2, status: 'sent', title: 'Node offline', channel_name: 'Ops' }])
+  await flushPromises()
+  expect(refresh.attributes('aria-busy')).not.toBe('true')
+  expect(wrapper.get('[data-testid="alert-delivery-row"]').text()).toContain('Node offline')
+})
+
 it('retries a channel failure outside the filtered history and refreshes its status without clearing filters', async () => {
   const failure = { id: 'failure-5', status: 'failed', title: 'Node offline', error_message: 'HTTP 502' }
   fetchAlertChannels.mockResolvedValue([

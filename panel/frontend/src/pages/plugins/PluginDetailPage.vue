@@ -1313,8 +1313,8 @@ async function retryAgent(status) {
             <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">{{ t('plugins.detail.readonlyInstance') }}</p>
           </section>
 
-          <details v-if="detailFacts.length" class="plugin-disclosure" data-test="plugin-details">
-            <summary>{{ t('plugins.detail.detailsTitle') }}</summary>
+          <details v-if="detailFacts.length" class="plugin-disclosure plugin-details" data-test="plugin-details">
+            <summary>{{ t('plugins.detail.detailsTitle') }}<span class="i-ph-caret-down" aria-hidden="true"></span></summary>
             <dl>
               <div v-for="[label, value] in detailFacts" :key="label">
                 <dt>{{ label }}</dt>
@@ -1606,6 +1606,23 @@ async function retryAgent(status) {
 .plugin-disclosure summary { width: fit-content; cursor: pointer; color: var(--color-text-secondary); line-height: 1.7; }
 .plugin-disclosure summary:hover { color: var(--color-primary); }
 .plugin-disclosure[open] > summary { margin-bottom: var(--space-3); }
+/* The closed technical part looks the same as on a service. */
+.plugin-details { border-top: 1px solid var(--color-border-subtle); }
+.plugin-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: auto;
+  min-height: 3rem;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  list-style: none;
+}
+.plugin-details > summary::-webkit-details-marker { display: none; }
+.plugin-details > summary > span { color: var(--color-text-tertiary); }
+.plugin-details[open] > summary { margin-bottom: 0; }
+.plugin-details[open] > summary > span { transform: rotate(180deg); }
 .plugin-disclosure dl { display: grid; gap: var(--space-2); margin: 0; }
 .plugin-disclosure dl > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: var(--space-3); }
 .plugin-disclosure dt { color: var(--color-text-secondary); }

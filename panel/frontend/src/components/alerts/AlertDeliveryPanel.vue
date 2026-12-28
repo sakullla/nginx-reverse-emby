@@ -74,6 +74,21 @@
           />
         </div>
       </template>
+      <template #actions>
+        <BaseButton
+          type="button"
+          variant="ghost"
+          class="delivery-refresh"
+          :loading="loading"
+          :disabled="clearing"
+          :aria-label="t('common.refresh')"
+          :title="t('common.refresh')"
+          data-testid="delivery-refresh-btn"
+          @click="$emit('refresh')"
+        >
+          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
       <template #more>
         <ListMoreMenu :items="moreItems" @select="$emit($event)" />
       </template>
@@ -255,7 +270,6 @@ const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
 
 const moreItems = computed(() => [
-  { id: 'refresh', label: t('common.refresh'), icon: 'i-ph-arrow-clockwise', disabled: props.loading || props.clearing },
   {
     id: 'clear',
     label: t('settings.alerts.clearHistoryBtn'),
@@ -326,6 +340,13 @@ function changePage(page) {
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   scroll-margin-top: 4.5rem;
+}
+
+.delivery-refresh {
+  width: var(--control-height-md);
+  padding: 0;
+  flex-shrink: 0;
+  font-size: 1.125rem;
 }
 
 .delivery-filter {
@@ -458,6 +479,10 @@ function changePage(page) {
   }
   .delivery-services { gap: var(--space-1) var(--space-2); }
   .delivery-meta, .delivery-service { color: var(--color-text-muted); }
+}
+
+@media (max-width: 640px) {
+  .delivery-refresh { width: 2.5rem; }
 }
 
 @media (max-width: 850px) {

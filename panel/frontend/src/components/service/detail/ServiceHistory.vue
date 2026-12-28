@@ -18,7 +18,7 @@
         data-testid="history-refresh"
         @click="refresh"
       >
-        <span v-if="!loading" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+        <span v-if="!loading" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
       </BaseButton>
     </template>
     <BaseCallout v-if="outcome" ref="outcomeNotice" tone="success" live tabindex="-1">{{ outcome }}</BaseCallout>

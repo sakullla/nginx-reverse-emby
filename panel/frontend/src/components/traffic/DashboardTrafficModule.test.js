@@ -23,6 +23,9 @@ const mountedWrappers = []
 vi.mock('../../api', () => ({
   fetchSystemInfo: vi.fn(async () => ({ traffic_stats_enabled: trafficStatsEnabled })),
   fetchAgents: vi.fn(async () => { throw new Error('the traffic module must not load every node') }),
+  fetchAgentOptions: vi.fn(async () => ({
+    items: [{ id: 'edge-1', name: 'edge-1', status: 'online', online: true, tags: [] }], total: 1, page: 1, page_size: 50
+  })),
   fetchTrafficAggregate: vi.fn(async (agentId, granularity) => {
     const key = agentId || 'all'
     const aggregate = aggregateByRequest[key] ?? buildAggregate(agentId, granularity)
@@ -61,14 +64,14 @@ function createQueryClient() {
   return lastQueryClient
 }
 
-async function mountModule() {
+async function mountModule({ realPicker = false } = {}) {
   const wrapper = mount(DashboardTrafficModule, {
     attachTo: document.body,
     global: {
       plugins: [[VueQueryPlugin, { queryClient: createQueryClient() }]],
       stubs: {
         apexchart: ApexChartStub,
-        NodePicker: NodePickerStub
+        ...(realPicker ? {} : { NodePicker: NodePickerStub })
       }
     }
   })
@@ -287,6 +290,20 @@ describe('DashboardTrafficModule', () => {
     const over = quota.get('[data-testid="traffic-over-quota"]')
     expect(over.text()).toBe('1 个节点超额')
     expect(over.classes()).toContain('dashboard-traffic__quota--danger')
+  })
+
+  it('leaves nodes that are already blocked to the attention list', async () => {
+    agents = [
+      { agent_id: 'edge-1', name: 'edge-1', used_bytes: 3072, quota_bytes: 1024, remaining_bytes: 0, blocked: true },
+      { agent_id: 'edge-2', name: 'edge-2', used_bytes: 8192, quota_bytes: 4096, remaining_bytes: 0, blocked: false }
+    ]
+    const wrapper = await mountModule()
+    expect(wrapper.get('[data-testid="traffic-over-quota"]').text()).toBe('1 个节点超额')
+
+    agents = [agents[0]]
+    const blockedOnly = await mountModule()
+    expect(blockedOnly.find('[data-testid="kpi-remaining"]').exists()).toBe(true)
+    expect(blockedOnly.find('[data-testid="traffic-over-quota"]').exists()).toBe(false)
   })
 
   it('switches the trend to services from the menu and ranks by the same view', async () => {
@@ -510,6 +527,29 @@ describe('DashboardTrafficModule', () => {
     await settleAsyncWork()
     expect(wrapper.findComponent({ name: 'NodePicker' }).exists()).toBe(false)
     expect(fetchTrafficAggregate).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the focus to the menu when the node picker is dismissed with Escape', async () => {
+    const wrapper = await mountModule({ realPicker: true })
+    await chooseMore(wrapper, 'item-node')
+    const search = document.querySelector('.resource-picker__search-input')
+    expect(document.activeElement).toBe(search)
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await settleAsyncWork()
+    expect(document.querySelector('.resource-picker')).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="list-more-trigger"]').element)
+  })
+
+  it('keeps the focus on the control that was clicked to dismiss the node picker', async () => {
+    const wrapper = await mountModule({ realPicker: true })
+    await chooseMore(wrapper, 'item-node')
+    const month = granularityButton(wrapper, 'month').element
+    month.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    month.focus()
+    month.click()
+    await settleAsyncWork()
+    expect(document.querySelector('.resource-picker')).toBeNull()
+    expect(document.activeElement).toBe(month)
   })
 
   it('shows a compact EmptyState with guidance when the TOP services list is empty', async () => {

@@ -54,7 +54,7 @@ describe('useAgentFilters (server-side list inputs)', () => {
     const filters = useAgentFilters()
     expect(filters.listParams.value).toEqual({ q: 'hk', status: 'offline', mode: 'pull', tag: 'edge', sort: 'name' })
     expect(filters.hasActiveFilters.value).toBe(true)
-    filters.toggleSortOrder()
+    filters.sortOrder.value = 'desc'
     expect(filters.sortParam.value).toBe('-name')
   })
 

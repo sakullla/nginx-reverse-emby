@@ -1098,8 +1098,7 @@ function onPressClick({ target }) {
     pressed = {
       target,
       top: target.getBoundingClientRect().top,
-      scrollTop: scrollerOf(target)?.scrollTop,
-      hints: [...rootRef.value.querySelectorAll('.field-hint-line')].filter((hint) => hint.getClientRects().length)
+      scrollTop: scrollerOf(target)?.scrollTop
     }
   }
   onPressEnd()
@@ -1107,22 +1106,15 @@ function onPressClick({ target }) {
 
 // The explanation of the field left by this press has closed by now. Scroll by
 // its height so that the next control stays under the pointer. At the top there
-// is nothing to scroll: in the settings, leave the space of the explanation.
+// is nothing to scroll back, and the control moves up once.
 function keepPressedInPlace() {
-  const { target, top, scrollTop, hints } = pressed
+  const { target, top, scrollTop } = pressed
   const container = scrollerOf(target)
   if (!container || !target.getClientRects().length) return
   // Scrolled since, other than by the content getting shorter: leave it there.
   const atEnd = container.scrollHeight - container.clientHeight - container.scrollTop < 2
   if (container.scrollTop !== scrollTop && !atEnd) return
-  const scrollBack = () => {
-    container.scrollTop += target.getBoundingClientRect().top - top
-    return top - target.getBoundingClientRect().top
-  }
-  hints.forEach((hint) => { delete hint.dataset.spaceKept })
-  if (scrollBack() < 1 || !target.closest('.svc-wb__extras')) return
-  hints.filter((hint) => hint.style.display === 'none').forEach((hint) => { hint.dataset.spaceKept = '' })
-  scrollBack()
+  container.scrollTop += target.getBoundingClientRect().top - top
 }
 
 function scrollerOf(el) {
@@ -2215,12 +2207,6 @@ defineExpose({
 }
 
 .svc-wb__sections { min-width: 0; }
-
-/* See keepPressedInPlace(). */
-.svc-wb :deep(.field-hint-line[data-space-kept][style*="none"]) {
-  display: block !important;
-  visibility: hidden;
-}
 
 /* Same surface as the page or drawer around it. */
 .svc-wb__sections :deep(:is(.workbench-section, .workbench-section__body)) { background: transparent; }

@@ -37,9 +37,12 @@ export async function measureServiceFirstScreen(page) {
     const rows = [...document.querySelectorAll(selector)]
       .filter((el) => /^service-row-\d+$/.test(el.dataset.testid) && el.getClientRects().length)
     const viewportHeight = window.innerHeight
+    // The bottom navigation of narrow layouts covers the last rows.
+    const nav = document.querySelector('[data-testid="bottom-nav"]')
+    const limit = nav?.getClientRects().length ? nav.getBoundingClientRect().top : viewportHeight
     const visible = rows.filter((el) => {
       const rect = el.getBoundingClientRect()
-      return rect.height > 0 && rect.top >= 0 && rect.bottom <= viewportHeight
+      return rect.height > 0 && rect.top >= 0 && rect.bottom <= limit
     })
     const first = rows[0]?.getBoundingClientRect()
     return {

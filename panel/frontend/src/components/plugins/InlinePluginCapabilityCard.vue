@@ -134,7 +134,7 @@
             :disabled="loading || Boolean(busyPluginId)"
             @click="loadCapabilities"
           >
-            <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+            <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
           </button>
           <template v-if="isOfficialInstallable(item)">
             <button

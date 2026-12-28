@@ -51,7 +51,7 @@
           data-testid="composer-refresh"
           @click="$emit('refresh')"
         >
-          <span class="i-ph-arrows-clockwise" aria-hidden="true" />
+          <span class="i-ph-arrow-clockwise" aria-hidden="true" />
           <span class="composer-result__refresh-label">{{ t('serviceWizard.guide.refreshStatus') }}</span>
         </BaseButton>
       </div>
@@ -540,7 +540,7 @@ function roleLabel(role) {
   flex-shrink: 0;
 }
 
-.composer-result__refresh > .i-ph-arrows-clockwise { font-size: 1rem; }
+.composer-result__refresh > .i-ph-arrow-clockwise { font-size: 1rem; }
 
 .composer-result__hero-icon {
   flex-shrink: 0;

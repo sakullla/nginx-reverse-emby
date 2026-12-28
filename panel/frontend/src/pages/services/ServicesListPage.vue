@@ -776,6 +776,14 @@ const trulyEmpty = computed(() => (
   (kind.value === 'all' || Number(counts.value.all) === 0)
 ))
 
+// Nothing left to select: leave bulk mode instead of hiding its bar while it
+// stays on. Failures of the last batch remain listed.
+watch(() => servicesQuery.isSuccess.value && !resultsChanging.value && !pageOutOfRange.value && !batchBusy.value && !items.value.length, (empty) => {
+  if (!empty) return
+  bulkMode.value = false
+  selectedIds.value = []
+})
+
 // Upgrade overlaps the other statuses. Only fetch a bounded sample when
 // the counts alone cannot tell us whether a first service can be published.
 const needsUpgradeSample = computed(() => trulyEmpty.value && fleet.loaded.value &&

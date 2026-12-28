@@ -120,7 +120,6 @@
       :title="t('agents.ddns.pluginTitle')"
       :plugin-ids="DDNS_PLUGIN_IDS"
       compact
-      inline
     />
 
     <div class="agent-ddns-form__footer">

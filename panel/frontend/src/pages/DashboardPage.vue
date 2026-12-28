@@ -12,7 +12,7 @@
           data-testid="dashboard-refresh"
           @click="refreshOverview"
         >
-          <span class="i-ph-arrows-clockwise dashboard__btn-icon" :class="{ 'is-refreshing': refreshing }" aria-hidden="true"></span>
+          <span class="i-ph-arrow-clockwise dashboard__btn-icon" :class="{ 'is-refreshing': refreshing }" aria-hidden="true"></span>
         </BaseButton>
         <BaseButton v-if="attentionServicesTotal > 0" to="/services/new" data-testid="dashboard-publish-service">
           <span class="i-ph-plus-bold dashboard__btn-icon" aria-hidden="true"></span>

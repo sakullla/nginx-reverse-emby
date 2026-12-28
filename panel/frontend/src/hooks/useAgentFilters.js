@@ -131,10 +131,6 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     debouncedSearch.value = ''
   }
 
-  function toggleSortOrder() {
-    sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
-  }
-
   return {
     view,
     statusFilter,
@@ -147,7 +143,6 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     sortParam,
     listParams,
     hasActiveFilters,
-    clearFilters,
-    toggleSortOrder
+    clearFilters
   }
 }

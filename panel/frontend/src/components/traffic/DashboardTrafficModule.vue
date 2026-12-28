@@ -51,9 +51,9 @@
         <span :class="`dashboard-traffic__quota--${quotaColorThreshold(selectedSummary.percent)}`" data-testid="kpi-remaining">
           {{ t('overview.traffic.quotaLeft', { remaining: formatBytes(selectedSummary.remaining), quota: formatBytes(selectedSummary.quota) }) }}
         </span>
-        <span v-if="selectedSummary.exceeded" class="dashboard-traffic__quota--danger" data-testid="traffic-over-quota">
+        <span v-if="overQuota" class="dashboard-traffic__quota--danger" data-testid="traffic-over-quota">
           <span class="i-ph-warning-circle" aria-hidden="true"></span>
-          {{ t('overview.traffic.over', { count: selectedSummary.exceeded }) }}
+          {{ t('overview.traffic.over', { count: overQuota }) }}
         </span>
       </p>
 
@@ -213,8 +213,11 @@ function selectNode(id) {
   if (!id) hidePicker()
 }
 
-// Closed without a choice: back to the plain chart.
+// Closed without a choice: back to the plain chart. The picker returns the
+// focus to its own trigger one tick after "close"; wait for that, so that it
+// can move on to the menu. A click elsewhere keeps the focus it has set.
 async function onPickerClose() {
+  await nextTick()
   await nextTick()
   if (selectedAgentId.value) pickingNode.value = false
   else hidePicker()
@@ -287,6 +290,8 @@ const chartPoints = computed(() => (isServicesView.value ? [] : trendPoints.valu
 const chartSeriesPoints = computed(() => (isServicesView.value ? categorySeriesPoints.value : null))
 
 const selectedSummary = computed(() => summarizeTrafficUsage(scopedAgents.value))
+// Blocked nodes are already listed under "Needs attention".
+const overQuota = computed(() => summarizeTrafficUsage(scopedAgents.value.filter((agent) => !agent.blocked))?.exceeded || 0)
 const showQuota = computed(() => !switching.value && selectedSummary.value?.quota != null)
 const quotaDetails = computed(() => t('overview.traffic.quotaDetails', {
   count: selectedSummary.value.limited,

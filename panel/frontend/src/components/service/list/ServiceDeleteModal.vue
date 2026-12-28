@@ -12,87 +12,44 @@
     @update:model-value="handleModalUpdate"
   >
     <div v-if="targetList.length" class="svc-delete" data-testid="service-delete-content">
-      <div class="svc-delete__targets">
-        <BaseBadge
-          v-for="item in targetList.slice(0, 6)"
-          :key="item.id"
-          tone="danger"
-          size="sm"
-        >
-          {{ serviceDisplayName(item, t) }}
-        </BaseBadge>
-        <BaseBadge v-if="targetList.length > 6" tone="neutral" size="sm">
-          +{{ targetList.length - 6 }}
-        </BaseBadge>
-      </div>
-
-      <div class="svc-delete__columns">
-        <section class="svc-delete__panel svc-delete__panel--stopped" data-testid="service-delete-stopped">
-          <h4 class="svc-delete__panel-title">
-            <span class="svc-delete__panel-icon svc-delete__panel-icon--danger i-ph-stop-circle" aria-hidden="true"></span>
-            {{ t('serviceCenter.delete.stoppedTitle') }}
-          </h4>
-          <ul class="svc-delete__list">
-            <li
-              v-for="(entry, index) in impact.stopped"
-              :key="`${entry.serviceId}-${entry.agentId}-${index}`"
-              class="svc-delete__item"
-            >
-              <code class="svc-delete__mono">{{ entry.entry }}</code>
-              <span class="svc-delete__sep"> · </span>
-              <span>{{ entry.agentName }}</span>
-            </li>
-          </ul>
-        </section>
-
-        <section class="svc-delete__panel" data-testid="service-delete-retained">
-          <h4 class="svc-delete__panel-title">
-            <span class="svc-delete__panel-icon svc-delete__panel-icon--safe i-ph-shield-check" aria-hidden="true"></span>
-            {{ t('serviceCenter.delete.retainedTitle') }}
-          </h4>
-          <ul class="svc-delete__list">
-            <li
-              v-for="(item, index) in impact.retained"
-              :key="`${item.kind}-${index}`"
-              class="svc-delete__item"
-            >
-              <BaseBadge tone="neutral" size="sm">{{ kindLabel(item.kind) }}</BaseBadge>
-              <code v-if="item.id" class="svc-delete__mono"> {{ item.id }}</code>
-              <span> — {{ item.reason }}</span>
-            </li>
-          </ul>
-        </section>
-      </div>
-
-      <section
-        v-if="impact.cleaned.length"
-        class="svc-delete__panel"
-        data-testid="service-delete-cleaned"
-      >
-        <h4 class="svc-delete__panel-title">
-          <span class="svc-delete__panel-icon svc-delete__panel-icon--warn i-ph-broom" aria-hidden="true"></span>
-          {{ t('serviceCenter.delete.cleanedTitle') }}
-        </h4>
+      <section data-testid="service-delete-stopped">
+        <h4 class="svc-delete__title">{{ t('serviceCenter.delete.stoppedTitle') }}</h4>
         <ul class="svc-delete__list">
-          <li
-            v-for="(item, index) in impact.cleaned"
-            :key="`${item.kind}-${item.id}-${index}`"
-            class="svc-delete__item"
-          >
-            <BaseBadge tone="warning" size="sm">{{ kindLabel(item.kind) }}</BaseBadge>
-            <code class="svc-delete__mono"> {{ item.label }}</code>
-            <span> — {{ item.reason }}</span>
+          <li v-for="(entry, index) in impact.stopped" :key="`${entry.serviceId}-${entry.agentId}-${index}`">
+            <strong>{{ entry.serviceName }}</strong>
+            <span class="svc-delete__detail">
+              <template v-if="entry.entry && entry.entry !== entry.serviceName"><code>{{ entry.entry }}</code> · </template>{{ entry.agentName }}
+            </span>
           </li>
         </ul>
       </section>
 
-      <BaseCallout v-if="sharingIncomplete" tone="info" compact data-testid="service-delete-sharing-incomplete">
-        {{ t('serviceCenter.delete.sharingIncomplete') }}
-      </BaseCallout>
+      <section v-if="impact.cleaned.length" data-testid="service-delete-cleaned">
+        <h4 class="svc-delete__title">{{ t('serviceCenter.delete.cleanedTitle') }}</h4>
+        <ul class="svc-delete__list">
+          <li v-for="(item, index) in impact.cleaned" :key="`${item.kind}-${item.id}-${index}`">
+            <span>{{ kindLabel(item.kind) }} <code>{{ item.label }}</code></span>
+            <span class="svc-delete__detail">{{ item.reason }}</span>
+          </li>
+        </ul>
+      </section>
 
-      <BaseCallout tone="warning" compact data-testid="service-delete-offline-note">
+      <section data-testid="service-delete-retained">
+        <h4 class="svc-delete__title">{{ t('serviceCenter.delete.retainedTitle') }}</h4>
+        <ul class="svc-delete__list">
+          <li v-for="(item, index) in impact.retained" :key="`${item.kind}-${index}`">
+            <span>{{ kindLabel(item.kind) }}<template v-if="item.id">{{ ' ' }}<code>{{ item.id }}</code></template></span>
+            <span class="svc-delete__detail">{{ item.reason }}</span>
+          </li>
+        </ul>
+        <p v-if="sharingIncomplete" class="svc-delete__note svc-delete__note--warning" role="status" data-testid="service-delete-sharing-incomplete">
+          {{ t('serviceCenter.delete.sharingIncomplete') }}
+        </p>
+      </section>
+
+      <p class="svc-delete__note" data-testid="service-delete-offline-note">
         {{ t('serviceCenter.delete.offlineWarning') }}
-      </BaseCallout>
+      </p>
 
       <BaseCallout v-if="error" tone="danger" live compact data-testid="service-delete-error">
         {{ error }}
@@ -125,9 +82,9 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, BaseModal } from '../../base'
+import { BaseButton, BaseCallout, BaseModal } from '../../base'
 import { useI18n } from '../../../i18n'
-import { computeDeleteImpact, serviceDisplayName } from './servicePresenter.js'
+import { computeDeleteImpact } from './servicePresenter.js'
 import { agentsFromServices, mergeAgentLists } from '../serviceAgents.js'
 import { useServiceRelayFacts } from '../serviceRelayFacts.js'
 
@@ -197,80 +154,46 @@ function handleModalUpdate(nextOpen) {
 <style scoped>
 .svc-delete {
   display: grid;
-  gap: var(--space-3);
-  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
 }
 
-.svc-delete__targets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 24%, var(--color-border-default));
-  background: var(--color-danger-50);
-}
-
-.svc-delete__columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.svc-delete__panel {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
-  min-width: 0;
-}
-
-.svc-delete__panel-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  margin: 0;
+.svc-delete__title {
+  margin: 0 0 var(--space-1);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
+  font-weight: var(--font-medium);
 }
-
-.svc-delete__panel-icon {
-  flex-shrink: 0;
-  width: 0.9375rem;
-  height: 0.9375rem;
-}
-
-.svc-delete__panel-icon--danger { color: var(--color-danger-text); }
-.svc-delete__panel-icon--safe { color: var(--color-success-text); }
-.svc-delete__panel-icon--warn { color: var(--color-warning-text); }
 
 .svc-delete__list {
-  list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: var(--space-1-5);
+  list-style: none;
 }
 
-.svc-delete__item {
-  font-size: var(--text-xs);
+.svc-delete__list > li {
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-2) 0;
   color: var(--color-text-primary);
+  font-size: var(--text-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.svc-delete__mono {
-  font-family: var(--font-mono);
+.svc-delete__list > li + li { border-top: 1px solid var(--color-border-subtle); }
+.svc-delete__list strong { font-weight: var(--font-medium); }
+.svc-delete__list code { font-family: var(--font-mono); font-size: 0.95em; }
+.svc-delete__detail { color: var(--color-text-secondary); font-size: var(--text-xs); }
+
+.svc-delete__note {
+  margin: 0;
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
-.svc-delete__sep {
-  color: var(--color-text-muted);
-}
+.svc-delete__note--warning { color: var(--color-warning-text); }
 
 .svc-delete__footer {
   display: flex;
@@ -278,11 +201,5 @@ function handleModalUpdate(nextOpen) {
   justify-content: flex-end;
   gap: var(--space-2);
   width: 100%;
-}
-
-@media (max-width: 640px) {
-  .svc-delete__columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

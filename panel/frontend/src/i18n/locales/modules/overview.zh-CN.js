@@ -197,10 +197,7 @@ export default {
       summary: {
         loading: '加载中…',
         totalTraffic: '总流量',
-        analyze: '分析',
         remaining: '剩余',
-        manage: '管理',
-        upDown: '上行 / 下行',
         currentRate: '当前速率',
         unlimited: '无限制',
         noMonthlyQuota: '未设置月额度',

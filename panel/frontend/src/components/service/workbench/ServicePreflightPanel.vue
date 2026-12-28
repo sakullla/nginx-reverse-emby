@@ -607,8 +607,11 @@ const hasNonBlockingFailure = computed(() => (
 
 .preflight__results {
   display: grid;
-  gap: var(--space-2);
   min-width: 0;
+}
+
+.preflight__results > .preflight__item + .preflight__item {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .preflight__expected {
@@ -624,7 +627,7 @@ const hasNonBlockingFailure = computed(() => (
   width: 5ch;
   box-sizing: content-box;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -683,9 +686,7 @@ const hasNonBlockingFailure = computed(() => (
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  padding-block: var(--space-2);
   font-size: var(--text-xs);
   line-height: 1.5;
   min-width: 0;
@@ -696,12 +697,10 @@ const hasNonBlockingFailure = computed(() => (
 }
 
 .preflight__item--danger {
-  background: var(--color-danger-50);
   color: var(--color-danger-text);
 }
 
 .preflight__item--warning {
-  background: var(--color-warning-50);
   color: var(--color-warning-text);
 }
 

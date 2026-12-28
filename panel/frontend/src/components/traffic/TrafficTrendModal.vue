@@ -184,7 +184,7 @@ watch(() => props.visible, (val) => {
 .traffic-trend-modal__date-input {
   padding: 0.3rem 0.5rem;
   font-size: 0.8125rem;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);

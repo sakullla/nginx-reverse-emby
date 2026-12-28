@@ -34,7 +34,7 @@
         data-testid="monitoring-refresh"
         @click="$emit('refresh')"
       >
-        <span v-if="!refreshing" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+        <span v-if="!refreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
       </BaseButton>
     </template>
 

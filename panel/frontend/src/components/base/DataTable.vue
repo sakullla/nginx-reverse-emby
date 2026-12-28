@@ -202,14 +202,17 @@ function onRowClick(row, event) {
 </script>
 
 <style scoped>
+/* Room for the row fill, which bleeds past both ends like ResourceRow. */
 .data-table {
-  width: 100%;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
   overflow-x: auto;
 }
 
 .data-table__table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--text-sm);
 }
 
@@ -246,17 +249,11 @@ function onRowClick(row, event) {
   border-bottom: 0;
 }
 
-.data-table__table tbody tr:hover td {
-  background: var(--color-bg-hover);
-}
-
-.data-table__table tbody .data-table__row--selected:hover td {
-  background: var(--color-primary-100);
-}
-
-.data-table__row--selected td {
-  background: var(--color-primary-50);
-}
+.data-table__table tbody tr:hover { --row-fill: var(--color-bg-subtle); }
+.data-table__table tbody .data-table__row--selected { --row-fill: var(--color-primary-50); }
+.data-table__table tbody td { background: var(--row-fill, transparent); }
+.data-table__table tbody td:first-child { box-shadow: -0.5rem 0 0 var(--row-fill, transparent); }
+.data-table__table tbody td:last-child { box-shadow: 0.5rem 0 0 var(--row-fill, transparent); }
 
 .data-table__row--clickable {
   cursor: pointer;
@@ -372,6 +369,8 @@ function onRowClick(row, event) {
     display: grid;
     gap: var(--space-1-5);
     padding: var(--space-3) 0;
+    background: var(--row-fill, transparent);
+    box-shadow: -0.5rem 0 0 var(--row-fill, transparent), 0.5rem 0 0 var(--row-fill, transparent);
   }
 
   .data-table--stack .data-table__table tbody tr + tr {
@@ -385,7 +384,8 @@ function onRowClick(row, event) {
     height: auto;
     padding: 0;
     border: 0;
-    background: transparent !important;
+    background: transparent;
+    box-shadow: none !important;
     text-align: right;
     overflow-wrap: anywhere;
   }

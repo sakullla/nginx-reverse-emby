@@ -19,7 +19,7 @@
           :loading="loading"
           @click="loadAll"
         >
-          <span v-if="!loading" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+          <span v-if="!loading" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
       </template>
     </CertificateCenterChrome>
@@ -1259,6 +1259,7 @@ onMounted(loadAll)
   min-width: 0;
 }
 
+.cert-center .i-ph-arrow-clockwise { font-size: 1.125rem; }
 .pki-page > .cert-center {
   margin-bottom: 0;
 }

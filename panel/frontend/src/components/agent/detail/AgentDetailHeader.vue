@@ -121,13 +121,14 @@ function onMenuSelect(item) {
 .agent-detail-header__name {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  line-height: 1.35;
+  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
+  font-weight: var(--font-semibold);
+  line-height: var(--leading-tight);
   letter-spacing: -0.025em;
   overflow-wrap: anywhere;
   min-width: 0;
 }
+.agent-detail-header__row { gap: var(--space-2); }
 .agent-detail-header__actions { margin-left: auto; flex-shrink: 0; gap: var(--space-1); }
 .agent-detail-header__meta,
 .agent-detail-header__addresses {
@@ -159,7 +160,6 @@ function onMenuSelect(item) {
 }
 .agent-detail-header__ddns:hover { text-decoration: underline; }
 @media (max-width: 640px) {
-  .agent-detail-header__name { font-size: var(--text-xl); }
   .agent-detail-header__actions { gap: 0; margin-right: calc(-1 * var(--space-1-5)); }
   .agent-detail-header__row { gap: var(--space-1); }
   .agent-detail-header__ddns { min-height: 2rem; }

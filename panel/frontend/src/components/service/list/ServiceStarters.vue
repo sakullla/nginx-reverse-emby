@@ -74,7 +74,7 @@ const meta = {
 <style scoped>
 .service-starters {
   width: min(100%, 55rem);
-  margin: clamp(var(--space-6), 8vh, 6rem) auto 0;
+  margin-top: var(--space-4);
   color: var(--color-text-primary);
 }
 

@@ -1,6 +1,7 @@
 <template>
   <FilterToolbar
     class="infra-toolbar"
+    compact
     :search="search"
     :search-placeholder="searchPlaceholder"
     :search-label="searchPlaceholder"

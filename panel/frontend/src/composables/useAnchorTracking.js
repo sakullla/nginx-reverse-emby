@@ -18,8 +18,9 @@ export function useAnchorTracking(open, getAnchor, reposition) {
     const check = () => {
       const rect = getAnchor()?.getBoundingClientRect?.()
       if (rect) {
+        // Compare with the last placement, so that slow movement adds up.
         const moved = last && ['top', 'left', 'width', 'height'].some((key) => Math.abs(rect[key] - last[key]) >= 0.5)
-        last = rect
+        if (!last || moved) last = rect
         if (moved) reposition()
       }
       frame = requestAnimationFrame(check)

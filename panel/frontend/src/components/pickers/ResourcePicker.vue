@@ -873,10 +873,9 @@ defineExpose({
   min-width: 0;
   min-height: var(--control-height-md);
   padding: 0 2rem 0 var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
@@ -893,7 +892,7 @@ defineExpose({
 }
 
 .resource-picker__control:hover {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 .resource-picker__control:focus-within,
@@ -1089,7 +1088,7 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-2);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
 }

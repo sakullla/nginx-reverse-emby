@@ -41,7 +41,7 @@
             <span class="i-ph-arrow-right" aria-hidden="true"></span>
           </BaseButton>
           <BaseButton variant="secondary" :loading="refreshing" data-testid="onboarding-refresh" @click="emit('refresh')">
-            <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+            <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
             {{ t('overview.onboarding.recheck') }}
           </BaseButton>
         </div>
@@ -299,7 +299,7 @@ function markVerifyDone() {
   scroll-margin-block: var(--space-4);
 }
 
-.onboarding:focus-visible { outline-offset: 3px; }
+.onboarding:focus-visible { outline-offset: var(--space-2); border-radius: var(--radius-sm); }
 
 .onboarding__header,
 .onboarding__steps,

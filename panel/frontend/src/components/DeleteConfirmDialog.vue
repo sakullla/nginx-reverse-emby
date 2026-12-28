@@ -12,18 +12,6 @@
           :aria-busy="loading"
           tabindex="-1"
         >
-          <!-- 图标区域 -->
-          <div class="delete-dialog__icon-wrapper" aria-hidden="true">
-            <div class="delete-dialog__icon">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="3 6 5 6 21 6"/>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                <line x1="10" y1="11" x2="10" y2="17"/>
-                <line x1="14" y1="11" x2="14" y2="17"/>
-              </svg>
-            </div>
-          </div>
-
           <!-- 标题 -->
           <h3 :id="titleId" class="delete-dialog__title">{{ resolvedTitle }}</h3>
 
@@ -32,34 +20,10 @@
             <slot>{{ resolvedMessage }}</slot>
           </p>
 
-          <!-- 高亮显示的名称 -->
-          <div v-if="name" class="delete-dialog__highlight">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-            </svg>
-            <span>{{ name }}</span>
-          </div>
+          <p v-if="name" class="delete-dialog__highlight">{{ name }}</p>
 
-          <!-- 删除失败提示 -->
-          <div v-if="error" class="delete-dialog__error" role="alert">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="12" y1="8" x2="12" y2="12"/>
-              <line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            <span>{{ error }}</span>
-          </div>
-
-          <!-- 警告提示 -->
-          <div class="delete-dialog__warning">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="12" y1="8" x2="12" y2="12"/>
-              <line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            <span>{{ t('common.irreversibleWarning') }}</span>
-          </div>
+          <p class="delete-dialog__warning">{{ t('common.irreversibleWarning') }}</p>
+          <p v-if="error" class="delete-dialog__error" role="alert">{{ error }}</p>
 
           <!-- 按钮区域 -->
           <div class="delete-dialog__actions">
@@ -80,10 +44,6 @@
               @click="handleConfirm"
             >
               <span v-if="loading" class="delete-dialog__spinner" aria-hidden="true"></span>
-              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="3 6 5 6 21 6"/>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-              </svg>
               {{ resolvedConfirmText }}
             </button>
           </div>
@@ -170,10 +130,8 @@ const overlayStyle = useDialogFocus({
 
 .delete-dialog {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  column-gap: var(--space-3);
-  row-gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
   width: min(430px, 100%);
   max-height: 100%;
   overflow-y: auto;
@@ -187,67 +145,30 @@ const overlayStyle = useDialogFocus({
   overflow-wrap: anywhere;
 }
 
-.delete-dialog__icon {
-  display: grid;
-  place-items: center;
-  width: 2.375rem;
-  height: 2.375rem;
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-
-.delete-dialog__icon svg { width: 1.25rem; height: 1.25rem; }
-
 .delete-dialog__title {
   margin: 0;
   font-size: var(--text-xl);
   line-height: 1.35;
 }
 
-.delete-dialog__message,
-.delete-dialog__highlight,
-.delete-dialog__error,
-.delete-dialog__warning,
-.delete-dialog__actions {
-  grid-column: 1 / -1;
+.delete-dialog p {
   margin: 0;
+  line-height: 1.6;
 }
 
 .delete-dialog__message {
   color: var(--color-text-secondary);
-  line-height: 1.6;
   white-space: pre-line;
-}
-
-.delete-dialog__highlight,
-.delete-dialog__warning,
-.delete-dialog__error {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
 }
 
 .delete-dialog__highlight {
-  padding: var(--space-2-5) var(--space-3);
-  background: var(--color-bg-subtle);
   font-family: var(--font-mono);
+  font-size: var(--text-sm);
   user-select: all;
 }
 
-.delete-dialog__error {
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  white-space: pre-line;
-}
-
-.delete-dialog__warning { color: var(--color-warning); }
-.delete-dialog svg { flex-shrink: 0; }
-.delete-dialog__highlight svg { color: var(--color-text-tertiary); }
-.delete-dialog :is(.delete-dialog__highlight, .delete-dialog__warning, .delete-dialog__error) svg { margin-top: 2px; }
+.delete-dialog__warning { color: var(--color-warning-text); font-size: var(--text-sm); }
+.delete-dialog__error { color: var(--color-danger-text); font-size: var(--text-sm); white-space: pre-line; }
 
 .delete-dialog__actions {
   position: sticky;
@@ -268,7 +189,7 @@ const overlayStyle = useDialogFocus({
   min-width: 5rem;
   min-height: var(--control-height-md);
   padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   font-size: var(--text-base);
   font-weight: var(--font-medium);

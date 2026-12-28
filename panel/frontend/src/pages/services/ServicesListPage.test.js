@@ -1065,6 +1065,11 @@ describe('ServicesListPage', () => {
       const retainedText = document.body.querySelector('[data-testid="service-delete-retained"]')?.textContent || ''
       expect(cleanedText).toContain('svc-1-relay (#10)')
       expect(retainedText).not.toContain('Relay 监听器')
+      const stoppedText = document.body.querySelector('[data-testid="service-delete-stopped"]')?.textContent || ''
+      expect(stoppedText).toContain('Emby Cinema')
+      expect(stoppedText).toContain('https://emby.example.com')
+      expect(stoppedText).toContain('Local Master')
+      expect(document.body.querySelector('[data-testid="service-delete-offline-note"]')?.textContent).toContain('入口可能尚未停止')
 
       document.body.querySelector('[data-testid="service-delete-confirm"]').click()
       await settle()
@@ -1173,6 +1178,30 @@ describe('ServicesListPage', () => {
     document.body.querySelector('[data-testid="service-delete-confirm"]').click()
     await settle()
     expect(mocks.batchServices).toHaveBeenCalledWith('delete', [1, 2], expect.any(Object))
+  })
+
+  it('leaves bulk mode when a filter matches nothing, and stays out after clearing it', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await chooseMore(wrapper, 'bulk')
+    await nextTick()
+    await wrapper.findAll('[data-testid="resource-row-select"]')[0].setValue(true)
+    expect(wrapper.find('[data-bulk-action="cancel"]').exists()).toBe(true)
+
+    const defaultImpl = mocks.fetchServicesPage.getMockImplementation()
+    mocks.fetchServicesPage.mockImplementation(async (params = {}) => (params.q
+      ? { items: [], total: 0, page: 1, page_size: 50, counts: { all: 0, web: 0, port: 0, attention: 0 } }
+      : defaultImpl(params)))
+    route.query = { q: 'nonexistent' }
+    await settle()
+    expect(wrapper.find('[data-testid="services-filtered-empty"]').exists()).toBe(true)
+    expect(wrapper.classes()).not.toContain('services-list-page--selecting')
+
+    await wrapper.get('[data-testid="services-empty-clear-btn"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-testid="services-data-table"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="resource-row-select"]').exists()).toBe(false)
+    expect(wrapper.find('[data-bulk-action="cancel"]').exists()).toBe(false)
   })
 
   it('selects cards in bulk mode in the card view too', async () => {

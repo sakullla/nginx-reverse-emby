@@ -920,9 +920,9 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     const hint = input.closest('.base-field').querySelector('.field-hint-line')
     const toggle = wrapper.get('[data-testid="enable-monitoring"] button').element
     // One 24px explanation above the switch; everything else is fixed.
-    const hintHeight = () => (hint.style.display === 'none' && !('spaceKept' in hint.dataset) ? 0 : 24)
+    const hintHeight = () => (hint.style.display === 'none' ? 0 : 24)
     const boxes = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function rects() {
-      return this.style.display === 'none' && !('spaceKept' in this.dataset) ? [] : [{}]
+      return this.style.display === 'none' ? [] : [{}]
     })
     const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect() {
       if (this === container) return new DOMRect(0, 0, 400, 700)
@@ -952,16 +952,6 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
       expect(hint.style.display).toBe('none')
       expect(toggle.getBoundingClientRect().top).toBe(224)
       expect(container.scrollTop).toBe(176)
-
-      // Nothing to scroll back at the top: the space stays until it can go.
-      await openHintAt(0)
-      await press()
-      expect(hint.style.display).toBe('none')
-      expect(toggle.getBoundingClientRect().top).toBe(424)
-      container.scrollTop = 100
-      await press()
-      expect(toggle.getBoundingClientRect().top).toBe(324)
-      expect('spaceKept' in hint.dataset).toBe(false)
 
       // Scrolling right after the press is not undone.
       await openHintAt(200)

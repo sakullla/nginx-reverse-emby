@@ -38,7 +38,7 @@
               :disabled="mutating"
               @click="loadAll()"
             >
-              <span v-if="!loading" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+              <span v-if="!loading" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
             </BaseButton>
             <BaseButton
               :variant="pairingCodes.length ? 'ghost' : 'primary'"

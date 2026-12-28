@@ -749,9 +749,11 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await nextTick()
     expect(notifications.text()).toContain('Notification Center')
     expect(notifications.get('[role="tab"][aria-selected="true"]').text()).toBe('Deliveries')
-    await notifications.get('[data-testid="delivery-menu"] button').trigger('click')
-    expect(notifications.get('[data-menu-item="clear"]').text()).toContain('Clear History')
+    await notifications.get('[data-testid="list-more-trigger"]').trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="list-more-item-clear"]').textContent).toContain('Clear History')
     expect(collectLeakedChinese(notifications.element)).toEqual([])
+    expect(collectLeakedChinese(document.body)).toEqual([])
 
     await notifications.get('[data-testid="alert-create-btn"]').trigger('click')
     await nextTick()
@@ -779,8 +781,9 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
 
     const clearAlerts = trackMount(SettingsAlerts, { props: { initialView: 'deliveries' } })
     await flushPromises()
-    await clearAlerts.get('[data-testid="delivery-menu"] button').trigger('click')
-    await clearAlerts.get('[data-menu-item="clear"]').trigger('click')
+    await clearAlerts.get('[data-testid="list-more-trigger"]').trigger('click')
+    await nextTick()
+    document.body.querySelector('[data-testid="list-more-item-clear"]').click()
     await nextTick()
     expect(document.body.textContent).toContain('Clear Delivery History')
     expect(collectLeakedChinese(document.body)).toEqual([])
@@ -840,7 +843,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     })
     await flushPromises()
     await nextTick()
-    expect(webWrapper.text()).toContain('Identity & Nodes')
+    expect(webWrapper.text()).toContain('Advanced settings')
     expect(collectLeakedChinese(webWrapper.element)).toEqual([])
 
     const portService = {
@@ -860,7 +863,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     })
     await flushPromises()
     await nextTick()
-    expect(portWrapper.text()).toContain('Identity & Nodes')
+    expect(portWrapper.text()).toContain('Advanced settings')
     expect(collectLeakedChinese(portWrapper.element)).toEqual([])
   })
 

@@ -502,7 +502,7 @@ defineExpose({ open: openPanel, close: () => close(false) })
   min-width: 0;
   height: var(--control-height-sm);
   padding: 0 var(--space-2);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);

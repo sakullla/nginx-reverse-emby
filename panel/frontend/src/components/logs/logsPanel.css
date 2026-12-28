@@ -13,6 +13,7 @@
   width: var(--control-height-md);
   padding: 0;
   flex-shrink: 0;
+  font-size: 1.125rem;
 }
 
 .logs-agent-select {

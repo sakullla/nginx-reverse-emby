@@ -17,7 +17,7 @@
             data-testid="telegram-refresh-btn"
             @click="loadAll"
           >
-            <span v-if="!loadingBots" class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+            <span v-if="!loadingBots" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
           </BaseButton>
           <BaseButton v-if="bots.length" variant="primary" data-testid="telegram-create-btn" @click="openCreate">
             <span class="i-ph-plus-bold" aria-hidden="true"></span>

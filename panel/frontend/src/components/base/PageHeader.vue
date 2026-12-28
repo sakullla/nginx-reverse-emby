@@ -70,14 +70,10 @@ defineProps({
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--color-text-primary);
-  font-size: clamp(var(--text-2xl), 1.8vw, 1.5625rem);
+  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
   font-weight: var(--font-semibold);
   letter-spacing: -0.025em;
   line-height: var(--leading-tight);
-}
-
-.page-header--compact .page-header__title {
-  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
 }
 
 .page-header__description {

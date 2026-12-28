@@ -197,10 +197,7 @@ export default {
       summary: {
         loading: 'Loading…',
         totalTraffic: 'Total Traffic',
-        analyze: 'Analyze',
         remaining: 'Remaining',
-        manage: 'Manage',
-        upDown: 'Up / Down',
         currentRate: 'Current Rate',
         unlimited: 'Unlimited',
         noMonthlyQuota: 'No monthly quota set',
