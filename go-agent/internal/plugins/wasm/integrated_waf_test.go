@@ -38,7 +38,7 @@ func TestIntegratedWAFArtifact(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 	web := fixturePolicyStage("waf-default", model.PolicyKindWAF, path, hex.EncodeToString(digest[:]))
-	web.PluginID, web.PluginVersion, web.PolicyID, web.ResourceGroupID = "waf", "0.5.0", web.InstanceID, "group-a"
+	web.PluginID, web.PluginVersion, web.PolicyID, web.ResourceGroupID = "waf", "0.5.2", web.InstanceID, "group-a"
 	web.ResourceBudget = model.PolicyResourceBudget{TimeoutMS: 20, MemoryBytes: 32 << 20, Concurrency: 64, InputBytes: 128 << 10, OutputBytes: 4096}
 	web.DeclaredScopes = []string{"event.emit", "dataset.query", "dataset.resolve", "policy.control", "policy.entry-overlays", "l4.inspect", "http.inspect", "http.respond", "policy.read", "policy.atomic-state", "policy.monotonic-clock", "policy.trusted-source"}
 	web.GrantedScopes = slices.Clone(web.DeclaredScopes)

@@ -48,13 +48,17 @@ func integratedIP(first model.PolicyStage) bool {
 		first.PolicySettings.Settings.Handling == sdk.PolicyModeHandlingRaw
 }
 
-// The default and bounds here match the signed WAF 0.5.0 and 0.5.1 guests.
+// Only use the reduced read window for guests with verified defaults and bounds.
 // Unknown packages and versions must retain the host's full 64 KiB contract.
 func supportsWebBodyLimit(stage model.PolicyStage) bool {
-	return stage.Kind == model.PolicyKindWAF && stage.PluginID == "waf" &&
-		stage.SignatureVerified && stage.PolicyID == stage.InstanceID &&
-		(stage.PluginVersion == "0.5.0" || stage.PluginVersion == "0.5.1") &&
-		stage.PolicySettings == nil && len(stage.Config) != 0
+	switch stage.PluginVersion {
+	case "0.5.0", "0.5.1", "0.5.2":
+		return stage.Kind == model.PolicyKindWAF && stage.PluginID == "waf" &&
+			stage.SignatureVerified && stage.PolicyID == stage.InstanceID &&
+			stage.PolicySettings == nil && len(stage.Config) != 0
+	default:
+		return false
+	}
 }
 
 // The generation parses the instance config once. An entry may raise or
