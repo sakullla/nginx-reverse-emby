@@ -18,7 +18,8 @@
       <span class="entry-address__text">{{ address.display }}</span>
       <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
     </a>
-    <span v-else class="entry-address__text" :title="address.portOnly ? t('serviceCenter.guide.hostHint') : address.display">{{ address.display || '—' }}</span>
+    <span v-else-if="address.display" class="entry-address__text" :title="address.portOnly ? t('serviceCenter.guide.hostHint') : address.display">{{ address.display }}</span>
+    <span v-else class="visually-hidden">{{ t('serviceCenter.common.noAddress') }}</span>
     <CopyButton
       v-if="address.copy"
       class="entry-address__copy"
@@ -120,7 +121,7 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
 .entry-address--card :deep(.entry-address__copy) {
   width: 1.75rem;
   height: 1.75rem;
-  margin: 0 0 0 auto;
+  margin: 0;
 }
 
 @container svc-list (max-width: 42rem) {

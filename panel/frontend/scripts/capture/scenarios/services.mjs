@@ -17,7 +17,7 @@
 // parallel cutover, id=3 cert failed, id=4 deleting, id=5 Minecraft) so the
 // scenario works cleanly against both Vite dev server and preview builds.
 import { isLargeScale } from '../fixtures.mjs'
-import { measurePopoverRects, popoverViewportProblems } from '../metrics.mjs'
+import { measurePopoverRects, measureServiceToolbar, popoverViewportProblems, serviceToolbarProblems } from '../metrics.mjs'
 
 function isAttentionService(service) {
   if (!service) return false
@@ -234,7 +234,7 @@ export const steps = [
   {
     name: 'services',
     order: 300,
-    async run({ page, width, L, json, capture, open, withMockFlags }) {
+    async run({ page, width, L, json, capture, open, withMockFlags, openListMore, closeListMore, chooseListMore }) {
       // The default fixture services (Emby 家庭影院, …) do not exist in the
       // scale fleet; scale.mjs captures the services list at scale instead.
       if (isLargeScale) return
@@ -333,9 +333,8 @@ export const steps = [
       const popoverProblems = []
       const TOOLBAR_TOOLS = [
         '[data-testid="services-filters"] .filter-toolbar__tools',
-        '[data-testid="services-filter-toggle"]',
-        '[data-testid="services-saved-views-trigger"]',
-        '[data-testid="services-view-toggle"]'
+        '[data-testid="services-filters"] [data-testid="filter-toolbar-trigger"]',
+        '[data-testid="services-filters"] [data-testid="list-more-trigger"]'
       ]
       const checkPopovers = async (name, selectors, required = selectors) => {
         const measure = await measurePopoverRects(page, selectors)
@@ -419,6 +418,9 @@ export const steps = [
           densityProblems.push(`backend target summary is hidden at ${width}px`)
         }
         console.log(`services density @${width}: ${density.visible}/${density.total} rows visible, first=(${density.firstTop}..${density.firstBottom}), backendVisible=${density.backendVisible}`)
+        const toolbar = await measureServiceToolbar(page)
+        densityProblems.push(...serviceToolbarProblems(toolbar, width))
+        console.log(`services toolbar @${width}: ${toolbar.controls} controls, oneLine=${toolbar.oneLine}, ${toolbar.columns} columns`)
         await capture('services-list')
         if (width <= 390) {
           const facts = page.locator('[data-testid="service-row-1"] [data-testid="service-row-more"]')
@@ -429,22 +431,21 @@ export const steps = [
         }
         await checkPopovers('services-list-tools', TOOLBAR_TOOLS)
 
-        // Page explanation InfoTip (bottom placement next to the title).
-        await page.locator('[data-testid="services-page-info"] [data-testid="info-tip-trigger"]').click()
-        await page.locator('[data-testid="info-tip-bubble"]').waitFor({ timeout: 4000 })
-        await page.waitForTimeout(150)
-        await checkPopovers('services-page-info', ['[data-testid="info-tip-bubble"]'])
-        await page.keyboard.press('Escape')
-        await page.locator('[data-testid="info-tip-bubble"]').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
+        // "More" holds bulk selection, layout, sorting and the saved views.
+        await openListMore()
+        await checkPopovers('services-more', ['[data-testid="list-more-panel"]'])
+        await capture('services-more')
+        // The end-of-page shot scrolls, which already closes the menu.
+        if (await page.locator('[data-testid="list-more-panel"]').isVisible()) await closeListMore()
 
-        // 1b. Needs-Attention one-click filter capsule (?status=attention)
+        // 1b. Needs-attention category (?status=attention)
         const attentionBtn = page.locator('[data-testid="services-attention-filter"]')
         await attentionBtn.waitFor({ timeout: 5000 })
         await attentionBtn.click()
         await page.waitForURL(/status=attention/)
         await page.locator('[data-testid="service-row-attention"]').first().waitFor({ timeout: 5000 })
         await capture('services-attention')
-        await attentionBtn.click()
+        await page.locator('[data-testid="services-filters"] .filter-toolbar__segments [data-value="all"]').click()
         await page.locator('[data-testid="service-row-1"]').waitFor({ timeout: 5000 })
 
         // 1c. Slide-Over Workbench Drawer: Create (first-screen optional service name + compact preflight bar)
@@ -488,34 +489,49 @@ export const steps = [
         await closeWorkbenchDrawer()
 
         // 2. Filters: entry node picker open, then saved views.
-        // The filter row folds behind the 筛选 toggle at every width.
-        const filterToggle = page.locator('[data-testid="services-filter-toggle"]')
-        if (await filterToggle.isVisible().catch(() => false)) {
-          await filterToggle.click()
-          await capture('services-filter-row-open')
+        await page.locator('[data-testid="services-filters"] [data-testid="filter-toolbar-trigger"]').click()
+        await page.locator('[data-testid="services-filter-agent"]').waitFor({ timeout: 5000 })
+        await capture('services-filter-row-open')
+        const filterPanel = page.locator('[data-testid="filter-toolbar-panel"], [data-testid="filter-toolbar-drawer"]')
+        if (await page.locator('[data-testid="filter-toolbar-panel"]').count()) {
+          await checkPopovers('services-filter-row-open', ['[data-testid="filter-toolbar-panel"]', ...TOOLBAR_TOOLS])
         }
-        await checkPopovers('services-filter-row-open', ['[data-testid="services-filter-row"]', ...TOOLBAR_TOOLS])
-        await page.locator('[data-testid="services-filter-row"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="services-filter-agent"] .resource-picker__trigger').click()
         await page.locator('.resource-picker__panel [role="option"]').first().waitFor({ timeout: 5000 })
         await capture('services-filter-panel')
         await checkPopovers('services-filter-panel', ['.resource-picker__panel'])
-        await page.keyboard.press('Escape')
-        await page.waitForTimeout(200)
+        // Picking a node keeps the panel open and adds a removable condition.
+        await page.locator('.resource-picker__panel input').first().fill('Agent')
+        await page.locator('.resource-picker__panel [role="option"][data-key="local"]').first().click()
+        await page.waitForURL(/agent_id=local/)
+        await page.locator('[data-testid="filter-chip-agent_id"]').waitFor({ state: 'attached', timeout: 5000 })
+        await page.locator('[data-testid="filter-toolbar-done"]').click()
+        await filterPanel.first().waitFor({ state: 'hidden', timeout: 4000 })
+        await page.locator('[data-testid="services-search-summary"]').waitFor({ timeout: 5000 })
+        await capture('services-filtered')
 
-        await page.locator('[data-testid="services-saved-views-trigger"]').click()
+        await chooseListMore('item-saved-views')
         await page.locator('[data-testid="services-saved-views-panel"]').waitFor({ timeout: 4000 })
         await page.locator('[data-testid="services-view-name"]').fill(L('需关注的网站', 'Websites needing attention'))
         await capture('services-saved-views')
         await checkPopovers('services-saved-views', ['[data-testid="services-saved-views-panel"]', ...TOOLBAR_TOOLS])
         await page.keyboard.press('Escape')
         await page.locator('[data-testid="services-saved-views-panel"]').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
+        await page.locator('[data-testid="services-summary-reset"]').click()
+        await page.locator('[data-testid="filter-chip-agent_id"]').waitFor({ state: 'detached', timeout: 4000 })
+
+        // 2b. Bulk selection from the menu, left through the bulk bar
+        await chooseListMore('bulk')
+        await page.locator('[data-testid="resource-row-select"]').first().check()
+        await capture('services-bulk')
+        await page.locator('[data-bulk-action="cancel"]').click()
+        await page.locator('[data-testid="resource-row-select"]').first().waitFor({ state: 'detached', timeout: 4000 })
 
         // 3. Card view
-        await page.locator('[data-testid="services-view-cards"]').click()
+        await chooseListMore('view-cards')
         await page.locator('[data-testid="services-cards-grid"]').waitFor({ timeout: 5000 })
         await capture('services-cards')
-        await page.locator('[data-testid="services-view-list"]').click()
+        await chooseListMore('view-list')
         await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 5000 })
 
         // 4. Port Kind Filter
@@ -592,7 +608,7 @@ export const steps = [
   {
     name: 'services-history',
     order: 305,
-    async run({ page, open, capture, L }) {
+    async run({ page, open, capture, L, chooseListMore }) {
       // Only the standard Vite fixtures have multiple pages of HTTPS sites.
       if (isLargeScale) return
       await open('/services', L('发布服务', 'Publish Service'))
@@ -600,7 +616,7 @@ export const steps = [
       const listPath = '/services?kind=web&q=https&page=2&page_size=20'
       await open(listPath, L('发布服务', 'Publish Service'))
       const previousView = await page.evaluate(() => localStorage.getItem('nre_services_view_mode'))
-      await page.getByTestId('services-view-cards').click()
+      await chooseListMore('view-cards')
       try {
         const card = page.getByTestId('service-card-link').nth(16)
         const content = page.locator('.app-shell .content')

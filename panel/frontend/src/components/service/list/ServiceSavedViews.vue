@@ -1,121 +1,96 @@
 <template>
   <div
-    ref="rootRef"
-    class="svc-views"
-    data-testid="services-saved-views"
+    v-if="open"
+    ref="panelRef"
+    class="svc-views__panel"
+    :style="panelStyle"
+    role="dialog"
+    tabindex="-1"
+    :aria-labelledby="titleId"
+    data-testid="services-saved-views-panel"
     @keydown.esc="onEscape"
     @focusout="onFocusOut"
   >
-    <button
-      ref="triggerRef"
-      type="button"
-      class="svc-views__trigger"
-      :class="{ 'svc-views__trigger--active': Boolean(activeView) }"
-      :title="activeView?.name || t('serviceCenter.views.title')"
-      :aria-label="activeView ? t('serviceCenter.views.title') + ' · ' + activeView.name : t('serviceCenter.views.title')"
-      aria-haspopup="dialog"
-      :aria-expanded="open ? 'true' : 'false'"
-      :aria-controls="open ? panelId : undefined"
-      data-testid="services-saved-views-trigger"
-      @click="toggle"
-    >
-      <span class="i-ph-bookmark-simple" aria-hidden="true"></span>
-      <span class="svc-views__trigger-label">{{ activeView ? activeView.name : t('serviceCenter.views.title') }}</span>
-      <span v-if="!activeView && views.length" class="svc-views__count">{{ views.length }}</span>
-    </button>
-
-    <div
-      v-if="open"
-      :id="panelId"
-      ref="panelRef"
-      class="svc-views__panel"
-      :style="panelStyle"
-      role="dialog"
-      tabindex="-1"
-      :aria-labelledby="`${panelId}-title`"
-      data-testid="services-saved-views-panel"
-    >
-      <div class="svc-views__heading">
-        <h3 :id="`${panelId}-title`">{{ t('serviceCenter.views.panelTitle') }}</h3>
-        <button type="button" class="svc-views__close" :aria-label="t('common.close')" @click="close(true)">
-          <span class="i-ph-x" aria-hidden="true"></span>
+    <div class="svc-views__heading">
+      <h3 :id="titleId">{{ t('serviceCenter.views.panelTitle') }}</h3>
+      <button type="button" class="svc-views__close" :aria-label="t('common.close')" @click="close(true)">
+        <span class="i-ph-x" aria-hidden="true"></span>
+      </button>
+    </div>
+    <ul v-if="views.length" class="svc-views__list">
+      <li v-for="view in views" :key="view.id" class="svc-views__item">
+        <button
+          type="button"
+          class="svc-views__apply"
+          :class="{ 'svc-views__apply--active': activeView?.id === view.id }"
+          :title="summarize(view.query)"
+          :aria-current="activeView?.id === view.id ? 'true' : undefined"
+          :data-testid="`services-view-apply-${view.name}`"
+          @click="apply(view)"
+        >
+          <span class="svc-views__name">
+            <span v-if="activeView?.id === view.id" class="i-ph-check-bold" aria-hidden="true"></span>
+            {{ view.name }}
+          </span>
+          <span class="svc-views__summary">{{ summarize(view.query) }}</span>
         </button>
-      </div>
-      <ul v-if="views.length" class="svc-views__list">
-        <li v-for="view in views" :key="view.id" class="svc-views__item">
-          <button
-            type="button"
-            class="svc-views__apply"
-            :class="{ 'svc-views__apply--active': activeView?.id === view.id }"
-            :title="summarize(view.query)"
-            :aria-current="activeView?.id === view.id ? 'true' : undefined"
-            :data-testid="`services-view-apply-${view.name}`"
-            @click="apply(view)"
-          >
-            <span class="svc-views__name">
-              <span v-if="activeView?.id === view.id" class="i-ph-check-bold" aria-hidden="true"></span>
-              {{ view.name }}
-            </span>
-            <span class="svc-views__summary">{{ summarize(view.query) }}</span>
-          </button>
-          <button
-            type="button"
-            class="svc-views__delete"
-            :aria-label="t('serviceCenter.views.deleteNamed', { name: view.name })"
-            :title="t('serviceCenter.views.deleteNamed', { name: view.name })"
-            :data-testid="`services-view-delete-${view.name}`"
-            @click="remove(view)"
-          >
-            <span class="i-ph-trash" aria-hidden="true"></span>
-          </button>
-        </li>
-      </ul>
-      <p v-else class="svc-views__empty">{{ t('serviceCenter.views.empty') }}</p>
-
-      <form class="svc-views__save" @submit.prevent="save">
-        <label class="svc-views__save-label" :for="inputId">{{ t('serviceCenter.views.saveLabel') }}</label>
-        <p v-if="!hasActiveQuery" class="svc-views__hint" data-testid="services-view-no-filters-hint">
-          {{ t('serviceCenter.views.noFiltersHint') }}
-        </p>
-        <p v-else class="svc-views__current-summary" :title="currentSummary" data-testid="services-view-current-summary">
-          {{ t('serviceCenter.views.currentConditions', { summary: currentSummary }) }}
-        </p>
-        <div class="svc-views__save-row">
-          <input
-            :id="inputId"
-            ref="inputRef"
-            v-model="draftName"
-            autocomplete="off"
-            class="svc-views__input"
-            type="text"
-            maxlength="40"
-            :placeholder="t('serviceCenter.views.namePlaceholder')"
-            data-testid="services-view-name"
-            @keydown.enter="guardEnter"
-            @input="onInput"
-          />
-          <BaseButton
-            type="submit"
-            variant="primary"
-            size="sm"
-            :disabled="!draftName.trim()"
-            data-testid="services-view-save"
-          >
-            {{ t(replacing ? 'serviceCenter.views.update' : 'serviceCenter.views.save') }}
-          </BaseButton>
-        </div>
-        <p v-if="!replacing && views.length >= SAVED_VIEWS_LIMIT" class="svc-views__hint">
-          {{ t('serviceCenter.views.atLimit', { count: SAVED_VIEWS_LIMIT }) }}
-        </p>
-      </form>
-      <p v-if="storageError" role="alert" class="svc-views__error">{{ t('serviceCenter.views.storageError') }}</p>
-      <div v-if="removed || savedName" class="svc-views__feedback" role="status">
-        <span v-if="removed">{{ t('serviceCenter.views.removed', { name: removed.name }) }}</span>
-        <span v-else>{{ t('serviceCenter.views.updated', { name: savedName }) }}</span>
-        <button v-if="removed" ref="undoRef" type="button" @click="undo">
-          {{ t('serviceCenter.views.undo') }}
+        <button
+          type="button"
+          class="svc-views__delete"
+          :aria-label="t('serviceCenter.views.deleteNamed', { name: view.name })"
+          :title="t('serviceCenter.views.deleteNamed', { name: view.name })"
+          :data-testid="`services-view-delete-${view.name}`"
+          @click="remove(view)"
+        >
+          <span class="i-ph-trash" aria-hidden="true"></span>
         </button>
+      </li>
+    </ul>
+    <p v-else class="svc-views__empty">{{ t('serviceCenter.views.empty') }}</p>
+
+    <form class="svc-views__save" @submit.prevent="save">
+      <label class="svc-views__save-label" :for="inputId">{{ t('serviceCenter.views.saveLabel') }}</label>
+      <p v-if="!hasActiveQuery" class="svc-views__hint" data-testid="services-view-no-filters-hint">
+        {{ t('serviceCenter.views.noFiltersHint') }}
+      </p>
+      <p v-else class="svc-views__current-summary" :title="currentSummary" data-testid="services-view-current-summary">
+        {{ t('serviceCenter.views.currentConditions', { summary: currentSummary }) }}
+      </p>
+      <div class="svc-views__save-row">
+        <input
+          :id="inputId"
+          ref="inputRef"
+          v-model="draftName"
+          autocomplete="off"
+          class="svc-views__input"
+          type="text"
+          maxlength="40"
+          :placeholder="t('serviceCenter.views.namePlaceholder')"
+          data-testid="services-view-name"
+          @keydown.enter="guardEnter"
+          @input="onInput"
+        />
+        <BaseButton
+          type="submit"
+          variant="primary"
+          size="sm"
+          :disabled="!draftName.trim()"
+          data-testid="services-view-save"
+        >
+          {{ t(replacing ? 'serviceCenter.views.update' : 'serviceCenter.views.save') }}
+        </BaseButton>
       </div>
+      <p v-if="!replacing && views.length >= SAVED_VIEWS_LIMIT" class="svc-views__hint">
+        {{ t('serviceCenter.views.atLimit', { count: SAVED_VIEWS_LIMIT }) }}
+      </p>
+    </form>
+    <p v-if="storageError" role="alert" class="svc-views__error">{{ t('serviceCenter.views.storageError') }}</p>
+    <div v-if="removed || savedName" class="svc-views__feedback" role="status">
+      <span v-if="removed">{{ t('serviceCenter.views.removed', { name: removed.name }) }}</span>
+      <span v-else>{{ t('serviceCenter.views.updated', { name: savedName }) }}</span>
+      <button v-if="removed" ref="undoRef" type="button" @click="undo">
+        {{ t('serviceCenter.views.undo') }}
+      </button>
     </div>
   </div>
 </template>
@@ -127,6 +102,9 @@ import { useI18n } from '../../../i18n'
 import { getViewportBounds } from '../../../composables/useOverlayViewport'
 import { deleteView, readSavedViews, saveView, sameViewQuery, SAVED_VIEWS_LIMIT } from './savedViews.js'
 
+// The saved views popover of the services list. It has no trigger of its own:
+// the toolbar's "More" menu opens it through open(), and `close` reports
+// whether the keyboard focus should go back there.
 const props = defineProps({
   // Current list query (viewQueryFromRoute shape).
   query: { type: Object, required: true },
@@ -135,20 +113,17 @@ const props = defineProps({
   sortOptions: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['apply'])
+const emit = defineEmits(['apply', 'close'])
 
 const { t } = useI18n()
-const panelId = `svc-views-${useId()}`
-const inputId = `${panelId}-name`
-const rootRef = ref(null)
-const triggerRef = ref(null)
+const titleId = `svc-views-${useId()}`
+const inputId = `${titleId}-name`
 const inputRef = ref(null)
 const panelRef = ref(null)
 const undoRef = ref(null)
 const open = ref(false)
 // Horizontal shift (px) that keeps the right-anchored panel inside the
-// viewport, e.g. when the phone layout turns the trigger icon-only and it sits
-// left of the panel width.
+// viewport on narrow screens.
 const panelShift = ref(0)
 const panelLift = ref(0)
 const panelMaxHeight = ref(0)
@@ -206,7 +181,7 @@ async function clampPanel() {
   if (rect.left < VIEWPORT_INSET) shift = VIEWPORT_INSET - rect.left
   else if (rect.right > viewportWidth - VIEWPORT_INSET) shift = viewportWidth - VIEWPORT_INSET - rect.right
   panelShift.value = Math.round(shift)
-  const content = rootRef.value?.closest('.content')?.getBoundingClientRect()
+  const content = panel.closest('.content')?.getBoundingClientRect()
   const viewport = getViewportBounds()
   const top = Math.max(viewport.top, content?.top || 0) + 8
   const bottom = Math.min(viewport.bottom, content?.bottom || Infinity) - VIEWPORT_INSET
@@ -229,7 +204,7 @@ function onWindowResize() {
 }
 
 function onDocumentPointerDown(event) {
-  if (rootRef.value?.contains(event.target)) return
+  if (panelRef.value?.contains(event.target)) return
   close(false)
 }
 
@@ -245,14 +220,11 @@ function guardEnter(event) {
 }
 
 function onFocusOut(event) {
-  if (open.value && event.relatedTarget && !rootRef.value?.contains(event.relatedTarget)) close(false)
+  if (open.value && event.relatedTarget && !panelRef.value?.contains(event.relatedTarget)) close(false)
 }
 
-async function toggle() {
-  if (open.value) {
-    close(false)
-    return
-  }
+async function openPanel() {
+  if (open.value) return
   views.value = readSavedViews()
   open.value = true
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
@@ -277,7 +249,7 @@ function close(restoreFocus) {
   window.removeEventListener('resize', onWindowResize)
   window.visualViewport?.removeEventListener('resize', onWindowResize)
   window.visualViewport?.removeEventListener('scroll', onWindowResize)
-  if (restoreFocus) triggerRef.value?.focus({ preventScroll: true })
+  emit('close', Boolean(restoreFocus))
 }
 
 function apply(view) {
@@ -326,67 +298,15 @@ function undo() {
 
 watch([views, storageError, currentSummary], clampPanel, { flush: 'post' })
 onBeforeUnmount(() => close(false))
+defineExpose({ open: openPanel, close: () => close(false) })
 </script>
 
 <style scoped>
-.svc-views {
-  position: relative;
-  display: inline-flex;
-}
-
-.svc-views__trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  max-width: 12rem;
-  min-height: var(--control-height-md);
-  padding: 0 var(--space-2-5);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.svc-views__trigger:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-}
-
-.svc-views__trigger:focus-visible,
 .svc-views__apply:focus-visible,
 .svc-views__delete:focus-visible,
 .svc-views__input:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
-}
-
-.svc-views__trigger--active {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.svc-views__trigger > span:first-child {
-  flex-shrink: 0;
-  width: 1rem;
-  height: 1rem;
-}
-
-.svc-views__trigger-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.svc-views__count {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 .svc-views__panel {

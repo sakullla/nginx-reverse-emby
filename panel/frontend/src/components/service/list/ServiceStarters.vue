@@ -108,7 +108,7 @@ const meta = {
   background: var(--color-bg-surface);
   color: inherit;
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
+  box-shadow: var(--shadow-tile);
   border: 0;
   text-align: left;
   font: inherit;
@@ -118,7 +118,7 @@ const meta = {
 
 .service-starters__item:hover,
 .service-starters__item:focus-visible {
-  box-shadow: var(--shadow-surface-hover);
+  box-shadow: var(--shadow-tile-hover);
 }
 
 .service-starters__icon {

@@ -6,10 +6,10 @@ import {
   serviceAttentionSummary,
   serviceBackendsSummary,
   serviceCanRetry,
-  serviceCertificateDisplay,
+  serviceCertificateNotice,
+  serviceCertificateRoute,
   serviceCycleTraffic,
   serviceDisplayName,
-  serviceKindLabel,
   serviceNeedsUpgradeNodes,
   serviceNodeName,
   serviceNodesRouteText,
@@ -20,6 +20,8 @@ export const serviceListItemProps = {
   service: { type: Object, required: true },
   entryAgents: { type: Array, default: () => [] },
   singleNode: { type: Boolean, default: false },
+  // Services entering here directly do not repeat the node name in the list.
+  defaultAgentId: { type: String, default: '' },
   trafficStatsEnabled: { type: Boolean, default: true },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
@@ -44,10 +46,8 @@ export function useServiceListItem(props, emit) {
   const { t } = useI18n()
   const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
   const displayName = computed(() => serviceDisplayName(props.service, t))
-  const kindLabel = computed(() => serviceKindLabel(props.service, t))
   const pathBadge = computed(() => servicePathBadge(props.service, t))
   const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
-  const certDisplay = computed(() => serviceCertificateDisplay(props.service, t))
   const canRetry = computed(() => serviceCanRetry(props.service))
   const attention = computed(() => serviceAttentionSummary(props.service, t))
   const traffic = computed(() => serviceCycleTraffic(props.service))
@@ -59,6 +59,10 @@ export function useServiceListItem(props, emit) {
 
   // Single-node direct services hide the redundant node name and 直连 badge.
   const showRouteInfo = computed(() => !(props.singleNode && isSimpleDirect.value))
+  // Worth a line of its own: another entry node, a second node or a Relay.
+  const routeNotable = computed(() => showRouteInfo.value && (
+    !isSimpleDirect.value || !props.defaultAgentId || props.service?.entry_agent_id !== props.defaultAgentId
+  ))
 
   const entryAgentLabel = computed(() => serviceNodeName(props.service, props.service?.entry_agent_id, props.entryAgents) || '—')
   const nodesText = computed(() => serviceNodesRouteText(props.service, props.entryAgents))
@@ -74,6 +78,12 @@ export function useServiceListItem(props, emit) {
     return targetId ? serviceAgentRoute(props.service, targetId) : '/agents'
   })
 
+  const backendTitle = computed(() => {
+    const lines = [`${t('serviceCenter.fields.backends')}: ${backendsSummary.value}`]
+    if (showRouteInfo.value) lines.push(`${t('serviceCenter.fields.entryNode')}: ${nodesText.value} · ${pathBadge.value.label}`)
+    return lines.join('\n')
+  })
+
   const trafficTitle = computed(() => {
     const range = [formatShortDate(traffic.value?.cycleStart), formatShortDate(traffic.value?.cycleEnd)].filter(Boolean).join(' – ')
     return range ? `${t('serviceCenter.fields.cycleTraffic')}: ${range}` : t('serviceCenter.fields.cycleTraffic')
@@ -83,6 +93,20 @@ export function useServiceListItem(props, emit) {
     const tab = attention.value?.action?.tab
     return tab ? { ...detailRoute.value, query: { tab } } : detailRoute.value
   })
+
+  // Problems shown under the name, each with the step that fixes it. `to` is a
+  // link; without it the action is emitted (retry, diagnose).
+  const notices = computed(() => [
+    attention.value && { id: 'attention', ...attention.value },
+    { id: 'cert', ...serviceCertificateNotice(props.service, t) }
+  ].filter((notice) => notice?.reason).map((notice) => ({ ...notice, to: noticeRoute(notice.action?.key) })))
+
+  function noticeRoute(key) {
+    if (key === 'upgrade') return upgradeNodeLink.value
+    if (key === 'detail') return attentionRoute.value
+    if (key === 'certificate') return serviceCertificateRoute(props.service)
+    return null
+  }
 
   const menuItems = computed(() => {
     const deleting = props.service?.status === 'deleting'
@@ -104,8 +128,7 @@ export function useServiceListItem(props, emit) {
   }
 
   return {
-    t, detailRoute, displayName, kindLabel, pathBadge, backendsSummary, certDisplay, attention,
-    traffic, showRouteInfo, nodesText, nodesTitle, upgradeNodeLink, trafficTitle, attentionRoute,
-    menuItems, handleMenuSelect
+    t, detailRoute, displayName, pathBadge, backendsSummary, backendTitle, notices, traffic,
+    showRouteInfo, routeNotable, nodesText, nodesTitle, trafficTitle, menuItems, handleMenuSelect
   }
 }

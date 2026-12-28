@@ -74,6 +74,51 @@ export function serviceFirstScreenProblems(metric, width) {
   return problems
 }
 
+// The services toolbar shows search, category, filters and "More" (one line on
+// wide screens), and the list at most five columns.
+export const SERVICE_TOOLBAR_MAX_CONTROLS = 4
+export const SERVICE_LIST_MAX_COLUMNS = 5
+export const SERVICE_TOOLBAR_ONE_LINE_WIDTH = 900
+
+export async function measureServiceToolbar(page) {
+  return await page.evaluate(() => {
+    const shown = (el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.width > 1 && rect.height > 1 && getComputedStyle(el).visibility !== 'hidden'
+    }
+    const groups = '.filter-toolbar__search, [role="radiogroup"]'
+    const bar = document.querySelector('[data-testid="services-filters"] .filter-toolbar__bar')
+    const controls = [...(bar?.querySelectorAll(`${groups}, button, a, input, select`) || [])]
+      .filter((el) => shown(el) && !el.parentElement.closest(groups))
+    const middles = controls.map((el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.top + rect.height / 2
+    })
+    const header = document.querySelector('[data-testid="services-list-columns"]')
+    return {
+      controls: controls.length,
+      oneLine: middles.length > 0 && Math.max(...middles) - Math.min(...middles) < 8,
+      columns: header ? [...header.children].filter(shown).length : 0
+    }
+  })
+}
+
+// Problems against the limits; empty when the measurement passes.
+export function serviceToolbarProblems(metric, width) {
+  const problems = []
+  if (!metric.controls) problems.push(`no services toolbar rendered at ${width}px`)
+  if (metric.controls > SERVICE_TOOLBAR_MAX_CONTROLS) {
+    problems.push(`expected <= ${SERVICE_TOOLBAR_MAX_CONTROLS} toolbar controls at ${width}px, got ${metric.controls}`)
+  }
+  if (width >= SERVICE_TOOLBAR_ONE_LINE_WIDTH) {
+    if (metric.controls && !metric.oneLine) problems.push(`the services toolbar wraps at ${width}px`)
+    if (metric.columns < 1 || metric.columns > SERVICE_LIST_MAX_COLUMNS) {
+      problems.push(`expected 1..${SERVICE_LIST_MAX_COLUMNS} list columns at ${width}px, got ${metric.columns}`)
+    }
+  }
+  return problems
+}
+
 // Open popovers (menus, pickers, panels, tips) must stay inside the viewport
 // horizontally. The capture overflow check misses content pushed off the left
 // edge (it does not grow scrollWidth), so scenarios measure the rects of their

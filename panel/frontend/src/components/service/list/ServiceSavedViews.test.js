@@ -5,9 +5,8 @@ import { collectLeakedChinese } from '../../../test/zeroLeak'
 import ServiceSavedViews from './ServiceSavedViews.vue'
 import { readSavedViews, saveView } from './savedViews.js'
 
-// The panel is right-anchored to the trigger. On phones the trigger becomes
-// icon-only and can sit left of the panel width, so the panel must shift back
-// inside the viewport (1rem inset) instead of being cut off at the left edge.
+// The panel is right-anchored to the "More" menu that opens it and must shift
+// back inside the viewport (1rem inset) instead of being cut off at an edge.
 
 const PANEL_WIDTH = 338
 
@@ -36,7 +35,7 @@ afterEach(() => {
 
 async function openPanel() {
   const wrapper = mount(ServiceSavedViews, { props: { query: {} }, attachTo: document.body })
-  await wrapper.get('[data-testid="services-saved-views-trigger"]').trigger('click')
+  await wrapper.vm.open()
   await flushPromises()
   return wrapper
 }
@@ -100,8 +99,16 @@ describe('ServiceSavedViews panel placement', () => {
     stubPanelRect(30)
     const wrapper = await openPanel()
     expect(wrapper.get('[data-testid="services-saved-views-panel"]').attributes('style')).toBeUndefined()
-    await wrapper.get('[data-testid="services-saved-views-trigger"]').trigger('click')
+    // Only a keyboard or button close asks for the focus back.
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
     expect(wrapper.find('[data-testid="services-saved-views-panel"]').exists()).toBe(false)
+    await wrapper.vm.open()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="services-saved-views-panel"]').attributes('style')).toBeUndefined()
+    await wrapper.get('[data-testid="services-view-name"]').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[data-testid="services-saved-views-panel"]').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toEqual([[false], [true]])
     wrapper.unmount()
   })
 
@@ -118,7 +125,7 @@ describe('ServiceSavedViews panel placement', () => {
       props: { query: { kind: 'web', q: 'emby' }, labels: {} },
       attachTo: document.body
     })
-    await filteredWrapper.get('[data-testid="services-saved-views-trigger"]').trigger('click')
+    await filteredWrapper.vm.open()
     await flushPromises()
     expect(filteredWrapper.find('[data-testid="services-view-no-filters-hint"]').exists()).toBe(false)
     expect(filteredWrapper.get('[data-testid="services-view-current-summary"]').text()).toContain('emby')

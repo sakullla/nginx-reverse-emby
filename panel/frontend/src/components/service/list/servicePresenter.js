@@ -377,6 +377,29 @@ export function serviceCertificateDisplay(service = {}, t, now = Date.now()) {
   }
 }
 
+/**
+ * Certificate problem to show under the service name: failed, expired or
+ * about to expire. Null when the certificate is fine, still being issued, or
+ * when serviceAttentionSummary already reports it.
+ */
+export function serviceCertificateNotice(service = {}, t, now = Date.now()) {
+  const cert = serviceCertificateDisplay(service, t, now)
+  if (!cert.applicable || !['danger', 'warning'].includes(cert.tone)) return null
+  if (['certError', 'deleting'].includes(serviceGuidance(service, t).key)) return null
+  return {
+    tone: cert.tone,
+    reason: certificateReason(cert, t),
+    action: { key: 'certificate', label: t('serviceCenter.actions.fixCertificate') }
+  }
+}
+
+function certificateReason(cert, t) {
+  if (cert.state !== 'ready') return t('serviceCenter.guide.certErrorTitle')
+  if (cert.days < 0) return t('serviceCenter.certificate.expiredNotice')
+  if (cert.days < 1) return t('serviceCenter.certificate.expiresTodayNotice')
+  return t('serviceCenter.certificate.expiringNotice', { count: cert.days })
+}
+
 export function formatShortDate(iso) {
   const raw = text(iso)
   if (!raw) return ''
@@ -546,9 +569,14 @@ export function serviceAttentionSummary(service = {}, t) {
     case 'waiting':
     case 'certificate':
       return service.cutover ? notice('detail', 'serviceCenter.guide.progress') : null
+    case 'certError': {
+      // Renewal happens on the certificate itself; a retry only helps issuing.
+      const cert = serviceCertificateDisplay(service, t)
+      if (cert.state === 'ready') return notice('certificate', 'serviceCenter.actions.fixCertificate', certificateReason(cert, t))
+      return serviceCanRetry(service) ? notice('retry', 'serviceCenter.actions.retry') : notice('certificate', 'serviceCenter.actions.fixCertificate')
+    }
     case 'cutoverError':
     case 'applyError':
-    case 'certError':
     case 'failure':
       return serviceCanRetry(service) ? notice('retry', 'serviceCenter.actions.retry') : notice('detail', 'serviceWizard.actions.viewService')
     case 'offline':

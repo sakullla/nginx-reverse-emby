@@ -6,33 +6,8 @@
     data-testid="services-list-page"
     :aria-busy="isLoading || isRefetching ? 'true' : undefined"
   >
-    <!-- One-line header: the page explanation sits behind an InfoTip so the
-         list starts higher. -->
     <PageHeader :title="t('serviceShell.list.title')" compact>
-      <template #badge>
-        <InfoTip
-          :label="t('serviceCenter.list.aboutPage')"
-          :content="t('serviceCenter.list.pageDescription')"
-          placement="bottom"
-          data-testid="services-page-info"
-        />
-      </template>
       <template #actions>
-        <BaseButton
-          v-if="items.length > 0 || bulkMode"
-          :disabled="batchBusy"
-          :variant="bulkMode ? 'secondary' : 'ghost'"
-          size="md"
-          class="services-list-page__bulk-toggle"
-          :aria-pressed="bulkMode"
-          :aria-label="bulkMode ? t('serviceCenter.actions.exitBulk') : t('serviceCenter.actions.bulkMode')"
-          :title="bulkMode ? t('serviceCenter.actions.exitBulk') : t('serviceCenter.actions.bulkMode')"
-          data-testid="services-bulk-toggle"
-          @click="toggleBulkMode"
-        >
-          <span :class="bulkMode ? 'i-ph-x' : 'i-ph-checks'" aria-hidden="true"></span>
-          <span class="services-list-page__bulk-label">{{ bulkMode ? t('serviceCenter.actions.exitBulk') : t('serviceCenter.actions.bulkMode') }}</span>
-        </BaseButton>
         <BaseButton v-if="!trulyEmpty" variant="primary" class="services-list-page__create" data-testid="services-create" @click="openCreateWorkbench()">
           <span class="services-list-page__plus i-ph-plus-bold" aria-hidden="true"></span>
           {{ t('serviceShell.list.create') }}
@@ -67,102 +42,28 @@
     </div>
 
     <template v-if="!trulyEmpty">
-      <!-- Search, kind segments with filter-aware counts, chips, views, attention, view mode -->
+      <!-- Search, category, filters, more. Active conditions show below. -->
       <FilterToolbar
         :search="searchText"
         class="services-list-page__toolbar"
+        compact
         :search-placeholder="t('serviceCenter.filters.searchPlaceholder')"
         :search-label="t('serviceCenter.filters.searchAria')"
         :search-hint="t('serviceCenter.filters.searchAria')"
         search-shortcut="/"
-        :segment="kind"
-        :segments="kindOptions"
+        :segment="category"
+        :segments="categoryOptions"
         :segment-label="t('serviceShell.list.kindAria')"
+        :filter-title="t('serviceCenter.filters.panelTitle')"
+        :filter-count="activeChips.filter(chip => chip.key !== 'sort').length"
         :chips="activeChips"
         data-testid="services-filters"
         @update:search="handleSearchInput"
-        @update:segment="setKind"
+        @update:segment="setCategory"
         @remove-chip="removeChip"
         @clear-all="clearFilters"
       >
-        <template #after-segments>
-          <button
-            v-if="showAttentionPill"
-            type="button"
-            class="services-list-page__attention-pill"
-            :class="{ 'services-list-page__attention-pill--active': isAttentionActive }"
-            :aria-pressed="isAttentionActive ? 'true' : 'false'"
-            :aria-label="t('serviceCenter.filters.attentionPill', { count: attentionCount })"
-            :title="t('serviceCenter.filters.attentionAria')"
-            data-testid="services-attention-filter"
-            @click="toggleAttentionFilter"
-          >
-            <span class="services-list-page__attention-icon" :class="isAttentionActive ? 'i-ph-x' : 'i-ph-warning-circle'" aria-hidden="true"></span>
-            <span class="services-list-page__attention-label">{{ t('serviceCenter.filters.attentionPill', { count: attentionCount }) }}</span>
-            <span class="services-list-page__attention-short" aria-hidden="true">{{ attentionCount }}</span>
-          </button>
-        </template>
-        <template #actions>
-          <!-- Active filters remain removable when the full panel is collapsed. -->
-          <button
-            type="button"
-            class="services-list-page__filter-toggle"
-            :title="t('serviceCenter.filters.panelTitle')"
-            :aria-label="filterButtonLabel"
-            :class="{ 'services-list-page__filter-toggle--active': activeChips.length > 0 || filtersOpen }"
-            :aria-expanded="filtersOpen ? 'true' : 'false'"
-            aria-controls="services-filter-row"
-            data-testid="services-filter-toggle"
-            @click="filtersOpen = !filtersOpen"
-          >
-            <span class="i-ph-funnel-simple" aria-hidden="true"></span>
-            <span class="services-list-page__filter-toggle-label">{{ t('serviceCenter.filters.toggle') }}</span>
-          </button>
-
-          <ServiceSavedViews
-            :query="currentViewQuery"
-            :labels="nodeLabels"
-            :sort-options="sortOptions"
-            @apply="applySavedView"
-          />
-
-          <ViewToggle
-            :view="viewMode"
-            card-value="cards"
-            test-prefix="services-view"
-            data-testid="services-view-toggle"
-            @update:view="setViewMode"
-          />
-        </template>
-        <template v-if="showFilterSummary && !isLoading && !isError && items.length" #summary>
-          <div class="services-list-page__summary">
-            <span role="status" class="services-list-page__summary-text" data-testid="services-search-summary">
-              {{ resultsChanging ? t('common.loading') : filterSummaryText }}
-            </span>
-            <button
-              type="button"
-              class="services-list-page__summary-reset"
-              data-testid="services-summary-reset"
-              @click="clearFilters"
-            >
-              <span class="i-ph-arrow-counter-clockwise" aria-hidden="true"></span>
-              {{ t('serviceCenter.actions.resetFilters') }}
-            </button>
-          </div>
-        </template>
-      </FilterToolbar>
-
-      <!-- Filters: server-side; shown when the 筛选 toggle is open -->
-      <div
-        id="services-filter-row"
-        class="services-list-page__filters"
-        :class="{ 'services-list-page__filters--collapsed': !filtersOpen }"
-        role="group"
-        :aria-label="t('serviceCenter.filters.panelTitle')"
-        data-testid="services-filter-row"
-        @keydown.escape="closeFilters"
-      >
-        <div class="services-list-page__filters-grid">
+        <template #filters>
           <div class="services-list-page__filter">
             <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.entryNode') }}</span>
             <NodePicker
@@ -205,18 +106,48 @@
               @update:model-value="setQueryFilter('tag', $event)"
             />
           </div>
-          <div class="services-list-page__filter">
-            <span class="services-list-page__filter-label">{{ t('serviceCenter.filters.sortLabel') }}</span>
-            <BaseSelect
-              :model-value="sortKey"
-              :options="sortOptions"
-              :aria-label="t('serviceCenter.filters.sortAria')"
-              data-testid="services-filter-sort"
-              @update:model-value="setQueryFilter('sort', $event)"
+        </template>
+        <template #more>
+          <div class="services-list-page__more">
+            <ListMoreMenu
+              ref="moreMenu"
+              :can-bulk="items.length > 0"
+              :bulk-mode="bulkMode"
+              :bulk-disabled="batchBusy"
+              :view="viewMode"
+              card-value="cards"
+              :sort="sortKey"
+              :sort-options="sortOptions"
+              :items="moreItems"
+              @toggle-bulk="toggleBulkMode"
+              @update:view="setViewMode"
+              @update:sort="setQueryFilter('sort', $event)"
+              @select="savedViews?.open()"
+            />
+            <ServiceSavedViews
+              ref="savedViews"
+              :query="currentViewQuery"
+              :labels="nodeLabels"
+              :sort-options="sortOptions"
+              @apply="applySavedView"
+              @close="(restoreFocus) => restoreFocus && moreMenu?.focus()"
             />
           </div>
-        </div>
-      </div>
+        </template>
+        <template v-if="showFilterSummary && !isLoading && !isError && items.length" #summary>
+          <div class="services-list-page__summary">
+            <span role="status" class="services-list-page__summary-text" data-testid="services-search-summary">
+              {{ resultsChanging ? t('common.loading') : filterSummaryText }}
+            </span>
+            <button
+              type="button"
+              class="services-list-page__summary-reset"
+              data-testid="services-summary-reset"
+              @click="clearFilters"
+            >{{ t('serviceCenter.actions.resetFilters') }}</button>
+          </div>
+        </template>
+      </FilterToolbar>
     </template>
 
     <!-- Batch partial failure details -->
@@ -372,10 +303,8 @@
                   aria-hidden="true"
                 ></span>
               </button>
-              <span>{{ t('serviceCenter.fields.backends') }}<span class="services-list-page__col-joined"> · {{ t('serviceCenter.fields.entryNode') }}</span></span>
-              <span class="services-list-page__col-wide">{{ t('serviceCenter.fields.entryNode') }}</span>
-              <span v-if="trafficStatsEnabled" class="services-list-page__col-right">{{ t('serviceCenter.fields.cycleTraffic') }}<span class="services-list-page__col-joined"> · {{ t('serviceCenter.list.shortCert') }}</span></span>
-              <span :class="{ 'services-list-page__col-wide': trafficStatsEnabled }">{{ t('serviceCenter.list.columnCertificate') }}</span>
+              <span>{{ t('serviceCenter.fields.backends') }}</span>
+              <span v-if="trafficStatsEnabled" class="services-list-page__col-right">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
               <span class="services-list-page__col-right">{{ t('serviceCenter.list.columnActions') }}</span>
             </div>
           </template>
@@ -385,6 +314,7 @@
             :service="service"
             :entry-agents="entryAgents"
             :single-node="singleNode"
+            :default-agent-id="defaultAgentId"
             :traffic-stats-enabled="trafficStatsEnabled"
             :selectable="bulkMode"
             :selected="selectedIds.includes(service.id)"
@@ -419,6 +349,7 @@
           :service="service"
           :entry-agents="entryAgents"
           :single-node="singleNode"
+          :default-agent-id="defaultAgentId"
           :traffic-stats-enabled="trafficStatsEnabled"
           :selectable="bulkMode"
           :selected="selectedIds.includes(service.id)"
@@ -510,18 +441,17 @@ import {
   EmptyState,
   ErrorState,
   FilterToolbar,
-  InfoTip,
   PageHeader,
   ResourceList,
   SkeletonList
 } from '../../components/base'
 import BulkActionBar from '../../components/common/BulkActionBar.vue'
+import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import NodePicker from '../../components/pickers/NodePicker.vue'
 import ServiceCard from '../../components/service/list/ServiceCard.vue'
 import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal.vue'
 import ServiceListRow from '../../components/service/list/ServiceListRow.vue'
-import ViewToggle from '../../components/common/ViewToggle.vue'
 import ServiceSavedViews from '../../components/service/list/ServiceSavedViews.vue'
 import { serviceCanDiagnose, serviceDisplayName } from '../../components/service/list/servicePresenter.js'
 import { viewQueryFromRoute } from '../../components/service/list/savedViews.js'
@@ -659,6 +589,8 @@ const loadErrorMessage = computed(() => servicesQuery.error.value?.message || ''
 const refetch = () => servicesQuery.refetch()
 
 const singleNode = computed(() => fleet.singleNode.value === true)
+// Entering here is the normal case, so the list does not repeat the name.
+const defaultAgentId = computed(() => String(systemInfoQuery.data.value?.default_agent_id || 'local'))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
 const upgradeCount = computed(() => fleet.upgradeTotal.value)
 
@@ -676,7 +608,10 @@ const attentionCount = computed(() => {
   return raw != null && Number.isFinite(Number(raw)) ? Math.max(0, Number(raw)) : 0
 })
 const isAttentionActive = computed(() => statusFilter.value === SERVICE_ATTENTION_STATUS)
-const showAttentionPill = computed(() => attentionCount.value > 0 || isAttentionActive.value)
+// "Needs attention" is a category next to All / Web / Port. Links and saved
+// views may still combine it with a kind; then the kind stays selected and
+// the status shows as a removable chip.
+const category = computed(() => (isAttentionActive.value && kind.value === 'all' ? SERVICE_ATTENTION_STATUS : kind.value))
 
 // Upgrade notice: dismissed per session for the current number of affected nodes.
 function readDismissedNotice() {
@@ -710,6 +645,8 @@ const batchMutation = useBatchServices()
 const togglingIds = ref(new Set())
 const retryingIds = ref(new Set())
 const listStart = ref(null)
+const moreMenu = ref(null)
+const savedViews = ref(null)
 const bulkMode = ref(false)
 const actionPreview = ref(null)
 const selectedIds = ref([])
@@ -790,22 +727,12 @@ watch(pageOutOfRange, (invalid) => {
   if (invalid) setPage(totalPages.value)
 }, { immediate: true, flush: 'post' })
 
-// The filter row is folded until opened (all widths).
-const filtersOpen = ref(false)
 const hasActiveFilters = computed(() => Boolean(
   agentFilter.value || viaAgentFilter.value || statusFilter.value || tagFilter.value || qParam.value
 ))
 
-// The quick controls already show the active kind and attention count.
-const showFilterSummary = computed(() => Boolean(
-  qParam.value || activeChips.value.length || (isAttentionActive.value && kind.value !== 'all')
-))
-
-const filterButtonLabel = computed(() => {
-  const label = t('serviceCenter.filters.panelTitle')
-  const count = activeChips.value.length
-  return count ? [label, t('serviceCenter.filters.activeCount', { count })].join(' · ') : label
-})
+// The active category already shows its own count.
+const showFilterSummary = computed(() => Boolean(qParam.value || activeChips.value.length))
 
 const filterSummaryText = computed(() => (
   qParam.value
@@ -824,6 +751,7 @@ const filteredEmptyDesc = computed(() => {
   if (kind.value !== 'all') {
     conditions.push(`${t('serviceCenter.fields.kind')}: ${t(`serviceShell.kinds.${kind.value}`)}`)
   }
+  if (category.value === SERVICE_ATTENTION_STATUS) conditions.push(t('serviceCenter.status.attention'))
   for (const chip of activeChips.value) {
     conditions.push(chip.label)
   }
@@ -876,11 +804,29 @@ const nodeIssue = computed(() => onboardingNodeIssue({
   upgrade: upgradeCount.value
 }, starterUpgrades.data.value?.items?.filter(node => node.status)))
 
-const kindOptions = computed(() => KINDS.map((value) => ({
-  value,
-  label: t(`serviceShell.kinds.${value}`),
-  count: Number(counts.value[value]) || 0
-})))
+// Counts include the status filter, so they say nothing about the other
+// categories while "Needs attention" is the selected one.
+const categoryOptions = computed(() => {
+  const attentionSelected = category.value === SERVICE_ATTENTION_STATUS
+  const options = KINDS.map((value) => ({
+    value,
+    label: t(`serviceShell.kinds.${value}`),
+    count: attentionSelected ? null : Number(counts.value[value]) || 0
+  }))
+  if (attentionCount.value > 0 || isAttentionActive.value) {
+    options.push({
+      value: SERVICE_ATTENTION_STATUS,
+      label: t('serviceCenter.status.attention'),
+      count: attentionCount.value,
+      testId: 'services-attention-filter'
+    })
+  }
+  return options
+})
+
+const moreItems = computed(() => [
+  { id: 'saved-views', label: t('serviceCenter.views.panelTitle'), icon: 'i-ph-bookmark-simple' }
+])
 
 const statusOptions = computed(() => [
   { value: '', label: t('serviceCenter.filters.allStatuses') },
@@ -933,7 +879,7 @@ const activeChips = computed(() => {
   if (viaAgentFilter.value) {
     chips.push({ key: 'via_agent_id', label: `${t('serviceCenter.filters.viaNode')}: ${nodeLabel(viaAgentFilter.value)}` })
   }
-  if (statusFilter.value && !isAttentionActive.value) {
+  if (statusFilter.value && category.value !== SERVICE_ATTENTION_STATUS) {
     const key = `serviceCenter.status.${statusFilter.value}`
     const translated = t(key)
     chips.push({ key: 'status', label: `${t('serviceCenter.fields.status')}: ${translated === key ? statusFilter.value : translated}` })
@@ -963,8 +909,10 @@ function updateQuery(patch, { resetPage = true } = {}) {
   return router.replace({ query })
 }
 
-function setKind(next) {
-  updateQuery({ kind: next === 'all' ? '' : next })
+function setCategory(next) {
+  if (next === SERVICE_ATTENTION_STATUS) return updateQuery({ kind: '', status: SERVICE_ATTENTION_STATUS })
+  const leavesAttention = isAttentionActive.value && (next === 'all' || category.value === SERVICE_ATTENTION_STATUS)
+  return updateQuery({ kind: next === 'all' ? '' : next, ...(leavesAttention ? { status: '' } : {}) })
 }
 
 function setQueryFilter(key, value) {
@@ -975,10 +923,6 @@ function toggleColumnSort(column) {
   setQueryFilter('sort', sortKey.value === column ? DEFAULT_SORT : column)
 }
 
-function toggleAttentionFilter() {
-  setQueryFilter('status', isAttentionActive.value ? '' : SERVICE_ATTENTION_STATUS)
-}
-
 function removeChip(key) {
   updateQuery({ [key]: '' })
 }
@@ -987,9 +931,11 @@ function handleSearchInput(value) {
   searchText.value = value
 }
 
+// Clears the conditions below the toolbar; the selected category stays.
 function clearFilters() {
   searchText.value = ''
-  updateQuery({ agent_id: '', via_agent_id: '', status: '', tag: '', q: '', sort: '' })
+  const status = category.value === SERVICE_ATTENTION_STATUS ? SERVICE_ATTENTION_STATUS : ''
+  updateQuery({ agent_id: '', via_agent_id: '', status, tag: '', q: '', sort: '' })
 }
 
 function clearAllConditions() {
@@ -1112,14 +1058,6 @@ function retryFailedBatch() {
   if (!action || !targets.length || batchBusy.value || resultsChanging.value) return
   if (action === 'delete') openBatchDelete(targets)
   else runBatchAction(action, targets)
-}
-
-function closeFilters(event) {
-  if (event.isComposing || event.defaultPrevented || !filtersOpen.value) return
-  event.preventDefault()
-  event.stopPropagation()
-  filtersOpen.value = false
-  pageRef.value?.querySelector('[data-testid="services-filter-toggle"]')?.focus()
 }
 
 function onGlobalKeydown(event) {
@@ -1324,8 +1262,7 @@ async function confirmDelete() {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
-.services-list-page__notice-close:focus-visible,
-.services-list-page__attention-pill:focus-visible {
+.services-list-page__notice-close:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -1374,28 +1311,6 @@ async function confirmDelete() {
   box-shadow: var(--shadow-focus);
 }
 
-/* Filter row (behind the toggle): quiet soft surface separating filters from the list. */
-.services-list-page__filters.services-list-page__filters--collapsed {
-  display: none;
-}
-
-.services-list-page__filters {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3-5);
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  box-shadow: none;
-  min-width: 0;
-}
-
-.services-list-page__filters-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: var(--space-2-5) var(--space-3);
-  min-width: 0;
-}
 
 .services-list-page__col-sort:focus-visible {
   outline: none;
@@ -1418,111 +1333,36 @@ async function confirmDelete() {
   gap: var(--space-2);
 }
 
-/* Label beside the control, so the filter row costs one control height. */
+/* Filter fields inside the popover (phones: drawer). */
 .services-list-page__filter {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.services-list-page__filter > :last-child {
-  flex: 1 1 auto;
+  display: grid;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .services-list-page__filter-label {
-  flex-shrink: 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  white-space: nowrap;
 }
 
-.services-list-page__filter-toggle {
+/* Anchor of the saved views popover. */
+.services-list-page__more {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: var(--control-height-md);
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  white-space: nowrap;
-  cursor: pointer;
 }
-
-.services-list-page__filter-toggle > .i-ph-funnel-simple {
-  width: 0.875rem;
-  height: 0.875rem;
-}
-
-.services-list-page__filter-toggle:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-}
-
-.services-list-page__filter-toggle:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.services-list-page__filter-toggle--active {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.services-list-page__attention-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: var(--control-height-md);
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--color-warning-text);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.services-list-page__attention-pill:not(.services-list-page__attention-pill--active):hover {
-  background: var(--color-warning-soft);
-}
-
-.services-list-page__attention-pill--active {
-  background: var(--color-warning-soft);
-  box-shadow: inset 0 0 0 1px var(--color-warning-border);
-}
-
-.services-list-page__attention-short { display: none; }
-.services-list-page__attention-icon { flex-shrink: 0; font-size: 1rem; }
 
 /* The row layout responds to available width, including sidebar changes. */
 .services-list-page__list-wrap {
   --svc-selection: [check] 1.375rem;
   --svc-gap: var(--space-4);
-  --svc-padding: var(--space-4);
-  --svc-main-cols: minmax(0, 1.7fr) 5.375rem minmax(0, 1.09fr) minmax(0, 1fr);
-  --svc-cols: var(--svc-main-cols) 5rem 5.75rem 6.5rem;
+  --svc-main-cols: minmax(0, 1.45fr) 5.5rem minmax(0, 1.25fr);
+  --svc-cols: var(--svc-main-cols) 5.5rem 5rem;
   position: relative;
   container: svc-list / inline-size;
   min-width: 0;
 }
 
-.services-list-page__list-wrap--no-traffic { --svc-cols: var(--svc-main-cols) 6.25rem 6.5rem; }
+.services-list-page__list-wrap--no-traffic { --svc-cols: var(--svc-main-cols) 5rem; }
 
 .services-list-page__list-wrap--fetching .services-list-page__list,
 .services-list-page__grid--fetching {
@@ -1537,7 +1377,6 @@ async function confirmDelete() {
   right: 0;
   z-index: 2;
   height: 2px;
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
   background: linear-gradient(90deg, transparent 0%, var(--color-primary) 50%, transparent 100%);
   background-size: 40% 100%;
   background-repeat: no-repeat;
@@ -1560,20 +1399,11 @@ async function confirmDelete() {
   top: calc(-1 * var(--content-inset-top, 0px));
   z-index: 3;
   min-height: 1.875rem;
-  padding: 0;
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
-  background: var(--color-bg-surface);
-  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
 }
 
 .services-list-page__list :deep(.svc-row) { scroll-margin-block-start: 2.25rem; }
 .services-list-page__list :deep(.svc-row :is(button, input, a)) { scroll-margin-block-start: 2.25rem; }
-.services-list-page__list :deep(.svc-row:first-child) { border-radius: inherit; }
-
-.services-list-page__list :deep(.resource-list__rows > .svc-row:last-child) {
-  border-radius: 0 0 var(--radius-card) var(--radius-card);
-}
-
 .services-list-page__columns {
   display: grid;
   grid-template-columns: var(--svc-cols);
@@ -1582,7 +1412,6 @@ async function confirmDelete() {
   width: 100%;
   box-sizing: border-box;
   min-width: 0;
-  padding: 0 var(--svc-padding);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   color: var(--color-text-tertiary);
@@ -1591,7 +1420,6 @@ async function confirmDelete() {
 .services-list-page__columns--selectable { grid-template-columns: var(--svc-selection) var(--svc-cols); }
 
 .services-list-page__col-check { display: grid; place-items: center; }
-.services-list-page__col-joined { display: none; }
 
 .services-list-page__select-all-box {
   width: 1rem;
@@ -1630,8 +1458,10 @@ async function confirmDelete() {
 .services-list-page__col-sort-icon {
   width: 0.75rem;
   height: 0.75rem;
-  opacity: 0.7;
+  opacity: 0;
 }
+
+.services-list-page__col-sort:is(:hover, :focus-visible) .services-list-page__col-sort-icon { opacity: 0.7; }
 
 .services-list-page__col-sort--active .services-list-page__col-sort-icon {
   opacity: 1;
@@ -1639,17 +1469,14 @@ async function confirmDelete() {
 
 .services-list-page__col-right {
   text-align: right;
+  white-space: nowrap;
 }
 
 @container svc-list (42rem < width < 62rem) {
   .services-list-page__list {
-    --svc-padding: var(--space-3);
-    --svc-gap: var(--space-2);
-    --svc-cols: [service] minmax(0, 1.3fr) [state] 4.75rem [route] minmax(0, 1fr) [usage] 6.75rem [actions] 6.5rem;
+    --svc-gap: var(--space-3);
+    --svc-main-cols: minmax(0, 1.3fr) 5rem minmax(0, 1.15fr);
   }
-  .services-list-page__col-wide { display: none; }
-  .services-list-page__col-joined { display: inline; }
-  .services-list-page__col-right { white-space: nowrap; }
 }
 
 @container svc-list (max-width: 42rem) {
@@ -1686,73 +1513,22 @@ async function confirmDelete() {
   z-index: 4;
 }
 
-.services-list-page__toolbar :deep(.filter-toolbar__search) {
-  flex: 1 1 0;
-  max-width: none;
-}
-
 .services-list-page__toolbar :deep(.base-segmented__item) { min-height: 1.75rem; }
 .services-list-page__toolbar :deep(.base-segmented__count) { background: none; color: inherit; font-size: inherit; }
-.services-list-page__toolbar :deep(.svc-views__trigger) { background: transparent; border-color: transparent; }
-.services-list-page__toolbar :deep(.svc-views__trigger:hover),
-.services-list-page__toolbar :deep(.svc-views__trigger[aria-expanded="true"]) { background: var(--color-bg-hover); }
+.services-list-page__toolbar :deep([data-value="attention"]) { color: var(--color-warning-text); }
 
-@container service-tools (max-width: 62rem) {
-  .services-list-page__toolbar :deep(.svc-views__trigger) { max-width: 6.5rem; }
-  .services-list-page__toolbar :deep(.base-segmented__item) {
-    padding-inline: var(--space-1-5);
-    gap: var(--space-1);
-  }
-  .services-list-page__toolbar :deep(.filter-toolbar__tools) { gap: var(--space-1-5); }
-  .services-list-page__attention-pill { padding-inline: var(--space-2); }
-}
-
-@container service-tools (max-width: 55rem) {
-  .services-list-page__filter-toggle,
-  .services-list-page__toolbar :deep(.svc-views__trigger) {
-    justify-content: center;
-    min-width: 2.25rem;
-    padding-inline: var(--space-2);
-  }
-  .services-list-page__filter-toggle-label,
-  .services-list-page__toolbar :deep(.svc-views__trigger-label),
-  .services-list-page__toolbar :deep(.svc-views__count) { display: none; }
-  .services-list-page__filter-toggle > .i-ph-funnel-simple { width: 1.0625rem; height: 1.0625rem; }
-}
-
+/* Phones: search, filters and more on one line, categories on the next. */
 @container service-tools (max-width: 46rem) {
   .services-list-page__toolbar :deep(.filter-toolbar__bar) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: var(--space-1-5);
+    row-gap: var(--space-2);
   }
-  .services-list-page__toolbar :deep(.filter-toolbar__search) { grid-column: 1; grid-row: 1; }
-  .services-list-page__toolbar :deep(.filter-toolbar__tools) { grid-column: 2 / -1; grid-row: 1; }
-  .services-list-page__toolbar :deep(.filter-toolbar__segments) { grid-column: 1 / 3; grid-row: 2; min-width: 0; }
-  .services-list-page__toolbar :deep(.base-segmented__item) { flex: 1; padding-inline: 0.25rem; min-height: 1.875rem; }
-  .services-list-page__attention-pill { grid-column: 3; grid-row: 2; }
-}
-
-@container service-tools (max-width: 26rem) {
-  .services-list-page__toolbar :deep(.filter-toolbar__search) {
-    padding-inline: var(--space-2) var(--space-1);
-    gap: var(--space-1);
-  }
-  .services-list-page__toolbar :deep(.filter-toolbar__search-input::placeholder) { font-size: var(--text-sm); }
-  .services-list-page__toolbar :deep(.base-segmented__count) { padding-inline: 2px; }
-  .services-list-page__toolbar :deep(.base-segmented__item) { gap: 2px; }
-}
-
-@container service-tools (max-width: 21rem) {
-  .services-list-page__attention-label { display: none; }
-  .services-list-page__attention-short { display: inline; }
-  .services-list-page__toolbar :deep(.filter-toolbar__tools) { gap: var(--space-1); }
-}
-
-@container service-tools (max-width: 24rem) {
-  .services-list-page__toolbar :deep(.base-segmented__item) { padding-inline: 2px; }
-  .services-list-page__attention-pill { padding-inline: var(--space-1-5); gap: var(--space-1); }
+  .services-list-page__toolbar :deep(.filter-toolbar__search) { max-width: none; }
+  .services-list-page__toolbar :deep(.filter-toolbar__tools) { grid-column: 2; grid-row: 1; }
+  .services-list-page__toolbar :deep(.filter-toolbar__segments) { grid-column: 1 / -1; grid-row: 2; }
+  .services-list-page__toolbar :deep(.base-segmented__item) { flex: 1 0 auto; padding-inline: var(--space-1); gap: var(--space-1); min-height: 1.875rem; }
 }
 
 @media (max-width: 640px) {
@@ -1768,10 +1544,6 @@ async function confirmDelete() {
     gap: var(--space-1);
   }
 
-  .services-list-page__bulk-toggle { padding-inline: var(--space-2); }
-  .services-list-page__bulk-label:lang(en) { display: none; }
-  .services-list-page__filters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
-  .services-list-page__filter:last-child { grid-column: 1 / -1; }
   .services-list-page__notice {
     padding-inline: var(--space-2) var(--space-1);
     line-height: 1.4;
@@ -1779,12 +1551,6 @@ async function confirmDelete() {
     gap: var(--space-1-5);
   }
   .services-list-page__notice-close { min-height: 2.125rem; width: 2rem; }
-
-  /* Phones: labels above the controls so the values stay readable. */
-  .services-list-page__filter {
-    display: grid;
-    gap: var(--space-1);
-  }
 
   .services-list-page__notice-text {
     white-space: normal;
@@ -1795,7 +1561,6 @@ async function confirmDelete() {
   .services-list-page :deep(.page-header__title-row) { gap: var(--space-1); }
   .services-list-page :deep(.page-header__title) { font-size: 1.125rem; }
   .services-list-page__create { font-size: var(--text-sm); padding-inline: var(--space-2); }
-  .services-list-page__bulk-toggle { padding-inline: var(--space-2); }
   .services-list-page :deep(.page-header) { gap: var(--space-1); }
 }
 
@@ -1804,9 +1569,7 @@ async function confirmDelete() {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .services-list-page__attention-pill,
   .services-list-page__progress {
-    transition: none;
     animation: none;
   }
 }

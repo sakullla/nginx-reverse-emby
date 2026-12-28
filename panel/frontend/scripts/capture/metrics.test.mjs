@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PHONE_VIEWPORT_HEIGHT, popoverViewportProblems, serviceFirstScreenProblems } from './metrics.mjs'
+import { PHONE_VIEWPORT_HEIGHT, popoverViewportProblems, serviceFirstScreenProblems, serviceToolbarProblems } from './metrics.mjs'
 
 const metric = (overrides = {}) => ({
   viewport: { width: 390, height: 1000 },
@@ -51,6 +51,27 @@ describe('serviceFirstScreenProblems', () => {
   it('has no density row-count failures at intermediate widths (900px / 1024px)', () => {
     expect(serviceFirstScreenProblems(metric({ visibleRows: 0, firstRowTop: 2000, firstRowBottom: 2100 }), 900)).toEqual([])
     expect(serviceFirstScreenProblems(metric({ viewport: { width: 1024, height: 1000 }, visibleRows: 8, firstRowTop: 280, firstRowBottom: 336 }), 1024)).toEqual([])
+  })
+})
+
+describe('serviceToolbarProblems', () => {
+  const toolbar = (overrides = {}) => ({ controls: 4, oneLine: true, columns: 5, ...overrides })
+
+  it('passes with four controls on one line and five columns', () => {
+    expect(serviceToolbarProblems(toolbar(), 1360)).toEqual([])
+    expect(serviceToolbarProblems(toolbar({ columns: 4 }), 900)).toEqual([])
+  })
+
+  it('fails on an extra control at every width and on a missing toolbar', () => {
+    expect(serviceToolbarProblems(toolbar({ controls: 5 }), 1360)[0]).toContain('<= 4 toolbar controls')
+    expect(serviceToolbarProblems(toolbar({ controls: 5 }), 390)).toHaveLength(1)
+    expect(serviceToolbarProblems(toolbar({ controls: 0, oneLine: false }), 1360)[0]).toContain('no services toolbar')
+  })
+
+  it('fails on a wrapped toolbar or a sixth column on wide screens only', () => {
+    expect(serviceToolbarProblems(toolbar({ oneLine: false }), 900)[0]).toContain('wraps')
+    expect(serviceToolbarProblems(toolbar({ columns: 6 }), 1360)[0]).toContain('list columns')
+    expect(serviceToolbarProblems(toolbar({ oneLine: false, columns: 0 }), 390)).toEqual([])
   })
 })
 

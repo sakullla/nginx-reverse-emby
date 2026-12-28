@@ -7,6 +7,7 @@ import {
   resolveServiceTrafficState,
   serviceBackendLabels,
   serviceCertificateDisplay,
+  serviceCertificateNotice,
   serviceCycleTraffic,
   serviceClientAddress,
   serviceListAccess,
@@ -412,5 +413,29 @@ describe('servicePresenter dense row helpers', () => {
     const expired = serviceCertificateDisplay({ ...base, certificate: { state: 'ready', domain: 'emby.example.com', not_after: '2026-12-10T00:00:00Z' } }, tt, now)
     expect(expired).toMatchObject({ applicable: true, tone: 'danger', text: '2026-12-10' })
     expect(expired.title).toContain('serviceCenter.certificate.expired')
+  })
+
+  it('reports a certificate problem once and stays silent while the certificate is fine', () => {
+    const now = Date.now()
+    const service = (certificate, extra = {}) => ({
+      kind: 'web', status: 'active', entry: { frontend_url: 'https://emby.example.com' }, certificate, ...extra
+    })
+    const ready = (days) => ({ state: 'ready', not_after: new Date(now + days * 86_400_000).toISOString() })
+    const notice = (value) => serviceCertificateNotice(value, t, now)
+
+    expect(notice(service(ready(30)))).toBeNull()
+    expect(notice(service({ state: 'issuing' }))).toBeNull()
+    expect(notice({ kind: 'port', entry: { listen_port: 80 } })).toBeNull()
+    expect(notice(service(ready(3.5)))).toMatchObject({ tone: 'warning', action: { key: 'certificate' } })
+    expect(notice(service(ready(0.5))).reason).toBe('serviceCenter.certificate.expiresTodayNotice')
+    // Already the main problem of the service.
+    expect(notice(service(ready(-2)))).toBeNull()
+    expect(serviceAttentionSummary(service(ready(-2)), t)).toMatchObject({
+      tone: 'danger', reason: 'serviceCenter.certificate.expiredNotice', action: { key: 'certificate' }
+    })
+    // Behind another problem it still shows.
+    expect(notice(service(ready(-2), { status: 'blocked' }))).toMatchObject({ tone: 'danger' })
+    expect(notice(service({ state: 'error' }, { status: 'disabled' })).reason).toBe('serviceCenter.guide.certErrorTitle')
+    expect(notice(service(ready(-2), { status: 'deleting' }))).toBeNull()
   })
 })
