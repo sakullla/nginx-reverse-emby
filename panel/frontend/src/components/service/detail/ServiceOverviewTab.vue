@@ -9,10 +9,6 @@
       :traffic-stats-enabled="trafficStatsEnabled"
       @activity="$emit('open-tab', 'activity')"
     >
-      <p v-if="certNotice" class="svc-overview__reason" :data-tone="certNotice.tone" data-testid="overview-cert-notice">
-        {{ certNotice.reason }}
-      </p>
-
       <div v-if="visibleIssues.includes('deleting') && service.deletion?.retained?.length" class="svc-overview__reason" data-testid="overview-deleting-banner">
         <p>{{ t('serviceCenter.delete.retainedTitle') }}</p>
         <ul>
@@ -49,6 +45,9 @@
       <p v-if="cutoverVisible && service.cutover.last_error" class="svc-overview__reason" data-testid="overview-cutover-error">
         {{ service.cutover.last_error }}
       </p>
+      <p v-if="certNotice" class="svc-overview__reason" :data-tone="certNotice.tone" data-testid="overview-cert-notice">
+        {{ certNotice.reason }}
+      </p>
 
       <div class="svc-overview__actions">
         <BaseButton
@@ -59,7 +58,7 @@
           @click="$emit('show-check', 'sync')"
         >{{ t('serviceCenter.healthStrip.syncProgress') }}</BaseButton>
         <BaseButton
-          v-else-if="certNeedsAction"
+          v-else-if="certIsPrimary"
           variant="secondary"
           size="sm"
           :to="certificateRoute"
@@ -99,6 +98,16 @@
         </span>
 
         <span v-if="cutoverVisible" class="svc-overview__group" data-testid="overview-cutover-banner">
+          <!-- A retry publishes the new entry again; the old one keeps serving. -->
+          <BaseButton
+            v-if="retryPlace === 'cutover'"
+            variant="secondary"
+            size="sm"
+            :loading="retrying"
+            :disabled="cancellingCutover"
+            data-testid="cutover-retry-btn"
+            @click="$emit('retry')"
+          >{{ t('serviceCenter.actions.retry') }}</BaseButton>
           <template v-if="isParallelCutover && service.cutover.old_entry_serving">
             <BaseButton
               v-if="canCompleteCutover"
@@ -112,19 +121,11 @@
               variant="secondary"
               size="sm"
               :loading="cancellingCutover"
-              :disabled="completingCutover"
+              :disabled="completingCutover || retrying"
               data-testid="cutover-cancel-btn"
               @click="$emit('cancel-cutover')"
             >{{ t('serviceCenter.cutover.cancelBtn') }}</BaseButton>
           </template>
-          <BaseButton
-            v-else-if="service.cutover.last_error"
-            variant="secondary"
-            size="sm"
-            :loading="retrying"
-            data-testid="cutover-retry-btn"
-            @click="$emit('retry')"
-          >{{ t('serviceCenter.actions.retry') }}</BaseButton>
         </span>
 
         <BaseButton
@@ -136,7 +137,7 @@
           @click="$emit('show-check', 'client')"
         >{{ t('serviceCenter.healthStrip.recheck') }}</BaseButton>
         <BaseButton
-          v-if="visibleIssues.includes('deleting')"
+          v-if="retryPlace === 'deleting'"
           variant="secondary"
           size="sm"
           :loading="retrying"
@@ -144,13 +145,21 @@
           @click="$emit('retry')"
         >{{ t('serviceCenter.actions.retry') }}</BaseButton>
         <BaseButton
-          v-else-if="failureVisible && canRetry && !hasCutoverRetry"
+          v-else-if="retryPlace === 'failure'"
           variant="secondary"
           size="sm"
           :loading="retrying"
           data-testid="overview-retry-btn"
           @click="$emit('retry')"
         >{{ t('serviceCenter.actions.retry') }}</BaseButton>
+        <!-- A second notice adds its fix; it never replaces the one of the headline. -->
+        <BaseButton
+          v-if="certNotice"
+          variant="secondary"
+          size="sm"
+          :to="certificateRoute"
+          data-testid="overview-open-certificate"
+        >{{ t('serviceCenter.actions.fixCertificate') }}</BaseButton>
         <BaseButton
           v-if="diagnoseInConclusion"
           variant="secondary"
@@ -388,9 +397,6 @@ function nodeActionLabel(node) {
 
 const isParallelCutover = computed(() => props.service?.cutover?.mode === 'parallel')
 const canCompleteCutover = computed(() => guidance.value.key === 'cutover')
-const hasCutoverRetry = computed(() => (
-  props.service.cutover?.last_error && !(isParallelCutover.value && props.service.cutover.old_entry_serving)
-))
 const clientNeedsCheck = computed(() => (
   props.service.client_check?.stale && !['deleting', 'disabled'].includes(guidance.value.key)
 ))
@@ -418,6 +424,17 @@ const visibleIssues = computed(() => (
 ).filter(issue => issue !== 'upgrade'))
 const failureVisible = computed(() => visibleIssues.value.includes('failure'))
 const cutoverVisible = computed(() => visibleIssues.value.includes('cutover'))
+
+// Retry is one operation for the whole service: show it once, where the text
+// asks for it. The page hides its own menu entry meanwhile.
+const retryPlace = computed(() => {
+  if (visibleIssues.value.includes('deleting')) return 'deleting'
+  if (cutoverVisible.value && props.service.cutover.last_error) return 'cutover'
+  if (canRetry.value && (failureVisible.value || guidance.value.key === 'applyError')) return 'failure'
+  return ''
+})
+const showsRetry = computed(() => Boolean(retryPlace.value))
+defineExpose({ showsRetry })
 
 // One place to run a probe: next to the problem, or on the healthy path.
 const diagnoseInConclusion = computed(() => (
@@ -470,6 +487,7 @@ const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 const certIsPrimary = computed(() => ['certError', 'certificate'].includes(guidance.value.key))
 const certificateRoute = computed(() => serviceCertificateRoute(props.service, props.timeContext))
 // Expired or about to expire while something else (or nothing) is the headline.
+// Either way the conclusion has the certificate link, so the details leave it out.
 const certNotice = computed(() => (certIsPrimary.value ? null : serviceCertificateNotice(props.service, t)))
 const certNeedsAction = computed(() => certIsPrimary.value || Boolean(certNotice.value))
 const showCertFact = computed(() => !certNeedsAction.value && certInfo.value.applicable && certInfo.value.state !== 'unknown')

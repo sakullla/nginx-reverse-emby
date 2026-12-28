@@ -172,7 +172,115 @@ const DIAG_RESULT = {
   ]
 }
 
+// Overview conclusions that combine two problems: the headline keeps its own
+// fix, the second notice adds one, and no action is offered twice.
+// `buttons` are the test ids expected in the conclusion, in order.
+function buildOverviewStates() {
+  const inDays = (days) => new Date(Date.now() + days * 86_400_000).toISOString()
+  const node = (extra) => ({ agent_id: 'local', name: '本机 Agent', roles: ['entry'], state: 'applied', online: true, applied_revision: 4, required_revision: 4, ...extra })
+  const base = {
+    status: 'active', status_reason: '', enabled: true, cutover: null, checks: [], issues: [], nodes: [node()], state: {},
+    certificate: { state: 'ready', domain: 'emby.example.com', certificate_id: 1, not_after: inDays(5.5) },
+    health: null, options: {}, listen_error: null, performance_hint: null, remediations: [],
+    client_check: { confirmed: true, confirmed_at: inDays(-1) }
+  }
+  const policy = { health_check: { interval_seconds: 10, timeout_seconds: 3, failures: 3, recoveries: 2, path: '/health' } }
+  const cutover = (extra) => ({
+    ...base,
+    status: 'degraded',
+    status_reason: 'cutover incomplete: bind: address already in use',
+    certificate: { ...base.certificate, not_after: inDays(90) },
+    nodes: [node(), node({ agent_id: 'edge-hk', name: '香港边缘节点', roles: ['previous_entry'] })],
+    cutover: {
+      mode: 'parallel', phase: 'waiting', from_agent_id: 'edge-hk', to_agent_id: 'local', old_entry_serving: true,
+      new_entry_ready: false, awaiting_completion: false, last_error: 'bind: address already in use', ...extra
+    }
+  })
+  const rejected = cutover()
+  rejected.nodes[0] = node({ state: 'failed', message: 'bind: address already in use' })
+  const [certificate, diagnose, more] = ['overview-open-certificate', 'overview-open-diagnostics', 'overview-more-issues']
+  return [
+    {
+      name: 'backend-unhealthy-cert',
+      buttons: ['health-attention-backend-health', 'health-edit-backend', certificate, diagnose],
+      service: { ...base, options: policy, health: { agent_id: 'local', healthy: 0, unhealthy: 1, unknown: 0, targets: [{ backend: 0, state: 'unhealthy', reason: 'unexpected_status', status_code: 503, checked_at: inDays(-0.01), latency_ms: 5 }] } }
+    },
+    {
+      name: 'backend-unreachable-cert',
+      buttons: ['health-attention-probe', certificate, diagnose],
+      service: { ...base, checks: [{ kind: 'probe', status: 'failed', agent_id: 'local', target: 'http://192.168.1.20:8096', message: 'connection refused', checked_at: inDays(-0.01) }] }
+    },
+    {
+      name: 'backend-unknown-cert',
+      buttons: ['health-attention-backend-health', certificate, diagnose],
+      service: { ...base, options: policy, health: { agent_id: 'local', healthy: 0, unhealthy: 0, unknown: 1, targets: [{ backend: 0, state: 'unknown' }] } }
+    },
+    { name: 'unverified-cert', buttons: ['health-attention-verify', certificate], service: { ...base, client_check: null } },
+    {
+      name: 'waiting-cert',
+      buttons: ['health-sync-progress', certificate],
+      service: { ...base, status: 'pending', nodes: [node({ state: 'pending', applied_revision: 3 })] }
+    },
+    { name: 'cutover-replace-failed', buttons: ['cutover-retry-btn', diagnose, more], service: cutover({ mode: 'replace' }) },
+    { name: 'cutover-parallel-failed', buttons: ['cutover-retry-btn', 'cutover-cancel-btn', diagnose, more], service: cutover() },
+    { name: 'cutover-parallel-rejected', buttons: ['overview-node-link', 'cutover-retry-btn', 'cutover-cancel-btn', diagnose, more], service: rejected }
+  ]
+}
+
 export const steps = [
+  {
+    name: 'service-overview-states',
+    order: 306,
+    async run({ page, open, capture }) {
+      if (isLargeScale) return
+      await open('/services/1', 'Emby')
+      if (!await page.locator('script[src$="/@vite/client"]').count()) return
+      const mockModule = /\/src\/api\/devMocks\/areas\/services\.js/
+      let current = {}
+      // The DEV runtime answers in the page, so replace the reply there.
+      const override = async (route) => {
+        const response = await route.fetch()
+        const body = await response.text()
+        await route.fulfill({
+          response,
+          body: `${body}\n;{ const reply = fetchService; fetchService = async (id) => ({ ...await reply(id), ...${JSON.stringify(current)} }) }\n`
+        })
+      }
+      const menu = page.locator('[data-testid="detail-more-menu"] .base-menu__trigger')
+      const menuItems = async () => {
+        await menu.press('Enter')
+        await page.locator('[data-menu-item="ai"]').waitFor({ timeout: 4000 })
+        return page.locator('[data-menu-item]').evaluateAll(items => items.map(item => item.dataset.menuItem))
+      }
+      const expectSame = (label, actual, expected) => {
+        if (actual.join() !== expected.join()) throw new Error(`${label}: ${actual.join()} instead of ${expected.join()}`)
+      }
+      await page.route(mockModule, override)
+      try {
+        for (const { name, service, buttons } of buildOverviewStates()) {
+          current = service
+          await open('/services/1', 'Emby')
+          const actions = page.locator('[data-testid="service-health-strip"] .svc-overview__actions')
+          await actions.locator(`[data-testid="${buttons.at(-1)}"]`).waitFor({ timeout: 8000 })
+          expectSame(name, await actions.locator('button, a').evaluateAll(items => items.map(item => item.dataset.testid || item.parentElement.dataset.testid)), buttons)
+          const certificates = await page.locator('[data-testid="overview-open-certificate"]').count()
+          if (certificates !== 1) throw new Error(`${name}: ${certificates} certificate links`)
+          await capture(`service-overview-${name}`)
+        }
+        // The last state is a failed cutover: its retry is on the page already.
+        expectSame('overview menu', await menuItems(), ['clone', 'ai', 'delete'])
+        await capture('service-overview-menu')
+        await page.keyboard.press('Escape')
+        await page.locator('[role="tab"]').nth(2).click()
+        await page.locator('[data-testid="service-traffic-tab"]').waitFor({ timeout: 5000 })
+        expectSame('traffic menu', await menuItems(), ['clone', 'retry', 'diagnose', 'alerts', 'ai', 'delete'])
+        await capture('service-activity-menu')
+        await page.keyboard.press('Escape')
+      } finally {
+        await page.unroute(mockModule, override)
+      }
+    }
+  },
   {
     name: 'service-versions',
     order: 307,

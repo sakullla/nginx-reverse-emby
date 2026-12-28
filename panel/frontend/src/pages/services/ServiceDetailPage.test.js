@@ -855,7 +855,7 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="service-logs-tab"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-panel-access"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="detail-open-full-logs"]').attributes('href')).toBe('/logs?service_id=1')
-    // Related alerts and AI troubleshooting are in the page menu on every tab.
+    // Related alerts and AI troubleshooting are in the page menu outside the overview.
     for (const [item, target] of [
       ['alerts', { path: '/notifications', query: { service_id: '1' } }],
       ['ai', { path: '/settings', query: { tab: 'mcp' } }]
@@ -1356,10 +1356,121 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="health-tile-access"]').exists()).toBe(true)
   })
 
+  // Every state keeps the fix of its headline when the certificate is about to expire.
+  const pendingNode = [{ agent_id: 'local', name: 'Local Master', roles: ['entry'], state: 'pending', online: true, applied_revision: 2, required_revision: 3 }]
+  const healthPolicy = { options: { health_check: { interval_seconds: 10, path: '/health' } } }
+  it.each([
+    ['an unhealthy backend', '后端健康检查异常', ['[data-testid="health-attention-backend-health"] button', '[data-testid="health-edit-backend"]'], {
+      ...healthPolicy,
+      health: { healthy: 0, unhealthy: 1, agent_id: 'local', targets: [{ backend: 0, state: 'unhealthy', reason: 'unexpected_status', status_code: 503 }] }
+    }],
+    ['a failed backend connection', '后端连接失败', ['[data-testid="health-attention-probe"] button'], {
+      checks: [{ kind: 'probe', agent_id: 'local', target: 'http://127.0.0.1:8096', status: 'failed', message: 'connection refused' }]
+    }],
+    ['an unconfirmed backend', '后端状态待确认', ['[data-testid="health-attention-backend-health"] button'], {
+      ...healthPolicy,
+      health: { healthy: 0, unhealthy: 0, unknown: 1, agent_id: 'local', targets: [{ backend: 0, state: 'unknown' }] }
+    }],
+    ['an unverified service', '配置已生效', ['[data-testid="health-attention-verify"] button'], { client_check: null }],
+    ['a node still syncing', '等待节点生效', ['[data-testid="health-sync-progress"]'], { status: 'pending', nodes: pendingNode }]
+  ])('offers both fixes for %s with an expiring certificate', async (_, title, selectors, override) => {
+    const service = { ...healthyWebService, id: 1, ...override }
+    mocks.fetchService.mockResolvedValueOnce(service)
+    const wrapper = mountPage()
+    await flushPromises()
+    const strip = wrapper.get('[data-testid="service-health-strip"]')
+    const actions = () => strip.findAll('.svc-overview__actions button, .svc-overview__actions a').map(item => item.text())
+    expect(strip.get('h2').text()).toContain(title)
+    const usual = actions()
+    expect(usual.length).toBeGreaterThan(0)
+
+    queryClients.at(-1).setQueryData(['service', '1'], {
+      ...service,
+      certificate: { ...service.certificate, not_after: new Date(Date.now() + 5.5 * 86_400_000).toISOString() }
+    })
+    await flushPromises()
+    expect(strip.get('h2').text()).toContain(title)
+    for (const selector of selectors) expect(strip.find(selector).exists()).toBe(true)
+    expect(actions().filter(label => label !== '处理证书')).toEqual(usual)
+    expect(strip.get('[data-testid="overview-cert-notice"]').text()).toContain('5 天后到期')
+    expect(strip.get('[data-testid="overview-open-certificate"]').attributes('href')).toContain('/certs')
+    // One certificate link on the whole overview, details included.
+    expect(wrapper.findAll('[data-testid="overview-open-certificate"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="overview-cert-status"]').exists()).toBe(false)
+  })
+
+  const failedEntry = { ...baseWebService.nodes[0], state: 'failed', message: 'bind: address already in use' }
+  it.each([
+    ['replace', '入口切换失败', { mode: 'replace' }, {}, false],
+    ['parallel, old entry stopped', '入口切换失败', { old_entry_serving: false }, {}, false],
+    ['parallel, old entry serving', '入口切换失败', {}, {}, true],
+    ['parallel, new entry rejected', '配置下发失败', {}, { nodes: [failedEntry, baseWebService.nodes[1]] }, true]
+  ])('explains a failed cutover and retries it (%s)', async (_, title, cutover, override, cancellable) => {
+    mocks.fetchService.mockResolvedValue({
+      ...baseWebService,
+      ...override,
+      status: 'degraded',
+      status_reason: 'cutover incomplete',
+      cutover: { ...baseWebService.cutover, new_entry_ready: false, awaiting_completion: false, last_error: 'bind: address already in use', ...cutover }
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    const strip = wrapper.get('[data-testid="service-health-strip"]')
+    expect(strip.get('h2').text()).toBe(title)
+    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('重试')
+    expect(strip.get('[data-testid="overview-cutover-error"]').text()).toBe('bind: address already in use')
+    expect(strip.find('[data-testid="cutover-cancel-btn"]').exists()).toBe(cancellable)
+    expect(strip.find('[data-testid="cutover-complete-btn"]').exists()).toBe(false)
+
+    // Unfolding the other notices does not add a second retry.
+    await strip.get('[data-testid="overview-more-issues"]').trigger('click')
+    expect(strip.findAll('button').filter(button => button.text() === '重试')).toHaveLength(1)
+
+    const retry = strip.get('[data-testid="cutover-retry-btn"]')
+    expect(retry.element.disabled).toBe(false)
+    await retry.trigger('click')
+    await flushPromises()
+    expect(mocks.retryService).toHaveBeenCalledWith(1, expect.any(Object))
+    expect(mocks.cancelServiceCutover).not.toHaveBeenCalled()
+  })
+
+  it('leaves actions the overview shows out of the page menu and keeps them on other tabs', async () => {
+    const menuItems = async (wrapper) => {
+      const trigger = wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger')
+      await trigger.trigger('click')
+      await nextTick()
+      const ids = [...document.body.querySelectorAll('[data-menu-item]')].map(item => item.dataset.menuItem)
+      await trigger.trigger('click')
+      await nextTick()
+      return ids
+    }
+    // Waiting for a node: a retry is possible, but only the menu offers it.
+    const waiting = { ...healthyWebService, id: 1, status: 'pending', nodes: pendingNode }
+    mocks.fetchService.mockResolvedValueOnce(waiting)
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="overview-alerts-link"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-diagnostics-shortcut"]').exists()).toBe(true)
+    expect(await menuItems(wrapper)).toEqual(['clone', 'retry', 'ai', 'delete'])
+
+    queryClients.at(-1).setQueryData(['service', '1'], { ...healthyWebService, id: 1, status: 'failed', status_reason: 'bind failed' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="overview-retry-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-open-diagnostics"]').exists()).toBe(true)
+    expect(await menuItems(wrapper)).toEqual(['clone', 'ai', 'delete'])
+
+    for (const index of [1, 2, 3, 4]) {
+      await openTab(wrapper, index)
+      expect(await menuItems(wrapper)).toEqual(['clone', 'retry', 'diagnose', 'alerts', 'ai', 'delete'])
+    }
+    await openTab(wrapper, 0)
+    expect(await menuItems(wrapper)).toEqual(['clone', 'ai', 'delete'])
+  })
+
   it('runs diagnostics from the more menu', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    await nextTick()
+    await openTab(wrapper, 2)
     await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
     await nextTick()
     const diagnose = [...document.body.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('诊断'))

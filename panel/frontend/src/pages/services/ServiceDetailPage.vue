@@ -143,6 +143,7 @@
         <template v-else-if="service">
           <div v-if="activeTab === 'overview'" class="service-detail-page__stack">
             <ServiceOverviewTab
+              ref="overviewRef"
               :key="service.id"
               :time-context="timeContext"
               :service="service"
@@ -422,6 +423,7 @@ function readTabFromQuery() {
 }
 
 const activeTab = ref(readTabFromQuery())
+const overviewRef = ref(null)
 const monitoringRef = ref(null)
 const healthPanelRef = ref(null)
 const openedFromLegacyResources = ref(readRawTabFromQuery() === 'resources')
@@ -642,23 +644,25 @@ function openCloneDrawer() {
   workbenchOpen.value = true
 }
 
+// The overview has its own buttons for alerts, diagnostics and (when something
+// failed) retry; there the menu only lists what the page does not show.
 const moreItems = computed(() => {
+  const onOverview = activeTab.value === 'overview'
   const items = []
   items.push({
     id: 'clone',
     label: t('serviceCenter.actions.clone'),
     disabled: service.value?.status === 'deleting'
   })
-  if (canRetry.value) items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
-  if (serviceCanDiagnose(service.value)) items.push({
-    id: 'diagnose',
-    label: t('serviceCenter.actions.runDiagnostics')
-  })
-  // Related pages used now and then: one entry for every tab.
-  items.push(
-    { id: 'alerts', label: t('serviceCenter.links.viewAlerts') },
-    { id: 'ai', label: t('serviceCenter.links.openMcp') }
-  )
+  if (canRetry.value && !(onOverview && overviewRef.value?.showsRetry)) items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
+  if (!onOverview) {
+    if (serviceCanDiagnose(service.value)) items.push({
+      id: 'diagnose',
+      label: t('serviceCenter.actions.runDiagnostics')
+    })
+    items.push({ id: 'alerts', label: t('serviceCenter.links.viewAlerts') })
+  }
+  items.push({ id: 'ai', label: t('serviceCenter.links.openMcp') })
   items.push({
     id: 'delete',
     label: t('serviceCenter.actions.delete'),
