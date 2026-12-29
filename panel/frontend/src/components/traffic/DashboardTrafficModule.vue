@@ -383,9 +383,8 @@ function normalizePoints(raw) {
 
 <style scoped>
 .dashboard-traffic {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-3-5);
   min-width: 0;
   padding: var(--space-5);
@@ -436,10 +435,6 @@ function normalizePoints(raw) {
 .dashboard-traffic__agent-picker { width: min(16rem, 100%); }
 
 .dashboard-traffic__quota {
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
 }
 

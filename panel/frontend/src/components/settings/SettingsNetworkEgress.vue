@@ -463,6 +463,7 @@ function confirmDelete() {
 
 @container egress (max-width: 42rem) {
   .egress-list :deep(.resource-list__header) { display: none; }
+  .egress-list :deep(.resource-list__header + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
   .egress-list :deep(.resource-row) {
     grid-template-areas:
       'main status actions'

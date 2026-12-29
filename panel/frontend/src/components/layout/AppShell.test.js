@@ -30,10 +30,14 @@ function mountShell() {
             return () => slots.default({ Component })
           }
         }),
-        TopBar: { name: 'TopBar', props: ['compact', 'scrolled'], template: '<header data-test="topbar" :data-scrolled="String(Boolean(scrolled))" />' },
-        Sidebar: true,
+        TopBar: { name: 'TopBar', props: ['scrolled'], emits: ['open-search'], template: '<header data-test="topbar" :data-scrolled="String(Boolean(scrolled))" />' },
+        Sidebar: { name: 'Sidebar', template: '<aside data-test="sidebar"><slot name="search" :collapsed="false" /><slot name="account" :collapsed="false" /></aside>' },
+        ShellSearch: { name: 'ShellSearch', props: ['iconOnly'], emits: ['open-search'], template: '<button data-test="search" />' },
+        AccountMenu: { name: 'AccountMenu', props: ['placement', 'compact'], template: '<div data-test="account" />' },
+        HelpEntry: { name: 'HelpEntry', template: '<div data-test="help" />' },
+        ShellLocation: true,
         BottomNav: true,
-        GlobalSearch: true,
+        GlobalSearch: { name: 'GlobalSearch', props: ['open'], emits: ['update:open', 'create-resource'], template: '<div />' },
         OperationTracker: true,
         OperationStatusList: { name: 'OperationStatusList', template: '<div data-test="global-operation-status-list" />' },
       },
@@ -45,6 +49,7 @@ function mountShell() {
 afterEach(() => {
   wrapper?.unmount()
   wrapper = null
+  vi.unstubAllGlobals()
   route.name = 'dashboard'
   route.path = '/'
   route.fullPath = '/'
@@ -103,8 +108,22 @@ describe('AppShell global OperationStatusList mounting', () => {
     route.meta = {}
   })
 
-  it('passes scrolled state to TopBar as main content scrolls and resets on route change', async () => {
+  it('carries search, account and help in the desktop sidebar instead of a top bar', async () => {
     const w = mountShell()
+    const sidebar = w.get('[data-test="sidebar"]')
+    expect(w.findComponent({ name: 'TopBar' }).exists()).toBe(false)
+    expect(sidebar.find('[data-test="account"]').exists()).toBe(true)
+    expect(sidebar.find('[data-test="help"]').exists()).toBe(true)
+    expect(w.findComponent({ name: 'GlobalSearch' }).props('open')).toBe(false)
+    w.findComponent({ name: 'ShellSearch' }).vm.$emit('open-search')
+    await nextTick()
+    expect(w.findComponent({ name: 'GlobalSearch' }).props('open')).toBe(true)
+  })
+
+  it('passes scrolled state to the mobile TopBar as main content scrolls and resets on route change', async () => {
+    vi.stubGlobal('innerWidth', 800)
+    const w = mountShell()
+    expect(w.find('[data-test="sidebar"]').exists()).toBe(false)
     const main = w.get('#main-content')
     const topBar = () => w.findComponent({ name: 'TopBar' })
 

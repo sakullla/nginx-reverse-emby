@@ -465,6 +465,10 @@ function backendHealthLabel(state) {
   overflow-wrap: anywhere;
 }
 
+/* A parallel cutover stacks two entry nodes; the single nodes keep their own
+   height and centre on the stack instead of stretching into empty boxes. */
+.svc-topo__flow:has(.svc-topo__node--retiring) { align-items: center; }
+
 .svc-topo__group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -585,11 +589,7 @@ function backendHealthLabel(state) {
   color: var(--color-text-secondary);
 }
 
-.svc-topo__proto--info {
-  background: var(--color-info-soft);
-  border-color: var(--color-info-border);
-  color: var(--color-info-text);
-}
+.svc-topo__proto--info { color: var(--color-text-secondary); }
 
 .svc-topo__proto--warning {
   background: var(--color-warning-soft);
@@ -834,7 +834,8 @@ function backendHealthLabel(state) {
 
 /* Vertical stacked pipeline on narrow containers or compact drawer mode */
 @container topology (max-width: 54rem) {
-  .svc-topo__flow {
+  .svc-topo__flow,
+  .svc-topo__flow:has(.svc-topo__node--retiring) {
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-1-5);
@@ -875,7 +876,8 @@ function backendHealthLabel(state) {
 
 /* Compact mode (used inside Quick Inspect Drawer): vertical, hairline-clean,
    zero nested boxes inside overlays. */
-.svc-topo--compact .svc-topo__flow {
+.svc-topo--compact .svc-topo__flow,
+.svc-topo--compact .svc-topo__flow:has(.svc-topo__node--retiring) {
   flex-direction: column;
   align-items: stretch;
   gap: 0;

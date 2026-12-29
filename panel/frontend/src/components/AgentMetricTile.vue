@@ -213,14 +213,6 @@ const ringDashOffset = computed(() => {
   flex-shrink: 0;
 }
 
-.agent-metric-tile__network-row[data-dir='down'] .agent-metric-tile__network-arrow {
-  color: var(--color-success);
-}
-
-.agent-metric-tile__network-row[data-dir='up'] .agent-metric-tile__network-arrow {
-  color: var(--color-primary);
-}
-
 .agent-metric-tile__network-value {
   font-size: var(--text-sm);
   font-weight: var(--font-bold);
@@ -272,15 +264,15 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile__ring[data-tone='success'] .agent-metric-tile__ring-progress {
-  stroke: var(--color-success);
+  stroke: var(--color-meter);
 }
 
 .agent-metric-tile__ring[data-tone='warning'] .agent-metric-tile__ring-progress {
-  stroke: var(--color-warning);
+  stroke: var(--color-warning-solid);
 }
 
 .agent-metric-tile__ring[data-tone='danger'] .agent-metric-tile__ring-progress {
-  stroke: var(--color-danger);
+  stroke: var(--color-danger-solid);
 }
 
 .agent-metric-tile__ring[data-tone='neutral'] .agent-metric-tile__ring-progress {
@@ -325,7 +317,7 @@ const ringDashOffset = computed(() => {
 
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring { gap: var(--space-1); width: 100%; }
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual { width: 3.25rem; height: 3.25rem; }
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-track { stroke: var(--color-border-subtle); }
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-track { stroke: var(--color-meter-track); }
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-percent { font-size: var(--text-xs); }
 .agent-metric-tile[data-variant="compact"][data-display-mode='network'] {
   flex-direction: row;

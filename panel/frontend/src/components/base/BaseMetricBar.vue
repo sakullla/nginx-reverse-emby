@@ -110,7 +110,7 @@ const formattedValue = computed(() => {
 
 .base-metric-bar__track {
   height: 5px;
-  background: var(--color-bg-subtle);
+  background: var(--color-meter-track);
   border-radius: var(--radius-full);
   overflow: hidden;
 }
@@ -123,15 +123,15 @@ const formattedValue = computed(() => {
 }
 
 .base-metric-bar__fill--success {
-  background: var(--color-success);
+  background: var(--color-meter);
 }
 
 .base-metric-bar__fill--warning {
-  background: var(--color-warning);
+  background: var(--color-warning-solid);
 }
 
 .base-metric-bar__fill--danger {
-  background: var(--color-danger);
+  background: var(--color-danger-solid);
 }
 
 .base-metric-bar__fill--neutral {

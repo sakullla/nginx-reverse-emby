@@ -1,6 +1,9 @@
 <template>
   <div ref="dashboard" class="dashboard">
     <PageHeader :title="t('overview.title')">
+      <template v-if="detailsVisible && attentionItems.length" #description>
+        <span data-testid="dashboard-summary">{{ attentionSummary }}</span>
+      </template>
       <template v-if="detailsVisible" #actions>
         <BaseButton
           variant="ghost"
@@ -314,6 +317,11 @@ const attentionItems = computed(() => buildAttentionItems(attention.value, {
   upgrade: { count: counts.value?.upgrade, nodes: upgradeAgents.value },
   names: new Map(trafficAgents.value.map((agent) => [agent.agent_id, agent.name]))
 }))
+const attentionSummary = computed(() => {
+  const count = attentionItems.value.length
+  const danger = attentionItems.value.filter((item) => item.severity === 'danger').length
+  return t(danger ? 'overview.attentionList.summaryDanger' : 'overview.attentionList.summary', { count, danger }, count)
+})
 const dashboard = ref(null)
 const trafficPanel = ref(null)
 const refreshing = ref(false)
@@ -442,17 +450,19 @@ const allClear = computed(() =>
 
 .dashboard__traffic { min-width: 0; }
 
-/* The trend is wide and problems stay in view next to it; on narrow pages
-   problems come first. */
+/* Problems lead, the trend takes the wide side and grows to the same height. */
 @container (min-width: 901px) {
   .dashboard__grid--split {
-    grid-template-areas: 'traffic attention';
-    grid-template-columns: minmax(0, 1.65fr) minmax(20rem, 1fr);
+    grid-template-columns: minmax(20rem, 1fr) minmax(0, 1.6fr);
     gap: var(--space-5);
     align-items: stretch;
   }
-  .dashboard__grid--split > .dashboard__traffic { grid-area: traffic; }
-  .dashboard__grid--split > .dashboard__attention { grid-area: attention; }
+  /* The chart measures its own box; a zero basis keeps it from driving the row. */
+  .dashboard__grid--split > .dashboard__traffic :deep(.dashboard-traffic__chart) {
+    flex: 1 1 0;
+    height: 0;
+    min-height: 17rem;
+  }
 
   .dashboard__situational {
     grid-template-columns: repeat(2, minmax(0, 1fr));

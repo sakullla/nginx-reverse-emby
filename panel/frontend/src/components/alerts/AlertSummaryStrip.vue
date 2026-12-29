@@ -118,50 +118,41 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
+/* One panel split by hairlines. Only a cell with a problem takes colour. */
 .alert-summary-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: 1px;
   min-width: 0;
+  overflow: hidden;
+  background: var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
 }
 
 .summary-card {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
-  padding: var(--space-3-5) var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 0;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface), var(--surface-highlight);
-  text-align: start;
   color: var(--color-text-primary);
   font: inherit;
+  text-align: start;
   cursor: pointer;
-  min-width: 0;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.summary-card:hover {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-surface-hover), var(--surface-highlight);
-}
+.summary-card:hover { background: var(--color-bg-subtle); }
 
 .summary-card:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -3px;
 }
 
-.summary-card--danger {
-  border-color: var(--color-danger-border);
-}
-
-.summary-card--warning {
-  border-color: var(--color-warning-border);
-}
+.summary-card--active { box-shadow: inset 0 -2px 0 var(--color-primary); }
 
 .summary-card__head {
   display: flex;
@@ -171,105 +162,60 @@ const { t } = useI18n()
 }
 
 .summary-card__label {
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
-  white-space: nowrap;
   overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .summary-card__icon {
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: var(--radius-md);
-  font-size: 0.9375rem;
   flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: 1.0625rem;
 }
 
-.summary-card__icon--primary {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.summary-card__icon--success {
-  background: var(--color-success-soft);
-  color: var(--color-success-text);
-}
-
-.summary-card__icon--warning {
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-}
-
-.summary-card__icon--danger {
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
-}
-
-.summary-card__icon--neutral {
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-}
+.summary-card__icon--warning { color: var(--color-warning-text); }
+.summary-card__icon--danger { color: var(--color-danger-text); }
 
 .summary-card__value {
+  color: var(--color-text-primary);
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
-  line-height: 1.15;
-  letter-spacing: var(--tracking-tight);
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-primary);
+  letter-spacing: var(--tracking-tight);
+  line-height: 1.15;
 }
 
-.summary-card__value--danger {
-  color: var(--color-danger-text);
-}
-
-.summary-card__value--warning {
-  color: var(--color-warning-text);
-}
+.summary-card__value--danger { color: var(--color-danger-text); }
+.summary-card__value--warning { color: var(--color-warning-text); }
 
 .summary-card__meta {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
 }
 
 .summary-dot {
+  flex-shrink: 0;
   width: 0.4375rem;
   height: 0.4375rem;
   border-radius: var(--radius-full);
-  flex-shrink: 0;
 }
 
-.summary-dot--success {
-  background: var(--color-success-solid);
-}
-
-.summary-dot--danger {
-  background: var(--color-danger-solid);
-}
+.summary-dot--success { background: var(--color-success-solid); }
+.summary-dot--danger { background: var(--color-danger-solid); }
 
 @media (max-width: 860px) {
-  .alert-summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .alert-summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 420px) {
-  .summary-card {
-    padding: var(--space-3);
-  }
-  .summary-card__value {
-    font-size: var(--text-xl);
-  }
+  .summary-card { padding: var(--space-3); }
+  .summary-card__value { font-size: var(--text-xl); }
 }
 </style>

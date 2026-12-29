@@ -19,6 +19,7 @@ import { createDomTranslator, translateZhText } from '../i18n/domTranslator'
 import { BRAND_NAME, BRAND_URLS, buildDocumentTitle, getBrandDocsUrl } from '../constants/brand'
 import Sidebar from '../components/layout/Sidebar.vue'
 import TopBar from '../components/layout/TopBar.vue'
+import ShellLocation from '../components/layout/ShellLocation.vue'
 import LoginPage from '../pages/LoginPage.vue'
 import SetupWizardPage from '../pages/SetupWizardPage.vue'
 import LogsPage from '../pages/LogsPage.vue'
@@ -587,7 +588,7 @@ describe('Sidebar group persistence & language toggles', () => {
 
   it('switches language via the TopBar account menu', async () => {
     const wrapper = trackMount(ThemeProvider, {
-      slots: { default: () => h(TopBar, { compact: true }) },
+      slots: { default: () => h(TopBar) },
       attachTo: document.body,
       global: { stubs: { BrandMark: true } }
     })
@@ -699,7 +700,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 
-  it('renders Sidebar and TopBar in en-US with zero Chinese leaks', async () => {
+  it('renders Sidebar, TopBar and the announced location in en-US with zero Chinese leaks', async () => {
     routeState.name = 'relay-listeners'
     routeState.path = '/relay-listeners'
     routeState.meta = { title: 'Relay 监听器', titleKey: 'routes.relayListeners' }
@@ -708,6 +709,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     const topbar = trackMount(TopBar, {
       global: { stubs: { ThemeSelector: true, BrandMark: true } }
     })
+    const location = trackMount(ShellLocation)
     await flushPromises()
 
     expect(sidebar.text()).toContain('NRE')
@@ -717,8 +719,9 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     expect(sidebar.text()).toContain('Network & Relay')
     expect(sidebar.text()).not.toContain('HTTP Rules')
     expect(sidebar.text()).not.toContain('Nginx Proxy')
-    expect(topbar.text()).toContain('Infrastructure')
-    expect(topbar.text()).toContain('Relay Listeners')
+    expect(location.text()).toContain('Infrastructure')
+    expect(location.text()).toContain('Relay Listeners')
+    expect(collectLeakedChinese(location.element)).toEqual([])
     expect(collectLeakedChinese(sidebar.element)).toEqual([])
     expect(collectLeakedChinese(topbar.element)).toEqual([])
   })

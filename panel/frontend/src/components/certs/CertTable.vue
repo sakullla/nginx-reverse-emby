@@ -40,7 +40,6 @@
         <span
           v-if="row.usageText"
           class="cert-list__kind"
-          :class="`cert-list__kind--${row.category}`"
           :data-cert-kind="row.category"
           data-testid="cert-row-kind"
         >{{ row.usageText }}</span>
@@ -226,32 +225,13 @@ function onMenuSelect(cert, item) {
   align-items: center;
   padding: 0 0.4375rem;
   height: 1.25rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-active);
   color: var(--color-text-secondary);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.cert-list__kind--public {
-  border-color: var(--color-info-border);
-  background: var(--color-info-soft);
-  color: var(--color-info-text);
-}
-
-.cert-list__kind--relay {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-}
-
-.cert-list__kind--mixed {
-  border-color: var(--color-success-border);
-  background: var(--color-success-soft);
-  color: var(--color-success-text);
 }
 
 .cert-list__sub {
@@ -311,24 +291,26 @@ function onMenuSelect(cert, item) {
 
 @container certificates (max-width: 44rem) {
   .cert-list :deep(.resource-list__header:has(.cert-list__head)) { display: none; }
+  .cert-list :deep(.resource-list__header:has(.cert-list__head) + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
   .cert-list :deep(.resource-row) {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      'main status actions'
-      'services services services'
-      'facts facts facts';
+      'main actions'
+      'status status'
+      'services services'
+      'facts facts';
     gap: 0 var(--space-2);
     align-items: start;
   }
   .cert-list :deep(.resource-row--selectable) {
-    grid-template-columns: 1rem minmax(0, 1fr) auto;
+    grid-template-columns: 1rem minmax(0, 1fr);
     grid-template-areas:
-      'check main status'
-      '. services services'
-      '. facts facts';
+      'check main'
+      '. status'
+      '. services'
+      '. facts';
   }
-  .cert-list :deep(.resource-row__status) { padding-block: 2px; }
-  .cert-list :deep(.cert-status) { flex-direction: column; align-items: flex-end; }
+  .cert-list :deep(.resource-row__status) { padding-block: var(--space-1); }
   .cert-list :deep(.resource-row__actions) { margin-top: -4px; }
   .cert-list__title { white-space: normal; overflow-wrap: anywhere; }
 }

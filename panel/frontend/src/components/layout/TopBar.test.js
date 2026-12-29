@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import TopBar from './TopBar.vue'
+import ShellLocation from './ShellLocation.vue'
 import HelpDrawer from '../help/HelpDrawer.vue'
 import { BRAND_NAME } from '../../constants/brand'
 import { ThemeProvider } from '../../context/ThemeContext'
@@ -58,6 +59,12 @@ function mountTopBar(props = {}) {
   return wrapper
 }
 
+function mountLocation() {
+  const wrapper = mount(ShellLocation)
+  mounted.push(wrapper)
+  return wrapper
+}
+
 function mountThemedTopBar() {
   const wrapper = mount(defineComponent({ setup: () => () => h(ThemeProvider, null, { default: () => h(TopBar) }) }), {
     attachTo: document.body,
@@ -88,28 +95,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('TopBar location', () => {
-  it('shows the page title instead of the brand on desktop', () => {
-    const wrapper = mountTopBar()
-    expect(wrapper.find('.topbar__brand').exists()).toBe(false)
+describe('Shell location', () => {
+  it('announces the page title without the brand', () => {
+    const wrapper = mountLocation()
     expect(wrapper.text()).not.toContain(BRAND_NAME)
     expect(wrapper.find('[aria-current="page"]').text()).toBe('概览')
-  })
-
-  it('keeps search in the same place and focused as a list turns into a detail page', async () => {
-    setRoute({ name: 'agents', path: '/agents', meta: { titleKey: 'routes.agents' } })
-    const wrapper = mountTopBar()
-    const search = wrapper.get('[data-testid="topbar-search"]')
-    const layout = () => [...wrapper.element.children].map((el) => el.className)
-    const listLayout = layout()
-    search.element.focus()
-    setRoute({ name: 'agent-detail', path: '/agents/local', meta: { titleKey: 'routes.agentDetail' } })
-    await nextTick()
-    expect(layout()).toEqual(listLayout)
-    expect(wrapper.get('.topbar__actions').element.firstElementChild).toBe(search.element)
-    expect(document.activeElement).toBe(search.element)
-    await search.trigger('click')
-    expect(wrapper.emitted('open-search')).toHaveLength(1)
   })
 
   it.each([
@@ -118,8 +108,8 @@ describe('TopBar location', () => {
     ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories'],
   ])('announces the location of %s without showing a breadcrumb or hiding focusable links in it', (name, path, titleKey) => {
     setRoute({ name, path, meta: { titleKey } })
-    const wrapper = mountTopBar()
-    const crumbs = wrapper.get('.topbar__crumbs')
+    const wrapper = mountLocation()
+    const crumbs = wrapper.get('[role="group"]')
     expect(crumbs.classes()).toContain('visually-hidden')
     expect(crumbs.attributes('aria-label')).toBe('当前位置')
     expect(crumbs.findAll('a, button')).toHaveLength(0)
@@ -127,8 +117,8 @@ describe('TopBar location', () => {
 
   it('renders the primary title segment under its domain section for nested titles', () => {
     setRoute({ name: 'certs', path: '/certs', meta: { title: '证书中心 · 公网证书', titleKey: 'routes.certs' } })
-    const wrapper = mountTopBar()
-    expect(wrapper.get('.topbar__crumb--muted').text()).toBe('基础设施')
+    const wrapper = mountLocation()
+    expect(wrapper.get('.shell-location__parent').text()).toBe('基础设施')
     expect(wrapper.find('[aria-current="page"]').text()).toBe('证书中心')
   })
 
@@ -140,8 +130,8 @@ describe('TopBar location', () => {
     ['plugins', '/plugins', 'routes.plugins', '扩展生态', '已安装插件'],
   ])('shows the parent domain section as an unlinked crumb for %s', (name, path, titleKey, section, title) => {
     setRoute({ name, path, meta: { title, titleKey } })
-    const wrapper = mountTopBar()
-    const muted = wrapper.get('.topbar__crumb--muted')
+    const wrapper = mountLocation()
+    const muted = wrapper.get('.shell-location__parent')
     expect(muted.text()).toBe(section)
     expect(muted.element.tagName).toBe('SPAN')
     expect(wrapper.find('[aria-current="page"]').text()).toBe(title)
@@ -152,8 +142,8 @@ describe('TopBar location', () => {
     ['settings', '/settings', 'routes.settings', '设置'],
   ])('shows no parent section for unlabelled top-level page %s', (name, path, titleKey, title) => {
     setRoute({ name, path, meta: { title, titleKey } })
-    const wrapper = mountTopBar()
-    expect(wrapper.find('.topbar__crumb--muted').exists()).toBe(false)
+    const wrapper = mountLocation()
+    expect(wrapper.find('.shell-location__parent').exists()).toBe(false)
     expect(wrapper.find('[aria-current="page"]').text()).toBe(title)
   })
 
@@ -167,22 +157,32 @@ describe('TopBar location', () => {
     ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件中心', '扩展生态'],
   ])('announces the parent list of the sub-page %s (with group ancestor when grouped)', (name, path, titleKey, title, section, group) => {
     setRoute({ name, path, meta: { title, titleKey } })
-    const wrapper = mountTopBar()
-    expect(wrapper.findAll('.topbar__crumb--muted').map((crumb) => crumb.text())).toEqual([group, section].filter(Boolean))
+    const wrapper = mountLocation()
+    expect(wrapper.findAll('.shell-location__parent').map((crumb) => crumb.text())).toEqual([group, section].filter(Boolean))
     expect(wrapper.find('[aria-current="page"]').text()).toBe(title)
   })
 
   it('does not fall back to the brand name when a route has no title', () => {
     setRoute({ name: 'unknown', path: '/x', meta: {} })
-    const wrapper = mountTopBar()
-    expect(wrapper.find('.topbar__crumbs').exists()).toBe(false)
+    const wrapper = mountLocation()
+    expect(wrapper.find('[role="group"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(BRAND_NAME)
   })
+})
 
-  it('shows the brand only in compact (mobile) mode', () => {
-    const wrapper = mountTopBar({ compact: true })
-    expect(wrapper.find('.topbar__name').text()).toBe(BRAND_NAME)
-    expect(wrapper.find('.topbar__crumbs').exists()).toBe(false)
+describe('TopBar', () => {
+  it('keeps search first and focused as a list turns into a detail page', async () => {
+    setRoute({ name: 'agents', path: '/agents', meta: { titleKey: 'routes.agents' } })
+    const wrapper = mountTopBar()
+    const search = wrapper.get('[data-testid="topbar-search"]')
+    expect(wrapper.get('.topbar__name').text()).toBe(BRAND_NAME)
+    search.element.focus()
+    setRoute({ name: 'agent-detail', path: '/agents/local', meta: { titleKey: 'routes.agentDetail' } })
+    await nextTick()
+    expect(wrapper.get('.topbar__actions').element.firstElementChild).toBe(search.element)
+    expect(document.activeElement).toBe(search.element)
+    await search.trigger('click')
+    expect(wrapper.emitted('open-search')).toHaveLength(1)
   })
 
   it('toggles the scrolled hairline modifier from the scrolled prop', async () => {

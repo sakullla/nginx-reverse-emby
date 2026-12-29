@@ -51,7 +51,9 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
   background: currentColor;
 }
 
-.agent-status-badge--success::before { background: var(--color-success); }
+.agent-status-badge--success::before { background: var(--color-success-solid); }
+.agent-status-badge--danger::before { background: var(--color-danger-solid); }
+.agent-status-badge--warning::before { background: var(--color-warning-solid); }
 .agent-status-badge--neutral::before { background: var(--color-text-muted); }
 .agent-status-badge--danger { color: var(--color-danger-text); }
 .agent-status-badge--warning { color: var(--color-warning-text); }

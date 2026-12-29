@@ -57,6 +57,13 @@ defineProps({
   border-top: 1px solid var(--color-border-subtle);
 }
 
+/* Lists that hide their column header on narrow screens set
+   --resource-list-top-radius on the rows so the first row still follows the panel. */
+.resource-list:not(.resource-list--flush) > .resource-list__rows > :deep(.resource-row:first-child) {
+  border-top-left-radius: var(--resource-list-top-radius, 0);
+  border-top-right-radius: var(--resource-list-top-radius, 0);
+}
+
 .resource-list:not(.resource-list--flush) > .resource-list__rows:first-child > :deep(.resource-row:first-child) {
   border-top-left-radius: calc(var(--radius-xl) - 1px);
   border-top-right-radius: calc(var(--radius-xl) - 1px);

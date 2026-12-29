@@ -175,7 +175,7 @@
   .catalog-plugins:not(.catalog-grid) :deep(.resource-row) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
-    padding: var(--space-3) 0;
+    padding: var(--space-3) var(--resource-row-px, var(--space-3-5));
     align-items: center;
   }
   .catalog-plugins:not(.catalog-grid) :deep(.resource-row__subtitle) { display: block; white-space: normal; }

@@ -6,83 +6,36 @@
     :aria-label="t('overview.health.statsAria')"
   >
     <li v-for="stat in stats" :key="stat.key" class="health-hero__item">
-      <RouterLink
-        v-if="stat.to"
-        :to="stat.to"
-        class="health-stat health-stat--interactive"
-        :class="stat.tone ? `health-stat--${stat.tone}` : ''"
+      <component
+        :is="stat.to ? RouterLink : 'button'"
+        v-bind="stat.to ? { to: stat.to } : { type: 'button' }"
+        class="health-stat"
         :data-tone="stat.tone || undefined"
         :title="stat.hint || undefined"
         :data-testid="`health-stat-${stat.key}`"
+        @click="stat.to || emit('open-traffic')"
       >
-        <span class="health-stat__head">
-          <span class="health-stat__label-group">
-            <span class="health-stat__icon" :class="`health-stat__icon--${stat.iconTone}`" aria-hidden="true">
-              <span :class="stat.icon"></span>
-            </span>
-            <span class="health-stat__label">
-              <span v-if="stat.tone" class="health-stat__dot" :class="`health-stat__dot--${stat.tone}`" aria-hidden="true"></span>
-              <span>{{ stat.label }}</span>
-            </span>
-          </span>
-          <span class="health-stat__arrow i-ph-arrow-up-right" aria-hidden="true"></span>
+        <span class="health-stat__label">
+          <span>{{ stat.label }}</span>
+          <span v-if="stat.tone" class="health-stat__dot" :class="`health-stat__dot--${stat.tone}`" aria-hidden="true"></span>
+          <span class="health-stat__arrow i-ph-arrow-right" aria-hidden="true"></span>
         </span>
 
         <span class="health-stat__value tabular-nums">{{ stat.value }}</span>
 
-        <span class="health-stat__footer">
-          <span class="health-stat__meta tabular-nums" :class="stat.metaTone ? `health-stat__meta--${stat.metaTone}` : ''">
-            {{ stat.meta }}
-          </span>
-          <span v-if="stat.bar != null" class="health-stat__bar" aria-hidden="true">
-            <span
-              class="health-stat__bar-fill"
-              :class="`health-stat__bar-fill--${stat.barTone}`"
-              :style="{ width: `${stat.bar}%` }"
-            ></span>
-          </span>
+        <span class="health-stat__meta tabular-nums">{{ stat.meta }}</span>
+
+        <span class="health-stat__bar" :class="{ 'health-stat__bar--none': !stat.segments.length }" aria-hidden="true">
+          <span
+            v-for="segment in stat.segments"
+            :key="segment.tone"
+            class="health-stat__bar-fill"
+            :class="`health-stat__bar-fill--${segment.tone}`"
+            :style="{ width: `${segment.width}%` }"
+          ></span>
         </span>
         <span v-if="stat.srHint" class="visually-hidden">{{ stat.srHint }}</span>
-      </RouterLink>
-
-      <button
-        v-else
-        type="button"
-        class="health-stat health-stat--interactive health-stat--button"
-        :class="stat.tone ? `health-stat--${stat.tone}` : ''"
-        :data-tone="stat.tone || undefined"
-        :title="stat.hint || undefined"
-        :data-testid="`health-stat-${stat.key}`"
-        @click="emit('open-traffic')"
-      >
-        <span class="health-stat__head">
-          <span class="health-stat__label-group">
-            <span class="health-stat__icon" :class="`health-stat__icon--${stat.iconTone}`" aria-hidden="true">
-              <span :class="stat.icon"></span>
-            </span>
-            <span class="health-stat__label">
-              <span v-if="stat.tone" class="health-stat__dot" :class="`health-stat__dot--${stat.tone}`" aria-hidden="true"></span>
-              <span>{{ stat.label }}</span>
-            </span>
-          </span>
-          <span class="health-stat__arrow i-ph-chart-bar" aria-hidden="true"></span>
-        </span>
-
-        <span class="health-stat__value tabular-nums">{{ stat.value }}</span>
-
-        <span class="health-stat__footer">
-          <span class="health-stat__meta tabular-nums" :class="stat.metaTone ? `health-stat__meta--${stat.metaTone}` : ''">
-            {{ stat.meta }}
-          </span>
-          <span v-if="stat.bar != null" class="health-stat__bar" aria-hidden="true">
-            <span
-              class="health-stat__bar-fill"
-              :class="`health-stat__bar-fill--${stat.barTone}`"
-              :style="{ width: `${stat.bar}%` }"
-            ></span>
-          </span>
-        </span>
-      </button>
+      </component>
     </li>
   </ul>
 </template>
@@ -123,6 +76,17 @@ function clampPercent(value) {
   return Math.max(0, Math.min(100, Math.round(value)))
 }
 
+// Shares of a whole. A problem share never drops below a visible sliver, so
+// one failed service among hundreds still shows.
+function shares(total, parts) {
+  if (!(total > 0)) return []
+  const issues = parts.filter((part) => part.tone !== 'success' && part.count > 0)
+    .map((part) => ({ tone: part.tone, width: Math.max(2, clampPercent((part.count / total) * 100)) }))
+  const rest = Math.max(0, 100 - issues.reduce((sum, part) => sum + part.width, 0))
+  const healthy = parts.some((part) => part.tone === 'success' && part.count > 0)
+  return [...(healthy && rest ? [{ tone: 'success', width: rest }] : []), ...issues]
+}
+
 const stats = computed(() => {
   const unknown = t('overview.health.unknown')
 
@@ -151,10 +115,14 @@ const stats = computed(() => {
       serviceMeta = t('overview.health.servicesHealthy')
     }
   }
-  const serviceBar = servicesKnown && props.services > 0
-    ? clampPercent((serviceHealthy / props.services) * 100)
-    : null
-  const serviceBarTone = serviceIssues > 0 ? (serviceTone === 'danger' ? 'danger' : 'warning') : 'success'
+  const serviceFailed = Math.min(serviceIssues, Number(byStatus.failed) || 0)
+  const serviceSegments = servicesKnown
+    ? shares(props.services, [
+        { tone: 'success', count: serviceHealthy },
+        { tone: 'warning', count: serviceIssues - serviceFailed },
+        { tone: 'danger', count: serviceFailed }
+      ])
+    : []
 
   // ---- 2. Nodes KPI ----
   const total = props.nodes?.all
@@ -188,8 +156,13 @@ const stats = computed(() => {
       : upgrade > 0
         ? '/agents?status=upgrade'
         : '/agents'
-  const nodeBar = nodesKnown && total > 0 ? clampPercent((online / total) * 100) : null
-  const nodeBarTone = nodeTone === 'danger' ? 'danger' : nodeTone === 'warning' ? 'warning' : 'success'
+  const nodeSegments = nodesKnown
+    ? shares(total, [
+        { tone: 'success', count: Math.max(0, online - failed) },
+        { tone: 'warning', count: Math.min(failed, online) },
+        { tone: 'danger', count: offline }
+      ])
+    : []
 
   // ---- 3. Certificates KPI ----
   const certsKnown = known(props.certs)
@@ -201,52 +174,42 @@ const stats = computed(() => {
     else if (expiring > 0) certMeta = t('overview.health.certsExpiring', { count: expiring })
     else certMeta = t('overview.health.certsAllValid')
   }
-  const certBar = certsKnown && props.certs > 0
-    ? clampPercent(((props.certs - Math.min(expiring, props.certs)) / props.certs) * 100)
-    : null
-  const certBarTone = expiring > 0 ? 'warning' : 'success'
+  const certSegments = certsKnown
+    ? shares(props.certs, [
+        { tone: 'success', count: props.certs - Math.min(expiring, props.certs) },
+        { tone: 'warning', count: Math.min(expiring, props.certs) }
+      ])
+    : []
 
   const list = [
     {
       key: 'services',
       to: serviceIssues > 0 ? '/services?status=attention' : '/services',
-      icon: 'i-ph-squares-four',
-      iconTone: serviceTone || 'primary',
       label: t('overview.health.services'),
       value: servicesKnown ? String(props.services) : unknown,
       tone: serviceTone,
       meta: serviceMeta,
-      metaTone: serviceTone,
-      bar: serviceBar,
-      barTone: serviceBarTone
+      segments: serviceSegments
     },
     {
       key: 'nodes',
       to: nodeTarget,
-      icon: 'i-ph-hard-drives',
-      iconTone: nodeTone || 'success',
       label: t('overview.health.nodes'),
       value: nodesKnown ? `${online} / ${total}` : unknown,
       tone: nodeTone,
       hint: syncingHint,
       srHint: syncingHint,
       meta: nodeMetaParts.join(' · '),
-      metaTone: nodeTone,
-      bar: nodeBar,
-      barTone: nodeBarTone
+      segments: nodeSegments
     },
     {
       key: 'certs',
       to: expiring > 0 ? '/certs?expiring=true' : '/certs',
-      icon: 'i-ph-certificate',
-      iconTone: certTone || 'info',
       label: t('overview.health.certs'),
       value: certsKnown ? String(props.certs) : unknown,
       tone: certTone,
       meta: certMeta,
-      metaTone: certTone,
-      bar: certBar,
-      barTone: certBarTone
+      segments: certSegments
     }
   ]
 
@@ -277,18 +240,15 @@ const stats = computed(() => {
     }
     list.push({
       key: 'traffic',
-      icon: 'i-ph-chart-line-up',
-      iconTone: trafficTone || 'primary',
       label: t('overview.health.traffic'),
       hint: t('overview.health.trafficHint'),
       value: trafficKnown ? formatBytes(props.traffic) : unknown,
       tone: trafficTone,
       meta: trafficMeta,
-      metaTone: trafficTone,
-      bar: quota != null
-        ? (pct > 0 ? Math.max(3, clampPercent(pct)) : 0)
-        : (trafficKnown && props.traffic > 0 ? 100 : null),
-      barTone: quota != null ? quotaThreshold : 'primary'
+      // Without a quota there is no whole to compare with: no bar.
+      segments: trafficKnown && quota != null && pct > 0
+        ? [{ tone: quotaThreshold, width: Math.max(2, clampPercent(pct)) }]
+        : []
     })
   }
   return list
@@ -296,143 +256,74 @@ const stats = computed(() => {
 </script>
 
 <style scoped>
+/* One strip of key numbers. Tone is carried by the dot and the share bar;
+   numbers and captions stay neutral. */
 .health-hero {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
+  overflow: hidden;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
 }
 
-.health-hero--three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
+.health-hero--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 .health-hero__item {
   display: flex;
   min-width: 0;
+  /* Hairlines on two edges; the strip clips the outer ones. */
+  margin: 0 -1px -1px 0;
+  border: 0 solid var(--color-border-subtle);
+  border-width: 0 1px 1px 0;
 }
 
 .health-stat {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: var(--space-2-5);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   width: 100%;
   min-width: 0;
-  padding: var(--space-4) var(--space-4-5);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
+  padding: var(--space-4-5) var(--space-5) var(--space-5);
+  border: 0;
+  background: transparent;
   color: var(--color-text-primary);
-  text-decoration: none;
-  box-sizing: border-box;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
-}
-
-.health-stat--button {
   font: inherit;
   text-align: start;
+  text-decoration: none;
   cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.health-stat--warning {
-  border-color: color-mix(in srgb, var(--color-warning-border) 80%, var(--color-border-default));
-}
-
-.health-stat--danger {
-  border-color: color-mix(in srgb, var(--color-danger-border) 85%, var(--color-border-default));
-}
+.health-stat:hover { background: var(--color-bg-subtle); }
 
 .health-stat:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.health-stat--interactive:hover {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-surface-hover);
-}
-
-.health-stat__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.health-stat__label-group {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.health-stat__icon {
-  display: grid;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  font-size: 1rem;
-  border: 1px solid transparent;
-}
-
-.health-stat__icon--primary {
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
-  border-color: var(--color-primary-100);
-}
-
-.health-stat__icon--success {
-  color: var(--color-success-text);
-  background: var(--color-success-soft);
-  border-color: var(--color-success-border);
-}
-
-.health-stat__icon--info {
-  color: var(--color-info-text);
-  background: var(--color-info-soft);
-  border-color: var(--color-info-border);
-}
-
-.health-stat__icon--warning {
-  color: var(--color-warning-text);
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
-}
-
-.health-stat__icon--danger {
-  color: var(--color-danger-text);
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -3px;
+  border-radius: var(--radius-xl);
 }
 
 .health-stat__label {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .health-stat__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
+  width: 7px;
+  height: 7px;
   flex-shrink: 0;
+  border-radius: var(--radius-full);
 }
 
 .health-stat__dot--warning { background: var(--color-warning-solid); }
@@ -440,115 +331,76 @@ const stats = computed(() => {
 
 .health-stat__arrow {
   flex-shrink: 0;
-  font-size: 0.9375rem;
+  margin-left: auto;
   color: var(--color-text-muted);
-  opacity: 0.45;
-  transform: translate(-1px, 1px);
+  font-size: 0.875rem;
+  opacity: 0;
+  transform: translateX(-4px);
   transition:
     opacity var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
+    transform var(--duration-normal) var(--ease-default);
 }
 
-.health-stat--interactive:hover .health-stat__arrow,
-.health-stat--interactive:focus-visible .health-stat__arrow {
+.health-stat:is(:hover, :focus-visible) .health-stat__arrow {
   opacity: 1;
-  transform: translate(0, 0);
-  color: var(--color-primary);
+  transform: none;
 }
 
 .health-stat__value {
-  font-size: var(--text-3xl);
+  margin-top: var(--space-2);
+  font-size: 1.875rem;
   font-weight: var(--font-semibold);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.035em;
   line-height: 1.15;
   overflow-wrap: anywhere;
-  transition: color var(--duration-fast) var(--ease-default);
-}
-
-.health-stat--interactive:hover .health-stat__value,
-.health-stat--interactive:focus-visible .health-stat__value {
-  color: var(--color-primary);
-}
-
-.health-stat__footer {
-  display: grid;
-  gap: var(--space-1-5);
-  min-width: 0;
-  margin-top: auto;
 }
 
 .health-stat__meta {
   min-height: 1.125rem;
+  margin-top: var(--space-1-5);
+  overflow: hidden;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
+  line-height: 1.5;
   text-overflow: ellipsis;
-}
-
-.health-stat__meta--warning {
-  color: var(--color-warning-text);
-  font-weight: var(--font-medium);
-}
-
-.health-stat__meta--danger {
-  color: var(--color-danger-text);
-  font-weight: var(--font-medium);
+  white-space: nowrap;
 }
 
 .health-stat__bar {
-  display: block;
-  width: 100%;
+  display: flex;
+  gap: 2px;
   height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-sunken);
+  margin-top: var(--space-3);
   overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-active);
 }
+
+.health-stat__bar--none { background: transparent; }
 
 .health-stat__bar-fill {
   display: block;
   height: 100%;
-  border-radius: inherit;
-  transition: width var(--duration-normal) var(--ease-default);
+  border-radius: 1px;
+  transition: width var(--duration-slow) var(--ease-default);
 }
 
-.health-stat__bar-fill--primary { background: var(--color-primary); }
 .health-stat__bar-fill--success { background: var(--color-success-solid); }
 .health-stat__bar-fill--warning { background: var(--color-warning-solid); }
 .health-stat__bar-fill--danger { background: var(--color-danger-solid); }
 .health-stat__bar-fill--neutral { background: var(--color-text-muted); }
 
 @media (max-width: 960px) {
-  .health-hero {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .health-hero--three {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+  .health-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .health-hero--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 640px) {
-  .health-hero,
-  .health-hero--three {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
-  }
-  .health-hero--three > .health-hero__item:nth-child(3):last-child {
-    grid-column: 1 / -1;
-  }
-  .health-stat {
-    padding: var(--space-3-5);
-    gap: var(--space-2);
-  }
-  .health-stat__icon {
-    width: 1.5rem;
-    height: 1.5rem;
-    font-size: 0.875rem;
-  }
-  .health-stat__value {
-    font-size: var(--text-2xl);
-  }
+  .health-hero--three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .health-hero--three > .health-hero__item:last-child { grid-column: 1 / -1; }
+  .health-stat { padding: var(--space-3-5) var(--space-4) var(--space-4); }
+  .health-stat__value { margin-top: var(--space-1); font-size: 1.5rem; }
+  .health-stat__meta { margin-top: var(--space-1); }
+  .health-stat__bar { margin-top: var(--space-2-5); }
 }
 </style>

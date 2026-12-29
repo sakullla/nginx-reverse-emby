@@ -67,8 +67,7 @@ const displayLabel = computed(() => {
   min-height: 1.375rem;
   padding: 0.125rem 0.5625rem 0.125rem 0.4375rem;
   border-radius: var(--radius-full);
-  border: 1px solid var(--pill-border, var(--color-border-default));
-  background: var(--pill-bg, var(--color-bg-subtle));
+  background: var(--pill-bg, transparent);
   box-sizing: border-box;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -110,43 +109,39 @@ const displayLabel = computed(() => {
   animation: status-pill-pulse 1.6s var(--ease-default) 2 forwards;
 }
 
+/* Healthy and idle states are plain text with a dot, so a long list of
+   running services stays calm and the tinted pills mark what needs a look. */
+.status-pill--success,
+.status-pill--neutral {
+  padding-inline: 0;
+}
+
 .status-pill--success {
   --dot-color: var(--color-success-solid);
-  --pill-bg: var(--color-success-soft);
-  --pill-border: var(--color-success-border);
-  color: var(--color-success-text);
+  color: var(--color-text-secondary);
 }
 
 .status-pill--info {
-  --dot-color: var(--color-info-solid);
+  --dot-color: var(--color-info);
   --pill-bg: var(--color-info-soft);
-  --pill-border: var(--color-info-border);
   color: var(--color-info-text);
 }
 
 .status-pill--warning {
   --dot-color: var(--color-warning-solid);
   --pill-bg: var(--color-warning-soft);
-  --pill-border: var(--color-warning-border);
   color: var(--color-warning-text);
 }
 
 .status-pill--danger {
   --dot-color: var(--color-danger-solid);
   --pill-bg: var(--color-danger-soft);
-  --pill-border: var(--color-danger-border);
   color: var(--color-danger-text);
 }
 
 .status-pill--neutral {
   --dot-color: var(--color-text-muted);
-  --pill-bg: var(--color-bg-subtle);
-  --pill-border: var(--color-border-default);
-  color: var(--color-text-secondary);
-}
-
-.status-pill--neutral .status-pill__label {
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
 }
 
 @keyframes status-pill-pulse {

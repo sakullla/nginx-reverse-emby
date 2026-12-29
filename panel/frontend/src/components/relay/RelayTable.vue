@@ -39,7 +39,6 @@
         <span
           v-if="row.transport"
           class="relay-list__transport"
-          :class="{ 'relay-list__transport--quic': row.transport === 'QUIC' }"
           data-testid="relay-row-transport"
         >{{ row.transport }}</span>
         <RowDetailsToggle
@@ -228,21 +227,14 @@ function onAction(listener, id) {
   align-items: center;
   height: 1.25rem;
   padding: 0 0.4375rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-active);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.relay-list__transport--quic {
-  border-color: var(--color-info-border);
-  background: var(--color-info-soft);
-  color: var(--color-info-text);
 }
 
 .relay-list__endpoint {
@@ -286,6 +278,7 @@ function onAction(listener, id) {
 
 @container relays (max-width: 44rem) {
   .relay-list :deep(.resource-list__header:has(.relay-list__head)) { display: none; }
+  .relay-list :deep(.resource-list__header:has(.relay-list__head) + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
   .relay-list :deep(.resource-row) {
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:

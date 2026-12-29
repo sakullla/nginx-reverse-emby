@@ -1513,6 +1513,7 @@ async function confirmDelete() {
 
 @container svc-list (max-width: 42rem) {
   .services-list-page__list :deep(.resource-list__header) { display: none; }
+  .services-list-page__list :deep(.resource-list__header + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
 }
 
 .services-list-page__grid {

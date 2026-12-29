@@ -167,6 +167,7 @@ const baseMessages = {
   login: {
     title: '登录 {brand}',
     tokenLabel: '访问令牌',
+    tagline: '把家里和内网的应用，用自己的域名发布出去。',
     tokenPlaceholder: '粘贴控制台登录令牌',
     revealField: '显示{label}',
     hideField: '隐藏{label}',

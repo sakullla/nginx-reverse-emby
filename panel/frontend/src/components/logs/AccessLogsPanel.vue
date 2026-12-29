@@ -276,13 +276,14 @@
               <span v-else class="visually-hidden">{{ t('logs.noService') }}</span>
             </td>
             <td class="logs-target">
-              <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)">
+              <div class="logs-target__row">
                 <span
                   v-if="entry.method"
                   class="logs-method"
                   :class="methodClass(entry.method)"
                   data-testid="access-method-badge"
-                >{{ entry.method }}</span>{{ formatAccessTarget(entry) }}
+                >{{ entry.method }}</span>
+                <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)">{{ formatAccessTarget(entry) }}</div>
               </div>
               <div v-if="entry.error" class="logs-target__err" :title="entry.error">{{ entry.error }}</div>
             </td>

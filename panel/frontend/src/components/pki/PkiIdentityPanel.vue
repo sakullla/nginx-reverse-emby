@@ -276,6 +276,7 @@ function rowValidityText(row = {}) {
 
 @container identities (max-width: 40rem) {
   .identity-catalog :deep(.resource-list__header) { display: none; }
+  .identity-catalog :deep(.resource-list__header + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
   .identity-catalog :deep(.resource-row) {
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:

@@ -71,35 +71,20 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  height: 1.0625rem;
+  height: 1.125rem;
   padding: 0 0.3125rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.02em;
+  background: var(--color-bg-active);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
   line-height: 1;
   color: var(--color-text-secondary);
 }
 
-.entry-address__mode--info {
-  background: var(--color-info-soft);
-  border-color: var(--color-info-border);
-  color: var(--color-info-text);
-}
-
+/* Unencrypted entries are the only ones worth a second look. */
 .entry-address__mode--warning {
   background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
   color: var(--color-warning-text);
-}
-
-.entry-address__mode--primary {
-  background: var(--color-primary-50);
-  border-color: var(--color-primary-200);
-  color: var(--color-primary);
 }
 
 .entry-address__link {

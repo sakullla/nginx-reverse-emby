@@ -181,7 +181,6 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   margin: 46% auto 0;
   height: 15%;
   background: var(--color-sidebar-active-bg);
-  border-left: 2px solid var(--color-primary);
   border-radius: 2px;
   box-sizing: border-box;
 }

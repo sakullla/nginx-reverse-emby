@@ -187,13 +187,6 @@ html[data-theme] .apexcharts-tooltip .apexcharts-tooltip-text {
   .page-container { max-width: 2000px; }
 }
 
-/* TopBar 4K */
-@media (min-width: 2560px) {
-  .topbar { height: 64px; padding: 0 2rem; }
-  .topbar__name { font-size: 1.125rem; }
-  .topbar__badge { font-size: 0.875rem; }
-}
-
 /* Tablet */
 @media (max-width: 1024px) {
   .cert-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }

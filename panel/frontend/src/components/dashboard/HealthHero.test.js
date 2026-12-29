@@ -42,7 +42,9 @@ describe('HealthHero', () => {
     expect(stat(wrapper, 'services').text()).toContain('9 网站 · 3 端口')
     expect(stat(wrapper, 'nodes').text()).toContain('全部节点在线')
     expect(stat(wrapper, 'certs').text()).toContain('全部有效')
-    expect(wrapper.findAll('.health-stat__bar-fill')).toHaveLength(4)
+    // One whole share each; traffic without a quota has nothing to compare with.
+    expect(wrapper.findAll('.health-stat__bar-fill--success')).toHaveLength(3)
+    expect(wrapper.findAll('.health-stat__bar-fill')).toHaveLength(3)
   })
 
   it('drills down to filtered pages and shows concise issue breakdowns when problems exist', () => {
@@ -58,6 +60,11 @@ describe('HealthHero', () => {
       .toEqual(['/services?status=attention', '/agents?status=offline', '/certs?expiring=true', undefined])
     expect(stat(wrapper, 'services').attributes('data-tone')).toBe('danger')
     expect(stat(wrapper, 'services').text()).toContain('10 正常 · 2 异常')
+    // The bar splits healthy and failing shares instead of painting all of it red.
+    expect(stat(wrapper, 'services').findAll('.health-stat__bar-fill').map((el) => [el.classes()[1], el.attributes('style')])).toEqual([
+      ['health-stat__bar-fill--success', 'width: 83%;'],
+      ['health-stat__bar-fill--danger', 'width: 17%;']
+    ])
     expect(stat(wrapper, 'nodes').attributes('title')).toBe('5 个节点正在同步')
     expect(stat(wrapper, 'nodes').text()).toContain('5 离线')
     expect(stat(wrapper, 'nodes').text()).toContain('3 同步异常')

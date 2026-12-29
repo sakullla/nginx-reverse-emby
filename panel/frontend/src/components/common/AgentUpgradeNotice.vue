@@ -87,18 +87,19 @@ const resolvedDismissLabel = computed(() => props.dismissLabel || t('agents.upgr
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  min-height: 2rem;
-  padding: 2px var(--space-1) 2px var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--color-warning-50);
-  color: var(--color-warning-text);
+  min-height: 2.375rem;
+  padding: 2px var(--space-1-5) 2px var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-warning-soft);
+  color: var(--color-text-primary);
   font-size: var(--text-sm);
 }
 
 .agent-upgrade-notice__icon {
   flex-shrink: 0;
-  width: 1rem;
-  height: 1rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--color-warning-text);
 }
 
 .agent-upgrade-notice__text {
@@ -117,9 +118,10 @@ const resolvedDismissLabel = computed(() => props.dismissLabel || t('agents.upgr
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 

@@ -83,10 +83,9 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     }
   })
 
-  it('applies layered active card shadow and accent bar tokens on the active sidebar item', () => {
+  it('raises the active sidebar item with the shared elevation token', () => {
     const css = parse(sidebarSource).descriptor.styles.map((style) => style.content).join('\n')
     expect(css).toMatch(/\.sidebar__nav-item--active[^{]*\{[^}]*box-shadow:\s*var\(--shadow-sidebar-active\)/)
-    expect(css).toMatch(/\.sidebar__nav-item--active::before[^{]*\{[^}]*background:\s*var\(--color-nav-indicator\)/)
   })
 
   it('no longer offers legacy HTTP rules or L4 rules entries', () => {

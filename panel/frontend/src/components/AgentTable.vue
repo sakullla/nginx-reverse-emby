@@ -24,7 +24,11 @@
       </label>
       <span v-else>{{ t('agents.table.colNode') }}</span>
       <span>{{ t('agents.table.colStatus') }}</span>
-      <span class="agent-table__col-resources">{{ t('agents.table.colResources') }}</span>
+      <span class="agent-table__col-resources" :aria-label="t('agents.table.colResources')">
+        <span>{{ t('agents.table.cpuShort') }}</span>
+        <span>{{ t('agents.table.memShort') }}</span>
+        <span>{{ t('agents.table.diskShort') }}</span>
+      </span>
       <span v-if="showTraffic" class="agent-table__col-traffic">{{ t('agents.table.colTraffic') }}</span>
       <span class="agent-table__col-services">{{ t('agents.table.colServices') }}</span>
     </template>
@@ -85,7 +89,7 @@
           <span v-else-if="row.version" class="agent-table__version" data-testid="agent-table-version">{{ row.version }}</span>
         </span>
 
-        <!-- Col 3: Real-time Resources (CPU / Mem / Disk mini bars) -->
+        <!-- Col 3: CPU, memory and disk, one track each so nodes compare downwards -->
         <span class="agent-table__resources" data-testid="agent-table-resources">
           <template v-if="row.resourceBars.length">
             <span
@@ -305,12 +309,12 @@ function isSelected(agent) {
 .agent-table {
   container-type: inline-size;
   container-name: agent-table;
-  --columns: minmax(12rem, 1.35fr) minmax(8.5rem, 0.95fr) minmax(11.5rem, 1.2fr) minmax(8.5rem, 0.95fr) 4.75rem;
+  --columns: minmax(12rem, 1.5fr) minmax(8rem, 0.85fr) minmax(14rem, 1.5fr) minmax(8.5rem, 0.95fr) 4rem;
   --action: 0px;
 }
 
 .agent-table--no-traffic {
-  --columns: minmax(14rem, 1.5fr) minmax(9rem, 1fr) minmax(13rem, 1.3fr) 5rem;
+  --columns: minmax(14rem, 1.5fr) minmax(9rem, 1fr) minmax(15rem, 1.6fr) 5rem;
 }
 
 .agent-table--actions { --action: 2.25rem; }
@@ -413,8 +417,8 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   padding: 0 0.375rem;
   height: 1.125rem;
   border-radius: var(--radius-full);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-bg-active);
+  color: var(--color-text-secondary);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   white-space: nowrap;
@@ -461,7 +465,6 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   align-items: center;
   padding: 0.0625rem 0.375rem;
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-warning-border);
   background: var(--color-warning-soft);
   color: var(--color-warning-text);
   font-size: 0.6875rem;
@@ -469,26 +472,30 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   white-space: nowrap;
 }
 
-/* Col 3: Mini Resource Meters */
+/* Col 3: value over a thin bar, three comparable tracks */
+.agent-table__col-resources,
 .agent-table__resources {
   display: grid;
-  gap: 3px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
   min-width: 0;
 }
+.agent-table__resources > .agent-table__muted { grid-column: 1 / -1; }
 .agent-table__meter {
   display: grid;
-  grid-template-columns: 2.25rem minmax(2.75rem, 1fr) 2.25rem;
-  align-items: center;
-  gap: var(--space-1-5);
+  gap: 5px;
   min-width: 0;
-  font-size: var(--text-xs);
   line-height: 1.2;
 }
 .agent-table__meter-label {
-  color: var(--color-text-muted);
-  font-size: 0.6875rem;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
+.agent-table__meter-val { order: -1; }
 .agent-table__meter-track,
 .agent-table__quota-track {
   position: relative;
@@ -505,16 +512,15 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   border-radius: inherit;
   transition: width var(--duration-normal) var(--ease-default);
 }
-.agent-table__meter-fill--success { background: var(--color-success-solid); }
+/* Ordinary load is neutral; only a busy resource takes a status colour. */
+.agent-table__meter-fill--success { background: var(--color-meter); }
 .agent-table__meter-fill--warning { background: var(--color-warning-solid); }
 .agent-table__meter-fill--danger { background: var(--color-danger-solid); }
 .agent-table__meter-fill--neutral { background: var(--color-text-muted); }
 
 .agent-table__meter-val {
-  text-align: right;
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
 }
 .agent-table__meter-val--warning { color: var(--color-warning-text); font-weight: var(--font-medium); }
 .agent-table__meter-val--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
@@ -534,15 +540,12 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 }
 .agent-table__traffic-used {
   color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 .agent-table__traffic-quota {
   color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .agent-table__traffic-blocked {
@@ -562,8 +565,6 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 /* Col 5: Services */
 .agent-table__services-count {
   color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-weight: var(--font-medium);
 }
 .agent-table__unit { display: none; }
 
@@ -572,22 +573,21 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 @container agent-table (max-width: 58rem) {
   .agent-table :deep(.resource-list__header),
   .agent-table__content {
-    --columns: minmax(8.5rem, 1.25fr) minmax(6.25rem, 0.9fr) minmax(8.5rem, 1.15fr) minmax(6.5rem, 0.9fr) 3.5rem;
+    --columns: minmax(8.5rem, 1.25fr) minmax(6rem, 0.85fr) minmax(9rem, 1.2fr) minmax(6.5rem, 0.9fr) 3.25rem;
     column-gap: var(--space-3);
   }
   .agent-table--no-traffic :deep(.resource-list__header),
   .agent-table--no-traffic .agent-table__content {
     --columns: minmax(9.5rem, 1.4fr) minmax(6.5rem, 0.95fr) minmax(9.5rem, 1.25fr) 3.75rem;
   }
-  .agent-table__meter {
-    grid-template-columns: 2rem minmax(2rem, 1fr) 2rem;
-    gap: var(--space-1);
-  }
+  .agent-table__col-resources,
+  .agent-table__resources { gap: var(--space-2-5); }
 }
 
 /* Mobile / narrow tablet breakpoint: clean stacked card layout inside ResourceList */
 @container agent-table (max-width: 46rem) {
   .agent-table :deep(.resource-list__header:not(:has(label))) { display: none; }
+  .agent-table :deep(.resource-list__header:not(:has(label)) + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
   .agent-table :deep(.resource-list__header > span) { display: none; }
   .agent-table__content {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -606,10 +606,18 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-2);
   }
-  .agent-table__meter {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 4px;
+  .agent-table__resources { gap: var(--space-4); }
+  .agent-table__meter { grid-template-columns: auto minmax(0, 1fr); }
+  .agent-table__meter-label {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    color: var(--color-text-tertiary);
+    font-size: var(--text-xs);
   }
+  .agent-table__meter-val { order: 0; text-align: right; font-size: var(--text-xs); }
+  .agent-table__meter-track { order: 1; grid-column: 1 / -1; }
   .agent-table__traffic {
     grid-column: 1;
     grid-row: 3;

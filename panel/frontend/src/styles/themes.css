@@ -1,15 +1,14 @@
 /* =============================================
-   Design System v5 — Modern Layered Refined Aesthetic
-   (Vercel / Linear / Raycast craftsmanship).
+   Design System v6 — quiet frame, one sheet, loud problems.
 
-   Light mode separates a soft cool-grey canvas (#f6f7f9) from crisp pure-white
-   elevated cards (#ffffff) with 1px hairlines and subtle depth. Dark mode pairs
-   a deep charcoal canvas (#0b0d12) with stepped elevated surfaces (#141821 /
-   #1b202c), a subtle top-edge specular highlight and restrained borders.
+   The application frame (sidebar) is a tinted ground; every page sits on one
+   inset sheet (--color-bg-canvas) and groups content in hairline panels
+   (--color-bg-surface). Healthy states stay neutral: colour is spent on
+   problems, the current selection and the primary action only.
 
    Two schemes (light / dark) are written to <html data-theme>; the accent is
-   written to <html data-accent>. Accents: blue (default, modern indigo),
-   violet, green, orange. ThemeContext maps retired ids (indigo, ocean, sakura,
+   written to <html data-accent>. Accents: blue (default, cobalt), violet,
+   green, orange. ThemeContext maps retired ids (indigo, ocean, sakura,
    business, neko-dark …) onto these.
 
    Status colours come in three tones each, plus a solid fill:
@@ -23,6 +22,9 @@
    using the helpers in src/styles/themeTokens.mjs).
    `--color-<status>` stays the text tone for older call sites, `-50` /
    `-subtle` stay the soft background.
+
+   --font-mono names the CJK system fonts before the generic family: without
+   them Windows renders Chinese inside addresses and badges as bitmap SimSun.
    ============================================= */
 [data-theme] {
   /* Spacing (4px base) */
@@ -84,7 +86,7 @@
   /* Type — Inter plus the system CJK stack; monospace for addresses/ports.
      Scale: 12 / 13 / 14 / 16 / 18 / 22 / 28. Body is 14, headings weigh 600. */
   --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif;
-  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', monospace;
 
   --text-2xs: 0.75rem;     /* 12 — kept for older call sites */
   --text-xs: 0.75rem;      /* 12 */
@@ -125,10 +127,10 @@
   --z-toast: 800;
 
   /* Layout */
-  --sidebar-width: 228px;
-  --sidebar-width-collapsed: 64px;
-  --header-height: 58px;
-  --content-gutter: clamp(1.25rem, 2.2vw, 2rem);
+  --sidebar-width: 236px;
+  --sidebar-width-collapsed: 60px;
+  --header-height: 56px;
+  --content-gutter: clamp(1.25rem, 2.4vw, 2.25rem);
   --page-max-width: 1440px;
   --bottom-nav-height: 64px;
 
@@ -137,7 +139,7 @@
   --focus-outline-width: 2px;
 
   /* Shadows — restrained architectural elevation for surfaces and overlays */
-  --shadow-color: 15 23 42;
+  --shadow-color: 18 26 38;
   --shadow-alpha-xs: 0.035;
   --shadow-alpha-sm: 0.05;
   --shadow-alpha-sm-2: 0.025;
@@ -166,13 +168,13 @@
     0 6px 16px -6px rgb(var(--shadow-color) / var(--shadow-alpha-xl-2));
   --shadow-2xl: 0 24px 52px -16px rgb(var(--shadow-color) / var(--shadow-alpha-2xl));
   /* Layered surface card elevation (light default; overridden in dark scheme). */
-  --shadow-surface: 0 1px 2px rgb(15 23 42 / 0.045), 0 1px 1px -1px rgb(15 23 42 / 0.03);
-  --shadow-surface-hover: 0 4px 12px -4px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.04);
+  --shadow-surface: 0 1px 2px rgb(18 26 38 / 0.03);
+  --shadow-surface-hover: 0 6px 16px -8px rgb(18 26 38 / 0.14);
   /* Selectable tile elevation: crisp border + subtle depth. */
   --shadow-tile: 0 0 0 1px var(--color-border-default), var(--shadow-surface);
   --shadow-tile-hover: 0 0 0 1px var(--color-border-strong), var(--shadow-surface-hover);
   --shadow-card: var(--shadow-tile);
-  --shadow-sidebar-active: 0 1px 2px rgb(15 23 42 / 0.06), 0 0 0 1px var(--color-border-default);
+  --shadow-sidebar-active: 0 1px 2px rgb(18 26 38 / 0.08);
   --shadow-popover:
     0 0 0 1px var(--color-border-default),
     0 12px 28px -8px rgb(var(--shadow-color) / var(--shadow-alpha-lg)),
@@ -249,6 +251,11 @@
   --color-dashboard-tile-header-bg: transparent;
   --color-dashboard-tile-shadow: var(--shadow-surface);
 
+  /* Gauges at an ordinary level. Load only takes a status colour when it is
+     high, so a busy node stands out in a long list. */
+  --color-meter: color-mix(in srgb, var(--color-text-muted) 72%, var(--color-bg-surface));
+  --color-meter-track: var(--color-bg-active);
+
   /* Status aliases: three tones per status (see header) */
   --color-success-soft: var(--color-success-subtle);
   --color-success-text: var(--color-success);
@@ -275,36 +282,36 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --color-text-primary: #0f172a;
-  --color-text-secondary: #334155;
-  --color-text-tertiary: #475569;
-  --color-text-muted: #586377;
+  --color-text-primary: #121a26;
+  --color-text-secondary: #36414f;
+  --color-text-tertiary: #4d5968;
+  --color-text-muted: #5c6877;
   --color-text-inverse: #ffffff;
 
-  --color-bg-canvas: #f6f7f9;
-  --color-bg-sidebar: #f0f2f6;
+  --color-bg-canvas: #f8f9fb;
+  --color-bg-sidebar: #e9edf2;
   --color-bg-surface: #ffffff;
   --color-bg-surface-raised: #ffffff;
-  --color-bg-sunken: #eaedf3;
-  --color-bg-subtle: #f1f3f7;
-  --color-bg-hover: #eceff5;
-  --color-bg-active: #e3e7f0;
+  --color-bg-sunken: #e9ecf1;
+  --color-bg-subtle: #f4f6f9;
+  --color-bg-hover: #eef1f5;
+  --color-bg-active: #e2e7ee;
   --color-segment-bg: var(--color-bg-sunken);
   --color-segment-active-bg: var(--color-bg-surface);
   --color-segment-active-border: var(--color-border-default);
 
-  --color-sidebar-text: #334155;
-  --color-sidebar-muted: #525f75;
-  --color-sidebar-strong: #0f172a;
-  --color-sidebar-hover: #e6eaf2;
+  --color-sidebar-text: #36414f;
+  --color-sidebar-muted: #546071;
+  --color-sidebar-strong: #121a26;
+  --color-sidebar-hover: #dfe5ec;
   --color-sidebar-active-bg: #ffffff;
-  --color-sidebar-active-text: #0f172a;
-  --color-sidebar-border: #e2e6ee;
+  --color-sidebar-active-text: #121a26;
+  --color-sidebar-border: #dbe1e8;
   --color-sidebar-focus: var(--color-focus-ring);
 
-  --color-border-default: #e2e6ee;
-  --color-border-subtle: #edf0f5;
-  --color-border-strong: #c2cad6;
+  --color-border-default: #e1e6ec;
+  --color-border-subtle: #edf0f4;
+  --color-border-strong: #c5cdd7;
 
   --color-success: #0f6e4a;
   --color-success-50: rgba(15, 110, 74, 0.055);
@@ -320,18 +327,18 @@
   --color-danger-glow: rgba(190, 30, 56, 0.2);
   --color-danger-solid: #c92641;
   --color-danger-on-solid: #ffffff;
-  --color-warning: #92400e;
-  --color-warning-50: rgba(217, 119, 6, 0.065);
-  --color-warning-subtle: rgba(217, 119, 6, 0.095);
-  --color-warning-border: rgba(217, 119, 6, 0.25);
+  --color-warning: #854d0e;
+  --color-warning-50: rgba(234, 160, 10, 0.08);
+  --color-warning-subtle: rgba(234, 160, 10, 0.13);
+  --color-warning-border: rgba(202, 138, 4, 0.3);
   --color-warning-glow: rgba(217, 119, 6, 0.2);
   --color-warning-solid: #e59a1a;
-  --color-warning-on-solid: #0f172a;
-  --color-info: #3944d4;
-  --color-info-50: rgba(67, 76, 230, 0.06);
-  --color-info-subtle: rgba(67, 76, 230, 0.085);
-  --color-info-border: rgba(67, 76, 230, 0.22);
-  --color-info-solid: #434ce6;
+  --color-warning-on-solid: #121a26;
+  --color-info: #0d55bb;
+  --color-info-50: rgba(13, 90, 198, 0.05);
+  --color-info-subtle: rgba(13, 90, 198, 0.08);
+  --color-info-border: rgba(13, 90, 198, 0.22);
+  --color-info-solid: #0d5ac6;
   --color-info-on-solid: #ffffff;
 
   /* Charts: series 1 follows the accent; the rest are fixed, restrained hues */
@@ -343,19 +350,19 @@
   --color-chart-6: #64748b;
   --color-chart-7: #db2777;
 
-  /* Accent — blue / modern electric indigo (default) */
-  --color-primary: #434ce6;
-  --color-primary-hover: #373fc9;
-  --color-primary-active: #2e35b0;
-  --color-primary-subtle: rgba(67, 76, 230, 0.085);
-  --color-primary-50: rgba(67, 76, 230, 0.05);
-  --color-primary-100: rgba(67, 76, 230, 0.1);
-  --color-primary-200: rgba(67, 76, 230, 0.18);
-  --color-primary-300: rgba(67, 76, 230, 0.38);
-  --color-border-focus: rgba(67, 76, 230, 0.52);
+  /* Accent — blue / cobalt (default) */
+  --color-primary: #0d5ac6;
+  --color-primary-hover: #0c4fae;
+  --color-primary-active: #0a4192;
+  --color-primary-subtle: rgba(13, 90, 198, 0.08);
+  --color-primary-50: rgba(13, 90, 198, 0.045);
+  --color-primary-100: rgba(13, 90, 198, 0.1);
+  --color-primary-200: rgba(13, 90, 198, 0.18);
+  --color-primary-300: rgba(13, 90, 198, 0.38);
+  --color-border-focus: rgba(13, 90, 198, 0.52);
 
   --color-bg-atmosphere: var(--color-bg-canvas);
-  --color-overlay: rgb(15 23 42 / 0.36);
+  --color-overlay: rgb(18 26 38 / 0.38);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);
 }
@@ -366,36 +373,36 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --color-text-primary: #f3f5f9;
-  --color-text-secondary: #c8d0de;
-  --color-text-tertiary: #9ea8bc;
-  --color-text-muted: #8f9bb0;
-  --color-text-inverse: #0b0d12;
+  --color-text-primary: #eef1f5;
+  --color-text-secondary: #c3cad4;
+  --color-text-tertiary: #9ba5b3;
+  --color-text-muted: #8e98a7;
+  --color-text-inverse: #0c0e12;
 
-  --color-bg-canvas: #0b0d12;
-  --color-bg-sidebar: #0f1218;
-  --color-bg-surface: #141821;
-  --color-bg-surface-raised: #1b202c;
-  --color-bg-sunken: #080a0e;
-  --color-bg-subtle: #181d28;
-  --color-bg-hover: #202634;
-  --color-bg-active: #272f40;
+  --color-bg-canvas: #111419;
+  --color-bg-sidebar: #0c0e12;
+  --color-bg-surface: #171b21;
+  --color-bg-surface-raised: #1e232b;
+  --color-bg-sunken: #0a0c10;
+  --color-bg-subtle: #1b2027;
+  --color-bg-hover: #232932;
+  --color-bg-active: #2b323d;
   --color-segment-bg: var(--color-bg-sunken);
   --color-segment-active-bg: var(--color-bg-surface-raised);
   --color-segment-active-border: var(--color-border-default);
 
-  --color-sidebar-text: #c8d0de;
-  --color-sidebar-muted: #939fb4;
-  --color-sidebar-strong: #f3f5f9;
-  --color-sidebar-hover: #171c26;
-  --color-sidebar-active-bg: #1d2331;
-  --color-sidebar-active-text: #f3f5f9;
-  --color-sidebar-border: rgba(226, 232, 245, 0.08);
+  --color-sidebar-text: #c3cad4;
+  --color-sidebar-muted: #8e98a7;
+  --color-sidebar-strong: #eef1f5;
+  --color-sidebar-hover: #171b21;
+  --color-sidebar-active-bg: #20262f;
+  --color-sidebar-active-text: #eef1f5;
+  --color-sidebar-border: rgba(214, 225, 240, 0.09);
   --color-sidebar-focus: var(--color-focus-ring);
 
-  --color-border-default: rgba(226, 232, 245, 0.09);
-  --color-border-subtle: rgba(226, 232, 245, 0.06);
-  --color-border-strong: rgba(226, 232, 245, 0.22);
+  --color-border-default: rgba(214, 225, 240, 0.1);
+  --color-border-subtle: rgba(214, 225, 240, 0.065);
+  --color-border-strong: rgba(214, 225, 240, 0.22);
 
   --color-success: #4fd1a5;
   --color-success-50: rgba(79, 209, 165, 0.08);
@@ -403,8 +410,8 @@
   --color-success-border: rgba(79, 209, 165, 0.26);
   --color-success-glow: rgba(79, 209, 165, 0.24);
   --color-success-solid: #34b88d;
-  --color-success-on-solid: #0b0d12;
-  --color-danger: #f87185;
+  --color-success-on-solid: #0c0e12;
+  --color-danger: #fb8293;
   --color-danger-50: rgba(248, 113, 133, 0.09);
   --color-danger-subtle: rgba(248, 113, 133, 0.13);
   --color-danger-border: rgba(248, 113, 133, 0.28);
@@ -417,12 +424,12 @@
   --color-warning-border: rgba(245, 185, 66, 0.26);
   --color-warning-glow: rgba(245, 185, 66, 0.24);
   --color-warning-solid: #e5a324;
-  --color-warning-on-solid: #0b0d12;
-  --color-info: #8b96ff;
-  --color-info-50: rgba(139, 150, 255, 0.09);
-  --color-info-subtle: rgba(139, 150, 255, 0.13);
-  --color-info-border: rgba(139, 150, 255, 0.28);
-  --color-info-solid: #434ce6;
+  --color-warning-on-solid: #0c0e12;
+  --color-info: #7db0ff;
+  --color-info-50: rgba(125, 176, 255, 0.08);
+  --color-info-subtle: rgba(125, 176, 255, 0.12);
+  --color-info-border: rgba(125, 176, 255, 0.28);
+  --color-info-solid: #0d5ac6;
   --color-info-on-solid: #ffffff;
 
   --color-chart-1: var(--color-primary);
@@ -463,19 +470,19 @@
     0 28px 60px -16px rgba(0, 0, 0, 0.65),
     0 8px 20px -8px rgba(0, 0, 0, 0.4);
 
-  /* Accent — blue / modern electric indigo (default) */
-  --color-primary: #8b96ff;
-  --color-primary-hover: #a6afff;
-  --color-primary-active: #7380f7;
-  --color-primary-subtle: rgba(139, 150, 255, 0.12);
-  --color-primary-50: rgba(139, 150, 255, 0.075);
-  --color-primary-100: rgba(139, 150, 255, 0.14);
-  --color-primary-200: rgba(139, 150, 255, 0.22);
-  --color-primary-300: rgba(139, 150, 255, 0.45);
-  --color-border-focus: rgba(139, 150, 255, 0.58);
+  /* Accent — blue / cobalt (default) */
+  --color-primary: #7db0ff;
+  --color-primary-hover: #a0c6ff;
+  --color-primary-active: #5c9bf8;
+  --color-primary-subtle: rgba(125, 176, 255, 0.12);
+  --color-primary-50: rgba(125, 176, 255, 0.07);
+  --color-primary-100: rgba(125, 176, 255, 0.14);
+  --color-primary-200: rgba(125, 176, 255, 0.22);
+  --color-primary-300: rgba(125, 176, 255, 0.45);
+  --color-border-focus: rgba(125, 176, 255, 0.58);
 
   --color-bg-atmosphere: var(--color-bg-canvas);
-  --color-overlay: rgb(3 5 10 / 0.72);
+  --color-overlay: rgb(4 6 10 / 0.68);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);
 
@@ -491,31 +498,31 @@
    the explicit blue block lets a blue swatch inside a violet page stay blue.
    ============================================= */
 
-/* blue — modern electric indigo (default) */
+/* blue — cobalt (default) */
 [data-theme="light"][data-accent="blue"],
 :where([data-accent="blue"]) [data-theme="light"] {
-  --color-primary: #434ce6;
-  --color-primary-hover: #373fc9;
-  --color-primary-active: #2e35b0;
-  --color-primary-subtle: rgba(67, 76, 230, 0.085);
-  --color-primary-50: rgba(67, 76, 230, 0.05);
-  --color-primary-100: rgba(67, 76, 230, 0.1);
-  --color-primary-200: rgba(67, 76, 230, 0.18);
-  --color-primary-300: rgba(67, 76, 230, 0.38);
-  --color-border-focus: rgba(67, 76, 230, 0.52);
+  --color-primary: #0d5ac6;
+  --color-primary-hover: #0c4fae;
+  --color-primary-active: #0a4192;
+  --color-primary-subtle: rgba(13, 90, 198, 0.08);
+  --color-primary-50: rgba(13, 90, 198, 0.045);
+  --color-primary-100: rgba(13, 90, 198, 0.1);
+  --color-primary-200: rgba(13, 90, 198, 0.18);
+  --color-primary-300: rgba(13, 90, 198, 0.38);
+  --color-border-focus: rgba(13, 90, 198, 0.52);
 }
 
 [data-theme="dark"][data-accent="blue"],
 :where([data-accent="blue"]) [data-theme="dark"] {
-  --color-primary: #8b96ff;
-  --color-primary-hover: #a6afff;
-  --color-primary-active: #7380f7;
-  --color-primary-subtle: rgba(139, 150, 255, 0.12);
-  --color-primary-50: rgba(139, 150, 255, 0.075);
-  --color-primary-100: rgba(139, 150, 255, 0.14);
-  --color-primary-200: rgba(139, 150, 255, 0.22);
-  --color-primary-300: rgba(139, 150, 255, 0.45);
-  --color-border-focus: rgba(139, 150, 255, 0.58);
+  --color-primary: #7db0ff;
+  --color-primary-hover: #a0c6ff;
+  --color-primary-active: #5c9bf8;
+  --color-primary-subtle: rgba(125, 176, 255, 0.12);
+  --color-primary-50: rgba(125, 176, 255, 0.07);
+  --color-primary-100: rgba(125, 176, 255, 0.14);
+  --color-primary-200: rgba(125, 176, 255, 0.22);
+  --color-primary-300: rgba(125, 176, 255, 0.45);
+  --color-border-focus: rgba(125, 176, 255, 0.58);
 }
 
 /* violet — vivid modern amethyst */

@@ -167,6 +167,7 @@ const baseMessages = {
   login: {
     title: 'Sign in to {brand}',
     tokenLabel: 'Access token',
+    tagline: 'Publish the apps on your home and private networks under your own domain.',
     tokenPlaceholder: 'Paste your sign-in token',
     revealField: 'Show {label}',
     hideField: 'Hide {label}',

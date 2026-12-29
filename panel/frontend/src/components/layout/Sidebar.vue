@@ -7,6 +7,10 @@
       </RouterLink>
     </div>
 
+    <div v-if="$slots.search" class="sidebar__search">
+      <slot name="search" :collapsed="collapsed" />
+    </div>
+
     <!-- Expanded navigation: flat domain sections with lightweight collapsible headings -->
     <nav v-show="!collapsed" class="sidebar__nav" :aria-label="t('nav.mainNavAria')">
       <template v-for="section in sections" :key="section.key">
@@ -246,6 +250,9 @@
       >
         <span class="i-ph-sidebar-simple sidebar__collapse-icon" aria-hidden="true"></span>
       </button>
+    </div>
+    <div v-if="$slots.account" class="sidebar__account">
+      <slot name="account" :collapsed="collapsed" />
     </div>
   </aside>
 </template>
@@ -487,8 +494,8 @@ watch([() => route.path, collapsed], async () => {
 
 <style scoped>
 .sidebar {
-  --nav-item-height: 2.5rem;
-  --nav-offset: 0.75rem;
+  --nav-item-height: 2.25rem;
+  --nav-offset: 0.625rem;
   position: relative;
   z-index: var(--z-sticky);
   display: flex;
@@ -496,9 +503,7 @@ watch([() => route.path, collapsed], async () => {
   width: var(--sidebar-width);
   flex-shrink: 0;
   box-sizing: border-box;
-  overflow: hidden;
   padding-left: env(safe-area-inset-left, 0px);
-  border-right: 1px solid var(--color-sidebar-border);
   background: var(--color-bg-sidebar);
   color: var(--color-sidebar-text);
   transition: width var(--duration-normal) var(--ease-default);
@@ -513,8 +518,48 @@ watch([() => route.path, collapsed], async () => {
   align-items: center;
   flex-shrink: 0;
   height: var(--header-height);
-  padding-inline: var(--space-4);
+  padding-inline: calc(var(--space-3) + var(--space-1-5));
 }
+
+.sidebar__search {
+  flex-shrink: 0;
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.sidebar__search :deep(.topbar__search) {
+  width: 100%;
+  margin: 0;
+  border-color: var(--color-sidebar-border);
+  background: color-mix(in srgb, var(--color-bg-surface) 62%, transparent);
+  box-shadow: none;
+}
+
+.sidebar__search :deep(.topbar__search:hover) { background: var(--color-bg-surface); }
+.sidebar__search :deep(.topbar__search:focus-visible) { box-shadow: var(--shadow-focus); }
+.sidebar--collapsed .sidebar__search {
+  display: flex;
+  justify-content: center;
+  padding-inline: 0;
+}
+.sidebar--collapsed .sidebar__search :deep(.topbar__search) { width: 2.25rem; height: 2.25rem; }
+
+.sidebar__account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
+}
+
+.sidebar--collapsed .sidebar__account {
+  flex-direction: column-reverse;
+  padding-inline: 0;
+}
+
+.sidebar__account :deep(.topbar__avatar:hover),
+.sidebar__account :deep(.topbar__avatar--open),
+.sidebar__account :deep(.topbar__icon-btn:hover) { background: var(--color-sidebar-hover); }
+.sidebar__account :deep(.topbar__icon-btn) { color: var(--color-sidebar-muted); }
 
 .sidebar__brand-link {
   display: flex;
@@ -533,7 +578,6 @@ watch([() => route.path, collapsed], async () => {
   border-radius: var(--radius-md);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-primary) 26%, transparent);
   flex-shrink: 0;
 }
 
@@ -573,7 +617,7 @@ watch([() => route.path, collapsed], async () => {
 }
 
 .nav-section {
-  margin-top: var(--space-4);
+  margin-top: var(--space-3-5);
 }
 
 .nav-section__header,
@@ -701,8 +745,8 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-item :deep(.nav-icon-glyph),
 .sidebar__nav-icon :deep(.nav-icon-glyph),
 .sidebar__collapse-icon {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.125rem;
+  height: 1.125rem;
   color: var(--color-sidebar-muted);
 }
 
@@ -721,18 +765,6 @@ watch([() => route.path, collapsed], async () => {
   box-shadow: var(--shadow-sidebar-active);
   color: var(--color-sidebar-active-text, var(--color-sidebar-strong));
   font-weight: var(--font-semibold);
-}
-
-.sidebar__nav-item--active::before,
-.sidebar__nav-icon--active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.4375rem;
-  bottom: 0.4375rem;
-  width: 2.5px;
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--color-nav-indicator);
 }
 
 .sidebar__nav-item:hover :deep(.nav-icon-glyph),
@@ -801,9 +833,8 @@ watch([() => route.path, collapsed], async () => {
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
-  padding: var(--space-3);
-  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
-  border-top: 1px solid var(--color-sidebar-border);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-sidebar-border);
 }
 
 .sidebar__footer .sidebar__nav-item {
@@ -822,7 +853,7 @@ watch([() => route.path, collapsed], async () => {
 
 @media (max-height: 760px) {
   .sidebar {
-    --nav-item-height: 2.25rem;
+    --nav-item-height: 2rem;
   }
 
   .sidebar__header {

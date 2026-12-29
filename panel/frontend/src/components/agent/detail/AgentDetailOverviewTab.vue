@@ -444,7 +444,7 @@ const relatedCounts = computed(() => [
 .agent-overview__quota-track {
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-bg-active);
+  background: var(--color-meter-track);
   overflow: hidden;
 }
 
@@ -455,7 +455,7 @@ const relatedCounts = computed(() => [
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.agent-overview__quota-fill--success { background: var(--color-success-solid); }
+.agent-overview__quota-fill--success { background: var(--color-meter); }
 .agent-overview__quota-fill--warning { background: var(--color-warning-solid); }
 .agent-overview__quota-fill--danger { background: var(--color-danger-solid); }
 
@@ -463,8 +463,8 @@ const relatedCounts = computed(() => [
 .agent-overview__counts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
-  margin: 0;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-2));
 }
 
 .agent-overview__count {
@@ -472,21 +472,17 @@ const relatedCounts = computed(() => [
   align-content: start;
   gap: var(--space-1-5);
   min-width: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: transparent;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.agent-overview__count:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-}
+.agent-overview__count:hover { background: var(--color-bg-hover); }
 
 .agent-overview__count:focus-visible {
   outline: none;
@@ -504,13 +500,8 @@ const relatedCounts = computed(() => [
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
+  color: var(--color-text-tertiary);
+  font-size: 1rem;
   flex-shrink: 0;
 }
 
@@ -637,7 +628,17 @@ const relatedCounts = computed(() => [
 @container agent-overview (max-width: 30rem) {
   .agent-overview__counts {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
+  .agent-overview__count {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: var(--space-2);
+    min-height: 2.75rem;
+  }
+  .agent-overview__count-arrow { display: none; }
+  .agent-overview__count-sub { grid-area: 1 / 2; }
+  .agent-overview__count-value { grid-area: 1 / 3; font-size: var(--text-lg); }
   .agent-overview__sys-grid {
     grid-template-columns: minmax(0, 1fr);
   }

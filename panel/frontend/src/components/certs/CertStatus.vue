@@ -67,7 +67,7 @@ const progressTone = computed(() => {
   width: 5.25rem;
   height: 3px;
   border-radius: var(--radius-full);
-  background: var(--color-bg-active);
+  background: var(--color-meter-track);
   overflow: hidden;
 }
 
@@ -77,7 +77,7 @@ const progressTone = computed(() => {
   border-radius: inherit;
 }
 
-.cert-status__fill--success { background: var(--color-success-solid); }
+.cert-status__fill--success { background: var(--color-meter); }
 .cert-status__fill--warning { background: var(--color-warning-solid); }
 .cert-status__fill--danger { background: var(--color-danger-solid); }
 </style>

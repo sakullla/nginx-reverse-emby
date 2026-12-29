@@ -182,7 +182,6 @@ const lastSeenText = computed(() => {
   margin: calc(-1 * var(--space-1-5)) 0 0;
   padding: var(--space-1-5) var(--space-2-5);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-warning-border);
   background: var(--color-warning-soft);
   color: var(--color-warning-text);
   font-size: var(--text-xs);

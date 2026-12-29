@@ -294,40 +294,12 @@ function trafficTitle(node) {
 }
 
 .node-overview__ratio {
-  display: inline-flex;
-  align-items: center;
-  height: 1.375rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  border: 1px solid transparent;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 
-.node-overview__ratio--success {
-  background: var(--color-success-soft);
-  border-color: var(--color-success-border);
-  color: var(--color-success-text);
-}
-
-.node-overview__ratio--warning {
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
-  color: var(--color-warning-text);
-}
-
-.node-overview__ratio--danger {
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
-  color: var(--color-danger-text);
-}
-
-.node-overview__ratio--neutral {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
-  color: var(--color-text-secondary);
-}
+.node-overview__ratio--danger { color: var(--color-danger-text); }
 
 .node-overview__all {
   display: inline-flex;
@@ -367,7 +339,7 @@ function trafficTitle(node) {
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-2-5) var(--space-3);
-  margin-inline: calc(-1 * var(--space-1-5));
+  margin-inline: calc(-1 * var(--space-3));
   border-radius: var(--radius-lg);
   color: var(--color-text-primary);
   text-decoration: none;
@@ -467,8 +439,7 @@ function trafficTitle(node) {
   gap: var(--space-3);
   padding: var(--space-3-5) var(--space-4);
   border-radius: var(--radius-lg);
-  background: var(--color-success-50);
-  border: 1px solid var(--color-success-border);
+  background: var(--color-bg-subtle);
 }
 
 .node-overview__healthy-icon {
@@ -507,7 +478,7 @@ function trafficTitle(node) {
   .node-overview__row {
     gap: var(--space-2);
     padding: var(--space-2-5) var(--space-2);
-    margin-inline: calc(-1 * var(--space-1));
+    margin-inline: calc(-1 * var(--space-2));
   }
   .node-overview__traffic {
     min-width: 0;

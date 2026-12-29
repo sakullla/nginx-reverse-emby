@@ -106,7 +106,6 @@ const groupedTabs = computed(() => {
 }
 
 .settings-nav__item {
-  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
@@ -148,23 +147,11 @@ const groupedTabs = computed(() => {
 .settings-nav__item.active {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sidebar-active);
+  background: var(--color-bg-active);
 }
 
 .settings-nav__item.active .settings-nav__icon {
   color: var(--color-primary);
-}
-
-.settings-nav__item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.45rem;
-  bottom: 0.45rem;
-  width: 2.5px;
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--color-primary);
 }
 
 .settings-nav__text { overflow-wrap: anywhere; }

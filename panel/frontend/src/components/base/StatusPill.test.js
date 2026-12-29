@@ -43,17 +43,11 @@ describe('StatusPill', () => {
     expect(el.get('.status-pill__label').text()).toBe('运行中')
   })
 
-  it('uses refined semantic micro-capsule tokens (soft fill + 1px semantic border + status dot)', () => {
-    const { descriptor } = parse(statusPillSource)
-    const css = descriptor.styles.map((style) => style.content).join('\n')
-    const base = css.match(/\.status-pill \{[^}]*\}/)[0]
-    expect(base).toContain('border-radius: var(--radius-full)')
-    expect(base).toContain('border: 1px solid var(--pill-border')
-    expect(base).toContain('background: var(--pill-bg')
-    for (const tone of ['success', 'info', 'warning', 'danger']) {
-      expect(css).toContain(`--pill-bg: var(--color-${tone}-soft)`)
-      expect(css).toContain(`--pill-border: var(--color-${tone}-border)`)
-    }
+  it('keeps healthy states untinted and fills the ones that need a look', () => {
+    const css = parse(statusPillSource).descriptor.styles.map((style) => style.content).join('\n')
+    const block = (tone) => css.match(new RegExp(`\\.status-pill--${tone} \\{[^}]*--dot-color[^}]*\\}`))[0]
+    for (const tone of ['success', 'neutral']) expect(block(tone), tone).not.toContain('--pill-bg')
+    for (const tone of ['info', 'warning', 'danger']) expect(block(tone), tone).toContain(`--pill-bg: var(--color-${tone}-soft)`)
   })
 
   it('truncates long labels cleanly inside the single-line capsule without spilling past the border', () => {

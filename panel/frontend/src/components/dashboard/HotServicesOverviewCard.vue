@@ -260,7 +260,7 @@ const rows = computed(() => {
   gap: var(--space-2-5);
   min-width: 0;
   padding: var(--space-2-5) var(--space-3);
-  margin-inline: calc(-1 * var(--space-1-5));
+  margin-inline: calc(-1 * var(--space-3));
   border-radius: var(--radius-lg);
   transition: background-color var(--duration-fast) var(--ease-default);
 }
@@ -286,9 +286,9 @@ const rows = computed(() => {
 }
 
 .hot-services__kind--web {
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
-  border-color: var(--color-primary-100);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-default);
 }
 
 .hot-services__kind--port {
@@ -367,9 +367,9 @@ const rows = computed(() => {
   height: 1.5rem;
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  background: var(--color-danger-soft);
-  border: 1px solid var(--color-danger-border);
-  color: var(--color-danger-text);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-control);
+  color: var(--color-text-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   text-decoration: none;
@@ -378,12 +378,12 @@ const rows = computed(() => {
 }
 
 .hot-services__diagnose:hover {
-  background: color-mix(in srgb, var(--color-danger-soft) 70%, var(--color-danger-border));
+  background: var(--color-bg-hover);
 }
 
 .hot-services__diagnose:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-focus-danger);
+  box-shadow: var(--shadow-focus);
 }
 
 .hot-services__chevron {
@@ -408,7 +408,7 @@ const rows = computed(() => {
   .hot-services__item {
     gap: var(--space-1-5);
     padding: var(--space-2-5) var(--space-2);
-    margin-inline: calc(-1 * var(--space-1));
+    margin-inline: calc(-1 * var(--space-2));
   }
   .hot-services__aside {
     gap: var(--space-1-5);
