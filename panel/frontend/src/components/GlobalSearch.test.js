@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { parse } from '@vue/compiler-sfc'
+import { QueryClient } from '@tanstack/vue-query'
 import GlobalSearch from './GlobalSearch.vue'
 import globalSearchSource from './GlobalSearch.vue?raw'
 import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack'
@@ -1031,5 +1032,37 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     const css = parse(globalSearchSource).descriptor.styles.map((style) => style.content).join('\n')
     expect(css).not.toMatch(/--gradient-atmosphere/)
     expect(css).toMatch(/\.global-search-panel\s*\{[^}]*background:\s*var\(--color-bg-surface-raised\)/)
+  })
+
+  it('syncs fetched alert rules into the shared Vue Query cache under ["alert-rules"] for passive shell telemetry', async () => {
+    const queryClient = new QueryClient()
+    const fetchedRules = [
+      {
+        id: 'alrl_disk',
+        name: 'Disk Almost Full',
+        enabled: true,
+        trigger_type: 'node.disk_high',
+        condition: { threshold_percent: 90, duration_seconds: 300 },
+        scope: { mode: 'all' },
+        severity: 'critical',
+        firing_count: 2
+      }
+    ]
+    mocks.fetchAlertRules.mockResolvedValue(fetchedRules)
+
+    activeWrapper = mount(GlobalSearch, {
+      props: { open: true },
+      attachTo: document.body,
+      global: {
+        provide: { VUE_QUERY_CLIENT: queryClient },
+        stubs: { Teleport: true }
+      }
+    })
+    await activeWrapper.get('input[name="global-search"]').setValue('disk')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    expect(queryClient.getQueryData(['alert-rules'])).toEqual(fetchedRules)
+    queryClient.clear()
   })
 })

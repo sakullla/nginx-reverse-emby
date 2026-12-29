@@ -93,7 +93,7 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
 
   it('displays on-demand monospace resource counts, anomaly badges and panel version from Vue Query cache without a brand subtitle', async () => {
     const queryClient = new QueryClient()
-    queryClient.setQueryData(['system-info'], { version: '1.2.3' })
+    queryClient.setQueryData(['system-info'], { app_version: '1.2.3' })
     queryClient.setQueryData(['dashboard-attention'], {
       services: { total: 42 },
       expiring_certs: { count: 3 }
@@ -102,8 +102,9 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
       counts: { all: 10, online: 8, offline: 2 }
     })
     queryClient.setQueryData(['alert-rules'], [
-      { id: 'r1', firing_count: 2 },
-      { id: 'r2', firing_count: 1 }
+      { id: 'r1', enabled: true, firing_count: 2 },
+      { id: 'r2', enabled: true, firing_count: 1 },
+      { id: 'r3', enabled: false, firing_count: 5 }
     ])
 
     const sidebar = mountSidebar({
@@ -137,10 +138,67 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
       services: { total: 42 },
       expiring_certs: { count: 0 }
     })
-    queryClient.setQueryData(['alert-rules'], [{ id: 'r1', firing_count: 0 }])
+    queryClient.setQueryData(['alert-rules'], [{ id: 'r1', enabled: true, firing_count: 0 }])
     await nextTick()
     expect(sidebar.find('[data-testid="nav-item-badge-certificates"]').exists()).toBe(false)
     expect(sidebar.find('[data-testid="nav-item-badge-notifications"]').exists()).toBe(false)
+    queryClient.clear()
+  })
+
+  it('ignores filtered agent page caches and falls back to unfiltered counts, [' + "'agents'" + '], or [' + "'system-info'" + '] for the global fleet ratio', async () => {
+    const queryClient = new QueryClient()
+    // Seed narrowing-filtered agent pages BEFORE any unfiltered page exists.
+    queryClient.setQueryData(['agents', 'page', { page: 1, q: 'hk' }], {
+      counts: { all: 1, online: 1, offline: 0 }
+    })
+    queryClient.setQueryData(['agents', 'page', { page: 1, tag: 'media' }], {
+      counts: { all: 2, online: 2, offline: 0 }
+    })
+    queryClient.setQueryData(['agents', 'page', { page: 1, mode: 'remote' }], {
+      counts: { all: 3, online: 2, offline: 1 }
+    })
+    queryClient.setQueryData(['agents', 'page', { page: 1, ids: 'a1,a2' }], {
+      counts: { all: 2, online: 1, offline: 1 }
+    })
+    queryClient.setQueryData(['system-info'], {
+      app_version: 'v2.4.0',
+      online_agents: 4,
+      total_agents: 5
+    })
+
+    const sidebar = mountSidebar({
+      global: {
+        provide: { VUE_QUERY_CLIENT: queryClient }
+      }
+    })
+    await nextTick()
+
+    // Filtered subset pages must not override the global fleet ratio from system-info.
+    expect(sidebar.get('[data-testid="sidebar-version"]').text()).toBe('v2.4.0')
+    expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('4/5')
+
+    // Fallback to ['agents'] array takes precedence over ['system-info'] when available.
+    queryClient.setQueryData(['agents'], [
+      { id: 'a1', status: 'online' },
+      { id: 'a2', status: 'online' },
+      { id: 'a3', status: 'offline' }
+    ])
+    await nextTick()
+    expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('2/3')
+
+    // Status-only paged queries (like fleetCountsQueryOptions) carry full fleet counts.
+    queryClient.setQueryData(['agents', 'page', { page: 1, page_size: 6, status: 'offline' }], {
+      counts: { all: 10, online: 7, offline: 3 }
+    })
+    await nextTick()
+    expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('7/10')
+
+    // A newer unfiltered page updates the global ratio even though filtered entries remain cached first.
+    queryClient.setQueryData(['agents', 'page', { page: 1, page_size: 20 }], {
+      counts: { all: 12, online: 11, offline: 1 }
+    })
+    await nextTick()
+    expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('11/12')
     queryClient.clear()
   })
 

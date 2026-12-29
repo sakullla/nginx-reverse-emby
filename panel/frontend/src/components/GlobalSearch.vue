@@ -1242,13 +1242,21 @@ async function loadPlugins({ force = false } = {}) {
   return searchCache.plugins
 }
 
-// Alert rules are a short list: one request, kept for 30s.
+// Alert rules are a short list: one request, kept for 30s and mirrored into the
+// shared Vue Query cache so passive shell telemetry (e.g. Sidebar) can react.
 async function loadAlertRules({ force = false } = {}) {
   if (typeof fetchAlertRules !== 'function') return []
   const now = Date.now()
-  if (!force && alertRulesCache && (now - alertRulesCache.fetchedAt) < CACHE_TTL_MS) return alertRulesCache.rules
+  if (!force && alertRulesCache && (now - alertRulesCache.fetchedAt) < CACHE_TTL_MS) {
+    if (queryClient?.getQueryData?.(['alert-rules']) === undefined) {
+      queryClient?.setQueryData?.(['alert-rules'], alertRulesCache.rules)
+    }
+    return alertRulesCache.rules
+  }
   const rules = await fetchAlertRules()
-  alertRulesCache = { fetchedAt: Date.now(), rules: Array.isArray(rules) ? rules : [] }
+  const list = Array.isArray(rules) ? rules : []
+  alertRulesCache = { fetchedAt: Date.now(), rules: list }
+  queryClient?.setQueryData?.(['alert-rules'], list)
   return alertRulesCache.rules
 }
 

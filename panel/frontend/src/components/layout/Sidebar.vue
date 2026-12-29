@@ -315,6 +315,8 @@ const footerItems = computed(() => buildNavFooter(t))
 
 // Passive telemetry reader: reflects cached query data (version, service/node
 // counts, expiring certs, firing alerts) without issuing extra requests.
+const TELEMETRY_QUERY_ROOTS = new Set(['system-info', 'dashboard-attention', 'agents', 'alert-rules'])
+const ALL_FILTER_VALUES = new Set(['', 'all', '__all__', '*'])
 const cacheTick = ref(0)
 let unsubscribeCache = null
 
@@ -324,16 +326,60 @@ function formatPanelVersion(raw) {
   return /^\d/.test(clean) ? `v${clean}` : clean
 }
 
+function hasNarrowingAgentFilter(params) {
+  if (!params || typeof params !== 'object') return false
+  if (String(params.q ?? '').trim()) return true
+  const mode = String(params.mode ?? '').trim().toLowerCase()
+  if (!ALL_FILTER_VALUES.has(mode)) return true
+  if (String(params.tag ?? '').trim()) return true
+  const ids = Array.isArray(params.ids)
+    ? params.ids.map((id) => String(id ?? '').trim()).filter(Boolean)
+    : String(params.ids ?? '').split(',').map((id) => id.trim()).filter(Boolean)
+  return ids.length > 0
+}
+
+function hasValidCountsAll(counts) {
+  return Boolean(counts && counts.all != null && counts.all !== '' && Number.isFinite(Number(counts.all)))
+}
+
+function readUnfilteredAgentCounts(client) {
+  const queries = client?.getQueryCache?.()?.findAll?.({ queryKey: ['agents', 'page'] })
+  if (Array.isArray(queries)) {
+    let latestCounts = null
+    let latestUpdatedAt = -1
+    for (const query of queries) {
+      if (hasNarrowingAgentFilter(query?.queryKey?.[2])) continue
+      const counts = query?.state?.data?.counts
+      if (!hasValidCountsAll(counts)) continue
+      const updatedAt = Number(query?.state?.dataUpdatedAt) || 0
+      if (!latestCounts || updatedAt >= latestUpdatedAt) {
+        latestCounts = counts
+        latestUpdatedAt = updatedAt
+      }
+    }
+    return latestCounts
+  }
+  const entries = client?.getQueriesData?.({ queryKey: ['agents', 'page'] }) || []
+  for (const [queryKey, data] of entries) {
+    if (hasNarrowingAgentFilter(queryKey?.[2])) continue
+    if (hasValidCountsAll(data?.counts)) {
+      return data.counts
+    }
+  }
+  return null
+}
+
 const panelVersion = computed(() => {
   void cacheTick.value
   const info = queryClient?.getQueryData?.(['system-info'])
-  return formatPanelVersion(info?.version)
+  return formatPanelVersion(info?.app_version || info?.version)
 })
 
 const navBadges = computed(() => {
   void cacheTick.value
   if (!queryClient?.getQueryData) return {}
   const badges = {}
+  const info = queryClient.getQueryData(['system-info'])
   const attention = queryClient.getQueryData(['dashboard-attention'])
 
   const servicesTotal = Number(attention?.services?.total)
@@ -341,14 +387,7 @@ const navBadges = computed(() => {
     badges.services = { text: String(servicesTotal), tone: 'neutral' }
   }
 
-  let nodeCounts = null
-  const agentPages = queryClient.getQueriesData?.({ queryKey: ['agents', 'page'] }) || []
-  for (const [, data] of agentPages) {
-    if (data?.counts && Number(data.counts.all) > 0) {
-      nodeCounts = data.counts
-      break
-    }
-  }
+  const nodeCounts = readUnfilteredAgentCounts(queryClient)
   if (nodeCounts) {
     const online = Math.max(0, Number(nodeCounts.online) || 0)
     const all = Math.max(0, Number(nodeCounts.all) || 0)
@@ -358,6 +397,12 @@ const navBadges = computed(() => {
     if (Array.isArray(agentsList) && agentsList.length > 0) {
       const online = agentsList.filter((a) => a?.status === 'online').length
       badges.nodes = { text: `${online}/${agentsList.length}`, tone: 'neutral' }
+    } else {
+      const totalAgents = Number(info?.total_agents)
+      if (Number.isFinite(totalAgents) && totalAgents > 0) {
+        const onlineAgents = Math.max(0, Number(info?.online_agents) || 0)
+        badges.nodes = { text: `${onlineAgents}/${totalAgents}`, tone: 'neutral' }
+      }
     }
   }
 
@@ -370,6 +415,7 @@ const navBadges = computed(() => {
   let firingAlerts = 0
   if (Array.isArray(alertRules)) {
     for (const rule of alertRules) {
+      if (rule?.enabled === false) continue
       firingAlerts += Math.max(0, Number(rule?.firing_count) || 0)
     }
   } else {
@@ -577,8 +623,16 @@ function openActiveGroups() {
 onMounted(() => {
   refreshActor().catch(() => undefined)
   if (queryClient?.getQueryCache?.()?.subscribe) {
-    unsubscribeCache = queryClient.getQueryCache().subscribe(() => {
-      cacheTick.value += 1
+    unsubscribeCache = queryClient.getQueryCache().subscribe((event) => {
+      if (!event) {
+        cacheTick.value += 1
+        return
+      }
+      if (event.type !== 'updated' && event.type !== 'added' && event.type !== 'removed') return
+      const rootKey = event.query?.queryKey?.[0]
+      if (!rootKey || TELEMETRY_QUERY_ROOTS.has(rootKey)) {
+        cacheTick.value += 1
+      }
     })
   }
 })
