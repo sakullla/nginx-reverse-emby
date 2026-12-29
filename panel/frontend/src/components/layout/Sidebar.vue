@@ -263,7 +263,6 @@ import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import {
   COLLAPSIBLE_GROUP_KEYS,
-  SECURITY_GROUP_KEY,
   buildNavFooter,
   buildNavSections,
   isNavItemActive,
@@ -281,14 +280,14 @@ const { routes: pluginUIRoutes } = usePluginUIRoutes()
 const sections = computed(() => buildNavSections(t, pluginUIRoutes.value || []))
 const footerItems = computed(() => buildNavFooter(t))
 
-// Only advanced networking starts collapsed. Preserve explicit user choices.
-// Legacy/retired group keys (e.g. 'advanced', 'extend') are ignored safely.
+// All streamlined domain sections start expanded. Preserve explicit user choices.
+// Legacy/retired group keys (e.g. 'network', 'security', 'advanced', 'extend') are ignored safely.
 const COLLAPSED_GROUPS_KEY = 'sidebar_collapsed_groups'
 
 function loadCollapsedGroups() {
   try {
     const raw = localStorage.getItem(COLLAPSED_GROUPS_KEY)
-    if (raw === null) return new Set([SECURITY_GROUP_KEY])
+    if (raw === null) return new Set()
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return new Set()
     return new Set(parsed.filter((key) => COLLAPSIBLE_GROUP_KEYS.includes(key)))
@@ -534,6 +533,7 @@ watch([() => route.path, collapsed], async () => {
   border-radius: var(--radius-md);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-primary) 26%, transparent);
   flex-shrink: 0;
 }
 
@@ -591,7 +591,8 @@ watch([() => route.path, collapsed], async () => {
   color: var(--color-sidebar-muted);
   font: inherit;
   font-size: var(--text-xs);
-  font-weight: var(--font-normal);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.015em;
   text-align: left;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-default);
@@ -693,6 +694,7 @@ watch([() => route.path, collapsed], async () => {
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default);
 }
 
@@ -716,6 +718,7 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-item--active:hover,
 .sidebar__nav-icon--active:hover {
   background: var(--color-sidebar-active-bg);
+  box-shadow: var(--shadow-sidebar-active);
   color: var(--color-sidebar-active-text, var(--color-sidebar-strong));
   font-weight: var(--font-semibold);
 }
@@ -727,7 +730,7 @@ watch([() => route.path, collapsed], async () => {
   left: 0;
   top: 0.4375rem;
   bottom: 0.4375rem;
-  width: 2px;
+  width: 2.5px;
   border-radius: 0 var(--radius-full) var(--radius-full) 0;
   background: var(--color-nav-indicator);
 }

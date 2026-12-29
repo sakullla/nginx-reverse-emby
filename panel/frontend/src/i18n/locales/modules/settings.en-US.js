@@ -1,11 +1,12 @@
 // System settings, backup, restore and migration.
 export default {
   settings: {
-    pageDesc: 'Appearance, backup & restore, network egress, alerts, and system info',
+    pageDesc: 'Appearance preferences, backup & restore, Telegram bots, AI & MCP, and system info',
     navGroups: {
-      appearance: 'Appearance & General',
-      operations: 'Network & Operations',
-      integrations: 'Alerts & Integrations'
+      appearance: 'Preferences',
+      operations: 'Data & Backup',
+      integrations: 'Integrations',
+      system: 'System'
     },
     general: {
       themeDesc: 'Light, dark, or follow your system',

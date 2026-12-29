@@ -93,6 +93,10 @@ const routes = [
         meta: { title: '通知中心', titleKey: 'routes.notifications' }
       },
       {
+        path: 'alerts',
+        redirect: (to) => ({ path: '/notifications', query: { ...to.query } })
+      },
+      {
         path: 'plugins',
         name: 'plugins',
         component: () => import('../pages/plugins/PluginsPage.vue'),
@@ -144,7 +148,19 @@ const routes = [
         path: 'settings',
         name: 'settings',
         component: () => import('../pages/SettingsPage.vue'),
-        meta: { title: '设置', titleKey: 'routes.settings' }
+        meta: { title: '设置', titleKey: 'routes.settings' },
+        beforeEnter: (to) => {
+          const rawTab = Array.isArray(to.query?.tab) ? to.query.tab[0] : to.query?.tab
+          if (rawTab === 'alerts') {
+            const { tab: _tab, ...rest } = to.query
+            return { path: '/notifications', query: { ...rest, view: rest.view || 'channels' }, replace: true }
+          }
+          if (rawTab === 'egress') {
+            const { tab: _tab, ...rest } = to.query
+            return { path: '/egress-profiles', query: rest, replace: true }
+          }
+          return true
+        }
       },
       ...(import.meta.env.DEV
         ? [{

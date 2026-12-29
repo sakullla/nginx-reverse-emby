@@ -427,11 +427,15 @@ async function handleLogout() {
   z-index: var(--z-sticky);
   flex-shrink: 0;
   box-sizing: border-box;
-  transition: border-color var(--duration-normal) var(--ease-default);
+  transition:
+    border-color var(--duration-normal) var(--ease-default),
+    background-color var(--duration-normal) var(--ease-default);
 }
 
 .topbar--scrolled {
-  border-bottom-color: var(--color-border-subtle);
+  border-bottom-color: var(--color-border-default);
+  background: color-mix(in srgb, var(--color-bg-chrome) 88%, transparent);
+  backdrop-filter: blur(var(--chrome-blur));
 }
 
 .topbar--compact {
@@ -488,23 +492,28 @@ async function handleLogout() {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: clamp(16rem, 26vw, 21rem);
+  width: clamp(16rem, 26vw, 22rem);
   height: var(--control-height-icon);
-  padding: 0 var(--space-2-5) 0 var(--space-3);
+  padding: 0 var(--space-2) 0 var(--space-3);
   margin-right: var(--space-1-5);
-  border: 0;
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-muted);
   font: inherit;
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default);
 }
 
 .topbar__search:hover {
-  background: var(--color-bg-hover);
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-surface-raised);
+  box-shadow: var(--shadow-sm);
   color: var(--color-text-primary);
 }
 
@@ -525,16 +534,16 @@ async function handleLogout() {
 }
 
 .topbar__search-kbd {
-  padding: 0 var(--space-1);
-  border: 0;
-  background: transparent;
-  color: var(--color-text-muted);
+  padding: 2px var(--space-1-5);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
   font-family: var(--font-sans);
-  font-size: var(--text-xs);
+  font-size: 0.6875rem;
   font-weight: var(--font-medium);
   line-height: 1.25;
   white-space: nowrap;
-  opacity: 0.78;
 }
 
 .topbar__icon-btn {

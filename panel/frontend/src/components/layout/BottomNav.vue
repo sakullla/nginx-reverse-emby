@@ -253,8 +253,9 @@ onMounted(() => {
   height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
   padding: 0 var(--space-2) env(safe-area-inset-bottom, 0);
   padding-inline: max(var(--space-2), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
-  background: var(--color-bg-chrome);
-  border-top: 1px solid var(--color-border-subtle);
+  background: color-mix(in srgb, var(--color-bg-surface) 92%, transparent);
+  backdrop-filter: blur(var(--chrome-blur));
+  border-top: 1px solid var(--color-border-default);
   z-index: var(--z-fixed);
   box-sizing: border-box;
 }
@@ -320,6 +321,7 @@ onMounted(() => {
 }
 
 .nav-item.active .nav-item__icon {
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
 }
 
@@ -332,7 +334,7 @@ onMounted(() => {
   }
 
   .nav-item__icon {
-    width: 1.5rem;
+    width: 2rem;
   }
 }
 
@@ -488,6 +490,7 @@ onMounted(() => {
 .more-sheet__item--active,
 .more-sheet__item--active:hover {
   background: var(--color-sidebar-active-bg);
+  box-shadow: var(--shadow-sidebar-active);
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
 }

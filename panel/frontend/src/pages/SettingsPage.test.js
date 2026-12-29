@@ -70,7 +70,9 @@ function createTestRouter() {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/settings', name: 'settings', component: { template: '<div />' } }
+      { path: '/settings', name: 'settings', component: { template: '<div />' } },
+      { path: '/notifications', name: 'notifications', component: { template: '<div />' } },
+      { path: '/egress-profiles', name: 'egress-profiles', component: { template: '<div />' } }
     ]
   })
 }
@@ -86,9 +88,8 @@ async function mountSettingsPage(initialPath = '/settings') {
       stubs: {
         SettingsGeneral: { template: '<div data-testid="panel-preferences">preferences</div>' },
         SettingsDataMgmt: { template: '<div data-testid="panel-backup">backup</div>' },
-        SettingsNetworkEgress: { template: '<div data-testid="panel-egress">egress</div>' },
-        SettingsAlerts: { template: '<div data-testid="panel-alerts">alerts</div>' },
         SettingsTelegram: { template: '<div data-testid="panel-telegram">telegram</div>' },
+        SettingsMCP: { template: '<div data-testid="panel-mcp">mcp</div>' },
         SettingsAbout: { template: '<div data-testid="panel-about">about</div>' }
       }
     }
@@ -118,17 +119,19 @@ describe('SettingsPage', () => {
     setLocale('zh-CN', { persist: false })
   })
 
-  it('defaults to preferences tab and renders all nav buttons with type="button"', async () => {
+  it('defaults to preferences tab and renders 5 streamlined system settings nav buttons with type="button"', async () => {
     const { wrapper } = await mountSettingsPage('/settings')
 
     expect(wrapper.find('[data-testid="panel-preferences"]').exists()).toBe(true)
     const navButtons = wrapper.findAll('.settings-nav__item')
-    expect(navButtons).toHaveLength(7)
+    expect(navButtons).toHaveLength(5)
     for (const btn of navButtons) {
       expect(btn.attributes('type')).toBe('button')
     }
     expect(navButtons[0].classes()).toContain('active')
     expect(navButtons[0].attributes('aria-current')).toBe('page')
+    expect(wrapper.find('[data-testid="settings-nav-alerts"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="settings-nav-egress"]').exists()).toBe(false)
   })
 
   it('renders categorized section navigation with Phosphor icons and switches the content column', async () => {
@@ -136,36 +139,42 @@ describe('SettingsPage', () => {
 
     const nav = wrapper.get('nav.settings-nav')
     expect(nav.attributes('aria-label')).toBe('设置')
-    expect(nav.find('[data-testid="settings-nav-group-appearance"]').text()).toContain('外观与常规')
-    expect(nav.find('[data-testid="settings-nav-group-operations"]').text()).toContain('网络与运维')
-    expect(nav.find('[data-testid="settings-nav-group-integrations"]').text()).toContain('告警与集成')
+    expect(nav.find('[data-testid="settings-nav-group-appearance"]').text()).toContain('外观与偏好')
+    expect(nav.find('[data-testid="settings-nav-group-operations"]').text()).toContain('数据与备份')
+    expect(nav.find('[data-testid="settings-nav-group-integrations"]').text()).toContain('集成与接口')
+    expect(nav.find('[data-testid="settings-nav-group-system"]').text()).toContain('系统信息')
     const items = nav.findAll('.settings-nav__item')
     expect(items.map((item) => item.attributes('data-testid'))).toEqual([
       'settings-nav-preferences',
-      'settings-nav-about',
       'settings-nav-backup',
-      'settings-nav-egress',
-      'settings-nav-alerts',
       'settings-nav-telegram',
-      'settings-nav-mcp'
+      'settings-nav-mcp',
+      'settings-nav-about'
     ])
     for (const item of items) {
-      expect(item.find('[class*="i-ph-"]').exists()).toBe(false)
+      expect(item.find('[class*="i-ph-"]').exists()).toBe(true)
       expect(item.text()).not.toBe('')
     }
     expect(wrapper.get('.settings-content').attributes('data-settings-tab')).toBe('backup')
     expect(wrapper.get('[data-testid="settings-nav-backup"]').attributes('aria-current')).toBe('page')
   })
 
-  it('initializes activeTab from route.query.tab including alerts and falls back on unknown values', async () => {
-    const { wrapper } = await mountSettingsPage('/settings?tab=egress')
-    expect(wrapper.find('[data-testid="panel-egress"]').exists()).toBe(true)
+  it('redirects legacy ?tab=alerts and ?tab=egress smoothly and falls back on unknown values', async () => {
+    const { router: egressRouter } = await mountSettingsPage('/settings?tab=egress&agentId=edge-1')
+    await flushPromises()
+    expect(egressRouter.currentRoute.value.path).toBe('/egress-profiles')
+    expect(egressRouter.currentRoute.value.query).toEqual({ agentId: 'edge-1' })
 
-    const { wrapper: alertsWrapper } = await mountSettingsPage('/settings?tab=alerts')
-    expect(alertsWrapper.find('[data-testid="panel-alerts"]').exists()).toBe(true)
+    const { router: alertsRouter } = await mountSettingsPage('/settings?tab=alerts&service_id=7')
+    await flushPromises()
+    expect(alertsRouter.currentRoute.value.path).toBe('/notifications')
+    expect(alertsRouter.currentRoute.value.query).toEqual({ view: 'channels', service_id: '7' })
 
     const { wrapper: tgWrapper } = await mountSettingsPage('/settings?tab=telegram')
     expect(tgWrapper.find('[data-testid="panel-telegram"]').exists()).toBe(true)
+
+    const { wrapper: mcpWrapper } = await mountSettingsPage('/settings?tab=mcp')
+    expect(mcpWrapper.find('[data-testid="panel-mcp"]').exists()).toBe(true)
 
     const { wrapper: fallbackWrapper } = await mountSettingsPage('/settings?tab=unknown')
     expect(fallbackWrapper.find('[data-testid="panel-preferences"]').exists()).toBe(true)
@@ -174,12 +183,12 @@ describe('SettingsPage', () => {
   it('syncs activeTab bidirectionally with route.query.tab', async () => {
     const { wrapper, router } = await mountSettingsPage('/settings')
 
-    const alertsBtn = wrapper.findAll('.settings-nav__item').find((btn) => btn.text().includes('告警通知'))
-    await alertsBtn.trigger('click')
+    const telegramBtn = wrapper.findAll('.settings-nav__item').find((btn) => btn.text().includes('Telegram'))
+    await telegramBtn.trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="panel-alerts"]').exists()).toBe(true)
-    expect(router.currentRoute.value.query.tab).toBe('alerts')
+    expect(wrapper.find('[data-testid="panel-telegram"]').exists()).toBe(true)
+    expect(router.currentRoute.value.query.tab).toBe('telegram')
 
     await router.push('/settings?tab=about')
     await flushPromises()
@@ -810,9 +819,10 @@ describe('SettingsPage', () => {
     const { wrapper } = await mountSettingsPage('/settings')
 
     expect(wrapper.text()).toContain('System Settings')
-    expect(wrapper.text()).toContain('Appearance & General')
-    expect(wrapper.text()).toContain('Network & Operations')
-    expect(wrapper.text()).toContain('Alerts & Integrations')
+    expect(wrapper.text()).toContain('Preferences')
+    expect(wrapper.text()).toContain('Data & Backup')
+    expect(wrapper.text()).toContain('Integrations')
+    expect(wrapper.text()).toContain('System')
     expect(wrapper.text()).toContain('Backup & Restore')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

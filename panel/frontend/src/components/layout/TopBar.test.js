@@ -128,19 +128,16 @@ describe('TopBar location', () => {
   it('renders the primary title segment under its domain section for nested titles', () => {
     setRoute({ name: 'certs', path: '/certs', meta: { title: '证书中心 · 公网证书', titleKey: 'routes.certs' } })
     const wrapper = mountTopBar()
-    expect(wrapper.get('.topbar__crumb--muted').text()).toBe('接入管理')
+    expect(wrapper.get('.topbar__crumb--muted').text()).toBe('基础设施')
     expect(wrapper.find('[aria-current="page"]').text()).toBe('证书中心')
   })
 
   it.each([
-    ['agents', '/agents', 'routes.agents', '接入管理', '节点管理'],
-    ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '高级网络', 'Relay 监听器'],
-    ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '高级网络', '出口 Profile'],
-    ['pki', '/pki', 'routes.pki', '高级网络', '内部 PKI'],
-    ['logs', '/logs', 'routes.logs', '运维观测', '日志中心'],
-    ['notifications', '/notifications', 'routes.notifications', '运维观测', '通知中心'],
-    ['plugins', '/plugins', 'routes.plugins', '插件', '已安装插件'],
-    ['plugin-marketplace', '/plugins/marketplace', 'routes.pluginMarketplace', '插件', '插件市场'],
+    ['agents', '/agents', 'routes.agents', '基础设施', '节点管理'],
+    ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '基础设施', 'Relay 监听器'],
+    ['logs', '/logs', 'routes.logs', '观测与告警', '日志中心'],
+    ['notifications', '/notifications', 'routes.notifications', '观测与告警', '通知中心'],
+    ['plugins', '/plugins', 'routes.plugins', '扩展生态', '已安装插件'],
   ])('shows the parent domain section as an unlinked crumb for %s', (name, path, titleKey, section, title) => {
     setRoute({ name, path, meta: { title, titleKey } })
     const wrapper = mountTopBar()
@@ -162,9 +159,12 @@ describe('TopBar location', () => {
 
   it.each([
     ['service-detail', '/services/12', 'routes.serviceDetail', '服务详情', '服务', null],
-    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '接入管理'],
-    ['plugin-detail', '/plugins/waf', 'routes.pluginDetail', '插件详情', '已安装', '插件'],
-    ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件市场', '插件'],
+    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '基础设施'],
+    ['pki', '/pki', 'routes.pki', '内部 PKI', '证书中心', '基础设施'],
+    ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '出口 Profile', '网络与中继', '基础设施'],
+    ['plugin-detail', '/plugins/waf', 'routes.pluginDetail', '插件详情', '插件中心', '扩展生态'],
+    ['plugin-marketplace', '/plugins/marketplace', 'routes.pluginMarketplace', '插件市场', '插件中心', '扩展生态'],
+    ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件中心', '扩展生态'],
   ])('announces the parent list of the sub-page %s (with group ancestor when grouped)', (name, path, titleKey, title, section, group) => {
     setRoute({ name, path, meta: { title, titleKey } })
     const wrapper = mountTopBar()

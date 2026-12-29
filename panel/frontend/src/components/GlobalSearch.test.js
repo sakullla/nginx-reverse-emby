@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import GlobalSearch from './GlobalSearch.vue'
 import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack'
-import { setLocale } from '../i18n'
+import { locale, setLocale } from '../i18n'
+import { ThemeProvider } from '../context/ThemeContext'
 import { collectLeakedChinese } from '../test/zeroLeak'
+import { defineComponent, h } from 'vue'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -280,7 +282,7 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
     expect(mocks.push).toHaveBeenCalledWith(to)
   })
 
-  it('provides service-center quick-nav links without legacy HTTP/L4 rule entries', async () => {
+  it('provides unified-center quick-nav links without legacy HTTP/L4 rule entries', async () => {
     const wrapper = mountSearch()
     const input = wrapper.get('input[name="global-search"]')
     expect(input.attributes('aria-expanded')).toBe('true')
@@ -289,10 +291,13 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
     const navItems = wrapper.findAll('.result-item--quick-nav')
     expect(navItems.length).toBe(14)
     expect(wrapper.text()).toContain('概览')
+    expect(wrapper.text()).toContain('证书中心')
+    expect(wrapper.text()).toContain('网络与中继')
+    expect(wrapper.text()).toContain('插件中心')
     expect(wrapper.text()).toContain('插件仓库')
     expect(wrapper.text()).toContain('服务列表')
     expect(wrapper.text()).toContain('发布新服务')
-    expect(wrapper.text()).toContain('通知中心')
+    expect(wrapper.text()).toContain('告警中心')
     expect(wrapper.text()).toContain('日志中心')
     expect(wrapper.text()).not.toContain('HTTP 规则')
     expect(wrapper.text()).not.toContain('L4 规则')
@@ -303,7 +308,7 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
 
     mocks.push.mockReset()
-    const notifNav = navItems.find((item) => item.text().includes('通知中心'))
+    const notifNav = navItems.find((item) => item.text().includes('告警中心'))
     expect(notifNav).toBeTruthy()
     await notifNav.trigger('click')
     expect(mocks.push).toHaveBeenCalledWith('/notifications')
@@ -318,7 +323,10 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
     await flushPromises()
 
     expect(wrapper.text()).toContain('Quick Navigation')
-    expect(wrapper.text()).toContain('Notifications')
+    expect(wrapper.text()).toContain('Alert Center')
+    expect(wrapper.text()).toContain('Certificate Center')
+    expect(wrapper.text()).toContain('Network & Relay')
+    expect(wrapper.text()).toContain('Plugin Center')
     expect(wrapper.text()).toContain('Log Center')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
@@ -450,11 +458,18 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(mocks.push).toHaveBeenCalledWith('/logs')
   })
 
-  it.each([['node', 'agents'], ['cert', 'certs']])('opens %s creation from its quick action without encoding it in history', async (id, page) => {
+  it('opens node creation from its quick action and cert creation from command search without encoding it in history', async () => {
     const wrapper = mountSearch()
-    await wrapper.get(`[data-testid="gs-quick-action-${id}"]`).trigger('click')
-    expect(wrapper.emitted('create-resource')).toEqual([[page]])
+    await wrapper.get('[data-testid="gs-quick-action-node"]').trigger('click')
+    expect(wrapper.emitted('create-resource')).toEqual([['agents']])
     expect(wrapper.emitted('update:open')).toEqual([[false]])
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ open: true })
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('> 签发 SSL 证书')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('create-resource')).toEqual([['agents'], ['certs']])
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
@@ -733,30 +748,79 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 
-  it('shows curated Quick Actions in the initial state and opens the Beginner Guide cleanly', async () => {
+  it('shows curated system Quick Actions (publish, alertRule, node, toggleTheme, toggleLocale, guide) and executes them cleanly', async () => {
     setLocale('en-US', { persist: false })
+    localStorage.setItem('theme', 'light')
     const helpBtn = document.createElement('button')
     helpBtn.dataset.testid = 'help-entry-btn'
     const helpClickSpy = vi.fn()
     helpBtn.addEventListener('click', helpClickSpy)
     document.body.appendChild(helpBtn)
 
-    const wrapper = mountSearch()
+    const openState = ref(true)
+    const openHelpSpy = vi.fn()
+    activeWrapper = mount(defineComponent({
+      setup: () => () => h(ThemeProvider, null, {
+        default: () => h(GlobalSearch, {
+          open: openState.value,
+          'onUpdate:open': (val) => { openState.value = val },
+          'onOpen-help': openHelpSpy
+        })
+      })
+    }), {
+      attachTo: document.body,
+      global: { stubs: { Teleport: true } }
+    })
     await flushPromises()
 
-    const qa = wrapper.get('[data-testid="global-search-quick-actions"]')
-    for (const id of ['media', 'web', 'port', 'node', 'cert', 'guide']) {
-      expect(qa.find(`[data-testid="gs-quick-action-${id}"]`).exists()).toBe(true)
+    const qa = () => activeWrapper.get('[data-testid="global-search-quick-actions"]')
+    for (const id of ['publish', 'alertRule', 'node', 'toggleTheme', 'toggleLocale', 'guide']) {
+      expect(qa().find(`[data-testid="gs-quick-action-${id}"]`).exists()).toBe(true)
     }
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    expect(collectLeakedChinese(activeWrapper.element)).toEqual([])
 
-    await qa.get('[data-testid="gs-quick-action-media"]').trigger('click')
-    expect(mocks.push).toHaveBeenCalledWith('/services/new?kind=web&template=webEmby')
+    await qa().get('[data-testid="gs-quick-action-publish"]').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/services/new')
+
+    openState.value = true
+    await flushPromises()
+    await qa().get('[data-testid="gs-quick-action-alertRule"]').trigger('click')
+    expect(mocks.push).toHaveBeenLastCalledWith('/notifications?view=rules&create=1')
+
+    openState.value = true
+    await flushPromises()
+    await qa().get('[data-testid="gs-quick-action-toggleTheme"]').trigger('click')
+    await flushPromises()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('theme')).toBe('dark')
+
+    openState.value = true
+    await flushPromises()
+    await qa().get('[data-testid="gs-quick-action-toggleLocale"]').trigger('click')
+    await flushPromises()
+    expect(locale.value).toBe('zh-CN')
+
+    openState.value = true
+    await flushPromises()
+    await qa().get('[data-testid="gs-quick-action-guide"]').trigger('click')
+    await flushPromises()
+    expect(openHelpSpy).toHaveBeenCalledTimes(1)
+    expect(helpClickSpy).toHaveBeenCalledTimes(1)
+    localStorage.removeItem('theme')
+  })
+
+  it('finds and executes system commands via > command mode (alertRule, theme, language)', async () => {
+    const wrapper = mountSearch()
+    const input = wrapper.get('input[name="global-search"]')
+
+    await input.setValue('> 报警规则')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith('/notifications?view=rules&create=1')
 
     await wrapper.setProps({ open: true })
-    await wrapper.get('[data-testid="gs-quick-action-guide"]').trigger('click')
+    await wrapper.get('input[name="global-search"]').setValue('> 语言')
+    await wrapper.get('input[name="global-search"]').trigger('keydown', { key: 'Enter' })
     await flushPromises()
-    expect(wrapper.emitted('open-help')).toHaveLength(1)
-    expect(helpClickSpy).toHaveBeenCalledTimes(1)
+    expect(locale.value).toBe('en-US')
   })
 })

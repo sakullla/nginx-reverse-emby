@@ -2,21 +2,19 @@
 // its "More" drawer) and the TopBar breadcrumb all read this file, so a route
 // gets its entry, active state and breadcrumb hierarchy in one place.
 //
-// Domain-based flat hierarchy (Linear / Cloudflare style, no 3-level nesting):
-//   primary    – core entrypoints always on top: Overview, Services
-//   network    – public access: Nodes, Public Certificates
-//   security   – advanced network: Relay Listeners, Egress Profiles, Internal PKI
-//   observe    – Observability: Logs, Notifications
-//   plugins    – Plugin management: Installed, Marketplace
-//   pluginApps – Dedicated section for declared external plugin UI pages
-//                (shown only when at least one plugin exposes a UI page)
-//   footer     – Settings (the sidebar adds the collapse button next to it)
+// Streamlined domain-based flat hierarchy (v5 unified centers):
+//   primary        – Core workspace: Overview, Services
+//   infrastructure – Nodes, Certificate Center (/certs + /pki), Network & Relay (/relay-listeners + /egress-profiles)
+//   observe        – Alert Center (/notifications), Log Center (/logs)
+//   plugins        – Plugin Center (/plugins + marketplace + repositories)
+//   pluginApps     – Dedicated section for declared external plugin UI pages
+//                    (shown only when at least one plugin exposes a UI page)
+//   footer         – System Settings (the sidebar adds the collapse button next to it)
 //
 // `icon` values are names resolved by NavIcon.vue (Phosphor icons).
 
 export const PRIMARY_GROUP_KEY = 'primary'
-export const NETWORK_GROUP_KEY = 'network'
-export const SECURITY_GROUP_KEY = 'security'
+export const INFRASTRUCTURE_GROUP_KEY = 'infrastructure'
 export const OBSERVE_GROUP_KEY = 'observe'
 export const PLUGINS_GROUP_KEY = 'plugins'
 export const PLUGIN_APPS_GROUP_KEY = 'pluginApps'
@@ -46,71 +44,45 @@ const ITEMS = {
     routeName: 'agents',
     match: ['agents', 'agent-detail']
   },
-  relayListeners: {
-    key: 'relayListeners',
-    labelKey: 'shell.nav.relayListeners',
-    to: '/relay-listeners',
-    icon: 'relay',
-    routeName: 'relay-listeners',
-    match: ['relay-listeners']
-  },
   certificates: {
     key: 'certificates',
-    labelKey: 'shell.nav.publicCertificates',
+    labelKey: 'shell.nav.certCenter',
     to: '/certs',
     icon: 'certificates',
     routeName: 'certs',
-    match: ['certs']
+    match: ['certs', 'pki']
   },
-  pki: {
-    key: 'pki',
-    labelKey: 'shell.nav.pki',
-    to: '/pki',
-    icon: 'pki',
-    routeName: 'pki',
-    match: ['pki']
-  },
-  logs: {
-    key: 'logs',
-    labelKey: 'shell.nav.logs',
-    to: '/logs',
-    icon: 'logs',
-    routeName: 'logs',
-    match: ['logs']
+  network: {
+    key: 'network',
+    labelKey: 'shell.nav.networkRelay',
+    to: '/relay-listeners',
+    icon: 'relay',
+    routeName: 'relay-listeners',
+    match: ['relay-listeners', 'egress-profiles']
   },
   notifications: {
     key: 'notifications',
-    labelKey: 'shell.nav.notifications',
+    labelKey: 'shell.nav.alertCenter',
     to: '/notifications',
     icon: 'notifications',
     routeName: 'notifications',
     match: ['notifications']
   },
+  logs: {
+    key: 'logs',
+    labelKey: 'shell.nav.logCenter',
+    to: '/logs',
+    icon: 'logs',
+    routeName: 'logs',
+    match: ['logs']
+  },
   plugins: {
     key: 'plugins',
-    labelKey: 'shell.nav.pluginsInstalled',
-    titleKey: 'nav.installedPluginsTitle',
+    labelKey: 'shell.nav.pluginCenter',
     to: '/plugins',
     icon: 'plugins',
     routeName: 'plugins',
-    match: ['plugins', 'plugin-detail']
-  },
-  marketplace: {
-    key: 'marketplace',
-    labelKey: 'shell.nav.marketplace',
-    titleKey: 'nav.marketplaceTitle',
-    to: '/plugins/marketplace',
-    icon: 'marketplace',
-    routeName: 'plugin-marketplace',
-    match: ['plugin-marketplace', 'plugin-marketplace-detail', 'plugin-repositories']
-  },
-  egress: {
-    key: 'egress',
-    labelKey: 'shell.nav.egressProfiles',
-    to: '/egress-profiles',
-    icon: 'egress',
-    routeName: 'egress-profiles',
-    match: ['egress-profiles']
+    match: ['plugins', 'plugin-detail', 'plugin-marketplace', 'plugin-marketplace-detail', 'plugin-repositories']
   },
   settings: {
     key: 'settings',
@@ -128,32 +100,25 @@ export const NAV_SECTIONS = Object.freeze([
     items: [ITEMS.overview, ITEMS.services]
   },
   {
-    key: NETWORK_GROUP_KEY,
-    labelKey: 'shell.nav.network',
+    key: INFRASTRUCTURE_GROUP_KEY,
+    labelKey: 'shell.nav.infrastructure',
     collapsible: true,
     icon: 'nodes',
-    items: [ITEMS.nodes, ITEMS.certificates]
+    items: [ITEMS.nodes, ITEMS.certificates, ITEMS.network]
   },
   {
     key: OBSERVE_GROUP_KEY,
     labelKey: 'shell.nav.observe',
     collapsible: true,
     icon: 'logs',
-    items: [ITEMS.logs, ITEMS.notifications]
+    items: [ITEMS.notifications, ITEMS.logs]
   },
   {
     key: PLUGINS_GROUP_KEY,
     labelKey: 'shell.nav.plugins',
     collapsible: true,
     icon: 'plugins',
-    items: [ITEMS.plugins, ITEMS.marketplace]
-  },
-  {
-    key: SECURITY_GROUP_KEY,
-    labelKey: 'shell.nav.security',
-    collapsible: true,
-    icon: 'advanced',
-    items: [ITEMS.relayListeners, ITEMS.egress, ITEMS.pki]
+    items: [ITEMS.plugins]
   }
 ])
 

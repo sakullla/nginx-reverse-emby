@@ -146,8 +146,8 @@
                     <span :class="action.icon"></span>
                   </span>
                   <span class="gs-quick-action__text">
-                    <strong class="gs-quick-action__label">{{ t(`globalSearch.quickActions.${action.id}`) }}</strong>
-                    <span class="gs-quick-action__desc">{{ t(`globalSearch.quickActions.${action.id}Desc`) }}</span>
+                    <strong class="gs-quick-action__label">{{ action.label }}</strong>
+                    <span class="gs-quick-action__desc">{{ action.desc }}</span>
                   </span>
                 </button>
               </div>
@@ -365,6 +365,7 @@ import { safeChangeText } from './service/editor/serviceDiff'
 import * as api from '../api'
 import { fetchPlugins } from '../api/plugins'
 import { useI18n } from '../i18n'
+import { useOptionalTheme } from '../context/ThemeContext'
 import { normalizePluginAppItems } from './layout/navigation'
 import NavIcon from './layout/NavIcon.vue'
 
@@ -440,23 +441,89 @@ const emit = defineEmits(['update:open', 'select', 'open-help', 'create-resource
 const router = useRouter()
 const touchLayout = useMediaQuery('(max-width: 640px), (pointer: coarse)')
 const viewport = useOverlayViewport(() => props.open)
-const { t } = useI18n()
+const { locale, toggleLocale, t } = useI18n()
+const themeContext = useOptionalTheme()
 const { depth, register, unregister, isTopModal } = useModalStack('global-search')
 const queryClient = inject('VUE_QUERY_CLIENT', null)
 const pluginAppItems = ref([])
 const recentSearches = ref(readRecentSearches())
 
-const quickActions = [
-  { id: 'media', icon: 'i-ph-film-strip', accent: true, to: '/services/new?kind=web&template=webEmby' },
-  { id: 'web', icon: 'i-ph-globe', accent: false, to: '/services/new?kind=web' },
-  { id: 'port', icon: 'i-ph-arrows-left-right', accent: false, to: '/services/new?kind=port' },
-  { id: 'node', icon: 'i-ph-hard-drives', accent: false, create: 'agents' },
-  { id: 'cert', icon: 'i-ph-shield-check', accent: false, create: 'certs' },
-  { id: 'guide', icon: 'i-ph-book-bookmark', accent: false, action: 'help' }
-]
+const isDarkTheme = computed(() => {
+  if (themeContext?.resolvedScheme?.value) return themeContext.resolvedScheme.value === 'dark'
+  return typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark'
+})
+
+function toggleThemeMode() {
+  const next = isDarkTheme.value ? 'light' : 'dark'
+  if (themeContext?.setTheme) {
+    themeContext.setTheme(next)
+  } else if (typeof document !== 'undefined') {
+    document.documentElement.dataset.theme = next
+    try {
+      localStorage.setItem('theme', next)
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+}
+
+const quickActions = computed(() => [
+  {
+    id: 'publish',
+    icon: 'i-ph-plus-circle',
+    accent: true,
+    label: t('globalSearch.quickActions.publish'),
+    desc: t('globalSearch.quickActions.publishDesc'),
+    to: '/services/new'
+  },
+  {
+    id: 'alertRule',
+    icon: 'i-ph-bell-ringing',
+    accent: false,
+    label: t('globalSearch.quickActions.alertRule'),
+    desc: t('globalSearch.quickActions.alertRuleDesc'),
+    to: '/notifications?view=rules&create=1'
+  },
+  {
+    id: 'node',
+    icon: 'i-ph-hard-drives',
+    accent: false,
+    label: t('globalSearch.quickActions.enrollNode'),
+    desc: t('globalSearch.quickActions.enrollNodeDesc'),
+    create: 'agents'
+  },
+  {
+    id: 'toggleTheme',
+    icon: isDarkTheme.value ? 'i-ph-sun' : 'i-ph-moon',
+    accent: false,
+    label: t('globalSearch.quickActions.toggleTheme'),
+    desc: t(isDarkTheme.value ? 'globalSearch.quickActions.toggleThemeToLight' : 'globalSearch.quickActions.toggleThemeToDark'),
+    action: 'toggle-theme'
+  },
+  {
+    id: 'toggleLocale',
+    icon: 'i-ph-translate',
+    accent: false,
+    label: t('globalSearch.quickActions.toggleLocale'),
+    desc: t(locale.value === 'en-US' ? 'globalSearch.quickActions.toggleLocaleToZh' : 'globalSearch.quickActions.toggleLocaleToEn'),
+    action: 'toggle-locale'
+  },
+  {
+    id: 'guide',
+    icon: 'i-ph-book-bookmark',
+    accent: false,
+    label: t('globalSearch.quickActions.guide'),
+    desc: t('globalSearch.quickActions.guideDesc'),
+    action: 'help'
+  }
+])
 
 const navIcons = {
+  publish: 'create',
   'service-create': 'create',
+  alertRule: 'alertRule',
+  toggleTheme: 'theme',
+  toggleLocale: 'language',
   'plugin-repositories': 'plugins',
   'relay-listeners': 'relay',
   'egress-profiles': 'egress',
@@ -474,27 +541,30 @@ const quickNavItems = computed(() => [
   { id: 'services', label: t('globalSearch.quickNav.services'), description: t('globalSearch.quickNav.servicesDesc'), to: '/services' },
   { id: 'service-create', label: t('globalSearch.quickNav.serviceCreate'), description: t('globalSearch.quickNav.serviceCreateDesc'), to: '/services/new' },
   { id: 'agents', label: t('globalSearch.quickNav.agents'), description: t('globalSearch.quickNav.agentsDesc'), to: '/agents' },
-  { id: 'certs', label: t('globalSearch.quickNav.certs'), description: t('globalSearch.quickNav.certsDesc'), to: '/certs' },
+  { id: 'certs', label: t('globalSearch.quickNav.certCenter'), description: t('globalSearch.quickNav.certCenterDesc'), to: '/certs' },
+  { id: 'pki', label: t('globalSearch.quickNav.pki'), description: t('globalSearch.quickNav.pkiDesc'), to: '/pki' },
+  { id: 'relay-listeners', label: t('globalSearch.quickNav.networkRelay'), description: t('globalSearch.quickNav.networkRelayDesc'), to: '/relay-listeners' },
+  { id: 'egress-profiles', label: t('globalSearch.quickNav.egressProfiles'), description: t('globalSearch.quickNav.egressProfilesDesc'), to: '/egress-profiles' },
+  { id: 'notifications', label: t('globalSearch.quickNav.alertCenter'), description: t('globalSearch.quickNav.alertCenterDesc'), to: '/notifications' },
   { id: 'logs', label: t('globalSearch.quickNav.logs'), description: t('globalSearch.quickNav.logsDesc'), to: '/logs' },
-  { id: 'notifications', label: t('globalSearch.quickNav.notifications'), description: t('globalSearch.quickNav.notificationsDesc'), to: '/notifications' },
-  { id: 'plugins', label: t('globalSearch.quickNav.plugins'), description: t('globalSearch.quickNav.pluginsDesc'), to: '/plugins' },
+  { id: 'plugins', label: t('globalSearch.quickNav.pluginCenter'), description: t('globalSearch.quickNav.pluginCenterDesc'), to: '/plugins' },
   { id: 'marketplace', label: t('globalSearch.quickNav.marketplace'), description: t('globalSearch.quickNav.marketplaceDesc'), to: '/plugins/marketplace' },
   { id: 'plugin-repositories', label: t('globalSearch.quickNav.pluginRepositories'), description: t('globalSearch.quickNav.pluginRepositoriesDesc'), to: '/plugins/repositories' },
-  { id: 'relay-listeners', label: t('globalSearch.quickNav.relayListeners'), description: t('globalSearch.quickNav.relayListenersDesc'), to: '/relay-listeners' },
-  { id: 'egress-profiles', label: t('globalSearch.quickNav.egressProfiles'), description: t('globalSearch.quickNav.egressProfilesDesc'), to: '/egress-profiles' },
-  { id: 'pki', label: t('globalSearch.quickNav.pki'), description: t('globalSearch.quickNav.pkiDesc'), to: '/pki' },
-  { id: 'settings', label: t('globalSearch.quickNav.settings'), description: t('globalSearch.quickNav.settingsDesc'), to: '/settings' }
+  { id: 'settings', label: t('globalSearch.quickNav.systemSettings'), description: t('globalSearch.quickNav.systemSettingsDesc'), to: '/settings' }
 ])
 
 // Keep command matches local and place them after existing resources so a
 // search for an app can still open the installed service with Enter.
 const taskShortcuts = [
-  ['web', '/services/new?kind=web', 'website https 域名'],
+  ['web', '/services/new?kind=web', 'website https 域名 发布'],
   ['media', '/services/new?kind=web&template=webEmby', 'emby jellyfin 影音库'],
   ['port', '/services/new?kind=port', 'tcp udp port forwarding 端口转发'],
   ['game', '/services/new?kind=port&template=portGameTcp', 'game minecraft 游戏'],
   ['proxy', '/services/new?kind=port&template=portProxy', 'socks proxy 代理'],
+  ['alertRule', '/notifications?view=rules&create=1', 'alert rule alarm 报警 告警 规则 阈值'],
   ['attention', '/services?status=attention', 'troubleshoot unavailable error 打不开 异常 排查'],
+  ['toggleTheme', null, 'theme dark light mode 主题 深色 浅色 暗黑 明亮 切换', 'toggle-theme'],
+  ['toggleLocale', null, 'language locale chinese english 语言 中文 英文 切换', 'toggle-locale'],
   ['guide', null, 'help guide glossary beginner 新手 指南 帮助 术语 词典', 'help']
 ]
 
@@ -504,11 +574,20 @@ function navigationMatches(q, commandsOnly = false) {
     label: t(`globalSearch.quickNav.${id}`),
     description: t(`globalSearch.quickNav.${id}Desc`)
   }))
-  const creation = quickActions.filter((item) => item.create).map((item) => ({
-    ...item,
-    label: t(`globalSearch.quickActions.${item.id}`),
-    description: t(`globalSearch.quickActions.${item.id}Desc`)
-  }))
+  const creation = [
+    {
+      id: 'node',
+      create: 'agents',
+      label: t('globalSearch.quickActions.enrollNode'),
+      description: t('globalSearch.quickActions.enrollNodeDesc')
+    },
+    {
+      id: 'cert',
+      create: 'certs',
+      label: t('globalSearch.quickActions.cert'),
+      description: t('globalSearch.quickActions.certDesc')
+    }
+  ]
   const commands = [...tasks, ...creation, ...quickNavItems.value]
   return commands
     .filter((nav) => nav.label.toLowerCase().includes(q) || nav.keywords?.includes(q)
@@ -1123,6 +1202,16 @@ function runQuickAction(action) {
     openBeginnerGuide()
     return
   }
+  if (action.action === 'toggle-theme') {
+    toggleThemeMode()
+    close()
+    return
+  }
+  if (action.action === 'toggle-locale') {
+    toggleLocale()
+    close()
+    return
+  }
   close()
   if (action.create) {
     emit('create-resource', action.create)
@@ -1486,9 +1575,20 @@ onUnmounted(() => {
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   text-align: start;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.gs-quick-actions__grid .gs-quick-action--accent {
+  background: var(--color-primary-50);
+  border-color: var(--color-primary-200);
 }
 
 .gs-quick-action__icon {

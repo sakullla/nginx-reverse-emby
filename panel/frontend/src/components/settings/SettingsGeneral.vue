@@ -23,7 +23,10 @@
             :data-accent="currentAccent"
           >
             <span class="theme-preview__navigation"></span>
-            <span class="theme-preview__content"></span>
+            <span class="theme-preview__content">
+              <span class="theme-preview__card theme-preview__card--hero"></span>
+              <span class="theme-preview__card theme-preview__card--body"></span>
+            </span>
           </span>
         </span>
         <span>{{ t('themes.' + theme.id) }}</span>
@@ -196,23 +199,65 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
 
 .theme-preview__content {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8%;
   flex: 1;
-  margin: 8%;
+  padding: 9%;
+  box-sizing: border-box;
 }
 
-.theme-preview__content::before, .theme-preview__content::after {
+.theme-preview__card {
+  display: block;
+  border-radius: 3px;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-xs);
+  box-sizing: border-box;
+}
+
+.theme-preview__card--hero {
+  position: relative;
+  height: 36%;
+}
+
+.theme-preview__card--hero::before {
   content: '';
   position: absolute;
   left: 12%;
-  top: 24%;
-  width: 42%;
-  height: 9%;
+  top: 34%;
+  width: 34%;
+  height: 28%;
   border-radius: 2px;
-  background: var(--color-text-primary);
-  opacity: 0.72;
+  background: var(--color-primary);
 }
 
-.theme-preview__content::after { top: 52%; width: 70%; opacity: 0.16; }
+.theme-preview__card--body {
+  position: relative;
+  flex: 1;
+}
+
+.theme-preview__card--body::before,
+.theme-preview__card--body::after {
+  content: '';
+  position: absolute;
+  left: 12%;
+  height: 16%;
+  border-radius: 2px;
+  background: var(--color-text-primary);
+}
+
+.theme-preview__card--body::before {
+  top: 24%;
+  width: 48%;
+  opacity: 0.65;
+}
+
+.theme-preview__card--body::after {
+  top: 56%;
+  width: 68%;
+  opacity: 0.18;
+}
 
 .preference-row {
   display: flex;

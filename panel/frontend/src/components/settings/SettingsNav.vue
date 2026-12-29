@@ -21,7 +21,7 @@
         <div
           v-if="group.label"
           :id="`settings-nav-group-${group.id}`"
-          class="visually-hidden"
+          class="settings-nav__group-title"
         >
           {{ group.label }}
         </div>
@@ -36,6 +36,7 @@
             :data-testid="`settings-nav-${tab.id}`"
             @click="$emit('update:activeTab', tab.id)"
           >
+            <span v-if="tab.icon" class="settings-nav__icon" :class="tab.icon" aria-hidden="true"></span>
             <span class="settings-nav__text">{{ tab.label }}</span>
           </button>
         </div>
@@ -96,10 +97,19 @@ const groupedTabs = computed(() => {
 .settings-nav__list { gap: var(--space-1); }
 .settings-nav__picker { display: none; }
 
+.settings-nav__group-title {
+  padding: 0 var(--space-3) var(--space-1-5);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.015em;
+}
+
 .settings-nav__item {
   position: relative;
   display: flex;
   align-items: center;
+  gap: var(--space-2-5);
   width: 100%;
   min-height: 2.375rem;
   padding: var(--space-1-5) var(--space-3);
@@ -109,9 +119,21 @@ const groupedTabs = computed(() => {
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
   text-align: left;
   cursor: pointer;
-  transition: color var(--duration-fast), background-color var(--duration-fast);
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.settings-nav__icon {
+  width: 1.0625rem;
+  height: 1.0625rem;
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  transition: color var(--duration-fast) var(--ease-default);
 }
 
 .settings-nav__item:hover {
@@ -119,10 +141,19 @@ const groupedTabs = computed(() => {
   background: var(--color-bg-hover);
 }
 
+.settings-nav__item:hover .settings-nav__icon {
+  color: var(--color-text-primary);
+}
+
 .settings-nav__item.active {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-bg-hover);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-sidebar-active);
+}
+
+.settings-nav__item.active .settings-nav__icon {
+  color: var(--color-primary);
 }
 
 .settings-nav__item.active::before {
@@ -131,8 +162,8 @@ const groupedTabs = computed(() => {
   left: 0;
   top: 0.45rem;
   bottom: 0.45rem;
-  width: 2px;
-  border-radius: var(--radius-full);
+  width: 2.5px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
   background: var(--color-primary);
 }
 

@@ -54,28 +54,39 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     expect(sidebar.find('.sidebar__brand-sub').exists()).toBe(false)
   })
 
-  it('organizes Core, Network & Nodes, Certificates & Security, Observe and Plugins cleanly above Settings', () => {
+  it('organizes Core, Infrastructure, Observe & Alerts, and Extensions cleanly above System Settings', () => {
     const sidebar = mountSidebar()
     expect(sectionHrefs(sidebar, 'primary')).toEqual(['/', '/services'])
-    expect(sectionHrefs(sidebar, 'network')).toEqual(['/agents', '/certs'])
-    expect(sectionHrefs(sidebar, 'security')).toEqual(['/relay-listeners', '/egress-profiles', '/pki'])
-    expect(sectionHrefs(sidebar, 'observe')).toEqual(['/logs', '/notifications'])
-    expect(sectionHrefs(sidebar, 'plugins')).toEqual(['/plugins', '/plugins/marketplace'])
+    expect(sectionHrefs(sidebar, 'infrastructure')).toEqual(['/agents', '/certs', '/relay-listeners'])
+    expect(sectionHrefs(sidebar, 'observe')).toEqual(['/notifications', '/logs'])
+    expect(sectionHrefs(sidebar, 'plugins')).toEqual(['/plugins'])
     expect(sidebar.get('.sidebar__footer').find('a').attributes('href')).toBe('/settings')
+    expect(sidebar.get('.sidebar__footer').find('a').text()).toBe('系统设置')
 
     const primaryLabels = expandedNav(sidebar).get('[data-nav-section="primary"]').findAll('a').map((a) => a.text())
     expect(primaryLabels).toEqual(['概览', '服务'])
+    const infraLabels = expandedNav(sidebar).get('[data-nav-section="infrastructure"]').findAll('a').map((a) => a.text())
+    expect(infraLabels).toEqual(['节点', '证书中心', '网络与中继'])
+    const observeLabels = expandedNav(sidebar).get('[data-nav-section="observe"]').findAll('a').map((a) => a.text())
+    expect(observeLabels).toEqual(['告警中心', '日志中心'])
+    const pluginLabels = expandedNav(sidebar).get('[data-nav-section="plugins"]').findAll('a').map((a) => a.text())
+    expect(pluginLabels).toEqual(['插件中心'])
   })
 
-  it('keeps only advanced networking folded by default', () => {
+  it('keeps all streamlined domain sections expanded by default', () => {
     const sidebar = mountSidebar()
     const headers = expandedNav(sidebar).findAll('button.nav-section__header')
-    expect(headers).toHaveLength(4)
-    expect(headers.map((h) => h.text())).toEqual(['接入管理', '运维观测', '插件', '高级网络'])
-    for (const key of ['network', 'observe', 'plugins']) {
+    expect(headers).toHaveLength(3)
+    expect(headers.map((h) => h.text())).toEqual(['基础设施', '观测与告警', '扩展生态'])
+    for (const key of ['infrastructure', 'observe', 'plugins']) {
       expect(groupHeader(sidebar, key).attributes('aria-expanded')).toBe('true')
     }
-    expect(groupHeader(sidebar, 'security').attributes('aria-expanded')).toBe('false')
+  })
+
+  it('applies layered active card shadow and accent bar tokens on the active sidebar item', () => {
+    const css = parse(sidebarSource).descriptor.styles.map((style) => style.content).join('\n')
+    expect(css).toMatch(/\.sidebar__nav-item--active[^{]*\{[^}]*box-shadow:\s*var\(--shadow-sidebar-active\)/)
+    expect(css).toMatch(/\.sidebar__nav-item--active::before[^{]*\{[^}]*background:\s*var\(--color-nav-indicator\)/)
   })
 
   it('no longer offers legacy HTTP rules or L4 rules entries', () => {
@@ -100,18 +111,18 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
   })
 
   it.each([
-    ['plugin-marketplace', '/plugins/marketplace'],
-    ['plugin-marketplace-detail', '/plugins/marketplace/demo.plugin'],
-    ['plugin-repositories', '/plugins/repositories'],
-  ])('keeps Marketplace active inside Plugins on %s without activating Installed', async (routeName, routePath) => {
+    ['plugin-marketplace', '/plugins/marketplace', '/plugins'],
+    ['plugin-marketplace-detail', '/plugins/marketplace/demo.plugin', '/plugins'],
+    ['plugin-repositories', '/plugins/repositories', '/plugins'],
+    ['pki', '/pki', '/certs'],
+    ['egress-profiles', '/egress-profiles', '/relay-listeners'],
+  ])('keeps the unified center active on %s (%s -> %s)', async (routeName, routePath, activeHref) => {
     route.name = routeName
     route.path = routePath
     const sidebar = mountSidebar()
     await flushPromises()
     const links = expandedNav(sidebar).findAll('a')
-    expect(links.find((a) => a.attributes('href') === '/plugins/marketplace').attributes('aria-current')).toBe('page')
-    expect(links.find((a) => a.attributes('href') === '/plugins').attributes('aria-current')).toBeUndefined()
-    expect(groupHeader(sidebar, 'plugins').attributes('aria-expanded')).toBe('true')
+    expect(links.find((a) => a.attributes('href') === activeHref).attributes('aria-current')).toBe('page')
   })
 
   it('renders declared plugin UI pages in their own collapsible Plugin Apps section with count badge and >5 overflow toggle', async () => {
@@ -167,30 +178,31 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
   })
 
   it('persists manual group toggles and ignores legacy group keys', async () => {
-    localStorage.setItem('sidebar_collapsed_groups', JSON.stringify(['advanced', 'extend', 'observe']))
+    localStorage.setItem('sidebar_collapsed_groups', JSON.stringify(['advanced', 'extend', 'network', 'security', 'observe']))
     const sidebar = mountSidebar()
     expect(groupHeader(sidebar, 'observe').attributes('aria-expanded')).toBe('false')
     expect(groupHeader(sidebar, 'plugins').attributes('aria-expanded')).toBe('true')
+    expect(groupHeader(sidebar, 'infrastructure').attributes('aria-expanded')).toBe('true')
 
-    await groupHeader(sidebar, 'security').trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['observe', 'security'])
+    await groupHeader(sidebar, 'infrastructure').trigger('click')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['observe', 'infrastructure'])
 
     const remount = mountSidebar()
     expect(groupHeader(remount, 'observe').attributes('aria-expanded')).toBe('false')
-    expect(groupHeader(remount, 'security').attributes('aria-expanded')).toBe('false')
-    expect(groupHeader(remount, 'network').attributes('aria-expanded')).toBe('true')
+    expect(groupHeader(remount, 'infrastructure').attributes('aria-expanded')).toBe('false')
+    expect(groupHeader(remount, 'plugins').attributes('aria-expanded')).toBe('true')
   })
 
   it('automatically expands a collapsed domain section when its route is active and shows an active indicator if closed manually', async () => {
-    localStorage.setItem('sidebar_collapsed_groups', JSON.stringify(['security']))
+    localStorage.setItem('sidebar_collapsed_groups', JSON.stringify(['infrastructure']))
     route.name = 'pki'
     route.path = '/pki'
     const sidebar = mountSidebar()
     await flushPromises()
-    const header = groupHeader(sidebar, 'security')
+    const header = groupHeader(sidebar, 'infrastructure')
     expect(header.attributes('aria-expanded')).toBe('true')
     expect(header.classes()).toContain('nav-section__header--active')
-    expect(expandedNav(sidebar).findAll('a').find((a) => a.attributes('href') === '/pki').attributes('aria-current')).toBe('page')
+    expect(expandedNav(sidebar).findAll('a').find((a) => a.attributes('href') === '/certs').attributes('aria-current')).toBe('page')
 
     // Manually collapsing while on /pki marks the section header active-collapsed with an accent dot.
     await header.trigger('click')
@@ -211,13 +223,12 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     const iconLinks = collapsedNav.findAll('a.sidebar__nav-icon')
     expect(iconLinks.map((a) => a.attributes('href'))).toEqual([
       '/', '/services',
-      '/agents', '/certs',
-      '/logs', '/notifications',
-      '/plugins', '/plugins/marketplace',
-      '/relay-listeners', '/egress-profiles', '/pki'
+      '/agents', '/certs', '/relay-listeners',
+      '/notifications', '/logs',
+      '/plugins'
     ])
     expect(collapsedNav.findAll('button[data-nav-group]').map((b) => b.attributes('data-nav-group'))).toEqual(['pluginApps'])
-    expect(sidebar.get('.sidebar__footer a.sidebar__nav-icon').attributes('aria-label')).toBe('设置')
+    expect(sidebar.get('.sidebar__footer a.sidebar__nav-icon').attributes('aria-label')).toBe('系统设置')
 
     const remount = mountSidebar()
     expect(remount.classes()).toContain('sidebar--collapsed')
@@ -243,8 +254,8 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
     const sidebar = mountSidebar()
-    await groupHeader(sidebar, 'network').trigger('click')
-    expect(groupHeader(sidebar, 'network').attributes('aria-expanded')).toBe('false')
+    await groupHeader(sidebar, 'infrastructure').trigger('click')
+    expect(groupHeader(sidebar, 'infrastructure').attributes('aria-expanded')).toBe('false')
     await sidebar.get('.sidebar__collapse-btn').trigger('click')
     expect(sidebar.classes()).toContain('sidebar--collapsed')
   })

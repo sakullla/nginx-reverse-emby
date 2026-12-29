@@ -67,17 +67,16 @@ describe('mobile bottom navigation', () => {
     expect(dialog.getAttribute('role')).toBe('dialog')
     expect(dialog.getAttribute('aria-modal')).toBe('true')
     const groups = [...dialog.querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
-    expect(groups).toEqual(['primary', 'network', 'observe', 'plugins', 'security', 'system'])
+    expect(groups).toEqual(['primary', 'infrastructure', 'observe', 'plugins', 'system'])
     expect(drawerLinks().map((a) => a.getAttribute('href'))).toEqual([
       '/', '/services',
-      '/agents', '/certs',
-      '/logs', '/notifications',
-      '/plugins', '/plugins/marketplace',
-      '/relay-listeners', '/egress-profiles', '/pki',
+      '/agents', '/certs', '/relay-listeners',
+      '/notifications', '/logs',
+      '/plugins',
       '/settings'
     ])
-    expect(dialog.querySelector('[data-nav-section="network"] .more-sheet__row')).toBeTruthy()
-    expect(dialog.querySelector('[data-nav-section="security"] .more-sheet__row')).toBeTruthy()
+    expect(dialog.querySelector('[data-nav-section="infrastructure"] .more-sheet__row')).toBeTruthy()
+    expect(dialog.querySelector('[data-nav-section="observe"] .more-sheet__row')).toBeTruthy()
     expect(dialog.querySelector('[data-nav-section="plugins"] .more-sheet__row')).toBeTruthy()
     expect(dialog.textContent).not.toContain('/l4')
   })
@@ -161,7 +160,7 @@ describe('mobile bottom navigation', () => {
     const trigger = render()
     await openDrawer(trigger)
     const groups = [...drawer().querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
-    expect(groups).toEqual(['primary', 'network', 'observe', 'plugins', 'security', 'pluginApps', 'system'])
+    expect(groups).toEqual(['primary', 'infrastructure', 'observe', 'plugins', 'pluginApps', 'system'])
     const appsGroup = drawer().querySelector('[data-nav-section="pluginApps"]')
     expect(appsGroup.textContent).toContain('插件应用')
     expect(appsGroup.querySelector('.more-sheet__group-count')).toBeNull()
@@ -185,23 +184,22 @@ describe('mobile navigation state semantics', () => {
     expect(wrapper.get('a[href="/agents"]').attributes('aria-current')).toBe('page')
   })
 
-  it('highlights More and the current entry for pages inside the drawer', async () => {
+  it('highlights More and the unified Certificate Center entry for /pki inside the drawer', async () => {
     const trigger = render()
     await goTo('/pki', 'pki')
     expect(trigger.classes()).toContain('active')
     await openDrawer(trigger)
-    const pki = drawerLinks().find((a) => a.getAttribute('href') === '/pki')
-    expect(pki.getAttribute('aria-current')).toBe('page')
-    expect(document.activeElement).toBe(pki)
+    const certs = drawerLinks().find((a) => a.getAttribute('href') === '/certs')
+    expect(certs.getAttribute('aria-current')).toBe('page')
+    expect(document.activeElement).toBe(certs)
   })
 
-  it('keeps the marketplace entry active on the repositories page', async () => {
+  it('keeps the unified Plugin Center entry active on the repositories page', async () => {
     const trigger = render()
     await goTo('/plugins/repositories', 'plugin-repositories')
     await openDrawer(trigger)
     const find = (href) => drawerLinks().find((a) => a.getAttribute('href') === href)
-    expect(find('/plugins/marketplace').getAttribute('aria-current')).toBe('page')
-    expect(find('/plugins').getAttribute('aria-current')).toBeNull()
+    expect(find('/plugins').getAttribute('aria-current')).toBe('page')
   })
 
   it('does not highlight More when the page is on the bar', async () => {

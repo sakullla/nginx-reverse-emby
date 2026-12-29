@@ -9,22 +9,28 @@ export default {
     designSystem: 'Design System'
   },
   topbar: {
-    searchPlaceholder: 'Search services, nodes, certs…'
+    searchPlaceholder: 'Search services, nodes, certs, commands…'
   },
   shell: {
     nav: {
       overview: 'Overview',
       services: 'Services',
+      infrastructure: 'Infrastructure',
       network: 'Access',
+      networkRelay: 'Network & Relay',
       nodes: 'Nodes',
       security: 'Advanced networking',
       certificates: 'Certificates',
+      certCenter: 'Certificates',
       publicCertificates: 'Public Certs',
-      observe: 'Observability',
+      observe: 'Observe & Alerts',
       logs: 'Logs',
+      logCenter: 'Log Center',
       notifications: 'Notifications',
+      alertCenter: 'Alert Center',
       extend: 'Extend',
-      plugins: 'Plugins',
+      plugins: 'Extensions',
+      pluginCenter: 'Plugin Center',
       pluginsInstalled: 'Installed',
       marketplace: 'Marketplace',
       advanced: 'Advanced',
@@ -41,10 +47,44 @@ export default {
       title: 'All pages',
       groups: {
         primary: 'Core',
-        observe: 'Observability',
+        observe: 'Observe & Alerts',
         secondary: 'Tools',
         system: 'System'
       }
+    }
+  },
+  globalSearch: {
+    quickActions: {
+      publish: 'Publish Service',
+      publishDesc: 'Create a web proxy or port forward',
+      alertRule: 'New Alert Rule',
+      alertRuleDesc: 'Configure resource or event alerts',
+      enrollNode: 'Enroll Node',
+      enrollNodeDesc: 'Enroll a VPS or LAN server',
+      toggleTheme: 'Toggle Theme',
+      toggleThemeToDark: 'Switch to dark mode',
+      toggleThemeToLight: 'Switch to light mode',
+      toggleLocale: 'Switch Language',
+      toggleLocaleToEn: 'Switch interface to English',
+      toggleLocaleToZh: 'Switch interface to Simplified Chinese'
+    },
+    quickNav: {
+      alertRule: 'New Alert Rule',
+      alertRuleDesc: 'Open Alert Center to create a resource or event alert rule',
+      toggleTheme: 'Toggle Light / Dark Theme',
+      toggleThemeDesc: 'Immediately switch between light and dark mode',
+      toggleLocale: 'Switch Display Language',
+      toggleLocaleDesc: 'Immediately switch between Simplified Chinese and English',
+      certCenter: 'Certificate Center',
+      certCenterDesc: 'Manage public HTTPS certificates and internal PKI',
+      networkRelay: 'Network & Relay',
+      networkRelayDesc: 'Manage relay listeners and egress profiles',
+      alertCenter: 'Alert Center',
+      alertCenterDesc: 'Configure alert rules, review deliveries, and manage channels',
+      pluginCenter: 'Plugin Center',
+      pluginCenterDesc: 'Manage installed plugins, marketplace, and repositories',
+      systemSettings: 'Settings',
+      systemSettingsDesc: 'Preferences, backup & restore, Telegram bots, and AI / MCP'
     }
   },
   // WorkbenchSection badge: how many settings in a group differ from defaults.

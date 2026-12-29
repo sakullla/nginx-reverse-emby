@@ -9,22 +9,28 @@ export default {
     designSystem: '设计系统样张'
   },
   topbar: {
-    searchPlaceholder: '搜索服务、节点、证书…'
+    searchPlaceholder: '搜索服务、节点、证书、命令…'
   },
   shell: {
     nav: {
       overview: '概览',
       services: '服务',
+      infrastructure: '基础设施',
       network: '接入管理',
+      networkRelay: '网络与中继',
       nodes: '节点',
       security: '高级网络',
       certificates: '证书',
+      certCenter: '证书中心',
       publicCertificates: '公网证书',
-      observe: '运维观测',
+      observe: '观测与告警',
       logs: '日志',
+      logCenter: '日志中心',
       notifications: '通知',
+      alertCenter: '告警中心',
       extend: '扩展',
-      plugins: '插件',
+      plugins: '扩展生态',
+      pluginCenter: '插件中心',
       pluginsInstalled: '已安装',
       marketplace: '插件市场',
       advanced: '高级',
@@ -34,17 +40,51 @@ export default {
       relayListeners: 'Relay 监听器',
       egressProfiles: '出口 Profile',
       pki: '内部 PKI',
-      settings: '设置',
+      settings: '系统设置',
       withHint: '{label}，{hint}'
     },
     more: {
       title: '全部入口',
       groups: {
-        primary: '常用',
-        observe: '运维观测',
+        primary: '核心',
+        observe: '观测与告警',
         secondary: '工具',
         system: '系统'
       }
+    }
+  },
+  globalSearch: {
+    quickActions: {
+      publish: '发布服务',
+      publishDesc: '创建网站反代或端口转发',
+      alertRule: '新建报警规则',
+      alertRuleDesc: '配置资源阈值或事件告警',
+      enrollNode: '接入节点',
+      enrollNodeDesc: '接入 VPS 或内网服务器',
+      toggleTheme: '切换深浅色',
+      toggleThemeToDark: '当前浅色，切换为深色',
+      toggleThemeToLight: '当前深色，切换为浅色',
+      toggleLocale: '切换语言',
+      toggleLocaleToEn: '切换界面为 English',
+      toggleLocaleToZh: '切换界面为简体中文'
+    },
+    quickNav: {
+      alertRule: '新建报警规则',
+      alertRuleDesc: '前往告警中心创建资源或事件报警规则',
+      toggleTheme: '切换深浅色主题',
+      toggleThemeDesc: '在浅色与深色外观模式之间立即切换',
+      toggleLocale: '切换界面语言',
+      toggleLocaleDesc: '在简体中文与 English 之间立即切换',
+      certCenter: '证书中心',
+      certCenterDesc: '统一管理公网 HTTPS 证书与内部 PKI',
+      networkRelay: '网络与中继',
+      networkRelayDesc: '统一管理 Relay 中继监听器与出口 Profile',
+      alertCenter: '告警中心',
+      alertCenterDesc: '配置报警规则、查看告警记录与管理通知渠道',
+      pluginCenter: '插件中心',
+      pluginCenterDesc: '管理已安装插件、浏览市场与来源仓库',
+      systemSettings: '系统设置',
+      systemSettingsDesc: '外观偏好、备份恢复、Telegram 机器人与 AI / MCP'
     }
   },
   // WorkbenchSection badge: how many settings in a group differ from defaults.

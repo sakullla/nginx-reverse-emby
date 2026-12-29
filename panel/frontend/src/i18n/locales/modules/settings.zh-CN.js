@@ -1,11 +1,12 @@
 // System settings, backup, restore and migration.
 export default {
   settings: {
-    pageDesc: '外观偏好、备份恢复、网络出口、告警与系统信息',
+    pageDesc: '外观偏好、备份恢复、Telegram 机器人、AI 与 MCP 及系统关于',
     navGroups: {
-      appearance: '外观与常规',
-      operations: '网络与运维',
-      integrations: '告警与集成'
+      appearance: '外观与偏好',
+      operations: '数据与备份',
+      integrations: '集成与接口',
+      system: '系统信息'
     },
     general: {
       themeDesc: '浅色、深色或跟随系统',
