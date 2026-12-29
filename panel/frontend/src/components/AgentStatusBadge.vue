@@ -24,7 +24,7 @@ const label = computed(() => {
 
 const TONE_MAP = {
   online: 'success',
-  offline: 'neutral',
+  offline: 'danger',
   failed: 'danger',
   pending: 'warning',
 }

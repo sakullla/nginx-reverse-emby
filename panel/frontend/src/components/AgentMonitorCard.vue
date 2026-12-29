@@ -209,7 +209,7 @@ const status = computed(() => getAgentStatus(props.agent))
 const isOffline = computed(() => status.value === 'offline')
 const statusTone = computed(() => {
   if (status.value === 'online') return 'success'
-  if (status.value === 'failed') return 'danger'
+  if (status.value === 'offline' || status.value === 'failed') return 'danger'
   if (status.value === 'pending') return 'warning'
   return 'neutral'
 })

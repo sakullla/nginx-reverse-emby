@@ -962,7 +962,9 @@ describe('AgentTable rows', () => {
   it('shows the last activity only for offline nodes', () => {
     const lastSeen = new Date(Date.now() - 3 * 3600 * 1000).toISOString()
     expect(mountTable({ last_seen_at: lastSeen }).find('[data-testid="agent-table-last-seen"]').exists()).toBe(false)
-    expect(mountTable({ status: 'offline', last_seen_at: lastSeen }).get('[data-testid="agent-table-last-seen"]').text()).toBe('最后在线 3 小时前')
+    const offlineRow = mountTable({ status: 'offline', last_seen_at: lastSeen })
+    expect(offlineRow.get('[data-testid="agent-table-last-seen"]').text()).toBe('最后在线 3 小时前')
+    expect(offlineRow.get('.agent-status-badge').classes()).toContain('agent-status-badge--danger')
     expect(mountTable({ status: 'offline' }).get('[data-testid="agent-table-last-seen"]').text()).toBe('从未上报')
   })
 

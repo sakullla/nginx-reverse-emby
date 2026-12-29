@@ -1,5 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import AgentMetricTile from './AgentMetricTile.vue'
+import agentMetricTileSource from './AgentMetricTile.vue?raw'
 import AgentMonitorCard from './AgentMonitorCard.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
@@ -215,11 +217,62 @@ describe('AgentMonitorCard', () => {
 
     const panel = wrapper.get('[data-testid="monitor-card-offline"]')
     // The status badge already says offline; the panel adds the time only.
-    expect(wrapper.get('.agent-status-badge').text()).toBe('离线')
+    const badge = wrapper.get('.agent-status-badge')
+    expect(badge.text()).toBe('离线')
+    expect(badge.classes()).toContain('agent-status-badge--danger')
+    expect(wrapper.get('.agent-monitor-card').classes()).toContain('agent-monitor-card--danger')
     expect(panel.text()).toBe('最后在线 3 小时前')
     expect(wrapper.find('[data-testid="monitor-card-cpu"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="monitor-card-network"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('— —')
+  })
+
+  it('applies semantic glow tones to status badge and card across online, offline, failed, and pending states', () => {
+    const cases = [
+      { name: 'online', agent: { id: 'a1', name: 'a1', status: 'online' }, tone: 'success' },
+      { name: 'offline', agent: { id: 'a2', name: 'a2', status: 'offline' }, tone: 'danger' },
+      {
+        name: 'failed',
+        agent: { id: 'a3', name: 'a3', status: 'online', last_apply_status: 'failed' },
+        tone: 'danger',
+      },
+      {
+        name: 'pending',
+        agent: { id: 'a4', name: 'a4', status: 'online', desired_revision: 5, current_revision: 3 },
+        tone: 'warning',
+      },
+    ]
+
+    for (const item of cases) {
+      const wrapper = mount(AgentMonitorCard, { props: { agent: item.agent } })
+      expect(wrapper.get('.agent-status-badge').classes(), item.name).toContain(`agent-status-badge--${item.tone}`)
+      expect(wrapper.get('.agent-monitor-card').classes(), item.name).toContain(`agent-monitor-card--${item.tone}`)
+    }
+  })
+
+  it('binds SVG linearGradient strokes for success, warning, and danger rings without CSS stroke shadowing', () => {
+    const progressRuleMatch = agentMetricTileSource.match(/\.agent-metric-tile__ring-progress\s*\{([^}]*)\}/)
+    expect(progressRuleMatch).toBeTruthy()
+    expect(progressRuleMatch[1]).not.toMatch(/(?:^|[\s;])stroke\s*:/)
+    expect(agentMetricTileSource).toMatch(/\.agent-metric-tile__ring\[data-tone='neutral'\]\s+\.agent-metric-tile__ring-progress\s*\{[^}]*stroke\s*:\s*var\(--ring-start\)/)
+
+    for (const [tone, percent] of [['success', 28], ['warning', 76], ['danger', 93]]) {
+      const wrapper = mount(AgentMetricTile, {
+        props: { label: 'CPU', metricKind: 'cpu', displayMode: 'ring', value: `${percent}%`, percent, tone },
+      })
+      const ring = wrapper.get('[data-testid="agent-metric-tile-metric-ring"]')
+      expect(ring.attributes('data-tone')).toBe(tone)
+      const grad = wrapper.get('linearGradient')
+      const gradId = grad.attributes('id')
+      expect(gradId).toBeTruthy()
+      expect(wrapper.findAll('linearGradient stop')).toHaveLength(2)
+      expect(wrapper.get('[data-testid="agent-metric-tile-ring-progress"]').attributes('stroke')).toBe(`url(#${gradId})`)
+    }
+
+    const neutral = mount(AgentMetricTile, {
+      props: { label: 'CPU', metricKind: 'cpu', displayMode: 'ring', value: '—', percent: null, tone: 'neutral' },
+    })
+    expect(neutral.get('[data-testid="agent-metric-tile-ring-progress"]').attributes('stroke')).toBeUndefined()
   })
 
   it('reports never-seen offline nodes instead of a placeholder time', () => {

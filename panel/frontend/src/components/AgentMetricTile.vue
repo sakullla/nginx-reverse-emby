@@ -304,9 +304,12 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile__ring-progress {
-  stroke: var(--ring-start);
   transition: stroke-dashoffset var(--duration-slow) var(--ease-default),
     stroke var(--duration-fast) var(--ease-default);
+}
+
+.agent-metric-tile__ring[data-tone='neutral'] .agent-metric-tile__ring-progress {
+  stroke: var(--ring-start);
 }
 
 .agent-metric-tile__ring-stop-start {
@@ -349,7 +352,7 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile__ring[data-tone='danger'] {
-  --ring-start: #fb7185;
+  --ring-start: #f43f5e;
   --ring-end: var(--color-danger-solid);
   --ring-track: var(--color-danger-subtle);
 }
