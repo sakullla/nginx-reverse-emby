@@ -570,8 +570,8 @@ function backendHealthLabel(state) {
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-3);
-  min-width: 13.25rem;
-  flex: 1.1 0 13.25rem;
+  min-width: 12.25rem;
+  flex: 1.05 0 12.25rem;
 }
 
 .svc-topo__node {
@@ -609,13 +609,13 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__flow > .svc-topo__node--entry-public {
-  flex: 1 0 10.25rem;
-  min-width: 10.25rem;
+  flex: 1 0 9.5rem;
+  min-width: 9.5rem;
 }
 
 .svc-topo__flow > .svc-topo__node--backend {
-  flex: 1.35 0 14.5rem;
-  min-width: 14.5rem;
+  flex: 1.35 0 13.75rem;
+  min-width: 13.75rem;
 }
 
 /* Stage-specific restrained neutral instrumentation accents.
@@ -958,22 +958,23 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__connector--short {
-  flex: 0 0 2rem;
-  min-width: 1.75rem;
+  flex: 0 0 1.75rem;
+  min-width: 1.5rem;
 }
 
 .svc-topo__connector--fork {
-  flex: 0 0 2.5rem;
-  min-width: 2.5rem;
+  flex: 0 0 2rem;
+  min-width: 2rem;
   align-self: stretch;
   gap: 0;
 }
 
 .svc-topo__connector--merge {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(9.25rem, max-content);
+  grid-template-columns: minmax(8.5rem, max-content);
   grid-template-rows: minmax(8.5rem, 1fr);
-  min-width: 9.25rem;
+  min-width: 8.5rem;
   align-self: stretch;
   align-items: stretch;
   justify-items: stretch;
@@ -995,20 +996,25 @@ function backendHealthLabel(state) {
   padding-inline: var(--space-1);
 }
 
-/* In dual-branch merge mode, overlay the transport/RTT capsule and SVG merge
-   curves in the same grid cell so the connector automatically expands to fit
-   long labels while the capsule sits cleanly above the descending top curve. */
-.svc-topo__connector--merge .svc-topo__connector-tag,
-.svc-topo__connector--merge .svc-topo__svg-wrap {
-  grid-area: 1 / 1;
-}
-
+/* In dual-branch merge mode, keep the transport/RTT capsule in-flow in grid
+   cell 1/1 so long labels expand the connector without overflowing, while
+   taking the SVG curves out of intrinsic track sizing so <svg>'s default 300px
+   replaced-element width never inflates max-content and clips right stages. */
 .svc-topo__connector--merge .svc-topo__connector-tag {
+  grid-area: 1 / 1;
   position: relative;
   align-self: start;
   justify-self: center;
-  padding: 2px var(--space-2) 0;
+  padding: 2px var(--space-1-5) 0;
   pointer-events: auto;
+}
+
+.svc-topo__connector--merge .svc-topo__svg-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 .svc-topo__connector-pill {

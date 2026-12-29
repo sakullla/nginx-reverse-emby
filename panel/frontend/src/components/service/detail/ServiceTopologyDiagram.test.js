@@ -358,18 +358,22 @@ describe('ServiceTopologyDiagram', () => {
     expect(styleMatch).not.toBeNull()
     const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
 
-    // Parallel merge connector uses single-cell CSS Grid overlay so max-content
-    // width wraps long transport/RTT pills without overflowing into neighbor cards
+    // Parallel merge connector keeps the transport/RTT pill in-flow so long labels
+    // expand the connector without overflowing, while taking the merge SVG out of
+    // intrinsic track sizing so <svg>'s default 300px replaced width never clips
+    // downstream backend cards at 1360px.
     const mergeRule = css.match(/\.svc-topo__connector--merge\s*\{([^}]*)\}/)?.[1] || ''
     expect(mergeRule).toMatch(/display:\s*grid/)
-    expect(mergeRule).toMatch(/grid-template-columns:\s*minmax\(9\.25rem,\s*max-content\)/)
-
-    const mergeCellRule = css.match(/\.svc-topo__connector--merge\s+\.svc-topo__connector-tag,\s*\.svc-topo__connector--merge\s+\.svc-topo__svg-wrap\s*\{([^}]*)\}/)?.[1] || ''
-    expect(mergeCellRule).toMatch(/grid-area:\s*1\s*\/\s*1/)
+    expect(mergeRule).toMatch(/grid-template-columns:\s*minmax\(8\.5rem,\s*max-content\)/)
 
     const mergeTagRule = css.match(/\.svc-topo__connector--merge\s+\.svc-topo__connector-tag\s*\{([^}]*)\}/)?.[1] || ''
+    expect(mergeTagRule).toMatch(/grid-area:\s*1\s*\/\s*1/)
     expect(mergeTagRule).toMatch(/position:\s*relative/)
     expect(mergeTagRule).not.toMatch(/position:\s*absolute/)
+
+    const mergeSvgWrapRule = css.match(/\.svc-topo__connector--merge\s+\.svc-topo__svg-wrap\s*\{([^}]*)\}/)?.[1] || ''
+    expect(mergeSvgWrapRule).toMatch(/position:\s*absolute/)
+    expect(mergeSvgWrapRule).toMatch(/inset:\s*0/)
 
     // Both narrow vertical container query and compact mode restore flex layout for merge connectors
     const narrowBlock = css.match(/@container\s+topology\s*\(max-width:\s*56rem\)\s*\{([\s\S]*?)\n\}/)?.[1] || ''
