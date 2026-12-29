@@ -325,7 +325,8 @@ it('handles NotificationsPage deep links for ?view=rules&create=1, ?view=rules&r
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/notifications', name: 'notifications', component: NotificationsPage }
+      { path: '/notifications', name: 'notifications', component: NotificationsPage },
+      { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
     ]
   })
   await router.push('/notifications?view=rules&create=1')
@@ -442,7 +443,8 @@ it('navigates cleanly from rule card "View Deliveries" without losing view=deliv
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/notifications', name: 'notifications', component: NotificationsPage }
+      { path: '/notifications', name: 'notifications', component: NotificationsPage },
+      { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
     ]
   })
   await router.push('/notifications?view=rules')
@@ -567,4 +569,76 @@ it('keeps failed24h KPI count stable when filtering deliveries and resets return
   await flushPromises()
   expect(createAlertChannel).toHaveBeenCalledTimes(1)
   expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(false)
+})
+
+it('switches cleanly to rules view when creating a rule from ?view=deliveries&rule_id= and clears both service_id and rule_id on reset filters', async () => {
+  const channel = { id: 'ch-1', name: 'Ops Feishu', type: 'webhook', enabled: true }
+  const existingRule = {
+    id: 'alr_1',
+    name: '节点离线超 2 分钟',
+    enabled: true,
+    trigger_type: 'node.offline',
+    condition: { duration_seconds: 120 },
+    scope: { mode: 'all' },
+    severity: 'critical',
+    channel_ids: ['ch-1'],
+    cooldown_seconds: 300,
+    notify_recovery: true,
+    quiet_hours: { enabled: false }
+  }
+  const createdRule = {
+    ...existingRule,
+    id: 'alr_2',
+    name: '新建告警规则'
+  }
+  fetchAlertChannels.mockResolvedValue([channel])
+  fetchAlertRules.mockResolvedValueOnce([existingRule]).mockResolvedValue([existingRule, createdRule])
+  fetchAlertDeliveries.mockResolvedValue([])
+  createAlertRule.mockResolvedValue(createdRule)
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/notifications', name: 'notifications', component: NotificationsPage },
+      { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
+    ]
+  })
+
+  // Case 1: Resetting delivery filters when BOTH service_id and rule_id are in URL must clear both
+  await router.push('/notifications?view=deliveries&service_id=42&rule_id=alr_1')
+  await router.isReady()
+
+  wrapper = mount(NotificationsPage, {
+    global: { plugins: [router], stubs: { teleport: true } }
+  })
+  await flushPromises()
+  await nextTick()
+
+  expect(router.currentRoute.value.query).toEqual({ view: 'deliveries', service_id: '42', rule_id: 'alr_1' })
+  await wrapper.get('[data-testid="delivery-reset-filters-btn"]').trigger('click')
+  await flushPromises()
+  await nextTick()
+
+  expect(router.currentRoute.value.query).toEqual({ view: 'deliveries' })
+
+  // Case 2: Creating a new rule while on /notifications?view=deliveries&rule_id=alr_1 must switch to view=rules cleanly
+  await router.push('/notifications?view=deliveries&rule_id=alr_1')
+  await flushPromises()
+  await nextTick()
+
+  expect(router.currentRoute.value.query).toEqual({ view: 'deliveries', rule_id: 'alr_1' })
+  await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+  await nextTick()
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(true)
+
+  await wrapper.get('[data-testid="rule-drawer-template"][data-template-id="nodeOffline"]').trigger('click')
+  await nextTick()
+  await wrapper.get('form#alert-rule-form').trigger('submit')
+  await flushPromises()
+  await nextTick()
+
+  expect(createAlertRule).toHaveBeenCalledTimes(1)
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(false)
+  expect(router.currentRoute.value.query).toEqual({ view: 'rules' })
+  expect(wrapper.find('[data-testid="alert-rules-section"]').exists()).toBe(true)
 })

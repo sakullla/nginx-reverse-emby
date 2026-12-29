@@ -481,7 +481,7 @@ function backendHealthLabel(state) {
   justify-items: start;
   gap: var(--space-1-5);
   min-width: 0;
-  padding: var(--space-3) var(--space-3-5);
+  padding: var(--space-3) var(--space-2-5);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
@@ -490,11 +490,15 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__flow > .svc-topo__node {
-  flex: 1 1 10.5rem;
+  flex: 1.05 1 10.5rem;
+}
+
+.svc-topo__flow > .svc-topo__node--entry-public {
+  flex: 0.85 1 9rem;
 }
 
 .svc-topo__flow > .svc-topo__node--backend {
-  flex: 1.25 1 13rem;
+  flex: 1.3 1 13.5rem;
 }
 
 .svc-topo__node[data-state="danger"] {
@@ -519,7 +523,7 @@ function backendHealthLabel(state) {
 .svc-topo__head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-1-5);
   width: 100%;
   min-width: 0;
@@ -558,11 +562,15 @@ function backendHealthLabel(state) {
 
 .svc-topo__role {
   font-weight: var(--font-medium);
+  line-height: 1.3;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .svc-topo__proto {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   height: 1.125rem;
   padding: 0 0.375rem;
   margin-inline-start: auto;
@@ -573,6 +581,7 @@ function backendHealthLabel(state) {
   font-size: 0.625rem;
   font-weight: var(--font-semibold);
   letter-spacing: 0.02em;
+  white-space: nowrap;
   color: var(--color-text-secondary);
 }
 
@@ -671,11 +680,13 @@ function backendHealthLabel(state) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1) var(--space-1-5);
   min-width: 0;
 }
 
 .svc-topo__backend {
+  flex: 1 1 0%;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
@@ -717,19 +728,19 @@ function backendHealthLabel(state) {
 
 /* Connectors & Transport/RTT capsule */
 .svc-topo__connector {
-  flex: 0 1 8.5rem;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: stretch;
   gap: var(--space-1);
-  min-width: 4.5rem;
+  min-width: 5rem;
   --edge-color: var(--color-border-strong);
 }
 
 .svc-topo__connector--short {
-  flex: 0 0 1.75rem;
-  min-width: 1.5rem;
+  flex: 0 0 1.375rem;
+  min-width: 1.25rem;
 }
 
 .svc-topo__connector[data-tone="primary"] { --edge-color: var(--color-primary-300); }
@@ -743,7 +754,7 @@ function backendHealthLabel(state) {
 
 .svc-topo__connector-pill {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
@@ -755,6 +766,7 @@ function backendHealthLabel(state) {
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   text-align: center;
   line-height: 1.3;
 }
@@ -821,7 +833,7 @@ function backendHealthLabel(state) {
 }
 
 /* Vertical stacked pipeline on narrow containers or compact drawer mode */
-@container topology (max-width: 48rem) {
+@container topology (max-width: 54rem) {
   .svc-topo__flow {
     flex-direction: column;
     align-items: stretch;

@@ -136,7 +136,7 @@ describe('TopBar location', () => {
     ['agents', '/agents', 'routes.agents', '基础设施', '节点管理'],
     ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '基础设施', 'Relay 监听器'],
     ['logs', '/logs', 'routes.logs', '观测与告警', '日志中心'],
-    ['notifications', '/notifications', 'routes.notifications', '观测与告警', '通知中心'],
+    ['notifications', '/notifications', 'routes.notifications', '观测与告警', '告警中心'],
     ['plugins', '/plugins', 'routes.plugins', '扩展生态', '已安装插件'],
   ])('shows the parent domain section as an unlinked crumb for %s', (name, path, titleKey, section, title) => {
     setRoute({ name, path, meta: { title, titleKey } })

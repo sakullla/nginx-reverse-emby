@@ -54,6 +54,7 @@ func parseExportOptions(include string) service.BackupExportOptions {
 		VersionPolicies:  parts["version_policies"],
 		TrafficPolicies:  parts["traffic_policies"],
 		TrafficBaselines: parts["traffic_baselines"],
+		AlertRules:       parts["alert_rules"],
 	}
 }
 

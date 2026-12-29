@@ -17,7 +17,7 @@
 
 <script setup>
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 
@@ -37,11 +37,33 @@ const initialCreateRule = computed(() => {
   return raw === '1' || raw === 'true'
 })
 
-function applyQueryPatch(patch, { push = false } = {}) {
-  if (!router || !route) return
+let pendingPatch = null
+let pendingPush = false
+let flushScheduled = false
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+  pendingPatch = null
+  pendingPush = false
+  flushScheduled = false
+})
+
+function flushPendingQueryPatch() {
+  flushScheduled = false
+  if (unmounted || !router || !route || !pendingPatch) {
+    pendingPatch = null
+    pendingPush = false
+    return
+  }
+  const patch = pendingPatch
+  const shouldPush = pendingPush
+  pendingPatch = null
+  pendingPush = false
+
   const nextQuery = { ...(route.query || {}) }
   let changed = false
-  for (const [key, rawVal] of Object.entries(patch || {})) {
+  for (const [key, rawVal] of Object.entries(patch)) {
     const nextVal = normalizeQueryString(rawVal)
     const currentVal = normalizeQueryString(nextQuery[key])
     if (nextVal) {
@@ -55,9 +77,19 @@ function applyQueryPatch(patch, { push = false } = {}) {
     }
   }
   if (!changed) return
-  const navigate = push && typeof router.push === 'function' ? router.push : router.replace
+  const navigate = shouldPush && typeof router.push === 'function' ? router.push : router.replace
   if (typeof navigate === 'function') {
     navigate.call(router, { query: nextQuery }).catch(() => {})
+  }
+}
+
+function applyQueryPatch(patch, { push = false } = {}) {
+  if (unmounted || !router || !route || !patch || typeof patch !== 'object') return
+  pendingPatch = { ...(pendingPatch || {}), ...patch }
+  pendingPush = pendingPush || Boolean(push)
+  if (!flushScheduled) {
+    flushScheduled = true
+    Promise.resolve().then(() => nextTick(flushPendingQueryPatch))
   }
 }
 

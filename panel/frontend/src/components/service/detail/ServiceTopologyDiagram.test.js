@@ -138,4 +138,52 @@ describe('ServiceTopologyDiagram', () => {
     expect(compactNodeMatch[2]).toMatch(/background:\s*transparent/)
     expect(compactNodeMatch[2]).toMatch(/border:\s*0/)
   })
+
+  it('keeps the transport/RTT capsule on a single line and prevents the healthy node status dot from wrapping below the role header', () => {
+    const sfcPath = resolve(import.meta.dirname, 'ServiceTopologyDiagram.vue')
+    const source = readFileSync(sfcPath, 'utf8')
+    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+    expect(styleMatch).not.toBeNull()
+    const css = styleMatch[1]
+
+    const pillMatch = css.match(/\.svc-topo__connector-pill\s*\{([^}]*)\}/)
+    expect(pillMatch).not.toBeNull()
+    expect(pillMatch[1]).toMatch(/flex-wrap:\s*nowrap/)
+    expect(pillMatch[1]).toMatch(/white-space:\s*nowrap/)
+
+    const connectorMatch = css.match(/\.svc-topo__connector\s*\{([^}]*)\}/)
+    expect(connectorMatch).not.toBeNull()
+    expect(connectorMatch[1]).toMatch(/flex:\s*0\s+0\s+auto/)
+
+    const headMatch = css.match(/\.svc-topo__head\s*\{([^}]*)\}/)
+    expect(headMatch).not.toBeNull()
+    expect(headMatch[1]).toMatch(/flex-wrap:\s*nowrap/)
+
+    const dotMatch = css.match(/\.svc-topo__dot\s*\{([^}]*)\}/)
+    expect(dotMatch).not.toBeNull()
+    expect(dotMatch[1]).toMatch(/flex-shrink:\s*0/)
+
+    // Render a relay cutover service with healthy target node and high RTT
+    const wrapper = mountDiagram({
+      id: 11,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'local',
+      entry: { frontend_url: 'https://jf.example.com' },
+      backends: [{ url: 'http://192.168.10.24:8096' }],
+      routing: { path_mode: 'relay', relay_layers: [[10]] },
+      path: { mode: 'relay', transport_mode: 'tls_tcp', determined: true, observed_rtt_ms: 185 },
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'pending', online: true },
+        { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+      ]
+    })
+
+    const relayHead = wrapper.get('[data-testid="topology-relay-node"] .svc-topo__head')
+    expect(relayHead.find('.svc-topo__role').exists()).toBe(true)
+    expect(relayHead.find('.svc-topo__dot--success').exists()).toBe(true)
+    const pill = wrapper.get('.svc-topo__connector-pill')
+    expect(pill.get('[data-testid="overview-transport-badge"]').text()).toContain('Relay TLS-TCP')
+    expect(pill.get('[data-testid="overview-rtt-badge"]').text()).toBe('185 ms')
+  })
 })

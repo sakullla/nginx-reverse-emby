@@ -709,7 +709,7 @@ watch(deliveryServiceFilter, (next) => {
 
 watch(showRuleDrawer, (open) => {
   if (open) return
-  if (activeView.value === 'rules' && String(props.initialRuleId || '').trim()) {
+  if (activeView.value === 'rules' && highlightedRuleId.value) {
     highlightedRuleId.value = ''
     consumedDeepLinkRuleId.value = ''
     emit('update:ruleFilter', '')

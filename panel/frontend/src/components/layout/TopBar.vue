@@ -893,7 +893,9 @@ async function handleLogout() {
     padding: 0;
     margin: 0;
     justify-content: center;
+    border-color: transparent;
     background: transparent;
+    box-shadow: none;
     color: var(--color-text-tertiary);
   }
 
@@ -905,6 +907,11 @@ async function handleLogout() {
   .topbar__search:hover {
     background: var(--color-bg-hover);
     border-color: transparent;
+    box-shadow: none;
+  }
+
+  .topbar__search:focus-visible {
+    box-shadow: var(--shadow-focus);
   }
 }
 

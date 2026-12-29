@@ -594,7 +594,7 @@ export default {
           'node.memory_high': 'Memory usage',
           'node.disk_high': 'Disk usage'
         },
-        naturalTemplate: 'When [{scope}] meets [{condition}], send a [{severity}] alert to [{channels}] ({extras}).',
+        naturalTemplate: 'For {scope}, when {condition}, send a {severity} alert to {channels} ({extras}).',
         naturalConditionResource: '{metric} ≥ {threshold}% for {duration}',
         naturalConditionResourceImmediate: '{metric} ≥ {threshold}%',
         naturalConditionOfflineGrace: 'node offline for ≥ {duration}',
