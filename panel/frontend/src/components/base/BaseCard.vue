@@ -51,7 +51,15 @@ defineProps({
   position: relative;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+              box-shadow var(--duration-fast) var(--ease-default),
+              transform var(--duration-fast) var(--ease-default);
+}
+
+.card-glass {
+  background: var(--color-glass-bg, var(--color-bg-surface));
+  border-color: var(--color-glass-border, var(--color-border-default));
+  backdrop-filter: blur(var(--chrome-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--chrome-blur, 14px));
 }
 
 .card--pad-none { padding: 0; }
@@ -61,6 +69,7 @@ defineProps({
 .card-hover:hover {
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
+  transform: translateY(-1px);
 }
 
 @media (max-width: 640px) {
@@ -116,5 +125,6 @@ defineProps({
 :is([role="dialog"], [role="alertdialog"], .modal, .drawer, .section-block) .card.card:hover {
   border-color: transparent;
   box-shadow: none;
+  transform: none;
 }
 </style>

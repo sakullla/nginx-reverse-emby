@@ -156,7 +156,7 @@ describe('LoginPage', () => {
     expect(localStorage.getItem('theme')).toBe('dark')
 
     await trigger.trigger('click')
-    const orangeOption = themed.findAll('[role="menuitemradio"]').find((btn) => btn.text().includes('橙色'))
+    const orangeOption = themed.get('[data-accent-option="orange"]')
     await orangeOption.trigger('click')
     expect(document.documentElement.getAttribute('data-accent')).toBe('orange')
     expect(localStorage.getItem('theme_accent')).toBe('orange')

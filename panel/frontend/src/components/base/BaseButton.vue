@@ -149,10 +149,14 @@ const handleClick = (event) => {
   border-width: 2px;
 }
 
-.btn--primary .spinner-mini,
+.btn--primary .spinner-mini {
+  border-color: color-mix(in srgb, var(--color-button-ink, #ffffff) 32%, transparent);
+  border-top-color: var(--color-button-ink, #ffffff);
+}
+
 .base-button--success .spinner-mini {
-  border-color: color-mix(in srgb, var(--color-text-inverse, #ffffff) 32%, transparent);
-  border-top-color: var(--color-text-inverse, #ffffff);
+  border-color: color-mix(in srgb, var(--color-success-on-solid, #ffffff) 32%, transparent);
+  border-top-color: var(--color-success-on-solid, #ffffff);
 }
 
 .btn--danger .spinner-mini {
@@ -172,15 +176,15 @@ const handleClick = (event) => {
 }
 
 .base-button--success {
-  background: var(--color-success-solid) !important;
-  border-color: transparent !important;
+  background: linear-gradient(135deg, var(--color-success-solid), color-mix(in srgb, var(--color-success-solid) 86%, #0d9488)) !important;
+  border-color: color-mix(in srgb, var(--color-success-solid) 42%, transparent) !important;
   color: var(--color-success-on-solid) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 1px 2px rgb(var(--shadow-color) / 0.14) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(var(--shadow-color) / 0.16), 0 4px 12px -4px var(--color-success-glow) !important;
 }
 
 .base-button--success:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-success-solid) 90%, black) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 2px 6px -1px rgb(var(--shadow-color) / 0.2) !important;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-success-solid) 92%, black), color-mix(in srgb, var(--color-success-solid) 82%, #0f766e)) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26), 0 2px 6px -1px rgb(var(--shadow-color) / 0.22), 0 8px 16px -5px var(--color-success-glow) !important;
 }
 
 @keyframes button-spin {

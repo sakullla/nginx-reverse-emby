@@ -236,9 +236,10 @@ describe('ThemeContext', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Design tokens (styles/themes.css): neutral values, WCAG AA contrast for text
-// and status pairs, and accent ids kept in sync with index.html, the
-// SettingsGeneral swatches and the capture config.
+// Design tokens (styles/themes.css): Design System v7 — 4 full visual theme
+// presets × light/dark modes (8 combinations), WCAG AA >= 4.5:1 contrast for
+// text, sidebar, status, protocol, primary links & saturated gradient buttons,
+// plus sync checks with index.html and capture config.
 // ---------------------------------------------------------------------------
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const css = fs.readFileSync(path.join(frontendRoot, 'src/styles/themes.css'), 'utf8')
@@ -250,7 +251,10 @@ function contrast(map, fg, bg, under) {
 }
 
 const SCHEMES = ['light', 'dark']
+const PRESETS = accents.map((accent) => accent.id)
+const SCHEME_PRESETS = SCHEMES.flatMap((scheme) => PRESETS.map((preset) => [scheme, preset]))
 const STATUSES = ['success', 'warning', 'danger', 'info']
+const PROTOCOLS = ['https', 'http', 'tcp', 'udp', 'sni', 'quic', 'proxy', 'relay']
 const OPAQUE_BACKGROUNDS = [
   '--color-bg-canvas',
   '--color-bg-surface',
@@ -260,182 +264,132 @@ const OPAQUE_BACKGROUNDS = [
   '--color-bg-hover'
 ]
 
-const EXPECTED = {
-  light: {
-    '--color-bg-canvas': '#f8f9fb',
-    '--color-bg-sidebar': '#e9edf2',
-    '--color-bg-surface': '#ffffff',
-    '--color-bg-surface-raised': '#ffffff',
-    '--color-bg-sunken': '#e9ecf1',
-    '--color-bg-subtle': '#f4f6f9',
-    '--color-bg-hover': '#eef1f5',
-    '--color-bg-active': '#e2e7ee',
-    '--color-sidebar-text': '#36414f',
-    '--color-sidebar-muted': '#546071',
-    '--color-sidebar-strong': '#121a26',
-    '--color-sidebar-hover': '#dfe5ec',
-    '--color-sidebar-active-bg': '#ffffff',
-    '--color-sidebar-active-text': '#121a26',
-    '--color-sidebar-border': '#dbe1e8',
-    '--color-border-default': '#e1e6ec',
-    '--color-border-subtle': '#edf0f4',
-    '--color-border-strong': '#c5cdd7',
-    '--color-text-primary': '#121a26',
-    '--color-text-secondary': '#36414f',
-    '--color-text-tertiary': '#4d5968',
-    '--color-text-muted': '#5c6877',
-    '--color-primary': '#0d5ac6',
-    '--color-primary-hover': '#0c4fae'
-  },
-  dark: {
-    '--color-bg-canvas': '#111419',
-    '--color-bg-sidebar': '#0c0e12',
-    '--color-bg-surface': '#171b21',
-    '--color-bg-surface-raised': '#1e232b',
-    '--color-bg-sunken': '#0a0c10',
-    '--color-bg-subtle': '#1b2027',
-    '--color-bg-hover': '#232932',
-    '--color-bg-active': '#2b323d',
-    '--color-sidebar-text': '#c3cad4',
-    '--color-sidebar-muted': '#8e98a7',
-    '--color-sidebar-strong': '#eef1f5',
-    '--color-sidebar-hover': '#171b21',
-    '--color-sidebar-active-bg': '#20262f',
-    '--color-sidebar-active-text': '#eef1f5',
-    '--color-sidebar-border': 'rgba(214, 225, 240, 0.09)',
-    '--color-border-default': 'rgba(214, 225, 240, 0.1)',
-    '--color-border-subtle': 'rgba(214, 225, 240, 0.065)',
-    '--color-border-strong': 'rgba(214, 225, 240, 0.22)',
-    '--color-text-primary': '#eef1f5',
-    '--color-text-secondary': '#c3cad4',
-    '--color-text-tertiary': '#9ba5b3',
-    '--color-text-muted': '#8e98a7',
-    '--color-primary': '#7db0ff',
-    '--color-primary-hover': '#a0c6ff'
-  }
-}
-
 describe('design tokens (themes.css)', () => {
-  it.each(SCHEMES)('%s scheme uses the v6 palette', (scheme) => {
-    const map = tokens(scheme)
-    for (const [token, value] of Object.entries(EXPECTED[scheme])) {
-      expect(resolve(map, `var(${token})`).toLowerCase(), token).toBe(value)
-    }
-  })
+  it.each(SCHEMES)('%s presets each coordinate distinct sidebar, canvas atmosphere, brand gradients and 7-colour chart palettes', (scheme) => {
+    const sidebars = new Set()
+    const atmospheres = new Set()
+    const chartPalettes = new Set()
 
-  it.each(SCHEMES)('%s content surfaces step above the page canvas with refined elevation', (scheme) => {
-    const map = tokens(scheme)
-    const canvas = rgbOf(map, '--color-bg-canvas')
-    const surface = rgbOf(map, '--color-bg-surface')
-    expect(surface).not.toEqual(canvas)
-    expect(rgbOf(map, '--color-bg-sidebar')).not.toEqual(canvas)
-    for (const token of ['--color-bg-chrome', '--color-bg-atmosphere']) {
-      expect(rgbOf(map, token), token).toEqual(canvas)
-    }
-    expect(rgbOf(map, '--color-bg-panel')).toEqual(surface)
-    expect(map['--shadow-surface']).not.toBe('0 0 0 0 transparent')
-    expect(map['--shadow-surface-hover']).not.toBe('0 0 0 0 transparent')
-    if (scheme === 'dark') {
-      expect(map['--shadow-surface']).toContain('inset 0 1px 0')
-    }
-    expect(map['--shadow-tile']).toContain('0 0 0 1px var(--color-border-default)')
-    expect(map['--shadow-popover']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
-    expect(map['--shadow-modal-deep']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
-  })
+    for (const preset of PRESETS) {
+      const map = tokens(scheme, preset)
+      const canvas = rgbOf(map, '--color-bg-canvas')
+      const surface = rgbOf(map, '--color-bg-surface')
+      const sidebar = rgbOf(map, '--color-bg-sidebar')
 
-  it.each(SCHEMES)('%s controls and the keyboard focus ring stand out from the shared surface', (scheme) => {
-    const edge = (token) => tokenContrast(tokens(scheme), token, '--color-bg-surface')
-    expect(edge('--color-border-control')).toBeGreaterThan(edge('--color-border-default'))
-    expect(edge('--color-border-control')).toBeGreaterThanOrEqual(1.5)
-    for (const { id } of accents) {
-      expect(contrast(tokens(scheme, id), '--color-focus-ring', '--color-bg-surface'), id).toBeGreaterThanOrEqual(3)
-    }
-  })
+      expect(surface, `${scheme}/${preset} surface != canvas`).not.toEqual(canvas)
+      expect(sidebar, `${scheme}/${preset} sidebar != canvas`).not.toEqual(canvas)
+      expect(rgbOf(map, '--color-bg-panel'), `${scheme}/${preset} panel`).toEqual(surface)
+      expect(rgbOf(map, '--color-bg-chrome'), `${scheme}/${preset} chrome`).toEqual(canvas)
 
-  it.each(SCHEMES)('%s canvas and surface tones stay in the blue-grey family', (scheme) => {
-    const map = tokens(scheme)
-    for (const token of [...OPAQUE_BACKGROUNDS, '--color-bg-active', '--color-bg-sidebar', '--color-sidebar-hover', '--color-sidebar-active-bg']) {
-      const [r, g, b] = rgbOf(map, token)
-      expect(b, token).toBeGreaterThanOrEqual(g)
-      expect(g, token).toBeGreaterThanOrEqual(r)
-      // The darker surfaces allow more blue while retaining neutral contrast.
-      expect(b - r, token).toBeLessThanOrEqual(scheme === 'light' ? 24 : 48)
-    }
-  })
+      sidebars.add(resolve(map, 'var(--color-bg-sidebar)').toLowerCase())
+      atmospheres.add(resolve(map, 'var(--color-bg-atmosphere)').toLowerCase())
 
-  it('uses a soft light-grey sidebar in light mode and deep charcoal sidebar in dark mode', () => {
-    const lightSidebar = rgbOf(tokens('light'), '--color-bg-sidebar')
-    for (const channel of lightSidebar) {
-      expect(channel).toBeGreaterThanOrEqual(220)
-    }
-    const darkSidebar = rgbOf(tokens('dark'), '--color-bg-sidebar')
-    for (const channel of darkSidebar) {
-      expect(channel).toBeGreaterThanOrEqual(12)
-      expect(channel).toBeLessThanOrEqual(40)
-    }
-  })
+      expect(resolve(map, 'var(--gradient-brand)'), `${scheme}/${preset} brand gradient`).toMatch(/linear-gradient\(/)
+      expect(resolve(map, 'var(--color-brand-bg)'), `${scheme}/${preset} brand-bg`).toMatch(/linear-gradient\(/)
+      expect(resolve(map, 'var(--gradient-btn-primary)'), `${scheme}/${preset} btn gradient`).toMatch(/linear-gradient\(/)
+      expect(resolve(map, 'var(--gradient-btn-primary-hover)'), `${scheme}/${preset} btn hover gradient`).toMatch(/linear-gradient\(/)
+      expect(resolve(map, 'var(--gradient-atmosphere)'), `${scheme}/${preset} atmosphere glow`).toMatch(/radial-gradient\(/)
 
-  it.each(SCHEMES)('%s sidebar labels remain legible on the navigation rail', (scheme) => {
-    const map = tokens(scheme)
-    for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover', '--color-sidebar-active-bg']) {
-      for (const fg of ['--color-sidebar-text', '--color-sidebar-muted', '--color-sidebar-strong']) {
-        expect(contrast(map, fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
+      // Primary button always uses crisp white ink on saturated button fill (never washed-out pastel in dark mode)
+      expect(resolve(map, 'var(--color-button-ink)').toLowerCase(), `${scheme}/${preset} button-ink`).toBe('#ffffff')
+      expect(resolve(map, 'var(--color-on-primary)').toLowerCase(), `${scheme}/${preset} on-primary`).toBe('#ffffff')
+
+      // 7-colour chart palette is complete and distinct per preset
+      const palette = [1, 2, 3, 4, 5, 6, 7].map((idx) => resolve(map, `var(--color-chart-${idx})`).toLowerCase())
+      expect(new Set(palette).size, `${scheme}/${preset} 7 unique chart colours`).toBe(7)
+      chartPalettes.add(palette.join(','))
+
+      // Refined surface & button elevations stay active
+      expect(map['--shadow-surface']).not.toBe('0 0 0 0 transparent')
+      expect(map['--shadow-surface-hover']).not.toBe('0 0 0 0 transparent')
+      expect(map['--shadow-btn-primary']).toContain('inset 0 1px 0')
+      expect(map['--shadow-tile']).toContain('0 0 0 1px var(--color-border-default)')
+      expect(map['--shadow-popover']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
+      expect(map['--shadow-modal-deep']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
+      if (scheme === 'dark') {
+        expect(map['--shadow-surface']).toContain('inset 0 1px 0')
       }
     }
-    expect(contrast(map, '--color-sidebar-active-text', '--color-sidebar-active-bg'), 'active-text on active-bg').toBeGreaterThanOrEqual(AA)
+
+    expect(sidebars.size, `${scheme} 4 distinct sidebar grounds`).toBe(PRESETS.length)
+    expect(atmospheres.size, `${scheme} 4 distinct atmosphere grounds`).toBe(PRESETS.length)
+    expect(chartPalettes.size, `${scheme} 4 distinct 7-colour chart palettes`).toBe(PRESETS.length)
   })
 
-  it('has no gradient left in the brand and accent tokens', () => {
-    for (const scheme of SCHEMES) {
-      const map = tokens(scheme)
-      for (const token of ['--color-brand-bg', '--gradient-accent', '--gradient-accent-hover', '--gradient-accent-soft']) {
-        expect(resolve(map, `var(${token})`), `${scheme} ${token}`).not.toMatch(/gradient/)
-      }
-    }
+  it.each(SCHEME_PRESETS)('%s/%s controls and keyboard focus ring stand out cleanly against surfaces', (scheme, preset) => {
+    const map = tokens(scheme, preset)
+    expect(contrast(map, '--color-border-control', '--color-bg-surface')).toBeGreaterThan(
+      contrast(map, '--color-border-default', '--color-bg-surface')
+    )
+    expect(contrast(map, '--color-border-control', '--color-bg-surface')).toBeGreaterThanOrEqual(1.5)
+    expect(contrast(map, '--color-focus-ring', '--color-bg-surface')).toBeGreaterThanOrEqual(3)
   })
 
-  it.each(SCHEMES)('%s text tones meet WCAG AA on every page background', (scheme) => {
-    const map = tokens(scheme)
+  it.each(SCHEME_PRESETS)('%s/%s text tones meet WCAG AA on every page background', (scheme, preset) => {
+    const map = tokens(scheme, preset)
     for (const bg of [...OPAQUE_BACKGROUNDS, '--color-bg-active']) {
       for (const fg of ['--color-text-primary', '--color-text-secondary', '--color-text-tertiary']) {
-        expect(contrast(map, fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
+        expect(contrast(map, fg, bg), `${scheme}/${preset} ${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
       }
     }
     for (const bg of ['--color-bg-canvas', '--color-bg-surface', '--color-bg-surface-raised']) {
-      expect(contrast(map, '--color-text-muted', bg), `muted on ${bg}`).toBeGreaterThanOrEqual(AA)
+      expect(contrast(map, '--color-text-muted', bg), `${scheme}/${preset} muted on ${bg}`).toBeGreaterThanOrEqual(AA)
     }
   })
 
-  it.each(SCHEMES)('%s status colours have fg/bg/border tones with AA text', (scheme) => {
-    const map = tokens(scheme)
+  it.each(SCHEME_PRESETS)('%s/%s sidebar labels and active item meet WCAG AA', (scheme, preset) => {
+    const map = tokens(scheme, preset)
+    for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover', '--color-sidebar-active-bg']) {
+      for (const fg of ['--color-sidebar-text', '--color-sidebar-muted', '--color-sidebar-strong']) {
+        expect(contrast(map, fg, bg), `${scheme}/${preset} ${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
+      }
+    }
+    expect(
+      contrast(map, '--color-sidebar-active-text', '--color-sidebar-active-bg'),
+      `${scheme}/${preset} active-text on active-bg`
+    ).toBeGreaterThanOrEqual(AA)
+  })
+
+  it.each(SCHEME_PRESETS)('%s/%s status colours have fg/bg/border/solid tones with WCAG AA text', (scheme, preset) => {
+    const map = tokens(scheme, preset)
     for (const status of STATUSES) {
       for (const tone of ['text', 'soft', 'border', 'solid', 'on-solid']) {
         expect(map[`--color-${status}-${tone}`] ?? map[`--color-${status}-${tone === 'text' ? '' : tone}`], `${status}-${tone}`).toBeTruthy()
       }
       const fg = `--color-${status}-text`
       for (const bg of OPAQUE_BACKGROUNDS) {
-        expect(contrast(map, fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
+        expect(contrast(map, fg, bg), `${scheme}/${preset} ${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
       }
-      // Soft tone composited over every opaque page/card/subtle background.
       for (const under of OPAQUE_BACKGROUNDS) {
-        expect(contrast(map, fg, `--color-${status}-soft`, under), `${fg} on soft over ${under}`).toBeGreaterThanOrEqual(AA)
+        expect(contrast(map, fg, `--color-${status}-soft`, under), `${scheme}/${preset} ${fg} on soft over ${under}`).toBeGreaterThanOrEqual(AA)
       }
-      expect(contrast(map, `--color-${status}-on-solid`, `--color-${status}-solid`), `${status} on-solid`).toBeGreaterThanOrEqual(AA)
+      expect(contrast(map, `--color-${status}-on-solid`, `--color-${status}-solid`), `${scheme}/${preset} ${status} on-solid`).toBeGreaterThanOrEqual(AA)
     }
   })
 
-  it.each(SCHEMES)('%s accents keep AA for accent text and text on accent fills', (scheme) => {
-    for (const { id } of accents) {
-      const map = tokens(scheme, id)
-      for (const bg of OPAQUE_BACKGROUNDS) {
-        expect(contrast(map, '--color-primary', bg), `${id} on ${bg}`).toBeGreaterThanOrEqual(AA)
+  it.each(SCHEME_PRESETS)('%s/%s protocol and category semantic badges meet WCAG AA', (scheme, preset) => {
+    const map = tokens(scheme, preset)
+    for (const proto of PROTOCOLS) {
+      const fg = `--color-proto-${proto}-text`
+      const bg = `--color-proto-${proto}-bg`
+      expect(map[`--color-proto-${proto}-border`], `${scheme}/${preset} proto-${proto}-border`).toBeTruthy()
+      for (const under of ['--color-bg-surface', '--color-bg-canvas']) {
+        expect(contrast(map, fg, bg, under), `${scheme}/${preset} proto-${proto} over ${under}`).toBeGreaterThanOrEqual(AA)
       }
-      for (const under of OPAQUE_BACKGROUNDS) {
-        expect(contrast(map, '--color-primary', '--color-primary-subtle', under), `${id} on its soft tone over ${under}`).toBeGreaterThanOrEqual(AA)
-      }
-      expect(contrast(map, '--color-on-primary', '--color-primary'), `on-primary over ${id}`).toBeGreaterThanOrEqual(AA)
-      expect(contrast(map, '--color-on-primary', '--color-primary-hover'), `on-primary over ${id} hover`).toBeGreaterThanOrEqual(AA)
     }
+  })
+
+  it.each(SCHEME_PRESETS)('%s/%s primary links and saturated gradient buttons meet WCAG AA', (scheme, preset) => {
+    const map = tokens(scheme, preset)
+    for (const bg of OPAQUE_BACKGROUNDS) {
+      expect(contrast(map, '--color-primary', bg), `${scheme}/${preset} primary on ${bg}`).toBeGreaterThanOrEqual(AA)
+    }
+    for (const under of OPAQUE_BACKGROUNDS) {
+      expect(contrast(map, '--color-primary', '--color-primary-subtle', under), `${scheme}/${preset} primary on soft over ${under}`).toBeGreaterThanOrEqual(AA)
+    }
+    expect(contrast(map, '--color-button-ink', '--color-button-bg'), `${scheme}/${preset} button-ink on button-bg`).toBeGreaterThanOrEqual(AA)
+    expect(contrast(map, '--color-button-ink', '--color-button-hover-bg'), `${scheme}/${preset} button-ink on button-hover-bg`).toBeGreaterThanOrEqual(AA)
+    expect(contrast(map, '--color-on-primary', '--color-button-bg'), `${scheme}/${preset} on-primary on button-bg`).toBeGreaterThanOrEqual(AA)
   })
 })
 
@@ -446,6 +400,10 @@ describe('accent ids stay in sync', () => {
     for (const id of accentIds) {
       for (const scheme of SCHEMES) {
         expect(accentBlock(scheme, id)['--color-primary'], `${scheme}/${id}`).toBeTruthy()
+        expect(accentBlock(scheme, id)['--color-bg-sidebar'], `${scheme}/${id} sidebar`).toBeTruthy()
+        expect(accentBlock(scheme, id)['--color-button-bg'], `${scheme}/${id} button-bg`).toBeTruthy()
+        expect(accentBlock(scheme, id)['--gradient-brand'], `${scheme}/${id} gradient-brand`).toBeTruthy()
+        expect(accentBlock(scheme, id)['--gradient-atmosphere'], `${scheme}/${id} gradient-atmosphere`).toBeTruthy()
       }
     }
     expect(css).not.toMatch(/data-accent="(indigo|sakura|ocean)"/)
@@ -474,11 +432,15 @@ describe('accent ids stay in sync', () => {
     for (const [legacy, { mode, accent }] of Object.entries(LEGACY_THEME_MAP)) {
       expect(html).toContain(`'${legacy}': ['${mode}', '${accent}']`)
     }
-    // First paint and browser chrome use the page canvas of each scheme.
+    // First paint and browser chrome use the page canvas of each scheme + preset.
     for (const scheme of SCHEMES) {
       const canvas = resolve(tokens(scheme), 'var(--color-bg-canvas)')
       expect(html).toContain(`<meta name="theme-color" content="${canvas}" media="(prefers-color-scheme: ${scheme})">`)
       expect(html).toContain(`:where(html[data-theme="${scheme}"]){background:${canvas}}`)
+      for (const preset of PRESETS.filter((id) => id !== DEFAULT_ACCENT)) {
+        const presetCanvas = resolve(tokens(scheme, preset), 'var(--color-bg-canvas)')
+        expect(html).toContain(`:where(html[data-theme="${scheme}"][data-accent="${preset}"]){background:${presetCanvas}}`)
+      }
     }
   })
 

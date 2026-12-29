@@ -43,11 +43,18 @@ describe('StatusPill', () => {
     expect(el.get('.status-pill__label').text()).toBe('运行中')
   })
 
-  it('keeps healthy states untinted and fills the ones that need a look', () => {
+  it('gives every operational tone a tinted semantic capsule with border, text and glowing dot', () => {
     const css = parse(statusPillSource).descriptor.styles.map((style) => style.content).join('\n')
     const block = (tone) => css.match(new RegExp(`\\.status-pill--${tone} \\{[^}]*--dot-color[^}]*\\}`))[0]
-    for (const tone of ['success', 'neutral']) expect(block(tone), tone).not.toContain('--pill-bg')
-    for (const tone of ['info', 'warning', 'danger']) expect(block(tone), tone).toContain(`--pill-bg: var(--color-${tone}-soft)`)
+    for (const tone of ['success', 'info', 'warning', 'danger']) {
+      expect(block(tone), tone).toContain(`--pill-bg: var(--color-${tone}-soft)`)
+      expect(block(tone), tone).toContain(`--pill-border: var(--color-${tone}-border)`)
+      expect(block(tone), tone).toContain(`color: var(--color-${tone}-text)`)
+      expect(block(tone), tone).toContain(`--dot-glow: var(--color-${tone}-glow)`)
+    }
+    expect(block('neutral')).toContain('--pill-bg: var(--color-bg-subtle)')
+    expect(block('neutral')).toContain('--pill-border: var(--color-border-default)')
+    expect(css).not.toContain('padding-inline: 0')
   })
 
   it('truncates long labels cleanly inside the single-line capsule without spilling past the border', () => {

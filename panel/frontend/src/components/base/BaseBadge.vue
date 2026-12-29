@@ -19,7 +19,22 @@ defineProps({
   tone: {
     type: String,
     default: 'neutral',
-    validator: (v) => ['success', 'warning', 'danger', 'primary', 'neutral'].includes(v),
+    validator: (v) => [
+      'success',
+      'warning',
+      'danger',
+      'info',
+      'primary',
+      'neutral',
+      'https',
+      'http',
+      'tcp',
+      'udp',
+      'sni',
+      'quic',
+      'proxy',
+      'relay',
+    ].includes(v),
   },
   subtone: {
     type: String,
@@ -67,11 +82,17 @@ defineProps({
   flex-shrink: 0;
 }
 
-/* Status colours pair a whisper-soft tint, 1px hairline and AA semantic text. */
+/* Status colours pair a soft tint, 1px hairline and AA semantic text. */
 .base-badge--success {
   background: var(--color-success-soft);
   border-color: var(--color-success-border);
   color: var(--color-success-text);
+}
+
+.base-badge--info {
+  background: var(--color-info-soft);
+  border-color: var(--color-info-border);
+  color: var(--color-info-text);
 }
 
 .base-badge--warning {
@@ -90,6 +111,55 @@ defineProps({
   background: var(--color-primary-subtle);
   border-color: var(--color-primary-200);
   color: var(--color-primary);
+}
+
+/* Unified protocol & category semantic variants */
+.base-badge--https {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+
+.base-badge--http {
+  background: var(--color-proto-http-bg);
+  border-color: var(--color-proto-http-border);
+  color: var(--color-proto-http-text);
+}
+
+.base-badge--tcp {
+  background: var(--color-proto-tcp-bg);
+  border-color: var(--color-proto-tcp-border);
+  color: var(--color-proto-tcp-text);
+}
+
+.base-badge--udp {
+  background: var(--color-proto-udp-bg);
+  border-color: var(--color-proto-udp-border);
+  color: var(--color-proto-udp-text);
+}
+
+.base-badge--sni {
+  background: var(--color-proto-sni-bg);
+  border-color: var(--color-proto-sni-border);
+  color: var(--color-proto-sni-text);
+}
+
+.base-badge--quic {
+  background: var(--color-proto-quic-bg);
+  border-color: var(--color-proto-quic-border);
+  color: var(--color-proto-quic-text);
+}
+
+.base-badge--proxy {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
+}
+
+.base-badge--relay {
+  background: var(--color-proto-relay-bg);
+  border-color: var(--color-proto-relay-border);
+  color: var(--color-proto-relay-text);
 }
 
 /* Default for labels and tags */

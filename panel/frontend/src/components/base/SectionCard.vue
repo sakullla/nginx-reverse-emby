@@ -63,6 +63,8 @@ const headingId = `section-card-${useId()}`
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
   box-sizing: border-box;
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .section-block--pad-none { --section-pad: 0px; }

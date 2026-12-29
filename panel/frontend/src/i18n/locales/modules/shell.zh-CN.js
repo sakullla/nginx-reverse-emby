@@ -66,7 +66,9 @@ export default {
       toggleThemeToLight: '当前深色，切换为浅色',
       toggleLocale: '切换语言',
       toggleLocaleToEn: '切换界面为 English',
-      toggleLocaleToZh: '切换界面为简体中文'
+      toggleLocaleToZh: '切换界面为简体中文',
+      themePreset: '切换主题：{name}',
+      themePresetDesc: '立即切换至{name}主题预设'
     },
     quickNav: {
       alertRule: '新建报警规则',
@@ -97,15 +99,24 @@ export default {
     dark: '深色',
     modeGroup: '外观模式',
     accentGroup: '强调色',
+    presetGroup: '视觉主题',
+    switchToDark: '切换为深色',
+    switchToLight: '切换为浅色',
     accents: {
-      blue: '蓝色',
-      violet: '紫色',
-      green: '绿色',
-      orange: '橙色',
+      blue: '现代蔚蓝',
+      violet: '极光紫靛',
+      green: '翡翠森系',
+      orange: '琥珀暖光',
       // Retired ids, still resolvable for older labels
       indigo: '靛蓝',
       sakura: '樱粉',
       ocean: '海蓝'
+    },
+    accentDescriptions: {
+      blue: '钴蓝与靛蓝渐变，冷冽通透',
+      violet: '电紫与品红极光，灵动现代',
+      green: '翡翠与松石色阶，沉静自然',
+      orange: '炽橙与暖金微光，温暖醒目'
     }
   },
   ui: {
@@ -235,18 +246,22 @@ export default {
     }
   },
   designSystem: {
-    intro: '画布与内容面同色，区块靠标题、间距和细分隔线分组，只有一种强调色，状态色只表达状态。切换外观模式和强调色，或对照下方的明暗并排预览，检查层次、状态与对比度。',
+    intro: '现代精致炫彩控制台体系（Design System v7）：4 套完整视觉主题在明暗双模下联动侧栏色温、画布氛围光、高饱和品牌渐变主按钮与 7 色图表色板，全面恢复彩色语义状态与协议标签。',
     nestedBody: '嵌套的分区不画边框、阴影和底色，只用一条细分隔线与上方内容隔开。',
     toneBorder: '描边',
     swatchGroups: {
       backgrounds: '底色与表面',
       borders: '分隔线',
       text: '文字',
-      accent: '强调色',
-      charts: '图表'
+      accent: '主题与品牌渐变',
+      charts: '图表色板',
+      protocols: '协议语义色'
+    },
+    badges: {
+      info: '同步中'
     },
     title: '设计系统样张',
-    description: '中性冷灰设计系统的令牌与组件。切换外观模式和强调色，检查明暗主题下的层次与对比。',
+    description: 'Design System v7 现代精致炫彩令牌与组件。切换外观模式与 4 套完整主题预设，核验层次、彩色语义与对比度。',
     themeNow: '当前外观：{theme}',
     sections: {
       tokens: '色彩与字体',
@@ -258,6 +273,7 @@ export default {
     },
     swatches: {
       sidebar: '侧栏',
+      atmosphere: '氛围底色',
       raised: '浮层表面',
       sunken: '凹陷',
       hover: '悬停',
@@ -266,9 +282,10 @@ export default {
       borderStrong: '强分隔线',
       textSecondary: '次级文字',
       textTertiary: '三级文字',
-      primaryHover: '强调色悬停',
-      primarySoft: '强调色浅底',
-      brand: '品牌标',
+      primaryHover: '主色悬停',
+      primarySoft: '主色浅底',
+      buttonBg: '主按钮实底',
+      brand: '品牌渐变',
       chart1: '图表 1',
       chart2: '图表 2',
       chart3: '图表 3',

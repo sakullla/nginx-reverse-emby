@@ -54,32 +54,59 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
-/* Notes and results are plain text with an icon. Only warnings and errors,
-   which need action, are filled. */
+/* Refined semantic callouts with soft tinted surfaces, crisp borders and
+   clear icon anchoring across all operational tones. */
 .base-callout {
   --callout-ink: var(--color-info-text);
+  --callout-bg: var(--color-info-50);
+  --callout-border: var(--color-info-border);
   display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.55;
-}
-
-.base-callout--compact { font-size: var(--text-xs); }
-
-.base-callout--warning, .base-callout--danger {
-  padding: var(--space-3-5) var(--space-4);
+  padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--callout-border);
   border-radius: var(--radius-lg);
   background: var(--callout-bg);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  box-sizing: border-box;
 }
-.base-callout--compact:is(.base-callout--warning, .base-callout--danger) { padding: var(--space-2) var(--space-2-5); }
 
-.base-callout--success { --callout-ink: var(--color-success-text); }
-.base-callout--warning { --callout-ink: var(--color-warning-text); --callout-bg: var(--color-warning-50); --callout-border: color-mix(in srgb, var(--color-warning-text) 16%, transparent); }
-.base-callout--danger { --callout-ink: var(--color-danger-text); --callout-bg: var(--color-danger-50); --callout-border: color-mix(in srgb, var(--color-danger-text) 18%, transparent); }
-.base-callout--neutral { --callout-ink: var(--color-text-tertiary); }
+.base-callout--compact {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+}
+
+.base-callout--info {
+  --callout-ink: var(--color-info-text);
+  --callout-bg: var(--color-info-50);
+  --callout-border: var(--color-info-border);
+}
+
+.base-callout--success {
+  --callout-ink: var(--color-success-text);
+  --callout-bg: var(--color-success-50);
+  --callout-border: var(--color-success-border);
+}
+
+.base-callout--warning {
+  --callout-ink: var(--color-warning-text);
+  --callout-bg: var(--color-warning-50);
+  --callout-border: var(--color-warning-border);
+}
+
+.base-callout--danger {
+  --callout-ink: var(--color-danger-text);
+  --callout-bg: var(--color-danger-50);
+  --callout-border: var(--color-danger-border);
+}
+
+.base-callout--neutral {
+  --callout-ink: var(--color-text-tertiary);
+  --callout-bg: var(--color-bg-subtle);
+  --callout-border: var(--color-border-default);
+}
 
 .base-callout__icon {
   display: inline-flex;

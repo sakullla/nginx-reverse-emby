@@ -96,17 +96,19 @@
 .btn:where(:not(.btn--secondary, .btn-secondary, .btn--ghost, .btn-ghost, .btn--danger, .btn-danger, .btn--danger-soft, .btn--danger-ghost)),
 .btn-primary,
 .btn--primary {
-  background: var(--color-button-bg);
-  color: var(--color-on-primary);
-  border-color: color-mix(in srgb, var(--color-primary-active) 32%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 1px 2px rgb(var(--shadow-color) / 0.14);
+  background: var(--gradient-btn-primary, var(--color-button-bg));
+  color: var(--color-button-ink, var(--color-on-primary));
+  border-color: color-mix(in srgb, var(--color-button-hover-bg) 42%, transparent);
+  box-shadow: var(--shadow-btn-primary);
 }
 
 .btn:where(:not(.btn--secondary, .btn-secondary, .btn--ghost, .btn-ghost, .btn--danger, .btn-danger, .btn--danger-soft, .btn--danger-ghost)):hover:not(:disabled),
 .btn-primary:hover:not(:disabled),
 .btn--primary:hover:not(:disabled) {
-  background: var(--color-button-hover-bg);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 2px 6px -1px rgb(var(--shadow-color) / 0.2);
+  background: var(--gradient-btn-primary-hover, var(--color-button-hover-bg));
+  border-color: color-mix(in srgb, var(--color-button-hover-bg) 56%, transparent);
+  box-shadow: var(--shadow-btn-primary-hover);
+  transform: translateY(-0.5px);
 }
 
 /* Use an outline as well as colour so hover cannot erase keyboard focus. */
@@ -116,13 +118,13 @@
   box-shadow: none;
 }
 
-/* Secondary — crisp surface with a refined hairline and subtle depth */
+/* Secondary — crisp surface with a refined hairline and specular top edge */
 .btn-secondary,
 .btn--secondary {
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   border-color: var(--color-border-control);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--surface-highlight), var(--shadow-xs);
 }
 
 .btn-secondary:hover:not(:disabled),
@@ -130,21 +132,23 @@
   background: var(--color-bg-hover);
   border-color: var(--color-border-control-hover);
   color: var(--color-text-primary);
+  box-shadow: var(--surface-highlight), var(--shadow-sm);
 }
 
 /* Danger solid */
 .btn-danger,
 .btn--danger {
-  background: var(--color-danger-solid);
+  background: linear-gradient(135deg, var(--color-danger-solid), color-mix(in srgb, var(--color-danger-solid) 86%, #9f1239));
   color: var(--color-danger-on-solid);
-  border-color: transparent;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(var(--shadow-color) / 0.14);
+  border-color: color-mix(in srgb, var(--color-danger-solid) 42%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(var(--shadow-color) / 0.16), 0 4px 12px -4px var(--color-danger-glow);
 }
 
 .btn-danger:hover:not(:disabled),
 .btn--danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-danger-solid) 88%, black);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 2px 6px -1px rgb(var(--shadow-color) / 0.2);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-danger-solid) 92%, black), color-mix(in srgb, var(--color-danger-solid) 80%, black));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), 0 2px 6px -1px rgb(var(--shadow-color) / 0.22), 0 8px 16px -5px var(--color-danger-glow);
+  transform: translateY(-0.5px);
 }
 
 /* Soft danger (list/card actions) */

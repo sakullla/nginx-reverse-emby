@@ -1,14 +1,16 @@
 import { computed, defineComponent, inject, onBeforeUnmount, provide, ref } from 'vue'
 
-// Design system v5 theming (modern layered refined surfaces + four accents).
+// Design system v7 theming (modern refined vibrant console + 4 full visual
+// theme presets across light & dark modes).
 //
-// A preference is a colour mode (system / light / dark) plus an accent
-// palette. The document receives the concrete scheme in data-theme
-// ("light" | "dark") and the accent in data-accent. Retired palette and
-// accent ids from earlier design systems are migrated on read.
+// A preference is a colour mode (system / light / dark) plus a visual theme
+// preset (blue / violet / green / orange). The document receives the concrete
+// scheme in data-theme ("light" | "dark") and the preset in data-accent.
+// Retired palette and accent ids from earlier design systems are migrated on
+// read.
 //
-// Keep in sync with: the pre-paint script in index.html, the swatches in
-// components/settings/SettingsGeneral.vue, the accent blocks in
+// Keep in sync with: the pre-paint script in index.html, the theme studio
+// cards in components/settings/SettingsGeneral.vue, the preset blocks in
 // styles/themes.css and LEGACY_THEMES in scripts/capture/config.mjs.
 export const themes = [
   { id: 'system', emoji: '🖥️', label: '跟随系统', scheme: 'auto' },
@@ -17,10 +19,10 @@ export const themes = [
 ]
 
 export const accents = [
-  { id: 'blue', label: '蓝色' },
-  { id: 'violet', label: '紫色' },
-  { id: 'green', label: '绿色' },
-  { id: 'orange', label: '橙色' },
+  { id: 'blue', label: '现代蔚蓝' },
+  { id: 'violet', label: '极光紫靛' },
+  { id: 'green', label: '翡翠森系' },
+  { id: 'orange', label: '琥珀暖光' },
 ]
 
 export const DEFAULT_ACCENT = 'blue'

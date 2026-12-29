@@ -53,9 +53,10 @@ defineProps({
 }
 
 .page-header__eyebrow {
-  color: var(--color-text-tertiary);
+  color: var(--color-primary);
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.02em;
 }
 
 .page-header__title-row {
@@ -70,18 +71,18 @@ defineProps({
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--color-text-primary);
-  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.025em;
+  font-size: clamp(1.3125rem, 1.8vw, 1.5625rem);
+  font-weight: var(--font-bold);
+  letter-spacing: -0.028em;
   line-height: var(--leading-tight);
 }
 
 .page-header__description {
   margin: 0;
-  max-width: 44rem;
-  color: var(--color-text-tertiary);
+  max-width: 46rem;
+  color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.6;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 

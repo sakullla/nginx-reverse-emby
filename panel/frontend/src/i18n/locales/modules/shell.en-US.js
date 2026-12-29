@@ -66,7 +66,9 @@ export default {
       toggleThemeToLight: 'Switch to light mode',
       toggleLocale: 'Switch Language',
       toggleLocaleToEn: 'Switch interface to English',
-      toggleLocaleToZh: 'Switch interface to Simplified Chinese'
+      toggleLocaleToZh: 'Switch interface to Simplified Chinese',
+      themePreset: 'Theme: {name}',
+      themePresetDesc: 'Switch to the {name} visual theme preset'
     },
     quickNav: {
       alertRule: 'New Alert Rule',
@@ -97,15 +99,24 @@ export default {
     dark: 'Dark',
     modeGroup: 'Mode',
     accentGroup: 'Accent',
+    presetGroup: 'Visual Theme',
+    switchToDark: 'Switch to dark',
+    switchToLight: 'Switch to light',
     accents: {
-      blue: 'Blue',
-      violet: 'Purple',
-      green: 'Green',
-      orange: 'Orange',
+      blue: 'Cobalt Pulse',
+      violet: 'Aurora Violet',
+      green: 'Emerald Studio',
+      orange: 'Amber Flame',
       // Retired ids, still resolvable for older labels
       indigo: 'Indigo',
       sakura: 'Sakura',
       ocean: 'Ocean'
+    },
+    accentDescriptions: {
+      blue: 'Cobalt & indigo gradients, crisp and focused',
+      violet: 'Electric violet & magenta aurora, vibrant and modern',
+      green: 'Emerald & teal depth, calm and luminous',
+      orange: 'Radiant amber & warm gold glow, bold and inviting'
     }
   },
   ui: {
@@ -235,18 +246,22 @@ export default {
     }
   },
   designSystem: {
-    intro: 'Canvas and content share one colour. Headings, spacing and hairlines group the blocks, with one accent and status colours used only for status. Switch the mode and accent, or compare light and dark side by side below, to check hierarchy, states and contrast.',
+    intro: 'Design System v7 — modern refined vibrant console. Four complete visual theme presets coordinate sidebar tint, canvas atmosphere glow, saturated brand gradient buttons and 7-colour chart palettes across light and dark modes with vivid semantic and protocol badges.',
     nestedBody: 'Nested sections drop their border, shadow and fill and are separated by a single hairline.',
     toneBorder: 'Border',
     swatchGroups: {
       backgrounds: 'Canvas and surfaces',
       borders: 'Hairlines',
       text: 'Text',
-      accent: 'Accent',
-      charts: 'Charts'
+      accent: 'Theme & brand gradient',
+      charts: 'Chart palette',
+      protocols: 'Protocol semantics'
+    },
+    badges: {
+      info: 'Syncing'
     },
     title: 'Design System',
-    description: 'Neutral cool-grey tokens and components. Switch mode and accent to review hierarchy and contrast in light and dark.',
+    description: 'Design System v7 tokens and components. Switch mode and the four complete visual theme presets to review hierarchy, semantic colours and contrast.',
     themeNow: 'Current look: {theme}',
     sections: {
       tokens: 'Colour & type',
@@ -258,6 +273,7 @@ export default {
     },
     swatches: {
       sidebar: 'Sidebar',
+      atmosphere: 'Atmosphere',
       raised: 'Raised surface',
       sunken: 'Sunken',
       hover: 'Hover',
@@ -266,9 +282,10 @@ export default {
       borderStrong: 'Strong hairline',
       textSecondary: 'Secondary text',
       textTertiary: 'Tertiary text',
-      primaryHover: 'Accent hover',
-      primarySoft: 'Accent soft',
-      brand: 'Brand mark',
+      primaryHover: 'Primary hover',
+      primarySoft: 'Primary soft',
+      buttonBg: 'Button solid',
+      brand: 'Brand gradient',
       chart1: 'Chart 1',
       chart2: 'Chart 2',
       chart3: 'Chart 3',

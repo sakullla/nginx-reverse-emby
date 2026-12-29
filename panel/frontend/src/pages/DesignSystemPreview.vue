@@ -128,6 +128,9 @@
               <BaseBadge v-for="tone in badgeTones" :key="tone" :tone="tone" dot>{{ t(`designSystem.badges.${tone}`) }}</BaseBadge>
             </div>
             <div class="ds-row">
+              <BaseBadge v-for="proto in protocolBadges" :key="proto.tone" :tone="proto.tone" mono>{{ proto.label }}</BaseBadge>
+            </div>
+            <div class="ds-row">
               <BaseInput model-value="media.example.com" mono :aria-label="`${t('designSystem.fieldDomain')} · ${t(`themes.${scheme}`)}`" />
               <BaseSwitch :model-value="true" :label="t('designSystem.switchHttps')" size="sm" />
             </div>
@@ -245,6 +248,15 @@
         <BaseBadge v-for="tone in badgeTones" :key="tone" :tone="tone" dot>{{ t(`designSystem.badges.${tone}`) }}</BaseBadge>
         <span class="tag">emby</span>
         <span class="tag">media</span>
+      </div>
+      <div class="ds-pills">
+        <BaseBadge v-for="proto in protocolBadges" :key="proto.tone" :tone="proto.tone" mono>{{ proto.label }}</BaseBadge>
+      </div>
+      <div class="ds-grid">
+        <BaseMetricBar label="CPU" value="38%" :percent="38" tone="success" />
+        <BaseMetricBar label="Memory" value="76%" :percent="76" tone="warning" />
+        <BaseMetricBar label="Disk" value="91%" :percent="91" tone="danger" />
+        <BaseMetricBar label="Quota" value="420 GB" :percent="54" tone="primary" />
       </div>
       <div class="ds-stack">
         <BaseCallout tone="info" :title="t('designSystem.calloutInfoTitle')">{{ t('designSystem.calloutInfoBody') }}</BaseCallout>
@@ -446,19 +458,20 @@
 </template>
 
 <script setup>
-// Development-only gallery for the v5 modern layered refined design system
+// Development-only gallery for the v7 modern refined vibrant design system
 // (route /design-system): every token, component state and shared building
-// block, switchable between light/dark and the four accents (blue, violet,
-// green, orange), plus a side-by-side light/dark comparison.
+// block, switchable between light/dark and the four full visual theme presets
+// (blue, violet, green, orange), plus a side-by-side light/dark comparison.
 import { computed, ref } from 'vue'
 import {
   BaseBadge, BaseButton, BaseCallout, BaseCombobox, BaseDrawer, BaseField, BaseInput,
-  BaseKeyValue, BaseMenu, BaseModal, BaseSegmented, BaseSelect, BaseSkeleton, BaseSwitch,
-  BaseTabs, BaseTooltip, CopyField, DataTable, EmptyIllustration, EmptyState, ErrorState,
-  FilterToolbar, PageHeader, ResourceList, ResourceRow, SectionCard, SkeletonList,
-  SplitLayout, StatusPill,
+  BaseKeyValue, BaseMenu, BaseModal, BaseSegmented, BaseSelect, BaseSkeleton,
+  BaseSwitch, BaseTabs, BaseTooltip, CopyField, DataTable, EmptyIllustration, EmptyState,
+  ErrorState, FilterToolbar, PageHeader, ResourceList, ResourceRow, SectionCard,
+  SkeletonList, SplitLayout, StatusPill,
 } from '../components/base'
 import BaseListCard from '../components/base/BaseListCard.vue'
+import BaseMetricBar from '../components/base/BaseMetricBar.vue'
 import ListMoreMenu from '../components/common/ListMoreMenu.vue'
 import { accents, themes, useOptionalTheme } from '../context/ThemeContext'
 import { useI18n } from '../i18n'
@@ -473,12 +486,12 @@ const themeLabel = computed(() => {
   return `${t(`themes.${theme.currentThemeId.value}`)} · ${t(`themes.accents.${theme.currentAccent.value}`)}`
 })
 
-// Every colour token of the neutral system, grouped like themes.css.
+// Every colour token of Design System v7, grouped like themes.css.
 const SWATCH_GROUPS = [
   ['backgrounds', [
-    ['--color-bg-canvas', 'canvas'], ['--color-bg-sidebar', 'sidebar'], ['--color-bg-surface', 'surface'],
-    ['--color-bg-surface-raised', 'raised'], ['--color-bg-sunken', 'sunken'], ['--color-bg-subtle', 'subtle'],
-    ['--color-bg-hover', 'hover'], ['--color-bg-active', 'active'],
+    ['--color-bg-canvas', 'canvas'], ['--color-bg-atmosphere', 'atmosphere'], ['--color-bg-sidebar', 'sidebar'],
+    ['--color-bg-surface', 'surface'], ['--color-bg-surface-raised', 'raised'], ['--color-bg-sunken', 'sunken'],
+    ['--color-bg-subtle', 'subtle'], ['--color-bg-hover', 'hover'], ['--color-bg-active', 'active'],
   ]],
   ['borders', [
     ['--color-border-default', 'border'], ['--color-border-subtle', 'borderSubtle'], ['--color-border-strong', 'borderStrong'],
@@ -489,7 +502,8 @@ const SWATCH_GROUPS = [
   ]],
   ['accent', [
     ['--color-primary', 'primary'], ['--color-primary-hover', 'primaryHover'],
-    ['--color-primary-subtle', 'primarySoft'], ['--color-brand-bg', 'brand'],
+    ['--color-primary-subtle', 'primarySoft'], ['--color-button-bg', 'buttonBg'],
+    ['--color-brand-bg', 'brand'],
   ]],
   ['charts', [1, 2, 3, 4, 5, 6, 7].map((index) => [`--color-chart-${index}`, `chart${index}`])],
 ]
@@ -580,7 +594,17 @@ const tabs = computed(() => [
 ])
 
 const statuses = ['active', 'pending', 'degraded', 'failed', 'blocked', 'deleting', 'disabled']
-const badgeTones = ['primary', 'success', 'warning', 'danger', 'neutral']
+const badgeTones = ['primary', 'success', 'info', 'warning', 'danger', 'neutral']
+const protocolBadges = [
+  { tone: 'https', label: 'HTTPS' },
+  { tone: 'http', label: 'HTTP' },
+  { tone: 'tcp', label: 'TCP' },
+  { tone: 'udp', label: 'UDP' },
+  { tone: 'sni', label: 'TLS SNI' },
+  { tone: 'quic', label: 'QUIC' },
+  { tone: 'proxy', label: 'PROXY' },
+  { tone: 'relay', label: 'RELAY' },
+]
 
 const services = computed(() => [
   { id: 12, name: 'Emby', kind: 'web', kindLabel: t('serviceShell.kinds.web'), entry: 'https://emby.example.com', backend: 'http://127.0.0.1:8096', node: t('designSystem.nodeLocal'), status: 'active', requests: 18421, tags: ['media'] },

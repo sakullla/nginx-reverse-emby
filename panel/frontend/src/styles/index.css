@@ -56,7 +56,9 @@ code, kbd, pre, samp {
 html[data-theme] .apexcharts-tooltip,
 html[data-theme] .apexcharts-tooltip.apexcharts-theme-light,
 html[data-theme] .apexcharts-tooltip.apexcharts-theme-dark {
-  background: var(--color-bg-surface-raised);
+  background: var(--color-glass-bg, var(--color-bg-surface-raised));
+  backdrop-filter: blur(var(--chrome-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--chrome-blur, 12px));
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   color: var(--color-text-primary);
@@ -69,11 +71,13 @@ html[data-theme] .apexcharts-tooltip.apexcharts-theme-dark .apexcharts-tooltip-t
   background: var(--color-bg-subtle);
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 html[data-theme] .apexcharts-tooltip .apexcharts-tooltip-text {
   color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Page content wrapper transition */

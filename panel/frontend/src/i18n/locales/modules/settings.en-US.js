@@ -11,7 +11,9 @@ export default {
     general: {
       themeDesc: 'Light, dark, or follow your system',
       accentTitle: 'Accent Colour',
-      accentDesc: 'Used for buttons, selection, and highlights',
+      accentDesc: 'Coordinates sidebar tone, canvas glow, brand gradients, and chart palettes',
+      themeStudioTitle: 'Visual Theme',
+      themeStudioDesc: 'Coordinates sidebar tone, canvas glow, brand gradients, and chart palettes',
       languageDesc: 'Applies instantly and is saved in this browser',
       behaviorDesc: 'Preferences stay in this browser.',
       trafficViewDesc: 'Show traffic trends and top rankings grouped by node or by service',

@@ -102,9 +102,10 @@ function handleKeydown(event) {
   align-items: stretch;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
   background: var(--color-segment-bg, var(--color-bg-sunken));
+  box-shadow: var(--shadow-inner);
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -152,9 +153,9 @@ function handleKeydown(event) {
 
 .base-segmented__item--active {
   background: var(--color-segment-active-bg, var(--color-bg-surface));
-  color: var(--color-text-primary);
+  color: var(--color-primary);
   font-weight: var(--font-semibold);
-  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 0 0 1px var(--color-segment-active-border, var(--color-border-default));
+  box-shadow: var(--surface-highlight), 0 1px 3px rgb(var(--shadow-color) / 0.1), 0 0 0 1px var(--color-segment-active-border, var(--color-border-default));
 }
 
 .base-segmented__item:focus-visible {
@@ -170,13 +171,13 @@ function handleKeydown(event) {
 .base-segmented__count {
   color: var(--color-text-muted);
   font-size: var(--text-2xs);
-  font-weight: var(--font-normal);
+  font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
 .base-segmented__item--active .base-segmented__count {
-  color: var(--color-text-secondary);
+  color: var(--color-primary);
 }
 
 @media (pointer: coarse) {

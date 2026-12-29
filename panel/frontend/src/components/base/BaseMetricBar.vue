@@ -28,12 +28,12 @@ const props = defineProps({
   tone: {
     type: String,
     default: 'neutral',
-    validator: (v) => ['success', 'warning', 'danger', 'neutral'].includes(v),
+    validator: (v) => ['success', 'warning', 'danger', 'info', 'primary', 'neutral'].includes(v),
   },
 })
 
 const safeTone = computed(() =>
-  ['success', 'warning', 'danger', 'neutral'].includes(props.tone) ? props.tone : 'neutral'
+  ['success', 'warning', 'danger', 'info', 'primary', 'neutral'].includes(props.tone) ? props.tone : 'neutral'
 )
 
 const hasPercent = computed(() => props.percent != null && Number.isFinite(Number(props.percent)))
@@ -109,32 +109,41 @@ const formattedValue = computed(() => {
 }
 
 .base-metric-bar__track {
-  height: 5px;
+  height: 6px;
   background: var(--color-meter-track);
   border-radius: var(--radius-full);
   overflow: hidden;
+  box-shadow: inset 0 1px 2px rgb(var(--shadow-color) / 0.08);
 }
 
 .base-metric-bar__fill {
   height: 100%;
   border-radius: var(--radius-full);
   transition: width var(--duration-slow) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
+    background var(--duration-fast) var(--ease-default);
 }
 
 .base-metric-bar__fill--success {
-  background: var(--color-meter);
+  background: var(--color-meter-gradient, var(--color-success-solid));
+}
+
+.base-metric-bar__fill--info {
+  background: linear-gradient(90deg, var(--color-info-solid), color-mix(in srgb, var(--color-info-solid) 78%, #38bdf8));
+}
+
+.base-metric-bar__fill--primary {
+  background: var(--gradient-accent, var(--color-button-bg));
 }
 
 .base-metric-bar__fill--warning {
-  background: var(--color-warning-solid);
+  background: var(--color-meter-warning-gradient, var(--color-warning-solid));
 }
 
 .base-metric-bar__fill--danger {
-  background: var(--color-danger-solid);
+  background: var(--color-meter-danger-gradient, var(--color-danger-solid));
 }
 
 .base-metric-bar__fill--neutral {
-  background: var(--color-text-muted);
+  background: var(--color-meter-gradient, var(--color-meter));
 }
 </style>
