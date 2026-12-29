@@ -142,7 +142,7 @@
                   :data-testid="`gs-quick-action-${action.id}`"
                   @click="runQuickAction(action)"
                 >
-                  <span class="gs-quick-action__icon" aria-hidden="true">
+                  <span class="gs-quick-action__icon" :class="`gs-quick-action__icon--${action.tone || 'primary'}`" aria-hidden="true">
                     <span :class="action.icon"></span>
                   </span>
                   <span class="gs-quick-action__text">
@@ -172,7 +172,9 @@
                   @click="navigateToQuickNav(nav)"
                   @mousemove="activeIndex = idx"
                 >
-                  <NavIcon :name="navIcons[nav.id] || nav.id" />
+                  <span class="gs-item-tray" :class="`gs-item-tray--${navTone(nav.id)}`" aria-hidden="true">
+                    <NavIcon :name="navIcons[nav.id] || nav.id" />
+                  </span>
                   <div class="result-item__info">
                     <div class="result-item__url">{{ nav.label }}</div>
                     <div class="result-item__backend">{{ nav.description }}</div>
@@ -193,7 +195,9 @@
                   @click="navigateToPluginApp(app)"
                   @mousemove="activeIndex = quickNavItems.length + appIdx"
                 >
-                  <NavIcon name="plugins" />
+                  <span class="gs-item-tray gs-item-tray--purple" aria-hidden="true">
+                    <NavIcon name="plugins" />
+                  </span>
                   <div class="result-item__info">
                     <div class="result-item__url">{{ app.label }}</div>
                     <div class="result-item__backend">{{ app.href }}</div>
@@ -244,13 +248,38 @@
                   'result-item--command': group.type === 'quick-nav',
                   'result-item--service': group.type === 'service'
                 }"
+                :data-theme-preset="entry.item.accent || undefined"
                 role="option"
                 :aria-selected="entry.flatIndex === activeIndex"
                 @click="navigateToItem(entry.item)"
                 @mousemove="activeIndex = entry.flatIndex"
               >
-                <NavIcon v-if="group.type === 'quick-nav'" :name="navIcons[entry.item.id] || entry.item.id" />
-                <span v-else class="visually-hidden">{{ typeLabel(entry.item) }}</span>
+                <span
+                  v-if="group.type === 'quick-nav' && entry.item.accent"
+                  class="gs-item-tray gs-item-tray--theme"
+                  aria-hidden="true"
+                >
+                  <span
+                    class="gs-accent-swatch"
+                    :class="{ 'gs-accent-swatch--active': currentAccent === entry.item.accent }"
+                    :data-theme="isDarkTheme ? 'dark' : 'light'"
+                    :data-accent="entry.item.accent"
+                  ></span>
+                </span>
+                <span
+                  v-else-if="group.type === 'quick-nav'"
+                  class="gs-item-tray"
+                  :class="`gs-item-tray--${navTone(entry.item.id)}`"
+                  aria-hidden="true"
+                >
+                  <NavIcon :name="navIcons[entry.item.id] || entry.item.id" />
+                </span>
+                <template v-else>
+                  <span class="gs-item-tray" :class="`gs-item-tray--${resourceTone(entry.item)}`" aria-hidden="true">
+                    <NavIcon :name="resourceIcon(entry.item)" />
+                  </span>
+                  <span class="visually-hidden">{{ typeLabel(entry.item) }}</span>
+                </template>
                 <div class="result-item__info">
                   <div class="result-item__top">
                     <span
@@ -367,7 +396,7 @@ import { fetchAlertRules } from '../api/alerts'
 import { fetchPlugins } from '../api/plugins'
 import { formatRuleConditionSummary } from './alerts/alertModel'
 import { useI18n } from '../i18n'
-import { useOptionalTheme } from '../context/ThemeContext'
+import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../context/ThemeContext'
 import { normalizePluginAppItems } from './layout/navigation'
 import NavIcon from './layout/NavIcon.vue'
 
@@ -456,6 +485,10 @@ function readIsDarkTheme() {
 }
 
 const isDarkTheme = computed(() => readIsDarkTheme())
+const currentAccent = computed(() => {
+  if (themeContext?.currentAccent?.value) return themeContext.currentAccent.value
+  return (typeof document !== 'undefined' ? document.documentElement?.dataset?.accent : '') || DEFAULT_ACCENT
+})
 
 function toggleThemeMode() {
   const next = readIsDarkTheme() ? 'light' : 'dark'
@@ -471,10 +504,25 @@ function toggleThemeMode() {
   }
 }
 
+function applyThemePreset(accentId) {
+  if (!accentId) return
+  if (themeContext?.setAccent) {
+    themeContext.setAccent(accentId)
+  } else if (typeof document !== 'undefined') {
+    document.documentElement.dataset.accent = accentId
+    try {
+      localStorage.setItem('theme_accent', accentId)
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+}
+
 const quickActions = computed(() => [
   {
     id: 'publish',
     icon: 'i-ph-plus-circle',
+    tone: 'primary',
     accent: true,
     label: t('globalSearch.quickActions.publish'),
     desc: t('globalSearch.quickActions.publishDesc'),
@@ -483,6 +531,7 @@ const quickActions = computed(() => [
   {
     id: 'alertRule',
     icon: 'i-ph-bell-ringing',
+    tone: 'warning',
     accent: false,
     label: t('globalSearch.quickActions.alertRule'),
     desc: t('globalSearch.quickActions.alertRuleDesc'),
@@ -491,6 +540,7 @@ const quickActions = computed(() => [
   {
     id: 'node',
     icon: 'i-ph-hard-drives',
+    tone: 'info',
     accent: false,
     label: t('globalSearch.quickActions.enrollNode'),
     desc: t('globalSearch.quickActions.enrollNodeDesc'),
@@ -499,6 +549,7 @@ const quickActions = computed(() => [
   {
     id: 'toggleTheme',
     icon: isDarkTheme.value ? 'i-ph-sun' : 'i-ph-moon',
+    tone: 'purple',
     accent: false,
     label: t('globalSearch.quickActions.toggleTheme'),
     desc: t(isDarkTheme.value ? 'globalSearch.quickActions.toggleThemeToLight' : 'globalSearch.quickActions.toggleThemeToDark'),
@@ -507,6 +558,7 @@ const quickActions = computed(() => [
   {
     id: 'toggleLocale',
     icon: 'i-ph-translate',
+    tone: 'teal',
     accent: false,
     label: t('globalSearch.quickActions.toggleLocale'),
     desc: t(locale.value === 'en-US' ? 'globalSearch.quickActions.toggleLocaleToZh' : 'globalSearch.quickActions.toggleLocaleToEn'),
@@ -515,12 +567,74 @@ const quickActions = computed(() => [
   {
     id: 'guide',
     icon: 'i-ph-book-bookmark',
+    tone: 'success',
     accent: false,
     label: t('globalSearch.quickActions.guide'),
     desc: t('globalSearch.quickActions.guideDesc'),
     action: 'help'
   }
 ])
+
+const NAV_TONES = {
+  overview: 'primary',
+  services: 'primary',
+  publish: 'primary',
+  'service-create': 'primary',
+  web: 'success',
+  media: 'purple',
+  port: 'indigo',
+  game: 'indigo',
+  proxy: 'purple',
+  agents: 'info',
+  node: 'info',
+  certs: 'success',
+  cert: 'success',
+  pki: 'teal',
+  'relay-listeners': 'indigo',
+  'egress-profiles': 'teal',
+  notifications: 'warning',
+  alertRule: 'warning',
+  attention: 'danger',
+  logs: 'info',
+  plugins: 'purple',
+  marketplace: 'purple',
+  'plugin-repositories': 'purple',
+  settings: 'neutral',
+  toggleTheme: 'purple',
+  toggleLocale: 'teal',
+  guide: 'success'
+}
+
+function navTone(id) {
+  return NAV_TONES[id] || 'primary'
+}
+
+function resourceTone(item) {
+  if (item._type === 'service') return item.kind === 'port' ? 'indigo' : 'success'
+  if (item._type === 'agent') return 'info'
+  if (item._type === 'cert') return 'success'
+  if (item._type === 'relay') return 'indigo'
+  if (item._type === 'alert-rule') return 'warning'
+  if (item._type === 'plugin' || item._type === 'plugin-app') return 'purple'
+  return 'primary'
+}
+
+function resourceIcon(item) {
+  if (item._type === 'service') return item.kind === 'port' ? 'relay' : 'egress'
+  if (item._type === 'agent') return 'nodes'
+  if (item._type === 'cert') return 'certificates'
+  if (item._type === 'relay') return 'relay'
+  if (item._type === 'alert-rule') return 'alertRule'
+  if (item._type === 'plugin' || item._type === 'plugin-app') return 'plugins'
+  return 'services'
+}
+
+const THEME_PRESET_KEYWORDS = {
+  blue: 'theme preset accent blue cobalt 现代蔚蓝 蔚蓝 蓝色 视觉主题 主题预设',
+  violet: 'theme preset accent violet aurora purple 极光紫靛 极光 紫色 视觉主题 主题预设',
+  green: 'theme preset accent green emerald 翡翠森系 翡翠 绿色 森系 视觉主题 主题预设',
+  orange: 'theme preset accent orange amber warm 琥珀暖光 琥珀 橙色 暖光 视觉主题 主题预设'
+}
 
 const navIcons = {
   publish: 'create',
@@ -594,7 +708,18 @@ function navigationMatches(q, commandsOnly = false) {
       description: t('globalSearch.quickActions.certDesc')
     }
   ]
-  const commands = [...tasks, ...creation, ...quickNavItems.value]
+  const themePresets = accents.map((preset) => {
+    const name = t(`themes.accents.${preset.id}`)
+    return {
+      id: `theme-${preset.id}`,
+      accent: preset.id,
+      action: 'set-accent',
+      keywords: THEME_PRESET_KEYWORDS[preset.id] || preset.id,
+      label: t('globalSearch.quickActions.themePreset', { name }),
+      description: t('globalSearch.quickActions.themePresetDesc', { name })
+    }
+  })
+  const commands = [...tasks, ...creation, ...themePresets, ...quickNavItems.value]
   const tokens = q.split(/\s+/).filter(Boolean)
   return commands
     .filter((nav) => {
@@ -1272,6 +1397,11 @@ function runQuickAction(action) {
     close()
     return
   }
+  if (action.action === 'set-accent' && action.accent) {
+    applyThemePreset(action.accent)
+    close()
+    return
+  }
   if (action.action === 'toggle-locale') {
     toggleLocale()
     close()
@@ -1414,7 +1544,8 @@ onUnmounted(() => {
   inset: var(--overlay-top, 0) 0 auto;
   height: var(--overlay-height, 100dvh);
   background: var(--color-overlay);
-  backdrop-filter: blur(3px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   z-index: calc(var(--z-modal) + 20);
   display: flex;
   justify-content: center;
@@ -1428,8 +1559,13 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border: 1px solid var(--color-glass-border);
   border-radius: var(--radius-2xl);
-  background: var(--color-bg-surface-raised);
+  background:
+    var(--gradient-atmosphere),
+    color-mix(in srgb, var(--color-bg-surface-raised) 90%, transparent);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: var(--shadow-modal-deep);
   animation: fadeInDown var(--duration-normal) var(--ease-default);
 }
@@ -1663,9 +1799,146 @@ onUnmounted(() => {
 
 .gs-quick-action__icon {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-primary-200);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
-  font-size: 1.25rem;
+  font-size: 1.0625rem;
+}
+
+.gs-quick-action__icon--primary {
+  border-color: transparent;
+  background: var(--gradient-brand);
+  color: var(--color-button-ink);
+  box-shadow: var(--shadow-xs);
+}
+
+.gs-quick-action__icon--warning {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+
+.gs-quick-action__icon--info {
+  border-color: var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+}
+
+.gs-quick-action__icon--purple {
+  border-color: var(--color-proto-udp-border);
+  background: var(--color-proto-udp-bg);
+  color: var(--color-proto-udp-text);
+}
+
+.gs-quick-action__icon--teal {
+  border-color: var(--color-proto-sni-border);
+  background: var(--color-proto-sni-bg);
+  color: var(--color-proto-sni-text);
+}
+
+.gs-quick-action__icon--success {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+}
+
+.gs-item-tray {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.gs-item-tray :deep(.nav-icon-glyph) {
+  width: 1rem;
+  height: 1rem;
+}
+
+.gs-item-tray--primary {
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.gs-item-tray--success {
+  border-color: var(--color-success-border);
+  background: var(--color-success-50);
+  color: var(--color-success-text);
+}
+
+.gs-item-tray--info {
+  border-color: var(--color-info-border);
+  background: var(--color-info-50);
+  color: var(--color-info-text);
+}
+
+.gs-item-tray--warning {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-50);
+  color: var(--color-warning-text);
+}
+
+.gs-item-tray--danger {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-50);
+  color: var(--color-danger-text);
+}
+
+.gs-item-tray--indigo {
+  border-color: var(--color-proto-tcp-border);
+  background: var(--color-proto-tcp-bg);
+  color: var(--color-proto-tcp-text);
+}
+
+.gs-item-tray--purple {
+  border-color: var(--color-proto-udp-border);
+  background: var(--color-proto-udp-bg);
+  color: var(--color-proto-udp-text);
+}
+
+.gs-item-tray--teal {
+  border-color: var(--color-proto-sni-border);
+  background: var(--color-proto-sni-bg);
+  color: var(--color-proto-sni-text);
+}
+
+.gs-item-tray--neutral {
+  border-color: var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.gs-item-tray--theme {
+  border-color: var(--color-border-default);
+  background: var(--color-bg-surface);
+}
+
+.gs-accent-swatch {
+  display: block;
+  width: 1.0625rem;
+  height: 1.0625rem;
+  border-radius: var(--radius-full);
+  background: var(--gradient-brand);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35);
+}
+
+.gs-accent-swatch--active {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    0 0 0 2px var(--color-bg-surface),
+    0 0 0 3.5px var(--color-primary);
 }
 
 .gs-quick-action__text { display: grid; gap: var(--space-1); min-width: 0; }
@@ -1774,7 +2047,7 @@ onUnmounted(() => {
 }
 
 .result-item--active .result-item__enter { visibility: visible; }
-.result-item--active .nav-icon-glyph { color: var(--color-primary); }
+.result-item--active .gs-item-tray { box-shadow: 0 0 0 1px var(--color-primary-300); }
 
 .result-item__actions {
   display: flex;
@@ -1884,12 +2157,14 @@ onUnmounted(() => {
   .result-item { gap: var(--space-2); padding: var(--space-2-5) var(--space-2); }
   .result-item--service {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 0;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 2px;
     padding-block: var(--space-1-5) var(--space-2-5);
   }
+  .result-item--service .gs-item-tray { grid-area: 1 / 1; }
   .result-item--service .result-item__info { display: contents; }
-  .result-item--service .result-item__actions { grid-area: 1 / 2; }
+  .result-item--service .result-item__top { grid-area: 1 / 2; }
+  .result-item--service .result-item__actions { grid-area: 1 / 3; }
   .result-item--service .result-item__backend { grid-column: 1 / -1; }
   .result-item__actions { gap: 0; }
   .result-item__top { flex-wrap: wrap; row-gap: 2px; }

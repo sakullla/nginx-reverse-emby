@@ -371,7 +371,7 @@ async function handleSubmit() {
 .setup-mode label {
   gap: var(--space-2);
   cursor: pointer;
-  min-height: 2.625rem;
+  min-height: 2.75rem;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-default);
@@ -382,18 +382,22 @@ async function handleSubmit() {
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default),
               background-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default),
               color var(--duration-fast) var(--ease-default);
 }
 
 .setup-mode label:hover {
   border-color: var(--color-border-strong);
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
 }
 
 .setup-mode label:has(input:checked) {
   border-color: var(--color-primary);
-  background: var(--color-primary-50);
-  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-bg-surface) 84%, var(--color-primary-subtle));
+  box-shadow: 0 0 0 1px var(--color-primary-200), var(--shadow-xs);
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
 }
 
 .token-row label {
@@ -434,9 +438,9 @@ async function handleSubmit() {
   gap: var(--space-3);
   padding: var(--space-2-5) var(--space-2) var(--space-2-5) var(--space-3-5);
   color: var(--color-text-primary);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--color-bg-subtle) 86%, var(--color-success-50));
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-control-lg);
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
 }

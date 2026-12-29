@@ -85,9 +85,9 @@ defineExpose({
   height: 2.75rem;
   padding: 0 var(--space-3-5);
   border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  border-radius: var(--radius-control-lg);
+  background: var(--color-bg-subtle);
+  box-shadow: var(--shadow-inner);
   color: var(--color-text-primary);
   font: var(--text-base)/1.5 var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -100,6 +100,7 @@ defineExpose({
 
 .auth-field input:hover:not(:focus):not(:disabled) {
   border-color: var(--color-border-control-hover);
+  background: var(--color-bg-surface);
 }
 
 .auth-field input::placeholder {
@@ -109,6 +110,7 @@ defineExpose({
 
 .auth-field input:focus {
   border-color: var(--color-primary);
+  background: var(--color-bg-surface);
   box-shadow: var(--shadow-focus);
 }
 

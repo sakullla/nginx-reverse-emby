@@ -530,11 +530,15 @@ watch([() => route.path, collapsed], async () => {
   width: 100%;
   margin: 0;
   border-color: var(--color-sidebar-border);
-  background: color-mix(in srgb, var(--color-bg-surface) 62%, transparent);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--color-bg-surface) 74%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
 }
 
-.sidebar__search :deep(.topbar__search:hover) { background: var(--color-bg-surface); }
+.sidebar__search :deep(.topbar__search:hover) {
+  border-color: var(--color-primary-200);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+}
 .sidebar__search :deep(.topbar__search:focus-visible) { box-shadow: var(--shadow-focus); }
 .sidebar--collapsed .sidebar__search {
   display: flex;
@@ -573,12 +577,21 @@ watch([() => route.path, collapsed], async () => {
 
 .sidebar__logo {
   display: flex;
-  width: 1.875rem;
-  height: 1.875rem;
+  align-items: center;
+  justify-content: center;
+  width: 1.9375rem;
+  height: 1.9375rem;
   border-radius: var(--radius-md);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
+  box-shadow: var(--shadow-btn-primary);
   flex-shrink: 0;
+  transition: transform var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.sidebar__brand-link:hover .sidebar__logo {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-btn-primary-hover);
 }
 
 .sidebar__brand {
@@ -662,11 +675,14 @@ watch([() => route.path, collapsed], async () => {
 }
 
 .nav-section__badge {
+  padding: 0.0625rem 0.4rem;
+  border-radius: var(--radius-full);
+  background: var(--color-sidebar-hover);
   color: var(--color-sidebar-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--font-normal);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  line-height: 1.35;
 }
 
 .nav-section__active-dot {
@@ -761,10 +777,22 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-icon--active,
 .sidebar__nav-item--active:hover,
 .sidebar__nav-icon--active:hover {
-  background: var(--color-sidebar-active-bg);
+  background: color-mix(in srgb, var(--color-sidebar-active-bg) 88%, var(--color-primary-subtle));
   box-shadow: var(--shadow-sidebar-active);
   color: var(--color-sidebar-active-text, var(--color-sidebar-strong));
   font-weight: var(--font-semibold);
+}
+
+.sidebar__nav-item--active::before,
+.sidebar__nav-icon--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.375rem;
+  bottom: 0.375rem;
+  width: 3px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  background: var(--gradient-brand);
 }
 
 .sidebar__nav-item:hover :deep(.nav-icon-glyph),

@@ -973,4 +973,55 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(document.documentElement.dataset.theme).toBe('light')
     localStorage.removeItem('theme')
   })
+
+  it('switches among all 4 visual theme presets from > command mode and renders colorful category icon trays without Chinese leaks in en-US', async () => {
+    const openState = ref(true)
+    activeWrapper = mount(defineComponent({
+      setup: () => () => h(ThemeProvider, null, {
+        default: () => h(GlobalSearch, {
+          open: openState.value,
+          'onUpdate:open': (val) => { openState.value = val }
+        })
+      })
+    }), {
+      attachTo: document.body,
+      global: { stubs: { Teleport: true } }
+    })
+    await flushPromises()
+
+    // Quick actions & quick nav carry colorful icon trays
+    expect(activeWrapper.findAll('.gs-quick-action__icon')).toHaveLength(6)
+    expect(activeWrapper.findAll('.result-item--quick-nav .gs-item-tray')).toHaveLength(14)
+
+    const input = () => activeWrapper.get('input[name="global-search"]')
+    for (const [query, accentId] of [
+      ['> 极光紫靛', 'violet'],
+      ['> 翡翠森系', 'green'],
+      ['> 琥珀暖光', 'orange'],
+      ['> 现代蔚蓝', 'blue']
+    ]) {
+      openState.value = true
+      await flushPromises()
+      await input().setValue(query)
+      await flushPromises()
+      const presetOption = activeWrapper.get(`[data-theme-preset="${accentId}"]`)
+      expect(presetOption.find(`[data-accent="${accentId}"]`).exists()).toBe(true)
+      await input().trigger('keydown', { key: 'Enter' })
+      await flushPromises()
+      expect(document.documentElement.dataset.accent).toBe(accentId)
+      expect(localStorage.getItem('theme_accent')).toBe(accentId)
+    }
+
+    // Verify English command mode renders all 4 presets cleanly with zero Chinese leaks
+    setLocale('en-US', { persist: false })
+    openState.value = true
+    await flushPromises()
+    await input().setValue('> theme')
+    await flushPromises()
+    for (const accentId of ['blue', 'violet', 'green', 'orange']) {
+      expect(activeWrapper.find(`[data-theme-preset="${accentId}"]`).exists()).toBe(true)
+    }
+    expect(collectLeakedChinese(activeWrapper.element)).toEqual([])
+    localStorage.removeItem('theme_accent')
+  })
 })

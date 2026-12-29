@@ -14,6 +14,18 @@
       </template>
       <template #account="{ collapsed }">
         <AccountMenu placement="up" :compact="collapsed" />
+        <button
+          v-if="themeContext"
+          type="button"
+          class="sidebar-theme-toggle"
+          :aria-label="t(isDarkTheme ? 'themes.switchToLight' : 'themes.switchToDark')"
+          :title="t(isDarkTheme ? 'themes.switchToLight' : 'themes.switchToDark')"
+          :aria-pressed="isDarkTheme ? 'true' : 'false'"
+          data-testid="sidebar-theme-toggle"
+          @click="toggleColorMode"
+        >
+          <span :class="isDarkTheme ? 'i-ph-sun' : 'i-ph-moon'" aria-hidden="true"></span>
+        </button>
         <HelpEntry />
       </template>
     </Sidebar>
@@ -46,9 +58,16 @@ import BottomNav from './BottomNav.vue'
 import GlobalSearch from '../GlobalSearch.vue'
 import OperationTracker from '../operations/OperationTracker.vue'
 import OperationStatusList from '../operations/OperationStatusList.vue'
+import { useOptionalTheme } from '../../context/ThemeContext'
 import { useI18n } from '../../i18n'
 
 const { t } = useI18n()
+const themeContext = useOptionalTheme()
+const isDarkTheme = computed(() => themeContext?.resolvedScheme?.value === 'dark')
+
+function toggleColorMode() {
+  themeContext?.setTheme?.(isDarkTheme.value ? 'light' : 'dark')
+}
 
 // Pages that render their own OperationStatusList. Routes may also opt in
 // with `meta.localOperationList: true`.
@@ -120,6 +139,55 @@ onUnmounted(() => {
   border: 1px solid var(--color-sidebar-border);
   border-radius: var(--radius-2xl);
   background: var(--color-bg-canvas);
+  box-shadow: var(--shadow-sm);
+}
+
+.app-main::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: clamp(14rem, 28vh, 22rem);
+  background: var(--gradient-atmosphere);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.sidebar-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--control-height-icon);
+  height: var(--control-height-icon);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-sidebar-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
+}
+
+.sidebar-theme-toggle > span[aria-hidden] {
+  width: 1.1875rem;
+  height: 1.1875rem;
+}
+
+.sidebar-theme-toggle:hover {
+  background: var(--color-sidebar-hover);
+  color: var(--color-primary);
+}
+
+.sidebar-theme-toggle:active {
+  transform: scale(0.95);
+}
+
+.sidebar-theme-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .content {
@@ -180,6 +248,11 @@ onUnmounted(() => {
     overflow: visible;
     border: 0;
     border-radius: 0;
+    box-shadow: none;
+  }
+
+  .app-main::before {
+    height: 12rem;
   }
 
   .content {

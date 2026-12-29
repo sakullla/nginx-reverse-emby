@@ -367,6 +367,7 @@ describe('TopBar avatar menu', () => {
     await menu.get('[data-accent-option="violet"]').trigger('click')
     await nextTick()
     expect(localStorage.getItem('theme_accent')).toBe('violet')
+    expect(menu.get('[data-accent-option="violet"] [data-accent="violet"]').attributes('data-theme')).toBe('dark')
     expect(wrapper.find('[data-testid="topbar-account-menu"]').exists()).toBe(true)
   })
 

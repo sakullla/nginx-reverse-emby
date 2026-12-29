@@ -83,9 +83,10 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     }
   })
 
-  it('raises the active sidebar item with the shared elevation token', () => {
+  it('raises the active sidebar item with the shared elevation token and a 3px left brand accent bar', () => {
     const css = parse(sidebarSource).descriptor.styles.map((style) => style.content).join('\n')
     expect(css).toMatch(/\.sidebar__nav-item--active[^{]*\{[^}]*box-shadow:\s*var\(--shadow-sidebar-active\)/)
+    expect(css).toMatch(/\.sidebar__nav-item--active::before[^{]*\{[^}]*width:\s*3px[^}]*background:\s*var\(--gradient-brand\)/)
   })
 
   it('no longer offers legacy HTTP rules or L4 rules entries', () => {

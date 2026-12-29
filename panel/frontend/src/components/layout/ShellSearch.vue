@@ -51,10 +51,14 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
 }
 
 .topbar__search:hover {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-primary-300);
   background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-sm);
   color: var(--color-text-primary);
+}
+
+.topbar__search:hover .topbar__search-icon {
+  color: var(--color-primary);
 }
 
 .topbar__search-icon {
@@ -76,12 +80,13 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
 .topbar__search-kbd {
   padding: 2px var(--space-1-5);
   border: 1px solid var(--color-border-default);
+  border-bottom-width: 2px;
   border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
   font-family: var(--font-sans);
   font-size: 0.6875rem;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   line-height: 1.25;
   white-space: nowrap;
 }

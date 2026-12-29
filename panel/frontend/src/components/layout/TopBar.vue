@@ -39,17 +39,24 @@ const { t } = useI18n()
   height: calc(3.5rem + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
   padding-inline: max(var(--content-gutter), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
-  background: var(--color-bg-chrome);
+  background: var(--color-glass-bg);
+  backdrop-filter: blur(var(--chrome-blur));
+  -webkit-backdrop-filter: blur(var(--chrome-blur));
   border-bottom: 1px solid transparent;
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
   flex-shrink: 0;
   box-sizing: border-box;
-  transition: border-color var(--duration-normal) var(--ease-default);
+  transition:
+    border-color var(--duration-normal) var(--ease-default),
+    box-shadow var(--duration-normal) var(--ease-default);
 }
 
-.topbar--scrolled { border-bottom-color: var(--color-border-default); }
+.topbar--scrolled {
+  border-bottom-color: var(--color-glass-border);
+  box-shadow: var(--shadow-xs);
+}
 
 .topbar__brand {
   display: flex;
@@ -62,11 +69,14 @@ const { t } = useI18n()
 
 .topbar__logo {
   display: flex;
+  align-items: center;
+  justify-content: center;
   width: 30px;
   height: 30px;
   border-radius: var(--radius-md);
   background: var(--color-brand-bg);
   color: var(--color-brand-ink);
+  box-shadow: var(--shadow-btn-primary);
   flex-shrink: 0;
 }
 

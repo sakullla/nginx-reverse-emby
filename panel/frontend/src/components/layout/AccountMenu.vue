@@ -297,8 +297,9 @@ async function handleLogout() {
   height: 2rem;
   flex-shrink: 0;
   border-radius: var(--radius-full);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--gradient-brand);
+  color: var(--color-button-ink);
+  box-shadow: var(--shadow-xs);
   font-weight: var(--font-semibold);
 }
 
@@ -334,9 +335,11 @@ async function handleLogout() {
   max-height: calc(100dvh - var(--header-height) - var(--space-4));
   overflow-y: auto;
   padding: var(--space-2);
-  border: 0;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface-raised);
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-glass-bg);
+  backdrop-filter: blur(var(--chrome-blur));
+  -webkit-backdrop-filter: blur(var(--chrome-blur));
   box-shadow: var(--shadow-popover, var(--shadow-lg));
   box-sizing: border-box;
 }
@@ -448,20 +451,29 @@ async function handleLogout() {
 
 .topbar__swatch {
   display: block;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.375rem;
+  height: 1.375rem;
   border-radius: var(--radius-full);
-  background: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-bg-surface-raised);
+  background: var(--gradient-brand);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    0 0 0 2px var(--color-bg-surface-raised);
+  transition: transform var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.topbar__swatch-btn--active .topbar__swatch,
 .topbar__swatch-btn:hover .topbar__swatch {
-  box-shadow: 0 0 0 2px var(--color-bg-surface-raised), 0 0 0 4px var(--color-border-strong);
+  transform: scale(1.08);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    0 0 0 2px var(--color-bg-surface-raised),
+    0 0 0 4px var(--color-border-strong);
 }
 
 .topbar__swatch-btn--active .topbar__swatch {
-  box-shadow: 0 0 0 2px var(--color-bg-surface-raised), 0 0 0 4px var(--color-text-primary);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    0 0 0 2px var(--color-bg-surface-raised),
+    0 0 0 4px var(--color-primary);
 }
 
 .topbar__menu-item {

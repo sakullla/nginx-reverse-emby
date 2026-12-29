@@ -108,6 +108,27 @@ watch(activeTab, () => {
   min-width: 0;
 }
 
+.settings-sections :deep(.settings-nav__item) {
+  position: relative;
+}
+
+.settings-sections :deep(.settings-nav__item.active) {
+  background: color-mix(in srgb, var(--color-bg-surface) 88%, var(--color-primary-subtle));
+  color: var(--color-sidebar-active-text, var(--color-primary));
+  box-shadow: var(--shadow-sidebar-active);
+}
+
+.settings-sections :deep(.settings-nav__item.active::before) {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.4375rem;
+  bottom: 0.4375rem;
+  width: 3px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  background: var(--gradient-brand);
+}
+
 .settings-content { min-width: 0; }
 .settings-content :deep(.page-header) { margin-bottom: var(--space-4); }
 .settings-content :deep(.page-header__title) { font-size: var(--text-xl); }

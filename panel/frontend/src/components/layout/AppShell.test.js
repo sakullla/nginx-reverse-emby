@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, reactive } from 'vue'
+import { parse } from '@vue/compiler-sfc'
 import AppShell from './AppShell.vue'
+import appShellSource from './AppShell.vue?raw'
+import { ThemeProvider } from '../../context/ThemeContext'
+import { setLocale } from '../../i18n'
+import { collectLeakedChinese } from '../../test/zeroLeak'
 
 const route = reactive({ path: '/', fullPath: '/', name: 'dashboard', meta: {} })
 const push = vi.fn()
@@ -50,6 +55,11 @@ afterEach(() => {
   wrapper?.unmount()
   wrapper = null
   vi.unstubAllGlobals()
+  localStorage.removeItem('theme')
+  localStorage.removeItem('theme_accent')
+  delete document.documentElement.dataset.theme
+  delete document.documentElement.dataset.accent
+  setLocale('zh-CN', { persist: false })
   route.name = 'dashboard'
   route.path = '/'
   route.fullPath = '/'
@@ -151,5 +161,53 @@ describe('AppShell global OperationStatusList mounting', () => {
     route.name = 'services'
     await flushPromises()
     expect(topBar().props('scrolled')).toBe(false)
+  })
+
+  it('adds a non-interactive top atmosphere layer on .app-main and exposes a desktop one-click light/dark toggle in the sidebar account area', async () => {
+    const css = parse(appShellSource).descriptor.styles.map((style) => style.content).join('\n')
+    expect(css).toMatch(/\.app-main::before\s*\{[^}]*background:\s*var\(--gradient-atmosphere\)/)
+    expect(css).toMatch(/\.app-main::before\s*\{[^}]*pointer-events:\s*none/)
+
+    localStorage.setItem('theme', 'light')
+    wrapper = mount(defineComponent({
+      setup: () => () => h(ThemeProvider, null, { default: () => h(AppShell) })
+    }), {
+      global: {
+        stubs: {
+          RouterView: { name: 'RouterView', template: '<div />' },
+          TopBar: { name: 'TopBar', props: ['scrolled'], template: '<header data-test="topbar" />' },
+          Sidebar: { name: 'Sidebar', template: '<aside data-test="sidebar"><slot name="search" :collapsed="false" /><slot name="account" :collapsed="false" /></aside>' },
+          ShellSearch: true,
+          AccountMenu: true,
+          HelpEntry: true,
+          ShellLocation: true,
+          BottomNav: true,
+          GlobalSearch: true,
+          OperationTracker: true,
+          OperationStatusList: true,
+        },
+      },
+    })
+
+    const toggle = wrapper.get('[data-testid="sidebar-theme-toggle"]')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(toggle.attributes('aria-label')).toBe('切换为深色')
+
+    await toggle.trigger('click')
+    await nextTick()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('theme')).toBe('dark')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(toggle.attributes('aria-label')).toBe('切换为浅色')
+
+    setLocale('en-US', { persist: false })
+    await nextTick()
+    expect(toggle.attributes('aria-label')).toBe('Switch to light')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await toggle.trigger('click')
+    await nextTick()
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(toggle.attributes('aria-label')).toBe('Switch to dark')
   })
 })

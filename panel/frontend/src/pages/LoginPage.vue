@@ -189,8 +189,8 @@ async function handleLogin() {
   margin-top: var(--space-2-5);
   padding: var(--space-3-5) var(--space-4);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-primary-200);
+  background: color-mix(in srgb, var(--color-bg-subtle) 82%, var(--color-primary-50));
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.65;
