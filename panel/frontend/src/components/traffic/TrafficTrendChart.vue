@@ -495,31 +495,52 @@ const maxSeriesValue = computed(() => {
   return max
 })
 
+const CHART_PALETTE_TOKENS = [
+  '--color-chart-1',
+  '--color-chart-2',
+  '--color-chart-3',
+  '--color-chart-4',
+  '--color-chart-5',
+  '--color-chart-6',
+  '--color-chart-7'
+]
+
 // `token` is the theme chart colour token. Outside a themed document (no
 // computed value) the token reference itself is used, so no colour is hard-coded.
 const seriesStyles = {
-  '用量': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
-  Usage: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
-  '服务': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
-  Services: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16 },
-  RX: { token: '--color-chart-2', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
-  TX: { token: '--color-chart-3', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
-  '上期': { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.1 },
-  Previous: { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.1 },
-  '日均预算': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  'Daily Budget': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  '月额度': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  'Monthly Quota': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  HTTP: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.14 },
-  L4: { token: '--color-chart-2', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.14 },
-  Relay: { token: '--color-chart-3', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.14 }
+  '用量': { token: '--color-chart-1', width: 2.5, dashArray: 0, fillType: 'gradient', fillOpacity: 0.34, fillOpacityTo: 0.02 },
+  Usage: { token: '--color-chart-1', width: 2.5, dashArray: 0, fillType: 'gradient', fillOpacity: 0.34, fillOpacityTo: 0.02 },
+  '服务': { token: '--color-chart-1', width: 2.5, dashArray: 0, fillType: 'gradient', fillOpacity: 0.34, fillOpacityTo: 0.02 },
+  Services: { token: '--color-chart-1', width: 2.5, dashArray: 0, fillType: 'gradient', fillOpacity: 0.34, fillOpacityTo: 0.02 },
+  RX: { token: '--color-chart-2', width: 1.75, dashArray: 0, fillType: 'none', fillOpacity: 0, fillOpacityTo: 0 },
+  TX: { token: '--color-chart-3', width: 1.75, dashArray: 0, fillType: 'none', fillOpacity: 0, fillOpacityTo: 0 },
+  '上期': { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16, fillOpacityTo: 0.01 },
+  Previous: { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'gradient', fillOpacity: 0.16, fillOpacityTo: 0.01 },
+  '日均预算': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0, fillOpacityTo: 0 },
+  'Daily Budget': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0, fillOpacityTo: 0 },
+  '月额度': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0, fillOpacityTo: 0 },
+  'Monthly Quota': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0, fillOpacityTo: 0 },
+  HTTP: { token: '--color-chart-1', width: 2.25, dashArray: 0, fillType: 'gradient', fillOpacity: 0.24, fillOpacityTo: 0.02 },
+  L4: { token: '--color-chart-2', width: 2.25, dashArray: 0, fillType: 'gradient', fillOpacity: 0.24, fillOpacityTo: 0.02 },
+  Relay: { token: '--color-chart-3', width: 2.25, dashArray: 0, fillType: 'gradient', fillOpacity: 0.24, fillOpacityTo: 0.02 }
 }
 
-const fallbackSeriesStyle = { token: '--color-text-muted', width: 1.5, dashArray: 4, fillType: 'none', fillOpacity: 0 }
+const fallbackSeriesStyle = { token: '--color-text-muted', width: 1.5, dashArray: 4, fillType: 'none', fillOpacity: 0, fillOpacityTo: 0 }
 
 const chartSeriesStyles = computed(() => {
-  return series.value.map((item) => {
-    const style = seriesStyles[item.name] || fallbackSeriesStyle
+  const isMultiCategory = categorySeries.value.length > 0
+  return series.value.map((item, index) => {
+    const knownStyle = seriesStyles[item.name]
+    const style = knownStyle || (isMultiCategory
+      ? {
+          token: CHART_PALETTE_TOKENS[index % CHART_PALETTE_TOKENS.length],
+          width: 2.25,
+          dashArray: 0,
+          fillType: 'gradient',
+          fillOpacity: 0.24,
+          fillOpacityTo: 0.02
+        }
+      : fallbackSeriesStyle)
     return { ...style, color: tokenColor(style.token, `var(${style.token})`) }
   })
 })
@@ -540,6 +561,7 @@ const chartOptions = computed(() => {
     colors: chartSeriesStyles.value.map((style) => style.color),
     stroke: {
       curve: 'smooth',
+      lineCap: 'round',
       width: chartSeriesStyles.value.map((style) => style.width),
       dashArray: chartSeriesStyles.value.map((style) => style.dashArray)
     },
@@ -550,8 +572,8 @@ const chartOptions = computed(() => {
         type: 'vertical',
         shadeIntensity: 0,
         opacityFrom: chartSeriesStyles.value.map((style) => style.fillOpacity),
-        opacityTo: 0,
-        stops: [0, 92, 100]
+        opacityTo: chartSeriesStyles.value.map((style) => style.fillOpacityTo ?? 0),
+        stops: [0, 82, 100]
       }
     },
     dataLabels: { enabled: false },
@@ -559,8 +581,8 @@ const chartOptions = computed(() => {
       position: 'top',
       horizontalAlign: 'left',
       fontSize: '12px',
-      itemMargin: { horizontal: 8, vertical: 2 },
-      markers: { size: 4, strokeWidth: 0, offsetX: -2 }
+      itemMargin: { horizontal: 10, vertical: 2 },
+      markers: { size: 5, strokeWidth: 0, offsetX: -2 }
     },
     tooltip: {
       shared: true,
@@ -581,7 +603,7 @@ const chartOptions = computed(() => {
       crosshairs: {
         show: true,
         stroke: {
-          color: 'var(--color-border-strong)',
+          color: 'var(--color-primary-300)',
           width: 1,
           dashArray: 3
         }
@@ -608,15 +630,15 @@ const chartOptions = computed(() => {
     grid: {
       borderColor: 'var(--color-border-subtle)',
       strokeDashArray: 3,
-      padding: { top: 4, right: narrow ? 10 : 8, left: narrow ? 8 : 5, bottom: narrow ? 10 : 4 },
+      padding: { top: 6, right: narrow ? 10 : 8, left: narrow ? 8 : 5, bottom: narrow ? 10 : 4 },
       xaxis: { lines: { show: false } },
       yaxis: { lines: { show: true } }
     },
     markers: {
-      size: labels.value.length === 1 ? 4 : 0,
-      strokeColors: 'var(--color-bg-surface)',
-      strokeWidth: 2,
-      hover: { size: 5 }
+      size: labels.value.length === 1 ? 5 : 0,
+      strokeColors: tokenColor('--color-bg-surface', 'var(--color-bg-surface)'),
+      strokeWidth: 2.5,
+      hover: { size: 6, sizeOffset: 2 }
     }
   }
 })
@@ -636,6 +658,31 @@ const chartOptions = computed(() => {
 .traffic-trend-chart :deep(.apexcharts-canvas) {
   max-width: 100%;
   max-height: 100%;
+}
+.traffic-trend-chart :deep(.apexcharts-tooltip) {
+  border: 1px solid var(--color-glass-border, var(--color-border-default)) !important;
+  border-radius: var(--radius-lg) !important;
+  background: var(--color-glass-bg, var(--color-bg-surface)) !important;
+  color: var(--color-text-primary) !important;
+  box-shadow: var(--shadow-popover) !important;
+  backdrop-filter: blur(var(--chrome-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--chrome-blur, 14px));
+}
+.traffic-trend-chart :deep(.apexcharts-tooltip-title) {
+  margin-bottom: 2px !important;
+  padding: 6px 10px !important;
+  border-bottom: 1px solid var(--color-border-subtle) !important;
+  background: color-mix(in srgb, var(--color-bg-subtle) 75%, transparent) !important;
+  color: var(--color-text-secondary) !important;
+  font-family: var(--font-mono) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+.traffic-trend-chart :deep(.apexcharts-tooltip-series-group) {
+  padding: 3px 10px !important;
+}
+.traffic-trend-chart :deep(.apexcharts-tooltip-y-group) {
+  font-variant-numeric: tabular-nums;
 }
 .traffic-trend-chart__empty {
   display: flex;

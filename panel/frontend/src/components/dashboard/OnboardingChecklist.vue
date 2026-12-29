@@ -32,7 +32,9 @@
 
     <div class="onboarding__stage" aria-live="polite">
       <div v-if="currentStep === 1" class="onboarding__node" data-testid="onboarding-step-node">
-        <span aria-hidden="true" class="onboarding__state-icon" :class="issueIcon"></span>
+        <span class="onboarding__state-badge" aria-hidden="true">
+          <span class="onboarding__state-icon" :class="issueIcon"></span>
+        </span>
         <h2>{{ t(`overview.onboarding.${nodeIssue}Title`) }}</h2>
         <p>{{ t(`overview.onboarding.${nodeIssue}Hint`) }}</p>
         <div class="onboarding__actions">
@@ -91,7 +93,9 @@
         </div>
       </div>
       <div v-else data-testid="onboarding-completed-banner">
-        <span class="onboarding__state-icon i-ph-check-circle" aria-hidden="true"></span>
+        <span class="onboarding__state-badge onboarding__state-badge--success" aria-hidden="true">
+          <span class="onboarding__state-icon i-ph-check-circle-fill"></span>
+        </span>
         <h2>{{ t('overview.onboarding.stepVerifyConfirmed') }}</h2>
         <p>{{ t('overview.onboarding.completedBanner') }}</p>
         <div class="onboarding__actions">
@@ -303,17 +307,31 @@ function markVerifyDone() {
 
 <style scoped>
 .onboarding {
-  --guide-pad: clamp(var(--space-4), 2.25vw, var(--space-6));
+  --guide-pad: clamp(var(--space-4-5), 2.25vw, var(--space-6));
+  position: relative;
   container-type: inline-size;
   min-width: 0;
   padding: var(--guide-pad);
   background: var(--color-bg-surface);
-  background-image: radial-gradient(36rem 14rem at 100% 0%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 72%);
-  border: 1px solid var(--color-border-default);
+  background-image:
+    radial-gradient(42rem 16rem at 100% 0%, color-mix(in srgb, var(--color-chart-1) 13%, transparent), transparent 70%),
+    radial-gradient(28rem 12rem at 0% 100%, color-mix(in srgb, var(--color-chart-2) 8%, transparent), transparent 72%);
+  border: 1px solid color-mix(in srgb, var(--color-primary-200) 65%, var(--color-border-default));
   border-radius: var(--radius-2xl);
-  box-shadow: var(--shadow-surface);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
   box-sizing: border-box;
   scroll-margin-block: var(--space-4);
+}
+
+.onboarding::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--gradient-brand);
+  opacity: 0.85;
+  pointer-events: none;
 }
 
 .onboarding:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
@@ -343,22 +361,23 @@ function markVerifyDone() {
 }
 .onboarding__step + .onboarding__step::before {
   content: '';
-  height: 1px;
+  height: 2px;
   width: clamp(1.25rem, 4cqi, 3rem);
   margin-right: var(--space-1);
+  border-radius: var(--radius-full);
   background: var(--color-border-default);
 }
 .onboarding__step--done + .onboarding__step::before {
-  background: color-mix(in srgb, var(--color-success-solid) 45%, var(--color-border-default));
+  background: linear-gradient(90deg, var(--color-success-solid), color-mix(in srgb, var(--color-chart-1) 60%, var(--color-success-solid)));
 }
 .onboarding__step-num {
   display: grid;
   place-items: center;
-  width: 1.625rem;
-  height: 1.625rem;
+  width: 1.75rem;
+  height: 1.75rem;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-bold);
   border-radius: var(--radius-full);
   color: var(--color-text-secondary);
   background: var(--color-bg-subtle);
@@ -366,15 +385,16 @@ function markVerifyDone() {
 }
 .onboarding__step[aria-current] { color: var(--color-primary); font-weight: var(--font-semibold); }
 .onboarding__step[aria-current] .onboarding__step-num {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: var(--color-on-primary);
-  box-shadow: var(--shadow-dot-ring);
+  background: var(--gradient-brand);
+  border-color: transparent;
+  color: var(--color-button-ink);
+  box-shadow: 0 0 0 3px var(--color-primary-subtle), 0 3px 10px -2px color-mix(in srgb, var(--color-button-bg) 50%, transparent);
 }
 .onboarding__step--done .onboarding__step-num {
   color: var(--color-success-text);
   background: var(--color-success-soft);
   border-color: var(--color-success-border);
+  box-shadow: 0 0 0 2px var(--color-success-50);
 }
 .onboarding__step--done .onboarding__step-text { color: var(--color-text-secondary); }
 
@@ -396,8 +416,25 @@ function markVerifyDone() {
 }
 .onboarding__stage p { margin-top: var(--space-1-5); max-width: 72ch; text-wrap: pretty; }
 .scenario p { text-wrap: balance; }
-.onboarding__state-icon { display: block; font-size: 1.875rem; margin-bottom: var(--space-3); color: var(--color-success); }
-.onboarding__node .onboarding__state-icon { color: var(--color-primary); }
+.onboarding__state-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-subtle);
+  border: 1px solid var(--color-primary-200);
+  color: var(--color-primary);
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+.onboarding__state-badge--success {
+  background: var(--color-success-soft);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+  box-shadow: 0 0 0 3px var(--color-success-50);
+}
+.onboarding__state-icon { display: block; font-size: 1.5rem; }
 .onboarding__actions { flex-wrap: wrap; margin-top: var(--space-5); }
 .onboarding__entry {
   display: grid;
@@ -407,7 +444,7 @@ function markVerifyDone() {
   padding: var(--space-3) var(--space-3-5);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
@@ -430,30 +467,38 @@ function markVerifyDone() {
   gap: var(--space-2);
   padding: clamp(var(--space-4), 1.8cqi, var(--space-5));
   border-radius: var(--radius-xl);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  background-image: radial-gradient(
+    90% 60% at 100% 0%,
+    color-mix(in srgb, var(--scenario-color) 11%, transparent) 0%,
+    transparent 70%
+  );
   border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-surface);
   transition:
+    transform var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default);
 }
-.scenario--media { --scenario-color: var(--color-primary); }
+.scenario--media { --scenario-color: var(--color-chart-1); }
 .scenario--port { --scenario-color: var(--color-chart-3); }
 
 .scenario:hover, .scenario:focus-within {
-  background: var(--color-bg-surface);
-  border-color: color-mix(in srgb, var(--scenario-color) 42%, var(--color-border-strong));
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--scenario-color) 48%, var(--color-border-strong));
   box-shadow: var(--shadow-surface-hover);
 }
 .scenario__icon {
   display: grid;
   place-items: center;
-  width: 2.375rem;
-  height: 2.375rem;
-  margin-bottom: var(--space-0-5);
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-bottom: var(--space-1);
   color: var(--scenario-color);
-  background: color-mix(in srgb, var(--scenario-color) 10%, var(--color-bg-surface));
-  border: 1px solid color-mix(in srgb, var(--scenario-color) 22%, transparent);
+  background: color-mix(in srgb, var(--scenario-color) 13%, var(--color-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--scenario-color) 28%, transparent);
+  box-shadow: 0 3px 10px -4px color-mix(in srgb, var(--scenario-color) 40%, transparent);
   border-radius: var(--radius-lg);
   font-size: 1.25rem;
 }
@@ -488,12 +533,12 @@ function markVerifyDone() {
   padding: var(--space-2-5) var(--space-3-5);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.5;
 }
-.onboarding__remote > span:first-child { font-size: 1rem; flex-shrink: 0; color: var(--color-text-tertiary); }
+.onboarding__remote > span:first-child { font-size: 1rem; flex-shrink: 0; color: var(--color-primary); }
 .onboarding__remote .btn { color: var(--color-primary); margin-left: auto; flex-shrink: 0; padding-inline: var(--space-2); }
 
 @container (max-width: 770px) {

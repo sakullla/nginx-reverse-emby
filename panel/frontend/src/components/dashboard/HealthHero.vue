@@ -10,13 +10,17 @@
         :is="stat.to ? RouterLink : 'button'"
         v-bind="stat.to ? { to: stat.to } : { type: 'button' }"
         class="health-stat"
+        :class="`health-stat--${stat.key}`"
         :data-tone="stat.tone || undefined"
         :title="stat.hint || undefined"
         :data-testid="`health-stat-${stat.key}`"
         @click="stat.to || emit('open-traffic')"
       >
         <span class="health-stat__label">
-          <span>{{ stat.label }}</span>
+          <span class="health-stat__icon-badge" aria-hidden="true">
+            <span class="health-stat__icon" :class="stat.icon"></span>
+          </span>
+          <span class="health-stat__label-text">{{ stat.label }}</span>
           <span v-if="stat.tone" class="health-stat__dot" :class="`health-stat__dot--${stat.tone}`" aria-hidden="true"></span>
           <span class="health-stat__arrow i-ph-arrow-right" aria-hidden="true"></span>
         </span>
@@ -184,6 +188,7 @@ const stats = computed(() => {
   const list = [
     {
       key: 'services',
+      icon: 'i-ph-squares-four',
       to: serviceIssues > 0 ? '/services?status=attention' : '/services',
       label: t('overview.health.services'),
       value: servicesKnown ? String(props.services) : unknown,
@@ -193,6 +198,7 @@ const stats = computed(() => {
     },
     {
       key: 'nodes',
+      icon: 'i-ph-hard-drives',
       to: nodeTarget,
       label: t('overview.health.nodes'),
       value: nodesKnown ? `${online} / ${total}` : unknown,
@@ -204,6 +210,7 @@ const stats = computed(() => {
     },
     {
       key: 'certs',
+      icon: 'i-ph-certificate',
       to: expiring > 0 ? '/certs?expiring=true' : '/certs',
       label: t('overview.health.certs'),
       value: certsKnown ? String(props.certs) : unknown,
@@ -240,6 +247,7 @@ const stats = computed(() => {
     }
     list.push({
       key: 'traffic',
+      icon: 'i-ph-chart-line-up',
       label: t('overview.health.traffic'),
       hint: t('overview.health.trafficHint'),
       value: trafficKnown ? formatBytes(props.traffic) : unknown,
@@ -256,19 +264,14 @@ const stats = computed(() => {
 </script>
 
 <style scoped>
-/* One strip of key numbers. Tone is carried by the dot and the share bar;
-   numbers and captions stay neutral. */
+/* Four independent KPI situational cards (three when traffic is disabled). */
 .health-hero {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
-  overflow: hidden;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
 }
 
 .health-hero--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -276,47 +279,148 @@ const stats = computed(() => {
 .health-hero__item {
   display: flex;
   min-width: 0;
-  /* Hairlines on two edges; the strip clips the outer ones. */
-  margin: 0 -1px -1px 0;
-  border: 0 solid var(--color-border-subtle);
-  border-width: 0 1px 1px 0;
 }
 
 .health-stat {
+  --stat-accent: var(--color-chart-1);
+  --stat-accent-ink: var(--color-primary);
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   width: 100%;
   min-width: 0;
   padding: var(--space-4-5) var(--space-5) var(--space-5);
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
+  background-image: radial-gradient(
+    115% 75% at 100% 0%,
+    color-mix(in srgb, var(--stat-accent) 10%, transparent) 0%,
+    transparent 68%
+  );
+  box-shadow: var(--shadow-surface);
   color: var(--color-text-primary);
   font: inherit;
   text-align: start;
   text-decoration: none;
   cursor: pointer;
+  overflow: hidden;
   box-sizing: border-box;
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition:
+    transform var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
 }
 
-.health-stat:hover { background: var(--color-bg-subtle); }
+/* Specular top micro-highlight accent strip */
+.health-stat::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--stat-accent) 72%, transparent) 0%,
+    color-mix(in srgb, var(--stat-accent) 18%, transparent) 62%,
+    transparent 100%
+  );
+  opacity: 0.72;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+
+.health-stat--services {
+  --stat-accent: var(--color-chart-1);
+  --stat-accent-ink: var(--color-primary);
+}
+
+.health-stat--nodes {
+  --stat-accent: var(--color-success-solid);
+  --stat-accent-ink: var(--color-success-text);
+}
+
+.health-stat--certs {
+  --stat-accent: var(--color-chart-3);
+  --stat-accent-ink: var(--color-proto-tcp-text);
+}
+
+.health-stat--traffic {
+  --stat-accent: var(--color-chart-2);
+  --stat-accent-ink: var(--color-info-text);
+}
+
+.health-stat[data-tone="warning"] {
+  --stat-accent: var(--color-warning-solid);
+  --stat-accent-ink: var(--color-warning-text);
+  border-color: color-mix(in srgb, var(--color-warning-border) 72%, var(--color-border-default));
+}
+
+.health-stat[data-tone="danger"] {
+  --stat-accent: var(--color-danger-solid);
+  --stat-accent-ink: var(--color-danger-text);
+  border-color: color-mix(in srgb, var(--color-danger-border) 76%, var(--color-border-default));
+}
+
+.health-stat:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--stat-accent) 44%, var(--color-border-strong));
+  box-shadow: var(--shadow-surface-hover);
+}
+
+.health-stat:hover::before {
+  opacity: 1;
+}
+
+.health-stat:active {
+  transform: translateY(0);
+}
 
 .health-stat:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: -3px;
-  border-radius: var(--radius-xl);
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .health-stat__label {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   white-space: nowrap;
+}
+
+.health-stat__icon-badge {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-lg);
+  color: var(--stat-accent-ink);
+  background: color-mix(in srgb, var(--stat-accent) 13%, var(--color-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--stat-accent) 26%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.25),
+    0 2px 8px -3px color-mix(in srgb, var(--stat-accent) 32%, transparent);
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.health-stat:hover .health-stat__icon-badge {
+  transform: scale(1.04);
+}
+
+.health-stat__icon {
+  font-size: 1.0625rem;
+}
+
+.health-stat__label-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .health-stat__dot {
@@ -326,13 +430,20 @@ const stats = computed(() => {
   border-radius: var(--radius-full);
 }
 
-.health-stat__dot--warning { background: var(--color-warning-solid); }
-.health-stat__dot--danger { background: var(--color-danger-solid); }
+.health-stat__dot--warning {
+  background: var(--color-warning-solid);
+  box-shadow: 0 0 0 3px var(--color-warning-glow);
+}
+
+.health-stat__dot--danger {
+  background: var(--color-danger-solid);
+  box-shadow: 0 0 0 3px var(--color-danger-glow);
+}
 
 .health-stat__arrow {
   flex-shrink: 0;
   margin-left: auto;
-  color: var(--color-text-muted);
+  color: var(--stat-accent-ink);
   font-size: 0.875rem;
   opacity: 0;
   transform: translateX(-4px);
@@ -347,11 +458,11 @@ const stats = computed(() => {
 }
 
 .health-stat__value {
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
   font-size: 1.875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-bold);
   letter-spacing: -0.035em;
-  line-height: 1.15;
+  line-height: 1.12;
   overflow-wrap: anywhere;
 }
 
@@ -369,11 +480,11 @@ const stats = computed(() => {
 .health-stat__bar {
   display: flex;
   gap: 2px;
-  height: 4px;
-  margin-top: var(--space-3);
+  height: 6px;
+  margin-top: var(--space-3-5);
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: var(--color-bg-active);
+  background: var(--color-meter-track);
 }
 
 .health-stat__bar--none { background: transparent; }
@@ -381,14 +492,14 @@ const stats = computed(() => {
 .health-stat__bar-fill {
   display: block;
   height: 100%;
-  border-radius: 1px;
+  border-radius: var(--radius-full);
   transition: width var(--duration-slow) var(--ease-default);
 }
 
-.health-stat__bar-fill--success { background: var(--color-success-solid); }
-.health-stat__bar-fill--warning { background: var(--color-warning-solid); }
-.health-stat__bar-fill--danger { background: var(--color-danger-solid); }
-.health-stat__bar-fill--neutral { background: var(--color-text-muted); }
+.health-stat__bar-fill--success { background: var(--color-meter-gradient, var(--color-success-solid)); }
+.health-stat__bar-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
+.health-stat__bar-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
+.health-stat__bar-fill--neutral { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
 
 @media (max-width: 960px) {
   .health-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -396,10 +507,14 @@ const stats = computed(() => {
 }
 
 @media (max-width: 640px) {
+  .health-hero { gap: var(--space-3); }
   .health-hero--three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .health-hero--three > .health-hero__item:last-child { grid-column: 1 / -1; }
   .health-stat { padding: var(--space-3-5) var(--space-4) var(--space-4); }
-  .health-stat__value { margin-top: var(--space-1); font-size: 1.5rem; }
+  .health-stat__icon-badge { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md); }
+  .health-stat__icon { font-size: 0.9375rem; }
+  .health-stat__label { gap: var(--space-2); }
+  .health-stat__value { margin-top: var(--space-2); font-size: 1.5rem; }
   .health-stat__meta { margin-top: var(--space-1); }
   .health-stat__bar { margin-top: var(--space-2-5); }
 }

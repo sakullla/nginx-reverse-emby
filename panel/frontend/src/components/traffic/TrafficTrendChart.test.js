@@ -254,7 +254,7 @@ describe('TrafficTrendChart', () => {
     }
   })
 
-  it('uses restrained vertical gradient fills for area series while keeping line overlays unfilled', () => {
+  it('uses rich vertical gradient fills for area series while keeping line overlays unfilled', () => {
     const wrapper = mountChart({
       points: [
         basePoint,
@@ -264,15 +264,37 @@ describe('TrafficTrendChart', () => {
     })
 
     const options = wrapper.getComponent(ApexChartStub).props('options')
+    expect(options.stroke.width).toEqual([2.5, 1.75, 1.75, 1])
     expect(options.fill.type).toEqual(['gradient', 'none', 'none', 'none'])
-    expect(options.fill.opacity).toEqual([0.16, 0, 0, 0])
+    expect(options.fill.opacity).toEqual([0.34, 0, 0, 0])
     expect(options.fill.gradient).toMatchObject({
       type: 'vertical',
-      opacityFrom: [0.16, 0, 0, 0],
-      opacityTo: 0
+      opacityFrom: [0.34, 0, 0, 0],
+      opacityTo: [0.02, 0, 0, 0]
     })
     expect(options.grid.yaxis.lines.show).toBe(true)
     expect(options.grid.xaxis.lines.show).toBe(false)
+  })
+
+  it('cycles theme 7-colour chart tokens across dynamic multi-series categories', () => {
+    const seriesPoints = ['HTTP', 'L4', 'Relay', 'CustomA', 'CustomB', 'CustomC', 'CustomD'].map((name, idx) => ({
+      name,
+      points: [{ bucket_start: '2026-05-01T00:00:00Z', accounted_bytes: (idx + 1) * 1024 }]
+    }))
+    const wrapper = mountChart({ points: [], seriesPoints })
+    const options = wrapper.getComponent(ApexChartStub).props('options')
+    expect(options.colors).toEqual([
+      'var(--color-chart-1)',
+      'var(--color-chart-2)',
+      'var(--color-chart-3)',
+      'var(--color-chart-4)',
+      'var(--color-chart-5)',
+      'var(--color-chart-6)',
+      'var(--color-chart-7)'
+    ])
+    expect(options.fill.type).toEqual(Array(7).fill('gradient'))
+    expect(options.fill.gradient.opacityFrom).toEqual(Array(7).fill(0.24))
+    expect(options.fill.gradient.opacityTo).toEqual(Array(7).fill(0.02))
   })
 
   it('computes clean binary byte axis bounds and compact axis labels', () => {

@@ -241,6 +241,7 @@ describe('DashboardTrafficModule', () => {
 
   it('has only the period choice and the menu next to the title', async () => {
     const wrapper = await mountModule()
+    expect(wrapper.find('.dashboard-traffic__heading-icon').attributes('aria-hidden')).toBe('true')
     expect(wrapper.findAll('.dashboard-traffic__header button').map((button) => button.text())).toEqual(['小时', '日', '月', '更多'])
     expect(wrapper.find('.node-picker-stub').exists()).toBe(false)
     expect(wrapper.find('[data-testid="traffic-quota"]').exists()).toBe(false)

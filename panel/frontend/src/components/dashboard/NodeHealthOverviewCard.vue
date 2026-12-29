@@ -2,6 +2,9 @@
   <section class="node-overview" data-testid="dashboard-node-health" :aria-labelledby="headingId">
     <header class="node-overview__header">
       <div class="node-overview__heading">
+        <span class="node-overview__heading-icon" aria-hidden="true">
+          <span class="i-ph-hard-drives"></span>
+        </span>
         <h2 :id="headingId">{{ t('overview.nodeHealth.title') }}</h2>
         <span
           v-if="ratioLabel"
@@ -262,6 +265,11 @@ function trafficTitle(node) {
   min-width: 0;
   padding: var(--space-5);
   background: var(--color-bg-surface);
+  background-image: radial-gradient(
+    80% 45% at 100% 0%,
+    color-mix(in srgb, var(--color-success-solid) 6%, transparent) 0%,
+    transparent 70%
+  );
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
@@ -280,8 +288,21 @@ function trafficTitle(node) {
 .node-overview__heading {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   min-width: 0;
+}
+
+.node-overview__heading-icon {
+  display: grid;
+  place-items: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
+  color: var(--color-success-text);
+  font-size: 1rem;
 }
 
 .node-overview h2 {
@@ -294,30 +315,59 @@ function trafficTitle(node) {
 }
 
 .node-overview__ratio {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-sm);
+  display: inline-flex;
+  align-items: center;
+  height: 1.375rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
   white-space: nowrap;
 }
 
-.node-overview__ratio--danger { color: var(--color-danger-text); }
+.node-overview__ratio--success {
+  background: var(--color-success-soft);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+}
+
+.node-overview__ratio--warning {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.node-overview__ratio--danger {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+}
 
 .node-overview__all {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   text-decoration: none;
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-1-5);
-  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-2-5);
+  border: 1px solid transparent;
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .node-overview__all:hover {
   color: var(--color-primary);
-  background: var(--color-bg-subtle);
+  background: var(--color-primary-50);
+  border-color: var(--color-primary-100);
 }
 
 .node-overview__all:focus-visible {
@@ -327,13 +377,14 @@ function trafficTitle(node) {
 
 .node-overview__list {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .node-overview__row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -341,14 +392,18 @@ function trafficTitle(node) {
   padding: var(--space-2-5) var(--space-3);
   margin-inline: calc(-1 * var(--space-3));
   border-radius: var(--radius-lg);
+  border: 1px solid transparent;
   color: var(--color-text-primary);
   text-decoration: none;
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .node-overview__row:hover,
 .node-overview__row:focus-visible {
   background: var(--color-bg-subtle);
+  border-color: var(--color-border-subtle);
 }
 
 .node-overview__row:focus-visible {
@@ -370,7 +425,7 @@ function trafficTitle(node) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-sm);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
@@ -383,7 +438,7 @@ function trafficTitle(node) {
   justify-items: end;
   gap: var(--space-1);
   flex-shrink: 0;
-  min-width: 6.5rem;
+  min-width: 6.75rem;
 }
 
 .node-overview__usage {
@@ -399,10 +454,10 @@ function trafficTitle(node) {
 }
 
 .node-overview__bar {
-  width: 5.5rem;
-  height: 4px;
+  width: 6rem;
+  height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-bg-sunken);
+  background: var(--color-meter-track);
   overflow: hidden;
 }
 
@@ -410,19 +465,20 @@ function trafficTitle(node) {
   display: block;
   height: 100%;
   border-radius: inherit;
+  transition: width var(--duration-normal) var(--ease-default);
 }
 
-.node-overview__bar-fill--primary { background: var(--color-primary); }
-.node-overview__bar-fill--success { background: var(--color-success-solid); }
-.node-overview__bar-fill--warning { background: var(--color-warning-solid); }
-.node-overview__bar-fill--danger { background: var(--color-danger-solid); }
-.node-overview__bar-fill--neutral { background: var(--color-text-muted); }
+.node-overview__bar-fill--primary { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
+.node-overview__bar-fill--success { background: var(--color-meter-gradient, var(--color-success-solid)); }
+.node-overview__bar-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
+.node-overview__bar-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
+.node-overview__bar-fill--neutral { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
 
 .node-overview__chevron {
   flex-shrink: 0;
   color: var(--color-text-muted);
   font-size: 0.875rem;
-  opacity: 0.4;
+  opacity: 0.45;
   transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
@@ -439,18 +495,25 @@ function trafficTitle(node) {
   gap: var(--space-3);
   padding: var(--space-3-5) var(--space-4);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: linear-gradient(
+    135deg,
+    var(--color-success-50) 0%,
+    color-mix(in srgb, var(--color-success-soft) 45%, var(--color-bg-subtle)) 100%
+  );
+  border: 1px solid var(--color-success-border);
 }
 
 .node-overview__healthy-icon {
   display: grid;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.25rem;
+  height: 2.25rem;
   flex-shrink: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-lg);
   background: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
   color: var(--color-success-text);
+  box-shadow: 0 0 0 3px var(--color-success-50);
   font-size: 1.125rem;
 }
 
@@ -463,7 +526,7 @@ function trafficTitle(node) {
 .node-overview__healthy-copy strong {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
+  color: var(--color-success-text);
 }
 
 .node-overview__healthy-copy span {
@@ -487,7 +550,7 @@ function trafficTitle(node) {
     display: none;
   }
   .node-overview__bar {
-    width: 3.5rem;
+    width: 3.75rem;
   }
 }
 </style>

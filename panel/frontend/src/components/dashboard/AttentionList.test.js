@@ -160,8 +160,12 @@ describe('AttentionList', () => {
 
     const offline = wrapper.get('[data-testid="attention-offline"]')
     expect(offline.classes()).toContain('attention-row--interactive')
+    expect(offline.classes()).toContain('attention-row--danger')
+    expect(offline.get('.attention-row__icon-box').classes()).toContain('attention-row__icon-box--danger')
     expect(offline.find('.attention-row__icon').attributes('aria-hidden')).toBe('true')
     expect(offline.find('.attention-row__chevron').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('.attention-list__count').text()).toBe('6')
+    expect(wrapper.get('.attention-list__count').classes()).toContain('attention-list__count--danger')
     expect(offline.text()).toContain('2 个节点离线')
     expect(offline.text()).toContain('影响 2 个服务')
     expect(offline.text()).toContain('严重')

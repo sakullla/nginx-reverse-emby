@@ -389,6 +389,15 @@ const allClear = computed(() =>
   padding: 0;
   min-width: var(--control-height-md);
   color: var(--color-text-secondary);
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-default);
+  box-shadow: var(--shadow-xs);
+}
+
+.dashboard .dashboard__refresh:hover:not(:disabled) {
+  color: var(--color-primary);
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
 }
 
 .dashboard__btn-icon { font-size: 1rem; }
@@ -396,13 +405,17 @@ const allClear = computed(() =>
 .is-refreshing { animation: refresh 0.8s linear infinite; }
 @keyframes refresh { to { transform: rotate(360deg); } }
 
+@media (prefers-reduced-motion: reduce) {
+  .is-refreshing { animation: none; }
+}
+
 .dashboard__details {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   justify-self: start;
   min-height: 2.25rem;
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-3-5);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-full);
   background: var(--color-bg-surface);
@@ -415,12 +428,15 @@ const allClear = computed(() =>
   transition:
     color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .dashboard__details:hover {
   color: var(--color-primary);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
+  box-shadow: var(--shadow-sm);
 }
 
 .dashboard__details:focus-visible {
@@ -429,9 +445,10 @@ const allClear = computed(() =>
 }
 
 .dashboard__notice {
-  padding: 0 var(--space-1-5);
+  padding: 0.0625rem var(--space-2);
   border-radius: var(--radius-full);
   background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   color: var(--color-warning-text);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);

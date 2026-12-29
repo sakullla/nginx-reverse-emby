@@ -1,8 +1,13 @@
 <template>
   <section class="quick-launch" data-testid="dashboard-quick-launch" :aria-label="t('overview.quickLaunch.ariaLabel')">
     <header class="quick-launch__header">
-      <h2>{{ t('overview.emptyServicesTitle') }}</h2>
-      <p>{{ t('overview.emptyServicesDesc') }}</p>
+      <span class="quick-launch__header-icon" aria-hidden="true">
+        <span class="i-ph-squares-four"></span>
+      </span>
+      <div class="quick-launch__header-copy">
+        <h2>{{ t('overview.emptyServicesTitle') }}</h2>
+        <p>{{ t('overview.emptyServicesDesc') }}</p>
+      </div>
     </header>
     <div class="quick-launch__grid">
       <RouterLink
@@ -59,16 +64,47 @@ const items = [
 
 <style scoped>
 .quick-launch {
+  position: relative;
   display: grid;
   gap: var(--space-4);
   min-width: 0;
   padding: var(--space-5);
   background: var(--color-bg-surface);
+  background-image: radial-gradient(
+    72% 45% at 100% 0%,
+    color-mix(in srgb, var(--color-chart-1) 9%, transparent) 0%,
+    transparent 70%
+  );
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
+  overflow: hidden;
   box-sizing: border-box;
   container-type: inline-size;
+}
+
+.quick-launch__header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.quick-launch__header-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-subtle);
+  border: 1px solid var(--color-primary-200);
+  color: var(--color-primary);
+  font-size: 1.125rem;
+}
+
+.quick-launch__header-copy {
+  min-width: 0;
 }
 
 .quick-launch h2 {
@@ -93,18 +129,25 @@ const items = [
 }
 
 .quick-launch__card {
-  --card-accent: var(--color-primary);
+  --card-accent: var(--color-chart-1);
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4);
   border-radius: var(--radius-xl);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  background-image: radial-gradient(
+    90% 65% at 100% 0%,
+    color-mix(in srgb, var(--card-accent) 10%, transparent) 0%,
+    transparent 70%
+  );
   border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   text-decoration: none;
   transition:
+    transform var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default);
@@ -115,9 +158,13 @@ const items = [
 .quick-launch__card--game { --card-accent: var(--color-chart-4); }
 
 .quick-launch__card:hover {
-  background: var(--color-bg-surface);
-  border-color: color-mix(in srgb, var(--card-accent) 42%, var(--color-border-strong));
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--card-accent) 46%, var(--color-border-strong));
   box-shadow: var(--shadow-surface-hover);
+}
+
+.quick-launch__card:active {
+  transform: translateY(0);
 }
 
 .quick-launch__card:focus-visible {
@@ -128,13 +175,14 @@ const items = [
 .quick-launch__icon-box {
   display: grid;
   place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2.375rem;
+  height: 2.375rem;
   flex-shrink: 0;
   border-radius: var(--radius-lg);
   color: var(--card-accent);
-  background: color-mix(in srgb, var(--card-accent) 10%, var(--color-bg-surface));
-  border: 1px solid color-mix(in srgb, var(--card-accent) 22%, transparent);
+  background: color-mix(in srgb, var(--card-accent) 13%, var(--color-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--card-accent) 26%, transparent);
+  box-shadow: 0 3px 10px -4px color-mix(in srgb, var(--card-accent) 38%, transparent);
 }
 
 .quick-launch__icon {
@@ -170,7 +218,7 @@ const items = [
   flex-shrink: 0;
   color: var(--color-text-muted);
   font-size: 0.875rem;
-  opacity: 0.35;
+  opacity: 0.4;
   transform: translate(-1px, 1px);
   transition:
     opacity var(--duration-fast) var(--ease-default),
