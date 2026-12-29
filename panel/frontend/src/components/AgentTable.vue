@@ -96,6 +96,7 @@
               v-for="bar in row.resourceBars"
               :key="bar.key"
               class="agent-table__meter"
+              :data-metric="bar.key"
               :title="bar.title"
               :data-testid="`agent-table-meter-${bar.key}`"
             >
@@ -414,11 +415,12 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__local {
   display: inline-flex;
   align-items: center;
-  padding: 0 0.375rem;
-  height: 1.125rem;
+  padding: 0 0.4375rem;
+  height: 1.1875rem;
   border-radius: var(--radius-full);
-  background: var(--color-bg-active);
-  color: var(--color-text-secondary);
+  border: 1px solid var(--color-primary-200);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   white-space: nowrap;
@@ -463,8 +465,9 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__upgrade {
   display: inline-flex;
   align-items: center;
-  padding: 0.0625rem 0.375rem;
+  padding: 0.0625rem 0.4375rem;
   border-radius: var(--radius-full);
+  border: 1px solid var(--color-warning-border);
   background: var(--color-warning-soft);
   color: var(--color-warning-text);
   font-size: 0.6875rem;
@@ -500,9 +503,9 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__quota-track {
   position: relative;
   display: block;
-  height: 4px;
+  height: 5px;
   border-radius: var(--radius-full);
-  background: var(--color-bg-active);
+  background: var(--color-meter-track);
   overflow: hidden;
 }
 .agent-table__meter-fill,
@@ -512,10 +515,19 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   border-radius: inherit;
   transition: width var(--duration-normal) var(--ease-default);
 }
-/* Ordinary load is neutral; only a busy resource takes a status colour. */
-.agent-table__meter-fill--success { background: var(--color-meter); }
-.agent-table__meter-fill--warning { background: var(--color-warning-solid); }
-.agent-table__meter-fill--danger { background: var(--color-danger-solid); }
+/* Vivid metric-coded gradients in normal load, escalating to amber & rose. */
+.agent-table__meter-fill--success { background: var(--color-meter-gradient, var(--color-meter)); }
+.agent-table__meter[data-metric='cpu'] .agent-table__meter-fill--success {
+  background: linear-gradient(90deg, var(--color-meter-cpu) 0%, var(--color-chart-3) 100%);
+}
+.agent-table__meter[data-metric='mem'] .agent-table__meter-fill--success {
+  background: linear-gradient(90deg, var(--color-meter-mem) 0%, var(--color-chart-2) 100%);
+}
+.agent-table__meter[data-metric='disk'] .agent-table__meter-fill--success {
+  background: linear-gradient(90deg, var(--color-meter-disk) 0%, var(--color-chart-3) 100%);
+}
+.agent-table__meter-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
+.agent-table__meter-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
 .agent-table__meter-fill--neutral { background: var(--color-text-muted); }
 
 .agent-table__meter-val {
@@ -549,8 +561,9 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   white-space: nowrap;
 }
 .agent-table__traffic-blocked {
-  padding: 0 0.375rem;
+  padding: 0 0.4375rem;
   border-radius: var(--radius-full);
+  border: 1px solid var(--color-danger-border);
   background: var(--color-danger-soft);
   color: var(--color-danger-text);
   font-size: 0.6875rem;

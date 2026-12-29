@@ -36,6 +36,7 @@
           <AgentMetricTile
             data-testid="detail-metric-cpu"
             :label="t('agents.detail.metrics.cpu')"
+            metric-kind="cpu"
             :value="cpuUsage(metrics)"
             :percent="metrics.cpu_usage_percent"
             :tone="barTone(metrics.cpu_usage_percent)"
@@ -44,6 +45,7 @@
           <AgentMetricTile
             data-testid="detail-metric-memory"
             :label="t('agents.detail.metrics.memory')"
+            metric-kind="memory"
             :value="bytesPair(metrics.memory_used_bytes, metrics.memory_total_bytes)"
             :percent="metrics.memory_usage_percent"
             :tone="barTone(metrics.memory_usage_percent)"
@@ -52,6 +54,7 @@
           <AgentMetricTile
             data-testid="detail-metric-disk"
             :label="t('agents.detail.metrics.disk')"
+            metric-kind="disk"
             :value="bytesPair(metrics.disk_used_bytes, metrics.disk_total_bytes)"
             :percent="metrics.disk_usage_percent"
             :tone="barTone(metrics.disk_usage_percent)"
@@ -63,8 +66,8 @@
               {{ t('agents.detail.overview.networkRate') }}
             </span>
             <span class="agent-overview__network-rates">
-              <span class="agent-overview__rate">↓ {{ rate(networkMetrics.rx_bytes_per_second) }}</span>
-              <span class="agent-overview__rate">↑ {{ rate(networkMetrics.tx_bytes_per_second) }}</span>
+              <span class="agent-overview__rate agent-overview__rate--down">↓ {{ rate(networkMetrics.rx_bytes_per_second) }}</span>
+              <span class="agent-overview__rate agent-overview__rate--up">↑ {{ rate(networkMetrics.tx_bytes_per_second) }}</span>
             </span>
           </div>
         </template>
@@ -103,7 +106,12 @@
             :network-metrics="networkMetrics"
             :loading="traffic.summaryLoading"
           />
-          <div v-if="quotaProgress && !traffic.summaryLoading" class="agent-overview__quota-bar" data-testid="detail-overview-quota-bar">
+          <div
+            v-if="quotaProgress && !traffic.summaryLoading"
+            class="agent-overview__quota-bar"
+            :class="{ 'agent-overview__quota-bar--danger': quotaProgress.tone === 'danger' }"
+            data-testid="detail-overview-quota-bar"
+          >
             <div class="agent-overview__quota-meta">
               <span>{{ t('agents.detail.overview.quotaUsed', { pct: quotaProgress.pctLabel }) }}</span>
               <button
@@ -144,12 +152,13 @@
           :key="item.key"
           type="button"
           class="agent-overview__count"
+          :data-resource="item.key"
           :title="item.hint || undefined"
           :data-testid="`detail-count-${item.key}`"
           @click="$emit('open-related', item.anchor)"
         >
           <span class="agent-overview__count-head">
-            <span class="agent-overview__count-icon" aria-hidden="true">
+            <span class="agent-overview__count-icon" :data-resource="item.key" aria-hidden="true">
               <span :class="item.icon"></span>
             </span>
             <span class="agent-overview__count-label">{{ item.label }}</span>
@@ -398,11 +407,34 @@ const relatedCounts = computed(() => [
 
 .agent-overview__network-rates {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   font-family: var(--font-mono);
   color: var(--color-text-primary);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+}
+
+.agent-overview__rate {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1875rem 0.5625rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  line-height: 1.25;
+}
+
+.agent-overview__rate--down {
+  border-color: var(--color-proto-https-border);
+  background: var(--color-proto-https-bg);
+  color: var(--color-proto-https-text);
+}
+
+.agent-overview__rate--up {
+  border-color: var(--color-proto-http-border);
+  background: var(--color-proto-http-bg);
+  color: var(--color-proto-http-text);
 }
 
 /* Traffic card */
@@ -413,9 +445,16 @@ const relatedCounts = computed(() => [
 
 .agent-overview__quota-bar {
   display: grid;
-  gap: var(--space-1-5);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border-subtle);
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
+
+.agent-overview__quota-bar--danger {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-50);
 }
 
 .agent-overview__quota-meta {
@@ -424,7 +463,7 @@ const relatedCounts = computed(() => [
   justify-content: space-between;
   gap: var(--space-2);
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -442,10 +481,11 @@ const relatedCounts = computed(() => [
 .agent-overview__inline-action:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-xs); }
 
 .agent-overview__quota-track {
-  height: 6px;
+  height: 7px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
   overflow: hidden;
+  box-shadow: inset 0 1px 2px rgb(var(--shadow-color) / 0.08);
 }
 
 .agent-overview__quota-fill {
@@ -455,44 +495,53 @@ const relatedCounts = computed(() => [
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.agent-overview__quota-fill--success { background: var(--color-meter); }
-.agent-overview__quota-fill--warning { background: var(--color-warning-solid); }
-.agent-overview__quota-fill--danger { background: var(--color-danger-solid); }
+.agent-overview__quota-fill--success { background: var(--color-meter-gradient, var(--color-meter)); }
+.agent-overview__quota-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
+.agent-overview__quota-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
 
 /* Related resources card */
 .agent-overview__counts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
-  margin: 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-2));
+  gap: var(--space-3);
 }
 
 .agent-overview__count {
   display: grid;
   align-content: start;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  background: transparent;
+  background: var(--color-bg-subtle);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
-.agent-overview__count:hover { background: var(--color-bg-hover); }
+.agent-overview__count:hover {
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
 
 .agent-overview__count:focus-visible {
   outline: none;
+  border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
 }
 
 .agent-overview__count-head {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -500,9 +549,32 @@ const relatedCounts = computed(() => [
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-text-tertiary);
-  font-size: 1rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-size: 0.9375rem;
   flex-shrink: 0;
+}
+
+.agent-overview__count-icon[data-resource='services'] {
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary-200);
+  color: var(--color-primary);
+}
+
+.agent-overview__count-icon[data-resource='certificates'] {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+
+.agent-overview__count-icon[data-resource='listeners'] {
+  background: var(--color-proto-relay-bg);
+  border-color: var(--color-proto-relay-border);
+  color: var(--color-proto-relay-text);
 }
 
 .agent-overview__count-label {
@@ -613,6 +685,9 @@ const relatedCounts = computed(() => [
   .agent-overview__quota-fill {
     transition: none;
   }
+  .agent-overview__count:hover {
+    transform: none;
+  }
 }
 
 @container agent-overview (max-width: 52rem) {
@@ -628,13 +703,14 @@ const relatedCounts = computed(() => [
 @container agent-overview (max-width: 30rem) {
   .agent-overview__counts {
     grid-template-columns: minmax(0, 1fr);
-    gap: 0;
+    gap: var(--space-2);
   }
   .agent-overview__count {
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     column-gap: var(--space-2);
     min-height: 2.75rem;
+    padding: var(--space-2-5) var(--space-3);
   }
   .agent-overview__count-arrow { display: none; }
   .agent-overview__count-sub { grid-area: 1 / 2; }

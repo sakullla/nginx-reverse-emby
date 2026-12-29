@@ -39,6 +39,7 @@
         <span
           v-if="row.transport"
           class="relay-list__transport"
+          :data-transport="transportTone(row.transport)"
           data-testid="relay-row-transport"
         >{{ row.transport }}</span>
         <RowDetailsToggle
@@ -153,12 +154,20 @@ function isSelected(key) {
 function onAction(listener, id) {
   emit(id === 'traffic' ? 'traffic-click' : id, listener)
 }
+
+function transportTone(transport) {
+  const value = String(transport || '').toLowerCase()
+  if (value.includes('quic')) return 'quic'
+  if (value.includes('ws')) return 'wss'
+  if (value.includes('tls') || value.includes('tcp')) return 'tls'
+  return 'relay'
+}
 </script>
 
 <style scoped>
 .relay-list {
   container: relays / inline-size;
-  --cols: minmax(0, 1.1fr) minmax(0, 1.5fr) minmax(7rem, 1fr) 6rem 2.25rem;
+  --cols: minmax(9rem, 1.05fr) minmax(10rem, 1.35fr) minmax(7rem, 1fr) 5.5rem 2.25rem;
 }
 
 .relay-list__head,
@@ -226,15 +235,35 @@ function onAction(listener, id) {
   display: inline-flex;
   align-items: center;
   height: 1.25rem;
-  padding: 0 0.4375rem;
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-active);
-  color: var(--color-text-secondary);
+  padding: 0 0.5rem;
+  border: 1px solid var(--color-proto-relay-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-proto-relay-bg);
+  color: var(--color-proto-relay-text);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.relay-list__transport[data-transport='quic'] {
+  background: var(--color-proto-quic-bg);
+  border-color: var(--color-proto-quic-border);
+  color: var(--color-proto-quic-text);
+}
+
+.relay-list__transport[data-transport='tls'] {
+  background: var(--color-proto-sni-bg);
+  border-color: var(--color-proto-sni-border);
+  color: var(--color-proto-sni-text);
+}
+
+.relay-list__transport[data-transport='wss'] {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
 }
 
 .relay-list__endpoint {
@@ -243,7 +272,7 @@ function onAction(listener, id) {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

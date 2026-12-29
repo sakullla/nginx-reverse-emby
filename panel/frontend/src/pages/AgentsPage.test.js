@@ -1159,6 +1159,51 @@ describe('AgentTable rows', () => {
     expect(traffic.text()).toContain('/ 200.0 GiB')
     expect(traffic.get('.agent-table__quota-fill').attributes('style')).toContain('width: 50%')
   })
+
+  it('enables traffic summaries in monitor card view and passes trafficSummary to AgentMonitorCard', async () => {
+    localStorage.clear()
+    routeQuery = { view: 'monitor' }
+    agentsData = ref([
+      {
+        id: 'edge-card-1',
+        name: 'Edge Card 1',
+        status: 'online',
+        version: '1.5.0',
+        services_count: { web: 2, port: 3 },
+        last_seen_at: new Date().toISOString()
+      }
+    ])
+    monitorData = ref([
+      {
+        id: 'edge-card-1',
+        status: 'online',
+        metrics: { cpu_usage_percent: 30, memory_usage_percent: 45, disk_usage_percent: 20 }
+      }
+    ])
+    monitorActive = ref(true)
+    trafficSummariesData = ref({
+      'edge-card-1': {
+        used_bytes: 150 * 1024 ** 3,
+        quota_bytes: 500 * 1024 ** 3,
+        blocked: false
+      }
+    })
+    trafficSummariesCalls = []
+
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { OperationStatusList: true, AgentFilterBar: true, BaseModal: BaseModalStub } }
+    })
+    await flushPromises()
+
+    const lastCall = trafficSummariesCalls.at(-1)
+    expect(unref(lastCall.options.enabled)).toBe(true)
+    expect(lastCall.getIds()).toEqual(['edge-card-1'])
+    const card = wrapper.get('[data-testid="agent-monitor-grid"]')
+    expect(card.get('[data-testid="monitor-card-services"]').text()).toContain('5')
+    expect(card.get('[data-testid="monitor-card-traffic"]').text()).toContain('150.0 GiB')
+    expect(card.get('[data-testid="monitor-card-traffic"]').text()).toContain('/ 500.0 GiB')
+    expect(card.get('[data-testid="monitor-card-quota-track"] .agent-monitor-card__quota-fill').attributes('style')).toContain('width: 30%')
+  })
 })
 
 describe('AgentsPage en-US zero-leak', () => {

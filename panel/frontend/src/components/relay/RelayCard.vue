@@ -16,6 +16,12 @@
         @change="$emit('select', listener)"
       >
       <strong class="relay-card__name">{{ row.name }}</strong>
+      <span
+        v-if="row.transport"
+        class="relay-card__transport"
+        :data-transport="transportTone(row.transport)"
+        data-testid="relay-card-transport"
+      >{{ row.transport }}</span>
     </template>
     <template v-if="!selectable" #header-right>
       <BaseSwitch
@@ -106,6 +112,14 @@ const { t } = useI18n()
 const row = computed(() => presentListener(props.listener, t, props))
 const menuItems = computed(() => relayActions(t))
 const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.traffic))
+
+function transportTone(transport) {
+  const value = String(transport || '').toLowerCase()
+  if (value.includes('quic')) return 'quic'
+  if (value.includes('ws')) return 'wss'
+  if (value.includes('tls') || value.includes('tcp')) return 'tls'
+  return 'relay'
+}
 </script>
 
 <style scoped>
@@ -125,6 +139,41 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
   color: var(--color-text-primary);
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+}
+
+.relay-card__transport {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--color-proto-relay-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-proto-relay-bg);
+  color: var(--color-proto-relay-text);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.relay-card__transport[data-transport='quic'] {
+  background: var(--color-proto-quic-bg);
+  border-color: var(--color-proto-quic-border);
+  color: var(--color-proto-quic-text);
+}
+
+.relay-card__transport[data-transport='tls'] {
+  background: var(--color-proto-sni-bg);
+  border-color: var(--color-proto-sni-border);
+  color: var(--color-proto-sni-text);
+}
+
+.relay-card__transport[data-transport='wss'] {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
 }
 
 .relay-card__sub,
@@ -164,9 +213,13 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
 }
 .relay-card__endpoint {
   flex-wrap: nowrap;
-  min-height: 1.75rem;
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
   gap: var(--space-1);
   color: var(--color-text-primary);
 }
-.relay-card__endpoint code { font: var(--text-sm)/1.5 var(--font-mono); overflow-wrap: anywhere; }
+.relay-card__endpoint code { font: var(--text-xs)/1.5 var(--font-mono); overflow-wrap: anywhere; }
 </style>

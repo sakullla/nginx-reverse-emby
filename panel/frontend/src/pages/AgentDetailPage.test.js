@@ -941,6 +941,9 @@ describe('AgentDetailPage', () => {
         'detail-count-listeners',
         'detail-overview-system-link',
       ])
+    expect(overview.get('[data-testid="detail-count-services"] .agent-overview__count-icon').attributes('data-resource')).toBe('services')
+    expect(overview.get('[data-testid="detail-count-certificates"] .agent-overview__count-icon').attributes('data-resource')).toBe('certificates')
+    expect(overview.get('[data-testid="detail-count-listeners"] .agent-overview__count-icon').attributes('data-resource')).toBe('listeners')
     expect(overview.find('[data-testid="apexchart"]').exists()).toBe(false)
 
     await openTab(wrapper, 'traffic')
@@ -1435,7 +1438,10 @@ describe('AgentDetailPage', () => {
 
     expect(wrapper.find('[data-testid="detail-offline"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-metric-cpu"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-metric-cpu"]').attributes('data-metric')).toBe('cpu')
+    expect(wrapper.get('[data-testid="detail-metric-memory"]').attributes('data-metric')).toBe('memory')
     expect(wrapper.find('[data-testid="detail-metric-disk"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-metric-disk"]').attributes('data-metric')).toBe('disk')
   })
 
   it('does not flash 暂无监控数据 for an online node before the first stats response', async () => {

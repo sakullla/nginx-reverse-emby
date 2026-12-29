@@ -59,9 +59,10 @@ const tabs = computed(() => [
   gap: 2px;
   padding: 3px;
   max-width: 100%;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
   background: var(--color-segment-bg, var(--color-bg-sunken));
+  box-shadow: var(--shadow-inner);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -89,7 +90,11 @@ const tabs = computed(() => [
   background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 0 0 1px var(--color-segment-active-border, var(--color-border-default));
+  box-shadow: var(--shadow-sidebar-active);
+}
+
+.cert-center__tab--active > span:first-child {
+  color: var(--color-primary);
 }
 
 .cert-center__tab:focus-visible {

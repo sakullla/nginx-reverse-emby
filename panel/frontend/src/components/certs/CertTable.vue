@@ -157,7 +157,7 @@ function onMenuSelect(cert, item) {
 <style scoped>
 .cert-list {
   container: certificates / inline-size;
-  --columns: minmax(0, 1.7fr) minmax(8rem, .8fr) minmax(7rem, 1fr) 2.25rem;
+  --columns: minmax(12rem, 1.35fr) minmax(9.5rem, 0.95fr) minmax(8.5rem, 1fr) 2.25rem;
 }
 
 .cert-list__head,
@@ -223,15 +223,35 @@ function onMenuSelect(cert, item) {
 .cert-list__kind {
   display: inline-flex;
   align-items: center;
-  padding: 0 0.4375rem;
+  padding: 0 0.5rem;
   height: 1.25rem;
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-active);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: 0.6875rem;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.cert-list__kind[data-cert-kind='public'] {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+
+.cert-list__kind[data-cert-kind='relay'] {
+  background: var(--color-proto-relay-bg);
+  border-color: var(--color-proto-relay-border);
+  color: var(--color-proto-relay-text);
+}
+
+.cert-list__kind[data-cert-kind='mixed'] {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
 }
 
 .cert-list__sub {

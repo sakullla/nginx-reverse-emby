@@ -64,10 +64,11 @@ const progressTone = computed(() => {
 
 .cert-status__track {
   display: block;
-  width: 5.25rem;
-  height: 3px;
+  width: min(100%, 6.5rem);
+  height: 5px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
+  box-shadow: inset 0 1px 2px rgb(var(--shadow-color) / 0.08);
   overflow: hidden;
 }
 
@@ -75,9 +76,10 @@ const progressTone = computed(() => {
   display: block;
   height: 100%;
   border-radius: inherit;
+  transition: width var(--duration-normal) var(--ease-default);
 }
 
-.cert-status__fill--success { background: var(--color-meter); }
-.cert-status__fill--warning { background: var(--color-warning-solid); }
-.cert-status__fill--danger { background: var(--color-danger-solid); }
+.cert-status__fill--success { background: var(--color-meter-gradient, var(--color-success-solid)); }
+.cert-status__fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
+.cert-status__fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
 </style>

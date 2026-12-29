@@ -104,6 +104,8 @@
         v-for="agent in pagedAgents"
         :key="agent.id"
         :agent="agent"
+        :traffic-summary="trafficStatsEnabled ? trafficSummaries[String(agent.id)] || null : null"
+        :show-traffic="trafficStatsEnabled"
         :selectable="bulkMode"
         :selected="bulkMode && bulk.isSelected(String(agent.id))"
         @details="bulkMode ? onSelectAgent(agent) : router.push(`/agents/${agent.id}`)"
@@ -265,7 +267,7 @@ const { data: systemInfo } = useOptionalSystemInfo()
 const trafficStatsEnabled = computed(() => systemInfo.value?.traffic_stats_enabled !== false)
 const visibleAgentIds = computed(() => pageItems.value.map((agent) => String(agent.id)).filter(Boolean))
 const { summaries: trafficSummaries } = useTrafficSummaries(visibleAgentIds, {
-  enabled: computed(() => view.value === 'list' && visibleAgentIds.value.length > 0),
+  enabled: computed(() => visibleAgentIds.value.length > 0),
   trafficStatsEnabled,
   refetchInterval: 30_000,
 })

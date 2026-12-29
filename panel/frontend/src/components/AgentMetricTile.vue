@@ -1,5 +1,10 @@
 <template>
-  <div class="agent-metric-tile" :data-variant="variant" :data-display-mode="effectiveDisplayMode">
+  <div
+    class="agent-metric-tile"
+    :data-variant="variant"
+    :data-display-mode="effectiveDisplayMode"
+    :data-metric="safeMetricKind || undefined"
+  >
     <div v-if="hasNetwork || isRingMode" class="agent-metric-tile__header">
       <i v-if="icon" :class="[icon, 'agent-metric-tile__icon']" />
       <span class="agent-metric-tile__label" :class="{ 'visually-hidden': isCompact && hasNetwork }">{{ label }}</span>
@@ -23,10 +28,24 @@
       class="agent-metric-tile__ring"
       data-testid="agent-metric-tile-metric-ring"
       :data-tone="safeTone"
+      :data-metric="safeMetricKind || undefined"
       :title="isCompact ? formattedDisplayValue : undefined"
     >
       <div class="agent-metric-tile__ring-visual">
         <svg class="agent-metric-tile__ring-svg" aria-hidden="true" viewBox="0 0 36 36">
+          <defs>
+            <linearGradient
+              :id="gradientId"
+              gradientUnits="userSpaceOnUse"
+              x1="4"
+              y1="4"
+              x2="32"
+              y2="32"
+            >
+              <stop offset="0%" class="agent-metric-tile__ring-stop-start" />
+              <stop offset="100%" class="agent-metric-tile__ring-stop-end" />
+            </linearGradient>
+          </defs>
           <circle
             class="agent-metric-tile__ring-track"
             cx="18"
@@ -42,6 +61,7 @@
             cy="18"
             :r="RING_RADIUS"
             fill="none"
+            :stroke="useGradientStroke ? `url(#${gradientId})` : undefined"
             :stroke-width="RING_STROKE"
             :stroke-dasharray="ringDashArray"
             :stroke-dashoffset="ringDashOffset"
@@ -78,14 +98,15 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import BaseMetricBar from './base/BaseMetricBar.vue'
 import { useI18n } from '../i18n/index.js'
 
 const { t } = useI18n()
+const gradientId = `agent-ring-grad-${useId()}`
 
 const RING_RADIUS = 14
-const RING_STROKE = 3.5
+const RING_STROKE = 3.6
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
 
 const props = defineProps({
@@ -95,6 +116,11 @@ const props = defineProps({
   unit: { type: String, default: '' },
   percent: { type: Number, default: null },
   tone: { type: String, default: 'neutral' },
+  metricKind: {
+    type: String,
+    default: '',
+    validator: (v) => ['', 'cpu', 'memory', 'disk'].includes(v),
+  },
   variant: { type: String, default: 'default' },
   displayMode: {
     type: String,
@@ -135,6 +161,12 @@ const formattedDisplayValue = computed(() => {
 const safeTone = computed(() =>
   ['success', 'warning', 'danger', 'neutral'].includes(props.tone) ? props.tone : 'neutral'
 )
+
+const safeMetricKind = computed(() =>
+  ['cpu', 'memory', 'disk'].includes(props.metricKind) ? props.metricKind : ''
+)
+
+const useGradientStroke = computed(() => safeTone.value !== 'neutral')
 
 const hasPercent = computed(() => props.percent != null && Number.isFinite(Number(props.percent)))
 
@@ -190,7 +222,7 @@ const ringDashOffset = computed(() => {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: var(--space-0-5);
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -199,8 +231,8 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile__network-row {
-  display: flex;
-  align-items: baseline;
+  display: inline-flex;
+  align-items: center;
   gap: var(--space-1);
   min-width: 0;
 }
@@ -213,11 +245,20 @@ const ringDashOffset = computed(() => {
   flex-shrink: 0;
 }
 
+.agent-metric-tile__network-row[data-dir='down'] .agent-metric-tile__network-arrow {
+  color: var(--color-proto-https-text);
+}
+
+.agent-metric-tile__network-row[data-dir='up'] .agent-metric-tile__network-arrow {
+  color: var(--color-proto-http-text);
+}
+
 .agent-metric-tile__network-value {
   font-size: var(--text-sm);
   font-weight: var(--font-bold);
   color: var(--color-text-primary);
   line-height: 1.2;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: visible;
@@ -225,6 +266,9 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile__ring {
+  --ring-start: var(--color-meter);
+  --ring-end: var(--color-chart-2);
+  --ring-track: var(--color-meter-track);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -255,28 +299,65 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile__ring-track {
-  stroke: var(--color-bg-subtle);
+  stroke: var(--ring-track);
+  transition: stroke var(--duration-fast) var(--ease-default);
 }
 
 .agent-metric-tile__ring-progress {
+  stroke: var(--ring-start);
   transition: stroke-dashoffset var(--duration-slow) var(--ease-default),
     stroke var(--duration-fast) var(--ease-default);
 }
 
-.agent-metric-tile__ring[data-tone='success'] .agent-metric-tile__ring-progress {
-  stroke: var(--color-meter);
+.agent-metric-tile__ring-stop-start {
+  stop-color: var(--ring-start);
 }
 
-.agent-metric-tile__ring[data-tone='warning'] .agent-metric-tile__ring-progress {
-  stroke: var(--color-warning-solid);
+.agent-metric-tile__ring-stop-end {
+  stop-color: var(--ring-end);
 }
 
-.agent-metric-tile__ring[data-tone='danger'] .agent-metric-tile__ring-progress {
-  stroke: var(--color-danger-solid);
+/* Vivid metric-coded semantic rings in normal load, escalating to amber & rose. */
+.agent-metric-tile__ring[data-tone='success'] {
+  --ring-start: var(--color-meter);
+  --ring-end: var(--color-chart-2);
+  --ring-track: color-mix(in srgb, var(--color-meter) 15%, var(--color-meter-track));
 }
 
-.agent-metric-tile__ring[data-tone='neutral'] .agent-metric-tile__ring-progress {
-  stroke: var(--color-text-muted);
+.agent-metric-tile__ring[data-tone='success'][data-metric='cpu'] {
+  --ring-start: var(--color-meter-cpu);
+  --ring-end: var(--color-chart-3);
+  --ring-track: color-mix(in srgb, var(--color-meter-cpu) 16%, var(--color-meter-track));
+}
+
+.agent-metric-tile__ring[data-tone='success'][data-metric='memory'] {
+  --ring-start: var(--color-meter-mem);
+  --ring-end: var(--color-chart-2);
+  --ring-track: color-mix(in srgb, var(--color-meter-mem) 16%, var(--color-meter-track));
+}
+
+.agent-metric-tile__ring[data-tone='success'][data-metric='disk'] {
+  --ring-start: var(--color-meter-disk);
+  --ring-end: var(--color-chart-3);
+  --ring-track: color-mix(in srgb, var(--color-meter-disk) 16%, var(--color-meter-track));
+}
+
+.agent-metric-tile__ring[data-tone='warning'] {
+  --ring-start: var(--color-warning-solid);
+  --ring-end: #ea580c;
+  --ring-track: var(--color-warning-subtle);
+}
+
+.agent-metric-tile__ring[data-tone='danger'] {
+  --ring-start: #fb7185;
+  --ring-end: var(--color-danger-solid);
+  --ring-track: var(--color-danger-subtle);
+}
+
+.agent-metric-tile__ring[data-tone='neutral'] {
+  --ring-start: var(--color-text-muted);
+  --ring-end: var(--color-text-muted);
+  --ring-track: var(--color-meter-track);
 }
 
 .agent-metric-tile__ring-percent {
@@ -292,6 +373,14 @@ const ringDashOffset = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
+.agent-metric-tile__ring[data-tone='warning'] .agent-metric-tile__ring-percent {
+  color: var(--color-warning-text);
+}
+
+.agent-metric-tile__ring[data-tone='danger'] .agent-metric-tile__ring-percent {
+  color: var(--color-danger-text);
+}
+
 .agent-metric-tile__ring-value {
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
@@ -302,6 +391,19 @@ const ringDashOffset = computed(() => {
   overflow-wrap: normal;
   word-break: normal;
   hyphens: none;
+}
+
+/* Metric-coded gradients for bar mode in normal load */
+.agent-metric-tile[data-metric='cpu'] :deep(.base-metric-bar__fill--success) {
+  background: linear-gradient(90deg, var(--color-meter-cpu) 0%, var(--color-chart-3) 100%);
+}
+
+.agent-metric-tile[data-metric='memory'] :deep(.base-metric-bar__fill--success) {
+  background: linear-gradient(90deg, var(--color-meter-mem) 0%, var(--color-chart-2) 100%);
+}
+
+.agent-metric-tile[data-metric='disk'] :deep(.base-metric-bar__fill--success) {
+  background: linear-gradient(90deg, var(--color-meter-disk) 0%, var(--color-chart-3) 100%);
 }
 
 .agent-metric-tile[data-variant="compact"] {
@@ -316,8 +418,7 @@ const ringDashOffset = computed(() => {
 }
 
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring { gap: var(--space-1); width: 100%; }
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual { width: 3.25rem; height: 3.25rem; }
-.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-track { stroke: var(--color-meter-track); }
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-visual { width: 3.375rem; height: 3.375rem; }
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__ring-percent { font-size: var(--text-xs); }
 .agent-metric-tile[data-variant="compact"][data-display-mode='network'] {
   flex-direction: row;
@@ -329,13 +430,30 @@ const ringDashOffset = computed(() => {
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network {
   flex-flow: row wrap;
   justify-content: center;
-  gap: var(--space-1) var(--space-5);
+  gap: var(--space-1-5) var(--space-2);
+}
+
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-row {
+  padding: 0.1875rem 0.5625rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
+
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-row[data-dir='down'] {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+}
+
+.agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-row[data-dir='up'] {
+  background: var(--color-proto-http-bg);
+  border-color: var(--color-proto-http-border);
 }
 
 .agent-metric-tile[data-variant="compact"] .agent-metric-tile__network-value {
   white-space: normal;
   overflow-wrap: anywhere;
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
 }
 </style>

@@ -92,7 +92,11 @@
         >
           <template #meta>
             <div class="egress-list__route">
-              <span class="egress-list__type-badge">{{ typeLabel(profile.type) }}</span>
+              <span
+                class="egress-list__type-badge"
+                :data-egress-type="egressTypeTone(profile.type)"
+                data-testid="egress-type-badge"
+              >{{ typeLabel(profile.type) }}</span>
               <span v-if="address" class="egress-list__address egress-list__address--proxy">{{ address }}</span>
             </div>
             <div
@@ -297,6 +301,14 @@ function typeLabel(type) {
   return type || t('infra.egress.types.unknown')
 }
 
+function egressTypeTone(type) {
+  const key = String(type || '').toLowerCase()
+  if (key === 'direct') return 'direct'
+  if (key.startsWith('socks')) return 'socks'
+  if (key === 'http' || key === 'https') return 'http'
+  return 'proxy'
+}
+
 function startCreate() {
   editingProfile.value = null
   showForm.value = true
@@ -438,22 +450,41 @@ function confirmDelete() {
   display: inline-flex;
   align-items: center;
   height: 1.25rem;
-  padding: 0 0.4375rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+  padding: 0 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-proto-proxy-border);
+  background: var(--color-proto-proxy-bg);
+  color: var(--color-proto-proxy-text);
   font-size: 0.6875rem;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.egress-list__type-badge[data-egress-type='direct'] {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+
+.egress-list__type-badge[data-egress-type='socks'] {
+  background: var(--color-proto-tcp-bg);
+  border-color: var(--color-proto-tcp-border);
+  color: var(--color-proto-tcp-text);
+}
+
+.egress-list__type-badge[data-egress-type='http'] {
+  background: var(--color-proto-http-bg);
+  border-color: var(--color-proto-http-border);
+  color: var(--color-proto-http-text);
 }
 
 .egress-list__address {
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
 }
 
 .egress-list__address--proxy {

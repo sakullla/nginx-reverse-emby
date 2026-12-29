@@ -334,6 +334,8 @@ describe('RelayCard public endpoint copy', () => {
     })
     mountedWrappers.push(wrapper)
 
+    expect(wrapper.get('[data-testid="relay-card-transport"]').text()).toBe('QUIC')
+    expect(wrapper.get('[data-testid="relay-card-transport"]').attributes('data-transport')).toBe('quic')
     await wrapper.get('[data-testid="relay-copy-endpoint"]').trigger('click')
     await flushPromises()
 
@@ -355,6 +357,8 @@ describe('RelayCard public endpoint copy', () => {
     })
     mountedWrappers.push(wrapper)
 
+    expect(wrapper.get('[data-testid="relay-card-transport"]').text()).toBe('TLS/TCP')
+    expect(wrapper.get('[data-testid="relay-card-transport"]').attributes('data-transport')).toBe('tls')
     await wrapper.get('[data-testid="relay-copy-endpoint"]').trigger('click')
     await flushPromises()
 
@@ -760,9 +764,11 @@ describe('RelayTable compact rows', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0].text()).toContain('r1.example.com:7443')
     expect(rows[0].text()).toContain('QUIC')
+    expect(rows[0].get('[data-testid="relay-row-transport"]').attributes('data-transport')).toBe('quic')
     expect(rows[0].text()).toContain('+1')
     expect(rows[1].text()).toContain('10.0.0.2:8443')
     expect(rows[1].text()).toContain('TLS/TCP')
+    expect(rows[1].get('[data-testid="relay-row-transport"]').attributes('data-transport')).toBe('tls')
     expect(rows[1].text()).toContain('已禁用')
 
     await rows[0].get('[data-testid="relay-row-toggle"] [role="switch"]').trigger('click')

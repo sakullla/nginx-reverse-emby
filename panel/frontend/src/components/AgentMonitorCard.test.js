@@ -4,13 +4,16 @@ import AgentMonitorCard from './AgentMonitorCard.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 describe('AgentMonitorCard', () => {
-  it('shows only name, status, resources and network, with the address in the name tooltip', () => {
+  it('shows endpoint/version metadata in header and services summary in footer while omitting DDNS status', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: {
         agent: {
           id: 'edge-1',
           name: 'edge-1',
           status: 'online',
+          version: '1.4.0',
+          platform: 'linux',
+          runtime_package_arch: 'amd64',
           ddns_domain: 'a.example.com, b.example.com',
           ddns_status: { status: 'idle' },
           services_count: { web: 4, port: 2 },
@@ -21,8 +24,80 @@ describe('AgentMonitorCard', () => {
     })
 
     expect(wrapper.get('[data-testid="monitor-card-name"]').attributes('title')).toBe('edge-1 · a.example.com, b.example.com')
+    const meta = wrapper.get('[data-testid="monitor-card-meta"]')
+    expect(meta.text()).toContain('a.example.com +1')
+    expect(meta.text()).toContain('v1.4.0')
+    expect(meta.text()).toContain('linux/amd64')
     expect(wrapper.find('[data-testid="monitor-card-last-seen"]').exists()).toBe(false)
-    for (const text of ['a.example.com', '待解析', '网站', '需升级']) expect(wrapper.text()).not.toContain(text)
+
+    const services = wrapper.get('[data-testid="monitor-card-services"]')
+    expect(services.text()).toContain('6')
+    expect(services.text()).toContain('个服务')
+    expect(services.attributes('title')).toBe('4 网站 · 2 端口')
+    expect(wrapper.find('[data-testid="monitor-card-traffic"]').exists()).toBe(false)
+    for (const text of ['待解析', '需升级']) expect(wrapper.text()).not.toContain(text)
+  })
+
+  it('renders cycle traffic and quota progress bar in the footer and degrades gracefully when omitted', () => {
+    const gib = 1024 ** 3
+    const baseAgent = {
+      id: 'edge-1',
+      name: 'edge-1',
+      status: 'online',
+      services_count: { web: 3, port: 1 },
+      metrics: { cpu_usage_percent: 24 }
+    }
+
+    // Limited quota
+    const limited = mount(AgentMonitorCard, {
+      props: {
+        agent: baseAgent,
+        trafficSummary: { used_bytes: 250 * gib, quota_bytes: 500 * gib, blocked: false }
+      }
+    })
+    const traffic = limited.get('[data-testid="monitor-card-traffic"]')
+    expect(traffic.text()).toContain('250.0 GiB')
+    expect(traffic.text()).toContain('/ 500.0 GiB')
+    expect(limited.get('[data-testid="monitor-card-quota-track"] .agent-monitor-card__quota-fill').attributes('style')).toContain('width: 50%')
+    expect(limited.get('[data-testid="monitor-card-quota-track"] .agent-monitor-card__quota-fill').classes()).toContain('agent-monitor-card__quota-fill--success')
+
+    // Unlimited quota
+    const unlimited = mount(AgentMonitorCard, {
+      props: {
+        agent: baseAgent,
+        trafficSummary: { used_bytes: 80 * gib, quota_bytes: null, blocked: false }
+      }
+    })
+    expect(unlimited.get('[data-testid="monitor-card-traffic"]').text()).toContain('80.0 GiB')
+    expect(unlimited.get('[data-testid="monitor-card-traffic"]').text()).toContain('无限制')
+    expect(unlimited.find('[data-testid="monitor-card-quota-track"]').exists()).toBe(false)
+
+    // Blocked quota
+    const blocked = mount(AgentMonitorCard, {
+      props: {
+        agent: baseAgent,
+        trafficSummary: { used_bytes: 600 * gib, quota_bytes: 500 * gib, blocked: true }
+      }
+    })
+    expect(blocked.get('[data-testid="monitor-card-traffic-blocked"]').text()).toBe('已阻断')
+    expect(blocked.get('[data-testid="monitor-card-quota-track"] .agent-monitor-card__quota-fill').classes()).toContain('agent-monitor-card__quota-fill--danger')
+
+    // Traffic disabled hides traffic cleanly
+    const disabled = mount(AgentMonitorCard, {
+      props: {
+        agent: baseAgent,
+        showTraffic: false,
+        trafficSummary: { used_bytes: 100 * gib, quota_bytes: 500 * gib, blocked: false }
+      }
+    })
+    expect(disabled.find('[data-testid="monitor-card-traffic"]').exists()).toBe(false)
+    expect(disabled.find('[data-testid="monitor-card-services"]').exists()).toBe(true)
+
+    // Minimal agent with neither services nor traffic omits footer
+    const minimal = mount(AgentMonitorCard, {
+      props: { agent: { id: 'min-1', name: 'min-1', status: 'online', metrics: { cpu_usage_percent: 10 } } }
+    })
+    expect(minimal.find('[data-testid="monitor-card-footer"]').exists()).toBe(false)
   })
 
   it('shows full network rates without truncating KiB/s values', () => {
@@ -92,7 +167,9 @@ describe('AgentMonitorCard', () => {
       const tile = wrapper.get(`[data-testid="monitor-card-${key}"]`)
       expect(tile.attributes('data-display-mode')).toBe('ring')
       expect(tile.attributes('data-variant')).toBe('compact')
+      expect(tile.attributes('data-metric')).toBe(key)
       expect(tile.find('[data-testid="agent-metric-tile-metric-ring"]').exists()).toBe(true)
+      expect(tile.get('[data-testid="agent-metric-tile-ring-progress"]').attributes('stroke')).toMatch(/^url\(#/)
       expect(tile.find('[data-testid="agent-metric-tile-metric-bar"]').exists()).toBe(false)
     }
 
@@ -196,12 +273,17 @@ describe('AgentMonitorCard en-US zero-leak', () => {
   useEnglishLocale()
 
   it('renders online, offline, and needs_upgrade states without leaking Chinese', () => {
+    const gib = 1024 ** 3
     const online = mount(AgentMonitorCard, {
       props: {
         agent: {
           id: 'edge-1',
           name: 'Edge 01',
+          is_local: true,
           status: 'online',
+          version: '1.4.0',
+          platform: 'linux',
+          runtime_package_arch: 'amd64',
           config_blocked: 'needs_upgrade',
           services_count: { web: 3, port: 1 },
           last_seen_ip: '203.0.113.10',
@@ -211,18 +293,40 @@ describe('AgentMonitorCard en-US zero-leak', () => {
             cpu_used_cores: 1.5,
             cpu_total_cores: 4,
             cpu_usage_percent: 37,
-            memory_used_bytes: 2 * 1024 ** 3,
-            memory_total_bytes: 8 * 1024 ** 3,
+            memory_used_bytes: 2 * gib,
+            memory_total_bytes: 8 * gib,
             memory_usage_percent: 25,
-            disk_used_bytes: 20 * 1024 ** 3,
-            disk_total_bytes: 100 * 1024 ** 3,
+            disk_used_bytes: 20 * gib,
+            disk_total_bytes: 100 * gib,
             disk_usage_percent: 20,
             network: { rx_bytes_per_second: 1024, tx_bytes_per_second: 512 }
           }
+        },
+        trafficSummary: {
+          used_bytes: 120 * gib,
+          quota_bytes: 500 * gib,
+          blocked: false
         }
       }
     })
+    expect(online.get('[data-testid="monitor-card-services"]').text()).toContain('4')
+    expect(online.get('[data-testid="monitor-card-traffic"]').text()).toContain('120.0 GiB')
     expect(collectLeakedChinese(online.element)).toEqual([])
+
+    const blocked = mount(AgentMonitorCard, {
+      props: {
+        agent: {
+          id: 'edge-3',
+          name: 'Edge 03',
+          status: 'online',
+          services_count: { web: 1, port: 0 },
+          metrics: { cpu_usage_percent: 90 }
+        },
+        trafficSummary: { used_bytes: 200 * gib, quota_bytes: 100 * gib, blocked: true }
+      }
+    })
+    expect(blocked.get('[data-testid="monitor-card-traffic-blocked"]').text()).toBe('Blocked')
+    expect(collectLeakedChinese(blocked.element)).toEqual([])
 
     const offline = mount(AgentMonitorCard, {
       props: {
@@ -233,7 +337,8 @@ describe('AgentMonitorCard en-US zero-leak', () => {
           services_count: { web: 1, port: 0 },
           last_seen_ip: '203.0.113.11',
           last_seen_at: new Date(Date.now() - 3 * 3600 * 1000).toISOString()
-        }
+        },
+        trafficSummary: { used_bytes: 10 * gib, quota_bytes: null, blocked: false }
       }
     })
     expect(collectLeakedChinese(offline.element)).toEqual([])
