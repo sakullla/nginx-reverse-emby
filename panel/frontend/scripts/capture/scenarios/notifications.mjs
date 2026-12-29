@@ -100,6 +100,65 @@ function createAlertFixtureChannels() {
   ]
 }
 
+function createAlertFixtureRules() {
+  return [
+    {
+      id: 'alr_service_unhealthy',
+      name: L('核心服务后端异常告警', 'Core Service Backend Unhealthy'),
+      description: L('监控所有公网发布服务的后端健康状态', 'Monitors backend health across all published services'),
+      enabled: true,
+      trigger_type: 'service.backend_unhealthy',
+      condition: {},
+      scope: { mode: 'all' },
+      severity: 'critical',
+      channel_ids: ['ch-webhook', 'ch-telegram'],
+      cooldown_seconds: 300,
+      notify_recovery: true,
+      quiet_hours: { enabled: false },
+      firing_count: 1,
+      last_triggered_at: '2026-12-23T09:12:00Z',
+      created_at: '2026-12-10T08:00:00Z',
+      updated_at: '2026-12-22T11:30:00Z'
+    },
+    {
+      id: 'alr_node_cpu_high',
+      name: L('节点 CPU 持续超过 85%', 'Node CPU Sustained > 85%'),
+      description: L('避免短暂峰值误报，连续 5 分钟高负载后通知运维', 'Alerts after 5 minutes of sustained high CPU load'),
+      enabled: true,
+      trigger_type: 'node.cpu_high',
+      condition: { threshold_percent: 85, duration_seconds: 300, hysteresis_percent: 5 },
+      scope: { mode: 'all' },
+      severity: 'warning',
+      channel_ids: ['ch-telegram'],
+      cooldown_seconds: 600,
+      notify_recovery: true,
+      quiet_hours: { enabled: true, start: '23:00', end: '07:00', timezone: 'Asia/Shanghai', days: [0, 6] },
+      firing_count: 0,
+      last_triggered_at: '2026-12-21T16:20:00Z',
+      created_at: '2026-12-11T08:00:00Z',
+      updated_at: '2026-12-21T16:20:00Z'
+    },
+    {
+      id: 'alr_cert_expiring',
+      name: L('证书提前 14 天到期预警', 'Certificate Expiring in 14 Days'),
+      description: L('提前两周提醒即将到期的 HTTPS 证书', 'Warns two weeks ahead of HTTPS certificate expiry'),
+      enabled: true,
+      trigger_type: 'cert.expiring',
+      condition: { days_before_expiry: 14 },
+      scope: { mode: 'all' },
+      severity: 'warning',
+      channel_ids: ['ch-webhook'],
+      cooldown_seconds: 86400,
+      notify_recovery: false,
+      quiet_hours: { enabled: false },
+      firing_count: 0,
+      last_triggered_at: '',
+      created_at: '2026-12-12T08:00:00Z',
+      updated_at: '2026-12-20T09:00:00Z'
+    }
+  ]
+}
+
 function createAlertFixtureDeliveries() {
   return [
     {
@@ -107,6 +166,8 @@ function createAlertFixtureDeliveries() {
       channel_id: 'ch-webhook',
       channel_name: 'Ops Feishu Bot',
       channel_type: 'webhook',
+      rule_id: 'alr_node_cpu_high',
+      rule_name: L('节点 CPU 持续超过 85%', 'Node CPU Sustained > 85%'),
       event_type: 'node.recovered',
       agent_name: L('香港边缘节点', 'Hong Kong Edge'),
       target_id: 'edge-hk-01',
@@ -218,6 +279,7 @@ function currentMuteResponse(mute) {
 
 export function createFixtureState() {
   return {
+    alertRules: createAlertFixtureRules(),
     alertChannels: createAlertFixtureChannels(),
     alertDeliveries: createAlertFixtureDeliveries(),
     alertMute: emptyMute(),
@@ -226,6 +288,55 @@ export function createFixtureState() {
 }
 
 export function handleApi({ route, request, url, pathname, method, state, json }) {
+  if (pathname === '/alerts/rules' && method === 'GET') {
+    return json(route, { ok: true, rules: state.alertRules })
+  }
+  if (pathname === '/alerts/rules' && method === 'POST') {
+    const payload = request.postDataJSON() || {}
+    const created = {
+      id: `alr_${state.alertRules.length + 1}`,
+      firing_count: 0,
+      last_triggered_at: '',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      ...payload
+    }
+    state.alertRules.unshift(created)
+    return json(route, { ok: true, rule: created }, 201)
+  }
+  const alertRuleMatch = pathname.match(/^\/alerts\/rules\/([^/]+)$/)
+  if (alertRuleMatch && method === 'GET') {
+    const id = decodeURIComponent(alertRuleMatch[1])
+    const found = state.alertRules.find((r) => r.id === id)
+    if (!found) return json(route, { ok: false, message: 'rule not found' }, 404)
+    return json(route, { ok: true, rule: found })
+  }
+  if (alertRuleMatch && method === 'PUT') {
+    const id = decodeURIComponent(alertRuleMatch[1])
+    const payload = request.postDataJSON() || {}
+    const idx = state.alertRules.findIndex((r) => r.id === id)
+    if (idx !== -1) {
+      state.alertRules[idx] = { ...state.alertRules[idx], ...payload, id, updated_at: new Date().toISOString() }
+      return json(route, { ok: true, rule: state.alertRules[idx] })
+    }
+    return json(route, { ok: true, rule: { ...payload, id } })
+  }
+  if (alertRuleMatch && method === 'DELETE') {
+    const id = decodeURIComponent(alertRuleMatch[1])
+    state.alertRules = state.alertRules.filter((r) => r.id !== id)
+    return json(route, { ok: true })
+  }
+  const alertRuleTestMatch = pathname.match(/^\/alerts\/rules\/([^/]+)\/test$/)
+  if (alertRuleTestMatch && method === 'POST') {
+    const id = decodeURIComponent(alertRuleTestMatch[1])
+    const rule = state.alertRules.find((r) => r.id === id)
+    return json(route, {
+      ok: true,
+      rule_id: id,
+      rule_name: rule?.name || id,
+      deliveries: []
+    })
+  }
   if (pathname === '/alerts/mute' && method === 'GET') {
     return json(route, { ok: true, mute: currentMuteResponse(state.alertMute) })
   }
@@ -376,6 +487,7 @@ export function handleApi({ route, request, url, pathname, method, state, json }
   if (pathname === '/alerts/deliveries' && method === 'GET') {
     const statusFilter = (url.searchParams.get('status') || '').trim()
     const channelFilter = (url.searchParams.get('channel_id') || '').trim()
+    const ruleFilter = (url.searchParams.get('rule_id') || '').trim()
     const eventFilter = (url.searchParams.get('event_type') || '').trim()
     const serviceFilter = (url.searchParams.get('service_id') || '').trim()
     const q = (url.searchParams.get('q') || '').trim().toLowerCase()
@@ -386,6 +498,7 @@ export function handleApi({ route, request, url, pathname, method, state, json }
     const matched = state.alertDeliveries.filter((item) => {
       if (statusFilter && item.status !== statusFilter) return false
       if (channelFilter && item.channel_id !== channelFilter) return false
+      if (ruleFilter && item.rule_id !== ruleFilter) return false
       if (eventFilter && item.event_type !== eventFilter) return false
       if (serviceFilter && !(item.affected_services || []).some((svc) => String(svc.id) === serviceFilter)) return false
       if (from && item.created_at < from) return false
@@ -420,10 +533,37 @@ export const steps = [
     name: 'notifications',
     order: 400,
     async run({ page, L, capture, open, closeDialog }) {
-      await open('/notifications', L('通知中心', 'Notification Center'))
+      await open('/notifications', L('告警中心', 'Alert Center'))
       const tabs = page.locator('[data-testid="alerts-view-switcher"]')
-      await page.locator('[data-testid="alert-delivery-row"]').first().waitFor({ timeout: 8000 })
+      // Default view: Alert Rules + KPI summary strip
+      await page.locator('[data-testid="alert-rule-card"]').first().waitFor({ timeout: 8000 })
       await capture('notifications')
+
+      // Create Alert Rule drawer with one-click resource threshold template & live natural language preview
+      await page.locator('[data-testid="alert-create-btn"]').click()
+      await page.locator('[data-testid="alert-rule-drawer"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="rule-natural-preview"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="rule-drawer-template"][data-template-id="nodeResource"]').click()
+      await page.locator('[data-testid="rule-condition-resource"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="rule-natural-preview"]').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+      await capture('notifications-rule-create')
+      await page.keyboard.press('Escape')
+      const ruleDiscard = page.locator('[data-test="alert-rule-unsaved-confirm"] [data-test="confirm-dialog-confirm"]')
+      if (await ruleDiscard.isVisible({ timeout: 1500 }).catch(() => false)) {
+        await ruleDiscard.click()
+      }
+      await page.locator('[data-testid="alert-rule-drawer"]').waitFor({ state: 'hidden', timeout: 4000 })
+
+      // Deliveries tab & failed delivery detail inspector drawer
+      await tabs.locator('button[data-value="deliveries"]').click()
+      await page.locator('[data-testid="alert-delivery-row"]').first().waitFor({ timeout: 8000 })
+      await capture('notifications-deliveries')
+      await page.locator('[data-testid="alert-delivery-row"].alert-delivery-row--failed').first().click()
+      await page.locator('[data-testid="delivery-detail-drawer"]').waitFor({ timeout: 4000 })
+      await capture('notifications-delivery-detail')
+      await closeDialog()
+
+      // Channels tab
       await tabs.locator('button[data-value="channels"]').click()
       await page.locator('[data-testid="alert-channel-card"]').first().waitFor({ timeout: 8000 })
       await capture('notifications-channels')
@@ -470,13 +610,6 @@ export const steps = [
       await page.keyboard.press('Escape')
       await page.locator('[data-test="alert-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').click({ timeout: 4000 })
       await page.locator('[data-testid="alert-channel-drawer"]').waitFor({ state: 'hidden', timeout: 4000 })
-
-      // Failed delivery detail inspector drawer
-      await tabs.locator('button[data-value="deliveries"]').click()
-      await page.locator('[data-testid="alert-delivery-row"].alert-delivery-row--failed').first().click()
-      await page.locator('[data-testid="delivery-detail-drawer"]').waitFor({ timeout: 4000 })
-      await capture('notifications-delivery-detail')
-      await closeDialog()
     }
   }
 ]

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   fetchCertificatesPage: vi.fn(),
   fetchRelayListenerOptions: vi.fn(),
   fetchPlugins: vi.fn(),
+  fetchAlertRules: vi.fn(),
   fetchPluginUIRoutes: vi.fn()
 }))
 
@@ -44,6 +45,14 @@ vi.mock('../api', () => ({
 vi.mock('../api/plugins', () => ({
   fetchPlugins: mocks.fetchPlugins
 }))
+
+vi.mock('../api/alerts', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchAlertRules: mocks.fetchAlertRules
+  }
+})
 
 // Server-side search stand-ins: a case-insensitive match over a few fields,
 // "#id=N" matching the id, and at most page_size rows.
@@ -118,6 +127,7 @@ beforeEach(() => {
   mocks.fetchCertificatesPage.mockReset().mockImplementation(serverSearch(() => mocks.certs, (cert) => [cert.domain, ...(cert.tags || [])]))
   mocks.fetchRelayListenerOptions.mockReset().mockImplementation(serverSearch(() => mocks.relays, (relay) => [relay.name, relay.host, relay.port]))
   mocks.fetchPlugins.mockReset().mockResolvedValue([])
+  mocks.fetchAlertRules.mockReset().mockResolvedValue([])
   mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
 })
 
@@ -125,6 +135,8 @@ afterEach(() => {
   activeWrapper?.unmount()
   activeWrapper = null
   localStorage.removeItem('nre_global_search_recent')
+  localStorage.removeItem('theme')
+  delete document.documentElement.dataset.theme
   setLocale('zh-CN', { persist: false })
   resetModalStack()
   vi.clearAllTimers()
@@ -822,5 +834,143 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     await wrapper.get('input[name="global-search"]').trigger('keydown', { key: 'Enter' })
     await flushPromises()
     expect(locale.value).toBe('en-US')
+  })
+
+  it('searches alert rules in parallel, renders status dots and condition summaries, and navigates to /notifications?view=rules&rule_id=<id>', async () => {
+    mocks.services = [sampleServices[0]]
+    mocks.fetchAlertRules.mockResolvedValue([
+      {
+        id: 'alrl_cpu_high',
+        name: 'Emby 节点 CPU 告警',
+        description: '核心媒体节点高负载监控',
+        enabled: true,
+        trigger_type: 'node.cpu_high',
+        condition: { threshold_percent: 85, duration_seconds: 300, hysteresis_percent: 5 },
+        scope: { mode: 'all' },
+        severity: 'critical',
+        firing_count: 1
+      },
+      {
+        id: 'alrl_cert_warn',
+        name: 'Cert Expiry Warning',
+        enabled: true,
+        trigger_type: 'cert.expiring',
+        condition: { days_before_expiry: 14 },
+        scope: { mode: 'all' },
+        severity: 'warning',
+        firing_count: 0
+      },
+      {
+        id: 'alrl_disabled',
+        name: 'Paused Disk Check',
+        enabled: false,
+        trigger_type: 'node.disk_high',
+        condition: { threshold_percent: 90, duration_seconds: 600 },
+        scope: { mode: 'all' },
+        severity: 'info',
+        firing_count: 0
+      }
+    ])
+
+    const wrapper = mountSearch()
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    expect(mocks.fetchAlertRules).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="gs-scope-alertRule"]').exists()).toBe(true)
+
+    // Filter to alert rules via scope pill without extra requests
+    await wrapper.get('[data-testid="gs-scope-alertRule"]').trigger('click')
+    const ruleItems = wrapper.findAll('.result-item')
+    expect(ruleItems).toHaveLength(1)
+    expect(ruleItems[0].text()).toContain('Emby 节点 CPU 告警')
+    expect(ruleItems[0].text()).toContain('85%')
+    expect(ruleItems[0].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--danger')
+
+    // Clicking group header goes to /notifications?view=rules
+    await wrapper.get('button.result-group__header').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith({ path: '/notifications', query: { view: 'rules' } })
+
+    // Reopen and click the alert rule item -> /notifications?view=rules&rule_id=alrl_cpu_high
+    mocks.push.mockReset()
+    await wrapper.setProps({ open: true })
+    await wrapper.get('input[name="global-search"]').setValue('#id=alrl_cpu_high')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    // Reuses 30s cache for alert rules
+    expect(mocks.fetchAlertRules).toHaveBeenCalledTimes(1)
+    await wrapper.get('.result-item').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith({
+      path: '/notifications',
+      query: { view: 'rules', rule_id: 'alrl_cpu_high' }
+    })
+
+    // Check en-US rendering with active & disabled status dots and zero Chinese leaks
+    setLocale('en-US', { persist: false })
+    await wrapper.setProps({ open: true })
+    await wrapper.get('input[name="global-search"]').setValue('cert')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Alert Rules')
+    expect(wrapper.text()).toContain('Cert Expiry Warning')
+    expect(wrapper.get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--ok')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('input[name="global-search"]').setValue('paused')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--muted')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
+  it('matches phrase, multi-word, and case-insensitive id commands in navigationMatches', async () => {
+    const wrapper = mountSearch()
+    const input = () => wrapper.get('input[name="global-search"]')
+
+    // Chinese contiguous phrase "发布服务"
+    await input().setValue('发布服务')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith('/services/new?kind=web')
+
+    // Chinese phrase "切换语言"
+    await wrapper.setProps({ open: true })
+    await input().setValue('切换语言')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(locale.value).toBe('en-US')
+
+    // English multi-word "Toggle Theme"
+    localStorage.setItem('theme', 'light')
+    document.documentElement.dataset.theme = 'light'
+    await wrapper.setProps({ open: true })
+    await input().setValue('Toggle Theme')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+
+    // English multi-word "Switch Language"
+    await wrapper.setProps({ open: true })
+    await input().setValue('Switch Language')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(locale.value).toBe('zh-CN')
+
+    // Case-insensitive camelCase command id in > mode
+    await wrapper.setProps({ open: true })
+    await input().setValue('> toggleTheme')
+    await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(document.documentElement.dataset.theme).toBe('light')
+    localStorage.removeItem('theme')
   })
 })

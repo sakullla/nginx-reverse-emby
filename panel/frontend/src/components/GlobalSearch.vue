@@ -363,7 +363,9 @@ import { formatServiceProtocol } from '../api/serviceModel'
 import { serviceBackendLabels, serviceListAccess } from './service/list/servicePresenter'
 import { safeChangeText } from './service/editor/serviceDiff'
 import * as api from '../api'
+import { fetchAlertRules } from '../api/alerts'
 import { fetchPlugins } from '../api/plugins'
+import { formatRuleConditionSummary } from './alerts/alertModel'
 import { useI18n } from '../i18n'
 import { useOptionalTheme } from '../context/ThemeContext'
 import { normalizePluginAppItems } from './layout/navigation'
@@ -375,7 +377,7 @@ const SEARCH_LIMIT = 5
 const RECENT_STORAGE_KEY = 'nre_global_search_recent'
 const RECENT_MAX_ITEMS = 4
 const RAW_UUID_RE = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const SCOPE_ORDER = ['service', 'agent', 'cert', 'plugin', 'relay', 'command']
+const SCOPE_ORDER = ['service', 'agent', 'cert', 'alertRule', 'plugin', 'relay', 'command']
 
 function makeResult(type, key, label, items) {
   return { type, key, label, items }
@@ -448,13 +450,15 @@ const queryClient = inject('VUE_QUERY_CLIENT', null)
 const pluginAppItems = ref([])
 const recentSearches = ref(readRecentSearches())
 
-const isDarkTheme = computed(() => {
+function readIsDarkTheme() {
   if (themeContext?.resolvedScheme?.value) return themeContext.resolvedScheme.value === 'dark'
   return typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark'
-})
+}
+
+const isDarkTheme = computed(() => readIsDarkTheme())
 
 function toggleThemeMode() {
-  const next = isDarkTheme.value ? 'light' : 'dark'
+  const next = readIsDarkTheme() ? 'light' : 'dark'
   if (themeContext?.setTheme) {
     themeContext.setTheme(next)
   } else if (typeof document !== 'undefined') {
@@ -556,15 +560,15 @@ const quickNavItems = computed(() => [
 // Keep command matches local and place them after existing resources so a
 // search for an app can still open the installed service with Enter.
 const taskShortcuts = [
-  ['web', '/services/new?kind=web', 'website https 域名 发布'],
+  ['web', '/services/new?kind=web', 'website https publish service 域名 发布 发布服务'],
   ['media', '/services/new?kind=web&template=webEmby', 'emby jellyfin 影音库'],
   ['port', '/services/new?kind=port', 'tcp udp port forwarding 端口转发'],
   ['game', '/services/new?kind=port&template=portGameTcp', 'game minecraft 游戏'],
   ['proxy', '/services/new?kind=port&template=portProxy', 'socks proxy 代理'],
-  ['alertRule', '/notifications?view=rules&create=1', 'alert rule alarm 报警 告警 规则 阈值'],
+  ['alertRule', '/notifications?view=rules&create=1', 'new alert rule alarm 报警 告警 规则 阈值 报警规则 新建报警规则'],
   ['attention', '/services?status=attention', 'troubleshoot unavailable error 打不开 异常 排查'],
-  ['toggleTheme', null, 'theme dark light mode 主题 深色 浅色 暗黑 明亮 切换', 'toggle-theme'],
-  ['toggleLocale', null, 'language locale chinese english 语言 中文 英文 切换', 'toggle-locale'],
+  ['toggleTheme', null, 'toggle theme switch theme dark light mode 主题 深色 浅色 暗黑 明亮 切换主题 切换深浅色', 'toggle-theme'],
+  ['toggleLocale', null, 'switch language toggle language locale chinese english 语言 中文 英文 切换语言', 'toggle-locale'],
   ['guide', null, 'help guide glossary beginner 新手 指南 帮助 术语 词典', 'help']
 ]
 
@@ -578,20 +582,36 @@ function navigationMatches(q, commandsOnly = false) {
     {
       id: 'node',
       create: 'agents',
+      keywords: '接入节点 添加节点',
       label: t('globalSearch.quickActions.enrollNode'),
       description: t('globalSearch.quickActions.enrollNodeDesc')
     },
     {
       id: 'cert',
       create: 'certs',
+      keywords: '签发证书 证书',
       label: t('globalSearch.quickActions.cert'),
       description: t('globalSearch.quickActions.certDesc')
     }
   ]
   const commands = [...tasks, ...creation, ...quickNavItems.value]
+  const tokens = q.split(/\s+/).filter(Boolean)
   return commands
-    .filter((nav) => nav.label.toLowerCase().includes(q) || nav.keywords?.includes(q)
-      || (commandsOnly && (nav.id.includes(q) || nav.description.toLowerCase().includes(q))))
+    .filter((nav) => {
+      const label = nav.label.toLowerCase()
+      const keywords = String(nav.keywords || '').toLowerCase()
+      const id = String(nav.id || '').toLowerCase()
+      const desc = String(nav.description || '').toLowerCase()
+      if (label.includes(q) || keywords.includes(q)) return true
+      if (commandsOnly && (id.includes(q) || desc.includes(q))) return true
+      if (tokens.length > 1) {
+        const haystack = commandsOnly
+          ? `${label} ${keywords} ${id} ${desc}`
+          : `${label} ${keywords}`
+        return tokens.every((token) => haystack.includes(token))
+      }
+      return false
+    })
     .slice(0, commandsOnly ? commands.length : SEARCH_LIMIT)
     .map((nav) => ({ ...nav, _type: 'quick-nav' }))
 }
@@ -613,6 +633,7 @@ const hasFetchFailures = ref(false)
 const copiedServiceId = ref(null)
 
 let searchCache = null
+let alertRulesCache = null
 let previousActiveElement = null
 let copiedResetTimer = null
 let copyRequest = 0
@@ -652,6 +673,7 @@ function highlightSegments(value) {
 function groupScopeId(group) {
   if (group.type === 'plugin-app') return 'plugin'
   if (group.type === 'quick-nav') return 'command'
+  if (group.type === 'alert-rule') return 'alertRule'
   return group.type
 }
 
@@ -744,6 +766,7 @@ function resetCopyFeedback() {
 
 function invalidateCache() {
   searchCache = null
+  alertRulesCache = null
 }
 
 defineExpose({ invalidateCache })
@@ -912,6 +935,11 @@ function itemStatusDot(item) {
     if (status === 'online') return { tone: 'ok', label: t('globalSearch.agentStatus.online') }
     return { tone: 'muted', label: t('globalSearch.agentStatus.offline') }
   }
+  if (item._type === 'alert-rule') {
+    if (item.enabled === false) return { tone: 'muted', label: t('globalSearch.alertRuleStatus.disabled') }
+    if (Number(item.firing_count) > 0) return { tone: 'danger', label: t('globalSearch.alertRuleStatus.firing') }
+    return { tone: 'ok', label: t('globalSearch.alertRuleStatus.active') }
+  }
   return null
 }
 
@@ -919,6 +947,7 @@ function itemPrimaryText(item) {
   if (item._type === 'quick-nav') return item.label
   if (item._type === 'agent') return item.name || item.id
   if (item._type === 'service') return item.name || item._access.display || `#${item.id}`
+  if (item._type === 'alert-rule') return item.name || item.id
   if (item._type === 'plugin') return item.name || item.manifest?.name || item.plugin_id || item.id
   if (item._type === 'plugin-app') return item.label || item.id
   return item.domain || item.name || `#${item.id}`
@@ -928,6 +957,13 @@ function itemSecondaryText(item) {
   if (item._type === 'quick-nav') return item.description
   if (item._type === 'plugin-app') return item.href || ''
   if (item._type === 'agent') return formatAgentSecondary(item).display
+  if (item._type === 'alert-rule') {
+    const cond = formatRuleConditionSummary(item, t)
+    const sevKey = `settings.alerts.severity.${item.severity || 'warning'}`
+    const sevLabel = t(sevKey)
+    const sev = sevLabel !== sevKey ? sevLabel : (item.severity || '')
+    return [cond, sev].filter(Boolean).join(' · ')
+  }
   if (item._type === 'service') {
     const entry = item._access.display
     const backend = formatServiceBackend(item)
@@ -1081,6 +1117,16 @@ async function loadPlugins({ force = false } = {}) {
   return searchCache.plugins
 }
 
+// Alert rules are a short list: one request, kept for 30s.
+async function loadAlertRules({ force = false } = {}) {
+  if (typeof fetchAlertRules !== 'function') return []
+  const now = Date.now()
+  if (!force && alertRulesCache && (now - alertRulesCache.fetchedAt) < CACHE_TTL_MS) return alertRulesCache.rules
+  const rules = await fetchAlertRules()
+  alertRulesCache = { fetchedAt: Date.now(), rules: Array.isArray(rules) ? rules : [] }
+  return alertRulesCache.rules
+}
+
 function itemsOf(page) {
   return Array.isArray(page?.items) ? page.items : (Array.isArray(page) ? page : [])
 }
@@ -1103,6 +1149,19 @@ function matchesPlugin(plugin, q, idQuery) {
   return String(plugin.plugin_id || plugin.id || '').toLowerCase().includes(q)
     || String(plugin.name || plugin.manifest?.name || '').toLowerCase().includes(q)
     || String(plugin.description || '').toLowerCase().includes(q)
+}
+
+function matchesAlertRule(rule, q, idQuery) {
+  if (idQuery) return String(rule.id || '') === idQuery.id
+  const cond = formatRuleConditionSummary(rule, t)
+  const tags = Array.isArray(rule.scope?.tags) ? rule.scope.tags.join(' ') : ''
+  return String(rule.id || '').toLowerCase().includes(q)
+    || String(rule.name || '').toLowerCase().includes(q)
+    || String(rule.description || '').toLowerCase().includes(q)
+    || String(rule.trigger_type || '').toLowerCase().includes(q)
+    || String(rule.severity || '').toLowerCase().includes(q)
+    || String(cond || '').toLowerCase().includes(q)
+    || tags.toLowerCase().includes(q)
 }
 
 // One request per resource type, all server-side searched (q, 5 rows each):
@@ -1129,11 +1188,12 @@ async function doSearch(val, { force = false } = {}) {
       api.fetchAgentOptions({ q: trimmed, page: 1, pageSize: SEARCH_LIMIT }).then(itemsOf),
       loadPlugins({ force }),
       api.fetchCertificatesPage({ q: trimmed, page: 1, pageSize: SEARCH_LIMIT }).then(itemsOf),
-      api.fetchRelayListenerOptions({ q: trimmed, page: 1, pageSize: SEARCH_LIMIT }).then(itemsOf)
+      api.fetchRelayListenerOptions({ q: trimmed, page: 1, pageSize: SEARCH_LIMIT }).then(itemsOf),
+      loadAlertRules({ force })
     ])
     if (currentSearchId !== searchId.value) return
     hasFetchFailures.value = settled.some((entry) => entry.status === 'rejected')
-    const [services, agents, plugins, certs, relays] = settled.map((entry) => (
+    const [services, agents, plugins, certs, relays, alertRules] = settled.map((entry) => (
       entry.status === 'fulfilled' && Array.isArray(entry.value) ? entry.value : []
     ))
     lastMatchedAgents.value = agents
@@ -1146,6 +1206,11 @@ async function doSearch(val, { force = false } = {}) {
     if (agents.length) {
       groupResults.push(makeResult('agent', '__agents', t('globalSearch.groups.agents'),
         agents.map((agent) => ({ ...agent, _type: 'agent' }))))
+    }
+    const matchedAlertRules = alertRules.filter((rule) => matchesAlertRule(rule, q, idQuery)).slice(0, SEARCH_LIMIT)
+    if (matchedAlertRules.length) {
+      groupResults.push(makeResult('alert-rule', '__alert_rules', t('globalSearch.groups.alertRules'),
+        matchedAlertRules.map((rule) => ({ ...rule, _type: 'alert-rule' }))))
     }
     const matchedPlugins = plugins.filter((plugin) => matchesPlugin(plugin, q, idQuery)).slice(0, SEARCH_LIMIT)
     if (matchedPlugins.length) {
@@ -1236,6 +1301,8 @@ function navigateToResult(group) {
     router.push('/agents')
   } else if (group.type === 'service') {
     router.push('/services')
+  } else if (group.type === 'alert-rule') {
+    router.push({ path: '/notifications', query: { view: 'rules' } })
   } else if (group.type === 'plugin' || group.type === 'plugin-app') {
     router.push('/plugins')
   } else if (group.type === 'cert') {
@@ -1261,6 +1328,8 @@ function navigateToItem(item) {
     router.push(`/agents/${encodeURIComponent(item.id)}`)
   } else if (item._type === 'service') {
     router.push(`/services/${encodeURIComponent(item.id)}`)
+  } else if (item._type === 'alert-rule') {
+    router.push({ path: '/notifications', query: { view: 'rules', rule_id: item.id } })
   } else if (item._type === 'plugin') {
     const pluginId = String(item.plugin_id || item.id || '').trim()
     if (pluginId) router.push(`/plugins/${encodeURIComponent(pluginId)}`)
@@ -1279,6 +1348,7 @@ function typeLabel(item) {
     if (item.kind === 'port') return t('globalSearch.types.portService')
     return t('globalSearch.types.service')
   }
+  if (item._type === 'alert-rule') return t('globalSearch.types.alertRule')
   if (item._type === 'cert') return t('globalSearch.types.cert')
   if (item._type === 'relay') return t('globalSearch.types.relay')
   if (item._type === 'plugin' || item._type === 'plugin-app') return t('globalSearch.types.plugin')

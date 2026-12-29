@@ -308,6 +308,7 @@ export default {
       service: 'Services',
       agent: 'Nodes',
       cert: 'Certificates',
+      alertRule: 'Alert Rules',
       plugin: 'Plugins',
       relay: 'Relay',
       command: 'Actions'
@@ -330,12 +331,18 @@ export default {
       online: 'Online',
       offline: 'Offline'
     },
+    alertRuleStatus: {
+      active: 'Enabled',
+      firing: 'Firing',
+      disabled: 'Disabled'
+    },
     hintSelect: 'Select',
     hintOpen: 'Open',
     hintClose: 'Close',
     groups: {
       services: 'Services',
       agents: 'Nodes',
+      alertRules: 'Alert Rules',
       plugins: 'Installed Plugins',
       certs: 'Certificates',
       relays: 'Relay Listeners'
@@ -345,6 +352,7 @@ export default {
       portService: 'Port',
       service: 'Service',
       agent: 'Node',
+      alertRule: 'Alert Rule',
       cert: 'Cert',
       relay: 'Relay',
       plugin: 'Plugin'

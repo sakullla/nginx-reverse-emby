@@ -589,8 +589,6 @@ export const steps = [
       // Switch sections using the same visible control as the user.
       for (const tab of [
         { slug: '备份恢复', id: 'backup' },
-        { slug: '网络出口', id: 'egress' },
-        { slug: '告警通知', id: 'alerts' },
         { slug: '系统关于', id: 'about' }
       ]) {
         const picker = page.getByTestId('settings-section-picker')

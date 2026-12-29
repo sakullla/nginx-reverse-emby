@@ -100,7 +100,7 @@ export const steps = [
     name: 'notifications-refresh',
     order: 401,
     async run({ page, L, capture, open, chooseListMore, openListMore, closeListMore }) {
-      await open('/notifications', L('通知中心', 'Notification Center'))
+      await open('/notifications?view=deliveries', L('告警中心', 'Alert Center'))
       await page.getByTestId('alert-delivery-row').first().waitFor({ timeout: 8000 })
       await openListMore()
       await capture('notifications-more')
@@ -110,6 +110,7 @@ export const steps = [
       const hold = async (route) => { await held; await route.fallback() }
       const deliveries = /\/panel-api\/.*deliveries/
       await page.route(deliveries, hold)
+      await page.evaluate(() => { window.__NRE_DISABLE_DEV_ALERT_MOCKS__ = true })
       const status = page.getByTestId('delivery-refresh-status')
       try {
         await chooseListMore('item-refresh')
@@ -121,6 +122,7 @@ export const steps = [
       } finally {
         release()
         await page.unroute(deliveries, hold)
+        await page.evaluate(() => { delete window.__NRE_DISABLE_DEV_ALERT_MOCKS__ }).catch(() => {})
       }
     }
   },
@@ -178,10 +180,10 @@ export const steps = [
         await page.unroute(url)
       }
       await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
-      await page.locator('[data-test="marketplace-repositories"]').click()
-      await page.locator('[data-test="plugin-repositories-modal"]').waitFor({ timeout: 4000 })
+      await page.locator('[data-testid="plugin-center-tab-repositories"]').click()
+      await page.waitForURL(/\/plugins\/repositories/, { timeout: 5000 })
+      await page.locator('[data-test="repositories-add-source"]').waitFor({ timeout: 5000 })
       await capture('marketplace-repositories')
-      await closeDialog()
     }
   }
 ]

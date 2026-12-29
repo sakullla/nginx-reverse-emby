@@ -539,6 +539,19 @@ export const steps = [
         }
         await checkPopovers('services-list-tools', TOOLBAR_TOOLS)
 
+        // 1a. Quick Inspect Drawer from the service row (or row menu on mobile)
+        const inspectBtn = page.locator('[data-testid="service-row-1"] [data-testid="service-row-inspect"]')
+        if (await inspectBtn.isVisible().catch(() => false)) {
+          await inspectBtn.click()
+        } else {
+          await openRowMenuAndSelect('service-row-1', 'inspect')
+        }
+        await page.locator('[data-testid="service-quick-inspect-drawer"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="quick-inspect-topology"]').waitFor({ timeout: 5000 })
+        await capture('services-quick-inspect')
+        await page.keyboard.press('Escape')
+        await page.locator('[data-testid="service-quick-inspect-drawer"]').waitFor({ state: 'hidden', timeout: 4000 })
+
         // "More" holds bulk selection, layout, sorting and the saved views.
         await openListMore()
         await checkPopovers('services-more', ['[data-testid="list-more-panel"]'])

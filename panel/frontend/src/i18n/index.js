@@ -253,13 +253,16 @@ function lookupPath(dict, key) {
   return typeof cur === 'string' ? cur : undefined
 }
 
-function interpolate(template, params) {
-  if (!params || typeof params !== 'object') return template
-  // Optional singular | plural forms in English messages with a count.
-  if (params.count != null && template.includes(' | ')) {
-    const [one, other] = template.split(' | ')
-    template = Number(params.count) === 1 ? one : other
+function interpolate(template, params, pluralChoice) {
+  // Optional singular | plural forms in English messages with a count or explicit choice.
+  if (template.includes(' | ')) {
+    const quantity = pluralChoice !== undefined ? pluralChoice : params?.count
+    if (quantity != null) {
+      const [one, other] = template.split(' | ')
+      template = Number(quantity) === 1 ? one : other
+    }
   }
+  if (!params || typeof params !== 'object') return template
   return template.replace(/\{(\w+)\}/g, (match, token) => (
     Object.prototype.hasOwnProperty.call(params, token) && params[token] !== undefined
       ? String(params[token])
@@ -267,12 +270,12 @@ function interpolate(template, params) {
   ))
 }
 
-export function t(key, params) {
+export function t(key, params, pluralChoice) {
   const active = locale.value
   const raw = lookupPath(MESSAGES[active], key)
     ?? (active === DEFAULT_LOCALE ? undefined : lookupPath(MESSAGES[DEFAULT_LOCALE], key))
   if (raw === undefined) return String(key)
-  return interpolate(raw, params)
+  return interpolate(raw, params, pluralChoice)
 }
 
 export function useI18n() {

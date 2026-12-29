@@ -272,7 +272,31 @@ function handleCore({ route, request, url, pathname }) {
     return route.fulfill({
       status: 200,
       contentType: 'application/x-ndjson',
-      body: `${JSON.stringify({ type: 'snapshot', payload: { agents: [] } })}\n`
+      body: `${JSON.stringify({
+        type: 'snapshot',
+        payload: {
+          agents: [
+            {
+              agent_id: 'local',
+              status: 'online',
+              cpu_usage_percent: 24.6,
+              memory_usage_percent: 48.2,
+              disk_usage_percent: 36.5,
+              rx_bytes_per_sec: 1250000,
+              tx_bytes_per_sec: 3420000
+            },
+            {
+              agent_id: 'edge-hk',
+              status: 'online',
+              cpu_usage_percent: 68.4,
+              memory_usage_percent: 74.1,
+              disk_usage_percent: 58.0,
+              rx_bytes_per_sec: 4820000,
+              tx_bytes_per_sec: 9150000
+            }
+          ]
+        }
+      })}\n`
     })
   }
   if (pathname === '/auth/me') {

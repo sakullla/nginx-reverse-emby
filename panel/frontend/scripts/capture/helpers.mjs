@@ -13,7 +13,16 @@ export function createHelpers({ page, theme, width, failures, overlayBoxes = [] 
     await page.waitForFunction(() => {
       const busy = document.querySelectorAll('.spinner, .skeleton, [class*="skeleton"], [data-testid="traffic-trend-loading"]')
       // Static showcases (e.g. the design system page) mark permanent placeholders.
-      return [...busy].every((el) => !el.getClientRects().length || el.closest('[data-capture-ignore-busy]'))
+      // Charts with defer-until-visible intentionally stay in their loading placeholder
+      // while completely below the viewport until scrolled into view.
+      return [...busy].every((el) => {
+        if (!el.getClientRects().length || el.closest('[data-capture-ignore-busy]')) return true
+        if (el.matches('[data-testid="traffic-trend-loading"]')) {
+          const rect = el.getBoundingClientRect()
+          if (rect.top >= window.innerHeight || rect.bottom <= 0) return true
+        }
+        return false
+      })
     }, undefined, { timeout: 8000 })
     // ApexCharts mounts its canvas before painting the series; wait until each
     // chart host has painted marks (or legitimately shows its empty state).
@@ -107,7 +116,10 @@ export function createHelpers({ page, theme, width, failures, overlayBoxes = [] 
   const listMorePanel = () => page.locator('[data-testid="list-more-panel"]')
 
   async function openListMore(scope = page) {
-    await scope.locator('[data-testid="list-more-trigger"]:visible').first().click()
+    const trigger = scope.locator('[data-testid="list-more-trigger"]:visible').first()
+    await trigger.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(120)
+    await trigger.click()
     await listMorePanel().waitFor({ timeout: 4000 })
   }
 

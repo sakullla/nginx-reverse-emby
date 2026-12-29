@@ -308,6 +308,7 @@ export default {
       service: '服务',
       agent: '节点',
       cert: '证书',
+      alertRule: '报警规则',
       plugin: '插件',
       relay: 'Relay',
       command: '操作'
@@ -330,12 +331,18 @@ export default {
       online: '在线',
       offline: '离线'
     },
+    alertRuleStatus: {
+      active: '已启用',
+      firing: '告警中',
+      disabled: '已停用'
+    },
     hintSelect: '选择',
     hintOpen: '打开',
     hintClose: '关闭',
     groups: {
       services: '服务',
       agents: '节点',
+      alertRules: '报警规则',
       plugins: '已安装插件',
       certs: '证书',
       relays: 'Relay 监听器'
@@ -345,6 +352,7 @@ export default {
       portService: '端口',
       service: '服务',
       agent: '节点',
+      alertRule: '报警规则',
       cert: '证书',
       relay: 'Relay',
       plugin: '插件'

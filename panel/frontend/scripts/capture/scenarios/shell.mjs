@@ -59,7 +59,7 @@ export const steps = [
 
         if (desktop) {
           // Expanded domain-grouped sidebar with 5 plugin apps in their own section.
-          await page.locator('#sidebar-group-network.nav-section__collapse--open').waitFor()
+          await page.locator('#sidebar-group-infrastructure.nav-section__collapse--open').waitFor()
           await page.locator('#sidebar-group-pluginApps.nav-section__collapse--open').waitFor()
           await capture('sidebar-advanced')
 
