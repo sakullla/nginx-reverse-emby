@@ -186,4 +186,46 @@ describe('ServiceTopologyDiagram', () => {
     expect(pill.get('[data-testid="overview-transport-badge"]').text()).toContain('Relay TLS-TCP')
     expect(pill.get('[data-testid="overview-rtt-badge"]').text()).toBe('185 ms')
   })
+
+  it('assigns stage & protocol accents, keeps nodes compactly centered, and guards connector flow motion with prefers-reduced-motion', () => {
+    const sfcPath = resolve(import.meta.dirname, 'ServiceTopologyDiagram.vue')
+    const source = readFileSync(sfcPath, 'utf8')
+    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+    expect(styleMatch).not.toBeNull()
+    const css = styleMatch[1]
+
+    // Eliminates hollow stretched boxes across unequal columns
+    const flowMatch = css.match(/\.svc-topo__flow\s*\{([^}]*)\}/)
+    expect(flowMatch).not.toBeNull()
+    expect(flowMatch[1]).toMatch(/align-items:\s*center/)
+
+    // Healthy connectors flow and honor prefers-reduced-motion
+    expect(css).toContain('@keyframes svc-topo-flow-x')
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none/)
+
+    const wrapper = mountDiagram({
+      id: 12,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'local',
+      entry: { frontend_url: 'https://media.example.com' },
+      backends: [{ url: 'http://192.168.10.24:8096' }],
+      routing: { path_mode: 'relay', relay_layers: [[10]] },
+      path: { mode: 'relay', transport_mode: 'quic', determined: true, observed_rtt_ms: 28 },
+      cutover: { mode: 'parallel', from_agent_id: 'local', old_entry_serving: true },
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true },
+        { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+      ]
+    })
+
+    const pub = wrapper.get('[data-testid="topology-public-entry"]')
+    expect(pub.attributes('data-stage')).toBe('public')
+    expect(pub.attributes('data-proto')).toBe('https')
+    expect(pub.get('.svc-topo__proto').attributes('data-proto')).toBe('https')
+    expect(wrapper.get('[data-testid="topology-entry-node"]').attributes('data-stage')).toBe('entry')
+    expect(wrapper.get('[data-testid="topology-retiring-node"]').attributes('data-stage')).toBe('retiring')
+    expect(wrapper.get('[data-testid="topology-relay-node"]').attributes('data-stage')).toBe('relay')
+    expect(wrapper.get('[data-testid="topology-backend-node"]').attributes('data-stage')).toBe('backend')
+  })
 })

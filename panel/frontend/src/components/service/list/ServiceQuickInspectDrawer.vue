@@ -33,8 +33,13 @@
           </span>
         </div>
 
-        <div class="quick-inspect__guidance">
-          <strong class="quick-inspect__guidance-title" :data-tone="guidance.tone">{{ guidance.title }}</strong>
+        <div class="quick-inspect__guidance" :data-tone="guidance.tone">
+          <div class="quick-inspect__guidance-head">
+            <span class="quick-inspect__guidance-icon" aria-hidden="true">
+              <span :class="guidanceIcon"></span>
+            </span>
+            <strong class="quick-inspect__guidance-title" :data-tone="guidance.tone">{{ guidance.title }}</strong>
+          </div>
           <p class="quick-inspect__guidance-text">{{ guidance.text }}</p>
         </div>
 
@@ -88,6 +93,12 @@
       <section class="quick-inspect__section" data-testid="quick-inspect-access">
         <h4 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.accessTitle') }}</h4>
         <div class="quick-inspect__access-row">
+          <span
+            v-if="protocol.label"
+            class="quick-inspect__proto"
+            :class="`quick-inspect__proto--${protocol.proto}`"
+            :data-proto="protocol.proto"
+          >{{ protocol.label }}</span>
           <CopyField
             v-if="access.copy"
             :value="access.copy"
@@ -266,9 +277,15 @@ const drawerTitle = computed(() => (
     : t('serviceCenter.quickInspect.title')
 ))
 
+const protocol = computed(() => (
+  resolvedService.value
+    ? serviceProtocolBadge(resolvedService.value, t)
+    : { label: '', tone: 'neutral', mode: '', proto: 'web' }
+))
+
 const drawerSubtitle = computed(() => {
   if (!resolvedService.value) return ''
-  const proto = serviceProtocolBadge(resolvedService.value, t).label
+  const proto = protocol.value.label
   const kind = serviceKindLabel(resolvedService.value, t)
   return [kind, proto && proto !== kind ? proto : '', `#${resolvedService.value.id}`].filter(Boolean).join(' · ')
 })
@@ -278,6 +295,13 @@ const guidance = computed(() => (
     ? serviceGuidance(resolvedService.value, t, locale.value)
     : { key: 'unknown', tone: 'info', title: '', text: '' }
 ))
+
+const guidanceIcon = computed(() => {
+  if (guidance.value.tone === 'success') return 'i-ph-check-circle-fill'
+  if (guidance.value.tone === 'danger') return 'i-ph-warning-octagon-fill'
+  if (guidance.value.tone === 'warning') return 'i-ph-warning-circle-fill'
+  return 'i-ph-info-fill'
+})
 
 const access = computed(() => (
   resolvedService.value
@@ -379,8 +403,58 @@ function handleOpenTraffic() {
 }
 
 .quick-inspect__guidance {
+  --qi-accent: var(--color-info-solid);
+  --qi-bg: var(--color-info-50);
+  --qi-border: var(--color-info-border);
+  --qi-icon-color: var(--color-info-text);
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--qi-border);
+  border-left: 3px solid var(--qi-accent);
+  background: var(--qi-bg);
+}
+
+.quick-inspect__guidance[data-tone="success"] {
+  --qi-accent: var(--color-success-solid);
+  --qi-bg: var(--color-success-50);
+  --qi-border: var(--color-success-border);
+  --qi-icon-color: var(--color-success-text);
+}
+
+.quick-inspect__guidance[data-tone="warning"] {
+  --qi-accent: var(--color-warning-solid);
+  --qi-bg: var(--color-warning-50);
+  --qi-border: var(--color-warning-border);
+  --qi-icon-color: var(--color-warning-text);
+}
+
+.quick-inspect__guidance[data-tone="danger"] {
+  --qi-accent: var(--color-danger-solid);
+  --qi-bg: var(--color-danger-50);
+  --qi-border: var(--color-danger-border);
+  --qi-icon-color: var(--color-danger-text);
+}
+
+.quick-inspect__guidance-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.quick-inspect__guidance-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  color: var(--qi-icon-color);
+  font-size: 0.9375rem;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-xs);
 }
 
 .quick-inspect__guidance-title {
@@ -406,7 +480,10 @@ function handleOpenTraffic() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2-5);
-  padding-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
 }
 
 .quick-inspect__switch-wrap {
@@ -430,8 +507,59 @@ function handleOpenTraffic() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-2) var(--space-2-5);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
   min-width: 0;
+}
+
+.quick-inspect__proto {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  line-height: 1;
+}
+
+.quick-inspect__proto--https {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+.quick-inspect__proto--http {
+  background: var(--color-proto-http-bg);
+  border-color: var(--color-proto-http-border);
+  color: var(--color-proto-http-text);
+}
+.quick-inspect__proto--tcp {
+  background: var(--color-proto-tcp-bg);
+  border-color: var(--color-proto-tcp-border);
+  color: var(--color-proto-tcp-text);
+}
+.quick-inspect__proto--udp {
+  background: var(--color-proto-udp-bg);
+  border-color: var(--color-proto-udp-border);
+  color: var(--color-proto-udp-text);
+}
+.quick-inspect__proto--sni {
+  background: var(--color-proto-sni-bg);
+  border-color: var(--color-proto-sni-border);
+  color: var(--color-proto-sni-text);
+}
+.quick-inspect__proto--proxy {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
 }
 
 .quick-inspect__open-link {
@@ -501,6 +629,13 @@ function handleOpenTraffic() {
 }
 
 .quick-inspect__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
 </style>

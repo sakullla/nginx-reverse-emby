@@ -989,6 +989,26 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await pickNode(wrapper, 'wizard-service-agent-select', 'edge-1')
     expect(pipeline().text()).toContain('Relay 中继')
     expect(pipeline().text()).toContain('Edge HK')
+    expect(pipeline().get('[data-path-step="entry"] .svc-wb__path-token').attributes('data-step-tone')).toBe('https')
+    expect(pipeline().get('[data-path-step="entry-node"] .svc-wb__path-token').attributes('data-step-tone')).toBe('primary')
+    expect(pipeline().get('[data-path-step="relay"] .svc-wb__path-token').attributes('data-step-tone')).toBe('relay')
+    expect(pipeline().get('[data-path-step="service-node"] .svc-wb__path-token').attributes('data-step-tone')).toBe('info')
+    expect(pipeline().get('[data-path-step="target"] .svc-wb__path-token').attributes('data-step-tone')).toBe('success')
+
+    // Icon selection cards for web & port presets carry semantic tones and concise descriptions
+    const embyCard = wrapper.get('[data-testid="wizard-template-webEmby"]')
+    expect(embyCard.classes()).toContain('svc-wb__preset-card')
+    expect(embyCard.attributes('data-preset-tone')).toBe('udp')
+    expect(embyCard.find('.svc-wb__preset-icon-tray').exists()).toBe(true)
+    expect(embyCard.find('.svc-wb__preset-desc').text().trim().length).toBeGreaterThan(0)
+
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    const sshCard = wrapper.get('[data-testid="quick-port-portSsh"]')
+    expect(sshCard.classes()).toContain('svc-wb__preset-card')
+    expect(sshCard.attributes('data-preset-tone')).toBe('tcp')
+    expect(sshCard.find('.svc-wb__preset-desc').text()).toContain(':2222')
+    await sshCard.trigger('click')
+    expect(pipeline().get('[data-path-step="entry"] .svc-wb__path-token').attributes('data-step-tone')).toBe('tcp')
   })
 })
 

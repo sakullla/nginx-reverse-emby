@@ -2,13 +2,19 @@
   <section
     class="svc-strip"
     :class="{ 'svc-strip--single': !trafficStatsEnabled }"
+    :data-tone="stripTone"
     :aria-label="t('serviceCenter.healthStrip.aria')"
     data-testid="service-health-strip"
   >
     <div class="svc-strip__access" data-testid="health-tile-access">
-      <h2 class="svc-strip__title" :data-tone="guidance.tone" :data-testid="pathHealthy ? 'overview-healthy-badge' : undefined">
-        {{ guidance.title }}
-      </h2>
+      <div class="svc-strip__head">
+        <span class="svc-strip__icon" aria-hidden="true">
+          <span :class="stripIcon"></span>
+        </span>
+        <h2 class="svc-strip__title" :data-tone="guidance.tone" :data-testid="pathHealthy ? 'overview-healthy-badge' : undefined">
+          {{ guidance.title }}
+        </h2>
+      </div>
       <p class="svc-strip__detail" data-testid="health-access-detail">{{ detail || guidance.text }}</p>
       <slot />
     </div>
@@ -23,6 +29,7 @@
       @click="$emit('activity')"
     >
       <span class="svc-strip__label">
+        <span class="svc-strip__label-icon i-ph-chart-line-up" aria-hidden="true"></span>
         {{ t('serviceCenter.healthStrip.trafficCycle') }}
         <span class="svc-strip__caret i-ph-caret-right" aria-hidden="true"></span>
       </span>
@@ -35,7 +42,13 @@
         aria-hidden="true"
         data-testid="health-traffic-spark"
       >
-        <polygon class="svc-strip__spark-area" :points="sparkAreaPoints" />
+        <defs>
+          <linearGradient :id="sparkGradId" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--color-primary)" stop-opacity="0.34" />
+            <stop offset="100%" stop-color="var(--color-primary)" stop-opacity="0.02" />
+          </linearGradient>
+        </defs>
+        <polygon class="svc-strip__spark-area" :fill="`url(#${sparkGradId})`" :points="sparkAreaPoints" />
         <polyline class="svc-strip__spark-line" :points="sparkPoints" />
       </svg>
     </button>
@@ -43,7 +56,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { resolveServiceTrafficState } from '../list/servicePresenter.js'
 import { useTrafficSummary, useTrafficTrend } from '../../../hooks/useTraffic.js'
 import { formatBytes, normalizeTrafficTrendPoints } from '../../../utils/trafficStats.js'
@@ -61,6 +74,21 @@ const props = defineProps({
 })
 defineEmits(['activity'])
 const { t } = useI18n()
+const sparkGradId = `svc-strip-spark-${useId()}`
+
+const stripTone = computed(() => {
+  if (props.guidance?.tone === 'danger') return 'danger'
+  if (props.guidance?.tone === 'warning') return 'warning'
+  if (props.guidance?.tone === 'success' || props.pathHealthy) return 'success'
+  return 'info'
+})
+
+const stripIcon = computed(() => {
+  if (stripTone.value === 'danger') return 'i-ph-warning-octagon-fill'
+  if (stripTone.value === 'warning') return 'i-ph-warning-circle-fill'
+  if (stripTone.value === 'success') return 'i-ph-check-circle-fill'
+  return 'i-ph-info-fill'
+})
 
 const entryAgentId = computed(() => (props.trafficStatsEnabled ? props.service?.entry_agent_id || null : null))
 const summaryQuery = useTrafficSummary(entryAgentId)
@@ -105,17 +133,47 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 
 <style scoped>
 .svc-strip {
+  --strip-accent: var(--color-info-solid);
+  --strip-tint: var(--color-info-50);
+  --strip-icon-bg: var(--color-info-soft);
+  --strip-icon-border: var(--color-info-border);
+  --strip-icon-color: var(--color-info-text);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(12.5rem, 24%);
+  grid-template-columns: minmax(0, 1fr) minmax(13rem, 25%);
   align-items: start;
   gap: var(--space-4) var(--space-6);
   min-width: 0;
   padding: var(--space-5);
-  background: var(--color-bg-surface);
+  background: linear-gradient(135deg, var(--strip-tint) 0%, var(--color-bg-surface) 44%);
   border: 1px solid var(--color-border-default);
+  border-left: 3px solid var(--strip-accent);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
   box-sizing: border-box;
+}
+
+.svc-strip[data-tone="success"] {
+  --strip-accent: var(--color-success-solid);
+  --strip-tint: var(--color-success-50);
+  --strip-icon-bg: var(--color-success-soft);
+  --strip-icon-border: var(--color-success-border);
+  --strip-icon-color: var(--color-success-text);
+}
+
+.svc-strip[data-tone="warning"] {
+  --strip-accent: var(--color-warning-solid);
+  --strip-tint: var(--color-warning-50);
+  --strip-icon-bg: var(--color-warning-soft);
+  --strip-icon-border: var(--color-warning-border);
+  --strip-icon-color: var(--color-warning-text);
+}
+
+.svc-strip[data-tone="danger"] {
+  --strip-accent: var(--color-danger-solid);
+  --strip-tint: var(--color-danger-50);
+  --strip-icon-bg: var(--color-danger-soft);
+  --strip-icon-border: var(--color-danger-border);
+  --strip-icon-color: var(--color-danger-text);
 }
 
 .svc-strip--single { grid-template-columns: minmax(0, 1fr); }
@@ -123,9 +181,29 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 .svc-strip__access {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.svc-strip__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.svc-strip__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
+  background: var(--strip-icon-bg);
+  border: 1px solid var(--strip-icon-border);
+  color: var(--strip-icon-color);
+  font-size: 1rem;
+  flex-shrink: 0;
 }
 
 .svc-strip__title {
@@ -136,9 +214,9 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   color: var(--color-text-primary);
 }
 
-.svc-strip__title[data-tone="danger"] { color: var(--color-danger); }
-.svc-strip__title[data-tone="warning"] { color: var(--color-warning); }
-.svc-strip__title[data-tone="success"] { color: var(--color-success); }
+.svc-strip__title[data-tone="danger"] { color: var(--color-danger-text); }
+.svc-strip__title[data-tone="warning"] { color: var(--color-warning-text); }
+.svc-strip__title[data-tone="success"] { color: var(--color-success-text); }
 
 .svc-strip__detail {
   margin: 0;
@@ -151,23 +229,28 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-1-5) var(--space-3);
   min-width: 0;
   padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font: inherit;
   text-align: start;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .svc-strip__traffic:hover,
 .svc-strip__traffic:focus-visible {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-hover);
+  border-color: var(--color-primary-300);
+  background: var(--color-primary-50);
+  box-shadow: var(--shadow-sm);
 }
 
 .svc-strip__traffic:focus-visible {
@@ -182,24 +265,31 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   gap: var(--space-1);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   transition: color var(--duration-fast) var(--ease-default);
+}
+
+.svc-strip__label-icon {
+  color: var(--color-primary);
+  font-size: 0.875rem;
 }
 
 .svc-strip__traffic:hover .svc-strip__label { color: var(--color-primary); }
 
 .svc-strip__metric {
   font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-bold);
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
 }
 
-.svc-strip__spark { width: 100%; min-width: 0; max-width: 9rem; height: 1.625rem; justify-self: end; }
-.svc-strip__spark-area { fill: var(--color-primary-subtle); }
+.svc-strip__spark { width: 100%; min-width: 0; max-width: 9rem; height: 1.75rem; justify-self: end; }
 .svc-strip__spark-line {
   fill: none;
   stroke: var(--color-primary);
-  stroke-width: 1.5;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 

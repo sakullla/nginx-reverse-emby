@@ -6,6 +6,7 @@
       'svc-card--disabled': service.enabled === false,
       'svc-card--deleting': service.status === 'deleting'
     }"
+    :data-proto="protocol.proto"
     :data-testid="`service-card-${service.id}`"
   >
     <div class="svc-card__head">
@@ -62,7 +63,13 @@
       </div>
     </div>
 
-    <ServiceStatusBadge :service="service" size="sm" :show-cutover="false" class="svc-card__status" />
+    <div class="svc-card__status-row">
+      <ServiceStatusBadge :service="service" size="sm" :show-cutover="false" class="svc-card__status" />
+      <span v-if="pathBadge.relay" class="svc-card__relay" data-testid="service-card-path">
+        <span class="i-ph-arrows-left-right" aria-hidden="true"></span>
+        {{ pathBadge.label }}
+      </span>
+    </div>
     <ServiceEntryAddress :service="service" :agents="entryAgents" card />
 
     <dl class="svc-card__facts">
@@ -98,35 +105,40 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseMenu, BaseSwitch } from '../../base'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceEntryAddress from './ServiceEntryAddress.vue'
 import ServiceNotices from './ServiceNotices.vue'
+import { serviceProtocolBadge } from './servicePresenter.js'
 import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from './useServiceListItem.js'
 
 const props = defineProps(serviceListItemProps)
 const emit = defineEmits(serviceListItemEvents)
 const {
-  t, detailRoute, displayName, backendSegments, backendTitle, notices, traffic, trafficTitle,
+  t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic, trafficTitle,
   menuItems, handleMenuSelect
 } = useServiceListItem(props, emit)
+const protocol = computed(() => serviceProtocolBadge(props.service, t))
 </script>
 
 <style scoped>
 .svc-card {
+  --card-accent: var(--color-primary);
   position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-4);
+  padding: calc(var(--space-4) + 2px) var(--space-4) var(--space-3-5);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
   transition:
+    transform var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default);
@@ -135,17 +147,54 @@ const {
   font-variant-numeric: tabular-nums;
 }
 
+.svc-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+  background: var(--card-accent);
+  opacity: 0.78;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+
+.svc-card[data-proto="https"] { --card-accent: var(--color-proto-https-text); }
+.svc-card[data-proto="http"] { --card-accent: var(--color-proto-http-text); }
+.svc-card[data-proto="tcp"] { --card-accent: var(--color-proto-tcp-text); }
+.svc-card[data-proto="udp"] { --card-accent: var(--color-proto-udp-text); }
+.svc-card[data-proto="sni"] { --card-accent: var(--color-proto-sni-text); }
+.svc-card[data-proto="proxy"] { --card-accent: var(--color-proto-proxy-text); }
+
+.svc-card--disabled::before,
+.svc-card--deleting::before {
+  opacity: 0.28;
+}
+
 .svc-card:hover,
 .svc-card:focus-within {
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
 }
 
+.svc-card:hover::before,
+.svc-card:focus-within::before {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .svc-card:hover {
+    transform: translateY(-2px);
+  }
+}
+
 .svc-card--selected,
 .svc-card--selected:hover,
 .svc-card--selected:focus-within {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 1px var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary), var(--shadow-surface-hover);
   background: color-mix(in srgb, var(--color-primary) 4%, var(--color-bg-surface));
 }
 
@@ -236,14 +285,39 @@ const {
   background: var(--color-primary-subtle);
 }
 
+.svc-card__status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
 .svc-card__status {
   align-self: flex-start;
 }
 
+.svc-card__relay {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.25rem;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-proto-relay-border);
+  background: var(--color-proto-relay-bg);
+  color: var(--color-proto-relay-text);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
 .svc-card__facts {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   margin: 0;
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
 }
 
@@ -259,24 +333,38 @@ const {
 .svc-card__facts dd {
   margin: 0;
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
   text-align: right;
   overflow-wrap: anywhere;
 }
 .svc-card__backend--danger {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.3125rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-danger-soft);
   color: var(--color-danger-text);
-  font-weight: var(--font-medium);
+  font-family: var(--font-sans);
+  font-weight: var(--font-semibold);
 }
 .svc-card__backend--warning {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.3125rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-warning-soft);
   color: var(--color-warning-text);
-  font-weight: var(--font-medium);
+  font-family: var(--font-sans);
+  font-weight: var(--font-semibold);
 }
 .svc-card__value {
-  color: inherit;
+  color: var(--color-text-primary);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   padding: 0;
   font: inherit;
+  font-weight: var(--font-semibold);
   text-align: right;
   overflow-wrap: anywhere;
   min-height: 1.5rem;
@@ -292,11 +380,10 @@ const {
 .svc-card__notices :deep(.svc-notice) { justify-content: space-between; min-height: 1.5rem; }
 .svc-card__notices :deep(.svc-notice__text) { white-space: normal; overflow-wrap: anywhere; }
 
-/* Copy and open wait for hover, a tap or keyboard focus. Their space stays
-   reserved, so revealing them never rewraps the address. */
+/* Keep copy and open subtly visible on cards, rising to full clarity on hover/focus. */
 .svc-card:not(:hover, :focus-within) :deep(:is(.entry-address__copy, .entry-address__link .i-ph-arrow-square-out)) {
-  opacity: 0;
-  pointer-events: none;
+  opacity: 0.65;
+  transition: opacity var(--duration-fast) var(--ease-default);
 }
 
 @media (hover: hover) and (pointer: fine) {

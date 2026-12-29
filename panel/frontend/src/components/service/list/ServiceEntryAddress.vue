@@ -7,8 +7,9 @@
     <span
       v-if="protocol.label"
       class="entry-address__mode"
-      :class="`entry-address__mode--${protocol.tone}`"
+      :class="[`entry-address__mode--${protocol.tone}`, `entry-address__mode--${protocol.proto}`]"
       :data-protocol="protocol.mode"
+      :data-proto="protocol.proto"
       data-testid="service-protocol-badge"
     >{{ protocol.label }}</span><template v-if="protocol.label && address.display">{{ ' ' }}</template>
     <a
@@ -71,20 +72,60 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  height: 1.125rem;
-  padding: 0 0.3125rem;
+  height: 1.1875rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xs);
-  background: var(--color-bg-active);
+  background: var(--color-bg-subtle);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.015em;
   line-height: 1;
   color: var(--color-text-secondary);
 }
 
-/* Unencrypted entries are the only ones worth a second look. */
 .entry-address__mode--warning {
   background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
   color: var(--color-warning-text);
+}
+
+/* Unified Design System v7 protocol semantic palette */
+.entry-address__mode--https {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+
+.entry-address__mode--http {
+  background: var(--color-proto-http-bg);
+  border-color: var(--color-proto-http-border);
+  color: var(--color-proto-http-text);
+}
+
+.entry-address__mode--tcp {
+  background: var(--color-proto-tcp-bg);
+  border-color: var(--color-proto-tcp-border);
+  color: var(--color-proto-tcp-text);
+}
+
+.entry-address__mode--udp {
+  background: var(--color-proto-udp-bg);
+  border-color: var(--color-proto-udp-border);
+  color: var(--color-proto-udp-text);
+}
+
+.entry-address__mode--sni {
+  background: var(--color-proto-sni-bg);
+  border-color: var(--color-proto-sni-border);
+  color: var(--color-proto-sni-text);
+}
+
+.entry-address__mode--proxy {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
 }
 
 .entry-address__link {
@@ -127,21 +168,32 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   gap: var(--space-1-5);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  padding: 0;
-  background: transparent;
-  border-radius: 0;
-  min-height: 1.5rem;
+  padding: var(--space-1-5) var(--space-2);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  min-height: 2rem;
+  box-sizing: border-box;
+  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+}
+
+.entry-address--card:hover,
+.entry-address--card:focus-within {
+  border-color: var(--color-border-default);
+  background: var(--color-bg-hover);
 }
 
 .entry-address--card .entry-address__text {
   overflow-wrap: anywhere;
   white-space: normal;
+  color: var(--color-text-primary);
 }
 
 .entry-address--card :deep(.entry-address__copy) {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.625rem;
+  height: 1.625rem;
   margin: 0;
+  margin-inline-start: auto;
 }
 
 @container svc-list (max-width: 42rem) {

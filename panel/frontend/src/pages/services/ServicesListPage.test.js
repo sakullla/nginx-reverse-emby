@@ -1678,6 +1678,89 @@ describe('ServicesListPage', () => {
     expect(drawer2.textContent).toContain('无数据')
   })
 
+  it('exposes an always-visible toolbar BaseSegmented view switcher persisted in nre_services_view_mode and synced with ListMoreMenu', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    const viewSwitch = wrapper.get('[data-testid="services-view-switch"]')
+    expect(viewSwitch.attributes('role')).toBe('radiogroup')
+    expect(wrapper.get('[data-testid="services-view-list"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get('[data-testid="services-view-cards"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[data-testid="services-data-table"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
+    expect(localStorage.getItem('nre_services_view_mode')).toBe('cards')
+    expect(wrapper.get('[data-testid="services-view-cards"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-testid="services-cards-grid"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="service-card-1"]').attributes('data-proto')).toBe('https')
+    expect(wrapper.get('[data-testid="service-card-2"]').attributes('data-proto')).toBe('tcp')
+
+    // ListMoreMenu reflects and controls the same viewMode state
+    await chooseMore(wrapper, 'view-list')
+    await nextTick()
+    expect(localStorage.getItem('nre_services_view_mode')).toBe('list')
+    expect(wrapper.get('[data-testid="services-view-list"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-testid="services-data-table"]').exists()).toBe(true)
+
+    // Restores persisted cards preference across remount
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
+    wrapper.unmount()
+    mounted.pop()
+
+    const remounted = mountPage()
+    await settle()
+    expect(remounted.get('[data-testid="services-view-cards"]').attributes('aria-checked')).toBe('true')
+    expect(remounted.find('[data-testid="services-cards-grid"]').exists()).toBe(true)
+  })
+
+  it('color-codes protocol badges across HTTPS, HTTP, TCP, UDP, TLS SNI and proxy entries in list, card and quick inspect views', async () => {
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: [
+        { ...sampleServices[0], id: 41, name: 'HTTPS App', entry: { frontend_url: 'https://sec.example.com' } },
+        { ...sampleServices[0], id: 42, name: 'HTTP App', entry: { frontend_url: 'http://plain.example.com' } },
+        { ...sampleServices[1], id: 43, name: 'TCP App', entry: { protocol: 'tcp', listen_mode: 'tcp', listen_port: 25565 } },
+        { ...sampleServices[1], id: 44, name: 'UDP App', entry: { protocol: 'udp', listen_mode: 'tcp', listen_port: 19132 } },
+        { ...sampleServices[1], id: 45, name: 'SNI App', entry: { protocol: 'tcp', listen_mode: 'tls_sni', listen_port: 443, sni_hosts: ['a.example.com'] } },
+        { ...sampleServices[1], id: 46, name: 'Proxy App', entry: { protocol: 'tcp', listen_mode: 'proxy', listen_port: 1080 } }
+      ],
+      total: 6,
+      page: 1,
+      page_size: 50,
+      counts: { all: 6, web: 2, port: 4, attention: 0 }
+    })
+
+    const wrapper = mountPage()
+    await settle()
+
+    const expected = [
+      [41, 'https'],
+      [42, 'http'],
+      [43, 'tcp'],
+      [44, 'udp'],
+      [45, 'sni'],
+      [46, 'proxy']
+    ]
+    for (const [id, proto] of expected) {
+      const badge = wrapper.get(`[data-testid="service-row-${id}"] [data-testid="service-protocol-badge"]`)
+      expect(badge.attributes('data-proto')).toBe(proto)
+      expect(badge.classes()).toContain(`entry-address__mode--${proto}`)
+    }
+
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
+    for (const [id, proto] of expected) {
+      expect(wrapper.get(`[data-testid="service-card-${id}"]`).attributes('data-proto')).toBe(proto)
+    }
+
+    await wrapper.get('[data-testid="service-card-41"] [data-testid="service-card-inspect"]').trigger('click')
+    await settle()
+    const drawer = document.body.querySelector('[data-testid="service-quick-inspect-drawer"]')
+    expect(drawer.querySelector('.quick-inspect__guidance')?.getAttribute('data-tone')).toBeTruthy()
+    expect(drawer.querySelector('.quick-inspect__proto')?.getAttribute('data-proto')).toBe('https')
+  })
+
   it('renders in en-US with zero leaked Chinese across rows, filters, views, cards, drawer, delete modal and starters', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()

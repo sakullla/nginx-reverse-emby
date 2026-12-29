@@ -10,6 +10,7 @@
       v-if="showCutoverBadge"
       :tone="cutoverBadgeTone"
       size="sm"
+      dot
       :title="cutoverErrorTitle"
       data-testid="service-cutover-badge"
     >

@@ -123,11 +123,13 @@ const progressText = computed(() => {
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
   margin: var(--space-4) 0 var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-lg);
+  padding: var(--space-2-5) var(--space-3) var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-2xl);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, var(--color-glass-border));
+  background: var(--color-glass-bg);
+  backdrop-filter: blur(var(--chrome-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--chrome-blur, 14px));
+  box-shadow: var(--surface-highlight), var(--shadow-xl);
 }
 
 .bulk-action-bar__summary {
@@ -139,13 +141,20 @@ const progressText = computed(() => {
 
 .bulk-action-bar__meta {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
 .bulk-action-bar__count {
-  font-size: var(--text-sm);
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.625rem;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-primary-200);
+  background: var(--color-primary-subtle);
+  font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-primary);
   font-variant-numeric: tabular-nums;

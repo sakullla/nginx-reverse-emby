@@ -77,9 +77,9 @@ export function serviceFirstScreenProblems(metric, width) {
   return problems
 }
 
-// The services toolbar shows search, category, filters and "More" (one line on
-// wide screens), and the list at most five columns.
-export const SERVICE_TOOLBAR_MAX_CONTROLS = 4
+// The services toolbar shows search, category, filters, list/card view switch
+// and "More" (one line on wide screens), and the list at most five columns.
+export const SERVICE_TOOLBAR_MAX_CONTROLS = 5
 export const SERVICE_LIST_MAX_COLUMNS = 5
 export const SERVICE_TOOLBAR_ONE_LINE_WIDTH = 900
 

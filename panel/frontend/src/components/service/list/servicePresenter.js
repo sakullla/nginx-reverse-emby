@@ -63,18 +63,26 @@ export function servicePortModeLabel(service = {}, t) {
 export function serviceProtocolBadge(service = {}, t) {
   if (service?.kind === 'port') {
     const mode = text(service?.entry?.listen_mode).toLowerCase() || 'tcp'
+    const rawProto = text(service?.entry?.protocol).toLowerCase()
     const label = servicePortModeLabel(service, t)
     const tone = mode === 'tls_sni' ? 'info' : (mode === 'proxy' ? 'primary' : 'neutral')
-    return { label, tone, mode }
+    const proto = mode === 'tls_sni'
+      ? 'sni'
+      : mode === 'proxy'
+        ? 'proxy'
+        : rawProto === 'udp'
+          ? 'udp'
+          : 'tcp'
+    return { label, tone, mode, proto }
   }
   const url = text(service?.entry?.frontend_url).toLowerCase()
   if (url.startsWith('https://')) {
-    return { label: 'HTTPS', tone: 'info', mode: 'https' }
+    return { label: 'HTTPS', tone: 'info', mode: 'https', proto: 'https' }
   }
   if (url.startsWith('http://')) {
-    return { label: 'HTTP', tone: 'warning', mode: 'http' }
+    return { label: 'HTTP', tone: 'warning', mode: 'http', proto: 'http' }
   }
-  return { label: t ? t('serviceCenter.kinds.web') : 'Web', tone: 'neutral', mode: 'web' }
+  return { label: t ? t('serviceCenter.kinds.web') : 'Web', tone: 'neutral', mode: 'web', proto: 'web' }
 }
 
 const REDUNDANT_SERVICE_TAGS = new Set([

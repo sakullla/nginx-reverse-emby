@@ -206,7 +206,9 @@ const factsLabel = computed(() => {
   line-height: 1.125rem;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .svc-row--clickable { cursor: pointer; }
@@ -219,11 +221,13 @@ const factsLabel = computed(() => {
 
 .svc-row:hover,
 .svc-row:focus-within {
-  background: var(--color-bg-subtle);
+  background: color-mix(in srgb, var(--color-primary) 3.5%, var(--color-bg-subtle));
+  box-shadow: inset 3px 0 0 var(--color-primary-300);
 }
 .svc-row.svc-row--selected,
 .svc-row.svc-row--selected:hover {
   background: var(--color-primary-50);
+  box-shadow: inset 3px 0 0 var(--color-primary);
 }
 .svc-row--muted .svc-row__name,
 .svc-row--deleting .svc-row__name { color: var(--color-text-tertiary); }
@@ -320,13 +324,23 @@ const factsLabel = computed(() => {
 }
 
 .svc-row__backend--danger {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.3125rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-danger-soft);
   color: var(--color-danger-text);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
 }
 
 .svc-row__backend--warning {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.3125rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-warning-soft);
   color: var(--color-warning-text);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
 }
 
 .svc-row__node {
@@ -340,11 +354,24 @@ const factsLabel = computed(() => {
   white-space: nowrap;
 }
 
-.svc-row__path::before { content: '· '; }
+.svc-row__path {
+  display: inline-flex;
+  align-items: center;
+  height: 1.125rem;
+  padding: 0 0.375rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-proto-relay-border);
+  background: var(--color-proto-relay-bg);
+  color: var(--color-proto-relay-text);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  line-height: 1;
+}
 
 .svc-row__traffic { justify-content: flex-end; }
 .svc-row__traffic-btn {
   color: var(--color-text-primary);
+  font-weight: var(--font-medium);
   white-space: nowrap;
 }
 

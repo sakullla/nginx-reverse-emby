@@ -55,16 +55,16 @@ describe('serviceFirstScreenProblems', () => {
 })
 
 describe('serviceToolbarProblems', () => {
-  const toolbar = (overrides = {}) => ({ controls: 4, oneLine: true, columns: 5, ...overrides })
+  const toolbar = (overrides = {}) => ({ controls: 5, oneLine: true, columns: 5, ...overrides })
 
-  it('passes with four controls on one line and five columns', () => {
+  it('passes with up to five controls on one line and five columns', () => {
     expect(serviceToolbarProblems(toolbar(), 1360)).toEqual([])
-    expect(serviceToolbarProblems(toolbar({ columns: 4 }), 900)).toEqual([])
+    expect(serviceToolbarProblems(toolbar({ controls: 4, columns: 4 }), 900)).toEqual([])
   })
 
   it('fails on an extra control at every width and on a missing toolbar', () => {
-    expect(serviceToolbarProblems(toolbar({ controls: 5 }), 1360)[0]).toContain('<= 4 toolbar controls')
-    expect(serviceToolbarProblems(toolbar({ controls: 5 }), 390)).toHaveLength(1)
+    expect(serviceToolbarProblems(toolbar({ controls: 6 }), 1360)[0]).toContain('<= 5 toolbar controls')
+    expect(serviceToolbarProblems(toolbar({ controls: 6 }), 390)).toHaveLength(1)
     expect(serviceToolbarProblems(toolbar({ controls: 0, oneLine: false }), 1360)[0]).toContain('no services toolbar')
   })
 

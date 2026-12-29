@@ -9,6 +9,8 @@
       <div
         v-if="showPublicEntry"
         class="svc-topo__node svc-topo__node--entry-public"
+        data-stage="public"
+        :data-proto="protocol.proto"
         :data-state="publicEntryState"
         role="listitem"
         data-testid="topology-public-entry"
@@ -21,7 +23,8 @@
           <span
             v-if="protocol.label"
             class="svc-topo__proto"
-            :class="`svc-topo__proto--${protocol.tone}`"
+            :class="[`svc-topo__proto--${protocol.tone}`, `svc-topo__proto--${protocol.proto}`]"
+            :data-proto="protocol.proto"
           >{{ protocol.label }}</span>
         </div>
 
@@ -66,6 +69,7 @@
       <div class="svc-topo__group" role="listitem">
         <div
           class="svc-topo__node"
+          data-stage="entry"
           :data-state="entryNodeState"
           data-testid="topology-entry-node"
         >
@@ -96,6 +100,7 @@
         <div
           v-if="cutoverOldNodeLabel"
           class="svc-topo__node svc-topo__node--retiring"
+          data-stage="retiring"
           data-state="info"
           data-testid="topology-retiring-node"
         >
@@ -141,6 +146,7 @@
       <template v-if="showRelayStage">
         <div
           class="svc-topo__node"
+          data-stage="relay"
           :data-state="serviceNodeState"
           role="listitem"
           data-testid="topology-relay-node"
@@ -182,6 +188,7 @@
       <!-- Stage 4: Backends & Health -->
       <div
         class="svc-topo__node svc-topo__node--backend"
+        data-stage="backend"
         :data-state="backendStageState"
         role="listitem"
         data-testid="topology-backend-node"
@@ -458,15 +465,14 @@ function backendHealthLabel(state) {
 
 .svc-topo__flow {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: var(--space-2);
   font-size: var(--text-sm);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-/* A parallel cutover stacks two entry nodes; the single nodes keep their own
-   height and centre on the stack instead of stretching into empty boxes. */
+/* Keep single nodes compact and centered even beside a stacked parallel cutover. */
 .svc-topo__flow:has(.svc-topo__node--retiring) { align-items: center; }
 
 .svc-topo__group {
@@ -479,18 +485,45 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__node {
+  --stage-accent: var(--color-primary);
+  --icon-bg: var(--color-primary-subtle);
+  --icon-border: var(--color-primary-200);
+  --icon-color: var(--color-primary);
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   justify-items: start;
   gap: var(--space-1-5);
   min-width: 0;
-  padding: var(--space-3) var(--space-2-5);
+  padding: calc(var(--space-3) + 2px) var(--space-2-5) var(--space-3);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.svc-topo__node::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+  background: var(--stage-accent);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.svc-topo__node:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .svc-topo__flow > .svc-topo__node {
@@ -498,24 +531,88 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__flow > .svc-topo__node--entry-public {
-  flex: 0.85 1 9rem;
+  flex: 1 1 10.5rem;
 }
 
 .svc-topo__flow > .svc-topo__node--backend {
   flex: 1.3 1 13.5rem;
 }
 
+/* Stage-specific accent & soft-glow icon badge palette */
+.svc-topo__node[data-stage="public"][data-proto="https"] {
+  --stage-accent: var(--color-proto-https-text);
+  --icon-bg: var(--color-proto-https-bg);
+  --icon-border: var(--color-proto-https-border);
+  --icon-color: var(--color-proto-https-text);
+}
+.svc-topo__node[data-stage="public"][data-proto="http"] {
+  --stage-accent: var(--color-proto-http-text);
+  --icon-bg: var(--color-proto-http-bg);
+  --icon-border: var(--color-proto-http-border);
+  --icon-color: var(--color-proto-http-text);
+}
+.svc-topo__node[data-stage="public"][data-proto="tcp"] {
+  --stage-accent: var(--color-proto-tcp-text);
+  --icon-bg: var(--color-proto-tcp-bg);
+  --icon-border: var(--color-proto-tcp-border);
+  --icon-color: var(--color-proto-tcp-text);
+}
+.svc-topo__node[data-stage="public"][data-proto="udp"] {
+  --stage-accent: var(--color-proto-udp-text);
+  --icon-bg: var(--color-proto-udp-bg);
+  --icon-border: var(--color-proto-udp-border);
+  --icon-color: var(--color-proto-udp-text);
+}
+.svc-topo__node[data-stage="public"][data-proto="sni"] {
+  --stage-accent: var(--color-proto-sni-text);
+  --icon-bg: var(--color-proto-sni-bg);
+  --icon-border: var(--color-proto-sni-border);
+  --icon-color: var(--color-proto-sni-text);
+}
+.svc-topo__node[data-stage="public"][data-proto="proxy"] {
+  --stage-accent: var(--color-proto-proxy-text);
+  --icon-bg: var(--color-proto-proxy-bg);
+  --icon-border: var(--color-proto-proxy-border);
+  --icon-color: var(--color-proto-proxy-text);
+}
+
+.svc-topo__node[data-stage="relay"] {
+  --stage-accent: var(--color-proto-relay-text);
+  --icon-bg: var(--color-proto-relay-bg);
+  --icon-border: var(--color-proto-relay-border);
+  --icon-color: var(--color-proto-relay-text);
+}
+
+.svc-topo__node[data-stage="backend"] {
+  --stage-accent: var(--color-success-solid);
+  --icon-bg: var(--color-success-soft);
+  --icon-border: var(--color-success-border);
+  --icon-color: var(--color-success-text);
+}
+
 .svc-topo__node[data-state="danger"] {
+  --stage-accent: var(--color-danger-solid);
+  --icon-bg: var(--color-danger-soft);
+  --icon-border: var(--color-danger-border);
+  --icon-color: var(--color-danger-text);
   border-color: var(--color-danger-border);
   background: var(--color-danger-50);
 }
 
 .svc-topo__node[data-state="warning"] {
+  --stage-accent: var(--color-warning-solid);
+  --icon-bg: var(--color-warning-soft);
+  --icon-border: var(--color-warning-border);
+  --icon-color: var(--color-warning-text);
   border-color: var(--color-warning-border);
   background: var(--color-warning-50);
 }
 
 .svc-topo__node[data-state="info"] {
+  --stage-accent: var(--color-info-solid);
+  --icon-bg: var(--color-info-soft);
+  --icon-border: var(--color-info-border);
+  --icon-color: var(--color-info-text);
   border-color: var(--color-info-border);
   background: var(--color-info-50);
 }
@@ -536,12 +633,12 @@ function backendHealthLabel(state) {
 .svc-topo__icon {
   display: inline-grid;
   place-items: center;
-  width: 1.375rem;
-  height: 1.375rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  color: var(--color-text-secondary);
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-md);
+  background: var(--icon-bg);
+  border: 1px solid var(--icon-border);
+  color: var(--icon-color);
   font-size: 0.8125rem;
   flex-shrink: 0;
 }
@@ -565,7 +662,7 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__role {
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   line-height: 1.3;
   min-width: 0;
   overflow-wrap: break-word;
@@ -575,12 +672,12 @@ function backendHealthLabel(state) {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  height: 1.125rem;
+  height: 1.1875rem;
   padding: 0 0.375rem;
   margin-inline-start: auto;
   border-radius: var(--radius-xs);
   border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   font-family: var(--font-mono);
   font-size: 0.625rem;
   font-weight: var(--font-semibold);
@@ -601,6 +698,42 @@ function backendHealthLabel(state) {
   background: var(--color-primary-50);
   border-color: var(--color-primary-200);
   color: var(--color-primary);
+}
+
+.svc-topo__proto--https {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+
+.svc-topo__proto--http {
+  background: var(--color-proto-http-bg);
+  border-color: var(--color-proto-http-border);
+  color: var(--color-proto-http-text);
+}
+
+.svc-topo__proto--tcp {
+  background: var(--color-proto-tcp-bg);
+  border-color: var(--color-proto-tcp-border);
+  color: var(--color-proto-tcp-text);
+}
+
+.svc-topo__proto--udp {
+  background: var(--color-proto-udp-bg);
+  border-color: var(--color-proto-udp-border);
+  color: var(--color-proto-udp-text);
+}
+
+.svc-topo__proto--sni {
+  background: var(--color-proto-sni-bg);
+  border-color: var(--color-proto-sni-border);
+  color: var(--color-proto-sni-text);
+}
+
+.svc-topo__proto--proxy {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
 }
 
 .svc-topo__entry-host {
@@ -639,8 +772,14 @@ function backendHealthLabel(state) {
   background: var(--color-text-muted);
 }
 
-.svc-topo__dot--success { background: var(--color-success-solid); }
-.svc-topo__dot--danger { background: var(--color-danger-solid); }
+.svc-topo__dot--success {
+  background: var(--color-success-solid);
+  box-shadow: 0 0 0 2.5px var(--color-success-glow);
+}
+.svc-topo__dot--danger {
+  background: var(--color-danger-solid);
+  box-shadow: 0 0 0 2.5px var(--color-danger-glow);
+}
 .svc-topo__dot--neutral { background: var(--color-border-strong); }
 
 .svc-topo__retiring-state {
@@ -733,19 +872,23 @@ function backendHealthLabel(state) {
   flex-direction: column;
   justify-content: center;
   align-items: stretch;
-  gap: var(--space-1);
-  min-width: 5rem;
-  --edge-color: var(--color-border-strong);
+  gap: var(--space-1-5);
+  min-width: 5.5rem;
+  --edge-color: color-mix(in srgb, var(--color-success-solid) 62%, var(--color-border-strong));
+  --flow-color: var(--color-success-solid);
 }
 
 .svc-topo__connector--short {
-  flex: 0 0 1.375rem;
-  min-width: 1.25rem;
+  flex: 0 0 1.75rem;
+  min-width: 1.5rem;
 }
 
-.svc-topo__connector[data-tone="primary"] { --edge-color: var(--color-primary-300); }
-.svc-topo__connector[data-tone="warning"] { --edge-color: var(--color-warning-border); }
-.svc-topo__connector[data-tone="danger"] { --edge-color: var(--color-danger-border); }
+.svc-topo__connector[data-tone="primary"] {
+  --edge-color: var(--color-primary);
+  --flow-color: var(--color-primary);
+}
+.svc-topo__connector[data-tone="warning"] { --edge-color: var(--color-warning-solid); }
+.svc-topo__connector[data-tone="danger"] { --edge-color: var(--color-danger-solid); }
 
 .svc-topo__connector-tag {
   display: flex;
@@ -758,13 +901,14 @@ function backendHealthLabel(state) {
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  padding: 0.125rem 0.5rem;
+  padding: 0.1875rem 0.5625rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-secondary);
   font-size: 0.6875rem;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: center;
@@ -805,14 +949,40 @@ function backendHealthLabel(state) {
   opacity: 0.65;
 }
 
+.svc-topo__rtt[data-tone="ok"] {
+  color: var(--color-success-text);
+}
+
 .svc-topo__rtt[data-tone="warning"] {
   color: var(--color-warning-text);
 }
 
 .svc-topo__line {
   position: relative;
-  height: 1.5px;
-  background: var(--edge-color);
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--edge-color) 48%, transparent);
+}
+
+.svc-topo__connector:not([data-tone="warning"], [data-tone="danger"]) .svc-topo__line::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent 0%, var(--flow-color) 50%, transparent 100%);
+  background-size: 42% 100%;
+  background-repeat: no-repeat;
+  animation: svc-topo-flow-x 2.4s linear infinite;
+}
+
+@keyframes svc-topo-flow-x {
+  from { background-position: -45% 0; }
+  to { background-position: 145% 0; }
+}
+
+@keyframes svc-topo-flow-y {
+  from { background-position: 0 -45%; }
+  to { background-position: 0 145%; }
 }
 
 .svc-topo__connector[data-tone="warning"] .svc-topo__line,
@@ -825,10 +995,10 @@ function backendHealthLabel(state) {
   position: absolute;
   top: 50%;
   right: 0;
-  width: 0.4rem;
-  height: 0.4rem;
+  width: 0.42rem;
+  height: 0.42rem;
   border: solid var(--edge-color);
-  border-width: 1.5px 1.5px 0 0;
+  border-width: 1.75px 1.75px 0 0;
   transform: translateY(-50%) rotate(45deg);
 }
 
@@ -858,9 +1028,14 @@ function backendHealthLabel(state) {
   .svc-topo__connector-tag { order: 2; justify-content: flex-start; }
   .svc-topo__line {
     order: 1;
-    width: 1.5px;
-    height: 1.25rem;
+    width: 2px;
+    height: 1.375rem;
     flex-shrink: 0;
+  }
+  .svc-topo__connector:not([data-tone="warning"], [data-tone="danger"]) .svc-topo__line::before {
+    background: linear-gradient(180deg, transparent 0%, var(--flow-color) 50%, transparent 100%);
+    background-size: 100% 42%;
+    animation: svc-topo-flow-y 2.4s linear infinite;
   }
   .svc-topo__connector[data-tone="warning"] .svc-topo__line,
   .svc-topo__connector[data-tone="danger"] .svc-topo__line {
@@ -898,6 +1073,11 @@ function backendHealthLabel(state) {
   box-shadow: none;
 }
 
+.svc-topo--compact .svc-topo__node::before,
+.svc-topo--compact .svc-topo__line::before {
+  display: none;
+}
+
 .svc-topo--compact .svc-topo__icon,
 .svc-topo--compact .svc-topo__node[data-state] .svc-topo__icon {
   background: transparent;
@@ -923,6 +1103,7 @@ function backendHealthLabel(state) {
   border: 0;
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
   font-size: var(--text-xs);
 }
 
@@ -943,5 +1124,12 @@ function backendHealthLabel(state) {
   right: 50%;
   bottom: 0;
   transform: translateX(50%) rotate(135deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-topo__connector:not([data-tone="warning"], [data-tone="danger"]) .svc-topo__line::before {
+    animation: none;
+    display: none;
+  }
 }
 </style>

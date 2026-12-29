@@ -95,6 +95,17 @@
             />
           </div>
         </template>
+        <template #actions>
+          <BaseSegmented
+            class="services-list-page__view-switch"
+            :model-value="viewMode"
+            :options="viewOptions"
+            :aria-label="t('ui.listMore.view')"
+            size="sm"
+            data-testid="services-view-switch"
+            @update:model-value="setViewMode"
+          />
+        </template>
         <template #more>
           <div class="services-list-page__more">
             <ListMoreMenu
@@ -461,6 +472,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   BaseButton,
   BaseCallout,
+  BaseSegmented,
   BaseSelect,
   EmptyState,
   ErrorState,
@@ -882,6 +894,11 @@ const categoryOptions = computed(() => {
 
 const moreItems = computed(() => [
   { id: 'saved-views', label: t('serviceCenter.views.panelTitle'), icon: 'i-ph-bookmark-simple' }
+])
+
+const viewOptions = computed(() => [
+  { value: 'list', label: t('common.listView'), testId: 'services-view-list' },
+  { value: 'cards', label: t('common.cardView'), testId: 'services-view-cards' }
 ])
 
 const statusOptions = computed(() => [
@@ -1422,7 +1439,10 @@ async function confirmDelete() {
   top: calc(-1 * var(--content-inset-top, 0px));
   z-index: 3;
   min-height: 2.125rem;
-  background: var(--color-bg-subtle);
+  background: var(--color-glass-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--color-border-default);
 }
 
 .services-list-page__list :deep(.svc-row) { scroll-margin-block-start: 2.25rem; }
@@ -1554,11 +1574,23 @@ async function confirmDelete() {
   z-index: 4;
 }
 
+.services-list-page__toolbar :deep(.filter-toolbar__search) {
+  flex: 1 1 10rem;
+}
+
 .services-list-page__toolbar :deep(.base-segmented__item) { min-height: 1.75rem; }
 .services-list-page__toolbar :deep(.base-segmented__count) { background: none; color: inherit; font-size: inherit; }
 .services-list-page__toolbar :deep([data-value="attention"]) { color: var(--color-warning-text); }
 
-/* Phones: search, filters and more on one line, categories on the next. */
+.services-list-page__view-switch {
+  flex-shrink: 0;
+}
+
+.services-list-page__view-switch :deep(.base-segmented__item) {
+  padding-inline: var(--space-2);
+}
+
+/* Phones: search, filters, view switch and more on one line, categories on the next. */
 @container service-tools (max-width: 46rem) {
   .services-list-page__toolbar :deep(.filter-toolbar__bar) {
     display: grid;
@@ -1570,6 +1602,7 @@ async function confirmDelete() {
   .services-list-page__toolbar :deep(.filter-toolbar__tools) { grid-column: 2; grid-row: 1; }
   .services-list-page__toolbar :deep(.filter-toolbar__segments) { grid-column: 1 / -1; grid-row: 2; }
   .services-list-page__toolbar :deep(.base-segmented__item) { flex: 1 0 auto; padding-inline: var(--space-1); gap: var(--space-1); min-height: 1.875rem; }
+  .services-list-page__view-switch :deep(.base-segmented__item) { flex: 0 0 auto; padding-inline: var(--space-1-5); }
 }
 
 @media (max-width: 640px) {
