@@ -440,7 +440,11 @@ describe('ResourcePicker bottom sheet', () => {
 describe('ResourcePicker panel keyboard reach', () => {
   const filterGroups = [{ key: 'status', label: 'Status', options: [{ value: 'all', label: '全部' }, { value: 'online', label: '在线' }] }]
 
+  // Vue drops a bubbling event stamped in the same millisecond its listener was
+  // attached, so let the clock move past the panel opening before pressing Tab.
   async function tab(shift = false) {
+    const before = Date.now()
+    await vi.waitUntil(() => Date.now() > before, { interval: 1 })
     const target = document.activeElement
     const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true })
     target.dispatchEvent(event)
