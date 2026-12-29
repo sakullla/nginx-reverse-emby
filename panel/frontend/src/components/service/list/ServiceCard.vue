@@ -3,6 +3,7 @@
     class="svc-card"
     :class="{
       'svc-card--selected': selected,
+      'svc-card--inspected': inspected,
       'svc-card--disabled': service.enabled === false,
       'svc-card--deleting': service.status === 'deleting'
     }"
@@ -35,12 +36,14 @@
         <button
           type="button"
           class="svc-card__inspect"
+          :class="{ 'svc-card__inspect--active': inspected }"
+          :aria-pressed="inspected ? 'true' : 'false'"
           :title="t('serviceCenter.actions.quickInspect')"
           :aria-label="t('serviceCenter.actions.quickInspectFor', { name: displayName })"
           data-testid="service-card-inspect"
           @click.stop="$emit('inspect', service)"
         >
-          <span class="i-ph-eye" aria-hidden="true"></span>
+          <span class="i-ph-sidebar-simple" aria-hidden="true"></span>
         </button>
         <span class="svc-card__toggle-slot">
           <BaseSwitch
@@ -115,7 +118,10 @@ import ServiceNotices from './ServiceNotices.vue'
 import { serviceProtocolBadge } from './servicePresenter.js'
 import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from './useServiceListItem.js'
 
-const props = defineProps(serviceListItemProps)
+const props = defineProps({
+  ...serviceListItemProps,
+  inspected: { type: Boolean, default: false }
+})
 const emit = defineEmits(serviceListItemEvents)
 const {
   t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic, trafficTitle,
@@ -126,19 +132,17 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
 
 <style scoped>
 .svc-card {
-  --card-accent: var(--color-primary);
   position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
   min-width: 0;
-  padding: calc(var(--space-4) + 2px) var(--space-4) var(--space-3-5);
+  padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
   transition:
-    transform var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default);
@@ -147,55 +151,21 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   font-variant-numeric: tabular-nums;
 }
 
-.svc-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
-  background: var(--card-accent);
-  opacity: 0.78;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-default);
-}
-
-.svc-card[data-proto="https"] { --card-accent: var(--color-proto-https-text); }
-.svc-card[data-proto="http"] { --card-accent: var(--color-proto-http-text); }
-.svc-card[data-proto="tcp"] { --card-accent: var(--color-proto-tcp-text); }
-.svc-card[data-proto="udp"] { --card-accent: var(--color-proto-udp-text); }
-.svc-card[data-proto="sni"] { --card-accent: var(--color-proto-sni-text); }
-.svc-card[data-proto="proxy"] { --card-accent: var(--color-proto-proxy-text); }
-
-.svc-card--disabled::before,
-.svc-card--deleting::before {
-  opacity: 0.28;
-}
-
 .svc-card:hover,
 .svc-card:focus-within {
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
 }
 
-.svc-card:hover::before,
-.svc-card:focus-within::before {
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .svc-card:hover {
-    transform: translateY(-2px);
-  }
-}
-
 .svc-card--selected,
 .svc-card--selected:hover,
-.svc-card--selected:focus-within {
+.svc-card--selected:focus-within,
+.svc-card--inspected,
+.svc-card--inspected:hover,
+.svc-card--inspected:focus-within {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 1px var(--color-primary), var(--shadow-surface-hover);
-  background: color-mix(in srgb, var(--color-primary) 4%, var(--color-bg-surface));
+  background: color-mix(in srgb, var(--color-primary) 3%, var(--color-bg-surface));
 }
 
 .svc-card__head,
@@ -246,7 +216,7 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   height: 2rem;
   min-height: 2rem;
   border-radius: var(--radius-md);
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   display: inline-grid;
   place-items: center;
@@ -254,12 +224,17 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   color: var(--color-text-tertiary);
   font-size: 1rem;
   cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
 }
 .svc-card__inspect:hover,
-.svc-card__inspect:focus-visible {
+.svc-card__inspect:focus-visible,
+.svc-card__inspect--active {
   color: var(--color-primary);
   background: var(--color-primary-subtle);
+  border-color: var(--color-primary-200);
 }
 .svc-card__inspect:focus-visible {
   outline: none;
@@ -301,13 +276,14 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  height: 1.25rem;
+  height: 1.1875rem;
   padding: 0 var(--space-1-5);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--color-proto-relay-border);
   background: var(--color-proto-relay-bg);
   color: var(--color-proto-relay-text);
-  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
   font-weight: var(--font-medium);
   white-space: nowrap;
 }
@@ -364,9 +340,11 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   background: transparent;
   padding: 0;
   font: inherit;
+  font-family: var(--font-mono);
   font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
   text-align: right;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   min-height: 1.5rem;
   cursor: pointer;
 }

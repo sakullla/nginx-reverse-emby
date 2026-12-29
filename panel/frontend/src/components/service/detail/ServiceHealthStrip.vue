@@ -134,7 +134,6 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 <style scoped>
 .svc-strip {
   --strip-accent: var(--color-info-solid);
-  --strip-tint: var(--color-info-50);
   --strip-icon-bg: var(--color-info-soft);
   --strip-icon-border: var(--color-info-border);
   --strip-icon-color: var(--color-info-text);
@@ -143,8 +142,8 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   align-items: start;
   gap: var(--space-4) var(--space-6);
   min-width: 0;
-  padding: var(--space-5);
-  background: linear-gradient(135deg, var(--strip-tint) 0%, var(--color-bg-surface) 44%);
+  padding: var(--space-4-5, 1.125rem) var(--space-5);
+  background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-left: 3px solid var(--strip-accent);
   border-radius: var(--radius-xl);
@@ -154,15 +153,13 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 
 .svc-strip[data-tone="success"] {
   --strip-accent: var(--color-success-solid);
-  --strip-tint: var(--color-success-50);
-  --strip-icon-bg: var(--color-success-soft);
-  --strip-icon-border: var(--color-success-border);
-  --strip-icon-color: var(--color-success-text);
+  --strip-icon-bg: var(--color-bg-subtle);
+  --strip-icon-border: var(--color-border-default);
+  --strip-icon-color: var(--color-success-solid);
 }
 
 .svc-strip[data-tone="warning"] {
   --strip-accent: var(--color-warning-solid);
-  --strip-tint: var(--color-warning-50);
   --strip-icon-bg: var(--color-warning-soft);
   --strip-icon-border: var(--color-warning-border);
   --strip-icon-color: var(--color-warning-text);
@@ -170,7 +167,6 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 
 .svc-strip[data-tone="danger"] {
   --strip-accent: var(--color-danger-solid);
-  --strip-tint: var(--color-danger-50);
   --strip-icon-bg: var(--color-danger-soft);
   --strip-icon-border: var(--color-danger-border);
   --strip-icon-color: var(--color-danger-text);
@@ -216,7 +212,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 
 .svc-strip__title[data-tone="danger"] { color: var(--color-danger-text); }
 .svc-strip__title[data-tone="warning"] { color: var(--color-warning-text); }
-.svc-strip__title[data-tone="success"] { color: var(--color-success-text); }
+.svc-strip__title[data-tone="success"] { color: var(--color-text-primary); }
 
 .svc-strip__detail {
   margin: 0;
@@ -234,8 +230,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   font: inherit;
   text-align: start;
@@ -249,8 +244,8 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 .svc-strip__traffic:hover,
 .svc-strip__traffic:focus-visible {
   border-color: var(--color-primary-300);
-  background: var(--color-primary-50);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-bg-hover);
+  box-shadow: var(--shadow-xs);
 }
 
 .svc-strip__traffic:focus-visible {
@@ -277,10 +272,12 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 .svc-strip__traffic:hover .svc-strip__label { color: var(--color-primary); }
 
 .svc-strip__metric {
+  font-family: var(--font-mono);
   font-size: var(--text-xl);
   font-weight: var(--font-bold);
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .svc-strip__spark { width: 100%; min-width: 0; max-width: 9rem; height: 1.75rem; justify-self: end; }

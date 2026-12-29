@@ -5,6 +5,7 @@
       'svc-row--clickable': !selectable,
       'svc-row--selectable': selectable,
       'svc-row--selected': selected,
+      'svc-row--inspected': inspected,
       'svc-row--muted': service.enabled === false,
       'svc-row--deleting': service.status === 'deleting'
     }"
@@ -107,12 +108,14 @@
       <button
         type="button"
         class="svc-row__inspect"
+        :class="{ 'svc-row__inspect--active': inspected }"
+        :aria-pressed="inspected ? 'true' : 'false'"
         :title="t('serviceCenter.actions.quickInspect')"
         :aria-label="t('serviceCenter.actions.quickInspectFor', { name: displayName })"
         data-testid="service-row-inspect"
         @click.stop="$emit('inspect', service)"
       >
-        <span class="i-ph-eye" aria-hidden="true"></span>
+        <span class="i-ph-sidebar-simple" aria-hidden="true"></span>
       </button>
       <BaseSwitch
         v-if="service.status !== 'deleting'"
@@ -145,7 +148,10 @@ import ServiceNotices from './ServiceNotices.vue'
 import ServiceTagList from './ServiceTagList.vue'
 import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from './useServiceListItem.js'
 
-const props = defineProps(serviceListItemProps)
+const props = defineProps({
+  ...serviceListItemProps,
+  inspected: { type: Boolean, default: false }
+})
 const emit = defineEmits(serviceListItemEvents)
 const {
   t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic,
@@ -221,13 +227,14 @@ const factsLabel = computed(() => {
 
 .svc-row:hover,
 .svc-row:focus-within {
-  background: color-mix(in srgb, var(--color-primary) 3.5%, var(--color-bg-subtle));
-  box-shadow: inset 3px 0 0 var(--color-primary-300);
+  background: var(--color-bg-hover);
 }
 .svc-row.svc-row--selected,
-.svc-row.svc-row--selected:hover {
+.svc-row.svc-row--selected:hover,
+.svc-row.svc-row--inspected,
+.svc-row.svc-row--inspected:hover {
   background: var(--color-primary-50);
-  box-shadow: inset 3px 0 0 var(--color-primary);
+  box-shadow: inset 2.5px 0 0 var(--color-primary);
 }
 .svc-row--muted .svc-row__name,
 .svc-row--deleting .svc-row__name { color: var(--color-text-tertiary); }
@@ -358,20 +365,27 @@ const factsLabel = computed(() => {
   display: inline-flex;
   align-items: center;
   height: 1.125rem;
-  padding: 0 0.375rem;
+  padding: 0 0.3125rem;
   border-radius: var(--radius-xs);
   border: 1px solid var(--color-proto-relay-border);
   background: var(--color-proto-relay-bg);
   color: var(--color-proto-relay-text);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   line-height: 1;
 }
 
-.svc-row__traffic { justify-content: flex-end; }
+.svc-row__traffic {
+  justify-content: flex-end;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .svc-row__traffic-btn {
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
   font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -388,22 +402,25 @@ const factsLabel = computed(() => {
   width: 1.75rem;
   height: 1.75rem;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
   font-size: 0.9375rem;
   cursor: pointer;
   transition:
     opacity var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default);
 }
 
 .svc-row__inspect:hover,
-.svc-row__inspect:focus-visible {
+.svc-row__inspect:focus-visible,
+.svc-row__inspect--active {
   color: var(--color-primary);
   background: var(--color-primary-subtle);
+  border-color: var(--color-primary-200);
 }
 
 .svc-row__inspect:focus-visible {
@@ -432,14 +449,14 @@ const factsLabel = computed(() => {
   background: var(--color-primary-subtle);
 }
 
-@container svc-list (width > 42rem) {
+@container svc-list (width > 38rem) {
   .svc-row__node--usual { display: none; }
 }
 
 /* On phones the headline carries service state, and the next line pairs the
    access address with cycle use. The disclosure reveals backend, entry node,
    tags and the copy button. */
-@container svc-list (max-width: 42rem) {
+@container svc-list (max-width: 38rem) {
   .svc-row {
     --svc-mobile: [start] minmax(0, 1fr) [state] auto [actions] auto;
     grid-template-columns: var(--svc-mobile);
@@ -455,9 +472,9 @@ const factsLabel = computed(() => {
   .svc-row__main, .svc-row__title-line { display: contents; }
   .svc-row__select { grid-column: check; grid-row: 1; }
   .svc-row__status { grid-column: state; grid-row: 1; max-width: 6.5rem; }
-  .svc-row__actions { grid-column: actions; grid-row: 1; gap: var(--space-1-5); }
-  .svc-row__inspect { display: none; }
-  .svc-row__actions :deep(.base-menu__trigger) { width: 2.25rem; min-height: 2.25rem; }
+  .svc-row__actions { grid-column: actions; grid-row: 1; gap: var(--space-1); }
+  .svc-row__inspect { width: 2rem; height: 2rem; color: var(--color-text-tertiary); }
+  .svc-row__actions :deep(.base-menu__trigger) { width: 2.125rem; min-height: 2.125rem; }
   .svc-row__name {
     grid-column: start;
     grid-row: 1;
@@ -531,7 +548,8 @@ const factsLabel = computed(() => {
 @container svc-list (max-width: 22rem) {
   .svc-row { column-gap: var(--space-1); }
   .svc-row__name { font-size: var(--text-sm); }
-  .svc-row__actions { gap: var(--space-2); }
+  .svc-row__actions { gap: var(--space-1); }
+  .svc-row__inspect { display: none; }
   .svc-row__status { max-width: 5rem; }
   .svc-row__details .svc-row__cell { flex-wrap: wrap; }
   .svc-row__cell-label { width: 100%; }
@@ -539,8 +557,9 @@ const factsLabel = computed(() => {
 
 /* Tags and the copy button wait for hover, a tap or keyboard focus. They leave
    the line entirely, so names and addresses keep the full width, but stay
-   available to assistive technology. */
-@container svc-list (width > 42rem) {
+   available to assistive technology. The quick-inspect icon stays quietly
+   discoverable at all times and rises to full contrast on hover/focus/active. */
+@container svc-list (width > 38rem) {
   .svc-row:not(:hover, :focus-within) :deep(:is(.resource-tags:not(.resource-tags--expanded), .entry-address__copy)) {
     position: absolute;
     width: 1px;
@@ -550,8 +569,8 @@ const factsLabel = computed(() => {
     pointer-events: none;
   }
   .svc-row:not(:hover, :focus-within) :deep(.entry-address__link .i-ph-arrow-square-out) { display: none; }
-  .svc-row:not(:hover, :focus-within) .svc-row__inspect {
-    opacity: 0;
+  .svc-row:not(:hover, :focus-within, .svc-row--inspected) .svc-row__inspect {
+    opacity: 0.56;
   }
 }
 </style>

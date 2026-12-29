@@ -251,6 +251,11 @@
 
     <template v-else>
       <div
+        class="services-list-page__workspace"
+        :class="{ 'services-list-page__workspace--inspecting': inspectOpen && isDesktopInspect }"
+      >
+        <div class="services-list-page__main">
+      <div
         v-if="viewMode === 'list'"
         ref="listStart"
         tabindex="-1"
@@ -333,10 +338,11 @@
             :traffic-stats-enabled="trafficStatsEnabled"
             :selectable="bulkMode"
             :selected="selectedIds.includes(service.id)"
+            :inspected="inspectOpen && String(inspectServiceId) === String(service.id)"
             :toggling="togglingIds.has(service.id) || retryingIds.has(service.id)"
             :retrying="retryingIds.has(service.id)"
             :inert="resultsChanging || batchBusy || undefined"
-            @open="goToDetail"
+            @open="handleRowOpen"
             @inspect="openQuickInspect"
             @toggle-select="toggleSelectId"
             @toggle-enabled="handleToggleEnabled"
@@ -370,6 +376,7 @@
           :traffic-stats-enabled="trafficStatsEnabled"
           :selectable="bulkMode"
           :selected="selectedIds.includes(service.id)"
+          :inspected="inspectOpen && String(inspectServiceId) === String(service.id)"
           :toggling="togglingIds.has(service.id) || retryingIds.has(service.id)"
           :retrying="retryingIds.has(service.id)"
           :inert="resultsChanging || batchBusy || undefined"
@@ -424,6 +431,27 @@
           />
         </template>
       </ListPagination>
+        </div>
+
+        <ServiceQuickInspectDrawer
+          v-if="inspectMounted"
+          v-model="inspectOpen"
+          :docked="isDesktopInspect"
+          :service-id="inspectServiceId"
+          :initial-service="inspectService"
+          :agents="entryAgents"
+          :traffic-stats-enabled="trafficStatsEnabled"
+          :toggling="Boolean(inspectService && (togglingIds.has(inspectService.id) || retryingIds.has(inspectService.id)))"
+          :retrying="Boolean(inspectService && retryingIds.has(inspectService.id))"
+          @open-detail="goToDetail"
+          @open-traffic="goToTraffic"
+          @open-logs="goToLogs"
+          @edit="openEditWorkbench"
+          @diagnose="goToDiagnostics"
+          @retry="handleRetryService"
+          @toggle-enabled="handleToggleEnabled"
+        />
+      </div>
     </template>
 
     <ServiceActionPreview ref="actionPreview" />
@@ -433,23 +461,6 @@
       :error="deleteError"
       @cancel="closeDeleteModal"
       @confirm="confirmDelete"
-    />
-
-    <ServiceQuickInspectDrawer
-      v-if="inspectMounted"
-      v-model="inspectOpen"
-      :service-id="inspectServiceId"
-      :initial-service="inspectService"
-      :agents="entryAgents"
-      :traffic-stats-enabled="trafficStatsEnabled"
-      :toggling="Boolean(inspectService && (togglingIds.has(inspectService.id) || retryingIds.has(inspectService.id)))"
-      :retrying="Boolean(inspectService && retryingIds.has(inspectService.id))"
-      @open-detail="goToDetail"
-      @open-traffic="goToTraffic"
-      @edit="openEditWorkbench"
-      @diagnose="goToDiagnostics"
-      @retry="handleRetryService"
-      @toggle-enabled="handleToggleEnabled"
     />
 
     <ServiceWorkbenchDrawer
@@ -701,7 +712,13 @@ const retryTargets = computed(() => {
   return selectedServices.value.filter(item => failed.has(item.id))
 })
 
-// Quick inspect drawer (mounted on first open)
+// Quick inspect contextual panel (docked on wide desktop, slide-over drawer on narrow/mobile)
+const isDesktopInspect = ref(false)
+let desktopInspectMql = null
+function syncDesktopInspect() {
+  isDesktopInspect.value = Boolean(desktopInspectMql?.matches)
+}
+
 const inspectMounted = ref(false)
 const inspectOpen = ref(false)
 const inspectServiceId = ref('')
@@ -714,13 +731,29 @@ const inspectService = computed(() => {
 
 async function openQuickInspect(service) {
   if (!service?.id) return
-  inspectServiceId.value = String(service.id)
+  const nextId = String(service.id)
+  if (inspectOpen.value && inspectServiceId.value === nextId) {
+    inspectOpen.value = false
+    return
+  }
+  inspectServiceId.value = nextId
   inspectInitialService.value = service
   if (!inspectMounted.value) {
     inspectMounted.value = true
     await nextTick()
   }
   inspectOpen.value = true
+}
+
+function handleRowOpen(service) {
+  if (!service?.id) return
+  if (inspectOpen.value) {
+    if (String(inspectServiceId.value) !== String(service.id)) {
+      openQuickInspect(service)
+    }
+    return
+  }
+  goToDetail(service)
 }
 
 // Workbench drawer (mounted on first open)
@@ -842,6 +875,7 @@ watch(() => servicesQuery.isSuccess.value && !resultsChanging.value && !pageOutO
   if (!empty) return
   bulkMode.value = false
   selectedIds.value = []
+  inspectOpen.value = false
 })
 
 // Upgrade overlaps the other statuses. Only fetch a bounded sample when
@@ -1082,6 +1116,11 @@ function goToTraffic(service) {
   router.push({ name: 'service-detail', params: { id: String(service.id) }, query: { tab: 'activity' } })
 }
 
+function goToLogs(service) {
+  if (!service?.id) return
+  router.push({ path: '/logs', query: { service_id: String(service.id) } })
+}
+
 async function handleToggleEnabled(service, enabled) {
   if (resultsChanging.value || togglingIds.value.has(service.id) || retryingIds.value.has(service.id)) return
   togglingIds.value.add(service.id)
@@ -1198,11 +1237,17 @@ function onEscape(event) {
 onMounted(() => {
   window.addEventListener('keydown', onSearchShortcut, true)
   window.addEventListener('keydown', onEscape)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    desktopInspectMql = window.matchMedia('(min-width: 1200px)')
+    syncDesktopInspect()
+    desktopInspectMql.addEventListener?.('change', syncDesktopInspect)
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onSearchShortcut, true)
   window.removeEventListener('keydown', onEscape)
+  desktopInspectMql?.removeEventListener?.('change', syncDesktopInspect)
 })
 
 function toggleSelectId(id) {
@@ -1391,18 +1436,38 @@ async function confirmDelete() {
   display: inline-flex;
 }
 
-/* The row layout responds to available width, including sidebar changes. */
+/* Master-detail workspace: full-width list by default; splits smoothly when desktop inspector opens. */
+.services-list-page__workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  min-width: 0;
+}
+
+.services-list-page__workspace--inspecting {
+  grid-template-columns: minmax(0, 1fr) clamp(21rem, 29vw, 24rem);
+}
+
+.services-list-page__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+/* The row layout responds to available width, including sidebar and inspector changes. */
 .services-list-page__list-wrap {
   --svc-selection: [check] 1.375rem;
   --svc-gap: var(--space-4);
   --svc-main-cols: minmax(0, 1.45fr) 6.25rem minmax(0, 1.2fr);
-  --svc-cols: var(--svc-main-cols) 6rem 6.75rem;
+  --svc-cols: var(--svc-main-cols) minmax(6.25rem, auto) 7rem;
   position: relative;
   container: svc-list / inline-size;
   min-width: 0;
 }
 
-.services-list-page__list-wrap--no-traffic { --svc-cols: var(--svc-main-cols) 6.75rem; }
+.services-list-page__list-wrap--no-traffic { --svc-cols: var(--svc-main-cols) 7rem; }
 
 .services-list-page__list-wrap--fetching .services-list-page__list,
 .services-list-page__grid--fetching {
@@ -1524,14 +1589,15 @@ async function confirmDelete() {
   white-space: nowrap;
 }
 
-@container svc-list (42rem < width < 62rem) {
+@container svc-list (38rem < width < 60rem) {
   .services-list-page__list {
-    --svc-gap: var(--space-3);
-    --svc-main-cols: minmax(0, 1.3fr) 5rem minmax(0, 1.15fr);
+    --svc-gap: var(--space-2-5);
+    --svc-main-cols: minmax(0, 1.35fr) 5.25rem minmax(0, 1fr);
+    --svc-cols: var(--svc-main-cols) minmax(5.5rem, auto) 6.5rem;
   }
 }
 
-@container svc-list (max-width: 42rem) {
+@container svc-list (max-width: 38rem) {
   .services-list-page__list :deep(.resource-list__header) { display: none; }
   .services-list-page__list :deep(.resource-list__header + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
 }

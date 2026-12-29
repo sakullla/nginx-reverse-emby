@@ -2399,8 +2399,7 @@ defineExpose({
   padding: var(--space-3) var(--space-3-5);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-default);
-  background: linear-gradient(135deg, var(--color-primary-50) 0%, var(--color-bg-subtle) 65%);
-  box-shadow: var(--shadow-xs);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.45;
@@ -2411,7 +2410,7 @@ defineExpose({
   padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--color-primary-50) 0%, var(--color-bg-subtle) 65%);
+  background: var(--color-bg-subtle);
 }
 
 .svc-wb__path-label {
@@ -2526,16 +2525,16 @@ defineExpose({
   --step-icon: var(--color-proto-relay-text);
 }
 .svc-wb__path-token[data-step-tone="info"] {
-  --step-bg: var(--color-info-soft);
-  --step-border: var(--color-info-border);
-  --step-color: var(--color-info-text);
+  --step-bg: var(--color-bg-surface);
+  --step-border: var(--color-border-default);
+  --step-color: var(--color-text-primary);
   --step-icon: var(--color-info-text);
 }
 .svc-wb__path-token[data-step-tone="success"] {
-  --step-bg: var(--color-success-soft);
-  --step-border: var(--color-success-border);
-  --step-color: var(--color-success-text);
-  --step-icon: var(--color-success-text);
+  --step-bg: var(--color-bg-surface);
+  --step-border: var(--color-border-default);
+  --step-color: var(--color-text-primary);
+  --step-icon: var(--color-success-solid);
 }
 
 .svc-wb__path-step-icon {
@@ -2702,9 +2701,9 @@ defineExpose({
 }
 
 .svc-wb__preset-card {
-  --preset-bg: var(--color-primary-subtle);
-  --preset-border: var(--color-primary-200);
-  --preset-color: var(--color-primary);
+  --preset-bg: var(--color-bg-subtle);
+  --preset-border: var(--color-border-default);
+  --preset-color: var(--color-text-secondary);
   position: relative;
   display: flex;
   align-items: flex-start;
@@ -2720,7 +2719,6 @@ defineExpose({
   text-align: start;
   cursor: pointer;
   transition:
-    transform var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default);
@@ -2759,19 +2757,20 @@ defineExpose({
 
 .svc-wb__preset-card:hover {
   border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
   box-shadow: var(--shadow-surface-hover);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .svc-wb__preset-card:hover {
-    transform: translateY(-1px);
-  }
 }
 
 .svc-wb__preset-card[aria-pressed="true"] {
   border-color: var(--color-primary);
-  background: var(--color-primary-50);
-  box-shadow: 0 0 0 1px var(--color-primary-200), var(--shadow-sm);
+  background: var(--color-bg-surface);
+  box-shadow: 0 0 0 1px var(--color-primary), var(--shadow-xs);
+}
+
+.svc-wb__preset-card[aria-pressed="true"] .svc-wb__preset-icon-tray {
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
 }
 
 .svc-wb__preset-card:focus-visible {

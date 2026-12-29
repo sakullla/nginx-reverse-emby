@@ -1,7 +1,10 @@
 <template>
   <div
     class="svc-topo"
-    :class="{ 'svc-topo--compact': compact }"
+    :class="{
+      'svc-topo--compact': compact,
+      'svc-topo--parallel': hasParallelCutover
+    }"
     data-testid="service-topology-diagram"
   >
     <div class="svc-topo__flow" role="list" :aria-label="t('serviceCenter.topology.aria')">
@@ -56,12 +59,44 @@
         </span>
       </div>
 
+      <!-- Edge 1: Public Entry -> Entry Node (+ parallel retiring fork Bezier) -->
       <div
         v-if="showPublicEntry"
         class="svc-topo__connector svc-topo__connector--short"
+        :class="{ 'svc-topo__connector--fork': hasParallelCutover }"
         :data-tone="publicEdgeTone"
         aria-hidden="true"
       >
+        <div v-if="!compact" class="svc-topo__svg-wrap">
+          <svg
+            v-if="hasParallelCutover"
+            class="svc-topo__edge-svg svc-topo__edge-svg--fork"
+            viewBox="0 0 48 160"
+            preserveAspectRatio="none"
+            data-testid="topology-svg-edge"
+            data-edge-kind="fork"
+          >
+            <path class="svc-topo__svg-track" d="M 0,80 C 20,80 24,38 45,38" vector-effect="non-scaling-stroke" />
+            <path class="svc-topo__svg-flow" d="M 0,80 C 20,80 24,38 45,38" vector-effect="non-scaling-stroke" />
+            <path class="svc-topo__svg-branch-secondary" d="M 0,80 C 20,80 24,122 45,122" vector-effect="non-scaling-stroke" />
+          </svg>
+          <svg
+            v-else
+            class="svc-topo__edge-svg svc-topo__edge-svg--straight"
+            viewBox="0 0 40 16"
+            preserveAspectRatio="none"
+            data-testid="topology-svg-edge"
+            data-edge-kind="straight"
+          >
+            <path class="svc-topo__svg-track" d="M 0,8 L 36,8" vector-effect="non-scaling-stroke" />
+            <path class="svc-topo__svg-flow" d="M 0,8 L 36,8" vector-effect="non-scaling-stroke" />
+          </svg>
+          <template v-if="hasParallelCutover">
+            <span class="svc-topo__arrow-tip svc-topo__arrow-tip--top"></span>
+            <span class="svc-topo__arrow-tip svc-topo__arrow-tip--bottom svc-topo__arrow-tip--secondary"></span>
+          </template>
+          <span v-else class="svc-topo__arrow-tip svc-topo__arrow-tip--mid"></span>
+        </div>
         <span class="svc-topo__line"></span>
       </div>
 
@@ -108,7 +143,7 @@
             <span class="svc-topo__icon" aria-hidden="true">
               <span class="i-ph-arrows-merge"></span>
             </span>
-            <span class="svc-topo__role">{{ t('serviceCenter.topology.retiringEntry') }}</span>
+            <span class="svc-topo__role" :title="t('serviceCenter.topology.retiringEntry')">{{ t('serviceCenter.topology.retiringEntry') }}</span>
             <span class="svc-topo__proto svc-topo__proto--primary">{{ t('serviceCenter.topology.parallelBadge') }}</span>
           </div>
           <RouterLink class="svc-topo__label svc-topo__node-link" :to="serviceAgentRoute(service, cutoverOldAgentId)">
@@ -120,9 +155,10 @@
         </div>
       </div>
 
-      <!-- Connector: Transport mode & observed RTT capsule -->
+      <!-- Edge 2: Transport mode & observed RTT capsule (with merge Beziers on parallel cutover) -->
       <div
-        class="svc-topo__connector"
+        class="svc-topo__connector svc-topo__connector--transport"
+        :class="{ 'svc-topo__connector--merge': hasParallelCutover }"
         :data-tone="transportConnectorTone"
         role="listitem"
       >
@@ -139,6 +175,32 @@
             >{{ transportInfo.rttMs }} ms</span>
           </span>
         </span>
+        <div v-if="!compact" class="svc-topo__svg-wrap" aria-hidden="true">
+          <svg
+            v-if="hasParallelCutover"
+            class="svc-topo__edge-svg svc-topo__edge-svg--merge"
+            viewBox="0 0 160 160"
+            preserveAspectRatio="none"
+            data-testid="topology-svg-edge"
+            data-edge-kind="merge"
+          >
+            <path class="svc-topo__svg-track" d="M 0,38 C 60,38 96,80 156,80" vector-effect="non-scaling-stroke" />
+            <path class="svc-topo__svg-flow" d="M 0,38 C 60,38 96,80 156,80" vector-effect="non-scaling-stroke" />
+            <path class="svc-topo__svg-branch-secondary" d="M 0,122 C 60,122 96,80 156,80" vector-effect="non-scaling-stroke" />
+          </svg>
+          <svg
+            v-else
+            class="svc-topo__edge-svg svc-topo__edge-svg--straight"
+            viewBox="0 0 140 16"
+            preserveAspectRatio="none"
+            data-testid="topology-svg-edge"
+            data-edge-kind="straight"
+          >
+            <path class="svc-topo__svg-track" d="M 0,8 L 136,8" vector-effect="non-scaling-stroke" />
+            <path class="svc-topo__svg-flow" d="M 0,8 L 136,8" vector-effect="non-scaling-stroke" />
+          </svg>
+          <span class="svc-topo__arrow-tip svc-topo__arrow-tip--mid"></span>
+        </div>
         <span class="svc-topo__line" aria-hidden="true"></span>
       </div>
 
@@ -181,6 +243,19 @@
           :data-tone="backendEdgeTone"
           aria-hidden="true"
         >
+          <div v-if="!compact" class="svc-topo__svg-wrap">
+            <svg
+              class="svc-topo__edge-svg svc-topo__edge-svg--straight"
+              viewBox="0 0 40 16"
+              preserveAspectRatio="none"
+              data-testid="topology-svg-edge"
+              data-edge-kind="straight"
+            >
+              <path class="svc-topo__svg-track" d="M 0,8 L 36,8" vector-effect="non-scaling-stroke" />
+              <path class="svc-topo__svg-flow" d="M 0,8 L 36,8" vector-effect="non-scaling-stroke" />
+            </svg>
+            <span class="svc-topo__arrow-tip svc-topo__arrow-tip--mid"></span>
+          </div>
           <span class="svc-topo__line"></span>
         </div>
       </template>
@@ -214,7 +289,7 @@
               :title="backendHealthLabel(item.state)"
               aria-hidden="true"
             ></span>
-            <code class="svc-topo__backend">{{ item.label }}</code>
+            <code class="svc-topo__backend" :title="item.label">{{ item.label }}</code>
             <span
               v-if="item.state === 'unhealthy'"
               class="svc-topo__backend-flag"
@@ -264,11 +339,10 @@
 </template>
 
 <script setup>
-// Visual interactive forwarding pipeline: Public Entry (domain/port + HTTPS/cert)
-// -> Entry Node (+ parallel retiring entry) -> Transport & RTT capsule ->
-// [Target/Relay Node] -> Backends & health. Healthy applied nodes show a quiet
-// green dot without repeating the "applied" label; abnormal stages highlight
-// directly with contextual fix/diagnostics links.
+// Precision vector forwarding pipeline on an engineering dot-grid canvas:
+// Public Entry -> Entry Node (+ dual-branch Bezier fork/merge for parallel
+// cutover) -> Transport & non-overlapping RTT capsule -> [Target/Relay Node] ->
+// Single-line non-breaking Backends & health.
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { StatusPill } from '../../base'
@@ -388,6 +462,7 @@ const cutoverOldAgentId = computed(() => {
   return fromId === entryAgentId.value ? '' : fromId
 })
 const cutoverOldNodeLabel = computed(() => findAgentName(cutoverOldAgentId.value, props.agents))
+const hasParallelCutover = computed(() => Boolean(cutoverOldNodeLabel.value))
 
 const isCustomRelay = computed(() => pathInfo.value.mode === 'custom' && !serviceNode.value)
 
@@ -463,13 +538,28 @@ function backendHealthLabel(state) {
   min-width: 0;
 }
 
+/* Engineering blueprint dot-grid canvas in full topology mode */
+.svc-topo:not(.svc-topo--compact) {
+  padding: var(--space-4);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-bg-subtle);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--color-text-muted) 22%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 18px 18px;
+  overflow-x: auto;
+}
+
 .svc-topo__flow {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 0;
   font-size: var(--text-sm);
   line-height: 1.45;
-  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 /* Keep single nodes compact and centered even beside a stacked parallel cutover. */
@@ -479,16 +569,16 @@ function backendHealthLabel(state) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--space-2);
-  min-width: 0;
-  flex: 1 1 10.5rem;
+  gap: var(--space-3);
+  min-width: 13.25rem;
+  flex: 1.1 0 13.25rem;
 }
 
 .svc-topo__node {
   --stage-accent: var(--color-primary);
-  --icon-bg: var(--color-primary-subtle);
-  --icon-border: var(--color-primary-200);
-  --icon-color: var(--color-primary);
+  --icon-bg: var(--color-bg-subtle);
+  --icon-border: var(--color-border-default);
+  --icon-color: var(--color-text-secondary);
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -496,7 +586,7 @@ function backendHealthLabel(state) {
   justify-items: start;
   gap: var(--space-1-5);
   min-width: 0;
-  padding: calc(var(--space-3) + 2px) var(--space-2-5) var(--space-3);
+  padding: var(--space-3);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
@@ -508,37 +598,27 @@ function backendHealthLabel(state) {
     box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.svc-topo__node::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
-  background: var(--stage-accent);
-  opacity: 0.85;
-  pointer-events: none;
-}
-
 .svc-topo__node:hover {
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
 }
 
 .svc-topo__flow > .svc-topo__node {
-  flex: 1.05 1 10.5rem;
+  flex: 0.95 0 9.5rem;
+  min-width: 9.5rem;
 }
 
 .svc-topo__flow > .svc-topo__node--entry-public {
-  flex: 1 1 10.5rem;
+  flex: 1 0 10.25rem;
+  min-width: 10.25rem;
 }
 
 .svc-topo__flow > .svc-topo__node--backend {
-  flex: 1.3 1 13.5rem;
+  flex: 1.35 0 14.5rem;
+  min-width: 14.5rem;
 }
 
-/* Stage-specific accent & soft-glow icon badge palette.
+/* Stage-specific restrained neutral instrumentation accents.
    Keep specificity at (0,2,0) so trailing [data-state="danger|warning|info"]
    rules always win over stage/protocol accents on abnormal nodes. */
 .svc-topo__node[data-proto="https"] {
@@ -587,9 +667,9 @@ function backendHealthLabel(state) {
 
 .svc-topo__node[data-stage="backend"] {
   --stage-accent: var(--color-success-solid);
-  --icon-bg: var(--color-success-soft);
-  --icon-border: var(--color-success-border);
-  --icon-color: var(--color-success-text);
+  --icon-bg: var(--color-bg-subtle);
+  --icon-border: var(--color-border-default);
+  --icon-color: var(--color-text-secondary);
 }
 
 .svc-topo__node[data-state="danger"] {
@@ -616,11 +696,13 @@ function backendHealthLabel(state) {
   --icon-border: var(--color-info-border);
   --icon-color: var(--color-info-text);
   border-color: var(--color-info-border);
-  background: var(--color-info-50);
+  background: var(--color-bg-surface);
 }
 
 .svc-topo__node--retiring {
   border-style: dashed;
+  border-color: var(--color-border-strong);
+  background: color-mix(in srgb, var(--color-bg-surface) 92%, var(--color-bg-subtle));
 }
 
 .svc-topo__head {
@@ -635,9 +717,9 @@ function backendHealthLabel(state) {
 .svc-topo__icon {
   display: inline-grid;
   place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--radius-md);
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-sm);
   background: var(--icon-bg);
   border: 1px solid var(--icon-border);
   color: var(--icon-color);
@@ -657,37 +739,33 @@ function backendHealthLabel(state) {
   font-weight: var(--font-semibold);
   line-height: 1.3;
   min-width: 0;
-  overflow-wrap: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .svc-topo__proto {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  height: 1.1875rem;
-  padding: 0 0.375rem;
+  height: 1.125rem;
+  padding: 0 0.3125rem;
   margin-inline-start: auto;
   border-radius: var(--radius-xs);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   font-family: var(--font-mono);
   font-size: 0.625rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.02em;
+  font-weight: var(--font-medium);
+  letter-spacing: 0.015em;
   white-space: nowrap;
   color: var(--color-text-secondary);
 }
 
 .svc-topo__proto--info { color: var(--color-text-secondary); }
 
-.svc-topo__proto--warning {
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
-  color: var(--color-warning-text);
-}
-
 .svc-topo__proto--primary {
-  background: var(--color-primary-50);
+  background: var(--color-primary-subtle);
   border-color: var(--color-primary-200);
   color: var(--color-primary);
 }
@@ -729,12 +807,15 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__entry-host {
+  max-width: 100%;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .svc-topo__cert,
@@ -752,38 +833,36 @@ function backendHealthLabel(state) {
   align-items: center;
   gap: var(--space-1-5);
   font-size: var(--text-xs);
-  color: var(--color-success-text);
+  color: var(--color-text-secondary);
   font-weight: var(--font-medium);
 }
 
 .svc-topo__dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-full);
   flex-shrink: 0;
   background: var(--color-text-muted);
 }
 
-.svc-topo__dot--success {
-  background: var(--color-success-solid);
-  box-shadow: 0 0 0 2.5px var(--color-success-glow);
-}
-.svc-topo__dot--danger {
-  background: var(--color-danger-solid);
-  box-shadow: 0 0 0 2.5px var(--color-danger-glow);
-}
+.svc-topo__dot--success { background: var(--color-success-solid); }
+.svc-topo__dot--danger { background: var(--color-danger-solid); }
 .svc-topo__dot--neutral { background: var(--color-border-strong); }
 
 .svc-topo__retiring-state {
   font-size: var(--text-xs);
-  color: var(--color-warning-text);
+  color: var(--color-text-tertiary);
   font-weight: var(--font-medium);
 }
 
 .svc-topo__label {
+  max-width: 100%;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .svc-topo__node-link {
@@ -809,20 +888,22 @@ function backendHealthLabel(state) {
 
 .svc-topo__backend-item {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--space-1) var(--space-1-5);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 
 .svc-topo__backend {
-  flex: 1 1 0%;
+  flex: 1 1 auto;
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .svc-topo__backend-item[data-health="unhealthy"] .svc-topo__backend {
@@ -831,6 +912,7 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__backend-flag {
+  flex-shrink: 0;
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   color: var(--color-danger-text);
@@ -857,22 +939,38 @@ function backendHealthLabel(state) {
   text-underline-offset: 2px;
 }
 
-/* Connectors & Transport/RTT capsule */
+/* Vector SVG Connectors & non-overlapping Transport/RTT capsule */
 .svc-topo__connector {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: stretch;
   gap: var(--space-1-5);
-  min-width: 5.5rem;
-  --edge-color: color-mix(in srgb, var(--color-success-solid) 62%, var(--color-border-strong));
+  min-width: 8.75rem;
+  --edge-color: color-mix(in srgb, var(--color-success-solid) 70%, var(--color-border-strong));
   --flow-color: var(--color-success-solid);
+  --edge-secondary: var(--color-border-strong);
 }
 
 .svc-topo__connector--short {
-  flex: 0 0 1.75rem;
-  min-width: 1.5rem;
+  flex: 0 0 2rem;
+  min-width: 1.75rem;
+}
+
+.svc-topo__connector--fork {
+  flex: 0 0 2.5rem;
+  min-width: 2.5rem;
+  align-self: stretch;
+  gap: 0;
+}
+
+.svc-topo__connector--merge {
+  min-width: 9.25rem;
+  align-self: stretch;
+  justify-content: flex-start;
+  gap: 0;
 }
 
 .svc-topo__connector[data-tone="primary"] {
@@ -883,8 +981,21 @@ function backendHealthLabel(state) {
 .svc-topo__connector[data-tone="danger"] { --edge-color: var(--color-danger-solid); }
 
 .svc-topo__connector-tag {
+  position: relative;
+  z-index: 2;
   display: flex;
   justify-content: center;
+  padding-inline: var(--space-1);
+}
+
+/* In dual-branch merge mode, anchor the transport/RTT capsule in the clear
+   upper-right zone above the descending top Bezier curve so it never collides. */
+.svc-topo__connector--merge .svc-topo__connector-tag {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  right: 0;
+  pointer-events: auto;
 }
 
 .svc-topo__connector-pill {
@@ -893,7 +1004,7 @@ function backendHealthLabel(state) {
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  padding: 0.1875rem 0.5625rem;
+  padding: 0.1875rem 0.5rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
@@ -909,7 +1020,7 @@ function backendHealthLabel(state) {
 
 .svc-topo__connector[data-tone="primary"] .svc-topo__connector-pill {
   border-color: var(--color-primary-200);
-  background: var(--color-primary-50);
+  background: var(--color-bg-surface);
   color: var(--color-primary);
 }
 
@@ -941,15 +1052,85 @@ function backendHealthLabel(state) {
   opacity: 0.65;
 }
 
-.svc-topo__rtt[data-tone="ok"] {
-  color: var(--color-success-text);
+.svc-topo__rtt[data-tone="ok"] { color: var(--color-success-text); }
+.svc-topo__rtt[data-tone="warning"] { color: var(--color-warning-text); }
+
+/* SVG vector edge wrapper (desktop horizontal layout) */
+.svc-topo__svg-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 16px;
 }
 
-.svc-topo__rtt[data-tone="warning"] {
-  color: var(--color-warning-text);
+.svc-topo__connector--fork .svc-topo__svg-wrap,
+.svc-topo__connector--merge .svc-topo__svg-wrap {
+  height: 100%;
+  min-height: 8.5rem;
 }
 
+.svc-topo__edge-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.svc-topo__svg-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--edge-color) 42%, transparent);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.svc-topo__svg-flow {
+  fill: none;
+  stroke: var(--flow-color);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 5 9;
+  animation: svc-topo-svg-dash 1.6s linear infinite;
+}
+
+.svc-topo__connector[data-tone="warning"] .svc-topo__svg-track,
+.svc-topo__connector[data-tone="danger"] .svc-topo__svg-track {
+  stroke: var(--edge-color);
+  stroke-dasharray: 5 4;
+}
+
+.svc-topo__connector[data-tone="warning"] .svc-topo__svg-flow,
+.svc-topo__connector[data-tone="danger"] .svc-topo__svg-flow {
+  display: none;
+}
+
+.svc-topo__svg-branch-secondary {
+  fill: none;
+  stroke: var(--edge-secondary);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  stroke-linecap: round;
+}
+
+/* Non-distorting vector chevron tips positioned at exact branch endpoints */
+.svc-topo__arrow-tip {
+  position: absolute;
+  right: 2px;
+  width: 0.4rem;
+  height: 0.4rem;
+  border: solid var(--edge-color);
+  border-width: 1.75px 1.75px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.svc-topo__arrow-tip--mid { top: 50%; }
+.svc-topo__arrow-tip--top { top: 23.75%; }
+.svc-topo__arrow-tip--bottom { top: 76.25%; }
+.svc-topo__arrow-tip--secondary { border-color: var(--edge-secondary); }
+
+/* Fallback hairline connector (shown on narrow vertical & compact modes) */
 .svc-topo__line {
+  display: none;
   position: relative;
   height: 2px;
   border-radius: var(--radius-full);
@@ -965,6 +1146,11 @@ function backendHealthLabel(state) {
   background-size: 42% 100%;
   background-repeat: no-repeat;
   animation: svc-topo-flow-x 2.4s linear infinite;
+}
+
+@keyframes svc-topo-svg-dash {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
 }
 
 @keyframes svc-topo-flow-x {
@@ -994,8 +1180,11 @@ function backendHealthLabel(state) {
   transform: translateY(-50%) rotate(45deg);
 }
 
-/* Vertical stacked pipeline on narrow containers or compact drawer mode */
-@container topology (max-width: 54rem) {
+/* Vertical stacked pipeline on narrow containers (tablets/phones) */
+@container topology (max-width: 56rem) {
+  .svc-topo:not(.svc-topo--compact) {
+    padding: var(--space-3);
+  }
   .svc-topo__flow,
   .svc-topo__flow:has(.svc-topo__node--retiring) {
     flex-direction: column;
@@ -1005,11 +1194,16 @@ function backendHealthLabel(state) {
   .svc-topo__flow > .svc-topo__group,
   .svc-topo__flow > .svc-topo__node {
     flex: none;
+    min-width: 0;
     max-width: none;
   }
+  .svc-topo__svg-wrap { display: none; }
   .svc-topo__connector,
-  .svc-topo__connector--short {
+  .svc-topo__connector--short,
+  .svc-topo__connector--fork,
+  .svc-topo__connector--merge {
     flex: none;
+    align-self: stretch;
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
@@ -1017,8 +1211,16 @@ function backendHealthLabel(state) {
     min-width: 0;
     padding-inline-start: var(--space-4);
   }
-  .svc-topo__connector-tag { order: 2; justify-content: flex-start; }
+  .svc-topo__connector--merge .svc-topo__connector-tag {
+    position: static;
+  }
+  .svc-topo__connector-tag {
+    order: 2;
+    justify-content: flex-start;
+    padding-inline: 0;
+  }
   .svc-topo__line {
+    display: block;
     order: 1;
     width: 2px;
     height: 1.375rem;
@@ -1039,10 +1241,11 @@ function backendHealthLabel(state) {
     bottom: 0;
     transform: translateX(50%) rotate(135deg);
   }
+  .svc-topo__backend-item { flex-wrap: wrap; }
 }
 
-/* Compact mode (used inside Quick Inspect Drawer): vertical, hairline-clean,
-   zero nested boxes inside overlays. */
+/* Compact mode (used inside Quick Inspect Drawer/Panel): vertical,
+   hairline-clean, zero nested boxes inside overlays. */
 .svc-topo--compact .svc-topo__flow,
 .svc-topo--compact .svc-topo__flow:has(.svc-topo__node--retiring) {
   flex-direction: column;
@@ -1053,6 +1256,7 @@ function backendHealthLabel(state) {
 .svc-topo--compact .svc-topo__group,
 .svc-topo--compact .svc-topo__node {
   flex: none;
+  min-width: 0;
   max-width: none;
 }
 
@@ -1065,8 +1269,8 @@ function backendHealthLabel(state) {
   box-shadow: none;
 }
 
-.svc-topo--compact .svc-topo__node::before,
-.svc-topo--compact .svc-topo__line::before {
+.svc-topo--compact .svc-topo__line::before,
+.svc-topo--compact .svc-topo__svg-wrap {
   display: none;
 }
 
@@ -1079,16 +1283,28 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo--compact .svc-topo__connector,
-.svc-topo--compact .svc-topo__connector--short {
+.svc-topo--compact .svc-topo__connector--short,
+.svc-topo--compact .svc-topo__connector--fork,
+.svc-topo--compact .svc-topo__connector--merge {
   flex: none;
+  align-self: stretch;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
   gap: var(--space-2);
+  min-width: 0;
   padding-inline-start: 0.5rem;
 }
 
-.svc-topo--compact .svc-topo__connector-tag { order: 2; }
+.svc-topo--compact .svc-topo__connector--merge .svc-topo__connector-tag {
+  position: static;
+}
+
+.svc-topo--compact .svc-topo__connector-tag {
+  order: 2;
+  padding-inline: 0;
+}
+
 .svc-topo--compact .svc-topo__connector .svc-topo__connector-pill,
 .svc-topo--compact .svc-topo__connector[data-tone] .svc-topo__connector-pill {
   padding: 0;
@@ -1100,6 +1316,7 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo--compact .svc-topo__line {
+  display: block;
   order: 1;
   width: 1.5px;
   height: 1.125rem;
@@ -1118,7 +1335,13 @@ function backendHealthLabel(state) {
   transform: translateX(50%) rotate(135deg);
 }
 
+.svc-topo--compact .svc-topo__backend-item { flex-wrap: wrap; }
+
 @media (prefers-reduced-motion: reduce) {
+  .svc-topo__svg-flow {
+    animation: none;
+    display: none;
+  }
   .svc-topo__connector:not([data-tone="warning"], [data-tone="danger"]) .svc-topo__line::before {
     animation: none;
     display: none;

@@ -72,26 +72,20 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  height: 1.1875rem;
-  padding: 0 0.375rem;
+  height: 1.125rem;
+  padding: 0 0.3125rem;
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.015em;
+  font-weight: var(--font-medium);
+  letter-spacing: 0.01em;
   line-height: 1;
   color: var(--color-text-secondary);
 }
 
-.entry-address__mode--warning {
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
-  color: var(--color-warning-text);
-}
-
-/* Unified Design System v7 protocol semantic palette */
+/* Design System v8 restrained neutral monospace protocol micro-tags */
 .entry-address__mode--https {
   background: var(--color-proto-https-bg);
   border-color: var(--color-proto-https-border);
@@ -196,7 +190,7 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   margin-inline-start: auto;
 }
 
-@container svc-list (max-width: 42rem) {
+@container svc-list (max-width: 38rem) {
   .entry-address {
     font-size: var(--text-xs);
     gap: var(--space-1-5);

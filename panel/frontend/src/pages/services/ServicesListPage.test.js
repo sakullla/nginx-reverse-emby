@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -1790,6 +1792,8 @@ describe('ServicesListPage', () => {
     await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
     await settle()
     expect(document.body.querySelector('[data-testid="service-quick-inspect-drawer"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="quick-inspect-live-summary"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="quick-inspect-logs"]')?.textContent).toContain('Access Logs')
     expect(document.body.textContent).toContain('Open Full Details')
     expect(collectLeakedChinese(document.body)).toEqual([])
     document.body.querySelector('[data-testid="quick-inspect-close"]').click()
@@ -1817,5 +1821,75 @@ describe('ServicesListPage', () => {
     await settle()
     expect(emptyWrapper.get('[data-testid="services-example-web"]').text()).toContain('Web Service')
     expect(collectLeakedChinese(emptyWrapper.element)).toEqual([])
+  })
+
+  it('supports desktop docked contextual inspector with seamless row-to-row switching, live summary, logs link and Escape close', async () => {
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: query.includes('1200px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }))
+    try {
+      const wrapper = mountPage()
+      await settle()
+
+      // Default collapsed so full-width list density stays intact
+      expect(wrapper.find('.services-list-page__workspace--inspecting').exists()).toBe(false)
+      expect(wrapper.find('.quick-inspect-dock').exists()).toBe(false)
+
+      // Open docked inspector from row 1 inspect button
+      await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+      await settle()
+
+      expect(mocks.routerPush).not.toHaveBeenCalled()
+      expect(wrapper.find('.services-list-page__workspace--inspecting').exists()).toBe(true)
+      const dock = wrapper.get('.quick-inspect-dock[data-testid="service-quick-inspect-drawer"]')
+      expect(dock.text()).toContain('Emby Cinema')
+      expect(dock.find('[data-testid="quick-inspect-live-summary"]').exists()).toBe(true)
+      expect(wrapper.get('[data-testid="service-row-1"]').classes()).toContain('svc-row--inspected')
+
+      // While inspecting on desktop, clicking another row switches inspector in-place without navigating away
+      await wrapper.get('[data-testid="service-row-2"] [data-testid="service-row-status"]').trigger('click')
+      await settle()
+      expect(mocks.routerPush).not.toHaveBeenCalled()
+      expect(dock.text()).toContain('Minecraft Server')
+      expect(wrapper.get('[data-testid="service-row-2"]').classes()).toContain('svc-row--inspected')
+      expect(wrapper.get('[data-testid="service-row-1"]').classes()).not.toContain('svc-row--inspected')
+
+      // Clicking "View Access Logs" navigates to /logs?service_id=2 and closes inspector
+      await dock.get('[data-testid="quick-inspect-logs"]').trigger('click')
+      await settle()
+      expect(mocks.routerPush).toHaveBeenCalledWith({ path: '/logs', query: { service_id: '2' } })
+      expect(wrapper.find('.quick-inspect-dock').exists()).toBe(false)
+
+      // Re-open and close with Escape key
+      await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+      await settle()
+      expect(wrapper.find('.quick-inspect-dock').exists()).toBe(true)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await nextTick()
+      expect(wrapper.find('.quick-inspect-dock').exists()).toBe(false)
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
+
+  it('enforces precision v8 list/card styling invariants: non-wrapping traffic numbers and no pastel card top stripes', () => {
+    const rowCss = readFileSync(
+      resolve(import.meta.dirname, '../../components/service/list/ServiceListRow.vue'),
+      'utf8'
+    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
+    const rowTrafficBtn = rowCss.match(/\.svc-row__traffic-btn\s*\{([^}]*)\}/)?.[1] || ''
+    expect(rowTrafficBtn).toMatch(/white-space:\s*nowrap/)
+
+    const cardCss = readFileSync(
+      resolve(import.meta.dirname, '../../components/service/list/ServiceCard.vue'),
+      'utf8'
+    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
+    expect(cardCss).not.toContain('.svc-card::before')
+    const cardValue = cardCss.match(/\.svc-card__value\s*\{([^}]*)\}/)?.[1] || ''
+    expect(cardValue).toMatch(/white-space:\s*nowrap/)
   })
 })

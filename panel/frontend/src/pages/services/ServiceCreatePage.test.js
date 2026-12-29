@@ -1025,6 +1025,10 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(checkRule).not.toContain('background: var(--color-primary)')
     const titleRule = wbCss.match(/\.svc-wb__preset-title\s*\{([^}]*)\}/)?.[1] || ''
     expect(titleRule).toMatch(/padding-(?:inline-end|right):\s*1\.(?:375|4|5)rem/)
+    // Live path summary uses clean neutral surface without pastel gradients
+    const pathSummaryRule = wbCss.match(/\.svc-wb__path-summary\s*\{([^}]*)\}/)?.[1] || ''
+    expect(pathSummaryRule).toContain('background: var(--color-bg-subtle)')
+    expect(pathSummaryRule).not.toContain('linear-gradient')
   })
 })
 

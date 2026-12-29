@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -1793,5 +1795,15 @@ describe('ServiceDetailPage', () => {
     expect(backendNode.text()).toContain('HTTP 502')
     expect(backendNode.find('[data-testid="topology-action-diagnose"]').exists()).toBe(true)
     expect(backendNode.find('[data-testid="topology-action-logs"]').exists()).toBe(true)
+  })
+
+  it('removes pastel diagonal gradient washes from ServiceHealthStrip in v8 precision mode', () => {
+    const stripCss = readFileSync(
+      resolve(import.meta.dirname, '../../components/service/detail/ServiceHealthStrip.vue'),
+      'utf8'
+    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
+    const stripRule = stripCss.match(/\.svc-strip\s*\{([^}]*)\}/)?.[1] || ''
+    expect(stripRule).toContain('background: var(--color-bg-surface)')
+    expect(stripRule).not.toContain('linear-gradient')
   })
 })

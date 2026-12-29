@@ -291,4 +291,63 @@ describe('ServiceTopologyDiagram', () => {
     expect(certWarnNode.attributes('data-proto')).toBe('https')
     expect(certWarnNode.attributes('data-state')).toBe('warning')
   })
+
+  it('renders engineering dot-grid canvas, true SVG Bezier fork/merge edges for parallel cutover, and prevents backend IP:port line wrapping', () => {
+    const sfcPath = resolve(import.meta.dirname, 'ServiceTopologyDiagram.vue')
+    const source = readFileSync(sfcPath, 'utf8')
+    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+    expect(styleMatch).not.toBeNull()
+    const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
+
+    // Engineering dot-grid canvas in non-compact mode
+    expect(css).toMatch(/\.svc-topo:not\(\.svc-topo--compact\)\s*\{[^}]*radial-gradient/)
+
+    // Non-breaking backend IP:port and role header (prevents :8096 orphan wrap & squeezed parallel label)
+    const backendRule = css.match(/\.svc-topo__backend\s*\{([^}]*)\}/)?.[1] || ''
+    expect(backendRule).toMatch(/white-space:\s*nowrap/)
+    expect(backendRule).not.toMatch(/overflow-wrap:\s*anywhere/)
+    const roleRule = css.match(/\.svc-topo__role\s*\{([^}]*)\}/)?.[1] || ''
+    expect(roleRule).toMatch(/white-space:\s*nowrap/)
+
+    // Reduced motion stops SVG flow dash animation too
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.svc-topo__svg-flow[\s\S]*animation:\s*none/)
+
+    // Single-entry direct service renders straight SVG vector edges
+    const directWrapper = mountDiagram({
+      id: 31,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      entry: { frontend_url: 'https://emby.example.com' },
+      backends: [{ url: 'http://192.168.10.24:8096' }],
+      routing: { path_mode: 'direct' },
+      path: { mode: 'direct', determined: true },
+      nodes: [{ agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true }]
+    })
+    const directEdges = directWrapper.findAll('[data-testid="topology-svg-edge"]')
+    expect(directEdges.length).toBeGreaterThanOrEqual(2)
+    expect(directEdges.every((el) => el.attributes('data-edge-kind') === 'straight')).toBe(true)
+
+    // Parallel cutover with relay renders fork & merge SVG cubic Bezier paths with secondary retiring branch
+    const parallelWrapper = mountDiagram({
+      id: 32,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'local',
+      entry: { frontend_url: 'https://jf.example.com' },
+      backends: [{ url: 'http://192.168.10.24:8096' }],
+      routing: { path_mode: 'relay', relay_layers: [[10]] },
+      path: { mode: 'relay', transport_mode: 'tls_tcp', determined: true, observed_rtt_ms: 185 },
+      cutover: { mode: 'parallel', from_agent_id: 'local', old_entry_serving: true },
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'pending', online: true },
+        { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+      ]
+    })
+    expect(parallelWrapper.get('[data-testid="service-topology-diagram"]').classes()).toContain('svc-topo--parallel')
+    const forkSvg = parallelWrapper.get('[data-testid="topology-svg-edge"][data-edge-kind="fork"]')
+    const mergeSvg = parallelWrapper.get('[data-testid="topology-svg-edge"][data-edge-kind="merge"]')
+    expect(forkSvg.find('.svc-topo__svg-branch-secondary').exists()).toBe(true)
+    expect(mergeSvg.find('.svc-topo__svg-branch-secondary').exists()).toBe(true)
+    expect(parallelWrapper.get('.svc-topo__backend').attributes('title')).toBe('http://192.168.10.24:8096')
+  })
 })
