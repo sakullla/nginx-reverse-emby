@@ -1,0 +1,141 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import ServiceTopologyDiagram from './ServiceTopologyDiagram.vue'
+import { setLocale } from '../../../i18n'
+
+vi.mock('vue-router', () => ({
+  RouterLink: {
+    props: ['to'],
+    template: '<a :href="typeof to === \'string\' ? to : (to?.path || \'\')"><slot /></a>'
+  }
+}))
+
+const agents = [
+  { id: 'edge-1', name: 'Edge HK', status: 'online' },
+  { id: 'local', name: 'Local Master', status: 'online' }
+]
+
+const mounted = []
+
+function mountDiagram(service, { compact = false } = {}) {
+  const wrapper = mount(ServiceTopologyDiagram, {
+    props: { service, agents, compact }
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+function selectorSpecificity(selector) {
+  // Count class + attribute selectors (ignoring element/pseudo selectors since
+  // all topology rules are class/attribute based).
+  const classes = (selector.match(/\.[a-zA-Z0-9_-]+/g) || []).length
+  const attrs = (selector.match(/\[[^\]]+\]/g) || []).length
+  return classes + attrs
+}
+
+beforeEach(() => {
+  setLocale('zh-CN', { persist: false })
+})
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+  setLocale('zh-CN', { persist: false })
+})
+
+describe('ServiceTopologyDiagram', () => {
+  it.each([
+    [
+      'primary (relay)',
+      {
+        id: 1,
+        kind: 'web',
+        entry_agent_id: 'edge-1',
+        service_agent_id: 'local',
+        entry: { frontend_url: 'https://emby.example.com' },
+        backends: [{ url: 'http://127.0.0.1:8096' }],
+        routing: { path_mode: 'relay', relay_layers: [[10]] },
+        path: { mode: 'relay', transport_mode: 'tls_tcp', determined: true, observed_rtt_ms: 42 },
+        nodes: [
+          { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true },
+          { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+        ]
+      },
+      'primary'
+    ],
+    [
+      'warning (high RTT / undetermined)',
+      {
+        id: 2,
+        kind: 'web',
+        entry_agent_id: 'edge-1',
+        service_agent_id: 'local',
+        entry: { frontend_url: 'https://slow.example.com' },
+        backends: [{ url: 'http://127.0.0.1:8096' }],
+        routing: { path_mode: 'relay', relay_layers: [[10]] },
+        path: { mode: 'relay', transport_mode: 'quic', determined: true, observed_rtt_ms: 210 },
+        nodes: [
+          { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true },
+          { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+        ]
+      },
+      'warning'
+    ],
+    [
+      'danger (offline entry node)',
+      {
+        id: 3,
+        kind: 'web',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://down.example.com' },
+        backends: [{ url: 'http://127.0.0.1:8096' }],
+        routing: { path_mode: 'direct' },
+        path: { mode: 'direct', determined: true },
+        nodes: [
+          { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'offline', online: false }
+        ]
+      },
+      'danger'
+    ]
+  ])('renders compact mode with expected %s connector tone without nested overlay actions', (_, service, expectedTone) => {
+    const wrapper = mountDiagram(service, { compact: true })
+    expect(wrapper.get('[data-testid="service-topology-diagram"]').classes()).toContain('svc-topo--compact')
+    const transportConnector = wrapper.findAll('.svc-topo__connector').find((el) => el.find('.svc-topo__connector-pill').exists())
+    expect(transportConnector).toBeDefined()
+    expect(transportConnector.attributes('data-tone')).toBe(expectedTone)
+    expect(wrapper.find('[data-testid="topology-action-diagnose"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="topology-action-cert"]').exists()).toBe(false)
+  })
+
+  it('ensures compact mode strips connector-pill and node fills/borders with higher specificity than all data-tone/data-state rules', () => {
+    const sfcPath = resolve(import.meta.dirname, 'ServiceTopologyDiagram.vue')
+    const source = readFileSync(sfcPath, 'utf8')
+    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+    expect(styleMatch).not.toBeNull()
+    const css = styleMatch[1]
+
+    const tonedPillSelectors = [...css.matchAll(/([^{}]*\.svc-topo__connector\[data-tone="[^"]+"\]\s*\.svc-topo__connector-pill)\s*\{([^}]*)\}/g)]
+    expect(tonedPillSelectors.length).toBeGreaterThanOrEqual(3)
+    const maxTonedPillSpec = Math.max(...tonedPillSelectors.map((m) => selectorSpecificity(m[1])))
+
+    const compactPillMatch = css.match(/([^{}]*\.svc-topo--compact[^{}]*\.svc-topo__connector\[data-tone\][^{}]*\.svc-topo__connector-pill)\s*\{([^}]*)\}/)
+    expect(compactPillMatch).not.toBeNull()
+    const compactPillSelectors = compactPillMatch[1].split(',').map((s) => s.trim())
+    const compactToneSelector = compactPillSelectors.find((s) => s.includes('[data-tone]'))
+    expect(selectorSpecificity(compactToneSelector)).toBeGreaterThan(maxTonedPillSpec)
+    expect(compactPillMatch[2]).toMatch(/background:\s*transparent/)
+    expect(compactPillMatch[2]).toMatch(/border:\s*0/)
+    // Must preserve semantic tone text color
+    expect(compactPillMatch[2]).not.toMatch(/(?:^|[;\s])color\s*:/)
+
+    // Node compact override must also beat [data-state="..."]
+    const compactNodeMatch = css.match(/([^{}]*\.svc-topo--compact[^{}]*\.svc-topo__node\[data-state\])\s*\{([^}]*)\}/)
+    expect(compactNodeMatch).not.toBeNull()
+    const compactNodeSelectors = compactNodeMatch[1].split(',').map((s) => s.trim())
+    const compactStateSelector = compactNodeSelectors.find((s) => s.includes('[data-state]'))
+    expect(selectorSpecificity(compactStateSelector)).toBeGreaterThan(selectorSpecificity('.svc-topo__node[data-state="danger"]'))
+    expect(compactNodeMatch[2]).toMatch(/background:\s*transparent/)
+    expect(compactNodeMatch[2]).toMatch(/border:\s*0/)
+  })
+})

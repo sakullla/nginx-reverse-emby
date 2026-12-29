@@ -231,11 +231,22 @@ const serviceQuery = useService(activeId, {
   enabled: computed(() => props.modelValue && Boolean(activeId.value))
 })
 
+const matchingInitialService = computed(() => (
+  props.initialService && String(props.initialService.id) === activeId.value
+    ? props.initialService
+    : null
+))
+
 const resolvedService = computed(() => {
   const fetched = serviceQuery.data?.value
-  if (fetched && String(fetched.id) === activeId.value) return fetched
-  if (props.initialService && String(props.initialService.id) === activeId.value) return props.initialService
-  return fetched || props.initialService || null
+  const initial = matchingInitialService.value
+  if (fetched && String(fetched.id) === activeId.value) {
+    if (fetched.traffic == null && initial?.traffic != null) {
+      return { ...fetched, traffic: initial.traffic }
+    }
+    return fetched
+  }
+  return initial || fetched || null
 })
 
 const nodeLookup = useAgentLookup(
@@ -280,7 +291,10 @@ const openHref = computed(() => (
     : ''
 ))
 
-const traffic = computed(() => serviceCycleTraffic(resolvedService.value || {}))
+const traffic = computed(() => (
+  serviceCycleTraffic(resolvedService.value || {})
+  || serviceCycleTraffic(matchingInitialService.value || {})
+))
 const canDiagnose = computed(() => serviceCanDiagnose(resolvedService.value))
 const canRetry = computed(() => serviceCanRetry(resolvedService.value))
 const tags = computed(() => (

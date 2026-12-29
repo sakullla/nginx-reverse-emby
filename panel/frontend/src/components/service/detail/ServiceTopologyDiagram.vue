@@ -875,7 +875,8 @@ function backendHealthLabel(state) {
   max-width: none;
 }
 
-.svc-topo--compact .svc-topo__node {
+.svc-topo--compact .svc-topo__node,
+.svc-topo--compact .svc-topo__node[data-state] {
   padding: var(--space-2) 0;
   border: 0;
   border-radius: 0;
@@ -883,7 +884,8 @@ function backendHealthLabel(state) {
   box-shadow: none;
 }
 
-.svc-topo--compact .svc-topo__icon {
+.svc-topo--compact .svc-topo__icon,
+.svc-topo--compact .svc-topo__node[data-state] .svc-topo__icon {
   background: transparent;
   border: 0;
   width: 1.125rem;
@@ -901,9 +903,11 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo--compact .svc-topo__connector-tag { order: 2; }
-.svc-topo--compact .svc-topo__connector-pill {
+.svc-topo--compact .svc-topo__connector .svc-topo__connector-pill,
+.svc-topo--compact .svc-topo__connector[data-tone] .svc-topo__connector-pill {
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   font-size: var(--text-xs);
 }
@@ -913,6 +917,11 @@ function backendHealthLabel(state) {
   width: 1.5px;
   height: 1.125rem;
   flex-shrink: 0;
+}
+
+.svc-topo--compact .svc-topo__connector[data-tone="warning"] .svc-topo__line,
+.svc-topo--compact .svc-topo__connector[data-tone="danger"] .svc-topo__line {
+  background: repeating-linear-gradient(180deg, var(--edge-color) 0 4px, transparent 4px 7px);
 }
 
 .svc-topo--compact .svc-topo__line::after {

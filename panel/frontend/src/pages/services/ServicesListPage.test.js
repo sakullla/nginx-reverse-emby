@@ -271,7 +271,13 @@ beforeEach(() => {
       facets: sampleFacets
     }
   })
-  mocks.fetchService.mockResolvedValue(sampleServices[0])
+  // Match the real Go backend & devMocks contract: GET /services/{id} returns a
+  // ServiceView without the list-only `traffic` field.
+  mocks.fetchService.mockImplementation(async (id) => {
+    const found = sampleServices.find((item) => String(item.id) === String(id)) || sampleServices[0]
+    const { traffic: _listOnlyTraffic, ...serviceView } = found
+    return serviceView
+  })
   mocks.previewService.mockResolvedValue({ valid: true, errors: [], plan: { path: { mode: 'direct' } } })
   mocks.createService.mockResolvedValue({ service: { ...sampleServices[0], id: 42 } })
   mocks.updateService.mockResolvedValue({ service: sampleServices[0] })
@@ -1626,6 +1632,50 @@ describe('ServicesListPage', () => {
     document.body.querySelector('[data-testid="quick-inspect-close"]').click()
     await settle()
     expect(route.query).toEqual({ kind: 'web', q: 'emby' })
+  })
+
+  it('preserves list cycle traffic in ServiceQuickInspectDrawer after GET /services/{id} returns a ServiceView without traffic and avoids leaking traffic across services', async () => {
+    mocks.fetchService.mockImplementation(async (id) => {
+      const found = sampleServices.find((item) => String(item.id) === String(id)) || sampleServices[0]
+      const { traffic: _listOnlyTraffic, ...serviceView } = found
+      return { ...serviceView, revision: 9 }
+    })
+    const wrapper = mountPage()
+    await settle()
+
+    // Service 1 carries cycle traffic on the list item; detail response omits `traffic`
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+
+    expect(mocks.fetchService).toHaveBeenCalledWith('1')
+    const drawer = document.body.querySelector('[data-testid="service-quick-inspect-drawer"]')
+    expect(drawer).not.toBeNull()
+    // Detail query has resolved (revision updated from fetched ServiceView)
+    expect(drawer.textContent).toContain('r9')
+    // Cycle traffic and its jump button remain intact
+    const trafficBtn = drawer.querySelector('[data-testid="quick-inspect-traffic"]')
+    expect(trafficBtn).not.toBeNull()
+    expect(trafficBtn.textContent.trim()).toBe('3.00 KiB')
+
+    trafficBtn.click()
+    await settle()
+    expect(mocks.routerPush).toHaveBeenCalledWith({
+      name: 'service-detail',
+      params: { id: '1' },
+      query: { tab: 'activity' }
+    })
+
+    // Opening service 2 (no traffic in list) must not inherit service 1's traffic
+    mocks.routerPush.mockClear()
+    await wrapper.get('[data-testid="service-row-2"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+
+    expect(mocks.fetchService).toHaveBeenCalledWith('2')
+    const drawer2 = document.body.querySelector('[data-testid="service-quick-inspect-drawer"]')
+    expect(drawer2).not.toBeNull()
+    expect(drawer2.textContent).toContain('Minecraft Server')
+    expect(drawer2.querySelector('[data-testid="quick-inspect-traffic"]')).toBeNull()
+    expect(drawer2.textContent).toContain('无数据')
   })
 
   it('renders in en-US with zero leaked Chinese across rows, filters, views, cards, drawer, delete modal and starters', async () => {
