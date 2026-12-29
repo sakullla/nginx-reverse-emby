@@ -176,6 +176,7 @@ export default {
       title: '热点与关注服务',
       viewAll: '全部服务',
       diagnose: '诊断',
+      statusAttention: '异常',
       loading: '正在加载服务速览',
       errorTitle: '服务速览加载失败',
       errorFallback: '请稍后重试',

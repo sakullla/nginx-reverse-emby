@@ -84,7 +84,10 @@ const fetchTrafficAggregate = vi.fn(async () => ({
   ok: true,
   agents: [{ agent_id: 'a1', name: 'edge-1', used_bytes: 1024 }, { agent_id: 'a2', name: 'edge-2', used_bytes: 2048 }]
 }))
-const fetchServicesPage = vi.fn(async () => ({ items: servicesState.list, total: servicesState.list.length, page: 1, page_size: 20 }))
+const fetchServicesPage = vi.fn(async () => {
+  if (servicesState.isError) throw servicesState.error || new Error('services api down')
+  return { items: servicesState.list, total: servicesState.list.length, page: 1, page_size: 20 }
+})
 
 vi.mock('../hooks/useAttention', () => ({
   useAttention: () => ({
@@ -165,6 +168,8 @@ beforeEach(() => {
     { id: 1, kind: 'web', name: 'Emby', entry: { frontend_url: 'https://emby.example.com' } }
   ]
   servicesState.isLoading = false
+  servicesState.isError = false
+  servicesState.error = null
 })
 
 afterEach(() => {
@@ -327,6 +332,24 @@ describe('DashboardPage health overview', () => {
     expect(attentionState.refetch).toHaveBeenCalledTimes(1)
     // The node list still names offline nodes while the summary is down.
     expect(withAttErr.get('[data-testid="attention-offline"]').text()).toContain('edge-2')
+    // Hot services falls back independently to page_size=5 instead of flashing an empty state.
+    expect(withAttErr.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
+    expect(withAttErr.findAll('[data-testid="hot-service-row"]')).toHaveLength(1)
+    expect(withAttErr.get('[data-testid="dashboard-hot-services"]').text()).toContain('Emby')
+
+    // When both /dashboard/attention and /services fail, show a retryable error state (never empty).
+    servicesState.isError = true
+    servicesState.error = new Error('services unavailable')
+    const withBothErr = await mountPage()
+    expect(withBothErr.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
+    const hotErr = withBothErr.get('[data-testid="hot-services-error"]')
+    expect(hotErr.text()).toContain('services unavailable')
+    const servicesBefore = fetchServicesPage.mock.calls.length
+    await hotErr.get('button').trigger('click')
+    await flushPromises()
+    expect(fetchServicesPage.mock.calls.length).toBeGreaterThan(servicesBefore)
+    servicesState.isError = false
+    servicesState.error = null
 
     attentionState.error = false
     setAttention(issuesAttention)
@@ -345,6 +368,23 @@ describe('DashboardPage health overview', () => {
     await errorState.get('button').trigger('click')
     await flushPromises()
     expect(fetchAgentsPage.mock.calls.length).toBeGreaterThan(before)
+  })
+
+  it('shows a skeleton instead of an empty state on hot services while /dashboard/attention is still loading', async () => {
+    attentionState.error = false
+    setAttention(undefined)
+    const wrapper = await mountPage()
+    const hotCard = wrapper.get('[data-testid="dashboard-hot-services"]')
+    expect(hotCard.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
+    expect(hotCard.find('.skeleton-list').exists()).toBe(true)
+    expect(fetchServicesPage).not.toHaveBeenCalled()
+
+    attentionState.ref.value = issuesAttention
+    await flushPromises()
+    expect(fetchServicesPage).toHaveBeenCalledTimes(1)
+    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 5, sort: '-traffic' })
+    expect(hotCard.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
+    expect(hotCard.findAll('[data-testid="hot-service-row"]').length).toBeGreaterThan(0)
   })
 })
 

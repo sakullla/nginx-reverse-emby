@@ -176,6 +176,7 @@ export default {
       title: 'Active & Hot Services',
       viewAll: 'All services',
       diagnose: 'Diagnose',
+      statusAttention: 'Needs attention',
       loading: 'Loading service overview',
       errorTitle: 'Failed to load services',
       errorFallback: 'Please try again later',

@@ -56,7 +56,7 @@
         </div>
 
         <div class="hot-services__aside">
-          <StatusPill :status="row.status" size="sm" />
+          <StatusPill :status="row.pillStatus" :label="row.statusLabel" size="sm" />
           <span v-if="showTraffic && row.trafficLabel" class="hot-services__traffic tabular-nums">
             {{ row.trafficLabel }}
           </span>
@@ -127,6 +127,15 @@ const attentionIdSet = computed(() => {
   return set
 })
 
+function hasEntryInfo(service = {}) {
+  const entry = service?.entry
+  if (!entry || typeof entry !== 'object') return false
+  if (service.kind === 'port') {
+    return Number(entry.listen_port) > 0 || Boolean(String(entry.protocol || '').trim())
+  }
+  return Boolean(String(entry.frontend_url || '').trim())
+}
+
 const rows = computed(() => {
   const byId = new Map()
   const ordered = []
@@ -141,7 +150,7 @@ const rows = computed(() => {
     if (item?.id == null) continue
     const key = String(item.id)
     const full = byId.get(key)
-    const merged = full ? { ...item, ...full } : { ...item, status: item.status || 'failed' }
+    const merged = full ? { ...item, ...full } : { ...item }
     ordered.push({ key, service: merged, isAttention: true })
   }
 
@@ -156,7 +165,11 @@ const rows = computed(() => {
   }
 
   return ordered.slice(0, MAX_ROWS).map(({ key, service, isAttention }) => {
-    const status = String(service.status || (isAttention ? 'failed' : 'active')).toLowerCase()
+    const rawStatus = String(service.status || '').trim().toLowerCase()
+    const unknownAttentionStatus = !rawStatus && isAttention
+    const status = rawStatus || (unknownAttentionStatus ? 'attention' : 'active')
+    const pillStatus = unknownAttentionStatus ? 'warning' : status
+    const statusLabel = unknownAttentionStatus ? t('overview.hotServices.statusAttention') : ''
     const usedBytes = service?.traffic?.used_bytes
     const hasBytes = usedBytes != null && Number.isFinite(Number(usedBytes))
     const encoded = encodeURIComponent(key)
@@ -164,8 +177,10 @@ const rows = computed(() => {
       id: key,
       kind: service.kind === 'port' ? 'port' : 'web',
       name: serviceDisplayName(service, t),
-      entry: serviceEntrySummary(service),
+      entry: hasEntryInfo(service) ? serviceEntrySummary(service) : '',
       status,
+      pillStatus,
+      statusLabel,
       attention: isAttention || ATTENTION_STATUSES.has(status),
       trafficLabel: hasBytes ? formatBytes(Number(usedBytes)) : '',
       to: `/services/${encoded}`,

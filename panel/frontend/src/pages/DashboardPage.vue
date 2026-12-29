@@ -114,7 +114,7 @@
           :services="hotServicesList"
           :attention-services="attentionServicesList"
           :show-traffic="trafficEnabled"
-          :loading="hotServicesLoading"
+          :loading="hotServicesCardLoading"
           :error="hotServicesErrorMessage"
           :retrying="hotServicesRetrying"
           @retry="hotServicesQuery.refetch()"
@@ -279,7 +279,10 @@ const expiringCertsCount = computed(() => Number(attention.value?.expiring_certs
 
 // ---- Bottom situational snapshot: single lightweight page_size=5 services query ----
 const hotServicesEnabled = computed(() =>
-  authed.value && detailsVisible.value && (attentionServicesTotal.value || 0) > 0
+  authed.value && detailsVisible.value && (
+    (attentionServicesTotal.value || 0) > 0 ||
+    (attentionFailed.value && (nodeTotal.value || 0) > 0)
+  )
 )
 const hotServicesQuery = useQuery({
   ...hotServicesQueryOptions('-traffic'),
@@ -288,7 +291,10 @@ const hotServicesQuery = useQuery({
   placeholderData: (previous) => previous
 })
 const hotServicesList = computed(() => (Array.isArray(hotServicesQuery.data?.value?.items) ? hotServicesQuery.data.value.items : []))
-const hotServicesLoading = computed(() => Boolean(hotServicesEnabled.value && hotServicesQuery.isLoading?.value))
+const hotServicesLoading = computed(() => Boolean(
+  hotServicesEnabled.value && (hotServicesQuery.isPending?.value || hotServicesQuery.isLoading?.value)
+))
+const hotServicesCardLoading = computed(() => Boolean(hotServicesLoading.value || attentionLoading.value))
 const hotServicesErrorMessage = computed(() => (
   hotServicesEnabled.value && hotServicesQuery.isError?.value
     ? (hotServicesQuery.error?.value?.message || t('overview.hotServices.errorFallback'))
@@ -297,7 +303,7 @@ const hotServicesErrorMessage = computed(() => (
 const hotServicesRetrying = computed(() => Boolean(hotServicesQuery.isFetching?.value))
 
 const showSituationalRow = computed(() => (
-  (attentionServicesTotal.value || 0) > 0 || ((nodeTotal.value || 0) > 0 && !zeroServices.value)
+  (attentionServicesTotal.value || 0) > 0 || ((nodeTotal.value || 0) > 0 && attentionServicesTotal.value !== 0)
 ))
 
 // Counts come from the server; the loaded rows (at most
