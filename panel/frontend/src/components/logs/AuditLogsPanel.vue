@@ -167,6 +167,7 @@
             v-for="(ev, idx) in auditEvents"
             :key="ev.id"
             class="logs-row"
+            :data-row-tone="auditResultTone(ev.result)"
             tabindex="0"
             aria-haspopup="dialog"
             data-testid="audit-log-row"

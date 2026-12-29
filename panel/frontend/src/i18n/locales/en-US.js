@@ -574,7 +574,7 @@ const baseMessages = {
     intro: 'Tokens and components of the soft, friendly design system. Switch mode and accent to check hierarchy, states and contrast in light and dark.',
     groups: {
       surfaces: 'Colour and surfaces',
-      status: 'Status colours (three tones)',
+      status: 'Status colours (four tones)',
       type: 'Type scale',
       shape: 'Radius and shadow',
       spacing: 'Spacing',
@@ -608,14 +608,14 @@ const baseMessages = {
       danger: 'Danger'
     },
     radius: {
-      control: 'Control 10px',
-      controlLg: 'Large control 12px',
-      container: 'Container 16px',
-      dialog: 'Dialog 20px',
+      control: 'Control 8px',
+      controlLg: 'Large control 10px',
+      container: 'Card 12px',
+      dialog: 'Dialog 16px',
       pill: 'Pill'
     },
     shadow: {
-      surface: 'Surface (no edge)',
+      surface: 'Layered surface',
       tile: 'Selectable tile',
       popover: 'Popover',
       modal: 'Dialog',
@@ -635,7 +635,7 @@ const baseMessages = {
     chipNode: 'Node: {name}',
     chipStatus: 'Status: {status}',
     sectionCardTitle: 'Access',
-    sectionCardDesc: 'Page blocks draw no frame; headings and spacing group them.',
+    sectionCardDesc: 'Layered surface container with hairline border and subtle elevation.',
     nestedTitle: 'Group example',
     nestedBody: 'Nested sections drop their border, shadow and fill and are separated by a single hairline.',
     splitTitle: 'Publish summary',

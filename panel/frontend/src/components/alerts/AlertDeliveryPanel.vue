@@ -127,6 +127,7 @@
         :key="item.id"
         class="alert-delivery-row"
         :class="{ 'alert-delivery-row--failed': item.status === 'failed' }"
+        :data-tone="deliveryStatusTone(item.status)"
         data-testid="alert-delivery-row"
         @click="inspect($event, item)"
       >
@@ -159,7 +160,14 @@
           </span>
         </div>
         <div class="delivery-meta">
-          <span :title="item.channel_name || item.channel_id">{{ item.channel_name || item.channel_id }}</span>
+          <span
+            class="delivery-channel-chip"
+            :data-channel-tone="deliveryChannelTone(item.channel_type)"
+            :title="item.channel_name || item.channel_id"
+          >
+            <AlertChannelIcon v-if="item.channel_type" :type="item.channel_type" />
+            <span class="delivery-channel-chip__name">{{ item.channel_name || item.channel_id }}</span>
+          </span>
           <time :datetime="item.created_at" :title="formatDateTime(item.created_at, locale)">
             {{ formatDeliveryTime(item.created_at, locale) }}
           </time>
@@ -208,6 +216,7 @@ import {
 } from '../base'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import ListPagination from '../common/ListPagination.vue'
+import AlertChannelIcon from './AlertChannelIcon.vue'
 import { deliveryServiceLink } from '../service/detail/serviceContext.js'
 import {
   TIME_RANGE_PRESETS,
@@ -364,6 +373,14 @@ const effectiveTotal = computed(() => Math.max(
   props.hasMore ? props.page * props.pageSize + 1 : 0
 ))
 
+function deliveryChannelTone(type) {
+  if (type === 'telegram') return 'sky'
+  if (type === 'smtp') return 'indigo'
+  if (type === 'bark') return 'amber'
+  if (type === 'webhook') return 'relay'
+  return 'neutral'
+}
+
 function inspect(event, item) {
   const selection = window.getSelection?.()
   if (event.detail && selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
@@ -448,13 +465,14 @@ function changePage(page) {
 }
 
 .alert-delivery-row {
+  position: relative;
   display: grid;
   box-sizing: border-box;
-  grid-template-columns: minmax(0, 1fr) minmax(9rem, 25%) minmax(4rem, auto) 5.75rem;
+  grid-template-columns: minmax(0, 1fr) minmax(9rem, 25%) minmax(4.5rem, auto) 5.75rem;
   grid-template-areas: "main meta state retry";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--space-4) + 3px);
   min-height: 3.5rem;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -463,9 +481,35 @@ function changePage(page) {
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
+.alert-delivery-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.alert-delivery-row[data-tone="danger"] {
+  background: color-mix(in srgb, var(--color-danger-50) 88%, transparent);
+}
+
+.alert-delivery-row[data-tone="danger"]::before {
+  background: var(--color-danger-solid);
+}
+
+.alert-delivery-row[data-tone="warning"]::before {
+  background: var(--color-warning-solid);
+}
+
 .alert-delivery-row + .alert-delivery-row { border-top: 1px solid var(--color-border-subtle); }
 .alert-delivery-row:hover {
   background: var(--color-bg-subtle);
+}
+.alert-delivery-row[data-tone="danger"]:hover {
+  background: var(--color-danger-soft);
 }
 .delivery-rule-tag {
   display: inline-flex;
@@ -475,6 +519,7 @@ function changePage(page) {
   max-width: 100%;
   padding: 1px var(--space-2);
   border-radius: var(--radius-full);
+  border: 1px solid var(--color-primary-200);
   background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-size: 0.6875rem;
@@ -483,16 +528,77 @@ function changePage(page) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.delivery-state { grid-area: state; justify-self: end; color: var(--color-text-secondary); font-size: var(--text-xs); }
-.delivery-state[data-tone="danger"] { color: var(--color-danger-text); font-weight: var(--font-semibold); }
-.delivery-state[data-tone="warning"] { color: var(--color-warning-text); }
+.delivery-state {
+  grid-area: state;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.375rem;
+  padding: 0.0625rem 0.5625rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.delivery-state[data-tone="success"] {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+}
+.delivery-state[data-tone="danger"] {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+.delivery-state[data-tone="warning"] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
 .delivery-main, .delivery-meta { min-width: 0; display: grid; gap: var(--space-1); }
 .delivery-main { grid-area: main; }
 .delivery-main--linked { display: flex; align-items: baseline; flex-wrap: wrap; }
 .delivery-main--linked .delivery-services { max-width: 100%; font-size: inherit; }
 .delivery-main--linked .delivery-service { color: var(--color-primary); }
-.delivery-meta { grid-area: meta; color: var(--color-text-secondary); font-size: var(--text-xs); }
-.delivery-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delivery-meta { grid-area: meta; color: var(--color-text-secondary); font-size: var(--text-xs); justify-items: start; }
+.delivery-channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-medium);
+}
+.delivery-channel-chip[data-channel-tone="sky"] {
+  border-color: var(--color-proto-http-border);
+  background: var(--color-proto-http-bg);
+  color: var(--color-proto-http-text);
+}
+.delivery-channel-chip[data-channel-tone="indigo"] {
+  border-color: var(--color-proto-tcp-border);
+  background: var(--color-proto-tcp-bg);
+  color: var(--color-proto-tcp-text);
+}
+.delivery-channel-chip[data-channel-tone="amber"] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+.delivery-channel-chip[data-channel-tone="relay"] {
+  border-color: var(--color-proto-relay-border);
+  background: var(--color-proto-relay-bg);
+  color: var(--color-proto-relay-text);
+}
+.delivery-channel-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-meta time { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-text-tertiary); }
 .delivery-inspect {
   margin: 0;

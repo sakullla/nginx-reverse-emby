@@ -3244,7 +3244,8 @@ span.svc-wb__missing-chip--danger { cursor: default; }
 }
 
 @media (max-width: 640px) {
-  .svc-wb--page .svc-wb__footer-wrap--clean {
+  .svc-wb--page .svc-wb__footer-wrap,
+  .svc-wb--page .svc-wb__footer-wrap--dirty {
     position: static;
     box-shadow: none;
   }

@@ -9,8 +9,11 @@
       data-testid="alert-edit-btn"
       @click="$emit('edit', channel)"
     >
-      <span class="alert-channel-card__icon"><AlertChannelIcon :type="channel.type" :preset="preset" /></span>
-      <strong class="channel-name">{{ channel.name }}</strong>
+      <span class="alert-channel-card__icon" :data-channel-tone="channelTone"><AlertChannelIcon :type="channel.type" :preset="preset" /></span>
+      <span class="channel-title-group">
+        <strong class="channel-name">{{ channel.name }}</strong>
+        <span class="channel-type-badge" :data-channel-tone="channelTone">{{ channelTypeBadge }}</span>
+      </span>
     </button>
 
     <button
@@ -83,6 +86,26 @@ const { locale, t } = useI18n()
 const preset = computed(() => {
   const value = props.channel.type === 'webhook' ? props.channel.config?.preset : ''
   return value && value !== 'generic' ? value : ''
+})
+const channelTypeBadge = computed(() => (
+  preset.value
+    ? webhookPresetLabel(preset.value, t)
+    : channelTypeLabel(props.channel.type, t)
+))
+const channelTone = computed(() => {
+  const type = props.channel.type
+  if (type === 'telegram') return 'sky'
+  if (type === 'smtp') return 'indigo'
+  if (type === 'bark') return 'amber'
+  if (type === 'webhook') {
+    if (preset.value === 'feishu') return 'cyan'
+    if (preset.value === 'dingtalk') return 'sky'
+    if (preset.value === 'wecom' || preset.value === 'ntfy') return 'emerald'
+    if (preset.value === 'discord') return 'violet'
+    if (preset.value === 'slack') return 'fuchsia'
+    return 'relay'
+  }
+  return 'neutral'
 })
 const destination = computed(() => {
   const { type } = props.channel
@@ -166,7 +189,15 @@ function handleAction(item) {
 }
 
 .channel-main { grid-area: main; }
-.channel-off :is(.alert-channel-card__icon, .channel-name) { color: var(--color-text-muted); }
+.channel-off :is(.alert-channel-card__icon, .channel-name, .channel-type-badge) {
+  color: var(--color-text-muted);
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-subtle);
+}
+.channel-off .channel-name {
+  background: transparent;
+  border-color: transparent;
+}
 .channel-main:disabled { cursor: wait; }
 .channel-main:focus-visible, .channel-health:focus-visible {
   outline: 2px solid var(--color-focus-ring);
@@ -175,8 +206,81 @@ function handleAction(item) {
 
 .alert-channel-card__icon {
   display: inline-flex;
-  font-size: 1.25rem;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
+  box-shadow: var(--surface-highlight);
+  font-size: 1.125rem;
+}
+
+.alert-channel-card__icon[data-channel-tone="sky"],
+.channel-type-badge[data-channel-tone="sky"] {
+  border-color: var(--color-proto-http-border);
+  background: var(--color-proto-http-bg);
+  color: var(--color-proto-http-text);
+}
+
+.alert-channel-card__icon[data-channel-tone="cyan"],
+.channel-type-badge[data-channel-tone="cyan"] {
+  border-color: var(--color-proto-sni-border);
+  background: var(--color-proto-sni-bg);
+  color: var(--color-proto-sni-text);
+}
+
+.alert-channel-card__icon[data-channel-tone="emerald"],
+.channel-type-badge[data-channel-tone="emerald"] {
+  border-color: var(--color-proto-https-border);
+  background: var(--color-proto-https-bg);
+  color: var(--color-proto-https-text);
+}
+
+.alert-channel-card__icon[data-channel-tone="indigo"],
+.channel-type-badge[data-channel-tone="indigo"] {
+  border-color: var(--color-proto-tcp-border);
+  background: var(--color-proto-tcp-bg);
+  color: var(--color-proto-tcp-text);
+}
+
+.alert-channel-card__icon[data-channel-tone="violet"],
+.channel-type-badge[data-channel-tone="violet"] {
+  border-color: var(--color-proto-udp-border);
+  background: var(--color-proto-udp-bg);
+  color: var(--color-proto-udp-text);
+}
+
+.alert-channel-card__icon[data-channel-tone="fuchsia"],
+.channel-type-badge[data-channel-tone="fuchsia"] {
+  border-color: var(--color-proto-proxy-border);
+  background: var(--color-proto-proxy-bg);
+  color: var(--color-proto-proxy-text);
+}
+
+.alert-channel-card__icon[data-channel-tone="amber"],
+.channel-type-badge[data-channel-tone="amber"] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+
+.alert-channel-card__icon[data-channel-tone="relay"],
+.channel-type-badge[data-channel-tone="relay"] {
+  border-color: var(--color-proto-relay-border);
+  background: var(--color-proto-relay-bg);
+  color: var(--color-proto-relay-text);
+}
+
+.channel-title-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  min-width: 0;
 }
 
 .channel-name {
@@ -190,6 +294,21 @@ function handleAction(item) {
   overflow: hidden;
 }
 
+.channel-type-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .channel-main:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .channel-health time,
 .channel-health > span:only-child {
@@ -200,14 +319,42 @@ function handleAction(item) {
 .channel-health {
   grid-area: health;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-1) var(--space-2-5);
   min-height: var(--control-height-md);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.channel-health [data-tone="danger"] { color: var(--color-danger-text); font-weight: var(--font-semibold); }
-.channel-health [data-tone="warning"] { color: var(--color-warning-text); }
+.channel-health [data-tone] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.3125rem;
+  padding: 0.0625rem 0.5rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  line-height: 1.2;
+}
+
+.channel-health [data-tone="success"] {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+}
+
+.channel-health [data-tone="danger"] {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.channel-health [data-tone="warning"] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
 .channel-health .channel-reason { color: var(--color-primary); }
 .channel-health:hover .channel-reason { text-decoration: underline; text-underline-offset: 3px; }
 .channel-menu { grid-area: menu; justify-self: end; }
@@ -222,13 +369,13 @@ function handleAction(item) {
   }
 
   .channel-main { gap: var(--space-2); align-items: start; }
-  .alert-channel-card__icon { font-size: 1rem; margin-top: 2px; }
+  .alert-channel-card__icon { width: 1.875rem; height: 1.875rem; border-radius: var(--radius-md); font-size: 1rem; margin-top: 2px; }
   .channel-switch { margin-inline: var(--space-1); }
   .channel-health {
     gap: var(--space-1) var(--space-2);
     min-height: 1.75rem;
     font-size: var(--text-xs);
-    margin-inline-start: calc(1rem + var(--space-2));
+    margin-inline-start: calc(1.875rem + var(--space-2));
   }
 }
 </style>

@@ -1571,4 +1571,48 @@ describe('LogsPage', () => {
     expect(pos().textContent.trim()).toBe('2 / 3')
     expect(drawer().querySelector('[data-testid="log-detail-fields"]').textContent).toContain('Minecraft Server (#5)')
   })
+
+  it('applies semantic status tones, per-method classes, latency highlights, and row tint tones across access, runtime, and audit logs', async () => {
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [
+        { timestamp: '2026-12-15T12:00:00Z', protocol: 'https', service_id: 12, method: 'GET', host: 'a.example.com', path: '/ok', status: 200, duration_ms: 25 },
+        { timestamp: '2026-12-15T12:00:01Z', protocol: 'https', service_id: 12, method: 'POST', host: 'a.example.com', path: '/redir', status: 304, duration_ms: 15 },
+        { timestamp: '2026-12-15T12:00:02Z', protocol: 'https', service_id: 12, method: 'PUT', host: 'a.example.com', path: '/warn', status: 401, duration_ms: 1450 },
+        { timestamp: '2026-12-15T12:00:03Z', protocol: 'https', service_id: 12, method: 'DELETE', host: 'a.example.com', path: '/err', status: 502, duration_ms: 4200, error: 'bad gateway' }
+      ],
+      total: 4,
+      truncated: false
+    })
+
+    const wrapper = trackMount()
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-testid="access-log-row"]')
+    expect(rows.map((r) => r.attributes('data-row-tone'))).toEqual(['success', 'info', 'warning', 'danger'])
+
+    const statuses = wrapper.findAll('[data-testid="access-status-badge"]')
+    expect(statuses.map((el) => el.attributes('data-tone'))).toEqual(['success', 'info', 'warning', 'danger'])
+
+    const methods = wrapper.findAll('[data-testid="access-method-badge"]')
+    expect(methods[0].classes()).toContain('logs-method--get')
+    expect(methods[1].classes()).toContain('logs-method--post')
+    expect(methods[2].classes()).toContain('logs-method--put')
+    expect(methods[3].classes()).toContain('logs-method--delete')
+
+    const durations = wrapper.findAll('[data-testid="access-duration-val"]')
+    expect(durations[2].classes()).toContain('logs-latency--warn')
+    expect(durations[3].classes()).toContain('logs-latency--danger')
+
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    const runtimeRows = wrapper.findAll('[data-testid="runtime-log-row"]')
+    expect(runtimeRows.map((r) => r.attributes('data-row-tone'))).toEqual(['danger', 'warning'])
+
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    const auditRows = wrapper.findAll('[data-testid="audit-log-row"]')
+    expect(auditRows[0].attributes('data-row-tone')).toBe('success')
+  })
 })

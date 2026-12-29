@@ -642,3 +642,90 @@ it('switches cleanly to rules view when creating a rule from ?view=deliveries&ru
   expect(router.currentRoute.value.query).toEqual({ view: 'rules' })
   expect(wrapper.find('[data-testid="alert-rules-section"]').exists()).toBe(true)
 })
+
+it('renders independent KPI cards, severity accents, and color-coded channel badges across rules, deliveries, and channels (including en-US)', async () => {
+  setLocale('en-US', { persist: false })
+  const channels = [
+    {
+      id: 'ch-feishu',
+      name: 'Ops Feishu',
+      type: 'webhook',
+      enabled: true,
+      config: { url: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc', preset: 'feishu' },
+      last_delivery: { id: 901, status: 'sent', created_at: '2026-12-23T09:12:00Z' }
+    },
+    {
+      id: 'ch-tg',
+      name: 'SRE Telegram',
+      type: 'telegram',
+      enabled: true,
+      config: { chat_id: '-100123' },
+      last_delivery: { id: 902, status: 'failed', created_at: '2026-12-23T09:15:00Z' }
+    }
+  ]
+  const rules = [
+    {
+      id: 'alr_crit',
+      name: 'Node Offline Critical',
+      enabled: true,
+      trigger_type: 'node.offline',
+      condition: { duration_seconds: 120 },
+      scope: { mode: 'all' },
+      severity: 'critical',
+      channel_ids: ['ch-feishu', 'ch-tg'],
+      cooldown_seconds: 300,
+      firing_count: 1
+    }
+  ]
+  const deliveries = [
+    {
+      id: 902,
+      channel_id: 'ch-tg',
+      channel_name: 'SRE Telegram',
+      channel_type: 'telegram',
+      rule_id: 'alr_crit',
+      rule_name: 'Node Offline Critical',
+      event_type: 'node.offline',
+      status: 'failed',
+      title: 'Node Offline',
+      created_at: new Date().toISOString()
+    }
+  ]
+
+  fetchAlertChannels.mockResolvedValue(channels)
+  fetchAlertRules.mockResolvedValue(rules)
+  fetchAlertDeliveries.mockResolvedValue(deliveries)
+
+  wrapper = mount(SettingsAlerts, {
+    props: { embedded: false },
+    global: { stubs: { teleport: true } }
+  })
+  await flushPromises()
+
+  // 4 independent KPI cards with semantic classes
+  expect(wrapper.findAll('[data-testid="alert-summary-strip"] .summary-card')).toHaveLength(4)
+  expect(wrapper.get('[data-testid="alert-summary-firing"]').classes()).toContain('summary-card--danger')
+
+  // Rule row exposes severity attribute & channel type tones
+  const ruleCard = wrapper.get('[data-testid="alert-rule-card"]')
+  expect(ruleCard.attributes('data-severity')).toBe('critical')
+  const ruleChips = ruleCard.findAll('.rule-channel-chip')
+  expect(ruleChips.map((chip) => chip.attributes('data-channel-tone'))).toEqual(['cyan', 'sky'])
+
+  // Delivery row exposes status tone & channel type chip tone
+  await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
+  await flushPromises()
+  const deliveryRow = wrapper.get('[data-testid="alert-delivery-row"]')
+  expect(deliveryRow.attributes('data-tone')).toBe('danger')
+  expect(deliveryRow.get('.delivery-channel-chip').attributes('data-channel-tone')).toBe('sky')
+
+  // Channel cards expose colored icon trays & type badges
+  await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
+  await flushPromises()
+  const channelCards = wrapper.findAll('[data-testid="alert-channel-card"]')
+  expect(channelCards).toHaveLength(2)
+  expect(channelCards[0].get('.alert-channel-card__icon').attributes('data-channel-tone')).toBe('cyan')
+  expect(channelCards[0].get('.channel-type-badge').attributes('data-channel-tone')).toBe('cyan')
+  expect(channelCards[1].get('.alert-channel-card__icon').attributes('data-channel-tone')).toBe('sky')
+  expect(channelCards[1].get('.channel-type-badge').text()).toBe('Telegram')
+})

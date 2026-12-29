@@ -987,4 +987,28 @@ describe('PluginsPage', () => {
     expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(1)
     expect(wrapper.find('.filter-toolbar__segments').exists()).toBe(false)
   })
+
+  it('activates semantic data-tone attributes on catalog icons across list and card views', async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('official.media', {
+        summary: { name: 'Emby Helper', has_http_backend: true, instance_count: 1, target_agent_count: 1, published_entry_count: 1, accessible_entry_count: 1 }
+      }),
+      summaryItem('official.waf', {
+        summary: { name: 'WAF Firewall', has_http_backend: false, instance_count: 1, target_agent_count: 1 }
+      }),
+      summaryItem('official.dns', {
+        summary: { name: 'Cloudflare DNS', has_http_backend: false, instance_count: 1, target_agent_count: 1 }
+      })
+    ])
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const listTones = wrapper.findAll('.catalog-icon').map((icon) => icon.attributes('data-tone'))
+    expect(listTones).toEqual(['primary', 'warning', 'info'])
+
+    await chooseListMore(wrapper, 'view-card')
+    const cardTones = wrapper.findAll('.catalog-icon').map((icon) => icon.attributes('data-tone'))
+    expect(cardTones).toEqual(['primary', 'warning', 'info'])
+  })
 })

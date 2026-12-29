@@ -574,7 +574,7 @@ const baseMessages = {
     intro: '柔和亲和风格的令牌与组件。切换外观模式和强调色，检查明暗主题下的层次、状态与对比度。',
     groups: {
       surfaces: '色彩与表面',
-      status: '状态色（三档）',
+      status: '状态色（四档）',
       type: '字号阶梯',
       shape: '圆角与阴影',
       spacing: '间距',
@@ -608,14 +608,14 @@ const baseMessages = {
       danger: '危险'
     },
     radius: {
-      control: '控件 10px',
-      controlLg: '大控件 12px',
-      container: '容器 16px',
-      dialog: '弹窗 20px',
+      control: '控件 8px',
+      controlLg: '大控件 10px',
+      container: '卡片 12px',
+      dialog: '弹窗 16px',
       pill: '胶囊'
     },
     shadow: {
-      surface: '内容面（无边界）',
+      surface: '标准卡片',
       tile: '可点选卡片',
       popover: '浮层',
       modal: '弹窗',
@@ -635,7 +635,7 @@ const baseMessages = {
     chipNode: '节点：{name}',
     chipStatus: '状态：{status}',
     sectionCardTitle: '访问方式',
-    sectionCardDesc: '页面区块不画外框，由标题和间距分组。',
+    sectionCardDesc: '标准精工卡片容器，配细腻描边与层次阴影。',
     nestedTitle: '分组示例',
     nestedBody: '嵌套的分区不画边框、阴影和底色，只用一条细分隔线与上方内容隔开。',
     splitTitle: '发布摘要',

@@ -53,9 +53,9 @@ const { t } = useI18n()
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-4);
-  min-height: 1.5rem;
-  color: var(--color-text-muted);
+  gap: var(--space-1-5) var(--space-3);
+  min-height: 1.75rem;
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -64,54 +64,100 @@ const { t } = useI18n()
 .log-summary button {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   min-width: 0;
-  margin: calc(-1 * var(--space-1));
-  padding: var(--space-1);
-  border: 0;
-  border-radius: var(--radius-sm);
+  margin: 0;
+  padding: 0.1875rem 0.5625rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
   background: transparent;
   color: inherit;
   font: inherit;
   font-weight: var(--font-medium);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
-.log-summary .log-summary__node { max-width: 100%; color: var(--color-text-primary); }
-.log-summary__node [aria-hidden] { flex-shrink: 0; color: var(--color-text-muted); }
+.log-summary .log-summary__node {
+  max-width: 100%;
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-default);
+  box-shadow: var(--shadow-xs);
+  font-weight: var(--font-semibold);
+}
+
+.log-summary .log-summary__node:hover {
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.log-summary__node [aria-hidden] {
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+
 .log-summary__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log-summary button[data-state="on"] { color: var(--color-primary); }
-.log-summary button[data-state="paused"],
-.log-summary :deep([data-tone="warning"]) { color: var(--color-warning-text); }
-.log-summary :deep([data-tone="danger"]) { color: var(--color-danger-text); }
+
+.log-summary button[data-state="on"] {
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
+}
+
+.log-summary button[data-state="paused"] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-50);
+  color: var(--color-warning-text);
+  font-weight: var(--font-semibold);
+}
+
+.log-summary :deep(button[data-tone="warning"]) {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-50);
+  color: var(--color-warning-text);
+  font-weight: var(--font-semibold);
+}
+
+.log-summary :deep(button[data-tone="danger"]) {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-50);
+  color: var(--color-danger-text);
+  font-weight: var(--font-semibold);
+}
 
 .log-summary :deep(button[aria-pressed="true"]),
 .log-summary :deep(button[data-active="true"]) {
-  padding-inline: var(--space-2);
+  padding-inline: var(--space-2-5);
   font-weight: var(--font-semibold);
 }
 
 .log-summary :deep(button[data-tone="danger"][aria-pressed="true"]),
 .log-summary :deep(button[data-tone="danger"][data-active="true"]) {
-  background: var(--color-danger-50, color-mix(in srgb, var(--color-danger) 12%, transparent));
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
 }
 
 .log-summary :deep(button[data-tone="warning"][aria-pressed="true"]),
 .log-summary :deep(button[data-tone="warning"][data-active="true"]) {
-  background: var(--color-warning-50, color-mix(in srgb, var(--color-warning) 14%, transparent));
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
 }
 
 .log-summary :deep(button:hover),
 .log-summary button:hover { background: var(--color-bg-hover); }
 
-.log-summary :deep(button[data-tone="danger"][aria-pressed="true"]:hover),
-.log-summary :deep(button[data-tone="danger"][data-active="true"]:hover) {
-  background: var(--color-danger-100, color-mix(in srgb, var(--color-danger) 18%, transparent));
+.log-summary :deep(button[data-tone="danger"]:hover) {
+  background: var(--color-danger-soft);
 }
 
-.log-summary :deep(button[data-tone="warning"][aria-pressed="true"]:hover),
-.log-summary :deep(button[data-tone="warning"][data-active="true"]:hover) {
-  background: var(--color-warning-100, color-mix(in srgb, var(--color-warning) 20%, transparent));
+.log-summary :deep(button[data-tone="warning"]:hover) {
+  background: var(--color-warning-soft);
 }
 
 .log-summary :deep(button:focus-visible),
@@ -121,7 +167,7 @@ const { t } = useI18n()
 }
 
 @media (max-width: 640px) {
-  .log-summary { column-gap: var(--space-3); }
+  .log-summary { column-gap: var(--space-2-5); }
 }
 
 @media (pointer: coarse) {

@@ -252,6 +252,7 @@
             v-for="(entry, idx) in pagedAccessEntries"
             :key="`${entry.timestamp}-${idx}`"
             class="logs-row"
+            :data-row-tone="accessStatusTone(entry)"
             tabindex="0"
             aria-haspopup="dialog"
             data-testid="access-log-row"

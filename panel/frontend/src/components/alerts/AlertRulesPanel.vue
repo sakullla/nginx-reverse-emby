@@ -57,6 +57,7 @@
           :key="tpl.id"
           type="button"
           class="rule-template-card"
+          :data-severity="tpl.severity || 'warning'"
           data-testid="rule-empty-template"
           :data-template-id="tpl.id"
           @click="$emit('create-from-template', tpl.id)"
@@ -124,6 +125,7 @@
               'alert-rule-card--firing': rule.enabled && rule.firing_count > 0,
               'alert-rule-card--highlighted': highlightedRuleId === rule.id
             }"
+            :data-severity="rule.severity || 'warning'"
             data-testid="alert-rule-card"
             :data-rule-id="rule.id"
           >
@@ -186,9 +188,10 @@
                   :key="ch.id"
                   class="rule-channel-chip"
                   :class="{ 'rule-channel-chip--warn': ch.missing || !ch.enabled }"
+                  :data-channel-tone="ch.missing || !ch.enabled ? undefined : ch.tone"
                   :title="ch.tooltip"
                 >
-                  <AlertChannelIcon v-if="ch.type" :type="ch.type" />
+                  <AlertChannelIcon v-if="ch.type" :type="ch.type" :preset="ch.preset" />
                   <span class="rule-channel-chip__name">{{ ch.name }}</span>
                   <span v-if="ch.missing" class="rule-channel-chip__note">
                     ({{ t('settings.alerts.rules.channelMissing') }})
@@ -370,16 +373,35 @@ function ruleStateLabel(rule) {
   return t('settings.alerts.rules.statusMonitoring')
 }
 
+function channelChipTone(type, preset) {
+  if (type === 'telegram') return 'sky'
+  if (type === 'smtp') return 'indigo'
+  if (type === 'bark') return 'amber'
+  if (type === 'webhook') {
+    if (preset === 'feishu') return 'cyan'
+    if (preset === 'dingtalk') return 'sky'
+    if (preset === 'wecom' || preset === 'ntfy') return 'emerald'
+    if (preset === 'discord') return 'violet'
+    if (preset === 'slack') return 'fuchsia'
+    return 'relay'
+  }
+  return 'neutral'
+}
+
 function resolveRuleChannels(rule) {
   return (rule.channel_ids || []).map((id) => {
     const ch = channelMap.value.get(id)
     if (!ch) {
-      return { id, name: id, type: '', enabled: false, missing: true, tooltip: t('settings.alerts.rules.channelMissing') }
+      return { id, name: id, type: '', preset: '', tone: 'neutral', enabled: false, missing: true, tooltip: t('settings.alerts.rules.channelMissing') }
     }
+    const rawPreset = ch.type === 'webhook' ? String(ch.config?.preset || '').trim().toLowerCase() : ''
+    const preset = rawPreset && rawPreset !== 'generic' ? rawPreset : ''
     return {
       id: ch.id,
       name: ch.name,
       type: ch.type,
+      preset,
+      tone: channelChipTone(ch.type, preset),
       enabled: ch.enabled !== false,
       missing: false,
       tooltip: ch.enabled !== false ? ch.name : `${ch.name} (${t('settings.alerts.rules.channelDisabled')})`
@@ -450,22 +472,25 @@ function handleMenuSelect(item, rule) {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3-5) var(--space-4);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
   text-align: start;
   font: inherit;
   color: var(--color-text-primary);
   cursor: pointer;
   transition:
+    transform var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .rule-template-card:hover {
+  transform: translateY(-1px);
   background: var(--color-bg-surface);
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-300);
   box-shadow: var(--shadow-surface-hover);
 }
 
@@ -478,13 +503,26 @@ function handleMenuSelect(item, rule) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.125rem;
-  height: 2.125rem;
-  border-radius: var(--radius-md);
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-primary-200);
   background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-size: 1.125rem;
   flex-shrink: 0;
+}
+
+.rule-template-card[data-severity="critical"] .rule-template-card__icon {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.rule-template-card[data-severity="warning"] .rule-template-card__icon {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 .rule-template-card__body {
@@ -566,8 +604,9 @@ function handleMenuSelect(item, rule) {
 .rules-surface {
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface), var(--surface-highlight);
+  overflow: hidden;
   min-width: 0;
 }
 
@@ -580,14 +619,54 @@ function handleMenuSelect(item, rule) {
 }
 
 .alert-rule-card {
+  --rule-band: var(--color-info-solid);
+  --rule-icon-bg: var(--color-info-soft);
+  --rule-icon-border: var(--color-info-border);
+  --rule-icon-ink: var(--color-info-text);
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(11rem, 0.95fr) auto;
   grid-template-areas: "main routing actions";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3-5) var(--space-4);
+  padding: var(--space-3-5) var(--space-4) var(--space-3-5) calc(var(--space-4) + 3px);
   min-width: 0;
   transition: background-color var(--duration-fast) var(--ease-default);
+}
+
+/* 3px left severity accent band */
+.alert-rule-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--rule-band);
+  opacity: 0.9;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+
+.alert-rule-card[data-severity="critical"] {
+  --rule-band: var(--color-danger-solid);
+  --rule-icon-bg: var(--color-danger-soft);
+  --rule-icon-border: var(--color-danger-border);
+  --rule-icon-ink: var(--color-danger-text);
+}
+
+.alert-rule-card[data-severity="warning"] {
+  --rule-band: var(--color-warning-solid);
+  --rule-icon-bg: var(--color-warning-soft);
+  --rule-icon-border: var(--color-warning-border);
+  --rule-icon-ink: var(--color-warning-text);
+}
+
+.alert-rule-card[data-severity="info"] {
+  --rule-band: var(--color-info-solid);
+  --rule-icon-bg: var(--color-info-soft);
+  --rule-icon-border: var(--color-info-border);
+  --rule-icon-ink: var(--color-info-text);
 }
 
 .alert-rule-card + .alert-rule-card {
@@ -595,26 +674,46 @@ function handleMenuSelect(item, rule) {
 }
 
 .alert-rule-card:first-child {
-  border-top-left-radius: calc(var(--radius-card) - 1px);
-  border-top-right-radius: calc(var(--radius-card) - 1px);
+  border-top-left-radius: calc(var(--radius-xl) - 1px);
+  border-top-right-radius: calc(var(--radius-xl) - 1px);
 }
 
 .alert-rule-card:last-child {
-  border-bottom-left-radius: calc(var(--radius-card) - 1px);
-  border-bottom-right-radius: calc(var(--radius-card) - 1px);
+  border-bottom-left-radius: calc(var(--radius-xl) - 1px);
+  border-bottom-right-radius: calc(var(--radius-xl) - 1px);
 }
 
 .alert-rule-card:hover {
   background: var(--color-bg-subtle);
 }
 
+.alert-rule-card:hover::before {
+  opacity: 1;
+}
+
 .alert-rule-card--firing {
-  background: color-mix(in srgb, var(--color-danger-soft) 45%, transparent);
+  --rule-band: var(--color-danger-solid);
+  background: color-mix(in srgb, var(--color-danger-50) 88%, transparent);
+}
+
+.alert-rule-card--firing:hover {
+  background: var(--color-danger-soft);
 }
 
 .alert-rule-card--highlighted {
-  box-shadow: inset 3px 0 0 var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary-subtle) 45%, transparent);
+  --rule-band: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary-subtle) 50%, transparent);
+}
+
+.alert-rule-card--disabled {
+  --rule-band: var(--color-border-strong);
+  --rule-icon-bg: var(--color-bg-subtle);
+  --rule-icon-border: var(--color-border-subtle);
+  --rule-icon-ink: var(--color-text-muted);
+}
+
+.alert-rule-card--disabled::before {
+  opacity: 0.55;
 }
 
 .alert-rule-card--disabled .rule-name,
@@ -668,12 +767,13 @@ function handleMenuSelect(item, rule) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.625rem;
-  height: 1.625rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: 0.9375rem;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rule-icon-border);
+  background: var(--rule-icon-bg);
+  color: var(--rule-icon-ink);
+  font-size: 1rem;
   flex-shrink: 0;
 }
 
@@ -698,7 +798,7 @@ function handleMenuSelect(item, rule) {
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
-  padding-inline-start: calc(1.625rem + var(--space-2));
+  padding-inline-start: calc(1.875rem + var(--space-2));
 }
 
 .rule-condition {
@@ -734,14 +834,63 @@ function handleMenuSelect(item, rule) {
 .rule-channel-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   max-width: 100%;
-  padding: 2px var(--space-2);
+  padding: 2px var(--space-2-5);
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   color: var(--color-text-secondary);
+}
+
+.rule-channel-chip[data-channel-tone="sky"] {
+  background: var(--color-proto-http-bg);
+  border-color: var(--color-proto-http-border);
+  color: var(--color-proto-http-text);
+}
+
+.rule-channel-chip[data-channel-tone="cyan"] {
+  background: var(--color-proto-sni-bg);
+  border-color: var(--color-proto-sni-border);
+  color: var(--color-proto-sni-text);
+}
+
+.rule-channel-chip[data-channel-tone="emerald"] {
+  background: var(--color-proto-https-bg);
+  border-color: var(--color-proto-https-border);
+  color: var(--color-proto-https-text);
+}
+
+.rule-channel-chip[data-channel-tone="indigo"] {
+  background: var(--color-proto-tcp-bg);
+  border-color: var(--color-proto-tcp-border);
+  color: var(--color-proto-tcp-text);
+}
+
+.rule-channel-chip[data-channel-tone="violet"] {
+  background: var(--color-proto-udp-bg);
+  border-color: var(--color-proto-udp-border);
+  color: var(--color-proto-udp-text);
+}
+
+.rule-channel-chip[data-channel-tone="fuchsia"] {
+  background: var(--color-proto-proxy-bg);
+  border-color: var(--color-proto-proxy-border);
+  color: var(--color-proto-proxy-text);
+}
+
+.rule-channel-chip[data-channel-tone="amber"] {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.rule-channel-chip[data-channel-tone="relay"] {
+  background: var(--color-proto-relay-bg);
+  border-color: var(--color-proto-relay-border);
+  color: var(--color-proto-relay-text);
 }
 
 .rule-channel-chip__name {

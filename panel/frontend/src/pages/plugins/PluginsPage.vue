@@ -754,7 +754,16 @@ function openDetail(item) {
 .plugins-filter:hover { background: var(--color-bg-hover); }
 .plugins-filter[aria-pressed="true"] { background: var(--color-primary-50); color: var(--color-primary); font-weight: var(--font-medium); }
 .plugins-filter:focus-visible { outline: 2px solid var(--color-focus-ring); }
-.plugin-quick-action { color: var(--color-primary); }
+.plugin-quick-action {
+  color: var(--color-primary);
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-200);
+  font-weight: var(--font-semibold);
+}
+.plugin-quick-action:hover {
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary-300);
+}
 .catalog-plugins:not(.catalog-grid) :deep(.resource-row__actions) { min-width: min(8rem, 24cqi); }
 @container plugin-page (max-width: 40rem) {
   .catalog-plugins:not(.catalog-grid) :deep(.resource-row__actions) { min-width: 0; }

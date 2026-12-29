@@ -203,6 +203,7 @@
             v-for="(entry, idx) in pagedRuntimeEntries"
             :key="`${entry.timestamp}-${idx}`"
             class="logs-row"
+            :data-row-tone="runtimeLevelTone(entry.level)"
             tabindex="0"
             aria-haspopup="dialog"
             data-testid="runtime-log-row"
