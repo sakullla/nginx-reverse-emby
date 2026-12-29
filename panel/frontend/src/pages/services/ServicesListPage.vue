@@ -326,6 +326,7 @@
             :retrying="retryingIds.has(service.id)"
             :inert="resultsChanging || batchBusy || undefined"
             @open="goToDetail"
+            @inspect="openQuickInspect"
             @toggle-select="toggleSelectId"
             @toggle-enabled="handleToggleEnabled"
             @edit="openEditWorkbench"
@@ -361,6 +362,7 @@
           :toggling="togglingIds.has(service.id) || retryingIds.has(service.id)"
           :retrying="retryingIds.has(service.id)"
           :inert="resultsChanging || batchBusy || undefined"
+          @inspect="openQuickInspect"
           @toggle-select="toggleSelectId"
           @toggle-enabled="handleToggleEnabled"
           @edit="openEditWorkbench"
@@ -422,6 +424,23 @@
       @confirm="confirmDelete"
     />
 
+    <ServiceQuickInspectDrawer
+      v-if="inspectMounted"
+      v-model="inspectOpen"
+      :service-id="inspectServiceId"
+      :initial-service="inspectService"
+      :agents="entryAgents"
+      :traffic-stats-enabled="trafficStatsEnabled"
+      :toggling="Boolean(inspectService && (togglingIds.has(inspectService.id) || retryingIds.has(inspectService.id)))"
+      :retrying="Boolean(inspectService && retryingIds.has(inspectService.id))"
+      @open-detail="goToDetail"
+      @open-traffic="goToTraffic"
+      @edit="openEditWorkbench"
+      @diagnose="goToDiagnostics"
+      @retry="handleRetryService"
+      @toggle-enabled="handleToggleEnabled"
+    />
+
     <ServiceWorkbenchDrawer
       v-if="workbenchMounted"
       v-model="workbenchOpen"
@@ -468,6 +487,7 @@ import { onboardingNodeIssue, ATTENTION_NODES_PAGE_SIZE } from '../../components
 import { agentsFromServices, useAgentFleet, useAgentLookup } from '../../components/service/serviceAgents.js'
 
 const ServiceWorkbenchDrawer = defineAsyncComponent(() => import('../../components/service/workbench/ServiceWorkbenchDrawer.vue'))
+const ServiceQuickInspectDrawer = defineAsyncComponent(() => import('../../components/service/list/ServiceQuickInspectDrawer.vue'))
 import {
   useBatchServices,
   useDeleteService,
@@ -668,6 +688,28 @@ const retryTargets = computed(() => {
   const failed = new Set(batchFailureNotice.value?.items.map(item => item.id))
   return selectedServices.value.filter(item => failed.has(item.id))
 })
+
+// Quick inspect drawer (mounted on first open)
+const inspectMounted = ref(false)
+const inspectOpen = ref(false)
+const inspectServiceId = ref('')
+const inspectInitialService = ref(null)
+const inspectService = computed(() => {
+  const id = String(inspectServiceId.value || '')
+  if (!id) return null
+  return items.value.find((item) => String(item.id) === id) || inspectInitialService.value
+})
+
+async function openQuickInspect(service) {
+  if (!service?.id) return
+  inspectServiceId.value = String(service.id)
+  inspectInitialService.value = service
+  if (!inspectMounted.value) {
+    inspectMounted.value = true
+    await nextTick()
+  }
+  inspectOpen.value = true
+}
 
 // Workbench drawer (mounted on first open)
 const workbenchMounted = ref(false)
@@ -1102,7 +1144,7 @@ function retryFailedBatch() {
 
 function onGlobalKeydown(event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-  if (workbenchOpen.value || Boolean(deleteTargets.value) || hasOpenModal()) return
+  if (workbenchOpen.value || inspectOpen.value || Boolean(deleteTargets.value) || hasOpenModal()) return
   const target = event.target
   const tag = target?.tagName?.toLowerCase()
   const isEditable = tag === 'input'
@@ -1336,14 +1378,14 @@ async function confirmDelete() {
 .services-list-page__list-wrap {
   --svc-selection: [check] 1.375rem;
   --svc-gap: var(--space-4);
-  --svc-main-cols: minmax(0, 1.45fr) 5.5rem minmax(0, 1.25fr);
-  --svc-cols: var(--svc-main-cols) 6rem 5rem;
+  --svc-main-cols: minmax(0, 1.45fr) 6.25rem minmax(0, 1.2fr);
+  --svc-cols: var(--svc-main-cols) 6rem 6.75rem;
   position: relative;
   container: svc-list / inline-size;
   min-width: 0;
 }
 
-.services-list-page__list-wrap--no-traffic { --svc-cols: var(--svc-main-cols) 5rem; }
+.services-list-page__list-wrap--no-traffic { --svc-cols: var(--svc-main-cols) 6.75rem; }
 
 .services-list-page__list-wrap--fetching .services-list-page__list,
 .services-list-page__grid--fetching {
@@ -1379,8 +1421,8 @@ async function confirmDelete() {
   position: sticky;
   top: calc(-1 * var(--content-inset-top, 0px));
   z-index: 3;
-  min-height: 1.875rem;
-  background: var(--color-bg-canvas);
+  min-height: 2.125rem;
+  background: var(--color-bg-subtle);
 }
 
 .services-list-page__list :deep(.svc-row) { scroll-margin-block-start: 2.25rem; }

@@ -188,6 +188,9 @@ export default {
     },
     actions: {
       moreFor: '「{name}」的更多操作',
+      quickInspect: '快速预览',
+      quickInspectFor: '快速预览「{name}」',
+      openFullDetail: '打开完整详情',
       create: '发布服务',
       open: '访问',
       openEntry: '打开访问地址',
@@ -350,6 +353,17 @@ export default {
     },
     topology: {
       aria: '服务流量转发路径',
+      publicEntry: '公网入口',
+      certReady: 'HTTPS 证书正常',
+      certPending: '证书签发中',
+      certExpiring: '{days} 天后到期',
+      certExpired: '证书已过期',
+      certError: '证书异常',
+      httpPlain: 'HTTP 明文',
+      parallelBadge: '并行切换',
+      backendHealthy: '正常',
+      backendUnhealthy: '异常',
+      backendUnknown: '未检测',
       entryNode: '入口节点',
       retiringEntry: '旧入口（并行保留）',
       serviceNode: '服务侧节点（Relay）',
@@ -359,6 +373,16 @@ export default {
       backend: '后端目标',
       moreBackends: '再看 {count} 个后端',
       fewerBackends: '收起后端'
+    },
+    quickInspect: {
+      title: '服务速览',
+      statusTitle: '当前状态',
+      pathTitle: '转发链路',
+      accessTitle: '访问地址',
+      backendsTitle: '后端与健康',
+      metaTitle: '概览信息',
+      syncingDetails: '正在刷新最新状态…',
+      loadFailed: '加载完整详情失败，当前显示列表快照。'
     },
     overview: {
       accessTitle: '访问信息',

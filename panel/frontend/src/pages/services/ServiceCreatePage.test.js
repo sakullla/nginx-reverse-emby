@@ -963,6 +963,33 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(validEvt.defaultPrevented).toBe(true)
     expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).not.toBeNull()
   })
+
+  it('separates service type and one-click scene presets into two tiers and updates the visual mini-pipeline live', async () => {
+    const { wrapper } = await mountPage()
+    const kindTier = wrapper.get('[data-testid="workbench-kind-tier"]')
+    const presetTier = wrapper.get('[data-testid="workbench-preset-tier"]')
+    expect(kindTier.text()).toContain('服务类型')
+    expect(presetTier.text()).toContain('一键场景预设')
+    expect(kindTier.element.compareDocumentPosition(presetTier.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const pipeline = () => wrapper.get('[data-testid="workbench-path-summary"]')
+    expect(pipeline().text()).toContain('实时转发链路预览')
+    expect(pipeline().text()).toContain('访问域名')
+    expect(pipeline().text()).toContain('后端目标')
+
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('app.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://10.0.0.8:8096')
+    expect(pipeline().text()).toContain('https://app.example.com')
+    expect(pipeline().text()).toContain('http://10.0.0.8:8096')
+    expect(pipeline().find('[data-path-step="entry"] .i-ph-lock-simple').exists()).toBe(true)
+
+    // Switching to cross-node inserts Relay + target node steps into the live mini-pipeline
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
+    await pickNode(wrapper, 'wizard-service-agent-select', 'edge-1')
+    expect(pipeline().text()).toContain('Relay 中继')
+    expect(pipeline().text()).toContain('Edge HK')
+  })
 })
 
 describe('ServiceCreatePage en-US zero-leak', () => {

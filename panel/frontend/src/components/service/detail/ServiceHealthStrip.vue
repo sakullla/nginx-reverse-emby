@@ -106,11 +106,16 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 <style scoped>
 .svc-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(12rem, 22%);
+  grid-template-columns: minmax(0, 1fr) minmax(12.5rem, 24%);
   align-items: start;
-  gap: var(--space-4) var(--space-8);
+  gap: var(--space-4) var(--space-6);
   min-width: 0;
-  padding-block: var(--space-2);
+  padding: var(--space-5);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
+  box-sizing: border-box;
 }
 
 .svc-strip--single { grid-template-columns: minmax(0, 1fr); }
@@ -148,14 +153,26 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   font: inherit;
   text-align: start;
   cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+}
+
+.svc-strip__traffic:hover,
+.svc-strip__traffic:focus-visible {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
+.svc-strip__traffic:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .svc-strip__label {
@@ -187,10 +204,15 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 }
 
 @media (max-width: 700px) {
-  .svc-strip { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .svc-strip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
   .svc-strip__traffic {
     grid-template-columns: minmax(0, 1fr) auto;
     min-height: 2.5rem;
+    padding: var(--space-2-5) var(--space-3);
   }
   .svc-strip__label { grid-column: auto; font-size: var(--text-sm); }
   .svc-strip__metric { font-size: var(--text-base); }

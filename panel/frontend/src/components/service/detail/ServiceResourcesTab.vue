@@ -369,6 +369,11 @@ function roleLabel(role) {
   border-top: 1px solid var(--color-border-subtle);
 }
 
+.svc-resources :deep(:is(.workbench-section--flat, .workbench-section--flat .workbench-section__body)) {
+  background: transparent;
+  box-shadow: none;
+}
+
 .svc-resources__row-main {
   display: grid;
   gap: 2px;

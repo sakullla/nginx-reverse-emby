@@ -5,6 +5,7 @@ import {
   findListenerReferencingServices,
   isSingleNodeCluster,
   resolveServiceTrafficState,
+  serviceBackendEntries,
   serviceBackendLabels,
   serviceCertificateDisplay,
   serviceCertificateNotice,
@@ -19,6 +20,7 @@ import {
   serviceNodeName,
   serviceNodesRouteText,
   servicePathBadge,
+  serviceProtocolBadge,
   serviceRelayHopCount,
   serviceAttentionSummary,
   serviceNeedsAttention,
@@ -450,5 +452,45 @@ describe('servicePresenter dense row helpers', () => {
     expect(notice(service(ready(-2), { status: 'blocked' }))).toMatchObject({ tone: 'danger' })
     expect(notice(service({ state: 'error' }, { status: 'disabled' })).reason).toBe('serviceCenter.guide.certErrorTitle')
     expect(notice(service(ready(-2), { status: 'deleting' }))).toBeNull()
+  })
+
+  it('computes protocol micro-badges for web HTTPS/HTTP and port modes', () => {
+    expect(serviceProtocolBadge({ kind: 'web', entry: { frontend_url: 'https://a.example.com' } }, t)).toMatchObject({ label: 'HTTPS', tone: 'info', mode: 'https' })
+    expect(serviceProtocolBadge({ kind: 'web', entry: { frontend_url: 'http://a.example.com' } }, t)).toMatchObject({ label: 'HTTP', tone: 'warning', mode: 'http' })
+    expect(serviceProtocolBadge({ kind: 'port', entry: { listen_mode: 'tcp', protocol: 'tcp', listen_port: 22 } }, t)).toMatchObject({ label: 'TCP', tone: 'neutral', mode: 'tcp' })
+    expect(serviceProtocolBadge({ kind: 'port', entry: { listen_mode: 'tls_sni', protocol: 'tcp', listen_port: 443 } }, t)).toMatchObject({ label: 'serviceCenter.portModes.tlsSni', tone: 'info', mode: 'tls_sni' })
+    expect(serviceProtocolBadge({ kind: 'port', entry: { listen_mode: 'proxy', protocol: 'tcp', listen_port: 1080 } }, t)).toMatchObject({ label: 'serviceCenter.portModes.proxy', tone: 'primary', mode: 'proxy' })
+  })
+
+  it('resolves per-backend health entries from periodic health targets and active probes', () => {
+    const withHealth = {
+      kind: 'web',
+      backends: [{ url: 'http://10.0.0.1:8096' }, { url: 'http://10.0.0.2:8096' }, { url: 'http://10.0.0.3:8096' }],
+      health: {
+        targets: [
+          { backend: 0, state: 'healthy' },
+          { backend: 1, state: 'unhealthy', status_code: 502, reason: 'unexpected_status' },
+          { backend: 2, state: 'healthy', stale: true }
+        ]
+      }
+    }
+    const translate = (key) => (key === 'serviceCenter.monitoring.states.unexpected_status' ? '状态码不符' : key)
+    const entries = serviceBackendEntries(withHealth, translate)
+    expect(entries).toHaveLength(3)
+    expect(entries[0]).toMatchObject({ label: 'http://10.0.0.1:8096', state: 'healthy' })
+    expect(entries[1]).toMatchObject({ label: 'http://10.0.0.2:8096', state: 'unhealthy', detail: 'HTTP 502 · 状态码不符' })
+    expect(entries[2]).toMatchObject({ label: 'http://10.0.0.3:8096', state: 'unknown' })
+
+    const withProbe = {
+      kind: 'port',
+      entry_agent_id: 'edge-1',
+      backends: [{ host: '10.0.0.20', port: 25565 }],
+      checks: [{ kind: 'probe', agent_id: 'edge-1', target: '10.0.0.20:25565', status: 'failed', message: 'connection refused' }]
+    }
+    expect(serviceBackendEntries(withProbe, t)[0]).toMatchObject({
+      label: '10.0.0.20:25565',
+      state: 'unhealthy',
+      detail: 'connection refused'
+    })
   })
 })

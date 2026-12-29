@@ -325,6 +325,8 @@ export default {
       discardTitle: 'Discard unsaved changes?',
       discardBody: 'Closing now will discard your unsaved edits.',
       presetLabel: 'Presets',
+      quickPresetsTitle: 'Quick Scene Presets',
+      quickPresetsHint: 'Optional — pre-fills recommended defaults',
       presetActive: 'Preset: {name}',
       presetConfiguresTitle: 'Details',
       presetReset: 'Clear preset',
@@ -352,6 +354,7 @@ export default {
       publishShortcutHint: 'Press Ctrl+S / ⌘S or Ctrl+Enter to publish',
       pathSummary: {
         label: 'Forwarding path',
+        title: 'Live forwarding path',
         entryPlaceholderWeb: 'Public domain',
         entryPlaceholderPort: 'External port',
         targetPlaceholder: 'Backend target',

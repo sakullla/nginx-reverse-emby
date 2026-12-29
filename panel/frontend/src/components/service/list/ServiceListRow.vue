@@ -102,8 +102,18 @@
       </div>
     </div>
 
-    <!-- Switch + menu -->
+    <!-- Quick inspect + switch + menu -->
     <span class="svc-row__actions" data-testid="resource-row-actions">
+      <button
+        type="button"
+        class="svc-row__inspect"
+        :title="t('serviceCenter.actions.quickInspect')"
+        :aria-label="t('serviceCenter.actions.quickInspectFor', { name: displayName })"
+        data-testid="service-row-inspect"
+        @click.stop="$emit('inspect', service)"
+      >
+        <span class="i-ph-eye" aria-hidden="true"></span>
+      </button>
       <BaseSwitch
         v-if="service.status !== 'deleting'"
         :model-value="service.enabled === true"
@@ -190,28 +200,30 @@ const factsLabel = computed(() => {
   box-sizing: border-box;
   min-height: 3rem;
   min-width: 0;
-  padding: var(--space-1) 0;
+  padding: var(--space-1) var(--resource-row-px, var(--space-4));
   border-bottom: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
   line-height: 1.125rem;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
-  transition: background var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .svc-row--clickable { cursor: pointer; }
 .svc-row--selectable { grid-template-columns: var(--svc-selection) var(--svc-cols); }
-.svc-row:last-child { border-bottom: 0; }
+.svc-row:last-child {
+  border-bottom: 0;
+  border-bottom-left-radius: calc(var(--radius-xl) - 1px);
+  border-bottom-right-radius: calc(var(--radius-xl) - 1px);
+}
 
-/* Text lines up with the page title; the fill bleeds past both ends. */
 .svc-row:hover,
 .svc-row:focus-within {
   background: var(--color-bg-subtle);
-  box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
 }
-.svc-row.svc-row--selected {
+.svc-row.svc-row--selected,
+.svc-row.svc-row--selected:hover {
   background: var(--color-primary-50);
-  box-shadow: -0.5rem 0 0 var(--color-primary-50), 0.5rem 0 0 var(--color-primary-50);
 }
 .svc-row--muted .svc-row__name,
 .svc-row--deleting .svc-row__name { color: var(--color-text-tertiary); }
@@ -278,16 +290,9 @@ const factsLabel = computed(() => {
 }
 
 .svc-row__status :deep(.status-pill) {
-  height: auto;
-  min-height: 1.25rem;
   max-width: 100%;
-  white-space: normal;
-  line-height: 1rem;
-  padding: 0;
-  background: transparent;
 }
 
-.svc-row__status :deep(.status-pill__dot) { width: 7px; height: 7px; }
 .svc-row__status :deep(.status-pill__dot::after) { display: none; }
 
 .svc-row__node-btn,
@@ -350,6 +355,35 @@ const factsLabel = computed(() => {
   gap: var(--space-1);
 }
 
+.svc-row__inspect {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: 0.9375rem;
+  cursor: pointer;
+  transition:
+    opacity var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
+}
+
+.svc-row__inspect:hover,
+.svc-row__inspect:focus-visible {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+.svc-row__inspect:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 .svc-row__actions :deep(.base-menu__trigger) {
   display: inline-grid;
   place-items: center;
@@ -383,14 +417,19 @@ const factsLabel = computed(() => {
     --svc-mobile: [start] minmax(0, 1fr) [state] auto [actions] auto;
     grid-template-columns: var(--svc-mobile);
     column-gap: var(--space-2);
-    padding: var(--space-2) 0;
+    padding: var(--space-2) var(--resource-row-px, var(--space-3-5));
     font-size: var(--text-sm);
+  }
+  .svc-row:first-child {
+    border-top-left-radius: calc(var(--radius-xl) - 1px);
+    border-top-right-radius: calc(var(--radius-xl) - 1px);
   }
   .svc-row--selectable { grid-template-columns: var(--svc-selection) var(--svc-mobile); }
   .svc-row__main, .svc-row__title-line { display: contents; }
   .svc-row__select { grid-column: check; grid-row: 1; }
-  .svc-row__status { grid-column: state; grid-row: 1; max-width: 6rem; }
-  .svc-row__actions { grid-column: actions; grid-row: 1; gap: var(--space-2-5); }
+  .svc-row__status { grid-column: state; grid-row: 1; max-width: 6.5rem; }
+  .svc-row__actions { grid-column: actions; grid-row: 1; gap: var(--space-1-5); }
+  .svc-row__inspect { display: none; }
   .svc-row__actions :deep(.base-menu__trigger) { width: 2.25rem; min-height: 2.25rem; }
   .svc-row__name {
     grid-column: start;
@@ -484,5 +523,8 @@ const factsLabel = computed(() => {
     pointer-events: none;
   }
   .svc-row:not(:hover, :focus-within) :deep(.entry-address__link .i-ph-arrow-square-out) { display: none; }
+  .svc-row:not(:hover, :focus-within) .svc-row__inspect {
+    opacity: 0;
+  }
 }
 </style>

@@ -18,7 +18,7 @@
       </template>
     </PageHeader>
 
-    <SectionCard v-if="phase === 'compose'" padding="sm" class="service-create-page__card">
+    <SectionCard v-if="phase === 'compose'" padding="md" class="service-create-page__card">
       <ServiceWorkbenchForm
         ref="formRef"
         :key="sessionKey"
@@ -40,7 +40,7 @@
       />
     </SectionCard>
 
-    <SectionCard v-else padding="sm" class="service-create-page__card">
+    <SectionCard v-else padding="md" class="service-create-page__card">
       <ComposerResult
         :submitting="createLoading"
         :submit-error="createError"

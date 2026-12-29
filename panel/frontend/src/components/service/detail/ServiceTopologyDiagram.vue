@@ -1,10 +1,85 @@
 <template>
-  <div class="svc-topo" data-testid="service-topology-diagram">
+  <div
+    class="svc-topo"
+    :class="{ 'svc-topo--compact': compact }"
+    data-testid="service-topology-diagram"
+  >
     <div class="svc-topo__flow" role="list" :aria-label="t('serviceCenter.topology.aria')">
-      <!-- Entry node, plus the entry being replaced during a cutover -->
+      <!-- Stage 1: Public Entry (Domain / Port + Protocol & HTTPS Cert state) -->
+      <div
+        v-if="showPublicEntry"
+        class="svc-topo__node svc-topo__node--entry-public"
+        :data-state="publicEntryState"
+        role="listitem"
+        data-testid="topology-public-entry"
+      >
+        <div class="svc-topo__head">
+          <span class="svc-topo__icon" aria-hidden="true">
+            <span :class="publicEntryIcon"></span>
+          </span>
+          <span class="svc-topo__role">{{ t('serviceCenter.topology.publicEntry') }}</span>
+          <span
+            v-if="protocol.label"
+            class="svc-topo__proto"
+            :class="`svc-topo__proto--${protocol.tone}`"
+          >{{ protocol.label }}</span>
+        </div>
+
+        <code class="svc-topo__entry-host" :title="publicEntryDisplay">{{ publicEntryDisplay }}</code>
+
+        <div v-if="certStateInfo" class="svc-topo__cert" data-testid="topology-cert-state">
+          <span
+            v-if="certStateInfo.tone === 'success'"
+            class="svc-topo__cert-ok"
+            :title="certDisplay.title"
+          >
+            <span class="svc-topo__dot svc-topo__dot--success" aria-hidden="true"></span>
+            <span>{{ certStateInfo.label }}</span>
+          </span>
+          <template v-else>
+            <StatusPill :status="certStateInfo.pillStatus" :label="certStateInfo.label" size="sm" />
+            <RouterLink
+              v-if="certStateInfo.actionable && !compact"
+              class="svc-topo__inline-action"
+              :to="certRoute"
+              data-testid="topology-action-cert"
+            >
+              {{ t('serviceCenter.actions.fixCertificate') }}
+            </RouterLink>
+          </template>
+        </div>
+        <span v-else-if="isPlainHttp" class="svc-topo__subtle">
+          {{ t('serviceCenter.topology.httpPlain') }}
+        </span>
+      </div>
+
+      <div
+        v-if="showPublicEntry"
+        class="svc-topo__connector svc-topo__connector--short"
+        :data-tone="publicEdgeTone"
+        aria-hidden="true"
+      >
+        <span class="svc-topo__line"></span>
+      </div>
+
+      <!-- Stage 2: Entry node, plus the retiring entry during parallel cutover -->
       <div class="svc-topo__group" role="listitem">
-        <div class="svc-topo__node" data-testid="topology-entry-node">
-          <span class="svc-topo__role">{{ t('serviceCenter.topology.entryNode') }}</span>
+        <div
+          class="svc-topo__node"
+          :data-state="entryNodeState"
+          data-testid="topology-entry-node"
+        >
+          <div class="svc-topo__head">
+            <span class="svc-topo__icon" aria-hidden="true">
+              <span class="i-ph-hard-drives"></span>
+            </span>
+            <span class="svc-topo__role">{{ t('serviceCenter.topology.entryNode') }}</span>
+            <span
+              v-if="entryNode && !needsNotice(entryNode)"
+              class="svc-topo__dot svc-topo__dot--success"
+              aria-hidden="true"
+            ></span>
+          </div>
           <RouterLink
             v-if="entryAgentId"
             class="svc-topo__label svc-topo__node-link"
@@ -13,11 +88,24 @@
             {{ entryNodeLabel }}
           </RouterLink>
           <strong v-else class="svc-topo__label">{{ entryNodeLabel }}</strong>
-          <StatusPill v-if="needsNotice(entryNode)" :status="nodePillStatus(entryNode)" :label="nodeStateLabel(entryNode, t)" size="sm" />
+          <div v-if="needsNotice(entryNode)" class="svc-topo__node-alert">
+            <StatusPill :status="nodePillStatus(entryNode)" :label="nodeStateLabel(entryNode, t)" size="sm" />
+          </div>
         </div>
 
-        <div v-if="cutoverOldNodeLabel" class="svc-topo__node svc-topo__node--retiring" data-testid="topology-retiring-node">
-          <span class="svc-topo__role">{{ t('serviceCenter.topology.retiringEntry') }}</span>
+        <div
+          v-if="cutoverOldNodeLabel"
+          class="svc-topo__node svc-topo__node--retiring"
+          data-state="info"
+          data-testid="topology-retiring-node"
+        >
+          <div class="svc-topo__head">
+            <span class="svc-topo__icon" aria-hidden="true">
+              <span class="i-ph-arrows-merge"></span>
+            </span>
+            <span class="svc-topo__role">{{ t('serviceCenter.topology.retiringEntry') }}</span>
+            <span class="svc-topo__proto svc-topo__proto--primary">{{ t('serviceCenter.topology.parallelBadge') }}</span>
+          </div>
           <RouterLink class="svc-topo__label svc-topo__node-link" :to="serviceAgentRoute(service, cutoverOldAgentId)">
             {{ cutoverOldNodeLabel }}
           </RouterLink>
@@ -27,26 +115,49 @@
         </div>
       </div>
 
-      <!-- The transport is stated once: on the link it applies to. -->
-      <div class="svc-topo__connector" role="listitem">
+      <!-- Connector: Transport mode & observed RTT capsule -->
+      <div
+        class="svc-topo__connector"
+        :data-tone="transportConnectorTone"
+        role="listitem"
+      >
         <span class="svc-topo__connector-tag">
-          <span :data-testid="transportInfo.label ? 'overview-transport-badge' : 'overview-path-badge'">{{ transportLabel }}</span>
-          <span
-            v-if="transportInfo.rttMs"
-            :title="t('serviceCenter.overview.rttLabel')"
-            :data-tone="transportInfo.rttMs >= 150 ? 'warning' : undefined"
-            data-testid="overview-rtt-badge"
-          >{{ transportInfo.rttMs }} ms</span>
+          <span class="svc-topo__connector-pill">
+            <span class="svc-topo__connector-icon" :class="transportIcon" aria-hidden="true"></span>
+            <span :data-testid="transportInfo.label ? 'overview-transport-badge' : 'overview-path-badge'">{{ transportLabel }}</span>
+            <span
+              v-if="transportInfo.rttMs"
+              class="svc-topo__rtt"
+              :title="t('serviceCenter.overview.rttLabel')"
+              :data-tone="transportInfo.rttMs >= 150 ? 'warning' : 'ok'"
+              data-testid="overview-rtt-badge"
+            >{{ transportInfo.rttMs }} ms</span>
+          </span>
         </span>
         <span class="svc-topo__line" aria-hidden="true"></span>
       </div>
 
-      <!-- Service-side node or custom Relay chain -->
+      <!-- Stage 3: Service-side node or custom Relay chain -->
       <template v-if="showRelayStage">
-        <div class="svc-topo__node" role="listitem" data-testid="topology-relay-node">
-          <span class="svc-topo__role">
-            {{ isCustomRelay ? t('serviceCenter.topology.customRelay') : t('serviceCenter.topology.serviceNode') }}
-          </span>
+        <div
+          class="svc-topo__node"
+          :data-state="serviceNodeState"
+          role="listitem"
+          data-testid="topology-relay-node"
+        >
+          <div class="svc-topo__head">
+            <span class="svc-topo__icon" aria-hidden="true">
+              <span :class="isCustomRelay ? 'i-ph-git-branch' : 'i-ph-desktop-tower'"></span>
+            </span>
+            <span class="svc-topo__role">
+              {{ isCustomRelay ? t('serviceCenter.topology.customRelay') : t('serviceCenter.topology.serviceNode') }}
+            </span>
+            <span
+              v-if="serviceNode && !needsNotice(serviceNode)"
+              class="svc-topo__dot svc-topo__dot--success"
+              aria-hidden="true"
+            ></span>
+          </div>
           <RouterLink
             v-if="serviceNode?.agent_id"
             class="svc-topo__label svc-topo__node-link"
@@ -55,30 +166,87 @@
             {{ relayStageLabel }}
           </RouterLink>
           <strong v-else class="svc-topo__label">{{ relayStageLabel }}</strong>
-          <StatusPill v-if="needsNotice(serviceNode)" :status="nodePillStatus(serviceNode)" :label="nodeStateLabel(serviceNode, t)" size="sm" />
+          <div v-if="needsNotice(serviceNode)" class="svc-topo__node-alert">
+            <StatusPill :status="nodePillStatus(serviceNode)" :label="nodeStateLabel(serviceNode, t)" size="sm" />
+          </div>
         </div>
-        <div class="svc-topo__connector svc-topo__connector--plain" aria-hidden="true">
+        <div
+          class="svc-topo__connector svc-topo__connector--short"
+          :data-tone="backendEdgeTone"
+          aria-hidden="true"
+        >
           <span class="svc-topo__line"></span>
         </div>
       </template>
 
-      <div class="svc-topo__node svc-topo__node--backend" role="listitem" data-testid="topology-backend-node">
-        <span class="svc-topo__role">{{ t('serviceCenter.topology.backend') }}</span>
-        <code
-          v-for="(item, idx) in showAll ? backendLabels : backendLabels.slice(0, 3)"
-          :key="`${item}-${idx}`"
-          class="svc-topo__backend"
-        >{{ item }}</code>
+      <!-- Stage 4: Backends & Health -->
+      <div
+        class="svc-topo__node svc-topo__node--backend"
+        :data-state="backendStageState"
+        role="listitem"
+        data-testid="topology-backend-node"
+      >
+        <div class="svc-topo__head">
+          <span class="svc-topo__icon" aria-hidden="true">
+            <span :class="isProxyEntry ? 'i-ph-shield-check' : 'i-ph-cube'"></span>
+          </span>
+          <span class="svc-topo__role">{{ t('serviceCenter.topology.backend') }}</span>
+        </div>
+
+        <ul v-if="backendEntries.length" class="svc-topo__backends">
+          <li
+            v-for="item in visibleBackends"
+            :key="`${item.label}-${item.index}`"
+            class="svc-topo__backend-item"
+            :data-health="item.state"
+            data-testid="topology-backend-item"
+          >
+            <span
+              class="svc-topo__dot"
+              :class="`svc-topo__dot--${backendDotTone(item.state)}`"
+              :title="backendHealthLabel(item.state)"
+              aria-hidden="true"
+            ></span>
+            <code class="svc-topo__backend">{{ item.label }}</code>
+            <span
+              v-if="item.state === 'unhealthy'"
+              class="svc-topo__backend-flag"
+            >{{ item.detail || t('serviceCenter.topology.backendUnhealthy') }}</span>
+          </li>
+        </ul>
+
         <button
-          v-if="backendLabels.length > 3"
+          v-if="backendEntries.length > 3"
           type="button"
           class="svc-topo__more"
           :aria-expanded="showAll"
           @click="showAll = !showAll"
         >
-          {{ showAll ? t('serviceCenter.topology.fewerBackends') : t('serviceCenter.topology.moreBackends', { count: backendLabels.length - 3 }) }}
+          {{ showAll ? t('serviceCenter.topology.fewerBackends') : t('serviceCenter.topology.moreBackends', { count: backendEntries.length - 3 }) }}
         </button>
-        <span v-if="!backendLabels.length">{{ t(isProxyEntry ? 'serviceCenter.common.proxyEntryNoBackend' : 'serviceCenter.common.noBackend') }}</span>
+
+        <span v-if="!backendEntries.length" class="svc-topo__subtle">
+          {{ t(isProxyEntry ? 'serviceCenter.common.proxyEntryNoBackend' : 'serviceCenter.common.noBackend') }}
+        </span>
+
+        <div v-if="hasUnhealthyBackend && !compact" class="svc-topo__inline-actions">
+          <button
+            v-if="canDiagnose"
+            type="button"
+            class="svc-topo__inline-action"
+            data-testid="topology-action-diagnose"
+            @click="$emit('diagnose')"
+          >
+            {{ t('serviceCenter.actions.runDiagnostics') }}
+          </button>
+          <RouterLink
+            class="svc-topo__inline-action"
+            :to="{ path: '/logs', query: { service_id: String(service.id) } }"
+            data-testid="topology-action-logs"
+          >
+            {{ t('serviceCenter.links.viewAccessLogs') }}
+          </RouterLink>
+        </div>
       </div>
     </div>
 
@@ -89,18 +257,26 @@
 </template>
 
 <script setup>
-// Forwarding path of the service. Healthy nodes show their name only; a node
-// state appears when it is something other than applied. Listener ids and the
-// balancing strategy are listed in the details of the overview.
+// Visual interactive forwarding pipeline: Public Entry (domain/port + HTTPS/cert)
+// -> Entry Node (+ parallel retiring entry) -> Transport & RTT capsule ->
+// [Target/Relay Node] -> Backends & health. Healthy applied nodes show a quiet
+// green dot without repeating the "applied" label; abnormal stages highlight
+// directly with contextual fix/diagnostics links.
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
   findAgentName,
-  serviceBackendLabels,
+  isHttpsWebService,
   serviceAgentRoute,
+  serviceBackendEntries,
+  serviceCanDiagnose,
+  serviceCertificateDisplay,
+  serviceCertificateRoute,
+  serviceClientAddress,
   servicePathInfo,
+  serviceProtocolBadge,
   serviceRelayListenerIds,
   serviceTransportInfo
 } from '../list/servicePresenter.js'
@@ -108,20 +284,86 @@ import { nodePillStatus, nodeStateLabel, nodeSyncState } from './serviceHealth.j
 
 const props = defineProps({
   service: { type: Object, required: true },
-  agents: { type: Array, default: () => [] }
+  agents: { type: Array, default: () => [] },
+  compact: { type: Boolean, default: false }
 })
+
+defineEmits(['diagnose'])
 
 const { t } = useI18n()
 const showAll = ref(false)
 watch(() => props.service.id, () => { showAll.value = false })
 
+const protocol = computed(() => serviceProtocolBadge(props.service, t))
 const pathInfo = computed(() => servicePathInfo(props.service, t))
 const transportInfo = computed(() => serviceTransportInfo(props.service, t))
 const transportLabel = computed(() => (
   transportInfo.value.mode === 'direct' ? t('serviceCenter.path.direct') : transportInfo.value.label || pathInfo.value.label
 ))
-const backendLabels = computed(() => serviceBackendLabels(props.service, t))
+const transportIcon = computed(() => {
+  if (transportInfo.value.mode === 'quic' || transportInfo.value.accelerated) return 'i-ph-lightning'
+  if (['relay', 'custom'].includes(pathInfo.value.mode) || ['tls_tcp', 'mixed'].includes(transportInfo.value.mode)) {
+    return 'i-ph-arrows-left-right'
+  }
+  return 'i-ph-arrow-right'
+})
+
+// Public entry display (hostname without duplicating the header external link)
+const publicEntryDisplay = computed(() => {
+  if (props.service?.kind === 'web') {
+    const raw = String(props.service?.entry?.frontend_url || '').trim()
+    if (!raw) return ''
+    try {
+      const parsed = new URL(raw)
+      return parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname
+    } catch {
+      return raw.replace(/^https?:\/\//i, '')
+    }
+  }
+  return serviceClientAddress(props.service, props.agents, t).display
+})
+const showPublicEntry = computed(() => Boolean(publicEntryDisplay.value))
+const isHttps = computed(() => isHttpsWebService(props.service))
+const isPlainHttp = computed(() => props.service?.kind === 'web' && String(props.service?.entry?.frontend_url || '').toLowerCase().startsWith('http://'))
+const publicEntryIcon = computed(() => {
+  if (props.service?.kind === 'port') return 'i-ph-plugs-connected'
+  return isHttps.value ? 'i-ph-lock-simple' : 'i-ph-globe-simple'
+})
+
+const certDisplay = computed(() => serviceCertificateDisplay(props.service, t))
+const certRoute = computed(() => serviceCertificateRoute(props.service))
+const certStateInfo = computed(() => {
+  if (!isHttps.value || !certDisplay.value.applicable) return null
+  const { state, tone, days } = certDisplay.value
+  if (state === 'error') {
+    return { tone: 'danger', pillStatus: 'failed', label: t('serviceCenter.topology.certError'), actionable: true }
+  }
+  if (state === 'pending') {
+    return { tone: 'info', pillStatus: 'pending', label: t('serviceCenter.topology.certPending'), actionable: false }
+  }
+  if (state === 'ready' && tone === 'danger') {
+    return { tone: 'danger', pillStatus: 'failed', label: t('serviceCenter.topology.certExpired'), actionable: true }
+  }
+  if (state === 'ready' && tone === 'warning') {
+    return { tone: 'warning', pillStatus: 'warning', label: t('serviceCenter.topology.certExpiring', { days: Math.max(0, days ?? 0) }), actionable: true }
+  }
+  if (state === 'ready') {
+    return { tone: 'success', pillStatus: 'active', label: t('serviceCenter.topology.certReady'), actionable: false }
+  }
+  return null
+})
+
+const publicEntryState = computed(() => {
+  if (certStateInfo.value?.tone === 'danger') return 'danger'
+  if (certStateInfo.value?.tone === 'warning') return 'warning'
+  return 'default'
+})
+
+const backendEntries = computed(() => serviceBackendEntries(props.service, t))
+const visibleBackends = computed(() => (showAll.value ? backendEntries.value : backendEntries.value.slice(0, 3)))
 const isProxyEntry = computed(() => props.service?.kind === 'port' && props.service?.entry?.listen_mode === 'proxy')
+const hasUnhealthyBackend = computed(() => backendEntries.value.some((item) => item.state === 'unhealthy'))
+const canDiagnose = computed(() => serviceCanDiagnose(props.service))
 
 const nodesList = computed(() => (Array.isArray(props.service?.nodes) ? props.service.nodes : []))
 const entryAgentId = computed(() => String(props.service?.entry_agent_id || '').trim())
@@ -158,7 +400,51 @@ const relayStageLabel = computed(() => {
   return t('serviceCenter.topology.relayHop')
 })
 
-const needsNotice = node => Boolean(node) && nodeSyncState(node) !== 'applied'
+const needsNotice = (node) => Boolean(node) && nodeSyncState(node) !== 'applied'
+
+function stageStateForNode(node) {
+  if (!needsNotice(node)) return 'default'
+  const sync = nodeSyncState(node)
+  if (['failed', 'offline', 'missing'].includes(sync)) return 'danger'
+  if (sync === 'blocked') return 'warning'
+  return 'info'
+}
+
+const entryNodeState = computed(() => stageStateForNode(entryNode.value))
+const serviceNodeState = computed(() => stageStateForNode(serviceNode.value))
+const backendStageState = computed(() => (hasUnhealthyBackend.value ? 'danger' : 'default'))
+
+const publicEdgeTone = computed(() => {
+  if (publicEntryState.value === 'danger' || entryNodeState.value === 'danger') return 'danger'
+  if (publicEntryState.value === 'warning' || entryNodeState.value === 'warning') return 'warning'
+  return 'default'
+})
+
+const transportConnectorTone = computed(() => {
+  if (entryNodeState.value === 'danger' || serviceNodeState.value === 'danger' || (!showRelayStage.value && hasUnhealthyBackend.value)) {
+    return 'danger'
+  }
+  if (!pathInfo.value.determined || (transportInfo.value.rttMs && transportInfo.value.rttMs >= 150)) return 'warning'
+  if (['relay', 'custom'].includes(pathInfo.value.mode) || transportInfo.value.accelerated) return 'primary'
+  return 'default'
+})
+
+const backendEdgeTone = computed(() => {
+  if (serviceNodeState.value === 'danger' || hasUnhealthyBackend.value) return 'danger'
+  return 'default'
+})
+
+function backendDotTone(state) {
+  if (state === 'healthy') return 'success'
+  if (state === 'unhealthy') return 'danger'
+  return 'neutral'
+}
+
+function backendHealthLabel(state) {
+  if (state === 'healthy') return t('serviceCenter.topology.backendHealthy')
+  if (state === 'unhealthy') return t('serviceCenter.topology.backendUnhealthy')
+  return t('serviceCenter.topology.backendUnknown')
+}
 </script>
 
 <style scoped>
@@ -172,36 +458,187 @@ const needsNotice = node => Boolean(node) && nodeSyncState(node) !== 'applied'
 
 .svc-topo__flow {
   display: flex;
-  align-items: start;
-  gap: var(--space-5);
+  align-items: stretch;
+  gap: var(--space-2);
   font-size: var(--text-sm);
-  line-height: 1.5;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-.svc-topo__group,
+.svc-topo__group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 10.5rem;
+}
+
 .svc-topo__node {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   justify-items: start;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
+  min-width: 0;
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  box-sizing: border-box;
+  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+}
+
+.svc-topo__flow > .svc-topo__node {
+  flex: 1 1 10.5rem;
+}
+
+.svc-topo__flow > .svc-topo__node--backend {
+  flex: 1.25 1 13rem;
+}
+
+.svc-topo__node[data-state="danger"] {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-50);
+}
+
+.svc-topo__node[data-state="warning"] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-50);
+}
+
+.svc-topo__node[data-state="info"] {
+  border-color: var(--color-info-border);
+  background: var(--color-info-50);
+}
+
+.svc-topo__node--retiring {
+  border-style: dashed;
+}
+
+.svc-topo__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  width: 100%;
   min-width: 0;
 }
 
-.svc-topo__group { gap: var(--space-3); }
-.svc-topo__flow > .svc-topo__group,
-.svc-topo__flow > .svc-topo__node { flex: 0 1 auto; max-width: 22rem; }
-.svc-topo__flow > .svc-topo__node--backend { flex-shrink: 1; max-width: 26rem; }
+.svc-topo__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  flex-shrink: 0;
+}
+
+.svc-topo__node[data-state="danger"] .svc-topo__icon {
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-border);
+}
+
+.svc-topo__node[data-state="warning"] .svc-topo__icon {
+  color: var(--color-warning-text);
+  border-color: var(--color-warning-border);
+}
 
 .svc-topo__role,
-.svc-topo__note {
+.svc-topo__note,
+.svc-topo__subtle {
   margin: 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
 }
 
-.svc-topo__retiring-state { font-size: var(--text-xs); color: var(--color-warning); }
+.svc-topo__role {
+  font-weight: var(--font-medium);
+}
+
+.svc-topo__proto {
+  display: inline-flex;
+  align-items: center;
+  height: 1.125rem;
+  padding: 0 0.375rem;
+  margin-inline-start: auto;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.02em;
+  color: var(--color-text-secondary);
+}
+
+.svc-topo__proto--info {
+  background: var(--color-info-soft);
+  border-color: var(--color-info-border);
+  color: var(--color-info-text);
+}
+
+.svc-topo__proto--warning {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.svc-topo__proto--primary {
+  background: var(--color-primary-50);
+  border-color: var(--color-primary-200);
+  color: var(--color-primary);
+}
+
+.svc-topo__entry-host {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.svc-topo__cert,
+.svc-topo__node-alert,
+.svc-topo__inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  min-width: 0;
+}
+
+.svc-topo__cert-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--color-success-text);
+  font-weight: var(--font-medium);
+}
+
+.svc-topo__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+  background: var(--color-text-muted);
+}
+
+.svc-topo__dot--success { background: var(--color-success-solid); }
+.svc-topo__dot--danger { background: var(--color-danger-solid); }
+.svc-topo__dot--neutral { background: var(--color-border-strong); }
+
+.svc-topo__retiring-state {
+  font-size: var(--text-xs);
+  color: var(--color-warning-text);
+  font-weight: var(--font-medium);
+}
 
 .svc-topo__label {
   font-size: var(--text-sm);
@@ -209,58 +646,166 @@ const needsNotice = node => Boolean(node) && nodeSyncState(node) !== 'applied'
   color: var(--color-text-primary);
 }
 
-.svc-topo__node-link { max-width: 100%; text-decoration: none; }
-.svc-topo__node-link:hover {
+.svc-topo__node-link {
+  max-width: 100%;
+  text-decoration: none;
+}
+
+.svc-topo__node-link:hover,
+.svc-topo__node-link:focus-visible {
   color: var(--color-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.svc-topo__backend {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-primary);
+.svc-topo__backends {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.svc-topo__more {
+.svc-topo__backend-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.svc-topo__backend {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.svc-topo__backend-item[data-health="unhealthy"] .svc-topo__backend {
+  color: var(--color-danger-text);
+  font-weight: var(--font-medium);
+}
+
+.svc-topo__backend-flag {
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  color: var(--color-danger-text);
+}
+
+.svc-topo__more,
+.svc-topo__inline-action {
+  display: inline-flex;
+  align-items: center;
   border: 0;
-  padding: var(--space-1) 0;
+  padding: 0;
   background: transparent;
   color: var(--color-primary);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  text-decoration: none;
   cursor: pointer;
 }
 
-/* A line with an arrow head; the label of the link sits above it. */
-.svc-topo__connector {
-  flex: 1 1 6rem;
-  display: grid;
-  gap: var(--space-1);
-  min-width: 4.5rem;
-  max-width: 15rem;
+.svc-topo__more:hover,
+.svc-topo__inline-action:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-.svc-topo__connector--plain { padding-top: calc(var(--text-xs) * 1.5 + var(--space-1)); }
+/* Connectors & Transport/RTT capsule */
+.svc-topo__connector {
+  flex: 0 1 8.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: var(--space-1);
+  min-width: 4.5rem;
+  --edge-color: var(--color-border-strong);
+}
+
+.svc-topo__connector--short {
+  flex: 0 0 1.75rem;
+  min-width: 1.5rem;
+}
+
+.svc-topo__connector[data-tone="primary"] { --edge-color: var(--color-primary-300); }
+.svc-topo__connector[data-tone="warning"] { --edge-color: var(--color-warning-border); }
+.svc-topo__connector[data-tone="danger"] { --edge-color: var(--color-danger-border); }
 
 .svc-topo__connector-tag {
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
-  gap: 0 var(--space-2);
+}
+
+.svc-topo__connector-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   text-align: center;
+  line-height: 1.3;
 }
-.svc-topo__connector-tag [data-tone="warning"] { color: var(--color-warning); }
+
+.svc-topo__connector[data-tone="primary"] .svc-topo__connector-pill {
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.svc-topo__connector[data-tone="warning"] .svc-topo__connector-pill {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+
+.svc-topo__connector[data-tone="danger"] .svc-topo__connector-pill {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.svc-topo__connector-icon {
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.svc-topo__rtt {
+  font-family: var(--font-mono);
+  font-weight: var(--font-semibold);
+}
+
+.svc-topo__rtt::before {
+  content: '· ';
+  font-weight: var(--font-normal);
+  opacity: 0.65;
+}
+
+.svc-topo__rtt[data-tone="warning"] {
+  color: var(--color-warning-text);
+}
 
 .svc-topo__line {
   position: relative;
-  height: 1px;
-  margin-block: 0.6rem;
-  background: var(--color-border-strong);
+  height: 1.5px;
+  background: var(--edge-color);
+}
+
+.svc-topo__connector[data-tone="warning"] .svc-topo__line,
+.svc-topo__connector[data-tone="danger"] .svc-topo__line {
+  background: repeating-linear-gradient(90deg, var(--edge-color) 0 4px, transparent 4px 7px);
 }
 
 .svc-topo__line::after {
@@ -270,34 +815,110 @@ const needsNotice = node => Boolean(node) && nodeSyncState(node) !== 'applied'
   right: 0;
   width: 0.4rem;
   height: 0.4rem;
-  border: solid var(--color-border-strong);
-  border-width: 1px 1px 0 0;
+  border: solid var(--edge-color);
+  border-width: 1.5px 1.5px 0 0;
   transform: translateY(-50%) rotate(45deg);
 }
 
-/* Use the space of the section, including on tablets with a visible sidebar. */
-@container topology (max-width: 40rem) {
-  .svc-topo__flow { flex-direction: column; align-items: stretch; gap: var(--space-2); }
+/* Vertical stacked pipeline on narrow containers or compact drawer mode */
+@container topology (max-width: 48rem) {
+  .svc-topo__flow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1-5);
+  }
   .svc-topo__flow > .svc-topo__group,
-  .svc-topo__flow > .svc-topo__node { max-width: none; }
-
-  .svc-topo__connector {
+  .svc-topo__flow > .svc-topo__node {
     flex: none;
     max-width: none;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-3);
-    padding: 0 0 0 var(--space-1);
   }
-  .svc-topo__connector-tag { grid-area: 1 / 2; justify-content: start; text-align: start; }
-  .svc-topo__line { grid-area: 1 / 1; width: 1px; height: 1.25rem; margin: 0; }
+  .svc-topo__connector,
+  .svc-topo__connector--short {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-2-5);
+    min-width: 0;
+    padding-inline-start: var(--space-4);
+  }
+  .svc-topo__connector-tag { order: 2; justify-content: flex-start; }
+  .svc-topo__line {
+    order: 1;
+    width: 1.5px;
+    height: 1.25rem;
+    flex-shrink: 0;
+  }
+  .svc-topo__connector[data-tone="warning"] .svc-topo__line,
+  .svc-topo__connector[data-tone="danger"] .svc-topo__line {
+    background: repeating-linear-gradient(180deg, var(--edge-color) 0 4px, transparent 4px 7px);
+  }
   .svc-topo__line::after {
     top: auto;
     right: 50%;
     bottom: 0;
     transform: translateX(50%) rotate(135deg);
   }
-  .svc-topo__node-link,
-  .svc-topo__more { padding-block: var(--space-1); }
+}
+
+/* Compact mode (used inside Quick Inspect Drawer): vertical, hairline-clean,
+   zero nested boxes inside overlays. */
+.svc-topo--compact .svc-topo__flow {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.svc-topo--compact .svc-topo__group,
+.svc-topo--compact .svc-topo__node {
+  flex: none;
+  max-width: none;
+}
+
+.svc-topo--compact .svc-topo__node {
+  padding: var(--space-2) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.svc-topo--compact .svc-topo__icon {
+  background: transparent;
+  border: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.svc-topo--compact .svc-topo__connector,
+.svc-topo--compact .svc-topo__connector--short {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding-inline-start: 0.5rem;
+}
+
+.svc-topo--compact .svc-topo__connector-tag { order: 2; }
+.svc-topo--compact .svc-topo__connector-pill {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-xs);
+}
+
+.svc-topo--compact .svc-topo__line {
+  order: 1;
+  width: 1.5px;
+  height: 1.125rem;
+  flex-shrink: 0;
+}
+
+.svc-topo--compact .svc-topo__line::after {
+  top: auto;
+  right: 50%;
+  bottom: 0;
+  transform: translateX(50%) rotate(135deg);
 }
 </style>

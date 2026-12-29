@@ -325,6 +325,8 @@ export default {
       discardTitle: '放弃未保存的更改？',
       discardBody: '关闭后当前未保存的修改将丢失。',
       presetLabel: '场景预设',
+      quickPresetsTitle: '一键场景预设',
+      quickPresetsHint: '可选，按常见场景预填推荐参数',
       presetActive: '场景预设：{name}',
       presetConfiguresTitle: '预设详情',
       presetReset: '清除预设',
@@ -352,6 +354,7 @@ export default {
       publishShortcutHint: '支持 Ctrl+S / ⌘S 或 Ctrl+Enter 提交',
       pathSummary: {
         label: '转发路径',
+        title: '实时转发链路预览',
         entryPlaceholderWeb: '访问域名',
         entryPlaceholderPort: '对外端口',
         targetPlaceholder: '后端目标',

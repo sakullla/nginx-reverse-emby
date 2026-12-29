@@ -203,7 +203,7 @@
         </BaseButton>
       </template>
 
-      <ServiceTopologyDiagram :service="service" :agents="agents" />
+      <ServiceTopologyDiagram :service="service" :agents="agents" @diagnose="$emit('check')" />
 
       <details v-if="performanceHint" class="svc-overview__tuning" data-testid="overview-performance-hint">
         <summary>{{ t('serviceCenter.overview.performanceHintTitle') }}</summary>
@@ -240,7 +240,6 @@
 
     <!-- 4. Everything technical, closed by default -->
     <WorkbenchSection
-      flat
       section-id="service-details"
       :title="t('serviceCenter.overview.detailsTitle')"
       data-testid="overview-details"

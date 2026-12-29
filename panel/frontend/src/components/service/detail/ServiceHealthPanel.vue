@@ -356,6 +356,11 @@ const checkStatusLabel = (check) => statusLabel(check, t)
   border-top: 1px solid var(--color-border-subtle);
 }
 
+.svc-health :deep(:is(.workbench-section--flat, .workbench-section--flat .workbench-section__body)) {
+  background: transparent;
+  box-shadow: none;
+}
+
 .svc-health__row--stale .svc-health__check-kind {
   color: var(--color-text-secondary);
 }

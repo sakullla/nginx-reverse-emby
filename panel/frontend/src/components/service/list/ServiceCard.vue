@@ -31,6 +31,16 @@
       </div>
 
       <div class="svc-card__head-actions">
+        <button
+          type="button"
+          class="svc-card__inspect"
+          :title="t('serviceCenter.actions.quickInspect')"
+          :aria-label="t('serviceCenter.actions.quickInspectFor', { name: displayName })"
+          data-testid="service-card-inspect"
+          @click.stop="$emit('inspect', service)"
+        >
+          <span class="i-ph-eye" aria-hidden="true"></span>
+        </button>
         <span class="svc-card__toggle-slot">
           <BaseSwitch
             v-if="service.status !== 'deleting'"
@@ -109,14 +119,17 @@ const {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   min-width: 0;
   padding: var(--space-4);
-  border: 0;
-  border-radius: var(--radius-card);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-tile);
-  transition: box-shadow var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+  box-shadow: var(--shadow-surface);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
   font-size: var(--text-sm);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
@@ -124,13 +137,15 @@ const {
 
 .svc-card:hover,
 .svc-card:focus-within {
-  box-shadow: var(--shadow-tile-hover);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .svc-card--selected,
 .svc-card--selected:hover,
 .svc-card--selected:focus-within {
-  box-shadow: 0 0 0 1.5px var(--color-primary);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 4%, var(--color-bg-surface));
 }
 
@@ -177,6 +192,30 @@ const {
 }
 
 .svc-card__toggle-slot { display: flex; }
+.svc-card__inspect {
+  width: 2rem;
+  height: 2rem;
+  min-height: 2rem;
+  border-radius: var(--radius-md);
+  border: 0;
+  background: transparent;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color-text-tertiary);
+  font-size: 1rem;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+}
+.svc-card__inspect:hover,
+.svc-card__inspect:focus-visible {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+.svc-card__inspect:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
 .svc-card__head-actions :deep(.base-menu__trigger) {
   width: 2rem;
   height: 2rem;
@@ -197,9 +236,8 @@ const {
   background: var(--color-primary-subtle);
 }
 
-.svc-card__status :deep(.status-pill) {
-  padding: 0;
-  background: transparent;
+.svc-card__status {
+  align-self: flex-start;
 }
 
 .svc-card__facts {

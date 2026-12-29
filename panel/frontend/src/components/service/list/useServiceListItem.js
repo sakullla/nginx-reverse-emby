@@ -31,6 +31,7 @@ export const serviceListItemProps = {
 
 export const serviceListItemEvents = [
   'open',
+  'inspect',
   'toggle-select',
   'toggle-enabled',
   'edit',
@@ -113,6 +114,7 @@ export function useServiceListItem(props, emit) {
   const menuItems = computed(() => {
     const deleting = props.service?.status === 'deleting'
     const items = [
+      { id: 'inspect', label: t('serviceCenter.actions.quickInspect') },
       { id: 'edit', label: t('serviceCenter.actions.edit'), disabled: deleting },
       { id: 'clone', label: t('serviceCenter.actions.clone'), disabled: deleting },
       { id: 'diagnose', label: t('serviceCenter.actions.diagnose'), disabled: deleting }

@@ -1748,4 +1748,50 @@ describe('ServiceDetailPage', () => {
     expect(backendInput).not.toBeNull()
     expect(document.activeElement).toBe(backendInput)
   })
+
+  it('renders interactive forwarding topology with public entry, cert status, transport/RTT capsule, parallel cutover, and abnormal stage highlights', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...baseWebService,
+      id: 15,
+      status: 'degraded',
+      certificate: { state: 'error', domain: 'jf.example.com', last_error: 'DNS-01 failed' },
+      path: { requested: 'relay', mode: 'relay', transport_mode: 'quic', observed_rtt_ms: 42, summary: 'edge-1 -> relay -> local', determined: true },
+      health: {
+        healthy: 0,
+        unhealthy: 1,
+        unknown: 0,
+        targets: [{ backend: 0, state: 'unhealthy', status_code: 502, reason: 'unexpected_status' }]
+      },
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'offline', online: false },
+        { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+      ]
+    })
+    route.params = { id: '15' }
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    const topo = wrapper.get('[data-testid="service-topology-diagram"]')
+    const pubEntry = topo.get('[data-testid="topology-public-entry"]')
+    expect(pubEntry.text()).toContain('jf.example.com')
+    expect(pubEntry.text()).toContain('HTTPS')
+    expect(pubEntry.attributes('data-state')).toBe('danger')
+    expect(pubEntry.get('[data-testid="topology-action-cert"]').attributes('href')).toContain('/certs')
+
+    const entryNode = topo.get('[data-testid="topology-entry-node"]')
+    expect(entryNode.attributes('data-state')).toBe('danger')
+    expect(entryNode.text()).toContain('Edge HK')
+
+    expect(topo.get('[data-testid="topology-retiring-node"]').text()).toContain('并行切换')
+    expect(topo.get('[data-testid="overview-transport-badge"]').text()).toContain('QUIC')
+    expect(topo.get('[data-testid="overview-rtt-badge"]').text()).toBe('42 ms')
+
+    const backendNode = topo.get('[data-testid="topology-backend-node"]')
+    expect(backendNode.attributes('data-state')).toBe('danger')
+    expect(backendNode.get('[data-testid="topology-backend-item"]').attributes('data-health')).toBe('unhealthy')
+    expect(backendNode.text()).toContain('HTTP 502')
+    expect(backendNode.find('[data-testid="topology-action-diagnose"]').exists()).toBe(true)
+    expect(backendNode.find('[data-testid="topology-action-logs"]').exists()).toBe(true)
+  })
 })

@@ -188,6 +188,9 @@ export default {
     },
     actions: {
       moreFor: 'More actions for {name}',
+      quickInspect: 'Quick Inspect',
+      quickInspectFor: 'Quick inspect {name}',
+      openFullDetail: 'Open Full Details',
       create: 'Publish Service',
       open: 'Open',
       openEntry: 'Open Access URL',
@@ -350,6 +353,17 @@ export default {
     },
     topology: {
       aria: 'Service traffic forwarding path',
+      publicEntry: 'Public Entry',
+      certReady: 'HTTPS cert ready',
+      certPending: 'Issuing cert',
+      certExpiring: 'Expires in {days}d',
+      certExpired: 'Cert expired',
+      certError: 'Cert error',
+      httpPlain: 'Plain HTTP',
+      parallelBadge: 'Parallel',
+      backendHealthy: 'Healthy',
+      backendUnhealthy: 'Unhealthy',
+      backendUnknown: 'Unknown',
       entryNode: 'Entry Node',
       retiringEntry: 'Previous Entry (Parallel)',
       serviceNode: 'Target Node (Relay)',
@@ -359,6 +373,16 @@ export default {
       backend: 'Backends',
       moreBackends: 'Show {count} more',
       fewerBackends: 'Show less'
+    },
+    quickInspect: {
+      title: 'Service Inspector',
+      statusTitle: 'Status',
+      pathTitle: 'Forwarding Path',
+      accessTitle: 'Access Address',
+      backendsTitle: 'Backends & Health',
+      metaTitle: 'Summary',
+      syncingDetails: 'Refreshing latest status…',
+      loadFailed: 'Could not refresh full details; showing list snapshot.'
     },
     overview: {
       accessTitle: 'Access',

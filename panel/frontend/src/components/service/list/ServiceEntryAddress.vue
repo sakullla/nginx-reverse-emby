@@ -4,7 +4,13 @@
     :class="{ 'entry-address--card': card }"
     :data-testid="card ? 'service-card-entry' : 'service-row-entry'"
   >
-    <span v-if="mode" class="entry-address__mode">{{ mode }}</span><template v-if="mode && address.display">{{ ' ' }}</template>
+    <span
+      v-if="protocol.label"
+      class="entry-address__mode"
+      :class="`entry-address__mode--${protocol.tone}`"
+      :data-protocol="protocol.mode"
+      data-testid="service-protocol-badge"
+    >{{ protocol.label }}</span><template v-if="protocol.label && address.display">{{ ' ' }}</template>
     <a
       v-if="isWeb && address.copy"
       class="entry-address__link"
@@ -35,7 +41,7 @@
 import { computed } from 'vue'
 import CopyButton from '../../common/CopyButton.vue'
 import { useI18n } from '../../../i18n'
-import { serviceListAccess, servicePortModeLabel } from './servicePresenter.js'
+import { serviceListAccess, serviceProtocolBadge } from './servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -44,7 +50,7 @@ const props = defineProps({
 })
 const { t } = useI18n()
 const isWeb = computed(() => props.service.kind === 'web')
-const mode = computed(() => servicePortModeLabel(props.service, t))
+const protocol = computed(() => serviceProtocolBadge(props.service, t))
 const address = computed(() => serviceListAccess(props.service, props.agents))
 </script>
 
@@ -54,7 +60,7 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   align-items: center;
   min-width: 0;
   min-height: 1.25rem;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   line-height: 1.25rem;
@@ -62,10 +68,38 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
 }
 
 .entry-address__mode {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-  font-size: 0.6875rem;
+  height: 1.0625rem;
+  padding: 0 0.3125rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
   font-weight: var(--font-semibold);
+  letter-spacing: 0.02em;
+  line-height: 1;
   color: var(--color-text-secondary);
+}
+
+.entry-address__mode--info {
+  background: var(--color-info-soft);
+  border-color: var(--color-info-border);
+  color: var(--color-info-text);
+}
+
+.entry-address__mode--warning {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.entry-address__mode--primary {
+  background: var(--color-primary-50);
+  border-color: var(--color-primary-200);
+  color: var(--color-primary);
 }
 
 .entry-address__link {
@@ -95,6 +129,7 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
 
 .entry-address :deep(.entry-address__copy) {
@@ -126,16 +161,16 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
 
 @container svc-list (max-width: 42rem) {
   .entry-address {
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     gap: var(--space-1-5);
-    min-height: 1.875rem;
+    min-height: 1.75rem;
   }
 
-  .entry-address__link { min-height: 2.25rem; }
+  .entry-address__link { min-height: 2rem; }
   .entry-address__link .i-ph-arrow-square-out { display: none; }
   .entry-address :deep(.entry-address__copy) {
-    height: 2.25rem;
-    width: 2.25rem;
+    height: 2rem;
+    width: 2rem;
     margin-block: 0;
   }
 }

@@ -1586,6 +1586,48 @@ describe('ServicesListPage', () => {
     expect(trigger.textContent).toContain('Edge HK')
   })
 
+  it('shows protocol micro-badges and opens ServiceQuickInspectDrawer without navigating or losing filters', async () => {
+    route.query = { kind: 'web', q: 'emby' }
+    const wrapper = mountPage()
+    await settle()
+
+    const row1 = wrapper.get('[data-testid="service-row-1"]')
+    expect(row1.get('[data-testid="service-protocol-badge"]').text()).toBe('HTTPS')
+    const row2 = wrapper.get('[data-testid="service-row-2"]')
+    expect(row2.get('[data-testid="service-protocol-badge"]').text()).toBe('TCP')
+
+    // Clicking quick inspect icon opens drawer without triggering whole-row navigation
+    await row1.get('[data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    expect(route.query).toEqual({ kind: 'web', q: 'emby' })
+
+    const drawer = document.body.querySelector('[data-testid="service-quick-inspect-drawer"]')
+    expect(drawer).not.toBeNull()
+    expect(drawer.textContent).toContain('Emby Cinema')
+    expect(drawer.textContent).toContain('https://emby.example.com')
+    expect(drawer.querySelector('[data-testid="quick-inspect-topology"]')).not.toBeNull()
+    expect(drawer.querySelector('[data-testid="service-topology-diagram"]')).not.toBeNull()
+    expect(drawer.textContent).toContain('http://127.0.0.1:8096')
+    expect(drawer.textContent).toContain('3.00 KiB')
+
+    // Primary CTA in quick inspect drawer opens full service detail
+    drawer.querySelector('[data-testid="quick-inspect-open-detail"]').click()
+    await settle()
+    expect(mocks.routerPush).toHaveBeenCalledWith({ name: 'service-detail', params: { id: '1' } })
+
+    // Card view also exposes quick inspect trigger
+    mocks.routerPush.mockClear()
+    await chooseMore(wrapper, 'view-cards')
+    await nextTick()
+    await wrapper.get('[data-testid="service-card-1"] [data-testid="service-card-inspect"]').trigger('click')
+    await settle()
+    expect(document.body.querySelector('[data-testid="service-quick-inspect-drawer"]')).not.toBeNull()
+    document.body.querySelector('[data-testid="quick-inspect-close"]').click()
+    await settle()
+    expect(route.query).toEqual({ kind: 'web', q: 'emby' })
+  })
+
   it('renders in en-US with zero leaked Chinese across rows, filters, views, cards, drawer, delete modal and starters', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()
@@ -1610,6 +1652,14 @@ describe('ServicesListPage', () => {
     expect(document.body.textContent).toContain('Edit Service')
     expect(collectLeakedChinese(document.body)).toEqual([])
     document.body.querySelector('.drawer__close').click()
+    await settle()
+
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    expect(document.body.querySelector('[data-testid="service-quick-inspect-drawer"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('Open Full Details')
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    document.body.querySelector('[data-testid="quick-inspect-close"]').click()
     await settle()
 
     await chooseMore(wrapper, 'view-cards')

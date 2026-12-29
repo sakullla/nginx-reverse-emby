@@ -55,6 +55,28 @@ export function servicePortModeLabel(service = {}, t) {
   return proto
 }
 
+/**
+ * Compact protocol/mode micro-badge for list rows, cards, topology and quick inspect.
+ * For port services, label stays identical to servicePortModeLabel so existing text
+ * like "TCP host:25565" never duplicates the protocol.
+ */
+export function serviceProtocolBadge(service = {}, t) {
+  if (service?.kind === 'port') {
+    const mode = text(service?.entry?.listen_mode).toLowerCase() || 'tcp'
+    const label = servicePortModeLabel(service, t)
+    const tone = mode === 'tls_sni' ? 'info' : (mode === 'proxy' ? 'primary' : 'neutral')
+    return { label, tone, mode }
+  }
+  const url = text(service?.entry?.frontend_url).toLowerCase()
+  if (url.startsWith('https://')) {
+    return { label: 'HTTPS', tone: 'info', mode: 'https' }
+  }
+  if (url.startsWith('http://')) {
+    return { label: 'HTTP', tone: 'warning', mode: 'http' }
+  }
+  return { label: t ? t('serviceCenter.kinds.web') : 'Web', tone: 'neutral', mode: 'web' }
+}
+
 const REDUNDANT_SERVICE_TAGS = new Set([
   'tcp', 'udp', 'tcp_udp', 'tcp+udp', 'http', 'https', 'tls-sni', 'tls_sni', 'proxy', 'range'
 ])
@@ -186,6 +208,66 @@ export function serviceBackendLabel(backend, t) {
 export function serviceBackendLabels(service = {}, t) {
   const backends = Array.isArray(service?.backends) ? service.backends : []
   return backends.map(backend => serviceBackendLabel(backend, t)).filter(Boolean)
+}
+
+/**
+ * Structured backend list with per-backend health state for topology cards
+ * and the quick inspect drawer.
+ */
+export function serviceBackendEntries(service = {}, t) {
+  const backends = Array.isArray(service?.backends) ? service.backends : []
+  if (!backends.length) return []
+
+  const healthByIndex = new Map()
+  for (const target of service?.health?.targets || []) {
+    const idx = Number(target?.backend)
+    if (Number.isInteger(idx)) healthByIndex.set(idx, target)
+  }
+
+  const dial = service?.path?.mode === 'relay' ? service?.service_agent_id : service?.entry_agent_id
+  const probeByTarget = new Map()
+  for (const check of service?.checks || []) {
+    if (check?.kind !== 'probe' || check.stale) continue
+    if (dial && check.agent_id && check.agent_id !== dial) continue
+    const prior = probeByTarget.get(check.target)
+    if ((Date.parse(prior?.checked_at) || 0) > (Date.parse(check.checked_at) || 0)) continue
+    probeByTarget.set(check.target, check)
+  }
+
+  return backends.map((backend, index) => {
+    const label = serviceBackendLabel(backend, t)
+    if (!label) return null
+    const healthTarget = healthByIndex.get(index)
+    if (healthTarget) {
+      const state = healthTarget.stale
+        ? 'unknown'
+        : healthTarget.state === 'healthy'
+          ? 'healthy'
+          : healthTarget.state === 'unhealthy'
+            ? 'unhealthy'
+            : 'unknown'
+      const reasonKey = healthTarget.reason ? `serviceCenter.monitoring.states.${healthTarget.reason}` : ''
+      const translatedReason = reasonKey && t ? (t(reasonKey) === reasonKey ? healthTarget.reason : t(reasonKey)) : (healthTarget.reason || '')
+      const detail = [
+        healthTarget.status_code ? `HTTP ${healthTarget.status_code}` : '',
+        !healthTarget.stale && state === 'unhealthy' ? translatedReason : ''
+      ].filter(Boolean).join(' · ')
+      return { index, label, state, detail, isolated: Boolean(healthTarget.isolated) }
+    }
+
+    const host = text(backend?.host).replace(/^\[|\]$/g, '')
+    const rawTarget = text(backend?.url) || (host && backend?.port ? `${host.includes(':') ? `[${host}]` : host}:${backend.port}` : '')
+    const probe = rawTarget ? probeByTarget.get(rawTarget) : null
+    if (probe) {
+      const isOk = probe.healthy === true || ['ok', 'connected', 'ready'].includes(probe.status)
+      const isBad = probe.healthy === false || ['failed', 'error', 'timeout', 'blocked'].includes(probe.status)
+      const state = isBad ? 'unhealthy' : (isOk ? 'healthy' : 'unknown')
+      const detail = isBad && probe.message ? safeChangeText(probe.message) : ''
+      return { index, label, state, detail, isolated: false }
+    }
+
+    return { index, label, state: 'unknown', detail: '', isolated: false }
+  }).filter(Boolean)
 }
 
 export function serviceBackendSegments(service = {}, t) {

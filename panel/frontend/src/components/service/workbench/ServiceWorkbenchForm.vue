@@ -40,21 +40,28 @@
       data-testid="workbench-core-section"
       :aria-label="t('serviceWizard.workbench.requiredAria')"
     >
-      <div v-if="mode === 'create'" class="svc-wb__kind-row">
-        <BaseSegmented
-          class="svc-wb__kind"
-          :model-value="draft.kind"
-          :options="kindOptions"
-          :aria-label="t('serviceWizard.typeStep.kindAria')"
-          data-testid="workbench-kind-group"
-          @update:model-value="selectKind"
-        />
+      <div v-if="mode === 'create'" class="svc-wb__selector-tiers">
+        <div class="svc-wb__tier" data-testid="workbench-kind-tier">
+          <span class="svc-wb__tier-label">{{ t('serviceWizard.typeStep.kindAria') }}</span>
+          <BaseSegmented
+            class="svc-wb__kind"
+            :model-value="draft.kind"
+            :options="kindOptions"
+            :aria-label="t('serviceWizard.typeStep.kindAria')"
+            data-testid="workbench-kind-group"
+            @update:model-value="selectKind"
+          />
+        </div>
 
         <div
           v-if="showTopPresets && draft.kind === 'web'"
-          class="svc-wb__top-presets"
+          class="svc-wb__tier svc-wb__top-presets"
           data-testid="workbench-web-presets"
         >
+          <div class="svc-wb__tier-head" data-testid="workbench-preset-tier">
+            <span class="svc-wb__tier-label">{{ t('serviceWizard.workbench.quickPresetsTitle') }}</span>
+            <span class="svc-wb__tier-hint">{{ t('serviceWizard.workbench.quickPresetsHint') }}</span>
+          </div>
           <div class="svc-wb__preset-chips" role="group" :aria-label="t('serviceWizard.workbench.presetLabel')">
             <button
               v-for="tpl in webScenePresets"
@@ -66,16 +73,22 @@
               :data-testid="`wizard-template-${tpl.id}`"
               @click="selectWebPreset(tpl.id)"
             >
-              {{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}
+              <span class="svc-wb__preset-icon" :class="webPresetIcon(tpl.id)" aria-hidden="true"></span>
+              <span>{{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}</span>
+              <span v-if="selectedTemplate === tpl.id" class="svc-wb__preset-check i-ph-check-bold" aria-hidden="true"></span>
             </button>
           </div>
         </div>
 
         <div
           v-else-if="showTopPresets && draft.kind === 'port' && ((draft.listen_mode === 'tcp' && !draft.port_range_enabled) || portPreset === 'portProxy')"
-          class="svc-wb__top-presets"
+          class="svc-wb__tier svc-wb__top-presets"
           data-testid="workbench-quick-ports"
         >
+          <div class="svc-wb__tier-head" data-testid="workbench-preset-tier">
+            <span class="svc-wb__tier-label">{{ t('serviceWizard.workbench.quickPresetsTitle') }}</span>
+            <span class="svc-wb__tier-hint">{{ t('serviceWizard.workbench.quickPresetsHint') }}</span>
+          </div>
           <div class="svc-wb__preset-chips" role="group" :aria-label="t('serviceWizard.workbench.quickPortsLabel')">
             <button
               v-for="preset in PORT_QUICK_PRESETS"
@@ -87,7 +100,9 @@
               :data-testid="`quick-port-${preset.id}`"
               @click="handlePortQuickPreset(preset.id)"
             >
-              {{ t(preset.labelKey) }}
+              <span class="svc-wb__preset-icon" :class="portPresetIcon(preset.id)" aria-hidden="true"></span>
+              <span>{{ t(preset.labelKey) }}</span>
+              <span v-if="portPreset === preset.id" class="svc-wb__preset-check i-ph-check-bold" aria-hidden="true"></span>
             </button>
             <button
               type="button"
@@ -97,7 +112,9 @@
               data-testid="quick-port-portProxy"
               @click="handlePortProxyPreset"
             >
-              {{ t('serviceWizard.workbench.quickPorts.proxy') }}
+              <span class="svc-wb__preset-icon i-ph-shield-check" aria-hidden="true"></span>
+              <span>{{ t('serviceWizard.workbench.quickPorts.proxy') }}</span>
+              <span v-if="portPreset === 'portProxy'" class="svc-wb__preset-check i-ph-check-bold" aria-hidden="true"></span>
             </button>
           </div>
         </div>
@@ -254,14 +271,20 @@
       :aria-label="t('serviceWizard.workbench.pathSummary.label')"
       data-testid="workbench-path-summary"
     >
-      <span class="svc-wb__path-icon i-ph-flow-arrow" aria-hidden="true" />
+      <span class="svc-wb__path-label">
+        <span class="svc-wb__path-icon i-ph-flow-arrow" aria-hidden="true" />
+        <span>{{ t('serviceWizard.workbench.pathSummary.title') }}</span>
+      </span>
       <ol class="svc-wb__path-steps">
         <li
           v-for="(step, idx) in livePathSteps"
           :key="step.key"
           class="svc-wb__path-step"
+          :data-path-step="step.key"
         >
-          <span v-if="idx > 0" class="svc-wb__path-arrow" aria-hidden="true">→</span>
+          <span v-if="idx > 0" class="svc-wb__path-arrow" aria-hidden="true">
+            <span class="i-ph-arrow-right"></span>
+          </span>
           <span
             class="svc-wb__path-token"
             :class="{
@@ -270,7 +293,10 @@
               'svc-wb__path-token--tag': step.tag
             }"
             :title="step.text"
-          >{{ step.text }}</span>
+          >
+            <span v-if="step.icon" class="svc-wb__path-step-icon" :class="step.icon" aria-hidden="true"></span>
+            <span class="svc-wb__path-token-text">{{ step.text }}</span>
+          </span>
         </li>
       </ol>
     </div>
@@ -990,6 +1016,22 @@ const baselineSnapshot = ref('')
 const entryDefaultApplied = ref(false)
 
 const webScenePresets = getWebScenePresets()
+
+function webPresetIcon(id) {
+  return {
+    webEmby: 'i-ph-film-strip',
+    webNas: 'i-ph-hard-drives',
+    webSite: 'i-ph-globe-simple'
+  }[id] || 'i-ph-sparkle'
+}
+
+function portPresetIcon(id) {
+  return {
+    portSsh: 'i-ph-terminal-window',
+    portGameTcp: 'i-ph-game-controller',
+    portDatabase: 'i-ph-database'
+  }[id] || 'i-ph-plugs-connected'
+}
 
 const nameTestId = computed(() => (props.mode === 'edit' ? 'editor-service-name-input' : 'wizard-service-name-input'))
 const autoNamePreview = computed(() => {
@@ -1784,21 +1826,25 @@ const livePathSteps = computed(() => {
 
   if (isWeb) {
     const cleanHost = String(draft.frontend_host || '').trim().replace(/^https?:\/\//i, '')
+    const entryIcon = draft.frontend_protocol === 'https://' ? 'i-ph-lock-simple' : 'i-ph-globe-simple'
     if (cleanHost) {
       steps.push({
         key: 'entry',
+        icon: entryIcon,
         text: safeChangeText(composeFrontendUrl(draft.frontend_protocol, draft.frontend_host)),
         mono: true
       })
     } else {
       steps.push({
         key: 'entry',
+        icon: entryIcon,
         text: t('serviceWizard.workbench.pathSummary.entryPlaceholderWeb'),
         placeholder: true
       })
     }
   } else {
     const rawPort = String(draft.listen_port ?? '').trim()
+    const entryIcon = draft.listen_mode === 'proxy' ? 'i-ph-shield-check' : 'i-ph-plugs-connected'
     if (rawPort) {
       const proto = formatServiceProtocol(draft.protocol)
       const rangeEnd = draft.listen_mode === 'tcp' && draft.port_range_enabled && String(draft.listen_port_end ?? '').trim()
@@ -1807,12 +1853,14 @@ const livePathSteps = computed(() => {
       const modeSuffix = draft.listen_mode === 'tls_sni' ? ' SNI' : ''
       steps.push({
         key: 'entry',
+        icon: entryIcon,
         text: `${proto} :${rawPort}${rangeEnd}${modeSuffix}`,
         mono: true
       })
     } else {
       steps.push({
         key: 'entry',
+        icon: entryIcon,
         text: t('serviceWizard.workbench.pathSummary.entryPlaceholderPort'),
         placeholder: true
       })
@@ -1821,7 +1869,7 @@ const livePathSteps = computed(() => {
 
   const entryNodeName = agentLabel(draft.entry_agent_id)
   if (entryNodeName) {
-    steps.push({ key: 'entry-node', text: entryNodeName })
+    steps.push({ key: 'entry-node', icon: 'i-ph-hard-drives', text: entryNodeName })
   }
 
   const hasCrossNode = Boolean(draft.service_agent_id && draft.service_agent_id !== draft.entry_agent_id)
@@ -1829,6 +1877,7 @@ const livePathSteps = computed(() => {
     const hopCount = (draft.relay_layers || []).filter((layer) => Array.isArray(layer) && layer.length > 0).length
     steps.push({
       key: 'relay',
+      icon: 'i-ph-git-branch',
       text: hopCount > 0
         ? t('serviceWizard.workbench.pathSummary.customRelayHops', { count: hopCount })
         : t('serviceWizard.workbench.pathSummary.customRelay'),
@@ -1837,13 +1886,14 @@ const livePathSteps = computed(() => {
   } else if (hasCrossNode || draft.path_mode === 'relay') {
     steps.push({
       key: 'relay',
+      icon: 'i-ph-arrows-left-right',
       text: t('serviceWizard.workbench.pathSummary.relay'),
       tag: true
     })
   }
 
   if (hasCrossNode) {
-    steps.push({ key: 'service-node', text: agentLabel(draft.service_agent_id) })
+    steps.push({ key: 'service-node', icon: 'i-ph-desktop-tower', text: agentLabel(draft.service_agent_id) })
   }
 
   if (isWeb) {
@@ -1851,9 +1901,9 @@ const livePathSteps = computed(() => {
       const inst = String(draft.plugin_provider?.instance_id || '').trim()
       const prov = String(draft.plugin_provider?.provider_id || '').trim()
       if (inst && prov) {
-        steps.push({ key: 'target', text: `${inst} · ${prov}`, mono: true })
+        steps.push({ key: 'target', icon: 'i-ph-puzzle-piece', text: `${inst} · ${prov}`, mono: true })
       } else {
-        steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
+        steps.push({ key: 'target', icon: 'i-ph-puzzle-piece', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
       }
     } else {
       const urls = (draft.web_backends || []).map((item) => String(item?.url || '').trim()).filter(Boolean)
@@ -1862,13 +1912,13 @@ const livePathSteps = computed(() => {
         const label = urls.length > 1
           ? t('serviceCenter.common.multipleBackends', { first, count: urls.length })
           : first
-        steps.push({ key: 'target', text: label, mono: true })
+        steps.push({ key: 'target', icon: 'i-ph-cube', text: label, mono: true })
       } else {
-        steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
+        steps.push({ key: 'target', icon: 'i-ph-cube', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
       }
     }
   } else if (draft.listen_mode === 'proxy') {
-    steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.proxyTarget') })
+    steps.push({ key: 'target', icon: 'i-ph-shield-check', text: t('serviceWizard.workbench.pathSummary.proxyTarget') })
   } else {
     const targets = (draft.port_backends || [])
       .map((item) => {
@@ -1885,9 +1935,9 @@ const livePathSteps = computed(() => {
       const label = targets.length > 1
         ? t('serviceCenter.common.multipleBackends', { first, count: targets.length })
         : first
-      steps.push({ key: 'target', text: label, mono: true })
+      steps.push({ key: 'target', icon: 'i-ph-cube', text: label, mono: true })
     } else {
-      steps.push({ key: 'target', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
+      steps.push({ key: 'target', icon: 'i-ph-cube', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
     }
   }
 
@@ -2242,12 +2292,39 @@ defineExpose({
   min-width: 0;
 }
 
-.svc-wb__kind-row {
+.svc-wb__selector-tiers {
+  display: grid;
+  gap: var(--space-3-5);
+  min-width: 0;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.svc-wb__tier {
+  display: grid;
+  gap: var(--space-1-5);
+  justify-items: start;
+  min-width: 0;
+}
+
+.svc-wb__tier-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
+}
+
+.svc-wb__tier-label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.02em;
+}
+
+.svc-wb__tier-hint {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 
 .svc-wb__kind {
@@ -2256,35 +2333,52 @@ defineExpose({
 }
 
 .svc-wb__top-presets {
-  display: flex;
-  align-items: center;
+  width: 100%;
   min-width: 0;
-  flex: 1 1 auto;
 }
 
 .svc-wb__path-summary {
-  display: flex;
-  align-items: baseline;
+  display: grid;
   gap: var(--space-2);
-  padding: var(--space-1) 0;
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: 1.45;
   min-width: 0;
+}
+
+.svc-wb--in-drawer .svc-wb__path-summary {
+  padding: var(--space-2-5) 0;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+
+.svc-wb__path-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
 .svc-wb__path-icon {
   flex-shrink: 0;
-  color: var(--color-text-muted);
+  color: var(--color-primary);
   font-size: 0.875rem;
-  transform: translateY(1px);
 }
 
 .svc-wb__path-steps {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-1-5);
+  gap: var(--space-1-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2300,32 +2394,72 @@ defineExpose({
 }
 
 .svc-wb__path-arrow {
+  display: inline-flex;
+  align-items: center;
   color: var(--color-text-muted);
+  font-size: 0.75rem;
   flex-shrink: 0;
   user-select: none;
 }
 
 .svc-wb__path-token {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   min-width: 0;
   max-width: 100%;
-  overflow-wrap: break-word;
+  padding: 0.1875rem var(--space-2);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font-weight: var(--font-medium);
+}
+
+.svc-wb--in-drawer .svc-wb__path-token {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.svc-wb__path-step-icon {
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.svc-wb__path-token-text {
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .svc-wb__path-token--mono {
   font-family: var(--font-mono);
   font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .svc-wb__path-token--placeholder {
+  border-style: dashed;
   color: var(--color-text-muted);
   font-weight: var(--font-normal);
 }
 
 .svc-wb__path-token--tag {
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
   color: var(--color-primary);
   font-weight: var(--font-medium);
+}
+
+.svc-wb__path-token--tag .svc-wb__path-step-icon {
+  color: var(--color-primary);
+}
+
+.svc-wb--in-drawer .svc-wb__path-token--tag {
+  border: 0;
+  background: transparent;
 }
 
 /* Settings a first-time publisher rarely needs, above the option groups. */
@@ -2459,12 +2593,12 @@ defineExpose({
 .svc-wb__preset-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: 0.25rem var(--space-2-5);
-  border: 0;
+  gap: var(--space-1-5);
+  padding: 0.3125rem var(--space-2-5);
+  border: 1px solid var(--color-border-default);
   min-height: var(--control-height-sm);
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
@@ -2473,14 +2607,31 @@ defineExpose({
   transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
+.svc-wb__preset-icon {
+  font-size: 0.875rem;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.svc-wb__preset-check {
+  font-size: 0.75rem;
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
 .svc-wb__preset-chip:hover {
+  border-color: var(--color-border-strong);
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
 .svc-wb__preset-chip[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px var(--color-primary-300);
+  border-color: var(--color-primary-300);
   background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.svc-wb__preset-chip[aria-pressed="true"] .svc-wb__preset-icon {
   color: var(--color-primary);
 }
 
@@ -2531,8 +2682,11 @@ defineExpose({
 
 .svc-wb__sections { min-width: 0; }
 
-/* Same surface as the page or drawer around it. */
-.svc-wb__sections :deep(:is(.workbench-section, .workbench-section__body)) { background: transparent; }
+/* Same surface as the page or drawer around it — flatten inherited elevation. */
+.svc-wb__sections :deep(:is(.workbench-section, .workbench-section__body)) {
+  background: transparent;
+  box-shadow: none;
+}
 
 .svc-wb__divider {
   height: 1px;
@@ -2563,11 +2717,14 @@ defineExpose({
 
 .svc-wb--page .svc-wb__footer-wrap {
   bottom: calc(-1 * var(--content-inset-bottom, 0px));
+  margin-inline: calc(-1 * var(--section-pad, 0px));
   margin-bottom: calc(-1 * var(--section-pad, 0px));
+  border-radius: 0 0 calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px);
+  overflow: hidden;
 }
 
 .svc-wb--page :is(.svc-wb__footer, .svc-wb__changes-panel) {
-  padding-inline: 0;
+  padding-inline: var(--section-pad, var(--space-4));
 }
 
 .svc-wb--page :deep(.workbench-section) {
