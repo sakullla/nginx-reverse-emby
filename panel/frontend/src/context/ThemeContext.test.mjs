@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_ACCENT, LEGACY_ACCENT_MAP, LEGACY_THEME_MAP, ThemeProvider, accents, normalizeAccent, normalizeThemePreference, resolveThemePreference, themes, useOptionalTheme, useTheme } from './ThemeContext.js'
-import { AA, contrast as tokenContrast, parseThemeTokens, resolve, rgbOf } from '../styles/themeTokens.mjs'
+import { AA, contrast as tokenContrast, extractGradientColors, parseThemeTokens, ratio, resolve, rgbOf } from '../styles/themeTokens.mjs'
 
 const Harness = defineComponent({
   setup() {
@@ -290,9 +290,12 @@ describe('design tokens (themes.css)', () => {
       expect(resolve(map, 'var(--gradient-btn-primary-hover)'), `${scheme}/${preset} btn hover gradient`).toMatch(/linear-gradient\(/)
       expect(resolve(map, 'var(--gradient-atmosphere)'), `${scheme}/${preset} atmosphere glow`).toMatch(/radial-gradient\(/)
 
-      // Primary button always uses crisp white ink on saturated button fill (never washed-out pastel in dark mode)
+      // Primary button & brand mark always use crisp white ink; --color-on-primary stays tied to --color-text-inverse for --color-primary chips/steppers
       expect(resolve(map, 'var(--color-button-ink)').toLowerCase(), `${scheme}/${preset} button-ink`).toBe('#ffffff')
-      expect(resolve(map, 'var(--color-on-primary)').toLowerCase(), `${scheme}/${preset} on-primary`).toBe('#ffffff')
+      expect(resolve(map, 'var(--color-brand-ink)').toLowerCase(), `${scheme}/${preset} brand-ink`).toBe('#ffffff')
+      expect(resolve(map, 'var(--color-on-primary)').toLowerCase(), `${scheme}/${preset} on-primary`).toBe(
+        resolve(map, 'var(--color-text-inverse)').toLowerCase()
+      )
 
       // 7-colour chart palette is complete and distinct per preset
       const palette = [1, 2, 3, 4, 5, 6, 7].map((idx) => resolve(map, `var(--color-chart-${idx})`).toLowerCase())
@@ -314,6 +317,10 @@ describe('design tokens (themes.css)', () => {
     expect(sidebars.size, `${scheme} 4 distinct sidebar grounds`).toBe(PRESETS.length)
     expect(atmospheres.size, `${scheme} 4 distinct atmosphere grounds`).toBe(PRESETS.length)
     expect(chartPalettes.size, `${scheme} 4 distinct 7-colour chart palettes`).toBe(PRESETS.length)
+    if (scheme === 'dark') {
+      const darkGlasses = new Set(PRESETS.map((preset) => resolve(tokens('dark', preset), 'var(--color-glass-bg)').toLowerCase()))
+      expect(darkGlasses.size, 'dark 4 distinct preset-tinted glass surfaces').toBe(PRESETS.length)
+    }
   })
 
   it.each(SCHEME_PRESETS)('%s/%s controls and keyboard focus ring stand out cleanly against surfaces', (scheme, preset) => {
@@ -379,7 +386,7 @@ describe('design tokens (themes.css)', () => {
     }
   })
 
-  it.each(SCHEME_PRESETS)('%s/%s primary links and saturated gradient buttons meet WCAG AA', (scheme, preset) => {
+  it.each(SCHEME_PRESETS)('%s/%s primary links, on-primary chips and gradient buttons meet WCAG AA across every stop', (scheme, preset) => {
     const map = tokens(scheme, preset)
     for (const bg of OPAQUE_BACKGROUNDS) {
       expect(contrast(map, '--color-primary', bg), `${scheme}/${preset} primary on ${bg}`).toBeGreaterThanOrEqual(AA)
@@ -387,9 +394,29 @@ describe('design tokens (themes.css)', () => {
     for (const under of OPAQUE_BACKGROUNDS) {
       expect(contrast(map, '--color-primary', '--color-primary-subtle', under), `${scheme}/${preset} primary on soft over ${under}`).toBeGreaterThanOrEqual(AA)
     }
+    // Existing consumers (BaseStepper, ResourcePicker, OnboardingChecklist) pair --color-on-primary over --color-primary
+    expect(contrast(map, '--color-on-primary', '--color-primary'), `${scheme}/${preset} on-primary on primary`).toBeGreaterThanOrEqual(AA)
+    expect(contrast(map, '--color-on-primary', '--color-primary-hover'), `${scheme}/${preset} on-primary on primary-hover`).toBeGreaterThanOrEqual(AA)
+
+    // Primary solid & gradient buttons pair --color-button-ink (#ffffff) over every gradient stop (>= 4.5:1)
     expect(contrast(map, '--color-button-ink', '--color-button-bg'), `${scheme}/${preset} button-ink on button-bg`).toBeGreaterThanOrEqual(AA)
     expect(contrast(map, '--color-button-ink', '--color-button-hover-bg'), `${scheme}/${preset} button-ink on button-hover-bg`).toBeGreaterThanOrEqual(AA)
-    expect(contrast(map, '--color-on-primary', '--color-button-bg'), `${scheme}/${preset} on-primary on button-bg`).toBeGreaterThanOrEqual(AA)
+    const buttonInkRgb = rgbOf(map, '--color-button-ink')
+    for (const token of ['--gradient-btn-primary', '--gradient-btn-primary-hover']) {
+      const stops = extractGradientColors(resolve(map, `var(${token})`))
+      expect(stops.length, `${scheme}/${preset} ${token} stops`).toBeGreaterThanOrEqual(2)
+      for (const stop of stops) {
+        expect(ratio(buttonInkRgb, stop.rgb), `${scheme}/${preset} ${token} stop ${stop.raw} vs button-ink`).toBeGreaterThanOrEqual(AA)
+      }
+    }
+
+    // Brand mark gradient stops meet WCAG graphical/icon contrast (>= 3.0:1) against --color-brand-ink (#ffffff)
+    const brandInkRgb = rgbOf(map, '--color-brand-ink')
+    const brandStops = extractGradientColors(resolve(map, 'var(--gradient-brand)'))
+    expect(brandStops.length, `${scheme}/${preset} --gradient-brand stops`).toBeGreaterThanOrEqual(2)
+    for (const stop of brandStops) {
+      expect(ratio(brandInkRgb, stop.rgb), `${scheme}/${preset} --gradient-brand stop ${stop.raw} vs brand-ink`).toBeGreaterThanOrEqual(3)
+    }
   })
 })
 

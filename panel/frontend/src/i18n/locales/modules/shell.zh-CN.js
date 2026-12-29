@@ -260,6 +260,12 @@ export default {
     badges: {
       info: '同步中'
     },
+    metrics: {
+      cpu: 'CPU',
+      memory: '内存',
+      disk: '磁盘',
+      quota: '周期流量配额'
+    },
     title: '设计系统样张',
     description: 'Design System v7 现代精致炫彩令牌与组件。切换外观模式与 4 套完整主题预设，核验层次、彩色语义与对比度。',
     themeNow: '当前外观：{theme}',

@@ -91,3 +91,9 @@ export function rgbOf(map, token, under = '--color-bg-surface') {
 export function contrast(map, fgToken, bgToken, under) {
   return ratio(rgbOf(map, fgToken, under), rgbOf(map, bgToken, under))
 }
+
+/** Extract every colour stop (#rgb, #rrggbb, rgb(), rgba()) from a CSS gradient string. */
+export function extractGradientColors(value) {
+  const matches = String(value).match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\([^)]+\)/gi) || []
+  return matches.map((raw) => ({ raw, ...parseColor(raw) }))
+}

@@ -260,6 +260,12 @@ export default {
     badges: {
       info: 'Syncing'
     },
+    metrics: {
+      cpu: 'CPU',
+      memory: 'Memory',
+      disk: 'Disk',
+      quota: 'Cycle Quota'
+    },
     title: 'Design System',
     description: 'Design System v7 tokens and components. Switch mode and the four complete visual theme presets to review hierarchy, semantic colours and contrast.',
     themeNow: 'Current look: {theme}',

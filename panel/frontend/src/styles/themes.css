@@ -239,7 +239,7 @@
   --color-bg-panel: var(--color-bg-surface);
   --color-bg-elevated: var(--color-bg-surface-raised);
   --color-button-ink: #ffffff;
-  --color-on-primary: var(--color-button-ink);
+  --color-on-primary: var(--color-text-inverse);
   --color-brand-ink: var(--color-button-ink);
   --color-badge-bg: var(--color-bg-active);
   --color-badge-ink: var(--color-text-secondary);
@@ -458,7 +458,7 @@
   --color-bg-subtle: #182132;
   --color-bg-hover: #202b40;
   --color-bg-active: #28354e;
-  --color-glass-bg: rgba(20, 27, 41, 0.8);
+  --color-glass-bg: rgba(20, 27, 41, 0.82);
   --color-glass-border: rgba(226, 232, 240, 0.12);
   --color-segment-bg: var(--color-bg-sunken);
   --color-segment-active-bg: var(--color-bg-surface-raised);
@@ -606,9 +606,9 @@
 
   --color-button-bg: #2563eb;
   --color-button-hover-bg: #1d4ed8;
-  --gradient-brand: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
-  --gradient-btn-primary: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
-  --gradient-btn-primary-hover: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+  --gradient-brand: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  --gradient-btn-primary: linear-gradient(135deg, #1d4ed8 0%, #4338ca 100%);
+  --gradient-btn-primary-hover: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
   --gradient-atmosphere: radial-gradient(62% 45% at 18% 0%, rgba(59, 130, 246, 0.19) 0%, rgba(99, 102, 241, 0.09) 48%, transparent 100%);
 
   --color-overlay: rgb(4 7 14 / 0.72);
@@ -685,6 +685,7 @@
   --color-bg-subtle: #182132;
   --color-bg-hover: #202b40;
   --color-bg-active: #28354e;
+  --color-glass-bg: rgba(20, 27, 41, 0.82);
   --color-sidebar-text: #cbd5e1;
   --color-sidebar-muted: #93a3b8;
   --color-sidebar-strong: #f8fafc;
@@ -708,9 +709,9 @@
 
   --color-button-bg: #2563eb;
   --color-button-hover-bg: #1d4ed8;
-  --gradient-brand: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
-  --gradient-btn-primary: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
-  --gradient-btn-primary-hover: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+  --gradient-brand: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  --gradient-btn-primary: linear-gradient(135deg, #1d4ed8 0%, #4338ca 100%);
+  --gradient-btn-primary-hover: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
   --gradient-atmosphere: radial-gradient(62% 45% at 18% 0%, rgba(59, 130, 246, 0.19) 0%, rgba(99, 102, 241, 0.09) 48%, transparent 100%);
 
   --color-chart-1: #60a5fa;
@@ -782,6 +783,7 @@
   --color-bg-subtle: #1c162d;
   --color-bg-hover: #241d39;
   --color-bg-active: #2e2548;
+  --color-glass-bg: rgba(24, 19, 38, 0.82);
   --color-sidebar-text: #d3cce6;
   --color-sidebar-muted: #9f96ba;
   --color-sidebar-strong: #f5f3ff;
@@ -805,9 +807,9 @@
 
   --color-button-bg: #7c3aed;
   --color-button-hover-bg: #6d28d9;
-  --gradient-brand: linear-gradient(135deg, #8b5cf6 0%, #d946ef 100%);
-  --gradient-btn-primary: linear-gradient(135deg, #7c3aed 0%, #a855f7 100%);
-  --gradient-btn-primary-hover: linear-gradient(135deg, #8b5cf6 0%, #c026d3 100%);
+  --gradient-brand: linear-gradient(135deg, #7c3aed 0%, #c026d3 100%);
+  --gradient-btn-primary: linear-gradient(135deg, #6d28d9 0%, #9333ea 100%);
+  --gradient-btn-primary-hover: linear-gradient(135deg, #7c3aed 0%, #a21caf 100%);
   --gradient-atmosphere: radial-gradient(62% 45% at 18% 0%, rgba(139, 92, 246, 0.21) 0%, rgba(217, 70, 239, 0.09) 48%, transparent 100%);
 
   --color-chart-1: #a78bfa;
@@ -879,6 +881,7 @@
   --color-bg-subtle: #142520;
   --color-bg-hover: #1b312a;
   --color-bg-active: #233e35;
+  --color-glass-bg: rgba(16, 31, 27, 0.82);
   --color-sidebar-text: #c2dbd2;
   --color-sidebar-muted: #88ada0;
   --color-sidebar-strong: #ecfdf5;
@@ -902,8 +905,8 @@
 
   --color-button-bg: #047857;
   --color-button-hover-bg: #065f46;
-  --gradient-brand: linear-gradient(135deg, #10b981 0%, #14b8a6 100%);
-  --gradient-btn-primary: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+  --gradient-brand: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+  --gradient-btn-primary: linear-gradient(135deg, #065f46 0%, #115e59 100%);
   --gradient-btn-primary-hover: linear-gradient(135deg, #047857 0%, #0f766e 100%);
   --gradient-atmosphere: radial-gradient(62% 45% at 18% 0%, rgba(16, 185, 129, 0.19) 0%, rgba(20, 184, 166, 0.085) 48%, transparent 100%);
 
@@ -951,9 +954,9 @@
 
   --color-button-bg: #c2410c;
   --color-button-hover-bg: #9a3412;
-  --gradient-brand: linear-gradient(135deg, #ea580c 0%, #f59e0b 100%);
-  --gradient-btn-primary: linear-gradient(135deg, #c2410c 0%, #d97706 100%);
-  --gradient-btn-primary-hover: linear-gradient(135deg, #9a3412 0%, #b45309 100%);
+  --gradient-brand: linear-gradient(135deg, #ea580c 0%, #d97706 100%);
+  --gradient-btn-primary: linear-gradient(135deg, #c2410c 0%, #b45309 100%);
+  --gradient-btn-primary-hover: linear-gradient(135deg, #9a3412 0%, #92400e 100%);
   --gradient-atmosphere: radial-gradient(60% 42% at 18% 0%, rgba(234, 88, 12, 0.12) 0%, rgba(245, 158, 11, 0.06) 46%, transparent 100%);
 
   --color-chart-1: #ea580c;
@@ -976,6 +979,7 @@
   --color-bg-subtle: #251c16;
   --color-bg-hover: #30251d;
   --color-bg-active: #3b2d23;
+  --color-glass-bg: rgba(32, 24, 19, 0.82);
   --color-sidebar-text: #dfd2c7;
   --color-sidebar-muted: #b09d8d;
   --color-sidebar-strong: #fff7ed;
@@ -999,9 +1003,9 @@
 
   --color-button-bg: #c2410c;
   --color-button-hover-bg: #9a3412;
-  --gradient-brand: linear-gradient(135deg, #f97316 0%, #f59e0b 100%);
-  --gradient-btn-primary: linear-gradient(135deg, #c2410c 0%, #ea580c 100%);
-  --gradient-btn-primary-hover: linear-gradient(135deg, #ea580c 0%, #d97706 100%);
+  --gradient-brand: linear-gradient(135deg, #ea580c 0%, #d97706 100%);
+  --gradient-btn-primary: linear-gradient(135deg, #9a3412 0%, #92400e 100%);
+  --gradient-btn-primary-hover: linear-gradient(135deg, #c2410c 0%, #b45309 100%);
   --gradient-atmosphere: radial-gradient(62% 45% at 18% 0%, rgba(249, 115, 22, 0.19) 0%, rgba(245, 158, 11, 0.09) 48%, transparent 100%);
 
   --color-chart-1: #fb923c;

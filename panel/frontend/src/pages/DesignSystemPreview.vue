@@ -253,10 +253,10 @@
         <BaseBadge v-for="proto in protocolBadges" :key="proto.tone" :tone="proto.tone" mono>{{ proto.label }}</BaseBadge>
       </div>
       <div class="ds-grid">
-        <BaseMetricBar label="CPU" value="38%" :percent="38" tone="success" />
-        <BaseMetricBar label="Memory" value="76%" :percent="76" tone="warning" />
-        <BaseMetricBar label="Disk" value="91%" :percent="91" tone="danger" />
-        <BaseMetricBar label="Quota" value="420 GB" :percent="54" tone="primary" />
+        <BaseMetricBar :label="t('designSystem.metrics.cpu')" value="38%" :percent="38" tone="success" />
+        <BaseMetricBar :label="t('designSystem.metrics.memory')" value="76%" :percent="76" tone="warning" />
+        <BaseMetricBar :label="t('designSystem.metrics.disk')" value="91%" :percent="91" tone="danger" />
+        <BaseMetricBar :label="t('designSystem.metrics.quota')" value="420 GB" :percent="54" tone="primary" />
       </div>
       <div class="ds-stack">
         <BaseCallout tone="info" :title="t('designSystem.calloutInfoTitle')">{{ t('designSystem.calloutInfoBody') }}</BaseCallout>
