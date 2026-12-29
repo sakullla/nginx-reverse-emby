@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, reactive, ref } from 'vue'
 import { parse } from '@vue/compiler-sfc'
+import { QueryClient } from '@tanstack/vue-query'
 import Sidebar from './Sidebar.vue'
 import sidebarSource from './Sidebar.vue?raw'
 
@@ -22,8 +23,8 @@ vi.mock('../../context/useAccessControl', () => ({
 }))
 
 const mounted = []
-function mountSidebar() {
-  const wrapper = mount(Sidebar, { attachTo: document.body })
+function mountSidebar(options = {}) {
+  const wrapper = mount(Sidebar, { attachTo: document.body, ...options })
   mounted.push(wrapper)
   return wrapper
 }
@@ -83,10 +84,64 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     }
   })
 
-  it('raises the active sidebar item with the shared elevation token and a 3px left brand accent bar', () => {
+  it('raises the active sidebar item with the calibrated neutral surface and a 2.5px solid accent bar', () => {
     const css = parse(sidebarSource).descriptor.styles.map((style) => style.content).join('\n')
+    expect(css).toMatch(/\.sidebar__nav-item--active[^{]*\{[^}]*background:\s*var\(--color-sidebar-active-bg\)/)
     expect(css).toMatch(/\.sidebar__nav-item--active[^{]*\{[^}]*box-shadow:\s*var\(--shadow-sidebar-active\)/)
-    expect(css).toMatch(/\.sidebar__nav-item--active::before[^{]*\{[^}]*width:\s*3px[^}]*background:\s*var\(--gradient-brand\)/)
+    expect(css).toMatch(/\.sidebar__nav-item--active::before[^{]*\{[^}]*width:\s*2\.5px[^}]*background:\s*var\(--color-primary\)/)
+  })
+
+  it('displays on-demand monospace resource counts, anomaly badges and panel version from Vue Query cache without a brand subtitle', async () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(['system-info'], { version: '1.2.3' })
+    queryClient.setQueryData(['dashboard-attention'], {
+      services: { total: 42 },
+      expiring_certs: { count: 3 }
+    })
+    queryClient.setQueryData(['agents', 'page', { page: 1 }], {
+      counts: { all: 10, online: 8, offline: 2 }
+    })
+    queryClient.setQueryData(['alert-rules'], [
+      { id: 'r1', firing_count: 2 },
+      { id: 'r2', firing_count: 1 }
+    ])
+
+    const sidebar = mountSidebar({
+      global: {
+        provide: { VUE_QUERY_CLIENT: queryClient }
+      }
+    })
+    await nextTick()
+
+    expect(sidebar.find('.sidebar__brand-sub').exists()).toBe(false)
+    expect(sidebar.get('[data-testid="sidebar-version"]').text()).toBe('v1.2.3')
+    expect(sidebar.get('[data-testid="nav-item-badge-services"]').text()).toBe('42')
+    expect(sidebar.get('[data-testid="nav-item-badge-services"]').classes()).not.toContain('sidebar__nav-badge--danger')
+    expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('8/10')
+    expect(sidebar.get('[data-testid="nav-item-badge-certificates"]').text()).toBe('3')
+    expect(sidebar.get('[data-testid="nav-item-badge-certificates"]').classes()).toContain('sidebar__nav-badge--danger')
+    expect(sidebar.get('[data-testid="nav-item-badge-notifications"]').text()).toBe('3')
+    expect(sidebar.get('[data-testid="nav-item-badge-notifications"]').classes()).toContain('sidebar__nav-badge--danger')
+
+    // Collapsing switches to icon rail with compact alert dots on anomaly entries.
+    await sidebar.get('.sidebar__collapse-btn').trigger('click')
+    await nextTick()
+    expect(sidebar.find('[data-testid="sidebar-version"]').exists()).toBe(false)
+    expect(sidebar.find('[data-testid="nav-icon-alert-certificates"]').exists()).toBe(true)
+    expect(sidebar.find('[data-testid="nav-icon-alert-notifications"]').exists()).toBe(true)
+    expect(sidebar.find('[data-testid="nav-icon-alert-services"]').exists()).toBe(false)
+
+    // Clearing anomalies removes danger badges reactively.
+    await sidebar.get('.sidebar__collapse-btn').trigger('click')
+    queryClient.setQueryData(['dashboard-attention'], {
+      services: { total: 42 },
+      expiring_certs: { count: 0 }
+    })
+    queryClient.setQueryData(['alert-rules'], [{ id: 'r1', firing_count: 0 }])
+    await nextTick()
+    expect(sidebar.find('[data-testid="nav-item-badge-certificates"]').exists()).toBe(false)
+    expect(sidebar.find('[data-testid="nav-item-badge-notifications"]').exists()).toBe(false)
+    queryClient.clear()
   })
 
   it('no longer offers legacy HTTP rules or L4 rules entries', () => {

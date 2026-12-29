@@ -5,6 +5,11 @@
         <span class="sidebar__logo"><BrandMark /></span>
         <span v-show="!collapsed" class="sidebar__brand">{{ BRAND_NAME }}</span>
       </RouterLink>
+      <span
+        v-if="!collapsed && panelVersion"
+        class="sidebar__version"
+        data-testid="sidebar-version"
+      >{{ panelVersion }}</span>
     </div>
 
     <div v-if="$slots.search" class="sidebar__search">
@@ -27,6 +32,13 @@
           >
             <NavIcon :name="item.icon" />
             <span class="sidebar__nav-label">{{ item.label }}</span>
+            <span
+              v-if="navBadge(item.key)"
+              class="sidebar__nav-badge"
+              :class="{ 'sidebar__nav-badge--danger': navBadge(item.key).tone === 'danger' }"
+              :data-testid="`nav-item-badge-${item.key}`"
+              aria-hidden="true"
+            >{{ navBadge(item.key).text }}</span>
           </RouterLink>
         </div>
 
@@ -113,6 +125,13 @@
                   >
                     <NavIcon :name="item.icon" />
                     <span class="sidebar__nav-label">{{ item.label }}</span>
+                    <span
+                      v-if="navBadge(item.key)"
+                      class="sidebar__nav-badge"
+                      :class="{ 'sidebar__nav-badge--danger': navBadge(item.key).tone === 'danger' }"
+                      :data-testid="`nav-item-badge-${item.key}`"
+                      aria-hidden="true"
+                    >{{ navBadge(item.key).text }}</span>
                   </RouterLink>
                 </template>
               </div>
@@ -155,6 +174,12 @@
             @blur="hideTooltip"
           >
             <NavIcon :name="item.icon" />
+            <span
+              v-if="navBadge(item.key)?.tone === 'danger'"
+              class="sidebar__nav-icon-alert"
+              :data-testid="`nav-icon-alert-${item.key}`"
+              aria-hidden="true"
+            ></span>
           </RouterLink>
         </div>
 
@@ -258,7 +283,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { RouterLink, useRoute } from 'vue-router'
 import { useAccessControl } from '../../context/useAccessControl'
@@ -283,9 +308,84 @@ const { refreshActor } = useAccessControl()
 const { t } = useI18n()
 const route = useRoute()
 const { routes: pluginUIRoutes } = usePluginUIRoutes()
+const queryClient = inject('VUE_QUERY_CLIENT', null)
 
 const sections = computed(() => buildNavSections(t, pluginUIRoutes.value || []))
 const footerItems = computed(() => buildNavFooter(t))
+
+// Passive telemetry reader: reflects cached query data (version, service/node
+// counts, expiring certs, firing alerts) without issuing extra requests.
+const cacheTick = ref(0)
+let unsubscribeCache = null
+
+function formatPanelVersion(raw) {
+  const clean = String(raw || '').trim()
+  if (!clean) return ''
+  return /^\d/.test(clean) ? `v${clean}` : clean
+}
+
+const panelVersion = computed(() => {
+  void cacheTick.value
+  const info = queryClient?.getQueryData?.(['system-info'])
+  return formatPanelVersion(info?.version)
+})
+
+const navBadges = computed(() => {
+  void cacheTick.value
+  if (!queryClient?.getQueryData) return {}
+  const badges = {}
+  const attention = queryClient.getQueryData(['dashboard-attention'])
+
+  const servicesTotal = Number(attention?.services?.total)
+  if (Number.isFinite(servicesTotal) && servicesTotal > 0) {
+    badges.services = { text: String(servicesTotal), tone: 'neutral' }
+  }
+
+  let nodeCounts = null
+  const agentPages = queryClient.getQueriesData?.({ queryKey: ['agents', 'page'] }) || []
+  for (const [, data] of agentPages) {
+    if (data?.counts && Number(data.counts.all) > 0) {
+      nodeCounts = data.counts
+      break
+    }
+  }
+  if (nodeCounts) {
+    const online = Math.max(0, Number(nodeCounts.online) || 0)
+    const all = Math.max(0, Number(nodeCounts.all) || 0)
+    if (all > 0) badges.nodes = { text: `${online}/${all}`, tone: 'neutral' }
+  } else {
+    const agentsList = queryClient.getQueryData(['agents'])
+    if (Array.isArray(agentsList) && agentsList.length > 0) {
+      const online = agentsList.filter((a) => a?.status === 'online').length
+      badges.nodes = { text: `${online}/${agentsList.length}`, tone: 'neutral' }
+    }
+  }
+
+  const expiringCerts = Number(attention?.expiring_certs?.count) || 0
+  if (expiringCerts > 0) {
+    badges.certificates = { text: String(expiringCerts), tone: 'danger' }
+  }
+
+  const alertRules = queryClient.getQueryData(['alert-rules'])
+  let firingAlerts = 0
+  if (Array.isArray(alertRules)) {
+    for (const rule of alertRules) {
+      firingAlerts += Math.max(0, Number(rule?.firing_count) || 0)
+    }
+  } else {
+    const attentionAlerts = Number(attention?.alerts?.firing ?? attention?.active_alerts) || 0
+    firingAlerts = Math.max(0, attentionAlerts)
+  }
+  if (firingAlerts > 0) {
+    badges.notifications = { text: String(firingAlerts), tone: 'danger' }
+  }
+
+  return badges
+})
+
+function navBadge(key) {
+  return navBadges.value[key] || null
+}
 
 // All streamlined domain sections start expanded. Preserve explicit user choices.
 // Legacy/retired group keys (e.g. 'network', 'security', 'advanced', 'extend') are ignored safely.
@@ -476,10 +576,17 @@ function openActiveGroups() {
 
 onMounted(() => {
   refreshActor().catch(() => undefined)
+  if (queryClient?.getQueryCache?.()?.subscribe) {
+    unsubscribeCache = queryClient.getQueryCache().subscribe(() => {
+      cacheTick.value += 1
+    })
+  }
 })
 
 onUnmounted(() => {
   cancelCloseHover()
+  unsubscribeCache?.()
+  unsubscribeCache = null
 })
 
 watch(() => [route.name, route.path], openActiveGroups, { immediate: true })
@@ -516,27 +623,43 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   flex-shrink: 0;
   height: var(--header-height);
   padding-inline: calc(var(--space-3) + var(--space-1-5));
 }
 
+.sidebar__version {
+  flex-shrink: 0;
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid var(--color-sidebar-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-surface);
+  color: var(--color-sidebar-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
 .sidebar__search {
   flex-shrink: 0;
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0 var(--space-3) var(--space-2-5);
 }
 
 .sidebar__search :deep(.topbar__search) {
   width: 100%;
   margin: 0;
-  border-color: var(--color-sidebar-border);
-  background: color-mix(in srgb, var(--color-bg-surface) 74%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
+  border-color: var(--color-border-default);
+  background: var(--color-bg-surface);
+  box-shadow: none;
 }
 
 .sidebar__search :deep(.topbar__search:hover) {
-  border-color: var(--color-primary-200);
-  background: var(--color-bg-surface);
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-xs);
 }
 .sidebar__search :deep(.topbar__search:focus-visible) { box-shadow: var(--shadow-focus); }
@@ -579,19 +702,18 @@ watch([() => route.path, collapsed], async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.9375rem;
-  height: 1.9375rem;
+  width: 1.875rem;
+  height: 1.875rem;
   border-radius: var(--radius-md);
-  background: var(--color-brand-bg);
+  background: var(--color-button-bg);
   color: var(--color-brand-ink);
-  box-shadow: var(--shadow-btn-primary);
+  box-shadow: var(--shadow-xs);
   flex-shrink: 0;
-  transition: transform var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition: transform var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
 
 .sidebar__brand-link:hover .sidebar__logo {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-btn-primary-hover);
+  background: var(--color-button-hover-bg);
 }
 
 .sidebar__brand {
@@ -679,6 +801,7 @@ watch([() => route.path, collapsed], async () => {
   border-radius: var(--radius-full);
   background: var(--color-sidebar-hover);
   color: var(--color-sidebar-muted);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
@@ -777,7 +900,7 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-icon--active,
 .sidebar__nav-item--active:hover,
 .sidebar__nav-icon--active:hover {
-  background: color-mix(in srgb, var(--color-sidebar-active-bg) 88%, var(--color-primary-subtle));
+  background: var(--color-sidebar-active-bg);
   box-shadow: var(--shadow-sidebar-active);
   color: var(--color-sidebar-active-text, var(--color-sidebar-strong));
   font-weight: var(--font-semibold);
@@ -790,9 +913,37 @@ watch([() => route.path, collapsed], async () => {
   left: 0;
   top: 0.375rem;
   bottom: 0.375rem;
-  width: 3px;
+  width: 2.5px;
   border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--gradient-brand);
+  background: var(--color-primary);
+}
+
+.sidebar__nav-badge {
+  flex-shrink: 0;
+  color: var(--color-sidebar-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.sidebar__nav-item--active .sidebar__nav-badge:not(.sidebar__nav-badge--danger) {
+  color: var(--color-sidebar-text);
+}
+
+.sidebar__nav-badge--danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-full);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  font-weight: var(--font-semibold);
+  box-sizing: border-box;
 }
 
 .sidebar__nav-item:hover :deep(.nav-icon-glyph),
@@ -856,12 +1007,24 @@ watch([() => route.path, collapsed], async () => {
   background: var(--color-sidebar-muted);
 }
 
+.sidebar__nav-icon-alert {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-danger-solid);
+  box-shadow: 0 0 0 1.5px var(--color-bg-sidebar);
+}
+
 .sidebar__footer {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
   padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--color-sidebar-border);
   border-bottom: 1px solid var(--color-sidebar-border);
 }
 

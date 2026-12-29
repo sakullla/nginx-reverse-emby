@@ -165,10 +165,11 @@ describe('AppShell global OperationStatusList mounting', () => {
     expect(topBar().props('scrolled')).toBe(false)
   })
 
-  it('adds a non-interactive top atmosphere layer on .app-main and exposes a desktop one-click light/dark toggle in the sidebar account area', async () => {
+  it('removes the top atmosphere glow layer from .app-main, uses a crisp 1px desktop divider, and exposes a desktop one-click light/dark toggle in the sidebar account area', async () => {
     const css = parse(appShellSource).descriptor.styles.map((style) => style.content).join('\n')
-    expect(css).toMatch(/\.app-main::before\s*\{[^}]*background:\s*var\(--gradient-atmosphere\)/)
-    expect(css).toMatch(/\.app-main::before\s*\{[^}]*pointer-events:\s*none/)
+    expect(css).not.toMatch(/\.app-main::before/)
+    expect(css).not.toMatch(/--gradient-atmosphere/)
+    expect(css).toMatch(/\.app-main\s*\{[^}]*border-left:\s*1px solid var\(--color-sidebar-border\)/)
 
     localStorage.setItem('theme', 'light')
     wrapper = mount(defineComponent({
@@ -214,8 +215,8 @@ describe('AppShell global OperationStatusList mounting', () => {
   })
 })
 
-describe('AuthShell tools stacking and theme selector', () => {
-  it('elevates .auth-tools above .auth-card so ThemeSelector menu is never obscured by backdrop-filter stacking', async () => {
+describe('AuthShell unified dot-matrix facade, tools stacking and theme selector', () => {
+  it('renders a unified precision two-column frame without the 3px top bar or aurora wash and elevates .auth-tools above .auth-card', async () => {
     const css = parse(authShellSource).descriptor.styles.map((style) => style.content).join('\n')
     const toolsRule = css.match(/\.auth-tools\s*\{([^}]*)\}/)
     const cardRule = css.match(/\.auth-card\s*\{([^}]*)\}/)
@@ -223,6 +224,9 @@ describe('AuthShell tools stacking and theme selector', () => {
     expect(toolsRule?.[1]).toMatch(/position:\s*relative/)
     expect(toolsRule?.[1]).toMatch(/z-index:\s*var\(--z-dropdown\)/)
     expect(cardRule?.[1] || '').not.toMatch(/z-index:/)
+    expect(css).not.toMatch(/\.auth-card::before/)
+    expect(css).not.toMatch(/--gradient-atmosphere/)
+    expect(css).toMatch(/\.auth-shell\s*\{[^}]*background-size:\s*20px 20px/)
 
     localStorage.setItem('theme', 'light')
     localStorage.setItem('theme_accent', 'blue')
@@ -230,11 +234,15 @@ describe('AuthShell tools stacking and theme selector', () => {
     for (const setup of [false, true]) {
       wrapper = mount(defineComponent({
         setup: () => () => h(ThemeProvider, null, {
-          default: () => h(AuthShell, { title: setup ? '初始化控制台' : '登录到 NRE', setup }, {
+          default: () => h(AuthShell, { title: setup ? 'Set up console' : 'Sign in to NRE', setup }, {
             default: () => h('form', { 'data-testid': 'auth-form' }, 'form')
           })
         })
       }), { attachTo: document.body })
+
+      expect(wrapper.find('[data-testid="auth-frame"]').exists()).toBe(true)
+      expect(wrapper.text()).toContain('media.example.com')
+      expect(wrapper.text()).toContain('Emby')
 
       const tools = wrapper.get('.auth-tools')
       const trigger = tools.get('.theme-trigger')
@@ -254,6 +262,11 @@ describe('AuthShell tools stacking and theme selector', () => {
       await tools.get('[data-accent-option="violet"]').trigger('click')
       await nextTick()
       expect(document.documentElement.dataset.accent).toBe('violet')
+
+      setLocale('en-US', { persist: false })
+      await nextTick()
+      expect(collectLeakedChinese(wrapper.element)).toEqual([])
+      setLocale('zh-CN', { persist: false })
 
       wrapper.unmount()
       wrapper = null

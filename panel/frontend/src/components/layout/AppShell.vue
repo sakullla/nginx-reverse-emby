@@ -119,9 +119,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* The frame is a tinted ground; pages sit on one inset sheet. */
+/* Precision architectural frame: neutral sidebar separated from canvas by a 1px hairline. */
 .app-shell {
-  background: var(--color-bg-sidebar);
+  background: var(--color-bg-canvas);
   height: 100dvh;
   display: flex;
   overflow: hidden;
@@ -134,22 +134,9 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  margin: var(--space-2) var(--space-2) var(--space-2) 0;
   overflow: hidden;
-  border: 1px solid var(--color-sidebar-border);
-  border-radius: var(--radius-2xl);
+  border-left: 1px solid var(--color-sidebar-border);
   background: var(--color-bg-canvas);
-  box-shadow: var(--shadow-sm);
-}
-
-.app-main::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: clamp(14rem, 28vh, 22rem);
-  background: var(--gradient-atmosphere);
-  pointer-events: none;
-  z-index: 0;
 }
 
 .sidebar-theme-toggle {
@@ -172,13 +159,13 @@ onUnmounted(() => {
 }
 
 .sidebar-theme-toggle > span[aria-hidden] {
-  width: 1.1875rem;
-  height: 1.1875rem;
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 .sidebar-theme-toggle:hover {
   background: var(--color-sidebar-hover);
-  color: var(--color-primary);
+  color: var(--color-sidebar-strong);
 }
 
 .sidebar-theme-toggle:active {
@@ -197,8 +184,8 @@ onUnmounted(() => {
   min-width: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  --content-inset-top: var(--space-7);
-  --content-inset-bottom: var(--space-12);
+  --content-inset-top: var(--space-6);
+  --content-inset-bottom: var(--space-10);
   padding: var(--content-inset-top) var(--content-gutter) var(--content-inset-bottom);
   overscroll-behavior-y: contain;
   scroll-padding-block: var(--space-4);
@@ -244,15 +231,8 @@ onUnmounted(() => {
   }
 
   .app-main {
-    margin: 0;
+    border-left: 0;
     overflow: visible;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
-
-  .app-main::before {
-    height: 12rem;
   }
 
   .content {

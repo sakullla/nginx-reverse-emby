@@ -205,11 +205,9 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-1-5);
-  border: 1px solid var(--color-glass-border);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
-  background: var(--color-glass-bg);
-  backdrop-filter: blur(var(--chrome-blur));
-  -webkit-backdrop-filter: blur(var(--chrome-blur));
+  background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-popover);
   box-sizing: border-box;
 }
@@ -346,7 +344,8 @@ onUnmounted(() => {
 
 .sidebar-flyout__item--active,
 .sidebar-flyout__item--active:hover {
-  background: color-mix(in srgb, var(--color-nav-selected) 88%, var(--color-primary-subtle));
+  background: var(--color-sidebar-active-bg);
+  box-shadow: var(--shadow-sidebar-active);
   color: var(--color-sidebar-active-text, var(--color-text-primary));
   font-weight: var(--font-semibold);
 }
@@ -357,9 +356,9 @@ onUnmounted(() => {
   left: 0;
   top: 0.375rem;
   bottom: 0.375rem;
-  width: 3px;
+  width: 2.5px;
   border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--gradient-brand);
+  background: var(--color-primary);
 }
 
 .sidebar-flyout__item--active .sidebar-flyout__item-icon,

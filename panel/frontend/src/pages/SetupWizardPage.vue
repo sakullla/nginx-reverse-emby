@@ -394,9 +394,9 @@ async function handleSubmit() {
 
 .setup-mode label:has(input:checked) {
   border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-bg-surface) 84%, var(--color-primary-subtle));
-  box-shadow: 0 0 0 1px var(--color-primary-200), var(--shadow-xs);
-  color: var(--color-primary);
+  background: var(--color-bg-surface);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+  color: var(--color-text-primary);
   font-weight: var(--font-semibold);
 }
 
@@ -438,11 +438,12 @@ async function handleSubmit() {
   gap: var(--space-3);
   padding: var(--space-2-5) var(--space-2) var(--space-2-5) var(--space-3-5);
   color: var(--color-text-primary);
-  background: color-mix(in srgb, var(--color-bg-subtle) 86%, var(--color-success-50));
-  border: 1px solid var(--color-success-border);
-  border-radius: var(--radius-control-lg);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
   overflow-wrap: anywhere;
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .token-row code { user-select: all; }

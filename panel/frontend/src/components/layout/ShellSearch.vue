@@ -39,7 +39,6 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
   color: var(--color-text-muted);
   font: inherit;
   cursor: pointer;
@@ -51,9 +50,8 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
 }
 
 .topbar__search:hover {
-  border-color: var(--color-primary-300);
+  border-color: var(--color-border-strong);
   background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-sm);
   color: var(--color-text-primary);
 }
 
@@ -62,8 +60,8 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
 }
 
 .topbar__search-icon {
-  width: 1rem;
-  height: 1rem;
+  width: 0.9375rem;
+  height: 0.9375rem;
   flex-shrink: 0;
 }
 
@@ -78,16 +76,15 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
 }
 
 .topbar__search-kbd {
-  padding: 2px var(--space-1-5);
+  padding: 1px var(--space-1-5);
   border: 1px solid var(--color-border-default);
-  border-bottom-width: 2px;
   border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  line-height: 1.25;
+  font-weight: var(--font-medium);
+  line-height: 1.35;
   white-space: nowrap;
 }
 

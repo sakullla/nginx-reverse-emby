@@ -1,7 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
+import { parse } from '@vue/compiler-sfc'
 import GlobalSearch from './GlobalSearch.vue'
+import globalSearchSource from './GlobalSearch.vue?raw'
 import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack'
 import { locale, setLocale } from '../i18n'
 import { ThemeProvider } from '../context/ThemeContext'
@@ -1023,5 +1025,11 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     }
     expect(collectLeakedChinese(activeWrapper.element)).toEqual([])
     localStorage.removeItem('theme_accent')
+  })
+
+  it('uses a clean raised precision surface without aurora atmosphere gradient on .global-search-panel', () => {
+    const css = parse(globalSearchSource).descriptor.styles.map((style) => style.content).join('\n')
+    expect(css).not.toMatch(/--gradient-atmosphere/)
+    expect(css).toMatch(/\.global-search-panel\s*\{[^}]*background:\s*var\(--color-bg-surface-raised\)/)
   })
 })

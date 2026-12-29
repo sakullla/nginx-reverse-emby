@@ -297,7 +297,7 @@ async function handleLogout() {
   height: 2rem;
   flex-shrink: 0;
   border-radius: var(--radius-full);
-  background: var(--gradient-brand);
+  background: var(--color-button-bg);
   color: var(--color-button-ink);
   box-shadow: var(--shadow-xs);
   font-weight: var(--font-semibold);
@@ -335,11 +335,9 @@ async function handleLogout() {
   max-height: calc(100dvh - var(--header-height) - var(--space-4));
   overflow-y: auto;
   padding: var(--space-2);
-  border: 1px solid var(--color-glass-border);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
-  background: var(--color-glass-bg);
-  backdrop-filter: blur(var(--chrome-blur));
-  -webkit-backdrop-filter: blur(var(--chrome-blur));
+  background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-popover, var(--shadow-lg));
   box-sizing: border-box;
 }
@@ -454,9 +452,9 @@ async function handleLogout() {
   width: 1.375rem;
   height: 1.375rem;
   border-radius: var(--radius-full);
-  background: var(--gradient-brand);
+  background: var(--color-button-bg);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
     0 0 0 2px var(--color-bg-surface-raised);
   transition: transform var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }

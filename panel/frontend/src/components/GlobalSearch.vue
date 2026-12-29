@@ -1544,8 +1544,8 @@ onUnmounted(() => {
   inset: var(--overlay-top, 0) 0 auto;
   height: var(--overlay-height, 100dvh);
   background: var(--color-overlay);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   z-index: calc(var(--z-modal) + 20);
   display: flex;
   justify-content: center;
@@ -1559,13 +1559,9 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--color-glass-border);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-2xl);
-  background:
-    var(--gradient-atmosphere),
-    color-mix(in srgb, var(--color-bg-surface-raised) 90%, transparent);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-modal-deep);
   animation: fadeInDown var(--duration-normal) var(--ease-default);
 }
@@ -1793,7 +1789,7 @@ onUnmounted(() => {
 }
 
 .gs-quick-actions__grid .gs-quick-action--accent {
-  background: var(--color-primary-50);
+  background: var(--color-bg-surface);
   border-color: var(--color-primary-200);
 }
 
@@ -1805,15 +1801,15 @@ onUnmounted(() => {
   width: 2rem;
   height: 2rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-primary-200);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: 1.0625rem;
 }
 
 .gs-quick-action__icon--primary {
   border-color: transparent;
-  background: var(--gradient-brand);
+  background: var(--color-button-bg);
   color: var(--color-button-ink);
   box-shadow: var(--shadow-xs);
 }
@@ -1824,28 +1820,13 @@ onUnmounted(() => {
   color: var(--color-warning-text);
 }
 
-.gs-quick-action__icon--info {
-  border-color: var(--color-info-border);
-  background: var(--color-info-soft);
-  color: var(--color-info-text);
-}
-
-.gs-quick-action__icon--purple {
-  border-color: var(--color-proto-udp-border);
-  background: var(--color-proto-udp-bg);
-  color: var(--color-proto-udp-text);
-}
-
-.gs-quick-action__icon--teal {
-  border-color: var(--color-proto-sni-border);
-  background: var(--color-proto-sni-bg);
-  color: var(--color-proto-sni-text);
-}
-
+.gs-quick-action__icon--info,
+.gs-quick-action__icon--purple,
+.gs-quick-action__icon--teal,
 .gs-quick-action__icon--success {
-  border-color: var(--color-success-border);
-  background: var(--color-success-soft);
-  color: var(--color-success-text);
+  border-color: var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
 }
 
 .gs-item-tray {
@@ -1856,9 +1837,13 @@ onUnmounted(() => {
   width: 1.875rem;
   height: 1.875rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
 .gs-item-tray :deep(.nav-icon-glyph) {
@@ -1866,58 +1851,28 @@ onUnmounted(() => {
   height: 1rem;
 }
 
-.gs-item-tray--primary {
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.gs-item-tray--success {
-  border-color: var(--color-success-border);
-  background: var(--color-success-50);
-  color: var(--color-success-text);
-}
-
-.gs-item-tray--info {
-  border-color: var(--color-info-border);
-  background: var(--color-info-50);
-  color: var(--color-info-text);
+.gs-item-tray--primary,
+.gs-item-tray--success,
+.gs-item-tray--info,
+.gs-item-tray--indigo,
+.gs-item-tray--purple,
+.gs-item-tray--teal,
+.gs-item-tray--neutral {
+  border-color: var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
 }
 
 .gs-item-tray--warning {
   border-color: var(--color-warning-border);
-  background: var(--color-warning-50);
+  background: var(--color-warning-soft);
   color: var(--color-warning-text);
 }
 
 .gs-item-tray--danger {
   border-color: var(--color-danger-border);
-  background: var(--color-danger-50);
+  background: var(--color-danger-soft);
   color: var(--color-danger-text);
-}
-
-.gs-item-tray--indigo {
-  border-color: var(--color-proto-tcp-border);
-  background: var(--color-proto-tcp-bg);
-  color: var(--color-proto-tcp-text);
-}
-
-.gs-item-tray--purple {
-  border-color: var(--color-proto-udp-border);
-  background: var(--color-proto-udp-bg);
-  color: var(--color-proto-udp-text);
-}
-
-.gs-item-tray--teal {
-  border-color: var(--color-proto-sni-border);
-  background: var(--color-proto-sni-bg);
-  color: var(--color-proto-sni-text);
-}
-
-.gs-item-tray--neutral {
-  border-color: var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
 }
 
 .gs-item-tray--theme {
@@ -1930,8 +1885,8 @@ onUnmounted(() => {
   width: 1.0625rem;
   height: 1.0625rem;
   border-radius: var(--radius-full);
-  background: var(--gradient-brand);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35);
+  background: var(--color-button-bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28);
 }
 
 .gs-accent-swatch--active {
@@ -2012,6 +1967,7 @@ onUnmounted(() => {
   max-width: 44%;
   margin-inline-start: var(--space-1);
   color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
@@ -2047,7 +2003,11 @@ onUnmounted(() => {
 }
 
 .result-item--active .result-item__enter { visibility: visible; }
-.result-item--active .gs-item-tray { box-shadow: 0 0 0 1px var(--color-primary-300); }
+.result-item--active .gs-item-tray {
+  border-color: var(--color-primary-200);
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+}
 
 .result-item__actions {
   display: flex;
@@ -2089,11 +2049,12 @@ onUnmounted(() => {
   padding: 1px var(--space-1);
   text-align: center;
   border: 1px solid var(--color-border-default);
-  border-bottom-width: 2px;
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
-  background: var(--color-bg-surface-raised);
-  font: inherit;
+  background: var(--color-bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.35;
 }
 
 .global-search-footer .gs-command-hint,
