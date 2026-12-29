@@ -41,6 +41,7 @@ type BackupCounts struct {
 	VersionPolicies  int `json:"version_policies"`
 	TrafficPolicies  int `json:"traffic_policies,omitempty"`
 	TrafficBaselines int `json:"traffic_baselines,omitempty"`
+	AlertRules       int `json:"alert_rules,omitempty"`
 }
 
 type BackupBundle struct {
@@ -57,6 +58,7 @@ type BackupBundle struct {
 	VersionPolicies  []BackupVersionPolicy   `json:"version_policies"`
 	TrafficPolicies  []BackupTrafficPolicy   `json:"traffic_policies,omitempty"`
 	TrafficBaselines []BackupTrafficBaseline `json:"traffic_baselines,omitempty"`
+	AlertRules       []BackupAlertRule       `json:"alert_rules,omitempty"`
 	Materials        []BackupCertificateFile `json:"-"`
 }
 
@@ -221,4 +223,19 @@ type BackupCertificateFile struct {
 	Domain  string `json:"domain"`
 	CertPEM string `json:"cert_pem"`
 	KeyPEM  string `json:"key_pem"`
+}
+
+type BackupAlertRule struct {
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	Description     string              `json:"description,omitempty"`
+	Enabled         bool                `json:"enabled"`
+	TriggerType     string              `json:"trigger_type"`
+	Condition       AlertRuleCondition  `json:"condition"`
+	Scope           AlertRuleScope      `json:"scope"`
+	Severity        string              `json:"severity"`
+	ChannelIDs      []string            `json:"channel_ids"`
+	CooldownSeconds int                 `json:"cooldown_seconds"`
+	NotifyRecovery  bool                `json:"notify_recovery"`
+	QuietHours      AlertRuleQuietHours `json:"quiet_hours"`
 }

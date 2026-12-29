@@ -875,3 +875,282 @@ func TestAlertTargetVisibilityAcrossDeliveriesAndChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertRuleHandlersCRUDTestAndDeliveryFilter(t *testing.T) {
+	t.Parallel()
+	store, err := newHTTPTestSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatalf("NewSQLiteStore failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	vault, err := secrets.NewVault(store, secrets.Keyring{
+		CurrentKeyID: "k1",
+		Keys:         map[string][]byte{"k1": bytes.Repeat([]byte{0x44}, 32)},
+	})
+	if err != nil {
+		t.Fatalf("NewVault failed: %v", err)
+	}
+
+	var webhookHits atomic.Int64
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		webhookHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer targetSrv.Close()
+
+	alertSvc := service.NewAlertService(store, vault, service.AlertServiceOptions{
+		AllowPrivateTargets: true,
+	})
+	defer func() { _ = alertSvc.Close() }()
+
+	cfg := config.Default()
+	cfg.DataDir = newWritableTestDataDir(t)
+	cfg.PanelToken = "panel-secret-token"
+	handler, err := NewRouter(Dependencies{
+		Config:       cfg,
+		AlertService: alertSvc,
+		SecretVault:  vault,
+	})
+	if err != nil {
+		t.Fatalf("NewRouter failed: %v", err)
+	}
+	if closer, ok := handler.(interface{ Close() error }); ok {
+		defer func() { _ = closer.Close() }()
+	}
+
+	doReq := func(method, path string, body any, authed bool) *httptest.ResponseRecorder {
+		var reader *bytes.Reader
+		if body != nil {
+			encoded, _ := json.Marshal(body)
+			reader = bytes.NewReader(encoded)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.Header.Set("Content-Type", "application/json")
+		if authed {
+			req.Header.Set("X-Panel-Token", cfg.PanelToken)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Unauthenticated request returns 401
+	if rec := doReq(http.MethodGet, "/panel-api/alerts/rules", nil, false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+
+	// Create channel first
+	chRec := doReq(http.MethodPost, "/panel-api/alerts/channels", map[string]any{
+		"name":   "Rule Hook",
+		"type":   "webhook",
+		"config": map[string]any{"url": targetSrv.URL},
+	}, true)
+	if chRec.Code != http.StatusCreated {
+		t.Fatalf("create channel failed: %d %s", chRec.Code, chRec.Body.String())
+	}
+	var chResp struct {
+		Channel service.AlertChannel `json:"channel"`
+	}
+	_ = json.Unmarshal(chRec.Body.Bytes(), &chResp)
+	chID := chResp.Channel.ID
+
+	// Invalid rule returns 400
+	badRec := doReq(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name":         "Invalid CPU",
+		"trigger_type": "node.cpu_high",
+		"condition":    map[string]any{"threshold_percent": 150},
+		"channel_ids":  []string{chID},
+	}, true)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid threshold, got %d: %s", badRec.Code, badRec.Body.String())
+	}
+
+	// Create rule returns 201
+	createRec := doReq(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name":             "CPU High Alert",
+		"trigger_type":     "node.cpu_high",
+		"condition":        map[string]any{"threshold_percent": 85, "duration_seconds": 120},
+		"scope":            map[string]any{"mode": "all"},
+		"severity":         "critical",
+		"channel_ids":      []string{chID},
+		"cooldown_seconds": 300,
+		"notify_recovery":  true,
+	}, true)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on create rule, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+	var createResp struct {
+		OK   bool              `json:"ok"`
+		Rule service.AlertRule `json:"rule"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &createResp); err != nil || !createResp.OK || createResp.Rule.ID == "" {
+		t.Fatalf("unexpected create rule response: %s", createRec.Body.String())
+	}
+	ruleID := createResp.Rule.ID
+
+	// Get and List rule
+	if rec := doReq(http.MethodGet, "/panel-api/alerts/rules/"+ruleID, nil, true); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on get rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodGet, "/panel-api/alerts/rules", nil, true); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), ruleID) {
+		t.Fatalf("expected rule in list, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Update rule
+	updRec := doReq(http.MethodPut, "/panel-api/alerts/rules/"+ruleID, map[string]any{
+		"name":         "CPU High Alert v2",
+		"trigger_type": "node.cpu_high",
+		"condition":    map[string]any{"threshold_percent": 90, "duration_seconds": 60},
+		"scope":        map[string]any{"mode": "all"},
+		"severity":     "warning",
+		"channel_ids":  []string{chID},
+	}, true)
+	if updRec.Code != http.StatusOK || !strings.Contains(updRec.Body.String(), "CPU High Alert v2") {
+		t.Fatalf("expected 200 on update rule, got %d: %s", updRec.Code, updRec.Body.String())
+	}
+
+	// Test rule endpoint
+	testRec := doReq(http.MethodPost, "/panel-api/alerts/rules/"+ruleID+"/test", nil, true)
+	if testRec.Code != http.StatusOK || webhookHits.Load() != 1 {
+		t.Fatalf("expected 200 and 1 webhook hit on test rule, got %d hits=%d body=%s", testRec.Code, webhookHits.Load(), testRec.Body.String())
+	}
+
+	// Filter deliveries by rule_id
+	delRec := doReq(http.MethodGet, "/panel-api/alerts/deliveries?rule_id="+ruleID, nil, true)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on deliveries?rule_id, got %d: %s", delRec.Code, delRec.Body.String())
+	}
+	var delResp struct {
+		OK         bool                    `json:"ok"`
+		Deliveries []service.AlertDelivery `json:"deliveries"`
+		Total      int64                   `json:"total"`
+	}
+	if err := json.Unmarshal(delRec.Body.Bytes(), &delResp); err != nil || delResp.Total != 1 || len(delResp.Deliveries) != 1 || delResp.Deliveries[0].RuleID != ruleID {
+		t.Fatalf("unexpected deliveries filtered by rule_id: %s", delRec.Body.String())
+	}
+
+	// Delete rule and verify 404 on subsequent get
+	if rec := doReq(http.MethodDelete, "/panel-api/alerts/rules/"+ruleID, nil, true); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on delete rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodGet, "/panel-api/alerts/rules/"+ruleID, nil, true); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after delete rule, got %d", rec.Code)
+	}
+}
+
+func TestAlertRuleScopeAuthorizationForRestrictedCaller(t *testing.T) {
+	f := newServiceReferenceFixture(t)
+	now := time.Now().UTC()
+
+	// Seed a channel directly in store
+	if err := f.store.SaveAlertChannel(f.ctx, storage.AlertChannelRow{
+		ID: "alch_scope", Name: "Scope Hook", Type: service.AlertChannelTypeWebhook, Enabled: true,
+		ConfigJSON: `{"url":"https://alerts.example.com/hook"}`, EventsJSON: `[]`, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	doJSON := func(method, path string, body any, admin bool) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		if admin {
+			req.Header.Set("X-Panel-Token", serviceReferenceAdminToken)
+		} else {
+			req.Header.Set("X-Panel-Session", f.session)
+		}
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Restricted caller CANNOT create global (mode=all) rule -> 403
+	if rec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "Global CPU", "trigger_type": "node.cpu_high",
+		"scope": map[string]any{"mode": "all"}, "channel_ids": []string{"alch_scope"},
+	}, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for restricted global rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Restricted caller CANNOT create rule targeting hidden-edge -> 403
+	if rec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "Hidden Edge CPU", "trigger_type": "node.cpu_high",
+		"scope": map[string]any{"mode": "nodes", "node_ids": []string{"hidden-edge"}}, "channel_ids": []string{"alch_scope"},
+	}, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for restricted hidden-edge rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Restricted caller CAN create rule targeting visible-edge -> 201
+	visRec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "Visible Edge CPU", "trigger_type": "node.cpu_high",
+		"scope": map[string]any{"mode": "nodes", "node_ids": []string{"visible-edge"}}, "channel_ids": []string{"alch_scope"},
+	}, false)
+	if visRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for restricted visible-edge rule, got %d: %s", visRec.Code, visRec.Body.String())
+	}
+
+	// Restricted caller CANNOT create rule targeting hidden service 2 -> 403
+	if rec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "Hidden Service Alert", "trigger_type": "service.backend_unhealthy",
+		"scope": map[string]any{"mode": "services", "service_ids": []int{2}}, "channel_ids": []string{"alch_scope"},
+	}, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for restricted hidden service rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Restricted caller CAN create rule targeting visible service 1 -> 201
+	visSvcRec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "Visible Service Alert", "trigger_type": "service.backend_unhealthy",
+		"scope": map[string]any{"mode": "services", "service_ids": []int{1}}, "channel_ids": []string{"alch_scope"},
+	}, false)
+	if visSvcRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for restricted visible service rule, got %d: %s", visSvcRec.Code, visSvcRec.Body.String())
+	}
+
+	// Restricted caller CANNOT create pki.alert or tags-scoped rule -> 403
+	if rec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "PKI Alert", "trigger_type": "pki.alert",
+		"scope": map[string]any{"mode": "nodes", "node_ids": []string{"visible-edge"}}, "channel_ids": []string{"alch_scope"},
+	}, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for restricted pki.alert rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "Tag Scope Alert", "trigger_type": "node.cpu_high",
+		"scope": map[string]any{"mode": "tags", "tags": []string{"prod"}}, "channel_ids": []string{"alch_scope"},
+	}, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for restricted tags-scoped rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Admin creates a hidden-edge rule -> restricted caller cannot see it in list or get/update/delete it
+	hidRec := doJSON(http.MethodPost, "/panel-api/alerts/rules", map[string]any{
+		"name": "Admin Hidden Rule", "trigger_type": "node.cpu_high",
+		"scope": map[string]any{"mode": "nodes", "node_ids": []string{"hidden-edge"}}, "channel_ids": []string{"alch_scope"},
+	}, true)
+	if hidRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for admin hidden rule, got %d: %s", hidRec.Code, hidRec.Body.String())
+	}
+	var hidResp struct {
+		Rule service.AlertRule `json:"rule"`
+	}
+	_ = json.Unmarshal(hidRec.Body.Bytes(), &hidResp)
+	hiddenRuleID := hidResp.Rule.ID
+
+	listRec := doJSON(http.MethodGet, "/panel-api/alerts/rules", nil, false)
+	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), "Admin Hidden Rule") || !strings.Contains(listRec.Body.String(), "Visible Edge CPU") {
+		t.Fatalf("restricted list rules leaked or missed rules: %d %s", listRec.Code, listRec.Body.String())
+	}
+	if rec := doJSON(http.MethodGet, "/panel-api/alerts/rules/"+hiddenRuleID, nil, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on restricted get hidden rule, got %d", rec.Code)
+	}
+	if rec := doJSON(http.MethodDelete, "/panel-api/alerts/rules/"+hiddenRuleID, nil, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on restricted delete hidden rule, got %d", rec.Code)
+	}
+	if rec := doJSON(http.MethodPost, "/panel-api/alerts/rules/"+hiddenRuleID+"/test", nil, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on restricted test hidden rule, got %d", rec.Code)
+	}
+}

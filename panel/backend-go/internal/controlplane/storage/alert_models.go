@@ -26,6 +26,8 @@ type AlertDeliveryRow struct {
 	ChannelID    string    `gorm:"column:channel_id;not null;size:64;index:idx_alert_deliveries_channel_created,priority:1;index:idx_alert_deliveries_dedup,priority:1"`
 	ChannelName  string    `gorm:"column:channel_name;not null;default:'';size:190"`
 	ChannelType  string    `gorm:"column:channel_type;not null;default:'';size:32"`
+	RuleID       string    `gorm:"column:rule_id;not null;default:'';size:64;index:idx_alert_deliveries_rule"`
+	RuleName     string    `gorm:"column:rule_name;not null;default:'';size:190"`
 	EventType    string    `gorm:"column:event_type;not null;size:64;index:idx_alert_deliveries_event"`
 	TargetID     string    `gorm:"column:target_id;not null;default:'';size:190"`
 	DedupKey     string    `gorm:"column:dedup_key;not null;default:'';size:255;index:idx_alert_deliveries_dedup,priority:2"`
@@ -39,6 +41,49 @@ type AlertDeliveryRow struct {
 }
 
 func (AlertDeliveryRow) TableName() string { return "alert_deliveries" }
+
+// AlertRuleRow stores configurable alert rules for event routing and node
+// resource threshold evaluation.
+type AlertRuleRow struct {
+	ID              string    `gorm:"column:id;primaryKey;size:64"`
+	Name            string    `gorm:"column:name;not null;size:190"`
+	Description     string    `gorm:"column:description;not null;default:'';size:512"`
+	Enabled         bool      `gorm:"column:enabled;not null;index:idx_alert_rules_enabled"`
+	TriggerType     string    `gorm:"column:trigger_type;not null;size:64;index:idx_alert_rules_trigger"`
+	ConditionJSON   string    `gorm:"column:condition_json;type:text;not null;default:'{}'"`
+	ScopeJSON       string    `gorm:"column:scope_json;type:text;not null;default:'{}'"`
+	Severity        string    `gorm:"column:severity;not null;default:'warning';size:32"`
+	ChannelIDsJSON  string    `gorm:"column:channel_ids_json;type:text;not null;default:'[]'"`
+	CooldownSeconds int       `gorm:"column:cooldown_seconds;not null"`
+	NotifyRecovery  bool      `gorm:"column:notify_recovery;not null"`
+	QuietHoursJSON  string    `gorm:"column:quiet_hours_json;type:text;not null;default:'{}'"`
+	CreatedAt       time.Time `gorm:"column:created_at;not null"`
+	UpdatedAt       time.Time `gorm:"column:updated_at;not null"`
+}
+
+func (AlertRuleRow) TableName() string { return "alert_rules" }
+
+// AlertRuleStateRow persists per-(rule, target) evaluation state across
+// control-plane restarts to preserve breach durations and prevent alert storms.
+type AlertRuleStateRow struct {
+	RuleID          string     `gorm:"column:rule_id;primaryKey;size:64;index:idx_alert_rule_states_rule"`
+	TargetKey       string     `gorm:"column:target_key;primaryKey;size:190"`
+	State           string     `gorm:"column:state;not null;size:32"`
+	FirstBreachedAt *time.Time `gorm:"column:first_breached_at"`
+	FiredAt         *time.Time `gorm:"column:fired_at"`
+	ResolvedAt      *time.Time `gorm:"column:resolved_at"`
+	LastEvaluatedAt time.Time  `gorm:"column:last_evaluated_at;not null"`
+	LastValue       float64    `gorm:"column:last_value;not null;default:0"`
+	LastSummary     string     `gorm:"column:last_summary;type:text;not null;default:''"`
+}
+
+func (AlertRuleStateRow) TableName() string { return "alert_rule_states" }
+
+// AlertRuleStateSummary holds aggregated runtime firing stats for an alert rule.
+type AlertRuleStateSummary struct {
+	FiringCount int
+	LastFiredAt *time.Time
+}
 
 // AlertTrafficThresholdRow stores per-agent traffic quota warning thresholds
 // (0 disables warnings; default 80).
@@ -75,6 +120,7 @@ type AlertMuteRecord struct {
 // AlertDeliveryQuery filters alert delivery history reads.
 type AlertDeliveryQuery struct {
 	ChannelID string
+	RuleID    string
 	EventType string
 	Status    string
 	Query     string

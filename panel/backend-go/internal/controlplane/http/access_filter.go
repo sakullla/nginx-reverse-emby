@@ -443,6 +443,102 @@ func (d Dependencies) filterChannelDeliveries(ctx context.Context, channels []se
 	return nil
 }
 
+func alertRuleTriggerRequiresSystemAdmin(triggerType string) bool {
+	switch strings.TrimSpace(triggerType) {
+	case service.AlertEventPKIAlert, service.AlertEventMCPClientRevoked, service.AlertEventMCPClientRotated:
+		return true
+	default:
+		return false
+	}
+}
+
+func (d Dependencies) alertRuleScopeAllowed(ctx context.Context, scope service.AlertRuleScope, triggerType string) (bool, error) {
+	if !d.accessFilteringActive(ctx) {
+		return true, nil
+	}
+	actor, _ := ctx.Value(actorContextKey{}).(authz.Actor)
+	if actor.Has(authz.PermissionAll) {
+		return true, nil
+	}
+	if alertRuleTriggerRequiresSystemAdmin(triggerType) && !actor.Has(authz.PermissionSystemAdmin) {
+		return false, nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(scope.Mode))
+	if mode == "" {
+		mode = service.AlertRuleScopeAll
+	}
+	switch mode {
+	case service.AlertRuleScopeAll, service.AlertRuleScopeTags:
+		return actor.Has(authz.PermissionSystemAdmin), nil
+	case service.AlertRuleScopeNodes:
+		if len(scope.NodeIDs) == 0 {
+			return false, nil
+		}
+		access, err := d.listAccess(ctx, len(scope.NodeIDs), "agent")
+		if err != nil {
+			return false, err
+		}
+		for _, nodeID := range scope.NodeIDs {
+			ok, err := access.visible("agent", strings.TrimSpace(nodeID))
+			if err != nil || !ok {
+				return false, err
+			}
+		}
+		return true, nil
+	case service.AlertRuleScopeServices:
+		if len(scope.ServiceIDs) == 0 {
+			return false, nil
+		}
+		if d.ServiceService == nil {
+			return actor.Has(authz.PermissionSystemAdmin), nil
+		}
+		services, err := d.dashboardServices(ctx)
+		if err != nil {
+			return false, err
+		}
+		visible := make(map[int]struct{}, len(services))
+		for _, view := range services {
+			visible[view.ID] = struct{}{}
+		}
+		for _, svcID := range scope.ServiceIDs {
+			if _, ok := visible[svcID]; !ok {
+				return false, nil
+			}
+		}
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func (d Dependencies) filterAlertRules(ctx context.Context, rules []service.AlertRule) ([]service.AlertRule, error) {
+	if !d.accessFilteringActive(ctx) {
+		return rules, nil
+	}
+	visible := make([]service.AlertRule, 0, len(rules))
+	for _, rule := range rules {
+		ok, err := d.alertRuleScopeAllowed(ctx, rule.Scope, rule.TriggerType)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			visible = append(visible, rule)
+		}
+	}
+	return visible, nil
+}
+
+func (d Dependencies) authorizeAlertRule(ctx context.Context, scope service.AlertRuleScope, triggerType string) error {
+	ok, err := d.alertRuleScopeAllowed(ctx, scope, triggerType)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return authz.ErrForbidden
+	}
+	return nil
+}
+
 // restrictServiceReferenceError names only the services the caller may see
 // in a resource-in-use error; the others are counted. Other errors pass
 // through unchanged.

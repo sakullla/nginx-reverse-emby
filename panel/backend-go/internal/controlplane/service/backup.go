@@ -38,6 +38,7 @@ const (
 	backupVersionPoliciesFile  = "version_policies.json"
 	backupTrafficPoliciesFile  = "traffic_policies.json"
 	backupTrafficBaselinesFile = "traffic_baselines.json"
+	backupAlertRulesFile       = "alert_rules.json"
 	backupMaterialPrefix       = "certificate_material"
 )
 
@@ -67,6 +68,12 @@ type backupStore interface {
 	ReplaceTrafficBaselines(context.Context, []storage.AgentTrafficBaselineRow) error
 }
 
+type backupAlertRuleStore interface {
+	ListAlertRules(context.Context) ([]storage.AlertRuleRow, error)
+	SaveAlertRule(context.Context, storage.AlertRuleRow) error
+	ReplaceAlertRules(context.Context, []storage.AlertRuleRow) error
+}
+
 type BackupExportOptions struct {
 	Agents   bool `json:"agents"`
 	Services bool `json:"services"`
@@ -80,6 +87,7 @@ type BackupExportOptions struct {
 	VersionPolicies  bool `json:"version_policies"`
 	TrafficPolicies  bool `json:"traffic_policies"`
 	TrafficBaselines bool `json:"traffic_baselines"`
+	AlertRules       bool `json:"alert_rules"`
 }
 
 func AllExportOptions() BackupExportOptions {
@@ -94,6 +102,7 @@ func AllExportOptions() BackupExportOptions {
 		VersionPolicies:  true,
 		TrafficPolicies:  true,
 		TrafficBaselines: true,
+		AlertRules:       true,
 	}
 }
 
@@ -158,6 +167,9 @@ func (s *backupService) ExportSelective(ctx context.Context, opts BackupExportOp
 	}
 	if !opts.TrafficBaselines {
 		bundle.TrafficBaselines = nil
+	}
+	if !opts.AlertRules {
+		bundle.AlertRules = nil
 	}
 	bundle.Manifest.Counts = backupBundleCounts(bundle)
 	bundle.Manifest.IncludesCertificates = len(bundle.Materials) > 0
@@ -437,6 +449,9 @@ func (s *backupService) Preview(ctx context.Context, archive []byte) (BackupImpo
 			continue
 		}
 		result.addImported("traffic_baseline", key)
+	}
+	if err := s.previewAlertRules(ctx, bundle.AlertRules, agentIDMap, &result); err != nil {
+		return BackupImportResult{}, err
 	}
 	return result, nil
 }
@@ -1238,6 +1253,7 @@ func backupBundleCounts(bundle BackupBundle) BackupCounts {
 		VersionPolicies:  len(bundle.VersionPolicies),
 		TrafficPolicies:  len(bundle.TrafficPolicies),
 		TrafficBaselines: len(bundle.TrafficBaselines),
+		AlertRules:       len(bundle.AlertRules),
 	}
 }
 
@@ -1278,6 +1294,7 @@ func (s *backupService) exportSharedResources(ctx context.Context) (BackupBundle
 		VersionPolicies:  []BackupVersionPolicy{},
 		TrafficPolicies:  []BackupTrafficPolicy{},
 		TrafficBaselines: []BackupTrafficBaseline{},
+		AlertRules:       []BackupAlertRule{},
 		Materials:        []BackupCertificateFile{},
 	}
 
@@ -1345,6 +1362,15 @@ func (s *backupService) exportSharedResources(ctx context.Context) (BackupBundle
 	}
 	for _, row := range trafficBaselines {
 		bundle.TrafficBaselines = append(bundle.TrafficBaselines, backupTrafficBaselineFromRow(row))
+	}
+	if ruleStore, ok := s.store.(backupAlertRuleStore); ok {
+		alertRuleRows, err := ruleStore.ListAlertRules(ctx)
+		if err != nil {
+			return BackupBundle{}, nil, nil, err
+		}
+		for _, row := range alertRuleRows {
+			bundle.AlertRules = append(bundle.AlertRules, backupAlertRuleFromRow(row))
+		}
 	}
 	return bundle, excludedRelayIDs, excludedEgressIDs, nil
 }
@@ -1415,6 +1441,9 @@ func (s *backupService) importBundleTracked(ctx context.Context, bundle BackupBu
 		return BackupImportResult{}, nil, err
 	}
 	if err := s.importTrafficBaselines(ctx, bundle.TrafficBaselines, agentIDMap, &result); err != nil {
+		return BackupImportResult{}, nil, err
+	}
+	if err := s.importAlertRules(ctx, bundle.AlertRules, agentIDMap, &result); err != nil {
 		return BackupImportResult{}, nil, err
 	}
 
@@ -2231,6 +2260,11 @@ func encodeBackupBundle(bundle BackupBundle) ([]byte, error) {
 	if err := writeBackupJSONFile(tw, backupTrafficBaselinesFile, bundle.TrafficBaselines); err != nil {
 		return nil, err
 	}
+	if len(bundle.AlertRules) > 0 {
+		if err := writeBackupJSONFile(tw, backupAlertRulesFile, bundle.AlertRules); err != nil {
+			return nil, err
+		}
+	}
 	for _, material := range bundle.Materials {
 		if strings.TrimSpace(material.CertPEM) != "" {
 			if err := writeBackupFile(tw, backupMaterialPath(material.Domain, "cert.pem"), []byte(material.CertPEM)); err != nil {
@@ -2319,6 +2353,10 @@ func decodeBackupBundle(archive []byte) (BackupBundle, error) {
 		case backupTrafficBaselinesFile:
 			if err := json.Unmarshal(content, &bundle.TrafficBaselines); err != nil {
 				return BackupBundle{}, fmt.Errorf("%w: invalid traffic_baselines.json", ErrInvalidArgument)
+			}
+		case backupAlertRulesFile:
+			if err := json.Unmarshal(content, &bundle.AlertRules); err != nil {
+				return BackupBundle{}, fmt.Errorf("%w: invalid alert_rules.json", ErrInvalidArgument)
 			}
 		default:
 			if !strings.HasPrefix(name, backupMaterialPrefix+"/") {
@@ -3016,6 +3054,7 @@ type backupStateSnapshot struct {
 	versionPolicies      []storage.VersionPolicyRow
 	trafficPolicies      []storage.AgentTrafficPolicyRow
 	trafficBaselines     []storage.AgentTrafficBaselineRow
+	alertRules           []storage.AlertRuleRow
 	certificateMaterials map[string]storage.ManagedCertificateBundle
 }
 
@@ -3070,6 +3109,13 @@ func (s *backupService) captureState(ctx context.Context) (backupStateSnapshot, 
 	if err != nil {
 		return backupStateSnapshot{}, err
 	}
+	var alertRules []storage.AlertRuleRow
+	if ruleStore, ok := s.store.(backupAlertRuleStore); ok {
+		alertRules, err = ruleStore.ListAlertRules(ctx)
+		if err != nil {
+			return backupStateSnapshot{}, err
+		}
+	}
 
 	return backupStateSnapshot{
 		agents:               append([]storage.AgentRow(nil), agents...),
@@ -3080,6 +3126,7 @@ func (s *backupService) captureState(ctx context.Context) (backupStateSnapshot, 
 		versionPolicies:      append([]storage.VersionPolicyRow(nil), policies...),
 		trafficPolicies:      append([]storage.AgentTrafficPolicyRow(nil), trafficPolicies...),
 		trafficBaselines:     append([]storage.AgentTrafficBaselineRow(nil), trafficBaselines...),
+		alertRules:           append([]storage.AlertRuleRow(nil), alertRules...),
 		certificateMaterials: certificateMaterials,
 	}, nil
 }
@@ -3153,6 +3200,11 @@ func (s *backupService) restoreState(ctx context.Context, snapshot backupStateSn
 	}
 	if err := s.store.ReplaceTrafficBaselines(ctx, snapshot.trafficBaselines); err != nil {
 		return err
+	}
+	if ruleStore, ok := s.store.(backupAlertRuleStore); ok {
+		if err := ruleStore.ReplaceAlertRules(ctx, snapshot.alertRules); err != nil {
+			return err
+		}
 	}
 
 	originalAgents := map[string]storage.AgentRow{}
@@ -3818,4 +3870,165 @@ func unmapBackupListenersNotImported(listenerIDMap map[int]int, incoming []Backu
 			delete(listenerIDMap, item.ID)
 		}
 	}
+}
+
+func backupAlertRuleFromRow(row storage.AlertRuleRow) BackupAlertRule {
+	rule := alertRuleFromRow(row)
+	return BackupAlertRule{
+		ID:              rule.ID,
+		Name:            rule.Name,
+		Description:     rule.Description,
+		Enabled:         rule.Enabled,
+		TriggerType:     rule.TriggerType,
+		Condition:       rule.Condition,
+		Scope:           rule.Scope,
+		Severity:        rule.Severity,
+		ChannelIDs:      rule.ChannelIDs,
+		CooldownSeconds: rule.CooldownSeconds,
+		NotifyRecovery:  rule.NotifyRecovery,
+		QuietHours:      rule.QuietHours,
+	}
+}
+
+func addBackupAlertRuleImported(r *BackupImportResult, key string) {
+	r.Report.Imported = append(r.Report.Imported, BackupImportItem{Kind: "alert_rule", Key: key})
+	r.Summary.Imported.AlertRules++
+}
+
+func addBackupAlertRuleSkippedConflict(r *BackupImportResult, key, reason string) {
+	r.Report.SkippedConflict = append(r.Report.SkippedConflict, BackupImportItem{Kind: "alert_rule", Key: key, Reason: reason})
+	r.Summary.SkippedConflict.AlertRules++
+}
+
+func addBackupAlertRuleSkippedInvalid(r *BackupImportResult, key, reason string) {
+	r.Report.SkippedInvalid = append(r.Report.SkippedInvalid, BackupImportItem{Kind: "alert_rule", Key: key, Reason: reason})
+	r.Summary.SkippedInvalid.AlertRules++
+}
+
+func (s *backupService) prepareBackupAlertRuleRow(item BackupAlertRule, agentIDMap map[string]string, now time.Time) (storage.AlertRuleRow, string, error) {
+	key := strings.TrimSpace(item.Name)
+	if key == "" {
+		key = strings.TrimSpace(item.ID)
+	}
+	scope := item.Scope
+	if strings.EqualFold(strings.TrimSpace(scope.Mode), AlertRuleScopeNodes) {
+		remapped := make([]string, 0, len(scope.NodeIDs))
+		for _, nodeID := range scope.NodeIDs {
+			mapped, ok := resolveAgentID(nodeID, agentIDMap, s.cfg)
+			if !ok {
+				return storage.AlertRuleRow{}, key, fmt.Errorf("alert rule references unknown agent %q", nodeID)
+			}
+			remapped = append(remapped, mapped)
+		}
+		scope.NodeIDs = remapped
+	}
+	ruleID := strings.TrimSpace(item.ID)
+	if ruleID == "" {
+		ruleID = randomAlertRuleID()
+	}
+	enabled := item.Enabled
+	cooldown := item.CooldownSeconds
+	notifyRecovery := item.NotifyRecovery
+	cond := item.Condition
+	quiet := item.QuietHours
+	row, err := normalizeAndValidateAlertRule(ruleID, nil, AlertRuleInput{
+		Name:            item.Name,
+		Description:     item.Description,
+		Enabled:         &enabled,
+		TriggerType:     item.TriggerType,
+		Condition:       &cond,
+		Scope:           &scope,
+		Severity:        item.Severity,
+		ChannelIDs:      item.ChannelIDs,
+		CooldownSeconds: &cooldown,
+		NotifyRecovery:  &notifyRecovery,
+		QuietHours:      &quiet,
+	}, now)
+	if err != nil {
+		return storage.AlertRuleRow{}, key, err
+	}
+	return row, key, nil
+}
+
+func (s *backupService) previewAlertRules(ctx context.Context, incoming []BackupAlertRule, agentIDMap map[string]string, result *BackupImportResult) error {
+	if len(incoming) == 0 {
+		return nil
+	}
+	existingByID := map[string]struct{}{}
+	existingByName := map[string]struct{}{}
+	if ruleStore, ok := s.store.(backupAlertRuleStore); ok {
+		rows, err := ruleStore.ListAlertRules(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			existingByID[row.ID] = struct{}{}
+			existingByName[strings.ToLower(strings.TrimSpace(row.Name))] = struct{}{}
+		}
+	}
+	now := s.now().UTC()
+	for _, item := range incoming {
+		row, key, err := s.prepareBackupAlertRuleRow(item, agentIDMap, now)
+		if err != nil {
+			addBackupAlertRuleSkippedInvalid(result, key, err.Error())
+			continue
+		}
+		nameKey := strings.ToLower(strings.TrimSpace(row.Name))
+		if _, dupID := existingByID[row.ID]; dupID {
+			addBackupAlertRuleSkippedConflict(result, key, "alert rule id already exists")
+			continue
+		}
+		if _, dupName := existingByName[nameKey]; dupName {
+			addBackupAlertRuleSkippedConflict(result, key, "alert rule name already exists")
+			continue
+		}
+		existingByID[row.ID] = struct{}{}
+		existingByName[nameKey] = struct{}{}
+		addBackupAlertRuleImported(result, key)
+	}
+	return nil
+}
+
+func (s *backupService) importAlertRules(ctx context.Context, incoming []BackupAlertRule, agentIDMap map[string]string, result *BackupImportResult) error {
+	if len(incoming) == 0 {
+		return nil
+	}
+	ruleStore, ok := s.store.(backupAlertRuleStore)
+	if !ok {
+		return nil
+	}
+	rows, err := ruleStore.ListAlertRules(ctx)
+	if err != nil {
+		return err
+	}
+	existingByID := make(map[string]struct{}, len(rows))
+	existingByName := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		existingByID[row.ID] = struct{}{}
+		existingByName[strings.ToLower(strings.TrimSpace(row.Name))] = struct{}{}
+	}
+	now := s.now().UTC()
+	for _, item := range incoming {
+		row, key, err := s.prepareBackupAlertRuleRow(item, agentIDMap, now)
+		if err != nil {
+			addBackupAlertRuleSkippedInvalid(result, key, err.Error())
+			continue
+		}
+		nameKey := strings.ToLower(strings.TrimSpace(row.Name))
+		if _, dupID := existingByID[row.ID]; dupID {
+			addBackupAlertRuleSkippedConflict(result, key, "alert rule id already exists")
+			continue
+		}
+		if _, dupName := existingByName[nameKey]; dupName {
+			addBackupAlertRuleSkippedConflict(result, key, "alert rule name already exists")
+			continue
+		}
+		if err := ruleStore.SaveAlertRule(ctx, row); err != nil {
+			return err
+		}
+		existingByID[row.ID] = struct{}{}
+		existingByName[nameKey] = struct{}{}
+		addBackupAlertRuleImported(result, key)
+	}
+	return nil
 }

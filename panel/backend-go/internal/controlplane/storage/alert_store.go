@@ -170,6 +170,9 @@ func applyAlertDeliveryFilters(db *gorm.DB, query AlertDeliveryQuery) *gorm.DB {
 	if channelID := strings.TrimSpace(query.ChannelID); channelID != "" {
 		db = db.Where("channel_id = ?", channelID)
 	}
+	if ruleID := strings.TrimSpace(query.RuleID); ruleID != "" {
+		db = db.Where("rule_id = ?", ruleID)
+	}
 	if eventType := strings.TrimSpace(query.EventType); eventType != "" {
 		db = db.Where("event_type = ?", eventType)
 	}
@@ -185,8 +188,8 @@ func applyAlertDeliveryFilters(db *gorm.DB, query AlertDeliveryQuery) *gorm.DB {
 	if q := strings.ToLower(strings.TrimSpace(query.Query)); q != "" {
 		like := "%" + q + "%"
 		db = db.Where(
-			"LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(target_id) LIKE ? OR LOWER(error_message) LIKE ? OR LOWER(channel_name) LIKE ? OR LOWER(event_type) LIKE ?",
-			like, like, like, like, like, like,
+			"LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(target_id) LIKE ? OR LOWER(error_message) LIKE ? OR LOWER(channel_name) LIKE ? OR LOWER(event_type) LIKE ? OR LOWER(rule_name) LIKE ?",
+			like, like, like, like, like, like, like,
 		)
 	}
 	return db
@@ -267,7 +270,7 @@ func (s *SQLiteStore) QueryAlertDeliveries(ctx context.Context, query AlertDeliv
 func (s *SQLiteStore) LatestAlertDeliveriesByChannel(ctx context.Context) (map[string]AlertDeliveryRow, error) {
 	var rows []AlertDeliveryRow
 	err := s.db.WithContext(ctx).
-		Raw(`SELECT d.id, d.channel_id, d.channel_name, d.channel_type, d.event_type, d.target_id, d.dedup_key, d.severity, d.title, d.summary, d.status, d.attempts, d.error_message, d.created_at
+		Raw(`SELECT d.id, d.channel_id, d.channel_name, d.channel_type, d.rule_id, d.rule_name, d.event_type, d.target_id, d.dedup_key, d.severity, d.title, d.summary, d.status, d.attempts, d.error_message, d.created_at
 FROM alert_deliveries d
 WHERE NOT EXISTS (
 	SELECT 1 FROM alert_deliveries d2
@@ -499,4 +502,292 @@ func truncateAlertString(raw string, maxBytes int) string {
 		return trimmed[:maxBytes]
 	}
 	return trimmed
+}
+
+// ListAlertRules returns all alert rules ordered by creation time and ID.
+func (s *SQLiteStore) ListAlertRules(ctx context.Context) ([]AlertRuleRow, error) {
+	if !s.hasCachedTable(&AlertRuleRow{}, (AlertRuleRow{}).TableName()) {
+		return []AlertRuleRow{}, nil
+	}
+	var rows []AlertRuleRow
+	if err := s.db.WithContext(ctx).Order("created_at ASC, id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// GetAlertRule fetches a single alert rule by ID.
+func (s *SQLiteStore) GetAlertRule(ctx context.Context, id string) (AlertRuleRow, bool, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return AlertRuleRow{}, false, nil
+	}
+	if !s.hasCachedTable(&AlertRuleRow{}, (AlertRuleRow{}).TableName()) {
+		return AlertRuleRow{}, false, nil
+	}
+	var row AlertRuleRow
+	err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return AlertRuleRow{}, false, nil
+	}
+	if err != nil {
+		return AlertRuleRow{}, false, err
+	}
+	return row, true, nil
+}
+
+// SaveAlertRule upserts an alert rule row.
+func (s *SQLiteStore) SaveAlertRule(ctx context.Context, row AlertRuleRow) error {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if row.CreatedAt.IsZero() {
+		row.CreatedAt = now
+	} else {
+		row.CreatedAt = row.CreatedAt.UTC().Truncate(time.Microsecond)
+	}
+	if row.UpdatedAt.IsZero() {
+		row.UpdatedAt = now
+	} else {
+		row.UpdatedAt = row.UpdatedAt.UTC().Truncate(time.Microsecond)
+	}
+	if strings.TrimSpace(row.ConditionJSON) == "" {
+		row.ConditionJSON = "{}"
+	}
+	if strings.TrimSpace(row.ScopeJSON) == "" {
+		row.ScopeJSON = "{}"
+	}
+	if strings.TrimSpace(row.ChannelIDsJSON) == "" {
+		row.ChannelIDsJSON = "[]"
+	}
+	if strings.TrimSpace(row.QuietHoursJSON) == "" {
+		row.QuietHoursJSON = "{}"
+	}
+	if strings.TrimSpace(row.Severity) == "" {
+		row.Severity = "warning"
+	}
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "id"}},
+			DoUpdates: clause.Assignments(map[string]any{
+				"name":             row.Name,
+				"description":      row.Description,
+				"enabled":          row.Enabled,
+				"trigger_type":     row.TriggerType,
+				"condition_json":   row.ConditionJSON,
+				"scope_json":       row.ScopeJSON,
+				"severity":         row.Severity,
+				"channel_ids_json": row.ChannelIDsJSON,
+				"cooldown_seconds": row.CooldownSeconds,
+				"notify_recovery":  row.NotifyRecovery,
+				"quiet_hours_json": row.QuietHoursJSON,
+				"updated_at":       row.UpdatedAt,
+			}),
+		}).Create(&row).Error
+	})
+}
+
+// DeleteAlertRule removes an alert rule and cascades deletion of its runtime
+// evaluation states.
+func (s *SQLiteStore) DeleteAlertRule(ctx context.Context, id string) (bool, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false, nil
+	}
+	deleted := false
+	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		if err := tx.Where("rule_id = ?", id).Delete(&AlertRuleStateRow{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ?", id).Delete(&AlertRuleRow{})
+		if res.Error != nil {
+			return res.Error
+		}
+		deleted = res.RowsAffected > 0
+		return nil
+	})
+	return deleted, err
+}
+
+// ReplaceAlertRules replaces all persisted alert rules inside one transaction
+// and prunes rule states whose rules no longer exist.
+func (s *SQLiteStore) ReplaceAlertRules(ctx context.Context, rows []AlertRuleRow) error {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&AlertRuleRow{}).Error; err != nil {
+			return err
+		}
+		keptIDs := make([]string, 0, len(rows))
+		for _, row := range rows {
+			if row.CreatedAt.IsZero() {
+				row.CreatedAt = now
+			} else {
+				row.CreatedAt = row.CreatedAt.UTC().Truncate(time.Microsecond)
+			}
+			if row.UpdatedAt.IsZero() {
+				row.UpdatedAt = now
+			} else {
+				row.UpdatedAt = row.UpdatedAt.UTC().Truncate(time.Microsecond)
+			}
+			if strings.TrimSpace(row.ConditionJSON) == "" {
+				row.ConditionJSON = "{}"
+			}
+			if strings.TrimSpace(row.ScopeJSON) == "" {
+				row.ScopeJSON = "{}"
+			}
+			if strings.TrimSpace(row.ChannelIDsJSON) == "" {
+				row.ChannelIDsJSON = "[]"
+			}
+			if strings.TrimSpace(row.QuietHoursJSON) == "" {
+				row.QuietHoursJSON = "{}"
+			}
+			if strings.TrimSpace(row.Severity) == "" {
+				row.Severity = "warning"
+			}
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+			keptIDs = append(keptIDs, row.ID)
+		}
+		if len(keptIDs) == 0 {
+			return tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&AlertRuleStateRow{}).Error
+		}
+		return tx.Where("rule_id NOT IN ?", keptIDs).Delete(&AlertRuleStateRow{}).Error
+	})
+}
+
+// ListAlertRuleStates returns persisted evaluation states for a specific rule
+// (or all rules when ruleID is empty).
+func (s *SQLiteStore) ListAlertRuleStates(ctx context.Context, ruleID string) ([]AlertRuleStateRow, error) {
+	if !s.hasCachedTable(&AlertRuleStateRow{}, (AlertRuleStateRow{}).TableName()) {
+		return []AlertRuleStateRow{}, nil
+	}
+	db := s.db.WithContext(ctx)
+	if trimmed := strings.TrimSpace(ruleID); trimmed != "" {
+		db = db.Where("rule_id = ?", trimmed)
+	}
+	var rows []AlertRuleStateRow
+	if err := db.Order("rule_id ASC, target_key ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// SaveAlertRuleState upserts a single (rule_id, target_key) evaluation state.
+func (s *SQLiteStore) SaveAlertRuleState(ctx context.Context, row AlertRuleStateRow) error {
+	row.RuleID = strings.TrimSpace(row.RuleID)
+	row.TargetKey = strings.TrimSpace(row.TargetKey)
+	row.State = strings.TrimSpace(row.State)
+	if row.RuleID == "" || row.TargetKey == "" || row.State == "" {
+		return nil
+	}
+	if row.LastEvaluatedAt.IsZero() {
+		row.LastEvaluatedAt = time.Now().UTC().Truncate(time.Microsecond)
+	} else {
+		row.LastEvaluatedAt = row.LastEvaluatedAt.UTC().Truncate(time.Microsecond)
+	}
+	if row.FirstBreachedAt != nil {
+		t := row.FirstBreachedAt.UTC().Truncate(time.Microsecond)
+		row.FirstBreachedAt = &t
+	}
+	if row.FiredAt != nil {
+		t := row.FiredAt.UTC().Truncate(time.Microsecond)
+		row.FiredAt = &t
+	}
+	if row.ResolvedAt != nil {
+		t := row.ResolvedAt.UTC().Truncate(time.Microsecond)
+		row.ResolvedAt = &t
+	}
+	row.LastSummary = truncateAlertString(row.LastSummary, alertDeliveryMaxSummaryLen)
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "rule_id"}, {Name: "target_key"}},
+			DoUpdates: clause.Assignments(map[string]any{
+				"state":             row.State,
+				"first_breached_at": row.FirstBreachedAt,
+				"fired_at":          row.FiredAt,
+				"resolved_at":       row.ResolvedAt,
+				"last_evaluated_at": row.LastEvaluatedAt,
+				"last_value":        row.LastValue,
+				"last_summary":      row.LastSummary,
+			}),
+		}).Create(&row).Error
+	})
+}
+
+// DeleteAlertRuleState removes a single (rule_id, target_key) state entry.
+func (s *SQLiteStore) DeleteAlertRuleState(ctx context.Context, ruleID, targetKey string) error {
+	ruleID = strings.TrimSpace(ruleID)
+	targetKey = strings.TrimSpace(targetKey)
+	if ruleID == "" || targetKey == "" {
+		return nil
+	}
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Where("rule_id = ? AND target_key = ?", ruleID, targetKey).Delete(&AlertRuleStateRow{}).Error
+	})
+}
+
+// DeleteAlertRuleStatesByRule removes all evaluation states for a rule.
+func (s *SQLiteStore) DeleteAlertRuleStatesByRule(ctx context.Context, ruleID string) error {
+	ruleID = strings.TrimSpace(ruleID)
+	if ruleID == "" {
+		return nil
+	}
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Where("rule_id = ?", ruleID).Delete(&AlertRuleStateRow{}).Error
+	})
+}
+
+// SummarizeAlertRuleStates aggregates current firing target counts and latest
+// trigger timestamps across alert_rule_states and alert_deliveries per rule.
+func (s *SQLiteStore) SummarizeAlertRuleStates(ctx context.Context) (map[string]AlertRuleStateSummary, error) {
+	result := map[string]AlertRuleStateSummary{}
+	if s.hasCachedTable(&AlertRuleStateRow{}, (AlertRuleStateRow{}).TableName()) {
+		var rows []AlertRuleStateRow
+		if err := s.db.WithContext(ctx).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			summary := result[row.RuleID]
+			if row.State == "firing" {
+				summary.FiringCount++
+			}
+			if row.FiredAt != nil && !row.FiredAt.IsZero() {
+				fired := row.FiredAt.UTC()
+				if summary.LastFiredAt == nil || fired.After(*summary.LastFiredAt) {
+					summary.LastFiredAt = &fired
+				}
+			}
+			result[row.RuleID] = summary
+		}
+	}
+	if s.hasCachedTable(&AlertDeliveryRow{}, (AlertDeliveryRow{}).TableName()) {
+		var deliveryRows []AlertDeliveryRow
+		if err := s.db.WithContext(ctx).
+			Raw(`SELECT d.rule_id, d.created_at
+FROM alert_deliveries d
+WHERE d.rule_id <> ''
+  AND d.event_type <> 'alert.test'
+  AND d.status = 'sent'
+  AND NOT EXISTS (
+	SELECT 1 FROM alert_deliveries d2
+	WHERE d2.rule_id = d.rule_id
+	  AND d2.event_type <> 'alert.test'
+	  AND d2.status = 'sent'
+	  AND (d2.created_at > d.created_at OR (d2.created_at = d.created_at AND d2.id > d.id))
+)`).
+			Scan(&deliveryRows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range deliveryRows {
+			if row.RuleID == "" || row.CreatedAt.IsZero() {
+				continue
+			}
+			summary := result[row.RuleID]
+			created := row.CreatedAt.UTC()
+			if summary.LastFiredAt == nil || created.After(*summary.LastFiredAt) {
+				summary.LastFiredAt = &created
+			}
+			result[row.RuleID] = summary
+		}
+	}
+	return result, nil
 }

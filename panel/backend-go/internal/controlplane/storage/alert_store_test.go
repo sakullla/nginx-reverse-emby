@@ -458,3 +458,147 @@ func TestAlertMuteWriteRequiresUnchangedPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAlertRuleCRUDCascadeStatesAndDeliveryRuleFilter(t *testing.T) {
+	store, err := NewSQLiteStore(t.TempDir(), "local")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+
+	rule := AlertRuleRow{
+		ID:              "alrl_cpu_1",
+		Name:            "High CPU Warning",
+		Description:     "CPU above 85% for 5m",
+		Enabled:         true,
+		TriggerType:     "node.cpu_high",
+		ConditionJSON:   `{"threshold_percent":85,"duration_seconds":300,"hysteresis_percent":5}`,
+		ScopeJSON:       `{"mode":"nodes","node_ids":["edge-1"]}`,
+		Severity:        "warning",
+		ChannelIDsJSON:  `["alch_1"]`,
+		CooldownSeconds: 300,
+		NotifyRecovery:  true,
+		QuietHoursJSON:  `{"enabled":true,"start":"23:00","end":"07:00"}`,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if err := store.SaveAlertRule(ctx, rule); err != nil {
+		t.Fatalf("SaveAlertRule failed: %v", err)
+	}
+
+	got, found, err := store.GetAlertRule(ctx, "alrl_cpu_1")
+	if err != nil || !found {
+		t.Fatalf("GetAlertRule got found=%v err=%v", found, err)
+	}
+	if got.Name != "High CPU Warning" || got.TriggerType != "node.cpu_high" || !got.NotifyRecovery {
+		t.Fatalf("unexpected alert rule row: %+v", got)
+	}
+
+	// Upsert updates existing fields while preserving CreatedAt
+	rule.Name = "High CPU Critical"
+	rule.Severity = "critical"
+	rule.UpdatedAt = now.Add(time.Minute)
+	if err := store.SaveAlertRule(ctx, rule); err != nil {
+		t.Fatalf("SaveAlertRule update failed: %v", err)
+	}
+	rules, err := store.ListAlertRules(ctx)
+	if err != nil || len(rules) != 1 || rules[0].Name != "High CPU Critical" || !rules[0].CreatedAt.Equal(now) {
+		t.Fatalf("unexpected rules list: %+v err=%v", rules, err)
+	}
+
+	// Persist rule states and verify summary
+	breachedAt := now.Add(2 * time.Minute)
+	firedAt := now.Add(7 * time.Minute)
+	if err := store.SaveAlertRuleState(ctx, AlertRuleStateRow{
+		RuleID:          "alrl_cpu_1",
+		TargetKey:       "edge-1",
+		State:           "firing",
+		FirstBreachedAt: &breachedAt,
+		FiredAt:         &firedAt,
+		LastEvaluatedAt: firedAt,
+		LastValue:       92.5,
+		LastSummary:     "CPU at 92.5%",
+	}); err != nil {
+		t.Fatalf("SaveAlertRuleState failed: %v", err)
+	}
+	if err := store.SaveAlertRuleState(ctx, AlertRuleStateRow{
+		RuleID:          "alrl_cpu_1",
+		TargetKey:       "edge-2",
+		State:           "pending",
+		FirstBreachedAt: &breachedAt,
+		LastEvaluatedAt: firedAt,
+		LastValue:       88.0,
+	}); err != nil {
+		t.Fatalf("SaveAlertRuleState pending failed: %v", err)
+	}
+
+	states, err := store.ListAlertRuleStates(ctx, "alrl_cpu_1")
+	if err != nil || len(states) != 2 {
+		t.Fatalf("expected 2 rule states, got %d err=%v", len(states), err)
+	}
+	summaries, err := store.SummarizeAlertRuleStates(ctx)
+	if err != nil {
+		t.Fatalf("SummarizeAlertRuleStates failed: %v", err)
+	}
+	if s := summaries["alrl_cpu_1"]; s.FiringCount != 1 || s.LastFiredAt == nil || !s.LastFiredAt.Equal(firedAt) {
+		t.Fatalf("unexpected rule summary: %+v", s)
+	}
+
+	// Record deliveries with and without rule_id and verify filtering
+	if _, err := store.RecordAlertDelivery(ctx, AlertDeliveryRow{
+		ChannelID:   "alch_1",
+		ChannelName: "Ops Hook",
+		ChannelType: "webhook",
+		RuleID:      "alrl_cpu_1",
+		RuleName:    "High CPU Critical",
+		EventType:   "node.cpu_high",
+		TargetID:    "edge-1",
+		DedupKey:    "rule:alrl_cpu_1:node.cpu_high:edge-1",
+		Severity:    "critical",
+		Title:       "CPU 过高",
+		Summary:     "edge-1 CPU 92.5%",
+		Status:      "sent",
+		Attempts:    1,
+		CreatedAt:   firedAt.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("RecordAlertDelivery rule failed: %v", err)
+	}
+	if _, err := store.RecordAlertDelivery(ctx, AlertDeliveryRow{
+		ChannelID:   "alch_1",
+		ChannelName: "Ops Hook",
+		ChannelType: "webhook",
+		EventType:   "node.offline",
+		TargetID:    "edge-2",
+		DedupKey:    "node.offline:edge-2",
+		Severity:    "critical",
+		Title:       "Legacy offline",
+		Summary:     "legacy channel alert",
+		Status:      "sent",
+		Attempts:    1,
+		CreatedAt:   firedAt,
+	}); err != nil {
+		t.Fatalf("RecordAlertDelivery legacy failed: %v", err)
+	}
+
+	filtered, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{RuleID: "alrl_cpu_1"})
+	if err != nil || filtered.Total != 1 || len(filtered.Rows) != 1 || filtered.Rows[0].RuleID != "alrl_cpu_1" || filtered.Rows[0].RuleName != "High CPU Critical" {
+		t.Fatalf("unexpected rule_id filtered deliveries: %+v err=%v", filtered, err)
+	}
+	byRuleName, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{Query: "high cpu critical"})
+	if err != nil || byRuleName.Total != 1 || byRuleName.Rows[0].RuleID != "alrl_cpu_1" {
+		t.Fatalf("expected search match on rule_name, got %+v err=%v", byRuleName, err)
+	}
+
+	// Delete rule must cascade delete its states
+	deleted, err := store.DeleteAlertRule(ctx, "alrl_cpu_1")
+	if err != nil || !deleted {
+		t.Fatalf("DeleteAlertRule got deleted=%v err=%v", deleted, err)
+	}
+	remainingStates, err := store.ListAlertRuleStates(ctx, "alrl_cpu_1")
+	if err != nil || len(remainingStates) != 0 {
+		t.Fatalf("expected cascaded deletion of rule states, got %d err=%v", len(remainingStates), err)
+	}
+}

@@ -332,6 +332,7 @@ func (d Dependencies) handleAlertDeliveries(w http.ResponseWriter, r *http.Reque
 		accessFiltered := d.accessFilteringActive(r.Context())
 		svcQuery := service.AlertDeliveryQuery{
 			ChannelID: strings.TrimSpace(q.Get("channel_id")),
+			RuleID:    strings.TrimSpace(q.Get("rule_id")),
 			EventType: strings.TrimSpace(q.Get("event_type")),
 			Status:    strings.TrimSpace(q.Get("status")),
 			Query:     strings.TrimSpace(q.Get("q")),
@@ -436,4 +437,192 @@ func alertDeliveryContainsService(delivery service.AlertDelivery, serviceID int)
 		}
 	}
 	return false
+}
+
+func (d Dependencies) handleAlertRules(w http.ResponseWriter, r *http.Request) {
+	if d.AlertService == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayload("alert service unavailable"))
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		rules, err := d.AlertService.ListRules(r.Context())
+		if err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+		rules, err = d.filterAlertRules(r.Context(), rules)
+		if err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		if rules == nil {
+			rules = []service.AlertRule{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    true,
+			"rules": rules,
+		})
+	case http.MethodPost:
+		var input service.AlertRuleInput
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid JSON body"))
+			return
+		}
+		if d.accessFilteringActive(r.Context()) {
+			scope := service.AlertRuleScope{Mode: service.AlertRuleScopeAll}
+			if input.Scope != nil {
+				scope = *input.Scope
+			}
+			if err := d.authorizeAlertRule(r.Context(), scope, input.TriggerType); err != nil {
+				writeAccessError(w, err)
+				return
+			}
+		}
+		rule, err := d.AlertService.CreateRule(r.Context(), input)
+		if err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"ok":   true,
+			"rule": rule,
+		})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (d Dependencies) handleAlertRule(w http.ResponseWriter, r *http.Request) {
+	if d.AlertService == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayload("alert service unavailable"))
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid alert rule id"))
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		rule, err := d.AlertService.GetRule(r.Context(), id)
+		if err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+		if err := d.authorizeAlertRule(r.Context(), rule.Scope, rule.TriggerType); err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":   true,
+			"rule": rule,
+		})
+	case http.MethodPut:
+		var input service.AlertRuleInput
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid JSON body"))
+			return
+		}
+		if d.accessFilteringActive(r.Context()) {
+			existing, err := d.AlertService.GetRule(r.Context(), id)
+			if err != nil {
+				status, payload := mapServiceError(err)
+				writeJSON(w, status, payload)
+				return
+			}
+			if err := d.authorizeAlertRule(r.Context(), existing.Scope, existing.TriggerType); err != nil {
+				writeAccessError(w, err)
+				return
+			}
+			nextScope := existing.Scope
+			if input.Scope != nil {
+				nextScope = *input.Scope
+			}
+			nextTrigger := existing.TriggerType
+			if strings.TrimSpace(input.TriggerType) != "" {
+				nextTrigger = input.TriggerType
+			}
+			if err := d.authorizeAlertRule(r.Context(), nextScope, nextTrigger); err != nil {
+				writeAccessError(w, err)
+				return
+			}
+		}
+		rule, err := d.AlertService.UpdateRule(r.Context(), id, input)
+		if err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":   true,
+			"rule": rule,
+		})
+	case http.MethodDelete:
+		if d.accessFilteringActive(r.Context()) {
+			existing, err := d.AlertService.GetRule(r.Context(), id)
+			if err != nil {
+				status, payload := mapServiceError(err)
+				writeJSON(w, status, payload)
+				return
+			}
+			if err := d.authorizeAlertRule(r.Context(), existing.Scope, existing.TriggerType); err != nil {
+				writeAccessError(w, err)
+				return
+			}
+		}
+		if err := d.AlertService.DeleteRule(r.Context(), id); err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true,
+		})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (d Dependencies) handleAlertRuleTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.NotFound(w, r)
+		return
+	}
+	if d.AlertService == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayload("alert service unavailable"))
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid alert rule id"))
+		return
+	}
+	if d.accessFilteringActive(r.Context()) {
+		existing, err := d.AlertService.GetRule(r.Context(), id)
+		if err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+		if err := d.authorizeAlertRule(r.Context(), existing.Scope, existing.TriggerType); err != nil {
+			writeAccessError(w, err)
+			return
+		}
+	}
+	res, err := d.AlertService.TestRule(r.Context(), id)
+	if err != nil {
+		status, payload := mapServiceError(err)
+		writeJSON(w, status, payload)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"rule_id":    res.RuleID,
+		"rule_name":  res.RuleName,
+		"deliveries": res.Deliveries,
+	})
 }

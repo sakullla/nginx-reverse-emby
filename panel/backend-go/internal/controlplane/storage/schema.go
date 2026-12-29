@@ -278,6 +278,8 @@ func bootstrapSchemaModels() []any {
 		&PluginPolicyEventRow{},
 		&AlertChannelRow{},
 		&AlertDeliveryRow{},
+		&AlertRuleRow{},
+		&AlertRuleStateRow{},
 		&AlertTrafficThresholdRow{},
 		&AlertNodeStateRow{},
 		&TelegramBotRow{},

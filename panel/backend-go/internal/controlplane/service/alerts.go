@@ -38,6 +38,12 @@ const (
 	AlertEventBackendRecovered      = "service.backend_recovered"
 	AlertEventNodeOffline           = "node.offline"
 	AlertEventNodeRecovered         = "node.recovered"
+	AlertEventNodeCPUHigh           = "node.cpu_high"
+	AlertEventNodeCPURecovered      = "node.cpu_recovered"
+	AlertEventNodeMemoryHigh        = "node.memory_high"
+	AlertEventNodeMemoryRecovered   = "node.memory_recovered"
+	AlertEventNodeDiskHigh          = "node.disk_high"
+	AlertEventNodeDiskRecovered     = "node.disk_recovered"
 	AlertEventTrafficQuotaWarning   = "traffic.quota_warning"
 	AlertEventTrafficQuotaBlocked   = "traffic.quota_blocked"
 	AlertEventTrafficQuotaRecovered = "traffic.quota_recovered"
@@ -72,6 +78,7 @@ const (
 
 var (
 	ErrAlertChannelNotFound  = errors.New("alert channel not found")
+	ErrAlertRuleNotFound     = errors.New("alert rule not found")
 	ErrAlertDeliveryNotFound = errors.New("alert delivery not found")
 	ErrAlertChannelDisabled  = errors.New("alert channel is disabled")
 	ErrAlertVaultUnavailable = errors.New("alert secret vault is unavailable")
@@ -104,6 +111,8 @@ type AlertEvent struct {
 	DedupKey         string         `json:"dedup_key"`
 	DedupOnce        bool           `json:"-"`
 	CooldownOverride time.Duration  `json:"-"`
+	RuleID           string         `json:"rule_id,omitempty"`
+	RuleName         string         `json:"rule_name,omitempty"`
 	Title            string         `json:"title"`
 	Summary          string         `json:"summary"`
 	Details          map[string]any `json:"details,omitempty"`
@@ -176,6 +185,8 @@ type AlertDelivery struct {
 	ChannelID     string `json:"channel_id"`
 	ChannelName   string `json:"channel_name"`
 	ChannelType   string `json:"channel_type"`
+	RuleID        string `json:"rule_id,omitempty"`
+	RuleName      string `json:"rule_name,omitempty"`
 	EventType     string `json:"event_type"`
 	TargetID      string `json:"target_id"`
 	DedupKey      string `json:"dedup_key"`
@@ -195,6 +206,7 @@ type AlertDelivery struct {
 
 type AlertDeliveryQuery struct {
 	ChannelID string
+	RuleID    string
 	EventType string
 	Status    string
 	Query     string
@@ -220,6 +232,15 @@ type AlertStore interface {
 	GetAlertChannel(context.Context, string) (storage.AlertChannelRow, bool, error)
 	SaveAlertChannel(context.Context, storage.AlertChannelRow) error
 	DeleteAlertChannel(context.Context, string) (bool, error)
+	ListAlertRules(context.Context) ([]storage.AlertRuleRow, error)
+	GetAlertRule(context.Context, string) (storage.AlertRuleRow, bool, error)
+	SaveAlertRule(context.Context, storage.AlertRuleRow) error
+	DeleteAlertRule(context.Context, string) (bool, error)
+	ListAlertRuleStates(context.Context, string) ([]storage.AlertRuleStateRow, error)
+	SaveAlertRuleState(context.Context, storage.AlertRuleStateRow) error
+	DeleteAlertRuleState(context.Context, string, string) error
+	DeleteAlertRuleStatesByRule(context.Context, string) error
+	SummarizeAlertRuleStates(context.Context) (map[string]storage.AlertRuleStateSummary, error)
 	RecordAlertDelivery(context.Context, storage.AlertDeliveryRow) (storage.AlertDeliveryRow, error)
 	GetAlertDelivery(context.Context, uint64) (storage.AlertDeliveryRow, bool, error)
 	ListAlertDeliveries(context.Context, storage.AlertDeliveryQuery) ([]storage.AlertDeliveryRow, error)
@@ -232,6 +253,10 @@ type AlertStore interface {
 	ClearAlertMute(context.Context) error
 	ListAlertNodeStates(context.Context) ([]storage.AlertNodeStateRow, error)
 	SaveAlertNodeState(context.Context, storage.AlertNodeStateRow) error
+}
+
+type AlertMonitorProvider interface {
+	MonitorSnapshot(context.Context) (AgentMonitorSnapshot, error)
 }
 
 type AlertAgentLister interface {
@@ -283,6 +308,7 @@ type AlertSMTPSender func(ctx context.Context, cfg smtpChannelConfig, password s
 
 type AlertServiceOptions struct {
 	Agents              AlertAgentLister
+	Monitor             AlertMonitorProvider
 	Certificates        AlertCertificateLister
 	PKI                 AlertPKIProvider
 	TelegramBots        TelegramBotResolver
@@ -303,6 +329,7 @@ type AlertService struct {
 	store               AlertStore
 	vault               *secrets.Vault
 	agents              AlertAgentLister
+	monitor             AlertMonitorProvider
 	certificates        AlertCertificateLister
 	pki                 AlertPKIProvider
 	telegramBots        TelegramBotResolver
@@ -326,6 +353,7 @@ type AlertService struct {
 	nodeCheckMu      sync.Mutex
 	certCheckMu      sync.Mutex
 	pkiCheckMu       sync.Mutex
+	ruleCheckMu      sync.Mutex
 	started          bool
 	closed           bool
 	stopCh           chan struct{}
@@ -379,10 +407,17 @@ func NewAlertService(store AlertStore, vault *secrets.Vault, opts AlertServiceOp
 	if logger == nil {
 		logger = log.Default()
 	}
+	monitor := opts.Monitor
+	if monitor == nil && opts.Agents != nil {
+		if provider, ok := opts.Agents.(AlertMonitorProvider); ok {
+			monitor = provider
+		}
+	}
 	svc := &AlertService{
 		store:               store,
 		vault:               vault,
 		agents:              opts.Agents,
+		monitor:             monitor,
 		certificates:        opts.Certificates,
 		pki:                 opts.PKI,
 		telegramBots:        opts.TelegramBots,
@@ -436,7 +471,7 @@ func (s *AlertService) Start() {
 		}()
 	}
 
-	if s.agents != nil || s.pki != nil || s.certificates != nil {
+	if s.agents != nil || s.pki != nil || s.certificates != nil || s.monitor != nil {
 		s.patrolWG.Add(1)
 		go func() {
 			defer s.patrolWG.Done()
@@ -627,6 +662,11 @@ func (s *AlertService) runPatrolLoop(stopCh <-chan struct{}) {
 			if s.agents != nil {
 				if err := s.CheckNodes(ctx); err != nil && ctx.Err() == nil {
 					s.logger.Printf("[alerts] node patrol check failed: %v", err)
+				}
+			}
+			if ctx.Err() == nil {
+				if err := s.CheckAlertRules(ctx); err != nil && ctx.Err() == nil {
+					s.logger.Printf("[alerts] alert rule patrol check failed: %v", err)
 				}
 			}
 		case <-pkiTicker.C:
@@ -1339,6 +1379,7 @@ func (s *AlertService) QueryDeliveries(ctx context.Context, query AlertDeliveryQ
 
 	storeQuery := storage.AlertDeliveryQuery{
 		ChannelID: query.ChannelID,
+		RuleID:    query.RuleID,
 		EventType: query.EventType,
 		Status:    query.Status,
 		Query:     query.Query,
@@ -1459,6 +1500,8 @@ func (s *AlertService) RetryDelivery(ctx context.Context, id uint64) (AlertDeliv
 		Severity:  orig.Severity,
 		TargetID:  orig.TargetID,
 		DedupKey:  orig.DedupKey,
+		RuleID:    orig.RuleID,
+		RuleName:  orig.RuleName,
 		Title:     orig.Title,
 		Summary:   orig.Summary,
 		Details: map[string]any{
@@ -2190,59 +2233,18 @@ func newOutboundHTTPClient(timeout time.Duration, allowPrivateTargets bool, prox
 }
 
 func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
-	if ctx.Err() != nil {
-		return
-	}
-	event = s.labelAlertEvent(ctx, event)
-	rows, err := s.store.ListAlertChannels(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.Printf("[alerts] failed to list channels for %s: %v", event.EventType, err)
-		}
-		return
-	}
-	muteState, muteErr := s.GetMute(ctx)
-	isMuted := muteErr == nil && muteState.Active
-
-	for _, row := range rows {
-		if ctx.Err() != nil {
-			return
-		}
-		if !row.Enabled {
-			continue
-		}
-		if !channelSubscribesEvent(row, event.EventType) {
-			continue
-		}
-		if isMuted {
-			suppressedEvent := event
-			suppressedEvent.restoreIssuerSummary()
-			if muteState.Reason != "" {
-				if strings.TrimSpace(suppressedEvent.Summary) != "" {
-					suppressedEvent.Summary = suppressedEvent.Summary + "\n静默备注: " + muteState.Reason
-				} else {
-					suppressedEvent.Summary = "静默备注: " + muteState.Reason
-				}
-			}
-			s.recordDelivery(ctx, row, suppressedEvent, "suppressed", 0, "")
-			continue
-		}
-		acquired, memoKey := s.tryAcquireCooldownSlot(ctx, row, event)
-		if !acquired {
-			continue
-		}
-		delivery, err := s.deliverToChannel(ctx, row, event, alertMaxRetries)
-		if err != nil {
-			s.releaseCooldownSlot(memoKey, false)
-			continue
-		}
-		// Every health transition has a distinct event ID. Keep only the
-		// in-flight lock and rely on bounded delivery history for retries.
-		s.releaseCooldownSlot(memoKey, delivery.Status == "sent" && !isHealthAlert(event))
-	}
+	s.dispatchEventWithRules(ctx, event)
 }
 
 func (s *AlertService) tryAcquireCooldownSlot(ctx context.Context, row storage.AlertChannelRow, event AlertEvent) (bool, string) {
+	cooldown := time.Duration(row.CooldownSeconds) * time.Second
+	if event.CooldownOverride > cooldown {
+		cooldown = event.CooldownOverride
+	}
+	return s.tryAcquireCooldownSlotWithDuration(ctx, row.ID, event, cooldown)
+}
+
+func (s *AlertService) tryAcquireCooldownSlotWithDuration(ctx context.Context, channelID string, event AlertEvent, cooldown time.Duration) (bool, string) {
 	if event.EventType == AlertEventTest {
 		return true, ""
 	}
@@ -2251,12 +2253,8 @@ func (s *AlertService) tryAcquireCooldownSlot(ctx context.Context, row storage.A
 		return true, ""
 	}
 	now := s.now().UTC()
-	memoKey := row.ID + "\x00" + dedupKey
+	memoKey := channelID + "\x00" + dedupKey
 
-	cooldown := time.Duration(row.CooldownSeconds) * time.Second
-	if event.CooldownOverride > cooldown {
-		cooldown = event.CooldownOverride
-	}
 	enforceCooldown := event.DedupOnce || cooldown > 0
 	if !enforceCooldown {
 		return true, ""
@@ -2285,7 +2283,7 @@ func (s *AlertService) tryAcquireCooldownSlot(ctx context.Context, row storage.A
 	if !event.DedupOnce {
 		since = now.Add(-cooldown)
 	}
-	found, err := s.store.HasRecentAlertDelivery(ctx, row.ID, dedupKey, since)
+	found, err := s.store.HasRecentAlertDelivery(ctx, channelID, dedupKey, since)
 	if err == nil && found {
 		s.mu.Lock()
 		delete(s.inflightDedup, memoKey)
@@ -2378,6 +2376,8 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 			ChannelID:    row.ID,
 			ChannelName:  row.Name,
 			ChannelType:  row.Type,
+			RuleID:       event.RuleID,
+			RuleName:     event.RuleName,
 			EventType:    event.EventType,
 			TargetID:     event.TargetID,
 			DedupKey:     event.DedupKey,
@@ -2400,6 +2400,8 @@ func (s *AlertService) recordDelivery(ctx context.Context, row storage.AlertChan
 		ChannelID:    row.ID,
 		ChannelName:  row.Name,
 		ChannelType:  row.Type,
+		RuleID:       event.RuleID,
+		RuleName:     event.RuleName,
 		EventType:    event.EventType,
 		TargetID:     event.TargetID,
 		DedupKey:     event.DedupKey,
@@ -2417,6 +2419,8 @@ func (s *AlertService) recordDelivery(ctx context.Context, row storage.AlertChan
 			ChannelID:    row.ID,
 			ChannelName:  row.Name,
 			ChannelType:  row.Type,
+			RuleID:       event.RuleID,
+			RuleName:     event.RuleName,
 			EventType:    event.EventType,
 			TargetID:     event.TargetID,
 			DedupKey:     event.DedupKey,
@@ -3102,6 +3106,8 @@ func alertDeliveryFromRow(row storage.AlertDeliveryRow) AlertDelivery {
 		ChannelID:    row.ChannelID,
 		ChannelName:  row.ChannelName,
 		ChannelType:  row.ChannelType,
+		RuleID:       row.RuleID,
+		RuleName:     row.RuleName,
 		EventType:    row.EventType,
 		TargetID:     row.TargetID,
 		DedupKey:     row.DedupKey,

@@ -87,6 +87,12 @@ type AlertService interface {
 	DeleteChannel(context.Context, string) error
 	TestChannel(context.Context, string) (service.AlertDelivery, error)
 	TestChannelDraft(context.Context, service.AlertChannelTestInput) (service.AlertDelivery, error)
+	ListRules(context.Context) ([]service.AlertRule, error)
+	GetRule(context.Context, string) (service.AlertRule, error)
+	CreateRule(context.Context, service.AlertRuleInput) (service.AlertRule, error)
+	UpdateRule(context.Context, string, service.AlertRuleInput) (service.AlertRule, error)
+	DeleteRule(context.Context, string) error
+	TestRule(context.Context, string) (service.AlertRuleTestResult, error)
 	ListDeliveries(context.Context, service.AlertDeliveryQuery) ([]service.AlertDelivery, error)
 	QueryDeliveries(context.Context, service.AlertDeliveryQuery) (service.AlertDeliveryPage, error)
 	GetDelivery(context.Context, uint64) (service.AlertDelivery, error)
@@ -301,6 +307,30 @@ func (unavailableAlertService) TestChannel(context.Context, string) (service.Ale
 
 func (unavailableAlertService) TestChannelDraft(context.Context, service.AlertChannelTestInput) (service.AlertDelivery, error) {
 	return service.AlertDelivery{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) ListRules(context.Context) ([]service.AlertRule, error) {
+	return nil, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) GetRule(context.Context, string) (service.AlertRule, error) {
+	return service.AlertRule{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) CreateRule(context.Context, service.AlertRuleInput) (service.AlertRule, error) {
+	return service.AlertRule{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) UpdateRule(context.Context, string, service.AlertRuleInput) (service.AlertRule, error) {
+	return service.AlertRule{}, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) DeleteRule(context.Context, string) error {
+	return fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) TestRule(context.Context, string) (service.AlertRuleTestResult, error) {
+	return service.AlertRuleTestResult{}, fmt.Errorf("alert service unavailable")
 }
 
 func (unavailableAlertService) ListDeliveries(context.Context, service.AlertDeliveryQuery) ([]service.AlertDelivery, error) {
@@ -562,6 +592,9 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/alerts/channels/test", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannelDraftTest)))
 		mux.Handle(prefix+"/alerts/channels/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannel)))
 		mux.Handle(prefix+"/alerts/channels/{id}/test", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannelTest)))
+		mux.Handle(prefix+"/alerts/rules", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertRules)))
+		mux.Handle(prefix+"/alerts/rules/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertRule)))
+		mux.Handle(prefix+"/alerts/rules/{id}/test", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertRuleTest)))
 		mux.Handle(prefix+"/alerts/deliveries", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertDeliveries)))
 		mux.Handle(prefix+"/alerts/deliveries/{id}/retry", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertDeliveryRetry)))
 		mux.Handle(prefix+"/alerts/mute", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertMute)))
@@ -1146,6 +1179,8 @@ func mapServiceError(err error) (int, map[string]any) {
 		return http.StatusNotFound, errorPayload("egress profile not found")
 	case errors.Is(err, service.ErrAlertChannelNotFound):
 		return http.StatusNotFound, errorPayload("alert channel not found")
+	case errors.Is(err, service.ErrAlertRuleNotFound):
+		return http.StatusNotFound, errorPayload("alert rule not found")
 	case errors.Is(err, service.ErrAlertDeliveryNotFound):
 		return http.StatusNotFound, errorPayload("alert delivery not found")
 	case errors.Is(err, service.ErrAlertChannelDisabled):

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
@@ -517,5 +518,98 @@ func TestBackupImportRollsBackGormTransactionWhenWriteFails(t *testing.T) {
 	}
 	if result.Summary.Imported.Services == 0 {
 		t.Fatalf("expected services after a clean import: %+v", result.Summary)
+	}
+}
+
+func TestBackupExportImportAlertRulesAndLegacyCompatibility(t *testing.T) {
+	t.Parallel()
+	ctx := backupTestContext()
+	srcCfg := newBackupTestConfig(t)
+	srcStore := newBackupTestStore(t, srcCfg)
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := srcStore.SaveAgent(ctx, storage.AgentRow{
+		ID:         "edge-alert",
+		Name:       "Edge Alert",
+		AgentURL:   "https://edge-alert.example.com",
+		AgentToken: "edge-alert-token",
+		Mode:       "pull",
+	}); err != nil {
+		t.Fatalf("SaveAgent failed: %v", err)
+	}
+	if err := srcStore.SaveAlertRule(ctx, storage.AlertRuleRow{
+		ID:              "alrl_backup_cpu",
+		Name:            "Backup CPU Rule",
+		Description:     "Alert on high CPU",
+		Enabled:         true,
+		TriggerType:     AlertEventNodeCPUHigh,
+		ConditionJSON:   `{"threshold_percent":85,"duration_seconds":120,"hysteresis_percent":5}`,
+		ScopeJSON:       `{"mode":"nodes","node_ids":["edge-alert"]}`,
+		Severity:        "critical",
+		ChannelIDsJSON:  `["alch_ops"]`,
+		CooldownSeconds: 300,
+		NotifyRecovery:  true,
+		QuietHoursJSON:  `{"enabled":true,"start":"23:00","end":"07:00"}`,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}); err != nil {
+		t.Fatalf("SaveAlertRule failed: %v", err)
+	}
+
+	srcBackup := newBackupTestService(srcCfg, srcStore)
+	counts, err := srcBackup.ResourceCounts(ctx)
+	if err != nil || counts.AlertRules != 1 {
+		t.Fatalf("ResourceCounts expected alert_rules=1, got %+v err=%v", counts, err)
+	}
+
+	archive, _, err := srcBackup.Export(ctx)
+	if err != nil {
+		t.Fatalf("Export failed: %v", err)
+	}
+
+	// Selective export without AlertRules omits alert_rules
+	withoutRules, _, err := srcBackup.ExportSelective(ctx, BackupExportOptions{Agents: true})
+	if err != nil {
+		t.Fatalf("ExportSelective failed: %v", err)
+	}
+	decodedNoRules, err := decodeBackupBundle(withoutRules)
+	if err != nil || len(decodedNoRules.AlertRules) != 0 {
+		t.Fatalf("expected 0 alert_rules in selective export without flag, got %+v err=%v", decodedNoRules.AlertRules, err)
+	}
+
+	// Import into clean target restores alert rule
+	dstCfg := newBackupTestConfig(t)
+	dstStore := newBackupTestStore(t, dstCfg)
+	dstBackup := newBackupTestService(dstCfg, dstStore)
+
+	preview, err := dstBackup.Preview(ctx, archive)
+	if err != nil || preview.Summary.Imported.AlertRules != 1 {
+		t.Fatalf("Preview expected 1 imported alert rule, got %+v err=%v", preview.Summary, err)
+	}
+
+	imported, err := dstBackup.Import(ctx, archive)
+	if err != nil || imported.Summary.Imported.AlertRules != 1 {
+		t.Fatalf("Import expected 1 imported alert rule, got %+v err=%v", imported.Summary, err)
+	}
+
+	gotRules, err := dstStore.ListAlertRules(ctx)
+	if err != nil || len(gotRules) != 1 || gotRules[0].ID != "alrl_backup_cpu" || gotRules[0].Name != "Backup CPU Rule" {
+		t.Fatalf("unexpected imported alert rules: %+v err=%v", gotRules, err)
+	}
+
+	// Re-importing the same backup skips duplicate alert rules cleanly
+	reimported, err := dstBackup.Import(ctx, archive)
+	if err != nil || reimported.Summary.Imported.AlertRules != 0 || reimported.Summary.SkippedConflict.AlertRules != 1 {
+		t.Fatalf("expected 1 skipped conflict on re-import, got %+v err=%v", reimported.Summary, err)
+	}
+
+	// Legacy backup archive without alert_rules.json imports cleanly without touching existing rules
+	legacyRes, err := dstBackup.Import(ctx, withoutRules)
+	if err != nil || legacyRes.Summary.Imported.AlertRules != 0 {
+		t.Fatalf("legacy backup without alert_rules.json failed: res=%+v err=%v", legacyRes.Summary, err)
+	}
+	gotRules, err = dstStore.ListAlertRules(ctx)
+	if err != nil || len(gotRules) != 1 {
+		t.Fatalf("expected existing alert rule preserved after legacy import, got %+v err=%v", gotRules, err)
 	}
 }
