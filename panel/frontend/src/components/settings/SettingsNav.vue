@@ -100,17 +100,19 @@ const groupedTabs = computed(() => {
 .settings-nav__group-title {
   padding: 0 var(--space-3) var(--space-1-5);
   color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  letter-spacing: 0.015em;
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .settings-nav__item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
   width: 100%;
-  min-height: 2.375rem;
+  min-height: 2.25rem;
   padding: var(--space-1-5) var(--space-3);
   border: 0;
   border-radius: var(--radius-control);
@@ -147,7 +149,19 @@ const groupedTabs = computed(() => {
 .settings-nav__item.active {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-bg-active);
+  background: var(--color-sidebar-active-bg);
+  box-shadow: var(--shadow-sidebar-active);
+}
+
+.settings-nav__item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.4375rem;
+  bottom: 0.4375rem;
+  width: 2.5px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  background: var(--color-nav-indicator, var(--color-primary));
 }
 
 .settings-nav__item.active .settings-nav__icon {

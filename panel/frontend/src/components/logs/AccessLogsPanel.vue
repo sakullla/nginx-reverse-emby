@@ -284,7 +284,9 @@
                   :class="methodClass(entry.method)"
                   data-testid="access-method-badge"
                 >{{ entry.method }}</span>
-                <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)">{{ formatAccessTarget(entry) }}</div>
+                <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)" data-testid="access-target-text">
+                  <template v-for="(part, partIdx) in accessTargetParts(entry)" :key="partIdx"><wbr v-if="partIdx > 0" />{{ part }}</template>
+                </div>
               </div>
               <div v-if="entry.error" class="logs-target__err" :title="entry.error">{{ entry.error }}</div>
             </td>
@@ -350,6 +352,7 @@ import LogDetailDrawer from './LogDetailDrawer.vue'
 import * as panelApi from '../../api'
 import * as logsApi from '../../api/logs'
 import { useI18n } from '../../i18n'
+import { breakableUrl } from '../../utils/breakableUrl.js'
 import {
   accessStatusTone,
   autoRefreshItems,
@@ -378,6 +381,10 @@ import {
 } from './logHelpers.js'
 
 const { locale, t } = useI18n()
+
+function accessTargetParts(entry) {
+  return breakableUrl(formatAccessTarget(entry))
+}
 // Node lookups share the query cache with the NodePicker chip.
 const logQueryClient = inject('VUE_QUERY_CLIENT', null)
 const router = useRouter()

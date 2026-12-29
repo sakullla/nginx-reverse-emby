@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginsPage from './PluginsPage.vue'
 import { chooseListMore, listMoreEntry } from '../../components/plugins/pluginTestHelpers.js'
+import { setLocale } from '../../i18n/index.js'
+import { collectLeakedChinese } from '../../test/zeroLeak'
 
 const mocks = vi.hoisted(() => ({
   fetchPlugins: vi.fn(),
@@ -122,6 +126,7 @@ function searchInput(wrapper) {
 }
 
 afterEach(() => {
+  setLocale('zh-CN', { persist: false })
   while (mountedWrappers.length) {
     mountedWrappers.pop().unmount()
   }
@@ -1010,5 +1015,35 @@ describe('PluginsPage', () => {
     await chooseListMore(wrapper, 'view-card')
     const cardTones = wrapper.findAll('.catalog-icon').map((icon) => icon.attributes('data-tone'))
     expect(cardTones).toEqual(['primary', 'warning', 'info'])
+  })
+
+  it('removes glowing colored icon trays and gradient primary button overrides and leaks zero Chinese in en-US', async () => {
+    const catalogCss = readFileSync(resolve(process.cwd(), 'src/components/plugins/plugin-catalog.css'), 'utf8')
+    expect(catalogCss).not.toContain(':has(.catalog-icon')
+    expect(catalogCss).not.toContain('--color-info-glow')
+    expect(catalogCss).not.toContain('--color-success-glow')
+    expect(catalogCss).not.toContain('--color-warning-glow')
+
+    const marketplaceSource = readFileSync(resolve(process.cwd(), 'src/pages/plugins/PluginMarketplacePage.vue'), 'utf8')
+    expect(marketplaceSource).not.toContain('--gradient-btn-primary')
+
+    setLocale('en-US', { persist: false })
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('official.media', {
+        summary: {
+          name: 'Emby Helper',
+          description: 'Media publishing helper',
+          has_http_backend: true,
+          instance_count: 1,
+          target_agent_count: 1,
+          published_entry_count: 1,
+          accessible_entry_count: 1,
+          first_published_url: 'https://media.example.com'
+        }
+      })
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

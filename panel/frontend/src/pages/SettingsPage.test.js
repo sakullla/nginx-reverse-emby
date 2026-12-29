@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -1704,5 +1706,22 @@ describe('SettingsPage', () => {
     await flushPromises()
     expect(collectLeakedChinese(enWrapper.element)).toEqual([])
     enWrapper.unmount()
+  })
+
+  it('uses precision solid nav indicator without pastel washes or gradient overrides and renders zero Chinese leaks in en-US', async () => {
+    const settingsPageSource = readFileSync(resolve(process.cwd(), 'src/pages/SettingsPage.vue'), 'utf8')
+    expect(settingsPageSource).not.toContain('--gradient-brand')
+    expect(settingsPageSource).not.toContain('color-mix(in srgb, var(--color-bg-surface)')
+
+    const settingsNavSource = readFileSync(resolve(process.cwd(), 'src/components/settings/SettingsNav.vue'), 'utf8')
+    expect(settingsNavSource).toContain('--color-sidebar-active-bg')
+    expect(settingsNavSource).toContain('--color-nav-indicator')
+    expect(settingsNavSource).not.toContain('--gradient-brand')
+
+    setLocale('en-US', { persist: false })
+    const { wrapper } = await mountSettingsPage('/settings?tab=preferences')
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    wrapper.unmount()
   })
 })

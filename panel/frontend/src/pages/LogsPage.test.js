@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
@@ -1614,5 +1616,60 @@ describe('LogsPage', () => {
     await flushPromises()
     const auditRows = wrapper.findAll('[data-testid="audit-log-row"]')
     expect(auditRows[0].attributes('data-row-tone')).toBe('success')
+  })
+
+  it('inserts <wbr> break points via breakableUrl for long access URLs and removes overflow-wrap: anywhere from logsPanel.css', async () => {
+    const logsPanelCss = readFileSync(resolve(process.cwd(), 'src/components/logs/logsPanel.css'), 'utf8')
+    expect(logsPanelCss).not.toContain('overflow-wrap: anywhere')
+
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [
+        {
+          timestamp: '2026-12-15T12:00:00Z',
+          protocol: 'https',
+          service_id: 12,
+          method: 'POST',
+          host: 'local.plex.proxy.infra.production.aws.cloud',
+          path: '/Users/AuthenticateByName',
+          status: 401,
+          duration_ms: 9
+        },
+        {
+          timestamp: '2026-12-15T12:00:01Z',
+          protocol: 'https',
+          service_id: 12,
+          method: 'GET',
+          host: 'local.navidrome.proxy.apps.staging.devops.net',
+          path: '/rest/ping.view',
+          status: 502,
+          duration_ms: 5812,
+          error: 'i/o timeout'
+        }
+      ],
+      total: 2,
+      truncated: false
+    })
+
+    const wrapper = trackMount()
+    await flushPromises()
+
+    const targets = wrapper.findAll('[data-testid="access-target-text"]')
+    expect(targets).toHaveLength(2)
+    expect(targets[0].text()).toBe('local.plex.proxy.infra.production.aws.cloud/Users/AuthenticateByName')
+    expect(targets[0].findAll('wbr').length).toBeGreaterThanOrEqual(7)
+    expect(targets[0].html()).toMatch(/Users\/<wbr[^>]*>AuthenticateByName/)
+
+    expect(targets[1].text()).toBe('local.navidrome.proxy.apps.staging.devops.net/rest/ping.view')
+    expect(targets[1].findAll('wbr').length).toBeGreaterThanOrEqual(8)
+    expect(targets[1].html()).toMatch(/rest\/<wbr[^>]*>ping\.<wbr[^>]*>view/)
+
+    // Detail drawer also renders breakable URL fields cleanly
+    await wrapper.findAll('[data-testid="access-log-row"]')[0].trigger('click')
+    await nextTick()
+    const drawerFields = document.querySelector('[data-testid="log-detail-fields"]')
+    expect(drawerFields.querySelectorAll('wbr').length).toBeGreaterThan(0)
+    expect(drawerFields.textContent).toContain('/Users/AuthenticateByName')
   })
 })

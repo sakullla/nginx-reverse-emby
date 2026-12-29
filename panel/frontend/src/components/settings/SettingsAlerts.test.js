@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -19,6 +21,7 @@ import * as clipboard from '../../utils/clipboard'
 import SettingsAlerts from './SettingsAlerts.vue'
 import NotificationsPage from '../../pages/NotificationsPage.vue'
 import { setLocale } from '../../i18n'
+import { collectLeakedChinese } from '../../test/zeroLeak'
 
 vi.mock('../../api/alerts', async importOriginal => ({
   ...await importOriginal(),
@@ -728,4 +731,14 @@ it('renders independent KPI cards, severity accents, and color-coded channel bad
   expect(channelCards[0].get('.channel-type-badge').attributes('data-channel-tone')).toBe('cyan')
   expect(channelCards[1].get('.alert-channel-card__icon').attributes('data-channel-tone')).toBe('sky')
   expect(channelCards[1].get('.channel-type-badge').text()).toBe('Telegram')
+
+  // Verify zero Chinese leaks in en-US across KPI strip and tabs
+  expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+  // Precision instrumentation invariant: AlertSummaryStrip has zero pastel radial washes, 2px top bars or glow shadows
+  const summaryStripSource = readFileSync(resolve(process.cwd(), 'src/components/alerts/AlertSummaryStrip.vue'), 'utf8')
+  expect(summaryStripSource).not.toContain('radial-gradient')
+  expect(summaryStripSource).not.toContain('summary-card::before')
+  expect(summaryStripSource).not.toContain('--color-success-glow')
+  expect(summaryStripSource).not.toContain('--color-danger-glow')
 })

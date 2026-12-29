@@ -473,6 +473,6 @@ onUnmounted(() => {
 }
 
 .logs-page [role="tabpanel"] {
-  margin-top: var(--space-5);
+  margin-top: var(--space-4);
 }
 </style>

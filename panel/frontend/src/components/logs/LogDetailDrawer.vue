@@ -85,6 +85,9 @@
                 data-testid="log-detail-service-link"
                 @click="handleServiceLinkClick($event, field.serviceId)"
               >{{ field.value }}</a>
+              <template v-else-if="field.breakable">
+                <template v-for="(part, partIdx) in breakableUrl(field.value)" :key="partIdx"><wbr v-if="partIdx > 0" />{{ part }}</template>
+              </template>
               <template v-else>{{ field.value }}</template>
               <span v-if="field.legacyTag" class="log-detail__legacy">{{ field.legacyTag }}</span>
             </dd>
@@ -142,6 +145,7 @@ import { useCopyFeedback } from '../../composables/useCopyFeedback.js'
 import BaseButton from '../base/BaseButton.vue'
 import { useI18n } from '../../i18n'
 import { translateZhText } from '../../i18n/domTranslator'
+import { breakableUrl } from '../../utils/breakableUrl.js'
 import {
   accessStatusTone,
   auditResultTone,
@@ -245,9 +249,9 @@ const structuredFields = computed(() => {
       : '—'
     return [
       { key: 'service', label: t('logs.detailFieldService'), value: serviceText, serviceId, mono: !resolvedServiceLabel.value },
-      { key: 'host', label: t('logs.detailFieldHost'), value: item.host, mono: true },
-      { key: 'path', label: t('logs.detailFieldPath'), value: item.path, mono: true },
-      { key: 'upstream', label: t('logs.detailFieldUpstream'), value: item.upstream, mono: true },
+      { key: 'host', label: t('logs.detailFieldHost'), value: item.host, mono: true, breakable: true },
+      { key: 'path', label: t('logs.detailFieldPath'), value: item.path, mono: true, breakable: true },
+      { key: 'upstream', label: t('logs.detailFieldUpstream'), value: item.upstream, mono: true, breakable: true },
       { key: 'client_ip', label: t('logs.detailFieldClientIp'), value: item.client_ip, mono: true },
       { key: 'outcome', label: t('logs.detailFieldOutcome'), value: item.status ? item.outcome : '', mono: true },
       { key: 'bytes_in', label: t('logs.detailFieldBytesIn'), value: formatBytes(item.bytes_in, { mbDecimals: 2 }) },
@@ -472,7 +476,7 @@ onBeforeUnmount(() => {
   background: var(--color-bg-subtle);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .log-detail__pill,
@@ -493,12 +497,13 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
 }
-.log-detail__method--get { border-color: var(--color-info-border); background: var(--color-info-soft); color: var(--color-info-text); }
-.log-detail__method--post { border-color: var(--color-success-border); background: var(--color-success-soft); color: var(--color-success-text); }
-.log-detail__method--put { border-color: var(--color-warning-border); background: var(--color-warning-soft); color: var(--color-warning-text); }
-.log-detail__method--delete { border-color: var(--color-danger-border); background: var(--color-danger-soft); color: var(--color-danger-text); }
+.log-detail__method--get { border-color: var(--color-info-border); background: var(--color-info-50); color: var(--color-info-text); }
+.log-detail__method--post { border-color: var(--color-success-border); background: var(--color-success-50); color: var(--color-success-text); }
+.log-detail__method--put { border-color: var(--color-warning-border); background: var(--color-warning-50); color: var(--color-warning-text); }
+.log-detail__method--delete { border-color: var(--color-danger-border); background: var(--color-danger-50); color: var(--color-danger-text); }
 
 .log-detail__proto {
+  border-radius: var(--radius-xs);
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
 }
@@ -544,7 +549,7 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
   margin: 0;
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .log-detail__fields dt,

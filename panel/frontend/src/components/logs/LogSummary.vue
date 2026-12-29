@@ -91,9 +91,9 @@ const { t } = useI18n()
 }
 
 .log-summary .log-summary__node:hover {
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .log-summary__node [aria-hidden] {

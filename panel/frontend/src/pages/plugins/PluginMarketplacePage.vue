@@ -693,17 +693,6 @@ function onRepositoriesUpdated() {
 
 .marketplace-rows :deep(.resource-row__actions .btn) {
   min-width: 4.5rem;
-  font-weight: var(--font-semibold);
-}
-
-.marketplace-rows :deep(.resource-row__actions .btn--primary) {
-  background: var(--gradient-btn-primary);
-  color: var(--color-button-ink);
-  box-shadow: var(--shadow-btn-primary);
-}
-
-.marketplace-rows :deep(.resource-row__actions .btn--primary:hover:not(:disabled)) {
-  background: var(--gradient-btn-primary-hover);
-  box-shadow: var(--shadow-btn-primary-hover);
+  font-weight: var(--font-medium);
 }
 </style>
