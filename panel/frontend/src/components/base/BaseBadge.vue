@@ -113,53 +113,22 @@ defineProps({
   color: var(--color-primary);
 }
 
-/* Unified protocol & category semantic variants */
-.base-badge--https {
-  background: var(--color-proto-https-bg);
-  border-color: var(--color-proto-https-border);
-  color: var(--color-proto-https-text);
-}
-
-.base-badge--http {
-  background: var(--color-proto-http-bg);
-  border-color: var(--color-proto-http-border);
-  color: var(--color-proto-http-text);
-}
-
-.base-badge--tcp {
-  background: var(--color-proto-tcp-bg);
-  border-color: var(--color-proto-tcp-border);
-  color: var(--color-proto-tcp-text);
-}
-
-.base-badge--udp {
-  background: var(--color-proto-udp-bg);
-  border-color: var(--color-proto-udp-border);
-  color: var(--color-proto-udp-text);
-}
-
-.base-badge--sni {
-  background: var(--color-proto-sni-bg);
-  border-color: var(--color-proto-sni-border);
-  color: var(--color-proto-sni-text);
-}
-
-.base-badge--quic {
-  background: var(--color-proto-quic-bg);
-  border-color: var(--color-proto-quic-border);
-  color: var(--color-proto-quic-text);
-}
-
-.base-badge--proxy {
-  background: var(--color-proto-proxy-bg);
-  border-color: var(--color-proto-proxy-border);
-  color: var(--color-proto-proxy-text);
-}
-
+/* Unified protocol & category micro-tags: restrained neutral monospace */
+.base-badge--https,
+.base-badge--http,
+.base-badge--tcp,
+.base-badge--udp,
+.base-badge--sni,
+.base-badge--quic,
+.base-badge--proxy,
 .base-badge--relay {
-  background: var(--color-proto-relay-bg);
-  border-color: var(--color-proto-relay-border);
-  color: var(--color-proto-relay-text);
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-default);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-xs);
+  letter-spacing: 0.01em;
 }
 
 /* Default for labels and tags */

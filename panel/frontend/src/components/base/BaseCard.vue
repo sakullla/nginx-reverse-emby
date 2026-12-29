@@ -51,8 +51,7 @@ defineProps({
   position: relative;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default),
-              transform var(--duration-fast) var(--ease-default);
+              box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .card-glass {
@@ -69,7 +68,6 @@ defineProps({
 .card-hover:hover {
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
-  transform: translateY(-1px);
 }
 
 @media (max-width: 640px) {
@@ -92,7 +90,7 @@ defineProps({
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   margin: 0;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 .card-actions {

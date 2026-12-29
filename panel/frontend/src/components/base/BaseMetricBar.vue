@@ -90,8 +90,10 @@ const formattedValue = computed(() => {
 }
 
 .base-metric-bar__value {
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -101,6 +103,7 @@ const formattedValue = computed(() => {
 
 .base-metric-bar__percent {
   flex-shrink: 0;
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
@@ -113,37 +116,36 @@ const formattedValue = computed(() => {
   background: var(--color-meter-track);
   border-radius: var(--radius-full);
   overflow: hidden;
-  box-shadow: inset 0 1px 2px rgb(var(--shadow-color) / 0.08);
 }
 
 .base-metric-bar__fill {
   height: 100%;
   border-radius: var(--radius-full);
   transition: width var(--duration-slow) var(--ease-default),
-    background var(--duration-fast) var(--ease-default);
+    background-color var(--duration-fast) var(--ease-default);
 }
 
 .base-metric-bar__fill--success {
-  background: var(--color-meter-gradient, var(--color-success-solid));
+  background: var(--color-success-solid);
 }
 
 .base-metric-bar__fill--info {
-  background: linear-gradient(90deg, var(--color-info-solid), color-mix(in srgb, var(--color-info-solid) 78%, #38bdf8));
+  background: var(--color-info-solid);
 }
 
 .base-metric-bar__fill--primary {
-  background: var(--gradient-accent, var(--color-button-bg));
+  background: var(--color-primary);
 }
 
 .base-metric-bar__fill--warning {
-  background: var(--color-meter-warning-gradient, var(--color-warning-solid));
+  background: var(--color-warning-solid);
 }
 
 .base-metric-bar__fill--danger {
-  background: var(--color-meter-danger-gradient, var(--color-danger-solid));
+  background: var(--color-danger-solid);
 }
 
 .base-metric-bar__fill--neutral {
-  background: var(--color-meter-gradient, var(--color-meter));
+  background: var(--color-primary);
 }
 </style>

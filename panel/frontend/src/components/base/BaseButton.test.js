@@ -105,4 +105,14 @@ describe('BaseButton', () => {
     expect(css).toContain('.btn--ghost .spinner-mini')
     expect(css).toContain('.btn--danger-soft .spinner-mini')
   })
+
+  it('uses pure solid semantic fills without multi-hue gradients or !important overrides', () => {
+    const { descriptor } = parse(baseButtonSource)
+    const css = descriptor.styles.map((s) => s.content).join('\n')
+    const successRule = css.match(/\.base-button--success\s*\{[^}]*\}/)?.[0] || ''
+
+    expect(successRule).toContain('background: var(--color-success-solid)')
+    expect(css).not.toContain('linear-gradient(')
+    expect(successRule).not.toContain('!important')
+  })
 })

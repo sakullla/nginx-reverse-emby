@@ -1,8 +1,8 @@
 /* Global utilities — used across pages.
    Legacy class names (.btn*, .page-header, .tag, .empty-state, .modal*,
    .input-base, .search-field …) are kept for pages that have not moved to the
-   base components yet; every rule maps onto the v5 refined layered tokens so
-   every surface and control shares one cohesive finish. */
+   base components yet; every rule maps onto the v8 precision instrumentation
+   tokens so every surface and control shares one cohesive finish. */
 
 /* ----- Buttons ----- */
 /* Compatible with both legacy (`btn-primary`) and modern (`btn--primary`) class names. */
@@ -13,6 +13,7 @@
 .btn--secondary,
 .btn-danger,
 .btn--danger,
+.btn--success,
 .btn-ghost,
 .btn--ghost,
 .btn--danger-soft,
@@ -54,6 +55,7 @@
 .btn--secondary > svg,
 .btn-danger > svg,
 .btn--danger > svg,
+.btn--success > svg,
 .btn-ghost > svg,
 .btn--ghost > svg,
 .btn--danger-soft > svg,
@@ -70,6 +72,7 @@
 .btn--secondary:disabled,
 .btn-danger:disabled,
 .btn--danger:disabled,
+.btn--success:disabled,
 .btn-ghost:disabled,
 .btn--ghost:disabled,
 .btn--danger-soft:disabled,
@@ -88,31 +91,31 @@
 .btn--secondary:active:not(:disabled),
 .btn-danger:active:not(:disabled),
 .btn--danger:active:not(:disabled),
+.btn--success:active:not(:disabled),
 .btn--danger-soft:active:not(:disabled) {
   transform: translateY(0.5px);
 }
 
-/* The unqualified legacy .btn also has a primary appearance. */
-.btn:where(:not(.btn--secondary, .btn-secondary, .btn--ghost, .btn-ghost, .btn--danger, .btn-danger, .btn--danger-soft, .btn--danger-ghost)),
+/* The unqualified legacy .btn also has a solid primary appearance. */
+.btn:where(:not(.btn--secondary, .btn-secondary, .btn--ghost, .btn-ghost, .btn--danger, .btn-danger, .btn--success, .btn--danger-soft, .btn--danger-ghost)),
 .btn-primary,
 .btn--primary {
-  background: var(--gradient-btn-primary, var(--color-button-bg));
+  background: var(--color-button-bg);
   color: var(--color-button-ink, var(--color-on-primary));
-  border-color: color-mix(in srgb, var(--color-button-hover-bg) 42%, transparent);
+  border-color: color-mix(in srgb, var(--color-button-hover-bg) 45%, transparent);
   box-shadow: var(--shadow-btn-primary);
 }
 
-.btn:where(:not(.btn--secondary, .btn-secondary, .btn--ghost, .btn-ghost, .btn--danger, .btn-danger, .btn--danger-soft, .btn--danger-ghost)):hover:not(:disabled),
+.btn:where(:not(.btn--secondary, .btn-secondary, .btn--ghost, .btn-ghost, .btn--danger, .btn-danger, .btn--success, .btn--danger-soft, .btn--danger-ghost)):hover:not(:disabled),
 .btn-primary:hover:not(:disabled),
 .btn--primary:hover:not(:disabled) {
-  background: var(--gradient-btn-primary-hover, var(--color-button-hover-bg));
-  border-color: color-mix(in srgb, var(--color-button-hover-bg) 56%, transparent);
+  background: var(--color-button-hover-bg);
+  border-color: color-mix(in srgb, var(--color-button-hover-bg) 65%, transparent);
   box-shadow: var(--shadow-btn-primary-hover);
-  transform: translateY(-0.5px);
 }
 
 /* Use an outline as well as colour so hover cannot erase keyboard focus. */
-:is(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger):focus-visible {
+:is(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .btn--success):focus-visible {
   outline: var(--focus-outline-width) solid var(--color-focus-ring);
   outline-offset: 2px;
   box-shadow: none;
@@ -135,20 +138,34 @@
   box-shadow: var(--surface-highlight), var(--shadow-sm);
 }
 
-/* Danger solid */
+/* Danger solid — pure high-contrast semantic fill without gradient bloom */
 .btn-danger,
 .btn--danger {
-  background: linear-gradient(135deg, var(--color-danger-solid), color-mix(in srgb, var(--color-danger-solid) 86%, #9f1239));
+  background: var(--color-danger-solid);
   color: var(--color-danger-on-solid);
-  border-color: color-mix(in srgb, var(--color-danger-solid) 42%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(var(--shadow-color) / 0.16), 0 4px 12px -4px var(--color-danger-glow);
+  border-color: color-mix(in srgb, var(--color-danger-solid) 82%, black);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), var(--shadow-xs);
 }
 
 .btn-danger:hover:not(:disabled),
 .btn--danger:hover:not(:disabled) {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--color-danger-solid) 92%, black), color-mix(in srgb, var(--color-danger-solid) 80%, black));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), 0 2px 6px -1px rgb(var(--shadow-color) / 0.22), 0 8px 16px -5px var(--color-danger-glow);
-  transform: translateY(-0.5px);
+  background: color-mix(in srgb, var(--color-danger-solid) 88%, black);
+  border-color: color-mix(in srgb, var(--color-danger-solid) 76%, black);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-sm);
+}
+
+/* Success solid — pure high-contrast semantic fill */
+.btn--success {
+  background: var(--color-success-solid);
+  color: var(--color-success-on-solid);
+  border-color: color-mix(in srgb, var(--color-success-solid) 82%, black);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), var(--shadow-xs);
+}
+
+.btn--success:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-success-solid) 88%, black);
+  border-color: color-mix(in srgb, var(--color-success-solid) 76%, black);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-sm);
 }
 
 /* Soft danger (list/card actions) */
@@ -779,11 +796,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 4rem;
-  height: 4rem;
+  width: 3.75rem;
+  height: 3.75rem;
   margin-bottom: var(--space-2);
-  border-radius: var(--radius-2xl);
-  background: var(--gradient-accent-soft);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-default);
   color: var(--color-primary);
 }
 
@@ -1023,9 +1041,7 @@
 }
 
 .status-dot--online {
-  background: var(--color-success);
-  box-shadow: 0 0 6px var(--color-success-glow);
-  animation: breathe 2s ease-in-out infinite;
+  background: var(--color-success-solid);
 }
 
 .status-dot--offline {
@@ -1033,13 +1049,11 @@
 }
 
 .status-dot--failed {
-  background: var(--color-danger);
-  box-shadow: 0 0 6px var(--color-danger-glow);
+  background: var(--color-danger-solid);
 }
 
 .status-dot--pending {
-  background: var(--color-warning);
-  box-shadow: 0 0 6px var(--color-warning-glow);
+  background: var(--color-warning-solid);
   animation: breathe 2s ease-in-out infinite;
 }
 

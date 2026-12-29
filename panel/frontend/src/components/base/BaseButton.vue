@@ -102,7 +102,7 @@ const variantClass = computed(() => {
     case 'ghost':
       return 'btn--ghost'
     case 'success':
-      return 'btn--primary base-button--success'
+      return 'btn--success base-button--success'
     default:
       return 'btn--primary'
   }
@@ -176,15 +176,16 @@ const handleClick = (event) => {
 }
 
 .base-button--success {
-  background: linear-gradient(135deg, var(--color-success-solid), color-mix(in srgb, var(--color-success-solid) 86%, #0d9488)) !important;
-  border-color: color-mix(in srgb, var(--color-success-solid) 42%, transparent) !important;
-  color: var(--color-success-on-solid) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(var(--shadow-color) / 0.16), 0 4px 12px -4px var(--color-success-glow) !important;
+  background: var(--color-success-solid);
+  border-color: color-mix(in srgb, var(--color-success-solid) 82%, black);
+  color: var(--color-success-on-solid);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), var(--shadow-xs);
 }
 
 .base-button--success:hover:not(:disabled) {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--color-success-solid) 92%, black), color-mix(in srgb, var(--color-success-solid) 82%, #0f766e)) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26), 0 2px 6px -1px rgb(var(--shadow-color) / 0.22), 0 8px 16px -5px var(--color-success-glow) !important;
+  background: color-mix(in srgb, var(--color-success-solid) 88%, black);
+  border-color: color-mix(in srgb, var(--color-success-solid) 76%, black);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-sm);
 }
 
 @keyframes button-spin {

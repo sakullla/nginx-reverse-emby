@@ -20,6 +20,7 @@ const STATUS_TONES = Object.freeze({
   active: 'success',
   online: 'success',
   success: 'success',
+  healthy: 'success',
   pending: 'info',
   deleting: 'info',
   info: 'info',
@@ -32,6 +33,10 @@ const STATUS_TONES = Object.freeze({
   disabled: 'neutral',
   unknown: 'neutral',
   neutral: 'neutral',
+})
+
+const STATUS_I18N_KEY = Object.freeze({
+  healthy: 'active',
 })
 
 const PULSING = new Set(['pending', 'deleting'])
@@ -54,7 +59,7 @@ const tone = computed(() => STATUS_TONES[props.status] || 'neutral')
 const pulsing = computed(() => (props.pulse === undefined ? PULSING.has(props.status) : props.pulse))
 const displayLabel = computed(() => {
   if (props.label) return props.label
-  if (STATUS_TONES[props.status]) return t(`ui.status.${props.status}`)
+  if (STATUS_TONES[props.status]) return t(`ui.status.${STATUS_I18N_KEY[props.status] || props.status}`)
   return props.status
 })
 </script>
@@ -102,7 +107,6 @@ const displayLabel = computed(() => {
   flex-shrink: 0;
   border-radius: var(--radius-full);
   background: var(--dot-color, currentColor);
-  box-shadow: 0 0 0 2px var(--dot-glow, transparent);
 }
 
 .status-pill--pulse .status-pill__dot::after {
@@ -111,22 +115,23 @@ const displayLabel = computed(() => {
   inset: -3px;
   border-radius: inherit;
   background: var(--dot-color, currentColor);
-  opacity: 0.35;
+  opacity: 0.32;
   animation: status-pill-pulse 1.6s var(--ease-default) 2 forwards;
 }
 
-/* Vibrant semantic status capsules across every operational state. */
+/* Precision semantic hierarchy: healthy/normal states converge to crisp dot +
+   neutral text; soft-tinted capsules are reserved for attention, failure and
+   in-flight transitional states so anomalies stand out immediately. */
 .status-pill--success {
   --dot-color: var(--color-success-solid);
-  --dot-glow: var(--color-success-glow);
-  --pill-bg: var(--color-success-soft);
-  --pill-border: var(--color-success-border);
-  color: var(--color-success-text);
+  --pill-bg: transparent;
+  --pill-border: transparent;
+  color: var(--color-text-secondary);
+  padding-inline: 0.125rem;
 }
 
 .status-pill--info {
   --dot-color: var(--color-info-solid);
-  --dot-glow: var(--color-info-glow);
   --pill-bg: var(--color-info-soft);
   --pill-border: var(--color-info-border);
   color: var(--color-info-text);
@@ -134,7 +139,6 @@ const displayLabel = computed(() => {
 
 .status-pill--warning {
   --dot-color: var(--color-warning-solid);
-  --dot-glow: var(--color-warning-glow);
   --pill-bg: var(--color-warning-soft);
   --pill-border: var(--color-warning-border);
   color: var(--color-warning-text);
@@ -142,7 +146,6 @@ const displayLabel = computed(() => {
 
 .status-pill--danger {
   --dot-color: var(--color-danger-solid);
-  --dot-glow: var(--color-danger-glow);
   --pill-bg: var(--color-danger-soft);
   --pill-border: var(--color-danger-border);
   color: var(--color-danger-text);
@@ -150,10 +153,10 @@ const displayLabel = computed(() => {
 
 .status-pill--neutral {
   --dot-color: var(--color-text-muted);
-  --dot-glow: transparent;
-  --pill-bg: var(--color-bg-subtle);
-  --pill-border: var(--color-border-default);
-  color: var(--color-text-secondary);
+  --pill-bg: transparent;
+  --pill-border: transparent;
+  color: var(--color-text-muted);
+  padding-inline: 0.125rem;
 }
 
 @keyframes status-pill-pulse {

@@ -226,7 +226,6 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   transition:
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default);
 }
 
@@ -234,15 +233,14 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
   color: var(--color-text-primary);
-  transform: translateY(-1px);
 }
 
 .theme-option[aria-pressed='true'] {
   border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-bg-surface) 92%, var(--color-primary-subtle));
+  background: var(--color-bg-surface);
   box-shadow:
     0 0 0 1px var(--color-primary),
-    var(--shadow-surface-hover);
+    var(--shadow-surface);
   color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
@@ -274,7 +272,7 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   width: 1.125rem;
   height: 1.125rem;
   border-radius: var(--radius-full);
-  background: var(--gradient-btn-primary);
+  background: var(--color-button-bg);
   color: var(--color-button-ink);
   font-size: 0.6875rem;
   flex-shrink: 0;
@@ -285,14 +283,14 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   height: clamp(4.25rem, 14cqi, 6.75rem);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-border-default);
 }
 
 .theme-preview__pane {
   display: flex;
   flex: 1;
   min-width: 0;
-  background: var(--gradient-atmosphere), var(--color-bg-canvas);
+  background: var(--color-bg-canvas);
 }
 
 .theme-preview__navigation {
@@ -310,7 +308,7 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   width: 42%;
   aspect-ratio: 1;
   border-radius: 3px;
-  background: var(--gradient-brand);
+  background: var(--color-button-bg);
 }
 
 .theme-preview__nav-active {
@@ -359,7 +357,7 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   width: 28%;
   height: 100%;
   border-radius: 3px;
-  background: var(--gradient-btn-primary);
+  background: var(--color-button-bg);
 }
 
 .theme-preview__card {
@@ -442,12 +440,13 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
 
 .preference-studio__tag {
   padding: 0.0625rem var(--space-2);
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-primary-200);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   line-height: 1.5;
 }
 
@@ -478,22 +477,20 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   cursor: pointer;
   transition:
     border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .theme-preset-card:hover {
   border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
-  transform: translateY(-2px);
 }
 
 .theme-preset-card[aria-pressed='true'] {
   border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-bg-surface) 92%, var(--color-primary-subtle));
+  background: var(--color-bg-surface);
   box-shadow:
     0 0 0 1px var(--color-primary),
-    var(--shadow-surface-hover);
+    var(--shadow-surface);
 }
 
 .theme-preset-card__preview {
@@ -520,7 +517,7 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   width: 0.875rem;
   height: 0.875rem;
   border-radius: 4px;
-  background: var(--gradient-brand);
+  background: var(--color-button-bg);
   margin-bottom: 0.125rem;
 }
 
@@ -550,7 +547,7 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   flex: 1;
   min-width: 0;
   padding: 0.5rem 0.625rem;
-  background: var(--gradient-atmosphere), var(--color-bg-canvas);
+  background: var(--color-bg-canvas);
   box-sizing: border-box;
 }
 
@@ -573,8 +570,8 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   width: 2.375rem;
   height: 0.75rem;
   border-radius: 4px;
-  background: var(--gradient-btn-primary);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25);
+  background: var(--color-button-bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18);
 }
 
 .preset-mini__cards {
@@ -663,10 +660,10 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   height: 1.625rem;
   flex-shrink: 0;
   border-radius: var(--radius-full);
-  background: var(--gradient-btn-primary);
+  background: var(--color-button-bg);
   color: var(--color-button-ink);
   font-size: 0.875rem;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), var(--shadow-xs);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-xs);
 }
 
 .theme-preset-card[aria-pressed='true'] .theme-preset-card__badge {

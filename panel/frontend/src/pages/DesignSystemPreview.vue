@@ -458,10 +458,10 @@
 </template>
 
 <script setup>
-// Development-only gallery for the v7 modern refined vibrant design system
-// (route /design-system): every token, component state and shared building
-// block, switchable between light/dark and the four full visual theme presets
-// (blue, violet, green, orange), plus a side-by-side light/dark comparison.
+// Development-only gallery for the v8 precision network instrumentation design
+// system (route /design-system): every token, component state and shared
+// building block, switchable between light/dark and the four refined accent
+// presets (blue, violet, green, orange), plus a side-by-side comparison.
 import { computed, ref } from 'vue'
 import {
   BaseBadge, BaseButton, BaseCallout, BaseCombobox, BaseDrawer, BaseField, BaseInput,
@@ -486,7 +486,7 @@ const themeLabel = computed(() => {
   return `${t(`themes.${theme.currentThemeId.value}`)} · ${t(`themes.accents.${theme.currentAccent.value}`)}`
 })
 
-// Every colour token of Design System v7, grouped like themes.css.
+// Every colour token of Design System v8, grouped like themes.css.
 const SWATCH_GROUPS = [
   ['backgrounds', [
     ['--color-bg-canvas', 'canvas'], ['--color-bg-atmosphere', 'atmosphere'], ['--color-bg-sidebar', 'sidebar'],
@@ -1032,7 +1032,7 @@ const modalOpen = ref(false)
 /* Static pseudo-states for the gallery: mirror the :hover / :focus-visible
    styles so every state is visible in one screenshot. */
 .ds-force-hover :deep(.btn--primary) {
-  background: var(--gradient-accent-hover);
+  background: var(--color-button-hover-bg);
 }
 
 .ds-force-hover :deep(.btn--secondary) {

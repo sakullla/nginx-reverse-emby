@@ -38,12 +38,12 @@ defineProps({
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-4);
-  margin-bottom: var(--space-6);
+  gap: var(--space-3-5);
+  margin-bottom: var(--space-5);
 }
 
 .page-header--compact {
-  margin-bottom: var(--space-4-5);
+  margin-bottom: var(--space-4);
 }
 
 .page-header__main {
@@ -71,9 +71,9 @@ defineProps({
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--color-text-primary);
-  font-size: clamp(1.3125rem, 1.8vw, 1.5625rem);
-  font-weight: var(--font-bold);
-  letter-spacing: -0.028em;
+  font-size: clamp(1.25rem, 1.7vw, 1.5rem);
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.02em;
   line-height: var(--leading-tight);
 }
 

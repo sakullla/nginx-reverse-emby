@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_ACCENT, LEGACY_ACCENT_MAP, LEGACY_THEME_MAP, ThemeProvider, accents, normalizeAccent, normalizeThemePreference, resolveThemePreference, themes, useOptionalTheme, useTheme } from './ThemeContext.js'
-import { AA, contrast as tokenContrast, extractGradientColors, parseThemeTokens, ratio, resolve, rgbOf } from '../styles/themeTokens.mjs'
+import { AA, contrast as tokenContrast, parseThemeTokens, resolve, rgbOf } from '../styles/themeTokens.mjs'
 
 const Harness = defineComponent({
   setup() {
@@ -91,6 +91,15 @@ describe('ThemeContext', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+
+  it('SettingsGeneral theme studio previews omit aurora atmosphere glows and multi-hue gradients', () => {
+    const source = fs.readFileSync(path.join(frontendRoot, 'src/components/settings/SettingsGeneral.vue'), 'utf8')
+    expect(source).not.toContain('--gradient-atmosphere')
+    expect(source).not.toContain('--gradient-brand')
+    expect(source).not.toContain('--gradient-btn-primary')
+    expect(source).toContain('background: var(--color-bg-canvas);')
+    expect(source).toContain('background: var(--color-button-bg);')
   })
 
   it('offers system/light/dark modes and the blue/violet/green/orange accents with blue as default', () => {
@@ -236,10 +245,11 @@ describe('ThemeContext', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Design tokens (styles/themes.css): Design System v7 — 4 full visual theme
-// presets × light/dark modes (8 combinations), WCAG AA >= 4.5:1 contrast for
-// text, sidebar, status, protocol, primary links & saturated gradient buttons,
-// plus sync checks with index.html and capture config.
+// Design tokens (styles/themes.css): Design System v8 — calibrated neutral
+// architectural surfaces (zero pastel washes or aurora glows) + 4 refined
+// accent presets × light/dark modes (8 combinations), WCAG AA >= 4.5:1
+// contrast for text, sidebar, status, protocol, primary links & solid CTA
+// buttons, plus sync checks with index.html and capture config.
 // ---------------------------------------------------------------------------
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const css = fs.readFileSync(path.join(frontendRoot, 'src/styles/themes.css'), 'utf8')
@@ -265,9 +275,13 @@ const OPAQUE_BACKGROUNDS = [
 ]
 
 describe('design tokens (themes.css)', () => {
-  it.each(SCHEMES)('%s presets each coordinate distinct sidebar, canvas atmosphere, brand gradients and 7-colour chart palettes', (scheme) => {
-    const sidebars = new Set()
-    const atmospheres = new Set()
+  it.each(SCHEMES)('%s presets share calibrated neutral surfaces, disable aurora glows, use solid accents and keep 4 distinct 7-colour chart palettes', (scheme) => {
+    const expectedCanvas = scheme === 'light' ? '#f3f4f6' : '#090b0f'
+    const expectedSidebar = scheme === 'light' ? '#f8f9fb' : '#0d1016'
+    const expectedSurface = scheme === 'light' ? '#ffffff' : '#12161f'
+
+    const primaries = new Set()
+    const buttonBgs = new Set()
     const chartPalettes = new Set()
 
     for (const preset of PRESETS) {
@@ -276,21 +290,32 @@ describe('design tokens (themes.css)', () => {
       const surface = rgbOf(map, '--color-bg-surface')
       const sidebar = rgbOf(map, '--color-bg-sidebar')
 
+      expect(resolve(map, 'var(--color-bg-canvas)').toLowerCase(), `${scheme}/${preset} neutral canvas`).toBe(expectedCanvas)
+      expect(resolve(map, 'var(--color-bg-sidebar)').toLowerCase(), `${scheme}/${preset} neutral sidebar`).toBe(expectedSidebar)
+      expect(resolve(map, 'var(--color-bg-surface)').toLowerCase(), `${scheme}/${preset} neutral surface`).toBe(expectedSurface)
+      expect(resolve(map, 'var(--color-bg-atmosphere)').toLowerCase(), `${scheme}/${preset} atmosphere equals canvas`).toBe(expectedCanvas)
       expect(surface, `${scheme}/${preset} surface != canvas`).not.toEqual(canvas)
       expect(sidebar, `${scheme}/${preset} sidebar != canvas`).not.toEqual(canvas)
       expect(rgbOf(map, '--color-bg-panel'), `${scheme}/${preset} panel`).toEqual(surface)
       expect(rgbOf(map, '--color-bg-chrome'), `${scheme}/${preset} chrome`).toEqual(canvas)
 
-      sidebars.add(resolve(map, 'var(--color-bg-sidebar)').toLowerCase())
-      atmospheres.add(resolve(map, 'var(--color-bg-atmosphere)').toLowerCase())
+      // Zero aurora wash and zero multi-hue gradients on brand / primary buttons
+      expect(resolve(map, 'var(--gradient-atmosphere)').toLowerCase(), `${scheme}/${preset} no aurora glow`).toBe('none')
+      for (const token of ['--gradient-brand', '--color-brand-bg', '--gradient-btn-primary', '--gradient-btn-primary-hover']) {
+        const resolved = resolve(map, `var(${token})`).toLowerCase()
+        expect(resolved, `${scheme}/${preset} ${token} is solid`).not.toContain('gradient(')
+      }
+      expect(resolve(map, 'var(--gradient-btn-primary)').toLowerCase(), `${scheme}/${preset} btn alias`).toBe(
+        resolve(map, 'var(--color-button-bg)').toLowerCase()
+      )
+      expect(resolve(map, 'var(--gradient-btn-primary-hover)').toLowerCase(), `${scheme}/${preset} btn hover alias`).toBe(
+        resolve(map, 'var(--color-button-hover-bg)').toLowerCase()
+      )
 
-      expect(resolve(map, 'var(--gradient-brand)'), `${scheme}/${preset} brand gradient`).toMatch(/linear-gradient\(/)
-      expect(resolve(map, 'var(--color-brand-bg)'), `${scheme}/${preset} brand-bg`).toMatch(/linear-gradient\(/)
-      expect(resolve(map, 'var(--gradient-btn-primary)'), `${scheme}/${preset} btn gradient`).toMatch(/linear-gradient\(/)
-      expect(resolve(map, 'var(--gradient-btn-primary-hover)'), `${scheme}/${preset} btn hover gradient`).toMatch(/linear-gradient\(/)
-      expect(resolve(map, 'var(--gradient-atmosphere)'), `${scheme}/${preset} atmosphere glow`).toMatch(/radial-gradient\(/)
+      primaries.add(resolve(map, 'var(--color-primary)').toLowerCase())
+      buttonBgs.add(resolve(map, 'var(--color-button-bg)').toLowerCase())
 
-      // Primary button & brand mark always use crisp white ink; --color-on-primary stays tied to --color-text-inverse for --color-primary chips/steppers
+      // Primary button & brand mark always use crisp white ink; --color-on-primary stays tied to --color-text-inverse
       expect(resolve(map, 'var(--color-button-ink)').toLowerCase(), `${scheme}/${preset} button-ink`).toBe('#ffffff')
       expect(resolve(map, 'var(--color-brand-ink)').toLowerCase(), `${scheme}/${preset} brand-ink`).toBe('#ffffff')
       expect(resolve(map, 'var(--color-on-primary)').toLowerCase(), `${scheme}/${preset} on-primary`).toBe(
@@ -302,7 +327,7 @@ describe('design tokens (themes.css)', () => {
       expect(new Set(palette).size, `${scheme}/${preset} 7 unique chart colours`).toBe(7)
       chartPalettes.add(palette.join(','))
 
-      // Refined surface & button elevations stay active
+      // Restrained architectural elevations stay active
       expect(map['--shadow-surface']).not.toBe('0 0 0 0 transparent')
       expect(map['--shadow-surface-hover']).not.toBe('0 0 0 0 transparent')
       expect(map['--shadow-btn-primary']).toContain('inset 0 1px 0')
@@ -314,13 +339,9 @@ describe('design tokens (themes.css)', () => {
       }
     }
 
-    expect(sidebars.size, `${scheme} 4 distinct sidebar grounds`).toBe(PRESETS.length)
-    expect(atmospheres.size, `${scheme} 4 distinct atmosphere grounds`).toBe(PRESETS.length)
+    expect(primaries.size, `${scheme} 4 distinct accent primaries`).toBe(PRESETS.length)
+    expect(buttonBgs.size, `${scheme} 4 distinct solid button accents`).toBe(PRESETS.length)
     expect(chartPalettes.size, `${scheme} 4 distinct 7-colour chart palettes`).toBe(PRESETS.length)
-    if (scheme === 'dark') {
-      const darkGlasses = new Set(PRESETS.map((preset) => resolve(tokens('dark', preset), 'var(--color-glass-bg)').toLowerCase()))
-      expect(darkGlasses.size, 'dark 4 distinct preset-tinted glass surfaces').toBe(PRESETS.length)
-    }
   })
 
   it.each(SCHEME_PRESETS)('%s/%s controls and keyboard focus ring stand out cleanly against surfaces', (scheme, preset) => {
@@ -386,7 +407,7 @@ describe('design tokens (themes.css)', () => {
     }
   })
 
-  it.each(SCHEME_PRESETS)('%s/%s primary links, on-primary chips and gradient buttons meet WCAG AA across every stop', (scheme, preset) => {
+  it.each(SCHEME_PRESETS)('%s/%s primary links, on-primary chips and solid buttons meet WCAG AA', (scheme, preset) => {
     const map = tokens(scheme, preset)
     for (const bg of OPAQUE_BACKGROUNDS) {
       expect(contrast(map, '--color-primary', bg), `${scheme}/${preset} primary on ${bg}`).toBeGreaterThanOrEqual(AA)
@@ -398,39 +419,26 @@ describe('design tokens (themes.css)', () => {
     expect(contrast(map, '--color-on-primary', '--color-primary'), `${scheme}/${preset} on-primary on primary`).toBeGreaterThanOrEqual(AA)
     expect(contrast(map, '--color-on-primary', '--color-primary-hover'), `${scheme}/${preset} on-primary on primary-hover`).toBeGreaterThanOrEqual(AA)
 
-    // Primary solid & gradient buttons pair --color-button-ink (#ffffff) over every gradient stop (>= 4.5:1)
+    // Solid primary buttons & brand mark pair --color-button-ink (#ffffff) over solid accents (>= 4.5:1)
     expect(contrast(map, '--color-button-ink', '--color-button-bg'), `${scheme}/${preset} button-ink on button-bg`).toBeGreaterThanOrEqual(AA)
     expect(contrast(map, '--color-button-ink', '--color-button-hover-bg'), `${scheme}/${preset} button-ink on button-hover-bg`).toBeGreaterThanOrEqual(AA)
-    const buttonInkRgb = rgbOf(map, '--color-button-ink')
-    for (const token of ['--gradient-btn-primary', '--gradient-btn-primary-hover']) {
-      const stops = extractGradientColors(resolve(map, `var(${token})`))
-      expect(stops.length, `${scheme}/${preset} ${token} stops`).toBeGreaterThanOrEqual(2)
-      for (const stop of stops) {
-        expect(ratio(buttonInkRgb, stop.rgb), `${scheme}/${preset} ${token} stop ${stop.raw} vs button-ink`).toBeGreaterThanOrEqual(AA)
-      }
-    }
-
-    // Brand mark gradient stops meet WCAG graphical/icon contrast (>= 3.0:1) against --color-brand-ink (#ffffff)
-    const brandInkRgb = rgbOf(map, '--color-brand-ink')
-    const brandStops = extractGradientColors(resolve(map, 'var(--gradient-brand)'))
-    expect(brandStops.length, `${scheme}/${preset} --gradient-brand stops`).toBeGreaterThanOrEqual(2)
-    for (const stop of brandStops) {
-      expect(ratio(brandInkRgb, stop.rgb), `${scheme}/${preset} --gradient-brand stop ${stop.raw} vs brand-ink`).toBeGreaterThanOrEqual(3)
-    }
+    expect(contrast(map, '--color-brand-ink', '--color-brand-bg'), `${scheme}/${preset} brand-ink on brand-bg`).toBeGreaterThanOrEqual(AA)
   })
 })
 
 describe('accent ids stay in sync', () => {
   const accentIds = accents.map((accent) => accent.id)
 
-  it('defines a light and a dark block for every accent', () => {
+  it('defines a light and a dark block for every accent without overriding neutral surfaces', () => {
     for (const id of accentIds) {
       for (const scheme of SCHEMES) {
-        expect(accentBlock(scheme, id)['--color-primary'], `${scheme}/${id}`).toBeTruthy()
-        expect(accentBlock(scheme, id)['--color-bg-sidebar'], `${scheme}/${id} sidebar`).toBeTruthy()
-        expect(accentBlock(scheme, id)['--color-button-bg'], `${scheme}/${id} button-bg`).toBeTruthy()
-        expect(accentBlock(scheme, id)['--gradient-brand'], `${scheme}/${id} gradient-brand`).toBeTruthy()
-        expect(accentBlock(scheme, id)['--gradient-atmosphere'], `${scheme}/${id} gradient-atmosphere`).toBeTruthy()
+        const block = accentBlock(scheme, id)
+        expect(block['--color-primary'], `${scheme}/${id}`).toBeTruthy()
+        expect(block['--color-button-bg'], `${scheme}/${id} button-bg`).toBeTruthy()
+        expect(block['--color-chart-1'], `${scheme}/${id} chart-1`).toBeTruthy()
+        expect(block['--color-bg-canvas'], `${scheme}/${id} does not tint canvas`).toBeUndefined()
+        expect(block['--color-bg-sidebar'], `${scheme}/${id} does not tint sidebar`).toBeUndefined()
+        expect(block['--gradient-atmosphere'], `${scheme}/${id} does not re-enable aurora`).toBeUndefined()
       }
     }
     expect(css).not.toMatch(/data-accent="(indigo|sakura|ocean)"/)
@@ -459,14 +467,13 @@ describe('accent ids stay in sync', () => {
     for (const [legacy, { mode, accent }] of Object.entries(LEGACY_THEME_MAP)) {
       expect(html).toContain(`'${legacy}': ['${mode}', '${accent}']`)
     }
-    // First paint and browser chrome use the page canvas of each scheme + preset.
+    // First paint and browser chrome use the unified neutral canvas of each scheme.
     for (const scheme of SCHEMES) {
       const canvas = resolve(tokens(scheme), 'var(--color-bg-canvas)')
       expect(html).toContain(`<meta name="theme-color" content="${canvas}" media="(prefers-color-scheme: ${scheme})">`)
       expect(html).toContain(`:where(html[data-theme="${scheme}"]){background:${canvas}}`)
-      for (const preset of PRESETS.filter((id) => id !== DEFAULT_ACCENT)) {
-        const presetCanvas = resolve(tokens(scheme, preset), 'var(--color-bg-canvas)')
-        expect(html).toContain(`:where(html[data-theme="${scheme}"][data-accent="${preset}"]){background:${presetCanvas}}`)
+      for (const preset of PRESETS) {
+        expect(resolve(tokens(scheme, preset), 'var(--color-bg-canvas)')).toBe(canvas)
       }
     }
   })

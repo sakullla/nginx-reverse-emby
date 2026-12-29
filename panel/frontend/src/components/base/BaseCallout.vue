@@ -54,8 +54,8 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
-/* Refined semantic callouts with soft tinted surfaces, crisp borders and
-   clear icon anchoring across all operational tones. */
+/* Precision instrument callouts: neutral crisp hairline + subtle operational
+   tint without decorative glow. */
 .base-callout {
   --callout-ink: var(--color-info-text);
   --callout-bg: var(--color-info-50);
@@ -65,11 +65,11 @@ const { t } = useI18n()
   gap: var(--space-2-5);
   padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--callout-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--callout-bg);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.55;
+  line-height: 1.5;
   box-sizing: border-box;
 }
 

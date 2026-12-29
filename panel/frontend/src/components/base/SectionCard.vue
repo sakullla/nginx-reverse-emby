@@ -75,7 +75,7 @@ const headingId = `section-card-${useId()}`
 .section-block--quiet {
   padding: var(--space-4);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   box-shadow: none;
 }
@@ -121,7 +121,7 @@ const headingId = `section-card-${useId()}`
   font-size: var(--text-lg);
   font-weight: var(--font-semibold);
   overflow-wrap: anywhere;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   line-height: var(--leading-tight);
 }
 

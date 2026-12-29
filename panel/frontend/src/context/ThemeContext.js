@@ -1,7 +1,7 @@
 import { computed, defineComponent, inject, onBeforeUnmount, provide, ref } from 'vue'
 
-// Design system v7 theming (modern refined vibrant console + 4 full visual
-// theme presets across light & dark modes).
+// Design system v8 theming (precision network instrumentation + 4 refined
+// accent presets on calibrated neutral light & dark surfaces).
 //
 // A preference is a colour mode (system / light / dark) plus a visual theme
 // preset (blue / violet / green / orange). The document receives the concrete
