@@ -144,14 +144,14 @@
                 </button>
                 <div class="rule-badges">
                   <StatusPill
-                    :tone="severityTone(rule.severity)"
+                    :status="severityTone(rule.severity)"
                     :label="t(`settings.alerts.severity.${rule.severity || 'warning'}`)"
                     size="sm"
+                    data-testid="rule-severity-pill"
                   />
                   <StatusPill
-                    :tone="ruleStateTone(rule)"
+                    :status="ruleStateTone(rule)"
                     :label="ruleStateLabel(rule)"
-                    :dot="true"
                     :pulse="rule.enabled && rule.firing_count > 0"
                     size="sm"
                     data-testid="rule-state-pill"
@@ -481,7 +481,7 @@ function handleMenuSelect(item, rule) {
   width: 2.125rem;
   height: 2.125rem;
   border-radius: var(--radius-md);
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-size: 1.125rem;
   flex-shrink: 0;
@@ -568,7 +568,6 @@ function handleMenuSelect(item, rule) {
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-surface), var(--surface-highlight);
-  overflow: hidden;
   min-width: 0;
 }
 
@@ -595,6 +594,16 @@ function handleMenuSelect(item, rule) {
   border-top: 1px solid var(--color-border-subtle);
 }
 
+.alert-rule-card:first-child {
+  border-top-left-radius: calc(var(--radius-card) - 1px);
+  border-top-right-radius: calc(var(--radius-card) - 1px);
+}
+
+.alert-rule-card:last-child {
+  border-bottom-left-radius: calc(var(--radius-card) - 1px);
+  border-bottom-right-radius: calc(var(--radius-card) - 1px);
+}
+
 .alert-rule-card:hover {
   background: var(--color-bg-subtle);
 }
@@ -605,7 +614,7 @@ function handleMenuSelect(item, rule) {
 
 .alert-rule-card--highlighted {
   box-shadow: inset 3px 0 0 var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary-soft) 45%, transparent);
+  background: color-mix(in srgb, var(--color-primary-subtle) 45%, transparent);
 }
 
 .alert-rule-card--disabled .rule-name,

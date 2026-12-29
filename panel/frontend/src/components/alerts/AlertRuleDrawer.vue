@@ -4,7 +4,8 @@
     :title="drawerTitle"
     :subtitle="t('settings.alerts.rules.drawerSubtitle')"
     size="lg"
-    :before-close="guard.beforeClose"
+    :before-close="guard.guardBeforeClose"
+    :prevent-close="saving"
     data-testid="alert-rule-drawer"
     @update:model-value="$emit('update:modelValue', $event)"
   >
@@ -98,7 +99,7 @@
               v-model="form.severity"
               :options="severityOptions"
               :aria-label="t('settings.alerts.rules.severityLabel')"
-              full-width
+              block
               data-testid="rule-severity-segmented"
             />
           </BaseField>
@@ -126,10 +127,10 @@
               <div class="preset-input-group">
                 <BaseInput
                   v-model="form.condition.threshold_percent"
-                  type="number"
+                  input-type="number"
+                  inputmode="decimal"
                   min="1"
                   max="100"
-                  step="1"
                   :invalid="Boolean(errors.threshold_percent)"
                   data-testid="rule-threshold-input"
                 />
@@ -153,10 +154,10 @@
             >
               <BaseInput
                 v-model="form.condition.hysteresis_percent"
-                type="number"
+                input-type="number"
+                inputmode="decimal"
                 min="0"
                 max="20"
-                step="1"
                 :invalid="Boolean(errors.hysteresis_percent)"
                 data-testid="rule-hysteresis-input"
               />
@@ -181,10 +182,10 @@
               </div>
               <BaseInput
                 v-model="form.condition.duration_seconds"
-                type="number"
+                input-type="number"
+                inputmode="numeric"
                 min="0"
                 max="86400"
-                step="1"
                 :placeholder="t('settings.alerts.rules.durationCustom')"
                 :invalid="Boolean(errors.duration_seconds)"
                 data-testid="rule-duration-input"
@@ -213,10 +214,10 @@
               </div>
               <BaseInput
                 v-model="form.condition.duration_seconds"
-                type="number"
+                input-type="number"
+                inputmode="numeric"
                 min="0"
                 max="86400"
-                step="1"
                 :placeholder="t('settings.alerts.rules.durationCustom')"
                 :invalid="Boolean(errors.duration_seconds)"
                 data-testid="rule-duration-input"
@@ -245,10 +246,10 @@
               </div>
               <BaseInput
                 v-model="form.condition.days_before_expiry"
-                type="number"
+                input-type="number"
+                inputmode="numeric"
                 min="1"
                 max="365"
-                step="1"
                 :invalid="Boolean(errors.days_before_expiry)"
                 data-testid="rule-cert-days-input"
               />
@@ -276,10 +277,10 @@
               </div>
               <BaseInput
                 v-model="form.condition.threshold_percent"
-                type="number"
+                input-type="number"
+                inputmode="decimal"
                 min="1"
                 max="100"
-                step="1"
                 :invalid="Boolean(errors.threshold_percent)"
                 data-testid="rule-threshold-input"
               />
@@ -312,7 +313,7 @@
             v-model="form.scope.mode"
             :options="scopeModeOptions"
             :aria-label="t('settings.alerts.rules.scopeModeLabel')"
-            full-width
+            block
             data-testid="rule-scope-mode"
           />
         </BaseField>
@@ -399,6 +400,15 @@
         </div>
 
         <BaseCallout
+          v-if="prunedChannelIds.length"
+          tone="warning"
+          compact
+          data-testid="rule-pruned-channels-callout"
+        >
+          {{ t('settings.alerts.rules.prunedDeletedChannels', { count: prunedChannelIds.length, ids: prunedChannelIds.join(', ') }) }}
+        </BaseCallout>
+
+        <BaseCallout
           v-if="!channels.length"
           tone="warning"
           compact
@@ -455,11 +465,16 @@
             </label>
           </div>
         </template>
-        <FieldError v-if="errors.channel_ids" :message="errors.channel_ids" />
+        <FieldError v-if="errors.channel_ids" data-testid="rule-channels-error">{{ errors.channel_ids }}</FieldError>
       </section>
 
       <!-- Section 4: Advanced (Cooldown, Recovery, Quiet Hours, Description) -->
-      <details ref="advancedRef" class="rule-advanced" :open="hasAdvancedCustomizations">
+      <details
+        ref="advancedRef"
+        class="rule-advanced"
+        :open="advancedOpen"
+        @toggle="handleAdvancedToggle"
+      >
         <summary class="rule-advanced__summary" data-testid="rule-advanced-toggle">
           <span>{{ t('settings.alerts.rules.sectionAdvanced') }}</span>
           <span class="rule-advanced__meta">
@@ -496,10 +511,10 @@
               <BaseInput
                 v-if="form.customCooldownMode"
                 v-model="form.cooldown_seconds"
-                type="number"
+                input-type="number"
+                inputmode="numeric"
                 min="0"
                 max="86400"
-                step="1"
                 :invalid="Boolean(errors.cooldown_seconds)"
                 data-testid="rule-cooldown-input"
               />
@@ -564,7 +579,7 @@
                   >{{ t(`settings.alerts.rules.weekdays.${day}`) }}</button>
                 </div>
               </div>
-              <FieldError v-if="errors.quiet_hours" :message="errors.quiet_hours" />
+              <FieldError v-if="errors.quiet_hours" data-testid="rule-quiet-error">{{ errors.quiet_hours }}</FieldError>
             </div>
           </div>
 
@@ -660,6 +675,7 @@ const props = defineProps({
   cloningFrom: { type: Object, default: null },
   initialTemplate: { type: String, default: '' },
   channels: { type: Array, default: () => [] },
+  channelsReady: { type: Boolean, default: true },
   saving: { type: Boolean, default: false },
   serverError: { type: String, default: '' }
 })
@@ -674,8 +690,10 @@ const trafficThresholdPresets = RULE_TRAFFIC_THRESHOLD_PRESETS
 
 const formRef = ref(null)
 const advancedRef = ref(null)
+const advancedOpen = ref(false)
 const attempted = ref(false)
 const activeTemplateId = ref('')
+const prunedChannelIds = ref([])
 
 const nodeOptions = ref([])
 const loadingNodes = ref(false)
@@ -700,9 +718,14 @@ const canRecover = computed(() => supportsRecoveryTrigger(form.trigger_type))
 const allChannelsDisabled = computed(() =>
   props.channels.length > 0 && props.channels.every((ch) => !ch.enabled)
 )
-const hasAdvancedCustomizations = computed(() =>
-  Boolean(form.quiet_hours.enabled || form.description || form.cooldown_seconds !== 300)
-)
+
+function hasAdvancedCustomizations() {
+  return Boolean(form.quiet_hours.enabled || form.description || Number(form.cooldown_seconds) !== 300)
+}
+
+function handleAdvancedToggle(event) {
+  advancedOpen.value = Boolean(event?.target?.open)
+}
 
 const recoveryThresholdPreview = computed(() => {
   const th = Number(form.condition.threshold_percent) || 85
@@ -798,6 +821,20 @@ function defaultSelectedChannelIds() {
   return props.channels.length ? [props.channels[0].id] : []
 }
 
+function pruneMissingChannelIds(ids) {
+  if (!props.channelsReady) {
+    return { valid: [...ids], removed: [] }
+  }
+  const available = new Set((props.channels || []).map((ch) => ch.id))
+  const valid = []
+  const removed = []
+  for (const id of ids || []) {
+    if (available.has(id)) valid.push(id)
+    else if (id && !removed.includes(id)) removed.push(id)
+  }
+  return { valid, removed }
+}
+
 function resetForm() {
   attempted.value = false
   nodeSearch.value = ''
@@ -821,11 +858,14 @@ function resetForm() {
     service_ids: [...next.scope.service_ids],
     tags: [...next.scope.tags]
   }
-  form.channel_ids = [...next.channel_ids]
+  const { valid, removed } = pruneMissingChannelIds(next.channel_ids)
+  form.channel_ids = valid
+  prunedChannelIds.value = source ? removed : []
   form.quiet_hours = {
     ...next.quiet_hours,
     days: [...next.quiet_hours.days]
   }
+  advancedOpen.value = hasAdvancedCustomizations()
   nextTick(() => markClean())
 }
 
@@ -875,13 +915,25 @@ watch(
   }
 )
 
-// When a user creates their first channel from inside the rule flow, auto-select it.
+// Keep form.channel_ids synced when channels finish loading or change while drawer is open.
 watch(
-  () => props.channels,
-  (nextChannels) => {
-    if (!props.modelValue || form.channel_ids.length > 0 || !nextChannels.length) return
-    const first = nextChannels.find((ch) => ch.enabled) || nextChannels[0]
-    if (first?.id) form.channel_ids = [first.id]
+  [() => props.channelsReady, () => props.channels],
+  ([ready, nextChannels]) => {
+    if (!props.modelValue) return
+    if (ready && form.channel_ids.length > 0) {
+      const wasClean = !isDirty.value
+      const { valid, removed } = pruneMissingChannelIds(form.channel_ids)
+      if (removed.length) {
+        form.channel_ids = valid
+        prunedChannelIds.value = [...new Set([...prunedChannelIds.value, ...removed])]
+        if (wasClean) nextTick(() => markClean())
+        return
+      }
+    }
+    if (!isEditing.value && !props.cloningFrom && prunedChannelIds.value.length === 0 && form.channel_ids.length === 0 && nextChannels.length) {
+      const first = nextChannels.find((ch) => ch.enabled) || nextChannels[0]
+      if (first?.id) form.channel_ids = [first.id]
+    }
   }
 )
 
@@ -942,7 +994,7 @@ function toggleQuietDay(day) {
 }
 
 async function requestClose() {
-  if (await guard.beforeClose()) {
+  if (await guard.guardBeforeClose()) {
     emit('update:modelValue', false)
   }
 }
@@ -950,9 +1002,17 @@ async function requestClose() {
 async function handleSubmit() {
   if (props.saving) return
   attempted.value = true
+  if (props.channelsReady) {
+    const { valid, removed } = pruneMissingChannelIds(form.channel_ids)
+    if (removed.length) {
+      form.channel_ids = valid
+      prunedChannelIds.value = [...new Set([...prunedChannelIds.value, ...removed])]
+    }
+  }
   const { error, payload } = buildRulePayload(form, { t })
   if (error || !payload) {
     if (errors.value.cooldown_seconds || errors.value.quiet_hours || errors.value.description) {
+      advancedOpen.value = true
       if (advancedRef.value) advancedRef.value.open = true
     }
     await nextTick()
@@ -974,7 +1034,7 @@ async function handleSubmit() {
   display: grid;
   gap: var(--space-1-5);
   padding: var(--space-3) var(--space-3-5);
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
   border-inline-start: 3px solid var(--color-primary);
   border-radius: var(--radius-md);
 }
@@ -1052,7 +1112,7 @@ async function handleSubmit() {
 }
 
 .template-pill--active {
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
@@ -1129,7 +1189,7 @@ async function handleSubmit() {
 }
 
 .quick-chip--active {
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
   border-color: var(--color-primary);
   color: var(--color-primary);
   font-weight: var(--font-medium);
@@ -1175,7 +1235,7 @@ async function handleSubmit() {
 
 .scope-check-item--checked {
   border-color: var(--color-primary);
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
 }
 
 .scope-check-item__name {
@@ -1215,7 +1275,7 @@ async function handleSubmit() {
 
 .channel-option--selected {
   border-color: var(--color-primary);
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
 }
 
 .channel-option--disabled {

@@ -5,6 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { nextTick } from 'vue'
 import {
+  createAlertChannel,
   createAlertRule,
   deleteAlertRule,
   fetchAlertChannels,
@@ -23,6 +24,7 @@ vi.mock('../../api/alerts', async importOriginal => ({
   ...await importOriginal(),
   fetchAlertMute: vi.fn().mockResolvedValue(null),
   fetchAlertChannels: vi.fn(),
+  createAlertChannel: vi.fn(),
   fetchAlertRules: vi.fn(),
   createAlertRule: vi.fn(),
   updateAlertRule: vi.fn(),
@@ -47,6 +49,7 @@ beforeEach(() => {
   setLocale('zh-CN', { persist: false })
   fetchAlertRules.mockReset().mockResolvedValue([])
   fetchAlertChannels.mockReset().mockResolvedValue([])
+  createAlertChannel.mockReset()
   fetchAlertDeliveries.mockReset().mockResolvedValue([])
   createAlertRule.mockReset()
   updateAlertRule.mockReset()
@@ -401,4 +404,167 @@ it('creates a rule from empty onboarding template and deletes a rule with confir
     channel_ids: ['ch-1']
   }))
   expect(wrapper.find('[data-testid="alert-rule-card"]').exists()).toBe(true)
+})
+
+it('navigates cleanly from rule card "View Deliveries" without losing view=deliveries or popping edit drawer, and cleans up rule_id on tab switch / drawer close', async () => {
+  const channel = { id: 'ch-1', name: 'Ops Feishu', type: 'webhook', enabled: true }
+  const rule = {
+    id: 'alr_1',
+    name: '节点离线超 2 分钟',
+    enabled: true,
+    trigger_type: 'node.offline',
+    condition: { duration_seconds: 120 },
+    scope: { mode: 'all' },
+    severity: 'critical',
+    channel_ids: ['ch-1'],
+    cooldown_seconds: 300,
+    notify_recovery: true,
+    firing_count: 1,
+    quiet_hours: { enabled: false }
+  }
+  const delivery = {
+    id: 501,
+    channel_id: 'ch-1',
+    channel_name: 'Ops Feishu',
+    channel_type: 'webhook',
+    rule_id: 'alr_1',
+    rule_name: '节点离线超 2 分钟',
+    event_type: 'node.offline',
+    severity: 'critical',
+    status: 'failed',
+    title: '节点离线',
+    created_at: new Date().toISOString()
+  }
+  fetchAlertChannels.mockResolvedValue([channel])
+  fetchAlertRules.mockResolvedValue([rule])
+  fetchAlertDeliveries.mockResolvedValue([delivery])
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/notifications', name: 'notifications', component: NotificationsPage }
+    ]
+  })
+  await router.push('/notifications?view=rules')
+  await router.isReady()
+
+  wrapper = mount(NotificationsPage, {
+    global: { plugins: [router], stubs: { teleport: true } }
+  })
+  await flushPromises()
+
+  // Verify semantic StatusPill tones on rule card (critical -> danger, firing -> danger)
+  const severityPill = wrapper.get('[data-testid="rule-severity-pill"]')
+  expect(severityPill.classes()).toContain('status-pill--danger')
+  const statePill = wrapper.get('[data-testid="rule-state-pill"]')
+  expect(statePill.classes()).toContain('status-pill--danger')
+
+  // Open action menu on rule card and click "查看关联记录"
+  await wrapper.get('[data-testid="rule-actions-menu"] button').trigger('click')
+  await nextTick()
+  await wrapper.get('[data-menu-item="deliveries"]').trigger('click')
+  await flushPromises()
+  await nextTick()
+
+  // URL must preserve view=deliveries AND rule_id=alr_1, and must NOT open edit drawer
+  expect(router.currentRoute.value.query).toEqual({ view: 'deliveries', rule_id: 'alr_1' })
+  expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(false)
+  expect(fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ rule_id: 'alr_1' }))
+
+  // Switching back to rules tab must clear stale rule_id from URL
+  await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="rules"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ view: 'rules' })
+  expect(wrapper.find('[data-testid="alert-rules-section"]').exists()).toBe(true)
+
+  // Deep linking to ?view=rules&rule_id=alr_1 opens edit drawer, and closing drawer clears rule_id from URL
+  await router.push('/notifications?view=rules&rule_id=alr_1')
+  await flushPromises()
+  await nextTick()
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(true)
+  const cancelBtn = wrapper.findAll('.rule-drawer-footer button').find((b) => b.text().includes('取消'))
+  await cancelBtn.trigger('click')
+  await flushPromises()
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(false)
+  expect(router.currentRoute.value.query.rule_id).toBeUndefined()
+})
+
+it('keeps failed24h KPI count stable when filtering deliveries and resets returnToRuleAfterChannel on channel drawer cancel', async () => {
+  const recentFailure = {
+    id: 601,
+    channel_id: 'ch-1',
+    channel_name: 'Ops',
+    channel_type: 'webhook',
+    status: 'failed',
+    event_type: 'node.offline',
+    title: 'Node offline',
+    created_at: new Date().toISOString()
+  }
+  const recentSent = {
+    id: 602,
+    channel_id: 'ch-1',
+    channel_name: 'Ops',
+    channel_type: 'webhook',
+    status: 'sent',
+    event_type: 'node.recovered',
+    title: 'Node recovered',
+    created_at: new Date().toISOString()
+  }
+
+  fetchAlertRules.mockResolvedValue([])
+  fetchAlertChannels.mockResolvedValue([])
+  fetchAlertDeliveries
+    .mockResolvedValueOnce([recentFailure, recentSent])
+    .mockResolvedValueOnce([recentSent])
+  createAlertChannel.mockResolvedValue({
+    id: 'ch-new',
+    name: 'New Hook',
+    type: 'webhook',
+    enabled: true,
+    events: [],
+    config: { url: 'https://hooks.example.com/alerts', method: 'POST', preset: 'generic' }
+  })
+
+  wrapper = mount(SettingsAlerts, {
+    props: { embedded: false },
+    global: { stubs: { teleport: true } }
+  })
+  await flushPromises()
+
+  // Initial unfiltered load sets failed24h KPI = 1
+  expect(wrapper.get('[data-testid="alert-summary-failed"]').text()).toContain('1')
+
+  // Switch to deliveries and filter to "sent" -> KPI must remain 1 (not jump to 0)
+  await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="delivery-status-filter"] button[data-value="sent"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="alert-summary-failed"]').text()).toContain('1')
+
+  // Start creating a rule -> click "Add Channel Now" inside rule drawer -> cancel channel drawer
+  await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="rules"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+  await nextTick()
+  await wrapper.get('[data-testid="rule-drawer-add-channel-btn"]').trigger('click')
+  await nextTick()
+  expect(wrapper.find('[data-testid="alert-channel-drawer"]').exists()).toBe(true)
+
+  // Close channel drawer without saving (cancels return-to-rule flow)
+  await wrapper.get('[data-testid="alert-channel-drawer"] .drawer__close').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('[data-testid="alert-channel-drawer"]').exists()).toBe(false)
+
+  // Now go to channels tab and create a channel normally -> must NOT pop open rule drawer afterward
+  await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+  await nextTick()
+  await wrapper.get('[data-testid="channel-name-input"] input').setValue('New Hook')
+  await wrapper.get('[data-testid="webhook-url-input"] input').setValue('https://hooks.example.com/alerts')
+  await wrapper.get('[data-testid="alert-submit-btn"]').trigger('click')
+  await flushPromises()
+  expect(createAlertChannel).toHaveBeenCalledTimes(1)
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(false)
 })

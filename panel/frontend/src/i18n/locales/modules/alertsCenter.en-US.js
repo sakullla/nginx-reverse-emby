@@ -560,6 +560,7 @@ export default {
         noChannelsDesc: 'Add at least one channel (Webhook, Telegram, SMTP, or Bark) so this rule can deliver alerts.',
         noChannelsCta: 'Add Channel Now',
         allChannelsDisabledHint: 'All existing channels are currently disabled. Enable at least one channel to receive alerts.',
+        prunedDeletedChannels: 'Automatically removed {count} deleted notification channel(s) ({ids}). Review available channels before saving.',
         cooldownLabel: 'Cooldown',
         notifyRecoveryLabel: 'Send recovery notification',
         notifyRecoveryDesc: 'Automatically notify when the issue resolves or usage returns to normal',

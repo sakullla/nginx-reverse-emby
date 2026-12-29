@@ -265,6 +265,7 @@
       :cloning-from="cloningRuleFrom"
       :initial-template="createInitialTemplate"
       :channels="channels"
+      :channels-ready="channelsReady"
       :saving="savingRule"
       :server-error="ruleFormError"
       @submit="submitRuleForm"
@@ -435,7 +436,10 @@ const ruleStatusFilter = ref('')
 const ruleSeverityFilter = ref('')
 const togglingRuleIds = ref(new Set())
 const testingRuleId = ref('')
-const highlightedRuleId = ref(String(props.initialRuleId || '').trim())
+const initialEffectiveView =
+  normalizeViewMode(props.initialView) ||
+  (normalizeServiceId(props.initialServiceId) ? 'deliveries' : (props.embedded ? 'channels' : 'rules'))
+const highlightedRuleId = ref(initialEffectiveView === 'rules' ? String(props.initialRuleId || '').trim() : '')
 const consumedDeepLinkRuleId = ref('')
 
 const showRuleDrawer = ref(false)
@@ -481,7 +485,7 @@ const deliveryTimeRange = ref('')
 const deliveryStatusFilter = ref('')
 const deliveryChannelFilter = ref('')
 const deliveryRuleFilter = ref(
-  normalizeViewMode(props.initialView) === 'deliveries' ? String(props.initialRuleId || '').trim() : ''
+  initialEffectiveView === 'deliveries' ? String(props.initialRuleId || '').trim() : ''
 )
 const deliveryEventFilter = ref('')
 const deliveryServiceFilter = ref(normalizeServiceId(props.initialServiceId))
@@ -543,6 +547,17 @@ const isAnyBusy = computed(() =>
   Boolean(testingChannelId.value || testingRuleId.value || retryingDeliveryId.value || clearingDeliveries.value)
 )
 
+function navigateToView(view, queryPatch = {}) {
+  requestedView.value = view
+  if (view !== 'rules') {
+    highlightedRuleId.value = ''
+  } else if (!queryPatch.rule_id) {
+    highlightedRuleId.value = ''
+    consumedDeepLinkRuleId.value = ''
+  }
+  emit('update:view', view, queryPatch)
+}
+
 const activeView = computed({
   get() {
     if (requestedView.value) return requestedView.value
@@ -550,8 +565,10 @@ const activeView = computed({
     return props.embedded ? 'channels' : 'rules'
   },
   set(view) {
-    requestedView.value = view
-    emit('update:view', view)
+    const queryPatch = view === 'deliveries'
+      ? { rule_id: deliveryRuleFilter.value }
+      : { rule_id: '' }
+    navigateToView(view, queryPatch)
   }
 })
 
@@ -588,26 +605,47 @@ const firingRulesTotal = computed(() =>
   rules.value.reduce((sum, r) => sum + (r.enabled ? Math.max(0, Number(r.firing_count) || 0) : 0), 0)
 )
 const enabledChannelsCount = computed(() => channels.value.filter((ch) => ch.enabled).length)
-const failed24hCount = computed(() => {
-  const cutoff = nowTick.value - 24 * 3600 * 1000
-  return deliveries.value.filter((item) => {
-    if (item?.status !== 'failed') return false
-    const ts = new Date(item.created_at).getTime()
-    return Number.isNaN(ts) || ts >= cutoff
-  }).length
-})
+const failed24hCount = ref(0)
+const failed24hSynced = ref(false)
+
+function isWithinLast24h(rawTime) {
+  if (!rawTime) return true
+  const ts = new Date(rawTime).getTime()
+  return Number.isNaN(ts) || ts >= Date.now() - 24 * 3600 * 1000
+}
+
+function countRecentFailures(list) {
+  return (list || []).filter((item) => item?.status === 'failed' && isWithinLast24h(item.created_at)).length
+}
+
+function countRecentChannelFailures(channelList) {
+  return (channelList || []).filter(
+    (ch) => ch?.last_delivery?.status === 'failed' && isWithinLast24h(ch.last_delivery.created_at)
+  ).length
+}
 
 function focusRulesView(status = '') {
   ruleStatusFilter.value = status
-  activeView.value = 'rules'
+  navigateToView('rules', { rule_id: '' })
 }
 
 function focusFailedDeliveries() {
   deliveryStatusFilter.value = 'failed'
   deliveryTimeRange.value = '24h'
+  deliveryRuleFilter.value = ''
+  deliveryChannelFilter.value = ''
+  deliveryEventFilter.value = ''
+  deliverySearch.value = ''
   deliveryPage.value = 1
-  activeView.value = 'deliveries'
+  navigateToView('deliveries', { rule_id: '' })
   loadDeliveries(1)
+}
+
+function consumeInitialCreateRule() {
+  requestedView.value = 'rules'
+  highlightedRuleId.value = ''
+  openCreateRule('')
+  emit('consume:create')
 }
 
 watch(
@@ -622,16 +660,17 @@ watch(
   }
 )
 
-watch(() => props.initialView, (next) => {
-  requestedView.value = normalizeViewMode(next)
-})
-
 watch(
-  () => props.initialRuleId,
-  (next) => {
-    const id = String(next || '').trim()
-    highlightedRuleId.value = id
-    if (normalizeViewMode(props.initialView) === 'deliveries') {
+  [() => props.initialView, () => props.initialRuleId],
+  ([nextView, nextRuleId]) => {
+    const normalizedView = normalizeViewMode(nextView)
+    requestedView.value = normalizedView
+    const effectiveView =
+      normalizedView || (deliveryServiceFilter.value ? 'deliveries' : (props.embedded ? 'channels' : 'rules'))
+    const id = String(nextRuleId || '').trim()
+
+    if (effectiveView === 'deliveries') {
+      highlightedRuleId.value = ''
       if (deliveryRuleFilter.value !== id) {
         deliveryRuleFilter.value = id
         deliveryPage.value = 1
@@ -639,9 +678,19 @@ watch(
       }
       return
     }
-    if (id && id !== consumedDeepLinkRuleId.value) {
-      tryOpenDeepLinkedRule(id)
+
+    if (effectiveView === 'rules') {
+      highlightedRuleId.value = id
+      if (!id) {
+        consumedDeepLinkRuleId.value = ''
+      } else if (id !== consumedDeepLinkRuleId.value) {
+        tryOpenDeepLinkedRule(id)
+      }
+      return
     }
+
+    highlightedRuleId.value = ''
+    consumedDeepLinkRuleId.value = ''
   }
 )
 
@@ -649,9 +698,7 @@ watch(
   () => props.initialCreateRule,
   (shouldCreate) => {
     if (shouldCreate) {
-      activeView.value = 'rules'
-      openCreateRule('')
-      emit('consume:create')
+      consumeInitialCreateRule()
     }
   }
 )
@@ -660,9 +707,18 @@ watch(deliveryServiceFilter, (next) => {
   emit('update:serviceFilter', normalizeServiceId(next))
 })
 
-watch(deliveryRuleFilter, (next) => {
-  if (activeView.value === 'deliveries') {
-    emit('update:ruleFilter', String(next || '').trim())
+watch(showRuleDrawer, (open) => {
+  if (open) return
+  if (activeView.value === 'rules' && String(props.initialRuleId || '').trim()) {
+    highlightedRuleId.value = ''
+    consumedDeepLinkRuleId.value = ''
+    emit('update:ruleFilter', '')
+  }
+})
+
+watch(showDrawer, (open) => {
+  if (!open) {
+    returnToRuleAfterChannel.value = false
   }
 })
 
@@ -821,7 +877,7 @@ function showChannelHistory(channel) {
   deliveryStatusFilter.value = ''
   deliveryEventFilter.value = ''
   deliveryPage.value = 1
-  activeView.value = 'deliveries'
+  navigateToView('deliveries', { rule_id: '' })
   loadDeliveries(1)
 }
 
@@ -835,7 +891,7 @@ function showRuleDeliveries(rule) {
   deliveryStatusFilter.value = ''
   deliveryEventFilter.value = ''
   deliveryPage.value = 1
-  activeView.value = 'deliveries'
+  navigateToView('deliveries', { rule_id: rule.id })
   loadDeliveries(1)
 }
 
@@ -1007,6 +1063,7 @@ async function executeDeleteRule() {
     if (deliveryRuleFilter.value === deletedId) {
       deliveryRuleFilter.value = ''
       deliveryPage.value = 1
+      if (activeView.value === 'deliveries') emit('update:ruleFilter', '')
     }
     feedbackBanner.value = { ok: true, message: t('settings.alerts.rules.feedbackDeleted', { name }) }
     await loadRules()
@@ -1050,6 +1107,7 @@ async function submitChannelForm(payload) {
   if (saving.value) return
   saving.value = true
   formError.value = ''
+  const shouldReturnToRule = returnToRuleAfterChannel.value
   try {
     if (editingChannel.value) {
       await updateAlertChannel(editingChannel.value.id, payload)
@@ -1057,15 +1115,15 @@ async function submitChannelForm(payload) {
     } else {
       await createAlertChannel(payload)
       channelSearch.value = ''
-      if (!returnToRuleAfterChannel.value) {
+      if (!shouldReturnToRule) {
         activeView.value = 'channels'
       }
       feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackCreated', { name: payload.name }) }
     }
+    returnToRuleAfterChannel.value = false
     showDrawer.value = false
     await loadChannels()
-    if (returnToRuleAfterChannel.value) {
-      returnToRuleAfterChannel.value = false
+    if (shouldReturnToRule) {
       openCreateRule(createInitialTemplate.value)
     }
   } catch (err) {
@@ -1267,6 +1325,9 @@ function handleChannelFilterChange(value) {
 
 function handleRuleFilterChange(value) {
   deliveryRuleFilter.value = String(value || '').trim()
+  if (activeView.value === 'deliveries') {
+    emit('update:ruleFilter', deliveryRuleFilter.value)
+  }
   deliveryPage.value = 1
   loadDeliveries(1)
 }
@@ -1291,7 +1352,10 @@ function handleRemoveFilterChip(key) {
   else if (key === 'range') deliveryTimeRange.value = ''
   else if (key === 'status') deliveryStatusFilter.value = ''
   else if (key === 'channel') deliveryChannelFilter.value = ''
-  else if (key === 'rule') deliveryRuleFilter.value = ''
+  else if (key === 'rule') {
+    deliveryRuleFilter.value = ''
+    if (activeView.value === 'deliveries') emit('update:ruleFilter', '')
+  }
   else if (key === 'event') deliveryEventFilter.value = ''
   else if (key === 'service') deliveryServiceFilter.value = ''
   deliveryPage.value = 1
@@ -1303,6 +1367,7 @@ function resetDeliveryFilters() {
   if (!requestedView.value && activeView.value === 'deliveries') {
     requestedView.value = 'deliveries'
   }
+  const hadRuleFilter = Boolean(deliveryRuleFilter.value)
   deliverySearch.value = ''
   deliveryTimeRange.value = ''
   deliveryStatusFilter.value = ''
@@ -1310,6 +1375,9 @@ function resetDeliveryFilters() {
   deliveryRuleFilter.value = ''
   deliveryEventFilter.value = ''
   deliveryServiceFilter.value = ''
+  if (hadRuleFilter && activeView.value === 'deliveries') {
+    emit('update:ruleFilter', '')
+  }
   deliveryPage.value = 1
   loadDeliveries(1)
 }
@@ -1397,6 +1465,8 @@ async function executeClearDeliveries() {
     deliveryTotal.value = 0
     deliveryPage.value = 1
     deliveryHasMore.value = false
+    failed24hCount.value = 0
+    failed24hSynced.value = true
     channels.value = channels.value.map(channel => ({ ...channel, last_delivery: null }))
     feedbackBanner.value = {
       ok: true,
@@ -1473,6 +1543,9 @@ async function loadChannels() {
     if (request === channelsRequestSeq) {
       channels.value = Array.isArray(list) ? list : []
       channelsReady.value = true
+      if (!failed24hSynced.value) {
+        failed24hCount.value = Math.max(failed24hCount.value, countRecentChannelFailures(channels.value))
+      }
     }
   } catch (err) {
     if (request === channelsRequestSeq) channelsError.value = err?.message || t('settings.alerts.errorLoadChannels')
@@ -1543,6 +1616,26 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
     deliveryPage.value = pageData.page
     deliveryTotal.value = pageData.total
     deliveryHasMore.value = pageData.has_more
+    if (!hasActiveDeliveryFilter.value && pageData.page === 1) {
+      failed24hCount.value = countRecentFailures(pageData.deliveries)
+      failed24hSynced.value = true
+    } else if (
+      deliveryStatusFilter.value === 'failed' &&
+      deliveryTimeRange.value === '24h' &&
+      !deliverySearch.value.trim() &&
+      !deliveryChannelFilter.value &&
+      !deliveryRuleFilter.value &&
+      !deliveryEventFilter.value &&
+      !deliveryServiceFilter.value
+    ) {
+      failed24hCount.value = pageData.total
+      failed24hSynced.value = true
+    } else if (!failed24hSynced.value) {
+      failed24hCount.value = Math.max(
+        countRecentFailures(pageData.deliveries),
+        countRecentChannelFailures(channels.value)
+      )
+    }
   } catch (err) {
     if (requestSeq !== deliveriesRequestSeq) return
     deliveriesError.value = err?.message || t('settings.alerts.errorLoadDeliveries')
@@ -1584,9 +1677,7 @@ async function loadAll() {
 onMounted(() => {
   loadAll()
   if (props.initialCreateRule) {
-    activeView.value = 'rules'
-    openCreateRule('')
-    emit('consume:create')
+    consumeInitialCreateRule()
   }
   muteTimer = setInterval(() => {
     if (!muteState.value.active) return
@@ -1675,7 +1766,6 @@ onUnmounted(() => {
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-surface), var(--surface-highlight);
-  overflow: hidden;
 }
 
 .alerts-onboarding {

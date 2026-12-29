@@ -475,7 +475,7 @@ function changePage(page) {
   max-width: 100%;
   padding: 1px var(--space-2);
   border-radius: var(--radius-full);
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);

@@ -138,6 +138,14 @@ function handleAction(item) {
 }
 
 .alert-channel-card + .alert-channel-card { border-top: 1px solid var(--color-border-subtle); }
+.alert-channel-card:first-child {
+  border-top-left-radius: calc(var(--radius-card) - 1px);
+  border-top-right-radius: calc(var(--radius-card) - 1px);
+}
+.alert-channel-card:last-child {
+  border-bottom-left-radius: calc(var(--radius-card) - 1px);
+  border-bottom-right-radius: calc(var(--radius-card) - 1px);
+}
 .alert-channel-card:hover {
   background: var(--color-bg-subtle);
 }

@@ -37,43 +37,54 @@ const initialCreateRule = computed(() => {
   return raw === '1' || raw === 'true'
 })
 
-function handleServiceFilterChange(nextServiceId) {
-  if (!router || typeof router.replace !== 'function' || !route) return
-  const current = normalizeQueryString(route.query?.service_id)
-  const next = normalizeQueryString(nextServiceId)
-  if (current === next) return
+function applyQueryPatch(patch, { push = false } = {}) {
+  if (!router || !route) return
   const nextQuery = { ...(route.query || {}) }
-  if (next) nextQuery.service_id = next
-  else delete nextQuery.service_id
-  router.replace({ query: nextQuery }).catch(() => {})
+  let changed = false
+  for (const [key, rawVal] of Object.entries(patch || {})) {
+    const nextVal = normalizeQueryString(rawVal)
+    const currentVal = normalizeQueryString(nextQuery[key])
+    if (nextVal) {
+      if (currentVal !== nextVal) {
+        nextQuery[key] = nextVal
+        changed = true
+      }
+    } else if (Object.prototype.hasOwnProperty.call(nextQuery, key)) {
+      delete nextQuery[key]
+      changed = true
+    }
+  }
+  if (!changed) return
+  const navigate = push && typeof router.push === 'function' ? router.push : router.replace
+  if (typeof navigate === 'function') {
+    navigate.call(router, { query: nextQuery }).catch(() => {})
+  }
+}
+
+function handleServiceFilterChange(nextServiceId) {
+  applyQueryPatch({ service_id: nextServiceId }, { push: false })
 }
 
 function handleRuleFilterChange(nextRuleId) {
-  if (!router || typeof router.replace !== 'function' || !route) return
-  const current = normalizeQueryString(route.query?.rule_id)
-  const next = normalizeQueryString(nextRuleId)
-  if (current === next) return
-  const nextQuery = { ...(route.query || {}) }
-  if (next) nextQuery.rule_id = next
-  else delete nextQuery.rule_id
-  router.replace({ query: nextQuery }).catch(() => {})
+  applyQueryPatch({ rule_id: nextRuleId }, { push: false })
 }
 
-function handleViewChange(nextView) {
-  if (!router || typeof router.push !== 'function' || !route) return
-  const current = normalizeQueryString(route.query?.view)
-  if (current === nextView) return
-  const nextQuery = { ...(route.query || {}), view: nextView }
-  delete nextQuery.create
-  router.push({ query: nextQuery }).catch(() => {})
+function handleViewChange(nextView, queryPatch = {}) {
+  const extra = queryPatch && typeof queryPatch === 'object' ? queryPatch : {}
+  const patch = {
+    ...extra,
+    view: nextView,
+    create: ''
+  }
+  if (nextView !== 'deliveries' && !Object.prototype.hasOwnProperty.call(extra, 'rule_id')) {
+    patch.rule_id = ''
+  }
+  applyQueryPatch(patch, { push: true })
 }
 
 function handleConsumeCreate() {
-  if (!router || typeof router.replace !== 'function' || !route) return
-  if (!route.query?.create) return
-  const nextQuery = { ...(route.query || {}) }
-  delete nextQuery.create
-  router.replace({ query: nextQuery }).catch(() => {})
+  if (!route?.query?.create) return
+  applyQueryPatch({ view: 'rules', create: '' }, { push: false })
 }
 </script>
 

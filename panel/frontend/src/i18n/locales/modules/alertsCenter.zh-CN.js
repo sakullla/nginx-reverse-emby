@@ -560,6 +560,7 @@ export default {
         noChannelsDesc: '请先至少添加一个通知渠道（Webhook、Telegram、邮件或 Bark），规则才能投递告警。',
         noChannelsCta: '立即添加渠道',
         allChannelsDisabledHint: '当前所有渠道均处于停用状态，规则保存后需启用至少一个渠道才能实际发出通知。',
+        prunedDeletedChannels: '已自动移除 {count} 个已删除的通知渠道（{ids}），请确认可用渠道后再保存。',
         cooldownLabel: '冷却间隔',
         notifyRecoveryLabel: '恢复时发送通知',
         notifyRecoveryDesc: '当故障消除或指标回落至安全水位后自动推送恢复消息',

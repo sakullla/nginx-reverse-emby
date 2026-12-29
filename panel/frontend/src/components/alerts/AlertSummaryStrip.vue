@@ -191,7 +191,7 @@ const { t } = useI18n()
 }
 
 .summary-card__icon--primary {
-  background: var(--color-primary-soft);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
 }
 
