@@ -113,7 +113,7 @@ function collapse(event) {
 
 .resource-tags__more > span { vertical-align: middle; }
 
-@container svc-list (max-width: 42rem) {
+@container svc-list (max-width: 38rem) {
   .resource-tags { max-width: none; }
   .resource-tags button {
     font-size: var(--text-xs);

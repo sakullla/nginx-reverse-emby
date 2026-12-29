@@ -350,4 +350,97 @@ describe('ServiceTopologyDiagram', () => {
     expect(mergeSvg.find('.svc-topo__svg-branch-secondary').exists()).toBe(true)
     expect(parallelWrapper.get('.svc-topo__backend').attributes('title')).toBe('http://192.168.10.24:8096')
   })
+
+  it('keeps parallel merge transport capsules in-flow so long labels expand the connector without overflowing, and stacks unhealthy backend details below full IP:port addresses', () => {
+    const sfcPath = resolve(import.meta.dirname, 'ServiceTopologyDiagram.vue')
+    const source = readFileSync(sfcPath, 'utf8')
+    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+    expect(styleMatch).not.toBeNull()
+    const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
+
+    // Parallel merge connector uses single-cell CSS Grid overlay so max-content
+    // width wraps long transport/RTT pills without overflowing into neighbor cards
+    const mergeRule = css.match(/\.svc-topo__connector--merge\s*\{([^}]*)\}/)?.[1] || ''
+    expect(mergeRule).toMatch(/display:\s*grid/)
+    expect(mergeRule).toMatch(/grid-template-columns:\s*minmax\(9\.25rem,\s*max-content\)/)
+
+    const mergeCellRule = css.match(/\.svc-topo__connector--merge\s+\.svc-topo__connector-tag,\s*\.svc-topo__connector--merge\s+\.svc-topo__svg-wrap\s*\{([^}]*)\}/)?.[1] || ''
+    expect(mergeCellRule).toMatch(/grid-area:\s*1\s*\/\s*1/)
+
+    const mergeTagRule = css.match(/\.svc-topo__connector--merge\s+\.svc-topo__connector-tag\s*\{([^}]*)\}/)?.[1] || ''
+    expect(mergeTagRule).toMatch(/position:\s*relative/)
+    expect(mergeTagRule).not.toMatch(/position:\s*absolute/)
+
+    // Both narrow vertical container query and compact mode restore flex layout for merge connectors
+    const narrowBlock = css.match(/@container\s+topology\s*\(max-width:\s*56rem\)\s*\{([\s\S]*?)\n\}/)?.[1] || ''
+    expect(narrowBlock).toMatch(/\.svc-topo__connector--merge\s*\{[^}]*display:\s*flex/)
+    expect(css).toMatch(/\.svc-topo--compact\s+\.svc-topo__connector--merge\s*\{[^}]*display:\s*flex/)
+
+    // Backend rows use a 2-column grid so unhealthy probe details sit on row 2
+    // aligned with the address and wrap cleanly instead of truncating IP:port
+    const backendItemRule = css.match(/\.svc-topo__backend-item\s*\{([^}]*)\}/)?.[1] || ''
+    expect(backendItemRule).toMatch(/display:\s*grid/)
+    expect(backendItemRule).toMatch(/grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)/)
+    expect(backendItemRule).not.toMatch(/flex-wrap:\s*nowrap/)
+
+    const backendFlagRule = css.match(/\.svc-topo__backend-flag\s*\{([^}]*)\}/)?.[1] || ''
+    expect(backendFlagRule).toMatch(/grid-column:\s*2/)
+    expect(backendFlagRule).toMatch(/overflow-wrap:\s*anywhere/)
+    expect(backendFlagRule).not.toMatch(/flex-shrink:\s*0/)
+
+    // Render parallel cutover + accelerated QUIC high RTT + unhealthy backends (health target + long probe error)
+    const wrapper = mountDiagram({
+      id: 33,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'local',
+      entry: { frontend_url: 'https://jf.example.com' },
+      backends: [
+        { url: 'http://192.168.10.24:8096' },
+        { url: 'http://192.168.10.25:8096' }
+      ],
+      health: {
+        targets: [
+          { backend: 0, state: 'unhealthy', status_code: 503, reason: 'unexpected_status' }
+        ]
+      },
+      checks: [
+        {
+          kind: 'probe',
+          agent_id: 'local',
+          target: 'http://192.168.10.25:8096',
+          healthy: false,
+          status: 'failed',
+          message: 'dial tcp 192.168.10.25:8096: connect: connection refused',
+          checked_at: '2026-12-29T12:00:00Z'
+        }
+      ],
+      routing: { path_mode: 'relay', relay_layers: [[10]] },
+      path: {
+        mode: 'relay',
+        transport_mode: 'quic',
+        accelerated: true,
+        determined: true,
+        observed_rtt_ms: 185
+      },
+      cutover: { mode: 'parallel', from_agent_id: 'local', old_entry_serving: true },
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'pending', online: true },
+        { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+      ]
+    })
+
+    const transportPill = wrapper.get('.svc-topo__connector--merge .svc-topo__connector-pill')
+    expect(transportPill.text()).toContain('Relay QUIC')
+    expect(transportPill.get('[data-testid="overview-rtt-badge"]').text()).toBe('185 ms')
+
+    const backendItems = wrapper.findAll('[data-testid="topology-backend-item"]')
+    expect(backendItems).toHaveLength(2)
+    expect(backendItems[0].attributes('data-health')).toBe('unhealthy')
+    expect(backendItems[0].get('.svc-topo__backend').text()).toBe('http://192.168.10.24:8096')
+    expect(backendItems[0].get('.svc-topo__backend-flag').text()).toContain('HTTP 503')
+    expect(backendItems[1].attributes('data-health')).toBe('unhealthy')
+    expect(backendItems[1].get('.svc-topo__backend').text()).toBe('http://192.168.10.25:8096')
+    expect(backendItems[1].get('.svc-topo__backend-flag').text()).toContain('connection refused')
+  })
 })

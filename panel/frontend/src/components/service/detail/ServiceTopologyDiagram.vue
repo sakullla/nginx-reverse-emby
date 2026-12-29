@@ -879,23 +879,23 @@ function backendHealthLabel(state) {
 
 .svc-topo__backends {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .svc-topo__backend-item {
-  display: flex;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-1-5);
+  gap: 2px var(--space-1-5);
   min-width: 0;
 }
 
 .svc-topo__backend {
-  flex: 1 1 auto;
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -912,10 +912,13 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__backend-flag {
-  flex-shrink: 0;
+  grid-column: 2;
+  min-width: 0;
   font-size: 0.6875rem;
+  line-height: 1.35;
   font-weight: var(--font-medium);
   color: var(--color-danger-text);
+  overflow-wrap: anywhere;
 }
 
 .svc-topo__more,
@@ -967,9 +970,13 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__connector--merge {
+  display: grid;
+  grid-template-columns: minmax(9.25rem, max-content);
+  grid-template-rows: minmax(8.5rem, 1fr);
   min-width: 9.25rem;
   align-self: stretch;
-  justify-content: flex-start;
+  align-items: stretch;
+  justify-items: stretch;
   gap: 0;
 }
 
@@ -988,13 +995,19 @@ function backendHealthLabel(state) {
   padding-inline: var(--space-1);
 }
 
-/* In dual-branch merge mode, anchor the transport/RTT capsule in the clear
-   upper-right zone above the descending top Bezier curve so it never collides. */
+/* In dual-branch merge mode, overlay the transport/RTT capsule and SVG merge
+   curves in the same grid cell so the connector automatically expands to fit
+   long labels while the capsule sits cleanly above the descending top curve. */
+.svc-topo__connector--merge .svc-topo__connector-tag,
+.svc-topo__connector--merge .svc-topo__svg-wrap {
+  grid-area: 1 / 1;
+}
+
 .svc-topo__connector--merge .svc-topo__connector-tag {
-  position: absolute;
-  top: 2px;
-  left: 0;
-  right: 0;
+  position: relative;
+  align-self: start;
+  justify-self: center;
+  padding: 2px var(--space-2) 0;
   pointer-events: auto;
 }
 
@@ -1202,6 +1215,7 @@ function backendHealthLabel(state) {
   .svc-topo__connector--short,
   .svc-topo__connector--fork,
   .svc-topo__connector--merge {
+    display: flex;
     flex: none;
     align-self: stretch;
     flex-direction: row;
@@ -1213,6 +1227,10 @@ function backendHealthLabel(state) {
   }
   .svc-topo__connector--merge .svc-topo__connector-tag {
     position: static;
+    grid-area: auto;
+    align-self: auto;
+    justify-self: auto;
+    padding: 0;
   }
   .svc-topo__connector-tag {
     order: 2;
@@ -1241,7 +1259,6 @@ function backendHealthLabel(state) {
     bottom: 0;
     transform: translateX(50%) rotate(135deg);
   }
-  .svc-topo__backend-item { flex-wrap: wrap; }
 }
 
 /* Compact mode (used inside Quick Inspect Drawer/Panel): vertical,
@@ -1286,6 +1303,7 @@ function backendHealthLabel(state) {
 .svc-topo--compact .svc-topo__connector--short,
 .svc-topo--compact .svc-topo__connector--fork,
 .svc-topo--compact .svc-topo__connector--merge {
+  display: flex;
   flex: none;
   align-self: stretch;
   flex-direction: row;
@@ -1298,6 +1316,10 @@ function backendHealthLabel(state) {
 
 .svc-topo--compact .svc-topo__connector--merge .svc-topo__connector-tag {
   position: static;
+  grid-area: auto;
+  align-self: auto;
+  justify-self: auto;
+  padding: 0;
 }
 
 .svc-topo--compact .svc-topo__connector-tag {
@@ -1334,8 +1356,6 @@ function backendHealthLabel(state) {
   bottom: 0;
   transform: translateX(50%) rotate(135deg);
 }
-
-.svc-topo--compact .svc-topo__backend-item { flex-wrap: wrap; }
 
 @media (prefers-reduced-motion: reduce) {
   .svc-topo__svg-flow {

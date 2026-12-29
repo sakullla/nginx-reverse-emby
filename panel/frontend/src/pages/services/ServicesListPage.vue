@@ -1461,13 +1461,17 @@ async function confirmDelete() {
   --svc-selection: [check] 1.375rem;
   --svc-gap: var(--space-4);
   --svc-main-cols: minmax(0, 1.45fr) 6.25rem minmax(0, 1.2fr);
-  --svc-cols: var(--svc-main-cols) minmax(6.25rem, auto) 7rem;
+  --svc-traffic-col: minmax(6.25rem, auto);
+  --svc-actions-col: 7rem;
+  --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
   position: relative;
   container: svc-list / inline-size;
   min-width: 0;
 }
 
-.services-list-page__list-wrap--no-traffic { --svc-cols: var(--svc-main-cols) 7rem; }
+.services-list-page__list-wrap--no-traffic {
+  --svc-cols: var(--svc-main-cols) var(--svc-actions-col);
+}
 
 .services-list-page__list-wrap--fetching .services-list-page__list,
 .services-list-page__grid--fetching {
@@ -1593,7 +1597,13 @@ async function confirmDelete() {
   .services-list-page__list {
     --svc-gap: var(--space-2-5);
     --svc-main-cols: minmax(0, 1.35fr) 5.25rem minmax(0, 1fr);
-    --svc-cols: var(--svc-main-cols) minmax(5.5rem, auto) 6.5rem;
+    --svc-traffic-col: minmax(5.5rem, auto);
+    --svc-actions-col: 6.5rem;
+    --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
+  }
+
+  .services-list-page__list-wrap--no-traffic .services-list-page__list {
+    --svc-cols: var(--svc-main-cols) var(--svc-actions-col);
   }
 }
 

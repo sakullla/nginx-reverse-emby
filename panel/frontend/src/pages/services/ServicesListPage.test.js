@@ -1892,4 +1892,40 @@ describe('ServicesListPage', () => {
     const cardValue = cardCss.match(/\.svc-card__value\s*\{([^}]*)\}/)?.[1] || ''
     expect(cardValue).toMatch(/white-space:\s*nowrap/)
   })
+
+  it('preserves 4-column no-traffic grid tracks in medium svc-list container width and keeps all svc-list consumers aligned on the 38rem breakpoint', async () => {
+    mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: false })
+    const wrapper = mountPage()
+    await settle()
+
+    expect(wrapper.find('.services-list-page__list-wrap--no-traffic').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="services-list-columns"]').element.children).toHaveLength(4)
+    expect(wrapper.find('[data-testid="services-sort-col-traffic"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="service-row-traffic"]').exists()).toBe(false)
+
+    const listPageCss = readFileSync(
+      resolve(import.meta.dirname, 'ServicesListPage.vue'),
+      'utf8'
+    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, '') || ''
+
+    const mediumContainer = listPageCss.match(/@container\s+svc-list\s*\(38rem\s*<\s*width\s*<\s*60rem\)\s*\{([\s\S]*?)\n\}/)
+    expect(mediumContainer).not.toBeNull()
+    const noTrafficOverride = mediumContainer[1].match(/\.services-list-page__list-wrap--no-traffic\s+\.services-list-page__list\s*\{([^}]*)\}/)
+    expect(noTrafficOverride).not.toBeNull()
+    expect(noTrafficOverride[1]).toMatch(/--svc-cols:\s*var\(--svc-main-cols\)\s+var\(--svc-actions-col\)/)
+
+    // Every direct @container svc-list consumer must use 38rem (zero stale 42rem queries)
+    const consumerPaths = [
+      resolve(import.meta.dirname, 'ServicesListPage.vue'),
+      resolve(import.meta.dirname, '../../components/service/list/ServiceListRow.vue'),
+      resolve(import.meta.dirname, '../../components/service/list/ServiceEntryAddress.vue'),
+      resolve(import.meta.dirname, '../../components/service/list/ServiceNotices.vue'),
+      resolve(import.meta.dirname, '../../components/common/ResourceTags.vue')
+    ]
+    for (const filePath of consumerPaths) {
+      const content = readFileSync(filePath, 'utf8')
+      expect(content, `${filePath} must not contain stale 42rem svc-list query`).not.toMatch(/@container\s+svc-list\s*\([^)]*42rem/)
+      expect(content, `${filePath} must use 38rem svc-list query`).toMatch(/@container\s+svc-list\s*\([^)]*38rem/)
+    }
+  })
 })

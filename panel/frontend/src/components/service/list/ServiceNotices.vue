@@ -83,7 +83,7 @@ const { t } = useI18n()
 .svc-notice__action:disabled { opacity: 0.6; cursor: wait; }
 .svc-notice--info .svc-notice__action { color: var(--color-primary); }
 
-@container svc-list (max-width: 42rem) {
+@container svc-list (max-width: 38rem) {
   .svc-notice {
     justify-content: space-between;
     gap: var(--space-2);
