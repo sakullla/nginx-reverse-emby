@@ -517,6 +517,10 @@ func CanonicalizePluginGeneration(generation *PluginGeneration, stripRevision bo
 func PluginGenerationIdentity(generation PluginGeneration) (string, error) {
 	generation.ID = ""
 	generation.Revision = 0
+	// Entry policies are composed after BuildPluginGeneration assigns the
+	// deployment ID. They belong to the agent snapshot, whose digest still
+	// binds both protocols when a later revision inherits this deployment.
+	generation.ManagedNetworkPolicies = nil
 	canonicalizePluginGeneration(&generation, false)
 	config, err := canonicalPluginGenerationJSON(generation.Config, true)
 	if err != nil {

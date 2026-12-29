@@ -5,8 +5,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -16,6 +14,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/coordinator"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
@@ -53,6 +52,11 @@ func scopedSecretFixture(t *testing.T, roots ...string) (*PluginCapabilityManage
 }
 
 func TestScopedSecretAuthenticatedAgentRedemption(t *testing.T) {
+	t.Run("deployment", func(t *testing.T) { testScopedSecretAgentRedemption(t, false) })
+	t.Run("inherited-managed-policies", func(t *testing.T) { testScopedSecretAgentRedemption(t, true) })
+}
+
+func testScopedSecretAgentRedemption(t *testing.T, inherited bool) {
 	root := t.TempDir()
 	manager, store, candidate, create := scopedSecretFixture(t, root)
 	created, failure := callScopedSecret(t, manager, candidate, create)
@@ -65,7 +69,30 @@ func TestScopedSecretAuthenticatedAgentRedemption(t *testing.T) {
 	}
 	sqlDB, _ := db.DB()
 	defer sqlDB.Close()
-	digest, artifact, identity, provider := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
+	digest, artifact, identity := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	generation := storage.PluginGeneration{
+		InstanceID: candidate.InstanceID, OperationID: "operation-a", PluginID: candidate.Identity.PluginID,
+		PluginVersion: "1.0.0", PackageDigest: digest, Artifact: storage.PluginGenerationArtifact{SHA256: artifact},
+		Runtime:       storage.PluginGenerationRuntime{Kind: pluginsdk.RuntimeRPCService, ABI: pluginsdk.RPCABIV1, HostScope: "agent"},
+		ConfigVersion: 1, Config: json.RawMessage(`{}`),
+		Target: storage.PluginGenerationTarget{Kind: "agent", ID: "agent-a", ResourceGroupID: "default", Version: 1},
+		Grants: []storage.PluginGenerationGrant{
+			{Name: pluginsdk.PermissionManagedNetworkListen},
+			{Name: pluginsdk.PermissionScopedSecretRead, ResourceKind: "secret-scope", ResourceID: "outbound-auth"},
+		},
+	}
+	provider, err := storage.PluginGenerationIdentity(generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation.ID, generation.Revision = provider, 7
+	deploymentRevision := int64(7)
+	if inherited {
+		// A later WAF settings revision composes both transport policies after
+		// the deployment identity was assigned and keeps its original fence.
+		deploymentRevision = 6
+		generation.ManagedNetworkPolicies = map[string]*storage.PolicyRef{"tcp": {ID: "waf-tcp"}, "udp": {ID: "waf-udp"}}
+	}
 	runtimeGeneration := "generation-7-" + strings.Repeat("e", 16)
 	rows := []any{
 		&storage.PluginPackageRow{Identity: identity, Digest: digest, PluginID: candidate.Identity.PluginID, Version: "1.0.0"},
@@ -73,7 +100,7 @@ func TestScopedSecretAuthenticatedAgentRedemption(t *testing.T) {
 		&storage.PluginInstanceRow{ID: candidate.InstanceID, PluginID: candidate.Identity.PluginID, ResourceGroupID: "default", TargetJSON: `["agent-a"]`, ConfigVersion: 1, DesiredEnabled: true},
 		&storage.PluginOperationRow{ID: "operation-a", PluginID: candidate.Identity.PluginID, Status: "succeeded"},
 		&storage.PluginAgentRuntimeStatusRow{OperationID: "operation-a", AgentID: "agent-a", InstanceID: candidate.InstanceID, PluginID: candidate.Identity.PluginID,
-			Revision: 7, GenerationID: provider, PackageDigest: digest, ArtifactDigest: artifact, ResourceGroupID: "default", ConfigVersion: 1, TargetVersion: 1, AuthoritySlot: "active", State: "active"},
+			Revision: deploymentRevision, GenerationID: provider, PackageDigest: digest, ArtifactDigest: artifact, ResourceGroupID: "default", ConfigVersion: 1, TargetVersion: 1, AuthoritySlot: "active", State: "active"},
 		&storage.PluginGrantRow{ID: "read-grant", GrantKey: "read-grant", PluginID: candidate.Identity.PluginID, PackageIdentity: identity, PackageDigest: digest,
 			Permission: pluginsdk.PermissionScopedSecretRead, ResourceSelector: "secret-scope:outbound-auth"},
 	}
@@ -83,9 +110,10 @@ func TestScopedSecretAuthenticatedAgentRedemption(t *testing.T) {
 		}
 	}
 	now := time.Now().UTC()
-	snapshotBytes := []byte(`{"revision":7}`)
-	snapshotSum := sha256.Sum256(snapshotBytes)
-	snapshotHash := hex.EncodeToString(snapshotSum[:])
+	snapshotBytes, snapshotHash, err := revision.CanonicalSnapshotPayload(storage.Snapshot{Revision: 7, PluginGenerations: []storage.PluginGeneration{generation}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := store.CreateRevisionLedger(t.Context(), storage.RevisionLedgerWrite{
 		Operation: storage.OperationRow{ID: "revision-operation", Kind: "test", Status: storage.OperationStatusPending, PrimaryAgentID: "agent-a", CreatedAt: now, UpdatedAt: now},
 		Revisions: []storage.AgentRevisionRow{{AgentID: "agent-a", Revision: 7, OperationID: "revision-operation", State: storage.AgentRevisionStatePending, SnapshotArtifactID: "snapshot-" + snapshotHash, SnapshotDigest: snapshotHash, ApplyTimeoutSeconds: 60, DrainTimeoutSeconds: 5, CreatedAt: now, UpdatedAt: now}},
