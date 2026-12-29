@@ -1,4 +1,11 @@
-import { ALERT_CHANNEL_TYPES, ALERT_EVENT_TYPES, WEBHOOK_PRESETS } from '../../api/alerts'
+import {
+  ALERT_CHANNEL_TYPES,
+  ALERT_DELIVERY_EVENT_TYPES,
+  ALERT_EVENT_TYPES,
+  ALERT_RULE_SEVERITIES,
+  ALERT_RULE_TRIGGER_TYPES,
+  WEBHOOK_PRESETS
+} from '../../api/alerts'
 
 export const COOLDOWN_PRESET_VALUES = [0, 60, 300, 900, 3600]
 
@@ -118,7 +125,7 @@ export function normalizeServiceId(raw) {
 
 export function normalizeViewMode(raw) {
   const val = String(Array.isArray(raw) ? raw[0] : (raw ?? '')).trim()
-  return val === 'channels' || val === 'deliveries' ? val : ''
+  return val === 'rules' || val === 'channels' || val === 'deliveries' ? val : ''
 }
 
 export function channelTypeIcon(type) {
@@ -142,7 +149,9 @@ export function eventLabel(eventType, t) {
   if (eventType === 'alert.test' || eventType === 'test') return t('settings.alerts.manualTest')
   const key = `settings.alerts.events.${eventType}`
   const localized = t(key)
-  return localized !== key ? localized : (ALERT_EVENT_TYPES.find((e) => e.id === eventType)?.label || eventType)
+  return localized !== key
+    ? localized
+    : (ALERT_DELIVERY_EVENT_TYPES.find((e) => e.id === eventType)?.label || eventType)
 }
 
 export function deliveryNodeName(item) {
@@ -567,4 +576,462 @@ export function buildSafeTogglePayload(channel, nextEnabled) {
     events: Array.isArray(channel.events) ? [...channel.events] : [],
     config: rawConfig
   }
+}
+
+// ---------------------------------------------------------------------------
+// Configurable Alert Rules (R7 / R8)
+// ---------------------------------------------------------------------------
+
+export const RULE_RESOURCE_TRIGGERS = Object.freeze([
+  'node.cpu_high',
+  'node.memory_high',
+  'node.disk_high'
+])
+
+export const RULE_RECOVERY_TRIGGERS = Object.freeze([
+  'service.backend_unhealthy',
+  'node.offline',
+  'traffic.quota_blocked',
+  'node.cpu_high',
+  'node.memory_high',
+  'node.disk_high'
+])
+
+export const RULE_DURATION_PRESETS = Object.freeze([0, 60, 120, 300, 600])
+export const RULE_CERT_DAYS_PRESETS = Object.freeze([3, 7, 14, 30])
+export const RULE_TRAFFIC_THRESHOLD_PRESETS = Object.freeze([70, 80, 85, 90])
+
+export const RULE_QUIET_TIMEZONE_OPTIONS = Object.freeze([
+  '',
+  'Asia/Shanghai',
+  'UTC',
+  'Asia/Tokyo',
+  'Asia/Singapore',
+  'Europe/London',
+  'America/New_York',
+  'America/Los_Angeles'
+])
+
+export const ALERT_RULE_TEMPLATES = Object.freeze([
+  {
+    id: 'serviceUnhealthy',
+    icon: 'i-ph-heartbeat',
+    trigger_type: 'service.backend_unhealthy',
+    severity: 'critical',
+    condition: {},
+    scope: { mode: 'all' },
+    cooldown_seconds: 300,
+    notify_recovery: true
+  },
+  {
+    id: 'nodeOffline',
+    icon: 'i-ph-plugs-connected',
+    trigger_type: 'node.offline',
+    severity: 'critical',
+    condition: { duration_seconds: 120 },
+    scope: { mode: 'all' },
+    cooldown_seconds: 300,
+    notify_recovery: true
+  },
+  {
+    id: 'nodeResource',
+    icon: 'i-ph-cpu',
+    trigger_type: 'node.cpu_high',
+    severity: 'warning',
+    condition: { threshold_percent: 85, duration_seconds: 300, hysteresis_percent: 5 },
+    scope: { mode: 'all' },
+    cooldown_seconds: 600,
+    notify_recovery: true
+  },
+  {
+    id: 'certExpiring',
+    icon: 'i-ph-certificate',
+    trigger_type: 'cert.expiring',
+    severity: 'warning',
+    condition: { days_before_expiry: 14 },
+    scope: { mode: 'all' },
+    cooldown_seconds: 86400,
+    notify_recovery: false
+  },
+  {
+    id: 'trafficQuota',
+    icon: 'i-ph-chart-line-up',
+    trigger_type: 'traffic.quota_warning',
+    severity: 'warning',
+    condition: { threshold_percent: 85 },
+    scope: { mode: 'all' },
+    cooldown_seconds: 3600,
+    notify_recovery: false
+  }
+])
+
+const VALID_RULE_TRIGGER_SET = new Set(ALERT_RULE_TRIGGER_TYPES.map((item) => item.id))
+
+export function isResourceTrigger(triggerType) {
+  return RULE_RESOURCE_TRIGGERS.includes(String(triggerType || '').trim())
+}
+
+export function supportsRecoveryTrigger(triggerType) {
+  return RULE_RECOVERY_TRIGGERS.includes(String(triggerType || '').trim())
+}
+
+export function severityTone(severity) {
+  const s = String(severity || '').toLowerCase()
+  if (s === 'critical') return 'danger'
+  if (s === 'warning') return 'warning'
+  return 'info'
+}
+
+export function formatDurationHuman(seconds, t = (key) => key) {
+  const sec = Math.max(0, Math.floor(Number(seconds) || 0))
+  if (sec <= 0) return t('settings.alerts.rules.durationImmediate')
+  if (sec % 3600 === 0) return t('settings.alerts.rules.durationHours', { hours: sec / 3600 })
+  if (sec % 60 === 0) return t('settings.alerts.rules.durationMinutes', { minutes: sec / 60 })
+  return t('settings.alerts.rules.durationSeconds', { seconds: sec })
+}
+
+export function isValidHHMM(raw) {
+  const value = String(raw || '').trim()
+  if (!/^\d{2}:\d{2}$/.test(value)) return false
+  const [h, m] = value.split(':').map(Number)
+  return h >= 0 && h <= 23 && m >= 0 && m <= 59
+}
+
+export function createRuleFormState(
+  rule = null,
+  { template = null, clone = false, cloneSuffix = '', defaultChannelIds = [], defaultTimezone = '', t = (key) => key } = {}
+) {
+  const tpl = template
+    ? (typeof template === 'string' ? ALERT_RULE_TEMPLATES.find((item) => item.id === template) : template)
+    : null
+  const source = rule || tpl || {}
+  const triggerType = source.trigger_type || 'service.backend_unhealthy'
+  const cond = source.condition && typeof source.condition === 'object' ? source.condition : {}
+  const scope = source.scope && typeof source.scope === 'object' ? source.scope : { mode: 'all' }
+  const quiet = source.quiet_hours && typeof source.quiet_hours === 'object' ? source.quiet_hours : {}
+
+  const defaultName = rule?.name
+    ? (clone ? `${rule.name}${cloneSuffix}` : rule.name)
+    : (tpl ? t(`settings.alerts.rules.templates.${tpl.id}.defaultName`) : '')
+
+  const cooldownSeconds = source.cooldown_seconds != null ? Number(source.cooldown_seconds) : 300
+  const thresholdDefault = triggerType === 'traffic.quota_warning' ? 80 : 85
+  const durationDefault = triggerType === 'node.offline' ? 120 : (isResourceTrigger(triggerType) ? 300 : 0)
+
+  const channelIds = Array.isArray(rule?.channel_ids)
+    ? [...rule.channel_ids]
+    : [...(Array.isArray(defaultChannelIds) ? defaultChannelIds : [])]
+
+  return {
+    name: defaultName,
+    description: rule?.description || '',
+    enabled: rule ? rule.enabled !== false : true,
+    trigger_type: triggerType,
+    severity: ALERT_RULE_SEVERITIES.includes(source.severity) ? source.severity : 'warning',
+    condition: {
+      threshold_percent: cond.threshold_percent != null ? Number(cond.threshold_percent) : thresholdDefault,
+      duration_seconds: cond.duration_seconds != null ? Number(cond.duration_seconds) : durationDefault,
+      hysteresis_percent: cond.hysteresis_percent != null ? Number(cond.hysteresis_percent) : 5,
+      days_before_expiry: cond.days_before_expiry != null ? Number(cond.days_before_expiry) : 14
+    },
+    scope: {
+      mode: ['all', 'nodes', 'services', 'tags'].includes(scope.mode) ? scope.mode : 'all',
+      node_ids: Array.isArray(scope.node_ids) ? [...scope.node_ids] : [],
+      service_ids: Array.isArray(scope.service_ids) ? scope.service_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [],
+      tags: Array.isArray(scope.tags) ? [...scope.tags] : []
+    },
+    channel_ids: channelIds,
+    cooldown_seconds: cooldownSeconds,
+    customCooldownMode: !COOLDOWN_PRESET_VALUES.includes(cooldownSeconds),
+    notify_recovery: source.notify_recovery !== undefined ? Boolean(source.notify_recovery) : supportsRecoveryTrigger(triggerType),
+    quiet_hours: {
+      enabled: Boolean(quiet.enabled),
+      start: quiet.start || '23:00',
+      end: quiet.end || '07:00',
+      timezone: quiet.timezone || defaultTimezone || '',
+      days: Array.isArray(quiet.days) ? [...quiet.days] : []
+    }
+  }
+}
+
+export function applyRuleTemplate(form, templateId, { t = (key) => key } = {}) {
+  const tpl = ALERT_RULE_TEMPLATES.find((item) => item.id === templateId)
+  if (!tpl) return false
+  form.name = t(`settings.alerts.rules.templates.${tpl.id}.defaultName`)
+  form.trigger_type = tpl.trigger_type
+  form.severity = tpl.severity
+  form.cooldown_seconds = tpl.cooldown_seconds
+  form.customCooldownMode = !COOLDOWN_PRESET_VALUES.includes(tpl.cooldown_seconds)
+  form.notify_recovery = tpl.notify_recovery
+  form.scope.mode = tpl.scope.mode || 'all'
+  form.scope.node_ids = []
+  form.scope.service_ids = []
+  form.scope.tags = []
+  if (tpl.condition.threshold_percent != null) {
+    form.condition.threshold_percent = tpl.condition.threshold_percent
+  }
+  if (tpl.condition.duration_seconds != null) {
+    form.condition.duration_seconds = tpl.condition.duration_seconds
+  } else {
+    form.condition.duration_seconds = 0
+  }
+  if (tpl.condition.hysteresis_percent != null) {
+    form.condition.hysteresis_percent = tpl.condition.hysteresis_percent
+  }
+  if (tpl.condition.days_before_expiry != null) {
+    form.condition.days_before_expiry = tpl.condition.days_before_expiry
+  }
+  return true
+}
+
+function validFloatRange(raw, min, max) {
+  if (raw === '' || raw === null || raw === undefined) return false
+  const num = Number(raw)
+  return Number.isFinite(num) && num >= min && num <= max
+}
+
+export function validateRuleForm(form, { t = (key) => key } = {}) {
+  const errors = {}
+  const msg = (key) => t(`settings.alerts.rules.${key}`)
+
+  const name = String(form?.name || '').trim()
+  if (!name) errors.name = msg('errNameRequired')
+  else if ([...name].length > 120) errors.name = msg('errNameTooLong')
+
+  const desc = String(form?.description || '').trim()
+  if ([...desc].length > 512) errors.description = msg('errDescTooLong')
+
+  const trigger = String(form?.trigger_type || '').trim()
+  if (!VALID_RULE_TRIGGER_SET.has(trigger)) errors.trigger_type = msg('errTriggerRequired')
+
+  const cond = form?.condition || {}
+  if (isResourceTrigger(trigger)) {
+    if (!validFloatRange(cond.threshold_percent, 1, 100)) errors.threshold_percent = msg('errThresholdRange')
+    if (!validInteger(cond.duration_seconds, 0, 86400)) errors.duration_seconds = msg('errDurationRange')
+    if (!validFloatRange(cond.hysteresis_percent, 0, 20)) errors.hysteresis_percent = msg('errHysteresisRange')
+  } else if (trigger === 'node.offline') {
+    if (!validInteger(cond.duration_seconds, 0, 86400)) errors.duration_seconds = msg('errDurationRange')
+  } else if (trigger === 'cert.expiring') {
+    if (!validInteger(cond.days_before_expiry, 1, 365)) errors.days_before_expiry = msg('errCertDaysRange')
+  } else if (trigger === 'traffic.quota_warning') {
+    if (!validFloatRange(cond.threshold_percent, 1, 100)) errors.threshold_percent = msg('errThresholdRange')
+  }
+
+  const scope = form?.scope || { mode: 'all' }
+  if (scope.mode === 'nodes' && !(scope.node_ids || []).length) {
+    errors.scope = msg('errScopeNodesRequired')
+  } else if (scope.mode === 'services' && !(scope.service_ids || []).length) {
+    errors.scope = msg('errScopeServicesRequired')
+  } else if (scope.mode === 'tags' && !(scope.tags || []).length) {
+    errors.scope = msg('errScopeTagsRequired')
+  }
+
+  if (!Array.isArray(form?.channel_ids) || !form.channel_ids.filter(Boolean).length) {
+    errors.channel_ids = msg('errChannelsRequired')
+  }
+
+  if (!validInteger(form?.cooldown_seconds, 0, 86400)) {
+    errors.cooldown_seconds = msg('errCooldownRange')
+  }
+
+  const quiet = form?.quiet_hours || {}
+  if (quiet.enabled) {
+    if (!isValidHHMM(quiet.start) || !isValidHHMM(quiet.end)) {
+      errors.quiet_hours = msg('errQuietHoursTime')
+    } else if (String(quiet.start).trim() === String(quiet.end).trim()) {
+      errors.quiet_hours = msg('errQuietHoursSame')
+    }
+  }
+
+  return errors
+}
+
+export function buildRulePayload(form, { t = (key) => key } = {}) {
+  const errors = validateRuleForm(form, { t })
+  const [firstError] = Object.values(errors)
+  if (firstError) return { error: firstError, errors, payload: null }
+
+  const trigger = String(form.trigger_type).trim()
+  const cond = {}
+  if (isResourceTrigger(trigger)) {
+    cond.threshold_percent = Number(form.condition.threshold_percent)
+    cond.duration_seconds = Number(form.condition.duration_seconds)
+    cond.hysteresis_percent = Number(form.condition.hysteresis_percent)
+  } else if (trigger === 'node.offline') {
+    cond.duration_seconds = Number(form.condition.duration_seconds)
+  } else if (trigger === 'cert.expiring') {
+    cond.days_before_expiry = Number(form.condition.days_before_expiry)
+  } else if (trigger === 'traffic.quota_warning') {
+    cond.threshold_percent = Number(form.condition.threshold_percent)
+  }
+
+  const scopeMode = form.scope?.mode || 'all'
+  const scope = { mode: scopeMode }
+  if (scopeMode === 'nodes') {
+    scope.node_ids = [...new Set((form.scope.node_ids || []).map((id) => String(id).trim()).filter(Boolean))]
+  } else if (scopeMode === 'services') {
+    scope.service_ids = [...new Set((form.scope.service_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))]
+  } else if (scopeMode === 'tags') {
+    scope.tags = [...new Set((form.scope.tags || []).map((tag) => String(tag).trim()).filter(Boolean))]
+  }
+
+  const qh = form.quiet_hours || {}
+  const quietHours = qh.enabled
+    ? {
+        enabled: true,
+        start: String(qh.start).trim(),
+        end: String(qh.end).trim(),
+        ...(String(qh.timezone || '').trim() ? { timezone: String(qh.timezone).trim() } : {}),
+        ...(Array.isArray(qh.days) && qh.days.length ? { days: [...new Set(qh.days.map(Number))].sort((a, b) => a - b) } : {})
+      }
+    : { enabled: false }
+
+  const payload = {
+    name: String(form.name).trim(),
+    description: String(form.description || '').trim(),
+    enabled: Boolean(form.enabled),
+    trigger_type: trigger,
+    condition: cond,
+    scope,
+    severity: ALERT_RULE_SEVERITIES.includes(form.severity) ? form.severity : 'warning',
+    channel_ids: [...new Set((form.channel_ids || []).map((id) => String(id).trim()).filter(Boolean))],
+    cooldown_seconds: Number(form.cooldown_seconds),
+    notify_recovery: supportsRecoveryTrigger(trigger) ? Boolean(form.notify_recovery) : false,
+    quiet_hours: quietHours
+  }
+
+  return { error: '', errors: {}, payload }
+}
+
+export function buildRuleTogglePayload(rule, nextEnabled) {
+  return {
+    name: rule.name,
+    description: rule.description || '',
+    enabled: Boolean(nextEnabled),
+    trigger_type: rule.trigger_type,
+    condition: rule.condition ? JSON.parse(JSON.stringify(rule.condition)) : {},
+    scope: rule.scope ? JSON.parse(JSON.stringify(rule.scope)) : { mode: 'all' },
+    severity: rule.severity || 'warning',
+    channel_ids: Array.isArray(rule.channel_ids) ? [...rule.channel_ids] : [],
+    cooldown_seconds: Number(rule.cooldown_seconds) || 0,
+    notify_recovery: Boolean(rule.notify_recovery),
+    quiet_hours: rule.quiet_hours ? JSON.parse(JSON.stringify(rule.quiet_hours)) : { enabled: false }
+  }
+}
+
+export function formatRuleConditionSummary(ruleOrForm, t = (key) => key) {
+  const trigger = String(ruleOrForm?.trigger_type || '').trim()
+  const cond = ruleOrForm?.condition || {}
+  if (isResourceTrigger(trigger)) {
+    const metricKey = `settings.alerts.rules.metricNames.${trigger}`
+    const metric = t(metricKey)
+    const threshold = cond.threshold_percent != null && cond.threshold_percent !== '' ? Number(cond.threshold_percent) : 85
+    const durationSec = Math.max(0, Number(cond.duration_seconds) || 0)
+    const durationPart = durationSec > 0
+      ? t('settings.alerts.rules.condResourceDuration', { duration: formatDurationHuman(durationSec, t) })
+      : ''
+    return t('settings.alerts.rules.condResource', { metric, threshold, duration: durationPart })
+  }
+  if (trigger === 'node.offline') {
+    const durationSec = Math.max(0, Number(cond.duration_seconds) || 0)
+    if (durationSec > 0) {
+      return t('settings.alerts.rules.condOfflineGrace', { duration: formatDurationHuman(durationSec, t) })
+    }
+    return t('settings.alerts.rules.condOfflineImmediate')
+  }
+  if (trigger === 'cert.expiring') {
+    const days = Number(cond.days_before_expiry) || 14
+    return t('settings.alerts.rules.condCertDays', { days })
+  }
+  if (trigger === 'traffic.quota_warning') {
+    const threshold = Number(cond.threshold_percent) || 80
+    return t('settings.alerts.rules.condTrafficPercent', { threshold })
+  }
+  return eventLabel(trigger, t)
+}
+
+export function formatRuleScopeSummary(scope, { triggerType = '', t = (key) => key, nodeMap = null, serviceMap = null } = {}) {
+  const mode = String(scope?.mode || 'all').trim().toLowerCase()
+  if (mode === 'nodes') {
+    const ids = Array.isArray(scope?.node_ids) ? scope.node_ids : []
+    if (ids.length === 1 && nodeMap?.get(ids[0])) return nodeMap.get(ids[0])
+    if (ids.length <= 2 && nodeMap) {
+      const names = ids.map((id) => nodeMap.get(id)).filter(Boolean)
+      if (names.length === ids.length && names.length > 0) return names.join(', ')
+    }
+    return t('settings.alerts.rules.scopeSummaryNodes', { count: ids.length })
+  }
+  if (mode === 'services') {
+    const ids = Array.isArray(scope?.service_ids) ? scope.service_ids : []
+    if (ids.length === 1 && serviceMap?.get(Number(ids[0]))) return serviceMap.get(Number(ids[0]))
+    if (ids.length <= 2 && serviceMap) {
+      const names = ids.map((id) => serviceMap.get(Number(id))).filter(Boolean)
+      if (names.length === ids.length && names.length > 0) return names.join(', ')
+    }
+    return t('settings.alerts.rules.scopeSummaryServices', { count: ids.length })
+  }
+  if (mode === 'tags') {
+    const tags = Array.isArray(scope?.tags) ? scope.tags : []
+    return t('settings.alerts.rules.scopeSummaryTags', { tags: tags.join(', ') || '—' })
+  }
+  if (isResourceTrigger(triggerType) || triggerType === 'node.offline' || triggerType.startsWith('traffic.')) {
+    return t('settings.alerts.rules.scopeSummaryAllNodes')
+  }
+  if (triggerType === 'service.backend_unhealthy' || triggerType === 'mcp.service_changed') {
+    return t('settings.alerts.rules.scopeSummaryAllServices')
+  }
+  return t('settings.alerts.rules.scopeSummaryAll')
+}
+
+export function buildRuleNaturalSummary(ruleOrForm, { t = (key) => key, channels = [], nodeMap = null, serviceMap = null } = {}) {
+  const trigger = String(ruleOrForm?.trigger_type || 'service.backend_unhealthy').trim()
+  const cond = ruleOrForm?.condition || {}
+  const scopeText = formatRuleScopeSummary(ruleOrForm?.scope, { triggerType: trigger, t, nodeMap, serviceMap })
+
+  let conditionText = ''
+  if (isResourceTrigger(trigger)) {
+    const metric = t(`settings.alerts.rules.metricNames.${trigger}`)
+    const threshold = cond.threshold_percent != null && cond.threshold_percent !== '' ? Number(cond.threshold_percent) : 85
+    const durationSec = Math.max(0, Number(cond.duration_seconds) || 0)
+    conditionText = durationSec > 0
+      ? t('settings.alerts.rules.naturalConditionResource', { metric, threshold, duration: formatDurationHuman(durationSec, t) })
+      : t('settings.alerts.rules.naturalConditionResourceImmediate', { metric, threshold })
+  } else if (trigger === 'node.offline') {
+    const durationSec = Math.max(0, Number(cond.duration_seconds) || 0)
+    conditionText = durationSec > 0
+      ? t('settings.alerts.rules.naturalConditionOfflineGrace', { duration: formatDurationHuman(durationSec, t) })
+      : t('settings.alerts.rules.naturalConditionOfflineImmediate')
+  } else if (trigger === 'cert.expiring') {
+    conditionText = t('settings.alerts.rules.naturalConditionCert', { days: Number(cond.days_before_expiry) || 14 })
+  } else if (trigger === 'traffic.quota_warning') {
+    conditionText = t('settings.alerts.rules.naturalConditionTraffic', { threshold: Number(cond.threshold_percent) || 80 })
+  } else {
+    conditionText = t('settings.alerts.rules.naturalConditionEvent', { event: eventLabel(trigger, t) })
+  }
+
+  const severity = t(`settings.alerts.severity.${ALERT_RULE_SEVERITIES.includes(ruleOrForm?.severity) ? ruleOrForm.severity : 'warning'}`)
+  const channelMap = new Map((channels || []).map((ch) => [ch.id, ch.name]))
+  const selectedChannels = (ruleOrForm?.channel_ids || [])
+    .map((id) => channelMap.get(id) || id)
+    .filter(Boolean)
+  const channelsText = selectedChannels.length
+    ? selectedChannels.join(', ')
+    : t('settings.alerts.rules.naturalNoChannel')
+
+  const extras = [formatCooldown(ruleOrForm?.cooldown_seconds ?? 300, t)]
+  if (supportsRecoveryTrigger(trigger)) {
+    extras.push(ruleOrForm?.notify_recovery ? t('settings.alerts.rules.naturalRecoveryOn') : t('settings.alerts.rules.naturalRecoveryOff'))
+  }
+  const qh = ruleOrForm?.quiet_hours
+  if (qh?.enabled && isValidHHMM(qh.start) && isValidHHMM(qh.end)) {
+    extras.push(t('settings.alerts.rules.naturalQuiet', { start: qh.start, end: qh.end }))
+  }
+
+  return t('settings.alerts.rules.naturalTemplate', {
+    scope: scopeText,
+    condition: conditionText,
+    severity,
+    channels: channelsText,
+    extras: extras.join(' · ')
+  })
 }

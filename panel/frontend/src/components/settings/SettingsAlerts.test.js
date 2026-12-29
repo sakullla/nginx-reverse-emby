@@ -1,15 +1,33 @@
 // @vitest-environment jsdom
 
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { fetchAlertChannels, fetchAlertDeliveries, retryAlertDelivery } from '../../api/alerts'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { nextTick } from 'vue'
+import {
+  createAlertRule,
+  deleteAlertRule,
+  fetchAlertChannels,
+  fetchAlertDeliveries,
+  fetchAlertRules,
+  retryAlertDelivery,
+  testAlertRule,
+  updateAlertRule
+} from '../../api/alerts'
 import * as clipboard from '../../utils/clipboard'
 import SettingsAlerts from './SettingsAlerts.vue'
+import NotificationsPage from '../../pages/NotificationsPage.vue'
+import { setLocale } from '../../i18n'
 
 vi.mock('../../api/alerts', async importOriginal => ({
   ...await importOriginal(),
   fetchAlertMute: vi.fn().mockResolvedValue(null),
   fetchAlertChannels: vi.fn(),
+  fetchAlertRules: vi.fn(),
+  createAlertRule: vi.fn(),
+  updateAlertRule: vi.fn(),
+  deleteAlertRule: vi.fn(),
+  testAlertRule: vi.fn(),
   fetchAlertDeliveries: vi.fn(),
   retryAlertDelivery: vi.fn()
 }))
@@ -18,10 +36,31 @@ vi.mock('../../api/telegram', () => ({
   fetchTelegramBots: vi.fn().mockResolvedValue({ bots: [] })
 }))
 
+vi.mock('../../api', () => ({
+  fetchAgentOptions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  fetchServicesPage: vi.fn().mockResolvedValue({ items: [], total: 0 })
+}))
+
 let wrapper
+
+beforeEach(() => {
+  setLocale('zh-CN', { persist: false })
+  fetchAlertRules.mockReset().mockResolvedValue([])
+  fetchAlertChannels.mockReset().mockResolvedValue([])
+  fetchAlertDeliveries.mockReset().mockResolvedValue([])
+  createAlertRule.mockReset()
+  updateAlertRule.mockReset()
+  deleteAlertRule.mockReset()
+  testAlertRule.mockReset()
+  retryAlertDelivery.mockReset()
+})
+
 afterEach(() => {
   wrapper?.unmount()
+  wrapper = null
+  document.body.innerHTML = ''
   vi.restoreAllMocks()
+  setLocale('zh-CN', { persist: false })
 })
 
 it('uses names in node history, expanded details, error and copied report without changing retry IDs', async () => {
@@ -170,4 +209,196 @@ it('retries a channel failure outside the filtered history and refreshes its sta
   expect(updated.text()).not.toContain('Retry unavailable')
   expect(updated.find('[data-testid="delivery-detail-retry-btn"]').exists()).toBe(false)
   expect(fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ service_id: '42' }))
+})
+
+it('renders standalone 3-tab Alert Center with KPI summary, rule CRUD, test, and rule-delivery provenance', async () => {
+  const channel = { id: 'ch-1', name: 'Ops Feishu', type: 'webhook', enabled: true }
+  const rule = {
+    id: 'alr_cpu',
+    name: '节点 CPU 持续高负载',
+    enabled: true,
+    trigger_type: 'node.cpu_high',
+    condition: { threshold_percent: 85, duration_seconds: 300, hysteresis_percent: 5 },
+    scope: { mode: 'all' },
+    severity: 'warning',
+    channel_ids: ['ch-1'],
+    cooldown_seconds: 600,
+    notify_recovery: true,
+    quiet_hours: { enabled: true, start: '23:00', end: '07:00' },
+    firing_count: 1,
+    last_triggered_at: '2026-12-23T09:12:00Z'
+  }
+  const delivery = {
+    id: 301,
+    channel_id: 'ch-1',
+    channel_name: 'Ops Feishu',
+    channel_type: 'webhook',
+    rule_id: 'alr_cpu',
+    rule_name: '节点 CPU 持续高负载',
+    event_type: 'node.cpu_high',
+    severity: 'warning',
+    status: 'failed',
+    attempts: 2,
+    title: '节点 CPU 持续超阈值',
+    summary: 'CPU 91%',
+    error_message: 'HTTP 502',
+    created_at: new Date().toISOString()
+  }
+
+  fetchAlertChannels.mockResolvedValue([channel])
+  fetchAlertRules.mockResolvedValue([rule])
+  fetchAlertDeliveries.mockResolvedValue([delivery])
+  updateAlertRule.mockResolvedValue({ ...rule, enabled: false })
+  testAlertRule.mockResolvedValue({
+    rule_id: 'alr_cpu',
+    rule_name: rule.name,
+    deliveries: [{ id: 302, status: 'sent', channel_id: 'ch-1', rule_id: 'alr_cpu', rule_name: rule.name }]
+  })
+
+  wrapper = mount(SettingsAlerts, {
+    props: { embedded: false },
+    global: { stubs: { teleport: true } }
+  })
+  await flushPromises()
+
+  // Standalone defaults to rules tab with 3 tabs and KPI summary strip
+  expect(wrapper.findAll('[data-testid="alerts-view-switcher"] button')).toHaveLength(3)
+  expect(wrapper.find('[data-testid="alert-summary-strip"]').exists()).toBe(true)
+  expect(wrapper.get('[data-testid="alert-summary-firing"]').text()).toContain('1')
+  expect(wrapper.find('[data-testid="alert-rules-section"]').exists()).toBe(true)
+  expect(wrapper.get('[data-testid="alert-create-btn"]').attributes('data-action')).toBe('create-rule')
+
+  // Rule card renders condition, quiet hours badge, and channel chip
+  const card = wrapper.get('[data-testid="alert-rule-card"]')
+  expect(card.text()).toContain('节点 CPU 持续高负载')
+  expect(card.text()).toContain('85%')
+  expect(card.text()).toContain('Ops Feishu')
+  expect(card.find('[data-testid="rule-quiet-badge"]').exists()).toBe(true)
+
+  // Test rule sends dry-run and shows feedback
+  await card.get('[data-testid="rule-test-btn"]').trigger('click')
+  await flushPromises()
+  expect(testAlertRule).toHaveBeenCalledWith('alr_cpu')
+  expect(wrapper.get('[data-testid="alert-feedback"]').text()).toContain('节点 CPU 持续高负载')
+
+  // Toggle rule enabled state inline
+  await card.get('[data-testid="rule-toggle-switch"] button[role="switch"]').trigger('click')
+  await flushPromises()
+  expect(updateAlertRule).toHaveBeenCalledWith('alr_cpu', expect.objectContaining({ enabled: false }))
+
+  // Drill into failed deliveries via KPI card -> rule tag visible & detail drawer links directly to rule editor
+  await wrapper.get('[data-testid="alert-summary-failed"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+  expect(wrapper.get('[data-testid="delivery-rule-tag"]').text()).toContain('节点 CPU 持续高负载')
+
+  await wrapper.get('[data-testid="alert-delivery-row"]').trigger('click')
+  const detail = wrapper.get('[data-testid="delivery-detail-drawer"]')
+  expect(detail.get('[data-testid="delivery-detail-rule"]').text()).toContain('节点 CPU 持续高负载')
+  await detail.get('[data-testid="delivery-edit-rule-btn"]').trigger('click')
+  await nextTick()
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(true)
+})
+
+it('handles NotificationsPage deep links for ?view=rules&create=1, ?view=rules&rule_id=, and ?view=deliveries&rule_id=', async () => {
+  const channel = { id: 'ch-1', name: 'Ops Feishu', type: 'webhook', enabled: true }
+  const rule = {
+    id: 'alr_1',
+    name: '节点离线超 2 分钟',
+    enabled: true,
+    trigger_type: 'node.offline',
+    condition: { duration_seconds: 120 },
+    scope: { mode: 'all' },
+    severity: 'critical',
+    channel_ids: ['ch-1'],
+    cooldown_seconds: 300,
+    notify_recovery: true,
+    quiet_hours: { enabled: false }
+  }
+  fetchAlertChannels.mockResolvedValue([channel])
+  fetchAlertRules.mockResolvedValue([rule])
+  fetchAlertDeliveries.mockResolvedValue([])
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/notifications', name: 'notifications', component: NotificationsPage }
+    ]
+  })
+  await router.push('/notifications?view=rules&create=1')
+  await router.isReady()
+
+  wrapper = mount(NotificationsPage, {
+    global: { plugins: [router], stubs: { teleport: true } }
+  })
+  await flushPromises()
+  await nextTick()
+
+  // create=1 auto-opens rule drawer and cleans up query param
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(true)
+  expect(router.currentRoute.value.query.create).toBeUndefined()
+
+  wrapper.unmount()
+
+  // rule_id on view=rules opens edit drawer for matching rule
+  await router.push('/notifications?view=rules&rule_id=alr_1')
+  wrapper = mount(NotificationsPage, {
+    global: { plugins: [router], stubs: { teleport: true } }
+  })
+  await flushPromises()
+  await nextTick()
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(true)
+  expect(wrapper.get('[data-testid="rule-name-input"] input').element.value).toBe('节点离线超 2 分钟')
+
+  wrapper.unmount()
+
+  // rule_id on view=deliveries filters deliveries by rule_id
+  await router.push('/notifications?view=deliveries&rule_id=alr_1')
+  wrapper = mount(NotificationsPage, {
+    global: { plugins: [router], stubs: { teleport: true } }
+  })
+  await flushPromises()
+  expect(fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ rule_id: 'alr_1' }))
+})
+
+it('creates a rule from empty onboarding template and deletes a rule with confirmation', async () => {
+  fetchAlertChannels.mockResolvedValue([{ id: 'ch-1', name: 'Ops', type: 'webhook', enabled: true }])
+  fetchAlertRules.mockResolvedValueOnce([]).mockResolvedValueOnce([
+    {
+      id: 'alr_new',
+      name: '证书提前 14 天预警',
+      enabled: true,
+      trigger_type: 'cert.expiring',
+      condition: { days_before_expiry: 14 },
+      scope: { mode: 'all' },
+      severity: 'warning',
+      channel_ids: ['ch-1'],
+      cooldown_seconds: 86400,
+      notify_recovery: false,
+      quiet_hours: { enabled: false }
+    }
+  ]).mockResolvedValueOnce([])
+  createAlertRule.mockResolvedValue({ id: 'alr_new', name: '证书提前 14 天预警' })
+  deleteAlertRule.mockResolvedValue(undefined)
+
+  wrapper = mount(SettingsAlerts, {
+    props: { embedded: false },
+    global: { stubs: { teleport: true } }
+  })
+  await flushPromises()
+
+  expect(wrapper.find('[data-testid="alert-rules-empty"]').exists()).toBe(true)
+  expect(wrapper.findAll('[data-testid="rule-empty-template"]')).toHaveLength(5)
+  await wrapper.get('[data-testid="rule-empty-template"][data-template-id="certExpiring"]').trigger('click')
+  await nextTick()
+
+  expect(wrapper.find('[data-testid="alert-rule-drawer"]').exists()).toBe(true)
+  await wrapper.get('form#alert-rule-form').trigger('submit')
+  await flushPromises()
+  expect(createAlertRule).toHaveBeenCalledWith(expect.objectContaining({
+    trigger_type: 'cert.expiring',
+    condition: { days_before_expiry: 14 },
+    channel_ids: ['ch-1']
+  }))
+  expect(wrapper.find('[data-testid="alert-rule-card"]').exists()).toBe(true)
 })

@@ -27,6 +27,25 @@
       </section>
 
       <dl class="delivery-fields">
+        <template v-if="delivery.rule_id || delivery.rule_name">
+          <dt>{{ t('settings.alerts.detailRule') }}</dt>
+          <dd class="delivery-channel" data-testid="delivery-detail-rule">
+            <button
+              v-if="linkedRule"
+              type="button"
+              data-testid="delivery-edit-rule-btn"
+              :aria-label="t('settings.alerts.rules.editNamed', { name: linkedRule.name })"
+              :disabled="retrying"
+              @click="$emit('edit-rule', linkedRule)"
+            >
+              {{ linkedRule.name }}
+              <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+            </button>
+            <span v-else>
+              {{ t('settings.alerts.detailRuleDeleted', { name: delivery.rule_name || delivery.rule_id }) }}
+            </span>
+          </dd>
+        </template>
         <dt>{{ t('settings.alerts.detailChannel') }}</dt>
         <dd class="delivery-channel">
           <button
@@ -167,12 +186,13 @@ import { useI18n } from '../../i18n'
 const props = defineProps({
   delivery: { type: Object, default: null },
   channels: { type: Array, default: () => [] },
+  rules: { type: Array, default: () => [] },
   retrying: Boolean,
   busy: Boolean,
   retryError: { type: String, default: '' }
 })
 
-const emit = defineEmits(['close', 'retry', 'edit-channel'])
+const emit = defineEmits(['close', 'retry', 'edit-channel', 'edit-rule'])
 
 const { locale, t } = useI18n()
 const injectedRouter = inject(routerKey, null)
@@ -181,6 +201,11 @@ const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'f
 const linkedChannel = computed(() => {
   if (!props.delivery?.channel_id) return null
   return props.channels.find((ch) => ch.id === props.delivery.channel_id) || null
+})
+
+const linkedRule = computed(() => {
+  if (!props.delivery?.rule_id) return null
+  return props.rules.find((r) => r.id === props.delivery.rule_id) || null
 })
 
 const severityLabel = computed(() => {
@@ -215,6 +240,8 @@ const detailText = computed(() => {
     channel_id: item.channel_id,
     channel_name: item.channel_name,
     channel_type: item.channel_type,
+    ...(item.rule_id ? { rule_id: item.rule_id } : {}),
+    ...(item.rule_name ? { rule_name: item.rule_name } : {}),
     title: title.value,
     summary: summary.value,
     attempts: item.attempts,

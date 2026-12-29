@@ -130,18 +130,16 @@ function handleAction(item) {
   grid-template-areas: "main health toggle menu";
   align-items: center;
   gap: var(--space-3);
-  min-height: 3.25rem;
-  padding: var(--space-2) 0;
+  min-height: 3.5rem;
+  padding: var(--space-2-5) var(--space-4);
   font-size: var(--text-sm);
   min-width: 0;
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .alert-channel-card + .alert-channel-card { border-top: 1px solid var(--color-border-subtle); }
-/* The fill bleeds past both ends so it never touches the text. */
 .alert-channel-card:hover {
   background: var(--color-bg-subtle);
-  box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
 }
 
 .channel-main, .channel-health {
@@ -212,7 +210,7 @@ function handleAction(item) {
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas: "main toggle menu" "health toggle menu";
     gap: 0 var(--space-1);
-    padding: var(--space-3) 0;
+    padding: var(--space-3) var(--space-3-5);
   }
 
   .channel-main { gap: var(--space-2); align-items: start; }

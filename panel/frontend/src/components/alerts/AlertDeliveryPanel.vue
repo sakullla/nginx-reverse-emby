@@ -51,6 +51,17 @@
             @update:model-value="$emit('update:serviceFilter', $event)"
           />
         </div>
+        <div v-if="ruleFilterOptions.length > 1 || ruleFilter" class="delivery-filter">
+          <span>{{ t('settings.alerts.filterRuleAria') }}</span>
+          <BaseSelect
+            :model-value="ruleFilter"
+            :options="ruleFilterOptions"
+            :aria-label="t('settings.alerts.filterRuleAria')"
+            :teleport="false"
+            data-testid="delivery-rule-filter"
+            @update:model-value="$emit('update:ruleFilter', $event)"
+          />
+        </div>
         <div class="delivery-filter">
           <span>{{ t('settings.alerts.filterChannelAria') }}</span>
           <BaseSelect
@@ -142,6 +153,10 @@
               {{ t('settings.alerts.affectedServicesMore', { count: item.affected_services.length - 3 }) }}
             </span>
           </div>
+          <span v-if="item.rule_name || item.rule_id" class="delivery-rule-tag" data-testid="delivery-rule-tag">
+            <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
+            <span>{{ item.rule_name || item.rule_id }}</span>
+          </span>
         </div>
         <div class="delivery-meta">
           <span :title="item.channel_name || item.channel_id">{{ item.channel_name || item.channel_id }}</span>
@@ -216,9 +231,11 @@ const props = defineProps({
   timeRange: { type: String, default: '' },
   statusFilter: { type: String, default: '' },
   channelFilter: { type: String, default: '' },
+  ruleFilter: { type: String, default: '' },
   eventFilter: { type: String, default: '' },
   serviceFilter: { type: String, default: '' },
   channelFilterOptions: { type: Array, default: () => [] },
+  ruleFilterOptions: { type: Array, default: () => [] },
   eventFilterOptions: { type: Array, default: () => [] },
   serviceFilterOptions: { type: Array, default: () => [] },
   hasActiveFilter: { type: Boolean, default: false },
@@ -241,6 +258,7 @@ const emit = defineEmits([
   'update:timeRange',
   'update:statusFilter',
   'update:channelFilter',
+  'update:ruleFilter',
   'update:eventFilter',
   'update:serviceFilter'
 ])
@@ -326,6 +344,10 @@ const activeFilterChips = computed(() => {
     const opt = props.channelFilterOptions.find((item) => item.value === props.channelFilter)
     chips.push({ key: 'channel', label: t('settings.alerts.filterChipChannel', { value: opt?.label || props.channelFilter }) })
   }
+  if (props.ruleFilter) {
+    const opt = props.ruleFilterOptions.find((item) => item.value === props.ruleFilter)
+    chips.push({ key: 'rule', label: t('settings.alerts.filterChipRule', { value: opt?.label || props.ruleFilter }) })
+  }
   if (props.eventFilter) {
     chips.push({ key: 'event', label: t('settings.alerts.filterChipEvent', { value: eventLabel(props.eventFilter, t) }) })
   }
@@ -398,10 +420,14 @@ function changePage(page) {
 }
 
 .delivery-empty {
-  padding: var(--space-6) var(--space-4);
+  padding: var(--space-7) var(--space-4);
   display: grid;
   justify-items: center;
   gap: var(--space-2);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface), var(--surface-highlight);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   text-align: center;
@@ -414,6 +440,11 @@ function changePage(page) {
   padding: 0;
   list-style: none;
   min-width: 0;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface), var(--surface-highlight);
+  overflow: hidden;
 }
 
 .alert-delivery-row {
@@ -423,7 +454,7 @@ function changePage(page) {
   grid-template-areas: "main meta state retry";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3) 0;
+  padding: var(--space-3) var(--space-4);
   min-height: 3.5rem;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -433,10 +464,24 @@ function changePage(page) {
 }
 
 .alert-delivery-row + .alert-delivery-row { border-top: 1px solid var(--color-border-subtle); }
-/* The fill bleeds past both ends so it never touches the text. */
 .alert-delivery-row:hover {
   background: var(--color-bg-subtle);
-  box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
+}
+.delivery-rule-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .delivery-state { grid-area: state; justify-self: end; color: var(--color-text-secondary); font-size: var(--text-xs); }
 .delivery-state[data-tone="danger"] { color: var(--color-danger-text); font-weight: var(--font-semibold); }
@@ -507,7 +552,7 @@ function changePage(page) {
     grid-template-areas: "main state" "meta retry";
     align-items: start;
     gap: var(--space-1-5) var(--space-2);
-    padding: var(--space-3) 0;
+    padding: var(--space-3) var(--space-3-5);
   }
   .delivery-state { line-height: 1.75; }
   .delivery-meta { font-size: var(--text-xs); gap: 2px; align-self: center; }

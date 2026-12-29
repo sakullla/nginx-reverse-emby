@@ -6,7 +6,7 @@ import NotificationsPage from '../../pages/NotificationsPage.vue'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 
-async function mountNotificationsAt(path = '/notifications') {
+async function mountNotificationsAt(path = '/notifications?view=deliveries') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -36,6 +36,7 @@ vi.mock('../../api/alerts', async (importOriginal) => {
   const orig = await importOriginal()
   return {
     ...orig,
+    fetchAlertRules: vi.fn(async () => []),
     fetchAlertChannels: mocks.fetchAlertChannels,
     fetchAlertDeliveries: mocks.fetchAlertDeliveries,
     createAlertChannel: vi.fn(async () => ({})),
@@ -106,7 +107,7 @@ afterEach(() => {
 
 describe('NotificationsPage affected services & troubleshooting', () => {
   it('displays affected service chips on delivery rows, supports service detail drawer + troubleshooting callout', async () => {
-    const { wrapper } = await mountNotificationsAt('/notifications')
+    const { wrapper } = await mountNotificationsAt('/notifications?view=deliveries')
     activeWrapper = wrapper
 
     const rows = activeWrapper.findAll('[data-testid="alert-delivery-row"]')
@@ -162,7 +163,7 @@ describe('NotificationsPage affected services & troubleshooting', () => {
       }
     ])
 
-    const { wrapper } = await mountNotificationsAt('/notifications')
+    const { wrapper } = await mountNotificationsAt('/notifications?view=deliveries')
     activeWrapper = wrapper
 
     expect(collectLeakedChinese(activeWrapper.element)).toEqual([])

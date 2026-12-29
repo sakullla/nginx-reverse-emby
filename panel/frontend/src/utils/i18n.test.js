@@ -284,6 +284,26 @@ vi.mock('../api/alerts', async (importOriginal) => {
   const orig = await importOriginal()
   return {
     ...orig,
+    fetchAlertRules: vi.fn(async () => [
+      {
+        id: 'alr-1',
+        name: 'Core CPU High',
+        enabled: true,
+        trigger_type: 'node.cpu_high',
+        condition: { threshold_percent: 85, duration_seconds: 300, hysteresis_percent: 5 },
+        scope: { mode: 'all' },
+        severity: 'warning',
+        channel_ids: ['ch-1'],
+        cooldown_seconds: 600,
+        notify_recovery: true,
+        quiet_hours: { enabled: false },
+        firing_count: 0
+      }
+    ]),
+    createAlertRule: vi.fn(async () => ({})),
+    updateAlertRule: vi.fn(async () => ({})),
+    deleteAlertRule: vi.fn(async () => undefined),
+    testAlertRule: vi.fn(async () => ({ rule_id: 'alr-1', rule_name: 'Core CPU High', deliveries: [] })),
     fetchAlertChannels: mocks.fetchAlertChannels,
     fetchAlertDeliveries: mocks.fetchAlertDeliveries,
     createAlertChannel: vi.fn(async () => ({})),
@@ -748,17 +768,13 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     const notifications = trackMount(NotificationsPage)
     await flushPromises()
     await nextTick()
-    expect(notifications.text()).toContain('Notification Center')
-    expect(notifications.get('[role="tab"][aria-selected="true"]').text()).toBe('Deliveries')
-    await notifications.get('[data-testid="list-more-trigger"]').trigger('click')
-    await nextTick()
-    expect(document.body.querySelector('[data-testid="list-more-item-clear"]').textContent).toContain('Clear History')
+    expect(notifications.text()).toContain('Alert Center')
+    expect(notifications.get('[role="tab"][aria-selected="true"]').text()).toBe('Alert Rules')
     expect(collectLeakedChinese(notifications.element)).toEqual([])
-    expect(collectLeakedChinese(document.body)).toEqual([])
 
     await notifications.get('[data-testid="alert-create-btn"]').trigger('click')
     await nextTick()
-    expect(document.body.textContent).toContain('Delivery rules')
+    expect(document.body.textContent).toContain('Live Rule Summary')
     expect(collectLeakedChinese(document.body)).toEqual([])
     notifications.unmount()
 
@@ -767,6 +783,10 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await nextTick()
     expect(alerts.text()).toContain('Alert Notifications')
     expect(alerts.get('[role="tab"][aria-selected="true"]').text()).toBe('Channels')
+    await alerts.get('[data-testid="alert-create-btn"]').trigger('click')
+    await nextTick()
+    expect(document.body.textContent).toContain('Delivery rules')
+    expect(collectLeakedChinese(document.body)).toEqual([])
     await alerts.get('[role="tab"][data-value="deliveries"]').trigger('click')
     await flushPromises()
     expect(collectLeakedChinese(alerts.element)).toEqual([])

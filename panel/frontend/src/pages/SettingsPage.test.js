@@ -28,6 +28,11 @@ vi.mock('../api/alerts', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
+    fetchAlertRules: vi.fn().mockResolvedValue([]),
+    createAlertRule: vi.fn(),
+    updateAlertRule: vi.fn(),
+    deleteAlertRule: vi.fn(),
+    testAlertRule: vi.fn(),
     fetchAlertChannels: vi.fn(),
     createAlertChannel: vi.fn(),
     updateAlertChannel: vi.fn(),
@@ -386,7 +391,7 @@ describe('SettingsPage', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="notifications-page"]').exists()).toBe(true)
-    expect(wrapper.find('h1').text()).toBe('通知中心')
+    expect(wrapper.find('h1').text()).toBe('告警中心')
   })
 
   it('auto-focuses delivery history view when NotificationsPage opens with ?service_id= query', async () => {
@@ -1320,11 +1325,15 @@ describe('SettingsPage', () => {
     }
   })
 
-  it('shows channel setup for first use, preserving explicit history and service links', async () => {
+  it('shows rule templates and channel setup for first use, preserving explicit history and service links', async () => {
+    alertsApi.fetchAlertRules.mockResolvedValue([])
     alertsApi.fetchAlertChannels.mockResolvedValue([])
     alertsApi.fetchAlertDeliveries.mockResolvedValue([])
     const wrapper = mount(SettingsAlerts, { props: { embedded: false }, global: { stubs: alertsStubs } })
     await flushPromises()
+    expect(wrapper.findAll('[data-testid="rule-empty-template"]')).toHaveLength(5)
+    expect(wrapper.find('[data-testid="rules-no-channel-callout"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
     expect(wrapper.get('[data-testid="alert-empty-starter"]').exists()).toBe(true)
     await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
     expect(wrapper.find('[data-testid="deliveries-empty"]').exists()).toBe(true)
@@ -1378,7 +1387,7 @@ describe('SettingsPage', () => {
     expect(wrapper.find('[data-testid="alerts-error"]').exists()).toBe(false)
     expect(alertsApi.fetchAlertChannels).toHaveBeenCalledTimes(2)
 
-    expect(wrapper.findAll('[data-testid="alerts-view-switcher"] button')).toHaveLength(2)
+    expect(wrapper.findAll('[data-testid="alerts-view-switcher"] button')).toHaveLength(3)
     await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query.view).toBe('channels')
@@ -1399,11 +1408,11 @@ describe('SettingsPage', () => {
 
     await router.push('/notifications?view=all')
     await flushPromises()
-    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-rules-section"]').exists()).toBe(true)
     await router.push('/notifications')
     await flushPromises()
     expect(wrapper.find('[data-testid="alert-channels-section"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="alert-deliveries-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-rules-section"]').exists()).toBe(true)
     expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(2)
   })
 

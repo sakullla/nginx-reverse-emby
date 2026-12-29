@@ -18,6 +18,7 @@ export const WEBHOOK_PRESETS = [
   'ntfy'
 ]
 
+// Legacy channel-level event subscriptions (kept aligned with backend validAlertEventTypes).
 export const ALERT_EVENT_TYPES = [
   { id: 'service.backend_unhealthy', label: '服务后端异常' },
   { id: 'service.backend_recovered', label: '服务后端恢复' },
@@ -33,6 +34,84 @@ export const ALERT_EVENT_TYPES = [
   { id: 'mcp.client_revoked', label: 'MCP 客户端撤销' },
   { id: 'mcp.client_rotated', label: 'MCP 客户端密钥轮换' }
 ]
+
+// Configurable alert rule trigger types (mirrors backend validAlertRuleTriggerTypes).
+export const ALERT_RULE_TRIGGER_TYPES = [
+  { id: 'node.cpu_high', category: 'resource', label: '节点 CPU 使用率过高' },
+  { id: 'node.memory_high', category: 'resource', label: '节点内存使用率过高' },
+  { id: 'node.disk_high', category: 'resource', label: '节点磁盘使用率过高' },
+  { id: 'service.backend_unhealthy', category: 'event', label: '服务后端异常' },
+  { id: 'node.offline', category: 'event', label: '节点离线' },
+  { id: 'cert.expiring', category: 'event', label: '证书临期预警' },
+  { id: 'cert.renewal_failed', category: 'event', label: '证书签发/续签失败' },
+  { id: 'traffic.quota_warning', category: 'event', label: '流量配额预警' },
+  { id: 'traffic.quota_blocked', category: 'event', label: '流量超额阻断' },
+  { id: 'pki.alert', category: 'event', label: '内部 PKI 异常' },
+  { id: 'mcp.service_changed', category: 'event', label: 'MCP 服务写变更' },
+  { id: 'mcp.client_revoked', category: 'event', label: 'MCP 客户端撤销' },
+  { id: 'mcp.client_rotated', category: 'event', label: 'MCP 客户端密钥轮换' }
+]
+
+// Full delivery event catalog including resource threshold & recovery events.
+export const ALERT_DELIVERY_EVENT_TYPES = [
+  ...ALERT_EVENT_TYPES,
+  { id: 'node.cpu_high', label: '节点 CPU 使用率过高' },
+  { id: 'node.cpu_recovered', label: '节点 CPU 使用率恢复' },
+  { id: 'node.memory_high', label: '节点内存使用率过高' },
+  { id: 'node.memory_recovered', label: '节点内存使用率恢复' },
+  { id: 'node.disk_high', label: '节点磁盘使用率过高' },
+  { id: 'node.disk_recovered', label: '节点磁盘使用率恢复' }
+]
+
+export const ALERT_RULE_SEVERITIES = ['info', 'warning', 'critical']
+export const ALERT_RULE_SCOPE_MODES = ['all', 'nodes', 'services', 'tags']
+
+async function devAlertMock() {
+  if (import.meta.env.DEV && !import.meta.env.VITEST) {
+    if (typeof window !== 'undefined' && window.__NRE_DISABLE_DEV_ALERT_MOCKS__) return null
+    return import('./devMocks/areas/alerts.js')
+  }
+  return null
+}
+
+export function normalizeAlertRule(raw) {
+  if (!raw || typeof raw !== 'object') return raw
+  const scope = raw.scope && typeof raw.scope === 'object' ? raw.scope : { mode: 'all' }
+  const mode = String(scope.mode || 'all').trim().toLowerCase() || 'all'
+  const quiet = raw.quiet_hours && typeof raw.quiet_hours === 'object' ? raw.quiet_hours : {}
+  const condition = raw.condition && typeof raw.condition === 'object' ? raw.condition : {}
+  return {
+    id: String(raw.id || ''),
+    name: String(raw.name || ''),
+    description: String(raw.description || ''),
+    enabled: raw.enabled !== false,
+    trigger_type: String(raw.trigger_type || ''),
+    condition: { ...condition },
+    scope: {
+      mode,
+      ...(Array.isArray(scope.node_ids) ? { node_ids: [...scope.node_ids] } : {}),
+      ...(Array.isArray(scope.service_ids) ? { service_ids: [...scope.service_ids] } : {}),
+      ...(Array.isArray(scope.tags) ? { tags: [...scope.tags] } : {})
+    },
+    severity: ALERT_RULE_SEVERITIES.includes(String(raw.severity || '').toLowerCase())
+      ? String(raw.severity).toLowerCase()
+      : 'warning',
+    channel_ids: Array.isArray(raw.channel_ids) ? raw.channel_ids.map(String).filter(Boolean) : [],
+    cooldown_seconds: Number.isFinite(Number(raw.cooldown_seconds)) ? Math.max(0, Number(raw.cooldown_seconds)) : 300,
+    notify_recovery: raw.notify_recovery !== false,
+    quiet_hours: {
+      enabled: Boolean(quiet.enabled),
+      start: String(quiet.start || ''),
+      end: String(quiet.end || ''),
+      timezone: String(quiet.timezone || ''),
+      days: Array.isArray(quiet.days) ? quiet.days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : []
+    },
+    firing_count: Math.max(0, Number(raw.firing_count || 0)),
+    last_triggered_at: String(raw.last_triggered_at || ''),
+    created_at: String(raw.created_at || ''),
+    updated_at: String(raw.updated_at || '')
+  }
+}
 
 export function normalizeAlertMute(raw) {
   if (!raw || typeof raw !== 'object') {
@@ -98,25 +177,35 @@ export function extractDeliveriesPage(result, fallbackPage = 1, fallbackPageSize
 }
 
 export async function fetchAlertChannels() {
+  const dev = await devAlertMock()
+  if (dev) return dev.fetchAlertChannels()
   const res = await api.get('/alerts/channels')
   return Array.isArray(res.data?.channels) ? res.data.channels : []
 }
 
 export async function createAlertChannel(payload) {
+  const dev = await devAlertMock()
+  if (dev) return dev.createAlertChannel(payload)
   const res = await api.post('/alerts/channels', payload)
   return res.data?.channel
 }
 
 export async function updateAlertChannel(id, payload) {
+  const dev = await devAlertMock()
+  if (dev) return dev.updateAlertChannel(id, payload)
   const res = await api.put(`/alerts/channels/${encodeURIComponent(id)}`, payload)
   return res.data?.channel
 }
 
 export async function deleteAlertChannel(id) {
+  const dev = await devAlertMock()
+  if (dev) return dev.deleteAlertChannel(id)
   await api.delete(`/alerts/channels/${encodeURIComponent(id)}`)
 }
 
 export async function testAlertChannel(id) {
+  const dev = await devAlertMock()
+  if (dev) return dev.testAlertChannel(id)
   const res = await api.post(`/alerts/channels/${encodeURIComponent(id)}/test`, null, {
     timeout: 15000
   })
@@ -124,23 +213,83 @@ export async function testAlertChannel(id) {
 }
 
 export async function testAlertChannelDraft(payload) {
+  const dev = await devAlertMock()
+  if (dev) return dev.testAlertChannelDraft(payload)
   const res = await api.post('/alerts/channels/test', payload, {
     timeout: 15000
   })
   return res.data?.delivery ? normalizeAlertDelivery(res.data.delivery) : res.data?.delivery
 }
 
+export async function fetchAlertRules() {
+  const dev = await devAlertMock()
+  if (dev) {
+    const list = await dev.fetchAlertRules()
+    return Array.isArray(list) ? list.map(normalizeAlertRule) : []
+  }
+  const res = await api.get('/alerts/rules')
+  return Array.isArray(res.data?.rules) ? res.data.rules.map(normalizeAlertRule) : []
+}
+
+export async function fetchAlertRule(id) {
+  const dev = await devAlertMock()
+  if (dev) return normalizeAlertRule(await dev.fetchAlertRule(id))
+  const res = await api.get(`/alerts/rules/${encodeURIComponent(id)}`)
+  return res.data?.rule ? normalizeAlertRule(res.data.rule) : res.data?.rule
+}
+
+export async function createAlertRule(payload) {
+  const dev = await devAlertMock()
+  if (dev) return normalizeAlertRule(await dev.createAlertRule(payload))
+  const res = await api.post('/alerts/rules', payload)
+  return res.data?.rule ? normalizeAlertRule(res.data.rule) : res.data?.rule
+}
+
+export async function updateAlertRule(id, payload) {
+  const dev = await devAlertMock()
+  if (dev) return normalizeAlertRule(await dev.updateAlertRule(id, payload))
+  const res = await api.put(`/alerts/rules/${encodeURIComponent(id)}`, payload)
+  return res.data?.rule ? normalizeAlertRule(res.data.rule) : res.data?.rule
+}
+
+export async function deleteAlertRule(id) {
+  const dev = await devAlertMock()
+  if (dev) return dev.deleteAlertRule(id)
+  await api.delete(`/alerts/rules/${encodeURIComponent(id)}`)
+}
+
+export async function testAlertRule(id) {
+  const dev = await devAlertMock()
+  if (dev) return dev.testAlertRule(id)
+  const res = await api.post(`/alerts/rules/${encodeURIComponent(id)}/test`, null, {
+    timeout: 15000
+  })
+  return {
+    rule_id: String(res.data?.rule_id || id),
+    rule_name: String(res.data?.rule_name || ''),
+    deliveries: Array.isArray(res.data?.deliveries)
+      ? res.data.deliveries.map(normalizeAlertDelivery)
+      : []
+  }
+}
+
 export async function fetchAlertMute() {
+  const dev = await devAlertMock()
+  if (dev) return normalizeAlertMute(await dev.fetchAlertMute())
   const res = await api.get('/alerts/mute')
   return normalizeAlertMute(res.data?.mute)
 }
 
 export async function updateAlertMute(payload) {
+  const dev = await devAlertMock()
+  if (dev) return normalizeAlertMute(await dev.updateAlertMute(payload))
   const res = await api.put('/alerts/mute', payload)
   return normalizeAlertMute(res.data?.mute)
 }
 
 export async function clearAlertMute() {
+  const dev = await devAlertMock()
+  if (dev) return normalizeAlertMute(await dev.clearAlertMute())
   const res = await api.delete('/alerts/mute')
   return normalizeAlertMute(res.data?.mute)
 }
@@ -148,6 +297,7 @@ export async function clearAlertMute() {
 function buildDeliveryQuery(params = {}) {
   const query = {}
   if (params.channel_id) query.channel_id = params.channel_id
+  if (params.rule_id) query.rule_id = params.rule_id
   if (params.event_type) query.event_type = params.event_type
   if (params.status) query.status = params.status
   if (params.q && String(params.q).trim()) query.q = String(params.q).trim()
@@ -164,6 +314,8 @@ function buildDeliveryQuery(params = {}) {
 
 export async function fetchAlertDeliveries(params = {}) {
   const query = buildDeliveryQuery(params)
+  const dev = await devAlertMock()
+  if (dev) return dev.fetchAlertDeliveries(query)
   const res = await api.get('/alerts/deliveries', { params: query })
   // Node, traffic and certificate events carry affected_services.
   const list = Array.isArray(res.data?.deliveries)
@@ -193,6 +345,8 @@ export async function fetchAlertDeliveriesPage(params = {}) {
 }
 
 export async function retryAlertDelivery(id) {
+  const dev = await devAlertMock()
+  if (dev) return dev.retryAlertDelivery(id)
   const res = await api.post(`/alerts/deliveries/${encodeURIComponent(id)}/retry`, null, {
     timeout: 15000
   })
@@ -200,6 +354,8 @@ export async function retryAlertDelivery(id) {
 }
 
 export async function clearAlertDeliveries() {
+  const dev = await devAlertMock()
+  if (dev) return dev.clearAlertDeliveries()
   const res = await api.delete('/alerts/deliveries')
   return {
     ok: Boolean(res.data?.ok),

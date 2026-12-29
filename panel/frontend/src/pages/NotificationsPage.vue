@@ -5,8 +5,12 @@
       :embedded="false"
       :initial-service-id="initialServiceId"
       :initial-view="initialView"
+      :initial-rule-id="initialRuleId"
+      :initial-create-rule="initialCreateRule"
       @update:service-filter="handleServiceFilterChange"
+      @update:rule-filter="handleRuleFilterChange"
       @update:view="handleViewChange"
+      @consume:create="handleConsumeCreate"
     />
   </div>
 </template>
@@ -27,6 +31,11 @@ function normalizeQueryString(raw) {
 
 const initialServiceId = computed(() => normalizeQueryString(route?.query?.service_id))
 const initialView = computed(() => normalizeQueryString(route?.query?.view))
+const initialRuleId = computed(() => normalizeQueryString(route?.query?.rule_id))
+const initialCreateRule = computed(() => {
+  const raw = normalizeQueryString(route?.query?.create).toLowerCase()
+  return raw === '1' || raw === 'true'
+})
 
 function handleServiceFilterChange(nextServiceId) {
   if (!router || typeof router.replace !== 'function' || !route) return
@@ -39,11 +48,32 @@ function handleServiceFilterChange(nextServiceId) {
   router.replace({ query: nextQuery }).catch(() => {})
 }
 
+function handleRuleFilterChange(nextRuleId) {
+  if (!router || typeof router.replace !== 'function' || !route) return
+  const current = normalizeQueryString(route.query?.rule_id)
+  const next = normalizeQueryString(nextRuleId)
+  if (current === next) return
+  const nextQuery = { ...(route.query || {}) }
+  if (next) nextQuery.rule_id = next
+  else delete nextQuery.rule_id
+  router.replace({ query: nextQuery }).catch(() => {})
+}
+
 function handleViewChange(nextView) {
   if (!router || typeof router.push !== 'function' || !route) return
   const current = normalizeQueryString(route.query?.view)
   if (current === nextView) return
-  router.push({ query: { ...route.query, view: nextView } }).catch(() => {})
+  const nextQuery = { ...(route.query || {}), view: nextView }
+  delete nextQuery.create
+  router.push({ query: nextQuery }).catch(() => {})
+}
+
+function handleConsumeCreate() {
+  if (!router || typeof router.replace !== 'function' || !route) return
+  if (!route.query?.create) return
+  const nextQuery = { ...(route.query || {}) }
+  delete nextQuery.create
+  router.replace({ query: nextQuery }).catch(() => {})
 }
 </script>
 
