@@ -215,14 +215,14 @@ function rowValidityText(row = {}) {
 
 .identity-catalog {
   container: identities / inline-size;
-  --cols: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr) 2.25rem;
+  --cols: minmax(12rem, 1.4fr) minmax(9rem, 1fr) minmax(11rem, 1.3fr) 2.25rem;
 }
 
 .identity-catalog__head,
 .identity-catalog :deep(.resource-row) {
   display: grid;
   grid-template-columns: var(--cols);
-  gap: var(--space-3);
+  gap: var(--space-4);
   align-items: center;
 }
 
@@ -235,8 +235,8 @@ function rowValidityText(row = {}) {
 .identity-catalog :deep(.resource-row__meta) { display: contents; }
 .identity-catalog :deep(.resource-row__status) { grid-area: state; justify-content: start; }
 .identity-catalog :deep(.resource-row__actions) { grid-area: actions; }
-.identity-name { overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-semibold); }
-.identity-purpose { grid-area: purpose; overflow-wrap: anywhere; }
+.identity-name { overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-semibold); letter-spacing: -0.01em; }
+.identity-purpose { grid-area: purpose; color: var(--color-text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .identity-state {
   display: inline-flex;
   flex-wrap: wrap;
@@ -244,7 +244,7 @@ function rowValidityText(row = {}) {
   gap: 0 var(--space-3);
   font-variant-numeric: tabular-nums;
 }
-.identity-expiry { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.identity-expiry { color: var(--color-text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); }
 
 .identity-inspect {
   display: grid;
@@ -263,7 +263,14 @@ function rowValidityText(row = {}) {
 }
 .identity-inspect dt { color: var(--color-text-secondary); }
 .identity-inspect dd { margin: 0; display: flex; align-items: center; gap: var(--space-1); }
-.identity-inspect code { font-size: var(--text-xs); }
+.identity-inspect code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 0.0625rem 0.375rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
 .identity-inspect__tech summary {
   padding-block: var(--space-2);
   color: var(--color-text-secondary);

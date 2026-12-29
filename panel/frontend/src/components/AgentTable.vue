@@ -415,12 +415,13 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__local {
   display: inline-flex;
   align-items: center;
-  padding: 0 0.4375rem;
-  height: 1.1875rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-primary-200);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  padding: 0 0.375rem;
+  height: 1.125rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   white-space: nowrap;
@@ -515,24 +516,19 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   border-radius: inherit;
   transition: width var(--duration-normal) var(--ease-default);
 }
-/* Vivid metric-coded gradients in normal load, escalating to amber & rose. */
-.agent-table__meter-fill--success { background: var(--color-meter-gradient, var(--color-meter)); }
-.agent-table__meter[data-metric='cpu'] .agent-table__meter-fill--success {
-  background: linear-gradient(90deg, var(--color-meter-cpu) 0%, var(--color-chart-3) 100%);
-}
-.agent-table__meter[data-metric='mem'] .agent-table__meter-fill--success {
-  background: linear-gradient(90deg, var(--color-meter-mem) 0%, var(--color-chart-2) 100%);
-}
-.agent-table__meter[data-metric='disk'] .agent-table__meter-fill--success {
-  background: linear-gradient(90deg, var(--color-meter-disk) 0%, var(--color-chart-3) 100%);
-}
-.agent-table__meter-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
-.agent-table__meter-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
+/* Precision solid telemetry fills: theme accent normally, amber >=75%, rose >=85%. */
+.agent-table__meter-fill--primary,
+.agent-table__meter-fill--success { background: var(--color-primary); }
+.agent-table__meter-fill--warning { background: var(--color-warning-solid); }
+.agent-table__meter-fill--danger { background: var(--color-danger-solid); }
 .agent-table__meter-fill--neutral { background: var(--color-text-muted); }
 
 .agent-table__meter-val {
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
+  white-space: nowrap;
 }
 .agent-table__meter-val--warning { color: var(--color-warning-text); font-weight: var(--font-medium); }
 .agent-table__meter-val--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
@@ -552,11 +548,14 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 }
 .agent-table__traffic-used {
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .agent-table__traffic-quota {
   color: var(--color-text-muted);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   white-space: nowrap;
 }
@@ -578,6 +577,9 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 /* Col 5: Services */
 .agent-table__services-count {
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .agent-table__unit { display: none; }
 

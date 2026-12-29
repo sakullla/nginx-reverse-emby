@@ -35,16 +35,19 @@ describe('agentMetrics', () => {
   })
 
   describe('barTone', () => {
-    it('maps thresholds to semantic tones', () => {
-      expect(barTone(0)).toBe('success')
-      expect(barTone(69)).toBe('success')
-      expect(barTone(70)).toBe('warning')
-      expect(barTone(85)).toBe('warning')
-      expect(barTone(86)).toBe('danger')
+    it('maps unified 75%/85% thresholds to precision telemetry tones', () => {
+      expect(barTone(0)).toBe('primary')
+      expect(barTone(74.9)).toBe('primary')
+      expect(barTone(75)).toBe('warning')
+      expect(barTone(84.9)).toBe('warning')
+      expect(barTone(85)).toBe('danger')
+      expect(barTone(95)).toBe('danger')
     })
 
     it('returns neutral for invalid values', () => {
       expect(barTone(null)).toBe('neutral')
+      expect(barTone(undefined)).toBe('neutral')
+      expect(barTone('')).toBe('neutral')
       expect(barTone(NaN)).toBe('neutral')
     })
   })

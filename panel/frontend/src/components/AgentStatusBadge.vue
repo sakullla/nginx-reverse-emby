@@ -1,5 +1,8 @@
 <template>
-  <span class="agent-status-badge" :class="`agent-status-badge--${tone}`">
+  <span
+    class="agent-status-badge"
+    :class="[`agent-status-badge--${tone}`, { 'agent-status-badge--no-dot': hideDot }]"
+  >
     {{ label }}
   </span>
 </template>
@@ -11,6 +14,7 @@ import { getAgentStatus } from '../utils/agentHelpers.js'
 
 const props = defineProps({
   agent: { type: Object, required: true },
+  hideDot: { type: Boolean, default: false },
 })
 
 const { t } = useI18n()
@@ -38,10 +42,10 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
   align-items: center;
   gap: 0.375rem;
   min-height: 1.375rem;
-  padding: 0.125rem 0.5625rem 0.125rem 0.4375rem;
-  border: 1px solid var(--badge-border, var(--color-border-default));
+  padding: 0.125rem 0.5rem 0.125rem 0.4375rem;
+  border: 1px solid var(--badge-border, transparent);
   border-radius: var(--radius-full);
-  background: var(--badge-bg, var(--color-bg-subtle));
+  background: var(--badge-bg, transparent);
   color: var(--badge-color, var(--color-text-secondary));
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -62,15 +66,30 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
   flex-shrink: 0;
   border-radius: 50%;
   background: var(--badge-dot, currentColor);
-  box-shadow: 0 0 0 2px var(--badge-glow, transparent);
 }
 
+.agent-status-badge--no-dot {
+  padding-inline: 0.4375rem;
+}
+
+.agent-status-badge--no-dot::before {
+  display: none;
+}
+
+/* Precision semantic hierarchy: healthy online state is restrained (dot + text,
+   or plain green text when paired with a leading card liveness dot); high-contrast
+   tinted capsules are reserved for offline, failed, and syncing attention states. */
 .agent-status-badge--success {
-  --badge-bg: var(--color-success-soft);
-  --badge-border: var(--color-success-border);
-  --badge-color: var(--color-success-text);
+  --badge-bg: transparent;
+  --badge-border: transparent;
+  --badge-color: var(--color-text-secondary);
   --badge-dot: var(--color-success-solid);
-  --badge-glow: var(--color-success-glow);
+  padding-inline: 0.125rem;
+}
+
+.agent-status-badge--success.agent-status-badge--no-dot {
+  --badge-color: var(--color-success-text);
+  padding-inline: 0;
 }
 
 .agent-status-badge--danger {
@@ -78,7 +97,6 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
   --badge-border: var(--color-danger-border);
   --badge-color: var(--color-danger-text);
   --badge-dot: var(--color-danger-solid);
-  --badge-glow: var(--color-danger-glow);
 }
 
 .agent-status-badge--warning {
@@ -86,14 +104,13 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
   --badge-border: var(--color-warning-border);
   --badge-color: var(--color-warning-text);
   --badge-dot: var(--color-warning-solid);
-  --badge-glow: var(--color-warning-glow);
 }
 
 .agent-status-badge--neutral {
-  --badge-bg: var(--color-bg-subtle);
-  --badge-border: var(--color-border-default);
-  --badge-color: var(--color-text-secondary);
+  --badge-bg: transparent;
+  --badge-border: transparent;
+  --badge-color: var(--color-text-muted);
   --badge-dot: var(--color-text-muted);
-  --badge-glow: transparent;
+  padding-inline: 0.125rem;
 }
 </style>

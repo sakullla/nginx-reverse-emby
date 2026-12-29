@@ -1249,7 +1249,7 @@ onMounted(loadAll)
 
 <style scoped>
 .pki-page {
-  max-width: 1180px;
+  max-width: 1280px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1370,11 +1370,11 @@ onMounted(loadAll)
 }
 
 @media (min-width: 1920px) {
-  .pki-page { max-width: 1600px; }
+  .pki-page { max-width: 1440px; }
 }
 
 @media (min-width: 2560px) {
-  .pki-page { max-width: 2000px; }
+  .pki-page { max-width: 1600px; }
 }
 
 @media (max-width: 640px) {

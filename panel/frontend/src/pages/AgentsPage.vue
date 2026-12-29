@@ -534,14 +534,14 @@ function startEdit(agent) {
 
 .agent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap: var(--space-5);
+  grid-template-columns: repeat(auto-fill, minmax(min(295px, 100%), 1fr));
+  gap: var(--space-4);
   align-items: stretch;
 }
 
-@media (min-width: 1280px) {
+@media (min-width: 1200px) and (max-width: 1599px) {
   .agent-grid {
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -554,7 +554,7 @@ function startEdit(agent) {
 
   .agent-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3-5);
+    gap: var(--space-3);
   }
 }
 

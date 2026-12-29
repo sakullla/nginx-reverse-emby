@@ -66,8 +66,15 @@
               {{ t('agents.detail.overview.networkRate') }}
             </span>
             <span class="agent-overview__network-rates">
-              <span class="agent-overview__rate agent-overview__rate--down">↓ {{ rate(networkMetrics.rx_bytes_per_second) }}</span>
-              <span class="agent-overview__rate agent-overview__rate--up">↑ {{ rate(networkMetrics.tx_bytes_per_second) }}</span>
+              <span class="agent-overview__rate agent-overview__rate--down">
+                <span class="agent-overview__rate-arrow" aria-hidden="true">↓</span>
+                <span>{{ rate(networkMetrics.rx_bytes_per_second) }}</span>
+              </span>
+              <span class="agent-overview__rate-sep" aria-hidden="true">·</span>
+              <span class="agent-overview__rate agent-overview__rate--up">
+                <span class="agent-overview__rate-arrow" aria-hidden="true">↑</span>
+                <span>{{ rate(networkMetrics.tx_bytes_per_second) }}</span>
+              </span>
             </span>
           </div>
         </template>
@@ -408,33 +415,31 @@ const relatedCounts = computed(() => [
 .agent-overview__network-rates {
   display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: baseline;
+  gap: var(--space-1-5);
   font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
 }
 
 .agent-overview__rate {
   display: inline-flex;
-  align-items: center;
-  padding: 0.1875rem 0.5625rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+  align-items: baseline;
+  gap: 0.25rem;
+  white-space: nowrap;
   line-height: 1.25;
 }
 
-.agent-overview__rate--down {
-  border-color: var(--color-proto-https-border);
-  background: var(--color-proto-https-bg);
-  color: var(--color-proto-https-text);
+.agent-overview__rate-arrow {
+  color: var(--color-text-muted);
+  font-weight: var(--font-medium);
 }
 
-.agent-overview__rate--up {
-  border-color: var(--color-proto-http-border);
-  background: var(--color-proto-http-bg);
-  color: var(--color-proto-http-text);
+.agent-overview__rate-sep {
+  color: var(--color-text-muted);
+  opacity: 0.6;
 }
 
 /* Traffic card */
@@ -481,11 +486,10 @@ const relatedCounts = computed(() => [
 .agent-overview__inline-action:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-xs); }
 
 .agent-overview__quota-track {
-  height: 7px;
+  height: 6px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
   overflow: hidden;
-  box-shadow: inset 0 1px 2px rgb(var(--shadow-color) / 0.08);
 }
 
 .agent-overview__quota-fill {
@@ -495,9 +499,9 @@ const relatedCounts = computed(() => [
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.agent-overview__quota-fill--success { background: var(--color-meter-gradient, var(--color-meter)); }
-.agent-overview__quota-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
-.agent-overview__quota-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
+.agent-overview__quota-fill--success { background: var(--color-primary); }
+.agent-overview__quota-fill--warning { background: var(--color-warning-solid); }
+.agent-overview__quota-fill--danger { background: var(--color-danger-solid); }
 
 /* Related resources card */
 .agent-overview__counts {
@@ -512,7 +516,7 @@ const relatedCounts = computed(() => [
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   font: inherit;
@@ -557,24 +561,17 @@ const relatedCounts = computed(() => [
   color: var(--color-text-secondary);
   font-size: 0.9375rem;
   flex-shrink: 0;
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
 }
 
-.agent-overview__count-icon[data-resource='services'] {
-  background: var(--color-primary-subtle);
-  border-color: var(--color-primary-200);
+.agent-overview__count:hover .agent-overview__count-icon,
+.agent-overview__count:focus-visible .agent-overview__count-icon {
   color: var(--color-primary);
-}
-
-.agent-overview__count-icon[data-resource='certificates'] {
-  background: var(--color-proto-https-bg);
-  border-color: var(--color-proto-https-border);
-  color: var(--color-proto-https-text);
-}
-
-.agent-overview__count-icon[data-resource='listeners'] {
-  background: var(--color-proto-relay-bg);
-  border-color: var(--color-proto-relay-border);
-  color: var(--color-proto-relay-text);
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-50);
 }
 
 .agent-overview__count-label {
@@ -583,7 +580,7 @@ const relatedCounts = computed(() => [
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   transition: color var(--duration-fast) var(--ease-default);
@@ -592,13 +589,16 @@ const relatedCounts = computed(() => [
 .agent-overview__count-arrow {
   width: 0.75rem;
   height: 0.75rem;
-  opacity: 0.45;
+  color: var(--color-text-muted);
+  opacity: 0.6;
   flex-shrink: 0;
-  transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
+  transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .agent-overview__count:hover .agent-overview__count-label,
-.agent-overview__count:focus-visible .agent-overview__count-label {
+.agent-overview__count:focus-visible .agent-overview__count-label,
+.agent-overview__count:hover .agent-overview__count-arrow,
+.agent-overview__count:focus-visible .agent-overview__count-arrow {
   color: var(--color-primary);
 }
 
@@ -611,6 +611,7 @@ const relatedCounts = computed(() => [
 .agent-overview__count-value {
   margin: 0;
   color: var(--color-text-primary);
+  font-family: var(--font-mono);
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
@@ -618,7 +619,7 @@ const relatedCounts = computed(() => [
 }
 
 .agent-overview__count-sub {
-  color: var(--color-text-muted);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -669,13 +670,14 @@ const relatedCounts = computed(() => [
 }
 
 .agent-overview__tag {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-subtle);
+  padding: 0.125rem 0.4375rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-normal);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
 }
 
 @media (prefers-reduced-motion: reduce) {

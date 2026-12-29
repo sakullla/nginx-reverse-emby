@@ -788,7 +788,7 @@ async function confirmBulkDelete() {
 
 <style scoped>
 .relay-page {
-  max-width: none;
+  max-width: 1280px;
   margin: 0 auto;
   animation: fadeIn var(--duration-normal) var(--ease-default) both;
 }
@@ -808,7 +808,7 @@ async function confirmBulkDelete() {
 .relay-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 @media (min-width: 1280px) {
@@ -836,9 +836,9 @@ async function confirmBulkDelete() {
   }
 }
 @media (min-width: 1920px) {
-  .relay-page { max-width: 1600px; }
+  .relay-page { max-width: 1440px; }
 }
 @media (min-width: 2560px) {
-  .relay-page { max-width: 2000px; }
+  .relay-page { max-width: 1600px; }
 }
 </style>

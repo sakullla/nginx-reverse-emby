@@ -167,7 +167,7 @@ function transportTone(transport) {
 <style scoped>
 .relay-list {
   container: relays / inline-size;
-  --cols: minmax(9rem, 1.05fr) minmax(10rem, 1.35fr) minmax(7rem, 1fr) 5.5rem 2.25rem;
+  --cols: minmax(10.5rem, 1.15fr) minmax(12rem, 1.45fr) minmax(8.5rem, 1fr) 5.5rem 2.25rem;
 }
 
 .relay-list__head,
@@ -235,35 +235,18 @@ function transportTone(transport) {
   display: inline-flex;
   align-items: center;
   height: 1.25rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--color-proto-relay-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-proto-relay-bg);
-  color: var(--color-proto-relay-text);
+  padding: 0 0.4375rem;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   letter-spacing: 0.01em;
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.relay-list__transport[data-transport='quic'] {
-  background: var(--color-proto-quic-bg);
-  border-color: var(--color-proto-quic-border);
-  color: var(--color-proto-quic-text);
-}
-
-.relay-list__transport[data-transport='tls'] {
-  background: var(--color-proto-sni-bg);
-  border-color: var(--color-proto-sni-border);
-  color: var(--color-proto-sni-text);
-}
-
-.relay-list__transport[data-transport='wss'] {
-  background: var(--color-proto-proxy-bg);
-  border-color: var(--color-proto-proxy-border);
-  color: var(--color-proto-proxy-text);
 }
 
 .relay-list__endpoint {

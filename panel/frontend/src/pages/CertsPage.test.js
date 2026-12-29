@@ -926,6 +926,7 @@ describe('CertTable compact rows', () => {
     expect(kinds[1].text()).toBe('Relay')
     expect(kinds[2].text()).toBe('系统 Relay CA')
     expect(kinds[3].text()).toBe('混合')
+    expect(wrapper.findAll('.cert-list__head > span').map((el) => el.text())).toEqual(['域名 / IP', '节点 / 类型', '状态', '关联服务'])
     expect(wrapper.findAll('[data-testid="cert-row-source"]').map((el) => el.text())).toEqual(['自动签发', '内部自签', '内部自签', '自动签发'])
     expect(wrapper.findAll('.cert-status__track')).toHaveLength(4)
     expect(wrapper.findAll('.cert-status__fill').map((el) => el.classes().find((c) => c.startsWith('cert-status__fill--')))).toEqual([

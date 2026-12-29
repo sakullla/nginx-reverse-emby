@@ -145,35 +145,18 @@ function transportTone(transport) {
   display: inline-flex;
   align-items: center;
   height: 1.25rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--color-proto-relay-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-proto-relay-bg);
-  color: var(--color-proto-relay-text);
+  padding: 0 0.4375rem;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   letter-spacing: 0.01em;
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.relay-card__transport[data-transport='quic'] {
-  background: var(--color-proto-quic-bg);
-  border-color: var(--color-proto-quic-border);
-  color: var(--color-proto-quic-text);
-}
-
-.relay-card__transport[data-transport='tls'] {
-  background: var(--color-proto-sni-bg);
-  border-color: var(--color-proto-sni-border);
-  color: var(--color-proto-sni-text);
-}
-
-.relay-card__transport[data-transport='wss'] {
-  background: var(--color-proto-proxy-bg);
-  border-color: var(--color-proto-proxy-border);
-  color: var(--color-proto-proxy-text);
 }
 
 .relay-card__sub,
@@ -215,8 +198,8 @@ function transportTone(transport) {
   flex-wrap: nowrap;
   min-height: 2rem;
   padding: var(--space-1) var(--space-2-5);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   gap: var(--space-1);
   color: var(--color-text-primary);

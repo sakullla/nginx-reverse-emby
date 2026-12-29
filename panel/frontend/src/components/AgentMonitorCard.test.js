@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import AgentMetricTile from './AgentMetricTile.vue'
 import agentMetricTileSource from './AgentMetricTile.vue?raw'
 import AgentMonitorCard from './AgentMonitorCard.vue'
+import { barTone } from '../utils/agentMetrics.js'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 describe('AgentMonitorCard', () => {
@@ -95,14 +96,14 @@ describe('AgentMonitorCard', () => {
     expect(disabled.find('[data-testid="monitor-card-traffic"]').exists()).toBe(false)
     expect(disabled.find('[data-testid="monitor-card-services"]').exists()).toBe(true)
 
-    // Minimal agent with neither services nor traffic omits footer
+    // Minimal agent with neither network rates, services nor traffic omits footer
     const minimal = mount(AgentMonitorCard, {
       props: { agent: { id: 'min-1', name: 'min-1', status: 'online', metrics: { cpu_usage_percent: 10 } } }
     })
     expect(minimal.find('[data-testid="monitor-card-footer"]').exists()).toBe(false)
   })
 
-  it('shows full network rates without truncating KiB/s values', () => {
+  it('shows full network rates in the unified footer without truncating KiB/s values', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: {
         agent: {
@@ -121,7 +122,8 @@ describe('AgentMonitorCard', () => {
       }
     })
 
-    const network = wrapper.get('[data-testid="monitor-card-network"]')
+    const footer = wrapper.get('[data-testid="monitor-card-footer"]')
+    const network = footer.get('[data-testid="monitor-card-network"]')
     const down = network.get('[data-testid="agent-metric-tile-network-down"]').text()
     const up = network.get('[data-testid="agent-metric-tile-network-up"]').text()
 
@@ -130,13 +132,11 @@ describe('AgentMonitorCard', () => {
     expect(down).not.toMatch(/…|\.\.\./)
     expect(up).not.toMatch(/…|\.\.\./)
 
-    // Stacked layout keeps each rate on its own row so long values fit.
     expect(network.attributes('data-display-mode')).toBe('network')
-    const networkRoot = network.find('.agent-metric-tile__network')
-    expect(networkRoot.classes()).toContain('agent-metric-tile__network--stacked')
+    expect(network.get('.agent-metric-tile__network').classes()).toContain('agent-metric-tile__network--inline')
   })
 
-  it('unifies list metrics as compact rings with full memory/disk byte pairs', () => {
+  it('renders three compact horizontal CPU/MEM/DSK telemetry bars with unified 75%/85% thresholds and no rings', () => {
     const gib = 1024 * 1024 * 1024
     const wrapper = mount(AgentMonitorCard, {
       props: {
@@ -150,12 +150,12 @@ describe('AgentMonitorCard', () => {
             cpu_used_cores: 1.4,
             cpu_total_cores: 8,
             cpu_usage_percent: 18,
-            memory_used_bytes: 4 * gib,
+            memory_used_bytes: 12 * gib,
             memory_total_bytes: 16 * gib,
-            memory_usage_percent: 42,
-            disk_used_bytes: 80 * gib,
+            memory_usage_percent: 75,
+            disk_used_bytes: 440 * gib,
             disk_total_bytes: 512 * gib,
-            disk_usage_percent: 35,
+            disk_usage_percent: 86,
             network: {
               rx_bytes_per_second: 8 * 1024,
               tx_bytes_per_second: 3 * 1024
@@ -165,34 +165,32 @@ describe('AgentMonitorCard', () => {
       }
     })
 
-    for (const key of ['cpu', 'memory', 'disk']) {
-      const tile = wrapper.get(`[data-testid="monitor-card-${key}"]`)
-      expect(tile.attributes('data-display-mode')).toBe('ring')
+    // Donut rings are eliminated in favor of compact horizontal bars.
+    expect(wrapper.find('[data-testid="agent-metric-tile-metric-ring"]').exists()).toBe(false)
+    expect(wrapper.find('svg').exists()).toBe(false)
+
+    const expectations = [
+      { key: 'cpu', percent: '18%', width: '18%', tone: 'primary', value: '1.4/8核' },
+      { key: 'memory', percent: '75%', width: '75%', tone: 'warning', value: '12.0/16.0 GiB' },
+      { key: 'disk', percent: '86%', width: '86%', tone: 'danger', value: '440.0/512.0 GiB' },
+    ]
+
+    for (const item of expectations) {
+      const tile = wrapper.get(`[data-testid="monitor-card-${item.key}"]`)
+      expect(tile.attributes('data-display-mode')).toBe('bar')
       expect(tile.attributes('data-variant')).toBe('compact')
-      expect(tile.attributes('data-metric')).toBe(key)
-      expect(tile.find('[data-testid="agent-metric-tile-metric-ring"]').exists()).toBe(true)
-      expect(tile.get('[data-testid="agent-metric-tile-ring-progress"]').attributes('stroke')).toMatch(/^url\(#/)
-      expect(tile.find('[data-testid="agent-metric-tile-metric-bar"]').exists()).toBe(false)
+      expect(tile.attributes('data-metric')).toBe(item.key)
+      expect(tile.attributes('data-tone')).toBe(item.tone)
+
+      const bar = tile.get('[data-testid="agent-metric-tile-compact-bar"]')
+      expect(bar.attributes('data-tone')).toBe(item.tone)
+      expect(bar.attributes('title')).toBe(item.value)
+      expect(tile.get('[data-testid="agent-metric-tile-percent"]').text()).toBe(item.percent)
+      expect(tile.get('[data-testid="agent-metric-tile-value"]').text()).toBe(item.value)
+      const fill = tile.get('[data-testid="agent-metric-tile-fill"]')
+      expect(fill.classes()).toContain(`agent-metric-tile__meter-fill--${item.tone}`)
+      expect(fill.attributes('style')).toContain(`width: ${item.width}`)
     }
-
-    const cpuValue = wrapper
-      .get('[data-testid="monitor-card-cpu"]')
-      .get('[data-testid="agent-metric-tile-ring-value"]')
-      .text()
-    expect(cpuValue).toBe('1.4/8核')
-    expect(wrapper.get('[data-testid="monitor-card-cpu"] [data-testid="agent-metric-tile-metric-ring"]').attributes('title')).toBe('1.4/8核')
-
-    const memoryValue = wrapper
-      .get('[data-testid="monitor-card-memory"]')
-      .get('[data-testid="agent-metric-tile-ring-value"]')
-      .text()
-    expect(memoryValue).toBe('4.00/16.0 GiB')
-
-    const diskValue = wrapper
-      .get('[data-testid="monitor-card-disk"]')
-      .get('[data-testid="agent-metric-tile-ring-value"]')
-      .text()
-    expect(diskValue).toBe('80.0/512.0 GiB')
 
     const network = wrapper.get('[data-testid="monitor-card-network"]')
     expect(network.attributes('data-display-mode')).toBe('network')
@@ -201,7 +199,36 @@ describe('AgentMonitorCard', () => {
     expect(network.get('[data-testid="agent-metric-tile-network-up"]').text()).toContain('3.00 KiB/s')
   })
 
-  it('replaces the metric grid with an offline panel showing the long last-seen time', () => {
+  it('enforces unified 75%/85% barTone thresholds and solid precision fills without gradients', () => {
+    expect(barTone(0)).toBe('primary')
+    expect(barTone(74.9)).toBe('primary')
+    expect(barTone(75)).toBe('warning')
+    expect(barTone(84.9)).toBe('warning')
+    expect(barTone(85)).toBe('danger')
+    expect(barTone(null)).toBe('neutral')
+    expect(barTone(NaN)).toBe('neutral')
+
+    expect(agentMetricTileSource).not.toMatch(/linear-gradient|linearGradient/)
+
+    for (const [tone, percent] of [['primary', 28], ['warning', 76], ['danger', 93]]) {
+      const wrapper = mount(AgentMetricTile, {
+        props: { label: 'CPU', metricKind: 'cpu', variant: 'compact', displayMode: 'bar', value: `${percent}%`, percent, tone },
+      })
+      const bar = wrapper.get('[data-testid="agent-metric-tile-compact-bar"]')
+      expect(bar.attributes('data-tone')).toBe(tone)
+      expect(wrapper.get('[data-testid="agent-metric-tile-fill"]').classes()).toContain(`agent-metric-tile__meter-fill--${tone}`)
+      expect(wrapper.get('[data-testid="agent-metric-tile-percent"]').text()).toBe(`${percent}%`)
+    }
+
+    const neutral = mount(AgentMetricTile, {
+      props: { label: 'CPU', metricKind: 'cpu', variant: 'compact', displayMode: 'bar', value: null, percent: null, tone: 'neutral' },
+    })
+    expect(neutral.get('[data-testid="agent-metric-tile-compact-bar"]').attributes('data-tone')).toBe('neutral')
+    expect(neutral.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('--')
+    expect(neutral.get('[data-testid="agent-metric-tile-fill"]').attributes('style')).toContain('width: 0%')
+  })
+
+  it('degrades offline nodes to empty horizontal tracks with -- and shows last-seen time in footer', () => {
     const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000).toISOString()
     const wrapper = mount(AgentMonitorCard, {
       props: {
@@ -215,19 +242,24 @@ describe('AgentMonitorCard', () => {
       }
     })
 
-    const panel = wrapper.get('[data-testid="monitor-card-offline"]')
-    // The status badge already says offline; the panel adds the time only.
     const badge = wrapper.get('.agent-status-badge')
     expect(badge.text()).toBe('离线')
     expect(badge.classes()).toContain('agent-status-badge--danger')
     expect(wrapper.get('.agent-monitor-card').classes()).toContain('agent-monitor-card--danger')
+
+    for (const key of ['cpu', 'memory', 'disk']) {
+      const tile = wrapper.get(`[data-testid="monitor-card-${key}"]`)
+      expect(tile.attributes('data-tone')).toBe('neutral')
+      expect(tile.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('--')
+      expect(tile.get('[data-testid="agent-metric-tile-fill"]').attributes('style')).toContain('width: 0%')
+    }
+
+    const panel = wrapper.get('[data-testid="monitor-card-offline"]')
     expect(panel.text()).toBe('最后在线 3 小时前')
-    expect(wrapper.find('[data-testid="monitor-card-cpu"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="monitor-card-network"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('— —')
   })
 
-  it('applies semantic glow tones to status badge and card across online, offline, failed, and pending states', () => {
+  it('applies semantic tones to status badge and card across online, offline, failed, and pending states', () => {
     const cases = [
       { name: 'online', agent: { id: 'a1', name: 'a1', status: 'online' }, tone: 'success' },
       { name: 'offline', agent: { id: 'a2', name: 'a2', status: 'offline' }, tone: 'danger' },
@@ -250,31 +282,6 @@ describe('AgentMonitorCard', () => {
     }
   })
 
-  it('binds SVG linearGradient strokes for success, warning, and danger rings without CSS stroke shadowing', () => {
-    const progressRuleMatch = agentMetricTileSource.match(/\.agent-metric-tile__ring-progress\s*\{([^}]*)\}/)
-    expect(progressRuleMatch).toBeTruthy()
-    expect(progressRuleMatch[1]).not.toMatch(/(?:^|[\s;])stroke\s*:/)
-    expect(agentMetricTileSource).toMatch(/\.agent-metric-tile__ring\[data-tone='neutral'\]\s+\.agent-metric-tile__ring-progress\s*\{[^}]*stroke\s*:\s*var\(--ring-start\)/)
-
-    for (const [tone, percent] of [['success', 28], ['warning', 76], ['danger', 93]]) {
-      const wrapper = mount(AgentMetricTile, {
-        props: { label: 'CPU', metricKind: 'cpu', displayMode: 'ring', value: `${percent}%`, percent, tone },
-      })
-      const ring = wrapper.get('[data-testid="agent-metric-tile-metric-ring"]')
-      expect(ring.attributes('data-tone')).toBe(tone)
-      const grad = wrapper.get('linearGradient')
-      const gradId = grad.attributes('id')
-      expect(gradId).toBeTruthy()
-      expect(wrapper.findAll('linearGradient stop')).toHaveLength(2)
-      expect(wrapper.get('[data-testid="agent-metric-tile-ring-progress"]').attributes('stroke')).toBe(`url(#${gradId})`)
-    }
-
-    const neutral = mount(AgentMetricTile, {
-      props: { label: 'CPU', metricKind: 'cpu', displayMode: 'ring', value: '—', percent: null, tone: 'neutral' },
-    })
-    expect(neutral.get('[data-testid="agent-metric-tile-ring-progress"]').attributes('stroke')).toBeUndefined()
-  })
-
   it('reports never-seen offline nodes instead of a placeholder time', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: { agent: { id: 'new', name: 'new', status: 'offline' } }
@@ -283,7 +290,7 @@ describe('AgentMonitorCard', () => {
     expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('从未上报')
   })
 
-  it('uses the panel instead of empty tiles when an online node reports no metrics', () => {
+  it('degrades online nodes without metrics to empty bars with -- and a no-metrics status line', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: {
         agent: {
@@ -299,7 +306,9 @@ describe('AgentMonitorCard', () => {
     expect(wrapper.find('[data-testid="monitor-card-offline"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="monitor-card-offline-title"]').text()).toBe('暂无监控数据')
     expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('最后在线 5 分钟前')
-    expect(wrapper.find('[data-testid="monitor-card-cpu"]').exists()).toBe(false)
+    for (const key of ['cpu', 'memory', 'disk']) {
+      expect(wrapper.get(`[data-testid="monitor-card-${key}"] [data-testid="agent-metric-tile-percent"]`).text()).toBe('--')
+    }
   })
 
   it('shows the needs_upgrade hint', () => {

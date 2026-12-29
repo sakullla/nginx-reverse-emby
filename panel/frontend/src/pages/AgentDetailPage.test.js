@@ -1789,11 +1789,11 @@ describe('AgentDetailPage', () => {
     currentAgentStats = {
       metrics: {
         cpu_usage_percent: 38.5,
-        memory_usage_percent: 62.0,
-        memory_used_bytes: 2 * 1024 ** 3,
+        memory_usage_percent: 76.0,
+        memory_used_bytes: 3 * 1024 ** 3,
         memory_total_bytes: 4 * 1024 ** 3,
-        disk_usage_percent: 45.0,
-        disk_used_bytes: 45 * 1024 ** 3,
+        disk_usage_percent: 88.0,
+        disk_used_bytes: 88 * 1024 ** 3,
         disk_total_bytes: 100 * 1024 ** 3,
         network: {
           rx_bytes_per_second: 1024 * 512,
@@ -1812,9 +1812,14 @@ describe('AgentDetailPage', () => {
     const container = wrapper.get('[data-testid="detail-tab-overview"]')
     expect(container.classes()).toContain('agent-overview-container')
     expect(container.find('.agent-overview').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-metric-cpu"]').attributes('data-tone')).toBe('primary')
+    expect(wrapper.get('[data-testid="detail-metric-memory"]').attributes('data-tone')).toBe('warning')
+    expect(wrapper.get('[data-testid="detail-metric-disk"]').attributes('data-tone')).toBe('danger')
     expect(wrapper.get('[data-testid="detail-zone-system"]').text()).toContain('1.5.0')
     expect(wrapper.get('[data-testid="detail-zone-system"]').text()).toContain('hk')
-    expect(wrapper.find('[data-testid="detail-metric-network"]').exists()).toBe(true)
+    const network = wrapper.get('[data-testid="detail-metric-network"]')
+    expect(network.text()).toContain('512.0 KiB/s')
+    expect(network.text()).toContain('128.0 KiB/s')
 
     await wrapper.get('[data-testid="detail-overview-system-link"]').trigger('click')
     await flushPromises()

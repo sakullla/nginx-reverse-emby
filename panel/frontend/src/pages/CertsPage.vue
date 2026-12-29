@@ -765,7 +765,7 @@ async function confirmBulkDelete() {
 
 <style scoped>
 .certs-page {
-  max-width: none;
+  max-width: 1280px;
   margin: 0 auto;
   animation: fadeIn var(--duration-normal) var(--ease-default) both;
 }
@@ -785,7 +785,7 @@ async function confirmBulkDelete() {
 .cert-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 @media (min-width: 1280px) {
@@ -811,9 +811,9 @@ async function confirmBulkDelete() {
   }
 }
 @media (min-width: 1920px) {
-  .certs-page { max-width: 1600px; }
+  .certs-page { max-width: 1440px; }
 }
 @media (min-width: 2560px) {
-  .certs-page { max-width: 2000px; }
+  .certs-page { max-width: 1600px; }
 }
 </style>

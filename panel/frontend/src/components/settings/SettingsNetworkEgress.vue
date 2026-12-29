@@ -369,7 +369,7 @@ function confirmDelete() {
 
 <style scoped>
 .settings-egress {
-  max-width: 1120px;
+  max-width: 1280px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -383,7 +383,7 @@ function confirmDelete() {
 
 .egress-list {
   container: egress / inline-size;
-  --cols: minmax(0, 1fr) minmax(0, 1.5fr) 7rem 2.25rem;
+  --cols: minmax(11rem, 1.1fr) minmax(14rem, 1.6fr) 7.5rem 2.25rem;
 }
 
 .egress-list__head,
@@ -450,34 +450,18 @@ function confirmDelete() {
   display: inline-flex;
   align-items: center;
   height: 1.25rem;
-  padding: 0 0.5rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-proto-proxy-border);
-  background: var(--color-proto-proxy-bg);
-  color: var(--color-proto-proxy-text);
+  padding: 0 0.4375rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   letter-spacing: 0.01em;
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.egress-list__type-badge[data-egress-type='direct'] {
-  background: var(--color-proto-https-bg);
-  border-color: var(--color-proto-https-border);
-  color: var(--color-proto-https-text);
-}
-
-.egress-list__type-badge[data-egress-type='socks'] {
-  background: var(--color-proto-tcp-bg);
-  border-color: var(--color-proto-tcp-border);
-  color: var(--color-proto-tcp-text);
-}
-
-.egress-list__type-badge[data-egress-type='http'] {
-  background: var(--color-proto-http-bg);
-  border-color: var(--color-proto-http-border);
-  color: var(--color-proto-http-text);
 }
 
 .egress-list__address {
@@ -506,6 +490,10 @@ function confirmDelete() {
 }
 
 @media (min-width: 1920px) {
+  .settings-egress { max-width: 1440px; }
+}
+
+@media (min-width: 2560px) {
   .settings-egress { max-width: 1600px; }
 }
 </style>

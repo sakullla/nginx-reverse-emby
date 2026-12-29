@@ -275,6 +275,7 @@ describe('SettingsNetworkEgress list pattern', () => {
 
     const names = () => wrapper.findAll('[data-testid="egress-card"]').map((row) => row.find('.resource-row__title').text())
     expect(names()).toEqual(['日本 SOCKS5 出口', '香港直连备份'])
+    expect(wrapper.findAll('[data-testid="egress-type-badge"]').map((badge) => badge.attributes('data-egress-type'))).toEqual(['socks', 'direct'])
     expect(wrapper.text()).toContain('socks5://jp:1080')
 
     await wrapper.get('.base-segmented [data-value="disabled"]').trigger('click')

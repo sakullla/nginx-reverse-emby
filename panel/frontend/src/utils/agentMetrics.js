@@ -21,19 +21,19 @@ export function clamp(value) {
 
 /**
  * Map a percentage-like value to a semantic tone.
- * Thresholds mirror AgentMonitorCard's original behavior:
- *   > 85% => danger
- *   >= 70% => warning
- *   otherwise => success
+ * Unified precision telemetry thresholds:
+ *   >= 85% => danger
+ *   >= 75% => warning
+ *   otherwise => primary (theme accent)
  * Missing or non-finite values => neutral.
  */
 export function barTone(value) {
   if (value === null || value === undefined || value === '') return 'neutral'
   const n = Number(value)
   if (!Number.isFinite(n)) return 'neutral'
-  if (n > 85) return 'danger'
-  if (n >= 70) return 'warning'
-  return 'success'
+  if (n >= 85) return 'danger'
+  if (n >= 75) return 'warning'
+  return 'primary'
 }
 
 export function rate(value) {

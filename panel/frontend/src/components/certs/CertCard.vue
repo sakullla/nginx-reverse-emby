@@ -128,7 +128,8 @@ const hasDetails = computed(() => Boolean(
 .cert-card__name {
   min-width: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-base);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
@@ -150,34 +151,18 @@ const hasDetails = computed(() => Boolean(
 .cert-card__kind {
   display: inline-flex;
   align-items: center;
-  padding: 0 0.5rem;
+  padding: 0 0.4375rem;
   height: 1.25rem;
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   letter-spacing: 0.01em;
   white-space: nowrap;
-}
-
-.cert-card__kind[data-cert-kind='public'] {
-  background: var(--color-proto-https-bg);
-  border-color: var(--color-proto-https-border);
-  color: var(--color-proto-https-text);
-}
-
-.cert-card__kind[data-cert-kind='relay'] {
-  background: var(--color-proto-relay-bg);
-  border-color: var(--color-proto-relay-border);
-  color: var(--color-proto-relay-text);
-}
-
-.cert-card__kind[data-cert-kind='mixed'] {
-  background: var(--color-proto-proxy-bg);
-  border-color: var(--color-proto-proxy-border);
-  color: var(--color-proto-proxy-text);
 }
 
 .cert-card__agent,
