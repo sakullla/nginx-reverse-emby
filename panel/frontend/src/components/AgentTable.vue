@@ -234,9 +234,10 @@ function buildTrafficInfo(agent) {
   const summary = props.trafficSummaries?.[String(agent.id)]
   if (!summary) return null
   const used = agentTrafficBytes(summary)
-  const quota = Number(summary.monthly_quota_bytes) || 0
-  const hasQuota = quota > 0
-  const pct = hasQuota ? usagePercent(used, quota) : null
+  const rawQuota = summary.quota_bytes ?? summary.monthly_quota_bytes
+  const quotaNum = rawQuota == null || rawQuota === '' ? null : Number(rawQuota)
+  const hasQuota = quotaNum !== null && Number.isFinite(quotaNum) && quotaNum >= 0
+  const pct = hasQuota ? usagePercent(used, quotaNum) : null
   const blocked = Boolean(summary.blocked || summary.quota_blocked)
   const tone = blocked || (pct != null && pct >= 95)
     ? 'danger'
@@ -244,7 +245,7 @@ function buildTrafficInfo(agent) {
   return {
     usedLabel: formatBytes(used),
     hasQuota,
-    quotaLabel: hasQuota ? formatBytes(quota) : '',
+    quotaLabel: hasQuota ? formatBytes(quotaNum) : '',
     percentWidth: pct != null ? clamp(pct) : 0,
     blocked,
     tone,
@@ -303,6 +304,7 @@ function isSelected(agent) {
 <style scoped>
 .agent-table {
   container-type: inline-size;
+  container-name: agent-table;
   --columns: minmax(12rem, 1.35fr) minmax(8.5rem, 0.95fr) minmax(11.5rem, 1.2fr) minmax(8.5rem, 0.95fr) 4.75rem;
   --action: 0px;
 }
@@ -565,22 +567,26 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 }
 .agent-table__unit { display: none; }
 
-/* Tablet breakpoint: tighten column tracks */
-@container (max-width: 58rem) {
-  .agent-table {
-    --columns: minmax(10rem, 1.25fr) minmax(7.5rem, 0.9fr) minmax(9.5rem, 1.1fr) minmax(7rem, 0.85fr) 3.75rem;
-  }
-  .agent-table--no-traffic {
-    --columns: minmax(11rem, 1.4fr) minmax(8rem, 0.95fr) minmax(10.5rem, 1.2fr) 4.25rem;
-  }
+/* Tablet breakpoint: tighten column tracks on descendants of the query container.
+   Min track sum (33.25rem) + gaps (3rem) + padding/action (4.25rem) = 40.5rem < 46rem. */
+@container agent-table (max-width: 58rem) {
   .agent-table :deep(.resource-list__header),
   .agent-table__content {
+    --columns: minmax(8.5rem, 1.25fr) minmax(6.25rem, 0.9fr) minmax(8.5rem, 1.15fr) minmax(6.5rem, 0.9fr) 3.5rem;
     column-gap: var(--space-3);
+  }
+  .agent-table--no-traffic :deep(.resource-list__header),
+  .agent-table--no-traffic .agent-table__content {
+    --columns: minmax(9.5rem, 1.4fr) minmax(6.5rem, 0.95fr) minmax(9.5rem, 1.25fr) 3.75rem;
+  }
+  .agent-table__meter {
+    grid-template-columns: 2rem minmax(2rem, 1fr) 2rem;
+    gap: var(--space-1);
   }
 }
 
-/* Mobile breakpoint: clean stacked card layout inside ResourceList */
-@container (max-width: 42rem) {
+/* Mobile / narrow tablet breakpoint: clean stacked card layout inside ResourceList */
+@container agent-table (max-width: 46rem) {
   .agent-table :deep(.resource-list__header:not(:has(label))) { display: none; }
   .agent-table :deep(.resource-list__header > span) { display: none; }
   .agent-table__content {

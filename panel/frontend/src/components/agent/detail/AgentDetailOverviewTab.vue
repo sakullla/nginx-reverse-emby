@@ -1,9 +1,9 @@
 <template>
-  <div
-    class="agent-overview"
-    :class="{ 'agent-overview--no-traffic': !traffic.enabled }"
-    data-testid="detail-tab-overview"
-  >
+  <div class="agent-overview-container" data-testid="detail-tab-overview">
+    <div
+      class="agent-overview"
+      :class="{ 'agent-overview--no-traffic': !traffic.enabled }"
+    >
     <!-- Card 1: Real-time Resource Monitoring & Live Network Speeds -->
     <SectionCard
       class="agent-overview__card agent-overview__card--resources"
@@ -207,6 +207,7 @@
         </div>
       </dl>
     </SectionCard>
+    </div>
   </div>
 </template>
 
@@ -254,10 +255,11 @@ const hasNetworkRates = computed(() => {
 
 const quotaProgress = computed(() => {
   const summary = props.traffic?.summary
-  const quota = Number(summary?.monthly_quota_bytes) || 0
-  if (!quota) return null
+  const rawQuota = summary?.monthly_quota_bytes ?? summary?.quota_bytes
+  const quotaNum = rawQuota == null || rawQuota === '' ? null : Number(rawQuota)
+  if (quotaNum === null || !Number.isFinite(quotaNum) || quotaNum < 0) return null
   const used = agentTrafficBytes(summary)
-  const pct = usagePercent(used, quota)
+  const pct = usagePercent(used, quotaNum)
   if (pct == null) return null
   const tone = props.traffic?.healthBadge?.tone === 'danger' || pct >= 95
     ? 'danger'
@@ -324,12 +326,17 @@ const relatedCounts = computed(() => [
 </script>
 
 <style scoped>
+.agent-overview-container {
+  container-type: inline-size;
+  container-name: agent-overview;
+  min-width: 0;
+}
+
 .agent-overview {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-5);
   align-items: stretch;
-  container-type: inline-size;
 }
 
 .agent-overview--no-traffic .agent-overview__card--resources {
@@ -617,7 +624,7 @@ const relatedCounts = computed(() => [
   }
 }
 
-@container (max-width: 52rem) {
+@container agent-overview (max-width: 52rem) {
   .agent-overview {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
@@ -627,7 +634,7 @@ const relatedCounts = computed(() => [
   }
 }
 
-@container (max-width: 30rem) {
+@container agent-overview (max-width: 30rem) {
   .agent-overview__counts {
     grid-template-columns: minmax(0, 1fr);
   }

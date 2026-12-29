@@ -993,7 +993,7 @@ describe('AgentTable rows', () => {
     expect(mountTable({ ddns_domain: 'edge.example.com' }).get('.agent-table__address').text()).toBe('edge.example.com')
   })
 
-  it('wires monitor stream and page-scoped traffic summaries into list view and renders resource bars & quota', async () => {
+  it('wires monitor stream and page-scoped traffic summaries into list view and renders resource bars & quota states', async () => {
     localStorage.clear()
     routeQuery = { view: 'list' }
     agentsData = ref([
@@ -1008,6 +1008,24 @@ describe('AgentTable rows', () => {
       },
       {
         id: 'edge-2',
+        name: 'Edge Unlimited',
+        status: 'online',
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-3',
+        name: 'Edge Blocked',
+        status: 'online',
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-4',
+        name: 'Edge Zero Quota',
+        status: 'online',
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-5',
         name: 'Edge Idle',
         status: 'online',
         last_seen_at: new Date().toISOString()
@@ -1031,12 +1049,44 @@ describe('AgentTable rows', () => {
       }
     ])
     monitorActive = ref(true)
+    // Match real GET /traffic-summaries (TrafficSummaryLite) contract:
+    // used_bytes, quota_bytes, remaining_bytes, blocked, direction, cycle_start, cycle_end.
     trafficSummariesData = ref({
       'edge-1': {
-        rx_bytes: 150 * 1024 ** 3,
-        tx_bytes: 100 * 1024 ** 3,
-        total_bytes: 250 * 1024 ** 3,
-        monthly_quota_bytes: 500 * 1024 ** 3
+        used_bytes: 250 * 1024 ** 3,
+        quota_bytes: 500 * 1024 ** 3,
+        remaining_bytes: 250 * 1024 ** 3,
+        blocked: false,
+        direction: 'both',
+        cycle_start: '2026-05-01T00:00:00Z',
+        cycle_end: '2026-06-01T00:00:00Z'
+      },
+      'edge-2': {
+        used_bytes: 120 * 1024 ** 3,
+        quota_bytes: null,
+        remaining_bytes: null,
+        blocked: false,
+        direction: 'both',
+        cycle_start: '2026-05-01T00:00:00Z',
+        cycle_end: '2026-06-01T00:00:00Z'
+      },
+      'edge-3': {
+        used_bytes: 1.5 * 1024 ** 3,
+        quota_bytes: 1 * 1024 ** 3,
+        remaining_bytes: 0,
+        blocked: true,
+        direction: 'both',
+        cycle_start: '2026-05-01T00:00:00Z',
+        cycle_end: '2026-06-01T00:00:00Z'
+      },
+      'edge-4': {
+        used_bytes: 1024,
+        quota_bytes: 0,
+        remaining_bytes: 0,
+        blocked: false,
+        direction: 'both',
+        cycle_start: '2026-05-01T00:00:00Z',
+        cycle_end: '2026-06-01T00:00:00Z'
       }
     })
     trafficSummariesCalls = []
@@ -1047,20 +1097,67 @@ describe('AgentTable rows', () => {
     await flushPromises()
 
     expect(unref(monitorStreamLastOptions?.enabled)).toBe(true)
-    expect(trafficSummariesCalls.at(-1).getIds()).toEqual(['edge-1', 'edge-2'])
+    expect(trafficSummariesCalls.at(-1).getIds()).toEqual(['edge-1', 'edge-2', 'edge-3', 'edge-4', 'edge-5'])
 
+    // Limited quota node: shows used, / quota, and quota progress bar
     const row1 = wrapper.get('[data-testid="agent-row-edge-1"]')
     expect(row1.get('[data-testid="agent-table-version"]').text()).toBe('v1.4.0')
     expect(row1.get('[data-testid="agent-table-meter-cpu"]').text()).toContain('42%')
     expect(row1.get('[data-testid="agent-table-meter-mem"]').text()).toContain('76%')
     expect(row1.get('[data-testid="agent-table-meter-disk"]').text()).toContain('91%')
-    expect(row1.get('[data-testid="agent-table-traffic"]').text()).toContain('250')
-    expect(row1.get('[data-testid="agent-table-traffic"]').text()).toContain('500')
+    const traffic1 = row1.get('[data-testid="agent-table-traffic"]')
+    expect(traffic1.text()).toContain('250.0 GiB')
+    expect(traffic1.text()).toContain('/ 500.0 GiB')
+    expect(traffic1.text()).not.toContain('无限制')
+    expect(traffic1.find('.agent-table__quota-track').exists()).toBe(true)
+    expect(traffic1.get('.agent-table__quota-fill').attributes('style')).toContain('width: 50%')
 
-    // Second node has no metrics or traffic summary yet -> graceful fallback
+    // Unlimited node: shows used + 无限制 and no progress bar
     const row2 = wrapper.get('[data-testid="agent-row-edge-2"]')
-    expect(row2.get('[data-testid="agent-table-resources-empty"]').text()).toBe('等待上报')
-    expect(row2.get('[data-testid="agent-table-traffic"]').text()).toBe('—')
+    const traffic2 = row2.get('[data-testid="agent-table-traffic"]')
+    expect(traffic2.text()).toContain('120.0 GiB')
+    expect(traffic2.text()).toContain('无限制')
+    expect(traffic2.find('.agent-table__quota-track').exists()).toBe(false)
+
+    // Blocked node: shows used + 已阻断 badge + danger progress bar
+    const row3 = wrapper.get('[data-testid="agent-row-edge-3"]')
+    const traffic3 = row3.get('[data-testid="agent-table-traffic"]')
+    expect(traffic3.text()).toContain('1.50 GiB')
+    expect(traffic3.get('.agent-table__traffic-blocked').text()).toBe('已阻断')
+    expect(traffic3.get('.agent-table__quota-fill').classes()).toContain('agent-table__meter-fill--danger')
+
+    // Zero-byte quota node: treated as configured quota (0 B), NOT unlimited
+    const row4 = wrapper.get('[data-testid="agent-row-edge-4"]')
+    const traffic4 = row4.get('[data-testid="agent-table-traffic"]')
+    expect(traffic4.text()).toContain('1.00 KiB')
+    expect(traffic4.text()).toContain('/ 0 B')
+    expect(traffic4.text()).not.toContain('无限制')
+    expect(traffic4.get('.agent-table__quota-fill').attributes('style')).toContain('width: 100%')
+    expect(traffic4.get('.agent-table__quota-fill').classes()).toContain('agent-table__meter-fill--danger')
+
+    // Node with no metrics or traffic summary yet -> graceful fallback
+    const row5 = wrapper.get('[data-testid="agent-row-edge-5"]')
+    expect(row5.get('[data-testid="agent-table-resources-empty"]').text()).toBe('等待上报')
+    expect(row5.get('[data-testid="agent-table-traffic"]').text()).toBe('—')
+  })
+
+  it('also accepts legacy monthly_quota_bytes when passed directly to AgentTable', () => {
+    const wrapper = mount(AgentTable, {
+      props: {
+        agents: [{ id: 'edge-legacy', name: 'Legacy', status: 'online' }],
+        trafficSummaries: {
+          'edge-legacy': {
+            used_bytes: 100 * 1024 ** 3,
+            monthly_quota_bytes: 200 * 1024 ** 3,
+            blocked: false
+          }
+        }
+      }
+    })
+    const traffic = wrapper.get('[data-testid="agent-table-traffic"]')
+    expect(traffic.text()).toContain('100.0 GiB')
+    expect(traffic.text()).toContain('/ 200.0 GiB')
+    expect(traffic.get('.agent-table__quota-fill').attributes('style')).toContain('width: 50%')
   })
 })
 

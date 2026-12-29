@@ -1802,6 +1802,10 @@ describe('AgentDetailPage', () => {
 
     expect(wrapper.find('[data-testid="detail-zone-overview"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="detail-zone-system"]').exists()).toBe(true)
+    // Container-query wrapper must enclose .agent-overview so @container queries match it
+    const container = wrapper.get('[data-testid="detail-tab-overview"]')
+    expect(container.classes()).toContain('agent-overview-container')
+    expect(container.find('.agent-overview').exists()).toBe(true)
     expect(wrapper.get('[data-testid="detail-zone-system"]').text()).toContain('1.5.0')
     expect(wrapper.get('[data-testid="detail-zone-system"]').text()).toContain('hk')
     expect(wrapper.find('[data-testid="detail-metric-network"]').exists()).toBe(true)
@@ -1809,6 +1813,22 @@ describe('AgentDetailPage', () => {
     await wrapper.get('[data-testid="detail-overview-system-link"]').trigger('click')
     await flushPromises()
     expect(routerReplace).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ tab: 'system' }) }))
+  })
+
+  it('renders quota progress bar for zero-byte quota on overview tab', async () => {
+    apiCalls.fetchTrafficSummary.mockResolvedValueOnce({
+      used_bytes: 1024,
+      monthly_quota_bytes: 0,
+      remaining_bytes: 0,
+      blocked: false,
+      http_rules: [],
+      l4_rules: [],
+      relay_listeners: []
+    })
+    const wrapper = await mountPage()
+    const quotaBar = wrapper.get('[data-testid="detail-overview-quota-bar"]')
+    expect(quotaBar.text()).toContain('100%')
+    expect(quotaBar.get('.agent-overview__quota-fill').classes()).toContain('agent-overview__quota-fill--danger')
   })
 })
 
