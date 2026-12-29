@@ -613,3 +613,119 @@ func TestBackupExportImportAlertRulesAndLegacyCompatibility(t *testing.T) {
 		t.Fatalf("expected existing alert rule preserved after legacy import, got %+v err=%v", gotRules, err)
 	}
 }
+
+func TestBackupImportRemapsAlertRuleServiceIDs(t *testing.T) {
+	t.Parallel()
+	ctx := backupTestContext()
+	srcCfg := newBackupTestConfig(t)
+	srcStore := newBackupTestStore(t, srcCfg)
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := srcStore.SaveService(ctx, storage.Service{
+		ID:           1,
+		Kind:         storage.ServiceKindWeb,
+		Name:         "From Backup Web",
+		EntryAgentID: legacytest.AgentLocal,
+		Enabled:      true,
+		Entry:        storage.ServiceEntryPoint{FrontendURL: "http://from-backup.example.com"},
+		Backends:     []storage.ServiceBackend{{URL: "http://127.0.0.1:8081"}},
+		Routing:      storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+	}); err != nil {
+		t.Fatalf("SaveService src failed: %v", err)
+	}
+	if err := srcStore.SaveAlertRule(ctx, storage.AlertRuleRow{
+		ID:              "alrl_svc_valid",
+		Name:            "Backup Service Rule",
+		Enabled:         true,
+		TriggerType:     AlertEventBackendUnhealthy,
+		ConditionJSON:   `{}`,
+		ScopeJSON:       `{"mode":"services","service_ids":[1]}`,
+		Severity:        "critical",
+		ChannelIDsJSON:  `["alch_ops"]`,
+		CooldownSeconds: 300,
+		NotifyRecovery:  true,
+		QuietHoursJSON:  `{}`,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}); err != nil {
+		t.Fatalf("SaveAlertRule valid failed: %v", err)
+	}
+	if err := srcStore.SaveAlertRule(ctx, storage.AlertRuleRow{
+		ID:              "alrl_svc_missing",
+		Name:            "Broken Service Rule",
+		Enabled:         true,
+		TriggerType:     AlertEventBackendUnhealthy,
+		ConditionJSON:   `{}`,
+		ScopeJSON:       `{"mode":"services","service_ids":[999]}`,
+		Severity:        "warning",
+		ChannelIDsJSON:  `["alch_ops"]`,
+		CooldownSeconds: 300,
+		NotifyRecovery:  true,
+		QuietHoursJSON:  `{}`,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}); err != nil {
+		t.Fatalf("SaveAlertRule missing failed: %v", err)
+	}
+
+	archive, _, err := newBackupTestService(srcCfg, srcStore).Export(ctx)
+	if err != nil {
+		t.Fatalf("Export failed: %v", err)
+	}
+
+	// Destination already has an unrelated service using ID 1, forcing ID remapping!
+	dstCfg := newBackupTestConfig(t)
+	dstStore := newBackupTestStore(t, dstCfg)
+	if err := dstStore.SaveService(ctx, storage.Service{
+		ID:           1,
+		Kind:         storage.ServiceKindWeb,
+		Name:         "Existing Dst Web",
+		EntryAgentID: legacytest.AgentLocal,
+		Enabled:      true,
+		Entry:        storage.ServiceEntryPoint{FrontendURL: "http://existing-dst.example.com"},
+		Backends:     []storage.ServiceBackend{{URL: "http://127.0.0.1:8080"}},
+		Routing:      storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+	}); err != nil {
+		t.Fatalf("SaveService dst failed: %v", err)
+	}
+
+	dstBackup := newBackupTestService(dstCfg, dstStore)
+	preview, err := dstBackup.Preview(ctx, archive)
+	if err != nil {
+		t.Fatalf("Preview failed: %v", err)
+	}
+	if preview.Summary.Imported.AlertRules != 1 || preview.Summary.SkippedInvalid.AlertRules != 1 {
+		t.Fatalf("Preview expected 1 imported + 1 skipped_invalid alert rule, got imported=%+v invalid=%+v", preview.Summary.Imported, preview.Summary.SkippedInvalid)
+	}
+
+	imported, err := dstBackup.Import(ctx, archive)
+	if err != nil {
+		t.Fatalf("Import failed: %v", err)
+	}
+	if imported.Summary.Imported.AlertRules != 1 || imported.Summary.SkippedInvalid.AlertRules != 1 {
+		t.Fatalf("Import expected 1 imported + 1 skipped_invalid alert rule, got imported=%+v invalid=%+v", imported.Summary.Imported, imported.Summary.SkippedInvalid)
+	}
+
+	dstServices, err := dstStore.ListServices(ctx)
+	if err != nil {
+		t.Fatalf("ListServices dst failed: %v", err)
+	}
+	var remappedServiceID int
+	for _, svc := range dstServices {
+		if svc.Name == "From Backup Web" {
+			remappedServiceID = svc.ID
+		}
+	}
+	if remappedServiceID == 0 || remappedServiceID == 1 {
+		t.Fatalf("expected imported service to be remapped away from ID 1, got %d (services=%+v)", remappedServiceID, dstServices)
+	}
+
+	gotRules, err := dstStore.ListAlertRules(ctx)
+	if err != nil || len(gotRules) != 1 || gotRules[0].ID != "alrl_svc_valid" {
+		t.Fatalf("unexpected imported alert rules: %+v err=%v", gotRules, err)
+	}
+	rule := alertRuleFromRow(gotRules[0])
+	if len(rule.Scope.ServiceIDs) != 1 || rule.Scope.ServiceIDs[0] != remappedServiceID {
+		t.Fatalf("expected alert rule scope.service_ids remapped to [%d], got %+v", remappedServiceID, rule.Scope.ServiceIDs)
+	}
+}

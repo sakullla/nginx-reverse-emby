@@ -283,8 +283,10 @@ func serviceAlert(event string) bool {
 // references are hidden. Check the target first, then prune the references.
 type alertAccess struct {
 	*listAccess
+	deps         Dependencies
 	certificates CertificateService
 	visibleCerts map[string]bool
+	visibleRules map[string]bool
 	agents       AgentService
 	issuerIDs    map[string]struct{}
 }
@@ -295,7 +297,7 @@ func (d Dependencies) alertAccess(ctx context.Context) (*alertAccess, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &alertAccess{listAccess: access, certificates: d.CertificateService, agents: d.AgentService}, nil
+	return &alertAccess{listAccess: access, deps: d, certificates: d.CertificateService, agents: d.AgentService}, nil
 }
 
 func (a *alertAccess) targetVisible(event, target string) (bool, error) {
@@ -330,10 +332,49 @@ func (a *alertAccess) targetVisible(event, target string) (bool, error) {
 			}
 		}
 		return a.visibleCerts[target], nil
-	case event == service.AlertEventMCPClientRevoked, event == service.AlertEventMCPClientRotated:
+	case event == service.AlertEventPKIAlert, event == service.AlertEventMCPClientRevoked, event == service.AlertEventMCPClientRotated:
 		return a.actor.Has(authz.PermissionSystemAdmin), nil
 	}
 	return true, nil
+}
+
+func (a *alertAccess) ruleVisible(ruleID string) (bool, error) {
+	if !a.restricted || a.actor.Has(authz.PermissionAll) {
+		return true, nil
+	}
+	ruleID = strings.TrimSpace(ruleID)
+	if ruleID == "" {
+		return true, nil
+	}
+	if a.visibleRules != nil {
+		if ok, cached := a.visibleRules[ruleID]; cached {
+			return ok, nil
+		}
+	}
+	if a.deps.AlertService == nil {
+		return a.actor.Has(authz.PermissionSystemAdmin), nil
+	}
+	rule, err := a.deps.AlertService.GetRule(a.ctx, ruleID)
+	if errors.Is(err, service.ErrAlertRuleNotFound) {
+		allowed := a.actor.Has(authz.PermissionSystemAdmin)
+		if a.visibleRules == nil {
+			a.visibleRules = map[string]bool{}
+		}
+		a.visibleRules[ruleID] = allowed
+		return allowed, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	allowed, err := a.deps.alertRuleScopeAllowed(a.ctx, rule.Scope, rule.TriggerType)
+	if err != nil {
+		return false, err
+	}
+	if a.visibleRules == nil {
+		a.visibleRules = map[string]bool{}
+	}
+	a.visibleRules[ruleID] = allowed
+	return allowed, nil
 }
 
 // A reassignment does not change who issued an earlier certificate. Check
@@ -369,6 +410,11 @@ func (a *alertAccess) filter(delivery *service.AlertDelivery) (bool, error) {
 	}
 	if ok, err := a.targetVisible(delivery.EventType, delivery.TargetID); err != nil || !ok {
 		return false, err
+	}
+	if delivery.EventType == service.AlertEventTest && strings.TrimSpace(delivery.RuleID) != "" {
+		if ok, err := a.ruleVisible(delivery.RuleID); err != nil || !ok {
+			return false, err
+		}
 	}
 	if !a.actor.Has(authz.PermissionAll) {
 		if ok, err := a.issuerVisible(delivery); err != nil || !ok {
@@ -421,8 +467,8 @@ func (d Dependencies) filterChannelDeliveries(ctx context.Context, channels []se
 		if err != nil {
 			return err
 		}
-		if ok && (serviceAlert(last.EventType) || last.EventType == service.AlertEventCertRenewalFailed) {
-			// The channel summary lacks service references and the original issuer.
+		if ok && (serviceAlert(last.EventType) || last.EventType == service.AlertEventCertRenewalFailed || last.EventType == service.AlertEventTest || last.EventType == service.AlertEventPKIAlert) {
+			// The channel summary lacks service references, rule_id, and the original issuer.
 			item, err := d.AlertService.GetDelivery(ctx, last.ID)
 			if errors.Is(err, service.ErrAlertDeliveryNotFound) {
 				channels[i].LastDelivery = nil

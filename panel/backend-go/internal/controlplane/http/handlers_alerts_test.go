@@ -1153,4 +1153,140 @@ func TestAlertRuleScopeAuthorizationForRestrictedCaller(t *testing.T) {
 	if rec := doJSON(http.MethodPost, "/panel-api/alerts/rules/"+hiddenRuleID+"/test", nil, false); rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on restricted test hidden rule, got %d", rec.Code)
 	}
+
+	// --- Finding 1 & Finding 2: Delivery filtering, channel last_delivery redaction, and retry 403 ---
+	// Read actual persisted ConfigVersion generations for visible service 1 and hidden service 2
+	svcs, err := f.store.ListServices(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var genVis, genHid string
+	for _, svc := range svcs {
+		gen, _, _ := strings.Cut(svc.ConfigVersion, ".")
+		if svc.ID == 1 {
+			genVis = gen
+		} else if svc.ID == 2 {
+			genHid = gen
+		}
+	}
+	if genVis == "" || genHid == "" {
+		t.Fatalf("expected non-empty service generations, got genVis=%q genHid=%q", genVis, genHid)
+	}
+
+	// Seed deliveries for:
+	// 1) Visible service 1 rule health alert with cooldown > 0 (rule:<id>:service.backend_unhealthy:<genVis>:1)
+	visCooldownRow, err := f.store.RecordAlertDelivery(f.ctx, storage.AlertDeliveryRow{
+		ChannelID: "alch_scope", ChannelName: "Scope Hook", ChannelType: service.AlertChannelTypeWebhook,
+		RuleID: "alrl_vis_cd", RuleName: "Visible Service Rule",
+		EventType: service.AlertEventBackendUnhealthy, TargetID: "1",
+		DedupKey: "rule:alrl_vis_cd:service.backend_unhealthy:" + genVis + ":1",
+		Severity: "critical", Title: "Visible backend down", Summary: "service 1 down",
+		Status: "sent", Attempts: 1, CreatedAt: now.Add(time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2) Hidden service 2 rule health alert
+	hidHealthRow, err := f.store.RecordAlertDelivery(f.ctx, storage.AlertDeliveryRow{
+		ChannelID: "alch_scope", ChannelName: "Scope Hook", ChannelType: service.AlertChannelTypeWebhook,
+		RuleID: hiddenRuleID, RuleName: "Admin Hidden Rule",
+		EventType: service.AlertEventBackendUnhealthy, TargetID: "2",
+		DedupKey: "rule:" + hiddenRuleID + ":service.backend_unhealthy:" + genHid + ":2",
+		Severity: "critical", Title: "Hidden backend down", Summary: "service 2 down",
+		Status: "sent", Attempts: 1, CreatedAt: now.Add(2 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3) PKI alert delivery (must require SystemAdmin)
+	pkiRow, err := f.store.RecordAlertDelivery(f.ctx, storage.AlertDeliveryRow{
+		ChannelID: "alch_scope", ChannelName: "Scope Hook", ChannelType: service.AlertChannelTypeWebhook,
+		EventType: service.AlertEventPKIAlert, TargetID: "ca-root",
+		DedupKey: "pki.alert:ca-root",
+		Severity: "critical", Title: "Internal PKI secret alert", Summary: "CA expiring",
+		Status: "sent", Attempts: 1, CreatedAt: now.Add(3 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4) Deleted rule test delivery (RuleID missing in DB -> must be hidden from restricted non-admin)
+	deletedRuleTestRow, err := f.store.RecordAlertDelivery(f.ctx, storage.AlertDeliveryRow{
+		ChannelID: "alch_scope", ChannelName: "Scope Hook", ChannelType: service.AlertChannelTypeWebhook,
+		RuleID: "alrl_deleted_secret", RuleName: "Deleted Secret Rule",
+		EventType: service.AlertEventTest, TargetID: "alrl_deleted_secret",
+		DedupKey: "alert.test:rule:alrl_deleted_secret:1",
+		Severity: "warning", Title: "[测试] Deleted Secret Rule", Summary: "secret test",
+		Status: "sent", Attempts: 1, CreatedAt: now.Add(4 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 5) Hidden rule test delivery (newest delivery on alch_scope -> must redact channel last_delivery!)
+	hiddenRuleTestRow, err := f.store.RecordAlertDelivery(f.ctx, storage.AlertDeliveryRow{
+		ChannelID: "alch_scope", ChannelName: "Scope Hook", ChannelType: service.AlertChannelTypeWebhook,
+		RuleID: hiddenRuleID, RuleName: "Admin Hidden Rule",
+		EventType: service.AlertEventTest, TargetID: hiddenRuleID,
+		DedupKey: "alert.test:rule:" + hiddenRuleID + ":2",
+		Severity: "warning", Title: "[测试] Admin Hidden Rule", Summary: "hidden rule test",
+		Status: "sent", Attempts: 1, CreatedAt: now.Add(5 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Restricted caller: ?service_id=1 sees visible service rule delivery (with AffectedServices populated)
+	svc1Rec := doJSON(http.MethodGet, "/panel-api/alerts/deliveries?service_id=1", nil, false)
+	if svc1Rec.Code != http.StatusOK || !strings.Contains(svc1Rec.Body.String(), "Visible backend down") {
+		t.Fatalf("expected restricted caller to see service 1 rule delivery via ?service_id=1, got %d: %s", svc1Rec.Code, svc1Rec.Body.String())
+	}
+	// Restricted caller: unfiltered deliveries must ONLY contain visible service 1 delivery (no hidden health, no pki, no deleted/hidden rule test)
+	allDelsRec := doJSON(http.MethodGet, "/panel-api/alerts/deliveries", nil, false)
+	if allDelsRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on restricted deliveries, got %d: %s", allDelsRec.Code, allDelsRec.Body.String())
+	}
+	body := allDelsRec.Body.String()
+	if !strings.Contains(body, "Visible backend down") ||
+		strings.Contains(body, "Hidden backend down") ||
+		strings.Contains(body, "Internal PKI secret alert") ||
+		strings.Contains(body, "Deleted Secret Rule") ||
+		strings.Contains(body, "Admin Hidden Rule") {
+		t.Fatalf("restricted deliveries leaked unauthorized alert records: %s", body)
+	}
+
+	// Restricted caller: channel list/get must REDACT last_delivery when it's a hidden rule test delivery or pki.alert
+	chListRec := doJSON(http.MethodGet, "/panel-api/alerts/channels", nil, false)
+	if chListRec.Code != http.StatusOK || strings.Contains(chListRec.Body.String(), "last_delivery") || strings.Contains(chListRec.Body.String(), "Admin Hidden Rule") {
+		t.Fatalf("restricted channel list leaked hidden rule test last_delivery: %d %s", chListRec.Code, chListRec.Body.String())
+	}
+
+	// Disable alch_scope so authorized retry reaches RetryDelivery (409) without outbound HTTP,
+	// while unauthorized retries are blocked earlier with 403 Forbidden.
+	if err := f.store.SaveAlertChannel(f.ctx, storage.AlertChannelRow{
+		ID: "alch_scope", Name: "Scope Hook", Type: service.AlertChannelTypeWebhook, Enabled: false,
+		ConfigJSON: `{"url":"https://alerts.example.com/hook"}`, EventsJSON: `[]`, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if retryVis := doJSON(http.MethodPost, "/panel-api/alerts/deliveries/"+strconv.FormatUint(visCooldownRow.ID, 10)+"/retry", nil, false); retryVis.Code != http.StatusConflict {
+		t.Fatalf("expected 409 (authorized, channel disabled) on restricted retry for visible service rule delivery, got %d: %s", retryVis.Code, retryVis.Body.String())
+	}
+
+	// Restricted caller: retry on hidden health, pki, deleted-rule test, and hidden-rule test MUST all return 403
+	for name, rowID := range map[string]uint64{
+		"hidden-health":     hidHealthRow.ID,
+		"pki":               pkiRow.ID,
+		"deleted-rule-test": deletedRuleTestRow.ID,
+		"hidden-rule-test":  hiddenRuleTestRow.ID,
+	} {
+		retryRec := doJSON(http.MethodPost, "/panel-api/alerts/deliveries/"+strconv.FormatUint(rowID, 10)+"/retry", nil, false)
+		if retryRec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 on restricted retry for %s (id=%d), got %d: %s", name, rowID, retryRec.Code, retryRec.Body.String())
+		}
+	}
+
+	// Admin still sees all deliveries and channel last_delivery
+	adminChRec := doJSON(http.MethodGet, "/panel-api/alerts/channels", nil, true)
+	if adminChRec.Code != http.StatusOK || !strings.Contains(adminChRec.Body.String(), "Admin Hidden Rule") {
+		t.Fatalf("expected admin to see channel last_delivery, got %d: %s", adminChRec.Code, adminChRec.Body.String())
+	}
 }

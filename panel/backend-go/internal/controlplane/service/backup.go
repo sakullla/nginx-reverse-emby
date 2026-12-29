@@ -404,7 +404,7 @@ func (s *backupService) Preview(ctx context.Context, archive []byte) (BackupImpo
 		previewListenerRows = append(previewListenerRows, row)
 	}
 	slices.SortFunc(previewListenerRows, func(a, b storage.RelayListenerRow) int { return a.ID - b.ID })
-	if _, err := s.planBackupServices(ctx, bundle, backupServicePlanInput{
+	servicePlan, err := s.planBackupServices(ctx, bundle, backupServicePlanInput{
 		agentIDMap:         agentIDMap,
 		listenerIDMap:      listenerIDMap,
 		importedListeners:  previewImportedListeners,
@@ -415,7 +415,8 @@ func (s *backupService) Preview(ctx context.Context, archive []byte) (BackupImpo
 		existingServices:   existingServices,
 		ruleSvc:            previewRuleSvc,
 		allocator:          serviceAllocator,
-	}, &result); err != nil {
+	}, &result)
+	if err != nil {
 		return BackupImportResult{}, err
 	}
 	existingPolicyRows, err := s.store.ListVersionPolicies(ctx)
@@ -450,7 +451,7 @@ func (s *backupService) Preview(ctx context.Context, archive []byte) (BackupImpo
 		}
 		result.addImported("traffic_baseline", key)
 	}
-	if err := s.previewAlertRules(ctx, bundle.AlertRules, agentIDMap, &result); err != nil {
+	if err := s.previewAlertRules(ctx, bundle.AlertRules, agentIDMap, servicePlan.serviceIDMap, bundle.Services, existingServices, &result); err != nil {
 		return BackupImportResult{}, err
 	}
 	return result, nil
@@ -1443,11 +1444,16 @@ func (s *backupService) importBundleTracked(ctx context.Context, bundle BackupBu
 	if err := s.importTrafficBaselines(ctx, bundle.TrafficBaselines, agentIDMap, &result); err != nil {
 		return BackupImportResult{}, nil, err
 	}
-	if err := s.importAlertRules(ctx, bundle.AlertRules, agentIDMap, &result); err != nil {
+
+	existingServicesBeforeImport, err := s.store.ListServices(ctx)
+	if err != nil {
 		return BackupImportResult{}, nil, err
 	}
-
-	if err := s.importServices(ctx, bundle, agentIDMap, listenerIDMap, importedListeners, egressProfileIDMap, &result, modifiedAgents, allocator); err != nil {
+	serviceIDMap, err := s.importServices(ctx, bundle, agentIDMap, listenerIDMap, importedListeners, egressProfileIDMap, &result, modifiedAgents, allocator)
+	if err != nil {
+		return BackupImportResult{}, nil, err
+	}
+	if err := s.importAlertRules(ctx, bundle.AlertRules, agentIDMap, serviceIDMap, bundle.Services, existingServicesBeforeImport, &result); err != nil {
 		return BackupImportResult{}, nil, err
 	}
 	if err := s.restoreDownloadRelays(ctx, downloadRelays, listenerIDMap, importedListeners); err != nil {
@@ -3277,6 +3283,8 @@ type backupServicePlan struct {
 	services []storage.Service
 	// listenerOwnership maps target listener IDs to the owning service ID.
 	listenerOwnership map[int]int
+	// serviceIDMap maps backup service IDs to target service IDs.
+	serviceIDMap map[int]int
 }
 
 type backupServiceCandidate struct {
@@ -3322,9 +3330,12 @@ func (s *backupService) planBackupServices(ctx context.Context, bundle BackupBun
 		maxRevisionByAgent[row.AgentID] = max(maxRevisionByAgent[row.AgentID], row.Revision)
 	}
 
-	plan := backupServicePlan{listenerOwnership: map[int]int{}}
+	plan := backupServicePlan{
+		listenerOwnership: map[int]int{},
+		serviceIDMap:      map[int]int{},
+	}
 	others := append([]storage.Service(nil), in.existingServices...)
-	serviceIDMap := map[int]int{}
+	serviceIDMap := plan.serviceIDMap
 	for _, candidate := range candidates {
 		service := candidate.service
 		if err := servicespec.CheckConflicts(service, others, in.relayListeners); err != nil {
@@ -3772,22 +3783,22 @@ func compileBackupServiceRows(services []storage.Service) storage.ServiceRuntime
 
 // importServices writes the services planned from the backup, marks the
 // listeners they own and records the agents whose configuration changed.
-func (s *backupService) importServices(ctx context.Context, bundle BackupBundle, agentIDMap map[string]string, listenerIDMap map[int]int, importedListeners map[int]struct{}, egressProfileIDMap map[int]int, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, allocator *configIdentityAllocator) error {
+func (s *backupService) importServices(ctx context.Context, bundle BackupBundle, agentIDMap map[string]string, listenerIDMap map[int]int, importedListeners map[int]struct{}, egressProfileIDMap map[int]int, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, allocator *configIdentityAllocator) (map[int]int, error) {
 	existingServices, err := s.store.ListServices(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	knownAgentIDs, err := allKnownAgentIDs(ctx, s.cfg, s.store)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	listeners, err := s.store.ListRelayListeners(ctx, "")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	egressProfiles, err := s.store.ListEgressProfiles(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	plan, err := s.planBackupServices(ctx, bundle, backupServicePlanInput{
 		agentIDMap:         agentIDMap,
@@ -3802,10 +3813,10 @@ func (s *backupService) importServices(ctx context.Context, bundle BackupBundle,
 		allocator:          allocator,
 	}, result)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(plan.services) == 0 {
-		return nil
+		return plan.serviceIDMap, nil
 	}
 	now := s.now().UTC().Format(time.RFC3339)
 	for index := range plan.services {
@@ -3815,7 +3826,7 @@ func (s *backupService) importServices(ctx context.Context, bundle BackupBundle,
 		plan.services[index].UpdatedAt = now
 	}
 	if err := s.store.SaveServices(ctx, plan.services); err != nil {
-		return err
+		return nil, err
 	}
 	listenerIDs := make([]int, 0, len(plan.listenerOwnership))
 	for listenerID := range plan.listenerOwnership {
@@ -3824,7 +3835,7 @@ func (s *backupService) importServices(ctx context.Context, bundle BackupBundle,
 	slices.Sort(listenerIDs)
 	for _, listenerID := range listenerIDs {
 		if err := s.store.SetRelayListenerManagedBy(ctx, listenerID, plan.listenerOwnership[listenerID]); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, service := range plan.services {
@@ -3832,14 +3843,14 @@ func (s *backupService) importServices(ctx context.Context, bundle BackupBundle,
 			recordModifiedAgentRevision(modifiedAgents, agentID, service.Revision)
 			executorAgentIDs, executorRevision, err := egressProfileScheduleTargets(ctx, s.store, agentID, storage.ServiceRelayLayers(service), service.EgressProfileID, service.Revision)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			for _, executorAgentID := range executorAgentIDs {
 				recordModifiedAgentRevision(modifiedAgents, executorAgentID, executorRevision)
 			}
 		}
 	}
-	return nil
+	return plan.serviceIDMap, nil
 }
 
 // backupHostPolicyRef returns a copy of ref when it carries Host-owned policy
@@ -3905,13 +3916,49 @@ func addBackupAlertRuleSkippedInvalid(r *BackupImportResult, key, reason string)
 	r.Summary.SkippedInvalid.AlertRules++
 }
 
-func (s *backupService) prepareBackupAlertRuleRow(item BackupAlertRule, agentIDMap map[string]string, now time.Time) (storage.AlertRuleRow, string, error) {
+func backupServiceIDSet(services []storage.Service) map[int]struct{} {
+	out := make(map[int]struct{}, len(services))
+	for _, svc := range services {
+		if svc.ID > 0 {
+			out[svc.ID] = struct{}{}
+		}
+	}
+	return out
+}
+
+func resolveBackupAlertRuleServiceID(
+	svcID int,
+	serviceIDMap map[int]int,
+	backupServiceIDs map[int]struct{},
+	existingServiceIDs map[int]struct{},
+) (int, bool) {
+	if mapped, ok := serviceIDMap[svcID]; ok && mapped > 0 {
+		return mapped, true
+	}
+	if _, inBackup := backupServiceIDs[svcID]; inBackup {
+		return 0, false
+	}
+	if _, exists := existingServiceIDs[svcID]; exists {
+		return svcID, true
+	}
+	return 0, false
+}
+
+func (s *backupService) prepareBackupAlertRuleRow(
+	item BackupAlertRule,
+	agentIDMap map[string]string,
+	serviceIDMap map[int]int,
+	backupServiceIDs map[int]struct{},
+	existingServiceIDs map[int]struct{},
+	now time.Time,
+) (storage.AlertRuleRow, string, error) {
 	key := strings.TrimSpace(item.Name)
 	if key == "" {
 		key = strings.TrimSpace(item.ID)
 	}
 	scope := item.Scope
-	if strings.EqualFold(strings.TrimSpace(scope.Mode), AlertRuleScopeNodes) {
+	switch strings.ToLower(strings.TrimSpace(scope.Mode)) {
+	case AlertRuleScopeNodes:
 		remapped := make([]string, 0, len(scope.NodeIDs))
 		for _, nodeID := range scope.NodeIDs {
 			mapped, ok := resolveAgentID(nodeID, agentIDMap, s.cfg)
@@ -3921,6 +3968,16 @@ func (s *backupService) prepareBackupAlertRuleRow(item BackupAlertRule, agentIDM
 			remapped = append(remapped, mapped)
 		}
 		scope.NodeIDs = remapped
+	case AlertRuleScopeServices:
+		remapped := make([]int, 0, len(scope.ServiceIDs))
+		for _, svcID := range scope.ServiceIDs {
+			mapped, ok := resolveBackupAlertRuleServiceID(svcID, serviceIDMap, backupServiceIDs, existingServiceIDs)
+			if !ok {
+				return storage.AlertRuleRow{}, key, fmt.Errorf("alert rule references unknown service %d", svcID)
+			}
+			remapped = append(remapped, mapped)
+		}
+		scope.ServiceIDs = remapped
 	}
 	ruleID := strings.TrimSpace(item.ID)
 	if ruleID == "" {
@@ -3950,7 +4007,15 @@ func (s *backupService) prepareBackupAlertRuleRow(item BackupAlertRule, agentIDM
 	return row, key, nil
 }
 
-func (s *backupService) previewAlertRules(ctx context.Context, incoming []BackupAlertRule, agentIDMap map[string]string, result *BackupImportResult) error {
+func (s *backupService) previewAlertRules(
+	ctx context.Context,
+	incoming []BackupAlertRule,
+	agentIDMap map[string]string,
+	serviceIDMap map[int]int,
+	backupServices []BackupService,
+	existingServices []storage.Service,
+	result *BackupImportResult,
+) error {
 	if len(incoming) == 0 {
 		return nil
 	}
@@ -3966,9 +4031,11 @@ func (s *backupService) previewAlertRules(ctx context.Context, incoming []Backup
 			existingByName[strings.ToLower(strings.TrimSpace(row.Name))] = struct{}{}
 		}
 	}
+	backupServiceIDs := backupServiceIDSet(backupServices)
+	existingServiceIDs := backupServiceIDSet(existingServices)
 	now := s.now().UTC()
 	for _, item := range incoming {
-		row, key, err := s.prepareBackupAlertRuleRow(item, agentIDMap, now)
+		row, key, err := s.prepareBackupAlertRuleRow(item, agentIDMap, serviceIDMap, backupServiceIDs, existingServiceIDs, now)
 		if err != nil {
 			addBackupAlertRuleSkippedInvalid(result, key, err.Error())
 			continue
@@ -3989,7 +4056,15 @@ func (s *backupService) previewAlertRules(ctx context.Context, incoming []Backup
 	return nil
 }
 
-func (s *backupService) importAlertRules(ctx context.Context, incoming []BackupAlertRule, agentIDMap map[string]string, result *BackupImportResult) error {
+func (s *backupService) importAlertRules(
+	ctx context.Context,
+	incoming []BackupAlertRule,
+	agentIDMap map[string]string,
+	serviceIDMap map[int]int,
+	backupServices []BackupService,
+	existingServices []storage.Service,
+	result *BackupImportResult,
+) error {
 	if len(incoming) == 0 {
 		return nil
 	}
@@ -4007,9 +4082,11 @@ func (s *backupService) importAlertRules(ctx context.Context, incoming []BackupA
 		existingByID[row.ID] = struct{}{}
 		existingByName[strings.ToLower(strings.TrimSpace(row.Name))] = struct{}{}
 	}
+	backupServiceIDs := backupServiceIDSet(backupServices)
+	existingServiceIDs := backupServiceIDSet(existingServices)
 	now := s.now().UTC()
 	for _, item := range incoming {
-		row, key, err := s.prepareBackupAlertRuleRow(item, agentIDMap, now)
+		row, key, err := s.prepareBackupAlertRuleRow(item, agentIDMap, serviceIDMap, backupServiceIDs, existingServiceIDs, now)
 		if err != nil {
 			addBackupAlertRuleSkippedInvalid(result, key, err.Error())
 			continue

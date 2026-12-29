@@ -1558,9 +1558,15 @@ func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []
 		}
 		switch {
 		case delivery.EventType == AlertEventBackendUnhealthy || delivery.EventType == AlertEventBackendRecovered:
+			dedupKey := delivery.DedupKey
+			if rest, ok := strings.CutPrefix(dedupKey, "rule:"); ok {
+				if _, afterRuleID, found := strings.Cut(rest, ":"); found {
+					dedupKey = afterRuleID
+				}
+			}
 			for _, svc := range services {
 				generation, _, _ := strings.Cut(svc.ConfigVersion, ".")
-				if strconv.Itoa(svc.ID) == target && generation != "" && strings.HasPrefix(delivery.DedupKey, delivery.EventType+":"+generation+":") {
+				if strconv.Itoa(svc.ID) == target && generation != "" && strings.HasPrefix(dedupKey, delivery.EventType+":"+generation+":") {
 					delivery.AffectedServices = []ServiceReference{serviceReferenceOf(svc)}
 					break
 				}

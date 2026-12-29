@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -710,6 +711,9 @@ func TestAlertRuleQuietHoursGlobalMuteTestRuleAndZeroDoubleDelivery(t *testing.T
 		t.Fatalf("CreateRule rule1 failed: %v", err)
 	}
 
+	// Advance clock by 1s so rule1.CreatedAt < rule2.CreatedAt deterministically
+	setNow(getNow().Add(time.Second))
+
 	// Rule 2: overlaps rule1 on chManaged without quiet hours (testing cross-midnight on rule1 first by disabling rule2)
 	rule2, err := svc.CreateRule(ctx, AlertRuleInput{
 		Name:            "Cert Renew Duplicate Guard",
@@ -935,5 +939,350 @@ func TestAlertRuleScopeFilteringForServicesNodesAndTags(t *testing.T) {
 	tagDels, _ := svc.ListDeliveries(ctx, AlertDeliveryQuery{RuleID: tagRule.ID})
 	if len(tagDels) != 1 || tagDels[0].TargetID != "101" {
 		t.Fatalf("expected 1 delivery for service 101 on tagRule, got %+v", tagDels)
+	}
+}
+
+func TestAlertRuleOverlapQuietHoursAndCooldownDoNotBlockActiveRule(t *testing.T) {
+	store, vault := newTestAlertRuleStoreAndVault(t)
+	ctx := context.Background()
+
+	var hits atomic.Int64
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+
+	now := time.Date(2026, 12, 26, 23, 30, 0, 0, time.UTC)
+	nowMu := sync.Mutex{}
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	setNow := func(next time.Time) {
+		nowMu.Lock()
+		now = next
+		nowMu.Unlock()
+	}
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		Now:                 getNow,
+		RetryBaseDelay:      time.Millisecond,
+	})
+	defer func() { _ = svc.Close() }()
+
+	ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:            "Shared Hook",
+		Type:            AlertChannelTypeWebhook,
+		Events:          []string{AlertEventCertRenewalFailed},
+		Config:          map[string]any{"url": hook.URL},
+		CooldownSeconds: intPtr(0),
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	// Rule A is created FIRST and has quiet hours 23:00-07:00 + 600s cooldown
+	ruleA, err := svc.CreateRule(ctx, AlertRuleInput{
+		Name:            "Rule A Quiet+Cooldown",
+		TriggerType:     AlertEventCertRenewalFailed,
+		Scope:           &AlertRuleScope{Mode: AlertRuleScopeAll},
+		Severity:        "warning",
+		ChannelIDs:      []string{ch.ID},
+		CooldownSeconds: intPtr(600),
+		QuietHours:      &AlertRuleQuietHours{Enabled: true, Start: "23:00", End: "07:00", Timezone: "UTC"},
+	})
+	if err != nil {
+		t.Fatalf("CreateRule A failed: %v", err)
+	}
+	setNow(getNow().Add(time.Second))
+
+	// Rule B is created SECOND and is active 24/7 with 0s cooldown
+	ruleB, err := svc.CreateRule(ctx, AlertRuleInput{
+		Name:            "Rule B Always Active",
+		TriggerType:     AlertEventCertRenewalFailed,
+		Scope:           &AlertRuleScope{Mode: AlertRuleScopeAll},
+		Severity:        "critical",
+		ChannelIDs:      []string{ch.ID},
+		CooldownSeconds: intPtr(0),
+	})
+	if err != nil {
+		t.Fatalf("CreateRule B failed: %v", err)
+	}
+
+	// 1. During Rule A's quiet hours (23:30 UTC), Rule B MUST STILL deliver!
+	svc.Emit(AlertEvent{
+		EventType: AlertEventCertRenewalFailed,
+		TargetID:  "cert-overlap-1",
+		Title:     "Overlap quiet test",
+	})
+	_ = svc.WaitIdle(ctx)
+	if hits.Load() != 1 {
+		t.Fatalf("expected active Rule B to deliver while Rule A is in quiet hours, got hits=%d", hits.Load())
+	}
+	bDels, _ := svc.ListDeliveries(ctx, AlertDeliveryQuery{RuleID: ruleB.ID, Status: "sent"})
+	if len(bDels) != 1 {
+		t.Fatalf("expected 1 sent delivery from Rule B, got %+v", bDels)
+	}
+
+	// 2. Outside Rule A's quiet hours (10:00 UTC): both active -> Rule A sends ONCE, Rule B deduplicated (zero double-delivery)
+	setNow(time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC))
+	before := hits.Load()
+	svc.Emit(AlertEvent{
+		EventType: AlertEventCertRenewalFailed,
+		TargetID:  "cert-overlap-2",
+		Title:     "Overlap both active",
+	})
+	_ = svc.WaitIdle(ctx)
+	if hits.Load()-before != 1 {
+		t.Fatalf("expected exactly 1 delivery when both rules active, got +%d", hits.Load()-before)
+	}
+	aDels, _ := svc.ListDeliveries(ctx, AlertDeliveryQuery{RuleID: ruleA.ID, Status: "sent"})
+	if len(aDels) != 1 {
+		t.Fatalf("expected Rule A to send first, got %+v", aDels)
+	}
+
+	// 3. 30s later for same target: Rule A is in 600s cooldown -> Rule B (0s cooldown) MUST NOT be blocked by Rule A's cooldown!
+	setNow(getNow().Add(30 * time.Second))
+	before = hits.Load()
+	svc.Emit(AlertEvent{
+		EventType: AlertEventCertRenewalFailed,
+		TargetID:  "cert-overlap-2",
+		Title:     "Overlap cooldown test",
+	})
+	_ = svc.WaitIdle(ctx)
+	if hits.Load()-before != 1 {
+		t.Fatalf("expected active Rule B to deliver while Rule A is in cooldown, got +%d", hits.Load()-before)
+	}
+}
+
+func TestAlertRuleHealthEventsPreserveAffectedServices(t *testing.T) {
+	store, vault := newTestAlertRuleStoreAndVault(t)
+	ctx := context.Background()
+
+	if err := store.SaveServices(ctx, []storage.Service{
+		{
+			ID:             101,
+			Kind:           storage.ServiceKindWeb,
+			Name:           "Prod Media",
+			EntryAgentID:   "edge-a",
+			ServiceAgentID: "edge-a",
+			Enabled:        true,
+		},
+	}); err != nil {
+		t.Fatalf("SaveServices failed: %v", err)
+	}
+	savedServices, err := store.ListServices(ctx)
+	if err != nil || len(savedServices) != 1 {
+		t.Fatalf("ListServices failed: %+v err=%v", savedServices, err)
+	}
+	gen, _, _ := strings.Cut(savedServices[0].ConfigVersion, ".")
+	if gen == "" {
+		t.Fatalf("expected non-empty service generation, got ConfigVersion=%q", savedServices[0].ConfigVersion)
+	}
+
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		RetryBaseDelay:      time.Millisecond,
+	})
+	defer func() { _ = svc.Close() }()
+
+	ch1, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Cooldown Hook",
+		Type:   AlertChannelTypeWebhook,
+		Events: []string{AlertEventPKIAlert},
+		Config: map[string]any{"url": hook.URL},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel 1 failed: %v", err)
+	}
+	ch2, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Zero Cooldown Hook",
+		Type:   AlertChannelTypeWebhook,
+		Events: []string{AlertEventPKIAlert},
+		Config: map[string]any{"url": hook.URL},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel 2 failed: %v", err)
+	}
+
+	ruleWithCooldown, err := svc.CreateRule(ctx, AlertRuleInput{
+		Name:            "Backend Down Cooldown",
+		TriggerType:     AlertEventBackendUnhealthy,
+		Scope:           &AlertRuleScope{Mode: AlertRuleScopeServices, ServiceIDs: []int{101}},
+		Severity:        "critical",
+		ChannelIDs:      []string{ch1.ID},
+		CooldownSeconds: intPtr(300),
+		NotifyRecovery:  boolPtr(true),
+	})
+	if err != nil {
+		t.Fatalf("CreateRule cooldown failed: %v", err)
+	}
+	ruleNoCooldown, err := svc.CreateRule(ctx, AlertRuleInput{
+		Name:            "Backend Down Immediate",
+		TriggerType:     AlertEventBackendUnhealthy,
+		Scope:           &AlertRuleScope{Mode: AlertRuleScopeServices, ServiceIDs: []int{101}},
+		Severity:        "critical",
+		ChannelIDs:      []string{ch2.ID},
+		CooldownSeconds: intPtr(0),
+		NotifyRecovery:  boolPtr(true),
+	})
+	if err != nil {
+		t.Fatalf("CreateRule no-cooldown failed: %v", err)
+	}
+
+	svc.Emit(AlertEvent{
+		EventType: AlertEventBackendUnhealthy,
+		Severity:  "critical",
+		TargetID:  "101",
+		DedupKey:  "service.backend_unhealthy:" + gen + ":evt-1",
+		DedupOnce: true,
+		Title:     "服务后端异常",
+		Details:   map[string]any{"service_id": 101, "agent_id": "edge-a"},
+	})
+	svc.Emit(AlertEvent{
+		EventType: AlertEventBackendRecovered,
+		Severity:  "info",
+		TargetID:  "101",
+		DedupKey:  "service.backend_recovered:" + gen + ":evt-2",
+		DedupOnce: true,
+		Title:     "服务后端恢复",
+		Details:   map[string]any{"service_id": 101, "agent_id": "edge-a"},
+	})
+	// Mismatched generation must NOT bind to service 101
+	svc.Emit(AlertEvent{
+		EventType: AlertEventBackendUnhealthy,
+		Severity:  "critical",
+		TargetID:  "101",
+		DedupKey:  "service.backend_unhealthy:stale-gen-99:evt-stale",
+		DedupOnce: true,
+		Title:     "旧代次异常",
+		Details:   map[string]any{"service_id": 101, "agent_id": "edge-a"},
+	})
+	_ = svc.WaitIdle(ctx)
+
+	page, err := svc.QueryDeliveries(ctx, AlertDeliveryQuery{ServiceID: 101})
+	if err != nil {
+		t.Fatalf("QueryDeliveries(service_id=101) failed: %v", err)
+	}
+	// Expect 4 deliveries: unhealthy+recovered on ruleWithCooldown (gen42) + unhealthy+recovered on ruleNoCooldown (gen42).
+	// The gen99 event must NOT attach AffectedServices for service 101.
+	if page.Total != 4 || len(page.Deliveries) != 4 {
+		t.Fatalf("expected 4 deliveries with AffectedServices for service 101, got total=%d deliveries=%+v", page.Total, page.Deliveries)
+	}
+	seenRules := map[string]int{}
+	for _, d := range page.Deliveries {
+		if len(d.AffectedServices) != 1 || d.AffectedServices[0].ID != 101 {
+			t.Fatalf("missing AffectedServices on delivery %+v", d)
+		}
+		seenRules[d.RuleID]++
+	}
+	if seenRules[ruleWithCooldown.ID] != 2 || seenRules[ruleNoCooldown.ID] != 2 {
+		t.Fatalf("expected 2 deliveries per rule (unhealthy+recovered), got %+v", seenRules)
+	}
+}
+
+func TestAlertRuleResourcePendingResetsOnOfflineOrNilMetric(t *testing.T) {
+	store, vault := newTestAlertRuleStoreAndVault(t)
+	ctx := context.Background()
+
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	getNow := func() time.Time { return now }
+
+	monitor := &fakeAlertMonitor{}
+	svc := NewAlertService(store, vault, AlertServiceOptions{
+		Monitor:             monitor,
+		AllowPrivateTargets: true,
+		Now:                 getNow,
+		RetryBaseDelay:      time.Millisecond,
+	})
+	defer func() { _ = svc.Close() }()
+
+	ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Pending Reset Hook",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": hook.URL},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+	rule, err := svc.CreateRule(ctx, AlertRuleInput{
+		Name:        "CPU > 85% for 2m",
+		TriggerType: AlertEventNodeCPUHigh,
+		Condition:   &AlertRuleCondition{ThresholdPercent: float64Ptr(85), DurationSeconds: intPtr(120)},
+		Scope:       &AlertRuleScope{Mode: AlertRuleScopeAll},
+		Severity:    "warning",
+		ChannelIDs:  []string{ch.ID},
+	})
+	if err != nil {
+		t.Fatalf("CreateRule failed: %v", err)
+	}
+
+	// t=0: breach starts -> pending
+	monitor.Set(AgentMonitorSnapshot{
+		Agents: []AgentMonitorAgent{{ID: "edge-1", Name: "Edge 1", Status: "online", Metrics: AgentMonitorMetrics{CPUUsagePercent: float64Ptr(92)}}},
+	})
+	_ = svc.CheckAlertRules(ctx)
+
+	// t=60s: node goes offline -> pending MUST reset to ok
+	now = now.Add(60 * time.Second)
+	monitor.Set(AgentMonitorSnapshot{
+		Agents: []AgentMonitorAgent{{ID: "edge-1", Name: "Edge 1", Status: "offline", Metrics: AgentMonitorMetrics{CPUUsagePercent: float64Ptr(92)}}},
+	})
+	_ = svc.CheckAlertRules(ctx)
+	states, _ := store.ListAlertRuleStates(ctx, rule.ID)
+	if len(states) != 1 || states[0].State != "ok" || states[0].FirstBreachedAt != nil {
+		t.Fatalf("expected pending state reset to ok when offline, got %+v", states)
+	}
+
+	// t=130s: back online at 92% -> fresh pending (must NOT fire immediately using old t=0!)
+	now = now.Add(70 * time.Second)
+	monitor.Set(AgentMonitorSnapshot{
+		Agents: []AgentMonitorAgent{{ID: "edge-1", Name: "Edge 1", Status: "online", Metrics: AgentMonitorMetrics{CPUUsagePercent: float64Ptr(92)}}},
+	})
+	_ = svc.CheckAlertRules(ctx)
+	dels, _ := svc.ListDeliveries(ctx, AlertDeliveryQuery{RuleID: rule.ID})
+	if len(dels) != 0 {
+		t.Fatalf("expected 0 deliveries immediately after returning from offline, got %+v", dels)
+	}
+
+	// t=160s: metric becomes nil -> pending MUST reset to ok
+	now = now.Add(30 * time.Second)
+	monitor.Set(AgentMonitorSnapshot{
+		Agents: []AgentMonitorAgent{{ID: "edge-1", Name: "Edge 1", Status: "online", Metrics: AgentMonitorMetrics{}}},
+	})
+	_ = svc.CheckAlertRules(ctx)
+	states, _ = store.ListAlertRuleStates(ctx, rule.ID)
+	if len(states) != 1 || states[0].State != "ok" || states[0].FirstBreachedAt != nil {
+		t.Fatalf("expected pending state reset to ok when metric nil, got %+v", states)
+	}
+
+	// t=300s: metric 92% -> fresh pending, does NOT fire; t=420s -> sustained 120s -> fires!
+	now = now.Add(140 * time.Second)
+	monitor.Set(AgentMonitorSnapshot{
+		Agents: []AgentMonitorAgent{{ID: "edge-1", Name: "Edge 1", Status: "online", Metrics: AgentMonitorMetrics{CPUUsagePercent: float64Ptr(92)}}},
+	})
+	_ = svc.CheckAlertRules(ctx)
+	dels, _ = svc.ListDeliveries(ctx, AlertDeliveryQuery{RuleID: rule.ID})
+	if len(dels) != 0 {
+		t.Fatalf("expected 0 deliveries at start of new breach after nil metric, got %+v", dels)
+	}
+	now = now.Add(120 * time.Second)
+	_ = svc.CheckAlertRules(ctx)
+	dels, _ = svc.ListDeliveries(ctx, AlertDeliveryQuery{RuleID: rule.ID})
+	if len(dels) != 1 {
+		t.Fatalf("expected 1 delivery after sustained 120s breach, got %+v", dels)
 	}
 }

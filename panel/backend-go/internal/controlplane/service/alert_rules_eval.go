@@ -363,7 +363,11 @@ func (s *AlertService) dispatchEventWithRules(ctx context.Context, event AlertEv
 
 		cooldown := time.Duration(rule.CooldownSeconds) * time.Second
 		if rule.CooldownSeconds > 0 {
-			ruleEvent.DedupKey = fmt.Sprintf("rule:%s:%s:%s", rule.ID, ruleEvent.EventType, strings.TrimSpace(ruleEvent.TargetID))
+			if gen := healthEventGeneration(event); gen != "" {
+				ruleEvent.DedupKey = fmt.Sprintf("rule:%s:%s:%s:%s", rule.ID, ruleEvent.EventType, gen, strings.TrimSpace(ruleEvent.TargetID))
+			} else {
+				ruleEvent.DedupKey = fmt.Sprintf("rule:%s:%s:%s", rule.ID, ruleEvent.EventType, strings.TrimSpace(ruleEvent.TargetID))
+			}
 			ruleEvent.DedupOnce = false
 		} else {
 			ruleEvent.DedupKey = fmt.Sprintf("rule:%s:%s", rule.ID, strings.TrimSpace(event.DedupKey))
@@ -418,6 +422,21 @@ func (s *AlertService) dispatchEventWithRules(ctx context.Context, event AlertEv
 	}
 }
 
+func healthEventGeneration(event AlertEvent) string {
+	if !isHealthAlert(event) {
+		return ""
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(event.DedupKey), event.EventType+":")
+	if !ok {
+		return ""
+	}
+	gen, _, ok := strings.Cut(rest, ":")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(gen)
+}
+
 func isPatrolOwnedOverrideRule(rule AlertRule, eventType, baseTrigger string) bool {
 	switch rule.TriggerType {
 	case AlertEventNodeOffline:
@@ -458,10 +477,10 @@ func (s *AlertService) deliverRuleEventToChannels(
 		if !ok || !row.Enabled {
 			continue
 		}
-		if dispatchedChannels != nil {
-			dispatchedChannels[chID] = struct{}{}
-		}
 		if isMuted {
+			if dispatchedChannels != nil {
+				dispatchedChannels[chID] = struct{}{}
+			}
 			suppressedEvent := event
 			suppressedEvent.restoreIssuerSummary()
 			if muteState.Reason != "" {
@@ -489,6 +508,9 @@ func (s *AlertService) deliverRuleEventToChannels(
 		acquired, memoKey := s.tryAcquireCooldownSlotWithDuration(ctx, row.ID, event, cooldown)
 		if !acquired {
 			continue
+		}
+		if dispatchedChannels != nil {
+			dispatchedChannels[chID] = struct{}{}
 		}
 		delivery, err := s.deliverToChannel(ctx, row, event, alertMaxRetries)
 		if err != nil {
@@ -655,10 +677,32 @@ func (s *AlertService) evaluateResourceRule(
 		}
 		seenTargets[agent.ID] = struct{}{}
 		if strings.ToLower(strings.TrimSpace(agent.Status)) != "online" {
+			if prev, ok := states[agent.ID]; ok && prev.State == "pending" {
+				_ = s.store.SaveAlertRuleState(ctx, storage.AlertRuleStateRow{
+					RuleID:          rule.ID,
+					TargetKey:       agent.ID,
+					State:           "ok",
+					FirstBreachedAt: nil,
+					FiredAt:         prev.FiredAt,
+					ResolvedAt:      prev.ResolvedAt,
+					LastEvaluatedAt: now,
+				})
+			}
 			continue
 		}
 		valPtr, label := extractResourceMetric(rule.TriggerType, agent.Metrics)
 		if valPtr == nil {
+			if prev, ok := states[agent.ID]; ok && prev.State == "pending" {
+				_ = s.store.SaveAlertRuleState(ctx, storage.AlertRuleStateRow{
+					RuleID:          rule.ID,
+					TargetKey:       agent.ID,
+					State:           "ok",
+					FirstBreachedAt: nil,
+					FiredAt:         prev.FiredAt,
+					ResolvedAt:      prev.ResolvedAt,
+					LastEvaluatedAt: now,
+				})
+			}
 			continue
 		}
 		val := *valPtr
