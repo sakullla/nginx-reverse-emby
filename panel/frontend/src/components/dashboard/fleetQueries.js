@@ -11,6 +11,8 @@ import { SERVICES_QUERY_KEY } from '../../hooks/useServices'
 export const ATTENTION_NODES_PAGE_SIZE = 6
 /** Services looked at for the onboarding "access confirmed" step. */
 export const ONBOARDING_SERVICES_SAMPLE = 20
+/** Lightweight page size for the overview's hot/attention services card. */
+export const HOT_SERVICES_PAGE_SIZE = 5
 
 /**
  * One GET /agents page in paged mode, cached under the same key as
@@ -35,6 +37,15 @@ export function onboardingServicesQueryOptions() {
   return {
     queryKey: [SERVICES_QUERY_KEY, 'onboarding-sample'],
     queryFn: () => api.fetchServicesPage({ page: 1, pageSize: ONBOARDING_SERVICES_SAMPLE }),
+    shallow: true
+  }
+}
+
+/** Single lightweight page of top-traffic services for the overview snapshot. */
+export function hotServicesQueryOptions(sort = '-traffic') {
+  return {
+    queryKey: [SERVICES_QUERY_KEY, 'overview-hot', sort],
+    queryFn: () => api.fetchServicesPage({ page: 1, pageSize: HOT_SERVICES_PAGE_SIZE, sort }),
     shallow: true
   }
 }

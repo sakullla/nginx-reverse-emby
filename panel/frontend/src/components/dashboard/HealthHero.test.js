@@ -28,28 +28,62 @@ afterEach(() => {
 })
 
 describe('HealthHero', () => {
-  it('shows four key numbers and links the ones that have a page', () => {
-    const wrapper = mountHero()
+  it('shows four key numbers and links healthy cards to their main pages', () => {
+    const wrapper = mountHero({
+      serviceSummary: { total: 12, web: 9, port: 3, by_status: { active: 12 }, attention: [] },
+      nodes: { all: 5, online: 5, offline: 0, failed: 0, pending: 0, upgrade: 0 },
+      certs: 6,
+      expiringCerts: 0
+    })
     expect(wrapper.findAll('li')).toHaveLength(4)
-    expect(['services', 'nodes', 'certs', 'traffic'].map((key) => value(wrapper, key))).toEqual(['12', '28 / 33', '6', '3.00 GiB'])
+    expect(['services', 'nodes', 'certs', 'traffic'].map((key) => value(wrapper, key))).toEqual(['12', '5 / 5', '6', '3.00 GiB'])
     expect(['services', 'nodes', 'certs', 'traffic'].map((key) => stat(wrapper, key).attributes('href')))
       .toEqual(['/services', '/agents', '/certs', undefined])
+    expect(stat(wrapper, 'services').text()).toContain('9 网站 · 3 端口')
+    expect(stat(wrapper, 'nodes').text()).toContain('全部节点在线')
+    expect(stat(wrapper, 'certs').text()).toContain('全部有效')
+    expect(wrapper.findAll('.health-stat__bar-fill')).toHaveLength(4)
   })
 
-  it('counts connected nodes as online and only mentions syncing ones in the hint', () => {
-    const wrapper = mountHero()
-    // 33 nodes: 20 healthy, 5 offline, 3 sync failed, 5 pending sync.
+  it('drills down to filtered pages and shows concise issue breakdowns when problems exist', () => {
+    const wrapper = mountHero({
+      serviceSummary: { total: 12, web: 10, port: 2, by_status: { active: 10, failed: 2 }, attention: [{ id: 1 }, { id: 2 }] },
+      nodes: { all: 33, online: 20, offline: 5, failed: 3, pending: 5, upgrade: 2 },
+      certs: 6,
+      expiringCerts: 2,
+      trafficSummary: { used: 3 * 1024 ** 3, quota: 4 * 1024 ** 3, percent: 75, exceeded: 0 }
+    })
+    expect(['services', 'nodes', 'certs', 'traffic'].map((key) => value(wrapper, key))).toEqual(['12', '28 / 33', '6', '3.00 GiB'])
+    expect(['services', 'nodes', 'certs', 'traffic'].map((key) => stat(wrapper, key).attributes('href')))
+      .toEqual(['/services?status=attention', '/agents?status=offline', '/certs?expiring=true', undefined])
+    expect(stat(wrapper, 'services').attributes('data-tone')).toBe('danger')
+    expect(stat(wrapper, 'services').text()).toContain('10 正常 · 2 异常')
     expect(stat(wrapper, 'nodes').attributes('title')).toBe('5 个节点正在同步')
-    // Problems are reported by the attention list, not repeated here.
-    expect(wrapper.text()).not.toContain('离线')
-    expect(wrapper.text()).not.toContain('失败')
+    expect(stat(wrapper, 'nodes').text()).toContain('5 离线')
+    expect(stat(wrapper, 'nodes').text()).toContain('3 同步异常')
+    expect(stat(wrapper, 'nodes').text()).toContain('2 需升级')
+    expect(stat(wrapper, 'certs').attributes('data-tone')).toBe('warning')
+    expect(stat(wrapper, 'certs').text()).toContain('2 个即将过期')
+    expect(stat(wrapper, 'traffic').attributes('data-tone')).toBe('warning')
+    expect(stat(wrapper, 'traffic').text()).toContain('75%')
     expect(stat(mountHero({ nodes: { all: 2, online: 2, offline: 0, pending: 0 } }), 'nodes').attributes('title')).toBeUndefined()
+  })
+
+  it('drills down node card to failed or upgrade filters when no node is offline', () => {
+    const failed = mountHero({ nodes: { all: 4, online: 2, offline: 0, failed: 2, pending: 0, upgrade: 0 } })
+    expect(stat(failed, 'nodes').attributes('href')).toBe('/agents?status=failed')
+    expect(stat(failed, 'nodes').attributes('data-tone')).toBe('warning')
+
+    const upgrade = mountHero({ nodes: { all: 4, online: 4, offline: 0, failed: 0, pending: 0, upgrade: 1 } })
+    expect(stat(upgrade, 'nodes').attributes('href')).toBe('/agents?status=upgrade')
+    expect(stat(upgrade, 'nodes').attributes('data-tone')).toBe('warning')
   })
 
   it('leaves the traffic number out when traffic statistics are off', () => {
     const wrapper = mountHero({ showTraffic: false })
     expect(wrapper.findAll('li')).toHaveLength(3)
     expect(wrapper.find('[data-testid="health-stat-traffic"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="health-hero"]').classes()).toContain('health-hero--three')
   })
 
   it('shows a dash for numbers that are not known', () => {
@@ -61,8 +95,15 @@ describe('HealthHero', () => {
 
   it('renders cleanly in en-US with zero leaked Chinese', () => {
     setLocale('en-US', { persist: false })
-    const wrapper = mountHero()
+    const wrapper = mountHero({
+      serviceSummary: { total: 12, web: 10, port: 2, by_status: { active: 11, degraded: 1 }, attention: [{ id: 1 }] },
+      expiringCerts: 1,
+      trafficSummary: { used: 3 * 1024 ** 3, quota: 4 * 1024 ** 3, percent: 75, exceeded: 1 }
+    })
     expect(wrapper.text()).toContain('Traffic this cycle')
+    expect(wrapper.text()).toContain('11 healthy · 1 issue')
+    expect(wrapper.text()).toContain('1 expiring soon')
+    expect(wrapper.text()).toContain('1 over quota')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 

@@ -182,13 +182,15 @@ describe('DashboardPage health overview', () => {
     attentionState.refetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
     const wrapper = await mountPage()
     fetchAgentsPage.mockClear()
+    fetchServicesPage.mockClear()
     const button = wrapper.get('[data-testid="dashboard-refresh"]')
     await button.trigger('click')
     await button.trigger('click')
     expect(button.attributes('aria-busy')).toBe('true')
     expect(attentionState.refetch).toHaveBeenCalledTimes(1)
     expect(fetchAgentsPage.mock.calls.map(([query]) => query.status)).toEqual(['offline'])
-    expect(fetchServicesPage).not.toHaveBeenCalled()
+    expect(fetchServicesPage).toHaveBeenCalledTimes(1)
+    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 5, sort: '-traffic' })
     finish()
     await flushPromises()
     expect(button.attributes('aria-busy')).toBe('false')
@@ -256,9 +258,10 @@ describe('DashboardPage health overview', () => {
       .map((link) => [link.text(), link.attributes('data-to')])
     expect(links('offline')).toEqual([['edge-2', '/agents/a2']])
     expect(links('sync')).toEqual([['edge-3', '/agents/a3'], ['edge-4', '/agents/a4']])
-    expect(wrapper.text().match(/离线/g)).toHaveLength(1)
-    expect(wrapper.text().match(/同步失败/g)).toHaveLength(1)
-    expect(wrapper.text()).not.toContain('edge-1')
+    const attentionPanel = wrapper.get('[data-testid="attention-list"]')
+    expect(attentionPanel.text().match(/离线/g)).toHaveLength(1)
+    expect(attentionPanel.text().match(/同步失败/g)).toHaveLength(1)
+    expect(attentionPanel.text()).not.toContain('edge-1')
   })
 
   it('counts upgrade nodes from the server, not from the loaded page', async () => {
@@ -280,15 +283,39 @@ describe('DashboardPage health overview', () => {
     expect(wrapper.get('[data-testid="attention-offline"]').text()).toContain('1 个节点离线')
   })
 
-  it('shrinks to one line when everything is healthy', async () => {
+  it('renders a positive status banner and bottom situational cards when everything is healthy', async () => {
     agentsState.list = [{ id: 'local', status: 'online', services_count: { web: 3, port: 0 } }]
     setAttention(healthyAttention)
     const wrapper = await mountPage()
-    expect(wrapper.get('[data-testid="attention-clear"]').text()).toBe('运行正常')
+    expect(wrapper.get('[data-testid="attention-clear"] .attention-clear__title').text()).toBe('运行正常')
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
     expect(wrapper.find('.dashboard__grid--split').exists()).toBe(false)
     expect(wrapper.get('[data-testid="health-stat-nodes"]').attributes('data-to')).toBe('/agents')
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dashboard-situational"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dashboard-node-health"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dashboard-hot-services"]').exists()).toBe(true)
+  })
+
+  it('shows bottom node health and hot services cards using only existing queries and a single page_size=5 query', async () => {
+    servicesState.list = [
+      { id: 7, kind: 'web', name: 'Emby', status: 'failed', entry: { frontend_url: 'https://emby.example.com' }, traffic: { used_bytes: 4096 } },
+      { id: 9, kind: 'port', name: 'Minecraft', status: 'active', entry: { protocol: 'tcp', listen_port: 25565 }, traffic: { used_bytes: 2048 } }
+    ]
+    const wrapper = await mountPage()
+    expect(fetchServicesPage).toHaveBeenCalledTimes(1)
+    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 5, sort: '-traffic' })
+
+    const nodeCard = wrapper.get('[data-testid="dashboard-node-health"]')
+    const nodeRows = nodeCard.findAll('[data-testid="node-snapshot-row"]')
+    expect(nodeRows.map((row) => row.attributes('data-to'))).toEqual(['/agents/a2', '/agents/a1'])
+
+    const serviceCard = wrapper.get('[data-testid="dashboard-hot-services"]')
+    const serviceRows = serviceCard.findAll('[data-testid="hot-service-row"]')
+    expect(serviceRows).toHaveLength(2)
+    expect(serviceRows[0].text()).toContain('Emby')
+    expect(serviceRows[0].get('[data-testid="hot-service-diagnose"]').attributes('data-to')).toBe('/services/7?tab=diagnostics')
+    expect(serviceRows[1].text()).toContain('Minecraft')
   })
 
   it('handles attention and node load failures per block, each with retry', async () => {

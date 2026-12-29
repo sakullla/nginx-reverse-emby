@@ -178,9 +178,10 @@ describe('AttentionList', () => {
     expect(wrapper.get('[data-testid="attention-action-services"]').attributes('href')).toBe('/services?status=attention')
   })
 
-  it('shrinks to one line when nothing needs attention', () => {
+  it('renders a refined positive status strip when nothing needs attention', () => {
     const wrapper = mountList({ items: [] })
-    expect(wrapper.text()).toBe('运行正常')
+    expect(wrapper.get('.attention-clear__title').text()).toBe('运行正常')
+    expect(wrapper.get('[data-testid="attention-alerts-link"]').attributes('href')).toBe('/notifications')
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
     expect(wrapper.find('li').exists()).toBe(false)
     expect(wrapper.find('[data-testid="attention-error"]').exists()).toBe(false)
@@ -220,6 +221,6 @@ describe('AttentionList', () => {
     for (const props of [{ error: true }, { nodesError: 'x' }, { noNodes: true }, { loading: true }, {}]) {
       expect(collectLeakedChinese(mountList(props).element)).toEqual([])
     }
-    expect(mountList({}).text()).toBe('All healthy')
+    expect(mountList({}).get('.attention-clear__title').text()).toBe('All healthy')
   })
 })

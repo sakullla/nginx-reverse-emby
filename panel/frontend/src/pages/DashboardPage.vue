@@ -66,9 +66,12 @@
     <div v-show="detailsVisible" id="dashboard-details">
       <HealthHero
         :services="attentionServicesTotal"
+        :service-summary="serviceSummary"
         :nodes="nodeCounts"
         :certs="certsTotal"
+        :expiring-certs="expiringCertsCount"
         :traffic="trafficUsed"
+        :traffic-summary="trafficSummary"
         :show-traffic="trafficEnabled"
         @open-traffic="openTrafficRanking"
       />
@@ -92,6 +95,31 @@
           class="dashboard__traffic"
         />
       </div>
+
+      <div v-if="showSituationalRow" class="dashboard__situational" data-testid="dashboard-situational">
+        <NodeHealthOverviewCard
+          :counts="nodeCounts"
+          :offline-nodes="offlineNodesList"
+          :failed-nodes="failedNodesList"
+          :upgrade-nodes="upgradeAgents"
+          :traffic-agents="trafficAgents"
+          :attention="attention"
+          :show-traffic="trafficEnabled"
+          :loading="agentsLoading"
+          :error="agentsLoadError ? agentsErrorMessage : ''"
+          :retrying="retryingAgents"
+          @retry="retryAgents"
+        />
+        <HotServicesOverviewCard
+          :services="hotServicesList"
+          :attention-services="attentionServicesList"
+          :show-traffic="trafficEnabled"
+          :loading="hotServicesLoading"
+          :error="hotServicesErrorMessage"
+          :retrying="hotServicesRetrying"
+          @retry="hotServicesQuery.refetch()"
+        />
+      </div>
     </div>
   </div>
 </template>
@@ -106,6 +134,8 @@ import { useTrafficAggregate } from '../hooks/useTrafficAggregate'
 import { useAuthState } from '../context/useAuthState'
 import AttentionList from '../components/dashboard/AttentionList.vue'
 import HealthHero from '../components/dashboard/HealthHero.vue'
+import NodeHealthOverviewCard from '../components/dashboard/NodeHealthOverviewCard.vue'
+import HotServicesOverviewCard from '../components/dashboard/HotServicesOverviewCard.vue'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist.vue'
 import QuickLaunchBar from '../components/dashboard/QuickLaunchBar.vue'
 import DashboardTrafficModule from '../components/traffic/DashboardTrafficModule.vue'
@@ -119,7 +149,8 @@ import {
   onboardingNodeIssue,
   agentsPageQueryOptions,
   fleetCountsQueryOptions,
-  onboardingServicesQueryOptions
+  onboardingServicesQueryOptions,
+  hotServicesQueryOptions
 } from '../components/dashboard/fleetQueries'
 
 const { t, locale } = useI18n()
@@ -165,6 +196,8 @@ function retryAgents() {
 
 const nodeTotal = computed(() => (counts.value ? Number(counts.value.all) || 0 : null))
 const onlineCount = computed(() => (counts.value ? Number(counts.value.online) || 0 : null))
+const offlineNodesList = computed(() => (Array.isArray(fleet.data.value?.items) ? fleet.data.value.items : []))
+const failedNodesList = computed(() => (Number(counts.value?.failed) > 0 && Array.isArray(failedNodes.data.value?.items) ? failedNodes.data.value.items : []))
 const upgradeAgents = computed(() => (Number(counts.value?.upgrade) > 0 ? (upgradeNodes.data.value?.items || []).filter(agentNeedsUpgrade) : []))
 
 const { data: systemInfo } = useSystemInfo()
@@ -183,63 +216,13 @@ const attentionFailed = computed(() => Boolean(attentionIsError?.value) || atten
 const attentionLoading = computed(() => !attention.value && !attentionFailed.value)
 const attentionRetrying = computed(() => Boolean(attentionIsFetching?.value))
 
-// Counts come from the server; the loaded rows (at most
-// ATTENTION_NODES_PAGE_SIZE per status) only supply names and links.
-const attentionItems = computed(() => buildAttentionItems(attention.value, {
-  offline: { count: counts.value?.offline, nodes: fleet.data.value?.items },
-  sync: { count: counts.value?.failed, nodes: Number(counts.value?.failed) > 0 ? failedNodes.data.value?.items : [] },
-  upgrade: { count: counts.value?.upgrade, nodes: upgradeAgents.value },
-  names: new Map((trafficTotals.data.value?.agents || []).map((agent) => [agent.agent_id, agent.name]))
-}))
-const dashboard = ref(null)
-const trafficPanel = ref(null)
-const refreshing = ref(false)
-// When the numbers were last loaded belongs to the refresh action.
-const refreshTitle = computed(() => {
-  const time = attentionUpdatedAt?.value
-  if (!time || !attention.value || attentionFailed.value) return t('overview.refresh')
-  const updated = new Date(time).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
-  return `${t('overview.refresh')} · ${t('overview.updated', { time: updated })}`
-})
-
-async function focusDashboardAction() {
-  await nextTick()
-  const action = dashboard.value?.querySelector('.dashboard__resume, .quick-launch__card, [data-testid="dashboard-publish-service"]')
-  action?.focus({ preventScroll: true })
-  action?.scrollIntoView?.({ block: 'nearest' })
-}
-
-function openTrafficRanking() {
-  if (typeof trafficPanel.value?.openRanking === 'function') {
-    trafficPanel.value.openRanking()
-    return
-  }
-  dashboard.value?.querySelector('[data-testid="dashboard-traffic"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-}
-
-async function refreshOverview() {
-  if (refreshing.value) return
-  refreshing.value = true
-  const options = { cancelRefetch: false }
-  try {
-    await Promise.allSettled([
-      refetchAttention?.(options),
-      fleet.refetch(options),
-      counts.value?.failed > 0 && failedNodes.refetch(options),
-      counts.value?.upgrade > 0 && upgradeNodes.refetch(options),
-      loadingServiceSample.value && servicesQuery.refetch(options),
-      trafficEnabled.value && detailsVisible.value && trafficTotals.refetch(options),
-      trafficPanel.value?.refresh?.(options)
-    ])
-  } finally {
-    refreshing.value = false
-  }
-}
-
 // ---- Services (counts from /dashboard/attention) ----
 const serviceSummary = computed(() => attention.value?.services || null)
 const attentionServicesTotal = computed(() =>
   typeof serviceSummary.value?.total === 'number' ? serviceSummary.value.total : null
+)
+const attentionServicesList = computed(() =>
+  Array.isArray(serviceSummary.value?.attention) ? serviceSummary.value.attention : []
 )
 
 const onboardingPref = useOnboardingPreference()
@@ -280,15 +263,97 @@ const showEmptyServicesGuide = computed(() =>
   zeroServices.value && onboardingState.value.dismissed
 )
 
-// ---- Key numbers ----
+// ---- Key numbers & traffic ----
 // Same query as the trend below in its default state, so it is loaded once.
 const trafficTotals = useTrafficAggregate('', computed(() => authed.value && trafficEnabled.value && detailsVisible.value), 'day')
-const trafficUsed = computed(() => {
-  const agents = trafficTotals.data.value?.agents
-  return Array.isArray(agents) ? summarizeTrafficUsage(agents)?.used ?? 0 : null
-})
+const trafficAgents = computed(() => (Array.isArray(trafficTotals.data.value?.agents) ? trafficTotals.data.value.agents : []))
+const trafficSummary = computed(() => (
+  Array.isArray(trafficTotals.data.value?.agents) ? summarizeTrafficUsage(trafficTotals.data.value.agents) : null
+))
+const trafficUsed = computed(() => (
+  Array.isArray(trafficTotals.data.value?.agents) ? (trafficSummary.value?.used ?? 0) : null
+))
 const nodeCounts = computed(() => (agentsLoadError.value ? null : counts.value))
 const certsTotal = computed(() => (typeof attention.value?.certs_total === 'number' ? attention.value.certs_total : null))
+const expiringCertsCount = computed(() => Number(attention.value?.expiring_certs?.count) || 0)
+
+// ---- Bottom situational snapshot: single lightweight page_size=5 services query ----
+const hotServicesEnabled = computed(() =>
+  authed.value && detailsVisible.value && (attentionServicesTotal.value || 0) > 0
+)
+const hotServicesQuery = useQuery({
+  ...hotServicesQueryOptions('-traffic'),
+  enabled: hotServicesEnabled,
+  refetchInterval: 30_000,
+  placeholderData: (previous) => previous
+})
+const hotServicesList = computed(() => (Array.isArray(hotServicesQuery.data?.value?.items) ? hotServicesQuery.data.value.items : []))
+const hotServicesLoading = computed(() => Boolean(hotServicesEnabled.value && hotServicesQuery.isLoading?.value))
+const hotServicesErrorMessage = computed(() => (
+  hotServicesEnabled.value && hotServicesQuery.isError?.value
+    ? (hotServicesQuery.error?.value?.message || t('overview.hotServices.errorFallback'))
+    : ''
+))
+const hotServicesRetrying = computed(() => Boolean(hotServicesQuery.isFetching?.value))
+
+const showSituationalRow = computed(() => (
+  (attentionServicesTotal.value || 0) > 0 || ((nodeTotal.value || 0) > 0 && !zeroServices.value)
+))
+
+// Counts come from the server; the loaded rows (at most
+// ATTENTION_NODES_PAGE_SIZE per status) only supply names and links.
+const attentionItems = computed(() => buildAttentionItems(attention.value, {
+  offline: { count: counts.value?.offline, nodes: fleet.data.value?.items },
+  sync: { count: counts.value?.failed, nodes: failedNodesList.value },
+  upgrade: { count: counts.value?.upgrade, nodes: upgradeAgents.value },
+  names: new Map(trafficAgents.value.map((agent) => [agent.agent_id, agent.name]))
+}))
+const dashboard = ref(null)
+const trafficPanel = ref(null)
+const refreshing = ref(false)
+// When the numbers were last loaded belongs to the refresh action.
+const refreshTitle = computed(() => {
+  const time = attentionUpdatedAt?.value
+  if (!time || !attention.value || attentionFailed.value) return t('overview.refresh')
+  const updated = new Date(time).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+  return `${t('overview.refresh')} · ${t('overview.updated', { time: updated })}`
+})
+
+async function focusDashboardAction() {
+  await nextTick()
+  const action = dashboard.value?.querySelector('.dashboard__resume, .quick-launch__card, [data-testid="dashboard-publish-service"]')
+  action?.focus({ preventScroll: true })
+  action?.scrollIntoView?.({ block: 'nearest' })
+}
+
+function openTrafficRanking() {
+  if (typeof trafficPanel.value?.openRanking === 'function') {
+    trafficPanel.value.openRanking()
+    return
+  }
+  dashboard.value?.querySelector('[data-testid="dashboard-traffic"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+}
+
+async function refreshOverview() {
+  if (refreshing.value) return
+  refreshing.value = true
+  const options = { cancelRefetch: false }
+  try {
+    await Promise.allSettled([
+      refetchAttention?.(options),
+      fleet.refetch(options),
+      counts.value?.failed > 0 && failedNodes.refetch(options),
+      counts.value?.upgrade > 0 && upgradeNodes.refetch(options),
+      loadingServiceSample.value && servicesQuery.refetch(options),
+      hotServicesEnabled.value && hotServicesQuery.refetch(options),
+      trafficEnabled.value && detailsVisible.value && trafficTotals.refetch(options),
+      trafficPanel.value?.refresh?.(options)
+    ])
+  } finally {
+    refreshing.value = false
+  }
+}
+
 const allClear = computed(() =>
   !attentionItems.value.length && !attentionFailed.value && !agentsLoadError.value &&
   !attentionLoading.value && !agentsLoading.value && nodeTotal.value !== 0
@@ -318,29 +383,54 @@ const allClear = computed(() =>
 @keyframes refresh { to { transform: rotate(360deg); } }
 
 .dashboard__details {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   justify-self: start;
   min-height: 2.25rem;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   font: inherit;
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
   cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
 }
 
-.dashboard__details:hover { color: var(--color-primary); }
-.dashboard__notice { color: var(--color-warning-text); font-size: var(--text-sm); }
+.dashboard__details:hover {
+  color: var(--color-primary);
+  border-color: var(--color-border-strong);
+}
+
+.dashboard__details:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.dashboard__notice {
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+
 .dashboard__resume { justify-self: start; }
 
 #dashboard-details,
-.dashboard__grid {
+.dashboard__grid,
+.dashboard__situational {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--page-gap);
+  gap: var(--space-5);
   align-items: start;
 }
 
@@ -351,11 +441,18 @@ const allClear = computed(() =>
 @container (min-width: 901px) {
   .dashboard__grid--split {
     grid-template-areas: 'traffic attention';
-    grid-template-columns: minmax(0, 1.8fr) minmax(20rem, 1fr);
-    gap: var(--space-10);
+    grid-template-columns: minmax(0, 1.65fr) minmax(20rem, 1fr);
+    gap: var(--space-5);
+    align-items: stretch;
   }
   .dashboard__grid--split > .dashboard__traffic { grid-area: traffic; }
   .dashboard__grid--split > .dashboard__attention { grid-area: attention; }
+
+  .dashboard__situational {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-5);
+    align-items: stretch;
+  }
 }
 
 @container (max-width: 520px) {
@@ -369,6 +466,6 @@ const allClear = computed(() =>
 }
 
 @media (max-width: 640px) {
-  .dashboard, #dashboard-details, .dashboard__grid { gap: var(--space-6); }
+  .dashboard, #dashboard-details, .dashboard__grid, .dashboard__situational { gap: var(--space-4); }
 }
 </style>

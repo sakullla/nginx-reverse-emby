@@ -578,6 +578,14 @@ const chartOptions = computed(() => {
     xaxis: {
       categories: labels.value.map((label, index) => ticks.has(index) ? label : ''),
       tooltip: { enabled: false },
+      crosshairs: {
+        show: true,
+        stroke: {
+          color: 'var(--color-border-strong)',
+          width: 1,
+          dashArray: 3
+        }
+      },
       labels: {
         style: { fontSize: '11px' },
         rotate: 0,
@@ -600,13 +608,15 @@ const chartOptions = computed(() => {
     grid: {
       borderColor: 'var(--color-border-subtle)',
       strokeDashArray: 3,
-      padding: { top: 4, right: narrow ? 8 : 6, left: narrow ? 8 : 5, bottom: narrow ? 8 : 4 },
+      padding: { top: 4, right: narrow ? 10 : 8, left: narrow ? 8 : 5, bottom: narrow ? 10 : 4 },
       xaxis: { lines: { show: false } },
       yaxis: { lines: { show: true } }
     },
     markers: {
       size: labels.value.length === 1 ? 4 : 0,
-      hover: { size: 4 }
+      strokeColors: 'var(--color-bg-surface)',
+      strokeWidth: 2,
+      hover: { size: 5 }
     }
   }
 })
@@ -665,10 +675,11 @@ const chartOptions = computed(() => {
   height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
-  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
 }
 
-.traffic-trend-chart__data:focus-visible { outline-offset: -2px; }
+.traffic-trend-chart__data:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .traffic-trend-chart__data table {
   width: 100%;
   border-spacing: 0;
@@ -679,7 +690,7 @@ const chartOptions = computed(() => {
 }
 
 .traffic-trend-chart__data :is(th, td) {
-  padding: var(--space-2-5) var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
 }
 .traffic-trend-chart__data th { font-weight: var(--font-medium); }
@@ -687,11 +698,12 @@ const chartOptions = computed(() => {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--color-bg-sunken);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
 }
 .traffic-trend-chart__data tr > th:first-child { position: sticky; left: 0; text-align: left; }
 .traffic-trend-chart__data thead th:first-child { z-index: 2; }
 .traffic-trend-chart__data tbody th { background: var(--color-bg-surface); color: var(--color-text-secondary); }
+.traffic-trend-chart__data tbody tr:last-child :is(th, td) { border-bottom: 0; }
 .traffic-trend-chart__data tbody tr:hover :is(th, td) { background: var(--color-bg-hover); }
 </style>

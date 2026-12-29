@@ -47,15 +47,22 @@
     />
 
     <template v-else>
-      <p v-if="showQuota" class="dashboard-traffic__quota tabular-nums" :title="quotaDetails" data-testid="traffic-quota">
+      <div v-if="showQuota" class="dashboard-traffic__quota tabular-nums" :title="quotaDetails" data-testid="traffic-quota">
         <span :class="`dashboard-traffic__quota--${quotaColorThreshold(selectedSummary.percent)}`" data-testid="kpi-remaining">
           {{ t('overview.traffic.quotaLeft', { remaining: formatBytes(selectedSummary.remaining), quota: formatBytes(selectedSummary.quota) }) }}
         </span>
-        <span v-if="overQuota" class="dashboard-traffic__quota--danger" data-testid="traffic-over-quota">
+        <span v-if="selectedSummary.percent != null" class="dashboard-traffic__quota-bar" aria-hidden="true">
+          <span
+            class="dashboard-traffic__quota-fill"
+            :class="`dashboard-traffic__quota-fill--${quotaColorThreshold(selectedSummary.percent)}`"
+            :style="{ width: `${Math.max(4, Math.min(100, Math.round(selectedSummary.percent)))}%` }"
+          ></span>
+        </span>
+        <span v-if="overQuota" class="dashboard-traffic__quota-badge dashboard-traffic__quota--danger" data-testid="traffic-over-quota">
           <span class="i-ph-warning-circle" aria-hidden="true"></span>
           {{ t('overview.traffic.over', { count: overQuota }) }}
         </span>
-      </p>
+      </div>
 
       <ErrorState
         v-if="showTrafficError"
@@ -104,7 +111,7 @@
               :title="row.label"
               @click="openRanked(row)"
             >
-              <span class="traffic-ranking__rank" aria-hidden="true">{{ index + 1 }}</span>
+              <span class="traffic-ranking__rank tabular-nums" :class="{ 'traffic-ranking__rank--top': index === 0 }" aria-hidden="true">{{ index + 1 }}</span>
               <span class="traffic-ranking__name">{{ row.label }}</span>
               <span class="traffic-ranking__value tabular-nums">{{ formatBytes(row.bytes) }}</span>
               <span class="traffic-ranking__bar" aria-hidden="true">
@@ -379,8 +386,14 @@ function normalizePoints(raw) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--space-3);
+  gap: var(--space-3-5);
   min-width: 0;
+  padding: var(--space-5);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
+  box-sizing: border-box;
 }
 
 .dashboard-traffic__header,
@@ -393,66 +406,136 @@ function normalizePoints(raw) {
   min-width: 0;
 }
 
-.dashboard-traffic__header { justify-content: space-between; min-height: var(--control-height-md); }
+.dashboard-traffic__header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-height: var(--control-height-sm);
+}
+
 .dashboard-traffic__header h2 {
   margin: 0;
   color: var(--color-text-primary);
   font-size: var(--text-lg);
   font-weight: var(--font-semibold);
   letter-spacing: -0.01em;
+  line-height: var(--leading-tight);
 }
+
 .dashboard-traffic__tools { flex-shrink: 0; }
 
 .dashboard-traffic__node,
 .dashboard-traffic__quota {
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
+  gap: var(--space-1-5) var(--space-3);
   margin: 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-sm);
 }
-.dashboard-traffic__agent-picker { width: min(16rem, 100%); }
-.dashboard-traffic__quota > span { display: inline-flex; align-items: center; gap: var(--space-1); }
-.dashboard-traffic__quota--warning { color: var(--color-warning-text); }
-.dashboard-traffic__quota--danger { color: var(--color-danger-text); font-weight: var(--font-medium); }
 
-.dashboard-traffic .dashboard-traffic__chart { width: auto; height: clamp(15rem, 28vw, 25rem); }
+.dashboard-traffic__agent-picker { width: min(16rem, 100%); }
+
+.dashboard-traffic__quota {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  font-size: var(--text-xs);
+}
+
+.dashboard-traffic__quota > span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.dashboard-traffic__quota--success { color: var(--color-text-secondary); font-weight: var(--font-medium); }
+.dashboard-traffic__quota--warning { color: var(--color-warning-text); font-weight: var(--font-medium); }
+.dashboard-traffic__quota--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
+
+.dashboard-traffic__quota-bar {
+  flex: 1 1 6rem;
+  min-width: 4.5rem;
+  max-width: 11rem;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-sunken);
+  overflow: hidden;
+}
+
+.dashboard-traffic__quota-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width var(--duration-normal) var(--ease-default);
+}
+
+.dashboard-traffic__quota-fill--success { background: var(--color-success-solid); }
+.dashboard-traffic__quota-fill--warning { background: var(--color-warning-solid); }
+.dashboard-traffic__quota-fill--danger { background: var(--color-danger-solid); }
+.dashboard-traffic__quota-fill--neutral { background: var(--color-primary); }
+
+.dashboard-traffic__quota-badge {
+  padding: 0.0625rem 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--color-danger-soft);
+  border: 1px solid var(--color-danger-border);
+}
+
+.dashboard-traffic .dashboard-traffic__chart { width: auto; height: clamp(15rem, 26vw, 22rem); }
 
 @media (min-width: 641px) {
-  /* ApexCharts pads its axis labels; pull them back to the section edge on wide viewports. */
-  .dashboard-traffic .dashboard-traffic__chart--plot { margin-left: calc(-1 * var(--space-3)); }
+  /* ApexCharts pads its axis labels; nudge subtly so labels optically align with the card header. */
+  .dashboard-traffic .dashboard-traffic__chart--plot { margin-left: calc(-1 * var(--space-2)); }
 }
 
 .traffic-ranking { display: grid; gap: var(--space-3); }
 .traffic-ranking__mode { justify-self: start; }
-.traffic-ranking__list { margin: 0; padding: 0; list-style: none; }
+.traffic-ranking__list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 .traffic-ranking__item {
   display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-1-5) var(--space-2);
+  gap: var(--space-1-5) var(--space-2-5);
   width: 100%;
   min-height: 3.25rem;
-  padding: var(--space-2) 0;
+  padding: var(--space-2) var(--space-2-5);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--text-sm);
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
+.traffic-ranking__item:hover { background: var(--color-bg-subtle); }
 .traffic-ranking__item:hover .traffic-ranking__name { color: var(--color-primary); }
 .traffic-ranking__item:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.traffic-ranking__rank { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.traffic-ranking__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.traffic-ranking__rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+.traffic-ranking__rank--top {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+.traffic-ranking__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-medium);
+}
 .traffic-ranking__value { font-weight: var(--font-semibold); }
 .traffic-ranking__bar {
   grid-column: 2 / -1;
-  height: 3px;
+  height: 4px;
   border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-sunken);
+  overflow: hidden;
 }
 .traffic-ranking__bar > span {
   display: block;
@@ -462,6 +545,9 @@ function normalizePoints(raw) {
 }
 
 @media (max-width: 640px) {
+  .dashboard-traffic {
+    padding: var(--space-4);
+  }
   .dashboard-traffic .dashboard-traffic__chart {
     height: 15.5rem;
     padding-bottom: var(--space-1);
