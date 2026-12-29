@@ -52,21 +52,29 @@
     />
 
     <template v-else>
-      <div v-if="showQuota" class="dashboard-traffic__quota tabular-nums" :title="quotaDetails" data-testid="traffic-quota">
-        <span :class="`dashboard-traffic__quota--${quotaColorThreshold(selectedSummary.percent)}`" data-testid="kpi-remaining">
-          {{ t('overview.traffic.quotaLeft', { remaining: formatBytes(selectedSummary.remaining), quota: formatBytes(selectedSummary.quota) }) }}
-        </span>
-        <span v-if="selectedSummary.percent != null" class="dashboard-traffic__quota-bar" aria-hidden="true">
-          <span
-            class="dashboard-traffic__quota-fill"
-            :class="`dashboard-traffic__quota-fill--${quotaColorThreshold(selectedSummary.percent)}`"
-            :style="{ width: `${Math.max(4, Math.min(100, Math.round(selectedSummary.percent)))}%` }"
-          ></span>
-        </span>
-        <span v-if="overQuota" class="dashboard-traffic__quota-badge dashboard-traffic__quota--danger" data-testid="traffic-over-quota">
-          <span class="i-ph-warning-circle" aria-hidden="true"></span>
-          {{ t('overview.traffic.over', { count: overQuota }) }}
-        </span>
+      <div v-if="trendSummary || showQuota" class="dashboard-traffic__meta tabular-nums">
+        <div v-if="trendSummary" class="dashboard-traffic__telemetry" data-testid="traffic-telemetry">
+          <span class="dashboard-traffic__stat">{{ t('overview.traffic.peak', { value: formatBytes(trendSummary.peak) }) }}</span>
+          <span class="dashboard-traffic__stat-sep" aria-hidden="true">·</span>
+          <span class="dashboard-traffic__stat">{{ t('overview.traffic.average', { value: formatBytes(trendSummary.average) }) }}</span>
+        </div>
+
+        <div v-if="showQuota" class="dashboard-traffic__quota" :title="quotaDetails" data-testid="traffic-quota">
+          <span :class="`dashboard-traffic__quota--${quotaColorThreshold(selectedSummary.percent)}`" data-testid="kpi-remaining">
+            {{ t('overview.traffic.quotaLeft', { remaining: formatBytes(selectedSummary.remaining), quota: formatBytes(selectedSummary.quota) }) }}
+          </span>
+          <span v-if="selectedSummary.percent != null" class="dashboard-traffic__quota-bar" aria-hidden="true">
+            <span
+              class="dashboard-traffic__quota-fill"
+              :class="`dashboard-traffic__quota-fill--${quotaColorThreshold(selectedSummary.percent)}`"
+              :style="{ width: `${Math.max(4, Math.min(100, Math.round(selectedSummary.percent)))}%` }"
+            ></span>
+          </span>
+          <span v-if="overQuota" class="dashboard-traffic__quota-badge dashboard-traffic__quota--danger" data-testid="traffic-over-quota">
+            <span class="i-ph-warning-circle" aria-hidden="true"></span>
+            {{ t('overview.traffic.over', { count: overQuota }) }}
+          </span>
+        </div>
       </div>
 
       <ErrorState
@@ -306,6 +314,24 @@ const categorySeriesPoints = computed(() => {
 const chartPoints = computed(() => (isServicesView.value ? [] : trendPoints.value))
 const chartSeriesPoints = computed(() => (isServicesView.value ? categorySeriesPoints.value : null))
 
+const trendSummary = computed(() => {
+  if (isServicesView.value || switching.value || showTable.value) return null
+  const pts = trendPoints.value
+  if (!pts.length) return null
+  let peak = 0
+  let sum = 0
+  for (const point of pts) {
+    const value = Number(point.accounted_bytes) || 0
+    if (value > peak) peak = value
+    sum += value
+  }
+  if (peak <= 0) return null
+  return {
+    peak,
+    average: Math.round(sum / pts.length)
+  }
+})
+
 const selectedSummary = computed(() => summarizeTrafficUsage(scopedAgents.value))
 // Blocked nodes are already listed under "Needs attention".
 const overQuota = computed(() => summarizeTrafficUsage(scopedAgents.value.filter((agent) => !agent.blocked))?.exceeded || 0)
@@ -390,15 +416,10 @@ function normalizePoints(raw) {
 .dashboard-traffic {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3-5);
+  gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-3-5) var(--space-4);
   background: var(--color-bg-surface);
-  background-image: radial-gradient(
-    75% 42% at 100% 0%,
-    color-mix(in srgb, var(--color-chart-1) 8%, transparent) 0%,
-    transparent 70%
-  );
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
@@ -409,6 +430,8 @@ function normalizePoints(raw) {
 .dashboard-traffic__heading,
 .dashboard-traffic__tools,
 .dashboard-traffic__node,
+.dashboard-traffic__meta,
+.dashboard-traffic__telemetry,
 .dashboard-traffic__quota {
   display: flex;
   align-items: center;
@@ -417,19 +440,14 @@ function normalizePoints(raw) {
 }
 
 .dashboard-traffic__heading {
-  gap: var(--space-2-5);
+  gap: var(--space-2);
 }
 
 .dashboard-traffic__heading-icon {
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: 1.875rem;
-  height: 1.875rem;
   flex-shrink: 0;
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-chart-1) 12%, var(--color-bg-surface));
-  border: 1px solid color-mix(in srgb, var(--color-chart-1) 26%, transparent);
-  color: var(--color-primary);
+  color: var(--color-text-muted);
   font-size: 1rem;
 }
 
@@ -437,15 +455,15 @@ function normalizePoints(raw) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
-  min-height: var(--control-height-sm);
+  min-height: 1.75rem;
 }
 
 .dashboard-traffic__header h2 {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-tight);
   line-height: var(--leading-tight);
 }
 
@@ -456,19 +474,42 @@ function normalizePoints(raw) {
   gap: var(--space-2) var(--space-3);
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 
 .dashboard-traffic__agent-picker { width: min(16rem, 100%); }
 
-.dashboard-traffic__quota {
+.dashboard-traffic__meta {
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
+  justify-content: space-between;
+  gap: var(--space-1-5) var(--space-3);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   border: 1px solid var(--color-border-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.dashboard-traffic__telemetry {
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  color: var(--color-text-secondary);
+}
+
+.dashboard-traffic__stat {
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
+.dashboard-traffic__stat-sep {
+  color: var(--color-text-muted);
+}
+
+.dashboard-traffic__quota {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
@@ -479,10 +520,8 @@ function normalizePoints(raw) {
 .dashboard-traffic__quota--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
 
 .dashboard-traffic__quota-bar {
-  flex: 1 1 6rem;
-  min-width: 4.5rem;
-  max-width: 12rem;
-  height: 6px;
+  width: 4.5rem;
+  height: 4px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
   overflow: hidden;
@@ -495,19 +534,19 @@ function normalizePoints(raw) {
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.dashboard-traffic__quota-fill--success { background: var(--color-meter-gradient, var(--color-success-solid)); }
-.dashboard-traffic__quota-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
-.dashboard-traffic__quota-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
-.dashboard-traffic__quota-fill--neutral { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
+.dashboard-traffic__quota-fill--success { background: var(--color-success-solid); }
+.dashboard-traffic__quota-fill--warning { background: var(--color-warning-solid); }
+.dashboard-traffic__quota-fill--danger { background: var(--color-danger-solid); }
+.dashboard-traffic__quota-fill--neutral { background: var(--color-primary); }
 
 .dashboard-traffic__quota-badge {
-  padding: 0.125rem 0.5625rem;
-  border-radius: var(--radius-full);
+  padding: 0.0625rem 0.4375rem;
+  border-radius: var(--radius-xs);
   background: var(--color-danger-soft);
   border: 1px solid var(--color-danger-border);
 }
 
-.dashboard-traffic .dashboard-traffic__chart { width: auto; height: clamp(15rem, 26vw, 22rem); }
+.dashboard-traffic .dashboard-traffic__chart { width: auto; height: clamp(11.5rem, 18vw, 13.75rem); }
 
 @media (min-width: 641px) {
   /* ApexCharts pads its axis labels; nudge subtly so labels optically align with the card header. */
@@ -519,12 +558,12 @@ function normalizePoints(raw) {
 .traffic-ranking__list { display: grid; gap: var(--space-1-5); margin: 0; padding: 0; list-style: none; }
 .traffic-ranking__item {
   display: grid;
-  grid-template-columns: 1.625rem minmax(0, 1fr) auto;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-1-5) var(--space-2-5);
   width: 100%;
-  min-height: 3.375rem;
-  padding: var(--space-2-5) var(--space-3);
+  min-height: 3.125rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid transparent;
   border-radius: var(--radius-lg);
   background: transparent;
@@ -538,7 +577,7 @@ function normalizePoints(raw) {
     border-color var(--duration-fast) var(--ease-default);
 }
 .traffic-ranking__item:hover {
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-hover);
   border-color: var(--color-border-subtle);
 }
 .traffic-ranking__item:hover .traffic-ranking__name { color: var(--color-primary); }
@@ -547,31 +586,35 @@ function normalizePoints(raw) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--radius-md);
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
   border: 1px solid var(--color-border-default);
   color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
 }
 .traffic-ranking__rank--top {
-  background: var(--gradient-brand);
+  background: var(--color-button-bg);
   border-color: transparent;
   color: var(--color-button-ink);
-  box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--color-button-bg) 45%, transparent);
 }
 .traffic-ranking__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--font-medium);
+}
+.traffic-ranking__value {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-weight: var(--font-semibold);
 }
-.traffic-ranking__value { font-weight: var(--font-semibold); }
 .traffic-ranking__bar {
   grid-column: 2 / -1;
-  height: 5px;
+  height: 4px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
   overflow: hidden;
@@ -580,15 +623,15 @@ function normalizePoints(raw) {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2));
+  background: var(--color-primary);
 }
 
 @media (max-width: 640px) {
   .dashboard-traffic {
-    padding: var(--space-4);
+    padding: var(--space-3-5);
   }
   .dashboard-traffic .dashboard-traffic__chart {
-    height: 15.5rem;
+    height: 13.5rem;
     padding-bottom: var(--space-1);
   }
 }

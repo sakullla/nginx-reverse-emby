@@ -2,14 +2,11 @@
   <section class="hot-services" data-testid="dashboard-hot-services" :aria-labelledby="headingId">
     <header class="hot-services__header">
       <div class="hot-services__heading">
-        <span class="hot-services__heading-icon" aria-hidden="true">
-          <span class="i-ph-squares-four"></span>
-        </span>
         <h2 :id="headingId">{{ t('overview.hotServices.title') }}</h2>
       </div>
       <RouterLink to="/services" class="hot-services__all" data-testid="hot-services-view-all">
         <span>{{ t('overview.hotServices.viewAll') }}</span>
-        <span class="i-ph-arrow-up-right" aria-hidden="true"></span>
+        <span class="i-ph-arrow-right" aria-hidden="true"></span>
       </RouterLink>
     </header>
 
@@ -42,23 +39,21 @@
         data-testid="hot-service-row"
         :data-status="row.status"
       >
-        <span
-          class="hot-services__kind"
-          :class="`hot-services__kind--${row.kind}`"
-          aria-hidden="true"
-        >
-          <span class="hot-services__kind-icon" :class="row.kind === 'port' ? 'i-ph-arrows-left-right' : 'i-ph-globe'"></span>
-          <span>{{ row.kind === 'port' ? t('overview.hotServices.kindPort') : t('overview.hotServices.kindWeb') }}</span>
-        </span>
-
         <div class="hot-services__main">
-          <RouterLink
-            :to="row.to"
-            class="hot-services__link"
-            data-testid="hot-service-link"
-          >
-            <span class="hot-services__name" :title="row.name">{{ row.name }}</span>
-          </RouterLink>
+          <div class="hot-services__title-line">
+            <RouterLink
+              :to="row.to"
+              class="hot-services__link"
+              data-testid="hot-service-link"
+            >
+              <span class="hot-services__name" :title="row.name">{{ row.name }}</span>
+            </RouterLink>
+            <span
+              class="hot-services__kind"
+              :class="`hot-services__kind--${row.kind}`"
+              aria-hidden="true"
+            >{{ row.kind === 'port' ? t('overview.hotServices.kindPort') : t('overview.hotServices.kindWeb') }}</span>
+          </div>
           <span v-if="row.entry" class="hot-services__entry tabular-nums" :title="row.entry">
             {{ row.entry }}
           </span>
@@ -195,7 +190,7 @@ const rows = computed(() => {
     const encoded = encodeURIComponent(key)
     const kind = service.kind === 'port' ? 'port' : 'web'
     const attention = isAttention || ATTENTION_STATUSES.has(status)
-    const barTone = status === 'failed' ? 'danger' : attention ? 'warning' : kind
+    const barTone = status === 'failed' ? 'danger' : attention ? 'warning' : 'primary'
     return {
       id: key,
       kind,
@@ -231,15 +226,10 @@ const rows = computed(() => {
 .hot-services {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3-5);
+  gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-3-5) var(--space-4);
   background: var(--color-bg-surface);
-  background-image: radial-gradient(
-    80% 45% at 100% 0%,
-    color-mix(in srgb, var(--color-chart-1) 6%, transparent) 0%,
-    transparent 70%
-  );
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
@@ -251,35 +241,22 @@ const rows = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: var(--control-height-sm);
+  min-height: 1.75rem;
 }
 
 .hot-services__heading {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   min-width: 0;
-}
-
-.hot-services__heading-icon {
-  display: grid;
-  place-items: center;
-  width: 1.875rem;
-  height: 1.875rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-primary-subtle);
-  border: 1px solid var(--color-primary-200);
-  color: var(--color-primary);
-  font-size: 1rem;
 }
 
 .hot-services h2 {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-tight);
   line-height: var(--leading-tight);
 }
 
@@ -292,8 +269,8 @@ const rows = computed(() => {
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   text-decoration: none;
-  border-radius: var(--radius-full);
-  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
   transition:
     color var(--duration-fast) var(--ease-default),
@@ -303,8 +280,8 @@ const rows = computed(() => {
 
 .hot-services__all:hover {
   color: var(--color-primary);
-  background: var(--color-primary-50);
-  border-color: var(--color-primary-100);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-default);
 }
 
 .hot-services__all:focus-visible {
@@ -314,8 +291,7 @@ const rows = computed(() => {
 
 .hot-services__list {
   display: grid;
-  gap: var(--space-1-5);
-  margin: 0;
+  margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-1-5));
   padding: 0;
   list-style: none;
 }
@@ -326,85 +302,37 @@ const rows = computed(() => {
   align-items: center;
   gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-2-5) var(--space-3);
-  margin-inline: calc(-1 * var(--space-3));
-  border-radius: var(--radius-lg);
-  border: 1px solid transparent;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
+  padding: var(--space-2) var(--space-4);
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
+
+.hot-services__item + .hot-services__item {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .hot-services__item:hover,
 .hot-services__item:focus-within {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-subtle);
-}
-
-.hot-services__item--attention::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.45rem;
-  bottom: 0.45rem;
-  width: 3px;
-  border-radius: var(--radius-full);
-  background: var(--color-warning-solid);
-  pointer-events: none;
-}
-
-.hot-services__item--danger::before {
-  background: var(--color-danger-solid);
-}
-
-.hot-services__item--attention {
-  padding-left: calc(var(--space-3) + 4px);
-}
-
-.hot-services__kind {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  min-width: 3.125rem;
-  height: 1.4375rem;
-  padding: 0 var(--space-2);
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.01em;
-  border: 1px solid transparent;
-}
-
-.hot-services__kind-icon {
-  font-size: 0.75rem;
-  flex-shrink: 0;
-}
-
-.hot-services__kind--web {
-  color: var(--color-proto-http-text);
-  background: var(--color-proto-http-bg);
-  border-color: var(--color-proto-http-border);
-}
-
-.hot-services__kind--port {
-  color: var(--color-proto-tcp-text);
-  background: var(--color-proto-tcp-bg);
-  border-color: var(--color-proto-tcp-border);
+  background: var(--color-bg-hover);
 }
 
 .hot-services__main {
   display: grid;
-  gap: 1px;
+  gap: 0.125rem;
   flex: 1;
+  min-width: 0;
+}
+
+.hot-services__title-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   min-width: 0;
 }
 
 .hot-services__link {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   text-decoration: none;
   min-width: 0;
   overflow: hidden;
@@ -416,11 +344,14 @@ const rows = computed(() => {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: var(--radius-lg);
 }
 
 .hot-services__link:focus-visible { outline: none; }
-.hot-services__link:focus-visible::after { box-shadow: var(--shadow-focus); }
+.hot-services__link:focus-visible::after {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -3px;
+  border-radius: var(--radius-md);
+}
 
 .hot-services__item:hover .hot-services__link {
   color: var(--color-primary);
@@ -433,10 +364,29 @@ const rows = computed(() => {
   white-space: nowrap;
 }
 
+/* Restrained neutral monospace category micro-tag (zero badge soup). */
+.hot-services__kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.1875rem;
+  padding: 0 var(--space-1-5);
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .hot-services__entry {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--color-text-tertiary);
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -452,20 +402,21 @@ const rows = computed(() => {
 .hot-services__traffic-box {
   display: grid;
   justify-items: end;
-  gap: 0.2rem;
+  gap: 0.25rem;
   min-width: 4.5rem;
 }
 
 .hot-services__traffic {
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   color: var(--color-text-primary);
   white-space: nowrap;
 }
 
 .hot-services__bar {
-  width: 4.25rem;
-  height: 5px;
+  width: 4rem;
+  height: 3px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
   overflow: hidden;
@@ -478,24 +429,23 @@ const rows = computed(() => {
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.hot-services__bar-fill--web { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
-.hot-services__bar-fill--port { background: linear-gradient(90deg, var(--color-chart-3), var(--color-chart-7)); }
-.hot-services__bar-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
-.hot-services__bar-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
+.hot-services__bar-fill--primary { background: var(--color-primary); }
+.hot-services__bar-fill--warning { background: var(--color-warning-solid); }
+.hot-services__bar-fill--danger { background: var(--color-danger-solid); }
 
 .hot-services__diagnose {
   position: relative;
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  height: 1.5625rem;
-  padding: 0 var(--space-2-5);
-  border-radius: var(--radius-full);
+  height: 1.5rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   background: var(--color-warning-soft);
   border: 1px solid var(--color-warning-border);
   color: var(--color-warning-text);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   text-decoration: none;
   white-space: nowrap;
   transition:
@@ -530,7 +480,7 @@ const rows = computed(() => {
 .hot-services__chevron {
   flex-shrink: 0;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   opacity: 0.45;
   transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
@@ -539,20 +489,19 @@ const rows = computed(() => {
 .hot-services__item:focus-within .hot-services__chevron {
   opacity: 1;
   transform: translateX(2px);
-  color: var(--color-primary);
+  color: var(--color-text-primary);
 }
 
 @media (max-width: 640px) {
   .hot-services {
-    padding: var(--space-4);
+    padding: var(--space-3-5);
+  }
+  .hot-services__list {
+    margin-inline: calc(-1 * var(--space-3-5));
   }
   .hot-services__item {
     gap: var(--space-1-5);
-    padding: var(--space-2-5) var(--space-2);
-    margin-inline: calc(-1 * var(--space-2));
-  }
-  .hot-services__item--attention {
-    padding-left: calc(var(--space-2) + 4px);
+    padding: var(--space-2) var(--space-3-5);
   }
   .hot-services__aside {
     gap: var(--space-1-5);

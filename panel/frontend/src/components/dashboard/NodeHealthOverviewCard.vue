@@ -2,9 +2,6 @@
   <section class="node-overview" data-testid="dashboard-node-health" :aria-labelledby="headingId">
     <header class="node-overview__header">
       <div class="node-overview__heading">
-        <span class="node-overview__heading-icon" aria-hidden="true">
-          <span class="i-ph-hard-drives"></span>
-        </span>
         <h2 :id="headingId">{{ t('overview.nodeHealth.title') }}</h2>
         <span
           v-if="ratioLabel"
@@ -16,7 +13,7 @@
       </div>
       <RouterLink to="/agents" class="node-overview__all" data-testid="node-health-view-all">
         <span>{{ t('overview.nodeHealth.viewAll') }}</span>
-        <span class="i-ph-arrow-up-right" aria-hidden="true"></span>
+        <span class="i-ph-arrow-right" aria-hidden="true"></span>
       </RouterLink>
     </header>
 
@@ -54,6 +51,25 @@
             />
           </span>
 
+          <span
+            v-if="node.status !== 'offline' && hasResourceMetrics(node)"
+            class="node-overview__metrics tabular-nums"
+            data-testid="node-snapshot-metrics"
+          >
+            <span v-if="node.cpuPercent != null" class="node-overview__metric">
+              <span class="node-overview__metric-key">{{ t('overview.nodeHealth.cpuShort') }}</span>
+              <span :class="`node-overview__metric-val--${metricTone(node.cpuPercent)}`">{{ node.cpuPercent }}%</span>
+            </span>
+            <span v-if="node.memPercent != null" class="node-overview__metric">
+              <span class="node-overview__metric-key">{{ t('overview.nodeHealth.memShort') }}</span>
+              <span :class="`node-overview__metric-val--${metricTone(node.memPercent)}`">{{ node.memPercent }}%</span>
+            </span>
+            <span v-if="node.diskPercent != null" class="node-overview__metric">
+              <span class="node-overview__metric-key">{{ t('overview.nodeHealth.diskShort') }}</span>
+              <span :class="`node-overview__metric-val--${metricTone(node.diskPercent)}`">{{ node.diskPercent }}%</span>
+            </span>
+          </span>
+
           <span v-if="showTraffic && node.usedBytes != null" class="node-overview__traffic">
             <span class="node-overview__usage tabular-nums" :title="trafficTitle(node)">
               {{ formatBytes(node.usedBytes) }}
@@ -76,9 +92,7 @@
     </ul>
 
     <div v-else-if="totalCount > 0" class="node-overview__healthy" data-testid="node-health-all-online">
-      <span class="node-overview__healthy-icon" aria-hidden="true">
-        <span class="i-ph-check-circle-fill"></span>
-      </span>
+      <span class="node-overview__healthy-dot" aria-hidden="true"></span>
       <div class="node-overview__healthy-copy">
         <strong>{{ t('overview.nodeHealth.allOnlineTitle', { count: onlineCount }) }}</strong>
         <span>{{ t('overview.nodeHealth.allOnlineDesc') }}</span>
@@ -148,8 +162,26 @@ const ratioTone = computed(() => {
   const upgrade = Number(props.counts?.upgrade) || 0
   if (offline > 0 && onlineCount.value === 0 && totalCount.value > 0) return 'danger'
   if (offline > 0 || failed > 0 || upgrade > 0) return 'warning'
-  return totalCount.value > 0 ? 'success' : 'neutral'
+  return totalCount.value > 0 ? 'neutral' : 'neutral'
 })
+
+function readMetricPercent(source, key) {
+  const raw = source?.monitor?.metrics?.[key] ?? source?.metrics?.[key] ?? source?.[key]
+  if (raw === null || raw === undefined || raw === '') return null
+  const num = Number(raw)
+  return Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : null
+}
+
+function extractMetrics(source) {
+  const cpuPercent = readMetricPercent(source, 'cpu_usage_percent')
+  const memPercent = readMetricPercent(source, 'memory_usage_percent')
+  const diskPercent = readMetricPercent(source, 'disk_usage_percent')
+  const patch = {}
+  if (cpuPercent != null) patch.cpuPercent = cpuPercent
+  if (memPercent != null) patch.memPercent = memPercent
+  if (diskPercent != null) patch.diskPercent = diskPercent
+  return patch
+}
 
 const rows = computed(() => {
   const map = new Map()
@@ -162,7 +194,10 @@ const rows = computed(() => {
       status: 'online',
       usedBytes: null,
       quotaBytes: null,
-      quotaPercent: null
+      quotaPercent: null,
+      cpuPercent: null,
+      memPercent: null,
+      diskPercent: null
     }
     const nextStatus = patch.status && STATUS_PRIORITY[patch.status] < STATUS_PRIORITY[prev.status]
       ? patch.status
@@ -184,12 +219,13 @@ const rows = computed(() => {
       status: agent.blocked ? 'blocked' : 'online',
       usedBytes: used,
       quotaBytes: quota,
-      quotaPercent: quota != null ? usagePercent(used, quota) : null
+      quotaPercent: quota != null ? usagePercent(used, quota) : null,
+      ...extractMetrics(agent)
     })
   }
 
   for (const node of props.offlineNodes || []) {
-    if (node?.id) upsert(node.id, { name: node.name, status: 'offline' })
+    if (node?.id) upsert(node.id, { name: node.name, status: 'offline', ...extractMetrics(node) })
   }
   for (const id of props.attention?.offline?.agent_ids || []) {
     upsert(id, { status: 'offline' })
@@ -198,13 +234,13 @@ const rows = computed(() => {
     upsert(id, { status: 'blocked' })
   }
   for (const node of props.failedNodes || []) {
-    if (node?.id) upsert(node.id, { name: node.name, status: 'failed' })
+    if (node?.id) upsert(node.id, { name: node.name, status: 'failed', ...extractMetrics(node) })
   }
   for (const id of props.attention?.sync_failed?.agent_ids || []) {
     upsert(id, { status: 'failed' })
   }
   for (const node of props.upgradeNodes || []) {
-    if (node?.id) upsert(node.id, { name: node.name, status: 'upgrade' })
+    if (node?.id) upsert(node.id, { name: node.name, status: 'upgrade', ...extractMetrics(node) })
   }
 
   return [...map.values()]
@@ -226,6 +262,16 @@ const maxUsedBytes = computed(() => {
   }
   return max
 })
+
+function hasResourceMetrics(node) {
+  return node.cpuPercent != null || node.memPercent != null || node.diskPercent != null
+}
+
+function metricTone(value) {
+  if (value >= 85) return 'danger'
+  if (value >= 75) return 'warning'
+  return 'normal'
+}
 
 function pillStatus(status) {
   if (status === 'offline' || status === 'failed') return 'danger'
@@ -261,15 +307,10 @@ function trafficTitle(node) {
 .node-overview {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3-5);
+  gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-3-5) var(--space-4);
   background: var(--color-bg-surface);
-  background-image: radial-gradient(
-    80% 45% at 100% 0%,
-    color-mix(in srgb, var(--color-success-solid) 6%, transparent) 0%,
-    transparent 70%
-  );
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
@@ -282,68 +323,52 @@ function trafficTitle(node) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: var(--control-height-sm);
+  min-height: 1.75rem;
 }
 
 .node-overview__heading {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   min-width: 0;
-}
-
-.node-overview__heading-icon {
-  display: grid;
-  place-items: center;
-  width: 1.875rem;
-  height: 1.875rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-success-soft);
-  border: 1px solid var(--color-success-border);
-  color: var(--color-success-text);
-  font-size: 1rem;
 }
 
 .node-overview h2 {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-tight);
   line-height: var(--leading-tight);
 }
 
 .node-overview__ratio {
   display: inline-flex;
   align-items: center;
-  height: 1.375rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-full);
+  height: 1.25rem;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
   white-space: nowrap;
-}
-
-.node-overview__ratio--success {
-  background: var(--color-success-soft);
-  border-color: var(--color-success-border);
-  color: var(--color-success-text);
 }
 
 .node-overview__ratio--warning {
   background: var(--color-warning-soft);
   border-color: var(--color-warning-border);
   color: var(--color-warning-text);
+  font-weight: var(--font-semibold);
 }
 
 .node-overview__ratio--danger {
   background: var(--color-danger-soft);
   border-color: var(--color-danger-border);
   color: var(--color-danger-text);
+  font-weight: var(--font-semibold);
 }
 
 .node-overview__all {
@@ -355,8 +380,8 @@ function trafficTitle(node) {
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   text-decoration: none;
-  border-radius: var(--radius-full);
-  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
   transition:
     color var(--duration-fast) var(--ease-default),
@@ -366,8 +391,8 @@ function trafficTitle(node) {
 
 .node-overview__all:hover {
   color: var(--color-primary);
-  background: var(--color-primary-50);
-  border-color: var(--color-primary-100);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-default);
 }
 
 .node-overview__all:focus-visible {
@@ -377,38 +402,35 @@ function trafficTitle(node) {
 
 .node-overview__list {
   display: grid;
-  gap: var(--space-1-5);
-  margin: 0;
+  margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-1-5));
   padding: 0;
   list-style: none;
+}
+
+.node-overview__list > li + li {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .node-overview__row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-2-5) var(--space-3);
-  margin-inline: calc(-1 * var(--space-3));
-  border-radius: var(--radius-lg);
-  border: 1px solid transparent;
+  padding: var(--space-2) var(--space-4);
   color: var(--color-text-primary);
   text-decoration: none;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .node-overview__row:hover,
 .node-overview__row:focus-visible {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-subtle);
+  background: var(--color-bg-hover);
 }
 
 .node-overview__row:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-focus);
+  box-shadow: inset 0 0 0 2px var(--color-focus-ring);
 }
 
 .node-overview__identity {
@@ -425,7 +447,7 @@ function trafficTitle(node) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   color: var(--color-text-primary);
 }
 
@@ -433,29 +455,54 @@ function trafficTitle(node) {
   color: var(--color-primary);
 }
 
+.node-overview__metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+
+.node-overview__metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+
+.node-overview__metric-key {
+  color: var(--color-text-muted);
+}
+
+.node-overview__metric-val--normal { color: var(--color-text-secondary); font-weight: var(--font-medium); }
+.node-overview__metric-val--warning { color: var(--color-warning-text); font-weight: var(--font-semibold); }
+.node-overview__metric-val--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
+
 .node-overview__traffic {
   display: grid;
   justify-items: end;
-  gap: var(--space-1);
+  gap: 0.25rem;
   flex-shrink: 0;
-  min-width: 6.75rem;
+  min-width: 5.75rem;
 }
 
 .node-overview__usage {
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   color: var(--color-text-primary);
   white-space: nowrap;
 }
 
 .node-overview__quota {
   font-weight: var(--font-normal);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
 }
 
 .node-overview__bar {
-  width: 6rem;
-  height: 6px;
+  width: 5rem;
+  height: 3px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
   overflow: hidden;
@@ -468,16 +515,16 @@ function trafficTitle(node) {
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.node-overview__bar-fill--primary { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
-.node-overview__bar-fill--success { background: var(--color-meter-gradient, var(--color-success-solid)); }
-.node-overview__bar-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
-.node-overview__bar-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
-.node-overview__bar-fill--neutral { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
+.node-overview__bar-fill--primary,
+.node-overview__bar-fill--neutral { background: var(--color-primary); }
+.node-overview__bar-fill--success { background: var(--color-success-solid); }
+.node-overview__bar-fill--warning { background: var(--color-warning-solid); }
+.node-overview__bar-fill--danger { background: var(--color-danger-solid); }
 
 .node-overview__chevron {
   flex-shrink: 0;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   opacity: 0.45;
   transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
@@ -486,35 +533,25 @@ function trafficTitle(node) {
 .node-overview__row:focus-visible .node-overview__chevron {
   opacity: 1;
   transform: translateX(2px);
-  color: var(--color-primary);
+  color: var(--color-text-primary);
 }
 
 .node-overview__healthy {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3-5) var(--space-4);
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-3-5);
   border-radius: var(--radius-lg);
-  background: linear-gradient(
-    135deg,
-    var(--color-success-50) 0%,
-    color-mix(in srgb, var(--color-success-soft) 45%, var(--color-bg-subtle)) 100%
-  );
-  border: 1px solid var(--color-success-border);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
 }
 
-.node-overview__healthy-icon {
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
+.node-overview__healthy-dot {
+  width: 8px;
+  height: 8px;
   flex-shrink: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-success-soft);
-  border: 1px solid var(--color-success-border);
-  color: var(--color-success-text);
-  box-shadow: 0 0 0 3px var(--color-success-50);
-  font-size: 1.125rem;
+  border-radius: var(--radius-full);
+  background: var(--color-success-solid);
 }
 
 .node-overview__healthy-copy {
@@ -526,22 +563,27 @@ function trafficTitle(node) {
 .node-overview__healthy-copy strong {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  color: var(--color-success-text);
+  color: var(--color-text-primary);
 }
 
 .node-overview__healthy-copy span {
   font-size: var(--text-xs);
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
 }
 
 @media (max-width: 640px) {
   .node-overview {
-    padding: var(--space-4);
+    padding: var(--space-3-5);
+  }
+  .node-overview__list {
+    margin-inline: calc(-1 * var(--space-3-5));
   }
   .node-overview__row {
     gap: var(--space-2);
-    padding: var(--space-2-5) var(--space-2);
-    margin-inline: calc(-1 * var(--space-2));
+    padding: var(--space-2) var(--space-3-5);
+  }
+  .node-overview__metrics {
+    display: none;
   }
   .node-overview__traffic {
     min-width: 0;
@@ -550,7 +592,7 @@ function trafficTitle(node) {
     display: none;
   }
   .node-overview__bar {
-    width: 3.75rem;
+    width: 3.5rem;
   }
 }
 </style>

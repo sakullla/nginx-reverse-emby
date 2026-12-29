@@ -323,6 +323,29 @@ describe('DashboardPage health overview', () => {
     expect(serviceRows[1].text()).toContain('Minecraft')
   })
 
+  it('displays CPU/MEM/DISK telemetry in the node overview when metrics exist and degrades gracefully when absent', async () => {
+    agentsState.list = [
+      { id: 'a1', name: 'edge-1', status: 'online' },
+      { id: 'a3', name: 'edge-3', status: 'online', sync_status: 'failed', monitor: { metrics: { cpu_usage_percent: 81.4, memory_usage_percent: 87.2, disk_usage_percent: 62.1 } } }
+    ]
+    const wrapper = await mountPage()
+    const nodeRows = wrapper.get('[data-testid="dashboard-node-health"]').findAll('[data-testid="node-snapshot-row"]')
+    const failedRow = nodeRows.find((row) => row.attributes('data-to') === '/agents/a3')
+    const onlineRow = nodeRows.find((row) => row.attributes('data-to') === '/agents/a1')
+
+    const metrics = failedRow.get('[data-testid="node-snapshot-metrics"]')
+    expect(metrics.text()).toContain('CPU')
+    expect(metrics.text()).toContain('81%')
+    expect(metrics.text()).toContain('MEM')
+    expect(metrics.text()).toContain('87%')
+    expect(metrics.text()).toContain('DISK')
+    expect(metrics.text()).toContain('62%')
+    expect(metrics.find('.node-overview__metric-val--warning').text()).toBe('81%')
+    expect(metrics.find('.node-overview__metric-val--danger').text()).toBe('87%')
+
+    expect(onlineRow.find('[data-testid="node-snapshot-metrics"]').exists()).toBe(false)
+  })
+
   it('handles attention and node load failures per block, each with retry', async () => {
     attentionState.error = true
     setAttention(undefined)

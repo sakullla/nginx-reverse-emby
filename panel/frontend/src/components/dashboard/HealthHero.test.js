@@ -41,8 +41,12 @@ describe('HealthHero', () => {
       .toEqual(['/services', '/agents', '/certs', undefined])
     expect(['services', 'nodes', 'certs', 'traffic'].map((key) => stat(wrapper, key).classes().includes(`health-stat--${key}`)))
       .toEqual([true, true, true, true])
-    expect(wrapper.findAll('.health-stat__icon-badge')).toHaveLength(4)
-    expect(wrapper.findAll('.health-stat__icon-badge').every((el) => el.attributes('aria-hidden') === 'true')).toBe(true)
+    // Precision v8 KPI cards drop bulky icon boxes and hidden spacer arrows so 390px titles never truncate.
+    expect(wrapper.findAll('.health-stat__icon-badge')).toHaveLength(0)
+    expect(wrapper.findAll('.health-stat__arrow')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid="health-badge"]')).toHaveLength(0)
+    expect(stat(wrapper, 'services').find('.health-stat__dot--success').exists()).toBe(true)
+    expect(stat(wrapper, 'traffic').find('.health-stat__dot--accent').exists()).toBe(true)
     expect(stat(wrapper, 'services').text()).toContain('9 网站 · 3 端口')
     expect(stat(wrapper, 'nodes').text()).toContain('全部节点在线')
     expect(stat(wrapper, 'certs').text()).toContain('全部有效')
@@ -63,18 +67,20 @@ describe('HealthHero', () => {
     expect(['services', 'nodes', 'certs', 'traffic'].map((key) => stat(wrapper, key).attributes('href')))
       .toEqual(['/services?status=attention', '/agents?status=offline', '/certs?expiring=true', undefined])
     expect(stat(wrapper, 'services').attributes('data-tone')).toBe('danger')
-    expect(stat(wrapper, 'services').text()).toContain('10 正常 · 2 异常')
+    expect(stat(wrapper, 'services').get('[data-testid="health-badge"]').text()).toBe('2 异常')
+    expect(stat(wrapper, 'services').text()).toContain('10 正常运行')
     // The bar splits healthy and failing shares instead of painting all of it red.
     expect(stat(wrapper, 'services').findAll('.health-stat__bar-fill').map((el) => [el.classes()[1], el.attributes('style')])).toEqual([
       ['health-stat__bar-fill--success', 'width: 83%;'],
       ['health-stat__bar-fill--danger', 'width: 17%;']
     ])
     expect(stat(wrapper, 'nodes').attributes('title')).toBe('5 个节点正在同步')
-    expect(stat(wrapper, 'nodes').text()).toContain('5 离线')
+    expect(stat(wrapper, 'nodes').get('[data-testid="health-badge"]').text()).toBe('5 离线')
     expect(stat(wrapper, 'nodes').text()).toContain('3 同步异常')
     expect(stat(wrapper, 'nodes').text()).toContain('2 需升级')
     expect(stat(wrapper, 'certs').attributes('data-tone')).toBe('warning')
-    expect(stat(wrapper, 'certs').text()).toContain('2 个即将过期')
+    expect(stat(wrapper, 'certs').get('[data-testid="health-badge"]').text()).toBe('2 临期')
+    expect(stat(wrapper, 'certs').text()).toContain('4 张有效')
     expect(stat(wrapper, 'traffic').attributes('data-tone')).toBe('warning')
     expect(stat(wrapper, 'traffic').text()).toContain('75%')
     expect(stat(mountHero({ nodes: { all: 2, online: 2, offline: 0, pending: 0 } }), 'nodes').attributes('title')).toBeUndefined()
@@ -112,9 +118,12 @@ describe('HealthHero', () => {
       trafficSummary: { used: 3 * 1024 ** 3, quota: 4 * 1024 ** 3, percent: 75, exceeded: 1 }
     })
     expect(wrapper.text()).toContain('Traffic this cycle')
-    expect(wrapper.text()).toContain('11 healthy · 1 issue')
-    expect(wrapper.text()).toContain('1 expiring soon')
-    expect(wrapper.text()).toContain('1 over quota')
+    expect(stat(wrapper, 'services').get('[data-testid="health-badge"]').text()).toBe('1 issue')
+    expect(stat(wrapper, 'services').text()).toContain('11 healthy')
+    expect(stat(wrapper, 'certs').get('[data-testid="health-badge"]').text()).toBe('1 expiring')
+    expect(stat(wrapper, 'certs').text()).toContain('5 valid')
+    expect(stat(wrapper, 'traffic').get('[data-testid="health-badge"]').text()).toBe('1 over quota')
+    expect(stat(wrapper, 'traffic').text()).toContain('75% of 4.00 GiB quota')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 
@@ -138,6 +147,7 @@ describe('HealthHero', () => {
 
     const allHealthy = mountHero({ nodes: { all: 3, online: 3, offline: 0, pending: 0 } })
     expect(stat(allHealthy, 'nodes').attributes('data-tone')).toBeUndefined()
-    expect(stat(allHealthy, 'nodes').find('.health-stat__dot').exists()).toBe(false)
+    expect(stat(allHealthy, 'nodes').find('.health-stat__dot--success').exists()).toBe(true)
+    expect(stat(allHealthy, 'nodes').find('[data-testid="health-badge"]').exists()).toBe(false)
   })
 })

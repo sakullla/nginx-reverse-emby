@@ -30,27 +30,33 @@ export default {
     },
     health: {
       statsAria: '关键数字',
-      services: '服务',
+      services: '服务健康',
       servicesHealthy: '全部运行正常',
+      servicesHealthyCount: '{count} 正常运行',
+      servicesIssuesBadge: '{count} 异常',
       servicesSummary: '{healthy} 正常 · {issues} 异常',
       servicesSplit: '{web} 网站 · {port} 端口',
       servicesEmpty: '尚未发布服务',
       nodes: '在线节点',
       nodesAllOnline: '全部节点在线',
+      nodesOnlineCount: '{count} 台在线',
       nodesOffline: '{count} 离线',
       nodesFailed: '{count} 同步异常',
       nodesUpgrade: '{count} 需升级',
       nodesEmpty: '尚未接入节点',
       syncing: '{count} 个节点正在同步',
-      certs: '证书',
+      certs: 'TLS 证书',
       certsAllValid: '全部有效',
+      certsValidCount: '{count} 张有效',
       certsExpiring: '{count} 个即将过期',
+      certsExpiringBadge: '{count} 临期',
       certsEmpty: '暂无托管证书',
       traffic: '本周期流量',
       trafficHint: '查看流量排行',
       trafficQuota: '占配额 {pct} · {quota}',
       trafficUnlimited: '点击查看流量排行',
       trafficOver: '{count} 个节点超额',
+      trafficOverBadge: '{count} 节点超额',
       unknown: '—'
     },
     attentionList: {
@@ -75,27 +81,33 @@ export default {
       items: {
         offline: {
           title: '{count} 个节点离线',
-          action: '查看节点'
+          action: '查看节点',
+          cta: '查看'
         },
         blocked: {
           title: '{count} 个节点的流量被阻断',
-          action: '查看节点'
+          action: '查看节点',
+          cta: '校准'
         },
         sync: {
           title: '{count} 个节点同步失败',
-          action: '查看节点'
+          action: '查看节点',
+          cta: '重试'
         },
         services: {
           title: '{count} 个服务运行异常',
-          action: '查看服务'
+          action: '查看服务',
+          cta: '排查'
         },
         upgrade: {
           title: '{count} 个节点需要升级',
-          action: '升级指引'
+          action: '升级指引',
+          cta: '升级'
         },
         certs: {
           title: '{count} 个证书即将过期',
-          action: '查看证书'
+          action: '查看证书',
+          cta: '续签'
         }
       }
     },
@@ -171,7 +183,10 @@ export default {
         upgrade: '需升级'
       },
       quotaOf: '{used} / {quota}',
-      noQuota: '不限额'
+      noQuota: '不限额',
+      cpuShort: 'CPU',
+      memShort: 'MEM',
+      diskShort: 'DISK'
     },
     hotServices: {
       title: '热点与关注服务',
@@ -202,6 +217,8 @@ export default {
       rxTx: '收发明细',
       dataTable: '数据表',
       nodeUsed: '本周期用量 {used}',
+      peak: '峰值 {value}',
+      average: '均值 {value}',
       quotaLeft: '剩余额度 {remaining} / {quota}',
       over: '{count} 个节点超额',
       viewAria: '趋势视角',

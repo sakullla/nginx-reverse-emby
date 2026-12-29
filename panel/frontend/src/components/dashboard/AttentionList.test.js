@@ -151,7 +151,7 @@ describe('AttentionList', () => {
     expect(empty.get('a').attributes('href')).toBe('/agents')
   })
 
-  it('renders one row per item with icon, impact and a direct action', () => {
+  it('renders one row per item with status dot, impact and an inline action', () => {
     const wrapper = mountList({ items: buildAttentionItems(busyAttention, upgradeFleet) })
     const rows = wrapper.findAll('[data-testid^="attention-"][data-severity]')
     expect(rows.map((row) => row.attributes('data-testid'))).toEqual([
@@ -161,9 +161,15 @@ describe('AttentionList', () => {
     const offline = wrapper.get('[data-testid="attention-offline"]')
     expect(offline.classes()).toContain('attention-row--interactive')
     expect(offline.classes()).toContain('attention-row--danger')
-    expect(offline.get('.attention-row__icon-box').classes()).toContain('attention-row__icon-box--danger')
-    expect(offline.find('.attention-row__icon').attributes('aria-hidden')).toBe('true')
-    expect(offline.find('.attention-row__chevron').attributes('aria-hidden')).toBe('true')
+    expect(offline.get('.attention-row__dot').classes()).toContain('attention-row__dot--danger')
+    expect(offline.get('.attention-row__dot').attributes('aria-hidden')).toBe('true')
+    expect(offline.find('.attention-row__icon-box').exists()).toBe(false)
+    expect(offline.get('[data-testid="attention-row-cta"]').text()).toBe('查看')
+    expect(wrapper.get('[data-testid="attention-services"] [data-testid="attention-row-cta"]').text()).toBe('排查')
+    expect(wrapper.get('[data-testid="attention-sync"] [data-testid="attention-row-cta"]').text()).toBe('重试')
+    expect(wrapper.get('[data-testid="attention-blocked"] [data-testid="attention-row-cta"]').text()).toBe('校准')
+    expect(wrapper.get('[data-testid="attention-certs"] [data-testid="attention-row-cta"]').text()).toBe('续签')
+    expect(wrapper.get('[data-testid="attention-upgrade"] [data-testid="attention-row-cta"]').text()).toBe('升级')
     expect(wrapper.get('.attention-list__count').text()).toBe('6')
     expect(wrapper.get('.attention-list__count').classes()).toContain('attention-list__count--danger')
     expect(offline.text()).toContain('2 个节点离线')
@@ -220,6 +226,8 @@ describe('AttentionList', () => {
     expect(wrapper.text()).toContain('Traffic blocked on 1 node')
     expect(wrapper.get('[data-testid="attention-certs"]').text()).toContain('Affects 1 service')
     expect(wrapper.get('[data-testid="attention-action-upgrade"]').attributes('title')).toBe('Upgrade guide')
+    expect(wrapper.get('[data-testid="attention-services"] [data-testid="attention-row-cta"]').text()).toBe('Inspect')
+    expect(wrapper.get('[data-testid="attention-certs"] [data-testid="attention-row-cta"]').text()).toBe('Renew')
     expect(wrapper.get('[data-testid="attention-more-upgrade"]').text()).toBe('4 more')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
     for (const props of [{ error: true }, { nodesError: 'x' }, { noNodes: true }, { loading: true }, {}]) {

@@ -637,8 +637,8 @@ const chartOptions = computed(() => {
     markers: {
       size: labels.value.length === 1 ? 5 : 0,
       strokeColors: tokenColor('--color-bg-surface', 'var(--color-bg-surface)'),
-      strokeWidth: 2.5,
-      hover: { size: 6, sizeOffset: 2 }
+      strokeWidth: 2,
+      hover: { size: 5, sizeOffset: 2 }
     }
   }
 })
@@ -650,7 +650,7 @@ const chartOptions = computed(() => {
   width: 100%;
   /* Responsive default host size. Parents may override with a fixed height or
      clamp(...). Apex gets measured pixels so remounts cannot grow the box. */
-  height: clamp(11rem, 28vw, 16.25rem);
+  height: clamp(10.5rem, 22vw, 13.75rem);
   min-height: 0;
   overflow: hidden;
 }
@@ -660,19 +660,17 @@ const chartOptions = computed(() => {
   max-height: 100%;
 }
 .traffic-trend-chart :deep(.apexcharts-tooltip) {
-  border: 1px solid var(--color-glass-border, var(--color-border-default)) !important;
-  border-radius: var(--radius-lg) !important;
-  background: var(--color-glass-bg, var(--color-bg-surface)) !important;
+  border: 1px solid var(--color-border-default) !important;
+  border-radius: var(--radius-md) !important;
+  background: var(--color-bg-surface) !important;
   color: var(--color-text-primary) !important;
   box-shadow: var(--shadow-popover) !important;
-  backdrop-filter: blur(var(--chrome-blur, 14px));
-  -webkit-backdrop-filter: blur(var(--chrome-blur, 14px));
 }
 .traffic-trend-chart :deep(.apexcharts-tooltip-title) {
   margin-bottom: 2px !important;
-  padding: 6px 10px !important;
+  padding: 5px 10px !important;
   border-bottom: 1px solid var(--color-border-subtle) !important;
-  background: color-mix(in srgb, var(--color-bg-subtle) 75%, transparent) !important;
+  background: var(--color-bg-subtle) !important;
   color: var(--color-text-secondary) !important;
   font-family: var(--font-mono) !important;
   font-size: 11px !important;
@@ -682,6 +680,12 @@ const chartOptions = computed(() => {
   padding: 3px 10px !important;
 }
 .traffic-trend-chart :deep(.apexcharts-tooltip-y-group) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.traffic-trend-chart :deep(.apexcharts-yaxis-label),
+.traffic-trend-chart :deep(.apexcharts-xaxis-label) {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .traffic-trend-chart__empty {

@@ -17,17 +17,32 @@
         @click="stat.to || emit('open-traffic')"
       >
         <span class="health-stat__label">
-          <span class="health-stat__icon-badge" aria-hidden="true">
-            <span class="health-stat__icon" :class="stat.icon"></span>
-          </span>
           <span class="health-stat__label-text">{{ stat.label }}</span>
-          <span v-if="stat.tone" class="health-stat__dot" :class="`health-stat__dot--${stat.tone}`" aria-hidden="true"></span>
-          <span class="health-stat__arrow i-ph-arrow-right" aria-hidden="true"></span>
+          <span
+            class="health-stat__dot"
+            :class="`health-stat__dot--${stat.dotTone}`"
+            aria-hidden="true"
+          ></span>
         </span>
 
-        <span class="health-stat__value tabular-nums">{{ stat.value }}</span>
+        <span class="health-stat__main">
+          <span class="health-stat__value tabular-nums">
+            {{ stat.value }}<span v-if="stat.valueSuffix" class="health-stat__value-suffix">{{ stat.valueSuffix }}</span>
+          </span>
+          <span
+            v-if="stat.badge"
+            class="health-stat__badge tabular-nums"
+            :class="`health-stat__badge--${stat.badgeTone}`"
+            data-testid="health-badge"
+          >{{ stat.badge }}</span>
+        </span>
 
-        <span class="health-stat__meta tabular-nums">{{ stat.meta }}</span>
+        <span class="health-stat__meta tabular-nums">
+          <template v-for="(part, index) in stat.metaParts" :key="index">
+            <span v-if="index > 0" class="health-stat__meta-sep" aria-hidden="true">·</span>
+            <span class="health-stat__meta-part">{{ part }}</span>
+          </template>
+        </span>
 
         <span class="health-stat__bar" :class="{ 'health-stat__bar--none': !stat.segments.length }" aria-hidden="true">
           <span
@@ -75,6 +90,11 @@ function known(value) {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+function splitUnit(formatted) {
+  const match = /^(.+)(\s+\S+)$/.exec(String(formatted || ''))
+  return match ? { value: match[1], suffix: match[2] } : { value: String(formatted || ''), suffix: '' }
+}
+
 function clampPercent(value) {
   if (!Number.isFinite(value)) return 0
   return Math.max(0, Math.min(100, Math.round(value)))
@@ -104,19 +124,23 @@ const stats = computed(() => {
   const serviceTone = servicesKnown && serviceIssues > 0
     ? ((Number(byStatus.failed) || 0) > 0 || serviceHealthy === 0 ? 'danger' : 'warning')
     : ''
-  let serviceMeta = ''
+  const serviceDotTone = serviceTone || (servicesKnown && props.services > 0 ? 'success' : 'neutral')
+  const serviceBadge = servicesKnown && serviceIssues > 0
+    ? t('overview.health.servicesIssuesBadge', { count: serviceIssues }, serviceIssues)
+    : ''
+  const serviceMetaParts = []
   if (servicesKnown) {
     if (props.services === 0) {
-      serviceMeta = t('overview.health.servicesEmpty')
+      serviceMetaParts.push(t('overview.health.servicesEmpty'))
     } else if (serviceIssues > 0) {
-      serviceMeta = t('overview.health.servicesSummary', { healthy: serviceHealthy, issues: serviceIssues }, serviceIssues)
+      serviceMetaParts.push(t('overview.health.servicesHealthyCount', { count: serviceHealthy }))
     } else if (known(props.serviceSummary?.web) || known(props.serviceSummary?.port)) {
-      serviceMeta = t('overview.health.servicesSplit', {
+      serviceMetaParts.push(t('overview.health.servicesSplit', {
         web: Number(props.serviceSummary?.web) || 0,
         port: Number(props.serviceSummary?.port) || 0
-      })
+      }))
     } else {
-      serviceMeta = t('overview.health.servicesHealthy')
+      serviceMetaParts.push(t('overview.health.servicesHealthy'))
     }
   }
   const serviceFailed = Math.min(serviceIssues, Number(byStatus.failed) || 0)
@@ -139,18 +163,36 @@ const stats = computed(() => {
   const nodeTone = nodesKnown && offline > 0
     ? (online === 0 && total > 0 ? 'danger' : 'warning')
     : (nodesKnown && (failed > 0 || upgrade > 0) ? 'warning' : '')
+  const nodeDotTone = nodeTone || (nodesKnown && total > 0 ? 'success' : 'neutral')
   const syncingHint = pending > 0 ? t('overview.health.syncing', { count: pending }, pending) : ''
+
+  let nodeBadge = ''
+  let nodeBadgeTone = nodeTone || 'warning'
   const nodeMetaParts = []
   if (nodesKnown) {
     if (total === 0) {
       nodeMetaParts.push(t('overview.health.nodesEmpty'))
-    } else {
-      if (offline > 0) nodeMetaParts.push(t('overview.health.nodesOffline', { count: offline }))
+    } else if (offline > 0) {
+      nodeBadge = t('overview.health.nodesOffline', { count: offline })
+      nodeBadgeTone = online === 0 ? 'danger' : 'warning'
       if (failed > 0) nodeMetaParts.push(t('overview.health.nodesFailed', { count: failed }))
       if (upgrade > 0) nodeMetaParts.push(t('overview.health.nodesUpgrade', { count: upgrade }))
       if (!nodeMetaParts.length) {
-        nodeMetaParts.push(syncingHint || t('overview.health.nodesAllOnline'))
+        nodeMetaParts.push(syncingHint || t('overview.health.nodesOnlineCount', { count: online }))
       }
+    } else if (failed > 0) {
+      nodeBadge = t('overview.health.nodesFailed', { count: failed })
+      nodeBadgeTone = 'warning'
+      if (upgrade > 0) nodeMetaParts.push(t('overview.health.nodesUpgrade', { count: upgrade }))
+      if (!nodeMetaParts.length) {
+        nodeMetaParts.push(syncingHint || t('overview.health.nodesOnlineCount', { count: online }))
+      }
+    } else if (upgrade > 0) {
+      nodeBadge = t('overview.health.nodesUpgrade', { count: upgrade })
+      nodeBadgeTone = 'warning'
+      nodeMetaParts.push(syncingHint || t('overview.health.nodesOnlineCount', { count: online }))
+    } else {
+      nodeMetaParts.push(syncingHint || t('overview.health.nodesAllOnline'))
     }
   }
   const nodeTarget = offline > 0
@@ -172,11 +214,24 @@ const stats = computed(() => {
   const certsKnown = known(props.certs)
   const expiring = Math.max(0, Number(props.expiringCerts) || 0)
   const certTone = certsKnown && expiring > 0 ? 'warning' : ''
-  let certMeta = ''
+  const certDotTone = certTone || (certsKnown && props.certs > 0 ? 'success' : 'neutral')
+  const certBadge = certsKnown && expiring > 0
+    ? t('overview.health.certsExpiringBadge', { count: expiring })
+    : ''
+  const certMetaParts = []
   if (certsKnown) {
-    if (props.certs === 0) certMeta = t('overview.health.certsEmpty')
-    else if (expiring > 0) certMeta = t('overview.health.certsExpiring', { count: expiring })
-    else certMeta = t('overview.health.certsAllValid')
+    if (props.certs === 0) {
+      certMetaParts.push(t('overview.health.certsEmpty'))
+    } else if (expiring > 0) {
+      const valid = Math.max(0, props.certs - expiring)
+      certMetaParts.push(
+        valid > 0
+          ? t('overview.health.certsValidCount', { count: valid })
+          : t('overview.health.certsExpiring', { count: expiring })
+      )
+    } else {
+      certMetaParts.push(t('overview.health.certsAllValid'))
+    }
   }
   const certSegments = certsKnown
     ? shares(props.certs, [
@@ -188,34 +243,43 @@ const stats = computed(() => {
   const list = [
     {
       key: 'services',
-      icon: 'i-ph-squares-four',
       to: serviceIssues > 0 ? '/services?status=attention' : '/services',
       label: t('overview.health.services'),
       value: servicesKnown ? String(props.services) : unknown,
+      valueSuffix: '',
       tone: serviceTone,
-      meta: serviceMeta,
+      dotTone: serviceDotTone,
+      badge: serviceBadge,
+      badgeTone: serviceTone || 'warning',
+      metaParts: serviceMetaParts,
       segments: serviceSegments
     },
     {
       key: 'nodes',
-      icon: 'i-ph-hard-drives',
       to: nodeTarget,
       label: t('overview.health.nodes'),
-      value: nodesKnown ? `${online} / ${total}` : unknown,
+      value: nodesKnown ? String(online) : unknown,
+      valueSuffix: nodesKnown ? ` / ${total}` : '',
       tone: nodeTone,
+      dotTone: nodeDotTone,
+      badge: nodeBadge,
+      badgeTone: nodeBadgeTone,
       hint: syncingHint,
       srHint: syncingHint,
-      meta: nodeMetaParts.join(' · '),
+      metaParts: nodeMetaParts,
       segments: nodeSegments
     },
     {
       key: 'certs',
-      icon: 'i-ph-certificate',
       to: expiring > 0 ? '/certs?expiring=true' : '/certs',
       label: t('overview.health.certs'),
       value: certsKnown ? String(props.certs) : unknown,
+      valueSuffix: '',
       tone: certTone,
-      meta: certMeta,
+      dotTone: certDotTone,
+      badge: certBadge,
+      badgeTone: 'warning',
+      metaParts: certMetaParts,
       segments: certSegments
     }
   ]
@@ -232,27 +296,42 @@ const stats = computed(() => {
       : quotaThreshold === 'warning'
         ? 'warning'
         : ''
-    let trafficMeta = ''
+    const trafficDotTone = trafficTone || (trafficKnown ? 'accent' : 'neutral')
+    let trafficBadge = ''
+    let trafficBadgeTone = trafficTone || 'warning'
+    const trafficMetaParts = []
     if (trafficKnown) {
       if (exceeded > 0) {
-        trafficMeta = t('overview.health.trafficOver', { count: exceeded })
-      } else if (quota != null) {
-        trafficMeta = t('overview.health.trafficQuota', {
+        trafficBadge = t('overview.health.trafficOverBadge', { count: exceeded })
+        trafficBadgeTone = 'danger'
+      } else if (quota != null && (quotaThreshold === 'danger' || quotaThreshold === 'warning')) {
+        trafficBadge = formatPercentage(pct)
+        trafficBadgeTone = quotaThreshold
+      }
+
+      if (quota != null) {
+        trafficMetaParts.push(t('overview.health.trafficQuota', {
           pct: formatPercentage(pct),
           quota: formatBytes(quota)
-        })
+        }))
+      } else if (exceeded > 0) {
+        trafficMetaParts.push(t('overview.health.trafficOver', { count: exceeded }))
       } else {
-        trafficMeta = t('overview.health.trafficUnlimited')
+        trafficMetaParts.push(t('overview.health.trafficUnlimited'))
       }
     }
+    const formattedTraffic = trafficKnown ? splitUnit(formatBytes(props.traffic)) : { value: unknown, suffix: '' }
     list.push({
       key: 'traffic',
-      icon: 'i-ph-chart-line-up',
       label: t('overview.health.traffic'),
       hint: t('overview.health.trafficHint'),
-      value: trafficKnown ? formatBytes(props.traffic) : unknown,
+      value: formattedTraffic.value,
+      valueSuffix: formattedTraffic.suffix,
       tone: trafficTone,
-      meta: trafficMeta,
+      dotTone: trafficDotTone,
+      badge: trafficBadge,
+      badgeTone: trafficBadgeTone,
+      metaParts: trafficMetaParts,
       // Without a quota there is no whole to compare with: no bar.
       segments: trafficKnown && quota != null && pct > 0
         ? [{ tone: quotaThreshold, width: Math.max(2, clampPercent(pct)) }]
@@ -264,11 +343,11 @@ const stats = computed(() => {
 </script>
 
 <style scoped>
-/* Four independent KPI situational cards (three when traffic is disabled). */
+/* Four calibrated neutral instrumentation KPI cards (three when traffic is off). */
 .health-hero {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
+  gap: var(--space-3-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -282,99 +361,31 @@ const stats = computed(() => {
 }
 
 .health-stat {
-  --stat-accent: var(--color-chart-1);
-  --stat-accent-ink: var(--color-primary);
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   min-width: 0;
-  padding: var(--space-4-5) var(--space-5) var(--space-5);
+  padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   background: var(--color-bg-surface);
-  background-image: radial-gradient(
-    115% 75% at 100% 0%,
-    color-mix(in srgb, var(--stat-accent) 10%, transparent) 0%,
-    transparent 68%
-  );
   box-shadow: var(--shadow-surface);
   color: var(--color-text-primary);
   font: inherit;
   text-align: start;
   text-decoration: none;
   cursor: pointer;
-  overflow: hidden;
   box-sizing: border-box;
   transition:
-    transform var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default);
 }
 
-/* Specular top micro-highlight accent strip */
-.health-stat::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--stat-accent) 72%, transparent) 0%,
-    color-mix(in srgb, var(--stat-accent) 18%, transparent) 62%,
-    transparent 100%
-  );
-  opacity: 0.72;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-default);
-}
-
-.health-stat--services {
-  --stat-accent: var(--color-chart-1);
-  --stat-accent-ink: var(--color-primary);
-}
-
-.health-stat--nodes {
-  --stat-accent: var(--color-success-solid);
-  --stat-accent-ink: var(--color-success-text);
-}
-
-.health-stat--certs {
-  --stat-accent: var(--color-chart-3);
-  --stat-accent-ink: var(--color-proto-tcp-text);
-}
-
-.health-stat--traffic {
-  --stat-accent: var(--color-chart-2);
-  --stat-accent-ink: var(--color-info-text);
-}
-
-.health-stat[data-tone="warning"] {
-  --stat-accent: var(--color-warning-solid);
-  --stat-accent-ink: var(--color-warning-text);
-  border-color: color-mix(in srgb, var(--color-warning-border) 72%, var(--color-border-default));
-}
-
-.health-stat[data-tone="danger"] {
-  --stat-accent: var(--color-danger-solid);
-  --stat-accent-ink: var(--color-danger-text);
-  border-color: color-mix(in srgb, var(--color-danger-border) 76%, var(--color-border-default));
-}
-
 .health-stat:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--stat-accent) 44%, var(--color-border-strong));
+  border-color: var(--color-border-strong);
   box-shadow: var(--shadow-surface-hover);
-}
-
-.health-stat:hover::before {
-  opacity: 1;
-}
-
-.health-stat:active {
-  transform: translateY(0);
 }
 
 .health-stat:focus-visible {
@@ -385,42 +396,18 @@ const stats = computed(() => {
 .health-stat__label {
   display: flex;
   align-items: center;
-  gap: var(--space-2-5);
+  justify-content: space-between;
+  gap: var(--space-2);
   min-width: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  white-space: nowrap;
-}
-
-.health-stat__icon-badge {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-lg);
-  color: var(--stat-accent-ink);
-  background: color-mix(in srgb, var(--stat-accent) 13%, var(--color-bg-surface));
-  border: 1px solid color-mix(in srgb, var(--stat-accent) 26%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.25),
-    0 2px 8px -3px color-mix(in srgb, var(--stat-accent) 32%, transparent);
-  transition: transform var(--duration-fast) var(--ease-default);
-}
-
-.health-stat:hover .health-stat__icon-badge {
-  transform: scale(1.04);
-}
-
-.health-stat__icon {
-  font-size: 1.0625rem;
+  line-height: 1.35;
 }
 
 .health-stat__label-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
 }
 
 .health-stat__dot {
@@ -430,64 +417,94 @@ const stats = computed(() => {
   border-radius: var(--radius-full);
 }
 
-.health-stat__dot--warning {
-  background: var(--color-warning-solid);
-  box-shadow: 0 0 0 3px var(--color-warning-glow);
-}
+.health-stat__dot--success { background: var(--color-success-solid); }
+.health-stat__dot--accent { background: var(--color-primary); }
+.health-stat__dot--warning { background: var(--color-warning-solid); }
+.health-stat__dot--danger { background: var(--color-danger-solid); }
+.health-stat__dot--neutral { background: var(--color-border-strong); }
 
-.health-stat__dot--danger {
-  background: var(--color-danger-solid);
-  box-shadow: 0 0 0 3px var(--color-danger-glow);
-}
-
-.health-stat__arrow {
-  flex-shrink: 0;
-  margin-left: auto;
-  color: var(--stat-accent-ink);
-  font-size: 0.875rem;
-  opacity: 0;
-  transform: translateX(-4px);
-  transition:
-    opacity var(--duration-fast) var(--ease-default),
-    transform var(--duration-normal) var(--ease-default);
-}
-
-.health-stat:is(:hover, :focus-visible) .health-stat__arrow {
-  opacity: 1;
-  transform: none;
+.health-stat__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-2);
+  min-width: 0;
 }
 
 .health-stat__value {
-  margin-top: var(--space-3);
-  font-size: 1.875rem;
+  font-family: var(--font-mono);
+  font-size: 1.625rem;
   font-weight: var(--font-bold);
-  letter-spacing: -0.035em;
-  line-height: 1.12;
-  overflow-wrap: anywhere;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--color-text-primary);
+}
+
+.health-stat__value-suffix {
+  font-size: 1rem;
+  font-weight: var(--font-medium);
+  color: var(--color-text-muted);
+  letter-spacing: -0.01em;
+}
+
+.health-stat__badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.health-stat__badge--danger {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+}
+
+.health-stat__badge--warning {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
 }
 
 .health-stat__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.3125rem;
   min-height: 1.125rem;
   margin-top: var(--space-1-5);
-  overflow: hidden;
+  margin-bottom: var(--space-2-5);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.health-stat__meta-sep {
+  color: var(--color-text-muted);
+}
+
+.health-stat__meta-part {
+  overflow-wrap: break-word;
 }
 
 .health-stat__bar {
   display: flex;
   gap: 2px;
-  height: 6px;
-  margin-top: var(--space-3-5);
+  height: 3px;
+  margin-top: auto;
   overflow: hidden;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
 }
-
-.health-stat__bar--none { background: transparent; }
 
 .health-stat__bar-fill {
   display: block;
@@ -496,10 +513,12 @@ const stats = computed(() => {
   transition: width var(--duration-slow) var(--ease-default);
 }
 
-.health-stat__bar-fill--success { background: var(--color-meter-gradient, var(--color-success-solid)); }
-.health-stat__bar-fill--warning { background: var(--color-meter-warning-gradient, var(--color-warning-solid)); }
-.health-stat__bar-fill--danger { background: var(--color-meter-danger-gradient, var(--color-danger-solid)); }
-.health-stat__bar-fill--neutral { background: linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2)); }
+.health-stat__bar--none { background: transparent; }
+
+.health-stat__bar-fill--success { background: var(--color-success-solid); }
+.health-stat__bar-fill--warning { background: var(--color-warning-solid); }
+.health-stat__bar-fill--danger { background: var(--color-danger-solid); }
+.health-stat__bar-fill--neutral { background: var(--color-primary); }
 
 @media (max-width: 960px) {
   .health-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -507,15 +526,13 @@ const stats = computed(() => {
 }
 
 @media (max-width: 640px) {
-  .health-hero { gap: var(--space-3); }
+  .health-hero { gap: var(--space-2-5); }
   .health-hero--three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .health-hero--three > .health-hero__item:last-child { grid-column: 1 / -1; }
-  .health-stat { padding: var(--space-3-5) var(--space-4) var(--space-4); }
-  .health-stat__icon-badge { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md); }
-  .health-stat__icon { font-size: 0.9375rem; }
-  .health-stat__label { gap: var(--space-2); }
-  .health-stat__value { margin-top: var(--space-2); font-size: 1.5rem; }
-  .health-stat__meta { margin-top: var(--space-1); }
-  .health-stat__bar { margin-top: var(--space-2-5); }
+  .health-stat { padding: var(--space-3) var(--space-3-5); }
+  .health-stat__value { font-size: 1.3125rem; }
+  .health-stat__value-suffix { font-size: 0.875rem; }
+  .health-stat__badge { font-size: 0.6875rem; padding: 0 0.3125rem; }
+  .health-stat__meta { margin-top: var(--space-1); margin-bottom: var(--space-2); font-size: 0.71875rem; }
 }
 </style>

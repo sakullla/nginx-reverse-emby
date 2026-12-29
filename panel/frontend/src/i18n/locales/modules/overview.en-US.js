@@ -30,27 +30,33 @@ export default {
     },
     health: {
       statsAria: 'Key numbers',
-      services: 'Services',
+      services: 'Service health',
       servicesHealthy: 'All running normally',
+      servicesHealthyCount: '{count} healthy',
+      servicesIssuesBadge: '{count} issue | {count} issues',
       servicesSummary: '{healthy} healthy · {issues} issue | {healthy} healthy · {issues} issues',
       servicesSplit: '{web} web · {port} port',
       servicesEmpty: 'No services yet',
       nodes: 'Nodes online',
       nodesAllOnline: 'All nodes online',
+      nodesOnlineCount: '{count} online',
       nodesOffline: '{count} offline',
       nodesFailed: '{count} sync failed',
       nodesUpgrade: '{count} upgrade',
       nodesEmpty: 'No nodes yet',
       syncing: 'Syncing on {count} node | Syncing on {count} nodes',
-      certs: 'Certificates',
+      certs: 'TLS certificates',
       certsAllValid: 'All valid',
+      certsValidCount: '{count} valid',
       certsExpiring: '{count} expiring soon',
+      certsExpiringBadge: '{count} expiring',
       certsEmpty: 'No certificates yet',
       traffic: 'Traffic this cycle',
       trafficHint: 'View top traffic',
       trafficQuota: '{pct} of {quota} quota',
       trafficUnlimited: 'View top traffic ranking',
       trafficOver: '{count} over quota',
+      trafficOverBadge: '{count} over quota',
       unknown: '—'
     },
     attentionList: {
@@ -75,27 +81,33 @@ export default {
       items: {
         offline: {
           title: '{count} node offline | {count} nodes offline',
-          action: 'View nodes'
+          action: 'View nodes',
+          cta: 'View'
         },
         blocked: {
           title: 'Traffic blocked on {count} node | Traffic blocked on {count} nodes',
-          action: 'View nodes'
+          action: 'View nodes',
+          cta: 'Calibrate'
         },
         sync: {
           title: '{count} node failed to sync | {count} nodes failed to sync',
-          action: 'View nodes'
+          action: 'View nodes',
+          cta: 'Retry'
         },
         services: {
           title: '{count} service needs attention | {count} services need attention',
-          action: 'View services'
+          action: 'View services',
+          cta: 'Inspect'
         },
         upgrade: {
           title: '{count} node needs an upgrade | {count} nodes need an upgrade',
-          action: 'Upgrade guide'
+          action: 'Upgrade guide',
+          cta: 'Upgrade'
         },
         certs: {
           title: '{count} certificate expiring soon | {count} certificates expiring soon',
-          action: 'View certificates'
+          action: 'View certificates',
+          cta: 'Renew'
         }
       }
     },
@@ -171,7 +183,10 @@ export default {
         upgrade: 'Needs upgrade'
       },
       quotaOf: '{used} / {quota}',
-      noQuota: 'Uncapped'
+      noQuota: 'Uncapped',
+      cpuShort: 'CPU',
+      memShort: 'MEM',
+      diskShort: 'DISK'
     },
     hotServices: {
       title: 'Active & Hot Services',
@@ -202,6 +217,8 @@ export default {
       rxTx: 'Received and sent',
       dataTable: 'Data table',
       nodeUsed: '{used} this cycle',
+      peak: 'Peak {value}',
+      average: 'Avg {value}',
       quotaLeft: '{remaining} of {quota} quota left',
       over: '{count} node over quota | {count} nodes over quota',
       viewAria: 'Trend view',

@@ -378,7 +378,7 @@ const allClear = computed(() =>
 .dashboard {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--page-gap);
+  gap: var(--space-3-5);
   min-width: 0;
   container-type: inline-size;
 }
@@ -395,9 +395,9 @@ const allClear = computed(() =>
 }
 
 .dashboard .dashboard__refresh:hover:not(:disabled) {
-  color: var(--color-primary);
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-50);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
 }
 
 .dashboard__btn-icon { font-size: 1rem; }
@@ -414,10 +414,10 @@ const allClear = computed(() =>
   align-items: center;
   gap: var(--space-2);
   justify-self: start;
-  min-height: 2.25rem;
-  padding: var(--space-1) var(--space-3-5);
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-xs);
   font: inherit;
@@ -428,15 +428,13 @@ const allClear = computed(() =>
   transition:
     color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    background-color var(--duration-fast) var(--ease-default);
 }
 
 .dashboard__details:hover {
-  color: var(--color-primary);
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-50);
-  box-shadow: var(--shadow-sm);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
 }
 
 .dashboard__details:focus-visible {
@@ -445,11 +443,12 @@ const allClear = computed(() =>
 }
 
 .dashboard__notice {
-  padding: 0.0625rem var(--space-2);
-  border-radius: var(--radius-full);
+  padding: 0.0625rem var(--space-1-5);
+  border-radius: var(--radius-xs);
   background: var(--color-warning-soft);
   border: 1px solid var(--color-warning-border);
   color: var(--color-warning-text);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
 }
@@ -461,35 +460,44 @@ const allClear = computed(() =>
 .dashboard__situational {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: var(--space-3-5);
   align-items: start;
 }
 
 .dashboard__traffic { min-width: 0; }
 
-/* Problems lead, the trend takes the wide side and grows to the same height. */
+/* Throughput trend leads visually on the wide side while preserving DOM order
+   (health-hero -> attention-list -> traffic-module) for a11y & mobile stack. */
 @container (min-width: 901px) {
   .dashboard__grid--split {
-    grid-template-columns: minmax(20rem, 1fr) minmax(0, 1.6fr);
-    gap: var(--space-5);
+    grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 1fr);
+    gap: var(--space-3-5);
     align-items: stretch;
+  }
+  .dashboard__grid--split > .dashboard__traffic {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .dashboard__grid--split > .dashboard__attention {
+    grid-column: 2;
+    grid-row: 1;
   }
   /* The chart measures its own box; a zero basis keeps it from driving the row. */
   .dashboard__grid--split > .dashboard__traffic :deep(.dashboard-traffic__chart) {
     flex: 1 1 0;
     height: 0;
-    min-height: 17rem;
+    min-height: 12.5rem;
   }
 
   .dashboard__situational {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-5);
+    gap: var(--space-3-5);
     align-items: stretch;
   }
 }
 
 @container (max-width: 520px) {
-  .dashboard .dashboard__refresh { min-width: 2.625rem; min-height: 2.625rem; }
+  .dashboard .dashboard__refresh { min-width: 2.5rem; min-height: 2.5rem; }
 }
 
 @container (max-width: 320px) {
@@ -499,6 +507,6 @@ const allClear = computed(() =>
 }
 
 @media (max-width: 640px) {
-  .dashboard, #dashboard-details, .dashboard__grid, .dashboard__situational { gap: var(--space-4); }
+  .dashboard, #dashboard-details, .dashboard__grid, .dashboard__situational { gap: var(--space-3); }
 }
 </style>
