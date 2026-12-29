@@ -312,7 +312,27 @@ describe('design tokens (themes.css)', () => {
         resolve(map, 'var(--color-button-hover-bg)').toLowerCase()
       )
 
-      primaries.add(resolve(map, 'var(--color-primary)').toLowerCase())
+      // Semantic success/warning/danger meter bars stay decoupled from accent presets,
+      // while resource telemetry meters (--color-meter / cpu / mem / disk) follow --color-primary.
+      expect(map['--color-meter-gradient'], `${scheme}/${preset} meter-gradient token`).toBe('var(--color-success-solid)')
+      expect(resolve(map, 'var(--color-meter-gradient)').toLowerCase(), `${scheme}/${preset} meter-gradient resolves to success-solid`).toBe(
+        resolve(map, 'var(--color-success-solid)').toLowerCase()
+      )
+      expect(resolve(map, 'var(--color-meter-warning-gradient)').toLowerCase(), `${scheme}/${preset} meter-warning-gradient`).toBe(
+        resolve(map, 'var(--color-warning-solid)').toLowerCase()
+      )
+      expect(resolve(map, 'var(--color-meter-danger-gradient)').toLowerCase(), `${scheme}/${preset} meter-danger-gradient`).toBe(
+        resolve(map, 'var(--color-danger-solid)').toLowerCase()
+      )
+      const expectedPrimary = resolve(map, 'var(--color-primary)').toLowerCase()
+      for (const meterToken of ['--color-meter', '--color-meter-cpu', '--color-meter-mem', '--color-meter-disk']) {
+        expect(resolve(map, `var(${meterToken})`).toLowerCase(), `${scheme}/${preset} ${meterToken}`).toBe(expectedPrimary)
+      }
+      if (preset === 'orange') {
+        expect(resolve(map, 'var(--color-meter-gradient)').toLowerCase(), `${scheme}/orange health meter must not turn orange`).not.toBe(expectedPrimary)
+      }
+
+      primaries.add(expectedPrimary)
       buttonBgs.add(resolve(map, 'var(--color-button-bg)').toLowerCase())
 
       // Primary button & brand mark always use crisp white ink; --color-on-primary stays tied to --color-text-inverse

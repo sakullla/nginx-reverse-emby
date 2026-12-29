@@ -113,10 +113,10 @@ export default {
       ocean: '海蓝'
     },
     accentDescriptions: {
-      blue: '钴蓝与靛蓝渐变，冷冽通透',
-      violet: '电紫与品红极光，灵动现代',
-      green: '翡翠与松石色阶，沉静自然',
-      orange: '炽橙与暖金微光，温暖醒目'
+      blue: '钴蓝精密主强调，冷静克制',
+      violet: '紫靛精密主强调，锐利现代',
+      green: '翡翠青绿主强调，沉静清透',
+      orange: '琥珀暖橙主强调，清晰醒目'
     }
   },
   ui: {
@@ -246,16 +246,16 @@ export default {
     }
   },
   designSystem: {
-    intro: '现代精致炫彩控制台体系（Design System v7）：4 套完整视觉主题在明暗双模下联动侧栏色温、画布氛围光、高饱和品牌渐变主按钮与 7 色图表色板，全面恢复彩色语义状态与协议标签。',
+    intro: '精密网络仪器控制台体系（Design System v8）：校准浅/深中性基底与 1px 发丝线，去除粉彩洗色与极光光晕；4 套精调强调色聚焦主操作、激活指示、焦点环与 7 色图表色板，克制等宽协议标签与高对比异常胶囊分工清晰。',
     nestedBody: '嵌套的分区不画边框、阴影和底色，只用一条细分隔线与上方内容隔开。',
     toneBorder: '描边',
     swatchGroups: {
       backgrounds: '底色与表面',
       borders: '分隔线',
       text: '文字',
-      accent: '主题与品牌渐变',
+      accent: '主题与实色强调',
       charts: '图表色板',
-      protocols: '协议语义色'
+      protocols: '协议微标签'
     },
     badges: {
       info: '同步中'
@@ -267,7 +267,7 @@ export default {
       quota: '周期流量配额'
     },
     title: '设计系统样张',
-    description: 'Design System v7 现代精致炫彩令牌与组件。切换外观模式与 4 套完整主题预设，核验层次、彩色语义与对比度。',
+    description: 'Design System v8 精密网络仪器令牌与组件。切换外观模式与 4 套精调强调色预设，核验中性表面层次、克制语义与对比度。',
     themeNow: '当前外观：{theme}',
     sections: {
       tokens: '色彩与字体',
@@ -291,7 +291,7 @@ export default {
       primaryHover: '主色悬停',
       primarySoft: '主色浅底',
       buttonBg: '主按钮实底',
-      brand: '品牌渐变',
+      brand: '品牌主色',
       chart1: '图表 1',
       chart2: '图表 2',
       chart3: '图表 3',

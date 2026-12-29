@@ -11,9 +11,9 @@ export default {
     general: {
       themeDesc: 'Light, dark, or follow your system',
       accentTitle: 'Accent Colour',
-      accentDesc: 'Coordinates sidebar tone, canvas glow, brand gradients, and chart palettes',
+      accentDesc: 'Keeps neutral surfaces constant; tunes primary actions, active bars, focus rings, and chart palettes',
       themeStudioTitle: 'Visual Theme',
-      themeStudioDesc: 'Coordinates sidebar tone, canvas glow, brand gradients, and chart palettes',
+      themeStudioDesc: 'Neutral canvas and card surfaces stay consistent while accents focus on primary actions, active indicators, focus rings, and chart palettes',
       languageDesc: 'Applies instantly and is saved in this browser',
       behaviorDesc: 'Preferences stay in this browser.',
       trafficViewDesc: 'Show traffic trends and top rankings grouped by node or by service',

@@ -11,9 +11,9 @@ export default {
     general: {
       themeDesc: '浅色、深色或跟随系统',
       accentTitle: '强调色',
-      accentDesc: '联动侧栏质感、画布氛围、品牌渐变与图表配色',
+      accentDesc: '保持中性精密基底，仅作用于主操作、导航激活条、焦点环与图表主色',
       themeStudioTitle: '视觉主题',
-      themeStudioDesc: '联动侧栏质感、画布氛围、品牌渐变与图表配色',
+      themeStudioDesc: '中性画布与卡片基底保持统一，强调色仅聚焦主操作、激活指示、焦点环与图表色板',
       languageDesc: '立即生效，保存在当前浏览器',
       behaviorDesc: '偏好仅保存在当前浏览器。',
       trafficViewDesc: '流量趋势与 TOP 默认展示节点视角，或按服务视角',

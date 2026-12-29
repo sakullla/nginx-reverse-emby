@@ -113,10 +113,10 @@ export default {
       ocean: 'Ocean'
     },
     accentDescriptions: {
-      blue: 'Cobalt & indigo gradients, crisp and focused',
-      violet: 'Electric violet & magenta aurora, vibrant and modern',
-      green: 'Emerald & teal depth, calm and luminous',
-      orange: 'Radiant amber & warm gold glow, bold and inviting'
+      blue: 'Crisp cobalt accent on neutral precision surfaces',
+      violet: 'Sharp indigo-violet accent with restrained contrast',
+      green: 'Calm emerald-teal accent with clear telemetry focus',
+      orange: 'Warm amber accent focused on key actions and charts'
     }
   },
   ui: {
@@ -246,16 +246,16 @@ export default {
     }
   },
   designSystem: {
-    intro: 'Design System v7 — modern refined vibrant console. Four complete visual theme presets coordinate sidebar tint, canvas atmosphere glow, saturated brand gradient buttons and 7-colour chart palettes across light and dark modes with vivid semantic and protocol badges.',
+    intro: 'Design System v8 — precision network instrumentation. Calibrated neutral light and dark surfaces with 1px hairlines and zero pastel washes or aurora glows; four refined accent presets focus on primary actions, active indicators, focus rings and 7-colour chart palettes.',
     nestedBody: 'Nested sections drop their border, shadow and fill and are separated by a single hairline.',
     toneBorder: 'Border',
     swatchGroups: {
       backgrounds: 'Canvas and surfaces',
       borders: 'Hairlines',
       text: 'Text',
-      accent: 'Theme & brand gradient',
+      accent: 'Theme & solid accents',
       charts: 'Chart palette',
-      protocols: 'Protocol semantics'
+      protocols: 'Protocol micro-tags'
     },
     badges: {
       info: 'Syncing'
@@ -267,7 +267,7 @@ export default {
       quota: 'Cycle Quota'
     },
     title: 'Design System',
-    description: 'Design System v7 tokens and components. Switch mode and the four complete visual theme presets to review hierarchy, semantic colours and contrast.',
+    description: 'Design System v8 precision instrumentation tokens and components. Switch mode and the four refined accent presets to review neutral hierarchy, restrained semantics and contrast.',
     themeNow: 'Current look: {theme}',
     sections: {
       tokens: 'Colour & type',
@@ -291,7 +291,7 @@ export default {
       primaryHover: 'Primary hover',
       primarySoft: 'Primary soft',
       buttonBg: 'Button solid',
-      brand: 'Brand gradient',
+      brand: 'Brand fill',
       chart1: 'Chart 1',
       chart2: 'Chart 2',
       chart3: 'Chart 3',

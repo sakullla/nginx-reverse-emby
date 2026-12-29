@@ -4,7 +4,7 @@
     :class="[
       `base-badge--${tone}`,
       tone === 'neutral' ? `base-badge--${subtone}` : null,
-      `base-badge--${shape}`,
+      `base-badge--${resolvedShape}`,
       `base-badge--${size}`,
       mono ? 'base-badge--mono' : null,
     ]"
@@ -15,7 +15,20 @@
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const PROTOCOL_TONES = new Set([
+  'https',
+  'http',
+  'tcp',
+  'udp',
+  'sni',
+  'quic',
+  'proxy',
+  'relay',
+])
+
+const props = defineProps({
   tone: {
     type: String,
     default: 'neutral',
@@ -43,8 +56,8 @@ defineProps({
   },
   shape: {
     type: String,
-    default: 'pill',
-    validator: (v) => ['pill', 'square'].includes(v),
+    default: null,
+    validator: (v) => v == null || ['pill', 'square'].includes(v),
   },
   size: {
     type: String,
@@ -53,6 +66,11 @@ defineProps({
   },
   mono: { type: Boolean, default: false },
   dot: { type: Boolean, default: false },
+})
+
+const resolvedShape = computed(() => {
+  if (props.shape) return props.shape
+  return PROTOCOL_TONES.has(props.tone) ? 'square' : 'pill'
 })
 </script>
 
