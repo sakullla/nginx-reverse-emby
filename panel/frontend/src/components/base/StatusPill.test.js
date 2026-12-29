@@ -55,4 +55,17 @@ describe('StatusPill', () => {
       expect(css).toContain(`--pill-border: var(--color-${tone}-border)`)
     }
   })
+
+  it('truncates long labels cleanly inside the single-line capsule without spilling past the border', () => {
+    const { descriptor } = parse(statusPillSource)
+    const css = descriptor.styles.map((style) => style.content).join('\n')
+    const base = css.match(/\.status-pill \{[^}]*\}/)[0]
+    const label = css.match(/\.status-pill__label \{[^}]*\}/)?.[0] || ''
+    expect(base).toContain('white-space: nowrap')
+    expect(base).toContain('max-width: 100%')
+    expect(base).not.toContain('overflow-wrap: anywhere')
+    expect(label).toContain('min-width: 0')
+    expect(label).toContain('overflow: hidden')
+    expect(label).toContain('text-overflow: ellipsis')
+  })
 })

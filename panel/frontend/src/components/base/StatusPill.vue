@@ -76,7 +76,12 @@ const displayLabel = computed(() => {
   white-space: nowrap;
   min-width: 0;
   max-width: 100%;
-  overflow-wrap: anywhere;
+}
+
+.status-pill__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-pill--sm {

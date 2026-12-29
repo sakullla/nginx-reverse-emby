@@ -521,15 +521,15 @@
 /* violet — vivid modern amethyst */
 [data-theme="light"][data-accent="violet"],
 :where([data-accent="violet"]) [data-theme="light"] {
-  --color-primary: #6d4aff;
-  --color-primary-hover: #5b37f0;
-  --color-primary-active: #4c2bd6;
-  --color-primary-subtle: rgba(109, 74, 255, 0.08);
-  --color-primary-50: rgba(109, 74, 255, 0.045);
-  --color-primary-100: rgba(109, 74, 255, 0.1);
-  --color-primary-200: rgba(109, 74, 255, 0.18);
-  --color-primary-300: rgba(109, 74, 255, 0.38);
-  --color-border-focus: rgba(109, 74, 255, 0.52);
+  --color-primary: #623eeb;
+  --color-primary-hover: #512fd8;
+  --color-primary-active: #4324bf;
+  --color-primary-subtle: rgba(98, 62, 235, 0.08);
+  --color-primary-50: rgba(98, 62, 235, 0.045);
+  --color-primary-100: rgba(98, 62, 235, 0.1);
+  --color-primary-200: rgba(98, 62, 235, 0.18);
+  --color-primary-300: rgba(98, 62, 235, 0.38);
+  --color-border-focus: rgba(98, 62, 235, 0.52);
 }
 
 [data-theme="dark"][data-accent="violet"],
@@ -548,15 +548,15 @@
 /* green — crisp emerald */
 [data-theme="light"][data-accent="green"],
 :where([data-accent="green"]) [data-theme="light"] {
-  --color-primary: #137a52;
-  --color-primary-hover: #0f6342;
-  --color-primary-active: #0c5035;
-  --color-primary-subtle: rgba(19, 122, 82, 0.08);
-  --color-primary-50: rgba(19, 122, 82, 0.05);
-  --color-primary-100: rgba(19, 122, 82, 0.1);
-  --color-primary-200: rgba(19, 122, 82, 0.18);
-  --color-primary-300: rgba(19, 122, 82, 0.38);
-  --color-border-focus: rgba(19, 122, 82, 0.52);
+  --color-primary: #0f704b;
+  --color-primary-hover: #0c5b3d;
+  --color-primary-active: #094a31;
+  --color-primary-subtle: rgba(15, 112, 75, 0.08);
+  --color-primary-50: rgba(15, 112, 75, 0.05);
+  --color-primary-100: rgba(15, 112, 75, 0.1);
+  --color-primary-200: rgba(15, 112, 75, 0.18);
+  --color-primary-300: rgba(15, 112, 75, 0.38);
+  --color-border-focus: rgba(15, 112, 75, 0.52);
 }
 
 [data-theme="dark"][data-accent="green"],
@@ -575,15 +575,15 @@
 /* orange — warm amber-vermilion */
 [data-theme="light"][data-accent="orange"],
 :where([data-accent="orange"]) [data-theme="light"] {
-  --color-primary: #c2410c;
-  --color-primary-hover: #a6360a;
-  --color-primary-active: #8a2c08;
-  --color-primary-subtle: rgba(194, 65, 12, 0.08);
-  --color-primary-50: rgba(194, 65, 12, 0.05);
-  --color-primary-100: rgba(194, 65, 12, 0.1);
-  --color-primary-200: rgba(194, 65, 12, 0.18);
-  --color-primary-300: rgba(194, 65, 12, 0.38);
-  --color-border-focus: rgba(194, 65, 12, 0.52);
+  --color-primary: #b03808;
+  --color-primary-hover: #952f06;
+  --color-primary-active: #7c2705;
+  --color-primary-subtle: rgba(176, 56, 8, 0.08);
+  --color-primary-50: rgba(176, 56, 8, 0.05);
+  --color-primary-100: rgba(176, 56, 8, 0.1);
+  --color-primary-200: rgba(176, 56, 8, 0.18);
+  --color-primary-300: rgba(176, 56, 8, 0.38);
+  --color-border-focus: rgba(176, 56, 8, 0.52);
 }
 
 [data-theme="dark"][data-accent="orange"],

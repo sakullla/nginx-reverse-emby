@@ -413,11 +413,11 @@ describe('design tokens (themes.css)', () => {
         expect(map[`--color-${status}-${tone}`] ?? map[`--color-${status}-${tone === 'text' ? '' : tone}`], `${status}-${tone}`).toBeTruthy()
       }
       const fg = `--color-${status}-text`
-      for (const bg of ['--color-bg-canvas', '--color-bg-surface', '--color-bg-surface-raised']) {
+      for (const bg of OPAQUE_BACKGROUNDS) {
         expect(contrast(map, fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
       }
-      // Soft tone composited over the surface and the canvas.
-      for (const under of ['--color-bg-surface', '--color-bg-canvas', '--color-bg-surface-raised']) {
+      // Soft tone composited over every opaque page/card/subtle background.
+      for (const under of OPAQUE_BACKGROUNDS) {
         expect(contrast(map, fg, `--color-${status}-soft`, under), `${fg} on soft over ${under}`).toBeGreaterThanOrEqual(AA)
       }
       expect(contrast(map, `--color-${status}-on-solid`, `--color-${status}-solid`), `${status} on-solid`).toBeGreaterThanOrEqual(AA)
@@ -427,10 +427,12 @@ describe('design tokens (themes.css)', () => {
   it.each(SCHEMES)('%s accents keep AA for accent text and text on accent fills', (scheme) => {
     for (const { id } of accents) {
       const map = tokens(scheme, id)
-      for (const bg of ['--color-bg-canvas', '--color-bg-surface', '--color-bg-surface-raised']) {
+      for (const bg of OPAQUE_BACKGROUNDS) {
         expect(contrast(map, '--color-primary', bg), `${id} on ${bg}`).toBeGreaterThanOrEqual(AA)
       }
-      expect(contrast(map, '--color-primary', '--color-primary-subtle'), `${id} on its soft tone`).toBeGreaterThanOrEqual(AA)
+      for (const under of OPAQUE_BACKGROUNDS) {
+        expect(contrast(map, '--color-primary', '--color-primary-subtle', under), `${id} on its soft tone over ${under}`).toBeGreaterThanOrEqual(AA)
+      }
       expect(contrast(map, '--color-on-primary', '--color-primary'), `on-primary over ${id}`).toBeGreaterThanOrEqual(AA)
       expect(contrast(map, '--color-on-primary', '--color-primary-hover'), `on-primary over ${id} hover`).toBeGreaterThanOrEqual(AA)
     }
