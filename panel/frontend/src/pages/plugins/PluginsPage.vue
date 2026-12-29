@@ -11,7 +11,7 @@ import BaseCallout from '../../components/base/BaseCallout.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import FilterToolbar from '../../components/base/FilterToolbar.vue'
-import PageHeader from '../../components/base/PageHeader.vue'
+import PluginCenterChrome from '../../components/plugins/PluginCenterChrome.vue'
 import ResourceList from '../../components/base/ResourceList.vue'
 import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
@@ -535,7 +535,7 @@ function openDetail(item) {
 
 <template>
   <div class="plugins-page plugin-catalog-page">
-    <PageHeader :title="t('plugins.list.title')" compact inline-actions>
+    <PluginCenterChrome domain="installed" :title="t('plugins.list.title')">
       <template #actions>
         <BaseButton
           variant="ghost"
@@ -549,19 +549,8 @@ function openDetail(item) {
         >
           <span v-if="!refreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
-        <BaseButton
-          variant="primary"
-          class="catalog-primary"
-          to="/plugins/marketplace"
-          data-test="plugins-open-marketplace"
-          :title="t('plugins.list.openMarketplace')"
-          :aria-label="t('plugins.list.openMarketplace')"
-        >
-          <span class="i-ph-storefront" aria-hidden="true"></span>
-          <span class="catalog-action-text">{{ t('plugins.marketplace.title') }}</span>
-        </BaseButton>
       </template>
-    </PageHeader>
+    </PluginCenterChrome>
 
     <div ref="catalogRef" class="catalog-body">
       <FilterToolbar

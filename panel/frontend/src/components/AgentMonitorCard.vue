@@ -178,7 +178,16 @@ const lastSeenText = computed(() => {
 .agent-monitor-card__open::after { content: ''; position: absolute; inset: 0; z-index: 1; }
 
 .agent-monitor-card__name { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); font-size: var(--text-base); font-weight: var(--font-semibold); }
-.agent-monitor-card__upgrade { margin: calc(-1 * var(--space-2)) 0 0; color: var(--color-warning-text); font-size: var(--text-xs); }
+.agent-monitor-card__upgrade {
+  margin: calc(-1 * var(--space-1-5)) 0 0;
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
 
 .agent-monitor-card__metrics {
   display: grid;

@@ -1,7 +1,11 @@
 <template>
   <ResourceList
     class="agent-table"
-    :class="{ 'agent-table--bulk': selectable, 'agent-table--actions': showActions && !selectable }"
+    :class="{
+      'agent-table--bulk': selectable,
+      'agent-table--actions': showActions && !selectable,
+      'agent-table--no-traffic': !showTraffic,
+    }"
     :aria-label="t('agents.table.listAria')"
     data-testid="agent-table"
   >
@@ -20,62 +24,128 @@
       </label>
       <span v-else>{{ t('agents.table.colNode') }}</span>
       <span>{{ t('agents.table.colStatus') }}</span>
+      <span class="agent-table__col-resources">{{ t('agents.table.colResources') }}</span>
+      <span v-if="showTraffic" class="agent-table__col-traffic">{{ t('agents.table.colTraffic') }}</span>
       <span class="agent-table__col-services">{{ t('agents.table.colServices') }}</span>
     </template>
 
     <li
-      v-for="{ agent, name, endpoint, offline, lastSeen, services } in rows"
-      :key="agent.id"
+      v-for="row in rows"
+      :key="row.agent.id"
       class="agent-table__row resource-row"
-      :class="{ 'is-selected': selectable && isSelected(agent) }"
-      :data-testid="`agent-row-${agent.id}`"
+      :class="{ 'is-selected': selectable && isSelected(row.agent) }"
+      :data-testid="`agent-row-${row.agent.id}`"
     >
       <component
         :is="selectable ? 'label' : clickable ? 'button' : 'div'"
         class="agent-table__content"
         :type="!selectable && clickable ? 'button' : undefined"
-        :title="selectable && !canDelete(agent) ? t('agents.page.localNodeCannotDelete') : undefined"
-        @click="!selectable && clickable && $emit('click', agent)"
+        :title="selectable && !canDelete(row.agent) ? t('agents.page.localNodeCannotDelete') : undefined"
+        @click="!selectable && clickable && $emit('click', row.agent)"
       >
         <input
           v-if="selectable"
           type="checkbox"
           class="agent-table__checkbox"
-          :checked="isSelected(agent)"
-          :disabled="!canDelete(agent)"
-          :aria-label="canDelete(agent) ? t('agents.table.selectRowAria', { name }) : t('agents.page.localNodeCannotDelete')"
+          :checked="isSelected(row.agent)"
+          :disabled="!canDelete(row.agent)"
+          :aria-label="canDelete(row.agent) ? t('agents.table.selectRowAria', { name: row.name }) : t('agents.page.localNodeCannotDelete')"
           data-testid="resource-row-select"
-          @change="$emit('select', agent)"
+          @change="$emit('select', row.agent)"
         />
+
+        <!-- Col 1: Identity (Name, Endpoint, Local badge, Tags) -->
         <span class="agent-table__identity">
-          <span class="agent-table__name" :title="name">{{ name }}</span>
-          <span class="agent-table__address" :title="endpoint.full">
-            <span v-if="agent.is_local" class="agent-table__local">{{ t('agents.table.localBadge') }}</span>
-            <span v-if="endpoint.primary !== '—'" class="agent-table__endpoint">{{ endpoint.primary }}</span>
-            <span v-if="endpoint.extraCount">+{{ endpoint.extraCount }}</span>
+          <span class="agent-table__name-line">
+            <span class="agent-table__name" :title="row.name">{{ row.name }}</span>
+            <span v-if="row.agent.is_local" class="agent-table__local">{{ t('agents.table.localBadge') }}</span>
+          </span>
+          <span v-if="row.endpoint.primary !== '—' || row.tags.length" class="agent-table__address" :title="row.endpoint.full">
+            <span v-if="row.endpoint.primary !== '—'" class="agent-table__endpoint">{{ row.endpoint.primary }}</span>
+            <span v-if="row.endpoint.extraCount" class="agent-table__extra">+{{ row.endpoint.extraCount }}</span>
+            <span v-if="row.tags.length" class="agent-table__tags">
+              <span v-for="tag in row.tags.slice(0, 2)" :key="tag" class="agent-table__tag">{{ tag }}</span>
+              <span v-if="row.tags.length > 2" class="agent-table__tag-more">+{{ row.tags.length - 2 }}</span>
+            </span>
           </span>
         </span>
+
+        <!-- Col 2: Status & Version -->
         <span class="agent-table__status">
-          <AgentStatusBadge :agent="agent" />
-          <span v-if="offline" class="agent-table__time" :title="agent.last_seen_at || undefined" data-testid="agent-table-last-seen">{{ lastSeen }}</span>
-          <span
-            v-if="isAgentNeedsUpgrade(agent)"
-            class="agent-table__upgrade"
-            :title="t('agents.card.upgradeHint')"
-            data-testid="agent-table-needs-upgrade"
-          >{{ t('agents.status.needsUpgrade') }}</span>
+          <span class="agent-table__status-top">
+            <AgentStatusBadge :agent="row.agent" />
+            <span
+              v-if="row.needsUpgrade"
+              class="agent-table__upgrade"
+              :title="t('agents.card.upgradeHint')"
+              data-testid="agent-table-needs-upgrade"
+            >{{ t('agents.status.needsUpgrade') }}</span>
+          </span>
+          <span v-if="row.offline" class="agent-table__time" :title="row.agent.last_seen_at || undefined" data-testid="agent-table-last-seen">{{ row.lastSeen }}</span>
+          <span v-else-if="row.version" class="agent-table__version" data-testid="agent-table-version">{{ row.version }}</span>
         </span>
-        <span class="agent-table__services" :title="services.detail" data-testid="agent-table-services">
-          <span aria-hidden="true">{{ services.total }}<span class="agent-table__unit">{{ t('agents.table.servicesUnit') }}</span></span>
-          <span class="visually-hidden">{{ services.detail }}</span>
+
+        <!-- Col 3: Real-time Resources (CPU / Mem / Disk mini bars) -->
+        <span class="agent-table__resources" data-testid="agent-table-resources">
+          <template v-if="row.resourceBars.length">
+            <span
+              v-for="bar in row.resourceBars"
+              :key="bar.key"
+              class="agent-table__meter"
+              :title="bar.title"
+              :data-testid="`agent-table-meter-${bar.key}`"
+            >
+              <span class="agent-table__meter-label">{{ bar.label }}</span>
+              <span class="agent-table__meter-track" aria-hidden="true">
+                <span
+                  class="agent-table__meter-fill"
+                  :class="`agent-table__meter-fill--${bar.tone}`"
+                  :style="{ width: `${bar.width}%` }"
+                />
+              </span>
+              <span class="agent-table__meter-val" :class="`agent-table__meter-val--${bar.tone}`">{{ bar.display }}</span>
+            </span>
+          </template>
+          <span v-else class="agent-table__muted" data-testid="agent-table-resources-empty">
+            {{ row.offline ? '—' : t('agents.table.metricsPending') }}
+          </span>
+        </span>
+
+        <!-- Col 4: Cycle Traffic & Quota -->
+        <span v-if="showTraffic" class="agent-table__traffic" data-testid="agent-table-traffic">
+          <template v-if="row.traffic">
+            <span class="agent-table__traffic-head">
+              <span class="agent-table__traffic-used">{{ row.traffic.usedLabel }}</span>
+              <span v-if="row.traffic.blocked" class="agent-table__traffic-blocked">{{ t('agents.table.quotaBlocked') }}</span>
+              <span v-else-if="row.traffic.quotaLabel" class="agent-table__traffic-quota">/ {{ row.traffic.quotaLabel }}</span>
+              <span v-else class="agent-table__traffic-quota">{{ t('agents.table.unlimitedShort') }}</span>
+            </span>
+            <span v-if="row.traffic.hasQuota" class="agent-table__quota-track" aria-hidden="true">
+              <span
+                class="agent-table__quota-fill"
+                :class="`agent-table__meter-fill--${row.traffic.tone}`"
+                :style="{ width: `${row.traffic.percentWidth}%` }"
+              />
+            </span>
+          </template>
+          <span v-else class="agent-table__muted">—</span>
+        </span>
+
+        <!-- Col 5: Services -->
+        <span class="agent-table__services" :title="row.services.detail" data-testid="agent-table-services">
+          <span class="agent-table__services-count" aria-hidden="true">
+            {{ row.services.total }}<span class="agent-table__unit">{{ t('agents.table.servicesUnit') }}</span>
+          </span>
+          <span class="visually-hidden">{{ row.services.detail }}</span>
         </span>
       </component>
+
       <template v-if="showActions && !selectable">
         <BaseActionMenu
-          :label="t('agents.table.actionsAria', { name })"
-          :items="canDelete(agent) ? actions : localActions"
+          :label="t('agents.table.actionsAria', { name: row.name })"
+          :items="canDelete(row.agent) ? actions : localActions"
           data-testid="agent-row-actions"
-          @select="item => $emit(item.id === 'edit' ? 'rename' : 'delete', agent)"
+          @select="item => $emit(item.id === 'edit' ? 'rename' : 'delete', row.agent)"
         />
       </template>
     </li>
@@ -88,6 +158,8 @@ import AgentStatusBadge from './AgentStatusBadge.vue'
 import BaseActionMenu from './base/BaseActionMenu.vue'
 import ResourceList from './base/ResourceList.vue'
 import { canDeleteAgent as canDelete, getAgentEndpointDisplay, getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
+import { barTone, bytesPair, clamp, cpuUsage } from '../utils/agentMetrics.js'
+import { agentTrafficBytes, formatBytes, usagePercent } from '../utils/trafficStats.js'
 import {
   getAgentPortServiceCount,
   getAgentTotalServiceCount,
@@ -98,6 +170,8 @@ import { useI18n } from '../i18n/index.js'
 
 const props = defineProps({
   agents: { type: Array, default: () => [] },
+  trafficSummaries: { type: Object, default: () => ({}) },
+  showTraffic: { type: Boolean, default: true },
   showActions: { type: Boolean, default: true },
   clickable: { type: Boolean, default: false },
   selectable: { type: Boolean, default: false },
@@ -109,20 +183,104 @@ const props = defineProps({
 defineEmits(['click', 'rename', 'delete', 'select', 'select-all'])
 
 const { t } = useI18n()
-const rows = computed(() => props.agents.map(agent => ({
-  agent,
-  name: agent.name || agent.id || t('agents.page.unnamed'),
-  endpoint: getAgentEndpointDisplay(agent),
-  offline: getAgentStatus(agent) === 'offline',
-  lastSeen: lastSeenText(agent.last_seen_at),
-  services: {
-    total: getAgentTotalServiceCount(agent),
-    detail: t('agents.card.servicesSummary', {
-      web: getAgentWebServiceCount(agent),
-      port: getAgentPortServiceCount(agent),
-    }),
-  },
-})))
+
+function hasMetric(val) {
+  return val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val))
+}
+
+function formatPctInt(val) {
+  if (!hasMetric(val)) return '—'
+  return `${Math.round(Number(val))}%`
+}
+
+function buildResourceBars(agent, offline) {
+  if (offline) return []
+  const metrics = agent.monitor?.metrics || agent.metrics
+  if (!metrics) return []
+  const hasCpu = hasMetric(metrics.cpu_usage_percent)
+  const hasMem = hasMetric(metrics.memory_usage_percent)
+  const hasDisk = hasMetric(metrics.disk_usage_percent)
+  if (!hasCpu && !hasMem && !hasDisk) return []
+
+  return [
+    {
+      key: 'cpu',
+      label: t('agents.table.cpuShort'),
+      width: clamp(metrics.cpu_usage_percent),
+      tone: barTone(metrics.cpu_usage_percent),
+      display: formatPctInt(metrics.cpu_usage_percent),
+      title: `${t('agents.card.cpu')}: ${cpuUsage(metrics)}`,
+    },
+    {
+      key: 'mem',
+      label: t('agents.table.memShort'),
+      width: clamp(metrics.memory_usage_percent),
+      tone: barTone(metrics.memory_usage_percent),
+      display: formatPctInt(metrics.memory_usage_percent),
+      title: `${t('agents.card.memory')}: ${bytesPair(metrics.memory_used_bytes, metrics.memory_total_bytes)}`,
+    },
+    {
+      key: 'disk',
+      label: t('agents.table.diskShort'),
+      width: clamp(metrics.disk_usage_percent),
+      tone: barTone(metrics.disk_usage_percent),
+      display: formatPctInt(metrics.disk_usage_percent),
+      title: `${t('agents.card.disk')}: ${bytesPair(metrics.disk_used_bytes, metrics.disk_total_bytes)}`,
+    },
+  ]
+}
+
+function buildTrafficInfo(agent) {
+  const summary = props.trafficSummaries?.[String(agent.id)]
+  if (!summary) return null
+  const used = agentTrafficBytes(summary)
+  const quota = Number(summary.monthly_quota_bytes) || 0
+  const hasQuota = quota > 0
+  const pct = hasQuota ? usagePercent(used, quota) : null
+  const blocked = Boolean(summary.blocked || summary.quota_blocked)
+  const tone = blocked || (pct != null && pct >= 95)
+    ? 'danger'
+    : (pct != null && pct >= 80 ? 'warning' : 'success')
+  return {
+    usedLabel: formatBytes(used),
+    hasQuota,
+    quotaLabel: hasQuota ? formatBytes(quota) : '',
+    percentWidth: pct != null ? clamp(pct) : 0,
+    blocked,
+    tone,
+  }
+}
+
+function agentVersionLabel(agent) {
+  const raw = String(agent.runtime_package_version || agent.version || '').trim()
+  if (!raw) return ''
+  return raw.startsWith('v') ? raw : `v${raw}`
+}
+
+const rows = computed(() => props.agents.map((agent) => {
+  const offline = getAgentStatus(agent) === 'offline'
+  const tags = Array.isArray(agent.tags) ? agent.tags.filter(Boolean) : []
+  return {
+    agent,
+    name: agent.name || agent.id || t('agents.page.unnamed'),
+    endpoint: getAgentEndpointDisplay(agent),
+    tags,
+    offline,
+    needsUpgrade: isAgentNeedsUpgrade(agent),
+    version: agentVersionLabel(agent),
+    lastSeen: lastSeenText(agent.last_seen_at),
+    resourceBars: buildResourceBars(agent, offline),
+    traffic: props.showTraffic ? buildTrafficInfo(agent) : null,
+    services: {
+      total: getAgentTotalServiceCount(agent),
+      detail: t('agents.card.servicesSummary', {
+        web: getAgentWebServiceCount(agent),
+        port: getAgentPortServiceCount(agent),
+      }),
+    },
+  }
+}))
+
 const actions = computed(() => [
   { id: 'edit', label: t('agents.table.renameAction') },
   { id: 'delete', label: t('agents.table.deleteAction'), tone: 'danger' },
@@ -145,8 +303,12 @@ function isSelected(agent) {
 <style scoped>
 .agent-table {
   container-type: inline-size;
-  --columns: minmax(0, 1fr) minmax(9.5rem, 14rem) 5.5rem;
+  --columns: minmax(12rem, 1.35fr) minmax(8.5rem, 0.95fr) minmax(11.5rem, 1.2fr) minmax(8.5rem, 0.95fr) 4.75rem;
   --action: 0px;
+}
+
+.agent-table--no-traffic {
+  --columns: minmax(14rem, 1.5fr) minmax(9rem, 1fr) minmax(13rem, 1.3fr) 5rem;
 }
 
 .agent-table--actions { --action: 2.25rem; }
@@ -166,28 +328,33 @@ function isSelected(agent) {
   min-width: 0;
 }
 
-.agent-table :deep(.resource-list__header) { padding-right: var(--action); }
+.agent-table :deep(.resource-list__header) {
+  padding-right: calc(var(--resource-row-px, var(--space-4)) + var(--action));
+}
 
 .agent-table__row {
   display: flex;
   align-items: center;
-  transition: background-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  padding-inline: var(--resource-row-px, var(--space-4));
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .agent-table__row > :last-child:not(.agent-table__content) {
   width: var(--action);
+  display: inline-flex;
   justify-content: flex-end;
+  flex-shrink: 0;
 }
 
 .agent-table__content {
   flex: 1;
   background: transparent;
   border: 0;
-  padding: var(--space-2-5) 0;
+  padding: var(--space-3) 0;
   box-sizing: border-box;
   font: inherit;
   font-size: var(--text-sm);
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
   position: relative;
@@ -198,50 +365,266 @@ label.agent-table__content,
 .agent-table__select-all { cursor: pointer; }
 label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 
-/* Same edge bleed as ResourceRow: text stays in line with the page title. */
 @media (hover: hover) {
   .agent-table__row:hover {
     background: var(--color-bg-subtle);
-    box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
   }
   button.agent-table__content:hover .agent-table__name { color: var(--color-primary); }
 }
 
 .agent-table__row.is-selected {
   background: var(--color-primary-50);
-  box-shadow: -0.5rem 0 0 var(--color-primary-50), 0.5rem 0 0 var(--color-primary-50);
 }
-.agent-table__content:focus-visible { outline-offset: 1px; }
-.agent-table__checkbox { width: 1rem; height: 1rem; margin: 0; accent-color: var(--color-primary); cursor: inherit; }
+
+.agent-table__content:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.agent-table__checkbox {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: inherit;
+}
+
 .agent-table__select-all { display: flex; gap: var(--space-3); align-items: center; }
 .agent-table__content > .agent-table__checkbox { position: absolute; left: 0; }
 .agent-table--bulk .agent-table__identity { padding-left: var(--space-7); }
-.agent-table__identity,
-.agent-table__status { display: grid; gap: 1px; min-width: 0; }
+
+/* Col 1: Identity */
+.agent-table__identity { display: grid; gap: 3px; min-width: 0; }
+.agent-table__name-line { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
 .agent-table__name,
 .agent-table__endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-table__name { color: var(--color-text-primary); font-size: var(--text-base); font-weight: var(--font-semibold); }
-.agent-table__address { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; font-size: var(--text-xs); color: var(--color-text-tertiary); }
-.agent-table__address:empty { display: none; }
-.agent-table__local { white-space: nowrap; }
+.agent-table__name {
+  color: var(--color-text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.01em;
+}
+.agent-table__local {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.375rem;
+  height: 1.125rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.agent-table__address {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
 .agent-table__endpoint { font-family: var(--font-mono); }
+.agent-table__extra { font-family: var(--font-mono); color: var(--color-text-muted); }
+.agent-table__tags { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.agent-table__tag {
+  padding: 0 0.375rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.agent-table__tag-more {
+  color: var(--color-text-muted);
+  font-size: 0.6875rem;
+}
+
+/* Col 2: Status & Version */
+.agent-table__status { display: grid; gap: 3px; min-width: 0; }
+.agent-table__status-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
 .agent-table__time { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.agent-table__upgrade { color: var(--color-warning-text); font-size: var(--text-xs); }
+.agent-table__version {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.agent-table__upgrade {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.375rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
+/* Col 3: Mini Resource Meters */
+.agent-table__resources {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.agent-table__meter {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(2.75rem, 1fr) 2.25rem;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 1.2;
+}
+.agent-table__meter-label {
+  color: var(--color-text-muted);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+.agent-table__meter-track,
+.agent-table__quota-track {
+  position: relative;
+  display: block;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-active);
+  overflow: hidden;
+}
+.agent-table__meter-fill,
+.agent-table__quota-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width var(--duration-normal) var(--ease-default);
+}
+.agent-table__meter-fill--success { background: var(--color-success-solid); }
+.agent-table__meter-fill--warning { background: var(--color-warning-solid); }
+.agent-table__meter-fill--danger { background: var(--color-danger-solid); }
+.agent-table__meter-fill--neutral { background: var(--color-text-muted); }
+
+.agent-table__meter-val {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: var(--color-text-secondary);
+}
+.agent-table__meter-val--warning { color: var(--color-warning-text); font-weight: var(--font-medium); }
+.agent-table__meter-val--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
+
+/* Col 4: Cycle Traffic */
+.agent-table__traffic {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.agent-table__traffic-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-1);
+  min-width: 0;
+}
+.agent-table__traffic-used {
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+.agent-table__traffic-quota {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+.agent-table__traffic-blocked {
+  padding: 0 0.375rem;
+  border-radius: var(--radius-full);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+}
+
+.agent-table__muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* Col 5: Services */
+.agent-table__services-count {
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-weight: var(--font-medium);
+}
 .agent-table__unit { display: none; }
 
-@container (max-width: 39rem) {
+/* Tablet breakpoint: tighten column tracks */
+@container (max-width: 58rem) {
+  .agent-table {
+    --columns: minmax(10rem, 1.25fr) minmax(7.5rem, 0.9fr) minmax(9.5rem, 1.1fr) minmax(7rem, 0.85fr) 3.75rem;
+  }
+  .agent-table--no-traffic {
+    --columns: minmax(11rem, 1.4fr) minmax(8rem, 0.95fr) minmax(10.5rem, 1.2fr) 4.25rem;
+  }
+  .agent-table :deep(.resource-list__header),
+  .agent-table__content {
+    column-gap: var(--space-3);
+  }
+}
+
+/* Mobile breakpoint: clean stacked card layout inside ResourceList */
+@container (max-width: 42rem) {
   .agent-table :deep(.resource-list__header:not(:has(label))) { display: none; }
   .agent-table :deep(.resource-list__header > span) { display: none; }
   .agent-table__content {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 1px var(--space-3);
+    row-gap: var(--space-2);
+    column-gap: var(--space-3);
+    padding: var(--space-3) 0;
   }
   .agent-table--bulk .agent-table__content { padding-left: var(--space-7); }
   .agent-table--bulk .agent-table__identity { padding-left: 0; }
-  .agent-table__identity { grid-row: 1 / span 2; }
-  .agent-table__status { justify-items: end; }
-  .agent-table__services { grid-column: 2; text-align: right; font-size: var(--text-xs); color: var(--color-text-tertiary); }
-  .agent-table__unit { display: inline; margin-left: 0.25em; }
-  .agent-table__row > :last-child:not(.agent-table__content) { min-height: 2.5rem; }
+  .agent-table__identity { grid-column: 1; grid-row: 1; }
+  .agent-table__status { grid-column: 2; grid-row: 1; justify-items: end; align-self: start; }
+  .agent-table__status-top { justify-content: flex-end; }
+  .agent-table__resources {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  .agent-table__meter {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .agent-table__traffic {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .agent-table__services {
+    grid-column: 2;
+    grid-row: 3;
+    text-align: right;
+    font-size: var(--text-xs);
+    color: var(--color-text-tertiary);
+    align-self: center;
+  }
+  .agent-table--no-traffic .agent-table__services {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  .agent-table__services-count { font-size: var(--text-xs); color: var(--color-text-secondary); }
+  .agent-table__unit { display: inline; margin-left: 0.25em; font-family: var(--font-sans); }
+  .agent-table__row > :last-child:not(.agent-table__content) {
+    align-self: start;
+    margin-top: var(--space-2);
+  }
 }
 </style>

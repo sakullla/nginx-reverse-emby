@@ -81,6 +81,14 @@ export default {
       eyebrow: 'Certificate Center',
       publicTab: 'Public Certificates',
       internalTab: 'Internal PKI',
+      switcherAria: 'Certificate Center views',
+    },
+
+    networkCenter: {
+      title: 'Network & Relay',
+      relaysTab: 'Relay Listeners',
+      egressTab: 'Egress Profiles',
+      switcherAria: 'Network & Relay views',
     },
 
     certs: {

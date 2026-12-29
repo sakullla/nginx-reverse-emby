@@ -906,6 +906,28 @@ describe('CertTable compact rows', () => {
     expect(wrapper.find('[data-testid="cert-replace"]').exists()).toBe(false)
   })
 
+  it('distinguishes public HTTPS certificates from internal relay certificates and renders expiry progress', () => {
+    const inDays = (days) => new Date(Date.now() + (days + 0.5) * 24 * 60 * 60 * 1000).toISOString()
+    const wrapper = mount(CertTable, {
+      props: {
+        certificates: [
+          { ...certs[0], id: 1, domain: 'app.example.com', usage: 'https', certificate_type: 'acme', not_after: inDays(60) },
+          { ...certs[0], id: 2, domain: 'relay.internal', usage: 'relay_tunnel', certificate_type: 'internal_ca', not_after: inDays(20) },
+          { ...certs[2], id: 3, domain: '__nre_relay_ca__', usage: 'relay_ca', certificate_type: 'internal_ca', not_after: inDays(300) }
+        ]
+      }
+    })
+    mountedWrappers.push(wrapper)
+
+    const kinds = wrapper.findAll('[data-testid="cert-row-kind"]')
+    expect(kinds.map((el) => el.attributes('data-cert-kind'))).toEqual(['public', 'relay', 'relay'])
+    expect(kinds[0].text()).toBe('HTTPS')
+    expect(kinds[1].text()).toBe('Relay')
+    expect(kinds[2].text()).toBe('系统 Relay CA')
+    expect(wrapper.findAll('[data-testid="cert-row-source"]').map((el) => el.text())).toEqual(['自动签发', '内部自签', '内部自签'])
+    expect(wrapper.findAll('.cert-status__track')).toHaveLength(3)
+  })
+
   it('reads state and remaining validity as one status', () => {
     const inDays = (days) => new Date(Date.now() + (days + 0.5) * 24 * 60 * 60 * 1000).toISOString()
     const wrapper = mount(CertTable, {

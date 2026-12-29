@@ -79,6 +79,8 @@
     <AgentTable
       v-else-if="view === 'list' && hasResult"
       :agents="pagedAgents"
+      :traffic-summaries="trafficSummaries"
+      :show-traffic="trafficStatsEnabled"
       :clickable="true"
       :selectable="bulkMode"
       :selected-keys="bulk.selectedIds.value"
@@ -194,6 +196,8 @@ import { useAgentsPage } from '../hooks/useAgentsPage'
 import { tagFilterOptions } from '../hooks/useListTagFacets'
 import { tagFacetEntries } from '../api/listContracts.js'
 import { useAgentMonitorStream } from '../hooks/useAgentMonitorStream'
+import { useOptionalSystemInfo } from '../hooks/useSystemInfo'
+import { useTrafficSummaries } from '../hooks/useTrafficSummaries'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
 import { useAgentFilters } from '../hooks/useAgentFilters'
 import AgentFilterBar from '../components/AgentFilterBar.vue'
@@ -253,11 +257,20 @@ const { data, isLoading, isError, isFetching, refetch } = useAgentsPage({
 })
 const { deletingAgent, deleting, deleteError, startDelete, cancelDelete, confirmDelete } = useAgentDeletion()
 
-const monitorStreamEnabled = ref(false)
+const pageItems = computed(() => data.value?.items ?? [])
+const monitorStreamEnabled = computed(() => pageItems.value.length > 0)
 const { data: monitorAgents, active: monitorStreamActive } = useAgentMonitorStream({ enabled: monitorStreamEnabled })
 
-const pageItems = computed(() => data.value?.items ?? [])
-// Rows of the current page, with the live monitor overlay in the card view.
+const { data: systemInfo } = useOptionalSystemInfo()
+const trafficStatsEnabled = computed(() => systemInfo.value?.traffic_stats_enabled !== false)
+const visibleAgentIds = computed(() => pageItems.value.map((agent) => String(agent.id)).filter(Boolean))
+const { summaries: trafficSummaries } = useTrafficSummaries(visibleAgentIds, {
+  enabled: computed(() => view.value === 'list' && visibleAgentIds.value.length > 0),
+  trafficStatsEnabled,
+  refetchInterval: 30_000,
+})
+
+// Rows of the current page, with the live monitor overlay in both list and card views.
 const pagedAgents = computed(() => mergeAgentsWithMonitor(pageItems.value, monitorAgents.value, {
   active: monitorStreamActive.value,
 }))
@@ -278,10 +291,6 @@ const availableTags = computed(() => tagFilterOptions(
   tagFacetEntries(data.value?.facets),
   tagFilter.value ? [tagFilter.value] : []
 ).map((option) => option.value))
-
-watch(view, () => {
-  monitorStreamEnabled.value = view.value === 'monitor'
-}, { immediate: true })
 
 // Reset to page 1 only on user-side input changes, never on background polls.
 watch([listParams, view], () => {

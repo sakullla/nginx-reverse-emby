@@ -433,4 +433,59 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
     expect(errBtn().attributes('aria-pressed')).toBe('false')
     expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(3)
   })
+
+  it('renders semantic status code pills (2xx/3xx/4xx/5xx), HTTP method badges, slow latency highlights, and one-click status range chips', async () => {
+    fetchAgentAccessLogsMock.mockResolvedValue({
+      agent_id: 'local',
+      enabled: true,
+      entries: [
+        { timestamp: '2026-12-16T09:00:00Z', protocol: 'https', service_id: 12, method: 'GET', host: 'app.example.com', path: '/ok', status: 200, outcome: 'ok', duration_ms: 45 },
+        { timestamp: '2026-12-16T09:00:01Z', protocol: 'https', service_id: 12, method: 'POST', host: 'app.example.com', path: '/redirect', status: 302, outcome: 'ok', duration_ms: 1250 },
+        { timestamp: '2026-12-16T09:00:02Z', protocol: 'https', service_id: 12, method: 'PUT', host: 'app.example.com', path: '/missing', status: 404, outcome: 'ok', duration_ms: 3500 },
+        { timestamp: '2026-12-16T09:00:03Z', protocol: 'https', service_id: 12, method: 'DELETE', host: 'app.example.com', path: '/boom', status: 502, outcome: 'error', duration_ms: 90 }
+      ],
+      total: 4,
+      truncated: false
+    })
+
+    const wrapper = trackMount({
+      serviceId: 12,
+      service: { id: 12, kind: 'web', name: 'App', entry_agent_id: 'local', nodes: [{ agent_id: 'local', name: 'Local', online: true }] },
+      agentId: 'local',
+      embedded: false
+    })
+    await flushPromises()
+
+    const badges = wrapper.findAll('[data-testid="access-status-badge"]')
+    expect(badges.map((b) => b.attributes('data-tone'))).toEqual(['success', 'info', 'warning', 'danger'])
+
+    const methods = wrapper.findAll('[data-testid="access-method-badge"]')
+    expect(methods[0].classes()).toContain('logs-method--get')
+    expect(methods[1].classes()).toContain('logs-method--post')
+    expect(methods[2].classes()).toContain('logs-method--put')
+    expect(methods[3].classes()).toContain('logs-method--delete')
+
+    const durations = wrapper.findAll('[data-testid="access-duration-val"]')
+    expect(durations[0].classes()).not.toContain('logs-latency--warn')
+    expect(durations[1].classes()).toContain('logs-latency--warn')
+    expect(durations[2].classes()).toContain('logs-latency--danger')
+
+    // One-click 5xx quick chip filters and toggles back off cleanly
+    const chip5xx = () => wrapper.get('[data-testid="access-quick-status-5xx"]')
+    await chip5xx().trigger('click')
+    await flushPromises()
+    expect(chip5xx().attributes('aria-pressed')).toBe('true')
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ service_id: '12', status_class: '5xx' })
+    )
+
+    await chip5xx().trigger('click')
+    await flushPromises()
+    expect(chip5xx().attributes('aria-pressed')).toBe('false')
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ service_id: '12', status_class: '' })
+    )
+  })
 })

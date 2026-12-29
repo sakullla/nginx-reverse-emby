@@ -193,7 +193,11 @@
               <span v-else class="logs-mono">{{ formatAuditTarget(ev) }}</span>
             </td>
             <td class="logs-result" :data-tone="auditResultTone(ev.result)">
-              {{ formatAuditResultLabel(ev.result, t) }}
+              <span
+                class="logs-status-pill"
+                :data-tone="auditResultTone(ev.result)"
+                data-testid="audit-result-badge"
+              >{{ formatAuditResultLabel(ev.result, t) }}</span>
             </td>
           </tr>
         </tbody>

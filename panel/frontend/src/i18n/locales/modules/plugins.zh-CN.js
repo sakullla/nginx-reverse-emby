@@ -1,5 +1,11 @@
 export default {
   plugins: {
+    center: {
+      switcherAria: '插件中心视图切换',
+      installedTab: '已安装',
+      marketplaceTab: '插件市场',
+      repositoriesTab: '仓库管理',
+    },
     common: {
       refresh: '刷新',
       refreshing: '刷新中…',

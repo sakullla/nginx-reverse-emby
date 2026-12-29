@@ -287,33 +287,30 @@ describe('PluginMarketplacePage', () => {
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
-  it('renders the shared page header with a repository action', async () => {
+  it('renders the unified PluginCenterChrome segmented switcher and catalog refresh action', async () => {
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('插件市场')
     expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
-    expect(wrapper.find('a[href="/plugins/repositories"]').exists()).toBe(false)
-    const repoButton = wrapper.get('[data-test="marketplace-repositories"]')
-    expect(repoButton.element.tagName).toBe('BUTTON')
-    expect(repoButton.text()).toBe('插件仓库')
-    expect(wrapper.find('.page-header__actions [data-test="marketplace-repositories"]').exists()).toBe(true)
-    expect(repoButton.classes()).toContain('btn--secondary')
+    expect(wrapper.get('[data-testid="plugin-center-tab-installed"]').attributes('href')).toBe('/plugins')
+    expect(wrapper.get('[data-testid="plugin-center-tab-marketplace"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-testid="plugin-center-tab-repositories"]').attributes('href')).toBe('/plugins/repositories')
     expect(wrapper.get('[data-test="marketplace-catalog-refresh"]').attributes('aria-label')).toContain('更新')
     expect(wrapper.get('[data-test="marketplace-catalog-updated-at"]').text()).toBe('尚未更新')
   })
 
-  it('opens an in-page repository modal instead of navigating to the repositories page', async () => {
+  it('opens an in-page repository modal from the empty catalog state', async () => {
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [], directPlugin: null })
     const wrapper = mountPage()
     await flushPromises()
     const contentsCalls = mocks.fetchRepositoryContents.mock.calls.length
-    await wrapper.get('[data-test="marketplace-repositories"]').trigger('click')
+    await wrapper.get('[data-test="marketplace-repositories-empty"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('插件市场')
     expect(wrapper.get('[data-test="plugin-repositories-modal"]').exists()).toBe(true)
     expect(wrapper.find('.modal-title').text()).toBe('插件仓库')
     expect(wrapper.text()).toContain('Community')
     expect(mocks.push).not.toHaveBeenCalled()
-    expect(wrapper.find('a[href="/plugins/repositories"]').exists()).toBe(false)
     // The repository name button is the single Tab stop for each row.
     expect(wrapper.get('.repository-card').attributes('tabindex')).toBe('-1')
     await wrapper.find('.repository-card').trigger('click')
@@ -689,9 +686,8 @@ describe('PluginMarketplacePage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('暂无插件')
     expect(wrapper.text()).toContain('下一步')
-    expect(wrapper.find('a[href="/plugins/repositories"]').exists()).toBe(false)
-    const repositoryButtons = wrapper.findAll('button').filter((button) => button.text() === '插件仓库')
-    expect(repositoryButtons.length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.get('[data-testid="plugin-center-tab-repositories"]').attributes('href')).toBe('/plugins/repositories')
+    expect(wrapper.get('[data-test="marketplace-repositories-empty"]').text()).toBe('插件仓库')
     await wrapper.get('[data-test="marketplace-repositories-empty"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-test="plugin-repositories-modal"]').exists()).toBe(true)

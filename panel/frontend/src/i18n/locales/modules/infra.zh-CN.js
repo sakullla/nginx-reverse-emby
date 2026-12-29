@@ -81,6 +81,14 @@ export default {
       eyebrow: '证书中心',
       publicTab: '公网证书',
       internalTab: '内部 PKI',
+      switcherAria: '证书中心视图切换',
+    },
+
+    networkCenter: {
+      title: '网络与中继',
+      relaysTab: 'Relay 监听器',
+      egressTab: '出口 Profile',
+      switcherAria: '网络与中继视图切换',
     },
 
     certs: {

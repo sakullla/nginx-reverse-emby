@@ -62,12 +62,29 @@ function retryLabel(cert, locale, t) {
   return count > 0 ? t('infra.certs.nextRetryCount', { time, count }) : t('infra.certs.nextRetry', { time })
 }
 
+function expiryProgressPercent(cert, expiry) {
+  if (!expiry || cert.status !== 'active' || !cert.enabled) return null
+  if (expiry.expired) return 0
+  if (!Number.isFinite(expiry.daysLeft)) return null
+  // Compute percentage remaining relative to actual issue window when available, else 90-day ACME standard.
+  const endMs = Date.parse(cert.not_after)
+  const startMs = cert.last_issue_at ? Date.parse(cert.last_issue_at) : NaN
+  const totalDays = Number.isFinite(endMs) && Number.isFinite(startMs) && endMs > startMs
+    ? Math.max(1, (endMs - startMs) / (24 * 60 * 60 * 1000))
+    : 90
+  return Math.max(2, Math.min(100, Math.round((expiry.daysLeft / totalDays) * 100)))
+}
+
 // The list and the card must agree on ownership, validity and available actions.
 export function presentCertificate(cert, locale, t) {
   const expiry = certExpiryInfo(cert.not_after)
   const services = resolveCertificateServiceLinks(cert)
-  const meta = [usageLabel(cert, t), sourceLabel(cert, t)]
+  const usageText = usageLabel(cert, t)
+  const sourceText = sourceLabel(cert, t)
+  const meta = [usageText, sourceText]
   if (cert.self_signed && cert.certificate_type !== 'internal_ca') meta.push(t('infra.certs.selfSignedBadge'))
+  const isRelay = isSystemRelayCA(cert) || cert.usage === 'relay_tunnel' || cert.usage === 'relay_ca'
+  const category = isRelay ? 'relay' : (cert.usage === 'mixed' ? 'mixed' : 'public')
   const tags = Array.isArray(cert.tags) ? cert.tags.filter(tag => tag && !String(tag).startsWith('system:')) : []
   const status = statusOf(cert, expiry, t)
   const canDelete = !isSystemRelayCA(cert)
@@ -86,6 +103,11 @@ export function presentCertificate(cert, locale, t) {
   return {
     cert,
     ...status,
+    category,
+    isRelay,
+    usageText,
+    sourceText,
+    expiryProgress: expiryProgressPercent(cert, expiry),
     meta: meta.filter(Boolean).join(' · '),
     expiry,
     issued: cert.last_issue_at ? formatTime(Date.parse(cert.last_issue_at), locale) : '',

@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/vue-query'
 import { describe, expect, it, vi } from 'vitest'
 import { agentOptionsQueryOptions } from '../../hooks/useAgentOptions.js'
-import { fetchLogNodes, resolvePreferredLogNode } from './logHelpers.js'
+import { accessStatusTone, fetchLogNodes, latencyClass, resolvePreferredLogNode } from './logHelpers.js'
 
 function apiWith(rows) {
   return {
@@ -35,5 +35,22 @@ describe('log node lookups', () => {
     const [node] = await fetchLogNodes(api, ['edge'])
     expect(node).toMatchObject({ id: 'edge', status: 'offline' })
     expect(api.fetchAgentOptions).toHaveBeenCalledWith({ ids: ['edge'], pageSize: 1 })
+  })
+})
+
+describe('log semantic presentation helpers', () => {
+  it('maps HTTP status ranges to distinct semantic tones', () => {
+    expect(accessStatusTone({ status: 204 })).toBe('success')
+    expect(accessStatusTone({ status: 301 })).toBe('info')
+    expect(accessStatusTone({ status: 403 })).toBe('warning')
+    expect(accessStatusTone({ status: 503 })).toBe('danger')
+  })
+
+  it('highlights slow latency at >=1000ms (warn) and >=3000ms (danger)', () => {
+    expect(latencyClass(200)).toBe('')
+    expect(latencyClass(999)).toBe('')
+    expect(latencyClass(1000)).toBe('logs-latency--warn')
+    expect(latencyClass(2999)).toBe('logs-latency--warn')
+    expect(latencyClass(3000)).toBe('logs-latency--danger')
   })
 })

@@ -143,6 +143,9 @@ export default {
     clearErrorsFilter: '点击取消仅看错误筛选',
     filterErrorsOnly: '仅看错误',
     filterWarningsOnly: '仅看警告',
-    clearLevelFilter: '点击取消级别筛选'
+    clearLevelFilter: '点击取消级别筛选',
+    quickStatusAria: '按状态段快速筛选',
+    filterStatusRange: '仅看 {range}',
+    clearStatusFilter: '点击取消状态筛选'
   }
 }

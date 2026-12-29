@@ -34,6 +34,12 @@
 
     <div class="cert-card__state">
       <CertStatus :row="row" />
+      <span
+        v-if="row.usageText"
+        class="cert-card__kind"
+        :class="`cert-card__kind--${row.category}`"
+        :data-cert-kind="row.category"
+      >{{ row.usageText }}</span>
       <AgentBadge v-if="!agent" class="cert-card__agent" :item="cert" plain />
     </div>
 
@@ -138,8 +144,40 @@ const hasDetails = computed(() => Boolean(
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 var(--space-3);
+  gap: var(--space-1-5) var(--space-2-5);
   min-width: 0;
+}
+
+.cert-card__kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.4375rem;
+  height: 1.25rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
+.cert-card__kind--public {
+  border-color: var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+}
+
+.cert-card__kind--relay {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+
+.cert-card__kind--mixed {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
 }
 
 .cert-card__agent,

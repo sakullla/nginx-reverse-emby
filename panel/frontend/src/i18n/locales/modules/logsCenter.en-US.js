@@ -143,6 +143,9 @@ export default {
     clearErrorsFilter: 'Click to clear errors-only filter',
     filterErrorsOnly: 'Show errors only',
     filterWarningsOnly: 'Show warnings only',
-    clearLevelFilter: 'Click to clear level filter'
+    clearLevelFilter: 'Click to clear level filter',
+    quickStatusAria: 'Quick status filter',
+    filterStatusRange: 'Filter {range}',
+    clearStatusFilter: 'Click to clear status filter'
   }
 }

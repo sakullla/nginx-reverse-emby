@@ -934,10 +934,12 @@ describe('AgentDetailPage', () => {
       .toEqual([
         'detail-overview-open-system',
         'detail-overview-open-traffic',
+        'detail-overview-calibrate',
         'detail-overview-open-related',
         'detail-count-services',
         'detail-count-certificates',
         'detail-count-listeners',
+        'detail-overview-system-link',
       ])
     expect(overview.find('[data-testid="apexchart"]').exists()).toBe(false)
 
@@ -1775,6 +1777,38 @@ describe('AgentDetailPage', () => {
     await wrapper.get('[data-testid="detail-action-refresh"]').trigger('click')
     await flushPromises()
     expect(refetchAgentsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders the 2-column overview grid with sync/system status card and network rates', async () => {
+    currentAgentStats = {
+      metrics: {
+        cpu_usage_percent: 38.5,
+        memory_usage_percent: 62.0,
+        memory_used_bytes: 2 * 1024 ** 3,
+        memory_total_bytes: 4 * 1024 ** 3,
+        disk_usage_percent: 45.0,
+        disk_used_bytes: 45 * 1024 ** 3,
+        disk_total_bytes: 100 * 1024 ** 3,
+        network: {
+          rx_bytes_per_second: 1024 * 512,
+          tx_bytes_per_second: 1024 * 128
+        }
+      }
+    }
+    agentRecord.version = '1.5.0'
+    agentRecord.tags = ['hk', 'edge']
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="detail-zone-overview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-zone-system"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-zone-system"]').text()).toContain('1.5.0')
+    expect(wrapper.get('[data-testid="detail-zone-system"]').text()).toContain('hk')
+    expect(wrapper.find('[data-testid="detail-metric-network"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="detail-overview-system-link"]').trigger('click')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ tab: 'system' }) }))
   })
 })
 

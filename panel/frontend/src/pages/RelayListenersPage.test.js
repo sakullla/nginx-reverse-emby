@@ -205,6 +205,8 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     expect(wrapper.findComponent({ name: 'ListPagination' }).props('total')).toBe(27)
     expect(wrapper.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
     expect(wrapper.get('.page-header').findAll('button').map((button) => button.text())).toEqual(['新建监听器'])
+    expect(wrapper.get('[data-testid="network-center-tab-relays"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-testid="network-center-tab-egress"]').attributes('aria-current')).toBeUndefined()
   })
 
   it('makes the node scope a condition that clears to every node', async () => {

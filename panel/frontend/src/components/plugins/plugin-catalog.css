@@ -29,8 +29,15 @@
 .catalog-plugins :deep(.resource-row__badges) { gap: 0 var(--space-2); }
 .catalog-plugins :deep(.resource-row__actions) { min-width: 0; max-width: 30%; }
 .catalog-plugins :deep(.resource-row__main) { gap: var(--space-1); }
-.catalog-plugins :deep(.resource-row__leading) { width: 1.625rem; background: none; box-shadow: none; }
-.catalog-icon { font-size: 1.35rem; color: var(--color-text-secondary); }
+.catalog-plugins :deep(.resource-row__leading) {
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  box-shadow: none;
+}
+.catalog-icon { font-size: 1.2rem; color: var(--color-text-secondary); }
 .catalog-name {
   display: block;
   min-width: 0;
@@ -58,11 +65,32 @@
   border-radius: var(--radius-xs);
 }
 
-/* Unofficial source, pending work and updates stay visible next to the name. */
-.catalog-mark, .catalog-update { font-size: var(--text-xs); line-height: 1.5; }
-.catalog-mark[data-tone="warning"] { color: var(--color-warning); }
-.catalog-mark[data-tone="primary"], .catalog-update { color: var(--color-primary); }
+/* Unofficial source, pending work and updates stay visible as crisp semantic pills next to the name. */
+.catalog-mark, .catalog-update {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.catalog-mark[data-tone="warning"] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+.catalog-mark[data-tone="primary"], .catalog-update {
+  border-color: var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+}
 .catalog-update { text-decoration: none; }
+.catalog-update:hover { text-decoration: none; filter: brightness(0.96); }
 
 .catalog-facts {
   display: flex;

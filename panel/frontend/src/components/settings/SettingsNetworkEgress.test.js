@@ -410,6 +410,8 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Egress Profiles')
+    expect(wrapper.get('[data-testid="network-center-tab-egress"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.get('[data-testid="network-center-tab-relays"]').attributes('href')).toBe('/relay-listeners')
     expect(wrapper.text()).toContain('Office SOCKS')
     await openServiceRefs(wrapper)
     expect(wrapper.text()).toContain('Emby Media')

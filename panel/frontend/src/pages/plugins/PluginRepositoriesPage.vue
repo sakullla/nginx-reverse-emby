@@ -1,13 +1,6 @@
 <template>
   <div class="plugin-repositories-page">
-    <PageHeader :title="t('plugins.repositories.title')" compact inline-actions>
-      <template #leading>
-        <ListBackLink
-          to="/plugins/marketplace"
-          :label="t('plugins.marketplace.backToMarketplaceBtn')"
-          data-test="repositories-go-marketplace"
-        />
-      </template>
+    <PluginCenterChrome domain="repositories" :title="t('plugins.repositories.title')">
       <template #actions>
         <BaseButton
           class="repository-add"
@@ -21,7 +14,7 @@
           <span class="repository-add__text">{{ t('plugins.repositories.addSource') }}</span>
         </BaseButton>
       </template>
-    </PageHeader>
+    </PluginCenterChrome>
 
     <PluginRepositoriesBrowser
       ref="browserRef"
@@ -35,8 +28,7 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseButton from '../../components/base/BaseButton.vue'
-import PageHeader from '../../components/base/PageHeader.vue'
-import ListBackLink from '../../components/common/ListBackLink.vue'
+import PluginCenterChrome from '../../components/plugins/PluginCenterChrome.vue'
 import PluginRepositoriesBrowser from '../../components/plugins/PluginRepositoriesBrowser.vue'
 import { useI18n } from '../../i18n/index.js'
 

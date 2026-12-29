@@ -37,6 +37,13 @@
     >
       <template #title>
         <span class="cert-list__title" :title="row.cert.domain">{{ row.cert.domain || `#${row.cert.id}` }}</span>
+        <span
+          v-if="row.usageText"
+          class="cert-list__kind"
+          :class="`cert-list__kind--${row.category}`"
+          :data-cert-kind="row.category"
+          data-testid="cert-row-kind"
+        >{{ row.usageText }}</span>
         <CopyButton
           v-if="!selectable"
           :value="row.cert.domain"
@@ -52,8 +59,12 @@
           @toggle="toggleDetails(row.cert)"
         />
       </template>
-      <template v-if="!agent || row.problem" #subtitle>
-        <span v-if="!agent" class="cert-list__sub"><AgentBadge :item="row.cert" plain /></span>
+      <template v-if="!agent || row.sourceText || row.problem" #subtitle>
+        <span v-if="!agent || row.sourceText" class="cert-list__sub">
+          <AgentBadge v-if="!agent" :item="row.cert" plain />
+          <span v-if="!agent && row.sourceText" class="cert-list__sep" aria-hidden="true">·</span>
+          <span v-if="row.sourceText" class="cert-list__source" data-testid="cert-row-source">{{ row.sourceText }}</span>
+        </span>
         <CertProblem v-if="row.problem" :row="row" :readonly="selectable" data-testid="cert-row-problem" @retry="$emit('issue', row.cert)" @replace="$emit('edit', row.cert)" />
       </template>
 
@@ -210,11 +221,56 @@ function onMenuSelect(cert, item) {
   letter-spacing: -0.01em;
 }
 
+.cert-list__kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.4375rem;
+  height: 1.25rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cert-list__kind--public {
+  border-color: var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+}
+
+.cert-list__kind--relay {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+
+.cert-list__kind--mixed {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+}
+
 .cert-list__sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
   min-width: 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+
+.cert-list__sep {
+  color: var(--color-text-muted);
+}
+
+.cert-list__source {
+  color: var(--color-text-tertiary);
 }
 
 .cert-list__services {

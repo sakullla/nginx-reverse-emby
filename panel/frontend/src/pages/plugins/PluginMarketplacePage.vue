@@ -7,7 +7,7 @@ import PluginMarketplaceConfirmModal from '../../components/plugins/PluginMarket
 import EmptyState from '../../components/base/EmptyState.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import FilterToolbar from '../../components/base/FilterToolbar.vue'
-import PageHeader from '../../components/base/PageHeader.vue'
+import PluginCenterChrome from '../../components/plugins/PluginCenterChrome.vue'
 import ResourceList from '../../components/base/ResourceList.vue'
 import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
@@ -389,7 +389,7 @@ function onRepositoriesUpdated() {
 
 <template>
   <div class="plugin-marketplace-page plugin-catalog-page">
-    <PageHeader :title="t('plugins.marketplace.title')" compact inline-actions>
+    <PluginCenterChrome domain="marketplace" :title="t('plugins.marketplace.title')">
       <template #actions>
         <span class="catalog-sync visually-hidden" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
         <BaseButton
@@ -404,19 +404,8 @@ function onRepositoriesUpdated() {
         >
           <span v-if="!catalogRefreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
-        <BaseButton
-          variant="secondary"
-          class="catalog-primary"
-          data-test="marketplace-repositories"
-          :aria-label="t('plugins.marketplace.repositoriesBtn')"
-          :title="t('plugins.marketplace.repositoriesBtn')"
-          @click="openRepositories"
-        >
-          <span class="i-ph-git-branch" aria-hidden="true"></span>
-          <span class="catalog-action-text">{{ t('plugins.marketplace.repositoriesBtn') }}</span>
-        </BaseButton>
       </template>
-    </PageHeader>
+    </PluginCenterChrome>
 
     <div ref="catalogRef" class="catalog-body">
       <FilterToolbar

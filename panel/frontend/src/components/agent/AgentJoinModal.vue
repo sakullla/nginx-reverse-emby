@@ -609,7 +609,7 @@ function onSnippetError(err) {
   background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
+  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 0 0 1px var(--color-segment-active-border, var(--color-border-default));
 }
 
 .join-waiting__spinner {
@@ -635,6 +635,7 @@ function onSnippetError(err) {
 
 .join-command-card {
   padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   overflow-x: auto;

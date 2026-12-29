@@ -36,6 +36,12 @@
     >
       <template #title>
         <span class="relay-list__name" :title="row.name">{{ row.name }}</span>
+        <span
+          v-if="row.transport"
+          class="relay-list__transport"
+          :class="{ 'relay-list__transport--quic': row.transport === 'QUIC' }"
+          data-testid="relay-row-transport"
+        >{{ row.transport }}</span>
         <RowDetailsToggle
           :open="expanded.has(row.key)"
           :controls="`${uid}-${row.key}`"
@@ -215,6 +221,28 @@ function onAction(listener, id) {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
   overflow-wrap: anywhere;
+}
+
+.relay-list__transport {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.relay-list__transport--quic {
+  border-color: var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
 }
 
 .relay-list__endpoint {

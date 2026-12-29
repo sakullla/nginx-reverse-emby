@@ -144,7 +144,8 @@ export function accessStatusTone(entry) {
   if (status >= 500 || outcome === 'error') return 'danger'
   if (status >= 400 || outcome === 'denied' || outcome === 'blocked' || outcome === 'unauthorized') return 'warning'
   if (entry?.error) return 'danger'
-  if (status >= 200 && status < 400) return 'success'
+  if (status >= 300 && status < 400) return 'info'
+  if (status >= 200 && status < 300) return 'success'
   return outcome === 'ok' ? 'success' : 'neutral'
 }
 
@@ -189,8 +190,8 @@ export function methodClass(method, prefix = 'logs-method') {
 
 export function latencyClass(ms, prefix = 'logs-latency') {
   const n = Number(ms || 0)
-  if (n >= 2000) return `${prefix}--danger`
-  if (n >= 500) return `${prefix}--warn`
+  if (n >= 3000) return `${prefix}--danger`
+  if (n >= 1000) return `${prefix}--warn`
   return ''
 }
 

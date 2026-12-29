@@ -161,11 +161,30 @@
       :show-node="showAgentSelector && useNodePicker"
       :node="detailAgentName"
       :total="filteredAccessEntries.length"
-      :active="accessFilter.statusClass === 'errors'"
+      :active="Boolean(accessFilter.statusClass)"
       :auto-refresh="autoRefresh"
       @pick-node="openNodePicker"
       @toggle-auto-refresh="emit('toggle-auto-refresh')"
     >
+      <span
+        v-if="accessEntries.length || accessFilter.statusClass"
+        class="logs-quick-status"
+        role="group"
+        :aria-label="t('logs.quickStatusAria')"
+        data-testid="access-quick-status"
+      >
+        <button
+          v-for="chip in quickStatusChips"
+          :key="chip.value"
+          type="button"
+          class="logs-quick-chip"
+          :data-tone="chip.tone"
+          :aria-pressed="accessFilter.statusClass === chip.value ? 'true' : 'false'"
+          :data-testid="`access-quick-status-${chip.value}`"
+          :title="accessFilter.statusClass === chip.value ? t('logs.clearStatusFilter') : t('logs.filterStatusRange', { range: chip.label })"
+          @click="selectAccessStatus(accessFilter.statusClass === chip.value ? '' : chip.value)"
+        >{{ chip.label }}</button>
+      </span>
       <button
         v-if="accessErrorCount || accessFilter.statusClass === 'errors'"
         type="button"
@@ -258,16 +277,28 @@
             </td>
             <td class="logs-target">
               <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)">
-                <span v-if="entry.method" class="logs-method">{{ entry.method }}</span>
-                {{ formatAccessTarget(entry) }}
+                <span
+                  v-if="entry.method"
+                  class="logs-method"
+                  :class="methodClass(entry.method)"
+                  data-testid="access-method-badge"
+                >{{ entry.method }}</span>{{ formatAccessTarget(entry) }}
               </div>
               <div v-if="entry.error" class="logs-target__err" :title="entry.error">{{ entry.error }}</div>
             </td>
             <td class="logs-result logs-mono" :data-tone="accessStatusTone(entry)">
-              {{ entry.status || entry.outcome || (entry.error ? t('common.failed') : '—') }}
+              <span
+                class="logs-status-pill logs-mono"
+                :data-tone="accessStatusTone(entry)"
+                data-testid="access-status-badge"
+              >{{ entry.status || entry.outcome || (entry.error ? t('common.failed') : '—') }}</span>
             </td>
-            <td class="logs-duration" :class="latencyClass(entry.duration_ms)">
-              {{ entry.duration_ms != null ? `${entry.duration_ms} ms` : '—' }}
+            <td class="logs-duration">
+              <span
+                class="logs-duration-val"
+                :class="latencyClass(entry.duration_ms)"
+                data-testid="access-duration-val"
+              >{{ entry.duration_ms != null ? `${entry.duration_ms} ms` : '—' }}</span>
             </td>
           </tr>
         </tbody>
@@ -333,6 +364,7 @@ import {
   logTimeLabel,
   latencyClass,
   logFilterChip,
+  methodClass,
   navigateToService,
   positiveIntString,
   resolveServiceHref,
@@ -552,6 +584,13 @@ const accessStatusPills = computed(() => [
   { key: '5xx', value: '5xx', label: '5xx' },
   { key: 'errors', value: 'errors', label: t('logs.statusErrorsOnly') }
 ])
+
+const quickStatusChips = [
+  { value: '2xx', label: '2xx', tone: 'success' },
+  { value: '3xx', label: '3xx', tone: 'info' },
+  { value: '4xx', label: '4xx', tone: 'warning' },
+  { value: '5xx', label: '5xx', tone: 'danger' },
+]
 
 const accessChips = computed(() => {
   const chips = []

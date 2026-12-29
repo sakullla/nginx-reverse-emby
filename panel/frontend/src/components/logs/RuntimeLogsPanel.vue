@@ -214,7 +214,11 @@
               {{ shortLogTime(entry.timestamp) }}
             </td>
             <td class="logs-result logs-mono" :data-tone="runtimeLevelTone(entry.level)">
-              {{ (entry.level || 'info').toUpperCase() }}
+              <span
+                class="logs-status-pill logs-mono"
+                :data-tone="runtimeLevelTone(entry.level)"
+                data-testid="runtime-level-badge"
+              >{{ (entry.level || 'info').toUpperCase() }}</span>
             </td>
             <td class="logs-mono logs-source-cell logs-ellipsis" :title="entry.source || ''">
               {{ entry.source || '—' }}

@@ -61,6 +61,12 @@
     <div :id="`tab-panel-${activeTab}`" class="agent-detail__panel" role="tabpanel" :aria-label="activeTabLabel">
       <AgentDetailOverviewTab
         v-if="activeTab === 'overview'"
+        :agent="agent"
+        :version="runningPackageVersion"
+        :package-status="runningPackageStatus || ''"
+        :sync-tone="syncStatusTone"
+        :sync-label="syncStatusLabel"
+        :last-seen-text="lastSeenText"
         :metrics="agentMetricsData"
         :metrics-error="metricsLoadError"
         :metrics-retrying="metricsRetrying"

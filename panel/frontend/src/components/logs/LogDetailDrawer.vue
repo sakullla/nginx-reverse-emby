@@ -45,19 +45,19 @@
       <div class="log-detail">
         <div class="log-detail__headline">
           <template v-if="kind === 'access'">
-            <strong :data-tone="accessStatusTone(entry)">
+            <strong class="log-detail__pill" :data-tone="accessStatusTone(entry)">
               {{ entry.status || entry.outcome || (errorText ? t('common.failed') : '—') }}
             </strong>
-            <span v-if="entry.method">{{ entry.method }}</span>
-            <span v-if="entry.protocol">{{ entry.protocol.toUpperCase() }}</span>
-            <span v-if="entry.duration_ms != null" class="log-detail__duration">{{ entry.duration_ms }} ms</span>
+            <span v-if="entry.method" class="log-detail__method" :class="methodClass(entry.method, 'log-detail__method')">{{ entry.method }}</span>
+            <span v-if="entry.protocol" class="log-detail__proto">{{ entry.protocol.toUpperCase() }}</span>
+            <span v-if="entry.duration_ms != null" class="log-detail__duration" :class="latencyClass(entry.duration_ms, 'log-detail__latency')">{{ entry.duration_ms }} ms</span>
           </template>
           <template v-else-if="kind === 'runtime'">
-            <strong :data-tone="runtimeLevelTone(entry.level)">{{ (entry.level || 'info').toUpperCase() }}</strong>
-            <span v-if="entry.source">{{ entry.source }}</span>
+            <strong class="log-detail__pill" :data-tone="runtimeLevelTone(entry.level)">{{ (entry.level || 'info').toUpperCase() }}</strong>
+            <span v-if="entry.source" class="log-detail__proto">{{ entry.source }}</span>
           </template>
           <template v-else>
-            <strong :data-tone="auditResultTone(entry.result)">{{ formatAuditResultLabel(entry.result, t) }}</strong>
+            <strong class="log-detail__pill" :data-tone="auditResultTone(entry.result)">{{ formatAuditResultLabel(entry.result, t) }}</strong>
             <span v-if="entry.action">{{ entry.action }}</span>
           </template>
         </div>
@@ -150,6 +150,8 @@ import {
   formatLogTime,
   getEntryServiceId,
   isLegacyRuleAuditTarget,
+  latencyClass,
+  methodClass,
   navigateToService,
   resolveAuditServiceId,
   resolveServiceHref,
@@ -462,17 +464,59 @@ onBeforeUnmount(() => {
 .log-detail__headline {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 
+.log-detail__pill,
+.log-detail__method,
+.log-detail__proto {
+  display: inline-flex;
+  align-items: center;
+  height: 1.375rem;
+  padding: 0 0.5rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+
+.log-detail__method {
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+}
+.log-detail__method--get { border-color: var(--color-info-border); background: var(--color-info-soft); color: var(--color-info-text); }
+.log-detail__method--post { border-color: var(--color-success-border); background: var(--color-success-soft); color: var(--color-success-text); }
+.log-detail__method--put { border-color: var(--color-warning-border); background: var(--color-warning-soft); color: var(--color-warning-text); }
+.log-detail__method--delete { border-color: var(--color-danger-border); background: var(--color-danger-soft); color: var(--color-danger-text); }
+
+.log-detail__proto {
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+
+.log-detail__pill[data-tone="success"] { border-color: var(--color-success-border); background: var(--color-success-soft); color: var(--color-success-text); }
+.log-detail__pill[data-tone="info"],
+.log-detail__pill[data-tone="primary"] { border-color: var(--color-info-border); background: var(--color-info-soft); color: var(--color-info-text); }
+.log-detail__pill[data-tone="warning"] { border-color: var(--color-warning-border); background: var(--color-warning-soft); color: var(--color-warning-text); }
+.log-detail__pill[data-tone="danger"] { border-color: var(--color-danger-border); background: var(--color-danger-soft); color: var(--color-danger-text); }
+
 .log-detail__duration {
   margin-left: auto;
   color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
+
+.log-detail__latency--warn { color: var(--color-warning-text); font-weight: var(--font-semibold); }
+.log-detail__latency--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
 
 .log-detail__message,
 .log-detail__json {

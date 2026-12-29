@@ -133,12 +133,13 @@ async function mountPage() {
 }
 
 describe('PluginRepositoriesPage', () => {
-  it('renders the shared page header with a back link and Nova BEM primary action', async () => {
+  it('renders the unified PluginCenterChrome segmented header and Nova BEM primary action', async () => {
     await mountPage()
     expect(wrapper.find('h1').text()).toBe('插件仓库')
     const goMarket = wrapper.get('[data-test="repositories-go-marketplace"]')
     expect(goMarket.attributes('href')).toBe('/plugins/marketplace')
-    expect(goMarket.attributes('aria-label')).toBe('返回插件市场')
+    expect(wrapper.get('[data-testid="plugin-center-tab-installed"]').attributes('href')).toBe('/plugins')
+    expect(wrapper.get('[data-testid="plugin-center-tab-repositories"]').attributes('aria-current')).toBe('page')
     expect(wrapper.find('[data-testid="filter-toolbar"]').exists()).toBe(true)
     expect(buttonByText('新增仓库源').classes()).toContain('btn--primary')
     expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)

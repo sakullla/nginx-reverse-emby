@@ -1,6 +1,16 @@
 <template>
-  <div class="agent-overview" data-testid="detail-tab-overview">
-    <SectionCard :title="t('agents.detail.overview.resourcesTitle')" heading-tag="h2" data-testid="detail-zone-overview">
+  <div
+    class="agent-overview"
+    :class="{ 'agent-overview--no-traffic': !traffic.enabled }"
+    data-testid="detail-tab-overview"
+  >
+    <!-- Card 1: Real-time Resource Monitoring & Live Network Speeds -->
+    <SectionCard
+      class="agent-overview__card agent-overview__card--resources"
+      :title="t('agents.detail.overview.resourcesTitle')"
+      heading-tag="h2"
+      data-testid="detail-zone-overview"
+    >
       <template #actions>
         <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-open-system" @click="$emit('open-tab', 'system')">
           {{ t('agents.detail.overview.viewSystem') }}
@@ -19,6 +29,7 @@
           @retry="$emit('retry-metrics')"
         />
         <div v-else-if="showOfflinePanel" class="agent-overview__span agent-overview__offline" data-testid="detail-offline">
+          <span class="i-ph-plugs" aria-hidden="true"></span>
           <span data-testid="detail-offline-title">{{ offlineTitle }}</span>
         </div>
         <template v-else>
@@ -46,11 +57,28 @@
             :tone="barTone(metrics.disk_usage_percent)"
             display-mode="bar"
           />
+          <div v-if="hasNetworkRates" class="agent-overview__network-strip" data-testid="detail-metric-network">
+            <span class="agent-overview__network-label">
+              <span class="i-ph-arrows-down-up" aria-hidden="true"></span>
+              {{ t('agents.detail.overview.networkRate') }}
+            </span>
+            <span class="agent-overview__network-rates">
+              <span class="agent-overview__rate">↓ {{ rate(networkMetrics.rx_bytes_per_second) }}</span>
+              <span class="agent-overview__rate">↑ {{ rate(networkMetrics.tx_bytes_per_second) }}</span>
+            </span>
+          </div>
         </template>
       </div>
     </SectionCard>
 
-    <SectionCard v-if="traffic.enabled" :title="t('agents.detail.zones.traffic')" heading-tag="h2" data-testid="detail-zone-traffic">
+    <!-- Card 2: Traffic & Quota -->
+    <SectionCard
+      v-if="traffic.enabled"
+      class="agent-overview__card agent-overview__card--traffic"
+      :title="t('agents.detail.zones.traffic')"
+      heading-tag="h2"
+      data-testid="detail-zone-traffic"
+    >
       <template #actions>
         <BaseBadge v-if="traffic.healthBadge.tone === 'danger'" data-testid="traffic-health-badge" :tone="traffic.healthBadge.tone" size="sm">{{ traffic.healthBadge.label }}</BaseBadge>
         <span v-else-if="!traffic.summaryFailed" class="visually-hidden" data-testid="traffic-health-badge">{{ traffic.healthBadge.label }}</span>
@@ -59,7 +87,7 @@
           <span class="i-ph-arrow-right" aria-hidden="true"></span>
         </BaseButton>
       </template>
-      <div data-testid="detail-traffic-health">
+      <div class="agent-overview__traffic-body" data-testid="detail-traffic-health">
         <ErrorState
           v-if="traffic.summaryFailed"
           compact
@@ -69,16 +97,41 @@
           :retrying="traffic.summaryRetrying"
           @retry="traffic.retrySummary"
         />
-        <TrafficSummaryCards
-          v-else
-          :summary="traffic.summary"
-          :network-metrics="networkMetrics"
-          :loading="traffic.summaryLoading"
-        />
+        <template v-else>
+          <TrafficSummaryCards
+            :summary="traffic.summary"
+            :network-metrics="networkMetrics"
+            :loading="traffic.summaryLoading"
+          />
+          <div v-if="quotaProgress && !traffic.summaryLoading" class="agent-overview__quota-bar" data-testid="detail-overview-quota-bar">
+            <div class="agent-overview__quota-meta">
+              <span>{{ t('agents.detail.overview.quotaUsed', { pct: quotaProgress.pctLabel }) }}</span>
+              <button
+                type="button"
+                class="agent-overview__inline-action"
+                data-testid="detail-overview-calibrate"
+                @click="$emit('open-tab', 'traffic')"
+              >{{ t('agents.detail.overview.calibrateCta') }}</button>
+            </div>
+            <div class="agent-overview__quota-track" aria-hidden="true">
+              <span
+                class="agent-overview__quota-fill"
+                :class="`agent-overview__quota-fill--${quotaProgress.tone}`"
+                :style="{ width: `${quotaProgress.width}%` }"
+              />
+            </div>
+          </div>
+        </template>
       </div>
     </SectionCard>
 
-    <SectionCard :title="t('agents.detail.overview.relatedTitle')" heading-tag="h2" data-testid="detail-related-counts">
+    <!-- Card 3: Related Resources -->
+    <SectionCard
+      class="agent-overview__card agent-overview__card--related"
+      :title="t('agents.detail.overview.relatedTitle')"
+      heading-tag="h2"
+      data-testid="detail-related-counts"
+    >
       <template #actions>
         <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-open-related" @click="$emit('open-tab', 'related')">
           {{ t('agents.detail.overview.viewRelated') }}
@@ -95,15 +148,64 @@
           :data-testid="`detail-count-${item.key}`"
           @click="$emit('open-related', item.anchor)"
         >
-          <span class="agent-overview__count-label">
-            {{ item.label }}
+          <span class="agent-overview__count-head">
+            <span class="agent-overview__count-icon" aria-hidden="true">
+              <span :class="item.icon"></span>
+            </span>
+            <span class="agent-overview__count-label">{{ item.label }}</span>
             <span class="i-ph-caret-right agent-overview__count-arrow" aria-hidden="true"></span>
           </span>
           <span class="agent-overview__count-value">
             {{ item.value }}<span v-if="item.hint" class="visually-hidden"> {{ item.hint }}</span>
           </span>
+          <span v-if="item.hint" class="agent-overview__count-sub" aria-hidden="true">{{ item.hint }}</span>
         </button>
       </div>
+    </SectionCard>
+
+    <!-- Card 4: Sync & System Status -->
+    <SectionCard
+      class="agent-overview__card agent-overview__card--system"
+      :title="t('agents.detail.overview.systemTitle')"
+      heading-tag="h2"
+      data-testid="detail-zone-system"
+    >
+      <template #actions>
+        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-system-link" @click="$emit('open-tab', 'system')">
+          {{ t('agents.detail.overview.viewSystem') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
+      <dl class="agent-overview__sys-grid">
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.sync.status') }}</dt>
+          <dd>
+            <StatusPill :status="syncPillStatus" :label="syncLabel || '—'" size="sm" />
+          </dd>
+        </div>
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.version') }}</dt>
+          <dd class="agent-overview__mono">{{ version || '—' }}</dd>
+        </div>
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.packageStatus') }}</dt>
+          <dd>{{ packageStatusLabel }}</dd>
+        </div>
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.lastSeen') }}</dt>
+          <dd>{{ lastSeenText || '—' }}</dd>
+        </div>
+        <div v-if="platformDisplay" class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.platform') }}</dt>
+          <dd class="agent-overview__mono">{{ platformDisplay }}</dd>
+        </div>
+        <div v-if="agentTags.length" class="agent-overview__sys-item agent-overview__sys-item--wide">
+          <dt>{{ t('agents.edit.tagsLabel') }}</dt>
+          <dd class="agent-overview__tags">
+            <span v-for="tag in agentTags" :key="tag" class="agent-overview__tag">{{ tag }}</span>
+          </dd>
+        </div>
+      </dl>
     </SectionCard>
   </div>
 </template>
@@ -116,10 +218,18 @@ import BaseBadge from '../../base/BaseBadge.vue'
 import BaseButton from '../../base/BaseButton.vue'
 import ErrorState from '../../base/ErrorState.vue'
 import SectionCard from '../../base/SectionCard.vue'
+import StatusPill from '../../base/StatusPill.vue'
 import TrafficSummaryCards from '../../traffic/TrafficSummaryCards.vue'
-import { barTone, bytesPair, cpuUsage } from '../../../utils/agentMetrics.js'
+import { barTone, bytesPair, clamp, cpuUsage, rate } from '../../../utils/agentMetrics.js'
+import { agentTrafficBytes, formatPercentage, usagePercent } from '../../../utils/trafficStats.js'
 
 const props = defineProps({
+  agent: { type: Object, default: null },
+  version: { type: String, default: '' },
+  packageStatus: { type: String, default: '' },
+  syncTone: { type: String, default: 'neutral' },
+  syncLabel: { type: String, default: '—' },
+  lastSeenText: { type: String, default: '' },
   metrics: { type: Object, default: () => ({}) },
   metricsError: { type: Boolean, default: false },
   metricsRetrying: { type: Boolean, default: false },
@@ -137,10 +247,58 @@ defineEmits(['retry-metrics', 'open-tab', 'open-related'])
 const { t } = useI18n()
 
 const networkMetrics = computed(() => props.metrics?.network || null)
+const hasNetworkRates = computed(() => {
+  const net = networkMetrics.value
+  return Boolean(net && (net.rx_bytes_per_second != null || net.tx_bytes_per_second != null))
+})
+
+const quotaProgress = computed(() => {
+  const summary = props.traffic?.summary
+  const quota = Number(summary?.monthly_quota_bytes) || 0
+  if (!quota) return null
+  const used = agentTrafficBytes(summary)
+  const pct = usagePercent(used, quota)
+  if (pct == null) return null
+  const tone = props.traffic?.healthBadge?.tone === 'danger' || pct >= 95
+    ? 'danger'
+    : (pct >= 80 ? 'warning' : 'success')
+  return {
+    width: clamp(pct),
+    pctLabel: formatPercentage(pct),
+    tone,
+  }
+})
+
+const syncPillStatus = computed(() => {
+  if (props.syncTone === 'success') return 'active'
+  if (props.syncTone === 'danger') return 'failed'
+  if (props.syncTone === 'warning') return 'pending'
+  return 'neutral'
+})
+
+const packageStatusLabel = computed(() => {
+  const map = {
+    aligned: 'agents.detail.system.packageAligned',
+    pending: 'agents.detail.system.packagePending',
+    locked: 'agents.detail.system.packageLocked',
+    unavailable: 'agents.detail.system.packageUnavailable',
+  }
+  const key = map[props.packageStatus]
+  return key ? t(key) : '—'
+})
+
+const platformDisplay = computed(() => {
+  const platform = String(props.agent?.runtime_package_platform || props.agent?.platform || '').trim()
+  const arch = String(props.agent?.runtime_package_arch || '').trim()
+  return [platform, arch].filter(Boolean).join(' / ')
+})
+
+const agentTags = computed(() => (Array.isArray(props.agent?.tags) ? props.agent.tags.filter(Boolean) : []))
 
 const relatedCounts = computed(() => [
   {
     key: 'services',
+    icon: 'i-ph-stack',
     anchor: 'detail-related-services',
     value: props.webCount + props.portCount,
     label: t('agents.detail.overview.services'),
@@ -148,6 +306,7 @@ const relatedCounts = computed(() => [
   },
   {
     key: 'certificates',
+    icon: 'i-ph-certificate',
     anchor: 'detail-related-certificates',
     value: props.certificateCount,
     label: t('agents.detail.overview.certificates'),
@@ -155,6 +314,7 @@ const relatedCounts = computed(() => [
   },
   {
     key: 'listeners',
+    icon: 'i-ph-broadcast',
     anchor: 'detail-related-listeners',
     value: props.listenerCount,
     label: t('agents.detail.overview.listeners'),
@@ -166,91 +326,313 @@ const relatedCounts = computed(() => [
 <style scoped>
 .agent-overview {
   display: grid;
-  gap: var(--space-6);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  align-items: stretch;
   container-type: inline-size;
 }
 
+.agent-overview--no-traffic .agent-overview__card--resources {
+  grid-column: 1 / -1;
+}
+
+.agent-overview__card {
+  height: 100%;
+  align-content: start;
+}
+
 .agent-overview :deep(.section-block__header) { align-items: center; }
-/* The arrow ends in line with the content edge. */
-.agent-overview__link { margin-right: calc(-1 * var(--space-2-5)); color: var(--color-text-secondary); }
-.agent-overview__resources,
-.agent-overview__counts {
+.agent-overview__link { margin-right: calc(-1 * var(--space-2)); color: var(--color-text-secondary); }
+
+/* Resources card */
+.agent-overview__resources {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4) clamp(1.5rem, 3vw, 2rem);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3-5);
   margin: 0;
 }
+
+.agent-overview--no-traffic .agent-overview__resources {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .agent-overview__span { grid-column: 1 / -1; }
+
 .agent-overview__offline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
+
+.agent-overview__network-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-overview__network-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-tertiary);
+}
+
+.agent-overview__network-rates {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--font-mono);
+  color: var(--color-text-primary);
+  font-weight: var(--font-medium);
+}
+
+/* Traffic card */
+.agent-overview__traffic-body {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.agent-overview__quota-bar {
+  display: grid;
+  gap: var(--space-1-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.agent-overview__quota-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-overview__inline-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.agent-overview__inline-action:hover { text-decoration: underline; }
+.agent-overview__inline-action:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-xs); }
+
+.agent-overview__quota-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-active);
+  overflow: hidden;
+}
+
+.agent-overview__quota-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width var(--duration-normal) var(--ease-default);
+}
+
+.agent-overview__quota-fill--success { background: var(--color-success-solid); }
+.agent-overview__quota-fill--warning { background: var(--color-warning-solid); }
+.agent-overview__quota-fill--danger { background: var(--color-danger-solid); }
+
+/* Related resources card */
+.agent-overview__counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
 .agent-overview__count {
   display: grid;
-  gap: var(--space-1);
+  align-content: start;
+  gap: var(--space-1-5);
   min-width: 0;
-  padding: var(--space-2);
-  margin: calc(-1 * var(--space-2));
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
+
 .agent-overview__count:hover {
-  background: var(--color-bg-subtle);
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
 }
+
 .agent-overview__count:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
-.agent-overview__count-label {
+
+.agent-overview__count-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.agent-overview__count-icon {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  flex-shrink: 0;
+}
+
+.agent-overview__count-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   transition: color var(--duration-fast) var(--ease-default);
 }
+
 .agent-overview__count-arrow {
   width: 0.75rem;
   height: 0.75rem;
   opacity: 0.45;
+  flex-shrink: 0;
   transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
 }
+
 .agent-overview__count:hover .agent-overview__count-label,
 .agent-overview__count:focus-visible .agent-overview__count-label {
   color: var(--color-primary);
 }
+
 .agent-overview__count:hover .agent-overview__count-arrow,
 .agent-overview__count:focus-visible .agent-overview__count-arrow {
   opacity: 1;
   transform: translateX(2px);
 }
+
 .agent-overview__count-value {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-xl);
+  font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.agent-overview__count-sub {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* System & Sync card */
+.agent-overview__sys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3-5) var(--space-4);
+  margin: 0;
+}
+
+.agent-overview__sys-item {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  align-content: start;
+}
+
+.agent-overview__sys-item--wide {
+  grid-column: 1 / -1;
+}
+
+.agent-overview__sys-item dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.agent-overview__sys-item dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  overflow-wrap: anywhere;
+}
+
+.agent-overview__mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.agent-overview__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.agent-overview__tag {
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-normal);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .agent-overview__count,
   .agent-overview__count-label,
-  .agent-overview__count-arrow {
+  .agent-overview__count-arrow,
+  .agent-overview__quota-fill {
     transition: none;
   }
 }
 
-@container (max-width: 46rem) {
-  .agent-overview__resources { grid-template-columns: minmax(0, 1fr); }
-  .agent-overview__counts { gap: var(--space-3); }
-  .agent-overview__count {
-    padding: var(--space-1-5);
-    margin: calc(-1 * var(--space-1-5));
+@container (max-width: 52rem) {
+  .agent-overview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .agent-overview--no-traffic .agent-overview__resources {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 30rem) {
+  .agent-overview__counts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-overview__sys-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

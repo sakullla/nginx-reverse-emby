@@ -1,5 +1,11 @@
 export default {
   plugins: {
+    center: {
+      switcherAria: 'Plugin Center views',
+      installedTab: 'Installed',
+      marketplaceTab: 'Marketplace',
+      repositoriesTab: 'Repositories',
+    },
     common: {
       refresh: 'Refresh',
       refreshing: 'Refreshing…',

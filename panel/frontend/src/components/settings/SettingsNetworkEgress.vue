@@ -1,9 +1,8 @@
 <template>
   <div class="settings-egress">
-    <PageHeader
+    <NetworkCenterChrome
+      domain="egress"
       :title="t('infra.egress.title')"
-      compact
-      inline-actions
       class="settings-egress__header"
     >
       <template #actions>
@@ -12,7 +11,7 @@
           {{ t('infra.egress.createBtn') }}
         </BaseButton>
       </template>
-    </PageHeader>
+    </NetworkCenterChrome>
 
     <SkeletonList
       v-if="isLoading && !profiles.length"
@@ -92,7 +91,10 @@
           @open="startEdit(profile)"
         >
           <template #meta>
-            <span class="egress-list__address" :class="{ 'egress-list__address--proxy': address }">{{ address || typeLabel(profile.type) }}</span>
+            <div class="egress-list__route">
+              <span class="egress-list__type-badge">{{ typeLabel(profile.type) }}</span>
+              <span v-if="address" class="egress-list__address egress-list__address--proxy">{{ address }}</span>
+            </div>
             <div
               v-if="openServices === profile.id"
               class="settings-egress__services"
@@ -188,7 +190,7 @@ import FilterToolbar from '../base/FilterToolbar.vue'
 import ResourceList from '../base/ResourceList.vue'
 import ResourceRow from '../base/ResourceRow.vue'
 import ErrorState from '../base/ErrorState.vue'
-import PageHeader from '../base/PageHeader.vue'
+import NetworkCenterChrome from '../relay/NetworkCenterChrome.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import StatusPill from '../base/StatusPill.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
@@ -423,8 +425,31 @@ function confirmDelete() {
 .settings-egress__hide:hover { color: var(--color-primary); }
 .settings-egress__hide:focus-visible { outline: none; border-radius: var(--radius-xs); box-shadow: var(--shadow-focus); }
 
-.egress-list__address {
+.egress-list__route {
   grid-area: address;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.egress-list__type-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.egress-list__address {
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-sm);

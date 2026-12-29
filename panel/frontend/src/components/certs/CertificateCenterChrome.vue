@@ -1,16 +1,27 @@
 <template>
   <PageHeader class="cert-center" :title="title" compact inline-actions>
-    <template #actions>
-      <BaseButton
-        variant="ghost"
-        size="sm"
-        :to="other.path"
-        class="cert-center__switch"
-        data-testid="cert-center-switch"
+    <template #meta>
+      <nav
+        class="cert-center__switcher"
+        :aria-label="t('infra.certCenter.switcherAria')"
+        data-testid="cert-center-switcher"
       >
-        <span>{{ other.label }}</span>
-        <span class="i-ph-arrow-right" aria-hidden="true"></span>
-      </BaseButton>
+        <router-link
+          v-for="tab in tabs"
+          :key="tab.id"
+          :to="tab.path"
+          class="cert-center__tab"
+          :class="{ 'cert-center__tab--active': tab.id === domain }"
+          :aria-current="tab.id === domain ? 'page' : undefined"
+          :data-testid="tab.id === domain ? `cert-center-tab-${tab.id}` : 'cert-center-switch'"
+          :data-tab="tab.id"
+        >
+          <span :class="tab.icon" aria-hidden="true"></span>
+          <span>{{ tab.label }}</span>
+        </router-link>
+      </nav>
+    </template>
+    <template v-if="$slots.actions" #actions>
       <slot name="actions" />
     </template>
   </PageHeader>
@@ -18,14 +29,13 @@
 
 <script setup>
 import { computed } from 'vue'
-import BaseButton from '../base/BaseButton.vue'
 import PageHeader from '../base/PageHeader.vue'
 import { useI18n } from '../../i18n'
 
-// Header shared by the public certificates and internal PKI pages.
-// Keeps a single lightweight switch link to the sibling page without
-// introducing a second "More" menu above the list toolbar.
-const props = defineProps({
+// Unified segmented header shared by Public Certificates and Internal PKI.
+// Provides direct one-click switching between both views without duplicating
+// toolbar "More" menus.
+defineProps({
   domain: {
     type: String,
     required: true,
@@ -35,18 +45,55 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
-const other = computed(() => (props.domain === 'public'
-  ? { path: '/pki', label: t('infra.certCenter.internalTab') }
-  : { path: '/certs', label: t('infra.certCenter.publicTab') }))
+
+const tabs = computed(() => [
+  { id: 'public', path: '/certs', icon: 'i-ph-certificate', label: t('infra.certCenter.publicTab') },
+  { id: 'internal', path: '/pki', icon: 'i-ph-shield-check', label: t('infra.certCenter.internalTab') },
+])
 </script>
 
 <style scoped>
-.cert-center__switch {
-  color: var(--color-text-secondary);
-  white-space: nowrap;
+.cert-center__switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  max-width: 100%;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-segment-bg, var(--color-bg-sunken));
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.cert-center__switch:hover {
+.cert-center__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: calc(var(--control-height-sm) - 4px);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.cert-center__tab:hover {
   color: var(--color-text-primary);
+}
+
+.cert-center__tab--active {
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 0 0 1px var(--color-segment-active-border, var(--color-border-default));
+}
+
+.cert-center__tab:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -1px;
 }
 </style>

@@ -1,9 +1,8 @@
 <template>
   <div class="relay-page" :class="{ 'relay-page--bulk-active': bulkBarVisible }">
-    <PageHeader
+    <NetworkCenterChrome
+      domain="relays"
       :title="t('infra.relay.title')"
-      compact
-      inline-actions
     >
       <template #actions>
         <ResourceListActions
@@ -14,7 +13,7 @@
           @create="startCreate"
         />
       </template>
-    </PageHeader>
+    </NetworkCenterChrome>
 
     <OperationStatusList />
 
@@ -245,7 +244,7 @@ import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
-import PageHeader from '../components/base/PageHeader.vue'
+import NetworkCenterChrome from '../components/relay/NetworkCenterChrome.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import NodePickDialog from '../components/common/NodePickDialog.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'

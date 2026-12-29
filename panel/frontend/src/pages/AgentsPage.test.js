@@ -13,6 +13,9 @@ let agentsData
 let agentsError
 let monitorData
 let monitorActive
+let monitorStreamLastOptions
+let trafficSummariesData
+let trafficSummariesCalls = []
 let routeQuery
 const routerPush = vi.fn()
 const routerReplace = vi.fn()
@@ -97,7 +100,22 @@ vi.mock('../hooks/useDebouncedRef', async () => {
 })
 
 vi.mock('../hooks/useAgentMonitorStream', () => ({
-  useAgentMonitorStream: () => ({ data: monitorData, active: monitorActive })
+  useAgentMonitorStream: (options = {}) => {
+    monitorStreamLastOptions = options
+    return { data: monitorData, active: monitorActive }
+  }
+}))
+
+vi.mock('../hooks/useTrafficSummaries', () => ({
+  useTrafficSummaries: (agentIds, options = {}) => {
+    const readIds = () => (typeof agentIds === 'function' ? agentIds() : unref(agentIds)) || []
+    trafficSummariesCalls.push({ getIds: readIds, options })
+    return {
+      summaries: computed(() => trafficSummariesData?.value || {}),
+      summaryFor: (id) => trafficSummariesData?.value?.[String(id)] || null,
+      isLoading: ref(false)
+    }
+  }
 }))
 
 // Real filter hook so URL/query integration stays covered here.
@@ -162,6 +180,8 @@ describe('AgentsPage header, join and states', () => {
     agentsError = ref(false)
     monitorData = ref([])
     monitorActive = ref(false)
+    trafficSummariesData = ref({})
+    trafficSummariesCalls = []
     createPkiEnrollmentToken.mockReset()
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   })
@@ -306,6 +326,8 @@ describe('AgentsPage list UX', () => {
     agentsError = ref(false)
     monitorData = ref([])
     monitorActive = ref(false)
+    trafficSummariesData = ref({})
+    trafficSummariesCalls = []
     createPkiEnrollmentToken.mockReset()
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   })
@@ -533,6 +555,8 @@ describe('AgentsPage edit modal validation and dirty guard', () => {
     agentsError = ref(false)
     monitorData = ref([])
     monitorActive = ref(false)
+    trafficSummariesData = ref({})
+    trafficSummariesCalls = []
     createPkiEnrollmentToken.mockReset()
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   })
@@ -657,6 +681,8 @@ describe('AgentsPage bulk actions', () => {
     agentsError = ref(false)
     monitorData = ref([])
     monitorActive = ref(false)
+    trafficSummariesData = ref({})
+    trafficSummariesCalls = []
     agentsData = ref([
       {
         id: 'local',
@@ -774,6 +800,8 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     agentsError = ref(false)
     monitorData = ref([])
     monitorActive = ref(false)
+    trafficSummariesData = ref({})
+    trafficSummariesCalls = []
     agentsData = ref([
       {
         id: 'local',
@@ -964,6 +992,76 @@ describe('AgentTable rows', () => {
     expect(address.attributes('title')).toBe('*.dmit.sakullla.cyou, sub.sakullla.cyou')
     expect(mountTable({ ddns_domain: 'edge.example.com' }).get('.agent-table__address').text()).toBe('edge.example.com')
   })
+
+  it('wires monitor stream and page-scoped traffic summaries into list view and renders resource bars & quota', async () => {
+    localStorage.clear()
+    routeQuery = { view: 'list' }
+    agentsData = ref([
+      {
+        id: 'edge-1',
+        name: 'Edge HK',
+        status: 'online',
+        version: '1.4.0',
+        tags: ['edge', 'hk', 'media'],
+        services_count: { web: 4, port: 1 },
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-2',
+        name: 'Edge Idle',
+        status: 'online',
+        last_seen_at: new Date().toISOString()
+      }
+    ])
+    monitorData = ref([
+      {
+        id: 'edge-1',
+        status: 'online',
+        metrics: {
+          cpu_usage_percent: 42.3,
+          cpu_used_cores: 1.7,
+          cpu_total_cores: 4,
+          memory_usage_percent: 76.2,
+          memory_used_bytes: 3 * 1024 ** 3,
+          memory_total_bytes: 4 * 1024 ** 3,
+          disk_usage_percent: 91.4,
+          disk_used_bytes: 91 * 1024 ** 3,
+          disk_total_bytes: 100 * 1024 ** 3
+        }
+      }
+    ])
+    monitorActive = ref(true)
+    trafficSummariesData = ref({
+      'edge-1': {
+        rx_bytes: 150 * 1024 ** 3,
+        tx_bytes: 100 * 1024 ** 3,
+        total_bytes: 250 * 1024 ** 3,
+        monthly_quota_bytes: 500 * 1024 ** 3
+      }
+    })
+    trafficSummariesCalls = []
+
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { OperationStatusList: true, AgentFilterBar: true, BaseModal: BaseModalStub } }
+    })
+    await flushPromises()
+
+    expect(unref(monitorStreamLastOptions?.enabled)).toBe(true)
+    expect(trafficSummariesCalls.at(-1).getIds()).toEqual(['edge-1', 'edge-2'])
+
+    const row1 = wrapper.get('[data-testid="agent-row-edge-1"]')
+    expect(row1.get('[data-testid="agent-table-version"]').text()).toBe('v1.4.0')
+    expect(row1.get('[data-testid="agent-table-meter-cpu"]').text()).toContain('42%')
+    expect(row1.get('[data-testid="agent-table-meter-mem"]').text()).toContain('76%')
+    expect(row1.get('[data-testid="agent-table-meter-disk"]').text()).toContain('91%')
+    expect(row1.get('[data-testid="agent-table-traffic"]').text()).toContain('250')
+    expect(row1.get('[data-testid="agent-table-traffic"]').text()).toContain('500')
+
+    // Second node has no metrics or traffic summary yet -> graceful fallback
+    const row2 = wrapper.get('[data-testid="agent-row-edge-2"]')
+    expect(row2.get('[data-testid="agent-table-resources-empty"]').text()).toBe('等待上报')
+    expect(row2.get('[data-testid="agent-table-traffic"]').text()).toBe('—')
+  })
 })
 
 describe('AgentsPage en-US zero-leak', () => {
@@ -976,6 +1074,8 @@ describe('AgentsPage en-US zero-leak', () => {
     agentsError = ref(false)
     monitorData = ref([])
     monitorActive = ref(false)
+    trafficSummariesData = ref({})
+    trafficSummariesCalls = []
     agentsData = ref([
       {
         id: 'local',
