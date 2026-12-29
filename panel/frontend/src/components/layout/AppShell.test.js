@@ -4,6 +4,8 @@ import { defineComponent, h, nextTick, reactive } from 'vue'
 import { parse } from '@vue/compiler-sfc'
 import AppShell from './AppShell.vue'
 import appShellSource from './AppShell.vue?raw'
+import AuthShell from './AuthShell.vue'
+import authShellSource from './AuthShell.vue?raw'
 import { ThemeProvider } from '../../context/ThemeContext'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
@@ -209,5 +211,52 @@ describe('AppShell global OperationStatusList mounting', () => {
     await nextTick()
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(toggle.attributes('aria-label')).toBe('Switch to dark')
+  })
+})
+
+describe('AuthShell tools stacking and theme selector', () => {
+  it('elevates .auth-tools above .auth-card so ThemeSelector menu is never obscured by backdrop-filter stacking', async () => {
+    const css = parse(authShellSource).descriptor.styles.map((style) => style.content).join('\n')
+    const toolsRule = css.match(/\.auth-tools\s*\{([^}]*)\}/)
+    const cardRule = css.match(/\.auth-card\s*\{([^}]*)\}/)
+
+    expect(toolsRule?.[1]).toMatch(/position:\s*relative/)
+    expect(toolsRule?.[1]).toMatch(/z-index:\s*var\(--z-dropdown\)/)
+    expect(cardRule?.[1] || '').not.toMatch(/z-index:/)
+
+    localStorage.setItem('theme', 'light')
+    localStorage.setItem('theme_accent', 'blue')
+
+    for (const setup of [false, true]) {
+      wrapper = mount(defineComponent({
+        setup: () => () => h(ThemeProvider, null, {
+          default: () => h(AuthShell, { title: setup ? '初始化控制台' : '登录到 NRE', setup }, {
+            default: () => h('form', { 'data-testid': 'auth-form' }, 'form')
+          })
+        })
+      }), { attachTo: document.body })
+
+      const tools = wrapper.get('.auth-tools')
+      const trigger = tools.get('.theme-trigger')
+      await trigger.trigger('click')
+      await nextTick()
+
+      const menu = tools.get('.theme-menu')
+      expect(menu.findAll('[data-theme-option]').map((el) => el.attributes('data-theme-option'))).toEqual(['system', 'light', 'dark'])
+      expect(menu.findAll('[data-accent-option]').map((el) => el.attributes('data-accent-option'))).toEqual(['blue', 'violet', 'green', 'orange'])
+
+      await menu.get('[data-theme-option="dark"]').trigger('click')
+      await nextTick()
+      expect(document.documentElement.dataset.theme).toBe('dark')
+
+      await trigger.trigger('click')
+      await nextTick()
+      await tools.get('[data-accent-option="violet"]').trigger('click')
+      await nextTick()
+      expect(document.documentElement.dataset.accent).toBe('violet')
+
+      wrapper.unmount()
+      wrapper = null
+    }
   })
 })

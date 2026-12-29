@@ -162,6 +162,8 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 }
 
 .auth-tools {
+  position: relative;
+  z-index: var(--z-dropdown);
   display: flex;
   align-items: center;
   justify-content: flex-end;
