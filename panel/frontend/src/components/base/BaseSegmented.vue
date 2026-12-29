@@ -101,10 +101,10 @@ function handleKeydown(event) {
   display: inline-flex;
   align-items: stretch;
   gap: 2px;
-  padding: 2px;
-  border: 0;
+  padding: 3px;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-control);
-  background: var(--color-segment-bg, var(--color-bg-subtle));
+  background: var(--color-segment-bg, var(--color-bg-sunken));
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -154,7 +154,7 @@ function handleKeydown(event) {
   background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
+  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 0 0 1px var(--color-segment-active-border, var(--color-border-default));
 }
 
 .base-segmented__item:focus-visible {

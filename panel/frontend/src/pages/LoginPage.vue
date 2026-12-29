@@ -134,37 +134,48 @@ async function handleLogin() {
 <style scoped>
 .login-form {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-4);
 }
 
 .token-help {
-  margin-top: var(--space-3);
+  margin-top: var(--space-5);
+  padding-top: var(--space-3-5);
+  border-top: 1px solid var(--color-border-subtle);
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: 1.65;
   color: var(--color-text-secondary);
 }
 
 .token-help__toggle {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  min-height: 2.75rem;
-  margin-inline: auto;
+  justify-content: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  min-height: 2.25rem;
   padding: 0 var(--space-2);
   border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   font: inherit;
-  color: inherit;
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
   cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
 
-.token-help__toggle:hover,
+.token-help__toggle:hover {
+  color: var(--color-primary);
+  background: var(--color-bg-subtle);
+}
+
 .token-help__docs {
   color: var(--color-primary);
+  font-weight: var(--font-medium);
 }
 
 .token-help__toggle span {
-  transition: transform var(--duration-fast);
+  transition: transform var(--duration-fast) var(--ease-default);
 }
 
 .token-help__toggle[aria-expanded="true"] span {
@@ -174,20 +185,33 @@ async function handleLogin() {
 .token-help__panel {
   display: grid;
   justify-items: start;
-  gap: var(--space-2-5);
-  padding-block: var(--space-3-5);
-  border-top: 1px solid var(--color-border-subtle);
-  color: var(--color-text-muted);
+  gap: var(--space-2);
+  margin-top: var(--space-2-5);
+  padding: var(--space-3-5) var(--space-4);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.65;
 }
 
 .token-help__panel p { margin: 0; }
-.token-help__panel code { color: var(--color-text-primary); }
+.token-help__panel code {
+  padding: 0.0625rem 0.35rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+}
 
 .token-help__docs {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   min-height: var(--control-height-sm);
+  margin-top: var(--space-0-5);
   text-decoration: none;
 }
 

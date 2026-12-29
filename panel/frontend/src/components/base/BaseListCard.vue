@@ -83,18 +83,21 @@ function onKey(e) {
 </script>
 
 <style scoped>
-/* Selectable tile: the one place on a page that keeps a hairline edge. */
+/* Selectable layered tile card. Flattens inside modal/drawer overlays. */
 .base-list-card {
   position: relative;
   background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   padding: var(--space-4-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
   overflow: hidden;
-  box-shadow: var(--shadow-tile);
-  transition: box-shadow var(--duration-normal) var(--ease-default);
+  box-shadow: var(--shadow-surface);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default),
+              transform var(--duration-fast) var(--ease-default);
 }
 
 .base-list-card--clickable {
@@ -102,17 +105,20 @@ function onKey(e) {
 }
 
 .base-list-card--clickable:hover {
-  box-shadow: var(--shadow-tile-hover);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .base-list-card--clickable:focus-visible {
   outline: none;
+  border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
 }
 
 .base-list-card--disabled {
   background: var(--color-bg-subtle);
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+  border-color: var(--color-border-subtle);
+  box-shadow: none;
 }
 
 .base-list-card--disabled .base-list-card__title {
@@ -207,5 +213,16 @@ function onKey(e) {
     margin-left: auto;
     gap: 0;
   }
+}
+</style>
+
+<style>
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .base-list-card.base-list-card {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  padding-inline: 0;
 }
 </style>

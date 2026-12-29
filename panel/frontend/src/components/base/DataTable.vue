@@ -202,11 +202,15 @@ function onRowClick(row, event) {
 </script>
 
 <style scoped>
-/* Room for the row fill, which bleeds past both ends like ResourceRow. */
+/* Refined layered table card on canvas; flattens inside SectionCard and overlays. */
 .data-table {
-  margin-inline: -0.5rem;
-  padding-inline: 0.5rem;
+  --table-edge-pad: var(--space-4);
   overflow-x: auto;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
+  box-sizing: border-box;
 }
 
 .data-table__table {
@@ -219,8 +223,8 @@ function onRowClick(row, event) {
 .data-table__table th {
   height: 2.375rem;
   padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent;
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -236,9 +240,8 @@ function onRowClick(row, event) {
   vertical-align: middle;
 }
 
-/* First and last columns line up with the page title and actions. */
-.data-table__table :is(th, td):first-child { padding-left: 0; }
-.data-table__table :is(th, td):last-child { padding-right: 0; }
+.data-table__table :is(th, td):first-child { padding-left: var(--table-edge-pad); }
+.data-table__table :is(th, td):last-child { padding-right: var(--table-edge-pad); }
 
 .data-table--dense .data-table__table td {
   height: 2.25rem;
@@ -251,9 +254,10 @@ function onRowClick(row, event) {
 
 .data-table__table tbody tr:hover { --row-fill: var(--color-bg-subtle); }
 .data-table__table tbody .data-table__row--selected { --row-fill: var(--color-primary-50); }
-.data-table__table tbody td { background: var(--row-fill, transparent); }
-.data-table__table tbody td:first-child { box-shadow: -0.5rem 0 0 var(--row-fill, transparent); }
-.data-table__table tbody td:last-child { box-shadow: 0.5rem 0 0 var(--row-fill, transparent); }
+.data-table__table tbody td {
+  background: var(--row-fill, transparent);
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
 
 .data-table__row--clickable {
   cursor: pointer;
@@ -262,6 +266,7 @@ function onRowClick(row, event) {
 .data-table__th--end,
 .data-table__td--end {
   text-align: right !important;
+  font-variant-numeric: tabular-nums;
 }
 
 .data-table__th--center,
@@ -271,6 +276,7 @@ function onRowClick(row, event) {
 
 .data-table__td--mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
 }
 
@@ -368,9 +374,8 @@ function onRowClick(row, event) {
   .data-table--stack .data-table__table tbody tr {
     display: grid;
     gap: var(--space-1-5);
-    padding: var(--space-3) 0;
+    padding: var(--space-3) var(--table-edge-pad);
     background: var(--row-fill, transparent);
-    box-shadow: -0.5rem 0 0 var(--row-fill, transparent), 0.5rem 0 0 var(--row-fill, transparent);
   }
 
   .data-table--stack .data-table__table tbody tr + tr {
@@ -404,5 +409,20 @@ function onRowClick(row, event) {
     width: auto;
     justify-content: flex-end !important;
   }
+}
+</style>
+
+<style>
+:is(.section-block, [role="dialog"], [role="alertdialog"], .modal, .drawer) .data-table.data-table {
+  --table-edge-pad: 0px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:is(.section-block, [role="dialog"], [role="alertdialog"], .modal, .drawer) .data-table .data-table__table th {
+  background: transparent;
+  border-bottom-color: var(--color-border-subtle);
 }
 </style>

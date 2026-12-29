@@ -316,6 +316,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
@@ -439,6 +440,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);

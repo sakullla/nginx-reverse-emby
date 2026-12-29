@@ -112,8 +112,9 @@ defineExpose({ open: openMenu, close: closeMenu })
   min-height: var(--control-height-md);
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--text-sm);

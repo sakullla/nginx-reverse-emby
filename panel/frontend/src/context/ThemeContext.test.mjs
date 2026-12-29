@@ -262,77 +262,83 @@ const OPAQUE_BACKGROUNDS = [
 
 const EXPECTED = {
   light: {
-    '--color-bg-canvas': '#ffffff',
-    '--color-bg-sidebar': '#f3f4f7',
+    '--color-bg-canvas': '#f6f7f9',
+    '--color-bg-sidebar': '#f0f2f6',
     '--color-bg-surface': '#ffffff',
     '--color-bg-surface-raised': '#ffffff',
-    '--color-bg-sunken': '#eff1f5',
-    '--color-bg-subtle': '#f4f6f9',
-    '--color-bg-hover': '#eceff4',
-    '--color-bg-active': '#e4e8f0',
-    '--color-sidebar-text': '#3a4150',
-    '--color-sidebar-muted': '#586174',
-    '--color-sidebar-strong': '#11151d',
-    '--color-sidebar-hover': '#e9ecf2',
-    '--color-sidebar-active-bg': '#e5e9f1',
-    '--color-sidebar-active-text': '#11151d',
-    '--color-sidebar-border': '#e5e8ef',
+    '--color-bg-sunken': '#eaedf3',
+    '--color-bg-subtle': '#f1f3f7',
+    '--color-bg-hover': '#eceff5',
+    '--color-bg-active': '#e3e7f0',
+    '--color-sidebar-text': '#334155',
+    '--color-sidebar-muted': '#525f75',
+    '--color-sidebar-strong': '#0f172a',
+    '--color-sidebar-hover': '#e6eaf2',
+    '--color-sidebar-active-bg': '#ffffff',
+    '--color-sidebar-active-text': '#0f172a',
+    '--color-sidebar-border': '#e2e6ee',
     '--color-border-default': '#e2e6ee',
     '--color-border-subtle': '#edf0f5',
-    '--color-border-strong': '#c5ccd8',
-    '--color-text-primary': '#141821',
-    '--color-text-secondary': '#3b4252',
-    '--color-text-tertiary': '#525b6e',
-    '--color-text-muted': '#616b7f',
-    '--color-primary': '#3358d4',
-    '--color-primary-hover': '#2949b8'
+    '--color-border-strong': '#c2cad6',
+    '--color-text-primary': '#0f172a',
+    '--color-text-secondary': '#334155',
+    '--color-text-tertiary': '#475569',
+    '--color-text-muted': '#586377',
+    '--color-primary': '#434ce6',
+    '--color-primary-hover': '#373fc9'
   },
   dark: {
-    '--color-bg-canvas': '#12141a',
-    '--color-bg-sidebar': '#161820',
-    '--color-bg-surface': '#12141a',
-    '--color-bg-surface-raised': '#222631',
-    '--color-bg-sunken': '#0e1015',
-    '--color-bg-subtle': '#1a1d26',
-    '--color-bg-hover': '#262b37',
-    '--color-bg-active': '#2e3443',
-    '--color-sidebar-text': '#c7cedb',
-    '--color-sidebar-muted': '#949eb3',
-    '--color-sidebar-strong': '#f2f4f8',
-    '--color-sidebar-hover': '#212530',
-    '--color-sidebar-active-bg': '#262b37',
-    '--color-sidebar-active-text': '#f2f4f8',
+    '--color-bg-canvas': '#0b0d12',
+    '--color-bg-sidebar': '#0f1218',
+    '--color-bg-surface': '#141821',
+    '--color-bg-surface-raised': '#1b202c',
+    '--color-bg-sunken': '#080a0e',
+    '--color-bg-subtle': '#181d28',
+    '--color-bg-hover': '#202634',
+    '--color-bg-active': '#272f40',
+    '--color-sidebar-text': '#c8d0de',
+    '--color-sidebar-muted': '#939fb4',
+    '--color-sidebar-strong': '#f3f5f9',
+    '--color-sidebar-hover': '#171c26',
+    '--color-sidebar-active-bg': '#1d2331',
+    '--color-sidebar-active-text': '#f3f5f9',
     '--color-sidebar-border': 'rgba(226, 232, 245, 0.08)',
-    '--color-border-default': 'rgba(226, 232, 245, 0.12)',
-    '--color-border-subtle': 'rgba(226, 232, 245, 0.07)',
+    '--color-border-default': 'rgba(226, 232, 245, 0.09)',
+    '--color-border-subtle': 'rgba(226, 232, 245, 0.06)',
     '--color-border-strong': 'rgba(226, 232, 245, 0.22)',
-    '--color-text-primary': '#f2f4f8',
-    '--color-text-secondary': '#c8cfdc',
-    '--color-text-tertiary': '#a9b3c6',
-    '--color-text-muted': '#929db2',
-    '--color-primary': '#84a9ff',
-    '--color-primary-hover': '#a4c0ff'
+    '--color-text-primary': '#f3f5f9',
+    '--color-text-secondary': '#c8d0de',
+    '--color-text-tertiary': '#9ea8bc',
+    '--color-text-muted': '#8f9bb0',
+    '--color-primary': '#8b96ff',
+    '--color-primary-hover': '#a6afff'
   }
 }
 
 describe('design tokens (themes.css)', () => {
-  it.each(SCHEMES)('%s scheme uses the slate palette', (scheme) => {
+  it.each(SCHEMES)('%s scheme uses the v5 refined layered palette', (scheme) => {
     const map = tokens(scheme)
     for (const [token, value] of Object.entries(EXPECTED[scheme])) {
       expect(resolve(map, `var(${token})`).toLowerCase(), token).toBe(value)
     }
   })
 
-  it.each(SCHEMES)('%s content surfaces and the top bar share the canvas colour; only floating layers and tiles have an edge', (scheme) => {
+  it.each(SCHEMES)('%s content surfaces step above the page canvas with refined elevation', (scheme) => {
     const map = tokens(scheme)
     const canvas = rgbOf(map, '--color-bg-canvas')
-    for (const token of ['--color-bg-surface', '--color-bg-chrome', '--color-bg-panel', '--color-bg-atmosphere']) {
+    const surface = rgbOf(map, '--color-bg-surface')
+    expect(surface).not.toEqual(canvas)
+    expect(rgbOf(map, '--color-bg-sidebar')).not.toEqual(canvas)
+    for (const token of ['--color-bg-chrome', '--color-bg-atmosphere']) {
       expect(rgbOf(map, token), token).toEqual(canvas)
     }
-    expect(rgbOf(map, '--color-bg-sidebar')).not.toEqual(canvas)
-    expect(map['--shadow-surface']).toBe('0 0 0 0 transparent')
-    expect(map['--shadow-surface-hover']).toBe('0 0 0 0 transparent')
-    expect(map['--shadow-tile']).toBe('0 0 0 1px var(--color-border-default)')
+    expect(rgbOf(map, '--color-bg-panel')).toEqual(surface)
+    expect(map['--shadow-surface']).not.toBe('0 0 0 0 transparent')
+    expect(map['--shadow-surface-hover']).not.toBe('0 0 0 0 transparent')
+    if (scheme === 'dark') {
+      expect(map['--shadow-surface']).toContain('inset 0 1px 0')
+    }
+    expect(map['--shadow-tile']).toContain('0 0 0 1px var(--color-border-default)')
     expect(map['--shadow-popover']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
     expect(map['--shadow-modal-deep']).toMatch(/0 0 0 1px var\(--color-border-default\)/)
   })
@@ -357,14 +363,14 @@ describe('design tokens (themes.css)', () => {
     }
   })
 
-  it('uses a soft light-grey sidebar in light mode and calm charcoal sidebar in dark mode', () => {
+  it('uses a soft light-grey sidebar in light mode and deep charcoal sidebar in dark mode', () => {
     const lightSidebar = rgbOf(tokens('light'), '--color-bg-sidebar')
     for (const channel of lightSidebar) {
       expect(channel).toBeGreaterThanOrEqual(220)
     }
     const darkSidebar = rgbOf(tokens('dark'), '--color-bg-sidebar')
     for (const channel of darkSidebar) {
-      expect(channel).toBeGreaterThanOrEqual(16)
+      expect(channel).toBeGreaterThanOrEqual(12)
       expect(channel).toBeLessThanOrEqual(40)
     }
   })

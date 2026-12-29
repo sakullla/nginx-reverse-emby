@@ -186,8 +186,8 @@ defineExpose({
   justify-content: flex-end;
   align-items: stretch;
   background: var(--color-overlay);
-  backdrop-filter: blur(4px) saturate(120%);
-  -webkit-backdrop-filter: blur(4px) saturate(120%);
+  backdrop-filter: blur(6px) saturate(125%);
+  -webkit-backdrop-filter: blur(6px) saturate(125%);
 }
 
 .drawer {
@@ -198,7 +198,7 @@ defineExpose({
   height: 100%;
   max-width: 100vw;
   background: var(--color-bg-surface-raised);
-  border-left: 1px solid var(--color-border-subtle);
+  border-left: 1px solid var(--color-border-default);
   box-shadow: var(--shadow-modal-deep);
   overflow: hidden;
   outline: none;

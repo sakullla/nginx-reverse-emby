@@ -44,16 +44,20 @@ defineProps({
 <style scoped>
 .stat-card {
   background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   padding: var(--space-5);
-  box-shadow: var(--shadow-tile);
-  transition: box-shadow var(--duration-normal) var(--ease-default);
+  box-shadow: var(--shadow-surface);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
   position: relative;
   overflow: hidden;
+  box-sizing: border-box;
 }
 
 .stat-card:hover {
-  box-shadow: var(--shadow-tile-hover);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .stat-card__icon {
@@ -180,5 +184,15 @@ defineProps({
   .stat-card--lg .stat-card__value {
     font-size: var(--text-2xl);
   }
+}
+</style>
+
+<style>
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .stat-card.stat-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding-inline: 0;
 }
 </style>

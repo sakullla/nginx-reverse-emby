@@ -1,6 +1,6 @@
 import { computed, defineComponent, inject, onBeforeUnmount, provide, ref } from 'vue'
 
-// Design system v4 theming (neutral cool grey, one accent).
+// Design system v5 theming (modern layered refined surfaces + four accents).
 //
 // A preference is a colour mode (system / light / dark) plus an accent
 // palette. The document receives the concrete scheme in data-theme

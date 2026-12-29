@@ -18,8 +18,8 @@
 </template>
 
 <script setup>
-// Plain titled block. Like SectionCard it draws no frame; `hover` and
-// `glass` are accepted for older call sites and have no visual effect.
+// Refined layered surface card. Flattens automatically when placed inside a
+// modal/drawer overlay or inside a SectionCard to prevent nested boxes.
 defineProps({
   title: {
     type: String,
@@ -43,12 +43,32 @@ defineProps({
 
 <style scoped>
 .card {
-  padding-block: var(--space-2);
+  padding: var(--space-5);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
   position: relative;
+  box-sizing: border-box;
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.card--pad-none { padding-block: 0; }
-.card--pad-lg { padding-block: var(--space-4); }
+.card--pad-none { padding: 0; }
+.card--pad-sm { padding: var(--space-4); }
+.card--pad-lg { padding: var(--space-6); }
+
+.card-hover:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
+}
+
+@media (max-width: 640px) {
+  .card { padding: var(--space-4); }
+  .card--pad-none { padding: 0; }
+  .card--pad-sm { padding: var(--space-3-5); }
+  .card--pad-lg { padding: var(--space-5); }
+}
 
 .card-header {
   display: flex;
@@ -81,5 +101,20 @@ defineProps({
   margin-top: var(--space-4);
   padding-top: var(--space-4);
   border-top: var(--border-width-thin) solid var(--color-border-subtle);
+}
+</style>
+
+<style>
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer, .section-block) .card.card {
+  padding: var(--space-3) 0 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer, .section-block) .card.card:hover {
+  border-color: transparent;
+  box-shadow: none;
 }
 </style>

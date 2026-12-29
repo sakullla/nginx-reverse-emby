@@ -206,16 +206,18 @@ defineExpose({
 
 <style scoped>
 .workbench-section {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
   overflow: hidden;
   transition:
-    border-color var(--duration-fast) var(--ease-default);
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .workbench-section--open {
-  border-color: var(--color-border-subtle);
+  border-color: var(--color-border-default);
 }
 
 .workbench-section--error {
@@ -440,5 +442,20 @@ defineExpose({
   .workbench-section__chevron {
     transition: none;
   }
+}
+</style>
+
+<style>
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .workbench-section.workbench-section:not(.workbench-section--flat) {
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .workbench-section:not(.workbench-section--flat) .workbench-section__body {
+  background: transparent;
+  border-top: 0;
 }
 </style>

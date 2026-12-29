@@ -446,7 +446,7 @@
 </template>
 
 <script setup>
-// Development-only gallery for the frameless neutral design system
+// Development-only gallery for the v5 modern layered refined design system
 // (route /design-system): every token, component state and shared building
 // block, switchable between light/dark and the four accents (blue, violet,
 // green, orange), plus a side-by-side light/dark comparison.
@@ -900,9 +900,10 @@ const modalOpen = ref(false)
 
 .ds-compare__pane {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   padding: var(--space-4);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-canvas);
   color: var(--color-text-primary);
   min-width: 0;
@@ -933,11 +934,12 @@ const modalOpen = ref(false)
 
 .ds-compare__card {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   padding: var(--space-4);
   border-radius: var(--radius-card);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-tile);
+  box-shadow: var(--shadow-surface);
 }
 
 .ds-compare__head {

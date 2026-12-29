@@ -155,7 +155,7 @@ function handleKeydown(event, currentIndex) {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-default);
   padding: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -177,7 +177,7 @@ function handleKeydown(event, currentIndex) {
   color: var(--color-text-tertiary);
   background: transparent;
   border: none;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   cursor: pointer;
   flex-shrink: 0;
   transition: color var(--duration-fast) var(--ease-default),
@@ -187,10 +187,12 @@ function handleKeydown(event, currentIndex) {
 
 .base-tabs__tab:hover:not(.base-tabs__tab--active):not(:disabled) {
   color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-bg-hover) 65%, transparent);
 }
 
 .base-tabs__tab--active {
   color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
 }
 
 .base-tabs__tab--active::after {
@@ -224,42 +226,42 @@ function handleKeydown(event, currentIndex) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.375rem;
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
 }
 
 .base-tabs__badge--neutral {
-  background: transparent;
-  color: var(--color-text-muted);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
 }
 
 .base-tabs__badge--primary {
-  background: transparent;
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
+  font-weight: var(--font-semibold);
 }
 
 .base-tabs__badge--success {
-  background: transparent;
+  background: var(--color-success-soft);
   color: var(--color-success-text);
+  font-weight: var(--font-semibold);
 }
 
 .base-tabs__badge--warning {
-  min-width: 1.125rem;
-  height: 1.125rem;
-  padding: 0 0.35rem;
-  background: var(--color-warning-50);
+  background: var(--color-warning-soft);
   color: var(--color-warning-text);
   font-weight: var(--font-semibold);
 }
 
 .base-tabs__badge--danger {
-  min-width: 1.125rem;
-  height: 1.125rem;
-  padding: 0 0.35rem;
-  background: var(--color-danger-50);
+  background: var(--color-danger-soft);
   color: var(--color-danger-text);
   font-weight: var(--font-semibold);
 }

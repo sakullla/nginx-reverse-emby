@@ -436,9 +436,10 @@ watch(open, (visible, _, onCleanup) => {
   width: 100%;
   min-height: var(--control-height-md, 36px);
   padding: var(--space-1-5) var(--space-2-5) var(--space-1-5) var(--space-3);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   border: var(--border-width-thick) solid var(--color-border-control);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-family: inherit;
@@ -592,6 +593,7 @@ watch(open, (visible, _, onCleanup) => {
 }
 
 .base-select__option--selected {
+  background: var(--color-primary-50);
   color: var(--color-primary);
   font-weight: var(--font-semibold);
 }

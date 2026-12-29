@@ -27,7 +27,10 @@ const LEGACY_THEMES = {
   'fresh-green': ['light', 'green'],
   'sakura-day': ['light', 'orange'],
   'sakura-night': ['dark', 'orange'],
-  'neko-dark': ['dark', 'blue']
+  'neko-dark': ['dark', 'blue'],
+  sakura: ['light', 'orange'],
+  cyberpunk: ['light', 'orange'],
+  midnight: ['dark', 'orange']
 }
 const LEGACY_ACCENTS = { indigo: 'blue', ocean: 'blue', sakura: 'orange' }
 

@@ -157,6 +157,7 @@ function focusInput() {
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   cursor: text;
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
   box-sizing: border-box;

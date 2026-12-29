@@ -13,18 +13,24 @@
 </template>
 
 <script setup>
-// Container for compact ResourceRow items. It has no frame and no side
-// padding: rows line up with the page title and are split by hairlines.
+// Container for compact ResourceRow items. Renders as a refined layered surface
+// card on the page canvas; flattens cleanly when `flush` is set or when placed
+// inside a SectionCard or modal/drawer overlay so no nested boxes appear.
 defineProps({
   ariaLabel: { type: String, default: '' },
-  // Kept for older call sites; every list is flush now.
   flush: { type: Boolean, default: false },
 })
 </script>
 
 <style scoped>
 .resource-list {
+  --resource-row-px: var(--space-4);
   min-width: 0;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
+  box-sizing: border-box;
 }
 
 .resource-list__header {
@@ -32,8 +38,10 @@ defineProps({
   align-items: center;
   gap: var(--space-3);
   min-height: 2.375rem;
-  padding: 0;
-  border-bottom: 1px solid var(--color-border-subtle);
+  padding: 0 var(--resource-row-px);
+  border-bottom: 1px solid var(--color-border-default);
+  border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -49,8 +57,56 @@ defineProps({
   border-top: 1px solid var(--color-border-subtle);
 }
 
+.resource-list:not(.resource-list--flush) > .resource-list__rows:first-child > :deep(.resource-row:first-child) {
+  border-top-left-radius: calc(var(--radius-xl) - 1px);
+  border-top-right-radius: calc(var(--radius-xl) - 1px);
+}
+
+.resource-list:not(.resource-list--flush) > .resource-list__rows:last-child > :deep(.resource-row:last-child) {
+  border-bottom-left-radius: calc(var(--radius-xl) - 1px);
+  border-bottom-right-radius: calc(var(--radius-xl) - 1px);
+}
+
 .resource-list__footer {
-  padding: var(--space-2-5) 0;
+  padding: var(--space-2-5) var(--resource-row-px);
   border-top: 1px solid var(--color-border-subtle);
+}
+
+/* Explicit flush mode. */
+.resource-list--flush {
+  --resource-row-px: 0px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.resource-list--flush .resource-list__header {
+  background: transparent;
+  border-bottom-color: var(--color-border-subtle);
+  border-radius: 0;
+}
+
+@media (max-width: 640px) {
+  .resource-list {
+    --resource-row-px: var(--space-3-5);
+  }
+}
+</style>
+
+<style>
+/* Flatten ResourceList inside SectionCard and modal/drawer overlays. */
+:is(.section-block, [role="dialog"], [role="alertdialog"], .modal, .drawer) .resource-list.resource-list {
+  --resource-row-px: 0px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:is(.section-block, [role="dialog"], [role="alertdialog"], .modal, .drawer) .resource-list .resource-list__header {
+  background: transparent;
+  border-bottom-color: var(--color-border-subtle);
+  border-radius: 0;
 }
 </style>

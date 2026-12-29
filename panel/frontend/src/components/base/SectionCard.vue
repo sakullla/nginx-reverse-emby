@@ -24,10 +24,9 @@
 <script setup>
 import { useId } from 'vue'
 
-// Titled page block. It draws no frame, no fill and no side padding: the
-// heading and the vertical spacing group the content, which lines up with the
-// page title. A SectionCard nested in another one becomes a sub-section
-// separated by a single hairline.
+// Titled layered surface block. Renders as a refined surface card on the
+// canvas; when nested inside another SectionCard or placed inside a modal/drawer
+// overlay, it flattens into a hairline-separated sub-section with no outer box.
 defineProps({
   title: { type: String, default: '' },
   description: { type: String, default: '' },
@@ -51,38 +50,53 @@ const headingId = `section-card-${useId()}`
 </script>
 
 <style scoped>
-/* The block padding is symmetric, so sections placed side by side stay
-   aligned while stacked ones get extra distance on top of the page gap. */
+/* Refined layered surface card on the page canvas. */
 .section-block {
-  --section-pad: var(--space-2);
+  --section-pad: var(--space-5);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
-  padding-block: var(--section-pad);
+  padding: var(--section-pad);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
 }
 
 .section-block--pad-none { --section-pad: 0px; }
-.section-block--pad-sm { --section-pad: var(--space-1); }
-.section-block--pad-lg { --section-pad: var(--space-4); }
+.section-block--pad-sm { --section-pad: var(--space-4); }
+.section-block--pad-lg { --section-pad: var(--space-6); }
 
-/* Quiet: a tinted block for secondary content */
+/* Quiet: a subtle inset block for secondary content on the canvas */
 .section-block--quiet {
   padding: var(--space-4);
   background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
+  box-shadow: none;
 }
 
 .section-block--quiet.section-block--pad-none { padding: 0; }
 
 /* One level only: a section inside a section is a hairline-separated
-   sub-section. */
+   sub-section without a second box. */
 .section-block .section-block {
   padding: var(--space-4) 0 0;
+  border: 0;
   border-top: 1px solid var(--color-border-subtle);
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
+}
+
+.section-block--pad-none > .section-block__header {
+  padding: var(--space-4) var(--space-5) 0;
+}
+
+.section-block--pad-none > .section-block__footer {
+  padding: var(--space-3-5) var(--space-5);
 }
 
 .section-block__header {
@@ -151,6 +165,14 @@ h4.section-block__title {
 }
 
 @media (max-width: 640px) {
+  .section-block {
+    --section-pad: var(--space-4);
+  }
+
+  .section-block--pad-none { --section-pad: 0px; }
+  .section-block--pad-sm { --section-pad: var(--space-3-5); }
+  .section-block--pad-lg { --section-pad: var(--space-5); }
+
   .section-block__header {
     flex-wrap: wrap;
   }
@@ -159,5 +181,30 @@ h4.section-block__title {
     flex-shrink: 1;
     justify-content: flex-start;
   }
+}
+</style>
+
+<style>
+/* Overlays (BaseModal / BaseDrawer) are already raised surfaces — flatten
+   SectionCard inside them so there are never nested boxes. */
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .section-block.section-block {
+  padding: var(--space-3-5) 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .section-block.section-block:first-child {
+  padding-top: 0;
+}
+
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .section-block.section-block + .section-block.section-block {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .section-block--pad-none > .section-block__header,
+:is([role="dialog"], [role="alertdialog"], .modal, .drawer) .section-block--pad-none > .section-block__footer {
+  padding-inline: 0;
 }
 </style>

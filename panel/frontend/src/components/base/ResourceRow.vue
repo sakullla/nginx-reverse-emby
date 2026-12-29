@@ -131,17 +131,14 @@ function onRowKey(event) {
   align-items: center;
   gap: var(--row-gap);
   min-height: 3.25rem;
-  padding: var(--space-2) 0;
+  padding: var(--space-2) var(--resource-row-px, var(--space-4));
   background: transparent;
   box-sizing: border-box;
-  transition: background-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-/* Row text lines up with the page title. The fill bleeds past both ends so
-   it never touches the text, without changing the layout. */
 .resource-row:hover {
   background: var(--color-bg-subtle);
-  box-shadow: -0.5rem 0 0 var(--color-bg-subtle), 0.5rem 0 0 var(--color-bg-subtle);
 }
 
 .resource-row--clickable {
@@ -150,14 +147,12 @@ function onRowKey(event) {
 
 .resource-row--clickable:focus-visible {
   outline: var(--focus-outline-width) solid var(--color-focus-ring);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
-/* The accent tint is translucent, so the bleed reuses the same colour. */
 .resource-row--selected,
 .resource-row--selected:hover {
   background: var(--color-primary-50);
-  box-shadow: -0.5rem 0 0 var(--color-primary-50), 0.5rem 0 0 var(--color-primary-50);
 }
 
 .resource-row--muted .resource-row__title,
@@ -278,7 +273,7 @@ a.resource-row__title:focus-visible {
     flex-wrap: wrap;
     align-items: flex-start;
     row-gap: var(--space-1-5);
-    padding: var(--space-3) 0;
+    padding: var(--space-2-5) var(--resource-row-px, var(--space-3-5));
   }
 
   .resource-row--selectable {

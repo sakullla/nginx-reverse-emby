@@ -63,12 +63,20 @@ const resolvedLabel = computed(() => {
   flex-direction: column;
 }
 
-/* Row variant — mirrors ResourceList: no frame, rows split by hairlines */
+/* Row variant — mirrors ResourceList layered surface card */
+.skeleton-list--rows {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
+  overflow: hidden;
+}
+
 .skeleton-list--rows .skeleton-list__item {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-4) 0;
+  padding: var(--space-3-5) var(--space-4);
   border-bottom: var(--border-width-thin) solid var(--color-border-subtle);
   animation: fadeInUp var(--duration-normal) var(--ease-default) both;
 }
@@ -124,7 +132,11 @@ const resolvedLabel = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) 0 var(--space-5);
+  padding: var(--space-4-5);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
   animation: fadeInUp var(--duration-normal) var(--ease-default) both;
 }
 
@@ -153,5 +165,18 @@ const resolvedLabel = computed(() => {
     grid-template-columns: 1fr;
     gap: var(--space-3);
   }
+}
+</style>
+
+<style>
+:is(.section-block, [role="dialog"], [role="alertdialog"], .modal, .drawer) .skeleton-list--rows.skeleton-list--rows {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:is(.section-block, [role="dialog"], [role="alertdialog"], .modal, .drawer) .skeleton-list--rows .skeleton-list__item {
+  padding-inline: 0;
 }
 </style>

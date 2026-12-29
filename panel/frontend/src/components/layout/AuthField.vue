@@ -66,9 +66,11 @@ defineExpose({
 <style scoped>
 .auth-field {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
+  color: var(--color-text-primary);
 }
 
 .auth-field__control {
@@ -85,11 +87,15 @@ defineExpose({
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font: var(--text-base)/1.5 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   outline: none;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default);
 }
 
 .auth-field input:hover:not(:focus):not(:disabled) {
@@ -106,28 +112,38 @@ defineExpose({
   box-shadow: var(--shadow-focus);
 }
 
-.auth-field input[aria-invalid="true"] { border-color: var(--color-danger); }
+.auth-field input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+  background: var(--color-danger-50);
+}
 .auth-field input[aria-invalid="true"]:focus { box-shadow: var(--shadow-focus-danger); }
 .auth-field input.with-toggle { padding-right: 2.875rem; }
-.auth-field input:disabled { color: var(--color-text-muted); }
+.auth-field input:disabled {
+  color: var(--color-text-muted);
+  background: var(--color-bg-subtle);
+}
 .auth-field :deep(.form-error) { font-size: var(--text-sm); font-weight: var(--font-normal); }
 
 .reveal-btn {
   position: absolute;
-  inset: 1px 1px 1px auto;
+  inset: 3px 3px 3px auto;
   display: grid;
   place-items: center;
-  width: 2.75rem;
+  width: 2.375rem;
   font-size: 1.125rem;
   color: var(--color-text-tertiary);
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
 
-.reveal-btn:hover:not(:disabled) { color: var(--color-primary); }
-.reveal-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -3px; }
+.reveal-btn:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+.reveal-btn:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 .reveal-btn:disabled { cursor: default; }
 
 @media (pointer: coarse) {

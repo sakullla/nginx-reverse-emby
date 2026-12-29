@@ -132,16 +132,23 @@ describe('ResourceList / ResourceRow', () => {
     expect(row.find('.resource-row__leading').attributes('aria-hidden')).toBe('true')
   })
 
-  it('draws no frame or side padding around rows and their loading placeholder', () => {
+  it('renders rows and loading placeholders inside a refined surface container and flattens inside overlays', () => {
     const styles = (source) => parse(source).descriptor.styles.map((style) => style.content).join('\n')
     const list = styles(resourceListSource)
-    expect(list).not.toMatch(/box-shadow|border-radius|background|overflow/)
-    expect(list).toMatch(/\.resource-list__header \{[^}]*padding: 0;/)
+    const listBase = list.match(/\.resource-list \{[^}]*\}/)[0]
+    expect(listBase).toContain('background: var(--color-bg-surface)')
+    expect(listBase).toContain('border: 1px solid var(--color-border-default)')
+    expect(listBase).toContain('border-radius: var(--radius-xl)')
+    expect(listBase).toContain('box-shadow: var(--shadow-surface)')
+    expect(list).toMatch(/:is\([^)]*\[role="dialog"\][^)]*\) \.resource-list\.resource-list[\s\S]*?background: transparent;[\s\S]*?box-shadow: none;/)
+
     const row = styles(resourceRowSource).match(/\.resource-row \{[^}]*\}/)[0]
-    expect(row).toContain('padding: var(--space-2) 0;')
+    expect(row).toContain('padding: var(--space-2) var(--resource-row-px, var(--space-4));')
 
     const skeleton = styles(skeletonListSource)
-    expect(skeleton).not.toMatch(/box-shadow|--color-bg-surface|--radius-card/)
+    expect(skeleton).toContain('background: var(--color-bg-surface)')
+    expect(skeleton).toContain('box-shadow: var(--shadow-surface)')
+    expect(skeleton).toMatch(/:is\([^)]*\[role="dialog"\][^)]*\) \.skeleton-list--rows\.skeleton-list--rows[\s\S]*?background: transparent;/)
     wrapper = mount(SkeletonList, { props: { count: 2, label: '加载服务' } })
     expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('加载服务')
     expect(wrapper.findAll('.skeleton-list__item')).toHaveLength(2)

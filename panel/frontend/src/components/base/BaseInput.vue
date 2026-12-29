@@ -154,9 +154,10 @@ input {
   min-width: 0;
   min-height: var(--control-height-md);
   padding: var(--space-1-5) var(--space-3);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   border: 1px solid var(--color-border-control);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
   font-size: var(--text-base);
   line-height: 1.45;
   color: var(--color-text-primary);
@@ -164,7 +165,8 @@ input {
   font-family: inherit;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
+              box-shadow var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default);
 }
 
 .base-input--sm input {
@@ -180,6 +182,7 @@ input {
 
 .base-input--mono input {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-sm);
 }
 

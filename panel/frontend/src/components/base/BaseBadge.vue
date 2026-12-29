@@ -51,8 +51,11 @@ defineProps({
   white-space: nowrap;
   min-width: 0;
   max-width: 100%;
+  border: 1px solid transparent;
   box-sizing: border-box;
-  transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  transition: background var(--duration-fast) var(--ease-default),
+              border-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default);
 }
 
 .base-badge__dot {
@@ -64,35 +67,41 @@ defineProps({
   flex-shrink: 0;
 }
 
-/* Status colours pair a whisper-soft tint with its readable semantic text. */
+/* Status colours pair a whisper-soft tint, 1px hairline and AA semantic text. */
 .base-badge--success {
-  background: var(--color-success-50);
+  background: var(--color-success-soft);
+  border-color: var(--color-success-border);
   color: var(--color-success-text);
 }
 
 .base-badge--warning {
-  background: var(--color-warning-50);
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
   color: var(--color-warning-text);
 }
 
 .base-badge--danger {
-  background: var(--color-danger-50);
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
   color: var(--color-danger-text);
 }
 
 .base-badge--primary {
-  background: var(--color-primary-50);
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary-200);
   color: var(--color-primary);
 }
 
 /* Default for labels and tags */
 .base-badge--neutral {
   background: var(--color-bg-subtle);
+  border-color: var(--color-border-default);
   color: var(--color-text-secondary);
 }
 
 .base-badge--neutral.base-badge--muted {
   background: var(--color-bg-subtle);
+  border-color: var(--color-border-subtle);
   color: var(--color-text-muted);
 }
 
@@ -122,6 +131,7 @@ defineProps({
 
 .base-badge--mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: var(--font-medium);
   letter-spacing: 0;
 }

@@ -46,13 +46,16 @@ describe('SectionCard', () => {
     expect(wrapper.find('h3.section-block__title').exists()).toBe(true)
   })
 
-  it('draws no frame, fill or side padding, and nested cards become hairline sub-sections', () => {
+  it('renders a refined layered surface card on canvas and flattens inside nested cards or dialog overlays', () => {
     const { descriptor } = parse(sectionCardSource)
     const css = descriptor.styles.map((style) => style.content).join('\n')
     const base = css.match(/\.section-block \{[^}]*\}/)[0]
-    expect(base).not.toMatch(/\b(border|border-radius|background|box-shadow|padding|padding-inline):/)
-    expect(css).not.toContain('--shadow-surface')
-    expect(css).toMatch(/\.section-block \.section-block \{[^}]*border-top: 1px solid/)
+    expect(base).toContain('background: var(--color-bg-surface)')
+    expect(base).toContain('border: 1px solid var(--color-border-default)')
+    expect(base).toContain('border-radius: var(--radius-xl)')
+    expect(base).toContain('box-shadow: var(--shadow-surface)')
+    expect(css).toMatch(/\.section-block \.section-block \{[^}]*border: 0;[^}]*border-top: 1px solid/)
+    expect(css).toMatch(/:is\(\[role="dialog"\][^)]*\) \.section-block\.section-block[\s\S]*?background: transparent;[\s\S]*?box-shadow: none;/)
 
     wrapper = mount({
       components: { SectionCard },
