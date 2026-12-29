@@ -162,9 +162,11 @@ function onMenuSelect(cert, item) {
 </script>
 
 <style scoped>
+/* Min track sum (37.25rem) + gaps (4rem normal / 5rem selectable + 1rem check) + row padding (2rem) + border (0.125rem)
+   = 43.375rem normal / 45.375rem selectable <= 48rem @container collapse breakpoint. */
 .cert-list {
   container: certificates / inline-size;
-  --columns: minmax(14rem, 1.55fr) minmax(9.5rem, 1fr) minmax(10rem, 1fr) minmax(9rem, 1.05fr) 2.25rem;
+  --columns: minmax(11rem, 1.55fr) minmax(8rem, 1fr) minmax(8.5rem, 1fr) minmax(7.5rem, 1.05fr) 2.25rem;
 }
 
 .cert-list__head,

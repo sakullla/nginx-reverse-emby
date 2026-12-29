@@ -165,9 +165,11 @@ function transportTone(transport) {
 </script>
 
 <style scoped>
+/* Min track sum (34.75rem) + gaps (4rem normal / 5rem selectable + 1rem check) + row padding (2rem) + border (0.125rem)
+   = 40.875rem normal / 42.875rem selectable <= 44rem @container collapse breakpoint. */
 .relay-list {
   container: relays / inline-size;
-  --cols: minmax(10.5rem, 1.15fr) minmax(12rem, 1.45fr) minmax(8.5rem, 1fr) 5.5rem 2.25rem;
+  --cols: minmax(9rem, 1.15fr) minmax(10.5rem, 1.45fr) minmax(7.5rem, 1fr) 5.5rem 2.25rem;
 }
 
 .relay-list__head,

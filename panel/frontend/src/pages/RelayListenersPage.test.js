@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import relayTableSource from '../components/relay/RelayTable.vue?raw'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -830,5 +831,23 @@ describe('RelayTable compact rows', () => {
     await rows[0].trigger('click')
     expect(wrapper.emitted('select')[0][0]).toMatchObject({ id: 1 })
     expect(wrapper.emitted('edit')).toBeUndefined()
+  })
+
+  it('keeps desktop and selectable min track width within the @container collapse breakpoint', () => {
+    const colsMatch = relayTableSource.match(/--cols:\s*([^;]+);/)
+    const bpMatch = relayTableSource.match(/@container\s+relays\s*\(max-width:\s*([\d.]+)rem\)/)
+    expect(colsMatch).toBeTruthy()
+    expect(bpMatch).toBeTruthy()
+
+    const minTracks = [...colsMatch[1].matchAll(/minmax\(\s*([\d.]+)rem\s*,|\b([\d.]+)rem\b/g)]
+      .map((m) => Number(m[1] ?? m[2]))
+    const tracksSum = minTracks.reduce((sum, v) => sum + v, 0)
+    const normalMinWidth = tracksSum + (minTracks.length - 1) * 1 + 2 + 0.125
+    const selectableMinWidth = normalMinWidth + 1 + 1 // 1rem checkbox column + 1rem gap
+    const breakpointRem = Number(bpMatch[1])
+
+    expect(minTracks).toHaveLength(5)
+    expect(normalMinWidth).toBeLessThanOrEqual(breakpointRem)
+    expect(selectableMinWidth).toBeLessThanOrEqual(breakpointRem)
   })
 })

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import certTableSource from '../components/certs/CertTable.vue?raw'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -976,6 +977,24 @@ describe('CertTable compact rows', () => {
 
     await wrapper.get('[data-testid="cert-table-select-all"]').trigger('change')
     expect(wrapper.emitted('select-all')).toHaveLength(1)
+  })
+
+  it('keeps desktop and selectable min track width within the @container collapse breakpoint', () => {
+    const colsMatch = certTableSource.match(/--columns:\s*([^;]+);/)
+    const bpMatch = certTableSource.match(/@container\s+certificates\s*\(max-width:\s*([\d.]+)rem\)/)
+    expect(colsMatch).toBeTruthy()
+    expect(bpMatch).toBeTruthy()
+
+    const minTracks = [...colsMatch[1].matchAll(/minmax\(\s*([\d.]+)rem\s*,|\b([\d.]+)rem\b/g)]
+      .map((m) => Number(m[1] ?? m[2]))
+    const tracksSum = minTracks.reduce((sum, v) => sum + v, 0)
+    const normalMinWidth = tracksSum + (minTracks.length - 1) * 1 + 2 + 0.125
+    const selectableMinWidth = normalMinWidth + 1 + 1 // 1rem checkbox column + 1rem gap
+    const breakpointRem = Number(bpMatch[1])
+
+    expect(minTracks).toHaveLength(5)
+    expect(normalMinWidth).toBeLessThanOrEqual(breakpointRem)
+    expect(selectableMinWidth).toBeLessThanOrEqual(breakpointRem)
   })
 })
 
