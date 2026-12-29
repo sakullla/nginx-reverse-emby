@@ -234,6 +234,7 @@ const rows = computed(() => {
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
   box-sizing: border-box;
+  container-type: inline-size;
 }
 
 .hot-services__header {
@@ -492,6 +493,26 @@ const rows = computed(() => {
   color: var(--color-text-primary);
 }
 
+/* Narrow 2-col desktop cards (~1200px): drop secondary traffic bar on attention
+   rows carrying both StatusPill + Diagnose CTA so service names stay legible. */
+@container (max-width: 460px) {
+  .hot-services__item--attention .hot-services__traffic-box {
+    display: none;
+  }
+}
+
+@container (max-width: 390px) {
+  .hot-services__aside {
+    gap: var(--space-1-5);
+  }
+  .hot-services__traffic-box {
+    display: none;
+  }
+  .hot-services__chevron {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
   .hot-services {
     padding: var(--space-3-5);
@@ -502,18 +523,6 @@ const rows = computed(() => {
   .hot-services__item {
     gap: var(--space-1-5);
     padding: var(--space-2) var(--space-3-5);
-  }
-  .hot-services__aside {
-    gap: var(--space-1-5);
-  }
-  .hot-services__traffic-box {
-    display: none;
-  }
-}
-
-@media (max-width: 400px) {
-  .hot-services__chevron {
-    display: none;
   }
 }
 </style>

@@ -299,6 +299,7 @@ describe('DashboardPage health overview', () => {
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="dashboard-situational"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="dashboard-node-health"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="dashboard-node-health"] .node-overview__ratio').classes()).toContain('node-overview__ratio--neutral')
     expect(wrapper.find('[data-testid="dashboard-hot-services"]').exists()).toBe(true)
   })
 
@@ -323,17 +324,29 @@ describe('DashboardPage health overview', () => {
     expect(serviceRows[1].text()).toContain('Minecraft')
   })
 
-  it('displays CPU/MEM/DISK telemetry in the node overview when metrics exist and degrades gracefully when absent', async () => {
+  it('displays CPU/MEM/DISK telemetry inside the main column alongside traffic/quota and degrades gracefully when absent', async () => {
     agentsState.list = [
       { id: 'a1', name: 'edge-1', status: 'online' },
-      { id: 'a3', name: 'edge-3', status: 'online', sync_status: 'failed', monitor: { metrics: { cpu_usage_percent: 81.4, memory_usage_percent: 87.2, disk_usage_percent: 62.1 } } }
+      { id: 'a3', name: 'edge-3-long-node-name', status: 'online', sync_status: 'failed', monitor: { metrics: { cpu_usage_percent: 81.4, memory_usage_percent: 87.2, disk_usage_percent: 62.1 } } }
     ]
+    fetchTrafficAggregate.mockResolvedValueOnce({
+      ok: true,
+      agents: [
+        { agent_id: 'a1', name: 'edge-1', used_bytes: 1024 },
+        { agent_id: 'a3', name: 'edge-3-long-node-name', used_bytes: 2048, quota_bytes: 4096 }
+      ]
+    })
     const wrapper = await mountPage()
     const nodeRows = wrapper.get('[data-testid="dashboard-node-health"]').findAll('[data-testid="node-snapshot-row"]')
     const failedRow = nodeRows.find((row) => row.attributes('data-to') === '/agents/a3')
     const onlineRow = nodeRows.find((row) => row.attributes('data-to') === '/agents/a1')
 
-    const metrics = failedRow.get('[data-testid="node-snapshot-metrics"]')
+    // Identity + telemetry sit inside .node-overview__main so narrow 2-col cards stack cleanly instead of squeezing node names.
+    const mainCol = failedRow.get('.node-overview__main')
+    expect(mainCol.get('.node-overview__name').text()).toBe('edge-3-long-node-name')
+    expect(mainCol.get('.node-overview__identity').text()).toContain('同步失败')
+
+    const metrics = mainCol.get('[data-testid="node-snapshot-metrics"]')
     expect(metrics.text()).toContain('CPU')
     expect(metrics.text()).toContain('81%')
     expect(metrics.text()).toContain('MEM')
@@ -342,6 +355,10 @@ describe('DashboardPage health overview', () => {
     expect(metrics.text()).toContain('62%')
     expect(metrics.find('.node-overview__metric-val--warning').text()).toBe('81%')
     expect(metrics.find('.node-overview__metric-val--danger').text()).toBe('87%')
+
+    // Traffic usage keeps full quota context in title even when narrow cards hide inline "/ quota".
+    const usage = failedRow.get('.node-overview__usage')
+    expect(usage.attributes('title')).toBe('2.00 KiB / 4.00 KiB')
 
     expect(onlineRow.find('[data-testid="node-snapshot-metrics"]').exists()).toBe(false)
   })

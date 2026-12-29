@@ -42,31 +42,33 @@
           data-testid="node-snapshot-row"
           :data-status="node.status"
         >
-          <span class="node-overview__identity">
-            <span class="node-overview__name" :title="node.name">{{ node.name }}</span>
-            <StatusPill
-              :status="pillStatus(node.status)"
-              :label="t(`overview.nodeHealth.status.${node.status}`)"
-              size="sm"
-            />
-          </span>
+          <span class="node-overview__main">
+            <span class="node-overview__identity">
+              <span class="node-overview__name" :title="node.name">{{ node.name }}</span>
+              <StatusPill
+                :status="pillStatus(node.status)"
+                :label="t(`overview.nodeHealth.status.${node.status}`)"
+                size="sm"
+              />
+            </span>
 
-          <span
-            v-if="node.status !== 'offline' && hasResourceMetrics(node)"
-            class="node-overview__metrics tabular-nums"
-            data-testid="node-snapshot-metrics"
-          >
-            <span v-if="node.cpuPercent != null" class="node-overview__metric">
-              <span class="node-overview__metric-key">{{ t('overview.nodeHealth.cpuShort') }}</span>
-              <span :class="`node-overview__metric-val--${metricTone(node.cpuPercent)}`">{{ node.cpuPercent }}%</span>
-            </span>
-            <span v-if="node.memPercent != null" class="node-overview__metric">
-              <span class="node-overview__metric-key">{{ t('overview.nodeHealth.memShort') }}</span>
-              <span :class="`node-overview__metric-val--${metricTone(node.memPercent)}`">{{ node.memPercent }}%</span>
-            </span>
-            <span v-if="node.diskPercent != null" class="node-overview__metric">
-              <span class="node-overview__metric-key">{{ t('overview.nodeHealth.diskShort') }}</span>
-              <span :class="`node-overview__metric-val--${metricTone(node.diskPercent)}`">{{ node.diskPercent }}%</span>
+            <span
+              v-if="node.status !== 'offline' && hasResourceMetrics(node)"
+              class="node-overview__metrics tabular-nums"
+              data-testid="node-snapshot-metrics"
+            >
+              <span v-if="node.cpuPercent != null" class="node-overview__metric">
+                <span class="node-overview__metric-key">{{ t('overview.nodeHealth.cpuShort') }}</span>
+                <span :class="`node-overview__metric-val--${metricTone(node.cpuPercent)}`">{{ node.cpuPercent }}%</span>
+              </span>
+              <span v-if="node.memPercent != null" class="node-overview__metric">
+                <span class="node-overview__metric-key">{{ t('overview.nodeHealth.memShort') }}</span>
+                <span :class="`node-overview__metric-val--${metricTone(node.memPercent)}`">{{ node.memPercent }}%</span>
+              </span>
+              <span v-if="node.diskPercent != null" class="node-overview__metric">
+                <span class="node-overview__metric-key">{{ t('overview.nodeHealth.diskShort') }}</span>
+                <span :class="`node-overview__metric-val--${metricTone(node.diskPercent)}`">{{ node.diskPercent }}%</span>
+              </span>
             </span>
           </span>
 
@@ -162,7 +164,7 @@ const ratioTone = computed(() => {
   const upgrade = Number(props.counts?.upgrade) || 0
   if (offline > 0 && onlineCount.value === 0 && totalCount.value > 0) return 'danger'
   if (offline > 0 || failed > 0 || upgrade > 0) return 'warning'
-  return totalCount.value > 0 ? 'neutral' : 'neutral'
+  return 'neutral'
 })
 
 function readMetricPercent(source, key) {
@@ -315,6 +317,7 @@ function trafficTitle(node) {
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-surface);
   box-sizing: border-box;
+  container-type: inline-size;
 }
 
 .node-overview__header {
@@ -433,12 +436,22 @@ function trafficTitle(node) {
   box-shadow: inset 0 0 0 2px var(--color-focus-ring);
 }
 
+.node-overview__main {
+  display: grid;
+  gap: 0.1875rem;
+  flex: 1;
+  min-width: 0;
+}
+
 .node-overview__identity {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex: 1;
+  gap: var(--space-1-5);
   min-width: 0;
+}
+
+.node-overview__identity > :deep(.status-pill) {
+  flex-shrink: 0;
 }
 
 .node-overview__name {
@@ -456,19 +469,21 @@ function trafficTitle(node) {
 }
 
 .node-overview__metrics {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
+  gap: 0.125rem var(--space-2);
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: 0.6875rem;
-  white-space: nowrap;
+  line-height: 1.35;
 }
 
 .node-overview__metric {
   display: inline-flex;
   align-items: baseline;
   gap: 0.25rem;
+  white-space: nowrap;
 }
 
 .node-overview__metric-key {
@@ -484,7 +499,7 @@ function trafficTitle(node) {
   justify-items: end;
   gap: 0.25rem;
   flex-shrink: 0;
-  min-width: 5.75rem;
+  min-width: 5.25rem;
 }
 
 .node-overview__usage {
@@ -571,6 +586,46 @@ function trafficTitle(node) {
   color: var(--color-text-tertiary);
 }
 
+/* Single-line telemetry layout only when the card itself is wide enough. */
+@container (min-width: 660px) {
+  .node-overview__main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .node-overview__identity {
+    flex: 1 1 auto;
+  }
+  .node-overview__metrics {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+  }
+}
+
+/* Narrow split cards (~1200px 2-col desktop) & mobile: drop inline "/ quota"
+   (kept in usage title tooltip & progress bar) so node name + status never clip. */
+@container (max-width: 470px) {
+  .node-overview__traffic {
+    min-width: 4rem;
+  }
+  .node-overview__quota {
+    display: none;
+  }
+  .node-overview__bar {
+    width: 3.75rem;
+  }
+}
+
+@container (max-width: 370px) {
+  .node-overview__row {
+    gap: var(--space-2);
+  }
+  .node-overview__chevron {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
   .node-overview {
     padding: var(--space-3-5);
@@ -581,18 +636,6 @@ function trafficTitle(node) {
   .node-overview__row {
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3-5);
-  }
-  .node-overview__metrics {
-    display: none;
-  }
-  .node-overview__traffic {
-    min-width: 0;
-  }
-  .node-overview__quota {
-    display: none;
-  }
-  .node-overview__bar {
-    width: 3.5rem;
   }
 }
 </style>
