@@ -160,6 +160,9 @@ type managedCertificateGeneration struct {
 
 func managedCertificateGenerationFor(cert ManagedCertificate) managedCertificateGeneration {
 	canonical := cert
+	canonical.AgentID = ""
+	canonical.AgentName = ""
+	canonical.UsedByServices = nil
 	canonical.TargetAgentIDs = append([]string(nil), cert.TargetAgentIDs...)
 	sort.Strings(canonical.TargetAgentIDs)
 	payload, _ := json.Marshal(canonical)
@@ -1434,6 +1437,8 @@ type expectedCertificateKey struct{}
 // IssuanceSnapshot ignores list projections and the observation clock, which
 // advances on heartbeats even when issuance inputs remain unchanged.
 func (cert ManagedCertificate) IssuanceSnapshot() ManagedCertificate {
+	cert.AgentID = ""
+	cert.AgentName = ""
 	cert.UsedByServices = nil
 	cert.AgentReports = maps.Clone(cert.AgentReports)
 	for id, report := range cert.AgentReports {

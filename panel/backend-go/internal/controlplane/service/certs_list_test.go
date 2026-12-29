@@ -228,3 +228,27 @@ func TestCertificateListPopulatesAgentIDAndAgentName(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedCertificateSnapshotsIgnoreListProjections(t *testing.T) {
+	base := ManagedCertificate{
+		ID:             7,
+		Domain:         "app.example.com",
+		Enabled:        true,
+		Scope:          "domain",
+		IssuerMode:     "local_http01",
+		TargetAgentIDs: []string{"edge-a"},
+		Status:         "active",
+		Revision:       3,
+	}
+	projected := base
+	projected.AgentID = "edge-a"
+	projected.AgentName = "Alpha node"
+	projected.UsedByServices = []ServiceReference{{ID: 12, Name: "Emby"}}
+
+	if !reflect.DeepEqual(projected.IssuanceSnapshot(), base.IssuanceSnapshot()) {
+		t.Fatalf("IssuanceSnapshot differed for list projections: got %+v, want %+v", projected.IssuanceSnapshot(), base.IssuanceSnapshot())
+	}
+	if !managedCertificateGenerationFor(projected).Matches(base) {
+		t.Fatalf("managedCertificateGenerationFor did not ignore list projections")
+	}
+}
