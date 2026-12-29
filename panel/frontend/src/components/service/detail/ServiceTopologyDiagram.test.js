@@ -113,7 +113,7 @@ describe('ServiceTopologyDiagram', () => {
     const source = readFileSync(sfcPath, 'utf8')
     const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
     expect(styleMatch).not.toBeNull()
-    const css = styleMatch[1]
+    const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
 
     const tonedPillSelectors = [...css.matchAll(/([^{}]*\.svc-topo__connector\[data-tone="[^"]+"\]\s*\.svc-topo__connector-pill)\s*\{([^}]*)\}/g)]
     expect(tonedPillSelectors.length).toBeGreaterThanOrEqual(3)
@@ -144,7 +144,7 @@ describe('ServiceTopologyDiagram', () => {
     const source = readFileSync(sfcPath, 'utf8')
     const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
     expect(styleMatch).not.toBeNull()
-    const css = styleMatch[1]
+    const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
 
     const pillMatch = css.match(/\.svc-topo__connector-pill\s*\{([^}]*)\}/)
     expect(pillMatch).not.toBeNull()
@@ -192,7 +192,7 @@ describe('ServiceTopologyDiagram', () => {
     const source = readFileSync(sfcPath, 'utf8')
     const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
     expect(styleMatch).not.toBeNull()
-    const css = styleMatch[1]
+    const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
 
     // Eliminates hollow stretched boxes across unequal columns
     const flowMatch = css.match(/\.svc-topo__flow\s*\{([^}]*)\}/)
@@ -227,5 +227,68 @@ describe('ServiceTopologyDiagram', () => {
     expect(wrapper.get('[data-testid="topology-retiring-node"]').attributes('data-stage')).toBe('retiring')
     expect(wrapper.get('[data-testid="topology-relay-node"]').attributes('data-stage')).toBe('relay')
     expect(wrapper.get('[data-testid="topology-backend-node"]').attributes('data-stage')).toBe('backend')
+  })
+
+  it('ensures alert states (danger/warning/info) override stage and protocol accent variables on public entry nodes', () => {
+    const sfcPath = resolve(import.meta.dirname, 'ServiceTopologyDiagram.vue')
+    const source = readFileSync(sfcPath, 'utf8')
+    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+    expect(styleMatch).not.toBeNull()
+    const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
+
+    const accentRules = [...css.matchAll(/([^{}]*\.svc-topo__node(?:\[data-(?:stage|proto)="[^"]+"\])+)\s*\{([^}]*)\}/g)]
+    expect(accentRules.length).toBeGreaterThanOrEqual(8)
+
+    for (const state of ['danger', 'warning', 'info']) {
+      const stateRegex = new RegExp(`([^{}]*\\.svc-topo__node\\[data-state="${state}"\\])\\s*\\{([^}]*)\\}`)
+      const stateMatch = css.match(stateRegex)
+      expect(stateMatch, `missing [data-state="${state}"] rule`).not.toBeNull()
+      const stateSpec = selectorSpecificity(stateMatch[1])
+      expect(stateMatch[2]).toContain('--stage-accent:')
+      expect(stateMatch[2]).toContain('--icon-bg:')
+      expect(stateMatch[2]).toContain('--icon-border:')
+      expect(stateMatch[2]).toContain('--icon-color:')
+      for (const accentRule of accentRules) {
+        const accentSpec = selectorSpecificity(accentRule[1])
+        expect(stateSpec).toBeGreaterThanOrEqual(accentSpec)
+        if (stateSpec === accentSpec) {
+          expect(stateMatch.index).toBeGreaterThan(accentRule.index)
+        }
+      }
+    }
+
+    // HTTPS service with certificate error sets data-state="danger" alongside data-proto="https"
+    const certErrorWrapper = mountDiagram({
+      id: 21,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      entry: { frontend_url: 'https://broken.example.com' },
+      certificate: { applicable: true, state: 'error', last_error: 'ACME challenge failed' },
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      routing: { path_mode: 'direct' },
+      path: { mode: 'direct', determined: true },
+      nodes: [{ agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true }]
+    })
+    const certErrorNode = certErrorWrapper.get('[data-testid="topology-public-entry"]')
+    expect(certErrorNode.attributes('data-stage')).toBe('public')
+    expect(certErrorNode.attributes('data-proto')).toBe('https')
+    expect(certErrorNode.attributes('data-state')).toBe('danger')
+
+    // HTTPS service with expiring certificate sets data-state="warning" alongside data-proto="https"
+    const expiringDate = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString()
+    const certWarnWrapper = mountDiagram({
+      id: 22,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      entry: { frontend_url: 'https://soon.example.com' },
+      certificate: { applicable: true, state: 'ready', not_after: expiringDate },
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      routing: { path_mode: 'direct' },
+      path: { mode: 'direct', determined: true },
+      nodes: [{ agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true }]
+    })
+    const certWarnNode = certWarnWrapper.get('[data-testid="topology-public-entry"]')
+    expect(certWarnNode.attributes('data-proto')).toBe('https')
+    expect(certWarnNode.attributes('data-state')).toBe('warning')
   })
 })

@@ -538,38 +538,40 @@ function backendHealthLabel(state) {
   flex: 1.3 1 13.5rem;
 }
 
-/* Stage-specific accent & soft-glow icon badge palette */
-.svc-topo__node[data-stage="public"][data-proto="https"] {
+/* Stage-specific accent & soft-glow icon badge palette.
+   Keep specificity at (0,2,0) so trailing [data-state="danger|warning|info"]
+   rules always win over stage/protocol accents on abnormal nodes. */
+.svc-topo__node[data-proto="https"] {
   --stage-accent: var(--color-proto-https-text);
   --icon-bg: var(--color-proto-https-bg);
   --icon-border: var(--color-proto-https-border);
   --icon-color: var(--color-proto-https-text);
 }
-.svc-topo__node[data-stage="public"][data-proto="http"] {
+.svc-topo__node[data-proto="http"] {
   --stage-accent: var(--color-proto-http-text);
   --icon-bg: var(--color-proto-http-bg);
   --icon-border: var(--color-proto-http-border);
   --icon-color: var(--color-proto-http-text);
 }
-.svc-topo__node[data-stage="public"][data-proto="tcp"] {
+.svc-topo__node[data-proto="tcp"] {
   --stage-accent: var(--color-proto-tcp-text);
   --icon-bg: var(--color-proto-tcp-bg);
   --icon-border: var(--color-proto-tcp-border);
   --icon-color: var(--color-proto-tcp-text);
 }
-.svc-topo__node[data-stage="public"][data-proto="udp"] {
+.svc-topo__node[data-proto="udp"] {
   --stage-accent: var(--color-proto-udp-text);
   --icon-bg: var(--color-proto-udp-bg);
   --icon-border: var(--color-proto-udp-border);
   --icon-color: var(--color-proto-udp-text);
 }
-.svc-topo__node[data-stage="public"][data-proto="sni"] {
+.svc-topo__node[data-proto="sni"] {
   --stage-accent: var(--color-proto-sni-text);
   --icon-bg: var(--color-proto-sni-bg);
   --icon-border: var(--color-proto-sni-border);
   --icon-color: var(--color-proto-sni-text);
 }
-.svc-topo__node[data-stage="public"][data-proto="proxy"] {
+.svc-topo__node[data-proto="proxy"] {
   --stage-accent: var(--color-proto-proxy-text);
   --icon-bg: var(--color-proto-proxy-bg);
   --icon-border: var(--color-proto-proxy-border);
@@ -641,16 +643,6 @@ function backendHealthLabel(state) {
   color: var(--icon-color);
   font-size: 0.8125rem;
   flex-shrink: 0;
-}
-
-.svc-topo__node[data-state="danger"] .svc-topo__icon {
-  color: var(--color-danger-text);
-  border-color: var(--color-danger-border);
-}
-
-.svc-topo__node[data-state="warning"] .svc-topo__icon {
-  color: var(--color-warning-text);
-  border-color: var(--color-warning-border);
 }
 
 .svc-topo__role,

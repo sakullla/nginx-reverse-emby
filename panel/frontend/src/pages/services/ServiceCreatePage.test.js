@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
@@ -1009,6 +1011,20 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(sshCard.find('.svc-wb__preset-desc').text()).toContain(':2222')
     await sshCard.trigger('click')
     expect(pipeline().get('[data-path-step="entry"] .svc-wb__path-token').attributes('data-step-tone')).toBe('tcp')
+    expect(sshCard.find('.svc-wb__preset-check').exists()).toBe(true)
+
+    // Preset selection check badge must use solid --color-button-bg (AA contrast vs white ink
+    // in dark mode) and title must reserve trailing space so the badge never covers title text.
+    const wbCss = readFileSync(
+      resolve(import.meta.dirname, '../../components/service/workbench/ServiceWorkbenchForm.vue'),
+      'utf8'
+    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
+    const checkRule = wbCss.match(/\.svc-wb__preset-card\s+\.svc-wb__preset-check\s*\{([^}]*)\}/)?.[1] || ''
+    expect(checkRule).toContain('background: var(--color-button-bg)')
+    expect(checkRule).toContain('color: var(--color-button-ink)')
+    expect(checkRule).not.toContain('background: var(--color-primary)')
+    const titleRule = wbCss.match(/\.svc-wb__preset-title\s*\{([^}]*)\}/)?.[1] || ''
+    expect(titleRule).toMatch(/padding-(?:inline-end|right):\s*1\.(?:375|4|5)rem/)
   })
 })
 

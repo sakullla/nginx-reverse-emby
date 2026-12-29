@@ -2804,6 +2804,7 @@ defineExpose({
 }
 
 .svc-wb__preset-title {
+  padding-inline-end: 1.375rem;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
@@ -2832,13 +2833,13 @@ defineExpose({
 .svc-wb__preset-card .svc-wb__preset-check {
   position: absolute;
   top: var(--space-2);
-  right: var(--space-2);
+  inset-inline-end: var(--space-2);
   display: inline-grid;
   place-items: center;
   width: 1.125rem;
   height: 1.125rem;
   border-radius: var(--radius-full);
-  background: var(--color-primary);
+  background: var(--color-button-bg);
   color: var(--color-button-ink);
   font-size: 0.625rem;
 }
