@@ -49,7 +49,7 @@ export default {
       pull: 'Pull'
     },
     filter: {
-      searchPlaceholder: 'Search nodes by name, IP or tag',
+      searchPlaceholder: 'Search name, IP or tag',
       searchLabel: 'Search nodes',
       sortLabel: 'Sort',
       statusLabel: 'Status',

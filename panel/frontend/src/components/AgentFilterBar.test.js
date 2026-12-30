@@ -214,7 +214,7 @@ describe('AgentFilterBar en-US zero-leak', () => {
   it('renders the toolbar, chips, filter panel and view controls without leaking Chinese', async () => {
     const w = mountBar({ statusFilter: 'online', modeFilter: 'pull', tagFilter: 'hk' })
     expect(collectLeakedChinese(w.element)).toEqual([])
-    expect(w.get('input[type="search"]').attributes('placeholder')).toContain('Search node')
+    expect(w.get('input[type="search"]').attributes('placeholder')).toContain('Search name, IP or tag')
     const panel = await openPanel(w)
     expect(collectLeakedChinese(panel)).toEqual([])
     await w.setProps({ sortField: 'name' })
