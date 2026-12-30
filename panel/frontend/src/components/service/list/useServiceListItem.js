@@ -14,8 +14,10 @@ import {
   serviceDisplayName,
   serviceNeedsUpgradeNodes,
   serviceNodesRouteText,
-  servicePathBadge
+  servicePathBadge,
+  serviceWaitingNotice
 } from './servicePresenter.js'
+import { routeHasRelay, serviceRouteHops } from '../detail/serviceRoute.js'
 
 const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="menu"], [role="switch"], .base-switch, .svc-row__actions, .svc-card__head-actions'
 
@@ -35,8 +37,6 @@ export const serviceListItemProps = {
   service: { type: Object, required: true },
   entryAgents: { type: Array, default: () => [] },
   singleNode: { type: Boolean, default: false },
-  // Services entering here directly do not repeat the node name in the list.
-  defaultAgentId: { type: String, default: '' },
   trafficStatsEnabled: { type: Boolean, default: true },
   trafficPeak: { type: Number, default: null },
   selectable: { type: Boolean, default: false },
@@ -61,6 +61,17 @@ export const serviceListItemEvents = [
   'open-traffic'
 ]
 
+/** Page that settles a notice of the service; null when the action runs in place. */
+export function serviceNoticeRoute(service, action) {
+  if (action?.key === 'upgrade') {
+    const targetId = serviceNeedsUpgradeNodes(service)[0]?.agent_id || service.entry_agent_id
+    return targetId ? serviceAgentRoute(service, targetId) : '/agents'
+  }
+  if (action?.key === 'certificate') return serviceCertificateRoute(service)
+  if (action?.key !== 'detail') return null
+  return { name: 'service-detail', params: { id: String(service.id) }, ...(action.tab ? { query: { tab: action.tab } } : {}) }
+}
+
 export function useServiceListItem(props, emit) {
   const { t } = useI18n()
   const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
@@ -73,25 +84,15 @@ export function useServiceListItem(props, emit) {
   const attention = computed(() => serviceAttentionSummary(props.service, t))
   const traffic = computed(() => serviceCycleTraffic(props.service))
 
-  const isSimpleDirect = computed(() => {
-    const sameNode = !props.service?.service_agent_id || props.service.service_agent_id === props.service?.entry_agent_id
-    return sameNode && !pathBadge.value.relay
-  })
+  // Current route only, with the state of each hop.
+  const routeHops = computed(() => serviceRouteHops(props.service, t))
+  const backendHop = computed(() => routeHops.value.at(-1))
+  const waiting = computed(() => serviceWaitingNotice(props.service, t))
 
   // Single-node direct services hide the redundant node name and 直连 badge.
-  const showRouteInfo = computed(() => !(props.singleNode && isSimpleDirect.value))
-  // Worth a line of its own: another entry node, a second node or a Relay.
-  const routeNotable = computed(() => showRouteInfo.value && (
-    !isSimpleDirect.value || !props.defaultAgentId || props.service?.entry_agent_id !== props.defaultAgentId
-  ))
+  const showRouteInfo = computed(() => !(props.singleNode && !routeHasRelay(props.service)))
 
   const nodesText = computed(() => serviceNodesRouteText(props.service, props.entryAgents))
-
-  const upgradeNodeLink = computed(() => {
-    const nodes = serviceNeedsUpgradeNodes(props.service)
-    const targetId = nodes[0]?.agent_id || props.service?.entry_agent_id
-    return targetId ? serviceAgentRoute(props.service, targetId) : '/agents'
-  })
 
   const backendTitle = computed(() => {
     const labels = backendLabels.value
@@ -111,24 +112,15 @@ export function useServiceListItem(props, emit) {
       : period
   })
 
-  const attentionRoute = computed(() => {
-    const tab = attention.value?.action?.tab
-    return tab ? { ...detailRoute.value, query: { tab } } : detailRoute.value
-  })
-
-  // Problems shown under the name, each with the step that fixes it. `to` is a
-  // link; without it the action is emitted (retry, diagnose).
+  // Problems shown under the route, each with the step that fixes it, or the
+  // node a change is waiting for. `to` is a link; without it the action is
+  // emitted (retry, diagnose).
   const notices = computed(() => [
-    attention.value && { id: 'attention', ...attention.value },
+    attention.value
+      ? { id: 'attention', ...attention.value, reason: waiting.value?.reason || attention.value.reason }
+      : waiting.value && { id: 'waiting', ...waiting.value },
     { id: 'cert', ...serviceCertificateNotice(props.service, t) }
-  ].filter((notice) => notice?.reason).map((notice) => ({ ...notice, to: noticeRoute(notice.action?.key) })))
-
-  function noticeRoute(key) {
-    if (key === 'upgrade') return upgradeNodeLink.value
-    if (key === 'detail') return attentionRoute.value
-    if (key === 'certificate') return serviceCertificateRoute(props.service)
-    return null
-  }
+  ].filter((notice) => notice?.reason).map((notice) => ({ ...notice, to: serviceNoticeRoute(props.service, notice.action) })))
 
   const menuItems = computed(() => {
     const deleting = props.service?.status === 'deleting'
@@ -184,7 +176,7 @@ export function useServiceListItem(props, emit) {
 
   return {
     t, detailRoute, displayName, pathBadge, backendSegments, backendsSummary, backendTitle, notices, traffic,
-    showRouteInfo, routeNotable, trafficTitle, menuItems, handleMenuSelect,
+    showRouteInfo, routeHops, backendHop, trafficTitle, menuItems, handleMenuSelect,
     onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
   }
 }

@@ -157,7 +157,7 @@ describe('Modular i18n locale deep-merge wiring', () => {
     expect(t('logs.colClientIp')).toBe('客户端 IP')
 
     // Newly merged modular keys resolve in zh-CN
-    expect(t('serviceCenter.status.blocked')).toBe('需升级')
+    expect(t('serviceCenter.status.blocked')).toBe('变更未下发')
     expect(t('serviceCenter.portModes.tlsSni')).toBe('TLS SNI')
     expect(t('routes.notifications')).toBe('告警中心')
     expect(t('nav.notifications')).toBe('告警中心')
@@ -166,7 +166,7 @@ describe('Modular i18n locale deep-merge wiring', () => {
 
     // Newly merged modular keys resolve in en-US
     setLocale('en-US', { persist: false })
-    expect(t('serviceCenter.status.blocked')).toBe('Upgrade needed')
+    expect(t('serviceCenter.status.blocked')).toBe('Changes held')
     expect(t('serviceCenter.portModes.tlsSni')).toBe('TLS SNI')
     expect(t('routes.notifications')).toBe('Alert Center')
     expect(t('nav.notifications')).toBe('Alert Center')

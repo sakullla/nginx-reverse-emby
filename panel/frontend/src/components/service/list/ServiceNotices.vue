@@ -28,8 +28,9 @@
 </template>
 
 <script setup>
-// Problems of one service (list row and card): the reason and, next to it,
-// the step that fixes it. Healthy services render nothing.
+// Problems of one service (list row and card), or what a change is waiting
+// for: the reason and, next to it, the step that fixes it. Healthy services
+// render nothing.
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../../i18n'
 
@@ -91,6 +92,12 @@ const { t } = useI18n()
 .svc-notice__action:hover { text-decoration-thickness: 2px; }
 .svc-notice__action:disabled { opacity: 0.6; cursor: wait; }
 .svc-notice--info .svc-notice__action { color: var(--color-primary); }
+
+/* The reason comes first: in a narrow route column its action moves below. */
+@container svc-list (width > 38rem) {
+  .svc-notice { flex-wrap: wrap; column-gap: var(--space-1-5); row-gap: 0; }
+  .svc-notice__text { -webkit-line-clamp: 3; }
+}
 
 @container svc-list (max-width: 38rem) {
   .svc-notice {

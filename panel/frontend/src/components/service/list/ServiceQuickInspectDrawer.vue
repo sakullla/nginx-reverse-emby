@@ -19,13 +19,37 @@
         >{{ t('serviceCenter.quickInspect.reload') }}</button>
       </BaseCallout>
 
-      <!-- 1. Diagnostic conclusion & quick controls -->
+      <!-- 1. Reason and what to do about it -->
       <section class="quick-inspect__section" data-testid="quick-inspect-status">
+        <div class="quick-inspect__guidance" :data-tone="guidanceTone">
+          <h3 class="quick-inspect__guidance-title">
+            <StatusMark :tone="guidanceTone" />
+            <span>{{ guidance.title }}</span>
+          </h3>
+          <p>{{ failingBackend || guidance.text }}</p>
+          <p v-if="reportedReason" class="quick-inspect__reason" data-testid="quick-inspect-reason">{{ reportedReason }}</p>
+        </div>
+        <p v-if="certNotice" class="quick-inspect__notice" data-testid="quick-inspect-cert-notice">
+          <StatusMark :tone="certNotice.tone" />
+          <span>{{ certNotice.reason }}</span>
+        </p>
+      </section>
+
+      <!-- 2. Complete access route -->
+      <section class="quick-inspect__section" data-testid="quick-inspect-topology">
         <div class="quick-inspect__section-head">
-          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.statusTitle') }}</h3>
-          <span v-if="serviceQuery.isFetching.value" class="quick-inspect__syncing" role="status">
+          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.pathTitle') }}</h3>
+          <span v-if="serviceQuery.isFetching.value" class="quick-inspect__muted" role="status">
             {{ t('serviceCenter.quickInspect.syncingDetails') }}
           </span>
+        </div>
+        <ServiceTopologyDiagram :service="resolvedService" :agents="resolvedAgents" compact />
+      </section>
+
+      <!-- 3. Actions, the one that settles the problem first -->
+      <section class="quick-inspect__section" data-testid="quick-inspect-actions">
+        <div class="quick-inspect__section-head">
+          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.actionsTitle') }}</h3>
           <label v-if="resolvedService.status !== 'deleting'" class="quick-inspect__switch-wrap">
             <BaseSwitch
               :model-value="resolvedService.enabled === true"
@@ -38,18 +62,30 @@
             <span>{{ resolvedService.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel') }}</span>
           </label>
         </div>
-
-        <div class="quick-inspect__guidance" :data-tone="guidance.tone">
-          <div class="quick-inspect__guidance-head">
-            <span class="quick-inspect__guidance-icon" aria-hidden="true">
-              <span :class="guidanceIcon"></span>
-            </span>
-            <strong class="quick-inspect__guidance-title" :data-tone="guidance.tone">{{ guidance.title }}</strong>
-          </div>
-          <p class="quick-inspect__guidance-text">{{ guidance.text }}</p>
-        </div>
-
         <div class="quick-inspect__controls">
+          <BaseButton
+            v-for="fix in fixes"
+            :key="fix.key"
+            variant="secondary"
+            size="sm"
+            :to="fix.to"
+            data-testid="quick-inspect-fix"
+            @click="$emit('update:modelValue', false)"
+          >
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+            {{ fix.label }}
+          </BaseButton>
+          <BaseButton
+            v-if="canRetry"
+            variant="secondary"
+            size="sm"
+            :loading="retrying"
+            data-testid="quick-inspect-retry"
+            @click="$emit('retry', resolvedService)"
+          >
+            <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+            {{ t('serviceCenter.actions.retry') }}
+          </BaseButton>
           <BaseButton
             v-if="canDiagnose"
             variant="secondary"
@@ -79,32 +115,8 @@
             <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
             {{ t('serviceCenter.links.viewAccessLogs') }}
           </BaseButton>
-          <BaseButton
-            v-if="canRetry"
-            variant="secondary"
-            size="sm"
-            :loading="retrying"
-            data-testid="quick-inspect-retry"
-            @click="$emit('retry', resolvedService)"
-          >
-            <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
-            {{ t('serviceCenter.actions.retry') }}
-          </BaseButton>
         </div>
-      </section>
-
-      <!-- 2. Public access address -->
-      <section class="quick-inspect__section" data-testid="quick-inspect-access">
-        <div class="quick-inspect__section-head">
-          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.accessTitle') }}<span v-if="access.loopback"> · {{ t('serviceCenter.guide.loopbackLabel') }}</span></h3>
-          <span
-            v-if="protocol.label"
-            class="quick-inspect__proto"
-            :class="`quick-inspect__proto--${protocol.proto}`"
-            :data-proto="protocol.proto"
-          >{{ protocol.label }}</span>
-        </div>
-        <div class="quick-inspect__access-row">
+        <div class="quick-inspect__access-row" data-testid="quick-inspect-access">
           <CopyField
             v-if="access.copy"
             :value="access.copy"
@@ -139,49 +151,10 @@
         </div>
       </section>
 
-      <!-- 3. Live link summary & compact forwarding topology -->
-      <section class="quick-inspect__section" data-testid="quick-inspect-topology">
-        <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.pathTitle') }}</h3>
-
-        <dl v-if="liveSummaryRows.length" class="quick-inspect__live" data-testid="quick-inspect-live-summary">
-          <div v-for="row in liveSummaryRows" :key="row.key" class="quick-inspect__live-row">
-            <dt>{{ row.label }}</dt>
-            <dd>
-              <span
-                v-if="row.dot"
-                class="quick-inspect__dot"
-                :class="`quick-inspect__dot--${row.dot}`"
-                aria-hidden="true"
-              ></span>
-              <span
-                :class="[
-                  row.mono ? 'quick-inspect__mono' : null,
-                  row.tone ? `quick-inspect__tone--${row.tone}` : null
-                ]"
-              >{{ row.value }}</span>
-            </dd>
-          </div>
-        </dl>
-
-        <ServiceTopologyDiagram
-          :service="resolvedService"
-          :agents="resolvedAgents"
-          compact
-        />
-      </section>
-
-      <!-- 4. Core attributes key-value table -->
+      <!-- 4. Everything else -->
       <section class="quick-inspect__section" data-testid="quick-inspect-meta">
         <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.metaTitle') }}</h3>
         <dl class="quick-inspect__facts">
-          <div>
-            <dt>{{ t('serviceCenter.fields.id') }}</dt>
-            <dd class="quick-inspect__mono">#{{ resolvedService.id }}</dd>
-          </div>
-          <div v-if="resolvedService.revision">
-            <dt>{{ t('serviceCenter.fields.revision') }}</dt>
-            <dd class="quick-inspect__mono">r{{ resolvedService.revision }}</dd>
-          </div>
           <div v-if="trafficStatsEnabled">
             <dt>{{ t('serviceCenter.fields.cycleTraffic') }}</dt>
             <dd>
@@ -197,15 +170,27 @@
               <span v-else class="quick-inspect__muted">{{ t('serviceCenter.traffic.noData') }}</span>
             </dd>
           </div>
-          <div v-if="resolvedService.updated_at">
-            <dt>{{ t('serviceCenter.fields.updatedAt') }}</dt>
-            <dd>{{ formatServiceTimestamp(resolvedService.updated_at, locale) }}</dd>
+          <div v-if="certificate.applicable">
+            <dt>{{ t('serviceCenter.fields.certificate') }}</dt>
+            <dd>{{ certificate.label }}</dd>
           </div>
           <div v-if="tags.length">
             <dt>{{ t('serviceCenter.fields.tags') }}</dt>
             <dd class="quick-inspect__tags">
               <span v-for="tag in tags" :key="tag" class="quick-inspect__tag">#{{ tag }}</span>
             </dd>
+          </div>
+          <div v-if="resolvedService.updated_at">
+            <dt>{{ t('serviceCenter.fields.updatedAt') }}</dt>
+            <dd>{{ formatServiceTimestamp(resolvedService.updated_at, locale) }}</dd>
+          </div>
+          <div v-if="resolvedService.revision">
+            <dt>{{ t('serviceCenter.fields.revision') }}</dt>
+            <dd class="quick-inspect__mono">r{{ resolvedService.revision }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('serviceCenter.fields.id') }}</dt>
+            <dd class="quick-inspect__mono">#{{ resolvedService.id }}</dd>
           </div>
         </dl>
       </section>
@@ -283,7 +268,7 @@
         <p v-if="drawerSubtitle" class="quick-inspect-dock__subtitle" :title="drawerSubtitle">{{ drawerSubtitle }}</p>
       </div>
       <div class="quick-inspect-dock__header-actions">
-        <ServiceStatusBadge v-if="resolvedService" :service="resolvedService" size="sm" />
+        <ServiceStatusBadge v-if="resolvedService" :service="resolvedService" size="sm" :show-cutover="false" />
         <button
           type="button"
           class="quick-inspect-dock__close"
@@ -317,7 +302,7 @@
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <template v-if="resolvedService" #header-extra>
-      <ServiceStatusBadge :service="resolvedService" size="sm" />
+      <ServiceStatusBadge :service="resolvedService" size="sm" :show-cutover="false" />
     </template>
 
     <ReuseInspectorBody />
@@ -330,29 +315,26 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { BaseButton, BaseCallout, BaseDrawer, BaseSwitch, CopyField, SkeletonList } from '../../base'
+import { BaseButton, BaseCallout, BaseDrawer, BaseSwitch, CopyField, SkeletonList, StatusMark } from '../../base'
 import CopyButton from '../../common/CopyButton.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceTopologyDiagram from '../detail/ServiceTopologyDiagram.vue'
 import {
-  findAgentName,
   formatServiceTimestamp,
-  isHttpsWebService,
   safeHttpHref,
-  serviceBackendEntries,
+  serviceAttentionSummary,
+  serviceBackendFailureText,
   serviceCanDiagnose,
   serviceCanRetry,
   serviceCertificateDisplay,
+  serviceCertificateNotice,
   serviceClientAddress,
   serviceCycleTraffic,
   serviceDisplayName,
   serviceGuidance,
-  serviceKindLabel,
-  servicePathInfo,
-  serviceProtocolBadge,
-  serviceTransportInfo
+  serviceKindLabel
 } from './servicePresenter.js'
-import { nodeStateLabel, nodeSyncState } from '../detail/serviceHealth.js'
+import { serviceNoticeRoute } from './useServiceListItem.js'
 import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../serviceAgents.js'
 import { hasOpenModal } from '../../../composables/useModalStack.js'
 import { useService } from '../../../hooks/useServices.js'
@@ -514,12 +496,6 @@ const drawerTitle = computed(() => (
     : t('serviceCenter.quickInspect.title')
 ))
 
-const protocol = computed(() => (
-  resolvedService.value
-    ? serviceProtocolBadge(resolvedService.value, t)
-    : { label: '', tone: 'neutral', mode: '', proto: 'web' }
-))
-
 const drawerSubtitle = computed(() => {
   if (!resolvedService.value) return ''
   return [serviceKindLabel(resolvedService.value, t), `#${resolvedService.value.id}`].join(' · ')
@@ -531,11 +507,36 @@ const guidance = computed(() => (
     : { key: 'unknown', tone: 'info', title: '', text: '' }
 ))
 
-const guidanceIcon = computed(() => {
-  if (guidance.value.tone === 'success') return 'i-ph-check-circle-fill'
-  if (guidance.value.tone === 'danger') return 'i-ph-warning-octagon-fill'
-  if (guidance.value.tone === 'warning') return 'i-ph-warning-circle-fill'
-  return 'i-ph-info-fill'
+// Neither switched off nor "not verified yet" is work in progress.
+const guidanceTone = computed(() => (
+  ['disabled', 'unknown', 'unverified', 'stale'].includes(guidance.value.key) ? 'neutral' : guidance.value.tone
+))
+const failingBackend = computed(() => (
+  guidance.value.key === 'backendHealth' ? serviceBackendFailureText(resolvedService.value, t) : ''
+))
+// What the control plane or the node reported for the problem in the headline.
+const reportedReason = computed(() => {
+  const service = resolvedService.value
+  switch (guidance.value.key) {
+    case 'certError': return (service.certificate || service.state?.certificate)?.last_error || ''
+    case 'applyError': return (service.nodes || []).find((node) => node.state === 'failed')?.message || ''
+    case 'cutoverError': return service.cutover?.last_error || ''
+    case 'failure': return service.status_reason || ''
+    default: return ''
+  }
+})
+const certNotice = computed(() => (resolvedService.value ? serviceCertificateNotice(resolvedService.value, t) : null))
+const certificate = computed(() => (resolvedService.value ? serviceCertificateDisplay(resolvedService.value, t) : { applicable: false }))
+// Pages that settle a problem. Retry, diagnose and the full details have their
+// own buttons, so a link to the details is only worth it for a cutover.
+const CUTOVER_GUIDES = ['cutover', 'oldEntryOffline', 'switching', 'waiting', 'certificate']
+const fixes = computed(() => {
+  const service = resolvedService.value
+  if (!service) return []
+  return [serviceAttentionSummary(service, t)?.action, certNotice.value?.action]
+    .filter((action) => action && (action.key !== 'detail' || CUTOVER_GUIDES.includes(guidance.value.key)))
+    .map((action) => ({ ...action, to: serviceNoticeRoute(service, action) }))
+    .filter((action) => action.to)
 })
 
 const access = computed(() => (
@@ -549,90 +550,6 @@ const openHref = computed(() => (
     ? safeHttpHref(resolvedService.value?.entry?.frontend_url)
     : ''
 ))
-
-const liveSummaryRows = computed(() => {
-  const svc = resolvedService.value
-  if (!svc) return []
-  const rows = []
-
-  if (isHttpsWebService(svc)) {
-    const cert = serviceCertificateDisplay(svc, t)
-    if (cert.applicable && cert.label) {
-      const dot = cert.tone === 'danger' ? 'danger' : cert.tone === 'warning' ? 'warning' : cert.state === 'ready' ? 'success' : 'info'
-      rows.push({
-        key: 'cert',
-        label: t('serviceCenter.fields.certificate'),
-        value: cert.label,
-        dot,
-        tone: cert.tone === 'danger' || cert.tone === 'warning' ? cert.tone : ''
-      })
-    }
-  }
-
-  const entryId = String(svc.entry_agent_id || '').trim()
-  if (entryId) {
-    const entryNode = (Array.isArray(svc.nodes) ? svc.nodes : []).find((n) => n.agent_id === entryId) || null
-    const entryName = entryNode?.name || findAgentName(entryId, resolvedAgents.value) || entryId
-    const sync = entryNode ? nodeSyncState(entryNode) : 'unknown'
-    const dot = sync === 'applied' ? 'success' : ['failed', 'offline', 'missing'].includes(sync) ? 'danger' : sync === 'blocked' ? 'warning' : 'info'
-    const stateSuffix = entryNode && sync !== 'applied' ? ` · ${nodeStateLabel(entryNode, t)}` : ''
-    rows.push({
-      key: 'entry',
-      label: t('serviceCenter.fields.entryNode'),
-      value: `${entryName}${stateSuffix}`,
-      dot,
-      tone: dot === 'danger' || dot === 'warning' ? dot : ''
-    })
-  }
-
-  const path = servicePathInfo(svc, t)
-  const transport = serviceTransportInfo(svc, t)
-  const modeLabel = transport.label || path.label
-  if (modeLabel) {
-    const rttText = transport.rttMs ? ` · ${transport.rttMs} ms` : ''
-    const highRtt = Boolean(transport.rttMs && transport.rttMs >= 150)
-    rows.push({
-      key: 'path',
-      label: t('serviceCenter.fields.path'),
-      value: `${modeLabel}${rttText}`,
-      mono: Boolean(transport.rttMs),
-      tone: highRtt ? 'warning' : ''
-    })
-  }
-
-  const backends = serviceBackendEntries(svc, t)
-  if (backends.length) {
-    const unhealthy = backends.filter((b) => b.state === 'unhealthy').length
-    const healthy = backends.filter((b) => b.state === 'healthy').length
-    const unknown = backends.length - healthy - unhealthy
-    let summaryText = ''
-    let dot = 'neutral'
-    let tone = ''
-    if (unhealthy > 0 || healthy > 0) {
-      const parts = []
-      if (healthy > 0) parts.push(t('serviceCenter.guide.healthyCount', { count: healthy }))
-      if (unhealthy > 0) parts.push(t('serviceCenter.guide.failedCount', { count: unhealthy }))
-      if (unknown > 0) parts.push(t('serviceCenter.guide.unknownCount', { count: unknown }))
-      summaryText = parts.join(' / ')
-      dot = unhealthy > 0 ? 'danger' : 'success'
-      tone = unhealthy > 0 ? 'danger' : ''
-    } else {
-      summaryText = backends.length === 1
-        ? backends[0].label
-        : t('serviceCenter.common.multipleBackends', { first: backends[0].label, count: backends.length })
-    }
-    rows.push({
-      key: 'backends',
-      label: t('serviceCenter.fields.backends'),
-      value: summaryText,
-      dot,
-      tone,
-      mono: unhealthy === 0 && healthy === 0
-    })
-  }
-
-  return rows
-})
 
 const traffic = computed(() => (
   serviceCycleTraffic(resolvedService.value || {})
@@ -883,81 +800,48 @@ function handleOpenTraffic() {
   color: var(--color-text-primary);
 }
 
-.quick-inspect__syncing,
 .quick-inspect__muted {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
 .quick-inspect__guidance {
-  --qi-accent: var(--color-info-solid);
-  --qi-bg: var(--color-info-50);
-  --qi-border: var(--color-info-border);
-  --qi-icon-color: var(--color-info-text);
   display: grid;
   gap: var(--space-1);
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--qi-border);
-  border-left: 3px solid var(--qi-accent);
-  background: var(--qi-bg);
-}
-
-/* Healthy state stays quiet neutral instrumentation surface (no pastel wash) */
-.quick-inspect__guidance[data-tone="success"] {
-  --qi-accent: var(--color-success-solid);
-  --qi-bg: var(--color-bg-subtle);
-  --qi-border: var(--color-border-default);
-  --qi-icon-color: var(--color-success-solid);
-}
-
-.quick-inspect__guidance[data-tone="warning"] {
-  --qi-accent: var(--color-warning-solid);
-  --qi-bg: var(--color-warning-50);
-  --qi-border: var(--color-warning-border);
-  --qi-icon-color: var(--color-warning-text);
-}
-
-.quick-inspect__guidance[data-tone="danger"] {
-  --qi-accent: var(--color-danger-solid);
-  --qi-bg: var(--color-danger-50);
-  --qi-border: var(--color-danger-border);
-  --qi-icon-color: var(--color-danger-text);
-}
-
-.quick-inspect__guidance-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-
-.quick-inspect__guidance-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: var(--radius-xs);
-  color: var(--qi-icon-color);
-  font-size: 0.9375rem;
-  flex-shrink: 0;
-}
-
-.quick-inspect__guidance-title {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.quick-inspect__guidance-title[data-tone="danger"] { color: var(--color-danger-text); }
-.quick-inspect__guidance-title[data-tone="warning"] { color: var(--color-warning-text); }
-.quick-inspect__guidance-title[data-tone="success"] { color: var(--color-text-primary); }
-
-.quick-inspect__guidance-text {
-  margin: 0;
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.quick-inspect__guidance[data-tone="danger"] { background: var(--color-danger-soft); }
+.quick-inspect__guidance[data-tone="warning"] { background: var(--color-warning-soft); }
+.quick-inspect__guidance[data-tone="info"] { background: var(--color-info-soft); }
+
+.quick-inspect__guidance p,
+.quick-inspect__notice { margin: 0; }
+
+.quick-inspect__guidance-title,
+.quick-inspect__notice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  color: var(--color-text-primary);
+}
+.quick-inspect__guidance-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+.quick-inspect__guidance[data-tone="danger"] .quick-inspect__guidance-title { color: var(--color-danger-text); }
+.quick-inspect__guidance[data-tone="warning"] .quick-inspect__guidance-title { color: var(--color-warning-text); }
+.quick-inspect__notice { font-size: var(--text-xs); }
+
+.quick-inspect__reason {
+  font-family: var(--font-mono);
+  color: var(--color-text-primary);
 }
 
 .quick-inspect__controls {
@@ -1019,53 +903,6 @@ function handleOpenTraffic() {
   height: 2rem;
 }
 
-.quick-inspect__proto {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: 1.125rem;
-  padding: 0 0.375rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  line-height: 1;
-}
-
-.quick-inspect__proto--https {
-  background: var(--color-proto-https-bg);
-  border-color: var(--color-proto-https-border);
-  color: var(--color-proto-https-text);
-}
-.quick-inspect__proto--http {
-  background: var(--color-proto-http-bg);
-  border-color: var(--color-proto-http-border);
-  color: var(--color-proto-http-text);
-}
-.quick-inspect__proto--tcp {
-  background: var(--color-proto-tcp-bg);
-  border-color: var(--color-proto-tcp-border);
-  color: var(--color-proto-tcp-text);
-}
-.quick-inspect__proto--udp {
-  background: var(--color-proto-udp-bg);
-  border-color: var(--color-proto-udp-border);
-  color: var(--color-proto-udp-text);
-}
-.quick-inspect__proto--sni {
-  background: var(--color-proto-sni-bg);
-  border-color: var(--color-proto-sni-border);
-  color: var(--color-proto-sni-text);
-}
-.quick-inspect__proto--proxy {
-  background: var(--color-proto-proxy-bg);
-  border-color: var(--color-proto-proxy-border);
-  color: var(--color-proto-proxy-text);
-}
-
 .quick-inspect__open-link {
   display: inline-flex;
   flex-shrink: 0;
@@ -1082,60 +919,6 @@ function handleOpenTraffic() {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-
-/* Live link summary key-value rows */
-.quick-inspect__live {
-  display: grid;
-  gap: var(--space-1-5);
-  margin: 0;
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
-}
-
-.quick-inspect__live-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  font-size: var(--text-xs);
-  min-width: 0;
-}
-
-.quick-inspect__live-row dt {
-  color: var(--color-text-tertiary);
-  flex-shrink: 0;
-}
-
-.quick-inspect__live-row dd {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  color: var(--color-text-primary);
-  font-weight: var(--font-medium);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.quick-inspect__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
-  background: var(--color-text-muted);
-}
-
-.quick-inspect__dot--success { background: var(--color-success-solid); }
-.quick-inspect__dot--warning { background: var(--color-warning-solid); }
-.quick-inspect__dot--danger { background: var(--color-danger-solid); }
-.quick-inspect__dot--info { background: var(--color-info-solid); }
-.quick-inspect__dot--neutral { background: var(--color-border-strong); }
-
-.quick-inspect__tone--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
-.quick-inspect__tone--warning { color: var(--color-warning-text); font-weight: var(--font-semibold); }
 
 .quick-inspect__mono {
   font-family: var(--font-mono);

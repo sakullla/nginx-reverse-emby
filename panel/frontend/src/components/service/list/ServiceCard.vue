@@ -89,6 +89,7 @@
           <ServiceRouteNodes
             :service="service"
             :agents="entryAgents"
+            :hops="routeHops"
             card
             @select-node="$emit('select-node', $event)"
             @select-via="$emit('select-via', $event)"
@@ -155,7 +156,7 @@ const props = defineProps({
 })
 const emit = defineEmits(serviceListItemEvents)
 const {
-  t, detailRoute, displayName, pathBadge, showRouteInfo, backendSegments, backendTitle, notices, traffic, trafficTitle,
+  t, detailRoute, displayName, pathBadge, showRouteInfo, routeHops, backendSegments, backendTitle, notices, traffic, trafficTitle,
   menuItems, handleMenuSelect, onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
 } = useServiceListItem(props, emit)
 const protocol = computed(() => serviceProtocolBadge(props.service, t))

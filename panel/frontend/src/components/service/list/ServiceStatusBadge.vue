@@ -1,7 +1,7 @@
 <template>
   <span class="svc-status" data-testid="service-status-badge">
     <StatusPill
-      :status="pillStatus"
+      :status="status"
       :label="label"
       :title="reasonTitle"
       :size="size"
@@ -23,7 +23,7 @@
 import { computed } from 'vue'
 import { BaseBadge, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
-import { serviceGuidance, serviceHasNeedsUpgrade } from './servicePresenter.js'
+import { serviceGuidance } from './servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -38,18 +38,13 @@ const props = defineProps({
 const { t, locale } = useI18n()
 
 const status = computed(() => String(props.service?.status || 'unknown').toLowerCase())
-const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
 
-const pillStatus = computed(() => {
-  if (needsUpgrade.value && status.value !== 'deleting' && status.value !== 'disabled') return 'blocked'
-  return status.value
-})
-
+// The label is the status, as in the filters. The reason, such as an offline
+// node or a needed upgrade, is in the title and next to the badge.
 const label = computed(() => {
-  if (pillStatus.value === 'blocked') return needsUpgrade.value ? t('serviceCenter.status.blocked') : t('serviceCenter.guide.offlineTitle')
-  const key = `serviceCenter.status.${pillStatus.value}`
+  const key = `serviceCenter.status.${status.value}`
   const translated = t(key)
-  return translated === key ? pillStatus.value : translated
+  return translated === key ? status.value : translated
 })
 
 const guidance = computed(() => serviceGuidance(props.service, t, locale.value))
@@ -62,7 +57,7 @@ const cutoverErrorTitle = computed(() => String(props.service?.cutover?.last_err
 const cutoverBadgeTone = computed(() => (cutoverErrorTitle.value ? 'danger' : 'primary'))
 
 const cutoverBadgeLabel = computed(() => {
-  return guidance.value.key === 'cutover'
+  return ['cutover', 'oldEntryOffline'].includes(guidance.value.key) && props.service.cutover.mode === 'parallel'
     ? t('serviceCenter.cutover.badgeParallel')
     : t('serviceCenter.cutover.badgeReplacing')
 })

@@ -25,14 +25,13 @@
       />
     </label>
 
-    <!-- Name + access address, problems. The copy action stays available on touchscreens. -->
+    <!-- Name + access address. The copy action stays available on touchscreens. -->
     <div class="svc-row__main">
       <div class="svc-row__title-line">
         <RouterLink class="svc-row__name" :to="detailRoute" :title="displayName" data-testid="resource-row-title">{{ displayName }}</RouterLink>
         <ServiceTagList :service="service" @select="$emit('select-tag', $event)" />
       </div>
       <ServiceEntryAddress :service="service" :agents="entryAgents" />
-      <ServiceNotices :notices="notices" :retrying="retrying" @action="$emit($event, service)" />
     </div>
 
     <!-- Status -->
@@ -46,7 +45,7 @@
         type="button"
         class="svc-row__more"
         :aria-expanded="factsOpen"
-        :aria-controls="`service-facts-${service.id}`"
+        :aria-controls="factsIds"
         :aria-label="factsLabel"
         data-testid="service-row-more"
         @click.stop="factsOpen = !factsOpen"
@@ -54,9 +53,24 @@
         <span v-if="trafficStatsEnabled && traffic && !factsOpen" :title="trafficTitle">{{ formatBytes(traffic.usedBytes) }}</span>
         <span :class="factsOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
       </button>
-      <div :id="`service-facts-${service.id}`" class="svc-row__details">
-        <!-- Backend; the route only when it is not the usual one -->
-        <div class="svc-row__target" :title="backendTitle">
+
+      <!-- Entry node to backend, then the reason for a problem or a wait -->
+      <div class="svc-row__route">
+        <div :id="`service-route-${service.id}`" class="svc-row__target" :title="backendTitle">
+          <span v-if="showRouteInfo" class="svc-row__cell svc-row__node" data-testid="service-row-route">
+            <span class="svc-row__cell-label">{{ t('serviceCenter.fields.entryNode') }}</span>
+            <ServiceRouteNodes
+              :service="service"
+              :agents="entryAgents"
+              :hops="routeHops"
+              @select-node="$emit('select-node', $event)"
+              @select-via="$emit('select-via', $event)"
+            />
+            <span class="svc-row__onward">
+              <span v-if="pathBadge.relay" class="svc-row__path" data-testid="service-row-path">{{ pathBadge.label }}</span>
+              <ServiceRouteLine :hop="backendHop" />
+            </span>
+          </span>
           <span class="svc-row__cell" data-testid="service-row-backend">
             <span class="svc-row__cell-label">{{ t('serviceCenter.fields.backends') }}</span>
             <span class="svc-row__mono">
@@ -71,36 +85,27 @@
               </template>
             </span>
           </span>
-          <span
-            v-if="showRouteInfo"
-            class="svc-row__cell svc-row__node"
-            :class="{ 'svc-row__node--usual': !routeNotable }"
-            data-testid="service-row-route"
-          >
-            <span class="svc-row__cell-label">{{ t('serviceCenter.fields.entryNode') }}</span>
-            <span class="svc-row__via">{{ t('serviceCenter.list.via') }}</span>
-            <ServiceRouteNodes
-              :service="service"
-              :agents="entryAgents"
-              @select-node="$emit('select-node', $event)"
-              @select-via="$emit('select-via', $event)"
-            />
-            <span v-if="pathBadge.relay" class="svc-row__path" data-testid="service-row-path">{{ pathBadge.label }}</span>
-          </span>
         </div>
-
-        <!-- Cycle traffic -->
-        <span v-if="trafficStatsEnabled" class="svc-row__cell svc-row__traffic" :class="{ 'svc-row__traffic--empty': !traffic }" data-testid="service-row-traffic">
-          <span class="svc-row__cell-label">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
-          <ServiceTrafficValue
-            :traffic="traffic"
-            :peak="trafficPeak"
-            :title="trafficTitle"
-            :name="displayName"
-            @open="$emit('open-traffic', service)"
-          />
-        </span>
+        <ServiceNotices :notices="notices" :retrying="retrying" @action="$emit($event, service)" />
       </div>
+
+      <!-- Cycle traffic -->
+      <span
+        v-if="trafficStatsEnabled"
+        :id="`service-traffic-${service.id}`"
+        class="svc-row__cell svc-row__traffic"
+        :class="{ 'svc-row__traffic--empty': !traffic }"
+        data-testid="service-row-traffic"
+      >
+        <span class="svc-row__cell-label">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
+        <ServiceTrafficValue
+          :traffic="traffic"
+          :peak="trafficPeak"
+          :title="trafficTitle"
+          :name="displayName"
+          @open="$emit('open-traffic', service)"
+        />
+      </span>
     </div>
 
     <!-- Quick inspect + switch + menu -->
@@ -143,6 +148,7 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseMenu, BaseSwitch } from '../../base'
 import { formatBytes } from '../../../utils/trafficStats.js'
+import ServiceRouteLine from './ServiceRouteLine.vue'
 import ServiceRouteNodes from './ServiceRouteNodes.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceEntryAddress from './ServiceEntryAddress.vue'
@@ -158,11 +164,15 @@ const props = defineProps({
 const emit = defineEmits(serviceListItemEvents)
 const {
   t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic,
-  showRouteInfo, routeNotable, trafficTitle, menuItems, handleMenuSelect,
+  showRouteInfo, routeHops, backendHop, trafficTitle, menuItems, handleMenuSelect,
   onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
 } = useServiceListItem(props, emit)
 
 const factsOpen = ref(false)
+const factsIds = computed(() => [
+  `service-route-${props.service.id}`,
+  ...(props.trafficStatsEnabled ? [`service-traffic-${props.service.id}`] : [])
+].join(' '))
 const factsLabel = computed(() => {
   const label = t('serviceCenter.guide.toggleFacts', { name: displayName.value })
   return props.trafficStatsEnabled && traffic.value
@@ -233,6 +243,7 @@ const factsLabel = computed(() => {
 
 .svc-row__main,
 .svc-row__status,
+.svc-row__route,
 .svc-row__target,
 .svc-row__cell,
 .svc-row__title-line {
@@ -282,7 +293,8 @@ const factsLabel = computed(() => {
   max-width: 100%;
 }
 
-.svc-row__status :deep(.status-pill__dot::after) { display: none; }
+/* A list of pulsing rows distracts; the ring already says "in progress". */
+.svc-row__status :deep(.status-pill--pulse .status-pill__mark) { animation: none; }
 
 .svc-row__more {
   border: 0;
@@ -295,15 +307,13 @@ const factsLabel = computed(() => {
   text-align: left;
 }
 
-.svc-row__facts,
-.svc-row__details { display: contents; }
+.svc-row__facts { display: contents; }
 
 .svc-row__more,
 .svc-row__cell-label { display: none; }
 
 .svc-row__mono {
   font-family: var(--font-mono);
-  user-select: all;
 }
 
 .svc-row__backend--danger {
@@ -326,13 +336,21 @@ const factsLabel = computed(() => {
   font-weight: var(--font-semibold);
 }
 
-.svc-row__node {
+/* Nodes and backend share a line while they fit. */
+.svc-row__target {
+  display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--space-1);
-  color: var(--color-text-tertiary);
+  align-items: center;
+  gap: 0 var(--space-1-5);
 }
 
-.svc-row__via,
+.svc-row__node { flex-wrap: wrap; }
+.svc-row__onward {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
 .svc-row__path {
   flex-shrink: 0;
   white-space: nowrap;
@@ -420,8 +438,8 @@ const factsLabel = computed(() => {
 }
 
 @container svc-list (width > 38rem) {
-  .svc-row__node--usual,
-  .svc-row__node:has(.svc-row__path) .svc-row__via { display: none; }
+  /* The Relay badge may continue on the line of the backend. */
+  .svc-row__node { display: contents; }
   .svc-row__mono {
     display: -webkit-box;
     white-space: normal;
@@ -434,12 +452,11 @@ const factsLabel = computed(() => {
 
 @container svc-list (38rem < width < 49rem) {
   .svc-row__inspect { display: none; }
-  .svc-row__via { display: none; }
 }
 
 /* On phones the headline carries service state, and the next line pairs the
-   access address with cycle use. The disclosure reveals backend, entry node,
-   tags and extended addresses. */
+   access address with cycle use, then the reason for a problem. The disclosure
+   reveals entry node, backend, tags and extended addresses. */
 @container svc-list (max-width: 38rem) {
   .svc-row {
     --svc-mobile: [start] minmax(0, 1fr) [state] auto [actions] auto;
@@ -453,9 +470,9 @@ const factsLabel = computed(() => {
     border-top-right-radius: calc(var(--radius-xl) - 1px);
   }
   .svc-row--selectable { grid-template-columns: var(--svc-selection) var(--svc-mobile); }
-  .svc-row__main, .svc-row__title-line { display: contents; }
+  .svc-row__main, .svc-row__title-line, .svc-row__route { display: contents; }
   .svc-row__select { grid-column: check; grid-row: 1; }
-  .svc-row__status { grid-column: state; grid-row: 1; max-width: 6.5rem; }
+  .svc-row__status { grid-column: state; grid-row: 1; max-width: 7.25rem; }
   .svc-row__status :deep(.status-pill__label) { white-space: normal; }
   .svc-row__actions { grid-column: actions; grid-row: 1; gap: var(--space-1); }
   .svc-row__inspect { width: 2rem; height: 2rem; color: var(--color-text-tertiary); }
@@ -494,24 +511,29 @@ const factsLabel = computed(() => {
   .svc-row:has(.svc-row__facts--open) :deep(.entry-address__text) {
     -webkit-line-clamp: unset;
   }
-  .svc-row :deep(.svc-notices) { grid-column: start / -1; grid-row: 3; }
+  .svc-row :deep(.svc-notices) { grid-column: start / -1; grid-row: 4; }
 
   .svc-row__title-line :deep(.resource-tags) { display: none; }
   .svc-row:has(.svc-row__facts--open) .svc-row__title-line :deep(.resource-tags) {
     grid-column: start / -1;
-    grid-row: 5;
+    grid-row: 6;
     display: flex;
     flex-wrap: wrap;
     margin-left: calc(var(--space-1-5) * -1);
   }
 
-  .svc-row__details { display: none; }
-  .svc-row__facts--open .svc-row__details {
-    display: grid;
+  .svc-row__target,
+  .svc-row__traffic { display: none; }
+  .svc-row__facts--open .svc-row__target {
     grid-column: start / -1;
-    grid-row: 4;
+    grid-row: 3;
+    display: grid;
     grid-template-columns: minmax(0, 1fr);
-    padding-block: var(--space-1);
+  }
+  .svc-row__facts--open .svc-row__traffic:not(.svc-row__traffic--empty) {
+    grid-column: start / -1;
+    grid-row: 5;
+    display: flex;
   }
   .svc-row__cell {
     min-height: 1.75rem;
@@ -526,7 +548,7 @@ const factsLabel = computed(() => {
     flex-shrink: 0;
     color: var(--color-text-tertiary);
   }
-  .svc-row__via, .svc-row__traffic--empty { display: none; }
+  .svc-row__onward > :deep(.route-line) { display: none; }
   .svc-row__mono { white-space: normal; overflow-wrap: anywhere; }
 }
 
@@ -547,7 +569,7 @@ const factsLabel = computed(() => {
     grid-column: 1 / -1;
     padding-inline-end: 2.5rem;
   }
-  .svc-row__details .svc-row__cell { flex-wrap: wrap; }
+  .svc-row__cell { flex-wrap: wrap; }
   .svc-row__cell-label { width: 100%; }
 }
 
@@ -559,7 +581,6 @@ const factsLabel = computed(() => {
     align-items: center;
   }
   .svc-row__title-line { grid-column: 2; }
-  .svc-row :deep(.svc-notices) { grid-column: 1 / -1; }
   .svc-row__name { font-size: var(--text-sm); }
 }
 

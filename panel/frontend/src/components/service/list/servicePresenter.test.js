@@ -459,9 +459,34 @@ describe('servicePresenter dense row helpers', () => {
     const node = { agent_id: 'edge', name: 'Edge HK', state: 'blocked', blocked: 'needs_upgrade', online: false }
     const svc = { status: 'blocked', nodes: [node] }
     expect(serviceGuidance(svc, tt)).toMatchObject({ key: 'offline', tone: 'danger', text: expect.stringContaining('Edge HK') })
-    expect(serviceAttentionSummary(svc, tt)).toMatchObject({ tone: 'danger', action: { key: 'detail' } })
+    expect(serviceAttentionSummary(svc, tt)).toMatchObject({ tone: 'danger', reason: expect.stringContaining('Edge HK'), action: { key: 'detail' } })
     node.online = true
     expect(serviceGuidance(svc, tt)).toMatchObject({ key: 'upgrade', tone: 'warning' })
+  })
+
+  it('does not treat an offline old entry as an outage while the new route works', () => {
+    const url = 'http://10.0.0.8:8096'
+    const entry = { agent_id: 'edge', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true }
+    const old = { agent_id: 'home', name: 'Home', roles: ['previous_entry'], state: 'offline', online: false }
+    const cutover = { mode: 'parallel', from_agent_id: 'home', new_entry_ready: true, old_entry_serving: true, awaiting_completion: true }
+    // An automatic path that turned out direct still names the service node.
+    const svc = {
+      kind: 'port', status: 'blocked', entry_agent_id: 'edge', service_agent_id: 'home', path: { mode: 'direct' },
+      backends: [{ url }], nodes: [entry, old], cutover
+    }
+    const guide = (patch) => serviceGuidance({ ...svc, ...patch }, tt)
+    expect(guide()).toMatchObject({ key: 'oldEntryOffline', tone: 'warning', text: 'serviceCenter.guide.oldEntryOfflineBody:{"node":"Home"}' })
+    expect(serviceAttentionSummary(svc, tt)).toMatchObject({ tone: 'warning', action: { key: 'detail', label: 'serviceCenter.actions.manageCutover' } })
+    expect(guide({ nodes: [entry, { ...old, state: 'blocked', blocked: 'needs_upgrade' }] }).key).toBe('oldEntryOffline')
+    expect(guide({ cutover: { ...cutover, awaiting_completion: false } }).text).toContain('oldEntryOfflineAutoBody')
+
+    // Problems of the current route still come first.
+    expect(guide({ nodes: [{ ...entry, state: 'offline', online: false }, old] })).toMatchObject({ key: 'offline', tone: 'danger' })
+    expect(guide({ nodes: [{ ...entry, state: 'pending' }, old] })).toMatchObject({ key: 'offline', tone: 'danger' })
+    expect(guide({ cutover: { ...cutover, new_entry_ready: false } }).key).toBe('offline')
+    expect(guide({ path: { mode: 'relay' }, nodes: [entry, { ...old, roles: ['relay', 'previous_entry'] }] }).key).toBe('offline')
+    expect(guide({ health: { unhealthy: 1 } }).key).toBe('backendHealth')
+    expect(guide({ checks: [{ kind: 'probe', agent_id: 'edge', target: url, status: 'failed', message: 'connection refused' }] }).key).toBe('probe')
   })
 
   it('names what a service that is taking effect waits for, and stays silent otherwise', () => {

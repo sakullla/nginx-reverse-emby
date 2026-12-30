@@ -158,6 +158,13 @@ describe('serviceRouteHops', () => {
     expect(latency({ ...direct, checks: [{ ...probe, status: 'failed', message: 'connection refused' }] })).toEqual([null, null])
     expect(latency({ ...direct, checks: [{ ...probe, status: 'failed', message: 'i/o timeout' }] })).toEqual([null, null])
     expect(latency({ ...direct, checks: [{ ...probe, stale: true }] })).toEqual([null, null])
+    // Healthy by the periodic check: only a current probe says how long it took.
+    const health = { agent_id: 'edge', targets: [{ backend: 0, state: 'healthy' }] }
+    expect(states({ ...direct, health })[1]).toBe('backend:ok:connected')
+    expect(latency({ ...direct, health })).toEqual([null, null])
+    expect(latency({ ...direct, health, checks: [{ ...probe, stale: true }] })).toEqual([null, null])
+    expect(latency({ ...direct, health, checks: [{ ...probe, status: 'untested' }] })).toEqual([null, null])
+    expect(latency({ ...direct, health, checks: [probe] })).toEqual([null, 42])
     expect(latency({ ...viaRelay, nodes: [entry, { ...target, state: 'offline', online: false }] })).toEqual([null, null, null])
     // The value comes from the probe, so a health report cannot vouch for it.
     expect(latency({

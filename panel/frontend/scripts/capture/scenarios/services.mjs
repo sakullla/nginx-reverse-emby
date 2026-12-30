@@ -4,8 +4,8 @@
 // slide-over workbench create/edit/clone + confirm modal, compact cards,
 // filtered empty), service detail (health strip, 4 tabs + slide-over edit,
 // intent-grouped advanced options) and delete modal.
-// Also checks the density target: >= 14 complete rows in the viewport at
-// 1360x1000, >= 13 (zh-CN) / >= 12 (en-US) at 900x1000 (two-line rows),
+// Also checks the density target with healthy services only: >= 14 complete
+// rows in the viewport at 1360x1000, >= 13 (zh-CN) / >= 12 (en-US) at 900x1000 (two-line rows),
 // >= 5 at 390 with the first row completely visible within 844px, that
 // every opened popover (saved views, filter row, entry NodePicker, row menu,
 // page InfoTip) and the toolbar tools stay inside 0..viewport width
@@ -490,14 +490,15 @@ export const steps = [
 
         // 1. Populated list: compact rows (default view) + mid-width backend check
         await page.evaluate(() => localStorage.removeItem('nre_services_view_mode'))
-        await open('/services', 'Emby 家庭影院')
-        await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 5000 })
-        const density = await page.evaluate(() => {
+        const measureDensity = () => page.evaluate(() => {
           const rows = [...document.querySelectorAll('[data-testid="services-data-table"] [data-testid]')]
             .filter((el) => /^service-row-\d+$/.test(el.dataset.testid))
+          // The bottom navigation of narrow layouts covers the last rows.
+          const nav = document.querySelector('[data-testid="bottom-nav"]')
+          const limit = nav?.getClientRects().length ? nav.getBoundingClientRect().top : window.innerHeight
           const fullyVisible = rows.filter((el) => {
             const rect = el.getBoundingClientRect()
-            return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
+            return rect.height > 0 && rect.top >= 0 && rect.bottom <= limit
           })
           const first = rows[0]?.getBoundingClientRect()
           const firstBackend = rows[0]?.querySelector('[data-testid="service-row-backend"]')?.getBoundingClientRect()
@@ -511,6 +512,15 @@ export const steps = [
             backendVisible: Boolean(firstBackend && firstBackend.width > 0 && firstBackend.height > 0)
           }
         })
+        // The density target is about healthy services; problems add a line each.
+        const density = await withMockFlags({ allHealthy: true }, async () => {
+          await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 20000 })
+          await page.waitForTimeout(600)
+          return measureDensity()
+        }, { urlPath: '/services' })
+        await open('/services', 'Emby 家庭影院')
+        await page.locator('[data-testid="services-group-attention"]').waitFor({ timeout: 10000 })
+        await page.locator('.services-list-page__pending').first().waitFor({ state: 'detached', timeout: 10000 })
         // R6 density gate (baseline 08a0c0dc: 11 at 1360 and 900, 4 at 390):
         // >= 14 complete rows at 1360, >= 13 (zh-CN) / 12 (en-US) at 900 and
         // >= 5 at 390. Longer en-US labels may cost a row at 900.
@@ -539,13 +549,8 @@ export const steps = [
         }
         await checkPopovers('services-list-tools', TOOLBAR_TOOLS)
 
-        // 1a. Quick Inspect Drawer from the service row (or row menu on mobile)
-        const inspectBtn = page.locator('[data-testid="service-row-1"] [data-testid="service-row-inspect"]')
-        if (await inspectBtn.isVisible().catch(() => false)) {
-          await inspectBtn.click()
-        } else {
-          await openRowMenuAndSelect('service-row-1', 'inspect')
-        }
+        // 1a. A click on the row opens the panel; Escape closes it.
+        await page.locator('[data-testid="service-row-1"] [data-testid="service-row-status"]').click()
         await page.locator('[data-testid="service-quick-inspect-drawer"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="quick-inspect-topology"]').waitFor({ timeout: 5000 })
         await capture('services-quick-inspect')

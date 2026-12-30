@@ -10,8 +10,8 @@
       @click="$emit('select-node', entryId)"
     >{{ entryName }}</button>
     <span v-else>—</span>
-    <template v-if="targetId && targetId !== entryId">
-      <span class="route-nodes__arrow i-ph-arrow-right" aria-hidden="true"></span>
+    <template v-if="targetId && targetId !== entryId && relayHop">
+      <ServiceRouteLine :hop="relayHop" />
       <button
         class="route-nodes__name"
         type="button"
@@ -27,17 +27,21 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from '../../../i18n'
+import ServiceRouteLine from './ServiceRouteLine.vue'
 import { serviceNodeName } from './servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
+  // serviceRouteHops(service); a direct route has no relay hop and no second node.
+  hops: { type: Array, required: true },
   card: { type: Boolean, default: false }
 })
 defineEmits(['select-node', 'select-via'])
 const { t } = useI18n()
 const entryId = computed(() => props.service.entry_agent_id)
 const targetId = computed(() => props.service.service_agent_id)
+const relayHop = computed(() => props.hops.find((hop) => hop.id === 'relay'))
 const entryName = computed(() => serviceNodeName(props.service, entryId.value, props.agents))
 const targetName = computed(() => serviceNodeName(props.service, targetId.value, props.agents))
 const entryAction = computed(() => t('serviceCenter.filters.filterByNode', { node: entryName.value }))
@@ -53,7 +57,6 @@ const targetAction = computed(() => t('serviceCenter.filters.filterViaNode', { n
   gap: var(--space-1);
   font-family: var(--font-sans);
 }
-.route-nodes__arrow { flex: none; color: var(--color-text-tertiary); }
 .route-nodes__name {
   min-width: 0;
   padding: 0;

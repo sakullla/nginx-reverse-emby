@@ -8,7 +8,9 @@
 //   disabled  the service is switched off
 //   unknown   nothing has confirmed or refuted it yet
 import { serviceBackendEntries, serviceBackendLatency, serviceCertificateDisplay, servicePathInfo, serviceRelayListenerIds } from '../list/servicePresenter.js'
-import { nodeSyncState } from './serviceHealth.js'
+import { nodeSyncState, routeEntryNode, routeMode, routeRelayNodes, serviceNodes } from './serviceHealth.js'
+
+export { routeEntryNode, routeRelayNodes }
 
 export const ROUTE_TONES = Object.freeze({
   ok: 'success',
@@ -23,43 +25,6 @@ const NODE_WAITS = { pending: 'nodePending', blocked: 'nodeUpgrade' }
 
 function text(value) {
   return value == null ? '' : String(value).trim()
-}
-
-// A node that is offline and needs an upgrade cannot serve either way.
-function serviceNodes(service) {
-  const nodes = Array.isArray(service?.nodes) ? service.nodes.filter(Boolean) : []
-  return nodes.map((node) => (
-    node.online === false && nodeSyncState(node) === 'blocked' ? { ...node, state: 'offline', blocked: '' } : node
-  ))
-}
-
-/** The node that accepts traffic; null when the payload does not report it. */
-export function routeEntryNode(service = {}) {
-  const id = text(service.entry_agent_id)
-  return serviceNodes(service).find((node) => text(node.agent_id) === id) || null
-}
-
-const routeMode = (service) => text(service.path?.mode || service.routing?.path_mode).toLowerCase()
-
-/**
- * Nodes between the entry and the backend on the current route. A direct
- * route has none, although the service may still name a service node; the
- * entry being replaced counts only when it also relays the new route.
- */
-export function routeRelayNodes(service = {}) {
-  if (routeMode(service) === 'direct') return []
-  const entry = text(service.entry_agent_id)
-  const target = text(service.service_agent_id)
-  const previous = text(service.cutover?.from_agent_id)
-  return serviceNodes(service).filter((node) => {
-    const id = text(node.agent_id)
-    if (!id || id === entry) return false
-    const roles = Array.isArray(node.roles) ? node.roles : []
-    if (roles.includes('relay') || roles.includes('service')) return true
-    // Payloads without roles, and nodes that only report a pending deletion.
-    if (!roles.length) return id === target || id !== previous
-    return id === target && roles.every((role) => role === 'deleting')
-  })
 }
 
 /** True when traffic passes another node or a Relay before the backend. */

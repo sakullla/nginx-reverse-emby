@@ -3,7 +3,7 @@
 // connectivity hints deterministic and testable without Vue or transport.
 import { formatServiceHostPort, formatServiceProtocol, serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
 import { agentTrafficBytes, formatBytes, reportedTrafficBucket } from '../../../utils/trafficStats.js'
-import { nodeSyncState, probeTimedOut, serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
+import { nodeSyncState, offlineRetiringNode, probeTimedOut, routeMode, serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
 import { safeChangeText } from '../editor/serviceDiff.js'
 import { isLoopbackEntry, isLoopbackHost, isWildcardHost, normalizedHost } from '../serviceHosts.js'
 
@@ -138,7 +138,8 @@ const HIGH_LATENCY_MS = 150
  * Latency of the last hop: the time the node that connects to the backend
  * needed to reach it (`observed_rtt_ms` is measured by the backend probe).
  * Nothing measures the hop between the nodes, so never show it there.
- * Null without a measurement or while the backends are not confirmed. Next to
+ * Null without a measurement, without a current successful probe (a health
+ * report does not measure it) or while the backends are not confirmed. Next to
  * a route, use `latency` of serviceRouteHops, which also covers the nodes.
  */
 export function serviceBackendLatency(service = {}, t) {
@@ -146,8 +147,7 @@ export function serviceBackendLatency(service = {}, t) {
   if (!(ms > 0 && ms < Infinity)) return null
   const entries = serviceBackendEntries(service, t)
   if (!entries.length || entries.some((entry) => entry.state !== 'healthy')) return null
-  const probe = serviceProbe(service)
-  if (probe?.failed || probe?.timeout) return null
+  if (!serviceProbe(service)?.ok) return null
   return { hop: 'backend', ms, high: ms >= HIGH_LATENCY_MS, label: t('serviceCenter.overview.rttLabel') }
 }
 
@@ -337,7 +337,7 @@ export function serviceNodeName(service = {}, agentId, agents = []) {
 export function serviceNodesRouteText(service = {}, agents = []) {
   const entry = serviceNodeName(service, service?.entry_agent_id, agents) || '—'
   const sid = text(service?.service_agent_id)
-  if (!sid || sid === text(service?.entry_agent_id) || service?.path?.mode === 'direct') return entry
+  if (!sid || sid === text(service?.entry_agent_id) || routeMode(service) === 'direct') return entry
   const target = serviceNodeName(service, sid, agents)
   return target ? `${entry} → ${target}` : entry
 }
@@ -528,6 +528,19 @@ export function serviceCertificateNotice(service = {}, t, now = Date.now()) {
   }
 }
 
+/** Names the backend that failed its periodic check, when it is a single one. */
+export function serviceBackendFailureText(service = {}, t) {
+  const failing = (service.health?.targets || []).filter((target) => target.state === 'unhealthy' && !target.stale)
+  if (failing.length !== 1) return ''
+  const [target] = failing
+  const label = serviceBackendLabel(service.backends?.[target.backend], t)
+  if (!label) return ''
+  const key = `serviceCenter.monitoring.states.${target.reason}`
+  const known = target.reason && t(key) !== key ? t(key) : target.reason
+  const reason = [known, target.status_code ? `HTTP ${target.status_code}` : ''].filter(Boolean).join(' · ')
+  return t(reason ? 'serviceCenter.guide.backendHealthReason' : 'serviceCenter.guide.backendHealthTarget', { target: label, reason })
+}
+
 function certificateReason(cert, t) {
   if (cert.state !== 'ready') return t('serviceCenter.guide.certErrorTitle')
   if (cert.days < 0) return t('serviceCenter.certificate.expiredNotice')
@@ -611,7 +624,9 @@ export function serviceCanRetry(service = {}) {
 // things. Keep the same evidence order in the result, list and detail.
 export function serviceGuidance(service, t, locale) {
   const { status, cutover, client_check: client } = service
-  const nodes = Array.isArray(service.nodes) ? service.nodes : []
+  // The entry being replaced no longer counts once the new route works.
+  const retiring = offlineRetiringNode(service)
+  const nodes = (Array.isArray(service.nodes) ? service.nodes : []).filter(n => !retiring || n.agent_id !== retiring.agent_id)
   const cert = serviceCertificateInfo(service, t)
   const guide = (key, tone, values = {}) => ({
     key,
@@ -623,13 +638,16 @@ export function serviceGuidance(service, t, locale) {
   if (status === 'disabled' || service.enabled === false) return guide('disabled', 'info')
   // An offline node cannot be upgraded either: bring it back first.
   const offline = nodes.find(n => n.state === 'offline' || n.online === false || n.state === 'missing')
-  if (offline) return guide('offline', 'danger', { node: offline.name || offline.agent_id })
-  if (serviceHasNeedsUpgrade(service)) return guide('upgrade', 'warning')
+  if (offline) {
+    const node = offline.name || offline.agent_id
+    return { ...guide('offline', 'danger', { node }), reason: t('serviceCenter.guide.offlineReason', { node }) }
+  }
+  if (serviceHasNeedsUpgrade({ status, nodes })) return guide('upgrade', 'warning')
   const failed = nodes.find(n => n.state === 'failed')
   if (failed) return guide('applyError', 'danger', { node: failed.name || failed.agent_id })
   if (cert.state === 'error' || (cert.state === 'ready' && daysUntil(cert.expiry) < 0)) return guide('certError', 'danger')
   if (cutover?.last_error) return guide('cutoverError', 'danger')
-  if (status === 'failed' || status === 'blocked') return guide('failure', 'danger')
+  if (!retiring && (status === 'failed' || status === 'blocked')) return guide('failure', 'danger')
   const waiting = nodes.find(n => nodeSyncState(n) === 'pending')
   if (waiting) return guide('waiting', 'info', { node: waiting.name || waiting.agent_id })
   if (cert.state === 'pending') return guide('certificate', 'info')
@@ -641,6 +659,10 @@ export function serviceGuidance(service, t, locale) {
       node: serviceNodeName(service, probe.agentId) || t('serviceCenter.fields.entryNode'),
       target: probe.check.target || serviceBackendsSummary(service, t)
     })
+  }
+  if (retiring) {
+    const body = cutover.awaiting_completion ? 'oldEntryOfflineBody' : 'oldEntryOfflineAutoBody'
+    return { ...guide('oldEntryOffline', 'warning'), text: t('serviceCenter.guide.' + body, { node: text(retiring.name) || retiring.agent_id }) }
   }
   if (status === 'degraded' || serviceIssues(service).some(issue => issue.state === 'failed')) return guide('partial', 'warning')
   if (cutover) {
@@ -692,6 +714,8 @@ export function serviceAttentionSummary(service = {}, t) {
       return notice(null, null, t('serviceCenter.deleting.cardNotice'))
     case 'cutover':
       return notice('detail', 'serviceCenter.actions.manageCutover', t('serviceCenter.cutover.cardParallelNotice'))
+    case 'oldEntryOffline':
+      return notice('detail', service.cutover.awaiting_completion ? 'serviceCenter.actions.manageCutover' : 'serviceCenter.guide.progress')
     case 'automatic':
       return notice(null, null, t('serviceCenter.cutover.cardReplaceNotice'))
     case 'switching':
@@ -710,7 +734,7 @@ export function serviceAttentionSummary(service = {}, t) {
     case 'failure':
       return serviceCanRetry(service) ? notice('retry', 'serviceCenter.actions.retry') : notice('detail', 'serviceWizard.actions.viewService')
     case 'offline':
-      return notice('detail', 'serviceWizard.actions.viewService', guide.text)
+      return notice('detail', 'serviceWizard.actions.viewService', guide.reason)
     case 'backendHealth':
     case 'backendUnknown':
       return notice('detail', 'serviceCenter.detail.tabs.diagnostics', guide.title, 'diagnostics')

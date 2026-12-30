@@ -364,7 +364,7 @@ import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import { formatListenErrorSummary, formatPerformanceHintMessage } from '../serviceBackendMessages.js'
 import {
   serviceAgentRoute,
-  serviceBackendLabel,
+  serviceBackendFailureText,
   serviceBackendLatency,
   findAgentName,
   formatServiceTimestamp,
@@ -420,7 +420,9 @@ function nodeActionLabel(node) {
 }
 
 const isParallelCutover = computed(() => props.service?.cutover?.mode === 'parallel')
-const canCompleteCutover = computed(() => guidance.value.key === 'cutover')
+const canCompleteCutover = computed(() => (
+  guidance.value.key === 'cutover' || (guidance.value.key === 'oldEntryOffline' && props.service.cutover.awaiting_completion === true)
+))
 const clientNeedsCheck = computed(() => (
   props.service.client_check?.stale && !['deleting', 'disabled'].includes(guidance.value.key)
 ))
@@ -481,15 +483,7 @@ const failureReason = computed(() => {
 
 const backendFailureText = computed(() => {
   if (guidance.value.key !== 'backendHealth') return ''
-  const failing = (props.service.health?.targets || []).filter(target => target.state === 'unhealthy' && !target.stale)
-  if (failing.length !== 1) return ''
-  const [target] = failing
-  const label = serviceBackendLabel(props.service.backends?.[target.backend], t)
-  if (!label) return ''
-  const key = `serviceCenter.monitoring.states.${target.reason}`
-  const known = target.reason && t(key) !== key ? t(key) : target.reason
-  const reason = [known, target.status_code ? `HTTP ${target.status_code}` : ''].filter(Boolean).join(' · ')
-  return t(reason ? 'serviceCenter.guide.backendHealthReason' : 'serviceCenter.guide.backendHealthTarget', { target: label, reason })
+  return serviceBackendFailureText(props.service, t)
 })
 
 const troubleshootingGuide = computed(() => {

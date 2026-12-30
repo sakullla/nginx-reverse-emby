@@ -20,6 +20,61 @@ export function nodeSyncState(node) {
   return node.state || 'unknown'
 }
 
+function text(value) {
+  return value == null ? '' : String(value).trim()
+}
+
+// A node that is offline and needs an upgrade cannot serve either way.
+export function serviceNodes(service) {
+  const nodes = Array.isArray(service?.nodes) ? service.nodes.filter(Boolean) : []
+  return nodes.map((node) => (
+    node.online === false && nodeSyncState(node) === 'blocked' ? { ...node, state: 'offline', blocked: '' } : node
+  ))
+}
+
+/** The node that accepts traffic; null when the payload does not report it. */
+export function routeEntryNode(service = {}) {
+  const id = text(service.entry_agent_id)
+  return serviceNodes(service).find((node) => text(node.agent_id) === id) || null
+}
+
+export const routeMode = (service) => text(service.path?.mode || service.routing?.path_mode).toLowerCase()
+
+/**
+ * Nodes between the entry and the backend on the current route. A direct
+ * route has none, although the service may still name a service node; the
+ * entry being replaced counts only when it also relays the new route.
+ */
+export function routeRelayNodes(service = {}) {
+  if (routeMode(service) === 'direct') return []
+  const entry = text(service.entry_agent_id)
+  const target = text(service.service_agent_id)
+  const previous = text(service.cutover?.from_agent_id)
+  return serviceNodes(service).filter((node) => {
+    const id = text(node.agent_id)
+    if (!id || id === entry) return false
+    const roles = Array.isArray(node.roles) ? node.roles : []
+    if (roles.includes('relay') || roles.includes('service')) return true
+    // Payloads without roles, and nodes that only report a pending deletion.
+    if (!roles.length) return id === target || id !== previous
+    return id === target && roles.every((role) => role === 'deleting')
+  })
+}
+
+/**
+ * The entry being replaced, when it is down while every node of the current
+ * route applied the configuration; else null. It no longer affects access.
+ */
+export function offlineRetiringNode(service = {}) {
+  const { cutover } = service
+  const id = text(cutover?.from_agent_id)
+  if (!id || id === text(service.entry_agent_id) || cutover.new_entry_ready === false) return null
+  const entry = routeEntryNode(service)
+  const route = [entry, ...routeRelayNodes(service)]
+  if (!entry || route.some((node) => nodeSyncState(node) !== 'applied' || text(node.agent_id) === id)) return null
+  return serviceNodes(service).find((node) => text(node.agent_id) === id && ['offline', 'missing'].includes(nodeSyncState(node))) || null
+}
+
 export function nodePillStatus(node) {
   const state = nodeSyncState(node)
   if (state === 'applied') return 'active'
@@ -72,7 +127,7 @@ export function serviceProbe(service = {}) {
     if (prior && prior.time > time) continue
     const timeout = probeTimedOut(check)
     const failed = !timeout && PROBE_BAD.has(check.status)
-    probes.set(check.target, { check, time, timeout, failed, agentId: check.agent_id || dial })
+    probes.set(check.target, { check, time, timeout, failed, ok: !timeout && PROBE_OK.has(check.status), agentId: check.agent_id || dial })
   }
   return [...probes.values()].sort((a, b) =>
     Number(b.failed) - Number(a.failed) || Number(b.timeout) - Number(a.timeout) || b.time - a.time
