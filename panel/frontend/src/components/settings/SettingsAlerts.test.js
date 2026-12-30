@@ -497,9 +497,10 @@ it('navigates cleanly from rule card "View Deliveries" without losing view=deliv
   })
   await flushPromises()
 
-  // Verify semantic StatusPill tones on rule card (critical -> danger, firing -> danger)
+  // Severity is a setting and stays neutral; only the firing state is red.
   const severityPill = wrapper.get('[data-testid="rule-severity-pill"]')
-  expect(severityPill.classes()).toContain('status-pill--danger')
+  expect(severityPill.classes()).toContain('base-badge--neutral')
+  expect(severityPill.find('svg').exists()).toBe(false)
   const statePill = wrapper.get('[data-testid="rule-state-pill"]')
   expect(statePill.classes()).toContain('status-pill--danger')
 

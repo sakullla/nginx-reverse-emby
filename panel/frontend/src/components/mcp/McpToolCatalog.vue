@@ -190,7 +190,7 @@ const categories = computed(() => [
   { key: 'all', icon: 'i-ph-toolbox' },
   { key: 'readonly', icon: 'i-ph-eye' },
   { key: 'diagnostics', icon: 'i-ph-pulse' },
-  { key: 'mutations', icon: 'i-ph-pencil-simple', tone: 'warning' }
+  { key: 'mutations', icon: 'i-ph-pencil-simple' }
 ].map(item => ({
   ...item,
   label: t('mcpCenter.catalog.categories.' + item.key),

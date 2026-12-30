@@ -57,6 +57,29 @@ export function executionTone(value) {
   return IN_PROGRESS_STATES.has(value) ? 'info' : 'neutral'
 }
 
+/** Nodes of a plugin and how many of them have issues, counted per node. */
+export function countPluginNodes(statuses = []) {
+  const nodes = new Map()
+  for (const status of uniqueAgentStatuses(statuses)) {
+    const id = String(status?.agent_id || '').trim()
+    if (id) nodes.set(id, Boolean(nodes.get(id)) || isExecutionIssue(executionState(status)))
+  }
+  return { total: nodes.size, abnormal: [...nodes.values()].filter(Boolean).length }
+}
+
+/**
+ * The state that overrides the deployment step in both the plugin list and the
+ * detail page: 'abnormal' = no node works, 'degraded' = it still works on some
+ * nodes, 'disabled', or '' when there is nothing to report.
+ */
+export function pluginCondition({ lifecycle, desiredLifecycle, nodes = 0, abnormalNodes = 0, pending = false }) {
+  if (lifecycle === 'failed' || lifecycle === 'crashed') return 'abnormal'
+  if (lifecycle === 'degraded') return 'degraded'
+  if (lifecycle === 'disabled' || desiredLifecycle === 'disabled') return 'disabled'
+  if (pending || abnormalNodes <= 0) return ''
+  return abnormalNodes < nodes ? 'degraded' : 'abnormal'
+}
+
 export function desiredRevision(status) {
   return Math.max(Number(status.desired_revision) || 0, Number(status.target_revision) || 0)
 }

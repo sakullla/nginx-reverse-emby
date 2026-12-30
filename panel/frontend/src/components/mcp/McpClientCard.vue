@@ -21,7 +21,7 @@
           <span>{{ t('mcpCenter.clients.lastUsed') }} · {{ lastUsed }}</span>
         </template>
         <template v-else>
-          <span class="client-rights" :class="{ warning: canWrite }">{{ permissions }}</span>
+          <span :class="{ 'client-rights--write': canWrite }">{{ permissions }}</span>
           <span>{{ scopeSummary }}</span>
         </template>
       </span>
@@ -325,12 +325,7 @@ function formatDate(value) {
 .client-meta { grid-area: meta; line-height: 1.6; }
 .warning, .client-node-error { color: var(--color-warning-text); }
 .client-node-error { display: block; }
-.client-rights.warning {
-  padding-inline: var(--space-1-5);
-  background: var(--color-warning-soft);
-  border-radius: var(--radius-sm);
-  font-weight: var(--font-medium);
-}
+.client-rights--write { color: var(--color-text-primary); font-weight: var(--font-medium); }
 .client-panel {
   min-width: 0;
   padding: var(--space-3) var(--space-4);

@@ -2010,6 +2010,25 @@ describe('PluginDetailPage', () => {
     expect(firstScreenButtons(wrapper).map((button) => button.text()).filter((text) => text.includes('部署'))).toEqual(deployButtons)
   })
 
+  // Same names and shapes as the plugin list.
+  it.each([
+    ['every node failed', {}, ['failed'], '异常', 'square'],
+    ['some nodes failed', {}, ['failed', 'active'], '已降级', 'triangle'],
+    ['every node works', {}, ['active', 'active'], '已部署', 'dot'],
+    ['disabling is requested', { desired_lifecycle: 'disabled' }, ['failed'], '已停用', 'dash'],
+    ['a change is in progress', { pending_operation_id: 'op', pending_kind: 'configure' }, ['failed'], '已部署', 'dot']
+  ])('names the plugin state in the header when %s', async (_, plugin, runtimeStates, status, shape) => {
+    const base = makeDetail()
+    const wrapper = await mountPage({
+      ...base,
+      plugin: { ...base.plugin, ...plugin },
+      agent_statuses: runtimeStates.map((state, index) => ({ instance_id: 'waf-a', agent_id: `edge-${index}`, available: true, runtime_state: state }))
+    })
+    const badge = wrapper.get('[data-test="plugin-task-status"]')
+    expect(badge.text()).toBe(status)
+    expect(badge.get('[data-shape]').attributes('data-shape')).toBe(shape)
+  })
+
   it.each([
     ['repeats nothing when the header already says it', { current_lifecycle: 'degraded' }, 'degraded', '已降级', null],
     ['names a face problem the header does not show', { current_lifecycle: 'active' }, 'degraded', '已部署', '管理面降级'],

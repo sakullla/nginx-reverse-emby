@@ -246,7 +246,7 @@ const inactiveCount = computed(() => clients.value.length - activeClients.value.
 const clientFilter = ref('all')
 const filters = [
   { key: 'all', icon: 'i-ph-key', match: () => true },
-  { key: 'writing', icon: 'i-ph-pencil-simple', tone: 'warning',
+  { key: 'writing', icon: 'i-ph-pencil-simple',
     match: client => activeClientActions(client, now.value, settings.value?.enabled).some(key => !NON_WRITE_ACTIONS.has(key)) },
   { key: 'expiring', icon: 'i-ph-timer', tone: 'warning', match: client => isExpiringClient(client, now.value) },
   { key: 'unlimited', icon: 'i-ph-infinity', match: client => !client.expires_at && !client.revoked_at }

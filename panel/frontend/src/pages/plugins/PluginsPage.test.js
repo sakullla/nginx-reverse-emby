@@ -432,14 +432,14 @@ describe('PluginsPage', () => {
     routeState.query = { status: 'abnormal' }
     mocks.fetchPlugins.mockResolvedValue([
       summaryItem('partly-failed', { current_lifecycle: 'degraded', summary: { instance_count: 1, abnormal_agent_count: 1 } }),
+      summaryItem('all-nodes-failed', { summary: { instance_count: 1, target_agent_count: 1, abnormal_agent_count: 1 } }),
+      summaryItem('some-nodes-failed', { summary: { instance_count: 1, target_agent_count: 3, abnormal_agent_count: 1 } }),
       summaryItem('unreachable', { summary: { instance_count: 1, has_http_backend: true, published_entry_count: 1, accessible_entry_count: 0 } })
     ])
     const wrapper = mountPage()
     await flushPromises()
     const states = wrapper.findAll('[data-test="plugin-task-status-abnormal"]').map((el) => [el.text(), el.attributes('data-shape') || el.find('[data-shape]').attributes('data-shape')])
-    expect(states).toHaveLength(2)
-    expect(states).toContainEqual(['已降级', 'triangle'])
-    expect(states).toContainEqual(['异常', 'square'])
+    expect(states.map((state) => state.join(' ')).sort()).toEqual(['已降级 triangle', '已降级 triangle', '异常 square', '异常 square'].sort())
   })
 
   it('filters plugins by search query', async () => {
@@ -786,7 +786,7 @@ describe('PluginsPage', () => {
     expect(wrapper.text()).toContain('Emby 助手')
     expect(wrapper.text()).toContain('网站防火墙')
     expect(wrapper.get('[data-test="plugin-task-status-available"]').text()).toBe('已可用')
-    expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('异常')
+    expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('已降级')
     // A healthy plugin says what it does, a broken one what is wrong.
     expect(wrapper.text()).toContain('媒体访问入口')
     expect(wrapper.findAll('[data-test="plugin-item-note"]').map((el) => el.text())).toEqual(['1 个节点异常'])

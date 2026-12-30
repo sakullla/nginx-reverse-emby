@@ -19,7 +19,7 @@ import SkeletonList from '../../components/base/SkeletonList.vue'
 import StatusPill from '../../components/base/StatusPill.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
-import { executionState, isExecutionIssue, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
+import { executionState, isExecutionIssue, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { CATALOG_PAGE_SIZE as PAGE_SIZE, useCatalogFilters } from '../../components/plugins/useCatalogFilters.js'
 import PluginMark from '../../components/plugins/PluginMark.vue'
@@ -260,9 +260,13 @@ function isUpgrading(item) {
   return item.pending_kind === 'upgrade' && Boolean(item.pending_operation_id)
 }
 
-function isDisabled(item) {
-  if (isUpgrading(item) || item.current_lifecycle === 'degraded') return false
-  return item.current_lifecycle === 'disabled' || item.desired_lifecycle === 'disabled'
+function conditionOf(item) {
+  return pluginCondition({
+    lifecycle: item.current_lifecycle,
+    desiredLifecycle: item.desired_lifecycle,
+    nodes: item.target_agent_count,
+    abnormalNodes: item.abnormal_agent_count
+  })
 }
 
 function pluginTaskStatus(item) {
@@ -270,8 +274,9 @@ function pluginTaskStatus(item) {
   if (isUpgrading(item)) return 'upgrading'
   if (item.pending_operation_id) return 'pending'
   if (item.instance_count <= 0) return 'undeployed'
-  if (isDisabled(item)) return 'disabled'
-  if (item.abnormal_agent_count > 0 || item.current_lifecycle === 'degraded') return 'abnormal'
+  const condition = conditionOf(item)
+  if (condition === 'disabled') return 'disabled'
+  if (condition) return 'abnormal'
   if (item.has_http_backend && item.published_entry_count <= 0) return 'unpublished'
   if (item.has_http_backend && item.accessible_entry_count <= 0) return 'abnormal'
   return 'available'
@@ -292,10 +297,10 @@ function taskStatusTone(status) {
 }
 
 // "abnormal" also groups degraded plugins for filtering; the row names them as
-// the detail page does, because they keep working on the other nodes.
+// the detail page does.
 function itemStatus(item) {
   const status = pluginTaskStatus(item)
-  if (status === 'abnormal' && !item.detail_load_error && item.current_lifecycle === 'degraded') {
+  if (status === 'abnormal' && !item.detail_load_error && conditionOf(item) === 'degraded') {
     return { tone: 'warning', label: t('plugins.detail.lifecycle.degraded') }
   }
   return { tone: taskStatusTone(status), label: taskStatusLabel(status) }

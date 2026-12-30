@@ -719,13 +719,6 @@ export function supportsRecoveryTrigger(triggerType) {
   return RULE_RECOVERY_TRIGGERS.includes(String(triggerType || '').trim())
 }
 
-export function severityTone(severity) {
-  const s = String(severity || '').toLowerCase()
-  if (s === 'critical') return 'danger'
-  if (s === 'warning') return 'warning'
-  return 'info'
-}
-
 export function formatDurationHuman(seconds, t = (key) => key) {
   const sec = Math.max(0, Math.floor(Number(seconds) || 0))
   if (sec <= 0) return t('settings.alerts.rules.durationImmediate')

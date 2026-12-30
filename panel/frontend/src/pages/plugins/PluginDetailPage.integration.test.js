@@ -799,7 +799,7 @@ describe('PluginDetailPage task-center production API projection', () => {
         operation_status: 'failed'
       }]
     }))
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没发布域名')
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('异常')
     expect(buttonByText(wrapper, '发布到域名')).toBeTruthy()
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
     expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual([])

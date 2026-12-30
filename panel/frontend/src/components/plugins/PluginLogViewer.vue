@@ -9,6 +9,7 @@ import { messageStore } from '../../stores/messages'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
+import StatusPill from '../base/StatusPill.vue'
 import LogMatch from '../logs/LogMatch.vue'
 import ManualCopy from '../common/ManualCopy.vue'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
@@ -427,7 +428,7 @@ function displayMessage(value) {
           {{ t(autoRefresh ? 'plugins.logs.resume' : 'plugins.logs.latest') }}
         </BaseButton>
       </template>
-      <span v-else-if="autoRefresh" class="plugin-log-viewer__live" role="status" data-test="plugin-log-auto-status">{{ t('plugins.logs.autoRefreshOn') }}</span>
+      <StatusPill v-else-if="autoRefresh" status="success" :label="t('plugins.logs.autoRefreshOn')" role="status" data-test="plugin-log-auto-status" />
       <span v-if="hasLocalFilters">{{ t('plugins.logs.matchedOf', { count: filteredEntries.length, total: entries.length }) }}</span>
       <span v-else-if="entries.length">{{ t('plugins.logs.loaded', { count: entries.length }) }}</span>
       <button
@@ -554,7 +555,6 @@ function displayMessage(value) {
   font-variant-numeric: tabular-nums;
 }
 
-.plugin-log-viewer__live,
 .plugin-log-viewer__level-pill {
   display: inline-flex;
   align-items: center;
@@ -565,19 +565,6 @@ function displayMessage(value) {
   border-radius: var(--radius-full);
   font: inherit;
   font-weight: var(--font-medium);
-}
-
-.plugin-log-viewer__live {
-  background: var(--color-success-soft);
-  color: var(--color-success-text);
-}
-
-.plugin-log-viewer__live::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .plugin-log-viewer__level-pill { cursor: pointer; }

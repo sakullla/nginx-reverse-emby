@@ -171,12 +171,9 @@
                   <strong class="rule-name">{{ rule.name }}</strong>
                 </button>
                 <div class="rule-badges">
-                  <StatusPill
-                    :status="severityTone(rule.severity)"
-                    :label="t(`settings.alerts.severity.${rule.severity || 'warning'}`)"
-                    size="sm"
-                    data-testid="rule-severity-pill"
-                  />
+                  <BaseBadge size="sm" data-testid="rule-severity-pill">
+                    {{ t(`settings.alerts.severity.${rule.severity || 'warning'}`) }}
+                  </BaseBadge>
                   <StatusPill
                     :status="ruleStateTone(rule)"
                     :label="ruleStateLabel(rule)"
@@ -293,6 +290,7 @@
 <script setup>
 import { computed } from 'vue'
 import {
+  BaseBadge,
   BaseButton,
   BaseCallout,
   BaseMenu,
@@ -312,8 +310,7 @@ import {
   formatDeliveryTime,
   formatRuleConditionSummary,
   formatRuleScopeSummary,
-  isResourceTrigger,
-  severityTone
+  isResourceTrigger
 } from './alertModel'
 import { useI18n } from '../../i18n'
 
@@ -571,14 +568,6 @@ function handleMenuSelect(item, rule) {
   flex-shrink: 0;
 }
 
-.rule-template-card[data-severity="critical"] .rule-template-card__icon {
-  color: var(--color-danger-text);
-}
-
-.rule-template-card[data-severity="warning"] .rule-template-card__icon {
-  color: var(--color-warning-text);
-}
-
 .rule-template-card__body {
   display: grid;
   gap: 2px;
@@ -651,7 +640,7 @@ function handleMenuSelect(item, rule) {
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-/* Restrained 2.5px left severity accent band */
+/* The band is coloured only while the rule fires; severity is a setting. */
 .alert-rule-card::before {
   content: '';
   position: absolute;
@@ -663,21 +652,6 @@ function handleMenuSelect(item, rule) {
   opacity: 0.85;
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-default);
-}
-
-.alert-rule-card[data-severity="critical"] {
-  --rule-band: var(--color-danger-mark);
-  --rule-icon-ink: var(--color-danger-text);
-}
-
-.alert-rule-card[data-severity="warning"] {
-  --rule-band: var(--color-warning-mark);
-  --rule-icon-ink: var(--color-warning-text);
-}
-
-.alert-rule-card[data-severity="info"] {
-  --rule-band: var(--color-info-mark);
-  --rule-icon-ink: var(--color-text-secondary);
 }
 
 .alert-rule-card + .alert-rule-card {
@@ -704,6 +678,7 @@ function handleMenuSelect(item, rule) {
 
 .alert-rule-card--firing {
   --rule-band: var(--color-danger-mark);
+  --rule-icon-ink: var(--color-danger-text);
   background: var(--color-danger-50);
 }
 

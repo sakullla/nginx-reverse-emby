@@ -44,7 +44,7 @@ import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
-import { executionState, isExecutionIssue, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
+import { countPluginNodes, executionState, isExecutionIssue, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
 import PluginAgentStatusTable from '../../components/plugins/PluginAgentStatusTable.vue'
 import PluginDeployModal from '../../components/plugins/PluginDeployModal.vue'
 import PluginInstanceConfigModal from '../../components/plugins/PluginInstanceConfigModal.vue'
@@ -116,23 +116,29 @@ const lifecycleLabel = computed(() => {
   }
   return detail.value?.plugin?.current_lifecycle || t('plugins.common.unknown')
 })
-const lifecycleTone = computed(() => {
-  if (['active', 'enabled'].includes(currentLifecycle.value)) return 'success'
-  if (['failed', 'crashed'].includes(currentLifecycle.value)) return 'danger'
-  if (currentLifecycle.value === 'degraded') return 'warning'
-  if (['upgrading', 'applying', 'rolling_back'].includes(currentLifecycle.value)) return 'info'
-  return 'neutral'
+// The header carries the one status of the plugin. A problem, a change in
+// progress or being disabled explains more than the deployment step, so it wins.
+const condition = computed(() => {
+  if (isUpgrading.value || !hasInstances.value) return ''
+  const nodes = countPluginNodes(detail.value?.agent_statuses)
+  return pluginCondition({
+    lifecycle: currentLifecycle.value,
+    desiredLifecycle: desiredLifecycle.value,
+    nodes: nodes.total,
+    abnormalNodes: nodes.abnormal,
+    pending: hasPendingOperation.value
+  })
 })
-// The header carries the one status of the plugin. An abnormal or changing
-// lifecycle explains more than the deployment step, so it wins.
-const LIFECYCLES_BEFORE_TASK = new Set(['degraded', 'failed', 'crashed', 'applying', 'rolling_back'])
-const showsLifecycle = computed(() => !isUpgrading.value && (
-  LIFECYCLES_BEFORE_TASK.has(currentLifecycle.value)
-  || (currentLifecycle.value === 'disabled' && hasInstances.value)
-))
-const headerState = computed(() => (showsLifecycle.value ? currentLifecycle.value : taskState.value))
-const statusLabel = computed(() => (showsLifecycle.value ? lifecycleLabel.value : taskStateLabel.value))
-const statusTone = computed(() => (showsLifecycle.value ? lifecycleTone.value : taskStateTone(taskState.value)))
+const headerStatus = computed(() => {
+  if (!isUpgrading.value && ['applying', 'rolling_back'].includes(currentLifecycle.value)) {
+    return { state: currentLifecycle.value, label: lifecycleLabel.value, tone: 'info' }
+  }
+  if (condition.value === 'abnormal') return { state: 'abnormal', label: t('plugins.list.statuses.abnormal'), tone: 'danger' }
+  if (condition.value) {
+    return { state: condition.value, label: t(`plugins.detail.lifecycle.${condition.value}`), tone: condition.value === 'degraded' ? 'warning' : 'neutral' }
+  }
+  return { state: taskState.value, label: taskStateLabel.value, tone: taskStateTone(taskState.value) }
+})
 const isAlreadyEnabled = computed(() => (
   ['active', 'enabled'].includes(currentLifecycle.value) && desiredLifecycle.value !== 'disabled'
 ))
@@ -329,7 +335,7 @@ const targetRows = computed(() => {
   const instance = selectedInstance.value
   if (!instance) return []
   const state = localManagementState(instance)
-  const stateLabel = READY_STATES.has(state) || state === headerState.value ? '' : localManagementStateLabel(instance)
+  const stateLabel = READY_STATES.has(state) || state === headerStatus.value.state ? '' : localManagementStateLabel(instance)
   if (!hasDeclaredFaceProjection.value) {
     return [{ id: 'targets', targets: targetSummary(instance), title: instanceTargetLabels(instance), stateLabel, tone: faceStateTone(state) }]
   }
@@ -1171,7 +1177,7 @@ async function retryAgent(status) {
         </template>
         <template #meta>
           <div class="plugin-detail-summary">
-            <BaseBadge :tone="statusTone" dot data-test="plugin-task-status">{{ statusLabel }}</BaseBadge>
+            <BaseBadge :tone="headerStatus.tone" dot data-test="plugin-task-status">{{ headerStatus.label }}</BaseBadge>
             <span v-if="source.kind !== 'official'" class="is-unofficial">{{ sourceLabel }}</span>
             <RouterLink
               v-if="availableUpdate && availableUpdateHref && !isUpgrading"
