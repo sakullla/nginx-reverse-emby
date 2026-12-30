@@ -203,19 +203,48 @@ func pluginManifestUIRouteID(pluginID string, manifest plugins.Manifest) string 
 }
 
 func summarizePluginAgentCounts(statuses []PluginAgentStatus) (int, int) {
-	targetAgents := make(map[string]struct{}, len(statuses))
-	abnormalAgents := make(map[string]struct{})
-	for _, status := range statuses {
-		agentID := strings.TrimSpace(status.AgentID)
-		if agentID == "" {
+	// Match the node view: pending replaces active for the same instance and
+	// agent, but a failure in any other instance still affects this agent.
+	type target struct{ instanceID, agentID string }
+	visible := make(map[target]int, len(statuses))
+	for i := range statuses {
+		key := target{strings.TrimSpace(statuses[i].InstanceID), strings.TrimSpace(statuses[i].AgentID)}
+		if key.agentID == "" {
 			continue
 		}
-		targetAgents[agentID] = struct{}{}
-		if pluginAgentStatusAbnormal(status) {
-			abnormalAgents[agentID] = struct{}{}
+		if prev, found := visible[key]; found && strings.EqualFold(strings.TrimSpace(statuses[prev].TargetScope), "pending") &&
+			!strings.EqualFold(strings.TrimSpace(statuses[i].TargetScope), "pending") {
+			continue
+		}
+		visible[key] = i
+	}
+	abnormal := make(map[string]bool, len(visible))
+	for key, i := range visible {
+		abnormal[key.agentID] = abnormal[key.agentID] || pluginListTargetFailed(&statuses[i])
+	}
+	failures := 0
+	for _, failed := range abnormal {
+		if failed {
+			failures++
 		}
 	}
-	return len(targetAgents), len(abnormalAgents)
+	return len(abnormal), failures
+}
+
+func pluginListTargetFailed(status *PluginAgentStatus) bool {
+	if !status.Available {
+		return true
+	}
+	failed := func(state string) bool {
+		state = strings.ToLower(strings.TrimSpace(state))
+		return state == "offline" || state == "degraded" || strings.Contains(state, "fail") ||
+			strings.Contains(state, "error") || strings.Contains(state, "crash")
+	}
+	// Operation and instance states can be shared by healthy and failed agents.
+	if runtime := strings.TrimSpace(status.RuntimeState); runtime != "" {
+		return failed(runtime)
+	}
+	return failed(status.LastApplyStatus) || failed(status.OperationStatus) || failed(status.CurrentState)
 }
 
 func pluginAgentStatusAbnormal(status PluginAgentStatus) bool {

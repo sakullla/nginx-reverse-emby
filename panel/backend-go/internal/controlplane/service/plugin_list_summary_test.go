@@ -973,6 +973,30 @@ func TestPluginCandidateIsUpgradeVersionSemantics(t *testing.T) {
 	}
 }
 
+func TestPluginListCountsVisibleTargetFailuresOnce(t *testing.T) {
+	t.Parallel()
+	statuses := []PluginAgentStatus{
+		{InstanceID: "video", AgentID: "edge-a", Available: true, RuntimeState: "activation_failed"},
+		{InstanceID: "other", AgentID: "edge-a", Available: true, RuntimeState: "failed"},
+		{InstanceID: "video", AgentID: "edge-b", Available: true, RuntimeState: "prepare_failed"},
+		{InstanceID: "video", AgentID: "edge-c", Available: true, RuntimeState: "activation_failed"},
+		{InstanceID: "video", AgentID: "edge-d", Available: true, RuntimeState: "active", OperationStatus: "failed"},
+		{InstanceID: "video", AgentID: "edge-e", Available: true, TargetScope: "pending", RuntimeState: "active"},
+		{InstanceID: "video", AgentID: "edge-e", Available: true, TargetScope: "active", RuntimeState: "failed"},
+		{InstanceID: "video", AgentID: "edge-f", Available: true, TargetScope: "active", RuntimeState: "failed"},
+		{InstanceID: "video", AgentID: "edge-f", Available: true, TargetScope: "pending", RuntimeState: "active"},
+		{InstanceID: "video", AgentID: "edge-g", Available: true, RuntimeState: "active"},
+		{InstanceID: "other", AgentID: "edge-g", Available: false},
+		{InstanceID: "video", AgentID: "edge-h", Available: true, CurrentState: "active", LastApplyStatus: "failed"},
+	}
+	// A shared operation failure does not override edge-d's individual runtime.
+	// Only a, b, c, g and h have failures in the current node view.
+	targets, abnormal := summarizePluginAgentCounts(statuses)
+	if targets != 8 || abnormal != 5 {
+		t.Fatalf("visible target counts = (%d, %d), want (8, 5)", targets, abnormal)
+	}
+}
+
 func TestPluginAgentStatusAbnormalPrefersRuntimeStateOverSharedInstanceState(t *testing.T) {
 	t.Parallel()
 	// Degraded shared instance with one healthy agent (runtime_state=active) and one failed agent (runtime_state=failed).
