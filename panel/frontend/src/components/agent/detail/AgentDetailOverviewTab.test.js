@@ -14,7 +14,7 @@ describe('AgentDetailOverviewTab', () => {
     const pill = (syncTone, syncLabel) => mountTab({ syncTone, syncLabel }).get('[data-testid="detail-zone-system"] .status-pill')
     expect(pill('warning', '同步失败').classes()).toContain('status-pill--warning')
     expect(pill('warning', '同步失败').text()).toBe('同步失败')
-    expect(pill('info', '待同步').classes()).toContain('status-pill--info')
+    expect(pill('info', '同步中').classes()).toContain('status-pill--info')
     expect(pill('success', '已同步').classes()).toContain('status-pill--success')
   })
 

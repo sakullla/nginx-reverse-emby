@@ -345,10 +345,10 @@ describe('AgentsPage list UX', () => {
     await flushPromises()
     expect(pageCalls.at(-1)).toMatchObject({ status: '', sort: 'status', page: 1 })
     const counts = wrapper.findAll('[data-testid^="agents-status-"]').map((item) => item.text())
-    expect(counts).toEqual(['全部4', '在线1', '离线1', '同步失败1', '同步中1', '需升级1'])
+    expect(counts).toEqual(['全部4', '已同步1', '离线1', '同步失败1', '同步中1', '需升级1'])
     expect(wrapper.findAll('.node-states')).toHaveLength(1)
     expect(wrapper.find('.agent-upgrade-notice').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 1 在线')
+    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 1 已同步')
     wrapper.unmount()
   })
 
@@ -940,7 +940,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     await flushPromises()
 
     const subtitle = wrapper.get('[data-testid="agents-subtitle"]').text()
-    expect(subtitle).toContain('2 个节点 · 2 在线')
+    expect(subtitle).toContain('2 个节点 · 2 已同步')
     expect(wrapper.find('[data-testid="monitor-card-needs-upgrade"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="agents-upgrade-guide-btn"]').exists()).toBe(false)
 

@@ -3,7 +3,7 @@ export default {
   agents: {
     page: {
       title: 'Nodes',
-      subtitleTotal: '{total} nodes · {online} online',
+      subtitleTotal: '{total} nodes · {online} synced',
       subtitleFiltered: '{shown} matching nodes',
       stale: 'Could not refresh the list. Showing the last available nodes.',
       updating: 'Updating nodes…',
@@ -35,7 +35,8 @@ export default {
       beginnerTipAddRemoteCta: 'Add Remote Node'
     },
     status: {
-      synced: 'Online and synced',
+      synced: 'Synced',
+      syncedHint: 'Online and synced',
       online: 'Online',
       offline: 'Offline',
       failed: 'Sync failed',
@@ -398,9 +399,10 @@ export default {
         time: 'Time',
         statusLabel: {
           success: 'Synced',
-          failed: 'Failed',
-          error: 'Failed',
-          pending: 'Pending'
+          failed: 'Sync failed',
+          error: 'Sync failed',
+          pending: 'Syncing',
+          waiting: 'Waiting to sync'
         }
       },
       certStatus: {

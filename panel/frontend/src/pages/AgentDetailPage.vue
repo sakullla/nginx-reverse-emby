@@ -270,8 +270,10 @@ const syncStatusTone = computed(() => {
   return 'neutral'
 })
 const syncStatusLabel = computed(() => {
-  const status = syncState.value
+  let status = syncState.value
   if (!status) return '—'
+  // An offline node is not syncing; it applies the change once it reconnects.
+  if (status === 'pending' && getAgentStatus(agent.value) === 'offline') status = 'waiting'
   const key = `agents.detail.sync.statusLabel.${status}`
   const translated = t(key)
   return translated !== key ? translated : status

@@ -12,12 +12,13 @@
     @clear-all="clearAll"
   >
     <template #after-segments>
-      <AgentStatusFilters
-        class="agent-filter-bar__status"
-        :model-value="statusFilter"
-        :counts="counts"
-        @update:model-value="emit('update:statusFilter', $event)"
-      />
+      <div class="agent-filter-bar__status">
+        <AgentStatusFilters
+          :model-value="statusFilter"
+          :counts="counts"
+          @update:model-value="emit('update:statusFilter', $event)"
+        />
+      </div>
     </template>
 
     <template #filters>
@@ -197,8 +198,13 @@ function removeChip(key) {
 </script>
 
 <style scoped>
-.agent-filter-bar :deep(.filter-toolbar__bar) { flex-wrap: nowrap; }
-.agent-filter-bar :deep(.filter-toolbar__search) { flex: 1 1 10rem; max-width: 32rem; }
+/* One row while the search box keeps a readable width. With longer labels or
+   counts the status filter wraps, and the opposite margins (at least the width
+   of the tools) make the tools wrap with it instead of alone. */
+.agent-filter-bar { --tools-reserve: 18.5rem; }
+.agent-filter-bar :deep(.filter-toolbar__search) { flex: 999 1 12.5rem; max-width: 32rem; }
+.agent-filter-bar__status { flex: 1 0 auto; margin-inline-end: var(--tools-reserve); }
+.agent-filter-bar :deep(.filter-toolbar__tools) { margin-inline-start: calc(-1 * var(--tools-reserve)); }
 
 .agent-filter-bar__field {
   display: grid;
@@ -254,12 +260,13 @@ function removeChip(key) {
 
 /* Beside the sidebar the status filter needs its own line. */
 @media (max-width: 1319px) {
-  .agent-filter-bar :deep(.filter-toolbar__bar) { flex-wrap: wrap; row-gap: var(--space-2); }
-  .agent-filter-bar :deep(.filter-toolbar__search) { max-width: none; }
-  .agent-filter-bar__status { order: 1; }
+  .agent-filter-bar :deep(.filter-toolbar__search) { flex-grow: 1; max-width: none; }
+  .agent-filter-bar :deep(.filter-toolbar__tools) { margin-inline-start: auto; }
+  .agent-filter-bar__status { order: 1; flex: 0 0 auto; margin-inline-end: 0; max-width: 100%; }
 }
 
 @media (max-width: 640px) {
+  .agent-filter-bar :deep(.filter-toolbar__search) { flex-basis: 10rem; }
   .agent-filter-bar__status { flex: 1 0 100%; }
 }
 </style>

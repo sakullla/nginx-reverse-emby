@@ -957,11 +957,11 @@ describe('AgentDetailPage', () => {
       last_apply_status: status, last_apply_message: 'Attempt on revision 5'
     })
     const wrapper = await mountPage()
-    expect(wrapper.get('[data-testid="detail-header-sync"]').text()).toBe('待同步')
+    expect(wrapper.get('[data-testid="detail-header-sync"]').text()).toBe('同步中')
     expect(wrapper.find('[data-testid="detail-sync-failed"]').exists()).toBe(false)
     await openTab(wrapper, 'system')
     const events = wrapper.get('[data-testid="detail-sync-events"]')
-    expect(events.text()).toContain('待同步')
+    expect(events.text()).toContain('同步中')
     expect(events.text()).toContain('上次尝试 · 配置 5 · ' + (status === 'failed' ? '同步失败' : '已同步'))
     expect(events.text()).toContain('Attempt on revision 5')
   })
@@ -1997,6 +1997,42 @@ describe('AgentDetailPage', () => {
     expect(quotaBar.text()).toContain('100%')
     expect(quotaBar.get('.agent-overview__quota-fill').classes()).toContain('agent-overview__quota-fill--danger')
   })
+})
+
+// Online nodes: the badge (as in the list and its filter), the sync status, the
+// system tab and the callout share one name. Offline nodes keep a waiting state.
+async function expectSyncNames(record, { badge, sync }) {
+  Object.assign(agentRecord, { desired_revision: 7, current_revision: 5, last_apply_revision: 5, ...record })
+  const wrapper = await mountPage()
+  expect(wrapper.getComponent(AgentStatusBadge).text()).toBe(badge)
+  expect(wrapper.get('[data-testid="detail-header-sync"]').text()).toBe(sync)
+  expect(wrapper.get('[data-testid="detail-zone-system"] .status-pill').text()).toBe(sync)
+  const callout = wrapper.find('[data-testid="detail-sync-failed"]')
+  if (record.last_apply_status === 'success') expect(callout.exists()).toBe(false)
+  else expect(callout.text()).toContain(sync)
+  await openTab(wrapper, 'system')
+  expect(wrapper.get('.agent-system__status').text()).toBe(sync)
+}
+const pendingSync = { last_apply_status: 'success' }
+const failedSync = (status) => ({ last_apply_status: status, last_apply_revision: 7, last_apply_message: 'apply error' })
+
+describe('AgentDetailPage sync status names', () => {
+  it.each([
+    ['online pending', { status: 'online', ...pendingSync }, { badge: '同步中', sync: '同步中' }],
+    ['offline pending', { status: 'offline', ...pendingSync }, { badge: '离线', sync: '待同步' }],
+    ['failed', { status: 'online', ...failedSync('failed') }, { badge: '同步失败', sync: '同步失败' }],
+    ['error', { status: 'online', ...failedSync('error') }, { badge: '同步失败', sync: '同步失败' }]
+  ])('uses one name for %s', (_, record, names) => expectSyncNames(record, names))
+})
+
+describe('AgentDetailPage sync status names en-US', () => {
+  useEnglishLocale()
+  it.each([
+    ['online pending', { status: 'online', ...pendingSync }, { badge: 'Syncing', sync: 'Syncing' }],
+    ['offline pending', { status: 'offline', ...pendingSync }, { badge: 'Offline', sync: 'Waiting to sync' }],
+    ['failed', { status: 'online', ...failedSync('failed') }, { badge: 'Sync failed', sync: 'Sync failed' }],
+    ['error', { status: 'online', ...failedSync('error') }, { badge: 'Sync failed', sync: 'Sync failed' }]
+  ])('uses one name for %s', (_, record, names) => expectSyncNames(record, names))
 })
 
 describe('AgentDetailPage en-US zero-leak', () => {

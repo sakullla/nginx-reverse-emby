@@ -3,7 +3,7 @@ export default {
   agents: {
     page: {
       title: '节点管理',
-      subtitleTotal: '{total} 个节点 · {online} 在线',
+      subtitleTotal: '{total} 个节点 · {online} 已同步',
       subtitleFiltered: '筛选出 {shown} 个节点',
       stale: '刷新失败，仍显示上次加载的节点。请重试。',
       updating: '正在更新节点列表…',
@@ -35,7 +35,8 @@ export default {
       beginnerTipAddRemoteCta: '接入远端节点'
     },
     status: {
-      synced: '在线且已同步',
+      synced: '已同步',
+      syncedHint: '在线且已同步',
       online: '在线',
       offline: '离线',
       failed: '同步失败',
@@ -400,7 +401,8 @@ export default {
           success: '已同步',
           failed: '同步失败',
           error: '同步失败',
-          pending: '待同步'
+          pending: '同步中',
+          waiting: '待同步'
         }
       },
       certStatus: {
