@@ -139,7 +139,7 @@
             <strong>{{ mcpAuditText(item.tool || actionLabel(item.action)) }}</strong>
             <span v-if="item.service_id">#{{ item.service_id }}</span>
             <span :data-tone="auditStatusTone(item.status)" :title="item.status">{{ auditStatusLabel(item.status, t) }}</span>
-            <span v-if="item.decision === 'denied' && item.status !== 'permission_denied'" data-tone="danger">
+            <span v-if="item.decision === 'denied' && item.status !== 'permission_denied'" data-tone="warning">
               {{ t('mcpCenter.audit.denied') }}
             </span>
           </span>
@@ -550,6 +550,7 @@ function traceCall(id) {
 .audit-record:hover strong { color: var(--color-primary); }
 [data-tone="danger"], [role="alert"] { color: var(--color-danger-text); }
 [data-tone="warning"] { color: var(--color-warning-text); }
+[data-tone="info"] { color: var(--color-info-text); }
 
 @container mcp (min-width: 471px) {
   .filter-panel { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }

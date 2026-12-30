@@ -17,18 +17,3 @@ export function indexAlertRouting(rules, channels) {
   }
   return { linked, unserved }
 }
-
-export function channelChipTone(type, preset) {
-  if (type === 'telegram') return 'sky'
-  if (type === 'smtp') return 'indigo'
-  if (type === 'bark') return 'amber'
-  if (type === 'webhook') {
-    if (preset === 'feishu') return 'cyan'
-    if (preset === 'dingtalk') return 'sky'
-    if (preset === 'wecom' || preset === 'ntfy') return 'emerald'
-    if (preset === 'discord') return 'violet'
-    if (preset === 'slack') return 'fuchsia'
-    return 'relay'
-  }
-  return 'neutral'
-}

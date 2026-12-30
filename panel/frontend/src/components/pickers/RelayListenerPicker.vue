@@ -65,7 +65,7 @@
         <span class="relay-listener-picker__meta">{{ reason || metaOf(item) }}</span>
       </span>
       <span v-if="!downloadForAgent || (item.id && statusOf(item).key !== 'enabled')" class="relay-listener-picker__status">
-        <span class="relay-listener-picker__dot" :class="`relay-listener-picker__dot--${statusOf(item).tone}`" aria-hidden="true" />
+        <StatusMark :tone="statusOf(item).tone" />
         {{ statusOf(item).label }}
       </span>
     </template>
@@ -82,6 +82,7 @@ import * as api from '../../api'
 import ResourcePicker from './ResourcePicker.vue'
 import NodePicker from './NodePicker.vue'
 import { pickerText } from './pickerMessages.js'
+import StatusMark from '../base/StatusMark.vue'
 import { listenerStatus } from './pickerStatus.js'
 import { useRecentPicks } from './recentPicks.js'
 import {
@@ -409,24 +410,5 @@ defineExpose({
   gap: var(--space-1);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-}
-
-.relay-listener-picker__dot {
-  width: var(--status-dot-size, 8px);
-  height: var(--status-dot-size, 8px);
-  border-radius: var(--radius-full);
-  background: var(--color-text-muted);
-}
-
-.relay-listener-picker__dot--success {
-  background: var(--color-success);
-}
-
-.relay-listener-picker__dot--warning {
-  background: var(--color-warning);
-}
-
-.relay-listener-picker__dot--danger {
-  background: var(--color-danger);
 }
 </style>

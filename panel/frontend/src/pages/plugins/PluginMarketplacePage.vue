@@ -11,6 +11,7 @@ import PluginCenterChrome from '../../components/plugins/PluginCenterChrome.vue'
 import ResourceList from '../../components/base/ResourceList.vue'
 import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
+import StatusPill from '../../components/base/StatusPill.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarketplaceInspectModal.vue'
 import PluginRepositoriesModal from '../../components/plugins/PluginRepositoriesModal.vue'
@@ -566,10 +567,12 @@ function onRepositoriesUpdated() {
               </template>
               <template #meta>
                 <p class="catalog-facts">
-                  <span
-                    :data-tone="statusTone(item)"
+                  <StatusPill
+                    :status="statusTone(item)"
+                    :label="installedStatus(item)"
+                    size="sm"
                     :data-test="'marketplace-status-' + installedStatusCode(item)"
-                  >{{ installedStatus(item) }}</span>
+                  />
                 </p>
                 <span class="marketplace-category">{{ pluginCategoryLabel(item, t) || t('plugins.marketplace.categories.other') }}</span>
               </template>

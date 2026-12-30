@@ -223,7 +223,6 @@
                   :key="ch.id"
                   class="rule-channel-chip"
                   :class="{ 'rule-channel-chip--warn': ch.missing || ch.enabled === false }"
-                  :data-channel-tone="ch.missing || ch.enabled === false ? undefined : ch.tone"
                   :title="ch.tooltip"
                 >
                   <AlertChannelIcon v-if="ch.type" :type="ch.type" :preset="ch.preset" />
@@ -304,7 +303,6 @@ import {
   SkeletonList,
   StatusPill
 } from '../base'
-import { channelChipTone } from './alertRouting.js'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import {
@@ -453,7 +451,7 @@ function resolveRuleChannels(rule) {
   return (rule.channel_ids || []).map((id) => {
     const ch = channelMap.value.get(id)
     if (!ch) {
-      return { id, name: id, type: '', preset: '', tone: 'neutral', enabled: null, missing: props.channelsReady,
+      return { id, name: id, type: '', preset: '', enabled: null, missing: props.channelsReady,
         tooltip: t(props.channelsReady ? 'settings.alerts.rules.channelMissing' : 'settings.alerts.channelUnknown') }
     }
     const rawPreset = ch.type === 'webhook' ? String(ch.config?.preset || '').trim().toLowerCase() : ''
@@ -464,7 +462,6 @@ function resolveRuleChannels(rule) {
       name: ch.name,
       type: ch.type,
       preset,
-      tone: channelChipTone(ch.type, preset),
       enabled: ch.enabled !== false,
       missing: false,
       tooltip: ch.enabled !== false ? ch.name : `${ch.name} (${t('settings.alerts.rules.channelDisabled')})`
@@ -669,17 +666,17 @@ function handleMenuSelect(item, rule) {
 }
 
 .alert-rule-card[data-severity="critical"] {
-  --rule-band: var(--color-danger-solid);
+  --rule-band: var(--color-danger-mark);
   --rule-icon-ink: var(--color-danger-text);
 }
 
 .alert-rule-card[data-severity="warning"] {
-  --rule-band: var(--color-warning-solid);
+  --rule-band: var(--color-warning-mark);
   --rule-icon-ink: var(--color-warning-text);
 }
 
 .alert-rule-card[data-severity="info"] {
-  --rule-band: var(--color-info-solid);
+  --rule-band: var(--color-info-mark);
   --rule-icon-ink: var(--color-text-secondary);
 }
 
@@ -706,7 +703,7 @@ function handleMenuSelect(item, rule) {
 }
 
 .alert-rule-card--firing {
-  --rule-band: var(--color-danger-solid);
+  --rule-band: var(--color-danger-mark);
   background: var(--color-danger-50);
 }
 
@@ -871,12 +868,6 @@ function handleMenuSelect(item, rule) {
   border: 1px solid var(--color-border-default);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
-}
-
-.rule-channel-chip[data-channel-tone] {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
   color: var(--color-text-secondary);
 }
 

@@ -26,7 +26,7 @@
             <strong class="log-detail__pill" :data-tone="accessStatusTone(entry)">
               {{ entry.status || entry.outcome || (errorText ? t('common.failed') : '—') }}
             </strong>
-            <span v-if="entry.method" class="log-detail__method" :class="methodClass(entry.method, 'log-detail__method')">{{ entry.method }}</span>
+            <span v-if="entry.method" class="log-detail__method">{{ entry.method }}</span>
             <span v-if="entry.protocol" class="log-detail__proto">{{ entry.protocol.toUpperCase() }}</span>
             <span v-if="entry.duration_ms != null" class="log-detail__duration" :class="latencyClass(httpDuration(entry), 'log-detail__latency')">{{ entry.duration_ms }} ms</span>
           </template>
@@ -165,7 +165,6 @@ import {
   getEntryServiceId,
   isLegacyRuleAuditTarget,
   latencyClass,
-  methodClass,
   navigateToService,
   resolveAuditServiceId,
   resolveServiceHref,
@@ -439,10 +438,6 @@ watch(
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
 }
-.log-detail__method--get { border-color: var(--color-info-border); background: var(--color-info-50); color: var(--color-info-text); }
-.log-detail__method--post { border-color: var(--color-success-border); background: var(--color-success-50); color: var(--color-success-text); }
-.log-detail__method--put { border-color: var(--color-warning-border); background: var(--color-warning-50); color: var(--color-warning-text); }
-.log-detail__method--delete { border-color: var(--color-danger-border); background: var(--color-danger-50); color: var(--color-danger-text); }
 
 .log-detail__proto {
   border-radius: var(--radius-xs);
@@ -451,8 +446,6 @@ watch(
 }
 
 .log-detail__pill[data-tone="success"] { border-color: var(--color-success-border); background: var(--color-success-soft); color: var(--color-success-text); }
-.log-detail__pill[data-tone="info"],
-.log-detail__pill[data-tone="primary"] { border-color: var(--color-info-border); background: var(--color-info-soft); color: var(--color-info-text); }
 .log-detail__pill[data-tone="warning"] { border-color: var(--color-warning-border); background: var(--color-warning-soft); color: var(--color-warning-text); }
 .log-detail__pill[data-tone="danger"] { border-color: var(--color-danger-border); background: var(--color-danger-soft); color: var(--color-danger-text); }
 
@@ -541,8 +534,8 @@ watch(
 .log-detail__fields a { color: var(--color-primary); text-decoration: none; }
 .log-detail__fields a:hover { text-decoration: underline; }
 .log-detail__legacy { margin-left: var(--space-2); }
-.log-detail [data-tone="danger"] { color: var(--color-danger); }
-.log-detail [data-tone="warning"] { color: var(--color-warning); }
+.log-detail [data-tone="danger"] { color: var(--color-danger-text); }
+.log-detail [data-tone="warning"] { color: var(--color-warning-text); }
 
 .log-detail h4,
 .log-detail summary {

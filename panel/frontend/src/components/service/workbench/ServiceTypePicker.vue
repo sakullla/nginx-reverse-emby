@@ -196,8 +196,8 @@ function choose(id) {
   --preset-bg: var(--color-proto-tcp-bg);
 }
 .svc-wb__preset-card[data-preset-tone="proxy"] {
-  --preset-color: var(--color-warning-text);
-  --preset-bg: var(--color-warning-soft);
+  --preset-color: var(--color-proto-proxy-text);
+  --preset-bg: var(--color-proto-proxy-bg);
 }
 
 .svc-wb__preset-card:hover { background: var(--color-bg-hover); border-color: var(--color-primary); }

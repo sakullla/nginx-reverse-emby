@@ -28,10 +28,8 @@ const icon = computed(() => {
   min-width: 0;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
 .cert-kind > span { flex-shrink: 0; font-size: 1rem; }
-.cert-kind[data-cert-kind="relay"] { color: var(--color-info-text); }
-.cert-kind[data-cert-kind="mixed"] { color: var(--color-success-text); }
 </style>

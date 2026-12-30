@@ -113,6 +113,7 @@ const { t } = useI18n()
 .resource-shortcuts__filter span { color: var(--color-text-tertiary); font-size: 1rem; flex-shrink: 0; }
 .resource-shortcuts__filter[data-tone="danger"] span { color: var(--color-danger-text); }
 .resource-shortcuts__filter[data-tone="warning"] span { color: var(--color-warning-text); }
+.resource-shortcuts__filter[data-tone="info"] span { color: var(--color-info-text); }
 .resource-shortcuts__filter:hover { border-color: var(--color-primary-300); }
 .resource-shortcuts__filter[aria-pressed=true] {
   background: var(--color-primary-subtle);

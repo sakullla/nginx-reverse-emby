@@ -11,9 +11,9 @@ const REFRESH_RESULT_VIEWS_ZH = {
   error: { label: '刷新失败', tone: 'error' },
   running: { label: '刷新中', tone: 'pending' },
   pending: { label: '等待刷新', tone: 'pending' },
-  cancelled: { label: '已取消', tone: 'pending' },
-  canceled: { label: '已取消', tone: 'pending' },
-  skipped: { label: '已跳过', tone: 'pending' }
+  cancelled: { label: '已取消', tone: 'ended' },
+  canceled: { label: '已取消', tone: 'ended' },
+  skipped: { label: '已跳过', tone: 'ended' }
 }
 
 const REFRESH_RESULT_VIEWS_EN = {
@@ -24,9 +24,9 @@ const REFRESH_RESULT_VIEWS_EN = {
   error: { label: 'Refresh Failed', tone: 'error' },
   running: { label: 'Refreshing', tone: 'pending' },
   pending: { label: 'Pending Refresh', tone: 'pending' },
-  cancelled: { label: 'Cancelled', tone: 'pending' },
-  canceled: { label: 'Cancelled', tone: 'pending' },
-  skipped: { label: 'Skipped', tone: 'pending' }
+  cancelled: { label: 'Cancelled', tone: 'ended' },
+  canceled: { label: 'Cancelled', tone: 'ended' },
+  skipped: { label: 'Skipped', tone: 'ended' }
 }
 
 export function refreshResultView(value) {
@@ -50,6 +50,6 @@ export function repositorySourceStatus(source, options = {}) {
 export function repositoryStatusBadgeTone(status) {
   if (status?.tone === 'current') return 'success'
   if (status?.tone === 'error') return 'danger'
-  if (status?.tone === 'pending') return 'warning'
+  if (status?.tone === 'pending') return 'info'
   return 'neutral'
 }

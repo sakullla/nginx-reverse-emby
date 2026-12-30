@@ -111,8 +111,8 @@ describe('NodePicker', () => {
     expect(row.textContent).toContain('10.0.0.3')
     expect(row.textContent).toContain('hk')
     expect(row.textContent).toContain('+1')
-    expect(row.querySelector('.node-picker__dot--success')).not.toBeNull()
-    expect(optionByKey('n-1').querySelector('.node-picker__dot--muted')).not.toBeNull()
+    expect(row.querySelector('.status-mark').getAttribute('data-shape')).toBe('dot')
+    expect(optionByKey('n-1').querySelector('.status-mark').getAttribute('data-shape')).toBe('square')
     expect(document.body.querySelector('.resource-picker__footer').textContent).toContain('已加载 50 / 共 120 项')
   })
 

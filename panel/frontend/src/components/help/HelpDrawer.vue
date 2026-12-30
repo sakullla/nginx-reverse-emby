@@ -656,8 +656,8 @@ function handleReopenOnboarding() {
   display: grid;
   place-items: center;
   border-radius: var(--radius-md);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: 1.125rem;
   flex-shrink: 0;
 }
@@ -668,8 +668,6 @@ function handleReopenOnboarding() {
 }
 .help-glossary-teaser .help-link-icon { background: var(--color-bg-surface); }
 .help-links { display: grid; gap: var(--space-1-5); }
-.help-link-card:nth-child(2) .help-link-icon { background: var(--color-info-subtle); color: var(--color-info-text); }
-.help-link-card:nth-child(3) .help-link-icon { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
 .help-link-card:focus-visible, .help-glossary-teaser:focus-visible { outline-offset: 2px; }
 .help-link-card:hover, .help-glossary-teaser:hover { color: var(--color-primary); }
 .help-link-card__text, .help-glossary-teaser__body {

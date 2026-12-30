@@ -44,7 +44,7 @@ const groups = computed(() => [
   gap: var(--space-2-5);
 }
 .identity-filter {
-  --icon: var(--color-primary);
+  --icon: var(--color-text-secondary);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -81,6 +81,7 @@ const groups = computed(() => [
   background: var(--color-primary-subtle);
 }
 .identity-filter[aria-pressed=true] strong { color: inherit; }
+.identity-filter--all[aria-pressed=true] { --icon: currentColor; }
 .identity-filter:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 @media (max-width: 810px) {
   .identity-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }

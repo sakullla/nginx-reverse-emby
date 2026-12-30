@@ -681,9 +681,9 @@ function roleLabel(role) {
   color: var(--color-text-primary);
 }
 .composer-timeline__step--active {
-  color: var(--color-primary);
-  --step-fill: var(--color-primary-50);
-  --step-ink: var(--color-primary);
+  color: var(--color-info-text);
+  --step-fill: var(--color-info-soft);
+  --step-ink: var(--color-info-text);
 }
 .composer-timeline__step--blocked {
   color: var(--color-warning-text);
@@ -699,8 +699,8 @@ function roleLabel(role) {
 .composer-timeline__dot-spinner {
   width: 0.875rem;
   height: 0.875rem;
-  border: 2px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
-  border-top-color: var(--color-primary);
+  border: 2px solid var(--color-info-border);
+  border-top-color: var(--color-info-mark);
   border-radius: 50%;
   animation: composer-result-spin 0.9s linear infinite;
 }

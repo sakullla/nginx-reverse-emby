@@ -41,7 +41,7 @@ describe('log node lookups', () => {
 describe('log semantic presentation helpers', () => {
   it('maps HTTP status ranges to distinct semantic tones', () => {
     expect(accessStatusTone({ status: 204 })).toBe('success')
-    expect(accessStatusTone({ status: 301 })).toBe('info')
+    expect(accessStatusTone({ status: 301 })).toBe('neutral')
     expect(accessStatusTone({ status: 403 })).toBe('warning')
     expect(accessStatusTone({ status: 503 })).toBe('danger')
   })

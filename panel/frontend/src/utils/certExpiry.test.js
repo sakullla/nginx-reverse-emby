@@ -25,17 +25,17 @@ describe('certExpiryInfo', () => {
     expect(info.tone).toBe('warning')
   })
 
-  it('uses danger tone within 7 days', () => {
+  it('stays a warning within 7 days', () => {
     const info = certExpiryInfo('2026-08-02T00:00:00Z', NOW)
     expect(info.daysLeft).toBe(3)
-    expect(info.tone).toBe('danger')
+    expect(info.tone).toBe('warning')
   })
 
   it('falls back to hours under one day', () => {
     const info = certExpiryInfo('2026-07-29T17:30:00Z', NOW)
     expect(info.expired).toBe(false)
     expect(info.remainingLabel).toBe('剩余 5 小时')
-    expect(info.tone).toBe('danger')
+    expect(info.tone).toBe('warning')
   })
 
   it('marks imminent expiry under one hour', () => {

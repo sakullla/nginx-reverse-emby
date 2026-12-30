@@ -311,7 +311,7 @@ function warningLabel(row) {
 .identity-catalog :deep(.resource-row__status) { grid-area: state; justify-content: start; }
 .identity-catalog :deep(.resource-row__actions) { grid-area: actions; }
 .identity-owner { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.identity-icon { flex-shrink: 0; font-size: 1.125rem; color: var(--color-primary); }
+.identity-icon { flex-shrink: 0; font-size: 1.125rem; color: var(--color-text-secondary); }
 .identity-name { overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-semibold); letter-spacing: -0.01em; }
 .identity-purpose { grid-area: purpose; color: var(--color-text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .identity-state {

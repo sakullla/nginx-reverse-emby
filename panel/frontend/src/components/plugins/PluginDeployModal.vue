@@ -12,6 +12,7 @@ import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
+import StatusMark from '../base/StatusMark.vue'
 import PluginEntryField from './PluginEntryField.vue'
 import FieldError from '../base/FieldError.vue'
 import FieldHint from '../base/FieldHint.vue'
@@ -35,6 +36,7 @@ import {
   mergeServiceRows
 } from './pluginServiceSelection.js'
 import { getAgentStatus } from '../../utils/agentHelpers'
+import { nodeStatusId, nodeStatusTone } from '../../utils/statusSemantics'
 import { buildFrontendURL, parseFrontendURL } from '../../utils/frontendURL'
 import { messageStore } from '../../stores/messages'
 
@@ -758,12 +760,9 @@ async function deploy(payload) {
           {{ t('plugins.deploy.windowsSandboxNotice') }}
         </BaseCallout>
         <div v-if="!usesCanonicalLocalTarget && lockedScope && selectedAgent" class="plugin-deployment__locked-agent">
-          <span
-            class="plugin-deployment__agent-dot"
-            :class="`plugin-deployment__agent-dot--${getAgentStatus(selectedAgent)}`"
-            aria-hidden="true"
-          />
+          <StatusMark :tone="nodeStatusTone(getAgentStatus(selectedAgent))" />
           <strong>{{ selectedAgent.name || selectedAgent.id }}</strong>
+          <span class="visually-hidden">{{ t(`ui.status.${nodeStatusId(getAgentStatus(selectedAgent))}`) }}</span>
         </div>
         <div v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__agent">
           <NodePicker
@@ -897,11 +896,6 @@ async function deploy(payload) {
 .plugin-deployment__note { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .plugin-deployment__agent { min-width: 0; }
 .plugin-deployment__locked-agent { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-sm); }
-.plugin-deployment__agent-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--color-text-muted); }
-.plugin-deployment__agent-dot--online { background: var(--color-success); }
-.plugin-deployment__agent-dot--offline { background: var(--color-text-muted); }
-.plugin-deployment__agent-dot--failed { background: var(--color-danger); }
-.plugin-deployment__agent-dot--pending { background: var(--color-warning); }
 .plugin-deployment__locked-agent strong { min-width: 0; overflow-wrap: anywhere; font-weight: var(--font-medium); }
 .plugin-deployment__empty { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
 

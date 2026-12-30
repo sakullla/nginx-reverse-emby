@@ -1003,7 +1003,7 @@ describe('CertTable compact rows', () => {
       'cert-status__fill--success',
       'cert-status__fill--warning',
       'cert-status__fill--success',
-      'cert-status__fill--danger'
+      'cert-status__fill--warning'
     ])
   })
 
@@ -1034,7 +1034,7 @@ describe('CertTable compact rows', () => {
     })
     mountedWrappers.push(wrapper)
     const pills = wrapper.findAll('.status-pill')
-    expect(pills.map((pill) => pill.attributes('data-status'))).toEqual(['active', 'warning', 'danger', 'failed', 'disabled'])
+    expect(pills.map((pill) => pill.attributes('data-status'))).toEqual(['active', 'warning', 'warning', 'failed', 'disabled'])
     expect(pills[0].text()).toContain('剩余 80 天')
     expect(pills[3].text()).toBe('签发失败')
     expect(wrapper.findAll('.cert-status')[3].text()).toContain('剩余 3 天')

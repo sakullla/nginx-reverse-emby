@@ -147,7 +147,7 @@ export function accessStatusTone(entry) {
   if (status >= 500 || outcome === 'error') return 'danger'
   if (status >= 400 || outcome === 'denied' || outcome === 'blocked' || outcome === 'unauthorized') return 'warning'
   if (entry?.error) return 'danger'
-  if (status >= 300 && status < 400) return 'info'
+  if (status >= 300 && status < 400) return 'neutral'
   if (status >= 200 && status < 300) return 'success'
   return outcome === 'ok' ? 'success' : 'neutral'
 }
@@ -159,10 +159,8 @@ export function runtimeLevelTone(level) {
     case 'warn':
     case 'warning':
       return 'warning'
-    case 'debug':
-      return 'neutral'
     default:
-      return 'primary'
+      return 'neutral'
   }
 }
 
@@ -180,15 +178,6 @@ export function formatAuditResultLabel(result, t) {
   if (r === 'failed') return t('common.failed')
   if (r === 'denied') return t('common.denied')
   return result || t('common.unknown')
-}
-
-export function methodClass(method, prefix = 'logs-method') {
-  const m = String(method || '').toUpperCase()
-  if (m === 'GET' || m === 'HEAD') return `${prefix}--get`
-  if (m === 'POST') return `${prefix}--post`
-  if (m === 'PUT' || m === 'PATCH') return `${prefix}--put`
-  if (m === 'DELETE') return `${prefix}--delete`
-  return `${prefix}--other`
 }
 
 export function latencyClass(ms, prefix = 'logs-latency') {

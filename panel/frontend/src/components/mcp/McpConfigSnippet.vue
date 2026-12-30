@@ -98,24 +98,24 @@ async function copy() {
 .config-code {
   min-width: 0;
   border-radius: var(--radius-lg);
-  color: #edf2ff;
-  background: #111c34;
-  border: 1px solid #23324e;
+  color: #ededea;
+  background: #1d1d1c;
+  border: 1px solid #3a3a37;
 }
 .config-path {
   display: flex;
   align-items: center;
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid #2d3b57;
+  border-bottom: 1px solid #3a3a37;
   gap: var(--space-2);
   font-size: var(--text-xs);
-  color: #c5d0e5;
+  color: #c6c6c1;
   overflow-wrap: anywhere;
 }
-.config-path > [aria-hidden] { font-size: 1.125rem; color: #9cc1ff; flex-shrink: 0; }
-.config-path b { font-weight: var(--font-medium); color: #9cc1ff; margin-inline-start: auto; white-space: nowrap; }
-.reference { color: #8ae5c6; }
-pre:focus-visible { outline: 2px solid #98caff; outline-offset: -2px; }
+.config-path > [aria-hidden] { font-size: 1.125rem; color: #aeaea8; flex-shrink: 0; }
+.config-path b { font-weight: var(--font-medium); color: #c6c6c1; margin-inline-start: auto; white-space: nowrap; }
+.reference { color: #ffffff; font-weight: var(--font-semibold); }
+pre:focus-visible { outline: 2px solid #f0f0ed; outline-offset: -2px; }
 pre {
   margin: 0;
   max-height: 25rem;

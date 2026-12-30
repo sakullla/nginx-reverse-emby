@@ -296,11 +296,11 @@ function formatDate(value) {
   width: 2.375rem;
   height: 2.375rem;
   font-size: 1.25rem;
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
   border-radius: var(--radius-lg);
 }
-.client-icon--inactive { color: var(--color-text-muted); background: var(--color-bg-subtle); }
+.client-icon--inactive { color: var(--color-text-muted); }
 .client-identity, .client-meta, .client-actions, .client-expiry, .client-chevron, .client-services {
   display: flex;
   flex-wrap: wrap;

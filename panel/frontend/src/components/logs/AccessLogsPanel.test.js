@@ -457,18 +457,19 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
     await flushPromises()
 
     const badges = wrapper.findAll('[data-testid="access-status-badge"]')
-    expect(badges.map((b) => b.attributes('data-tone'))).toEqual(['success', 'info', 'warning', 'danger'])
+    expect(badges.map((b) => b.attributes('data-tone'))).toEqual(['success', 'neutral', 'warning', 'danger'])
 
     const methods = wrapper.findAll('[data-testid="access-method-badge"]')
-    expect(methods[0].classes()).toContain('logs-method--get')
-    expect(methods[1].classes()).toContain('logs-method--post')
-    expect(methods[2].classes()).toContain('logs-method--put')
-    expect(methods[3].classes()).toContain('logs-method--delete')
+    expect(methods.map((method) => method.text())).toEqual(['GET', 'POST', 'PUT', 'DELETE'])
+    expect(new Set(methods.map((method) => method.classes().join(' '))).size).toBe(1)
 
     const durations = wrapper.findAll('[data-testid="access-duration-val"]')
     expect(durations[0].classes()).not.toContain('logs-latency--warn')
     expect(durations[1].classes()).toContain('logs-latency--warn')
     expect(durations[2].classes()).toContain('logs-latency--danger')
+
+    expect(wrapper.findAll('[data-testid="access-quick-status"] .status-mark').map((mark) => mark.attributes('data-shape')))
+      .toEqual(['dot', 'dash', 'triangle', 'square'])
 
     // One-click 5xx quick chip filters and toggles back off cleanly
     const chip5xx = () => wrapper.get('[data-testid="access-quick-status-5xx"]')

@@ -1,27 +1,30 @@
+import { nodeStatusTone, statusTone } from '../../utils/statusSemantics.js'
 import { pickerText } from './pickerMessages.js'
 
-const NODE_STATUS = Object.freeze({
-  online: { tone: 'success', label: 'statusOnline' },
-  offline: { tone: 'muted', label: 'statusOffline' },
-  failed: { tone: 'danger', label: 'statusFailed' },
-  error: { tone: 'danger', label: 'statusFailed' },
-  pending: { tone: 'warning', label: 'statusPending' },
-  upgrade: { tone: 'warning', label: 'statusUpgrade' }
+const NODE_STATUS_LABELS = Object.freeze({
+  online: 'statusOnline',
+  offline: 'statusOffline',
+  failed: 'statusSyncFailed',
+  error: 'statusSyncFailed',
+  pending: 'statusSyncing',
+  upgrade: 'statusUpgrade'
 })
 
-/** Tone (success | muted | danger | warning) and label of a node status. */
+// Row states that the shared status vocabulary names differently.
+const NODE_STATUS_ALIASES = Object.freeze({ error: 'failed', upgrade: 'needs_upgrade' })
+
+/** Shared tone (see statusSemantics) and label of a node status. */
 export function nodeStatus(item) {
   const raw = String(item?.status || '').toLowerCase()
-  const key = NODE_STATUS[raw] ? raw : (item?.online === false ? 'offline' : 'online')
-  const entry = NODE_STATUS[key]
-  return { key, tone: entry.tone, label: pickerText(entry.label) }
+  const key = Object.hasOwn(NODE_STATUS_LABELS, raw) ? raw : (item?.online === false ? 'offline' : 'online')
+  return { key, tone: nodeStatusTone(NODE_STATUS_ALIASES[key] || key), label: pickerText(NODE_STATUS_LABELS[key]) }
 }
 
 /** Tone and label of a relay listener: disabled wins, then the server status. */
 export function listenerStatus(item) {
-  if (item?.enabled === false) return { key: 'disabled', tone: 'muted', label: pickerText('statusDisabled') }
+  if (item?.enabled === false) return { key: 'disabled', tone: statusTone('disabled'), label: pickerText('statusDisabled') }
   const raw = String(item?.status || '').toLowerCase()
-  if (raw === 'failed' || raw === 'error') return { key: raw, tone: 'danger', label: pickerText('statusFailed') }
-  if (raw === 'pending') return { key: raw, tone: 'warning', label: pickerText('statusPending') }
-  return { key: 'enabled', tone: 'success', label: pickerText('statusEnabled') }
+  if (raw === 'failed' || raw === 'error') return { key: raw, tone: statusTone('failed'), label: pickerText('statusFailed') }
+  if (raw === 'pending') return { key: raw, tone: statusTone('pending'), label: pickerText('statusPending') }
+  return { key: 'enabled', tone: statusTone('active'), label: pickerText('statusEnabled') }
 }

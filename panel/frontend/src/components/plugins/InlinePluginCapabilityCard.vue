@@ -449,10 +449,9 @@ function stateTone(state) {
   switch (state) {
     case 'enabled':
       return 'success'
-    case 'degraded':
-      return 'danger'
-    case 'installed_disabled':
     case 'applying':
+      return 'info'
+    case 'degraded':
     case 'marketplace_unavailable':
       return 'warning'
     default:
@@ -861,9 +860,9 @@ defineExpose({
 }
 
 .capability-card__notice--warn {
-  background: var(--color-warning-50, rgba(217, 119, 6, 0.1));
-  color: var(--color-warning, #b45309);
-  border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 24%, transparent);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
 }
 
 .capability-card__notice--info {

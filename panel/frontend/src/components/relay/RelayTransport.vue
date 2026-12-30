@@ -17,11 +17,10 @@ defineProps({ transport: { type: String, required: true } })
   min-height: 1.25rem;
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-sm);
-  color: var(--color-info-text);
-  background: var(--color-info-subtle);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-sunken);
   font: var(--font-semibold) 0.6875rem/1.4 var(--font-mono);
   white-space: nowrap;
 }
-.relay-protocol[data-transport="quic"] { color: var(--color-success-text); background: var(--color-success-subtle); }
 .relay-protocol > span { font-size: 0.8125rem; }
 </style>

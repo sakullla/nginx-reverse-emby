@@ -187,8 +187,8 @@ onUnmounted(() => {
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
 }
-.migration-meter span { display: block; height: 100%; background: var(--color-primary); border-radius: inherit; }
-.migration-meter span.is-ready { background: var(--color-success-solid); }
+.migration-meter span { display: block; height: 100%; background: var(--color-meter); border-radius: inherit; }
+.migration-meter span.is-ready { background: var(--color-success-mark); }
 .migration-progress span {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);

@@ -114,9 +114,10 @@ const metrics = computed(() => [
   height: 2.375rem;
   border-radius: var(--radius-lg);
   font-size: 1.25rem;
-  color: var(--ink);
-  background: var(--wash);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
 }
+.summary-card:is(.summary-card--danger, [data-tone="warning"], [aria-pressed="true"]) .summary-card__icon { color: var(--ink); background: var(--wash); }
 .summary-card__body { display: grid; gap: var(--space-1); min-width: 0; }
 .summary-card__label { font-size: var(--text-xs); color: var(--color-text-secondary); line-height: 1.35; }
 .summary-card__numbers {

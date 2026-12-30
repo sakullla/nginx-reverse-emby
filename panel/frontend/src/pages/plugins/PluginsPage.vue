@@ -16,9 +16,10 @@ import PluginCenterChrome from '../../components/plugins/PluginCenterChrome.vue'
 import ResourceList from '../../components/base/ResourceList.vue'
 import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
+import StatusPill from '../../components/base/StatusPill.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
-import { executionState, executionTone, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
+import { executionState, isExecutionIssue, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { CATALOG_PAGE_SIZE as PAGE_SIZE, useCatalogFilters } from '../../components/plugins/useCatalogFilters.js'
 import PluginMark from '../../components/plugins/PluginMark.vue'
@@ -199,7 +200,7 @@ function normalizeDetailItem(detail) {
   let anonymousAbnormalCount = 0
   for (const status of uniqueAgentStatuses(statuses)) {
     const agentID = String(status?.agent_id || '').trim()
-    const isAbnormal = executionTone(executionState(status)) === 'danger'
+    const isAbnormal = isExecutionIssue(executionState(status))
     if (agentID) {
       targetAgents.add(agentID)
       if (isAbnormal) abnormalAgents.add(agentID)
@@ -285,7 +286,8 @@ function taskStatusLabel(status) {
 function taskStatusTone(status) {
   if (status === 'available') return 'success'
   if (status === 'abnormal') return 'danger'
-  if (['undeployed', 'unpublished', 'pending', 'upgrading'].includes(status)) return 'warning'
+  if (['pending', 'upgrading'].includes(status)) return 'info'
+  if (['undeployed', 'unpublished'].includes(status)) return 'warning'
   return 'neutral'
 }
 
@@ -729,10 +731,12 @@ function openDetail(item) {
             </template>
             <template #meta>
               <p class="catalog-facts">
-                <span
-                  :data-tone="taskStatusTone(pluginTaskStatus(item))"
+                <StatusPill
+                  :status="taskStatusTone(pluginTaskStatus(item))"
+                  :label="taskStatusLabel(pluginTaskStatus(item))"
+                  size="sm"
                   :data-test="'plugin-task-status-' + pluginTaskStatus(item)"
-                >{{ taskStatusLabel(pluginTaskStatus(item)) }}</span>
+                />
               </p>
               <div v-if="!item.detail_load_error && (item.target_agent_count || item.published_entry_count)" class="catalog-facts">
                 <RouterLink

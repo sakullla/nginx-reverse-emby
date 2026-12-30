@@ -748,28 +748,26 @@ it('renders independent KPI cards, severity accents, and color-coded channel bad
   expect(wrapper.findAll('[data-testid="alert-summary-strip"] .summary-card')).toHaveLength(4)
   expect(wrapper.get('[data-testid="alert-summary-firing"]').classes()).toContain('summary-card--danger')
 
-  // Rule row exposes severity attribute & channel type tones
+  // Rule row exposes the severity; channel types stay neutral
   const ruleCard = wrapper.get('[data-testid="alert-rule-card"]')
   expect(ruleCard.attributes('data-severity')).toBe('critical')
   const ruleChips = ruleCard.findAll('.rule-channel-chip')
-  expect(ruleChips.map((chip) => chip.attributes('data-channel-tone'))).toEqual(['cyan', 'sky'])
+  expect(ruleChips).toHaveLength(2)
 
-  // Delivery row exposes status tone & channel type chip tone
+  // Delivery row exposes the status tone and shape
   await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="deliveries"]').trigger('click')
   await flushPromises()
   const deliveryRow = wrapper.get('[data-testid="alert-delivery-row"]')
   expect(deliveryRow.attributes('data-tone')).toBe('danger')
-  expect(deliveryRow.get('.delivery-channel-chip').attributes('data-channel-tone')).toBe('sky')
+  expect(deliveryRow.get('.delivery-state .status-mark').attributes('data-shape')).toBe('square')
 
-  // Channel cards expose colored icon trays & type badges
+  // Channel cards expose type badges
   await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
   await flushPromises()
   const channelCards = wrapper.findAll('[data-testid="alert-channel-card"]')
   expect(channelCards).toHaveLength(2)
-  expect(channelCards[0].get('.alert-channel-card__icon').attributes('data-channel-tone')).toBe('cyan')
-  expect(channelCards[0].get('.channel-type-badge').attributes('data-channel-tone')).toBe('cyan')
-  expect(channelCards[1].get('.alert-channel-card__icon').attributes('data-channel-tone')).toBe('sky')
   expect(channelCards[1].get('.channel-type-badge').text()).toBe('Telegram')
+  expect(wrapper.find('[data-channel-tone]').exists()).toBe(false)
 
   // Verify zero Chinese leaks in en-US across KPI strip and tabs
   expect(collectLeakedChinese(wrapper.element)).toEqual([])

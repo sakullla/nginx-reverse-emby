@@ -1865,24 +1865,6 @@ onUnmounted(() => {
 .settings-alerts :deep(.page-header) { margin-bottom: 0; }
 .settings-alerts--standalone :deep(.page-header) { margin-bottom: calc(-1 * var(--space-1)); }
 
-.alerts-content :deep([data-channel-tone="cyan"]),
-.alerts-content :deep([data-channel-tone="sky"]) { --channel-ink: var(--color-info-text); }
-.alerts-content :deep([data-channel-tone="indigo"]),
-.alerts-content :deep([data-channel-tone="relay"]) { --channel-ink: var(--color-primary); }
-.alerts-content :deep([data-channel-tone="amber"]) { --channel-ink: var(--color-warning-text); }
-.alerts-content :deep([data-channel-tone="emerald"]) { --channel-ink: var(--color-success-text); }
-.alerts-content :deep([data-channel-tone="violet"]),
-.alerts-content :deep([data-channel-tone="fuchsia"]) { --channel-ink: var(--color-relay-text, var(--color-primary)); }
-.alerts-content :deep(.alert-channel-card:not(.channel-off) .alert-channel-card__icon[data-channel-tone]) {
-  color: var(--channel-ink, var(--color-text-secondary));
-  background: color-mix(in srgb, currentColor 8%, var(--color-bg-surface));
-  border-color: color-mix(in srgb, currentColor 18%, var(--color-border-subtle));
-}
-.alerts-content :deep([data-channel-tone] > [aria-hidden="true"]) {
-  color: var(--channel-ink, var(--color-text-secondary));
-  flex-shrink: 0;
-}
-
 .alerts-refresh {
   width: var(--control-height-md);
   padding-inline: 0;

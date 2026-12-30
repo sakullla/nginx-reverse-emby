@@ -654,8 +654,8 @@ function displayMessage(value) {
 .plugin-log-list li + li { border-top: 1px solid var(--color-border-subtle); }
 
 .plugin-log-list li:is(:hover, :focus-within) { background: var(--color-bg-subtle); }
-.plugin-log-list li[data-level-group="error"] { box-shadow: inset 3px 0 var(--color-danger); }
-.plugin-log-list li[data-level-group="warning"] { box-shadow: inset 3px 0 var(--color-warning); }
+.plugin-log-list li[data-level-group="error"] { box-shadow: inset 3px 0 var(--color-danger-mark); }
+.plugin-log-list li[data-level-group="warning"] { box-shadow: inset 3px 0 var(--color-warning-mark); }
 .plugin-log-list .manual-copy { grid-column: 1 / -1; min-width: 0; }
 
 .plugin-log-copy {

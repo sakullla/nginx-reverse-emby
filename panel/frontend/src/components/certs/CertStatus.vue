@@ -88,7 +88,7 @@ const progressTone = computed(() => {
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.cert-status__fill--success { background: var(--color-success-solid); }
-.cert-status__fill--warning { background: var(--color-warning-solid); }
-.cert-status__fill--danger { background: var(--color-danger-solid); }
+.cert-status__fill--success { background: var(--color-meter); }
+.cert-status__fill--warning { background: var(--color-meter-warning); }
+.cert-status__fill--danger { background: var(--color-meter-danger); }
 </style>

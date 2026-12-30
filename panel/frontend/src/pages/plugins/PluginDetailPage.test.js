@@ -2025,7 +2025,7 @@ describe('PluginDetailPage', () => {
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe(status)
     const states = wrapper.findAll('[data-test="plugin-target-state"]')
     expect(states.map((state) => state.text())).toEqual(faceState ? [faceState] : [])
-    if (faceState) expect(states[0].attributes('data-tone')).toBe('danger')
+    if (faceState) expect(states[0].attributes('data-tone')).toBe('warning')
   })
 
   it('names the node of an entry when several nodes are involved', async () => {

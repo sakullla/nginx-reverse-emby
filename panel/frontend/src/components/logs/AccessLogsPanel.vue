@@ -186,6 +186,7 @@
           :title="accessFilter.statusClass === chip.value ? t('logs.clearStatusFilter') : t('logs.filterStatusRange', { range: chip.label })"
           @click="selectAccessStatus(accessFilter.statusClass === chip.value ? '' : chip.value)"
         >
+          <StatusMark :tone="chip.tone" />
           <span>{{ chip.label }}</span>
           <b v-if="updatedAt && (!apiStatusClass || apiStatusClass === chip.value)">{{ sample.statuses[chip.value] }}</b>
         </button>
@@ -314,7 +315,6 @@
                 <span
                   v-if="entry.method"
                   class="logs-method"
-                  :class="methodClass(entry.method)"
                   data-testid="access-method-badge"
                 >{{ entry.method }}</span>
                 <span
@@ -391,6 +391,7 @@ import LogPagination from './LogPagination.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import StatusMark from '../base/StatusMark.vue'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import LogMatch from './LogMatch.vue'
 import LogSummary from './LogSummary.vue'
@@ -416,7 +417,6 @@ import {
   logTimeLabel,
   latencyClass,
   logFilterChip,
-  methodClass,
   navigateToService,
   positiveIntString,
   resolveServiceHref,
@@ -635,7 +635,7 @@ const sessionsOnly = computed(() => accessFilter.protocol === 'l4' ||
 
 const quickStatusChips = [
   { value: '2xx', label: '2xx', tone: 'success' },
-  { value: '3xx', label: '3xx', tone: 'info' },
+  { value: '3xx', label: '3xx', tone: 'neutral' },
   { value: '4xx', label: '4xx', tone: 'warning' },
   { value: '5xx', label: '5xx', tone: 'danger' },
 ]

@@ -370,7 +370,7 @@ const sortOptions = computed(() => [
   { value: '-id', label: t('infra.relay.sortNewest') }
 ])
 const shortcuts = computed(() => [
-  { key: 'sync', value: 'pending', label: t('infra.relay.filterSyncPending'), icon: 'i-ph-clock-clockwise', tone: 'warning' },
+  { key: 'sync', value: 'pending', label: t('infra.relay.filterSyncPending'), icon: 'i-ph-clock-clockwise', tone: 'info' },
   { key: 'enabled', value: 'false', label: t('infra.relay.quickDisabled'), icon: 'i-ph-pause-circle' },
   { key: 'ownership', value: 'managed', label: t('infra.relay.quickManaged'), icon: 'i-ph-stack' }
 ])

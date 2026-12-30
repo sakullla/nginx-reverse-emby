@@ -144,6 +144,7 @@ dt, p, .diff span { font-size: var(--text-xs); color: var(--color-text-secondary
 dd, p { margin: 0; }
 [data-tone="danger"] { color: var(--color-danger-text); }
 [data-tone="warning"] { color: var(--color-warning-text); }
+[data-tone="info"] { color: var(--color-info-text); }
 [data-tone="success"] { color: var(--color-success-text); }
 .record-meta {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -154,7 +155,7 @@ dd, p { margin: 0; }
 .audit-trace { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
 .audit-trace .btn { color: var(--color-primary); margin-inline-start: auto; }
 .diff[data-side="before"] pre { border-inline-start: 3px solid var(--color-border-default); }
-.diff[data-side="after"] pre { border-inline-start: 3px solid var(--color-success); }
+.diff[data-side="after"] pre { border-inline-start: 3px solid var(--color-primary); }
 summary { cursor: pointer; font-weight: var(--font-medium); padding-block: var(--space-2); }
 summary:hover { color: var(--color-primary); }
 details[open] summary { margin-bottom: var(--space-2); }

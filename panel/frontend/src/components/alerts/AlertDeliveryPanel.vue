@@ -166,7 +166,6 @@
         <div class="delivery-meta">
           <span
             class="delivery-channel-chip"
-            :data-channel-tone="channelChipTone(item.channel_type)"
             :title="item.channel_name || item.channel_id"
           >
             <AlertChannelIcon v-if="item.channel_type" :type="item.channel_type" />
@@ -176,9 +175,7 @@
             {{ formatDeliveryTime(item.created_at, locale) }}
           </time>
         </div>
-        <span class="delivery-state" :data-tone="deliveryStatusTone(item.status)">
-          {{ deliveryStatusLabel(item.status, t) }}
-        </span>
+        <StatusPill class="delivery-state" :status="deliveryStatusTone(item.status)" :label="deliveryStatusLabel(item.status, t)" size="sm" />
         <BaseButton
           v-if="review"
           class="delivery-retry"
@@ -226,11 +223,11 @@ import {
   BaseSelect,
   ErrorState,
   FilterToolbar,
-  SkeletonList
+  SkeletonList,
+  StatusPill
 } from '../base'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import ListPagination from '../common/ListPagination.vue'
-import { channelChipTone } from './alertRouting.js'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import { deliveryServiceLink } from '../service/detail/serviceContext.js'
 import {
@@ -522,11 +519,11 @@ function changePage(page) {
 }
 
 .alert-delivery-row[data-tone="danger"]::before {
-  background: var(--color-danger-solid);
+  background: var(--color-danger-mark);
 }
 
 .alert-delivery-row[data-tone="warning"]::before {
-  background: var(--color-warning-solid);
+  background: var(--color-warning-mark);
 }
 
 .alert-delivery-row + .alert-delivery-row { border-top: 1px solid var(--color-border-subtle); }
@@ -565,57 +562,7 @@ function changePage(page) {
   overflow-wrap: anywhere;
 }
 .delivery-rule-tag > span:first-child { flex-shrink: 0; }
-.delivery-state {
-  grid-area: state;
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  min-height: 1.375rem;
-  padding: 0.0625rem 0.5625rem 0.0625rem 0.4375rem;
-  border-radius: var(--radius-full);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.delivery-state::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
-  background: var(--color-text-muted);
-}
-.delivery-state[data-tone="success"] {
-  padding-inline: 0.125rem;
-  color: var(--color-text-secondary);
-}
-.delivery-state[data-tone="success"]::before {
-  background: var(--color-success-solid);
-}
-.delivery-state[data-tone="danger"] {
-  border-color: var(--color-danger-border);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
-  font-weight: var(--font-semibold);
-}
-.delivery-state[data-tone="danger"]::before {
-  background: var(--color-danger-solid);
-}
-.delivery-state[data-tone="warning"] {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-  font-weight: var(--font-semibold);
-}
-.delivery-state[data-tone="warning"]::before {
-  background: var(--color-warning-solid);
-}
+.delivery-state { grid-area: state; justify-self: end; }
 .delivery-main, .delivery-meta { min-width: 0; display: grid; gap: var(--space-1); }
 .delivery-main { grid-area: main; grid-template-columns: minmax(0, 1fr); }
 .delivery-main--linked { display: flex; align-items: baseline; flex-wrap: wrap; }
@@ -633,11 +580,6 @@ function changePage(page) {
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-weight: var(--font-medium);
-}
-.delivery-channel-chip[data-channel-tone] {
-  border-color: var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
 }
 .delivery-channel-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-meta time { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-text-tertiary); }

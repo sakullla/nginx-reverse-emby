@@ -4,7 +4,7 @@ import { safePluginJSON, sanitizePluginText } from '../../api/pluginSecurity'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { pluginOperationKindLabel, pluginOperationStatusLabel } from '../../utils/pluginOperationLabels.js'
 import { useI18n } from '../../i18n'
-import { desiredRevision, executionState, executionTone, isFailureState, uniqueAgentStatuses } from './pluginAgentStatus.js'
+import { desiredRevision, executionGroup, executionState, executionTone, isFailureState, uniqueAgentStatuses } from './pluginAgentStatus.js'
 import BaseBadge from '../base/BaseBadge.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import ListPagination from '../common/ListPagination.vue'
@@ -42,17 +42,17 @@ const matched = computed(() => {
 })
 const filters = computed(() => {
   const items = matched.value
-  const count = tone => items.filter(status => statusTone(status) === tone).length
+  const count = group => items.filter(status => statusGroup(status) === group).length
   const options = [
-    { value: 'issues', label: t('plugins.agentStatus.failures'), count: count('danger') },
-    { value: 'pending', label: t('plugins.agentStatus.waiting'), count: count('warning') }
+    { value: 'issues', label: t('plugins.agentStatus.failures'), count: count('issue') },
+    { value: 'pending', label: t('plugins.agentStatus.waiting'), count: count('waiting') }
   ].filter(option => option.count || option.value === filter.value)
   if (!options.length) return []
   return [{ value: 'all', label: t('plugins.common.all'), count: items.length }, ...options]
 })
 const matches = computed(() => {
-  if (filter.value === 'issues') return matched.value.filter(status => statusTone(status) === 'danger')
-  if (filter.value === 'pending') return matched.value.filter(status => statusTone(status) === 'warning')
+  if (filter.value === 'issues') return matched.value.filter(status => statusGroup(status) === 'issue')
+  if (filter.value === 'pending') return matched.value.filter(status => statusGroup(status) === 'waiting')
   return matched.value
 })
 const lastPage = computed(() => Math.max(1, Math.ceil(matches.value.length / PAGE_SIZE)))
@@ -95,7 +95,7 @@ function runtimeProblems(status) {
 }
 
 function hasProblem(status) {
-  return Boolean(status.runtime_error_code) || (statusTone(status) !== 'success' && Boolean(status.last_apply_message))
+  return Boolean(status.runtime_error_code) || (statusGroup(status) !== 'ready' && Boolean(status.last_apply_message))
 }
 
 function targetScopeLabel(scope) {
@@ -118,6 +118,10 @@ function agentRecord(agentID) {
 
 function statusValue(status) {
   return executionState(status, agentRecord(status.agent_id))
+}
+
+function statusGroup(status) {
+  return executionGroup(statusValue(status))
 }
 
 function statusTone(status) {
@@ -290,7 +294,7 @@ function runtimeHighlights(status) {
           v-if="hasProblem(status)"
           class="agent-status__problem"
           :data-tone="statusTone(status)"
-          :role="statusTone(status) === 'danger' ? 'alert' : 'status'"
+          :role="statusGroup(status) === 'issue' ? 'alert' : 'status'"
           data-test="plugin-agent-problem"
         >
           <code v-if="status.runtime_error_code">{{ status.runtime_error_code }}</code>
@@ -377,7 +381,8 @@ function runtimeHighlights(status) {
 .agent-status { padding: var(--space-2-5) var(--space-4); font-size: var(--text-sm); min-width: 0; }
 .agent-status:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
 .agent-status:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
-.agent-status[data-severity="danger"] { box-shadow: inset 3px 0 var(--color-danger); }
+.agent-status[data-severity="danger"] { box-shadow: inset 3px 0 var(--color-danger-mark); }
+.agent-status[data-severity="warning"] { box-shadow: inset 3px 0 var(--color-warning-mark); }
 .agent-status__logs > span:first-child { font-size: 1.0625rem; }
 .agent-status__toggle { flex: 0 1 28%; }
 
@@ -418,6 +423,7 @@ function runtimeHighlights(status) {
 
 [data-tone="warning"] { color: var(--color-warning-text); }
 [data-tone="danger"] { color: var(--color-danger-text); }
+[data-tone="info"] { color: var(--color-info-text); }
 
 .agent-status__problem, .agent-status__details { margin: 0 0 var(--space-2); padding-inline-start: 1.5rem; }
 .agent-status__problem { line-height: 1.6; overflow-wrap: anywhere; }

@@ -237,8 +237,6 @@ function onAction(row, id) {
   white-space: nowrap;
 }
 .egress-list__badge > span { font-size: 0.9375rem; }
-.egress-list__badge[data-egress-type="socks"] { color: var(--color-info-text); background: var(--color-info-subtle); }
-.egress-list__badge[data-egress-type="http"] { color: var(--color-primary); background: var(--color-primary-subtle); }
 .egress-list__auth { display: flex; color: var(--color-text-secondary); font-size: 0.9375rem; }
 .egress-list__address {
   display: flex;

@@ -50,9 +50,8 @@ export function certExpiryInfo(notAfter, nowMs = Date.now()) {
       : (isEn ? 'Expiring soon' : '即将到期')
   }
 
-  let tone = 'success'
-  if (daysLeft <= 7) tone = 'danger'
-  else if (daysLeft <= 30) tone = 'warning'
+  // Only an expired certificate is a failure; the label tells how urgent the renewal is.
+  const tone = daysLeft <= 30 ? 'warning' : 'success'
 
   return { expired: false, daysLeft, remainingLabel, tone, dateLabel }
 }

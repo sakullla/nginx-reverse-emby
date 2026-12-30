@@ -1073,7 +1073,7 @@ describe('PluginsPage', () => {
     expect(wrapper.find('.filter-toolbar__segments').exists()).toBe(false)
   })
 
-  it('activates semantic data-tone attributes on catalog icons across list and card views', async () => {
+  it('draws category icons without status colours in list and card views', async () => {
     mocks.fetchPlugins.mockResolvedValue([
       summaryItem('official.media', {
         summary: { name: 'Emby Helper', has_http_backend: true, instance_count: 1, target_agent_count: 1, published_entry_count: 1, accessible_entry_count: 1 }
@@ -1089,12 +1089,14 @@ describe('PluginsPage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    const listTones = wrapper.findAll('.catalog-icon').map((icon) => icon.attributes('data-tone'))
-    expect(listTones).toEqual(['primary', 'warning', 'info'])
+    const listIcons = wrapper.findAll('.catalog-icon')
+    expect(listIcons.map((icon) => icon.classes().find((name) => name.startsWith('i-ph-')))).toEqual(['i-ph-globe-simple', 'i-ph-shield-check', 'i-ph-broadcast'])
+    expect(listIcons.every((icon) => icon.attributes('data-tone') === undefined)).toBe(true)
 
     await chooseListMore(wrapper, 'view-card')
-    const cardTones = wrapper.findAll('.catalog-icon').map((icon) => icon.attributes('data-tone'))
-    expect(cardTones).toEqual(['primary', 'warning', 'info'])
+    const cardIcons = wrapper.findAll('.catalog-icon')
+    expect(cardIcons.map((icon) => icon.classes().find((name) => name.startsWith('i-ph-')))).toEqual(['i-ph-globe-simple', 'i-ph-shield-check', 'i-ph-broadcast'])
+    expect(cardIcons.every((icon) => icon.attributes('data-tone') === undefined)).toBe(true)
   })
 
   it('removes glowing colored icon trays and gradient primary button overrides and leaks zero Chinese in en-US', async () => {

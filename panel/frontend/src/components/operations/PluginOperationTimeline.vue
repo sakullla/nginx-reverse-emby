@@ -6,6 +6,7 @@ import { pluginOperationKindLabel, pluginOperationStatusLabel } from '../../util
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
 import BaseBadge from '../base/BaseBadge.vue'
+import StatusMark from '../base/StatusMark.vue'
 import CopyField from '../base/CopyField.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 
@@ -182,11 +183,17 @@ const visibleOperations = computed(() => {
 
 const hiddenCount = computed(() => Math.max(filteredOperations.value.length - COLLAPSED_OPERATION_COUNT, 0))
 
+// Outcomes the "failed" filter also collects although nothing is broken.
+const ENDED_STATUSES = new Set(['cancelled', 'canceled', 'superseded', 'aborted'])
+
 function statusTone(status) {
-  const category = statusCategory(status)
+  const value = String(status || '').trim().toLowerCase()
+  if (ENDED_STATUSES.has(value)) return 'neutral'
+  if (value === 'degraded') return 'warning'
+  const category = statusCategory(value)
   if (category === 'failed') return 'danger'
   if (category === 'succeeded') return 'success'
-  return 'warning'
+  return 'info'
 }
 
 function actorLabel(actorID) {
@@ -238,7 +245,7 @@ function summarizeAgentResults(agentResults) {
       agentID,
       label: agentDisplayName(agentID),
       stateLabel: agentResultStateLabel(rawState),
-      tone: category === 'failed' ? 'danger' : category === 'succeeded' ? 'success' : 'warning'
+      tone: statusTone(rawState)
     }
   })
   return {
@@ -276,9 +283,10 @@ function formatStamp(value) {
     </div>
     <ol v-else class="plugin-operation-timeline">
       <li v-for="{ operation, summary, open } in visibleOperations" :key="operation.id" :data-status="statusTone(operation.status)">
+        <StatusMark v-if="!compact" class="plugin-operation-timeline__mark" :tone="statusTone(operation.status)" />
         <div class="plugin-operation-timeline__heading">
           <strong :title="operation.kind">{{ pluginOperationKindLabel(operation.kind) }}</strong>
-          <BaseBadge :tone="statusTone(operation.status)" :title="operation.status" dot>{{ pluginOperationStatusLabel(operation.status) }}</BaseBadge>
+          <BaseBadge :tone="statusTone(operation.status)" :title="operation.status" :dot="compact">{{ pluginOperationStatusLabel(operation.status) }}</BaseBadge>
           <span class="plugin-operation-timeline__meta">{{ actorLabel(operation.actor_id) }}</span>
           <time :datetime="operation.completed_at || operation.created_at" :title="operation.completed_at || operation.created_at" :data-timezone="panelTimeZone">{{ formatStamp(operation.completed_at || operation.created_at) }}</time>
         </div>
@@ -365,29 +373,13 @@ function formatStamp(value) {
   overflow-wrap: anywhere;
 }
 
-.plugin-operation-timeline li::before {
-  content: '';
+.plugin-operation-timeline__mark {
   position: absolute;
-  top: calc(var(--space-4) + 0.45rem);
-  left: 1rem;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--color-warning-solid);
-  box-shadow: 0 0 0 4px var(--color-warning-soft);
-}
-
-.plugin-operation-timeline li[data-status="success"]::before {
-  background: var(--color-success-solid);
-  box-shadow: 0 0 0 4px var(--color-success-soft);
-}
-.plugin-operation-timeline li[data-status="danger"]::before {
-  background: var(--color-danger-solid);
-  box-shadow: 0 0 0 4px var(--color-danger-soft);
+  top: calc(var(--space-4) + 0.375rem);
+  left: 0.9375rem;
 }
 
 .is-compact li { padding: var(--space-2) 0; }
-.is-compact li::before { display: none; }
 .plugin-operation-timeline li + li { border-top: 1px solid var(--color-border-subtle); }
 
 .plugin-operation-timeline__heading {
@@ -409,8 +401,9 @@ function formatStamp(value) {
 
 .plugin-operation-timeline p { margin: 0; color: var(--color-text-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .plugin-operation-timeline .plugin-operation-timeline__error,
-.plugin-operation-timeline [data-tone="danger"] { color: var(--color-danger-text); }
-.plugin-operation-timeline [data-tone="warning"] { color: var(--color-warning-text); }
+.plugin-operation-timeline__results [data-tone="danger"] { color: var(--color-danger-text); }
+.plugin-operation-timeline__results [data-tone="warning"] { color: var(--color-warning-text); }
+.plugin-operation-timeline__results [data-tone="info"] { color: var(--color-info-text); }
 .plugin-operation-timeline__results { display: flex; flex-wrap: wrap; gap: var(--space-0-5) var(--space-4); }
 
 .plugin-operation-timeline__details summary {
@@ -481,7 +474,7 @@ pre {
 @container plugin-operations (max-width: 30rem) {
   .plugin-operation-timeline time { margin-inline-start: 0; flex-basis: 100%; }
   .plugin-operation-timeline-wrap:not(.is-compact) li { padding-left: 2rem; padding-right: var(--space-3); }
-  .plugin-operation-timeline li::before { left: 0.75rem; }
+  .plugin-operation-timeline__mark { left: 0.6875rem; }
   .plugin-operation-timeline__heading { gap: var(--space-1) var(--space-2); }
   .plugin-operation-timeline__details summary { line-height: 2rem; }
 }

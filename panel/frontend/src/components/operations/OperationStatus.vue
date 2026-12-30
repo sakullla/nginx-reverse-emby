@@ -1,9 +1,7 @@
 <template>
   <section class="operation-status" :data-status="operation.ui_status" :data-tone="tone" role="status" aria-live="polite">
     <div class="operation-status__main">
-      <span class="operation-status__icon" aria-hidden="true">
-        <span :class="iconClass" />
-      </span>
+      <StatusMark class="operation-status__mark" :tone="tone" />
       <div class="operation-status__text">
         <span class="operation-status__label">{{ statusLabel }}</span>
         <span v-if="headerMetaItems.length" class="operation-status__meta">
@@ -48,6 +46,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from '../../i18n'
+import StatusMark from '../base/StatusMark.vue'
 
 const { t } = useI18n()
 
@@ -64,10 +63,10 @@ const KNOWN_STATUSES = new Set([
 ])
 
 const tones = {
-  pending: 'progress',
-  applying: 'progress',
+  pending: 'info',
+  applying: 'info',
   applied: 'success',
-  draining: 'progress',
+  draining: 'info',
   drained: 'success',
   forced: 'success',
   failed: 'danger',
@@ -75,20 +74,11 @@ const tones = {
   superseded: 'neutral'
 }
 
-const icons = {
-  progress: 'i-mdi-sync operation-status__icon--spin',
-  success: 'i-mdi-check-circle-outline',
-  danger: 'i-mdi-close-circle-outline',
-  warning: 'i-mdi-alert-circle-outline',
-  neutral: 'i-mdi-history'
-}
-
 const statusLabel = computed(() => {
   const key = KNOWN_STATUSES.has(props.operation.ui_status) ? props.operation.ui_status : 'pending'
   return t(`plugins.operations.statuses.${key}`)
 })
-const tone = computed(() => tones[props.operation.ui_status] || 'progress')
-const iconClass = computed(() => icons[tone.value])
+const tone = computed(() => tones[props.operation.ui_status] || 'info')
 const canRecover = computed(() => ['failed', 'degraded'].includes(props.operation.ui_status))
 const failedAgents = computed(() => props.operation.agents?.filter((agent) => agent.apply_status === 'failed') || [])
 const showAgentList = computed(() => failedAgents.value.length > 1)
@@ -158,29 +148,23 @@ function emitDismiss() {
   overflow-wrap: anywhere;
 }
 
-.operation-status[data-tone='success'] { background: var(--color-success-subtle); border-color: color-mix(in srgb, var(--color-success) 32%, transparent); }
-.operation-status[data-tone='progress'] { background: var(--color-primary-subtle); border-color: color-mix(in srgb, var(--color-primary) 28%, transparent); }
-.operation-status[data-tone='warning'] { background: var(--color-warning-subtle); border-color: color-mix(in srgb, var(--color-warning) 32%, transparent); }
-.operation-status[data-tone='danger'] { background: var(--color-danger-subtle); border-color: color-mix(in srgb, var(--color-danger) 32%, transparent); }
+.operation-status[data-tone='success'] { background: var(--color-success-subtle); border-color: var(--color-success-border); }
+.operation-status[data-tone='info'] { background: var(--color-info-subtle); border-color: var(--color-info-border); }
+.operation-status[data-tone='warning'] { background: var(--color-warning-subtle); border-color: var(--color-warning-border); }
+.operation-status[data-tone='danger'] { background: var(--color-danger-subtle); border-color: var(--color-danger-border); }
 .operation-status[data-tone='neutral'] { background: var(--color-bg-subtle); }
 
 .operation-status__main { display: flex; align-items: center; gap: var(--space-2-5); }
 
-.operation-status__icon { display: inline-flex; font-size: 1.1rem; line-height: 1; flex-shrink: 0; }
-.operation-status[data-tone='success'] .operation-status__icon { color: var(--color-success); }
-.operation-status[data-tone='progress'] .operation-status__icon { color: var(--color-primary); }
-.operation-status[data-tone='warning'] .operation-status__icon { color: var(--color-warning); }
-.operation-status[data-tone='danger'] .operation-status__icon { color: var(--color-danger); }
-.operation-status[data-tone='neutral'] .operation-status__icon { color: var(--color-text-tertiary); }
-
-.operation-status__icon--spin { display: inline-block; animation: operation-status-spin 1.4s linear infinite; }
-@keyframes operation-status-spin { to { transform: rotate(360deg); } }
+.operation-status__mark { --status-mark-size: 0.875rem; }
+.operation-status[data-tone='info'] .operation-status__mark { animation: operation-status-pulse 1.6s var(--ease-default) infinite; }
+@keyframes operation-status-pulse { 50% { opacity: 0.35; } }
 
 .operation-status__text { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; flex: 1; }
 
 .operation-status__label { font-size: var(--text-sm); font-weight: var(--font-semibold); color: var(--color-text-primary); }
 .operation-status[data-tone='success'] .operation-status__label { color: var(--color-success); }
-.operation-status[data-tone='progress'] .operation-status__label { color: var(--color-primary); }
+.operation-status[data-tone='info'] .operation-status__label { color: var(--color-info-text); }
 .operation-status[data-tone='warning'] .operation-status__label { color: var(--color-warning); }
 .operation-status[data-tone='danger'] .operation-status__label { color: var(--color-danger); }
 
@@ -188,7 +172,7 @@ function emitDismiss() {
 .operation-status__sep { color: var(--color-text-muted); }
 .operation-status__meta--mono { font-family: var(--font-mono); }
 
-.operation-status__error { color: var(--color-danger); font-size: var(--text-xs); margin: var(--space-1-5) 0 0 calc(1.1rem + var(--space-2-5)); line-height: 1.45; }
+.operation-status__error { color: var(--color-danger); font-size: var(--text-xs); margin: var(--space-1-5) 0 0 calc(0.875rem + var(--space-2-5)); line-height: 1.45; }
 
 .operation-status__actions { display: flex; flex-wrap: wrap; gap: var(--space-1-5); align-items: center; margin-left: auto; flex-shrink: 0; }
 

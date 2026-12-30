@@ -42,7 +42,7 @@
     @intent="prefetch"
   >
     <template #option="{ item, reason }">
-      <span class="node-picker__dot" :class="`node-picker__dot--${statusOf(item).tone}`" aria-hidden="true" />
+      <StatusMark class="node-picker__mark" :tone="statusOf(item).tone" />
       <span class="node-picker__main">
         <span class="node-picker__name">{{ item.name || item.id }}<span class="node-picker__sr">{{ ` · ${statusOf(item).label}` }}</span></span>
         <span class="node-picker__meta">{{ reason || item.host || item.id }}</span>
@@ -63,6 +63,7 @@ import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import ResourcePicker from './ResourcePicker.vue'
 import { pickerText } from './pickerMessages.js'
+import StatusMark from '../base/StatusMark.vue'
 import { nodeStatus } from './pickerStatus.js'
 import { useRecentPicks } from './recentPicks.js'
 import { agentOptionsQueryOptions, fetchAllMatchingAgentIds, prefetchAgentOptions, useAgentOptions, useAgentOptionsByIds } from '../../hooks/useAgentOptions'
@@ -260,26 +261,6 @@ defineExpose({
 </script>
 
 <style scoped>
-.node-picker__dot {
-  flex: 0 0 auto;
-  width: var(--status-dot-size, 8px);
-  height: var(--status-dot-size, 8px);
-  border-radius: var(--radius-full);
-  background: var(--color-text-muted);
-}
-
-.node-picker__dot--success {
-  background: var(--color-success);
-}
-
-.node-picker__dot--warning {
-  background: var(--color-warning);
-}
-
-.node-picker__dot--danger {
-  background: var(--color-danger);
-}
-
 .node-picker__main {
   display: flex;
   flex: 1 1 auto;

@@ -150,7 +150,7 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
 
 .log-summary__node [aria-hidden] {
   flex-shrink: 0;
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
 }
 
 .log-summary__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

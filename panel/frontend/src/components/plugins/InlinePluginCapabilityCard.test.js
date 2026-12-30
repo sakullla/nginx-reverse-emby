@@ -363,13 +363,13 @@ describe('InlinePluginCapabilityCard', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-test="plugin-capability-state-waf"]').text()).toContain('运行异常')
-    expect(wrapper.get('[data-test="plugin-capability-state-waf"]').classes()).toContain('base-badge--danger')
+    expect(wrapper.get('[data-test="plugin-capability-state-waf"]').classes()).toContain('base-badge--warning')
     expect(wrapper.get('[data-test="plugin-capability-diagnostic-waf"]').text()).toContain('plugin lifecycle is degraded')
     expect(wrapper.get('[data-test="plugin-capability-recover-waf"]').attributes('href')).toBe('/plugins/waf')
     expect(wrapper.find('[data-test="plugin-capability-open-ui-waf"]').exists()).toBe(false)
 
     expect(wrapper.get('[data-test="plugin-capability-state-rate-limit"]').text()).toContain('变更应用中')
-    expect(wrapper.get('[data-test="plugin-capability-state-rate-limit"]').classes()).toContain('base-badge--warning')
+    expect(wrapper.get('[data-test="plugin-capability-state-rate-limit"]').classes()).toContain('base-badge--info')
     expect(wrapper.get('[data-test="plugin-capability-diagnostic-rate-limit"]').text()).toContain('plugin lifecycle is applying')
     expect(wrapper.get('[data-test="plugin-capability-progress-rate-limit"]').attributes('href')).toBe('/plugins/rate-limit')
   })

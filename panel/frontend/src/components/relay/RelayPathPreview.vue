@@ -56,7 +56,7 @@ const quic = computed(() => props.transport === 'quic')
 .relay-path__route { display: grid; align-items: center; gap: var(--space-3); grid-template-columns: minmax(0, 1.25fr) auto minmax(0, 1fr); }
 .relay-path__step { display: grid; gap: var(--space-1); min-width: 0; }
 .relay-path__step > span, .relay-path__summary { display: flex; align-items: center; gap: var(--space-1-5); }
-.relay-path__step > span > span { color: var(--color-primary); font-size: 1rem; flex-shrink: 0; }
+.relay-path__step > span > span { color: var(--color-text-secondary); font-size: 1rem; flex-shrink: 0; }
 .relay-path__step code { font: var(--font-medium) var(--text-sm)/1.5 var(--font-mono); color: var(--color-text-primary); }
 .relay-path__arrow { color: var(--color-text-tertiary); font-size: 1.125rem; }
 .relay-path__summary { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }

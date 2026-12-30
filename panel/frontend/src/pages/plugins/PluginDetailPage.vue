@@ -44,7 +44,7 @@ import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
-import { executionState, executionTone, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
+import { executionState, isExecutionIssue, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
 import PluginAgentStatusTable from '../../components/plugins/PluginAgentStatusTable.vue'
 import PluginDeployModal from '../../components/plugins/PluginDeployModal.vue'
 import PluginInstanceConfigModal from '../../components/plugins/PluginInstanceConfigModal.vue'
@@ -118,8 +118,9 @@ const lifecycleLabel = computed(() => {
 })
 const lifecycleTone = computed(() => {
   if (['active', 'enabled'].includes(currentLifecycle.value)) return 'success'
-  if (['degraded', 'failed', 'crashed'].includes(currentLifecycle.value)) return 'danger'
-  if (['upgrading', 'applying', 'rolling_back'].includes(currentLifecycle.value)) return 'warning'
+  if (['failed', 'crashed'].includes(currentLifecycle.value)) return 'danger'
+  if (currentLifecycle.value === 'degraded') return 'warning'
+  if (['upgrading', 'applying', 'rolling_back'].includes(currentLifecycle.value)) return 'info'
   return 'neutral'
 })
 // The header carries the one status of the plugin. An abnormal or changing
@@ -185,7 +186,7 @@ let disposed = false
 
 const abnormalAgentCount = computed(() => uniqueAgentStatuses(detail.value?.agent_statuses).filter(status => {
   const agent = agentsById.value.get(String(status.agent_id || '').trim())
-  return executionTone(executionState(status, agent)) === 'danger'
+  return isExecutionIssue(executionState(status, agent))
 }).length)
 
 const pendingOperations = computed(() => operations.value.filter(operation =>
@@ -923,8 +924,10 @@ const logViewerAgents = computed(() => {
 
 function faceStateTone(state) {
   const value = String(state || '').trim().toLowerCase()
-  if (['failed', 'degraded', 'crashed'].includes(value)) return 'danger'
+  if (['failed', 'crashed'].includes(value)) return 'danger'
   if (['active', 'ready', 'applied', 'enabled'].includes(value)) return 'success'
+  if (['pending', 'applying', 'upgrading', 'rolling_back'].includes(value)) return 'info'
+  if (value === 'disabled') return 'neutral'
   return 'warning'
 }
 
@@ -943,7 +946,8 @@ function localManagementStateLabel(instance) {
 
 function taskStateTone(state) {
   if (state === 'available' || state === 'deployed') return 'success'
-  if (state === 'upgrading' || state === 'unpublished' || state === 'undeployed') return 'warning'
+  if (state === 'upgrading') return 'info'
+  if (state === 'unpublished' || state === 'undeployed') return 'warning'
   if (state === 'published-unavailable') return 'danger'
   return 'neutral'
 }
@@ -1712,6 +1716,7 @@ async function retryAgent(status) {
 .plugin-detail-summary a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .plugin-detail-summary .is-unofficial,
 .plugin-detail-page [data-tone="warning"] { color: var(--color-warning-text); }
+.plugin-detail-page [data-tone="info"] { color: var(--color-info-text); }
 .plugin-detail-page [data-tone="danger"] { color: var(--color-danger-text); }
 
 .plugin-detail-page h2:not(.visually-hidden) {

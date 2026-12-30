@@ -170,11 +170,11 @@ const { t } = useI18n()
   --step-color: var(--color-proto-proxy-text);
   --step-icon: var(--color-proto-proxy-text);
 }
-.svc-wb__path-token[data-step-tone="primary"] {
+.svc-wb__path-token:is([data-step-tone="primary"], [data-step-tone="info"], [data-step-tone="success"]) {
   --step-bg: var(--color-bg-surface);
-  --step-border: var(--color-primary-200);
+  --step-border: var(--color-border-default);
   --step-color: var(--color-text-primary);
-  --step-icon: var(--color-primary);
+  --step-icon: var(--color-text-secondary);
 }
 .svc-wb__path-token[data-step-tone="relay"] {
   --step-bg: var(--color-proto-relay-bg);
@@ -182,19 +182,6 @@ const { t } = useI18n()
   --step-color: var(--color-proto-relay-text);
   --step-icon: var(--color-proto-relay-text);
 }
-.svc-wb__path-token[data-step-tone="info"] {
-  --step-bg: var(--color-bg-surface);
-  --step-border: var(--color-border-default);
-  --step-color: var(--color-text-primary);
-  --step-icon: var(--color-info-text);
-}
-.svc-wb__path-token[data-step-tone="success"] {
-  --step-bg: var(--color-bg-surface);
-  --step-border: var(--color-border-default);
-  --step-color: var(--color-text-primary);
-  --step-icon: var(--color-success-solid);
-}
-
 button.svc-wb__path-token {
   cursor: pointer;
 }

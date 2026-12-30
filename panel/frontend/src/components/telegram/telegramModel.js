@@ -18,7 +18,7 @@ export function runtimeStateTone(bot) {
   if (!bot?.enabled) return 'neutral'
   const state = String(bot?.runtime?.state || '').toLowerCase()
   if (state === 'running' || state === 'webhook_ready') return 'success'
-  if (state === 'reconnecting' || state === 'stopped' || !state) return 'warning'
+  if (state === 'reconnecting' || state === 'stopped') return 'warning'
   if (state === 'error') return 'danger'
   return 'neutral'
 }

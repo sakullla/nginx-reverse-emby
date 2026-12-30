@@ -1618,16 +1618,14 @@ describe('LogsPage', () => {
     await flushPromises()
 
     const rows = wrapper.findAll('[data-testid="access-log-row"]')
-    expect(rows.map((r) => r.attributes('data-row-tone'))).toEqual(['success', 'info', 'warning', 'danger'])
+    expect(rows.map((r) => r.attributes('data-row-tone'))).toEqual(['success', 'neutral', 'warning', 'danger'])
 
     const statuses = wrapper.findAll('[data-testid="access-status-badge"]')
-    expect(statuses.map((el) => el.attributes('data-tone'))).toEqual(['success', 'info', 'warning', 'danger'])
+    expect(statuses.map((el) => el.attributes('data-tone'))).toEqual(['success', 'neutral', 'warning', 'danger'])
 
     const methods = wrapper.findAll('[data-testid="access-method-badge"]')
-    expect(methods[0].classes()).toContain('logs-method--get')
-    expect(methods[1].classes()).toContain('logs-method--post')
-    expect(methods[2].classes()).toContain('logs-method--put')
-    expect(methods[3].classes()).toContain('logs-method--delete')
+    expect(methods.map((method) => method.text())).toEqual(['GET', 'POST', 'PUT', 'DELETE'])
+    expect(new Set(methods.map((method) => method.classes().join(' '))).size).toBe(1)
 
     const durations = wrapper.findAll('[data-testid="access-duration-val"]')
     expect(durations[2].classes()).toContain('logs-latency--warn')

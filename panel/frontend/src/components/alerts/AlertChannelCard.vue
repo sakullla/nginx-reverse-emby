@@ -9,10 +9,10 @@
       @click="$emit('edit', channel)"
     >
       <span class="visually-hidden">{{ t('common.edit') }}</span>
-      <span class="alert-channel-card__icon" :data-channel-tone="channelTone"><AlertChannelIcon :type="channel.type" :preset="preset" /></span>
+      <span class="alert-channel-card__icon"><AlertChannelIcon :type="channel.type" :preset="preset" /></span>
       <span class="channel-title-group">
         <strong class="channel-name">{{ channel.name }}</strong>
-        <span class="channel-type-badge" :data-channel-tone="channelTone">{{ channelTypeBadge }}</span>
+        <span class="channel-type-badge">{{ channelTypeBadge }}</span>
         <span v-if="target" class="channel-target" data-testid="alert-channel-target">{{ target }}</span>
       </span>
     </button>
@@ -41,7 +41,7 @@
     >
       <span v-if="testing" class="channel-health__hint">{{ t('settings.alerts.draftTestingBtn') }}</span>
       <template v-else-if="lastDelivery">
-        <span :data-tone="deliveryStatusTone(lastDelivery.status)">{{ healthText }}</span>
+        <StatusPill :status="deliveryStatusTone(lastDelivery.status)" :label="healthText" size="sm" />
         <time :datetime="lastDelivery.created_at" :title="formatDateTime(lastDelivery.created_at, locale)">
           {{ formatDeliveryTime(lastDelivery.created_at, locale) }}
         </time>
@@ -73,8 +73,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseMenu, BaseSwitch } from '../base'
-import { channelChipTone } from './alertRouting.js'
+import { BaseMenu, BaseSwitch, StatusPill } from '../base'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import {
   channelTargetSummary,
@@ -110,7 +109,6 @@ const channelTypeBadge = computed(() => (
     ? webhookPresetLabel(preset.value, t)
     : channelTypeLabel(props.channel.type, t)
 ))
-const channelTone = computed(() => channelChipTone(props.channel.type, preset.value))
 const target = computed(() => channelTargetSummary(props.channel, t, props.managedBots))
 const destination = computed(() => {
   const { type } = props.channel
@@ -262,13 +260,6 @@ function handleAction(item) {
   font-size: 1.0625rem;
 }
 
-.alert-channel-card__icon[data-channel-tone],
-.channel-type-badge[data-channel-tone] {
-  border-color: var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-}
-
 .channel-title-group {
   display: inline-flex;
   flex-wrap: wrap;
@@ -320,59 +311,6 @@ function handleAction(item) {
   font-variant-numeric: tabular-nums;
 }
 
-.channel-health [data-tone] {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-height: 1.3125rem;
-  padding: 0.0625rem 0.5rem 0.0625rem 0.4375rem;
-  border-radius: var(--radius-full);
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  line-height: 1.2;
-}
-
-.channel-health [data-tone]::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
-  background: var(--color-text-muted);
-}
-
-.channel-health [data-tone="success"] {
-  padding-inline: 0.125rem;
-  color: var(--color-text-secondary);
-}
-
-.channel-health [data-tone="success"]::before {
-  background: var(--color-success-solid);
-}
-
-.channel-health [data-tone="danger"] {
-  border-color: var(--color-danger-border);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
-  font-weight: var(--font-semibold);
-}
-
-.channel-health [data-tone="danger"]::before {
-  background: var(--color-danger-solid);
-}
-
-.channel-health [data-tone="warning"] {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-  font-weight: var(--font-semibold);
-}
-
-.channel-health [data-tone="warning"]::before {
-  background: var(--color-warning-solid);
-}
 .channel-health .channel-reason { font-size: var(--text-xs); color: var(--color-primary); }
 .channel-health:hover .channel-reason { text-decoration: underline; text-underline-offset: 3px; }
 .channel-menu { grid-area: menu; justify-self: end; }

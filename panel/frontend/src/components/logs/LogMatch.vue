@@ -43,7 +43,7 @@ mark {
   color: var(--color-warning-text);
   background: var(--color-warning-soft);
   border-radius: 2px;
-  box-shadow: inset 0 -1px var(--color-warning-solid);
+  box-shadow: inset 0 -1px var(--color-warning-mark);
   font: inherit;
 }
 </style>

@@ -1,6 +1,6 @@
 <template>
   <li class="tg-bot" data-testid="telegram-bot-card" :data-bot-id="bot.id">
-    <span class="tg-bot__glyph" aria-hidden="true" :data-tone="stateTone">
+    <span class="tg-bot__glyph" aria-hidden="true">
       <span :class="bot.mode === 'webhook' ? 'i-ph-webhooks-logo' : 'i-ph-broadcast'"></span>
     </span>
     <div class="tg-bot__identity">
@@ -17,6 +17,7 @@
       </button>
       <div class="tg-bot__summary">
         <span class="tg-bot__state" :data-tone="stateTone" data-testid="telegram-bot-state">
+          <StatusMark :tone="stateTone" />
           {{ stateLabel }}
         </span>
         <a
@@ -107,7 +108,7 @@
 
 <script setup>
 import { computed, ref, useId } from 'vue'
-import { BaseActionMenu, BaseButton, BaseSwitch } from '../base'
+import { BaseActionMenu, BaseButton, BaseSwitch, StatusMark } from '../base'
 import { useI18n } from '../../i18n'
 import { panelTimeZone } from '../../utils/panelDateTime'
 import { DEFAULT_TELEGRAM_API_BASE, botChatUrl, formatTelegramDateTime, runtimeStateLabel, runtimeStateTone, telegramDiagnostic } from './telegramModel'
@@ -171,9 +172,6 @@ const menuItems = computed(() => [
   color: var(--color-text-secondary);
   background: var(--color-bg-subtle);
 }
-.tg-bot__glyph[data-tone="success"] { color: var(--color-primary); background: var(--color-primary-subtle); }
-.tg-bot__glyph[data-tone="warning"] { color: var(--color-warning-text); background: var(--color-warning-soft); }
-.tg-bot__glyph[data-tone="danger"] { color: var(--color-danger-text); background: var(--color-danger-soft); }
 
 .tg-bot__identity { grid-area: identity; }
 .tg-bot__switch { grid-area: toggle; }
@@ -220,18 +218,7 @@ const menuItems = computed(() => [
 }
 
 .tg-bot__summary { margin-top: var(--space-1); }
-.tg-bot__state::before {
-  display: inline-block;
-  margin-inline-end: var(--space-1-5);
-  vertical-align: 0.14em;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  content: '';
-  background: currentColor;
-}
-
-.tg-bot__state[data-tone="success"]::before { background: var(--color-success); }
+.tg-bot__state { display: inline-flex; align-items: center; gap: var(--space-1-5); }
 .tg-bot__state[data-tone="warning"] { color: var(--color-warning-text); }
 .tg-bot__state[data-tone="danger"] { color: var(--color-danger-text); }
 .tg-bot__actions {

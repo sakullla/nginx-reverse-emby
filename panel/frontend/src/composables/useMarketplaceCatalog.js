@@ -539,7 +539,8 @@ export function useMarketplaceCatalog() {
   function statusTone(item) {
     const code = installedStatusCode(item)
     if (code === 'installed') return 'success'
-    if (code === 'upgrade' || code === 'pending') return 'warning'
+    if (code === 'upgrade') return 'warning'
+    if (code === 'pending') return 'info'
     return 'neutral'
   }
 

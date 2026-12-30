@@ -67,16 +67,14 @@ const AUDIT_SUCCESS_STATUSES = new Set([
 
 const AUDIT_WARNING_STATUSES = new Set([
   'muted',
-  'disabled',
-  'revoked',
-  'pending',
-  'running',
+  'permission_denied',
   'degraded'
 ])
 
+const AUDIT_INFO_STATUSES = new Set(['pending', 'running'])
+
 const AUDIT_DANGER_STATUSES = new Set([
   'delivery_failed',
-  'permission_denied',
   'invalid_arguments',
   'conflict',
   'rate_limited',
@@ -100,6 +98,7 @@ export function auditStatusTone(status) {
   if (AUDIT_SUCCESS_STATUSES.has(value)) return 'success'
   if (AUDIT_DANGER_STATUSES.has(value)) return 'danger'
   if (AUDIT_WARNING_STATUSES.has(value)) return 'warning'
+  if (AUDIT_INFO_STATUSES.has(value)) return 'info'
   return 'neutral'
 }
 

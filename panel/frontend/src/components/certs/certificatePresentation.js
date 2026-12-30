@@ -25,7 +25,7 @@ function statusOf(cert, expiry, t) {
     return { status, label, validity: expiry?.remainingLabel || '', validityTone: expiry?.tone }
   }
   return {
-    status: { danger: 'danger', warning: 'warning' }[expiry.tone] || status,
+    status: expiry.tone === 'warning' ? 'warning' : status,
     label: expiry.remainingLabel,
     state: label
   }
