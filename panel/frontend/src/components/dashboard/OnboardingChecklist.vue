@@ -364,7 +364,7 @@ function markVerifyDone() {
   background: var(--color-border-default);
 }
 .onboarding__step--done + .onboarding__step::before {
-  background: var(--color-success-solid);
+  background: var(--color-success-mark);
 }
 .onboarding__step-num {
   display: grid;

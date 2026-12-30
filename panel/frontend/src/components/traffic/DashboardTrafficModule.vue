@@ -2,9 +2,6 @@
   <section v-if="visible" class="dashboard-traffic" data-testid="dashboard-traffic" :aria-labelledby="headingId">
     <header class="dashboard-traffic__header">
       <div class="dashboard-traffic__heading">
-        <span class="dashboard-traffic__heading-icon" aria-hidden="true">
-          <span class="i-ph-chart-line-up"></span>
-        </span>
         <h2 :id="headingId">{{ t('overview.traffic.trendTitle') }}</h2>
       </div>
       <div class="dashboard-traffic__tools">
@@ -462,14 +459,6 @@ function normalizePoints(raw) {
   gap: var(--space-2);
 }
 
-.dashboard-traffic__heading-icon {
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  color: var(--color-text-tertiary);
-  font-size: 1.125rem;
-}
-
 .dashboard-traffic__header {
   justify-content: space-between;
   flex-wrap: wrap;
@@ -537,7 +526,6 @@ function normalizePoints(raw) {
 }
 
 .dashboard-traffic__stat--total dd {
-  color: var(--color-primary);
   font-size: clamp(1.375rem, 5cqi, 1.625rem);
   line-height: 1.25;
 }
@@ -580,7 +568,6 @@ function normalizePoints(raw) {
   .dashboard-traffic__stat--total dd { font-size: var(--text-md); }
   .dashboard-traffic__ranking { font-size: var(--text-xs); gap: var(--space-1); padding-inline: 0; }
   .dashboard-traffic__footer { gap: var(--space-1); }
-  .dashboard-traffic__heading-icon { display: none; }
   .dashboard-traffic__header { gap: var(--space-2); }
   .dashboard-traffic__header h2 { font-size: var(--text-base); }
   .dashboard-traffic__tools { gap: var(--space-1); }
@@ -622,10 +609,10 @@ function normalizePoints(raw) {
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.dashboard-traffic__quota-fill--success { background: var(--color-success-solid); }
-.dashboard-traffic__quota-fill--warning { background: var(--color-warning-solid); }
-.dashboard-traffic__quota-fill--danger { background: var(--color-danger-solid); }
-.dashboard-traffic__quota-fill--neutral { background: var(--color-primary); }
+.dashboard-traffic__quota-fill--success { background: var(--color-meter); }
+.dashboard-traffic__quota-fill--warning { background: var(--color-meter-warning); }
+.dashboard-traffic__quota-fill--danger { background: var(--color-meter-danger); }
+.dashboard-traffic__quota-fill--neutral { background: var(--color-meter); }
 
 .dashboard-traffic__quota-badge {
   padding: 0.0625rem 0.4375rem;
@@ -718,7 +705,7 @@ function normalizePoints(raw) {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--color-primary);
+  background: var(--color-meter);
 }
 
 @media (max-width: 640px) {

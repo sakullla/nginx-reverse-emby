@@ -14,6 +14,7 @@ const RouterLinkStub = {
 function mountList(props) {
   return mount(AttentionList, {
     props,
+    attachTo: document.body,
     global: { components: { RouterLink: RouterLinkStub }, stubs: { RouterLink: RouterLinkStub } }
   })
 }
@@ -29,8 +30,15 @@ const emptyAttention = {
 const busyAttention = {
   offline: { count: 2, agent_ids: ['edge-1', 'edge-2'], affected_services: [{ id: 10, name: 'Emby', kind: 'web' }, { id: 10 }, { id: 12 }] },
   blocked: { count: 1, agent_ids: ['edge-b'], affected_services: [] },
-  expiring_certs: { count: 3, items: [{ id: 1, domain: 'media.example.com', affected_services: [{ id: 10, name: 'Emby', kind: 'web' }] }] },
-  sync_failed: { count: 2, agent_ids: ['edge-1', 'edge-3'], affected_services: [] },
+  expiring_certs: {
+    count: 3,
+    items: [
+      { id: 1, domain: 'media.example.com', not_after: '2030-06-30T12:00:00', affected_services: [{ id: 10, name: 'Emby', kind: 'web' }] },
+      { id: 2, domain: 'b.example.com', not_after: '2030-05-11T10:00:00' },
+      { id: 3, domain: 'c.example.com' }
+    ]
+  },
+  sync_failed: { count: 2, agent_ids: ['edge-1', 'edge-3'], affected_services: [{ id: 12 }] },
   services: {
     total: 4,
     web: 3,
@@ -42,78 +50,76 @@ const busyAttention = {
 
 const upgradeAgent = { id: 'edge-hk', name: '香港', status: 'online', config_blocked: 'needs_upgrade', needs_upgrade: true }
 const upgradeFleet = { upgrade: { count: 1, nodes: [upgradeAgent] } }
+const byKey = (items) => Object.fromEntries(items.map((item) => [item.key, item]))
 
 afterEach(() => {
   setLocale('zh-CN', { persist: false })
+  document.body.innerHTML = ''
 })
 
 describe('buildAttentionItems', () => {
-  it('keeps the six sources and their deep links, sorted danger > warning', () => {
+  it('separates what affects access now from what needs planning', () => {
     const items = buildAttentionItems(busyAttention, upgradeFleet)
-    expect(items.map((item) => [item.key, item.severity])).toEqual([
-      ['services', 'danger'],
-      ['offline', 'danger'],
-      ['blocked', 'danger'],
-      ['sync', 'danger'],
-      ['certs', 'warning'],
-      ['upgrade', 'warning']
+    expect(items.map((item) => [item.key, item.group, item.tone])).toEqual([
+      ['services', 'impact', 'danger'],
+      ['offline', 'impact', 'danger'],
+      ['blocked', 'impact', 'danger'],
+      ['undelivered', 'plan', 'warning'],
+      ['sync', 'plan', 'warning'],
+      ['certs', 'plan', 'warning'],
+      ['upgrade', 'plan', 'warning']
     ])
-    const byKey = Object.fromEntries(items.map((item) => [item.key, item]))
-    expect(byKey.offline).toMatchObject({ count: 2, affected: 2, to: '/agents?status=offline' })
-    expect(byKey.blocked).toMatchObject({ count: 1, to: '/agents/edge-b' })
-    expect(byKey.sync).toMatchObject({ count: 2, to: '/agents?status=failed' })
-    expect(byKey.services).toMatchObject({ count: 2, to: '/services?status=attention' })
-    expect(byKey.upgrade).toMatchObject({ count: 1, to: '/agents/edge-hk' })
-    expect(byKey.certs).toMatchObject({ count: 3, affected: 1, to: '/certs?expiring=true' })
+    const rows = byKey(items)
+    expect(rows.services).toMatchObject({ count: 1, to: '/services?status=failed' })
+    expect(rows.undelivered).toMatchObject({ count: 1, to: '/services?status=blocked' })
+    expect(rows.offline).toMatchObject({ count: 2, affected: 2, to: '/agents?status=offline' })
+    expect(rows.blocked).toMatchObject({ count: 1, to: '/agents/edge-b?tab=traffic', cta: 'quota' })
+    expect(rows.sync).toMatchObject({ count: 2, to: '/agents?status=failed' })
+    expect(rows.upgrade).toMatchObject({ count: 1, to: '/agents/edge-hk' })
+    expect(rows.certs).toMatchObject({ count: 3, affected: 1, to: '/certs?expiring=true', expiresAt: Date.parse('2030-05-11T10:00:00') })
   })
 
-  it('links a single service or agent directly to its detail page', () => {
-    const single = buildAttentionItems({
-      ...emptyAttention,
-      sync_failed: { count: 1, agent_ids: ['edge-9'], affected_services: [] },
-      services: { total: 1, web: 1, port: 0, by_status: { failed: 1 }, attention: [{ id: 42, name: 'Media', kind: 'web' }] }
-    })
-    expect(single.find((item) => item.key === 'services').to).toBe('/services/42')
-    expect(single.find((item) => item.key === 'sync').to).toBe('/agents/edge-9')
+  it('names services only when their state is known, and then links a single one directly', () => {
+    const unknown = byKey(buildAttentionItems(busyAttention))
+    expect(unknown.services.links).toEqual([])
+    const known = byKey(buildAttentionItems(busyAttention, { statuses: new Map([[10, 'failed'], [11, 'blocked']]) }))
+    expect(known.services).toMatchObject({ to: '/services/10', links: [{ label: 'Emby', to: '/services/10' }] })
+    expect(known.undelivered).toMatchObject({ to: '/services/11', links: [{ label: 'MC' }] })
+    // Only one kind of problem: every listed service has it.
+    const single = byKey(buildAttentionItems({ ...emptyAttention, services: { by_status: { failed: 1 }, attention: [{ id: 42, name: 'Media' }] } }))
+    expect(single.services.to).toBe('/services/42')
   })
 
-  it('uses the aggregate issue count if the summary only includes one example', () => {
-    const [item] = buildAttentionItems({
-      services: { total: 8, by_status: { failed: 2, degraded: 3 }, attention: [{ id: 10 }] }
-    })
-    expect(item).toMatchObject({ count: 5, to: '/services?status=attention' })
+  it('opens a list that holds exactly the counted services', () => {
+    const services = (byStatus) => byKey(buildAttentionItems({ ...emptyAttention, services: { by_status: byStatus, attention: [] } })).services
+    expect(services({ failed: 2 })).toMatchObject({ to: '/services?status=failed', tone: 'danger' })
+    expect(services({ degraded: 2 })).toMatchObject({ to: '/services?status=degraded', tone: 'warning' })
+    expect(services({ failed: 2, degraded: 3 })).toMatchObject({ count: 5, to: '/services?status=attention', cta: 'services' })
+    // "attention" would also list the undelivered ones.
+    const mixed = services({ failed: 2, degraded: 3, blocked: 4 })
+    expect(mixed).toMatchObject({ count: 5, to: '/services?status=failed', cta: 'failedServices' })
+    expect(mixed.parts.map((part) => [part.key, part.count, part.to])).toEqual([
+      ['failed', 2, '/services?status=failed'], ['degraded', 3, '/services?status=degraded']
+    ])
+    expect(services({ blocked: 4 })).toBeUndefined()
   })
 
-  it('derives the multi-service link from the single non-zero problem status', () => {
-    const twoItems = [{ id: 10 }, { id: 11 }]
-    const target = (byStatus) => buildAttentionItems({
-      ...emptyAttention,
-      services: { total: 4, web: 2, port: 2, by_status: byStatus, attention: twoItems }
-    })[0].to
-    expect(target({ active: 2, blocked: 2 })).toBe('/services?status=blocked')
-    expect(target({ active: 2, degraded: 2 })).toBe('/services?status=degraded')
-    expect(target({ active: 2, failed: 2 })).toBe('/services?status=failed')
-    expect(target({ active: 2, degraded: 1, blocked: 1 })).toBe('/services?status=attention')
+  it('still reports listed services when the summary has no counts', () => {
+    const [item] = buildAttentionItems({ services: { attention: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }] } })
+    expect(item).toMatchObject({ key: 'services', count: 2 })
   })
 
-  it('returns nothing when healthy and keeps agent upgrade rows without attention data', () => {
+  it('links every blocked node because the node list has no such filter', () => {
+    const ids = ['b1', 'b2', 'b3', 'b4', 'b5']
+    const [item] = buildAttentionItems({ ...emptyAttention, blocked: { count: 5, agent_ids: ids } }, { names: new Map([['b1', '上海']]) })
+    expect(item.to).toBe('')
+    expect(item.links.map((link) => [link.label, link.to])).toEqual([
+      ['上海', '/agents/b1?tab=traffic'], ...ids.slice(1).map((id) => [id, `/agents/${id}?tab=traffic`])
+    ])
+  })
+
+  it('returns nothing when healthy and keeps node rows without attention data', () => {
     expect(buildAttentionItems(emptyAttention, {})).toEqual([])
-    expect(buildAttentionItems(null, upgradeFleet).map((item) => item.key)).toEqual(['upgrade'])
-  })
-
-  it('names nodes from the node list and falls back to known names for the reported ids', () => {
-    const items = buildAttentionItems(busyAttention, {
-      offline: { count: 2, nodes: [{ id: 'edge-1', name: '北京' }, { id: 'edge-2' }] },
-      names: new Map([['edge-b', '上海'], ['edge-3', '广州']])
-    })
-    const nodes = Object.fromEntries(items.map((item) => [item.key, item.nodes]))
-    expect(nodes.offline).toEqual([{ id: 'edge-1', name: '北京' }, { id: 'edge-2', name: 'edge-2' }])
-    expect(nodes.blocked).toEqual([{ id: 'edge-b', name: '上海' }])
-    expect(nodes.sync).toEqual([{ id: 'edge-3', name: '广州' }])
-    expect(nodes.certs).toEqual([])
-  })
-
-  it('still reports offline and failed nodes when the attention summary is missing', () => {
     const items = buildAttentionItems(null, {
       offline: { count: 9, nodes: [{ id: 'a' }] },
       sync: { count: 1, nodes: [{ id: 'b' }] },
@@ -125,19 +131,63 @@ describe('buildAttentionItems', () => {
       ['upgrade', 4, '/agents?status=upgrade']
     ])
   })
+
+  it('names nodes from the node list and falls back to known names for the reported ids', () => {
+    const rows = byKey(buildAttentionItems(busyAttention, {
+      offline: { count: 2, nodes: [{ id: 'edge-1', name: '北京' }, { id: 'edge-2' }] },
+      names: new Map([['edge-3', '广州']])
+    }))
+    expect(rows.offline.links.map((link) => link.label)).toEqual(['北京', 'edge-2'])
+    expect(rows.sync.links.map((link) => link.label)).toEqual(['广州'])
+  })
 })
 
 describe('AttentionList', () => {
-  it('links up to three node names per row, then the filtered node list', () => {
+  it('shows both groups with a shape, the impact and a button that says where it goes', () => {
+    const wrapper = mountList({ items: buildAttentionItems(busyAttention, upgradeFleet) })
+    expect(wrapper.findAll('h3').map((heading) => heading.text())).toEqual(['正在影响访问', '需要安排'])
+    const offline = wrapper.get('[data-testid="attention-offline"]')
+    expect(offline.get('.status-mark').attributes('data-shape')).toBe('square')
+    expect(offline.text()).toContain('2 个节点离线')
+    expect(offline.text()).toContain('影响 2 个服务')
+    const sync = wrapper.get('[data-testid="attention-sync"]')
+    expect(sync.get('.status-mark').attributes('data-shape')).toBe('triangle')
+    expect(sync.text()).toContain('涉及 1 个服务')
+    expect(wrapper.get('[data-testid="attention-certs"]').text()).toContain('最早 5月11日到期')
+
+    const actions = wrapper.findAll('[data-testid^="attention-action-"]').map((action) => [action.text(), action.attributes('href')])
+    expect(actions).toEqual([
+      ['查看服务', '/services?status=failed'],
+      ['查看节点', '/agents?status=offline'],
+      ['查看流量额度', '/agents/edge-b?tab=traffic'],
+      ['查看服务', '/services?status=blocked'],
+      ['查看节点', '/agents?status=failed'],
+      ['查看证书', '/certs?expiring=true'],
+      ['查看节点', '/agents/edge-hk']
+    ])
+    expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('aria-label')).toBe('查看节点：2 个节点离线')
+  })
+
+  it('links up to three names per row and counts the rest', () => {
     const nodes = Array.from({ length: 6 }, (_, index) => ({ id: `n/${index}`, name: `node-${index}` }))
     const wrapper = mountList({ items: buildAttentionItems(emptyAttention, { offline: { count: 9, nodes } }) })
-    const row = wrapper.get('[data-testid="attention-offline"]')
-    const links = row.findAll('[data-testid="attention-node"]')
+    const links = wrapper.findAll('[data-testid="attention-link"]')
     expect(links.map((link) => link.text())).toEqual(['node-0', 'node-1', 'node-2'])
     expect(links[0].attributes('href')).toBe('/agents/n%2F0')
-    const more = row.get('[data-testid="attention-more-offline"]')
-    expect(more.text()).toBe('还有 6 个')
-    expect(more.attributes('href')).toBe('/agents?status=offline')
+    expect(wrapper.get('[data-testid="attention-more-offline"]').text()).toBe('另有 6 个')
+  })
+
+  it('expands several blocked nodes in place and moves the focus to the first new one', async () => {
+    const blocked = { count: 5, agent_ids: ['b1', 'b2', 'b3', 'b4', 'b5'] }
+    const wrapper = mountList({ items: buildAttentionItems({ ...emptyAttention, blocked }) })
+    expect(wrapper.find('[data-testid="attention-action-blocked"]').exists()).toBe(false)
+    const expand = wrapper.get('[data-testid="attention-expand-blocked"]')
+    expect(expand.text()).toBe('显示其余 2 个')
+    await expand.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('[data-testid="attention-link"]')).toHaveLength(5)
+    expect(wrapper.find('[data-testid="attention-expand-blocked"]').exists()).toBe(false)
+    expect(document.activeElement.textContent).toBe('b4')
   })
 
   it('explains a failed node lookup and retries it apart from the summary', async () => {
@@ -152,69 +202,7 @@ describe('AttentionList', () => {
     expect(wrapper.find('[data-testid="attention-clear"]').exists()).toBe(false)
   })
 
-  it('offers to add a node when there is none', () => {
-    const empty = mountList({ noNodes: true }).get('[data-testid="dashboard-empty-nodes"]')
-    expect(empty.text()).toContain('还没有节点')
-    expect(empty.get('a').attributes('href')).toBe('/agents')
-  })
-
-  it('renders one row per item with status dot, impact and an inline action', () => {
-    const wrapper = mountList({ items: buildAttentionItems(busyAttention, upgradeFleet) })
-    const rows = wrapper.findAll('[data-testid^="attention-"][data-severity]')
-    expect(rows.map((row) => row.attributes('data-testid'))).toEqual([
-      'attention-services', 'attention-offline', 'attention-blocked', 'attention-sync', 'attention-certs', 'attention-upgrade'
-    ])
-
-    const offline = wrapper.get('[data-testid="attention-offline"]')
-    expect(offline.classes()).toContain('attention-row--interactive')
-    expect(offline.classes()).toContain('attention-row--danger')
-    expect(offline.get('.attention-row__dot').classes()).toContain('attention-row__dot--danger')
-    expect(offline.get('.attention-row__dot').attributes('aria-hidden')).toBe('true')
-    expect(offline.find('.attention-row__icon-box').exists()).toBe(false)
-    expect(offline.get('[data-testid="attention-row-cta"]').text()).toBe('查看')
-    expect(wrapper.get('[data-testid="attention-services"] [data-testid="attention-row-cta"]').text()).toBe('排查')
-    expect(wrapper.get('[data-testid="attention-sync"] [data-testid="attention-row-cta"]').text()).toBe('重试')
-    expect(wrapper.get('[data-testid="attention-blocked"] [data-testid="attention-row-cta"]').text()).toBe('校准')
-    expect(wrapper.get('[data-testid="attention-certs"] [data-testid="attention-row-cta"]').text()).toBe('续签')
-    expect(wrapper.get('[data-testid="attention-upgrade"] [data-testid="attention-row-cta"]').text()).toBe('升级')
-    expect(wrapper.get('.attention-list__count').text()).toBe('6')
-    expect(wrapper.get('.attention-list__count').classes()).toContain('attention-list__count--danger')
-    expect(offline.text()).toContain('2 个节点离线')
-    expect(offline.text()).toContain('影响 2 个服务')
-    expect(offline.text()).toContain('严重')
-    const action = offline.get('[data-testid="attention-action-offline"]')
-    expect(action.attributes('href')).toBe('/agents?status=offline')
-    expect(action.attributes('title')).toBe('查看节点')
-
-    const upgrade = wrapper.get('[data-testid="attention-upgrade"]')
-    expect(upgrade.text()).toContain('1 个节点需要升级')
-    expect(upgrade.get('[data-testid="attention-node"]').text()).toBe('香港')
-    expect(upgrade.get('[data-testid="attention-action-upgrade"]').attributes('href')).toBe('/agents/edge-hk')
-
-    expect(wrapper.get('[data-testid="attention-action-certs"]').attributes('href')).toBe('/certs?expiring=true')
-    expect(wrapper.get('[data-testid="attention-action-services"]').attributes('href')).toBe('/services?status=attention')
-  })
-
-  it('renders a refined positive status strip when nothing needs attention', () => {
-    const wrapper = mountList({ items: [] })
-    expect(wrapper.get('.attention-clear__title').text()).toBe('运行正常')
-    expect(wrapper.get('[data-testid="attention-alerts-link"]').attributes('href')).toBe('/notifications')
-    expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
-    expect(wrapper.find('li').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="attention-error"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="attention-loading"]').exists()).toBe(false)
-  })
-
-  it('shows a loading placeholder while nothing is known yet', () => {
-    const wrapper = mountList({ items: [], loading: true })
-    const loading = wrapper.get('[data-testid="attention-loading"]')
-    expect(loading.attributes('role')).toBe('status')
-    const shimmers = loading.findAll('.attention-list__shimmer')
-    expect(shimmers).toHaveLength(2)
-    expect(shimmers.every((el) => el.classes().includes('skeleton'))).toBe(true)
-  })
-
-  it('surfaces a load failure with retry, next to agent-derived rows', async () => {
+  it('surfaces a load failure with retry, next to node rows', async () => {
     const wrapper = mountList({ items: buildAttentionItems(null, upgradeFleet), error: true })
     expect(wrapper.find('[data-testid="attention-upgrade"]').exists()).toBe(true)
     const error = wrapper.get('[data-testid="attention-error"]')
@@ -224,6 +212,22 @@ describe('AttentionList', () => {
     expect(wrapper.emitted('retry')).toHaveLength(1)
   })
 
+  it('offers to add a node when there is none', () => {
+    const empty = mountList({ noNodes: true }).get('[data-testid="dashboard-empty-nodes"]')
+    expect(empty.text()).toContain('还没有节点')
+    expect(empty.get('a').attributes('href')).toBe('/agents')
+  })
+
+  it('shows one status line when nothing needs attention and a placeholder while loading', () => {
+    const clear = mountList({ items: [] })
+    expect(clear.get('.attention-clear__title').text()).toBe('运行正常')
+    expect(clear.get('[data-testid="attention-alerts-link"]').attributes('href')).toBe('/notifications')
+    expect(clear.find('[data-testid="attention-list"]').exists()).toBe(false)
+    const loading = mountList({ items: [], loading: true })
+    expect(loading.get('[data-testid="attention-loading"]').attributes('role')).toBe('status')
+    expect(loading.find('[data-testid="attention-clear"]').exists()).toBe(false)
+  })
+
   it('renders cleanly in en-US with zero leaked Chinese', () => {
     setLocale('en-US', { persist: false })
     const fleet = { upgrade: { count: 5, nodes: [{ ...upgradeAgent, name: 'Hong Kong' }] } }
@@ -231,15 +235,11 @@ describe('AttentionList', () => {
     expect(wrapper.text()).toContain('2 nodes offline')
     expect(wrapper.text()).toContain('Affects 2 services')
     expect(wrapper.text()).toContain('Traffic blocked on 1 node')
-    expect(wrapper.get('[data-testid="attention-certs"]').text()).toContain('Affects 1 service')
-    expect(wrapper.get('[data-testid="attention-action-upgrade"]').attributes('title')).toBe('Upgrade guide')
-    expect(wrapper.get('[data-testid="attention-services"] [data-testid="attention-row-cta"]').text()).toBe('Inspect')
-    expect(wrapper.get('[data-testid="attention-certs"] [data-testid="attention-row-cta"]').text()).toBe('Renew')
-    expect(wrapper.get('[data-testid="attention-more-upgrade"]').text()).toBe('4 more')
+    expect(wrapper.get('[data-testid="attention-certs"]').text()).toContain('First expires May 11')
+    expect(wrapper.get('[data-testid="attention-more-upgrade"]').text()).toBe('and 4 more')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
     for (const props of [{ error: true }, { nodesError: 'x' }, { noNodes: true }, { loading: true }, {}]) {
       expect(collectLeakedChinese(mountList(props).element)).toEqual([])
     }
-    expect(mountList({}).get('.attention-clear__title').text()).toBe('All healthy')
   })
 })

@@ -5,6 +5,16 @@ import { DEV_MOCK_FLAGS_KEY } from '../config.mjs'
 
 const ONBOARDING_PREF_KEY = 'pref:onboarding.checklist.v1'
 
+// 1360x1000: every to-do row and all four key numbers fit without scrolling.
+async function checkFirstScreen(page) {
+  const { width, height } = page.viewportSize()
+  if (width < 1360 || height < 1000) return
+  const hidden = await page.evaluate(() => [...document.querySelectorAll('[data-testid="attention-list"] li, [data-testid="health-hero"] > li')]
+    .filter((row) => row.getBoundingClientRect().bottom > window.innerHeight)
+    .map((row) => row.textContent.trim()))
+  if (hidden.length) throw new Error(`Overview rows below the first screen: ${hidden.join(' | ')}`)
+}
+
 export const steps = [
   {
     name: 'dashboard',
@@ -12,9 +22,21 @@ export const steps = [
     async run({ page, L, capture, open, closeDialog, openListMore, closeListMore, chooseListMore }) {
       // Default fixtures: offline nodes, failing services, expiring certificates.
       await open('/', L('概览', 'Overview'))
-      await page.locator('[data-testid="attention-list"] [data-severity]').first().waitFor({ timeout: 5000 })
-      await page.getByTestId('attention-node').first().waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="attention-list"] [data-tone]').first().waitFor({ timeout: 5000 })
+      await page.getByTestId('attention-link').first().waitFor({ timeout: 5000 })
+      await page.getByTestId('traffic-flow-chart').waitFor({ timeout: 15000 })
+      await checkFirstScreen(page)
       await capture('dashboard')
+
+      // Traffic flow: a node with its routes highlighted, then the table.
+      const flow = page.getByTestId('traffic-flow')
+      await flow.scrollIntoViewIfNeeded()
+      await flow.getByTestId('traffic-flow-node').first().getByRole('link').focus()
+      await capture('dashboard-flow')
+      await flow.getByTestId('traffic-flow-toggle').click()
+      await flow.getByTestId('traffic-flow-table').waitFor({ timeout: 5000 })
+      await capture('dashboard-flow-table')
+      await flow.getByTestId('traffic-flow-toggle').click()
 
       // Everything beyond the total is reached from the trend's "More" menu.
       const traffic = page.getByTestId('dashboard-traffic')
@@ -68,7 +90,8 @@ export const steps = [
       await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ trafficStatsEnabled: false })), DEV_MOCK_FLAGS_KEY)
       try {
         await open('/', L('概览', 'Overview'))
-        await page.getByTestId('attention-node').first().waitFor({ timeout: 10000 })
+        await page.getByTestId('attention-link').first().waitFor({ timeout: 10000 })
+        await page.getByTestId('traffic-flow-off').waitFor({ timeout: 5000 })
         await capture('dashboard-no-traffic')
         if (await page.getByTestId('dashboard-traffic').count()) throw new Error('Traffic must be hidden when statistics are off')
       } finally {

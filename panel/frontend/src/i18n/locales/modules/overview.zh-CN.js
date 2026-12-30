@@ -29,88 +29,80 @@ export default {
       gameHint: '低延迟端口转发'
     },
     health: {
-      statsAria: '关键数字',
-      services: '服务健康',
-      servicesHealthy: '全部运行正常',
-      servicesHealthyCount: '{count} 正常运行',
-      servicesIssuesBadge: '{count} 异常',
+      statsAria: '总体状况',
+      services: '服务',
       servicesSummary: '{healthy} 正常 · {issues} 异常',
-      servicesSplit: '{web} 网站 · {port} 端口',
       servicesEmpty: '尚未发布服务',
-      nodes: '在线节点',
-      nodesAllOnline: '全部节点在线',
-      nodesOnlineCount: '{count} 台在线',
-      nodesOffline: '{count} 离线',
-      nodesFailed: '{count} 同步异常',
-      nodesUpgrade: '{count} 需升级',
+      nodes: '节点',
+      nodesOnline: '{total} 在线',
       nodesEmpty: '尚未接入节点',
       syncing: '{count} 个节点正在同步',
-      certs: 'TLS 证书',
-      certsNoneExpiring: '暂无临期证书',
-      certsNextExpiry: '最近到期 {date}',
-      certsNotExpiring: '{count} 张未临期',
-      certsExpiring: '{count} 个即将过期',
-      certsExpiringBadge: '{count} 临期',
+      certs: '证书',
       certsEmpty: '暂无托管证书',
       traffic: '本期流量',
       trafficHint: '查看流量排行',
-      trafficQuota: '占配额 {pct} · {quota}',
-      limitedUsage: '{count} 台已用配额 {pct}',
-      trafficUnlimited: '点击查看流量排行',
-      trafficOver: '{count} 个节点超额',
-      trafficOverBadge: '{count} 台超额',
-      unknown: '—'
+      trafficOff: '流量统计已关闭',
+      trafficOver: '{count} 台超额',
+      trafficQuota: '{count} 台设了额度，已用 {pct}',
+      trafficUnlimited: '未设置额度',
+      loadFailed: '加载失败',
+      unknown: '—',
+      parts: {
+        active: '{count} 正常',
+        pending: '{count} 等待生效',
+        deleting: '{count} 删除中',
+        blocked: '{count} 未下发',
+        degraded: '{count} 降级',
+        failed: '{count} 失败',
+        disabled: '{count} 停用',
+        syncing: '{count} 同步中',
+        syncFailed: '{count} 同步失败',
+        offline: '{count} 离线',
+        notExpiring: '{count} 未临期',
+        expiring: '{count} 临期',
+        other: '{count} 其他'
+      }
     },
     attentionList: {
-      title: '待处理事项',
+      title: '需要处理',
       clear: '运行正常',
-      clearDesc: '当前没有需要处理的提醒。',
+      clearDesc: '当前没有需要处理的事项。',
       alertsLink: '告警中心',
-      summary: '{count} 项待处理',
-      summaryDanger: '{count} 项待处理，其中 {danger} 项严重',
-      moreNodes: '还有 {count} 个',
+      groups: {
+        impact: '正在影响访问',
+        plan: '需要安排'
+      },
+      more: '另有 {count} 个',
+      showMore: '显示其余 {count} 个',
       loading: '正在检查需要处理的事项',
       error: '无法获取集群状态',
       errorHint: '服务、节点和证书的异常暂时无法汇总。',
       retry: '重试',
-      severity: {
-        danger: '严重',
-        warning: '注意',
-        info: '提示'
-      },
-      severityPrefix: '{label}：',
       affects: '影响 {count} 个服务',
+      involves: '涉及 {count} 个服务',
+      earliest: '最早 {date}到期',
+      undeliveredHint: '等待节点恢复在线或升级',
+      upgradeHint: '升级后才能接收新配置',
+      parts: {
+        failed: '{count} 个失败',
+        degraded: '{count} 个降级'
+      },
+      actionAria: '{action}：{title}',
+      cta: {
+        services: '查看服务',
+        failedServices: '查看失败服务',
+        nodes: '查看节点',
+        quota: '查看流量额度',
+        certs: '查看证书'
+      },
       items: {
-        offline: {
-          title: '{count} 个节点离线',
-          action: '查看节点',
-          cta: '查看'
-        },
-        blocked: {
-          title: '{count} 个节点的流量被阻断',
-          action: '查看节点',
-          cta: '校准'
-        },
-        sync: {
-          title: '{count} 个节点同步失败',
-          action: '查看节点',
-          cta: '重试'
-        },
-        services: {
-          title: '{count} 个服务运行异常',
-          action: '查看服务',
-          cta: '排查'
-        },
-        upgrade: {
-          title: '{count} 个节点需要升级',
-          action: '升级指引',
-          cta: '升级'
-        },
-        certs: {
-          title: '{count} 个证书即将过期',
-          action: '查看证书',
-          cta: '续签'
-        }
+        services: { title: '{count} 个服务运行异常' },
+        offline: { title: '{count} 个节点离线' },
+        blocked: { title: '{count} 个节点的流量被阻断' },
+        undelivered: { title: '{count} 个服务的变更未下发' },
+        sync: { title: '{count} 个节点同步失败' },
+        certs: { title: '{count} 个证书即将过期' },
+        upgrade: { title: '{count} 个节点需要升级' }
       }
     },
     onboarding: {
@@ -169,47 +161,42 @@ export default {
       verifyPort: '切换到外部网络，用游戏或 SSH 客户端测试对外地址和端口。',
       alertAction: '配置基础告警'
     },
-    snapshot: {
-      priority: '重点关注',
-      traffic: '流量排行',
-      order: '{title}排序'
-    },
-    nodeHealth: {
-      title: '节点速览',
-      viewAll: '全部节点',
-      onlineRatio: '{online}/{total} 在线',
-      allOnlineTitle: '全部 {count} 台节点在线',
-      allOnlineDesc: '当前无离线、阻断或同步异常节点。',
-      emptyTitle: '暂无节点',
-      emptyDesc: '接入节点后可在此查看健康与流量概况。',
-      status: {
-        online: '在线',
-        offline: '离线',
-        blocked: '已阻断',
-        failed: '同步失败',
-        upgrade: '需升级'
-      },
-      quotaOf: '{used} / {quota}',
-      noQuota: '不限额',
-      cpuShort: 'CPU',
-      memShort: 'MEM',
-      diskShort: 'DISK'
-    },
-    hotServices: {
-      title: '服务速览',
-      viewAll: '全部服务',
-      diagnoseService: '诊断服务 {name}',
+    flow: {
+      title: '流量去向',
+      subtitle: '本期流量最多的节点和服务',
+      loading: '正在加载流量去向',
+      errorTitle: '流量去向加载失败',
+      errorFallback: '无法获取服务流量，请稍后重试。',
+      stale: '刷新失败，当前显示上次的数据。',
+      offTitle: '流量统计已关闭',
+      offDesc: '控制面设置 NRE_TRAFFIC_STATS_ENABLED=true 并重启后，这里会显示流量去向和趋势。',
+      noneTitle: '还没有服务',
+      noneDesc: '发布服务并产生流量后，这里会显示流量去向。',
+      emptyTitle: '本期暂无流量',
+      emptyDesc: '服务产生流量后，这里会显示流量去向。',
+      unavailableTitle: '暂时没有服务流量数据',
+      unavailableDesc: '控制面未返回服务流量，服务运行不受影响。',
+      node: '入口节点',
+      service: '服务',
+      traffic: '本期流量',
+      share: '占比',
+      nodesAria: '入口节点流量',
+      servicesAria: '服务流量',
+      unknownNode: '未知节点',
+      otherNodes: '其他节点（{count}）',
+      otherServices: '其他服务（{count}）',
+      offlineCount: '{count} 个离线',
       diagnose: '诊断',
-      statusAttention: '异常',
-      loading: '正在加载服务速览',
-      errorTitle: '服务速览加载失败',
-      errorFallback: '请稍后重试',
-      emptyTitle: '暂无运行中的服务',
-      emptyDesc: '发布服务后将按流量与健康态在此速览。',
-      publishAction: '发布服务',
-      kindWeb: '网站',
-      kindPort: '端口',
-      noTraffic: '暂无流量'
+      diagnoseAria: '诊断 {name}',
+      ribbon: '{node} 到 {service}：{traffic}',
+      notes: {
+        scope: '合计 {total}。只统计服务在入口节点的流量，与节点总流量的口径不同。',
+        truncated: '共 {total} 个服务，仅统计流量最高的 {count} 个。',
+        cycles: '各节点的计费周期不同，数值为各自当前周期的用量。',
+        moving: '{count} 个服务正在切换入口，未计入旧入口的流量。',
+        unnamed: '{count} 个节点的名称不可见，以编号表示。',
+        missing: '{count} 个服务没有流量数据，未计入。'
+      }
     },
     traffic: {
       loading: '流量统计加载中',

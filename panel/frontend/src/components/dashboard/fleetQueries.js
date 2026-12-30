@@ -5,14 +5,15 @@
 import { getAgentSyncStatus } from '../../utils/syncStatus'
 import * as api from '../../api'
 import { buildAgentListParams } from '../../api/listContracts.js'
+import { SERVICE_LIST_MAX_PAGE_SIZE } from '../../api/serviceModel.js'
 import { SERVICES_QUERY_KEY } from '../../hooks/useServices'
 
 /** Attention nodes shown on the overview before "N more". */
 export const ATTENTION_NODES_PAGE_SIZE = 6
 /** Services looked at for the onboarding "access confirmed" step. */
 export const ONBOARDING_SERVICES_SAMPLE = 20
-/** Lightweight page size for the overview's hot/attention services card. */
-export const HOT_SERVICES_PAGE_SIZE = 5
+/** Services summed for the overview's traffic flow (the server's page maximum). */
+export const TRAFFIC_FLOW_PAGE_SIZE = SERVICE_LIST_MAX_PAGE_SIZE
 
 /**
  * One GET /agents page in paged mode, cached under the same key as
@@ -41,11 +42,11 @@ export function onboardingServicesQueryOptions() {
   }
 }
 
-/** Single lightweight page of top-traffic services for the overview snapshot. */
-export function hotServicesQueryOptions(sort = '-traffic') {
+/** The services with the most traffic: one page, never one request per node. */
+export function trafficFlowQueryOptions() {
   return {
-    queryKey: [SERVICES_QUERY_KEY, 'overview-hot', sort],
-    queryFn: () => api.fetchServicesPage({ page: 1, pageSize: HOT_SERVICES_PAGE_SIZE, sort }),
+    queryKey: [SERVICES_QUERY_KEY, 'overview-traffic'],
+    queryFn: () => api.fetchServicesPage({ page: 1, pageSize: TRAFFIC_FLOW_PAGE_SIZE, sort: '-traffic' }),
     shallow: true
   }
 }

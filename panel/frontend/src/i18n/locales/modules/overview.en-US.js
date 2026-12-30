@@ -29,88 +29,80 @@ export default {
       gameHint: 'Low-latency port preset'
     },
     health: {
-      statsAria: 'Key numbers',
-      services: 'Service health',
-      servicesHealthy: 'All running normally',
-      servicesHealthyCount: '{count} healthy',
-      servicesIssuesBadge: '{count} issue | {count} issues',
+      statsAria: 'Overall status',
+      services: 'Services',
       servicesSummary: '{healthy} healthy · {issues} issue | {healthy} healthy · {issues} issues',
-      servicesSplit: '{web} web · {port} port',
       servicesEmpty: 'No services yet',
-      nodes: 'Nodes online',
-      nodesAllOnline: 'All nodes online',
-      nodesOnlineCount: '{count} online',
-      nodesOffline: '{count} offline',
-      nodesFailed: '{count} sync failed',
-      nodesUpgrade: '{count} upgrade',
+      nodes: 'Nodes',
+      nodesOnline: '{total} online',
       nodesEmpty: 'No nodes yet',
       syncing: 'Syncing on {count} node | Syncing on {count} nodes',
-      certs: 'TLS certificates',
-      certsNoneExpiring: 'None expiring soon',
-      certsNextExpiry: 'Next expiry {date}',
-      certsNotExpiring: '{count} not expiring soon',
-      certsExpiring: '{count} expiring soon',
-      certsExpiringBadge: '{count} expiring',
+      certs: 'Certificates',
       certsEmpty: 'No certificates yet',
       traffic: 'Traffic this cycle',
       trafficHint: 'View top traffic',
-      trafficQuota: '{pct} of {quota} quota',
-      limitedUsage: '{pct} used on {count} capped node | {pct} used on {count} capped nodes',
-      trafficUnlimited: 'View top traffic ranking',
+      trafficOff: 'Traffic statistics are off',
       trafficOver: '{count} over quota',
-      trafficOverBadge: '{count} over quota',
-      unknown: '—'
+      trafficQuota: '{pct} used on {count} capped node | {pct} used on {count} capped nodes',
+      trafficUnlimited: 'No quota set',
+      loadFailed: 'Failed to load',
+      unknown: '—',
+      parts: {
+        active: '{count} normal',
+        pending: '{count} pending',
+        deleting: '{count} deleting',
+        blocked: '{count} not delivered',
+        degraded: '{count} degraded',
+        failed: '{count} failed',
+        disabled: '{count} disabled',
+        syncing: '{count} syncing',
+        syncFailed: '{count} sync failed',
+        offline: '{count} offline',
+        notExpiring: '{count} not expiring',
+        expiring: '{count} expiring',
+        other: '{count} other'
+      }
     },
     attentionList: {
       title: 'Needs attention',
       clear: 'All healthy',
-      clearDesc: 'No outstanding issues.',
+      clearDesc: 'Nothing needs attention right now.',
       alertsLink: 'Alert Center',
-      summary: '{count} to review',
-      summaryDanger: '{count} to review, {danger} critical',
-      moreNodes: '{count} more',
+      groups: {
+        impact: 'Affecting access now',
+        plan: 'To schedule'
+      },
+      more: 'and {count} more',
+      showMore: 'Show {count} more',
       loading: 'Checking what needs attention',
       error: 'Failed to load cluster status',
       errorHint: 'Service, node and certificate problems cannot be summarized right now.',
       retry: 'Retry',
-      severity: {
-        danger: 'Critical',
-        warning: 'Warning',
-        info: 'Info'
-      },
-      severityPrefix: '{label}: ',
       affects: 'Affects {count} service | Affects {count} services',
+      involves: 'Involves {count} service | Involves {count} services',
+      earliest: 'First expires {date}',
+      undeliveredHint: 'Waiting for nodes to reconnect or upgrade',
+      upgradeHint: 'Required to receive new configuration',
+      parts: {
+        failed: '{count} failed',
+        degraded: '{count} degraded'
+      },
+      actionAria: '{action}: {title}',
+      cta: {
+        services: 'View services',
+        failedServices: 'View failed',
+        nodes: 'View nodes',
+        quota: 'View quota',
+        certs: 'View certificates'
+      },
       items: {
-        offline: {
-          title: '{count} node offline | {count} nodes offline',
-          action: 'View nodes',
-          cta: 'View'
-        },
-        blocked: {
-          title: 'Traffic blocked on {count} node | Traffic blocked on {count} nodes',
-          action: 'View nodes',
-          cta: 'Calibrate'
-        },
-        sync: {
-          title: '{count} node failed to sync | {count} nodes failed to sync',
-          action: 'View nodes',
-          cta: 'Retry'
-        },
-        services: {
-          title: '{count} service needs attention | {count} services need attention',
-          action: 'View services',
-          cta: 'Inspect'
-        },
-        upgrade: {
-          title: '{count} node needs an upgrade | {count} nodes need an upgrade',
-          action: 'Upgrade guide',
-          cta: 'Upgrade'
-        },
-        certs: {
-          title: '{count} certificate expiring soon | {count} certificates expiring soon',
-          action: 'View certificates',
-          cta: 'Renew'
-        }
+        services: { title: '{count} service has problems | {count} services have problems' },
+        offline: { title: '{count} node offline | {count} nodes offline' },
+        blocked: { title: 'Traffic blocked on {count} node | Traffic blocked on {count} nodes' },
+        undelivered: { title: 'Change not delivered for {count} service | Changes not delivered for {count} services' },
+        sync: { title: '{count} node failed to sync | {count} nodes failed to sync' },
+        certs: { title: '{count} certificate expiring soon | {count} certificates expiring soon' },
+        upgrade: { title: '{count} node needs an upgrade | {count} nodes need an upgrade' }
       }
     },
     onboarding: {
@@ -169,47 +161,42 @@ export default {
       verifyPort: 'Use a game or SSH client on another network to test the public address and port.',
       alertAction: 'Configure alerts'
     },
-    snapshot: {
-      priority: 'Priority',
-      traffic: 'Traffic',
-      order: 'Sort {title}'
-    },
-    nodeHealth: {
-      title: 'Node Health',
-      viewAll: 'All nodes',
-      onlineRatio: '{online}/{total} online',
-      allOnlineTitle: 'All {count} nodes online',
-      allOnlineDesc: 'No offline, blocked, or sync-failed nodes.',
-      emptyTitle: 'No nodes yet',
-      emptyDesc: 'Enroll a node to inspect health and traffic here.',
-      status: {
-        online: 'Online',
-        offline: 'Offline',
-        blocked: 'Blocked',
-        failed: 'Sync failed',
-        upgrade: 'Needs upgrade'
-      },
-      quotaOf: '{used} / {quota}',
-      noQuota: 'Uncapped',
-      cpuShort: 'CPU',
-      memShort: 'MEM',
-      diskShort: 'DISK'
-    },
-    hotServices: {
-      title: 'Service Activity',
-      viewAll: 'All services',
-      diagnoseService: 'Diagnose {name}',
+    flow: {
+      title: 'Traffic flow',
+      subtitle: 'Top nodes and services this cycle',
+      loading: 'Loading traffic flow',
+      errorTitle: 'Failed to load traffic flow',
+      errorFallback: 'Unable to fetch service traffic. Please try again later.',
+      stale: 'Refresh failed. Showing the previous data.',
+      offTitle: 'Traffic statistics are off',
+      offDesc: 'Set NRE_TRAFFIC_STATS_ENABLED=true on the control plane and restart it to see traffic flow and trends here.',
+      noneTitle: 'No services yet',
+      noneDesc: 'Traffic flow appears here once a published service has traffic.',
+      emptyTitle: 'No traffic this cycle',
+      emptyDesc: 'Traffic flow appears here once services have traffic.',
+      unavailableTitle: 'No service traffic data right now',
+      unavailableDesc: 'The control plane returned no service traffic. Services keep running.',
+      node: 'Entry node',
+      service: 'Service',
+      traffic: 'This cycle',
+      share: 'Share',
+      nodesAria: 'Traffic by entry node',
+      servicesAria: 'Traffic by service',
+      unknownNode: 'Unknown node',
+      otherNodes: 'Other nodes ({count})',
+      otherServices: 'Other services ({count})',
+      offlineCount: '{count} offline',
       diagnose: 'Diagnose',
-      statusAttention: 'Needs attention',
-      loading: 'Loading service overview',
-      errorTitle: 'Failed to load services',
-      errorFallback: 'Please try again later',
-      emptyTitle: 'No services yet',
-      emptyDesc: 'Published services appear here by health and traffic.',
-      publishAction: 'Publish Service',
-      kindWeb: 'Web',
-      kindPort: 'Port',
-      noTraffic: 'No traffic'
+      diagnoseAria: 'Diagnose {name}',
+      ribbon: '{node} to {service}: {traffic}',
+      notes: {
+        scope: 'Total {total}. Counts service traffic at the entry node, which is measured differently from node totals.',
+        truncated: 'Covers the {count} services with the most traffic out of {total}.',
+        cycles: 'Billing cycles differ between nodes. Each value covers the current cycle of its node.',
+        moving: '{count} service is moving to a new entry. Traffic of the old entry is not included. | {count} services are moving to a new entry. Traffic of the old entries is not included.',
+        unnamed: 'The name of {count} node is not visible to you, so its ID is shown. | The names of {count} nodes are not visible to you, so their IDs are shown.',
+        missing: '{count} service has no traffic data and is not included. | {count} services have no traffic data and are not included.'
+      }
     },
     traffic: {
       loading: 'Loading traffic statistics',

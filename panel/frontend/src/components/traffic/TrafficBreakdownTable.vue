@@ -425,7 +425,7 @@ function rowPercentWidth(row) {
 .traffic-breakdown__share-bar {
   height: 100%;
   border-radius: inherit;
-  background: var(--color-primary);
+  background: var(--color-meter);
   min-width: 0;
   transition: width 0.2s ease;
 }

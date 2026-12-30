@@ -57,7 +57,7 @@ const chartOptions = computed(() => ({
     animations: { enabled: false },
     foreColor: 'var(--color-text-secondary)'
   },
-  colors: ['var(--color-primary)'],
+  colors: ['var(--color-chart-1)'],
   stroke: { curve: 'smooth', width: 2 },
   fill: { opacity: 0.15 },
   tooltip: {

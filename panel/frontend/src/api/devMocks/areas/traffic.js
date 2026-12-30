@@ -13,6 +13,8 @@ const MOCK_CYCLE_END = '2026-06-01T00:00:00Z'
 function mockTransfer(agentId) {
   if (scaleScenario) return scaleTrafficBytes(agentId)
   if (agentId === 'local') return { rx_bytes: 4_625_219_584, tx_bytes: 9_219_637_248 }
+  // A busy node that is offline, so the overview shows an interrupted route.
+  if (agentId === 'eu-01') return { rx_bytes: 2_310_000_000, tx_bytes: 5_640_000_000 }
   const seed = [...agentId].reduce((sum, char) => sum * 31 + char.charCodeAt(0) >>> 0, 42)
   const rng = createSeededRandom(seed)
   return {
@@ -25,13 +27,18 @@ function getMockStats(agentId) {
   const { rx_bytes: rx, tx_bytes: tx } = mockTransfer(agentId)
   const services = mockServicesOnAgent(agentId)
   const relayListeners = mockRelayListenersByAgent[agentId] || []
-  const bucketMap = (items, rxBase, txBase) => Object.fromEntries(items.map((item, index) => [
-    String(item.id),
-    {
-      rx_bytes: Math.floor(rxBase / (index + 2)),
-      tx_bytes: Math.floor(txBase / (index + 2))
-    }
-  ]))
+  // Falling shares that together stay within the base.
+  const bucketMap = (items, rxBase, txBase) => {
+    const weights = items.map((_, index) => 1 / (index + 1) ** 1.1)
+    const whole = weights.reduce((sum, weight) => sum + weight, 0)
+    return Object.fromEntries(items.map((item, index) => [
+      String(item.id),
+      {
+        rx_bytes: Math.floor(rxBase * weights[index] / whole),
+        tx_bytes: Math.floor(txBase * weights[index] / whole)
+      }
+    ]))
+  }
   return {
     activeConnections: agentId === 'local' ? '12' : '4',
     totalRequests: agentId === 'local' ? '8.4K' : '1.3K',

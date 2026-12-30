@@ -1,13 +1,6 @@
 <template>
   <div ref="dashboard" class="dashboard">
     <PageHeader :title="t('overview.title')" inline-actions>
-      <template v-if="detailsVisible && attentionItems.length" #description>
-        <button type="button" class="dashboard__summary" data-testid="dashboard-summary" @click="focusAttention">
-          <span class="i-ph-warning-circle-fill" :class="{ 'dashboard__critical': criticalCount }" aria-hidden="true"></span>
-          <span>{{ attentionSummary }}</span>
-          <span class="i-ph-arrow-down" aria-hidden="true"></span>
-        </button>
-      </template>
       <template v-if="detailsVisible" #actions>
         <BaseButton
           variant="ghost"
@@ -71,23 +64,8 @@
     </button>
 
     <div v-show="detailsVisible" id="dashboard-details">
-      <HealthHero
-        :services="attentionServicesTotal"
-        :service-summary="serviceSummary"
-        :nodes="nodeCounts"
-        :certs="certsTotal"
-        :expiring-certs="expiringCertsCount"
-        :expiring-items="attention?.expiring_certs?.items"
-        :traffic="trafficUsed"
-        :traffic-summary="trafficSummary"
-        :show-traffic="trafficEnabled"
-        @open-traffic="openTrafficRanking"
-      />
-
-      <div class="dashboard__grid" :class="{ 'dashboard__grid--split': trafficEnabled && !allClear }">
+      <div class="dashboard__lead" :class="{ 'dashboard__lead--split': !allClear }">
         <AttentionList
-          ref="attentionPanel"
-          class="dashboard__attention"
           :items="attentionItems"
           :loading="attentionLoading || agentsLoading"
           :error="attentionFailed"
@@ -98,37 +76,30 @@
           @retry="refetchAttention?.()"
           @retry-nodes="retryAgents"
         />
-        <DashboardTrafficModule
-          v-if="trafficEnabled && detailsVisible"
-          ref="trafficPanel"
-          class="dashboard__traffic"
+        <HealthHero
+          :services="attentionServicesTotal"
+          :service-summary="serviceSummary"
+          :nodes="nodeCounts"
+          :certs="certsTotal"
+          :expiring-certs="expiringCertsCount"
+          :traffic="trafficUsed"
+          :traffic-summary="trafficSummary"
+          :traffic-off="trafficOff"
+          :failed="failedNumbers"
+          @open-traffic="openTrafficRanking"
         />
       </div>
 
-      <div v-if="showSituationalRow" class="dashboard__situational" data-testid="dashboard-situational">
-        <NodeHealthOverviewCard
-          :counts="nodeCounts"
-          :offline-nodes="offlineNodesList"
-          :failed-nodes="failedNodesList"
-          :upgrade-nodes="upgradeAgents"
-          :traffic-agents="trafficAgents"
-          :attention="attention"
-          :show-traffic="trafficEnabled"
-          :loading="agentsLoading"
-          :error="agentsLoadError ? agentsErrorMessage : ''"
-          :retrying="retryingAgents"
-          @retry="retryAgents"
-        />
-        <HotServicesOverviewCard
-          :services="hotServicesList"
-          :attention-services="attentionServicesList"
-          :show-traffic="trafficEnabled"
-          :loading="hotServicesCardLoading"
-          :error="hotServicesErrorMessage"
-          :retrying="hotServicesRetrying"
-          @retry="hotServicesQuery.refetch()"
-        />
-      </div>
+      <TrafficFlow
+        :status="flowStatus"
+        :flow="trafficFlow"
+        :error="flowError"
+        :retrying="flowRetrying"
+        :stale="Boolean(flowQuery.data.value && flowQuery.isError.value)"
+        @retry="retryFlow"
+      />
+
+      <DashboardTrafficModule v-if="trafficEnabled && detailsVisible" ref="trafficPanel" />
     </div>
   </div>
 </template>
@@ -144,14 +115,14 @@ import { useTrafficAggregate } from '../hooks/useTrafficAggregate'
 import { useAuthState } from '../context/useAuthState'
 import AttentionList from '../components/dashboard/AttentionList.vue'
 import HealthHero from '../components/dashboard/HealthHero.vue'
-import NodeHealthOverviewCard from '../components/dashboard/NodeHealthOverviewCard.vue'
-import HotServicesOverviewCard from '../components/dashboard/HotServicesOverviewCard.vue'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist.vue'
 import QuickLaunchBar from '../components/dashboard/QuickLaunchBar.vue'
+import TrafficFlow from '../components/dashboard/TrafficFlow.vue'
 import DashboardTrafficModule from '../components/traffic/DashboardTrafficModule.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import { agentNeedsUpgrade, buildAttentionItems } from '../components/dashboard/attentionItems'
+import { buildTrafficFlow } from '../components/dashboard/flowModel'
 import { summarizeTrafficUsage } from '../utils/trafficStats'
 import { normalizeOnboardingState, reopenOnboardingChecklist, useOnboardingPreference } from '../components/dashboard/onboardingState'
 import {
@@ -160,7 +131,7 @@ import {
   agentsPageQueryOptions,
   fleetCountsQueryOptions,
   onboardingServicesQueryOptions,
-  hotServicesQueryOptions
+  trafficFlowQueryOptions
 } from '../components/dashboard/fleetQueries'
 
 const { t, locale } = useI18n()
@@ -206,12 +177,13 @@ function retryAgents() {
 
 const nodeTotal = computed(() => (counts.value ? Number(counts.value.all) || 0 : null))
 const onlineCount = computed(() => connectedAgentCount(counts.value))
-const offlineNodesList = computed(() => (Array.isArray(fleet.data.value?.items) ? fleet.data.value.items : []))
 const failedNodesList = computed(() => (Number(counts.value?.failed) > 0 && Array.isArray(failedNodes.data.value?.items) ? failedNodes.data.value.items : []))
 const upgradeAgents = computed(() => (Number(counts.value?.upgrade) > 0 ? (upgradeNodes.data.value?.items || []).filter(agentNeedsUpgrade) : []))
 
-const { data: systemInfo } = useSystemInfo()
-const trafficEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
+const systemInfoQuery = useSystemInfo()
+const systemInfo = systemInfoQuery.data
+const trafficOff = computed(() => systemInfo.value?.traffic_stats_enabled === false)
+const trafficEnabled = computed(() => !!systemInfo.value && !trafficOff.value)
 
 // ---- Attention summary ----
 const {
@@ -230,9 +202,6 @@ const attentionRetrying = computed(() => Boolean(attentionIsFetching?.value))
 const serviceSummary = computed(() => attention.value?.services || null)
 const attentionServicesTotal = computed(() =>
   typeof serviceSummary.value?.total === 'number' ? serviceSummary.value.total : null
-)
-const attentionServicesList = computed(() =>
-  Array.isArray(serviceSummary.value?.attention) ? serviceSummary.value.attention : []
 )
 
 const onboardingPref = useOnboardingPreference()
@@ -287,56 +256,63 @@ const nodeCounts = computed(() => (agentsLoadError.value ? null : counts.value))
 const certsTotal = computed(() => (typeof attention.value?.certs_total === 'number' ? attention.value.certs_total : null))
 const expiringCertsCount = computed(() => Number(attention.value?.expiring_certs?.count) || 0)
 
-// ---- Bottom situational snapshot: single lightweight page_size=5 services query ----
-const hotServicesEnabled = computed(() =>
-  authed.value && detailsVisible.value && (
-    (attentionServicesTotal.value || 0) > 0 ||
-    (attentionFailed.value && (nodeTotal.value || 0) > 0)
-  )
-)
-const hotServicesQuery = useQuery({
-  ...hotServicesQueryOptions('-traffic'),
-  enabled: hotServicesEnabled,
-  refetchInterval: 30_000,
-  placeholderData: (previous) => previous
-})
-const hotServicesList = computed(() => (Array.isArray(hotServicesQuery.data?.value?.items) ? hotServicesQuery.data.value.items : []))
-const hotServicesLoading = computed(() => Boolean(
-  hotServicesEnabled.value && (hotServicesQuery.isPending?.value || hotServicesQuery.isLoading?.value)
-))
-const hotServicesCardLoading = computed(() => Boolean(hotServicesLoading.value || attentionLoading.value))
-const hotServicesErrorMessage = computed(() => (
-  hotServicesEnabled.value && hotServicesQuery.isError?.value
-    ? (hotServicesQuery.error?.value?.message || t('overview.hotServices.errorFallback'))
-    : ''
-))
-const hotServicesRetrying = computed(() => Boolean(hotServicesQuery.isFetching?.value))
+const failedNumbers = computed(() => [
+  ...(attentionFailed.value ? ['services', 'certs'] : []),
+  ...(agentsLoadError.value ? ['nodes'] : []),
+  ...(trafficTotals.isError.value || systemInfoQuery.isError.value ? ['traffic'] : [])
+])
 
-const showSituationalRow = computed(() => (
-  (attentionServicesTotal.value || 0) > 0 || ((nodeTotal.value || 0) > 0 && attentionServicesTotal.value !== 0)
+// ---- Traffic flow: one page of the services with the most traffic ----
+const flowEnabled = computed(() =>
+  authed.value && trafficEnabled.value && detailsVisible.value &&
+  ((attentionServicesTotal.value || 0) > 0 || attentionFailed.value)
+)
+const flowQuery = useQuery({
+  ...trafficFlowQueryOptions(),
+  enabled: flowEnabled,
+  refetchInterval: 60_000
+})
+const nodeNames = computed(() => new Map(
+  [
+    ...trafficAgents.value.map((agent) => [agent.agent_id, agent.name]),
+    ...[...(fleet.data.value?.items || []), ...failedNodesList.value, ...upgradeAgents.value].map((node) => [node.id, node.name])
+  ].filter(([, name]) => name)
 ))
+const trafficFlow = computed(() => (flowEnabled.value && flowQuery.data.value
+  ? buildTrafficFlow({
+      services: flowQuery.data.value.items,
+      total: flowQuery.data.value.total,
+      names: nodeNames.value,
+      offlineIds: attention.value?.offline?.agent_ids
+    })
+  : null))
+const flowStatus = computed(() => {
+  if (trafficOff.value) return 'off'
+  if (!systemInfo.value) return systemInfoQuery.isError.value ? 'error' : 'loading'
+  if (flowEnabled.value) return trafficFlow.value ? 'ready' : flowQuery.isError.value ? 'error' : 'loading'
+  return attentionLoading.value ? 'loading' : 'ready'
+})
+const flowError = computed(() => (
+  (systemInfo.value ? flowQuery : systemInfoQuery).error.value?.message || t('overview.flow.errorFallback')
+))
+const flowRetrying = computed(() => flowQuery.isFetching.value || (!systemInfo.value && systemInfoQuery.isFetching.value))
+
+function retryFlow() {
+  return (systemInfo.value ? flowQuery : systemInfoQuery).refetch()
+}
 
 // Counts come from the server; the loaded rows (at most
 // ATTENTION_NODES_PAGE_SIZE per status) only supply names and links.
+const serviceStatuses = computed(() => new Map((flowQuery.data.value?.items || []).map((service) => [service.id, service.status])))
 const attentionItems = computed(() => buildAttentionItems(attention.value, {
   offline: { count: counts.value?.offline, nodes: fleet.data.value?.items },
   sync: { count: counts.value?.failed, nodes: failedNodesList.value },
   upgrade: { count: counts.value?.upgrade, nodes: upgradeAgents.value },
-  names: new Map(trafficAgents.value.map((agent) => [agent.agent_id, agent.name]))
+  names: nodeNames.value,
+  statuses: serviceStatuses.value
 }))
-const criticalCount = computed(() => attentionItems.value.filter((item) => item.severity === 'danger').length)
-const attentionSummary = computed(() => {
-  const count = attentionItems.value.length
-  const danger = criticalCount.value
-  return t(danger ? 'overview.attentionList.summaryDanger' : 'overview.attentionList.summary', { count, danger }, count)
-})
 const dashboard = ref(null)
 const trafficPanel = ref(null)
-const attentionPanel = ref(null)
-
-function focusAttention() {
-  attentionPanel.value?.focusFirst?.()
-}
 
 const refreshing = ref(false)
 // When the numbers were last loaded belongs to the refresh action.
@@ -373,7 +349,7 @@ async function refreshOverview() {
       counts.value?.failed > 0 && failedNodes.refetch(options),
       counts.value?.upgrade > 0 && upgradeNodes.refetch(options),
       loadingServiceSample.value && servicesQuery.refetch(options),
-      hotServicesEnabled.value && hotServicesQuery.refetch(options),
+      flowEnabled.value && flowQuery.refetch(options),
       trafficEnabled.value && detailsVisible.value && trafficTotals.refetch(options),
       trafficPanel.value?.refresh?.(options)
     ])
@@ -398,35 +374,6 @@ const allClear = computed(() =>
 }
 
 .dashboard > :deep(.page-header) { margin-bottom: 0; }
-
-@container (min-width: 660px) {
-  .dashboard :deep(.page-header__main) {
-    display: flex;
-    align-items: center;
-    gap: var(--space-5);
-  }
-
-  .dashboard :deep(.page-header__description) { display: flex; }
-}
-
-.dashboard__summary {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  line-height: 1.6;
-  cursor: pointer;
-}
-
-.dashboard__summary .i-ph-warning-circle-fill { color: var(--color-warning-text); }
-.dashboard__summary .dashboard__critical { color: var(--color-danger-text); }
-.dashboard__summary .i-ph-arrow-down { font-size: 0.75rem; }
-.dashboard__summary:hover { color: var(--color-primary); }
 
 .dashboard .dashboard__refresh {
   padding: 0;
@@ -499,37 +446,22 @@ const allClear = computed(() =>
 .dashboard__resume { justify-self: start; }
 
 #dashboard-details,
-.dashboard__grid,
-.dashboard__situational {
+.dashboard__lead {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-  align-items: start;
 }
 
-.dashboard__traffic { min-width: 0; }
+/* Beside the to-do list the numbers form one column, otherwise they use the
+   full width: two columns, then four. */
+@container (min-width: 560px) {
+  .dashboard__lead > :deep(.health-hero) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
-/* Throughput trend leads visually on the wide side while preserving DOM order
-   (health-hero -> attention-list -> traffic-module) for a11y & mobile stack. */
 @container (min-width: 840px) {
-  .dashboard__grid--split {
-    grid-template-columns: minmax(0, 1.42fr) minmax(22rem, 1fr);
-    gap: var(--space-4);
-    align-items: stretch;
-  }
-  .dashboard__grid--split > .dashboard__traffic {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .dashboard__grid--split > .dashboard__attention {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .dashboard__situational {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-4);
-    align-items: stretch;
-  }
+  .dashboard__lead > :deep(.health-hero) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dashboard__lead--split { grid-template-columns: minmax(0, 1.75fr) minmax(20rem, 1fr); }
+  .dashboard__lead--split > :deep(.health-hero) { grid-template-columns: minmax(0, 1fr); }
 }
 
 @container (max-width: 520px) {
@@ -543,6 +475,6 @@ const allClear = computed(() =>
 }
 
 @media (max-width: 640px) {
-  .dashboard, #dashboard-details, .dashboard__grid, .dashboard__situational { gap: var(--space-3); }
+  .dashboard, #dashboard-details, .dashboard__lead { gap: var(--space-3); }
 }
 </style>

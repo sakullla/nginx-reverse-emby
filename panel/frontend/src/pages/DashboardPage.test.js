@@ -8,6 +8,8 @@ import { ONBOARDING_CHECKLIST_KEY, reopenOnboardingChecklist } from '../componen
 import { setLocale } from '../i18n'
 import { collectLeakedChinese } from '../test/zeroLeak'
 
+const FLOW_REQUEST = { page: 1, pageSize: 100, sort: '-traffic' }
+
 const issuesAttention = {
   ok: true,
   offline: { count: 1, agent_ids: ['a2'], affected_services: [{ id: 7 }] },
@@ -86,7 +88,7 @@ const fetchTrafficAggregate = vi.fn(async () => ({
 }))
 const fetchServicesPage = vi.fn(async () => {
   if (servicesState.isError) throw servicesState.error || new Error('services api down')
-  return { items: servicesState.list, total: servicesState.list.length, page: 1, page_size: 20 }
+  return { items: servicesState.list, total: servicesState.total ?? servicesState.list.length, page: 1, page_size: 20 }
 })
 
 vi.mock('../hooks/useAttention', () => ({
@@ -104,7 +106,10 @@ vi.mock('../hooks/useCertificates', () => ({
 }))
 
 vi.mock('../api', () => ({
-  fetchSystemInfo: async () => ({ traffic_stats_enabled: trafficState.enabled }),
+  fetchSystemInfo: async () => {
+    if (trafficState.infoError) throw new Error('system info down')
+    return { traffic_stats_enabled: trafficState.enabled }
+  },
   fetchTrafficAggregate: (...args) => fetchTrafficAggregate(...args),
   fetchAgentsPage: (...args) => fetchAgentsPage(...args),
   fetchServicesPage: (...args) => fetchServicesPage(...args),
@@ -163,9 +168,11 @@ beforeEach(() => {
   fetchServicesPage.mockClear()
   fetchTrafficAggregate.mockClear()
   trafficState.enabled = true
+  trafficState.infoError = false
   setAttention(issuesAttention)
   servicesState.list = [
-    { id: 1, kind: 'web', name: 'Emby', entry: { frontend_url: 'https://emby.example.com' } }
+    { id: 7, kind: 'web', name: 'Emby', status: 'failed', entry_agent_id: 'a2', entry: { frontend_url: 'https://emby.example.com' }, traffic: { used_bytes: 4096 } },
+    { id: 9, kind: 'port', name: 'Minecraft', status: 'active', entry_agent_id: 'a1', entry: { protocol: 'tcp', listen_port: 25565 }, traffic: { used_bytes: 2048 } }
   ]
   servicesState.isLoading = false
   servicesState.isError = false
@@ -195,19 +202,10 @@ describe('DashboardPage health overview', () => {
     expect(attentionState.refetch).toHaveBeenCalledTimes(1)
     expect(fetchAgentsPage.mock.calls.map(([query]) => query.status)).toEqual(['offline'])
     expect(fetchServicesPage).toHaveBeenCalledTimes(1)
-    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 5, sort: '-traffic' })
+    expect(fetchServicesPage).toHaveBeenCalledWith(FLOW_REQUEST)
     finish()
     await flushPromises()
     expect(button.attributes('aria-busy')).toBe('false')
-  })
-
-  it('moves from the issue summary to the first priority action without opening it', async () => {
-    const wrapper = await mountPage()
-    const first = wrapper.get('[data-testid="attention-action-services"]').element
-    const focus = vi.spyOn(first, 'focus')
-    await wrapper.get('[data-testid="dashboard-summary"]').trigger('click')
-    expect(focus).toHaveBeenCalledOnce()
-    expect(first.dataset.to).toBe('/services/7')
   })
 
   it('keeps the last update time on the refresh action', async () => {
@@ -219,14 +217,15 @@ describe('DashboardPage health overview', () => {
     expect(wrapper.text()).not.toContain('09:08:07')
   })
 
-  it('shows the key numbers, then the sorted attention list and the traffic trend', async () => {
+  it('shows what needs attention, the key numbers, the traffic flow and the trend, in this order', async () => {
     const wrapper = await mountPage()
-    const order = ['health-hero', 'attention-list', 'traffic-module'].map((id) => indexOf(wrapper, id))
+    const order = ['attention-list', 'health-hero', 'traffic-flow', 'traffic-module'].map((id) => indexOf(wrapper, id))
     expect(order.every((idx) => idx >= 0), wrapper.html()).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
 
-    const rows = wrapper.findAll('[data-severity]').map((row) => row.attributes('data-testid'))
-    expect(rows).toEqual(['attention-services', 'attention-offline', 'attention-certs'])
+    const rows = (group) => wrapper.get(`[data-testid="attention-group-${group}"]`).findAll('[data-tone][data-testid]').map((row) => row.attributes('data-testid'))
+    expect(rows('impact')).toEqual(['attention-services', 'attention-offline'])
+    expect(rows('plan')).toEqual(['attention-certs'])
     expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('data-to')).toBe('/agents/a2')
     expect(wrapper.get('[data-testid="attention-action-services"]').attributes('data-to')).toBe('/services/7')
     expect(wrapper.get('[data-testid="dashboard-publish-service"]').attributes('data-to')).toBe('/services/new')
@@ -240,7 +239,7 @@ describe('DashboardPage health overview', () => {
     expect(fetchAgentsPage).toHaveBeenCalledTimes(1)
     expect(fetchAgentsPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'offline', page: 1, pageSize: 6 }))
     expect(wrapper.get('[data-testid="health-stat-services"]').text()).toContain('3')
-    expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('1 / 2')
+    expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('1 / 2 在线')
     expect(wrapper.get('[data-testid="health-stat-certs"]').text()).toContain('4')
     expect(wrapper.get('[data-testid="health-stat-traffic"]').text()).toContain('3.00 KiB')
     await wrapper.get('[data-testid="health-stat-traffic"]').trigger('click')
@@ -249,13 +248,14 @@ describe('DashboardPage health overview', () => {
     expect(useCertificatesSpy).not.toHaveBeenCalled()
   })
 
-  it('leaves no traffic number, section or empty column when traffic statistics are off', async () => {
+  it('explains that traffic statistics are off and requests no traffic', async () => {
     trafficState.enabled = false
     const wrapper = await mountPage()
-    expect(wrapper.findAll('[data-testid^="health-stat-"]')).toHaveLength(3)
+    expect(wrapper.get('[data-testid="health-stat-traffic"]').text()).toContain('流量统计已关闭')
+    expect(wrapper.get('[data-testid="traffic-flow-off"]').text()).toContain('NRE_TRAFFIC_STATS_ENABLED')
     expect(wrapper.find('[data-testid="traffic-module"]').exists()).toBe(false)
-    expect(wrapper.find('.dashboard__grid--split').exists()).toBe(false)
     expect(fetchTrafficAggregate).not.toHaveBeenCalled()
+    expect(fetchServicesPage).not.toHaveBeenCalled()
   })
 
   it('reports each node problem once, with node names that open the node', async () => {
@@ -268,7 +268,7 @@ describe('DashboardPage health overview', () => {
     const wrapper = await mountPage()
     // Server counts: online 1, offline 1, failed 2. Failed nodes are connected, not offline.
     expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('3 / 4')
-    const links = (key) => wrapper.get(`[data-testid="attention-${key}"]`).findAll('[data-testid="attention-node"]')
+    const links = (key) => wrapper.get(`[data-testid="attention-${key}"]`).findAll('[data-testid="attention-link"]')
       .map((link) => [link.text(), link.attributes('data-to')])
     expect(links('offline')).toEqual([['edge-2', '/agents/a2']])
     expect(links('sync')).toEqual([['edge-3', '/agents/a3'], ['edge-4', '/agents/a4']])
@@ -291,85 +291,50 @@ describe('DashboardPage health overview', () => {
     expect(fetchAgentsPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'upgrade', pageSize: 6 }))
     expect(wrapper.get('[data-testid="attention-upgrade"]').text()).toContain('40 个节点需要升级')
     const more = wrapper.get('[data-testid="attention-more-upgrade"]')
-    expect(more.text()).toBe('还有 37 个')
-    expect(more.attributes('data-to')).toBe('/agents?status=upgrade')
+    expect(more.text()).toBe('另有 37 个')
+    expect(wrapper.get('[data-testid="attention-action-upgrade"]').attributes('data-to')).toBe('/agents?status=upgrade')
     // The node list is newer than the attention summary: still reported.
     expect(wrapper.get('[data-testid="attention-offline"]').text()).toContain('1 个节点离线')
   })
 
-  it('renders a positive status banner and bottom situational cards when everything is healthy', async () => {
+  it('replaces the list with one status line when everything is healthy', async () => {
     agentsState.list = [{ id: 'local', status: 'online', services_count: { web: 3, port: 0 } }]
     setAttention(healthyAttention)
     const wrapper = await mountPage()
     expect(wrapper.get('[data-testid="attention-clear"] .attention-clear__title').text()).toBe('运行正常')
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(false)
-    expect(wrapper.find('.dashboard__grid--split').exists()).toBe(false)
+    expect(wrapper.find('.dashboard__lead--split').exists()).toBe(false)
     expect(wrapper.get('[data-testid="health-stat-nodes"]').attributes('data-to')).toBe('/agents')
     expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="dashboard-situational"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="dashboard-node-health"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="dashboard-node-health"] .node-overview__ratio').classes()).toContain('node-overview__ratio--neutral')
-    expect(wrapper.find('[data-testid="dashboard-hot-services"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="traffic-flow-chart"]').exists()).toBe(true)
   })
 
-  it('shows bottom node health and hot services cards using only existing queries and a single page_size=5 query', async () => {
-    servicesState.list = [
-      { id: 7, kind: 'web', name: 'Emby', status: 'failed', entry: { frontend_url: 'https://emby.example.com' }, traffic: { used_bytes: 4096 } },
-      { id: 9, kind: 'port', name: 'Minecraft', status: 'active', entry: { protocol: 'tcp', listen_port: 25565 }, traffic: { used_bytes: 2048 } }
-    ]
+  it('draws the traffic flow from one services request, never one per node', async () => {
     const wrapper = await mountPage()
     expect(fetchServicesPage).toHaveBeenCalledTimes(1)
-    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 5, sort: '-traffic' })
-
-    const nodeCard = wrapper.get('[data-testid="dashboard-node-health"]')
-    const nodeRows = nodeCard.findAll('[data-testid="node-snapshot-row"]')
-    expect(nodeRows.map((row) => row.attributes('data-to'))).toEqual(['/agents/a2', '/agents/a1'])
-
-    const serviceCard = wrapper.get('[data-testid="dashboard-hot-services"]')
-    const serviceRows = serviceCard.findAll('[data-testid="hot-service-row"]')
-    expect(serviceRows).toHaveLength(2)
-    expect(serviceRows[0].text()).toContain('Emby')
-    expect(serviceRows[0].get('[data-testid="hot-service-diagnose"]').attributes('data-to')).toBe('/services/7?tab=diagnostics')
-    expect(serviceRows[1].text()).toContain('Minecraft')
+    expect(fetchServicesPage).toHaveBeenCalledWith(FLOW_REQUEST)
+    const flow = wrapper.get('[data-testid="traffic-flow"]')
+    const nodes = flow.findAll('[data-testid="traffic-flow-node"]')
+    // Names come from the traffic summary; a2 is offline in the attention summary.
+    expect(nodes.map((node) => node.text())).toEqual(['edge-2离线4.00 KiB', 'edge-12.00 KiB'])
+    expect(flow.get('[data-testid="traffic-flow-diagnose"]').attributes('data-to')).toBe('/services/7?tab=diagnostics')
   })
 
-  it('displays CPU/MEM/DISK telemetry inside the main column alongside traffic/quota and degrades gracefully when absent', async () => {
-    agentsState.list = [
-      { id: 'a1', name: 'edge-1', status: 'online' },
-      { id: 'a3', name: 'edge-3-long-node-name', status: 'online', sync_status: 'failed', monitor: { metrics: { cpu_usage_percent: 81.4, memory_usage_percent: 87.2, disk_usage_percent: 62.1 } } }
-    ]
-    fetchTrafficAggregate.mockResolvedValueOnce({
-      ok: true,
-      agents: [
-        { agent_id: 'a1', name: 'edge-1', used_bytes: 1024 },
-        { agent_id: 'a3', name: 'edge-3-long-node-name', used_bytes: 2048, quota_bytes: 4096 }
-      ]
-    })
+  it('tells zero traffic from missing traffic data', async () => {
+    servicesState.list = servicesState.list.map((service) => ({ ...service, traffic: { used_bytes: 0 } }))
+    expect((await mountPage()).find('[data-testid="traffic-flow-empty"]').exists()).toBe(true)
+    servicesState.list = servicesState.list.map(({ traffic, ...service }) => service)
+    expect((await mountPage()).find('[data-testid="traffic-flow-unavailable"]').exists()).toBe(true)
+  })
+
+  it('retries the system information the traffic blocks depend on', async () => {
+    trafficState.infoError = true
     const wrapper = await mountPage()
-    const nodeRows = wrapper.get('[data-testid="dashboard-node-health"]').findAll('[data-testid="node-snapshot-row"]')
-    const failedRow = nodeRows.find((row) => row.attributes('data-to') === '/agents/a3')
-    const onlineRow = nodeRows.find((row) => row.attributes('data-to') === '/agents/a1')
-
-    // Identity + telemetry sit inside .node-overview__main so narrow 2-col cards stack cleanly instead of squeezing node names.
-    const mainCol = failedRow.get('.node-overview__main')
-    expect(mainCol.get('.node-overview__name').text()).toBe('edge-3-long-node-name')
-    expect(mainCol.get('.node-overview__identity').text()).toContain('同步失败')
-
-    const metrics = mainCol.get('[data-testid="node-snapshot-metrics"]')
-    expect(metrics.text()).toContain('CPU')
-    expect(metrics.text()).toContain('81%')
-    expect(metrics.text()).toContain('MEM')
-    expect(metrics.text()).toContain('87%')
-    expect(metrics.text()).toContain('DISK')
-    expect(metrics.text()).toContain('62%')
-    expect(metrics.find('.node-overview__metric-val--warning').text()).toBe('81%')
-    expect(metrics.find('.node-overview__metric-val--danger').text()).toBe('87%')
-
-    // Traffic usage keeps full quota context in title even when narrow cards hide inline "/ quota".
-    const usage = failedRow.get('.node-overview__usage')
-    expect(usage.attributes('title')).toBe('2.00 KiB / 4.00 KiB')
-
-    expect(onlineRow.find('[data-testid="node-snapshot-metrics"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="traffic-flow-error"]').text()).toContain('system info down')
+    trafficState.infoError = false
+    await wrapper.get('[data-testid="traffic-flow-error"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="traffic-flow-chart"]').exists()).toBe(true)
   })
 
   it('handles attention and node load failures per block, each with retry', async () => {
@@ -381,20 +346,16 @@ describe('DashboardPage health overview', () => {
     expect(attentionState.refetch).toHaveBeenCalledTimes(1)
     // The node list still names offline nodes while the summary is down.
     expect(withAttErr.get('[data-testid="attention-offline"]').text()).toContain('edge-2')
-    // Hot services falls back independently to page_size=5 instead of flashing an empty state.
-    expect(withAttErr.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
-    expect(withAttErr.findAll('[data-testid="hot-service-row"]')).toHaveLength(1)
-    expect(withAttErr.get('[data-testid="dashboard-hot-services"]').text()).toContain('Emby')
+    // The traffic flow does not depend on the summary.
+    expect(withAttErr.findAll('[data-testid="traffic-flow-service"]')).toHaveLength(2)
 
-    // When both /dashboard/attention and /services fail, show a retryable error state (never empty).
     servicesState.isError = true
     servicesState.error = new Error('services unavailable')
     const withBothErr = await mountPage()
-    expect(withBothErr.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
-    const hotErr = withBothErr.get('[data-testid="hot-services-error"]')
-    expect(hotErr.text()).toContain('services unavailable')
+    const flowError = withBothErr.get('[data-testid="traffic-flow-error"]')
+    expect(flowError.text()).toContain('services unavailable')
     const servicesBefore = fetchServicesPage.mock.calls.length
-    await hotErr.get('button').trigger('click')
+    await flowError.get('button').trigger('click')
     await flushPromises()
     expect(fetchServicesPage.mock.calls.length).toBeGreaterThan(servicesBefore)
     servicesState.isError = false
@@ -419,21 +380,32 @@ describe('DashboardPage health overview', () => {
     expect(fetchAgentsPage.mock.calls.length).toBeGreaterThan(before)
   })
 
-  it('shows a skeleton instead of an empty state on hot services while /dashboard/attention is still loading', async () => {
+  it('keeps the previous flow and offers a retry when a refresh fails', async () => {
+    const wrapper = await mountPage()
+    servicesState.isError = true
+    servicesState.error = new Error('services unavailable')
+    await wrapper.get('[data-testid="dashboard-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="traffic-flow-chart"]').exists()).toBe(true)
+    servicesState.isError = false
+    await wrapper.get('[data-testid="traffic-flow-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="traffic-flow-retry"]').exists()).toBe(false)
+  })
+
+  it('shows a skeleton instead of an empty flow while /dashboard/attention is still loading', async () => {
     attentionState.error = false
     setAttention(undefined)
     const wrapper = await mountPage()
-    const hotCard = wrapper.get('[data-testid="dashboard-hot-services"]')
-    expect(hotCard.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
-    expect(hotCard.find('.skeleton-list').exists()).toBe(true)
+    const flow = wrapper.get('[data-testid="traffic-flow"]')
+    expect(flow.find('.skeleton-list').exists()).toBe(true)
     expect(fetchServicesPage).not.toHaveBeenCalled()
 
     attentionState.ref.value = issuesAttention
     await flushPromises()
     expect(fetchServicesPage).toHaveBeenCalledTimes(1)
-    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 5, sort: '-traffic' })
-    expect(hotCard.find('[data-testid="hot-services-empty"]').exists()).toBe(false)
-    expect(hotCard.findAll('[data-testid="hot-service-row"]').length).toBeGreaterThan(0)
+    expect(fetchServicesPage).toHaveBeenCalledWith(FLOW_REQUEST)
+    expect(flow.findAll('[data-testid="traffic-flow-service"]').length).toBeGreaterThan(0)
   })
 })
 
