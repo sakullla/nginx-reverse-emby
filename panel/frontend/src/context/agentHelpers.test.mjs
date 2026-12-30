@@ -54,7 +54,7 @@ describe('getAgentStatusLabel', () => {
   it('maps status to Chinese labels', () => {
     expect(getAgentStatusLabel('online')).toBe('在线')
     expect(getAgentStatusLabel('offline')).toBe('离线')
-    expect(getAgentStatusLabel('failed')).toBe('失败')
+    expect(getAgentStatusLabel('failed')).toBe('同步失败')
     expect(getAgentStatusLabel('pending')).toBe('同步中')
   })
 

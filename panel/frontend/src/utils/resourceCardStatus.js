@@ -4,7 +4,7 @@ import { locale } from '../i18n/index.js'
 
 export const SYNC_STATUS_TONE = {
   active: 'success',
-  pending: 'warning',
+  pending: 'info',
   failed: 'danger',
   disabled: 'neutral',
 }
@@ -40,14 +40,14 @@ export function enabledStatusLabel(enabled) {
 }
 
 /**
- * Cert lifecycle → BaseListCard status (four-tone only).
- * Badge copy stays resource-specific; issuing maps to warning, not primary.
+ * Cert lifecycle → BaseListCard status, following utils/statusSemantics:
+ * waiting for issuance and issuing are in progress.
  */
 export function certCardStatusTone(cert) {
   if (!cert?.enabled) return 'neutral'
-  if (cert.status === 'issuing') return 'warning'
+  if (cert.status === 'issuing') return 'info'
   if (cert.status === 'active') return 'success'
-  if (cert.status === 'pending') return 'warning'
+  if (cert.status === 'pending') return 'info'
   if (cert.status === 'error') return 'danger'
   return 'neutral'
 }

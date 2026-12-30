@@ -473,7 +473,7 @@ async function confirm() {
   content: '';
   width: 0.4375rem;
   height: 0.4375rem;
-  background: var(--color-warning);
+  background: var(--color-warning-mark);
   border-radius: var(--radius-full);
 }
 @media (max-width: 640px) {

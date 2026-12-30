@@ -12,16 +12,6 @@
       {{ t('serviceWizard.backToServices') }}
     </BaseButton>
     <PageHeader :title="t('agents.page.title')" compact inline-actions>
-      <template #badge>
-        <span
-          v-if="data && !noAgentsAtAll && connected != null"
-          class="agents-page__online"
-          :title="t('agents.page.connectedHint')"
-          :class="{ 'agents-page__online--empty': !connected }"
-        >
-          {{ t('agents.page.connected', { count: connected }) }}
-        </span>
-      </template>
       <template #actions>
         <BaseButton
           v-if="data && !noAgentsAtAll"
@@ -42,24 +32,6 @@
       </template>
     </PageHeader>
 
-    <AgentStatusFilters
-      v-if="data && !noAgentsAtAll"
-      v-model="statusFilter"
-      :counts="counts"
-    />
-
-    <AgentUpgradeNotice
-      v-if="showUpgradeNotice"
-      :count="upgradeTotal"
-      :detail="upgradeBannerNodesText"
-      banner-testid="agents-upgrade-banner"
-      action-testid="agents-upgrade-guide-btn"
-      detail-testid="agents-upgrade-banner-nodes"
-      dismiss-testid="agents-upgrade-dismiss"
-      @action="upgradeGuideOpen = true"
-      @dismiss="dismissUpgradeNotice"
-    />
-
     <p v-if="data && !noAgentsAtAll" class="visually-hidden" role="status" data-testid="agents-subtitle">
       {{ changingPage ? t('agents.page.updating') : subtitleText }}
     </p>
@@ -78,6 +50,7 @@
       v-model:sort-field="sortField"
       v-model:sort-order="sortOrder"
       class="agents-page__filters"
+      :counts="counts"
       :available-tags="availableTags"
       :can-bulk="canBulk"
       :bulk-mode="bulkMode"
@@ -86,6 +59,14 @@
       @toggle-bulk="toggleBulkMode"
       @refresh="refreshAgents"
     />
+
+    <div v-if="statusFilter === 'upgrade' && upgradeCount" class="agents-page__upgrade" data-testid="agents-upgrade-hint">
+      <p>{{ t('agents.upgrade.filterHint') }}</p>
+      <BaseButton variant="secondary" size="sm" data-testid="agents-upgrade-guide-btn" @click="upgradeGuideOpen = true">
+        <span class="i-ph-arrow-circle-up" aria-hidden="true"></span>
+        {{ t('agents.upgrade.openGuide') }}
+      </BaseButton>
+    </div>
 
     <ErrorState
       v-if="isError && !hasResult && !isLoading"
@@ -255,7 +236,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
-import { canDeleteAgent, connectedAgentCount } from '../utils/agentHelpers.js'
+import { canDeleteAgent } from '../utils/agentHelpers.js'
 import { useAgentsPage } from '../hooks/useAgentsPage'
 import { tagFilterOptions } from '../hooks/useListTagFacets'
 import { tagFacetEntries } from '../api/listContracts.js'
@@ -265,13 +246,11 @@ import { useTrafficSummaries } from '../hooks/useTrafficSummaries'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
 import { useAgentFilters } from '../hooks/useAgentFilters'
 import AgentFilterBar from '../components/AgentFilterBar.vue'
-import AgentStatusFilters from '../components/agent/AgentStatusFilters.vue'
 import AgentMonitorCard from '../components/AgentMonitorCard.vue'
 import AgentTable from '../components/AgentTable.vue'
 import AgentEditModal from '../components/agent/AgentEditModal.vue'
 import AgentJoinModal from '../components/agent/AgentJoinModal.vue'
 import AgentUpgradeGuideModal from '../components/agent/AgentUpgradeGuideModal.vue'
-import AgentUpgradeNotice from '../components/common/AgentUpgradeNotice.vue'
 import { isAgentNeedsUpgrade } from '../components/agent/agentUpgrade.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
@@ -342,8 +321,7 @@ const pagedAgents = computed(() => mergeAgentsWithMonitor(pageItems.value, monit
   active: monitorStreamActive.value,
 }))
 const filteredTotal = computed(() => Number(data.value?.total) || 0)
-const counts = computed(() => data.value?.counts || { all: 0 })
-const connected = computed(() => connectedAgentCount(counts.value))
+const counts = computed(() => data.value?.counts || {})
 const changingPage = computed(() => Boolean(isPlaceholderData?.value || searchQuery.value.trim() !== listParams.value.q))
 const hasResult = computed(() => pagedAgents.value.length > 0)
 // No node exists at all (not just none matching the filters).
@@ -367,20 +345,9 @@ watch([filteredTotal, changingPage], ([total, changing]) => {
   if (page.value > last) page.value = last
 }, { immediate: true })
 
-// Shared upgrade notice below the page header (dismissible per session),
-// plus deep-link support via /agents?upgrade=1 from ServicesListPage.
-const UPGRADE_DISMISS_KEY = 'nre:agents-upgrade-notice-dismissed'
-const upgradeNoticeDismissed = ref((() => {
-  try { return sessionStorage.getItem(UPGRADE_DISMISS_KEY) === '1' } catch { return false }
-})())
-function dismissUpgradeNotice() {
-  upgradeNoticeDismissed.value = true
-  try { sessionStorage.setItem(UPGRADE_DISMISS_KEY, '1') } catch { /* ignore */ }
-}
-
+// The upgrade guide opens from the needs-upgrade filter, a node's own hint, or
+// the /agents?upgrade=1 link used by other pages.
 const upgradeCount = computed(() => Number(counts.value.upgrade) || 0)
-const hasUpgradeStatus = computed(() => upgradeCount.value > 0 && ['', 'upgrade'].includes(statusFilter.value))
-const showUpgradeNotice = computed(() => hasUpgradeStatus.value && !upgradeNoticeDismissed.value)
 const upgradeGuideOpen = ref(false)
 const upgradeTarget = ref(null)
 const showUpgradeList = computed(() => upgradeGuideOpen.value && !upgradeTarget.value)
@@ -405,17 +372,16 @@ const {
   q: computed(() => listParams.value.q),
   mode: modeFilter,
   tag: tagFilter,
-  enabled: computed(() => showUpgradeNotice.value || showUpgradeList.value),
+  enabled: showUpgradeList,
 })
-// The regular page polls. Refresh the larger preview only when its count
-// goes out of date or the user opens a stale list.
+// The regular page polls. Refresh the open guide only when its count goes
+// out of date or the loaded list is stale.
 const outdatedUpgrades = computed(() => Boolean(
   data.value && upgradeData.value && upgradeCount.value !== upgradeData.value.total
 ))
 watch([upgradeCount, showUpgradeList, changingPage], ([, open, changing]) => {
   if (changing || !upgradeData.value || previousUpgrades?.value || updatingUpgrades?.value) return
-  if (!showUpgradeNotice.value && !open) return
-  if (outdatedUpgrades.value || (open && upgradesStale?.value)) retryUpgrades?.()
+  if (open && (outdatedUpgrades.value || upgradesStale?.value)) retryUpgrades?.()
 }, { flush: 'post' })
 
 const needsUpgradeAgents = computed(() => {
@@ -425,15 +391,6 @@ const needsUpgradeAgents = computed(() => {
 })
 // The server count; the loaded page (≤100) only supplies names and links.
 const upgradeTotal = computed(() => upgradeCount.value || needsUpgradeAgents.value.length)
-const upgradeBannerNodesText = computed(() => {
-  const list = needsUpgradeAgents.value
-  if (!list.length) return ''
-  const preview = list.slice(0, 3).map((item) => item.name || item.id).join(', ')
-  if (upgradeTotal.value <= 3) return t('agents.upgrade.bannerNodes', { names: preview })
-  return t('agents.upgrade.bannerNodes', {
-    names: t('agents.upgrade.bannerMoreNodes', { names: preview, count: upgradeTotal.value }),
-  })
-})
 
 let skipUpgradeQueryCleanup = false
 
@@ -621,7 +578,7 @@ const subtitleText = computed(() => {
   const params = {
     total: Number(counts.value.all) || 0,
     shown: filteredTotal.value,
-    online: connected.value ?? 0,
+    online: Number(counts.value.online) || 0,
   }
   return hasActiveFilters.value
     ? t('agents.page.subtitleFiltered', params)
@@ -659,27 +616,19 @@ function startEdit(agent) {
   margin-bottom: 0;
 }
 
-.agents-page__online {
-  display: inline-flex;
+.agents-page__upgrade {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  flex-shrink: 0;
-  gap: var(--space-1-5);
-  color: var(--color-success-text);
-  background: var(--color-success-soft);
-  padding: 3px var(--space-2);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  font-variant-numeric: tabular-nums;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
 }
-.agents-page__online::before {
-  content: '';
-  width: 0.375rem;
-  height: 0.375rem;
-  border-radius: 50%;
-  background: currentColor;
+.agents-page__upgrade p {
+  flex: 1 1 14rem;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
 }
-.agents-page__online--empty { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
 .agents-page__refresh { width: var(--control-height-md); padding: 0; font-size: var(--text-lg); }
 .agents-page__filters { scroll-margin-top: var(--space-4); }
 .agents-page__filters:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-control); }
@@ -708,7 +657,6 @@ function startEdit(agent) {
 
 @media (max-width: 640px) {
   .agents-page { gap: var(--space-2-5); }
-  .agents-page__online { padding: 0; background: transparent; gap: var(--space-1); }
   .agents-page__refresh { display: none; }
 
   .agent-grid {
@@ -718,7 +666,6 @@ function startEdit(agent) {
 }
 
 @media (max-width: 365px) {
-  .agents-page__online::before { display: none; }
   .agents-page :deep(.page-header__title-row) { flex-wrap: wrap; }
 }
 

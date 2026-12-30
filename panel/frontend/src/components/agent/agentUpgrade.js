@@ -40,7 +40,7 @@ const DDNS_STATUS_TONE = Object.freeze({
   ok: 'success',
   error: 'danger',
   disabled: 'neutral',
-  idle: 'warning'
+  idle: 'info'
 })
 
 export function localizedDdnsStatusBadge(status, t) {

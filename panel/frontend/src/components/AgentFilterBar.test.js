@@ -14,8 +14,9 @@ const baseProps = {
   statusFilter: '',
   modeFilter: '',
   tagFilter: '',
-  sortField: 'last_seen_at',
-  sortOrder: 'desc',
+  sortField: 'status',
+  sortOrder: 'asc',
+  counts: { all: 9, online: 4, offline: 2, failed: 1, pending: 2, upgrade: 3 },
   availableTags: ['edge', 'hk']
 }
 
@@ -69,12 +70,13 @@ describe('AgentFilterBar', () => {
     expect(w.emitted('update:searchQuery')?.at(-1)).toEqual(['edge'])
   })
 
-  it('sets status, mode and tag through the filter panel with unchanged emits', async () => {
+  it('sets status from its counts, mode and tag through the filter panel', async () => {
     const w = mountBar()
     const panel = await openPanel(w)
     expect(panel).not.toBeNull()
 
-    fieldButton(panel, 'status', 'offline').click()
+    expect(panel.querySelector('[data-field-key="status"]')).toBeNull()
+    await w.get('[data-testid="agents-status-offline"]').trigger('click')
     fieldButton(panel, 'mode', 'pull').click()
     fieldButton(panel, 'tag', 'hk').click()
     await nextTick()
@@ -84,22 +86,34 @@ describe('AgentFilterBar', () => {
     expect(w.emitted('update:tagFilter')?.at(-1)).toEqual(['hk'])
   })
 
-  it('marks the active option with aria-pressed', async () => {
-    const w = mountBar({ statusFilter: 'online' })
+  it('marks the active option with aria-pressed and clears the status by pressing it again', async () => {
+    const w = mountBar({ statusFilter: 'online', modeFilter: 'pull' })
+    expect(w.get('[data-testid="agents-status-online"]').attributes('aria-pressed')).toBe('true')
+    expect(w.get('[data-testid="agents-status-all"]').attributes('aria-pressed')).toBe('false')
+    await w.get('[data-testid="agents-status-online"]').trigger('click')
+    expect(w.emitted('update:statusFilter')?.at(-1)).toEqual([''])
     const panel = await openPanel(w)
-    expect(fieldButton(panel, 'status', 'online').getAttribute('aria-pressed')).toBe('true')
-    expect(fieldButton(panel, 'status', '').getAttribute('aria-pressed')).toBe('false')
+    expect(fieldButton(panel, 'mode', 'pull').getAttribute('aria-pressed')).toBe('true')
+    expect(fieldButton(panel, 'mode', '').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('names and colours the counts like the node statuses', async () => {
+    const w = mountBar()
+    const tones = () => Object.fromEntries(w.findAll('[data-testid^="agents-status-"]').map((item) => [item.get('.node-states__label').text(), item.attributes('data-tone')]))
+    expect(tones()).toEqual({ 全部: undefined, 在线: undefined, 离线: 'danger', 同步失败: 'warning', 同步中: undefined, 需升级: 'warning' })
+    await w.setProps({ counts: { all: 4, online: 4, offline: 0, failed: 0, pending: 0, upgrade: 0 } })
+    expect(Object.values(tones()).every((tone) => tone === undefined)).toBe(true)
   })
 
   it('shows active filters as removable chips and clears them all', async () => {
-    const w = mountBar({ statusFilter: 'online', tagFilter: 'edge' })
+    const w = mountBar({ statusFilter: 'online', modeFilter: 'pull', tagFilter: 'edge' })
 
     const chips = w.findAll('.filter-toolbar__chip')
-    expect(chips.map((c) => c.find('.filter-toolbar__chip-label').text())).toEqual(['状态: 在线且已同步', '标签: edge'])
+    expect(chips.map((c) => c.find('.filter-toolbar__chip-label').text())).toEqual(['模式: 拉取', '标签: edge'])
     expect(w.get('.filter-toolbar__count').text()).toBe('2')
 
-    await w.get('[data-testid="filter-chip-status"] button').trigger('click')
-    expect(w.emitted('update:statusFilter')?.at(-1)).toEqual([''])
+    await w.get('[data-testid="filter-chip-mode"] button').trigger('click')
+    expect(w.emitted('update:modeFilter')?.at(-1)).toEqual([''])
 
     await w.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
     expect(w.emitted('clear-filters')).toHaveLength(1)
@@ -109,14 +123,13 @@ describe('AgentFilterBar', () => {
     const w = mountBar({ availableTags: [] })
     const panel = await openPanel(w)
     expect(panel.querySelector('[data-field-key="tag"]')).toBeNull()
-    expect(panel.querySelector('[data-field-key="status"]')).not.toBeNull()
+    expect(panel.querySelector('[data-field-key="mode"]')).not.toBeNull()
   })
 
   it('offers the needs-upgrade status so links from the overview read as a filter', async () => {
     const w = mountBar({ statusFilter: 'upgrade' })
-    expect(w.get('[data-testid="filter-chip-status"]').text()).toContain('状态: 需升级')
-    const panel = await openPanel(w)
-    expect(fieldButton(panel, 'status', 'upgrade').getAttribute('aria-pressed')).toBe('true')
+    expect(w.get('[data-testid="agents-status-upgrade"]').text()).toMatch(/需升级\s*3/)
+    expect(w.get('[data-testid="agents-status-upgrade"]').attributes('aria-pressed')).toBe('true')
   })
 
   it('keeps the layout switch and More menu in sync without changing filters', async () => {
@@ -137,8 +150,13 @@ describe('AgentFilterBar', () => {
     const w = mountBar()
     await chooseMore(w, 'sort-name')
     expect(w.emitted('update:sortField')?.at(-1)).toEqual(['name'])
-    await chooseMore(w, 'order-asc')
     expect(w.emitted('update:sortOrder')?.at(-1)).toEqual(['asc'])
+    await chooseMore(w, 'order-desc')
+    expect(w.emitted('update:sortOrder')?.at(-1)).toEqual(['desc'])
+    // A new field starts with its useful direction: latest activity first.
+    await chooseMore(w, 'sort-last_seen_at')
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['last_seen_at'])
+    expect(w.emitted('update:sortOrder')?.at(-1)).toEqual(['desc'])
 
     await chooseMore(w, 'view-list')
     expect(w.emitted('update:view')?.at(-1)).toEqual(['list'])
@@ -151,7 +169,7 @@ describe('AgentFilterBar', () => {
     const w = mountBar()
     const panel = await openMore(w)
     expect([...panel.querySelectorAll('[data-testid^="list-more-sort-"]')].map((item) => item.dataset.testid.replace('list-more-sort-', '')))
-      .toEqual(['last_seen_at', 'name', 'services_count', 'web_services_count', 'port_services_count'])
+      .toEqual(['status', 'last_seen_at', 'name', 'services_count', 'web_services_count', 'port_services_count'])
   })
 
   it('shows a non-default sort as a chip without counting it as a filter', async () => {
@@ -160,18 +178,18 @@ describe('AgentFilterBar', () => {
     expect(w.find('.filter-toolbar__count').exists()).toBe(false)
 
     await w.get('[data-testid="filter-chip-sort"] button').trigger('click')
-    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['last_seen_at'])
-    expect(w.emitted('update:sortOrder')?.at(-1)).toEqual(['desc'])
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['status'])
+    expect(w.emitted('update:sortOrder')?.at(-1)).toEqual(['asc'])
 
-    await w.setProps({ sortField: 'last_seen_at', sortOrder: 'desc' })
+    await w.setProps({ sortField: 'status', sortOrder: 'asc' })
     expect(w.find('[data-testid="filter-chip-sort"]').exists()).toBe(false)
   })
 
   it('resets the sort together with the filters on clear all', async () => {
-    const w = mountBar({ statusFilter: 'online', sortField: 'name' })
+    const w = mountBar({ statusFilter: 'online', tagFilter: 'edge', sortField: 'name' })
     await w.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
     expect(w.emitted('clear-filters')).toHaveLength(1)
-    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['last_seen_at'])
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['status'])
   })
 
   it('offers bulk mode only when nodes can be selected, and refresh always', async () => {

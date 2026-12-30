@@ -122,6 +122,7 @@ vi.mock('../hooks/useTrafficSummaries', () => ({
 vi.mock('../hooks/useAgentFilters', async (importOriginal) => {
   const actual = await importOriginal()
   return {
+    ...actual,
     useAgentFilters: (...args) => actual.useAgentFilters(...args)
   }
 })
@@ -335,13 +336,35 @@ describe('AgentsPage list UX', () => {
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   })
 
-  it('counts connected nodes even when sync is pending or failed', async () => {
+  it('shows failed and offline nodes first and one count per node status', async () => {
     agentsData.value = ['online', 'pending', 'failed', 'offline'].map(status => ({ id: status, name: status, status }))
-    const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub, PageHeader: false } }
+    agentsData.value[0].config_blocked = 'needs_upgrade'
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentEditModal: true } }
     })
     await flushPromises()
-    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 3 在线')
+    expect(pageCalls.at(-1)).toMatchObject({ status: '', sort: 'status', page: 1 })
+    const counts = wrapper.findAll('[data-testid^="agents-status-"]').map((item) => item.text())
+    expect(counts).toEqual(['全部4', '在线1', '离线1', '同步失败1', '同步中1', '需升级1'])
+    expect(wrapper.findAll('.node-states')).toHaveLength(1)
+    expect(wrapper.find('.agent-upgrade-notice').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 1 在线')
+    wrapper.unmount()
+  })
+
+  it('keeps the sort of existing links and the direction chosen for status', async () => {
+    agentsData.value = [{ id: 'us', name: 'Seattle', status: 'online' }]
+    for (const [query, sort] of [
+      [{ sort: 'last_seen_at', order: 'desc' }, '-last_seen_at'],
+      [{ sort: 'http_rules_count' }, '-web_services_count'],
+      [{ sort: 'status', order: 'desc' }, '-status'],
+      [{ sort: 'bogus', order: 'desc' }, 'status']
+    ]) {
+      routeQuery = query
+      const wrapper = shallowMount(AgentsPage, { global: { stubs: { BaseModal: BaseModalStub } } })
+      expect(pageCalls.at(-1)).toMatchObject({ sort })
+      wrapper.unmount()
+    }
   })
 
   it('filters by a status count and sorts matching nodes at the server', async () => {
@@ -859,7 +882,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
   })
 
   it('limits upgrade previews and links to nodes matching the current search, mode and tag', async () => {
-    routeQuery = { search: 'legacy', mode: 'pull', tag: 'edge' }
+    routeQuery = { search: 'legacy', mode: 'pull', tag: 'edge', status: 'upgrade' }
     const legacy = agentsData.value[1]
     legacy.tags = ['edge']
     agentsData.value.push(
@@ -871,10 +894,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
       global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentEditModal: true } }
     })
     await flushPromises()
-    const notice = wrapper.get('[data-testid="agents-upgrade-banner"]').text()
-    expect(notice).toContain('1 个节点需要升级')
-    expect(notice).toContain('HK Legacy')
-    expect(notice).not.toMatch(/Paris|US Legacy|JP Legacy/)
+    expect(wrapper.get('[data-testid="agents-status-upgrade"]').text()).toContain('1')
     await wrapper.get('[data-testid="agents-upgrade-guide-btn"]').trigger('click')
     const guide = wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()
     expect(guide).toContain('HK Legacy')
@@ -902,7 +922,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     wrapper.unmount()
   })
 
-  it('announces the node counts and links the needs_upgrade notice to the upgrade guide', async () => {
+  it('offers the summary upgrade guide only with the needs-upgrade filter', async () => {
     routeQuery = { view: 'monitor' }
     const wrapper = mount(AgentsPage, {
       global: {
@@ -921,14 +941,13 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
 
     const subtitle = wrapper.get('[data-testid="agents-subtitle"]').text()
     expect(subtitle).toContain('2 个节点 · 2 在线')
-    // The banner names come from one status=upgrade page.
-    expect(pageCalls.some((call) => call.status === 'upgrade')).toBe(true)
-
-    expect(wrapper.get('[data-testid="agents-upgrade-banner"]').text()).toContain('1 个节点需要升级')
-    expect(wrapper.get('[data-testid="agents-upgrade-guide-btn"]').text()).toContain('查看升级指引')
-    expect(wrapper.get('[data-testid="agents-upgrade-banner-nodes"]').text()).toContain('HK Legacy')
-
     expect(wrapper.find('[data-testid="monitor-card-needs-upgrade"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agents-upgrade-guide-btn"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="agents-status-upgrade"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAllComponents({ name: 'AgentMonitorCard' })).toHaveLength(1)
+    expect(wrapper.get('[data-testid="agents-upgrade-guide-btn"]').text()).toContain('查看升级指引')
 
     await wrapper.get('[data-testid="agents-upgrade-guide-btn"]').trigger('click')
     await nextTick()
@@ -937,7 +956,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('0.9.4')
   })
 
-  it('auto-opens the upgrade guide modal when ?upgrade=1 is present and dismisses the notice for the session', async () => {
+  it('auto-opens the upgrade guide modal when ?upgrade=1 is present and cleans the URL on close', async () => {
     routeQuery = { upgrade: '1' }
     const wrapper = mount(AgentsPage, {
       global: {
@@ -961,11 +980,6 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(false)
     expect(routerReplace).toHaveBeenCalledWith({ query: {} })
-
-    await wrapper.get('[data-testid="agents-upgrade-dismiss"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-testid="agents-upgrade-banner"]').exists()).toBe(false)
-    expect(sessionStorage.getItem('nre:agents-upgrade-notice-dismissed')).toBe('1')
   })
 
   it('navigates to node detail from ?upgrade=1 modal without cancelling push via router.replace', async () => {
@@ -1001,7 +1015,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
       global: { stubs: { OperationStatusList: true, BaseModal: true } }
     })
     await flushPromises()
-    expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('需升级')
+    expect(wrapper.get('[data-testid="agents-status-upgrade"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.findAll('.agent-table__row')).toHaveLength(1)
     expect(wrapper.find('[data-testid="agents-upgrade-guide-btn"]').exists()).toBe(true)
 
@@ -1041,6 +1055,32 @@ describe('AgentTable rows', () => {
     expect(offlineRow.get('[data-testid="agent-table-last-seen"]').text()).toBe('最后在线 3 小时前')
     expect(offlineRow.get('.agent-status-badge').classes()).toContain('agent-status-badge--danger')
     expect(mountTable({ status: 'offline' }).get('[data-testid="agent-table-last-seen"]').text()).toBe('从未上报')
+  })
+
+  it('shows a failed sync as a warning with the first line of its message', () => {
+    const row = mountTable({ last_apply_status: 'failed', version: '1.0.0', last_apply_message: '\nport 443 in use\nstack trace' })
+    expect(row.get('.agent-status-badge').text()).toBe('同步失败')
+    expect(row.get('.agent-status-badge').classes()).toContain('agent-status-badge--warning')
+    const reason = row.get('[data-testid="agent-table-sync-reason"]')
+    expect(reason.text()).toBe('port 443 in use')
+    expect(reason.attributes('title')).toContain('stack trace')
+    // Without a message the version keeps its place.
+    expect(mountTable({ last_apply_status: 'failed', version: '1.0.0' }).get('[data-testid="agent-table-version"]').text()).toBe('v1.0.0')
+  })
+
+  it('says no data instead of drawing an empty bar, and keeps a real 0%', () => {
+    const meter = (row, key) => row.get(`[data-testid="agent-table-meter-${key}"]`)
+    const partial = mountTable({ metrics: { cpu_usage_percent: 0, memory_usage_percent: null, disk_usage_percent: 40 } })
+    expect(meter(partial, 'cpu').text()).toContain('0%')
+    expect(meter(partial, 'cpu').find('.agent-table__meter-track').exists()).toBe(true)
+    expect(meter(partial, 'mem').text()).toContain('无数据')
+    expect(meter(partial, 'mem').find('.agent-table__meter-track').exists()).toBe(false)
+    expect(meter(partial, 'disk').text()).toContain('40%')
+
+    // Offline nodes may still carry their last readings.
+    const offline = mountTable({ status: 'offline', metrics: { cpu_usage_percent: 12, memory_usage_percent: 30, disk_usage_percent: 40 } })
+    expect(offline.get('[data-testid="agent-table-resources"]').text().match(/无数据/g)).toHaveLength(3)
+    expect(offline.find('.agent-table__meter-track').exists()).toBe(false)
   })
 
   it('shows the service total and keeps the split for screen readers and the tooltip', () => {
@@ -1217,7 +1257,7 @@ describe('AgentTable rows', () => {
 
     // Node with no metrics or traffic summary yet -> graceful fallback
     const row5 = wrapper.get('[data-testid="agent-row-edge-5"]')
-    expect(row5.get('[data-testid="agent-table-resources-empty"]').text()).toBe('等待上报')
+    expect(row5.get('[data-testid="agent-table-resources"]').text().match(/无数据/g)).toHaveLength(3)
     expect(row5.get('[data-testid="agent-table-traffic"]').text()).toBe('—')
   })
 
@@ -1323,7 +1363,8 @@ describe('AgentsPage en-US zero-leak', () => {
     ])
   })
 
-  it('renders header, upgrade banner, monitor grid, list view, and upgrade guide modal without Chinese', async () => {
+  it('renders header, upgrade hint, list view, and upgrade guide modal without Chinese', async () => {
+    routeQuery = { status: 'upgrade' }
     const wrapper = mount(AgentsPage, {
       global: {
         stubs: {

@@ -34,6 +34,4 @@ const icon = computed(() => {
   color: var(--color-text-secondary);
   font-size: 1.25rem;
 }
-.agent-platform[data-platform="linux"] { background: var(--color-primary-subtle); color: var(--color-primary); }
-.agent-platform[data-platform="windows"] { background: var(--color-info-soft); color: var(--color-info-text); }
 </style>

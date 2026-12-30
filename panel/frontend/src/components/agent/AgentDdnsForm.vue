@@ -343,19 +343,19 @@ function familyInterfaceMissing(key) {
   padding: 3px;
   width: 2.625rem;
   height: 1.5rem;
-  background: var(--color-text-muted);
+  background: var(--color-switch-off);
   border-radius: var(--radius-full);
 }
 .agent-ddns-form__checkbox--switch::after {
   content: '';
   width: 1.125rem;
   height: 1.125rem;
-  background: white;
+  background: var(--color-switch-thumb);
   border-radius: 50%;
   box-shadow: var(--shadow-xs);
   transition: transform var(--duration-fast) var(--ease-default);
 }
-.agent-ddns-form__checkbox--switch:checked { background: var(--color-button-bg, var(--color-primary)); }
+.agent-ddns-form__checkbox--switch:checked { background: var(--color-switch-on); }
 .agent-ddns-form__checkbox--switch:checked::after { transform: translateX(100%); }
 .agent-ddns-form__checkbox:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
 .agent-ddns-form__checkbox:disabled, .agent-ddns-form__config:disabled .agent-ddns-form__check { cursor: not-allowed; }
@@ -413,8 +413,8 @@ function familyInterfaceMissing(key) {
 .agent-ddns-form__record, .ddns-preview__list span {
   font: var(--font-medium) var(--text-xs)/1.5 var(--font-mono);
   padding: 1px var(--space-1-5);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-bg-sunken);
+  color: var(--color-text-secondary);
   border-radius: var(--radius-sm);
 }
 .agent-ddns-form__record { margin-left: auto; }

@@ -31,6 +31,7 @@
         <div v-else-if="showOfflinePanel" class="agent-overview__span agent-overview__offline" data-testid="detail-offline">
           <span class="i-ph-plugs" aria-hidden="true"></span>
           <span data-testid="detail-offline-title">{{ offlineTitle }}</span>
+          <span v-if="offline" class="agent-overview__no-data" data-testid="detail-offline-no-data">{{ t('agents.table.noData') }}</span>
         </div>
         <template v-else>
           <AgentMetricTile
@@ -239,6 +240,7 @@ import AgentMetricTile from '../../AgentMetricTile.vue'
 import AgentNetworkTrend from '../AgentNetworkTrend.vue'
 import AgentRevisionStatus from './AgentRevisionStatus.vue'
 import { agentPlatform } from '../agentPresentation'
+import { getAgentStatus } from '../../../utils/agentHelpers.js'
 import BaseBadge from '../../base/BaseBadge.vue'
 import BaseButton from '../../base/BaseButton.vue'
 import ErrorState from '../../base/ErrorState.vue'
@@ -271,6 +273,8 @@ const props = defineProps({
 defineEmits(['retry-metrics', 'open-tab', 'open-related', 'open-management', 'retry-resource'])
 
 const { t } = useI18n()
+
+const offline = computed(() => Boolean(props.agent) && getAgentStatus(props.agent) === 'offline')
 
 const networkMetrics = computed(() => props.metrics?.network || null)
 const hasNetworkRates = computed(() => {
@@ -305,8 +309,8 @@ const quotaProgress = computed(() => {
 
 const syncPillStatus = computed(() => {
   if (props.syncTone === 'success') return 'active'
-  if (props.syncTone === 'danger') return 'failed'
-  if (props.syncTone === 'warning') return 'pending'
+  if (props.syncTone === 'warning') return 'sync_failed'
+  if (props.syncTone === 'info') return 'syncing'
   return 'neutral'
 })
 
@@ -414,6 +418,8 @@ const relatedCounts = computed(() => [
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
+
+.agent-overview__no-data { color: var(--color-text-tertiary); }
 
 .agent-overview__network-strip {
   grid-column: 1 / -1;
@@ -526,9 +532,9 @@ const relatedCounts = computed(() => [
   transition: width var(--duration-normal) var(--ease-default);
 }
 
-.agent-overview__quota-fill--success { background: var(--color-primary); }
-.agent-overview__quota-fill--warning { background: var(--color-warning-solid); }
-.agent-overview__quota-fill--danger { background: var(--color-danger-solid); }
+.agent-overview__quota-fill--success { background: var(--color-meter); }
+.agent-overview__quota-fill--warning { background: var(--color-meter-warning); }
+.agent-overview__quota-fill--danger { background: var(--color-meter-danger); }
 
 /* Related resources card */
 .agent-overview__counts {
@@ -571,13 +577,11 @@ const relatedCounts = computed(() => [
   width: 1.875rem;
   height: 1.875rem;
   border-radius: var(--radius-md);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: 1.125rem;
   flex: none;
 }
-.agent-overview__count-icon[data-resource="certificates"] { color: var(--color-success-text); background: var(--color-success-soft); }
-.agent-overview__count-icon[data-resource="listeners"] { color: var(--color-info-text); background: var(--color-info-soft); }
 .agent-overview__count-label {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);

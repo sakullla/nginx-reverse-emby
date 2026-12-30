@@ -62,6 +62,11 @@ export function agentSyncState(agent) {
   return status
 }
 
+// One line for lists and cards; the detail page shows the whole message.
+export function syncFailureReason(agent) {
+  return String(agent?.last_apply_message || '').split(/[\r\n]+/).map((line) => line.trim()).find(Boolean) || ''
+}
+
 function normalizeRevision(value, fallback = 0) {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback
@@ -69,8 +74,8 @@ function normalizeRevision(value, fallback = 0) {
 
 export function getAgentStatusLabel(status) {
   const map = locale.value === 'en-US'
-    ? { online: 'Online', offline: 'Offline', failed: 'Failed', pending: 'Syncing' }
-    : { online: '在线', offline: '离线', failed: '失败', pending: '同步中' }
+    ? { online: 'Online', offline: 'Offline', failed: 'Sync failed', pending: 'Syncing' }
+    : { online: '在线', offline: '离线', failed: '同步失败', pending: '同步中' }
   return map[status] || '—'
 }
 

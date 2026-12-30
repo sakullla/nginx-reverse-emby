@@ -9,12 +9,19 @@ const AGENT_VIEWS = new Set(['list', 'monitor'])
 
 /** Sort fields GET /agents (paged mode) understands. */
 export const AGENT_SORT_FIELDS = Object.freeze([
+  'status',
   'last_seen_at',
   'name',
   'services_count',
   'web_services_count',
   'port_services_count'
 ])
+
+/**
+ * Ascending status puts failed, then offline nodes first across all pages
+ * (then online, then syncing).
+ */
+export const DEFAULT_AGENT_SORT = Object.freeze({ field: 'status', order: 'asc' })
 
 // @deprecated sort keys from older links map onto the service-count fields.
 const LEGACY_SORT_FIELDS = Object.freeze({
@@ -37,7 +44,12 @@ function firstQueryValue(value) {
 export function normalizeAgentSortField(value) {
   const raw = firstQueryValue(value).trim()
   const mapped = LEGACY_SORT_FIELDS[raw] || raw
-  return AGENT_SORT_FIELDS.includes(mapped) ? mapped : 'last_seen_at'
+  return AGENT_SORT_FIELDS.includes(mapped) ? mapped : DEFAULT_AGENT_SORT.field
+}
+
+/** Order a field starts with when the user picks it. */
+export function defaultAgentSortOrder(field) {
+  return field === 'status' || field === 'name' ? 'asc' : 'desc'
 }
 
 function normalizePage(value) {
@@ -50,8 +62,15 @@ function normalizeStatus(value) {
   return AGENT_LIST_STATUSES.includes(status) ? status : ''
 }
 
-function normalizeSortOrder(value) {
-  return firstQueryValue(value).trim().toLowerCase() === 'asc' ? 'asc' : 'desc'
+// A link without a usable sort gets the default sort whatever its order says.
+// Links that name a field but no order keep meaning descending.
+function readSort(query) {
+  const raw = firstQueryValue(query.sort).trim()
+  const field = LEGACY_SORT_FIELDS[raw] || raw
+  if (!AGENT_SORT_FIELDS.includes(field)) return { ...DEFAULT_AGENT_SORT }
+  const order = firstQueryValue(query.order).trim().toLowerCase()
+  if (order === 'asc' || order === 'desc') return { field, order }
+  return { field, order: field === 'status' ? 'asc' : 'desc' }
 }
 
 /** sort field + order → the server's `sort` value (`field` or `-field`). */
@@ -87,8 +106,9 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
   const statusFilter = ref(normalizeStatus(route.query.status))
   const modeFilter = ref(firstQueryValue(route.query.mode))
   const tagFilter = ref(firstQueryValue(route.query.tag))
-  const sortField = ref(normalizeAgentSortField(route.query.sort))
-  const sortOrder = ref(normalizeSortOrder(route.query.order))
+  const initialSort = readSort(route.query)
+  const sortField = ref(initialSort.field)
+  const sortOrder = ref(initialSort.order)
   const searchQuery = ref(firstQueryValue(route.query.search))
   const debouncedSearch = useDebouncedRef(() => searchQuery.value.trim(), debounceMs)
 
@@ -112,8 +132,9 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     statusFilter.value = normalizeStatus(query.status)
     modeFilter.value = firstQueryValue(query.mode)
     tagFilter.value = firstQueryValue(query.tag)
-    sortField.value = normalizeAgentSortField(query.sort)
-    sortOrder.value = normalizeSortOrder(query.order)
+    const sort = readSort(query)
+    sortField.value = sort.field
+    sortOrder.value = sort.order
     const search = firstQueryValue(query.search)
     if (searchQuery.value.trim() !== search.trim()) {
       searchQuery.value = search
@@ -126,6 +147,7 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
   watch([statusFilter, modeFilter, tagFilter, sortField, sortOrder, searchQuery, view, page], () => {
     if (route.path !== listPath) return
     const query = { ...route.query }
+    const urlSort = readSort(query)
     const entries = {
       status: statusFilter.value,
       mode: modeFilter.value,
@@ -135,8 +157,8 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     }
     if (Object.entries(entries).every(([key, value]) => firstQueryValue(query[key]) === value)
       && firstQueryValue(query.view) === view.value
-      && normalizeAgentSortField(query.sort) === sortField.value
-      && normalizeSortOrder(query.order) === sortOrder.value) return
+      && urlSort.field === sortField.value
+      && urlSort.order === sortOrder.value) return
     for (const [key, value] of Object.entries(entries)) {
       if (value) query[key] = value
       else delete query[key]

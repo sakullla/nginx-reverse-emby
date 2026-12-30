@@ -361,21 +361,21 @@ const manualHint = computed(() => {
   padding: var(--space-3);
   align-items: flex-start;
   gap: var(--space-3);
-  background: #111c34;
-  border: 1px solid #23324e;
+  background: #1d1d1c;
+  border: 1px solid #3a3a37;
   border-radius: var(--radius-lg);
 }
 .upgrade-guide__command :deep(.copy-field__value) {
-  color: #e1eaff;
+  color: #f0f0ed;
   white-space: pre-wrap;
   line-height: 1.6;
-  scrollbar-color: #506584 transparent;
+  scrollbar-color: #6b6b66 transparent;
 }
-.upgrade-guide__command :deep(.copy-field__button) { color: #122454; background: #f2f6ff; }
-.upgrade-guide__command :deep(.copy-field__button:hover:not(:disabled)) { color: #122454; background: #d6e5ff; }
-.upgrade-guide__command :deep(.copy-field__button[data-state="copied"]) { background: #baf4df; color: #074b32; }
-.upgrade-guide__command :deep(.copy-field__hint) { color: #ffcf98; }
-.upgrade-guide__command :deep(:focus-visible) { outline: 2px solid #98caff; outline-offset: 2px; }
+.upgrade-guide__command :deep(.copy-field__button) { color: #1c1c1a; background: #ededea; }
+.upgrade-guide__command :deep(.copy-field__button:hover:not(:disabled)) { color: #1c1c1a; background: #ffffff; }
+.upgrade-guide__command :deep(.copy-field__button[data-state="copied"]) { background: #c9ecd6; color: #0f4a2d; }
+.upgrade-guide__command :deep(.copy-field__hint) { color: #eeb45c; }
+.upgrade-guide__command :deep(:focus-visible) { outline: 2px solid #f0f0ed; outline-offset: 2px; }
 
 @container guide (width < 28rem) {
   .upgrade-guide__node { padding: var(--space-2); gap: var(--space-2); }

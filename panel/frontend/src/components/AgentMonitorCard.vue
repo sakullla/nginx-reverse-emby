@@ -2,7 +2,7 @@
   <article
     class="agent-monitor-card"
     :class="[
-      `agent-monitor-card--${statusTone}`,
+      `agent-monitor-card--${nodeStatusTone(status)}`,
       { 'is-selected': selectable && selected },
     ]"
   >
@@ -59,7 +59,7 @@
       </div>
     </div>
 
-    <div class="agent-monitor-card__metrics" :class="{ 'agent-monitor-card__metrics--empty': showOfflinePanel }">
+    <div class="agent-monitor-card__metrics">
       <AgentMetricTile
         data-testid="monitor-card-cpu"
         :label="t('agents.table.cpuShort')"
@@ -96,6 +96,7 @@
     </div>
 
     <footer v-if="showFooter || needsUpgrade" class="agent-monitor-card__footer" data-testid="monitor-card-footer">
+      <p v-if="syncReason" class="agent-monitor-card__reason" :title="agent.last_apply_message" data-testid="monitor-card-sync-reason">{{ syncReason }}</p>
       <component
         :is="actionsEnabled ? 'button' : 'p'"
         v-if="needsUpgrade"
@@ -189,7 +190,8 @@ import AgentRowActions from './agent/AgentRowActions.vue'
 import AgentNetworkTrend from './agent/AgentNetworkTrend.vue'
 import CopyField from './base/CopyField.vue'
 import AgentStatusBadge from './AgentStatusBadge.vue'
-import { canDeleteAgent, getAgentStatus, getAgentEndpointDisplay, timeAgoLong } from '../utils/agentHelpers.js'
+import { canDeleteAgent, getAgentStatus, getAgentEndpointDisplay, syncFailureReason, timeAgoLong } from '../utils/agentHelpers.js'
+import { nodeStatusTone } from '../utils/statusSemantics.js'
 import { barTone, bytesPair, cpuUsage, rate } from '../utils/agentMetrics.js'
 import { agentPlatform, agentTrafficInfo, agentVersionLabel } from './agent/agentPresentation.js'
 import {
@@ -233,12 +235,7 @@ const metrics = computed(() => props.agent.monitor?.metrics || props.agent.metri
 const network = computed(() => metrics.value.network || null)
 const status = computed(() => getAgentStatus(props.agent))
 const isOffline = computed(() => status.value === 'offline')
-const statusTone = computed(() => {
-  if (status.value === 'online') return 'success'
-  if (status.value === 'offline' || status.value === 'failed') return 'danger'
-  if (status.value === 'pending') return 'warning'
-  return 'neutral'
-})
+const syncReason = computed(() => (status.value === 'failed' ? syncFailureReason(props.agent) : ''))
 
 function hasValue(value) {
   return value !== null && value !== undefined && value !== ''
@@ -289,6 +286,7 @@ const trafficInfo = computed(() => props.showTraffic ? agentTrafficInfo(props.tr
 
 const showFooter = computed(() => Boolean(
   showOfflinePanel.value
+  || syncReason.value
   || hasNetworkRates.value
   || hasServicesData.value
   || trafficInfo.value
@@ -328,6 +326,9 @@ const showFooter = computed(() => Boolean(
 
 .agent-monitor-card--danger {
   border-color: color-mix(in srgb, var(--color-danger-border) 85%, var(--color-border-default));
+}
+.agent-monitor-card--warning {
+  border-color: color-mix(in srgb, var(--color-warning-border) 85%, var(--color-border-default));
 }
 
 .agent-monitor-card:has(:focus-visible),
@@ -494,8 +495,14 @@ button.agent-monitor-card__upgrade .i-ph-caret-right { margin-left: auto; flex-s
   min-width: 0;
 }
 
-.agent-monitor-card__metrics--empty {
-  opacity: 0.72;
+.agent-monitor-card__reason {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-monitor-card__footer {
@@ -639,15 +646,15 @@ button.agent-monitor-card__upgrade .i-ph-caret-right { margin-left: auto; flex-s
 }
 
 .agent-monitor-card__quota-fill--success {
-  background: var(--color-primary);
+  background: var(--color-meter);
 }
 
 .agent-monitor-card__quota-fill--warning {
-  background: var(--color-warning-solid);
+  background: var(--color-meter-warning);
 }
 
 .agent-monitor-card__quota-fill--danger {
-  background: var(--color-danger-solid);
+  background: var(--color-meter-danger);
 }
 
 @media (max-width: 640px), (pointer: coarse) {

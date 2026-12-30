@@ -11,6 +11,15 @@
     @remove-chip="removeChip"
     @clear-all="clearAll"
   >
+    <template #after-segments>
+      <AgentStatusFilters
+        class="agent-filter-bar__status"
+        :model-value="statusFilter"
+        :counts="counts"
+        @update:model-value="emit('update:statusFilter', $event)"
+      />
+    </template>
+
     <template #filters>
       <div
         v-for="field in filterFields"
@@ -54,7 +63,7 @@
         :items="moreItems"
         @toggle-bulk="emit('toggle-bulk')"
         @update:view="emit('update:view', $event)"
-        @update:sort="emit('update:sortField', $event)"
+        @update:sort="setSort"
         @update:sort-order="emit('update:sortOrder', $event)"
         @select="onMoreSelect"
       />
@@ -66,20 +75,22 @@
 import { computed } from 'vue'
 import ListMoreMenu from './common/ListMoreMenu.vue'
 import ViewToggle from './common/ViewToggle.vue'
+import AgentStatusFilters from './agent/AgentStatusFilters.vue'
+import { DEFAULT_AGENT_SORT, defaultAgentSortOrder } from '../hooks/useAgentFilters'
 import { useI18n } from '../i18n/index.js'
 import FilterToolbar from './base/FilterToolbar.vue'
 
-// Nodes list filters on the shared FilterToolbar: the search box stays
-// visible; status, mode and tag live in the Filters popover (bottom drawer on
-// phones). The layout switch also remains available in More. Active filters
-// and a non-default sort show as removable chips. The owner (useAgentFilters)
-// keeps the state and the URL query.
-const DEFAULT_SORT = { field: 'last_seen_at', order: 'desc' }
+// Nodes list filters on the shared FilterToolbar: the search box and the
+// status counts, which are the status filter, stay visible; mode and tag live
+// in the Filters popover (bottom drawer on phones). The layout switch also
+// remains available in More. Mode, tag and a non-default sort show as
+// removable chips. The owner (useAgentFilters) keeps the state and the URL query.
 
 const props = defineProps({
   view: { type: String, required: true },
   searchQuery: { type: String, default: '' },
   statusFilter: { type: String, required: true },
+  counts: { type: Object, default: () => ({}) },
   modeFilter: { type: String, required: true },
   tagFilter: { type: String, required: true },
   sortField: { type: String, required: true },
@@ -98,20 +109,12 @@ const emit = defineEmits([
 const { t } = useI18n()
 
 const sortOptions = computed(() => [
+  { value: 'status', label: t('agents.filter.sortStatus') },
   { value: 'last_seen_at', label: t('agents.filter.sortLastSeen') },
   { value: 'name', label: t('agents.filter.sortName') },
   { value: 'services_count', label: t('agents.filter.sortServicesTotal') },
   { value: 'web_services_count', label: t('agents.filter.sortWebServices') },
   { value: 'port_services_count', label: t('agents.filter.sortPortServices') },
-])
-
-const statusOptions = computed(() => [
-  { value: '', label: t('agents.filter.all') },
-  { value: 'online', label: t('agents.status.synced') },
-  { value: 'offline', label: t('agents.status.offline') },
-  { value: 'failed', label: t('agents.status.failed') },
-  { value: 'pending', label: t('agents.status.pending') },
-  { value: 'upgrade', label: t('agents.status.needsUpgrade') },
 ])
 
 const modeOptions = computed(() => [
@@ -123,7 +126,6 @@ const modeOptions = computed(() => [
 
 const filterFields = computed(() => {
   const fields = [
-    { key: 'status', label: t('agents.filter.statusLabel'), value: props.statusFilter, event: 'update:statusFilter', options: statusOptions.value },
     { key: 'mode', label: t('agents.filter.modeLabel'), value: props.modeFilter, event: 'update:modeFilter', options: modeOptions.value },
   ]
   // Keep a stale tag filter removable even when no agent carries it anymore.
@@ -149,7 +151,7 @@ const filterChips = computed(() => filterFields.value
   }))
 
 const sortChip = computed(() => {
-  if (props.sortField === DEFAULT_SORT.field && props.sortOrder === DEFAULT_SORT.order) return null
+  if (props.sortField === DEFAULT_AGENT_SORT.field && props.sortOrder === DEFAULT_AGENT_SORT.order) return null
   const field = sortOptions.value.find((item) => item.value === props.sortField)?.label || props.sortField
   const order = t(props.sortOrder === 'asc' ? 'ui.listMore.ascending' : 'ui.listMore.descending')
   return { key: 'sort', label: `${t('agents.filter.sortLabel')}: ${field} · ${order}` }
@@ -167,9 +169,14 @@ function onMoreSelect(id) {
   if (id === 'refresh') emit('refresh')
 }
 
+function setSort(field) {
+  emit('update:sortField', field)
+  emit('update:sortOrder', defaultAgentSortOrder(field))
+}
+
 function resetSort() {
-  emit('update:sortField', DEFAULT_SORT.field)
-  emit('update:sortOrder', DEFAULT_SORT.order)
+  emit('update:sortField', DEFAULT_AGENT_SORT.field)
+  emit('update:sortOrder', DEFAULT_AGENT_SORT.order)
 }
 
 function clearAll() {
@@ -178,7 +185,6 @@ function clearAll() {
 }
 
 const CHIP_EVENTS = {
-  status: 'update:statusFilter',
   mode: 'update:modeFilter',
   tag: 'update:tagFilter',
 }
@@ -192,7 +198,7 @@ function removeChip(key) {
 
 <style scoped>
 .agent-filter-bar :deep(.filter-toolbar__bar) { flex-wrap: nowrap; }
-.agent-filter-bar :deep(.filter-toolbar__search) { max-width: 32rem; }
+.agent-filter-bar :deep(.filter-toolbar__search) { flex: 1 1 10rem; max-width: 32rem; }
 
 .agent-filter-bar__field {
   display: grid;
@@ -246,7 +252,14 @@ function removeChip(key) {
   .agent-filter-bar__option { min-height: 2.5rem; }
 }
 
-@media (max-width: 640px) {
+/* Beside the sidebar the status filter needs its own line. */
+@media (max-width: 1319px) {
+  .agent-filter-bar :deep(.filter-toolbar__bar) { flex-wrap: wrap; row-gap: var(--space-2); }
   .agent-filter-bar :deep(.filter-toolbar__search) { max-width: none; }
+  .agent-filter-bar__status { order: 1; }
+}
+
+@media (max-width: 640px) {
+  .agent-filter-bar__status { flex: 1 0 100%; }
 }
 </style>

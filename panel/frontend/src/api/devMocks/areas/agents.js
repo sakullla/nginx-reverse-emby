@@ -53,6 +53,8 @@ const AGENT_SORTS = {
   name: (a, b) => String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase()),
   id: (a, b) => a.id.localeCompare(b.id),
   status: (a, b) => mockAgentListStatus(a).localeCompare(mockAgentListStatus(b)),
+  web_services_count: (a, b) => (a.services_count?.web || 0) - (b.services_count?.web || 0),
+  port_services_count: (a, b) => (a.services_count?.port || 0) - (b.services_count?.port || 0),
   services_count: (a, b) => ((a.services_count?.web || 0) + (a.services_count?.port || 0)) - ((b.services_count?.web || 0) + (b.services_count?.port || 0)),
   last_seen_at: (a, b) => (a.is_local ? Infinity : Date.parse(a.last_seen_at || '') || 0) - (b.is_local ? Infinity : Date.parse(b.last_seen_at || '') || 0)
 }

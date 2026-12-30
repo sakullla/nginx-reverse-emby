@@ -47,8 +47,8 @@
     </BaseCallout>
 
     <BaseCallout
-      v-if="syncStatusTone === 'danger' && activeTab !== 'system'"
-      tone="danger"
+      v-if="syncStatusTone === 'warning' && activeTab !== 'system'"
+      tone="warning"
       compact
       inline-actions
       data-testid="detail-sync-failed"
@@ -263,9 +263,11 @@ const syncState = computed(() => agentSyncState(agent.value))
 const syncStatusTone = computed(() => {
   const status = syncState.value
   if (status === 'success') return 'success'
-  if (status === 'failed' || status === 'error') return 'danger'
-  if (status === 'pending') return 'warning'
-  return 'primary'
+  // The node keeps serving its previous configuration, so a failed sync is a
+  // warning (utils/statusSemantics), not an outage.
+  if (status === 'failed' || status === 'error') return 'warning'
+  if (status === 'pending') return 'info'
+  return 'neutral'
 })
 const syncStatusLabel = computed(() => {
   const status = syncState.value

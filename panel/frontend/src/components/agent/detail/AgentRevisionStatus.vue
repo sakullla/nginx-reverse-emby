@@ -33,8 +33,8 @@ function revision(value) {
 const current = computed(() => revision(props.agent.current_revision))
 const desired = computed(() => revision(props.agent.desired_revision))
 const icon = computed(() => ({
-  danger: 'i-ph-warning-circle-fill',
-  warning: 'i-ph-clock-countdown',
+  warning: 'i-ph-warning-fill',
+  info: 'i-ph-clock-countdown',
   success: 'i-ph-check-circle-fill'
 })[props.tone] || 'i-ph-arrow-right')
 </script>
@@ -52,9 +52,9 @@ const icon = computed(() => ({
 }
 .node-revision > span { min-width: 0; overflow-wrap: anywhere; }
 .node-revision > span:last-child { text-align: end; }
-.node-revision[data-tone="success"] { --revision-color: var(--color-success-text); }
-.node-revision[data-tone="warning"] { --revision-color: var(--color-warning-text); }
-.node-revision[data-tone="danger"] { --revision-color: var(--color-danger-text); }
+.node-revision[data-tone="success"] { --revision-color: var(--color-success-mark); }
+.node-revision[data-tone="warning"] { --revision-color: var(--color-warning-mark); }
+.node-revision[data-tone="info"] { --revision-color: var(--color-info-mark); }
 .node-revision strong {
   margin-inline-start: 2px;
   font: var(--font-semibold) var(--text-sm) var(--font-mono);

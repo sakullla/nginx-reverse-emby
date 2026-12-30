@@ -34,7 +34,7 @@
       :title="compactTooltip"
     >
       <span class="agent-metric-tile__meter-label" data-testid="agent-metric-tile-label">{{ label }}</span>
-      <span class="agent-metric-tile__meter-track" aria-hidden="true">
+      <span v-if="hasPercent" class="agent-metric-tile__meter-track" aria-hidden="true">
         <span
           class="agent-metric-tile__meter-fill"
           :class="`agent-metric-tile__meter-fill--${effectiveTone}`"
@@ -44,13 +44,13 @@
       </span>
       <span
         class="agent-metric-tile__meter-percent"
-        :class="`agent-metric-tile__meter-percent--${effectiveTone}`"
+        :class="[`agent-metric-tile__meter-percent--${effectiveTone}`, { 'agent-metric-tile__meter-percent--wide': !hasPercent }]"
         data-testid="agent-metric-tile-percent"
       >
         {{ compactPercentLabel }}
       </span>
       <span
-        v-if="hasDisplayValue"
+        v-if="hasPercent && hasDisplayValue"
         :class="details && !formattedDisplayValue.endsWith('%') ? 'agent-metric-tile__amount' : 'visually-hidden'"
         data-testid="agent-metric-tile-value"
       >
@@ -61,7 +61,7 @@
     <BaseMetricBar
       v-else
       :label="label"
-      :value="hasPercent && String(displayValue).endsWith('%') ? null : displayValue"
+      :value="barValue"
       :unit="unit"
       :percent="percent"
       :tone="baseBarTone"
@@ -109,11 +109,6 @@ const effectiveDisplayMode = computed(() => (hasNetwork.value ? 'network' : 'bar
 const networkDownValue = computed(() => (props.networkDown == null ? '--' : props.networkDown))
 const networkUpValue = computed(() => (props.networkUp == null ? '--' : props.networkUp))
 
-const displayValue = computed(() => {
-  if (props.value == null) return '—'
-  return props.value
-})
-
 const hasDisplayValue = computed(() => (
   props.value != null && props.value !== '' && props.value !== '—' && props.value !== '--'
 ))
@@ -122,6 +117,13 @@ const formattedDisplayValue = computed(() => {
   if (props.value == null) return '--'
   const suffix = props.unit ? ` ${props.unit}` : ''
   return `${props.value}${suffix}`
+})
+
+// Without a percentage there is no bar: show the reading itself, or say that
+// there is none. A real 0 keeps its bar and "0%".
+const barValue = computed(() => {
+  if (!hasDisplayValue.value) return hasPercent.value ? null : t('agents.table.noData')
+  return hasPercent.value && String(props.value).endsWith('%') ? null : props.value
 })
 
 const compactTooltip = computed(() => {
@@ -137,7 +139,7 @@ const safeMetricKind = computed(() =>
   ['cpu', 'memory', 'disk'].includes(props.metricKind) ? props.metricKind : ''
 )
 
-const hasPercent = computed(() => props.percent != null && Number.isFinite(Number(props.percent)))
+const hasPercent = computed(() => props.percent != null && props.percent !== '' && Number.isFinite(Number(props.percent)))
 
 const clampedPercent = computed(() => {
   if (!hasPercent.value) return 0
@@ -156,7 +158,7 @@ const baseBarTone = computed(() => {
 })
 
 const compactPercentLabel = computed(() => {
-  if (!hasPercent.value) return '--'
+  if (!hasPercent.value) return hasDisplayValue.value ? formattedDisplayValue.value : t('agents.table.noData')
   return `${Math.round(clampedPercent.value)}%`
 })
 </script>
@@ -249,19 +251,15 @@ const compactPercentLabel = computed(() => {
 
 .agent-metric-tile__meter-fill--primary,
 .agent-metric-tile__meter-fill--success {
-  background: var(--color-primary);
+  background: var(--color-meter);
 }
 
 .agent-metric-tile__meter-fill--warning {
-  background: var(--color-warning-solid);
+  background: var(--color-meter-warning);
 }
 
 .agent-metric-tile__meter-fill--danger {
-  background: var(--color-danger-solid);
-}
-
-.agent-metric-tile__meter-fill--neutral {
-  background: transparent;
+  background: var(--color-meter-danger);
 }
 
 .agent-metric-tile__meter-percent {
@@ -274,6 +272,10 @@ const compactPercentLabel = computed(() => {
   white-space: nowrap;
 }
 
+.agent-metric-tile__meter-percent--wide {
+  grid-column: 2 / -1;
+}
+
 .agent-metric-tile__meter-percent--warning {
   color: var(--color-warning-text);
 }
@@ -283,6 +285,7 @@ const compactPercentLabel = computed(() => {
 }
 
 .agent-metric-tile__meter-percent--neutral {
+  font-family: var(--font-sans);
   color: var(--color-text-muted);
   font-weight: var(--font-medium);
 }

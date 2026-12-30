@@ -61,8 +61,22 @@ describe('useAgentFilters (server-side list inputs)', () => {
   it('maps legacy and unknown sort keys onto supported server fields', () => {
     expect(normalizeAgentSortField('http_rules_count')).toBe('web_services_count')
     expect(normalizeAgentSortField('l4_rules_count')).toBe('port_services_count')
-    expect(normalizeAgentSortField('bogus')).toBe('last_seen_at')
+    expect(normalizeAgentSortField('bogus')).toBe('status')
     expect(agentSortParam('last_seen_at', 'desc')).toBe('-last_seen_at')
+  })
+
+  it('sorts by status by default and keeps every sort named in a link', () => {
+    const sortOf = (query) => {
+      routerState.route.query = query
+      return useAgentFilters().sortParam.value
+    }
+    expect(sortOf({})).toBe('status')
+    expect(sortOf({ status: 'offline', order: 'desc' })).toBe('status')
+    expect(sortOf({ sort: 'last_seen_at', order: 'desc' })).toBe('-last_seen_at')
+    expect(sortOf({ sort: 'last_seen_at' })).toBe('-last_seen_at')
+    expect(sortOf({ sort: 'name' })).toBe('-name')
+    expect(sortOf({ sort: 'l4_rules_count', order: 'asc' })).toBe('port_services_count')
+    expect(sortOf({ sort: 'status', order: 'desc' })).toBe('-status')
   })
 
   it('preserves page and unrelated query keys on layout changes and resets only when search settles', async () => {

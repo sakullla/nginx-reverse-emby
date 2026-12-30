@@ -321,12 +321,10 @@ function managedLink(path, id) {
 
 .agent-related :deep(.section-block__header) { align-items: center; }
 .agent-related__row :deep(.resource-row__leading) {
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
   font-size: 1.125rem;
 }
-#detail-related-certificates :deep(.resource-row__leading) { color: var(--color-success-text); background: var(--color-success-soft); }
-#detail-related-listeners :deep(.resource-row__leading) { color: var(--color-info); background: var(--color-info-subtle); }
 .agent-related__row :deep(.resource-row__title) { white-space: normal; overflow-wrap: anywhere; }
 .agent-related__row :deep(.resource-row__title-line) { flex-wrap: wrap; row-gap: 2px; }
 .agent-related__row :deep(.resource-row__badges) {
@@ -343,8 +341,7 @@ function managedLink(path, id) {
 }
 .agent-related__row :deep(.resource-row__meta) { max-width: 22%; font-size: var(--text-xs); }
 .agent-related__row :deep(.resource-row__status) { min-width: 5.5rem; max-width: 30%; }
-.agent-related__role.is-warning { color: var(--color-warning-text); }
-.agent-related__role.is-danger { color: var(--color-danger-text); }
+.agent-related__role.is-info { color: var(--color-info-text); }
 .agent-related__mono,
 .agent-related__tags {
   min-width: 0;

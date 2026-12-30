@@ -63,19 +63,19 @@ export function serviceNodeRoles(service, agentId, t) {
   }
   const result = []
   if (roles.has('entry')) {
-    result.push({ key: 'entry', label: t('agents.detail.services.roleEntry'), tone: 'primary' })
+    result.push({ key: 'entry', label: t('agents.detail.services.roleEntry'), tone: 'neutral' })
   }
   if (roles.has('service')) {
-    result.push({ key: 'service', label: t('agents.detail.services.roleService'), tone: 'success' })
+    result.push({ key: 'service', label: t('agents.detail.services.roleService'), tone: 'neutral' })
   }
   if (roles.has('relay')) {
     result.push({ key: 'relay', label: t('agents.detail.services.roleRelay'), tone: 'neutral' })
   }
   if (roles.has('retiring')) {
-    result.push({ key: 'retiring', label: t('agents.detail.services.roleRetiring'), tone: 'warning' })
+    result.push({ key: 'retiring', label: t('agents.detail.services.roleRetiring'), tone: 'info' })
   }
   if (roles.has('deleting') && serviceStatus(service) !== 'deleting') {
-    result.push({ key: 'deleting', label: t('agents.detail.services.roleDeleting'), tone: 'danger' })
+    result.push({ key: 'deleting', label: t('agents.detail.services.roleDeleting'), tone: 'info' })
   }
   return result
 }
@@ -117,8 +117,8 @@ export function certificateSecondary(cert, t, locale) {
 
 const CERT_STATUS_TONES = {
   active: 'success',
-  pending: 'warning',
-  issuing: 'primary',
+  pending: 'info',
+  issuing: 'info',
   error: 'danger',
 }
 

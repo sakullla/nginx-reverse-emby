@@ -167,7 +167,7 @@ describe('AgentMonitorCard', () => {
 
     // Donut rings are eliminated in favor of compact horizontal bars.
     expect(wrapper.find('[data-testid="agent-metric-tile-metric-ring"]').exists()).toBe(false)
-    expect(wrapper.find('svg').exists()).toBe(false)
+    expect(wrapper.find('.agent-monitor-card__metrics svg').exists()).toBe(false)
 
     const expectations = [
       { key: 'cpu', percent: '18%', width: '18%', tone: 'primary', value: '1.4/8核' },
@@ -224,11 +224,27 @@ describe('AgentMonitorCard', () => {
       props: { label: 'CPU', metricKind: 'cpu', variant: 'compact', displayMode: 'bar', value: null, percent: null, tone: 'neutral' },
     })
     expect(neutral.get('[data-testid="agent-metric-tile-compact-bar"]').attributes('data-tone')).toBe('neutral')
-    expect(neutral.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('--')
-    expect(neutral.get('[data-testid="agent-metric-tile-fill"]').attributes('style')).toContain('width: 0%')
+    expect(neutral.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('无数据')
+    expect(neutral.find('[data-testid="agent-metric-tile-fill"]').exists()).toBe(false)
+
+    const zero = mount(AgentMetricTile, {
+      props: { label: 'CPU', variant: 'compact', value: '0.0%', percent: 0, tone: 'primary' },
+    })
+    expect(zero.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('0%')
+    expect(zero.get('[data-testid="agent-metric-tile-fill"]').attributes('style')).toContain('width: 0%')
   })
 
-  it('degrades offline nodes to empty horizontal tracks with -- and shows last-seen time in footer', () => {
+  it('says no data in the full-size tile when a single metric is missing', () => {
+    const missing = mount(AgentMetricTile, { props: { label: 'CPU', value: '—', percent: null } })
+    expect(missing.text()).toContain('无数据')
+    expect(missing.find('.base-metric-bar__track').exists()).toBe(false)
+    const zero = mount(AgentMetricTile, { props: { label: 'CPU', value: '0.0%', percent: 0, tone: 'primary' } })
+    expect(zero.text()).toContain('0%')
+    expect(zero.text()).not.toContain('无数据')
+    expect(zero.find('.base-metric-bar__track').exists()).toBe(true)
+  })
+
+  it('shows no data for offline nodes without empty tracks and shows last-seen time in footer', () => {
     const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000).toISOString()
     const wrapper = mount(AgentMonitorCard, {
       props: {
@@ -250,8 +266,8 @@ describe('AgentMonitorCard', () => {
     for (const key of ['cpu', 'memory', 'disk']) {
       const tile = wrapper.get(`[data-testid="monitor-card-${key}"]`)
       expect(tile.attributes('data-tone')).toBe('neutral')
-      expect(tile.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('--')
-      expect(tile.get('[data-testid="agent-metric-tile-fill"]').attributes('style')).toContain('width: 0%')
+      expect(tile.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('无数据')
+      expect(tile.find('[data-testid="agent-metric-tile-fill"]').exists()).toBe(false)
     }
 
     const panel = wrapper.get('[data-testid="monitor-card-offline"]')
@@ -266,12 +282,12 @@ describe('AgentMonitorCard', () => {
       {
         name: 'failed',
         agent: { id: 'a3', name: 'a3', status: 'online', last_apply_status: 'failed' },
-        tone: 'danger',
+        tone: 'warning',
       },
       {
         name: 'pending',
         agent: { id: 'a4', name: 'a4', status: 'online', desired_revision: 5, current_revision: 3 },
-        tone: 'warning',
+        tone: 'info',
       },
     ]
 
@@ -282,6 +298,15 @@ describe('AgentMonitorCard', () => {
     }
   })
 
+  it('shows why the last sync failed, with the whole message in the tooltip', () => {
+    const wrapper = mount(AgentMonitorCard, {
+      props: { agent: { id: 'a3', name: 'a3', status: 'online', last_apply_status: 'failed', last_apply_message: 'port 443 in use\ndetails', metrics: { cpu_usage_percent: 10 } } }
+    })
+    const reason = wrapper.get('[data-testid="monitor-card-sync-reason"]')
+    expect(reason.text()).toBe('port 443 in use')
+    expect(reason.attributes('title')).toContain('details')
+  })
+
   it('reports never-seen offline nodes instead of a placeholder time', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: { agent: { id: 'new', name: 'new', status: 'offline' } }
@@ -290,7 +315,7 @@ describe('AgentMonitorCard', () => {
     expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('从未上报')
   })
 
-  it('degrades online nodes without metrics to empty bars with -- and a no-metrics status line', () => {
+  it('shows no data for online nodes without metrics and a no-metrics status line', () => {
     const wrapper = mount(AgentMonitorCard, {
       props: {
         agent: {
@@ -307,7 +332,7 @@ describe('AgentMonitorCard', () => {
     expect(wrapper.get('[data-testid="monitor-card-offline-title"]').text()).toBe('暂无监控数据')
     expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('最后在线 5 分钟前')
     for (const key of ['cpu', 'memory', 'disk']) {
-      expect(wrapper.get(`[data-testid="monitor-card-${key}"] [data-testid="agent-metric-tile-percent"]`).text()).toBe('--')
+      expect(wrapper.get(`[data-testid="monitor-card-${key}"] [data-testid="agent-metric-tile-percent"]`).text()).toBe('无数据')
     }
   })
 

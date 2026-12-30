@@ -55,7 +55,7 @@ const props = defineProps({
   status: {
     type: String,
     default: null,
-    validator: (v) => v === null || ['success', 'warning', 'danger', 'neutral'].includes(v),
+    validator: (v) => v === null || ['success', 'warning', 'danger', 'info', 'neutral'].includes(v),
   },
   disabled: { type: Boolean, default: false },
   clickable: { type: Boolean, default: true },

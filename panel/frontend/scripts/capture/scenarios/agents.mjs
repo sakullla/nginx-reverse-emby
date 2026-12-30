@@ -27,13 +27,20 @@ function detailTargets(L) {
 // Opens the list Filters panel (popover on wide screens, bottom drawer on phones).
 async function openFilters(page) {
   await page.locator('[data-testid="filter-toolbar-trigger"]').first().click()
-  await page.locator('[data-field-key="status"]').filter({ visible: true }).first().waitFor({ timeout: 4000 })
+  await page.locator('[data-field-key="mode"]').filter({ visible: true }).first().waitFor({ timeout: 4000 })
+}
+
+// The status counts beside the search box are the status filter.
+async function chooseStatus(page, key) {
+  await page.locator(`[data-testid="agents-status-${key}"]`).click()
+  await page.locator(`[data-testid="agents-status-${key}"][aria-pressed="true"]`).waitFor({ timeout: 4000 })
+  await page.locator('[data-testid="agent-table"][aria-busy="false"]').waitFor({ timeout: 4000 })
 }
 
 async function closeFilters(page) {
   const done = page.locator('[data-testid="filter-toolbar-done"]').filter({ visible: true }).first()
   if (await done.isVisible().catch(() => false)) await done.click()
-  await page.locator('[data-field-key="status"]').filter({ visible: true }).first()
+  await page.locator('[data-field-key="mode"]').filter({ visible: true }).first()
     .waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
 }
 
@@ -61,12 +68,13 @@ export const steps = [
       await capture('agents-more')
       await closeListMore()
 
-      // Filters: status / mode / tag in the popover (drawer on phones).
+      // Filters: mode / tag in the popover (drawer on phones).
       await openFilters(page)
       await capture('agents-filter')
-      await page.locator('[data-field-key="status"] button[data-value="offline"]').filter({ visible: true }).first().click()
       await closeFilters(page)
-      await page.locator('[data-testid="filter-chip-status"]').waitFor({ timeout: 4000 })
+      await chooseStatus(page, 'failed')
+      await capture('agents-sync-failed')
+      await chooseStatus(page, 'offline')
       await capture('agents-offline')
 
       // Filtered empty state.
@@ -93,11 +101,14 @@ export const steps = [
       // Bulk selection with the floating action bar.
       await captureBulk('agents-bulk', '', '[data-testid="agent-table"] [data-testid="resource-row-select"]:enabled')
 
-      // Upgrade guide from the needs-upgrade notice.
+      // Upgrade guide from the needs-upgrade filter.
+      await chooseStatus(page, 'upgrade')
+      await capture('agents-upgrade')
       await page.locator('[data-testid="agents-upgrade-guide-btn"]').click()
       await page.locator('[data-testid="agent-upgrade-guide-body"]').waitFor({ timeout: 4000 })
       await capture('agents-upgrade-guide')
       await closeDialog()
+      await chooseStatus(page, 'all')
 
       // Join node: command, one-time token, the Windows tab and more options.
       await page.locator('[data-testid="agents-join-btn"]').click()

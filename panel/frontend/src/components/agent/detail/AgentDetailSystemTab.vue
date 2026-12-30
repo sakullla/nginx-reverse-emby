@@ -380,6 +380,7 @@ function levelTone(value) {
 .runtime-logs__count { color: var(--color-text-tertiary); font-size: var(--text-xs); }
 .agent-system__status { color: var(--color-text-secondary); font-size: var(--text-sm); font-weight: var(--font-medium); }
 .agent-system .is-danger { color: var(--color-danger-text); }
+.agent-system .is-info { color: var(--color-info-text); }
 .agent-system .is-warning { color: var(--color-warning-text); }
 
 .agent-system__message {

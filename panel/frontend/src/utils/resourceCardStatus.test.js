@@ -28,8 +28,12 @@ describe('resourceCardStatus', () => {
     expect(enabledStatusTone(false)).toBe('neutral')
   })
 
-  it('maps cert issuing to warning data-status while label stays 签发中', () => {
-    expect(certCardStatusTone({ enabled: true, status: 'issuing' })).toBe('warning')
+  it('treats waiting and running work as in progress and failures as danger', () => {
+    expect(certCardStatusTone({ enabled: true, status: 'issuing' })).toBe('info')
+    expect(certCardStatusTone({ enabled: true, status: 'pending' })).toBe('info')
+    expect(certCardStatusTone({ enabled: true, status: 'error' })).toBe('danger')
+    expect(syncStatusTone('pending')).toBe('info')
+    expect(syncStatusTone('failed')).toBe('danger')
     expect(certCardStatusLabel({ enabled: true, status: 'issuing' })).toBe('签发中')
   })
 
