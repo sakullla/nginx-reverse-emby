@@ -21,6 +21,9 @@ describe('StatusPill', () => {
     ['blocked', 'warning', false],
     ['failed', 'danger', false],
     ['offline', 'danger', false],
+    ['sync_failed', 'warning', false],
+    ['syncing', 'info', true],
+    ['constructor', 'neutral', false],
     ['disabled', 'neutral', false],
     ['custom-backend-state', 'neutral', false],
   ])('maps status %s to tone %s (pulse=%s)', (status, tone, pulsing) => {
@@ -29,8 +32,9 @@ describe('StatusPill', () => {
     expect(el.attributes('data-status')).toBe(status)
     expect(el.classes()).toContain(`status-pill--${tone}`)
     expect(el.classes().includes('status-pill--pulse')).toBe(pulsing)
-    if (status === 'custom-backend-state') {
-      expect(el.text()).toBe('custom-backend-state')
+    expect(el.get('.status-mark').attributes('data-tone')).toBe(tone)
+    if (['custom-backend-state', 'constructor'].includes(status)) {
+      expect(el.text()).toBe(status)
     }
   })
 
@@ -44,13 +48,10 @@ describe('StatusPill', () => {
     expect(el.get('.status-pill__label').text()).toBe('运行中')
   })
 
-  it('keeps healthy/neutral states crisp (dot + neutral text, no glow) and reserves tinted capsules for attention states', () => {
+  it('keeps healthy/neutral states quiet (mark + neutral text) and reserves tinted capsules for attention states', () => {
     const css = parse(statusPillSource).descriptor.styles.map((style) => style.content).join('\n')
-    const block = (tone) => css.match(new RegExp(`\\.status-pill--${tone} \\{[^}]*--dot-color[^}]*\\}`))[0]
+    const block = (tone) => css.match(new RegExp(`\\.status-pill--${tone} \\{[^}]*--pill-bg[^}]*\\}`))[0]
 
-    expect(css).not.toContain('--dot-glow')
-
-    expect(block('success')).toContain('--dot-color: var(--color-success-solid)')
     expect(block('success')).toContain('--pill-bg: transparent')
     expect(block('success')).toContain('--pill-border: transparent')
     expect(block('success')).toContain('color: var(--color-text-secondary)')

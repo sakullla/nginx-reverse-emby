@@ -98,25 +98,23 @@ export default {
     light: '浅色',
     dark: '深色',
     modeGroup: '外观模式',
-    accentGroup: '强调色',
+    accentGroup: '主题配色',
     presetGroup: '视觉主题',
     switchToDark: '切换为深色',
     switchToLight: '切换为浅色',
     accents: {
-      blue: '现代蔚蓝',
-      violet: '极光紫靛',
-      green: '翡翠森系',
-      orange: '琥珀暖光',
-      // Retired ids, still resolvable for older labels
-      indigo: '靛蓝',
-      sakura: '樱粉',
-      ocean: '海蓝'
+      blue: '靛蓝',
+      green: '青瓷',
+      violet: '梅子',
+      orange: '陶土',
+      graphite: '石墨'
     },
     accentDescriptions: {
-      blue: '钴蓝精密主强调，冷静克制',
-      violet: '紫靛精密主强调，锐利现代',
-      green: '翡翠青绿主强调，沉静清透',
-      orange: '琥珀暖橙主强调，清晰醒目'
+      blue: '冷灰底色配靛蓝',
+      green: '浅青底色配深青',
+      violet: '灰紫底色配梅子红',
+      orange: '暖灰底色配陶土红',
+      graphite: '中性灰底色，按钮为黑白'
     }
   },
   ui: {
@@ -195,13 +193,22 @@ export default {
       online: '在线',
       success: '成功',
       pending: '待生效',
+      syncing: '同步中',
+      issuing: '签发中',
+      running: '执行中',
+      switching: '切换中',
       deleting: '删除中',
       info: '提示',
       degraded: '部分生效',
       blocked: '需升级',
+      sync_failed: '同步失败',
+      needs_upgrade: '需升级',
+      expiring: '即将过期',
       warning: '注意',
       failed: '失败',
       offline: '离线',
+      expired: '已过期',
+      traffic_blocked: '流量已阻断',
       danger: '异常',
       disabled: '已停用',
       unknown: '未知',
@@ -258,14 +265,16 @@ export default {
     }
   },
   designSystem: {
-    intro: '精密网络仪器控制台体系（Design System v8）：校准浅/深中性基底与 1px 发丝线，去除粉彩洗色与极光光晕；4 套精调强调色聚焦主操作、激活指示、焦点环与 7 色图表色板，克制等宽协议标签与高对比异常胶囊分工清晰。',
+    intro: '五套主题的令牌与组件。每套主题都有完整的浅色与深色色板；状态同时用颜色、形状和文字表示，协议与普通元数据为中性色。',
     nestedBody: '嵌套的分区不画边框、阴影和底色，只用一条细分隔线与上方内容隔开。',
     toneBorder: '描边',
+    toneMark: '形状',
     swatchGroups: {
       backgrounds: '底色与表面',
       borders: '分隔线',
       text: '文字',
-      accent: '主题与实色强调',
+      sidebar: '侧栏',
+      accent: '主色与按钮',
       charts: '图表色板',
       protocols: '协议微标签'
     },
@@ -279,7 +288,7 @@ export default {
       quota: '周期流量配额'
     },
     title: '设计系统样张',
-    description: 'Design System v8 精密网络仪器令牌与组件。切换外观模式与 4 套精调强调色预设，核验中性表面层次、克制语义与对比度。',
+    description: '切换外观模式与五套主题，核对层次、状态和对比度。',
     themeNow: '当前外观：{theme}',
     sections: {
       tokens: '色彩与字体',
@@ -291,7 +300,10 @@ export default {
     },
     swatches: {
       sidebar: '侧栏',
-      atmosphere: '氛围底色',
+      sidebarHover: '侧栏悬停',
+      sidebarActive: '侧栏当前项',
+      sidebarText: '侧栏文字',
+      borderControl: '控件边界',
       raised: '浮层表面',
       sunken: '凹陷',
       hover: '悬停',

@@ -5,16 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="application-name" content="Nginx Reverse Emby Panel">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f5f7fc" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0c101a" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f2f4f8">
   <title>NRE</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" href="/favicon.ico" sizes="any">
-  <style>:where(html[data-theme="light"]){background:#f5f7fc}:where(html[data-theme="dark"]){background:#0c101a}</style>
+  <!-- --boot-canvas is set below; styles/index.css takes over once it loads. -->
+  <style>:where(html){background:var(--boot-canvas)}</style>
   <script>
   // Prevent theme flash: resolve the stored preference before first paint.
   (function() {
-    // Keep in sync with src/context/ThemeContext.js (mode + accent, retired ids mapped).
+    // Mirrors src/context/ThemeContext.js and the canvas colours of src/styles/themes.css;
+    // ThemeContext.test.mjs runs this script against both.
+    var canvas = {
+      'blue': ['#f2f4f8', '#0f121a'],
+      'green': ['#eff4f3', '#0b1416'],
+      'violet': ['#f6f4f5', '#131014'],
+      'orange': ['#f6f4f2', '#13100e'],
+      'graphite': ['#f4f4f3', '#121211']
+    };
     var legacy = {
       'business': ['light', 'blue'], 'business-dark': ['dark', 'blue'],
       'fresh-green': ['light', 'green'], 'sakura-day': ['light', 'orange'],
@@ -22,19 +30,23 @@
       'sakura': ['light', 'orange'], 'cyberpunk': ['light', 'orange'], 'midnight': ['dark', 'orange']
     };
     var legacyAccents = { 'indigo': 'blue', 'ocean': 'blue', 'sakura': 'orange' };
-    var accents = ['blue', 'violet', 'green', 'orange'];
+    function has(map, key) { return Object.prototype.hasOwnProperty.call(map, key); }
     var saved = null, accent = null;
     try { saved = localStorage.getItem('theme'); accent = localStorage.getItem('theme_accent'); } catch (e) {}
     var mode = saved;
-    if (legacy[saved]) { mode = legacy[saved][0]; accent = legacy[saved][1]; }
+    if (has(legacy, saved)) { mode = legacy[saved][0]; accent = legacy[saved][1]; }
     if (mode !== 'light' && mode !== 'dark') {
       // "system" or no preference: follow the OS colour scheme.
       mode = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
-    if (legacyAccents[accent]) accent = legacyAccents[accent];
-    if (accents.indexOf(accent) === -1) accent = 'blue';
-    document.documentElement.setAttribute('data-theme', mode);
-    document.documentElement.setAttribute('data-accent', accent);
+    if (has(legacyAccents, accent)) accent = legacyAccents[accent];
+    if (!has(canvas, accent)) accent = 'blue';
+    var color = canvas[accent][mode === 'dark' ? 1 : 0];
+    var root = document.documentElement;
+    root.setAttribute('data-theme', mode);
+    root.setAttribute('data-accent', accent);
+    root.style.setProperty('--boot-canvas', color);
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', color);
   })();
   </script>
 </head>

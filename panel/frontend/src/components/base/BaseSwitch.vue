@@ -78,7 +78,7 @@ function toggle() {
   border: 1px solid transparent;
   box-sizing: border-box;
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-text-muted) 50%, var(--color-bg-surface));
+  background: var(--color-switch-off);
   cursor: pointer;
   touch-action: manipulation;
   transition: background var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
@@ -103,14 +103,12 @@ function toggle() {
   width: calc(var(--switch-h) - 2 * var(--switch-pad) - 2px);
   height: calc(var(--switch-h) - 2 * var(--switch-pad) - 2px);
   border-radius: var(--radius-full);
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  background: var(--color-switch-thumb);
   transition: transform var(--duration-normal) var(--ease-default);
 }
 
 .base-switch__control[aria-checked='true'] {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
+  background: var(--color-switch-on);
 }
 
 .base-switch__control[aria-checked='true'] .base-switch__thumb {

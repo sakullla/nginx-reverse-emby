@@ -9,13 +9,17 @@
       mono ? 'base-badge--mono' : null,
     ]"
   >
-    <i v-if="dot" class="base-badge__dot" aria-hidden="true" />
+    <StatusMark v-if="dot && isStatusTone" class="base-badge__dot" :tone="tone" />
+    <i v-else-if="dot" class="base-badge__dot base-badge__dot--plain" aria-hidden="true" />
     <slot />
   </span>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import StatusMark from './StatusMark.vue'
+
+const STATUS_TONES = ['success', 'warning', 'danger', 'info', 'neutral']
 
 const PROTOCOL_TONES = new Set([
   'https',
@@ -68,6 +72,9 @@ const props = defineProps({
   dot: { type: Boolean, default: false },
 })
 
+// Status tones draw the shared status shape; accent and protocol badges a plain dot.
+const isStatusTone = computed(() => STATUS_TONES.includes(props.tone))
+
 const resolvedShape = computed(() => {
   if (props.shape) return props.shape
   return PROTOCOL_TONES.has(props.tone) ? 'square' : 'pill'
@@ -92,6 +99,10 @@ const resolvedShape = computed(() => {
 }
 
 .base-badge__dot {
+  --status-mark-size: 0.625rem;
+}
+
+.base-badge__dot--plain {
   display: inline-block;
   width: 6px;
   height: 6px;

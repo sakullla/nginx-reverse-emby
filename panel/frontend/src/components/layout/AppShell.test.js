@@ -274,7 +274,7 @@ describe('AuthShell unified dot-matrix facade, tools stacking and theme selector
 
       const menu = tools.get('.theme-menu')
       expect(menu.findAll('[data-theme-option]').map((el) => el.attributes('data-theme-option'))).toEqual(['system', 'light', 'dark'])
-      expect(menu.findAll('[data-accent-option]').map((el) => el.attributes('data-accent-option'))).toEqual(['blue', 'violet', 'green', 'orange'])
+      expect(menu.findAll('[data-accent-option]').map((el) => el.attributes('data-accent-option'))).toEqual(['blue', 'green', 'violet', 'orange', 'graphite'])
 
       await menu.get('[data-theme-option="dark"]').trigger('click')
       await nextTick()

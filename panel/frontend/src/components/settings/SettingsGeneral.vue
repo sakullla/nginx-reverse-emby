@@ -203,7 +203,7 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
 }
 
 .preference-studio { display: grid; gap: var(--space-3); min-width: 0; }
-.theme-accents { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.theme-accents { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .theme-accent {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -229,16 +229,23 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
 .settings-general .settings-general__hint { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); }
 .settings-general__hint > span { font-size: 1rem; flex-shrink: 0; }
 
-@container preferences (max-width: 41rem) {
-  .theme-accents { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* All five themes stay on one row; the swatch moves above the name first. */
+@container preferences (max-width: 44rem) {
+  .theme-accents { gap: var(--space-1-5); }
+  .theme-accent {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: var(--space-1-5);
+    padding: var(--space-2) var(--space-1);
+    text-align: center;
+  }
 }
 
 @container preferences (max-width: 30rem) {
   .theme-option { gap: var(--space-1); padding: var(--space-1-5); }
   .theme-option__footer { padding: 0; font-size: var(--text-xs); }
   .theme-option__check { width: 1rem; height: 1rem; }
-  .theme-accent { min-height: 2.875rem; padding: var(--space-2); }
-  .theme-accent__swatch { width: 1.375rem; height: 1.375rem; }
+  .theme-accent { font-size: var(--text-xs); }
   .preference-row { align-items: stretch; flex-direction: column; gap: var(--space-2); padding-top: var(--space-4); }
   .preference-row :deep(.base-segmented__item) { flex: 1 1 0; }
   .settings-general :deep(.section-block__body) { gap: var(--space-4); }
@@ -250,6 +257,6 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   .theme-option { position: relative; }
   .theme-option__check { position: absolute; top: var(--space-1); right: var(--space-1); }
   .theme-option__footer { justify-content: center; }
-  .theme-accent { padding-inline: var(--space-1-5); gap: var(--space-1); font-size: var(--text-xs); }
+  .theme-accents { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 </style>

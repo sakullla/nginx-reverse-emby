@@ -355,7 +355,7 @@ describe('TopBar avatar menu', () => {
     expect(menu.attributes('role')).toBe('menu')
     expect(menu.text()).toContain('admin')
     expect(menu.findAll('[data-theme-option]').map((el) => el.attributes('data-theme-option'))).toEqual(['system', 'light', 'dark'])
-    expect(menu.findAll('[data-accent-option]').map((el) => el.attributes('data-accent-option'))).toEqual(['blue', 'violet', 'green', 'orange'])
+    expect(menu.findAll('[data-accent-option]').map((el) => el.attributes('data-accent-option'))).toEqual(['blue', 'green', 'violet', 'orange', 'graphite'])
     expect(menu.find('[data-testid="lang-option-zh-CN"]').exists()).toBe(true)
     expect(menu.find('[data-testid="lang-option-en-US"]').exists()).toBe(true)
     expect(menu.get('[data-testid="topbar-settings"]').attributes('href')).toBe('/settings')

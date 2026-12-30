@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
 import { ThemeProvider } from '../../context/ThemeContext'
+import { setLocale } from '../../i18n'
 import ThemeSelector from './ThemeSelector.vue'
 
 let wrapper
@@ -84,7 +85,7 @@ describe('ThemeSelector', () => {
     await nextTick()
 
     const groups = w.findAll('[role="group"]')
-    expect(groups.map((group) => group.attributes('aria-label'))).toEqual(['外观模式', '强调色'])
+    expect(groups.map((group) => group.attributes('aria-label'))).toEqual(['外观模式', '主题配色'])
     expect(w.get('[data-theme-option="light"]').attributes('aria-checked')).toBe('true')
     expect(w.get('[data-accent-option="blue"]').attributes('aria-checked')).toBe('true')
 
@@ -102,6 +103,21 @@ describe('ThemeSelector', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
     expect(localStorage.getItem('theme')).toBe('dark')
     expect(localStorage.getItem('theme_accent')).toBe('green')
+  })
+
+  it.each([
+    ['zh-CN', ['靛蓝', '青瓷', '梅子', '陶土', '石墨']],
+    ['en-US', ['Indigo', 'Celadon', 'Plum', 'Clay', 'Graphite']],
+  ])('lists the five themes by name in %s', async (locale, names) => {
+    setLocale(locale, { persist: false })
+    try {
+      const w = mountSelector()
+      await w.get('.theme-trigger').trigger('click')
+      await nextTick()
+      expect(w.findAll('[data-accent-option]').map((item) => item.text())).toEqual(names)
+    } finally {
+      setLocale('zh-CN', { persist: false })
+    }
   })
 
   it('renders safely when mounted without ThemeProvider', () => {

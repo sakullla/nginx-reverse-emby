@@ -57,6 +57,8 @@ const formattedValue = computed(() => {
 </script>
 
 <style scoped>
+/* A normal reading uses the chart colour whatever its tone; only warning and
+   danger switch to status colours. */
 .base-metric-bar {
   display: flex;
   flex-direction: column;
@@ -121,31 +123,16 @@ const formattedValue = computed(() => {
 .base-metric-bar__fill {
   height: 100%;
   border-radius: var(--radius-full);
+  background: var(--color-meter);
   transition: width var(--duration-slow) var(--ease-default),
     background-color var(--duration-fast) var(--ease-default);
 }
 
-.base-metric-bar__fill--success {
-  background: var(--color-success-solid);
-}
-
-.base-metric-bar__fill--info {
-  background: var(--color-info-solid);
-}
-
-.base-metric-bar__fill--primary {
-  background: var(--color-primary);
-}
-
 .base-metric-bar__fill--warning {
-  background: var(--color-warning-solid);
+  background: var(--color-meter-warning);
 }
 
 .base-metric-bar__fill--danger {
-  background: var(--color-danger-solid);
-}
-
-.base-metric-bar__fill--neutral {
-  background: var(--color-primary);
+  background: var(--color-meter-danger);
 }
 </style>

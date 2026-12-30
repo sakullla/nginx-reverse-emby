@@ -179,13 +179,13 @@ const handleClick = (event) => {
   background: var(--color-success-solid);
   border-color: color-mix(in srgb, var(--color-success-solid) 82%, black);
   color: var(--color-success-on-solid);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), var(--shadow-xs);
+  box-shadow: var(--shadow-xs);
 }
 
 .base-button--success:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-success-solid) 88%, black);
   border-color: color-mix(in srgb, var(--color-success-solid) 76%, black);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-sm);
+  box-shadow: var(--shadow-sm);
 }
 
 @keyframes button-spin {

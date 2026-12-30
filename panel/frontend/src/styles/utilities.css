@@ -121,13 +121,13 @@
   box-shadow: none;
 }
 
-/* Secondary — crisp surface with a refined hairline and specular top edge */
+/* Secondary — plain surface with a control border */
 .btn-secondary,
 .btn--secondary {
   background: var(--color-bg-surface);
   color: var(--color-text-secondary);
-  border-color: var(--color-border-default);
-  box-shadow: var(--surface-highlight), var(--shadow-xs);
+  border-color: var(--color-border-control);
+  box-shadow: var(--shadow-xs);
 }
 
 .btn-secondary:hover:not(:disabled),
@@ -135,7 +135,7 @@
   background: var(--color-bg-hover);
   border-color: var(--color-border-control-hover);
   color: var(--color-text-primary);
-  box-shadow: var(--surface-highlight), var(--shadow-sm);
+  box-shadow: var(--shadow-sm);
 }
 
 /* Danger solid — pure high-contrast semantic fill without gradient bloom */
@@ -144,14 +144,14 @@
   background: var(--color-danger-solid);
   color: var(--color-danger-on-solid);
   border-color: color-mix(in srgb, var(--color-danger-solid) 82%, black);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), var(--shadow-xs);
+  box-shadow: var(--shadow-xs);
 }
 
 .btn-danger:hover:not(:disabled),
 .btn--danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-danger-solid) 88%, black);
   border-color: color-mix(in srgb, var(--color-danger-solid) 76%, black);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-sm);
+  box-shadow: var(--shadow-sm);
 }
 
 /* Success solid — pure high-contrast semantic fill */
@@ -159,13 +159,13 @@
   background: var(--color-success-solid);
   color: var(--color-success-on-solid);
   border-color: color-mix(in srgb, var(--color-success-solid) 82%, black);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), var(--shadow-xs);
+  box-shadow: var(--shadow-xs);
 }
 
 .btn--success:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-success-solid) 88%, black);
   border-color: color-mix(in srgb, var(--color-success-solid) 76%, black);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-sm);
+  box-shadow: var(--shadow-sm);
 }
 
 /* Soft danger (list/card actions) */
@@ -1029,32 +1029,6 @@
 
 .input-base.input-error:focus {
   box-shadow: var(--shadow-focus-danger);
-}
-
-/* ----- Status dot (breathing) ----- */
-.status-dot {
-  display: inline-block;
-  width: var(--status-dot-size);
-  height: var(--status-dot-size);
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.status-dot--online {
-  background: var(--color-success-solid);
-}
-
-.status-dot--offline {
-  background: var(--color-text-muted);
-}
-
-.status-dot--failed {
-  background: var(--color-danger-solid);
-}
-
-.status-dot--pending {
-  background: var(--color-warning-solid);
-  animation: breathe 2s ease-in-out infinite;
 }
 
 /* ----- Compact header utilities -----

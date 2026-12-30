@@ -98,25 +98,23 @@ export default {
     light: 'Light',
     dark: 'Dark',
     modeGroup: 'Mode',
-    accentGroup: 'Accent',
+    accentGroup: 'Colour theme',
     presetGroup: 'Visual Theme',
     switchToDark: 'Switch to dark',
     switchToLight: 'Switch to light',
     accents: {
-      blue: 'Cobalt Pulse',
-      violet: 'Aurora Violet',
-      green: 'Emerald Studio',
-      orange: 'Amber Flame',
-      // Retired ids, still resolvable for older labels
-      indigo: 'Indigo',
-      sakura: 'Sakura',
-      ocean: 'Ocean'
+      blue: 'Indigo',
+      green: 'Celadon',
+      violet: 'Plum',
+      orange: 'Clay',
+      graphite: 'Graphite'
     },
     accentDescriptions: {
-      blue: 'Crisp cobalt accent on neutral precision surfaces',
-      violet: 'Sharp indigo-violet accent with restrained contrast',
-      green: 'Calm emerald-teal accent with clear telemetry focus',
-      orange: 'Warm amber accent focused on key actions and charts'
+      blue: 'Cool grey surfaces with indigo',
+      green: 'Pale teal surfaces with deep teal',
+      violet: 'Mauve grey surfaces with plum',
+      orange: 'Warm grey surfaces with clay red',
+      graphite: 'Neutral grey surfaces with black and white buttons'
     }
   },
   ui: {
@@ -195,13 +193,22 @@ export default {
       online: 'Online',
       success: 'Success',
       pending: 'Pending',
+      syncing: 'Syncing',
+      issuing: 'Issuing',
+      running: 'Running',
+      switching: 'Switching',
       deleting: 'Deleting',
       info: 'Info',
       degraded: 'Degraded',
       blocked: 'Needs upgrade',
+      sync_failed: 'Sync failed',
+      needs_upgrade: 'Needs upgrade',
+      expiring: 'Expiring soon',
       warning: 'Warning',
       failed: 'Failed',
       offline: 'Offline',
+      expired: 'Expired',
+      traffic_blocked: 'Traffic blocked',
       danger: 'Error',
       disabled: 'Disabled',
       unknown: 'Unknown',
@@ -258,14 +265,16 @@ export default {
     }
   },
   designSystem: {
-    intro: 'Design System v8 — precision network instrumentation. Calibrated neutral light and dark surfaces with 1px hairlines and zero pastel washes or aurora glows; four refined accent presets focus on primary actions, active indicators, focus rings and 7-colour chart palettes.',
+    intro: 'Tokens and components of the five themes. Each theme has a complete light and dark palette; states combine colour, shape and text, while protocols and other metadata stay neutral.',
     nestedBody: 'Nested sections drop their border, shadow and fill and are separated by a single hairline.',
     toneBorder: 'Border',
+    toneMark: 'Mark',
     swatchGroups: {
       backgrounds: 'Canvas and surfaces',
       borders: 'Hairlines',
       text: 'Text',
-      accent: 'Theme & solid accents',
+      sidebar: 'Sidebar',
+      accent: 'Primary and buttons',
       charts: 'Chart palette',
       protocols: 'Protocol micro-tags'
     },
@@ -279,7 +288,7 @@ export default {
       quota: 'Cycle Quota'
     },
     title: 'Design System',
-    description: 'Design System v8 precision instrumentation tokens and components. Switch mode and the four refined accent presets to review neutral hierarchy, restrained semantics and contrast.',
+    description: 'Switch mode and theme to check hierarchy, states and contrast.',
     themeNow: 'Current look: {theme}',
     sections: {
       tokens: 'Colour & type',
@@ -291,7 +300,10 @@ export default {
     },
     swatches: {
       sidebar: 'Sidebar',
-      atmosphere: 'Atmosphere',
+      sidebarHover: 'Sidebar hover',
+      sidebarActive: 'Sidebar current',
+      sidebarText: 'Sidebar text',
+      borderControl: 'Control border',
       raised: 'Raised surface',
       sunken: 'Sunken',
       hover: 'Hover',

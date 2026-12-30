@@ -1,28 +1,27 @@
 import { computed, defineComponent, inject, onBeforeUnmount, provide, ref } from 'vue'
 
-// Design system v8 theming (precision network instrumentation + 4 refined
-// accent presets on calibrated neutral light & dark surfaces).
+// A preference is a colour mode (system / light / dark) plus a theme. The
+// document receives the concrete scheme in data-theme ("light" | "dark") and
+// the theme in data-accent. Theme ids predate the full palettes and stay
+// unchanged so stored preferences keep working. Retired palette and accent ids
+// from earlier design systems are migrated on read.
 //
-// A preference is a colour mode (system / light / dark) plus a visual theme
-// preset (blue / violet / green / orange). The document receives the concrete
-// scheme in data-theme ("light" | "dark") and the preset in data-accent.
-// Retired palette and accent ids from earlier design systems are migrated on
-// read.
-//
-// Keep in sync with: the pre-paint script in index.html, the theme studio
-// cards in components/settings/SettingsGeneral.vue, the preset blocks in
-// styles/themes.css and LEGACY_THEMES in scripts/capture/config.mjs.
+// Keep in sync with the pre-paint script in index.html, the theme blocks in
+// styles/themes.css and LEGACY_THEMES in scripts/capture/config.mjs;
+// ThemeContext.test.mjs compares them.
 export const themes = [
   { id: 'system', emoji: '🖥️', label: '跟随系统', scheme: 'auto' },
   { id: 'light', emoji: '☀️', label: '浅色', scheme: 'light' },
   { id: 'dark', emoji: '🌙', label: '深色', scheme: 'dark' },
 ]
 
+// `canvas` is --color-bg-canvas of the theme, used for the browser chrome colour.
 export const accents = [
-  { id: 'blue', label: '现代蔚蓝' },
-  { id: 'violet', label: '极光紫靛' },
-  { id: 'green', label: '翡翠森系' },
-  { id: 'orange', label: '琥珀暖光' },
+  { id: 'blue', label: '靛蓝', canvas: { light: '#f2f4f8', dark: '#0f121a' } },
+  { id: 'green', label: '青瓷', canvas: { light: '#eff4f3', dark: '#0b1416' } },
+  { id: 'violet', label: '梅子', canvas: { light: '#f6f4f5', dark: '#131014' } },
+  { id: 'orange', label: '陶土', canvas: { light: '#f6f4f2', dark: '#13100e' } },
+  { id: 'graphite', label: '石墨', canvas: { light: '#f4f4f3', dark: '#121211' } },
 ]
 
 export const DEFAULT_ACCENT = 'blue'
@@ -58,6 +57,11 @@ export const LEGACY_THEME_MAP = Object.freeze({
 
 const ThemeContextKey = Symbol('ThemeContext')
 
+// Stored values are arbitrary strings: `constructor` must not reach Object.prototype.
+function own(map, key) {
+  return typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : undefined
+}
+
 /**
  * Resolve a stored or requested theme id to a mode and (optionally) an
  * accent. Unknown values fall back to following the system.
@@ -65,7 +69,7 @@ const ThemeContextKey = Symbol('ThemeContext')
 export function resolveThemePreference(value) {
   const raw = typeof value === 'string' ? value.trim() : ''
   if (VALID_THEME_IDS.includes(raw)) return { mode: raw, accent: null }
-  const legacy = LEGACY_THEME_MAP[raw]
+  const legacy = own(LEGACY_THEME_MAP, raw)
   if (legacy) return { ...legacy }
   return { mode: 'system', accent: null }
 }
@@ -78,12 +82,12 @@ export function normalizeThemePreference(value) {
 export function normalizeAccent(value) {
   const raw = typeof value === 'string' ? value.trim() : ''
   if (VALID_ACCENT_IDS.includes(raw)) return raw
-  return LEGACY_ACCENT_MAP[raw] || DEFAULT_ACCENT
+  return own(LEGACY_ACCENT_MAP, raw) || DEFAULT_ACCENT
 }
 
 export function themeScheme(id) {
   if (id === 'light' || id === 'dark') return id
-  const legacy = LEGACY_THEME_MAP[id]
+  const legacy = own(LEGACY_THEME_MAP, id)
   if (legacy) return legacy.mode
   return 'light'
 }
@@ -113,10 +117,10 @@ export function readThemePreference() {
   const storedAccent = readStorage(ACCENT_STORAGE_KEY)
   const resolved = resolveThemePreference(storedTheme)
   const accent = normalizeAccent(resolved.accent || storedAccent)
-  if (storedTheme && LEGACY_THEME_MAP[storedTheme]) {
+  if (own(LEGACY_THEME_MAP, storedTheme)) {
     writeStorage(THEME_STORAGE_KEY, resolved.mode)
     writeStorage(ACCENT_STORAGE_KEY, accent)
-  } else if (storedAccent && LEGACY_ACCENT_MAP[storedAccent]) {
+  } else if (own(LEGACY_ACCENT_MAP, storedAccent)) {
     writeStorage(ACCENT_STORAGE_KEY, accent)
   }
   return { mode: resolved.mode, accent }
@@ -148,12 +152,14 @@ export const ThemeProvider = defineComponent({
       const root = document.documentElement
       root.setAttribute('data-theme', resolvedTheme.value)
       root.setAttribute('data-accent', currentAccent.value)
+      const canvas = accents.find((accent) => accent.id === currentAccent.value).canvas[resolvedTheme.value]
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', canvas)
     }
 
     // Accepts mode ids and retired palette ids (mapped to mode + accent).
     function setTheme(id) {
       if (typeof id !== 'string') return
-      if (!VALID_THEME_IDS.includes(id) && !LEGACY_THEME_MAP[id]) return
+      if (!VALID_THEME_IDS.includes(id) && !own(LEGACY_THEME_MAP, id)) return
       const resolved = resolveThemePreference(id)
       currentThemeId.value = resolved.mode
       writeStorage(THEME_STORAGE_KEY, resolved.mode)
@@ -166,7 +172,7 @@ export const ThemeProvider = defineComponent({
 
     // Accepts current accent ids and retired ones (mapped).
     function setAccent(id) {
-      if (!VALID_ACCENT_IDS.includes(id) && !LEGACY_ACCENT_MAP[id]) return
+      if (!VALID_ACCENT_IDS.includes(id) && !own(LEGACY_ACCENT_MAP, id)) return
       const next = normalizeAccent(id)
       currentAccent.value = next
       writeStorage(ACCENT_STORAGE_KEY, next)

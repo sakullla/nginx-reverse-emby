@@ -5,7 +5,7 @@
     :data-status="status"
     :title="title || undefined"
   >
-    <span class="status-pill__dot" aria-hidden="true"></span>
+    <StatusMark class="status-pill__mark" :tone="tone" />
     <span class="status-pill__label"><slot>{{ displayLabel }}</slot></span>
   </span>
 </template>
@@ -13,33 +13,14 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from '../../i18n'
+import { isKnownStatus, statusTone } from '../../utils/statusSemantics'
+import StatusMark from './StatusMark.vue'
 
-// Lifecycle states of services plus generic health states. Unknown values
-// render neutral with the raw value as label so new backend states stay visible.
-const STATUS_TONES = Object.freeze({
-  active: 'success',
-  online: 'success',
-  success: 'success',
-  healthy: 'success',
-  pending: 'info',
-  deleting: 'info',
-  info: 'info',
-  degraded: 'warning',
-  blocked: 'warning',
-  warning: 'warning',
-  failed: 'danger',
-  offline: 'danger',
-  danger: 'danger',
-  disabled: 'neutral',
-  unknown: 'neutral',
-  neutral: 'neutral',
-})
-
+// Tones come from utils/statusSemantics. Unknown values render neutral with the
+// raw value as label so new backend states stay visible.
 const STATUS_I18N_KEY = Object.freeze({
   healthy: 'active',
 })
-
-const PULSING = new Set(['pending', 'deleting'])
 
 const props = defineProps({
   status: { type: String, default: 'unknown' },
@@ -55,11 +36,11 @@ const props = defineProps({
 
 const { t } = useI18n()
 
-const tone = computed(() => STATUS_TONES[props.status] || 'neutral')
-const pulsing = computed(() => (props.pulse === undefined ? PULSING.has(props.status) : props.pulse))
+const tone = computed(() => statusTone(props.status))
+const pulsing = computed(() => (props.pulse === undefined ? tone.value === 'info' && props.status !== 'info' : props.pulse))
 const displayLabel = computed(() => {
   if (props.label) return props.label
-  if (STATUS_TONES[props.status]) return t(`ui.status.${STATUS_I18N_KEY[props.status] || props.status}`)
+  if (isKnownStatus(props.status)) return t(`ui.status.${STATUS_I18N_KEY[props.status] || props.status}`)
   return props.status
 })
 </script>
@@ -100,30 +81,17 @@ const displayLabel = computed(() => {
   font-size: var(--text-xs);
 }
 
-.status-pill__dot {
-  position: relative;
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: var(--radius-full);
-  background: var(--dot-color, currentColor);
+.status-pill__mark {
+  --status-mark-size: 0.625rem;
 }
 
-.status-pill--pulse .status-pill__dot::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border-radius: inherit;
-  background: var(--dot-color, currentColor);
-  opacity: 0.32;
-  animation: status-pill-pulse 1.6s var(--ease-default) 2 forwards;
+.status-pill--pulse .status-pill__mark {
+  animation: status-pill-pulse 1.6s var(--ease-default) 2;
 }
 
-/* Precision semantic hierarchy: healthy/normal states converge to crisp dot +
-   neutral text; soft-tinted capsules are reserved for attention, failure and
-   in-flight transitional states so anomalies stand out immediately. */
+/* Normal and disabled states are a mark with neutral text; tinted capsules are
+   reserved for failure, attention and in-progress states. */
 .status-pill--success {
-  --dot-color: var(--color-success-solid);
   --pill-bg: transparent;
   --pill-border: transparent;
   color: var(--color-text-secondary);
@@ -131,28 +99,24 @@ const displayLabel = computed(() => {
 }
 
 .status-pill--info {
-  --dot-color: var(--color-info-solid);
   --pill-bg: var(--color-info-soft);
   --pill-border: var(--color-info-border);
   color: var(--color-info-text);
 }
 
 .status-pill--warning {
-  --dot-color: var(--color-warning-solid);
   --pill-bg: var(--color-warning-soft);
   --pill-border: var(--color-warning-border);
   color: var(--color-warning-text);
 }
 
 .status-pill--danger {
-  --dot-color: var(--color-danger-solid);
   --pill-bg: var(--color-danger-soft);
   --pill-border: var(--color-danger-border);
   color: var(--color-danger-text);
 }
 
 .status-pill--neutral {
-  --dot-color: var(--color-text-muted);
   --pill-bg: transparent;
   --pill-border: transparent;
   color: var(--color-text-muted);
@@ -160,7 +124,6 @@ const displayLabel = computed(() => {
 }
 
 @keyframes status-pill-pulse {
-  0% { transform: scale(0.6); opacity: 0.5; }
-  70%, 100% { transform: scale(1.6); opacity: 0; }
+  50% { opacity: 0.35; }
 }
 </style>

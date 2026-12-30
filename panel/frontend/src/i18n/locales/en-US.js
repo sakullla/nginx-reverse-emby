@@ -328,7 +328,7 @@ const baseMessages = {
       title: 'Preferences',
       desc: 'Local appearance and panel behavior; changes take effect immediately',
       themeTitle: 'Appearance Theme',
-      themeDesc: 'Choose a palette; "Follow System" switches automatically between Clear Sky Light and Clear Sky Dark',
+      themeDesc: 'Choose a palette; "Follow System" switches between light and dark automatically',
       behaviorTitle: 'Panel Behavior',
       behaviorDesc: 'Adjust local interface defaults such as dashboard view; stored in this browser only',
       trafficViewLabel: 'Default Dashboard Traffic View',
@@ -585,10 +585,10 @@ const baseMessages = {
     }
   },
   designSystem: {
-    intro: 'Tokens and components of the soft, friendly design system. Switch mode and accent to check hierarchy, states and contrast in light and dark.',
+    intro: 'Tokens and components of the soft, friendly design system. Switch mode and theme to check hierarchy, states and contrast in light and dark.',
     groups: {
       surfaces: 'Colour and surfaces',
-      status: 'Status colours (four tones)',
+      status: 'Status colours (five tones)',
       type: 'Type scale',
       shape: 'Radius and shadow',
       spacing: 'Spacing',
@@ -605,7 +605,7 @@ const baseMessages = {
     toneText: 'Text',
     toneSolid: 'Solid',
     motionNote: 'Hover, expand and drawers ease over 150–200ms; animations stop when the system asks for reduced motion.',
-    focusNote: 'Keyboard focus shows an accent focus ring; the hover and focus columns are static samples.',
+    focusNote: 'Keyboard focus shows a focus ring in the primary colour; the hover and focus columns are static samples.',
     states: {
       default: 'Default',
       hover: 'Hover',
@@ -622,10 +622,10 @@ const baseMessages = {
       danger: 'Danger'
     },
     radius: {
-      control: 'Control 8px',
-      controlLg: 'Large control 10px',
-      container: 'Card 12px',
-      dialog: 'Dialog 16px',
+      control: 'Control 7px',
+      controlLg: 'Large control 8px',
+      container: 'Panel 10px',
+      dialog: 'Dialog 12px',
       pill: 'Pill'
     },
     shadow: {

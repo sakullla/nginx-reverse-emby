@@ -473,7 +473,7 @@ describe('locale modules are merged automatically', () => {
     expect(t('settings.general.trafficViewDesc')).not.toContain('按规则')
     setLocale('en-US', { persist: false })
     expect(t('shell.nav.advanced')).toBe('Advanced')
-    expect(t('themes.accents.sakura')).toBe('Sakura')
+    expect(t('themes.accents.graphite')).toBe('Graphite')
     expect(t('settings.general.trafficViewRules')).toBe('By Service')
     expect(t('settings.general.trafficViewDesc')).toContain('by service')
     expect(t('settings.general.trafficViewDesc')).not.toContain('by rule')

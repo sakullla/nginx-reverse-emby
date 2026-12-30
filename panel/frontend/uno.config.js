@@ -19,8 +19,7 @@ export default defineConfig({
     'i-ph-puzzle-piece'
   ],
   theme: {
-    // Share the neutral cool-grey CSS variable tokens from styles/themes.css
-    // (single accent: `accent` is an alias of `primary`).
+    // Theme tokens from styles/themes.css; `accent` is an alias of `primary`.
     colors: {
       primary: 'var(--color-primary)',
       accent: 'var(--color-accent)',

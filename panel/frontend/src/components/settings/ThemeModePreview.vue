@@ -16,8 +16,9 @@ defineProps({
       :data-accent="accent"
     >
       <path d="M0 0H39V110H0Z" fill="var(--color-bg-sidebar)" />
+      <path d="M39 0V110" stroke="var(--color-sidebar-border)" />
       <rect x="6" y="7" width="9" height="9" rx="3" fill="var(--color-button-bg)" />
-      <path d="M8 13.5v-4l5 4v-4" stroke="white" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+      <path d="M8 13.5v-4l5 4v-4" stroke="var(--color-button-ink)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
       <path d="M19 11.5h12" stroke="var(--color-sidebar-strong)" stroke-width="3" stroke-linecap="round" />
       <rect x="4" y="23" width="31" height="11" rx="3" fill="var(--color-sidebar-active-bg)" />
       <path d="M9 28.5H24" stroke="var(--color-sidebar-active-text)" stroke-width="2.5" stroke-linecap="round" />

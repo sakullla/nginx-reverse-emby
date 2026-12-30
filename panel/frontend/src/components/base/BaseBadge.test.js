@@ -72,6 +72,19 @@ describe('BaseBadge', () => {
     expect(el.find('.base-badge__dot').exists()).toBe(true)
   })
 
+  it.each([
+    ['danger', 'square'], ['warning', 'triangle'], ['info', 'ring'], ['success', 'dot'], ['neutral', 'dash'],
+  ])('draws the shared status shape for a %s dot', (tone, shape) => {
+    wrapper = mount(BaseBadge, { props: { tone, dot: true }, slots: { default: 'x' } })
+    expect(wrapper.get('.base-badge__dot').attributes('data-shape')).toBe(shape)
+  })
+
+  it('keeps a plain dot for tones without a status meaning', () => {
+    wrapper = mount(BaseBadge, { props: { tone: 'primary', dot: true }, slots: { default: 'x' } })
+    expect(wrapper.find('.status-mark').exists()).toBe(false)
+    expect(wrapper.find('.base-badge__dot--plain').exists()).toBe(true)
+  })
+
   it('keeps protocol micro-tag styling restrained and ensures square/pill radius rules are well-ordered', () => {
     const css = parse(baseBadgeSource).descriptor.styles.map((style) => style.content).join('\n')
     const protoMatch = css.match(/\.base-badge--https[\s\S]*?\{[^}]*\}/)

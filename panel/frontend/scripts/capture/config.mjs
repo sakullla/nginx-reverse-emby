@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 export const frontendRoot = fileURLToPath(new URL('../..', import.meta.url))
 export const outDir = process.env.NRE_CAPTURE_OUT ?? path.join(frontendRoot, 'docs', 'verification', 'ui')
 export const baseURL = (process.env.NRE_CAPTURE_URL ?? 'http://localhost:5173').replace(/\/$/, '')
-// Themes are colour modes ("light", "dark") optionally with an accent ("dark:sakura").
+// Themes are colour modes ("light", "dark") optionally with a theme id ("dark:graphite").
 // Retired palette ids (business, sakura-night, …) are accepted and mapped.
 export const themes = (process.env.NRE_CAPTURE_THEMES ?? 'light,dark').split(',').map((item) => item.trim()).filter(Boolean)
 export const defaultAccent = (process.env.NRE_CAPTURE_ACCENT ?? 'blue').trim() || 'blue'
@@ -35,11 +35,11 @@ const LEGACY_THEMES = {
 const LEGACY_ACCENTS = { indigo: 'blue', ocean: 'blue', sakura: 'orange' }
 
 function resolveAccent(accent) {
-  return LEGACY_ACCENTS[accent] || accent
+  return Object.hasOwn(LEGACY_ACCENTS, accent) ? LEGACY_ACCENTS[accent] : accent
 }
 
 export function resolveTheme(raw) {
-  if (LEGACY_THEMES[raw]) {
+  if (Object.hasOwn(LEGACY_THEMES, raw)) {
     const [mode, accent] = LEGACY_THEMES[raw]
     return { mode, accent, slug: raw }
   }

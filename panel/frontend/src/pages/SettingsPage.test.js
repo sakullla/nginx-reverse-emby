@@ -834,7 +834,7 @@ describe('SettingsPage', () => {
     const orangeBtn = wrapper.get('[data-testid="accent-option-orange"]')
     await orangeBtn.trigger('click')
     expect(document.documentElement.getAttribute('data-accent')).toBe('orange')
-    expect(wrapper.text()).toContain('Accent Colour')
+    expect(wrapper.text()).toContain('Colour Theme')
     expect(wrapper.text()).toContain('By Service')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

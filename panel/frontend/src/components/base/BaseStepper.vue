@@ -146,7 +146,7 @@ button.base-stepper__trigger:focus-visible {
   justify-content: center;
   width: 1.625rem;
   height: 1.625rem;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-full);
   background: var(--color-bg-surface);
   color: var(--color-text-tertiary);

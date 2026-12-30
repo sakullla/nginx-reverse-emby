@@ -328,7 +328,7 @@ const baseMessages = {
       title: '偏好',
       desc: '本地外观与面板行为，修改后即时生效',
       themeTitle: '外观主题',
-      themeDesc: '选择面板配色；“跟随系统”会按系统明暗在晴空浅色与晴空深色之间自动切换',
+      themeDesc: '选择面板配色；“跟随系统”会按系统明暗自动切换浅色与深色',
       behaviorTitle: '面板行为',
       behaviorDesc: '调整首页默认视图等本地界面偏好，仅保存在当前浏览器',
       trafficViewLabel: '首页流量默认视角',
@@ -585,10 +585,10 @@ const baseMessages = {
     }
   },
   designSystem: {
-    intro: '柔和亲和风格的令牌与组件。切换外观模式和强调色，检查明暗主题下的层次、状态与对比度。',
+    intro: '柔和亲和风格的令牌与组件。切换外观模式和主题，检查明暗主题下的层次、状态与对比度。',
     groups: {
       surfaces: '色彩与表面',
-      status: '状态色（四档）',
+      status: '状态色（五档）',
       type: '字号阶梯',
       shape: '圆角与阴影',
       spacing: '间距',
@@ -605,7 +605,7 @@ const baseMessages = {
     toneText: '正文色',
     toneSolid: '实心色',
     motionNote: '悬停、展开和抽屉使用 150–200ms 缓动；系统开启“减少动态效果”时动画关闭。',
-    focusNote: '用键盘聚焦时显示强调色焦点环；悬停与聚焦列为静态示意。',
+    focusNote: '用键盘聚焦时显示主色焦点环；悬停与聚焦列为静态示意。',
     states: {
       default: '默认',
       hover: '悬停',
@@ -622,10 +622,10 @@ const baseMessages = {
       danger: '危险'
     },
     radius: {
-      control: '控件 8px',
-      controlLg: '大控件 10px',
-      container: '卡片 12px',
-      dialog: '弹窗 16px',
+      control: '控件 7px',
+      controlLg: '大控件 8px',
+      container: '面板 10px',
+      dialog: '弹窗 12px',
       pill: '胶囊'
     },
     shadow: {

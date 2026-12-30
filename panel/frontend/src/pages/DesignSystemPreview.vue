@@ -49,6 +49,7 @@
             <span role="columnheader">{{ t('designSystem.toneBorder') }}</span>
             <span role="columnheader">{{ t('designSystem.toneText') }}</span>
             <span role="columnheader">{{ t('designSystem.toneSolid') }}</span>
+            <span role="columnheader">{{ t('designSystem.toneMark') }}</span>
           </div>
           <div v-for="tone in statusTones" :key="tone" class="ds-tones__row" role="row" :data-tone="tone">
             <span class="ds-tones__name" role="rowheader">{{ t(`designSystem.swatches.${tone}`) }}</span>
@@ -56,6 +57,7 @@
             <span role="cell" class="ds-tone ds-tone--border" :style="{ boxShadow: `inset 0 0 0 1px var(--color-${tone}-border)`, color: `var(--color-${tone}-text)` }">--color-{{ tone }}-border</span>
             <span role="cell" class="ds-tone ds-tone--text" :style="{ color: `var(--color-${tone}-text)` }">--color-{{ tone }}-text</span>
             <span role="cell" class="ds-tone ds-tone--solid" :style="{ background: `var(--color-${tone}-solid)`, color: `var(--color-${tone}-on-solid)` }">--color-{{ tone }}-solid</span>
+            <span role="cell" class="ds-tone ds-tone--mark"><StatusMark :tone="tone" /> --color-{{ tone }}-mark</span>
           </div>
         </div>
 
@@ -458,17 +460,16 @@
 </template>
 
 <script setup>
-// Development-only gallery for the v8 precision network instrumentation design
-// system (route /design-system): every token, component state and shared
-// building block, switchable between light/dark and the four refined accent
-// presets (blue, violet, green, orange), plus a side-by-side comparison.
+// Development-only gallery (route /design-system): every token, component state
+// and shared building block, switchable between light/dark and the themes of
+// ThemeContext, plus a side-by-side comparison.
 import { computed, ref } from 'vue'
 import {
   BaseBadge, BaseButton, BaseCallout, BaseCombobox, BaseDrawer, BaseField, BaseInput,
   BaseKeyValue, BaseMenu, BaseModal, BaseSegmented, BaseSelect, BaseSkeleton,
   BaseSwitch, BaseTabs, BaseTooltip, CopyField, DataTable, EmptyIllustration, EmptyState,
   ErrorState, FilterToolbar, PageHeader, ResourceList, ResourceRow, SectionCard,
-  SkeletonList, SplitLayout, StatusPill,
+  SkeletonList, SplitLayout, StatusMark, StatusPill,
 } from '../components/base'
 import BaseListCard from '../components/base/BaseListCard.vue'
 import BaseMetricBar from '../components/base/BaseMetricBar.vue'
@@ -486,15 +487,20 @@ const themeLabel = computed(() => {
   return `${t(`themes.${theme.currentThemeId.value}`)} · ${t(`themes.accents.${theme.currentAccent.value}`)}`
 })
 
-// Every colour token of Design System v8, grouped like themes.css.
+// The colour tokens of styles/themes.css.
 const SWATCH_GROUPS = [
   ['backgrounds', [
-    ['--color-bg-canvas', 'canvas'], ['--color-bg-atmosphere', 'atmosphere'], ['--color-bg-sidebar', 'sidebar'],
+    ['--color-bg-canvas', 'canvas'],
     ['--color-bg-surface', 'surface'], ['--color-bg-surface-raised', 'raised'], ['--color-bg-sunken', 'sunken'],
     ['--color-bg-subtle', 'subtle'], ['--color-bg-hover', 'hover'], ['--color-bg-active', 'active'],
   ]],
+  ['sidebar', [
+    ['--color-bg-sidebar', 'sidebar'], ['--color-sidebar-hover', 'sidebarHover'],
+    ['--color-sidebar-active-bg', 'sidebarActive'], ['--color-sidebar-text', 'sidebarText'],
+  ]],
   ['borders', [
     ['--color-border-default', 'border'], ['--color-border-subtle', 'borderSubtle'], ['--color-border-strong', 'borderStrong'],
+    ['--color-border-control', 'borderControl'],
   ]],
   ['text', [
     ['--color-text-primary', 'text'], ['--color-text-secondary', 'textSecondary'],
@@ -512,7 +518,7 @@ const swatchGroups = computed(() => SWATCH_GROUPS.map(([key, items]) => ({
   label: t(`designSystem.swatchGroups.${key}`),
   items: items.map(([token, labelKey]) => ({ token, label: t(`designSystem.swatches.${labelKey}`) })),
 })))
-const compareTokens = SWATCH_GROUPS.slice(0, 4).flatMap(([, items]) => items.map(([token]) => ({ token })))
+const compareTokens = SWATCH_GROUPS.slice(0, 5).flatMap(([, items]) => items.map(([token]) => ({ token })))
 
 const statusTones = ['success', 'warning', 'danger', 'info']
 
@@ -593,7 +599,7 @@ const tabs = computed(() => [
   { id: 'diagnostics', label: t('serviceShell.detail.tabs.diagnostics'), disabled: true },
 ])
 
-const statuses = ['active', 'pending', 'degraded', 'failed', 'blocked', 'deleting', 'disabled']
+const statuses = ['active', 'pending', 'degraded', 'failed', 'offline', 'sync_failed', 'blocked', 'deleting', 'disabled']
 const badgeTones = ['primary', 'success', 'info', 'warning', 'danger', 'neutral']
 const protocolBadges = [
   { tone: 'https', label: 'HTTPS' },
@@ -803,7 +809,7 @@ const modalOpen = ref(false)
 
 .ds-tones__row {
   display: grid;
-  grid-template-columns: 5rem repeat(4, minmax(0, 1fr));
+  grid-template-columns: 5rem repeat(5, minmax(0, 1fr));
   align-items: center;
   gap: var(--space-2);
 }
@@ -1037,7 +1043,7 @@ const modalOpen = ref(false)
 
 .ds-force-hover :deep(.btn--secondary) {
   background: var(--color-bg-hover);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 .ds-force-hover :deep(.btn--ghost) {
@@ -1055,7 +1061,7 @@ const modalOpen = ref(false)
 
 .ds-force-hover :deep(input),
 .ds-force-hover :deep(.base-select__trigger) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-control-hover);
 }
 
 .ds-force-focus :deep(.btn),
@@ -1162,7 +1168,7 @@ const modalOpen = ref(false)
   }
 
   .ds-tones__row {
-    grid-template-columns: 3.5rem repeat(4, minmax(0, 1fr));
+    grid-template-columns: 3.5rem repeat(5, minmax(0, 1fr));
     gap: var(--space-1);
   }
 }

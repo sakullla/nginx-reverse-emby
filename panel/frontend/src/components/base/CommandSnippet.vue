@@ -260,11 +260,12 @@ async function handleCopy() {
   cursor: not-allowed;
 }
 
+/* Commands with secrets keep one fixed, neutral dark surface in every theme. */
 .cmd-snippet--sensitive {
   container: snippet / inline-size;
-  background: #111c34;
-  border-color: #23324e;
-  color: #ecf2ff;
+  background: #1d1d1c;
+  border-color: #3a3a37;
+  color: #f0f0ed;
 }
 .cmd-snippet--sensitive .cmd-snippet__row {
   align-items: center;
@@ -280,21 +281,21 @@ async function handleCopy() {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.cmd-snippet__target > [aria-hidden] { color: #9cc1ff; font-size: 1.25rem; flex-shrink: 0; }
+.cmd-snippet__target > [aria-hidden] { color: #aeaea8; font-size: 1.25rem; flex-shrink: 0; }
 .cmd-snippet--sensitive .cmd-snippet__copy {
   min-height: 2.375rem;
   padding: var(--space-1-5) var(--space-3);
   gap: var(--space-1-5);
-  background: #f2f6ff;
-  color: #122454;
+  background: #ededea;
+  color: #1c1c1a;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   border: 0;
   border-radius: var(--radius-control);
 }
-.cmd-snippet--sensitive .cmd-snippet__copy:hover:not(:disabled) { color: #122454; background: #d6e5ff; }
+.cmd-snippet--sensitive .cmd-snippet__copy:hover:not(:disabled) { color: #1c1c1a; background: #ffffff; }
 .cmd-snippet--sensitive .cmd-snippet__copy--copied,
-.cmd-snippet--sensitive .cmd-snippet__copy--copied:hover:not(:disabled) { background: #baf4df; color: #074b32; }
+.cmd-snippet--sensitive .cmd-snippet__copy--copied:hover:not(:disabled) { background: #c9ecd6; color: #0f4a2d; }
 .cmd-snippet__privacy, .cmd-snippet__error {
   display: flex;
   align-items: center;
@@ -304,7 +305,7 @@ async function handleCopy() {
   min-width: 0;
   padding: 0 var(--space-4) var(--space-2);
   font-size: var(--text-xs);
-  color: #c5d0e5;
+  color: #c6c6c1;
 }
 .cmd-snippet__toggle {
   display: inline-flex;
@@ -312,7 +313,7 @@ async function handleCopy() {
   gap: var(--space-1-5);
   margin-left: auto;
   min-height: 2rem;
-  color: #c9ddff;
+  color: #e4e4df;
   font: inherit;
   font-weight: var(--font-medium);
   padding: 0;
@@ -322,20 +323,20 @@ async function handleCopy() {
   cursor: pointer;
 }
 .cmd-snippet__toggle:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
-.cmd-snippet--sensitive :is(button, code):focus-visible { outline: 2px solid #98caff; outline-offset: 2px; }
-.cmd-snippet__error { color: #ffcf98; }
+.cmd-snippet--sensitive :is(button, code):focus-visible { outline: 2px solid #f0f0ed; outline-offset: 2px; }
+.cmd-snippet__error { color: #eeb45c; }
 .cmd-snippet__expanded {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-2) var(--space-4) var(--space-3);
-  border-top: 1px solid #2c3c58;
-  background: #0d162a;
+  border-top: 1px solid #3a3a37;
+  background: #161615;
 }
-.cmd-snippet__expanded .cmd-snippet__prompt { color: #92e9cf; }
+.cmd-snippet__expanded .cmd-snippet__prompt { color: #a0a09a; }
 .cmd-snippet__expanded .cmd-snippet__code {
-  color: #e1eaff;
+  color: #f0f0ed;
   overflow-wrap: anywhere;
   word-break: normal;
   white-space: pre-wrap;
