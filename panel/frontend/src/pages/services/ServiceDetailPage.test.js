@@ -1892,7 +1892,7 @@ describe('ServiceDetailPage', () => {
     expect(document.activeElement).toBe(backendInput)
   })
 
-  it('renders interactive forwarding topology with public entry, cert status, transport/RTT capsule, parallel cutover, and abnormal stage highlights', async () => {
+  it('renders interactive forwarding topology with public entry, cert status, transport, parallel cutover, and abnormal stage highlights', async () => {
     mocks.fetchService.mockResolvedValueOnce({
       ...baseWebService,
       id: 15,
@@ -1928,7 +1928,8 @@ describe('ServiceDetailPage', () => {
 
     expect(topo.get('[data-testid="topology-retiring-node"]').text()).toContain('并行切换')
     expect(topo.get('[data-testid="overview-transport-badge"]').text()).toContain('QUIC')
-    expect(topo.get('[data-testid="overview-rtt-badge"]').text()).toBe('42 ms')
+    // The backend is failing, so an earlier probe latency is left out.
+    expect(topo.find('[data-testid="overview-rtt-badge"]').exists()).toBe(false)
 
     const backendNode = topo.get('[data-testid="topology-backend-node"]')
     expect(backendNode.attributes('data-state')).toBe('danger')

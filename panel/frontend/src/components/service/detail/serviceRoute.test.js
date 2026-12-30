@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { serviceRetiringEntry, serviceRouteHops } from './serviceRoute.js'
+import { routeHasRelay, routeRelayNodes, serviceRetiringEntry, serviceRouteHops } from './serviceRoute.js'
 
 const t = (key) => key.split('.').at(-1)
 const entry = { agent_id: 'edge', roles: ['entry'], state: 'applied', online: true }
@@ -102,5 +102,68 @@ describe('serviceRouteHops', () => {
     expect(serviceRetiringEntry(online, t)).toMatchObject({ state: 'unknown', label: 'oldServing' })
     expect(serviceRetiringEntry({ ...online, cutover: { ...service.cutover, old_entry_serving: false } }, t)).toMatchObject({ state: 'waiting', label: 'oldStopping' })
     expect(serviceRetiringEntry(direct, t)).toBeNull()
+  })
+
+  // An automatic path that turns out direct keeps service_agent_id, so the old
+  // entry can be the service node without carrying any traffic of the new route.
+  describe.each([
+    ['online', { state: 'applied', online: true }, 'unknown:oldServing'],
+    ['offline', { state: 'offline', online: false }, 'failed:nodeOffline']
+  ])('when the old entry is also the service node and %s', (_, patch, retired) => {
+    const cutover = { mode: 'parallel', from_agent_id: 'home', old_entry_serving: true }
+    const old = (service) => {
+      const { id, state, label } = serviceRetiringEntry(service, t)
+      return `${id}:${state}:${label}`
+    }
+
+    it('keeps it out of a direct route', () => {
+      const service = {
+        ...direct,
+        service_agent_id: 'home',
+        routing: { path_mode: 'auto' },
+        client_check: confirmed,
+        checks: [probe],
+        cutover,
+        nodes: [entry, { ...target, roles: ['previous_entry'], ...patch }]
+      }
+      expect(routeHasRelay(service)).toBe(false)
+      expect(routeRelayNodes(service)).toEqual([])
+      expect(states(service)).toEqual(['public:ok:confirmed', 'backend:ok:connected'])
+      expect(old(service)).toBe(`home:${retired}`)
+    })
+
+    it('keeps it as the Relay node of a Relay route', () => {
+      const service = {
+        ...relay,
+        client_check: confirmed,
+        checks: [{ ...probe, agent_id: 'home' }],
+        cutover,
+        nodes: [entry, { ...target, roles: ['relay', 'previous_entry'], ...patch }]
+      }
+      expect(routeRelayNodes(service).map((node) => node.agent_id)).toEqual(['home'])
+      expect(states(service)).toEqual(patch.online
+        ? ['public:ok:confirmed', 'relay:ok:connected', 'backend:ok:connected']
+        : ['public:ok:confirmed', 'relay:failed:nodeOffline', 'backend:failed:nodeOffline'])
+      expect(old(service)).toBe(`home:${retired}`)
+    })
+  })
+
+  it('gives the measured latency to the backend hop, and only while that hop is confirmed', () => {
+    const latency = (service) => serviceRouteHops({ observed_rtt_ms: 42, ...service }, t).map((hop) => hop.latency?.ms ?? null)
+    const viaRelay = { ...relay, checks: [{ ...probe, agent_id: 'home' }] }
+    expect(latency({ ...direct, checks: [probe] })).toEqual([null, 42])
+    expect(latency(viaRelay)).toEqual([null, null, 42])
+    expect(latency({ ...viaRelay, observed_rtt_ms: null })).toEqual([null, null, null])
+    expect(latency(direct)).toEqual([null, null])
+    expect(latency({ ...direct, checks: [{ ...probe, status: 'failed', message: 'connection refused' }] })).toEqual([null, null])
+    expect(latency({ ...direct, checks: [{ ...probe, status: 'failed', message: 'i/o timeout' }] })).toEqual([null, null])
+    expect(latency({ ...direct, checks: [{ ...probe, stale: true }] })).toEqual([null, null])
+    expect(latency({ ...viaRelay, nodes: [entry, { ...target, state: 'offline', online: false }] })).toEqual([null, null, null])
+    // The value comes from the probe, so a health report cannot vouch for it.
+    expect(latency({
+      ...direct,
+      checks: [{ ...probe, status: 'failed', message: 'connection refused' }],
+      health: { targets: [{ backend: 0, state: 'healthy' }] }
+    })).toEqual([null, null])
   })
 })

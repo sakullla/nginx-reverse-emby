@@ -111,14 +111,12 @@ export function serviceDisplayTags(service = {}, max = 1) {
 }
 
 /**
- * Present forwarding transport mode and observed RTT from ServiceView.path.
+ * Present the forwarding transport mode from ServiceView.path.
  */
 export function serviceTransportInfo(service = {}, t) {
   const path = service?.path || {}
   const mode = text(path.transport_mode || (path.mode === 'direct' ? 'direct' : '')).toLowerCase()
   const accelerated = path.relay_acceleration === true
-  const rawRtt = service?.observed_rtt_ms ?? path.observed_rtt_ms
-  const rttMs = rawRtt != null && Number.isFinite(Number(rawRtt)) && Number(rawRtt) > 0 ? Math.round(Number(rawRtt)) : null
   const labelKey = mode ? `serviceCenter.overview.transportModes.${mode}` : ''
   const baseLabel = labelKey ? t(labelKey) : ''
   const resolvedBase = baseLabel && baseLabel !== labelKey ? baseLabel : ''
@@ -129,10 +127,28 @@ export function serviceTransportInfo(service = {}, t) {
   return {
     mode,
     accelerated,
-    rttMs,
     label,
     tone
   }
+}
+
+const HIGH_LATENCY_MS = 150
+
+/**
+ * Latency of the last hop: the time the node that connects to the backend
+ * needed to reach it (`observed_rtt_ms` is measured by the backend probe).
+ * Nothing measures the hop between the nodes, so never show it there.
+ * Null without a measurement or while the backends are not confirmed. Next to
+ * a route, use `latency` of serviceRouteHops, which also covers the nodes.
+ */
+export function serviceBackendLatency(service = {}, t) {
+  const ms = Math.round(Number(service?.observed_rtt_ms ?? service?.path?.observed_rtt_ms))
+  if (!(ms > 0 && ms < Infinity)) return null
+  const entries = serviceBackendEntries(service, t)
+  if (!entries.length || entries.some((entry) => entry.state !== 'healthy')) return null
+  const probe = serviceProbe(service)
+  if (probe?.failed || probe?.timeout) return null
+  return { hop: 'backend', ms, high: ms >= HIGH_LATENCY_MS, label: t('serviceCenter.overview.rttLabel') }
 }
 
 export function serviceEntrySummary(service = {}) {
@@ -321,7 +337,7 @@ export function serviceNodeName(service = {}, agentId, agents = []) {
 export function serviceNodesRouteText(service = {}, agents = []) {
   const entry = serviceNodeName(service, service?.entry_agent_id, agents) || '—'
   const sid = text(service?.service_agent_id)
-  if (!sid || sid === text(service?.entry_agent_id)) return entry
+  if (!sid || sid === text(service?.entry_agent_id) || service?.path?.mode === 'direct') return entry
   const target = serviceNodeName(service, sid, agents)
   return target ? `${entry} → ${target}` : entry
 }
@@ -605,9 +621,10 @@ export function serviceGuidance(service, t, locale) {
   })
   if (status === 'deleting' || service.deletion?.pending) return guide('deleting', 'info')
   if (status === 'disabled' || service.enabled === false) return guide('disabled', 'info')
-  if (serviceHasNeedsUpgrade(service)) return guide('upgrade', 'warning')
+  // An offline node cannot be upgraded either: bring it back first.
   const offline = nodes.find(n => n.state === 'offline' || n.online === false || n.state === 'missing')
   if (offline) return guide('offline', 'danger', { node: offline.name || offline.agent_id })
+  if (serviceHasNeedsUpgrade(service)) return guide('upgrade', 'warning')
   const failed = nodes.find(n => n.state === 'failed')
   if (failed) return guide('applyError', 'danger', { node: failed.name || failed.agent_id })
   if (cert.state === 'error' || (cert.state === 'ready' && daysUntil(cert.expiry) < 0)) return guide('certError', 'danger')

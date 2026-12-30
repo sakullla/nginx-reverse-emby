@@ -459,7 +459,7 @@ export default {
       failedTitle: '配置下发失败',
       degradedTitle: '服务部分生效或存在异常',
       transportLabel: '传输协议',
-      rttLabel: '链路延迟',
+      rttLabel: '后端探测延迟',
       transportModes: {
         direct: '直连转发',
         tls_tcp: 'Relay TLS-TCP',
@@ -469,14 +469,14 @@ export default {
       },
       performanceHintTitle: '如何改善高延迟',
       performanceHints: {
-        relayTcpWeakNetwork: '当前 Relay TLS-TCP 链路延迟较高（{rtt}ms），建议切换为 QUIC 或开启多通道加速以提升弱网稳定性。',
-        relayTcpWeakNetworkNoRtt: '当前 Relay TLS-TCP 链路延迟较高，建议切换为 QUIC 或开启多通道加速以提升弱网稳定性。',
-        highLatencyRelayAccel: '当前 Relay 链路延迟较高（{rtt}ms），开启多通道加速可改善丢包环境下的吞吐表现。',
-        highLatencyRelayAccelNoRtt: '当前 Relay 链路延迟较高，开启多通道加速可改善丢包环境下的吞吐表现。',
-        highLatencyRelay: '当前 Relay 链路延迟较高（{rtt}ms）。',
-        highLatencyRelayNoRtt: '当前 Relay 链路延迟较高。',
-        highLatencyDirect: '当前直连后端延迟较高（{rtt}ms）。',
-        highLatencyDirectNoRtt: '当前直连后端延迟较高。'
+        relayTcpWeakNetwork: '后端探测延迟较高（{rtt}ms），这是服务侧节点访问后端所用的时间，请先检查两者之间的网络和后端负载。节点之间的延迟没有测量；如果节点间的线路丢包或不稳定，可以改用 QUIC 或开启多通道加速。',
+        relayTcpWeakNetworkNoRtt: '后端探测延迟较高，这是服务侧节点访问后端所用的时间，请先检查两者之间的网络和后端负载。节点之间的延迟没有测量；如果节点间的线路丢包或不稳定，可以改用 QUIC 或开启多通道加速。',
+        highLatencyRelayAccel: '后端探测延迟较高（{rtt}ms），这是服务侧节点访问后端所用的时间，请先检查两者之间的网络和后端负载。节点之间的延迟没有测量；如果节点间的线路丢包，可以开启多通道加速。',
+        highLatencyRelayAccelNoRtt: '后端探测延迟较高，这是服务侧节点访问后端所用的时间，请先检查两者之间的网络和后端负载。节点之间的延迟没有测量；如果节点间的线路丢包，可以开启多通道加速。',
+        highLatencyRelay: '后端探测延迟较高（{rtt}ms），这是服务侧节点访问后端所用的时间，请先检查两者之间的网络和后端负载。节点之间的延迟没有测量。',
+        highLatencyRelayNoRtt: '后端探测延迟较高，这是服务侧节点访问后端所用的时间，请先检查两者之间的网络和后端负载。节点之间的延迟没有测量。',
+        highLatencyDirect: '后端探测延迟较高（{rtt}ms），这是直连时入口节点访问后端所用的时间，请检查两者之间的网络和后端负载。',
+        highLatencyDirectNoRtt: '后端探测延迟较高，这是直连时入口节点访问后端所用的时间，请检查两者之间的网络和后端负载。'
       },
       switchToQuic: '切换为 QUIC',
       enableAccel: '开启多通道加速',

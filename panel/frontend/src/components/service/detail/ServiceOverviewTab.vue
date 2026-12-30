@@ -365,6 +365,7 @@ import { formatListenErrorSummary, formatPerformanceHintMessage } from '../servi
 import {
   serviceAgentRoute,
   serviceBackendLabel,
+  serviceBackendLatency,
   findAgentName,
   formatServiceTimestamp,
   serviceCanDiagnose,
@@ -505,7 +506,8 @@ const hasFailureNotes = computed(() => Boolean(
   || (failureVisible.value && (listenErrorText.value || props.service.listen_error?.command || troubleshootingGuide.value))
 ))
 const performanceHint = computed(() => {
-  if (['deleting', 'disabled'].includes(guidance.value.key)) return null
+  // The hint quotes the probe latency, so it needs the same evidence.
+  if (['deleting', 'disabled'].includes(guidance.value.key) || !serviceBackendLatency(props.service, t)) return null
   return props.service.performance_hint || props.service.path?.performance_hint || null
 })
 const performanceHintText = computed(() => formatPerformanceHintMessage(performanceHint.value, t))

@@ -367,7 +367,7 @@ import {
 } from '../serviceBackendMessages.js'
 import { serviceIssues } from './serviceHealth.js'
 import { isLoopbackEntry } from '../serviceHosts.js'
-import { findAgentName, formatServiceTimestamp, serviceCanDiagnose } from '../list/servicePresenter.js'
+import { findAgentName, formatServiceTimestamp, serviceBackendLatency, serviceCanDiagnose } from '../list/servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -412,7 +412,10 @@ const unavailableReason = computed(() => {
 const runBlocked = computed(() => forbidden.value || !serviceCanDiagnose(props.service))
 const activeListenError = computed(() => diagnoseListenError.value || props.service.listen_error || null)
 const activeListenErrorText = computed(() => formatListenErrorSummary(activeListenError.value, t))
-const activePerformanceHint = computed(() => props.service.performance_hint || props.service.path?.performance_hint || null)
+// The hint quotes the probe latency; without evidence the generic text remains.
+const activePerformanceHint = computed(() => (
+  serviceBackendLatency(props.service, t) ? props.service.performance_hint || props.service.path?.performance_hint || null : null
+))
 const remediations = computed(() => {
   if (unavailableReason.value) return []
   const source = diagnoseRemediations.value ?? props.service.remediations

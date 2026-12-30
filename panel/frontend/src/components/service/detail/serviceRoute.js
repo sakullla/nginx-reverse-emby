@@ -7,7 +7,7 @@
 //   waiting   the change is still on its way (sync, certificate, upgrade)
 //   disabled  the service is switched off
 //   unknown   nothing has confirmed or refuted it yet
-import { serviceBackendEntries, serviceCertificateDisplay, servicePathInfo, serviceRelayListenerIds } from '../list/servicePresenter.js'
+import { serviceBackendEntries, serviceBackendLatency, serviceCertificateDisplay, servicePathInfo, serviceRelayListenerIds } from '../list/servicePresenter.js'
 import { nodeSyncState } from './serviceHealth.js'
 
 export const ROUTE_TONES = Object.freeze({
@@ -39,24 +39,35 @@ export function routeEntryNode(service = {}) {
   return serviceNodes(service).find((node) => text(node.agent_id) === id) || null
 }
 
-/** Nodes behind the entry on the current route, without the entry being replaced. */
+const routeMode = (service) => text(service.path?.mode || service.routing?.path_mode).toLowerCase()
+
+/**
+ * Nodes between the entry and the backend on the current route. A direct
+ * route has none, although the service may still name a service node; the
+ * entry being replaced counts only when it also relays the new route.
+ */
 export function routeRelayNodes(service = {}) {
+  if (routeMode(service) === 'direct') return []
   const entry = text(service.entry_agent_id)
   const target = text(service.service_agent_id)
   const previous = text(service.cutover?.from_agent_id)
   return serviceNodes(service).filter((node) => {
     const id = text(node.agent_id)
     if (!id || id === entry) return false
-    if (id === target) return true
     const roles = Array.isArray(node.roles) ? node.roles : []
-    return roles.includes('relay') || (!roles.length && id !== previous)
+    if (roles.includes('relay') || roles.includes('service')) return true
+    // Payloads without roles, and nodes that only report a pending deletion.
+    if (!roles.length) return id === target || id !== previous
+    return id === target && roles.every((role) => role === 'deleting')
   })
 }
 
 /** True when traffic passes another node or a Relay before the backend. */
 export function routeHasRelay(service = {}) {
+  const mode = routeMode(service)
+  if (mode === 'direct') return false
   const target = text(service.service_agent_id)
-  return ['relay', 'custom'].includes(text(service.path?.mode || service.routing?.path_mode).toLowerCase())
+  return ['relay', 'custom'].includes(mode)
     || serviceRelayListenerIds(service).length > 0
     || Boolean(target && target !== text(service.entry_agent_id) && routeRelayNodes(service).length)
 }
@@ -140,7 +151,8 @@ function backendHop(service, nodes, entries) {
 /**
  * Hops of the current route in order, each `{ id, state, tone, label }`:
  * `public` (client → entry node), `relay` (entry → service node, only when
- * present) and `backend` (last node → backend).
+ * present) and `backend` (last node → backend). A confirmed `backend` hop also
+ * carries `latency`, see serviceBackendLatency; every other hop has null.
  */
 export function serviceRouteHops(service = {}, t) {
   const cert = serviceCertificateDisplay(service, t)
@@ -159,7 +171,8 @@ export function serviceRouteHops(service = {}, t) {
     state,
     reason,
     tone: ROUTE_TONES[state],
-    label: t(`serviceCenter.topology.hops.${reason}`, values)
+    label: t(`serviceCenter.topology.hops.${reason}`, values),
+    latency: id === 'backend' && state === 'ok' ? serviceBackendLatency(service, t) : null
   }))
 }
 

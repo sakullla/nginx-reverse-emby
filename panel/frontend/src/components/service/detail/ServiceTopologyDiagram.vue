@@ -139,17 +139,18 @@
               <StatusMark :tone="stage.hop.tone" />
               <span data-testid="topology-hop-state">{{ stage.hop.label }}</span>
             </span>
-            <span v-if="stage.hop.id === transportHopId" class="svc-topo__transport">
-              <span :data-testid="transportInfo.label ? 'overview-transport-badge' : 'overview-path-badge'">{{ transportLabel }}</span>
-              <!-- The one measured latency belongs between the nodes. -->
-              <span
-                v-if="stage.hop.id === 'relay' && transportInfo.rttMs"
-                class="svc-topo__rtt"
-                :title="t('serviceCenter.overview.rttLabel')"
-                :data-tone="transportInfo.rttMs >= 150 ? 'warning' : 'ok'"
-                data-testid="overview-rtt-badge"
-              >{{ transportInfo.rttMs }} ms</span>
-            </span>
+            <span
+              v-if="stage.hop.id === transportHopId"
+              class="svc-topo__transport"
+              :data-testid="transportInfo.label ? 'overview-transport-badge' : 'overview-path-badge'"
+            >{{ transportLabel }}</span>
+            <!-- Measured by the backend probe, so it belongs to the last hop. -->
+            <span
+              v-if="stage.hop.latency"
+              class="svc-topo__transport"
+              :data-tone="stage.hop.latency.high ? 'warning' : 'ok'"
+              data-testid="overview-rtt-badge"
+            >{{ stage.hop.latency.label }} <span class="svc-topo__ms">{{ stage.hop.latency.ms }} ms</span></span>
           </span>
         </div>
       </li>
@@ -180,6 +181,8 @@ import {
   serviceNodeName,
   servicePathInfo,
   serviceProtocolBadge,
+  serviceRelayHopCount,
+  serviceRelayListenerIds,
   serviceTransportInfo
 } from '../list/servicePresenter.js'
 import { nodePillStatus, nodeStateLabel, nodeSyncState } from './serviceHealth.js'
@@ -255,20 +258,19 @@ const serviceAgentId = computed(() => {
   return id === entryAgentId.value ? '' : id
 })
 const entryNode = computed(() => routeEntryNode(props.service))
-const relayNodes = computed(() => routeRelayNodes(props.service))
-// The state shown on the relay stage: the hop that needs a look, or the named node.
-const relayStageNode = computed(() => (
-  routeProblemNode(relayNodes.value)
-  || relayNodes.value.find((node) => node.agent_id === serviceAgentId.value)
-  || relayNodes.value[0]
-  || null
-))
-const isCustomRelay = computed(() => pathInfo.value.mode === 'custom' && !serviceAgentId.value)
-const relayStageName = computed(() => {
-  if (serviceAgentId.value) return serviceNodeName(props.service, serviceAgentId.value, props.agents)
-  const layers = Array.isArray(props.service?.routing?.relay_layers) ? props.service.routing.relay_layers : []
-  if (layers.length > 1) return t('serviceCenter.topology.multiHopRelay', { count: layers.length })
-  return t('serviceCenter.topology.relayHop')
+// What the relay stage names and whose state it shows, always the same node:
+// the one that needs a look, else the service node. A chain is named by its
+// number of hops, and the node behind the state is linked next to it.
+const relayStage = computed(() => {
+  const nodes = routeRelayNodes(props.service)
+  const target = nodes.find((node) => node.agent_id === serviceAgentId.value)
+  const node = routeProblemNode(nodes) || target || nodes[0] || null
+  const hopCount = serviceRelayListenerIds(props.service).length ? serviceRelayHopCount(props.service) : 0
+  const chain = pathInfo.value.mode === 'custom' || hopCount > 1
+  const agentId = chain ? '' : node?.agent_id || serviceAgentId.value
+  let name = serviceNodeName(props.service, agentId, props.agents)
+  if (!name) name = chain && hopCount ? t('serviceCenter.topology.multiHopRelay', { count: hopCount }) : t('serviceCenter.topology.relayHop')
+  return { node, agentId, name, isServiceNode: Boolean(agentId) && agentId === serviceAgentId.value }
 })
 
 const retiring = computed(() => serviceRetiringEntry(props.service, t))
@@ -308,12 +310,12 @@ const stages = computed(() => {
     list.push({
       id: 'relay',
       testId: 'topology-relay-node',
-      icon: isCustomRelay.value ? 'i-ph-git-branch' : 'i-ph-desktop-tower',
-      role: t(isCustomRelay.value ? 'serviceCenter.topology.customRelay' : 'serviceCenter.topology.serviceNode'),
-      agentId: serviceAgentId.value,
-      name: relayStageName.value,
-      node: relayStageNode.value,
-      state: nodeState(relayStageNode.value),
+      icon: relayStage.value.isServiceNode ? 'i-ph-desktop-tower' : 'i-ph-git-branch',
+      role: t(relayStage.value.isServiceNode ? 'serviceCenter.topology.serviceNode' : 'serviceCenter.topology.customRelay'),
+      agentId: relayStage.value.agentId,
+      name: relayStage.value.name,
+      node: relayStage.value.node,
+      state: nodeState(relayStage.value.node),
       hop: hops.value.backend
     })
   }
@@ -550,9 +552,8 @@ a.svc-topo__name:is(:hover, :focus-visible) {
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
-.svc-topo__rtt { white-space: nowrap; }
-.svc-topo__rtt::before { content: '·'; margin-inline: 0.25em; font-weight: var(--font-normal); }
-.svc-topo__rtt[data-tone="warning"] {
+.svc-topo__ms { white-space: nowrap; }
+.svc-topo__transport[data-tone="warning"] {
   color: var(--color-warning-text);
   font-weight: var(--font-medium);
 }

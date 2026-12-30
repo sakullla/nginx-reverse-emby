@@ -271,7 +271,7 @@ describe('Windows capability boundaries & plugin sandbox gating', () => {
 })
 
 describe('Service overview transport/RTT/weak-network hint & diagnostics one-click remediations', () => {
-  it('displays transport mode, observed RTT, hides unknown cert noise, and switches relay to QUIC on click', async () => {
+  it('displays transport mode, backend probe latency, hides unknown cert noise, and switches relay to QUIC on click', async () => {
     const qc = makeQueryClient()
     const wrapper = mount(ServiceOverviewTab, {
       props: {
@@ -303,7 +303,8 @@ describe('Service overview transport/RTT/weak-network hint & diagnostics one-cli
             message: 'High latency observed over TLS-TCP relay.'
           },
           nodes: [{ agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true }],
-          checks: []
+          // The probe that observed_rtt_ms was measured by.
+          checks: [{ kind: 'probe', agent_id: 'local', target: 'http://127.0.0.1:8096', status: 'ok' }]
         },
         agents: [{ id: 'edge-1', name: 'Edge HK', status: 'online' }]
       },

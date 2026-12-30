@@ -459,7 +459,7 @@ export default {
       failedTitle: 'Configuration apply failed',
       degradedTitle: 'Service degraded or partially active',
       transportLabel: 'Transport',
-      rttLabel: 'Observed RTT',
+      rttLabel: 'Backend probe latency',
       transportModes: {
         direct: 'Direct',
         tls_tcp: 'Relay TLS-TCP',
@@ -469,14 +469,14 @@ export default {
       },
       performanceHintTitle: 'Ways to reduce latency',
       performanceHints: {
-        relayTcpWeakNetwork: 'High latency ({rtt}ms) over TLS-TCP relay. Switch the listener to QUIC or enable multi-channel acceleration for better stability.',
-        relayTcpWeakNetworkNoRtt: 'High latency over TLS-TCP relay. Switch the listener to QUIC or enable multi-channel acceleration for better stability.',
-        highLatencyRelayAccel: 'High latency ({rtt}ms) on relay path. Enabling multi-channel acceleration can improve throughput under packet loss.',
-        highLatencyRelayAccelNoRtt: 'High latency on relay path. Enabling multi-channel acceleration can improve throughput under packet loss.',
-        highLatencyRelay: 'High latency ({rtt}ms) observed on relay path.',
-        highLatencyRelayNoRtt: 'High latency observed on relay path.',
-        highLatencyDirect: 'High backend latency ({rtt}ms) observed on direct path.',
-        highLatencyDirectNoRtt: 'High backend latency observed on direct path.'
+        relayTcpWeakNetwork: 'Backend probe latency is high ({rtt}ms). This is the time the service node needs to reach the backend, so check the network between them and the backend load first. Latency between the nodes is not measured; if that link is lossy or unstable, try QUIC or multi-channel acceleration.',
+        relayTcpWeakNetworkNoRtt: 'Backend probe latency is high. This is the time the service node needs to reach the backend, so check the network between them and the backend load first. Latency between the nodes is not measured; if that link is lossy or unstable, try QUIC or multi-channel acceleration.',
+        highLatencyRelayAccel: 'Backend probe latency is high ({rtt}ms). This is the time the service node needs to reach the backend, so check the network between them and the backend load first. Latency between the nodes is not measured; if that link is lossy, try multi-channel acceleration.',
+        highLatencyRelayAccelNoRtt: 'Backend probe latency is high. This is the time the service node needs to reach the backend, so check the network between them and the backend load first. Latency between the nodes is not measured; if that link is lossy, try multi-channel acceleration.',
+        highLatencyRelay: 'Backend probe latency is high ({rtt}ms). This is the time the service node needs to reach the backend, so check the network between them and the backend load first. Latency between the nodes is not measured.',
+        highLatencyRelayNoRtt: 'Backend probe latency is high. This is the time the service node needs to reach the backend, so check the network between them and the backend load first. Latency between the nodes is not measured.',
+        highLatencyDirect: 'Backend probe latency is high ({rtt}ms). This is the time the entry node needs to reach the backend directly, so check the network between them and the backend load.',
+        highLatencyDirectNoRtt: 'Backend probe latency is high. This is the time the entry node needs to reach the backend directly, so check the network between them and the backend load.'
       },
       switchToQuic: 'Switch to QUIC',
       enableAccel: 'Enable acceleration',

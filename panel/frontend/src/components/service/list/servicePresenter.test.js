@@ -304,6 +304,8 @@ describe('servicePresenter dense row helpers', () => {
       ]
     })).toBe('Edge HK → Local Master')
     expect(serviceNodesRouteText({})).toBe('—')
+    // A direct route skips the service node that the service still names.
+    expect(serviceNodesRouteText({ entry_agent_id: 'edge-1', service_agent_id: 'local', path: { mode: 'direct' } })).toBe('edge-1')
   })
 
   it('counts relay hops and builds the path badge (直连 / Relay ×N / automatic)', () => {
@@ -451,6 +453,15 @@ describe('servicePresenter dense row helpers', () => {
     svc.nodes = [{ state: 'offline', online: false }]
     expect(serviceHasNeedsUpgrade(svc)).toBe(false)
     expect(serviceGuidance(svc, t).key).toBe('offline')
+  })
+
+  it('reports an offline node before the upgrade it also needs', () => {
+    const node = { agent_id: 'edge', name: 'Edge HK', state: 'blocked', blocked: 'needs_upgrade', online: false }
+    const svc = { status: 'blocked', nodes: [node] }
+    expect(serviceGuidance(svc, tt)).toMatchObject({ key: 'offline', tone: 'danger', text: expect.stringContaining('Edge HK') })
+    expect(serviceAttentionSummary(svc, tt)).toMatchObject({ tone: 'danger', action: { key: 'detail' } })
+    node.online = true
+    expect(serviceGuidance(svc, tt)).toMatchObject({ key: 'upgrade', tone: 'warning' })
   })
 
   it('names what a service that is taking effect waits for, and stays silent otherwise', () => {

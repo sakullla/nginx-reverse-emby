@@ -162,8 +162,10 @@ export function serviceBackendCounts(service = {}) {
     const host = String(backend.host || '').replace(/^\[|\]$/g, '')
     const target = backend.url || (host && `${host.includes(':') ? '[' + host + ']' : host}:${backend.port}`)
     const check = latest.get(target)
-    if (check?.healthy === true) counts.healthy++
-    else if (check?.healthy === false || ['failed', 'error', 'timeout'].includes(check?.status)) counts.failed++
+    // A timeout settles nothing, as in serviceBackendEntries.
+    if (probeTimedOut(check)) counts.unknown++
+    else if (check?.healthy === true) counts.healthy++
+    else if (check?.healthy === false || ['failed', 'error'].includes(check?.status)) counts.failed++
     else counts.unknown++
   }
   return counts

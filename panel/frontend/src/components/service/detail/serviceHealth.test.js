@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { nodeSyncState, serviceBackendCounts, serviceIssues } from './serviceHealth'
+import { serviceBackendEntries } from '../list/servicePresenter'
 import { deliveryServiceLink, serviceTimeContext } from './serviceContext'
 import { normalizeServicePreflight } from '../../../api/serviceModel'
 
@@ -52,6 +53,20 @@ describe('service evidence', () => {
     expect(serviceBackendCounts(service)).toEqual({ healthy: 0, failed: 1, unknown: 2 })
     service.checks[1].healthy = true
     expect(serviceBackendCounts(service)).toEqual({ healthy: 1, failed: 1, unknown: 1 })
+  })
+
+  it('leaves a backend whose probe timed out unknown, like the route does', () => {
+    const service = {
+      entry_agent_id: 'edge',
+      backends: [{ url: 'http://a' }, { url: 'http://b' }, { url: 'http://c' }],
+      checks: [
+        { kind: 'probe', agent_id: 'edge', target: 'http://a', status: 'failed', message: 'dial tcp: i/o timeout' },
+        { kind: 'probe', agent_id: 'edge', target: 'http://b', status: 'timeout', healthy: false },
+        { kind: 'probe', agent_id: 'edge', target: 'http://c', status: 'failed', message: 'connection refused' }
+      ]
+    }
+    expect(serviceBackendCounts(service)).toEqual({ healthy: 0, failed: 1, unknown: 2 })
+    expect(serviceBackendEntries(service).map((entry) => entry.state)).toEqual(['unknown', 'unknown', 'unhealthy'])
   })
 
   it('preserves negative and unknown health and the original single-retry index', () => {

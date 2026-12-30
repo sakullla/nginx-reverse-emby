@@ -101,21 +101,31 @@ describe('ServiceTopologyDiagram', () => {
     expect(wrapper.get('[data-testid="topology-entry-node"]').text()).toContain('在线')
   })
 
-  it('shows the latency on the hop between nodes only, and nothing without a measurement', () => {
-    const measured = mountDiagram(relay)
-    expect(measured.findAll('[data-testid="overview-rtt-badge"]')).toHaveLength(1)
-    expect(measured.get('[data-hop="relay"] [data-testid="overview-rtt-badge"]').text()).toBe('42 ms')
-    expect(measured.get('[data-hop="relay"] [data-testid="overview-transport-badge"]').text()).toBe('Relay TLS-TCP')
+  const probed = (service, agent, patch = {}) => ({
+    ...service, checks: [{ kind: 'probe', agent_id: agent, target: 'http://127.0.0.1:8096', status: 'ok', ...patch }]
+  })
 
-    expect(mountDiagram({ ...relay, path: { ...relay.path, observed_rtt_ms: null } }).find('[data-testid="overview-rtt-badge"]').exists()).toBe(false)
-    const plain = mountDiagram(direct)
+  it('names the latency as the backend probe on the last hop, direct or through a Relay', () => {
+    const measured = mountDiagram(probed(relay, 'local'))
+    expect(measured.findAll('[data-testid="overview-rtt-badge"]')).toHaveLength(1)
+    expect(measured.get('[data-hop="backend"] [data-testid="overview-rtt-badge"]').text()).toBe('后端探测延迟 42 ms')
+    expect(measured.get('[data-hop="relay"] [data-testid="overview-transport-badge"]').text()).toBe('Relay TLS-TCP')
+    const plain = mountDiagram(probed(direct, 'edge-1'))
     expect(plain.get('[data-hop="backend"]').text()).toContain('直连')
-    expect(plain.find('[data-testid="overview-rtt-badge"]').exists()).toBe(false)
+    expect(plain.get('[data-hop="backend"] [data-testid="overview-rtt-badge"]').text()).toBe('后端探测延迟 14 ms')
+  })
+
+  it.each([
+    ['there is no measurement', probed({ ...relay, path: { ...relay.path, observed_rtt_ms: null } }, 'local')],
+    ['the backend is unknown', relay],
+    ['the probe failed', probed(relay, 'local', { status: 'failed', message: 'connection refused' })]
+  ])('shows no latency when %s', (_, service) => {
+    expect(mountDiagram(service).find('[data-testid="overview-rtt-badge"]').exists()).toBe(false)
   })
 
   it('keeps a high latency a remark instead of a fault of the line', () => {
-    const wrapper = mountDiagram({ ...relay, client_check: { confirmed: true }, path: { ...relay.path, observed_rtt_ms: 210 } })
-    expect(wrapper.get('[data-hop="relay"]').attributes('data-state')).toBe('ok')
+    const wrapper = mountDiagram(probed({ ...relay, path: { ...relay.path, observed_rtt_ms: 210 } }, 'local'))
+    expect(wrapper.get('[data-hop="backend"]').attributes('data-state')).toBe('ok')
     expect(wrapper.get('[data-testid="overview-rtt-badge"]').attributes('data-tone')).toBe('warning')
   })
 
@@ -133,6 +143,38 @@ describe('ServiceTopologyDiagram', () => {
     expect(old.attributes('data-state')).toBe('unknown')
     expect(old.find('[data-edge-kind="fork"]').exists()).toBe(true)
     expect(hopsOf(wrapper).map(([id, state]) => [id, state])).toEqual([['public', 'waiting'], ['relay', 'waiting'], ['backend', 'unknown']])
+  })
+
+  it.each([[true, '在线', 'unknown'], [false, '离线', 'failed']])('draws a direct cutover without its old entry as a Relay node (online: %s)', (online, label, state) => {
+    const wrapper = mountDiagram(probed({
+      ...direct,
+      service_agent_id: 'local',
+      routing: { path_mode: 'auto' },
+      cutover: { mode: 'parallel', from_agent_id: 'local', old_entry_serving: true },
+      nodes: [entry, { ...target, roles: ['previous_entry'], state: online ? 'applied' : 'offline', online }]
+    }, 'edge-1'))
+    expect(wrapper.find('[data-testid="topology-relay-node"]').exists()).toBe(false)
+    expect(hopsOf(wrapper).map(([id, hop]) => [id, hop])).toEqual([['public', 'unknown'], ['backend', 'ok']])
+    expect(wrapper.get('[data-testid="topology-retiring-node"]').attributes('data-state')).toBe(state)
+    expect(wrapper.get('[data-testid="topology-retiring-node"]').text()).toContain('Local Master')
+  })
+
+  it('takes the name and the state of a Relay stage from the same node', () => {
+    const chain = mountDiagram({
+      ...direct,
+      service_agent_id: 'local',
+      routing: { path_mode: 'custom', relay_layers: [[1], [2]] },
+      path: { mode: 'custom', transport_mode: 'quic', determined: true },
+      nodes: [entry, { ...target, agent_id: 'hop-1', name: 'Hop 1' }, { ...target, agent_id: 'hop-2', name: 'Hop 2' }]
+    }).get('[data-testid="topology-relay-node"]')
+    expect(chain.text()).toContain('2 跳 Relay 链路')
+    expect(chain.text()).not.toContain('Local Master')
+    expect(chain.get('a').text()).toBe('Hop 1')
+    // The listener of a single Relay can run on a node other than the service node.
+    const shared = mountDiagram({ ...relay, nodes: [entry, { ...target, agent_id: 'hop-1', name: 'Hop 1' }] })
+      .get('[data-testid="topology-relay-node"]')
+    expect(shared.findAll('a').map((link) => link.text())).toEqual(['Hop 1'])
+    expect(shared.text()).not.toContain('服务侧节点')
   })
 
   it('names the failing hop of a custom Relay chain', () => {
