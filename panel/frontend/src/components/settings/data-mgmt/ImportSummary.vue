@@ -345,7 +345,7 @@ small {
 }
 
 .resource-summary > div + div { border-top: 1px solid var(--color-border-subtle); }
-.resource-summary dd > span:first-child:not(.warning) { color: var(--color-success-text); font-weight: var(--font-medium); }
+.resource-summary dd > span:first-child:not(.warning) { color: var(--color-text-primary); font-weight: var(--font-medium); }
 .resource-summary dd { justify-content: flex-end; margin-inline-start: auto; }
 .import-policy, .archive-notes { margin-bottom: var(--space-2); }
 .archive-notes { padding: var(--space-2) var(--space-3); border-left: 3px solid var(--color-warning-mark); background: var(--color-warning-soft); color: var(--color-warning-text); border-radius: var(--radius-sm); }

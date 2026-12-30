@@ -291,6 +291,16 @@ function taskStatusTone(status) {
   return 'neutral'
 }
 
+// "abnormal" also groups degraded plugins for filtering; the row names them as
+// the detail page does, because they keep working on the other nodes.
+function itemStatus(item) {
+  const status = pluginTaskStatus(item)
+  if (status === 'abnormal' && !item.detail_load_error && item.current_lifecycle === 'degraded') {
+    return { tone: 'warning', label: t('plugins.detail.lifecycle.degraded') }
+  }
+  return { tone: taskStatusTone(status), label: taskStatusLabel(status) }
+}
+
 function quickActionLabel(item) {
   if (item.pending_operation_id || isUpgrading(item)) return t('plugins.detail.pendingProgressTitle')
   if (!actorIsAdmin() && ['undeployed', 'unpublished'].includes(pluginTaskStatus(item))) return t('plugins.list.quickActions.details')
@@ -732,8 +742,8 @@ function openDetail(item) {
             <template #meta>
               <p class="catalog-facts">
                 <StatusPill
-                  :status="taskStatusTone(pluginTaskStatus(item))"
-                  :label="taskStatusLabel(pluginTaskStatus(item))"
+                  :status="itemStatus(item).tone"
+                  :label="itemStatus(item).label"
                   size="sm"
                   :data-test="'plugin-task-status-' + pluginTaskStatus(item)"
                 />

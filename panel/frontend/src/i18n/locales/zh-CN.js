@@ -521,7 +521,7 @@ const baseMessages = {
     states: {
       enabled: '已启用',
       installed_disabled: '已安装未启用',
-      degraded: '运行异常',
+      degraded: '已降级',
       applying: '变更应用中',
       not_installed: '未安装',
       marketplace_unavailable: '市场暂不可用',

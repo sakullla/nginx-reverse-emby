@@ -362,7 +362,7 @@ describe('InlinePluginCapabilityCard', () => {
     const wrapper = mountCard({ pluginIds: ['waf', 'rate-limit'] })
     await flushPromises()
 
-    expect(wrapper.get('[data-test="plugin-capability-state-waf"]').text()).toContain('运行异常')
+    expect(wrapper.get('[data-test="plugin-capability-state-waf"]').text()).toContain('已降级')
     expect(wrapper.get('[data-test="plugin-capability-state-waf"]').classes()).toContain('base-badge--warning')
     expect(wrapper.get('[data-test="plugin-capability-diagnostic-waf"]').text()).toContain('plugin lifecycle is degraded')
     expect(wrapper.get('[data-test="plugin-capability-recover-waf"]').attributes('href')).toBe('/plugins/waf')

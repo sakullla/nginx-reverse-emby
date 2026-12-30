@@ -428,6 +428,20 @@ describe('PluginsPage', () => {
     expect(wrapper.find('[data-test="plugin-task-status-unpublished"]').exists()).toBe(false)
   })
 
+  it('shows a degraded plugin as on its detail page and keeps other failures red', async () => {
+    routeState.query = { status: 'abnormal' }
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('partly-failed', { current_lifecycle: 'degraded', summary: { instance_count: 1, abnormal_agent_count: 1 } }),
+      summaryItem('unreachable', { summary: { instance_count: 1, has_http_backend: true, published_entry_count: 1, accessible_entry_count: 0 } })
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    const states = wrapper.findAll('[data-test="plugin-task-status-abnormal"]').map((el) => [el.text(), el.attributes('data-shape') || el.find('[data-shape]').attributes('data-shape')])
+    expect(states).toHaveLength(2)
+    expect(states).toContainEqual(['已降级', 'triangle'])
+    expect(states).toContainEqual(['异常', 'square'])
+  })
+
   it('filters plugins by search query', async () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: 'alpha' }, { plugin_id: 'beta' }])
     mocks.fetchPluginDetail.mockImplementation(async (id) => id === 'alpha' ? detail(id, 'group-a') : detail(id, 'group-a'))
@@ -854,7 +868,7 @@ describe('PluginsPage', () => {
     expect(wrapper.findAll('[data-test="plugin-task-status-disabled"]')).toHaveLength(2)
     expect(wrapper.find('[data-test="plugin-task-status-available"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="plugin-task-status-undeployed"]').text()).toBe('尚未部署')
-    expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('异常')
+    expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('已降级')
     expect(wrapper.findAll('[data-test="plugin-task-status-disabled"]').map(item => item.text())).toEqual(['已停用', '已停用'])
     await openFilters(wrapper)
     expect(wrapper.get('[data-test="plugins-filter-count-disabled"]').text()).toBe('2')
