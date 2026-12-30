@@ -2,6 +2,7 @@ package dependency
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -15,6 +16,32 @@ type SnapshotRevision struct {
 }
 
 func BuildPlan(operationID string, action Action, revisions []SnapshotRevision) (Plan, error) {
+	return buildPlan(operationID, action, revisions, planScope{})
+}
+
+// BuildMutationPlan uses the opposite side of the same transaction to identify
+// routes carried over from other services on the target agents. For apply,
+// revisions contain the after-images and opposite contains the before-images.
+// Delete reverses them so a removed route still requires its listener owners.
+func BuildMutationPlan(operationID string, action Action, revisions []SnapshotRevision, opposite map[string]storage.Snapshot) (Plan, error) {
+	return buildPlan(operationID, action, revisions, planScope{opposite: opposite})
+}
+
+// RebuildCommittedPlan is for a persisted plan whose nodes have been verified
+// against the operation's revisions. External copies were checked at commit.
+// Replaying an operation must not depend on live or pruned listener state.
+func RebuildCommittedPlan(plan Plan, revisions []SnapshotRevision) (Plan, error) {
+	rebuilt, err := buildPlan(plan.OperationID, plan.Action, revisions, planScope{committed: true})
+	if err != nil {
+		return Plan{}, err
+	}
+	if !slices.Equal(rebuilt.Nodes, plan.Nodes) {
+		return Plan{}, fmt.Errorf("%w: rebuilt nodes do not match committed plan", ErrInvalidPlan)
+	}
+	return rebuilt, nil
+}
+
+func buildPlan(operationID string, action Action, revisions []SnapshotRevision, scope planScope) (Plan, error) {
 	if action != ActionApply && action != ActionDelete {
 		return Plan{}, fmt.Errorf("%w: unsupported action %q", ErrInvalidPlan, action)
 	}
@@ -78,12 +105,14 @@ func BuildPlan(operationID string, action Action, revisions []SnapshotRevision) 
 	}
 
 	for agentID, snapshot := range snapshots {
+		external := scope.externalRelays(agentID, snapshot, snapshots)
 		for _, rule := range snapshot.Rules {
 			owner := normalizedResourceAgent(agentID, rule.AgentID)
 			if owner == "" {
 				return Plan{}, fmt.Errorf("%w: HTTP rule %d belongs to another agent", ErrInvalidPlan, rule.ID)
 			}
-			if err := addRuleEdges(owner, fmt.Sprintf("http_rule:%s:%d", owner, rule.ID), rule.RelayLayers, rule.EgressProfileID, listeners, snapshots, egressProfiles, addEdge); err != nil {
+			resource := fmt.Sprintf("http_rule:%s:%d", owner, rule.ID)
+			if err := addRuleEdges(owner, resource, rule.RelayLayers, rule.EgressProfileID, listeners, snapshots, egressProfiles, external, addEdge); err != nil {
 				return Plan{}, err
 			}
 		}
@@ -92,7 +121,8 @@ func BuildPlan(operationID string, action Action, revisions []SnapshotRevision) 
 			if owner == "" {
 				return Plan{}, fmt.Errorf("%w: L4 rule %d belongs to another agent", ErrInvalidPlan, rule.ID)
 			}
-			if err := addRuleEdges(owner, fmt.Sprintf("l4_rule:%s:%d", owner, rule.ID), rule.RelayLayers, rule.EgressProfileID, listeners, snapshots, egressProfiles, addEdge); err != nil {
+			resource := fmt.Sprintf("l4_rule:%s:%d", owner, rule.ID)
+			if err := addRuleEdges(owner, resource, rule.RelayLayers, rule.EgressProfileID, listeners, snapshots, egressProfiles, external, addEdge); err != nil {
 				return Plan{}, err
 			}
 		}
@@ -107,13 +137,21 @@ func addRuleEdges(
 	listeners map[int]storage.RelayListener,
 	snapshots map[string]storage.Snapshot,
 	egressProfiles map[string]map[int]storage.EgressProfile,
+	external externalRelays,
 	addEdge func(Edge),
 ) error {
 	previous := []string{owner}
+	unchanged := external.forRule(resource, layers, egressProfileID)
 	for layerIndex, layer := range layers {
+		if len(layer) == 0 {
+			continue
+		}
 		currentSet := make(map[string]struct{})
 		for _, listenerID := range layer {
 			listener, ok := listeners[listenerID]
+			if !ok && unchanged[listenerID] {
+				continue
+			}
 			if !ok || !listener.Enabled {
 				return fmt.Errorf("%w: %s references unavailable relay listener %d", ErrMissingDependency, resource, listenerID)
 			}
@@ -123,9 +161,9 @@ func addRuleEdges(
 			}
 			currentSet[dependencyAgent] = struct{}{}
 		}
-		if len(currentSet) == 0 {
-			continue
-		}
+		// An entirely external layer has no revision to wait for. Preserve
+		// the boundary so we neither join non-adjacent hops nor move egress
+		// validation from an external final hop to a preceding agent.
 		current := sortedSet(currentSet)
 		for _, from := range previous {
 			for _, to := range current {

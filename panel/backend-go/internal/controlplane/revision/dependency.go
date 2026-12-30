@@ -87,7 +87,11 @@ func appendDependencyPlan(
 		})
 	}
 
-	plan, err := dependency.BuildPlan(operationID, action, revisions)
+	opposite := before
+	if action == DependencyActionDelete {
+		opposite = after
+	}
+	plan, err := dependency.BuildMutationPlan(operationID, action, revisions, opposite)
 	if err != nil {
 		return NewError(ErrorCodeUnprocessable, "dependency plan is invalid", err)
 	}
